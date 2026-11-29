@@ -563,6 +563,8 @@ bool edt::asset_exporter::export_to_project(
 		const project_file_hash now = hash_project_file(top, tag);
 		if (now.status == project_file_hash::state::missing) return {};
 		if (now.status == project_file_hash::state::ok && now.sha256 == was->second) return {};
+		// Not there when the dialog looked: it was made since.
+		if (was->second.empty()) return appeared_text(tag);
 		return std::format("{} changed after the dialog looked at it: nothing more was written", tag.view());
 	};
 
