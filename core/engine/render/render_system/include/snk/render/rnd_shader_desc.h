@@ -43,13 +43,19 @@ namespace rnd
 		std::vector<float> range;
 		// What the material window shows; empty: the name.
 		std::string label;
+		// The entry as the file has it when it has a problem: written back unchanged, so a save of the desc keeps what the
+		// person wrote. Null for an entry without one.
+		json::value written;
+		// False for an entry that is no member of the block: no usable name, a name taken, an unknown type, a bad default.
+		bool usable = true;
 
 		bool operator==(const shader_parameter&) const = default;
 	};
 
-	// The JSON of "parameters" both ways. A read keeps every entry it can use and reports the others at their pointer
-	// (`pointer` is the field's): a name that is no identifier or a second one, an unknown type, a default of the wrong
-	// size, a bad range. Exported: what a shader may declare is the engine's to decide, also for a module's read.
+	// The JSON of "parameters" both ways. A read keeps every entry and reports the problems at their pointer (`pointer`
+	// is the field's): a name that is no identifier, a GLSL word or a name the engine's shaders use, a second one, an
+	// unknown type, a default of the wrong size or not finite, a bad range. An entry with a problem is written back as it
+	// was read. Exported: what a shader may declare is the engine's to decide, also for a module's read.
 	SNK_API json::value shader_parameters_to_json(const std::vector<shader_parameter>& parameters);
 	SNK_API bool shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer);
 
@@ -121,7 +127,7 @@ namespace rnd
 		// Not used by the runtime yet (#1029).
 		shader_stage_sources stages_for(std::string_view backend) const;
 
-		// The MaterialParams block of `parameters`, at its std140 offsets; empty when the shader declares none.
+		// The MaterialParams block of the usable `parameters`, at their std140 offsets; empty when the shader declares none.
 		material_block material() const;
 
 		res::tag vertex;

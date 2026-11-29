@@ -56,6 +56,14 @@ void rnd::ShaderManager::begin_frame() const
 		drv->destroy_pipelines_of(program.get());
 	}
 	m_retired.clear();
+	++m_frame;
+	for (program_slot& slot : m_programs) {
+		if (!slot.problems.empty() && slot.last_used + unused_frames < m_frame) {
+			// Built again when it comes back, so its problems are found again.
+			slot.stale = true;
+			set_problems(slot, {});
+		}
+	}
 }
 
 rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader_config::constant_data& cdata, bool quiet) const
@@ -118,6 +126,7 @@ rnd::driver::shader_interface* rnd::ShaderManager::require_program(variant_id va
 	}
 
 	auto& slot = m_programs[variant.value];
+	slot.last_used = m_frame;
 	if (slot.stale || (!slot.program && !slot.failed)) {
 		slot.stale = false;
 		built_program built = build_program(m_variants.resolve(variant), false);

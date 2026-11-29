@@ -5,7 +5,9 @@
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,12 +46,48 @@ namespace
 	rnd::param_value declared_default(const rnd::shader_desc* desc, const rnd::material_block_member& member)
 	{
 		if (desc) {
-			const auto found = std::ranges::find(desc->parameters, member.name, &rnd::shader_parameter::name);
+			const auto found = std::ranges::find_if(desc->parameters, [&](const rnd::shader_parameter& parameter) {
+				return parameter.usable && parameter.name == member.name;
+			});
 			if (found != desc->parameters.end()) {
 				return value_of(member.type, found->default_value);
 			}
 		}
 		return value_of(member.type, {});
+	}
+
+	// The block filled with its defaults: the declared ones, phong's for a shader that declares none.
+	std::vector<std::byte> default_block(const rnd::material_block& block, const rnd::shader_desc* desc)
+	{
+		if (block.empty()) {
+			const rnd::material_params defaults;
+			const auto bytes = std::as_bytes(std::span{ &defaults, 1 });
+			return { bytes.begin(), bytes.end() };
+		}
+		std::vector<rnd::named_param> values;
+		values.reserve(block.members.size());
+		for (const rnd::material_block_member& member : block.members) {
+			values.push_back({ member.name, declared_default(desc, member) });
+		}
+		const std::vector<rnd::param_decl> decls = rnd::param_decls_of(block);
+		rnd::packed_params packed = rnd::pack_params(decls, block.size, values);
+		return packed.ok() ? std::move(packed.bytes) : std::vector<std::byte>(block.size, std::byte{ 0 });
+	}
+
+	// What a compiler gives (#1461): the bytes of the block of cdata.material (phong's when it is empty), or none for a shader
+	// that declares none. A compiler that gives fewer, a module's included, has the rest filled from the declared defaults.
+	void fill_material_params(std::vector<std::byte>& bytes, const rnd::material_block& block, const rnd::shader_desc* desc, std::string_view material)
+	{
+		if (bytes.empty() && block.empty()) {
+			return;
+		}
+		const std::vector<std::byte> defaults = default_block(block, desc);
+		if (bytes.size() >= defaults.size()) {
+			return;
+		}
+		egLOG_WARN("render/material", "'{}': the material compiler gave {} bytes of MaterialParams, the block is {}: the rest are the defaults",
+			material, bytes.size(), defaults.size());
+		bytes.insert(bytes.end(), defaults.begin() + static_cast<std::ptrdiff_t>(bytes.size()), defaults.end());
 	}
 
 	// The MaterialParams bytes of `mat` for the block its shader declares; a shader that declares none gets the phong
@@ -176,6 +214,7 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->texture_generation = textures.generation();
 
 	rnd::shader_config cfg = compiler.compile(*mat, material_compile_context{ &textures, skinned, shader });
+	fill_material_params(cfg.rdata.material_params, cfg.cdata.material, shader.desc.get(), mat->get_tag().view());
 	add_alpha_test(cfg.cdata, *mat);
 	out->base = variants.intern(cfg.cdata);
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);

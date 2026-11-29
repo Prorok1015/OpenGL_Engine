@@ -26,7 +26,7 @@ namespace rnd
 	// `files`, when given, receives the tag of every file the expansion asked for, each once, in the order it was
 	// reached: the ones that could not be read as well, so the caller learns when one of them appears or changes.
 	//
-	// `#include "snk_material_params.glsl"`, in any folder, is the program's MaterialParams block (#1461), which only
+	// `#include "snk_material_params.glsl"`, in any folder, case and slash, is the program's MaterialParams block (#1461), which only
 	// shader_config::load knows: here it is left empty and never read as a file.
 	SNK_API std::string expand_includes(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files = nullptr);
 }

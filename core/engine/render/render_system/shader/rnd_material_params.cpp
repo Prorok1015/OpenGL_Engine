@@ -94,12 +94,26 @@ rnd::material_block rnd::layout_material_block(std::vector<material_block_member
 	return block;
 }
 
+rnd::material_block rnd::phong_material_block()
+{
+	std::vector<material_block_member> members;
+	members.reserve(std::size(phong_params));
+	for (const param_decl& decl : phong_params) {
+		members.push_back({ std::string{ decl.name }, decl.type, 0 });
+	}
+	return layout_material_block(std::move(members));
+}
+
 std::string rnd::material_block_glsl(const material_block& block)
 {
 	if (block.empty()) {
 		return {};
 	}
-	std::string text = "SNK_UBO(2, 0) uniform MaterialParams {";
+	std::string text;
+	for (const material_block_member& member : block.members) {
+		text += std::format("#define {}{} 1\n", material_param_macro_prefix, member.name);
+	}
+	text += "SNK_UBO(2, 0) uniform MaterialParams {";
 	for (const material_block_member& member : block.members) {
 		text += std::format(" {} {};", param_type_name(member.type), member.name);
 	}

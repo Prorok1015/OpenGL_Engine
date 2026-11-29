@@ -44,8 +44,8 @@ namespace rnd
 	// expansion, keeps the first copy it takes (#1301). A line the expansion leaves out (an include that failed) keeps its
 	// line break, so the lines after it keep their numbers. In every file an #else, #elif or #endif line is followed by
 	// `#line <n> <k>` again: a #line in a group the compiler skips is not followed.
-	// `material_text` is the text #include "snk_material_params.glsl" gives, in any folder (material_block_glsl of the
-	// program's block, empty when it declares none); the include is never read from the resource system.
+	// `material_text` is the text #include "snk_material_params.glsl" gives, in any folder, case and slash (material_block_glsl
+	// of the program's block, the phong block when it declares none); the include is never read from the resource system.
 	mapped_includes expand_includes_with_lines(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files,
 		const std::string& material_text = {});
 

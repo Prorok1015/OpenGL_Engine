@@ -40,11 +40,15 @@ namespace {
 		std::vector<res::tag>* shadowed_material_files = nullptr;
 	};
 
+	// In any folder, in any case and with either slash: a file system that ignores case would read a real file for
+	// "SNK_Material_Params.glsl", which the engine's name must shadow too.
 	bool names_material_params(std::string_view include_name)
 	{
-		const std::size_t slash = include_name.find_last_of('/');
+		const std::size_t slash = include_name.find_last_of("/\\");
 		const std::string_view file = slash == std::string_view::npos ? include_name : include_name.substr(slash + 1);
-		return file == rnd::material_params_include;
+		return std::ranges::equal(file, rnd::material_params_include, [](char a, char b) {
+			return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+		});
 	}
 
 	// `found` tells the line is an include directive at all; `name` is empty when it is not written as "name".

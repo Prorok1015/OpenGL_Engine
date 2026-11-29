@@ -44,8 +44,13 @@ namespace rnd
 		driver::shader_interface* program(variant_id variant) const { return require_program(variant); }
 
 		// Frees the programs that were replaced since the last call, with the pipelines made for them. At the start
-		// of a frame, when no pass_pipelines is alive to hold one of those pipelines.
+		// of a frame, when no pass_pipelines is alive to hold one of those pipelines. Also drops the problems of the
+		// variants no pass asked for during unused_frames frames (a material moved to other parameters, #1461): such a
+		// variant is built again, and reports again, when it is asked for.
 		void begin_frame() const;
+
+		// As material_instance_cache::grace_frames: a viewport that draws every few frames keeps its problems.
+		static constexpr std::uint64_t unused_frames = 8;
 
 		const set_layouts& layouts() const { return m_layouts; }
 
@@ -76,6 +81,7 @@ namespace rnd
 			bool failed = false;
 			bool stale = false;	// a file of its source changed since it was compiled
 			std::vector<shader_problem> problems;
+			std::uint64_t last_used = 0;	// the frame a pass last asked for it
 		};
 
 		driver::driver_interface* drv = nullptr;
@@ -104,6 +110,7 @@ namespace rnd
 		// A replaced program waits here for begin_frame: a pass may still draw with it in the frame it was replaced in.
 		mutable std::vector<std::unique_ptr<rnd::driver::shader_interface>> m_retired;
 		mutable std::uint64_t m_problems_generation = 0;
+		mutable std::uint64_t m_frame = 0;
 		const std::thread::id m_owner_thread = std::this_thread::get_id();
 	};
 }

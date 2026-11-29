@@ -391,6 +391,47 @@ BOOST_AUTO_TEST_CASE(AChangedShaderDescIsPickedUpWithItsNewDefines)
 	BOOST_TEST(has_define(variants.resolve(cache.get(id).base), "USE_NORMAL_MAP"));
 }
 
+// #1461: a hot reload that changes only "parameters" gives the instance the new block, another program and the new bytes.
+BOOST_AUTO_TEST_CASE(AReloadThatChangesOnlyTheParameters_RebuildsTheInstanceWithTheNewBlock)
+{
+	const res::tag tag{ res::tag::memory, "t/reload_parameters.shader.desc" };
+	const auto write = [&](std::string_view parameters) {
+		write_file(tag, std::string(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag","parameters":)")
+			+ std::string(parameters) + "}");
+	};
+	write(R"([{"name":"glow","type":"float","default":0.5}])");
+	const auto desc = make_desc_with_shader(tag);
+	BOOST_REQUIRE(desc->shader.is_ready());
+
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	next_frame(cache);
+	const auto id = cache.acquire(desc, false, false);
+	const std::uint32_t before = cache.get(id).base.value;
+	BOOST_TEST(variants.resolve(cache.get(id).base).material.members.size() == 1u);
+	BOOST_TEST(cache.get(id).runtime.material_params.size() == 16u);
+
+	write(R"([{"name":"glow","type":"float","default":0.5},{"name":"tint","type":"vec4","default":[1,0,0,1]}])");
+	signal(tag);
+	next_frame(cache);
+	cache.acquire(desc, false, false);	// asks for the changed shader
+	test_util::pump(tasks);
+	next_frame(cache);
+	BOOST_CHECK(cache.acquire(desc, false, false) == id);
+	const rnd::material_block& block = variants.resolve(cache.get(id).base).material;
+	BOOST_REQUIRE_EQUAL(block.members.size(), 2u);
+	BOOST_TEST(block.members[1].name == "tint");
+	BOOST_TEST(cache.get(id).base.value != before);
+	const auto& bytes = cache.get(id).runtime.material_params;
+	BOOST_REQUIRE_EQUAL(bytes.size(), 32u);
+	float glow = 0.f;
+	glm::vec4 tint{ 0.f };
+	std::memcpy(&glow, bytes.data(), sizeof(glow));
+	std::memcpy(&tint, bytes.data() + 16, sizeof(tint));
+	BOOST_TEST(glow == 0.5f);
+	BOOST_TEST((tint == glm::vec4{ 1.f, 0.f, 0.f, 1.f }));
+}
+
 BOOST_AUTO_TEST_CASE(TheOldInstanceDrawsWhileTheChangedShaderLoads)
 {
 	const res::tag tag{ res::tag::memory, "t/reload_loading.shader.desc" };

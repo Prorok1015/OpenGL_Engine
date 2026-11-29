@@ -4,6 +4,7 @@
 #include <snk/driver_null/rnd_null_swapchain.h>
 #include <snk/driver_validation/rnd_validation_driver.h>
 #include "shader/rnd_shader_manager.h"
+#include "shader/rnd_shader_source_map.h"
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 #include <snk/render/shader/rnd_shader_includes.h>
 #include <snk/render/rnd_gpu_blocks.h>
@@ -448,32 +449,44 @@ BOOST_AUTO_TEST_CASE(TheMaterialIncludeIsTheDeclaredBlock)
 	BOOST_TEST(result.problems.empty());
 	const std::string& body = result.headers[0].body;
 	BOOST_TEST(body.find("uniform MaterialParams { vec4 albedo; float glow; };") != std::string::npos);
+	BOOST_TEST(body.find("#define SNK_PARAM_albedo 1") != std::string::npos);
+	BOOST_TEST(body.find("#define SNK_PARAM_glow 1") != std::string::npos);
 	BOOST_TEST(body.find("SNK_UBO") == std::string::npos);
 	BOOST_TEST(std::ranges::none_of(result.files, [](const res::tag& file) { return file.name() == "snk_material_params.glsl"; }));
 }
 
-// A program that declares no parameters gets an empty block: a warning at the line of the include, the program still loads.
-BOOST_AUTO_TEST_CASE(TheMaterialIncludeOfAProgramWithoutADeclaration_IsEmptyAndAWarningAtItsLine)
+// A program that declares no parameters gets the phong block, so the engine's phong library builds with any material, and a
+// warning at the line of the include.
+BOOST_AUTO_TEST_CASE(TheMaterialIncludeOfAProgramWithoutADeclaration_IsThePhongBlockAndAWarningAtItsLine)
 {
 	const auto vertex = put("undeclared.vert", "#version 450 core\n\n#include \"snk_material_params.glsl\"\nvoid main() {}\n");
 	const auto result = load(program_of(vertex, put("undeclared.frag", good_fragment)));
 	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
-	BOOST_TEST(result.headers[0].body.find("MaterialParams") == std::string::npos);
+	const std::string& body = result.headers[0].body;
+	BOOST_TEST(body.find("uniform MaterialParams { vec4 albedo; vec4 emissive; float shininess; float alpha_cutoff; };") != std::string::npos);
+	for (const char* name : { "albedo", "emissive", "shininess", "alpha_cutoff" }) {
+		BOOST_TEST(body.find(std::string{ "#define SNK_PARAM_" } + name + " 1") != std::string::npos);
+	}
 	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
 	BOOST_TEST(result.problems[0].code == "shader/params");
 	BOOST_TEST(result.problems[0].file == vertex);
 	BOOST_TEST(result.problems[0].line == 3);
+	BOOST_TEST(result.problems[0].message.find("declare \"parameters\"") != std::string::npos);
 }
 
-BOOST_AUTO_TEST_CASE(ADeclarationNoStageIncludes_IsAWarning)
+// The warning of a declaration no stage includes is about the .shader.desc that declared it.
+BOOST_AUTO_TEST_CASE(ADeclarationNoStageIncludes_IsAWarningOfItsDesc)
 {
 	const auto vertex = put("unused.vert", "#version 450 core\nvoid main() {}\n");
 	shader_config::constant_data cdata = program_of(vertex, put("unused.frag", good_fragment));
 	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
+	cdata.material.declared_in = res::tag::make("memory://t/unused.shader.desc");
 	const auto result = load(cdata);
 	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
 	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
 	BOOST_TEST(result.problems[0].code == "shader/params");
+	BOOST_TEST(result.problems[0].file == cdata.material.declared_in);
+	BOOST_TEST(result.problems[0].line == 0);
 	BOOST_TEST(result.problems[0].message.find("no stage includes") != std::string::npos);
 }
 
@@ -481,7 +494,7 @@ BOOST_AUTO_TEST_CASE(ADeclarationNoStageIncludes_IsAWarning)
 // names the issue removing that (#1507).
 BOOST_AUTO_TEST_CASE(AHandWrittenBlockWithoutADeclaration_IsAWarningAtItsLine)
 {
-	const auto fragment = put("hand.frag", "#version 450 core\nSNK_UBO(2, 0) uniform MaterialParams\n{ vec4 tint; };\nout vec4 c;\nvoid main() { c = tint; }\n");
+	const auto fragment = put("hand.frag", "#version 450 core\nSNK_UBO(2, 0) uniform\n\t MaterialParams\n{ vec4 tint; };\nout vec4 c;\nvoid main() { c = tint; }\n");
 	const auto result = load(program_of(put("hand.vert", "#version 450 core\nvoid main() {}\n"), fragment));
 	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
 	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
@@ -504,6 +517,46 @@ BOOST_AUTO_TEST_CASE(AFileNamedLikeTheMaterialInclude_IsNotRead)
 	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
 	BOOST_TEST(result.problems[0].file == shadowed);
 	BOOST_TEST(result.problems[0].code == "shader/params");
+}
+
+// The engine's name in another case or behind a backslash is the engine's too: a file system that ignores case would
+// otherwise read a real file for it.
+BOOST_AUTO_TEST_CASE(TheMaterialIncludeIsKnownInAnyCaseAndBehindABackslash)
+{
+	put("libs/SNK_Material_Params.glsl", "float should_not_appear;\n");
+	const auto vertex = put("cased.vert", "#version 450 core\n#include \"libs\\SNK_Material_Params.glsl\"\nvoid main() {}\n");
+	shader_config::constant_data cdata = program_of(vertex, put("cased.frag", good_fragment));
+	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
+	const auto result = load(cdata);
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_TEST(result.headers[0].body.find("should_not_appear") == std::string::npos);
+	BOOST_TEST(result.headers[0].body.find("float glow;") != std::string::npos);
+}
+
+// Included twice, through two files, the block is in the program once: both copies sit under one guard, so the compiler
+// keeps the first, and the include is one source of the numbering.
+BOOST_AUTO_TEST_CASE(TheMaterialIncludeTwiceIsOneBlock)
+{
+	put("twice_a.glsl", "#include \"snk_material_params.glsl\"\nfloat a() { return glow; }\n");
+	put("twice_b.glsl", "#include \"snk_material_params.glsl\"\nfloat b() { return glow; }\n");
+	const auto fragment = put("twice.frag", "#version 450 core\n#include \"twice_a.glsl\"\n#include \"twice_b.glsl\"\nout vec4 c;\nvoid main() { c = vec4(a() + b()); }\n");
+	shader_config::constant_data cdata = program_of(put("twice.vert", "#version 450 core\nvoid main() {}\n"), fragment);
+	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
+	const auto result = load(cdata);
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_TEST(result.problems.empty());
+	const std::string& body = result.headers[1].body;
+	const std::size_t first = body.find("uniform MaterialParams");
+	const std::size_t second = body.find("uniform MaterialParams", first + 1);
+	BOOST_REQUIRE(first != std::string::npos);
+	BOOST_REQUIRE(second != std::string::npos);
+	const auto guard_before = [&](std::size_t at) {
+		const std::size_t guard = body.rfind("#ifndef ", body.rfind("#define SNK_PARAM_glow", at));
+		return body.substr(guard, body.find('\n', guard) - guard);
+	};
+	BOOST_TEST(guard_before(first) == guard_before(second));
+	BOOST_REQUIRE(result.sources.size() == 2u);
+	BOOST_TEST(std::ranges::count(result.sources[1], material_params_source()) == 1);
 }
 
 // What the editor's define scan expands (expand_includes, no program) leaves the include empty and reads no file.

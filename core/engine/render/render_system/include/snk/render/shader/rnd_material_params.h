@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 #include <glm/glm.hpp>
+#include <snk/model_codec/res_tag.h>
 
 namespace rnd
 {
@@ -125,9 +126,12 @@ namespace rnd
 	{
 		std::vector<material_block_member> members;
 		std::uint32_t size = 0;
+		// The .shader.desc that declared it, for its warnings; not part of the block: two descs that declare the same
+		// parameters over the same stages share one program, whose warnings name the first.
+		res::tag declared_in;
 
 		bool empty() const noexcept { return members.empty(); }
-		bool operator==(const material_block&) const = default;
+		bool operator==(const material_block& other) const noexcept { return members == other.members && size == other.size; }
 	};
 
 	// The include the preprocessor fills from the declaration instead of reading a file: the name is the engine's, in any
@@ -138,9 +142,18 @@ namespace rnd
 	// are ignored.
 	SNK_API material_block layout_material_block(std::vector<material_block_member> members);
 
-	// The block as one line of GLSL (`SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; ... };` and a line break), so the
-	// lines after the include keep their numbers; empty for an empty block: GLSL has no empty uniform block.
+	// The phong block (phong_params): what #include "snk_material_params.glsl" gives a program that declares no parameters,
+	// and how the material compiler packs it, until #1507.
+	SNK_API material_block phong_material_block();
+
+	// The block as GLSL: a `#define SNK_PARAM_<name> 1` line per member, so a shared library can stand in for a member the
+	// block lacks (#ifndef), then `SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; ... };` on one line. The include is
+	// numbered as a file of its own, so the lines after it keep their numbers. Empty for an empty block: GLSL has no empty
+	// uniform block.
 	SNK_API std::string material_block_glsl(const material_block& block);
+
+	// The macro material_block_glsl defines for a member: SNK_PARAM_<name>.
+	inline constexpr std::string_view material_param_macro_prefix = "SNK_PARAM_";
 
 	// The schema pack_params takes for `block`; the names point into it.
 	SNK_API std::vector<param_decl> param_decls_of(const material_block& block);

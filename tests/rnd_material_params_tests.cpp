@@ -172,11 +172,7 @@ BOOST_AUTO_TEST_CASE(ADeclaredBlockIsLaidOutAsStd140Does)
 // The phong parameters laid out are the phong schema: material_params stays a view of the same bytes.
 BOOST_AUTO_TEST_CASE(ThePhongDeclarationIsThePhongSchema)
 {
-	std::vector<material_block_member> members;
-	for (const param_decl& decl : phong_params) {
-		members.push_back({ std::string{ decl.name }, decl.type, 0 });
-	}
-	const material_block block = layout_material_block(std::move(members));
+	const material_block block = phong_material_block();
 	BOOST_TEST(block.size == sizeof(material_params));
 	BOOST_REQUIRE(block.members.size() == std::size(phong_params));
 	for (std::size_t i = 0; i < block.members.size(); ++i) {
@@ -185,11 +181,13 @@ BOOST_AUTO_TEST_CASE(ThePhongDeclarationIsThePhongSchema)
 	}
 }
 
-// One line, so the lines after the include keep their numbers; nothing for an empty block (GLSL has no empty block).
-BOOST_AUTO_TEST_CASE(TheBlockIsOneLineOfGlsl)
+// A macro per member, so a library can stand in for a member the block lacks, then the block on one line; nothing for an
+// empty block (GLSL has no empty block).
+BOOST_AUTO_TEST_CASE(TheBlockIsAMacroPerMemberAndOneLineOfGlsl)
 {
 	const material_block block = layout_material_block({ { "albedo", param_type::vec4, 0 }, { "glow", param_type::f32, 0 } });
-	BOOST_TEST(material_block_glsl(block) == "SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; float glow; };\n");
+	BOOST_TEST(material_block_glsl(block) == "#define SNK_PARAM_albedo 1\n#define SNK_PARAM_glow 1\n"
+		"SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; float glow; };\n");
 	BOOST_TEST(material_block_glsl(material_block{}).empty());
 }
 

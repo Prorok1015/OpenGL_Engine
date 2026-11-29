@@ -86,6 +86,34 @@ static void add_macro_problems(std::string_view errors, const std::string& body,
 	}
 }
 
+static bool is_identifier_char(char c)
+{
+	return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+// Where `uniform MaterialParams` starts in a text without comments, however the two words are spaced or broken over lines.
+static std::size_t find_material_params_block(std::string_view text)
+{
+	constexpr std::string_view keyword = "uniform";
+	constexpr std::string_view block = "MaterialParams";
+	for (std::size_t at = text.find(keyword); at != std::string_view::npos; at = text.find(keyword, at + 1)) {
+		if (at > 0 && is_identifier_char(text[at - 1])) {
+			continue;
+		}
+		std::size_t name = at + keyword.size();
+		const std::size_t spaced = text.find_first_not_of(" \t\r\n\f\v", name);
+		if (spaced == name || spaced == std::string_view::npos) {
+			continue;
+		}
+		name = spaced;
+		const std::size_t end = name + block.size();
+		if (text.substr(name, block.size()) == block && (end == text.size() || !is_identifier_char(text[end]))) {
+			return at;
+		}
+	}
+	return std::string_view::npos;
+}
+
 // The issue that removes the packing of a hand-written MaterialParams block as the phong one.
 static constexpr std::string_view hand_written_block_issue = "#1507";
 
@@ -108,11 +136,13 @@ static void add_material_block_problems(const std::vector<rnd::mapped_includes>&
 			}
 			reported.emplace_back(site.file, site.line);
 			out.push_back(make_problem(site.file, site.line, std::string{ code },
-				std::format("the program declares no \"parameters\", so {} is empty", rnd::material_params_include)));
+				std::format("the program declares no \"parameters\", so {} gives the phong block (albedo, emissive, shininess, alpha_cutoff): "
+					"declare \"parameters\" in its .shader.desc", rnd::material_params_include)));
 		}
 	}
-	if (!cdata.material.empty() && !included && !tags.empty()) {
-		out.push_back(make_problem(tags.front(), 0, std::string{ code },
+	if (!cdata.material.empty() && !included) {
+		const res::tag& desc = cdata.material.declared_in.is_valid() ? cdata.material.declared_in : (tags.empty() ? res::tag::null : tags.front());
+		out.push_back(make_problem(desc, 0, std::string{ code },
 			std::format("the shader declares \"parameters\", but no stage includes \"{}\": the block is not in the program", rnd::material_params_include)));
 	}
 	if (!cdata.material.empty()) {
@@ -120,7 +150,7 @@ static void add_material_block_problems(const std::vector<rnd::mapped_includes>&
 	}
 	for (std::size_t index = 0; index < bodies.size(); ++index) {
 		const std::string text = rnd::blank_comments(bodies[index]);
-		const std::size_t at = text.find("uniform MaterialParams");
+		const std::size_t at = find_material_params_block(text);
 		if (at == std::string::npos) {
 			continue;
 		}
@@ -143,7 +173,8 @@ static void preprocess_shader_code(const std::vector<res::tag>& tags, std::vecto
 
 	std::string& problems = result.error;
 	result.sources.reserve(headers.size());
-	const std::string material_text = rnd::material_block_glsl(cdata.material);
+	// A program that declares nothing gets the phong block, so the engine's phong library builds with any material (#1461).
+	const std::string material_text = rnd::material_block_glsl(cdata.material.empty() ? rnd::phong_material_block() : cdata.material);
 	std::vector<rnd::mapped_includes> stages;
 	std::vector<std::string> bodies;
 	stages.reserve(headers.size());

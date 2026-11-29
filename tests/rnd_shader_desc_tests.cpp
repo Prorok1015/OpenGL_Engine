@@ -628,9 +628,9 @@ BOOST_AUTO_TEST_CASE(AParameterListSavesToTheBytesOfItsFile)
 	BOOST_TEST(!ser(program({})).contains("parameters"));
 }
 
-// What cannot be a member of the block is left out, with a warning at its pointer; a bad range is dropped, the
-// parameter stays.
-BOOST_AUTO_TEST_CASE(AParameterThatCannotBeAMember_IsAWarningAtItsPointer_AndIsLeftOut)
+// An entry with a problem is a warning at its pointer and is kept as written, so a save loses nothing the person wrote;
+// what cannot be a member of the block is no member of it.
+BOOST_AUTO_TEST_CASE(AParameterWithAProblem_IsAWarningAtItsPointer_AndIsKeptAsWritten)
 {
 	put("bad.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
 		"parameters":[
@@ -656,11 +656,72 @@ BOOST_AUTO_TEST_CASE(AParameterThatCannotBeAMember_IsAWarningAtItsPointer_AndIsL
 
 	const auto shader = load<rnd::shader_desc>(tag_of("bad.shader.desc"));
 	BOOST_REQUIRE(shader);
-	BOOST_REQUIRE_EQUAL(shader->parameters.size(), 2u);
-	BOOST_TEST(shader->parameters[0].name == "ok");
-	BOOST_TEST(shader->parameters[0].range.empty());
-	BOOST_TEST(shader->parameters[1].name == "far");
-	BOOST_TEST((shader->parameters[1].range == std::vector<float>{ 0.0f, 1.0f }));
+	BOOST_REQUIRE_EQUAL(shader->parameters.size(), 8u);
+	std::vector<std::string> usable;
+	for (const rnd::shader_parameter& parameter : shader->parameters) {
+		if (parameter.usable) usable.push_back(parameter.name);
+	}
+	BOOST_TEST((usable == std::vector<std::string>{ "ok", "far" }));
+	BOOST_TEST(shader->parameters[2].range.empty());
+	BOOST_TEST((shader->parameters[6].range == std::vector<float>{ 0.0f, 1.0f }));
+	const rnd::material_block block = shader->material();
+	BOOST_REQUIRE_EQUAL(block.members.size(), 2u);
+	BOOST_TEST(block.members[1].name == "far");
+
+	// Every entry here has a problem, so each goes back as it was read.
+	const json::value written = ser(*shader).at("parameters");
+	const json::value read = json::parse(R"([{"name":"2fast","type":"float"},{"name":"gl_Color","type":"float"},
+		{"name":"ok","type":"float","default":0.5,"range":[1,0]},{"name":"ok","type":"vec2"},{"name":"spin","type":"quat"},
+		{"name":"tint","type":"color","default":[1,1,1]},{"name":"far","type":"float","default":5,"range":[0,1],"unit":"m"},7])");
+	BOOST_REQUIRE(written.is_array());
+	BOOST_REQUIRE_EQUAL(written.as_array().size(), 8u);
+	for (std::size_t index = 0; index < 8; ++index) {
+		BOOST_TEST_CONTEXT(index) {
+			BOOST_TEST(json::serialize(written.as_array()[index]) == json::serialize(read.as_array()[index]));
+		}
+	}
+}
+
+// A member of MaterialParams is a global name of the program: a GLSL word, a built-in function, a name the engine's shaders
+// declare and the engine's prefix cannot be one; a number that is no finite float is no default and no range.
+BOOST_AUTO_TEST_CASE(AReservedNameOrANumberThatIsNoFloat_IsNoMember)
+{
+	put("reserved.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"parameters":[
+			{"name":"float","type":"float"},
+			{"name":"texture","type":"float"},
+			{"name":"sample","type":"float"},
+			{"name":"cameraPosition","type":"vec3"},
+			{"name":"SNK_glow","type":"float"},
+			{"name":"snk_glow","type":"float"},
+			{"name":"sampler2D","type":"float"},
+			{"name":"dmat3x4","type":"float"},
+			{"name":"huge","type":"float","default":1e39},
+			{"name":"wide","type":"float","default":0.5,"range":[0,1e39]},
+			{"name":"samplerCount","type":"float"},
+			{"name":"textured","type":"float"}
+		]})");
+	const auto items = diagnostics_of(tag_of("reserved.shader.desc"));
+	for (const char* pointer : { "/parameters/0/name", "/parameters/1/name", "/parameters/2/name", "/parameters/3/name",
+		"/parameters/4/name", "/parameters/5/name", "/parameters/6/name", "/parameters/7/name", "/parameters/8/default",
+		"/parameters/9/range" }) {
+		BOOST_TEST_CONTEXT(pointer) {
+			BOOST_TEST(at(items, pointer) != nullptr);
+		}
+	}
+	BOOST_TEST(at(items, "/parameters/1/name")->reason.find("built-in function") != std::string::npos);
+	BOOST_TEST(at(items, "/parameters/3/name")->reason.find("engine's shaders") != std::string::npos);
+	BOOST_TEST(at(items, "/parameters/4/name")->reason.find("snk_") != std::string::npos);
+	BOOST_TEST(at(items, "/parameters/10/name") == nullptr);
+
+	const auto shader = load<rnd::shader_desc>(tag_of("reserved.shader.desc"));
+	BOOST_REQUIRE(shader);
+	const rnd::material_block block = shader->material();
+	std::vector<std::string> members;
+	for (const rnd::material_block_member& member : block.members) members.push_back(member.name);
+	// "wide" keeps its default, its range is dropped; a sampler word is a type only with a dimension, Cube or Buffer after it.
+	BOOST_TEST((members == std::vector<std::string>{ "wide", "samplerCount", "textured" }));
+	BOOST_TEST(shader->parameters[9].range.empty());
 }
 
 // The block of the declaration is in the program's key: the same stages with other parameters are another program.
@@ -684,6 +745,11 @@ BOOST_AUTO_TEST_CASE(TheDeclaredBlockIsPartOfTheProgram)
 	rnd::shader_desc renamed = declared;
 	renamed.parameters[1].name = "pulse";
 	BOOST_TEST(renamed.config().cdata.variant_hash() != with.variant_hash());
+
+	// The desc that declared it names the block's warnings, but is not part of the program.
+	rnd::material_block elsewhere = with.material;
+	elsewhere.declared_in = res::tag::make("shaders/other.shader.desc");
+	BOOST_TEST((elsewhere == with.material));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

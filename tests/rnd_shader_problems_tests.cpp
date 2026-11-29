@@ -541,6 +541,30 @@ BOOST_AUTO_TEST_CASE(AFailedRebuildKeepsTheProgramAndReportsAndAFixClearsTheProb
 	BOOST_TEST(shaders.problems_generation() > broken);
 }
 
+// #1461: a variant no pass asks for keeps no problems (a material moved to other parameters leaves its old variant
+// behind); asked for again, it is built again and reports again.
+BOOST_AUTO_TEST_CASE(TheProblemsOfAVariantNobodyAsksForGoAndComeBackWithIt)
+{
+	driver::null::driver drv;
+	ShaderManager shaders(&drv, *env.rs);
+	const auto vertex = put("unused_variant.vert", "#version 450 core\n#include \"unused_variant_lib.glsl\"\nvoid main() {}\n");
+	const auto variant = shaders.variants().intern(program_of(vertex, put("unused_variant.frag", good_fragment)));
+	BOOST_TEST(shaders.program(variant) == nullptr);
+	BOOST_REQUIRE_EQUAL(shaders.problems().size(), 1u);
+
+	for (std::uint64_t frame = 0; frame < ShaderManager::unused_frames; ++frame) {
+		shaders.begin_frame();
+	}
+	BOOST_TEST(shaders.problems().size() == 1u);	// a viewport may skip that many frames
+	const std::uint64_t kept = shaders.problems_generation();
+	shaders.begin_frame();
+	BOOST_TEST(shaders.problems().empty());
+	BOOST_TEST(shaders.problems_generation() > kept);
+
+	BOOST_TEST(shaders.program(variant) == nullptr);
+	BOOST_TEST(shaders.problems().size() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(APreprocessingErrorReachesTheManagerAndAFixClearsIt)
 {
 	driver::null::driver drv;
