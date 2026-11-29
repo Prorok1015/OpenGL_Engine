@@ -76,6 +76,9 @@ struct scn::bound_timeline
 		bool base_checked = false;
 		bool from_base = false;
 		std::array<float, 4> base{};
+		// The track of the clip left that writes the field too (its index there): while it writes, the field blends from
+		// it; once it parks or goes off, the field takes its start value then.
+		std::size_t base_partner = std::numeric_limits<std::size_t>::max();
 		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
 		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
@@ -811,6 +814,9 @@ namespace
 			const entt::entity before = state.entity;
 			forget_place(state);
 			state.entity = entity;
+			// Another node: a transition's start value is taken again from it.
+			state.base_checked = false;
+			state.from_base = false;
 			// A preview's values on the node the track left go back now, once no other track of the timeline writes it.
 			const bool still_written = std::ranges::any_of(bound.tracks, [before](const track_state& other) { return other.entity == before; });
 			if (before != entt::null && !bound.held.empty() && !still_written) {
@@ -1066,22 +1072,28 @@ namespace
 		return out;
 	}
 
-	// The track writes what `against` writes too: the same node and channel, or bytes of the same component.
-	bool written_by(const scn::bound_timeline& against, const track_state& state, const scn::timeline_track& track)
+	bool writes_now(const track_state& other)
+	{
+		return !other.disabled && !other.parked && other.entity != entt::null;
+	}
+
+	// The track of `against` that writes what this track writes too (the same node and channel, or bytes of the same
+	// component), or max.
+	std::size_t written_by(const scn::bound_timeline& against, const track_state& state, const scn::timeline_track& track)
 	{
 		for (std::size_t i = 0; i < against.tracks.size(); ++i) {
 			const track_state& other = against.tracks[i];
-			if (other.disabled || other.entity == entt::null || other.entity != state.entity || other.trs != state.trs) {
+			if (!writes_now(other) || other.entity != state.entity || other.trs != state.trs) {
 				continue;
 			}
 			if (state.trs ? other.trs_bit == state.trs_bit
 					: other.entry && state.entry && other.entry->id == state.entry->id && !other.leaf && against.timeline
 						&& i < against.timeline->tracks.size() && other.offset < state.offset + field_bytes(track.type)
 						&& state.offset < other.offset + field_bytes(against.timeline->tracks[i].type)) {
-				return true;
+				return i;
 			}
 		}
-		return false;
+		return std::numeric_limits<std::size_t>::max();
 	}
 
 	// Where a weighted write starts: the field's value at the start of the transition when it has one (read now, on the
@@ -1091,7 +1103,16 @@ namespace
 	{
 		if (bound.bases_on && !state.base_checked) {
 			state.base_checked = true;
-			if (!bound.bases_against || !written_by(*bound.bases_against, state, track)) {
+			state.base_partner = bound.bases_against ? written_by(*bound.bases_against, state, track) : std::numeric_limits<std::size_t>::max();
+			state.from_base = state.base_partner == std::numeric_limits<std::size_t>::max();
+			if (state.from_base) {
+				state.base = field_now(reg, state, track, address);
+			}
+		} else if (bound.bases_on && !state.from_base && bound.bases_against) {
+			// The clip left stopped writing the field (its track parked or went off): what it left there is the start.
+			const auto& partners = bound.bases_against->tracks;
+			if (state.base_partner >= partners.size() || !writes_now(partners[state.base_partner])
+				|| partners[state.base_partner].entity != state.entity) {
 				state.base = field_now(reg, state, track, address);
 				state.from_base = true;
 			}
@@ -1433,6 +1454,8 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	return true;
 }
 
+// A rebind (a reloaded clip, a catalog change) builds the tracks afresh: each takes its start value again from what its
+// field holds then, so a clip reloaded in the middle of a blend may jump once; accepted.
 void scn::detail::begin_blend_bases(bound_timeline& incoming, std::shared_ptr<const bound_timeline> against)
 {
 	incoming.bases_on = true;

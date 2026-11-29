@@ -91,6 +91,8 @@ struct scn::timeline_player_runtime
 		bool requested = false;
 		// When it was asked for, against the tweens' starts.
 		std::uint64_t started = 0;
+		// seek_timeline called meanwhile: the new clip starts there.
+		std::optional<double> seek{};
 	};
 
 	// A blend whose clip did not load: the transition was given up (the Problems source "anim").
@@ -101,6 +103,9 @@ struct scn::timeline_player_runtime
 	};
 
 	std::optional<pending_clip> pending{};
+	// The clip reached its end by itself (`playing` went false there), not by stop_timeline or a hand on `playing`: a
+	// transition and a blend still loading go on.
+	bool ended = false;
 	std::optional<transition_problem> transition_error{};
 	// The transition the clip that plays is in, with the clip it leaves (none: it interrupted another transition and
 	// blends from the values that one left).
@@ -437,11 +442,12 @@ namespace
 			against = current.bound;
 			runtime.outgoing = std::move(current);
 		}
+		// The pause the player is in stays; a seek asked while the clip loaded is where it starts.
 		player.clip = next.clip;
 		player.speed = next.speed;
-		player.time = 0.0;
+		player.time = next.seek.value_or(0.0);
 		player.playing = true;
-		player.paused = false;
+		runtime.ended = false;
 		runtime.loaded_clip = next.clip;
 		runtime.requested = true;
 		runtime.handle = std::move(next.handle);
@@ -454,7 +460,7 @@ namespace
 		runtime.errors_fingerprint = 0;
 		runtime.warned_passes = false;
 		runtime.fresh = true;
-		runtime.start_at_end = next.speed < 0.0f;
+		runtime.start_at_end = next.speed < 0.0f && !next.seek;
 		runtime.clip_started = next.started;
 		runtime.blending = true;
 		runtime.blend = next.blend;
@@ -477,7 +483,8 @@ namespace
 		if (frame.editing) {
 			// Edit (EPIC-83 section 9.1): only a preview writes, while it plays, is paused or was scrubbed. Anything else that
 			// wrote (a preview that ended, a player that played before the world went back to Edit) is released.
-			const bool held = player.preview && (player.playing || scrub || (player.runtime && (player.runtime->scrubbed || player.runtime->blending)));
+			const bool held = player.preview && (player.playing || scrub
+				|| (player.runtime && (player.runtime->scrubbed || player.runtime->blending || player.runtime->pending)));
 			if (!held) {
 				if (player.runtime && (player.runtime->writing || player.runtime->previewing)) {
 					release_targets(reg, world, entity, *player.runtime);
@@ -485,9 +492,16 @@ namespace
 				return;
 			}
 		}
-		// A transition goes on its own clock while the new clip holds its end: only a pause stops it.
+		// `playing` set false by hand during a transition (not by the clip's end) stops it like stop_timeline.
+		if (player.runtime && !player.playing && !player.runtime->ended && (player.runtime->blending || player.runtime->pending)) {
+			player.runtime->pending.reset();
+			end_transition(reg, world, entity, *player.runtime, true);
+		}
+		// A transition goes on its own clock while the new clip holds its end, and a blend still loading is asked about
+		// while the old clip holds its end: only a pause stops them (a seek asked while it loads still hands over).
 		const bool transition = player.runtime && player.runtime->blending && !player.paused;
-		if (!moving && !scrub && !transition) {
+		const bool waiting = player.runtime && player.runtime->pending && (!player.paused || player.runtime->pending->seek);
+		if (!moving && !scrub && !transition && !waiting) {
 			return;
 		}
 		scn::timeline_player_runtime& runtime = runtime_of(player);
@@ -620,6 +634,7 @@ namespace
 		}
 		if (finished) {
 			player.playing = false;
+			runtime.ended = true;
 			if (!frame.editing && !frame.paused) {
 				out.finished.push_back({ entity, player.clip });
 			}
@@ -868,6 +883,7 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	player.playing = true;
 	player.paused = false;
 	timeline_player_runtime& runtime = runtime_of(player);
+	runtime.ended = false;
 	runtime.clip_started = ++runtime.starts;
 	runtime.fresh = true;
 	runtime.scrub = false;
@@ -950,6 +966,7 @@ bool scn::resume_timeline(entt::registry& reg, entt::entity entity)
 	player->paused = false;
 	// A play backwards not yet started still starts at the end on its first frame.
 	runtime_of(*player).fresh = false;
+	player->runtime->ended = false;
 	return true;
 }
 
@@ -959,6 +976,11 @@ bool scn::seek_timeline(entt::registry& reg, entt::entity entity, double time)
 	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
 	if (!player || !std::isfinite(time)) {
 		return false;
+	}
+	// A blend still loading: the new clip starts there; the clip that plays goes on.
+	if (player->runtime && player->runtime->pending) {
+		player->runtime->pending->seek = time;
+		return true;
 	}
 	player->time = time;
 	timeline_player_runtime& runtime = runtime_of(*player);
@@ -975,6 +997,11 @@ bool scn::set_timeline_speed(entt::registry& reg, entt::entity entity, float spe
 	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
 	if (!player || !std::isfinite(speed)) {
 		return false;
+	}
+	// A blend still loading: the new clip plays at it; the clip that plays keeps its speed.
+	if (player->runtime && player->runtime->pending) {
+		player->runtime->pending->speed = speed;
+		return true;
 	}
 	player->speed = speed;
 	return true;

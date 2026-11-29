@@ -1622,4 +1622,169 @@ BOOST_AUTO_TEST_CASE(ATransition_IsTheSameHoweverTheFramesAreCut_WithANodeSpawne
 	BOOST_TEST(coarse[4] == 7.0f + (10.0f * t - 7.0f) * weight, boost::test_tools::tolerance(1e-3f));
 }
 
+BOOST_AUTO_TEST_CASE(ABlendWhoseClipLoadsLate_StartsTheFrameItIsLoaded)
+{
+	put_transition_clips(*this);
+	put("late_high.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0], "values": [10.0] } ] })");
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc")));
+	step(0.1f);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("late_high.anim.desc"), 1.0f, 0.5f));
+	for (int i = 0; i < 50 && !(reg.get<scn::timeline_player>(card).clip == tag_of("late_high.anim.desc")); ++i) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("late_high.anim.desc"), 1.0f, 0.5f));
+		step(0.01f);
+		pump();
+	}
+	BOOST_REQUIRE((reg.get<scn::timeline_player>(card).clip == tag_of("late_high.anim.desc")));
+	step(0.5f);
+	BOOST_TEST(reg.get<gauge>(card).value == 10.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AClipThatEndsBeforeItsBlendLoads_StillHandsOver_OrReportsTheLoadError)
+{
+	put_transition_clips(*this);
+	put("late_zero.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0], "values": [0.0] } ] })");
+	const entt::entity loads = node(reg, { 1 });
+	const entt::entity fails = node(reg, { 2 });
+	for (const entt::entity card : { loads, fails }) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("short.anim.desc")));
+	}
+	step(0.1f);
+	BOOST_REQUIRE(scn::play_timeline(reg, loads, tag_of("late_zero.anim.desc"), 1.0f, 0.5f));
+	BOOST_REQUIRE(scn::play_timeline(reg, fails, tag_of("no_such.anim.desc"), 1.0f, 0.5f));
+	step(0.15f);
+	BOOST_REQUIRE(!reg.get<scn::timeline_player>(loads).playing);
+	bool reported = false;
+	for (int i = 0; i < 50 && (!reported || !(reg.get<scn::timeline_player>(loads).clip == tag_of("late_zero.anim.desc"))); ++i) {
+		pump();
+		step(0.0f);
+		for (const auto& problem : scn::timeline_player_problems(reg)) {
+			reported = reported || (problem.entity == fails && problem.clip == tag_of("no_such.anim.desc"));
+		}
+	}
+	BOOST_TEST(reported);
+	BOOST_REQUIRE((reg.get<scn::timeline_player>(loads).clip == tag_of("late_zero.anim.desc")));
+	BOOST_TEST(reg.get<scn::timeline_player>(loads).playing);
+	step(0.25f);
+	BOOST_TEST(reg.get<gauge>(loads).value == 5.0f, boost::test_tools::tolerance(1e-4f));
+	step(0.25f);
+	BOOST_TEST(reg.get<gauge>(loads).value == 0.0f);
+	BOOST_TEST(reg.get<gauge>(fails).value == 10.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ASeekAndASpeedWhileTheBlendLoads_AreTheNewClips_AndAPauseStays)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc")));
+	step(0.1f);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc"), 1.0f, 0.5f));
+	BOOST_REQUIRE(scn::set_timeline_speed(reg, card, 2.0f));
+	BOOST_REQUIRE(scn::pause_timeline(reg, card));
+	BOOST_REQUIRE(scn::seek_timeline(reg, card, 0.4));
+	BOOST_REQUIRE(reg.get<scn::timeline_player>(card).time == 0.1);
+	step(0.1f);
+	const scn::timeline_player& player = reg.get<scn::timeline_player>(card);
+	BOOST_TEST((player.clip == tag_of("rise.anim.desc")));
+	BOOST_TEST(player.paused);
+	BOOST_TEST(player.time == 0.4);
+	BOOST_TEST(player.speed == 2.0f);
+	BOOST_REQUIRE(scn::resume_timeline(reg, card));
+	step(0.25f);
+	BOOST_TEST(reg.get<gauge>(card).value == 0.5f * 20.0f + 0.5f * 9.0f, boost::test_tools::tolerance(1e-4f));
+}
+
+BOOST_AUTO_TEST_CASE(PlayingSetFalseByHandDuringABlend_LetsTheOldClipGo)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	reg.emplace<player_test::flag>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("flat.anim.desc")));
+	step(0.1f);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("high.anim.desc"), 1.0f, 1.0f));
+	step(0.25f);
+	reg.get<scn::timeline_player>(card).playing = false;
+	step(0.25f);
+	const float level = reg.get<player_test::flag>(card).level;
+	const float value = reg.get<gauge>(card).value;
+	step(0.25f);
+	BOOST_TEST(reg.get<player_test::flag>(card).level == level);
+	BOOST_TEST(reg.get<gauge>(card).value == value);
+}
+
+// Pins an accepted behaviour: after a blend that interrupts another in a preview, a step field the new clip has not yet
+// written (before the middle) goes back to its kept value, and the new clip writes it from the middle on.
+BOOST_AUTO_TEST_CASE(InAPreview_AStepFieldOfAnInterruptingBlend_GoesBackUntilTheMiddle)
+{
+	put_transition_clips(*this);
+	put("on_low.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.flag", "path": "/on", "type": "bool", "times": [0.0], "values": [1.0] },
+			{ "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0], "values": [0.0] } ] })");
+	put("on_top.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.flag", "path": "/on", "type": "bool", "times": [0.0], "values": [1.0] },
+			{ "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0], "values": [20.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("on_low.anim.desc")));
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("on_top.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	reg.emplace<player_test::flag>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("on_low.anim.desc")));
+	reg.get<scn::timeline_player>(card).preview = true;
+	step(0.1f, true);
+	BOOST_REQUIRE(reg.get<player_test::flag>(card).on);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("high.anim.desc"), 1.0f, 1.0f));
+	step(0.1f, true);
+	BOOST_REQUIRE(reg.get<player_test::flag>(card).on);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("on_top.anim.desc"), 1.0f, 1.0f));
+	step(0.1f, true);
+	BOOST_TEST(!reg.get<player_test::flag>(card).on);
+	step(0.5f, true);
+	BOOST_TEST(reg.get<player_test::flag>(card).on);
+}
+
+BOOST_AUTO_TEST_CASE(InTheWorldsPause_AScaledBlendHolds_AnUnscaledOneGoesOn)
+{
+	put_transition_clips(*this);
+	const entt::entity scaled = node(reg, { 1 });
+	const entt::entity unscaled = node(reg, { 2 });
+	for (const entt::entity card : { scaled, unscaled }) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("flat.anim.desc")));
+	}
+	reg.get<scn::timeline_player>(unscaled).unscaled = true;
+	step(0.1f);
+	for (const entt::entity card : { scaled, unscaled }) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("high.anim.desc"), 1.0f, 1.0f));
+	}
+	step(0.1f);
+	BOOST_REQUIRE(std::fabs(reg.get<gauge>(scaled).value - 1.0f) < 1e-4f);
+	paused_step(0.25f);
+	BOOST_TEST(reg.get<gauge>(scaled).value == 1.0f, boost::test_tools::tolerance(1e-4f));
+	BOOST_TEST(reg.get<gauge>(unscaled).value == 3.5f, boost::test_tools::tolerance(1e-4f));
+}
+
+BOOST_AUTO_TEST_CASE(APlayerRemovedOrItsEntityDestroyedDuringABlend_LeavesNothingBehind)
+{
+	put_transition_clips(*this);
+	const entt::entity removed = node(reg, { 1 });
+	const entt::entity destroyed = node(reg, { 2 });
+	for (const entt::entity card : { removed, destroyed }) {
+		reg.get<gauge>(card).value = 3.0f;
+		reg.emplace<player_test::flag>(card).level = 1.0f;
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("flat.anim.desc")));
+		reg.get<scn::timeline_player>(card).preview = true;
+	}
+	step(0.1f, true);
+	for (const entt::entity card : { removed, destroyed }) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("high.anim.desc"), 1.0f, 1.0f));
+	}
+	step(0.25f, true);
+	reg.remove<scn::timeline_player>(removed);
+	reg.destroy(destroyed);
+	BOOST_TEST(reg.get<gauge>(removed).value == 3.0f);
+	BOOST_TEST(reg.get<player_test::flag>(removed).level == 1.0f);
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(removed).value == 3.0f);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
