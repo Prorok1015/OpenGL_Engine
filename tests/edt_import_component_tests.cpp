@@ -543,9 +543,9 @@ struct reimport_fixture : import_component_fixture
 		fs::create_directories(engine_res);
 		fs::create_directories(project_res);
 		rs().unregistrate_resolver(res::tag::default_protocol());
-		rs().registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(),
-			std::vector<fs::path>{ engine_res, project_res }, res::mount_access::read_write,
-			res::write_policy::allow_all());
+		// A mount, not a bare resolver: the import asks the mount's roots for the project's top layer.
+		BOOST_REQUIRE(rs().add_mount(res::mount{ res::tag::default_protocol(), { engine_res, project_res },
+			res::mount_access::read_write }));
 		prefab_text = R"({"__type":"prefab_desc","v":2})";
 		extra_files = { { ".mat.desc", R"({"__type":"material_desc","v":2})" } };
 	}
