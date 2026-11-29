@@ -114,8 +114,8 @@ namespace {
 			std::string problem;
 			if (!fit(now, m_rules, problem)) {
 				now = std::move(before);
-			}
-			if (!problem.empty()) {
+				cfg::refuse_value(m_name, problem);
+			} else if (!problem.empty()) {
 				cfg::warn_wrong_kind(m_name, problem);
 			}
 		}

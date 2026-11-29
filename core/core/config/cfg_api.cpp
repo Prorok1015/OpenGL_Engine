@@ -5,6 +5,7 @@
 #include <map>
 #include <cstddef>
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include <unordered_set>
 #include <snk/common/engine_assert.h>
@@ -56,14 +57,43 @@ namespace cfg {
 			std::filesystem::path location;
 			std::optional<std::vector<std::string>> list;
 		};
+		static constexpr cfg::value_layer k_bottom_up[] = { cfg::value_layer::project, cfg::value_layer::user,
+			cfg::value_layer::cli };
+		static constexpr cfg::value_layer k_top_down[] = { cfg::value_layer::cli, cfg::value_layer::user,
+			cfg::value_layer::project };
+
 		struct layered_name {
 			std::optional<layer_entry> project, user, cli;
 			// The project value was read from a config file (not set through set_layer_value): a file read again owns it.
 			bool project_from_file = false;
+			// The text of the layer was not taken by a variable of the name when it was last applied
+			// (cfg::refuse_value). A text not applied yet is not refused: that is known once a variable has it.
+			bool refused[3] = { false, false, false };
 
-			// What wins today: the highest layer that holds a value.
-			const std::optional<layer_entry>& effective() const { return cli ? cli : user ? user : project; }
+			// What wins: the highest layer whose text was not refused. A refused text leaves the value of the layer
+			// below, so a change below it shows (#1531).
+			const std::optional<layer_entry>& winning() const
+			{
+				for (const cfg::value_layer layer : k_top_down) {
+					const std::optional<layer_entry>& entry = at(layer);
+					if (entry && !refused[index(layer)]) {
+						return entry;
+					}
+				}
+				return none();
+			}
 
+			static std::size_t index(cfg::value_layer layer) { return static_cast<std::size_t>(layer); }
+			static const std::optional<layer_entry>& none()
+			{
+				static const std::optional<layer_entry> empty;
+				return empty;
+			}
+
+			const std::optional<layer_entry>& at(cfg::value_layer layer) const
+			{
+				return layer == cfg::value_layer::project ? project : layer == cfg::value_layer::user ? user : cli;
+			}
 			std::optional<layer_entry>& at(cfg::value_layer layer)
 			{
 				return layer == cfg::value_layer::project ? project : layer == cfg::value_layer::user ? user : cli;
@@ -101,12 +131,27 @@ namespace cfg {
 		static void apply_entry(std::string_view name, cfg::variable_base& var, const layer_entry& entry, bool from_command_line,
 			bool from_player = false);
 
-		void apply_layers(std::string_view name, cfg::variable_base& var, const layered_name& named)
+		// Marks the layer refused when a variable does not take its text (refuse_value during apply_entry).
+		void apply_layers(std::string_view name, cfg::variable_base& var, layered_name& named)
 		{
-			for (const auto* entry : { &named.project, &named.user, &named.cli }) {
-				if (entry->has_value()) {
-					apply_entry(name, var, **entry, entry == &named.cli, entry == &named.user);
+			for (const cfg::value_layer layer : k_bottom_up) {
+				const std::optional<layer_entry>& entry = named.at(layer);
+				if (!entry.has_value()) {
+					continue;
 				}
+				applying = &named;
+				applying_name = name;
+				applying_layer = layer;
+				apply_entry(name, var, *entry, layer == cfg::value_layer::cli, layer == cfg::value_layer::user);
+				applying = nullptr;
+			}
+		}
+
+		void mark_refused(std::string_view name)
+		{
+			require_main_thread();
+			if (applying && name == applying_name) {
+				applying->refused[layered_name::index(applying_layer)] = true;
 			}
 		}
 
@@ -119,6 +164,7 @@ namespace cfg {
 				return;
 			}
 			replaying = true;
+			std::fill(std::begin(named->second.refused), std::end(named->second.refused), false);
 			for (auto* var : vars->second) {
 				var->reset_to_default();
 				apply_layers(name, *var, named->second);
@@ -149,13 +195,20 @@ namespace cfg {
 			if (layer == cfg::value_layer::project) {
 				named.project_from_file = from_file;
 			}
-			const std::optional<layer_entry> before = named.effective();
-			if (layer == cfg::value_layer::user && !(named.user && named.user->text == entry.text && named.user->list == entry.list)) {
+			const std::optional<layer_entry> before = named.winning();
+			// The same text again keeps what is known of it: a refused one stays refused.
+			const bool changed = !same(named.at(layer), entry);
+			// One variable of the name refusing the text does not mean all did: another one may hold it.
+			const bool was_refused = named.refused[layered_name::index(layer)];
+			if (changed) {
+				named.refused[layered_name::index(layer)] = false;
+			}
+			if (layer == cfg::value_layer::user && changed) {
 				++user_revision;
 				user_changes[name] = entry.text;
 			}
 			named.at(layer) = std::move(entry);
-			if (!same(before, named.effective())) {
+			if (!same(before, named.winning()) || (changed && was_refused)) {
 				reapply(name);
 			}
 		}
@@ -166,13 +219,15 @@ namespace cfg {
 			if (found == layers.end() || !found->second.at(layer)) {
 				return;
 			}
-			const std::optional<layer_entry> before = found->second.effective();
+			const std::optional<layer_entry> before = found->second.winning();
+			const bool was_refused = found->second.refused[layered_name::index(layer)];
 			if (layer == cfg::value_layer::user) {
 				++user_revision;
 				user_changes[name] = std::nullopt;
 			}
 			found->second.at(layer).reset();
-			if (!same(before, found->second.effective())) {
+			found->second.refused[layered_name::index(layer)] = false;
+			if (!same(before, found->second.winning()) || was_refused) {
 				reapply(name);
 			}
 		}
@@ -225,6 +280,10 @@ namespace cfg {
 		std::optional<std::thread::id> main_thread;
 		// While a layer is applied again, a text a variable does not take is warned about once, not at every application.
 		bool replaying = false;
+		// The layer apply_layers is putting on a variable now: what refuse_value marks.
+		layered_name* applying = nullptr;
+		std::string_view applying_name;
+		cfg::value_layer applying_layer = cfg::value_layer::project;
 		std::unordered_set<std::string> warned;
 		std::unordered_set<std::string> stale_project;
 		std::size_t wrong_kind_logged = 0;
@@ -255,16 +314,18 @@ namespace cfg {
 		bool from_player)
 	{
 		if (from_player && (var.is_list() || var.is_path())) {
-			cfg::warn_wrong_kind(name, "the player's file cannot set a path or a list");
+			cfg::refuse_value(name, "the player's file cannot set a path or a list");
 			return;
 		}
 		if (entry.list) {
 			if (!var.update_list(*entry.list)) {
-				cfg::warn_wrong_kind(name, "a list was given but the variable is not a list");
+				cfg::refuse_value(name, "a list was given but the variable is not a list");
 			}
 		} else if (var.is_list() && from_command_line) {
 			if (const auto values = parse_list_argument(name, entry.text)) {
 				var.update_list(*values);
+			} else {
+				instance().mark_refused(name);
 			}
 		} else {
 			var.update(entry.location, entry.text);
@@ -778,6 +839,12 @@ void cfg::warn_wrong_kind(std::string_view name, std::string_view problem)
 	egLOG_WARN("config", "'{}': {}; the value is ignored", name, problem);
 }
 
+void cfg::refuse_value(std::string_view name, std::string_view problem)
+{
+	cfg::config_manager::instance().mark_refused(name);
+	warn_wrong_kind(name, problem);
+}
+
 std::size_t cfg::wrong_kind_warnings_for_tests()
 {
 	return cfg::config_manager::instance().wrong_kind_logged;
@@ -1005,7 +1072,14 @@ void cfg::reset_layers_for_tests()
 
 void cfg::unregistrate_variable(std::string_view name, variable_base* var)
 {
-	cfg::remove_registration(cfg::config_manager::instance().registered_variables, name, var);
+	auto& manager = cfg::config_manager::instance();
+	cfg::remove_registration(manager.registered_variables, name, var);
+	// What the variables that are gone refused says nothing of the next ones (another type may take the text).
+	if (!manager.registered_variables.contains(std::string{ name })) {
+		if (const auto named = manager.layers.find(std::string{ name }); named != manager.layers.end()) {
+			std::fill(std::begin(named->second.refused), std::end(named->second.refused), false);
+		}
+	}
 }
 
 void cfg::registrate_prefix(std::string_view prefix, variable_map* var)

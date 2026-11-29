@@ -198,6 +198,31 @@ BOOST_AUTO_TEST_CASE(AProjectFileReadAgain_AnnouncesWhatItChanged)
 	BOOST_TEST(frame().empty());
 }
 
+BOOST_AUTO_TEST_CASE(ARefusedPlayerText_OverAProjectReload_StillGivesOneEvent)
+{
+	bind();
+	const char* const options[] = { "low", "high" };
+	gs::setting_meta meta;
+	meta.options = options;
+	meta.option_count = 2;
+	const gs::setting_text quality = settings.declare_text("quality", "low", meta);
+	cfg::set_layer_value(cfg::value_layer::user, "game/quality", "ultra");
+	char value[16] = {};
+	settings.copy_text(quality, value, sizeof(value));
+	BOOST_TEST(std::string{ value } == "low");
+	BOOST_TEST(settings.generation() == 0u);
+	BOOST_TEST(frame().empty());
+
+	BOOST_TEST(cfg::load_config_text("game:\n  quality: high\n", std::filesystem::path{}));
+	settings.copy_text(quality, value, sizeof(value));
+	BOOST_TEST(std::string{ value } == "high");
+	BOOST_TEST(settings.generation() == 1u);
+	BOOST_TEST((frame() == names({ "play/w:quality" })));
+
+	BOOST_TEST(cfg::load_config_text("game:\n  quality: high\n", std::filesystem::path{}));
+	BOOST_TEST(frame().empty());
+}
+
 BOOST_AUTO_TEST_CASE(ASettingTheCommandLineHolds_IsNeverAnnounced)
 {
 	bind();

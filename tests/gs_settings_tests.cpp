@@ -2,6 +2,7 @@
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_settings.h>
+#include "test_temp_dir.hpp"
 #include <filesystem>
 #include <format>
 #include <limits>
@@ -284,6 +285,59 @@ BOOST_AUTO_TEST_CASE(ADifferentStepIsAnotherDeclaration_TheFirstStays)
 	const gs::setting_int a = settings.declare_int("stepped", 1, first);
 	const gs::setting_int b = settings.declare_int("stepped", 1, second);
 	BOOST_TEST(a.id == b.id);
+}
+
+// #1531: a player's text the setting refuses leaves the project's value, and a project file read again shows; a
+// clamped one is taken, so it still hides the project.
+BOOST_AUTO_TEST_CASE(ARefusedPlayerText_LetsAProjectFileReadAgainShow_AClampedOneDoesNot)
+{
+	test_util::temp_dir dir{ "gs_settings_refused_user" };
+	const auto file = dir.write("config.yaml", "game:\n  masked: 40\n  clamped: 40\n");
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/masked", "abc"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/clamped", "500"));
+
+	gs::game_settings settings;
+	gs::setting_meta range;
+	range.min = 0.0;
+	range.max = 100.0;
+	const gs::setting_int masked = settings.declare_int("masked", 10, range);
+	const gs::setting_int clamped = settings.declare_int("clamped", 10, range);
+	BOOST_TEST(masked.get() == 40);
+	BOOST_TEST(clamped.get() == 100);
+
+	dir.write("config.yaml", "game:\n  masked: 60\n  clamped: 60\n");
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(masked.get() == 60);
+	BOOST_TEST(clamped.get() == 100);
+}
+
+BOOST_AUTO_TEST_CASE(ATextOutsideTheOptions_AndANaN_AreRefused_AndLeaveTheProjectsValue)
+{
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_mode", "high"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_mode", "ultra"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_gain", "0.25"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_gain", "nan"));
+
+	gs::game_settings settings;
+	const char* choices[] = { "low", "high" };
+	gs::setting_meta options;
+	options.options = choices;
+	options.option_count = 2;
+	const gs::setting_text mode = settings.declare_text("refused_mode", "low", options);
+	const gs::setting_float gain = settings.declare_float("refused_gain", 0.5f);
+	const auto text_of = [&] {
+		char buffer[16] = {};
+		settings.copy_text(mode, buffer, sizeof(buffer));
+		return std::string(buffer);
+	};
+	BOOST_TEST(text_of() == "high");
+	BOOST_TEST(gain.get() == 0.25f);
+
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_mode", "low"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_gain", "0.75"));
+	BOOST_TEST(text_of() == "low");
+	BOOST_TEST(gain.get() == 0.75f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

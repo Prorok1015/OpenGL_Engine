@@ -2,6 +2,7 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/scene/scn_component_schema.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
@@ -145,4 +146,5 @@ void scn::detail::register_animation_components(component_catalog& catalog)
 	add_engine_component<animated_node_component>(catalog, "scn.animated_node");
 	add_engine_component<prefab_instance>(catalog, "scn.prefab_instance");
 	add_engine_component<component_tracker>(catalog, "scn.component_tracker");
+	add_engine_derived<animated_trs>(catalog, "scn.animated_trs");
 }

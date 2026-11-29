@@ -5,6 +5,7 @@
 #include <snk/resource/res_diagnostics.h>
 #include <snk/model_codec/res_reference.h>
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -1439,4 +1440,76 @@ namespace desc
 		}
 		return true;
 	}
+}
+
+namespace
+{
+	std::atomic<std::uint64_t> resolve_field_count{ 0 };
+
+	// Whether the decoded tokens of `key` are the first ones of `tokens` from `at` on.
+	bool key_matches(const std::vector<std::string>& key, const std::vector<std::string>& tokens, std::size_t at)
+	{
+		if (key.empty() || key.size() > tokens.size() - at) {
+			return false;
+		}
+		return std::equal(key.begin(), key.end(), tokens.begin() + static_cast<std::ptrdiff_t>(at));
+	}
+}
+
+desc::resolved_field desc::resolve_field(const schema_binding& binding, std::string_view pointer)
+{
+	resolve_field_count.fetch_add(1, std::memory_order_relaxed);
+	resolved_field out;
+	std::vector<std::string> tokens;
+	if (!json_pointer_tokens(pointer, tokens) || tokens.empty()) {
+		out.reason = std::format("'{}' is not a JSON pointer to a field", pointer);
+		return out;
+	}
+	const schema_binding* current = &binding;
+	std::size_t at = 0;
+	std::uint32_t offset = 0;
+	std::string walked;
+	std::vector<std::string> key;
+	while (true) {
+		out.addressable = out.addressable && current->addressable;
+		std::size_t best = current->ops.size();
+		std::size_t best_length = 0;
+		for (std::size_t i = 0; i < current->ops.size() && i < current->schema->fields.size(); ++i) {
+			if (json_pointer_tokens(current->schema->fields[i].key, key) && key.size() > best_length && key_matches(key, tokens, at)) {
+				best = i;
+				best_length = key.size();
+			}
+		}
+		if (best == current->ops.size()) {
+			out.reason = std::format("'{}' has no field '{}'", current->schema->name, tokens[at]);
+			return out;
+		}
+		const field_ops& ops = current->ops[best];
+		const field_schema& field = current->schema->fields[best];
+		walked += field.key;
+		at += best_length;
+		if (at == tokens.size()) {
+			out.kind = ops.kind;
+			out.parent_offset = offset;
+			out.offset = offset == k_not_animatable || ops.offset == k_not_animatable ? k_not_animatable : offset + ops.offset;
+			out.leaf = &ops;
+			out.schema = &field;
+			return out;
+		}
+		if (ops.kind == field_kind::array || ops.kind == field_kind::map) {
+			out.reason = std::format("not animatable: '{}' is inside a list", pointer);
+			return out;
+		}
+		if (!ops.nested) {
+			out.reason = std::format("'{}' has no fields, '{}' names one", walked, pointer);
+			return out;
+		}
+		offset = offset == k_not_animatable || ops.offset == k_not_animatable ? k_not_animatable : offset + ops.offset;
+		current = ops.nested.get();
+	}
+}
+
+std::uint64_t desc::resolve_field_calls_for_tests()
+{
+	return resolve_field_count.load(std::memory_order_relaxed);
 }

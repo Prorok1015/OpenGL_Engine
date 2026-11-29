@@ -12,6 +12,7 @@
 #include <snk/common/engine_assert.h>
 #include <snk/common/snk_api.h>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -68,6 +69,8 @@ namespace scn
 		// Called by set_game_layer: `before` while the old game layer and its set "level" are still there (let go
 		// of what refers to them), `after` once the new one is in place. One listener (the editor); null removes it.
 		void set_on_game_layer_change(std::function<void(game_layer_change)> cb) { m_on_game_layer_change = std::move(cb); }
+		// Grows by one at every set_game_layer: what was resolved against the old layer's code and schemas is stale (#1472).
+		std::uint64_t game_layer_generation() const;
 
 		// Replaces the contents of the set "level" with the worlds of the level desc and watches the
 		// desc for changes. False (and the current level kept) when the desc cannot be loaded.
@@ -275,5 +278,6 @@ namespace scn
 		bool m_level_set_switchable = true;
 		std::function<void(scn::context_set&)> m_on_level_switched;
 		std::shared_ptr<const bool> m_alive = std::make_shared<const bool>(true);
+		std::uint64_t m_game_layer_generation = 0;
 	};
 }
