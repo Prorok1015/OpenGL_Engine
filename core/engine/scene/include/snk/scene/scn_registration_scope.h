@@ -39,6 +39,10 @@ namespace scn
 			m_entries.push_back({ entry_kind::desc, std::string{ type } });
 		}
 
+		// A structure schema a desc type registered after it names (the elements of a list field), with the enums of its
+		// fields; the schema is removed with the scope, the enums stay as register_desc's do.
+		void schema(desc::type_schema schema, std::vector<desc::enum_schema> enums = {});
+
 		// Upgrades `type` from `from_version` to the next one; removed together with the scope.
 		void migration(std::string_view type, int from_version, std::function<void(json::object&)> fn)
 		{

@@ -269,6 +269,18 @@ BOOST_AUTO_TEST_CASE(AMatDesc_IsAMaterial_ItsKindIsOfferedOnce)
 	BOOST_TEST(found->label == "Material");
 }
 
+// #1472: a timeline (.anim.desc) is the kind of the built-in "timeline_desc", offered once as "Animation".
+BOOST_AUTO_TEST_CASE(AnAnimDesc_IsATimeline_OfferedAsAnimation)
+{
+	BOOST_TEST(edt::asset_kind_of(nullptr, "anims/flip.anim.desc") == "timeline_desc");
+	BOOST_TEST(edt::asset_kind_of(nullptr, "anims/FLIP.ANIM.DESC") == "timeline_desc");
+	BOOST_TEST(!edt::asset_kind_needs_desc_type(nullptr, "anims/flip.anim.desc"));
+	const auto filter_kinds = edt::asset_filter_kinds(nullptr);
+	const auto found = std::ranges::find_if(filter_kinds, [](const edt::asset_filter_kind& kind) { return kind.id == "timeline_desc"; });
+	BOOST_REQUIRE(found != filter_kinds.end());
+	BOOST_TEST(found->label == "Animation");
+}
+
 BOOST_AUTO_TEST_CASE(OnlyAKindThatOpensIsOffered)
 {
 	edt::asset_kind_registry kinds;
@@ -344,8 +356,8 @@ BOOST_AUTO_TEST_CASE(TheGlslEditorsKinds_AreTheKindShader_AndAreNotOfferedAgain)
 BOOST_AUTO_TEST_CASE(TheFixedKindsAreOfferedOnceEach)
 {
 	const auto offered = ids_of(edt::asset_filter_kinds(nullptr));
-	for (const std::string id : { "prefab", "level", "world", "mesh", "data", "shader_desc", "material_desc", "texture", "model", "shader",
-			"file" }) {
+	for (const std::string id : { "prefab", "level", "world", "mesh", "data", "shader_desc", "material_desc", "timeline_desc", "texture",
+			"model", "shader", "file" }) {
 		BOOST_TEST(std::ranges::count(offered, id) == 1);
 	}
 }

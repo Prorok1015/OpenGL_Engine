@@ -742,7 +742,7 @@ namespace desc
 					return std::format("field '{}' is of structure '{}', which has no schema", where, name);
 				}
 				for (const auto& inner : nested->fields) {
-					if (std::string problem = field_problem(inner, schemas, {}, depth + 1, where + "/"); !problem.empty()) {
+					if (std::string problem = field_problem(inner, schemas, codec_fields, depth + 1, where + "/"); !problem.empty()) {
 						return problem;
 					}
 				}
@@ -751,7 +751,8 @@ namespace desc
 
 			switch (field.kind) {
 			case field_kind::custom: {
-				const bool has_codec = std::ranges::find(codec_fields, std::string_view{ field.name }) != codec_fields.end();
+				// Named by its path from the top: "samplers_textures", or "tracks/interp" for a field of the elements of "tracks" (#1472).
+				const bool has_codec = std::ranges::find(codec_fields, std::string_view{ where }) != codec_fields.end();
 				if (has_codec) {
 					return {};
 				}

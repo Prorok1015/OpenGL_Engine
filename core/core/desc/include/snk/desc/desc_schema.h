@@ -217,7 +217,8 @@ namespace desc
 	};
 
 	// Why `schema` cannot be a data document (empty: it can): a plain desc only, every field described by the schema.
-	// A custom field is refused unless `codec_fields` names it (a top-level field with a json_codec); the same at any depth
+	// A custom field is refused unless `codec_fields` names it by its path of member names from the top ("samplers_textures", or
+	// "tracks/interp" for a field of the elements of the list "tracks"), a field with a json_codec; the same at any depth
 	// in nested structures and lists, and for a structure missing from `resolve` or nested deeper than 8 levels.
 	// schema_registry::add applies it with no codec fields: a schema that asks for is_document and fails is stored without it.
 	SNK_API std::string document_problem(const type_schema& schema, const schema_registry& resolve, std::span<const std::string_view> codec_fields = {});

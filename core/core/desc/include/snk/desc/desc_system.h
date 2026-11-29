@@ -179,9 +179,9 @@ namespace desc
 
 		// Marks the schema of `type_name` as a data document (type_schema::is_document). Only a plain desc whose every field
 		// the schema describes can be one: the file's `__parent` chain is merged as JSON by the schema alone, and that matches
-		// what the runtime reads only when no field hides behind a custom value. `codec_fields` names the top-level custom
-		// fields that have a json_codec (register_document<T> finds them); a custom field elsewhere, or without a codec,
-		// refuses the type. False (logged, nothing changed) when refused, or when the type belongs to the parent desc system.
+		// what the runtime reads only when no field hides behind a custom value. `codec_fields` names the custom fields that
+		// have a json_codec by their path ("samplers_textures", "tracks/interp"; register_document<T> finds the top-level ones); a custom
+		// field elsewhere, or without a codec, refuses the type. False (logged, nothing changed) when refused, or when the type belongs to the parent desc system.
 		bool mark_document(std::string_view type_name, std::span<const std::string_view> codec_fields = {});
 
 		// Every document type, this layer's and the parent's, sorted by name.
