@@ -105,7 +105,7 @@ pipeline_handle create_pipeline(const pipeline_desc&); void bind_pipeline(pipeli
   - **0** — кадр и вид: `Matrices`, `GlobalLights` (фиксированные массивы и счётчики уже введены в #216);
   - **1** — пасс: accum/reveal для композиции, cubemap неба;
   - **2** — материал: блок `MaterialParams { vec4 diffuseColor; vec4 emissiveColor; float shininess; }` + сэмплеры diffuse/specular/normal;
-  - **3** — объект: `ObjectData { mat4 world; uint bone_offset; }` + SSBO `BoneMatrices` (кадровый) + `IndexesBuffer` скина.
+  - **3** — объект: `ObjectData { mat4 world; uint boneOffset; uint paramMask; vec4 objParams[4]; }` (с #1473 виден и фрагментному шейдеру: свои параметры материала объекта за битами `paramMask`, EPIC-83 §7) + SSBO `BoneMatrices` (кадровый) + `IndexesBuffer` скина.
 ```cpp
 struct bind_group_layout_desc { ds::fixed_vector<binding_decl, 16> entries; };       // {slot, type: ubo|ssbo|texture, stages}
 struct bind_group_desc { bind_group_layout_handle layout; ds::fixed_vector<binding_res, 16> entries; }; // {slot, buffer+offset+size | texture+sampler_desc}
