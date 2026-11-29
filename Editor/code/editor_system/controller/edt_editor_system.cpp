@@ -481,7 +481,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.refused_during_play = [this](std::string text) { return refused_during_play(m_play, m_context->dialogs(), std::move(text)); },
 		.write_blocker = [this] { return project_write_blocker(); },
 		.asset_index_wait = [this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
-		.asset_catalog = asset_catalog };
+		.asset_catalog = asset_catalog,
+		.agent_filter = agent_filter };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_shown_prefab([this] {
