@@ -1486,6 +1486,27 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 	out.remove_folders = std::move(source_folders);
 	std::ranges::stable_sort(out.remove_folders, std::ranges::greater{}, depth);
 
+	// A request inside a requested folder, the .resource or binary file of a requested file, or one asked twice is no request of its own.
+	const auto is_covered = [&](const std::pair<std::string, bool>& entry, std::size_t self) {
+		const std::string key = key_of(entry.first);
+		const std::optional<std::string> owner = companion_owner(entry.first);
+		for (std::size_t other = 0; other < requested_entries.size(); ++other) {
+			if (other == self) continue;
+			const std::string other_key = key_of(requested_entries[other].first);
+			if (other_key == key && other < self) return true;
+			if (requested_entries[other].second && key.starts_with(other_key + "/")) return true;
+			if (owner && key_of(*owner) == other_key) return true;
+		}
+		return false;
+	};
+	for (std::size_t i = 0; i < requested_entries.size(); ++i) {
+		if (is_covered(requested_entries[i], i)) continue;
+		if (out.requested.count++ == 0) {
+			out.requested.first = requested_entries[i].first;
+			out.requested.folder = requested_entries[i].second;
+		}
+	}
+
 	if (removing) {
 		// A file the delete takes away does not count as a referrer: it goes too.
 		for (plan_item& item : out.items) {
@@ -1511,26 +1532,6 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 	}
 	if (std::optional<refusal> why = plan_rewrites(out.items, facts)) return why;
 
-	// A request inside a requested folder, the .resource or binary file of a requested file, or one asked twice is no request of its own.
-	const auto is_covered = [&](const std::pair<std::string, bool>& entry, std::size_t self) {
-		const std::string key = key_of(entry.first);
-		const std::optional<std::string> owner = companion_owner(entry.first);
-		for (std::size_t other = 0; other < requested_entries.size(); ++other) {
-			if (other == self) continue;
-			const std::string other_key = key_of(requested_entries[other].first);
-			if (other_key == key && other < self) return true;
-			if (requested_entries[other].second && key.starts_with(other_key + "/")) return true;
-			if (owner && key_of(*owner) == other_key) return true;
-		}
-		return false;
-	};
-	for (std::size_t i = 0; i < requested_entries.size(); ++i) {
-		if (is_covered(requested_entries[i], i)) continue;
-		if (out.requested.count++ == 0) {
-			out.requested.first = requested_entries[i].first;
-			out.requested.folder = requested_entries[i].second;
-		}
-	}
 	return journal_too_long(out, limits.max_journal_bytes);
 }
 
