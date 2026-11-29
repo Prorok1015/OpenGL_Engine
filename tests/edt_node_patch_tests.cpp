@@ -4,6 +4,7 @@
 #include "edt_scene_document.h"
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/ecs/ecs_event.hpp>
+#include <snk/scene/level/scn_hot_reload_manager.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
@@ -995,6 +996,58 @@ BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_APlainHeldHandleWithoutARe
 	BOOST_TEST_MESSAGE("plain tag " << base_tag.view() << ", fresh defines " << fresh->defines.size() << ", held defines " << held->defines.size()
 		<< ", same object " << (held.get() == fresh.get()));
 	BOOST_TEST(fresh->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+	BOOST_TEST(held->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_WithTheHotReloadManager_APlainMaterialIsTakenBack)
+{
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	add_material_instance();
+	rebuild_deep();
+	const std::size_t watched = hot.watched_count();
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+	pump();
+
+	const entt::entity mesh = deep_mesh();
+	BOOST_REQUIRE(deep.valid(mesh));
+	const auto held = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+	BOOST_REQUIRE(held);
+	BOOST_TEST_MESSAGE("plain with hot reload: watched " << watched << ", held defines " << held->defines.size());
+	BOOST_TEST(held->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_WithTheHotReloadManager_AnInlineMaterialOfTheRecordIsTakenBack)
+{
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	add_material_instance();
+	patch_deep_through_the_scene();
+	scn::override_record record = material_record("");
+	record.value = json_of(R"({ "__type": "material_desc", "__parent": "memory://t/a.mat.desc", "queue": "transparent" })");
+	node(INST_ID).overrides.push_back(record);
+	scene.commit("Edit material");
+	pump();
+	BOOST_REQUIRE(patches == 1);
+	const std::size_t watched = hot.watched_count();
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+	pump();
+
+	const entt::entity mesh = deep_mesh();
+	BOOST_REQUIRE(deep.valid(mesh));
+	const auto held = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+	BOOST_REQUIRE(held);
+	BOOST_TEST_MESSAGE("inline with hot reload: watched " << watched << ", held defines " << held->defines.size()
+		<< ", queue transparent " << (held->queue == scn::pass_queue::TRANSPARENT));
+	BOOST_TEST((held->queue == scn::pass_queue::TRANSPARENT));
 	BOOST_TEST(held->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
 }
 
