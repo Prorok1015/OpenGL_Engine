@@ -92,11 +92,11 @@ static bool is_identifier_char(char c)
 }
 
 // Where `uniform MaterialParams` starts in a text without comments, however the two words are spaced or broken over lines.
-static std::size_t find_material_params_block(std::string_view text)
+static std::size_t find_material_params_block(std::string_view text, std::size_t from = 0)
 {
 	constexpr std::string_view keyword = "uniform";
 	constexpr std::string_view block = "MaterialParams";
-	for (std::size_t at = text.find(keyword); at != std::string_view::npos; at = text.find(keyword, at + 1)) {
+	for (std::size_t at = text.find(keyword, from); at != std::string_view::npos; at = text.find(keyword, at + 1)) {
 		if (at > 0 && is_identifier_char(text[at - 1])) {
 			continue;
 		}
@@ -159,12 +159,20 @@ static void add_material_block_problems(const std::vector<rnd::mapped_includes>&
 	}
 	for (std::size_t index = 0; index < bodies.size(); ++index) {
 		const std::string text = rnd::blank_comments(bodies[index]);
-		const std::size_t at = find_material_params_block(text);
+		// The block the engine wrote for the include (the phong one, of a program without a declaration) is not by hand.
+		std::size_t at = find_material_params_block(text);
+		rnd::source_location where;
+		for (; at != std::string::npos; at = find_material_params_block(text, at + 1)) {
+			const std::size_t line = static_cast<std::size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n')) + 1;
+			where = rnd::locate_line(bodies[index], line);
+			const bool generated = where.source < stages[index].sources.size() && stages[index].sources[where.source] == rnd::material_params_source();
+			if (!generated) {
+				break;
+			}
+		}
 		if (at == std::string::npos) {
 			continue;
 		}
-		const std::size_t line = static_cast<std::size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n')) + 1;
-		const rnd::source_location where = rnd::locate_line(bodies[index], line);
 		const res::tag& file = where.source < stages[index].sources.size() ? stages[index].sources[where.source] : tags[index];
 		out.push_back(make_problem(file, where.line, std::string{ code },
 			std::format("the MaterialParams block is written by hand: declare \"parameters\" in the .shader.desc and #include \"{}\" instead; "
