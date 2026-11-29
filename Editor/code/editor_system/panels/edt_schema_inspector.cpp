@@ -745,13 +745,15 @@ namespace
 			const std::optional<std::vector<float>> numbers = named_numbers(item);
 			if (item.is_null()) {
 				ImGui::TextDisabled("%s: taken away here, the shader's default is used", name.c_str());
-				// The null is a record of this file: Reset takes it out and the parent's value comes back.
-				if (ctx.origin) {
+				// Only a null of the own data is a record to take out (the parent's value comes back); a parent's null is the
+				// parent's to undo.
+				const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
+				if (ctx.origin && edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
 					ImGui::SameLine();
 					if (ImGui::SmallButton("Reset")) {
-						ctx.origin->requests.resets.push_back(pointer + "/" + res::json_pointer_token(name));
+						ctx.origin->requests.resets.push_back(item_pointer);
 					}
-					report_target(ctx, pointer + "/" + res::json_pointer_token(name) + "#reset");
+					report_target(ctx, item_pointer + "#reset");
 				}
 			} else if (!numbers) {
 				ImGui::TextDisabled("%s: %s", name.c_str(), json::serialize(item).c_str());

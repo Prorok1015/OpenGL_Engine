@@ -1107,6 +1107,21 @@ BOOST_AUTO_TEST_CASE(TheMarksMenu_Reset_TakesTheRecordOutOfTheOwnData)
 	BOOST_CHECK(driver.overrides == parse(R"({ "extra": 1.5 })"));
 }
 
+// #1461 review: a value the document takes away (its own null) has a Reset that brings the parent's back; a null of the
+// parent's file has none: it is the parent's to undo.
+BOOST_AUTO_TEST_CASE(ANamedValueTakenAwayHere_HasAReset_OneTakenAwayByTheParentHasNot)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::material_desc::__type);
+	BOOST_REQUIRE(schema);
+	mark_driver driver(*schema, descs->schemas(), parse(R"({ "uniforms": { "albedo": [1, 1, 1, 1], "glow": null } })"),
+		parse(R"({ "uniforms": { "albedo": null } })"));
+	driver.frames(3);
+	BOOST_REQUIRE(driver.targets.contains("/uniforms/albedo#reset"));
+	BOOST_CHECK(!driver.targets.contains("/uniforms/glow#reset"));
+	driver.click("/uniforms/albedo#reset");
+	BOOST_CHECK(driver.overrides.empty());
+}
+
 BOOST_AUTO_TEST_CASE(TheMarksMenu_Unset_WritesANullOverAnInheritedValue)
 {
 	const desc::type_schema schema = weights_schema();
