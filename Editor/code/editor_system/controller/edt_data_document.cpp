@@ -1,6 +1,8 @@
 #include "edt_data_document.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
+#include "edt_embedded_desc.h"
+#include "edt_embedded_references.h"
 #include "edt_override_edit.h"
 #include "edt_schema_inspector.h"
 #include "edt_version_notice.h"
@@ -375,6 +377,7 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 edt::open_result edt::data_document::open(const res::tag& file)
 {
 	m_open = false;
+	m_embedded.reset();
 	unwatch_files();
 	loaded state;
 	if (open_result result = load(file, state); !result.opened) {
@@ -385,10 +388,109 @@ edt::open_result edt::data_document::open(const res::tag& file)
 	return open_result::ok();
 }
 
+edt::open_result edt::data_document::open_embedded(embedded_value from)
+{
+	m_open = false;
+	m_embedded.reset();
+	unwatch_files();
+	desc::desc_system* descs = m_services.descs();
+	if (!descs) {
+		return open_result::failure("the project resources are not available");
+	}
+	const std::string label = from.label.empty() ? std::string{ "value" } : from.label;
+	const res::tag origin{ std::format("memory://editor/embedded/{}", label) };
+	loaded state;
+	state.own = std::move(from.value);
+	const json::value* type_field = state.own.if_contains("__type");
+	if (!type_field || !type_field->is_string()) {
+		return open_result::not_a_document(std::format("'{}' /__type: missing or not a string", label));
+	}
+	state.type = std::string{ type_field->as_string() };
+	state.current_version = descs->current_version(state.type);
+	const desc::type_schema* type_schema = descs->find_schema(state.type);
+	if (!type_schema || !type_schema->is_document) {
+		return open_result::not_a_document(std::format("'{}' /__type: '{}' is not a data document type", label, state.type));
+	}
+	int raw = 1;
+	if (const json::value* stored = state.own.if_contains("__version"); stored && stored->is_int64() && stored->as_int64() >= 1
+		&& stored->as_int64() <= std::numeric_limits<int>::max()) {
+		raw = static_cast<int>(stored->as_int64());
+	}
+	if (raw > state.current_version) {
+		return open_result::failure(std::format("'{}' /__version: {} is newer than this editor knows ({}) for '{}': update the editor",
+			label, raw, state.current_version, state.type));
+	}
+	try {
+		std::vector<desc::migration_warning> warnings;
+		descs->migrate_tree(state.own, label, warnings);
+		for (const desc::migration_warning& warning : warnings) {
+			state.notes.push_back(std::format("{} v{} -> v{}: {}", warning.type, warning.from_version, warning.from_version + 1, warning.message));
+		}
+	} catch (const std::exception& e) {
+		return open_result::failure(std::format("'{}': {}", label, e.what()));
+	}
+	// The record is the owner's data: it is brought to the current version on the next write, with nothing to confirm.
+	state.file_version = state.current_version;
+	std::string chain_problem;
+	if (open_result chain = resolve_chain(origin, state.own, state.type, state.inherited, state.parents, state.layers); !chain.opened) {
+		chain_problem = std::move(chain.error);
+		state.inherited.clear();
+		state.layers.clear();
+	}
+	m_embedded = embedded_state{ std::move(from.sink), origin, !chain_problem.empty() };
+	apply(res::tag{}, std::move(state));
+	m_title = label;
+	m_chain_problem = std::move(chain_problem);
+	m_open = true;
+	return open_result::ok();
+}
+
+edt::data_document::embedded_form edt::data_document::embedded_canonical() const
+{
+	embedded_form out;
+	const desc::desc_system* descs = m_services.descs();
+	const res::resource_system* resources = m_services.resources();
+	const desc::type_schema* type_schema = schema();
+	if (!m_embedded || !descs || !resources || !type_schema) {
+		out.error = "the value cannot be written: the project resources or its type are not available";
+		return out;
+	}
+	json::object fields;
+	for (const auto& member : m_own) {
+		if (!member.key().starts_with("__")) {
+			fields.insert_or_assign(member.key(), member.value());
+		}
+	}
+	std::string parent;
+	if (const json::value* field = m_own.if_contains("__parent")) {
+		if (const std::optional<res::reference> read = res::reference_from_json(*field)) {
+			parent = std::string{ read->path.view() };
+		}
+	}
+	json::object base;
+	for (const auto& member : m_inherited) {
+		base.insert_or_assign(member.key(), member.value());
+	}
+	out.value = canonical_embedded_value(descs->schemas(), *type_schema, fields, base, m_current_version, parent, asset_reference_normalizer(*resources));
+	const json::value checked(out.value);
+	const desc_tree_check problems = validate_desc_tree(*descs, checked, m_embedded->origin.view(), resources, reference_rule::person);
+	for (const res::diagnostic& item : problems.problems) {
+		if (item.severity == res::diagnostic_severity::error) {
+			out.error = std::format("'{}' {}: {}", m_title, item.json_path, item.reason);
+			out.value.clear();
+			return out;
+		}
+	}
+	return out;
+}
+
 edt::open_result edt::data_document::reload()
 {
 	if (!m_open) {
 		return open_result::failure("the document is not open");
+	}
+	if (m_embedded) {
+		return open_result::failure("the value belongs to the document that holds it: nothing to read again");
 	}
 	loaded state;
 	if (open_result result = load(m_source, state); !result.opened) {
@@ -411,7 +513,8 @@ edt::data_document::~data_document()
 
 void edt::data_document::watch_files()
 {
-	std::vector<res::tag> wanted{ m_source };
+	std::vector<res::tag> wanted;
+	if (!m_embedded) wanted.push_back(m_source);
 	wanted.insert(wanted.end(), m_parents.begin(), m_parents.end());
 	sync_watches(wanted);
 }
@@ -467,7 +570,7 @@ void edt::data_document::on_changed(const res::tag& tag)
 	if (!m_open) {
 		return;
 	}
-	if (tag == m_source) {
+	if (!m_embedded && tag == m_source) {
 		json::object on_disk;
 		std::string version;
 		desc_file_read seen;
@@ -494,19 +597,22 @@ void edt::data_document::on_changed(const res::tag& tag)
 	json::object inherited;
 	std::vector<res::tag> parents;
 	std::vector<json::object> layers;
-	if (open_result chain = resolve_chain(m_source, m_own, m_type, inherited, parents, layers); !chain.opened) {
-		std::vector<res::tag> wanted{ m_source };
+	const res::tag& chain_origin = m_embedded ? m_embedded->origin : m_source;
+	if (open_result chain = resolve_chain(chain_origin, m_own, m_type, inherited, parents, layers); !chain.opened) {
+		std::vector<res::tag> wanted;
+		if (!m_embedded) wanted.push_back(m_source);
 		wanted.insert(wanted.end(), parents.begin(), parents.end());
 		sync_watches(wanted);
 		if (m_chain_problem != chain.error) {
 			m_chain_problem = std::move(chain.error);
-			egLOG_WARN("editor", "{} keeps its previous parents: {}", m_source.view(), m_chain_problem);
+			egLOG_WARN("editor", "{} keeps its previous parents: {}", m_embedded ? m_title : std::string{ m_source.view() }, m_chain_problem);
 			announce();
 		}
 		return;
 	}
 	const bool recovered = !m_chain_problem.empty();
 	m_chain_problem.clear();
+	if (m_embedded) m_embedded->unreadable = false;
 	if (!recovered && inherited == m_inherited && parents == m_parents && layers == m_parent_layers) {
 		return;
 	}
@@ -542,7 +648,7 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 {
 	const desc::type_schema* type_schema = schema();
 	const desc::desc_system* descs = m_services.descs();
-	if (!m_open || !type_schema || !descs) {
+	if (!m_open || !type_schema || !descs || embedded_unreadable()) {
 		return false;
 	}
 	if (!schema_ui::edit_component(*type_schema, descs->schemas(), &m_inherited, m_own, draw)) {
@@ -556,7 +662,7 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 {
 	const desc::type_schema* type_schema = schema();
 	const desc::desc_system* descs = m_services.descs();
-	if (!m_open || !type_schema || !descs) {
+	if (!m_open || !type_schema || !descs || embedded_unreadable()) {
 		return false;
 	}
 	std::vector<schema_ui::parent_layer> layers;
@@ -693,6 +799,10 @@ edt::save_result edt::data_document::write(bool over)
 edt::data_document::save_form edt::data_document::save_bytes(const json::object& on_disk) const
 {
 	save_form out;
+	if (m_embedded) {
+		out.error = "an embedded value is saved into the document that holds it, not as a file";
+		return out;
+	}
 	desc::desc_system* descs = m_services.descs();
 	res::resource_system* reader = m_services.resources();
 	if (!descs || !reader) {
@@ -744,6 +854,33 @@ edt::save_result edt::data_document::write_checked(bool over)
 		return save_result::failure("the document is not open");
 	}
 	commit_pending();
+	if (m_embedded) {
+		if (over) {
+			return save_result::failure("an embedded value has no file to overwrite");
+		}
+		// Nothing edited: the value stays in its owner as it is, whatever state its parent is in.
+		if (!is_dirty()) {
+			return save_result::ok();
+		}
+		if (embedded_unreadable()) {
+			return save_result::failure(std::format("'{}': {}: nothing was written", m_title, m_chain_problem));
+		}
+		if (!m_embedded->sink) {
+			return save_result::failure(std::format("'{}' has no owner to write it into", m_title));
+		}
+		embedded_form form = embedded_canonical();
+		if (!form.error.empty()) {
+			return save_result::failure(form.error);
+		}
+		if (const save_result written = m_embedded->sink(form.value); !written.saved) {
+			return written;
+		}
+		m_own = std::move(form.value);
+		m_saved_own = m_own;
+		m_committed_own = m_own;
+		m_history.mark_saved();
+		return save_result::ok();
+	}
 	// An overwrite writes the document even when it has no edits: the file on disk is what the person chose to replace.
 	if (!over && !is_dirty() && !migrated()) {
 		return save_result::ok();

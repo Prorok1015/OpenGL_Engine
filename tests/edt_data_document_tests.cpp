@@ -2723,4 +2723,225 @@ BOOST_AUTO_TEST_CASE(AParentChain_AReferenceReplacesTheInheritedValueWhole)
 	BOOST_TEST(!inline_over.as_object().contains("path"));
 }
 
+// A value that lives in a record of another document (#1403, EPIC-82 8.1): its save hands the canonical form to the owner.
+namespace {
+
+struct sink_log
+{
+	std::vector<json::object> values;
+	bool refuse = false;
+
+	std::function<edt::save_result(const json::object&)> sink()
+	{
+		return [this](const json::object& value) {
+			if (refuse) return edt::save_result::failure("the owner is locked");
+			values.push_back(value);
+			return edt::save_result::ok();
+		};
+	}
+};
+
+json::object embedded_config(std::string_view parent = "res://parent.desc", double speed = 3.0)
+{
+	json::object value{ { "__type", "test.config" }, { "__version", 1 }, { "speed", speed } };
+	if (!parent.empty()) value["__parent"] = std::string(parent);
+	return value;
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_ShowsTheParentUnderTheValue_HasNoFile_AndIsNotDirty)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	const edt::open_result opened = document.open_embedded({ embedded_config(), "Face", log.sink() });
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_TEST(document.embedded());
+	BOOST_TEST(!document.source().is_valid());
+	BOOST_TEST(document.title() == "Face");
+	BOOST_TEST(!document.is_dirty());
+	BOOST_TEST(document.parents().size() == 1u);
+	BOOST_TEST(document.shown().at("speed").to_number<double>() == 3.0);
+	BOOST_TEST(document.shown().at("limits").at("min").to_number<double>() == 5.0);
+	BOOST_TEST(document.chain_problem().empty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_Save_HandsTheCanonicalValueToTheOwner_AndWritesNoFile)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open_embedded({ embedded_config(), "Face", log.sink() }).opened);
+	BOOST_TEST(document.edit([](json::value& shown) {
+		shown.as_object()["limits"].as_object()["min"] = 7.0;
+		return true;
+	}));
+	BOOST_TEST(document.is_dirty());
+
+	const edt::save_result saved = document.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(!document.is_dirty());
+	BOOST_REQUIRE(log.values.size() == 1u);
+	const json::object& value = log.values.front();
+	BOOST_TEST(std::string(value.at("__type").as_string()) == "test.config");
+	BOOST_TEST(std::string(value.at("__parent").as_string()) == "res://parent.desc");
+	BOOST_TEST(value.at("__version").to_number<int>() == 1);
+	BOOST_TEST(value.at("speed").to_number<double>() == 3.0);
+	BOOST_TEST(value.at("limits").at("min").to_number<double>() == 7.0);
+	BOOST_TEST(!value.contains("goals"));
+	BOOST_TEST(!fs::exists(res_root / "child.desc"));
+
+	BOOST_TEST(document.save().saved);
+	BOOST_TEST(log.values.size() == 1u, "a clean value is not handed over again");
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_EqualEditsGiveEqualValues_AndAValueEqualToTheParentIsLeftOut)
+{
+	put("parent.desc", k_parent);
+	sink_log first;
+	sink_log second;
+	edt::data_document a = make();
+	edt::data_document b = make();
+	BOOST_REQUIRE(a.open_embedded({ embedded_config(), "A", first.sink() }).opened);
+	BOOST_REQUIRE(b.open_embedded({ embedded_config(), "B", second.sink() }).opened);
+	BOOST_TEST(a.edit([](json::value& shown) { shown.as_object()["limits"].as_object()["min"] = 7.0; return true; }));
+	BOOST_TEST(b.edit([](json::value& shown) { shown.as_object()["limits"].as_object()["min"] = 8.0; return true; }));
+	BOOST_TEST(b.edit([](json::value& shown) { shown.as_object()["limits"].as_object()["min"] = 7.0; return true; }));
+	BOOST_REQUIRE(a.save().saved);
+	BOOST_REQUIRE(b.save().saved);
+	BOOST_REQUIRE(first.values.size() == 1u && second.values.size() == 1u);
+	BOOST_TEST(json::serialize(first.values.front()) == json::serialize(second.values.front()));
+
+	sink_log third;
+	edt::data_document c = make();
+	BOOST_REQUIRE(c.open_embedded({ embedded_config(), "C", third.sink() }).opened);
+	BOOST_TEST(c.edit([](json::value& shown) { shown.as_object()["speed"] = 2.0; return true; }));
+	BOOST_REQUIRE(c.save().saved);
+	BOOST_REQUIRE(third.values.size() == 1u);
+	BOOST_TEST(!third.values.front().contains("speed"), "equal to the parent: it follows the parent");
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_AnOwnerThatRefuses_KeepsTheValueDirty_AndSaysWhy)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	log.refuse = true;
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open_embedded({ embedded_config(), "Face", log.sink() }).opened);
+	BOOST_TEST(document.edit([](json::value& shown) { shown.as_object()["speed"] = 4.0; return true; }));
+	const edt::save_result refused = document.save();
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(refused.error == "the owner is locked");
+	BOOST_TEST(document.is_dirty());
+	log.refuse = false;
+	BOOST_TEST(document.save().saved);
+	BOOST_TEST(!document.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_ABrokenParent_KeepsTheValueByteForByte_RefusesEdits_AndRecoversWhenTheFileComes)
+{
+	const res::tag gone{ "res://gone.desc" };
+	sink_log log;
+	edt::data_document document = make();
+	const json::object value = embedded_config("res://gone.desc");
+	const edt::open_result opened = document.open_embedded({ value, "Face", log.sink() });
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_TEST(!document.chain_problem().empty());
+	BOOST_TEST((document.own() == value));
+	BOOST_TEST(!document.edit([](json::value& shown) { shown.as_object()["speed"] = 9.0; return true; }));
+	BOOST_TEST(!document.edit_marked([](json::value& shown, const edt::schema_ui::field_origin&) { shown.as_object()["speed"] = 9.0; return true; }));
+	BOOST_TEST(document.save().saved);
+	BOOST_TEST(log.values.empty(), "nothing was edited: the owner keeps its bytes");
+	BOOST_TEST((document.own() == value));
+
+	put("gone.desc", k_parent);
+	rs->signal_changed(gone);
+	pump();
+	BOOST_TEST(document.chain_problem().empty());
+	BOOST_TEST(document.shown().at("limits").at("min").to_number<double>() == 5.0);
+	BOOST_TEST(document.edit([](json::value& shown) { shown.as_object()["speed"] = 9.0; return true; }));
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_AParentChangedOnDisk_IsReadAgain_AndTheValueStays)
+{
+	const res::tag parent = put("parent.desc", k_parent);
+	sink_log log;
+	edt::editor_events events;
+	int announced = 0;
+	const edt::connection heard = events.document_changed.subscribe([&](edt::document_id, std::uint64_t) { ++announced; });
+	edt::data_document document = make();
+	document.bind_events(&events);
+	BOOST_REQUIRE(document.open_embedded({ embedded_config(), "Face", log.sink() }).opened);
+	BOOST_TEST(document.edit([](json::value& shown) { shown.as_object()["speed"] = 4.0; return true; }));
+
+	put("parent.desc", R"({"__type":"test.config","speed":6.0,"limits":{"min":9.0}})");
+	rs->signal_changed(parent);
+	pump();
+
+	BOOST_TEST(announced == 1);
+	BOOST_TEST(document.shown().at("speed").to_number<double>() == 4.0, "the value is not lost");
+	BOOST_TEST(document.shown().at("limits").at("min").to_number<double>() == 9.0);
+	BOOST_TEST(document.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_HasNoFileToReloadOverwriteOrAutosave)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open_embedded({ embedded_config(), "Face", log.sink() }).opened);
+	BOOST_TEST(!document.reload().opened);
+	BOOST_TEST(!document.save_over().saved);
+	BOOST_TEST(!document.autosave_capture().error.empty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_AValueOfAnotherTypeOrNewerThanTheEditor_IsRefused)
+{
+	sink_log log;
+	edt::data_document document = make();
+	json::object untyped{ { "speed", 1.0 } };
+	BOOST_TEST(!document.open_embedded({ untyped, "x", log.sink() }).opened);
+	json::object plain{ { "__type", "test.plain" } };
+	BOOST_TEST(!document.open_embedded({ plain, "x", log.sink() }).opened);
+	json::object newer = embedded_config("");
+	newer["__version"] = 99;
+	BOOST_TEST(!document.open_embedded({ newer, "x", log.sink() }).opened);
+	BOOST_TEST(!document.is_open());
+}
+
+// The value before a save and the one read back after it are the same bytes, references included (the memory tag of the embedded
+// desc is hashed from them).
+BOOST_AUTO_TEST_CASE(Embedded_SaveThenReopen_GivesTheSameBytes_WithTheReferenceAsASaveWritesIt)
+{
+	put("a.png", "x");
+	put("b.png", "x");
+	auto index = std::make_shared<ids_index>();
+	index->hold(*res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"), "res://b.png");
+	rs->set_asset_index(index);
+	sink_log log;
+	edt::data_document document = make();
+	json::object value{ { "__type", "test.tagged" }, { "__version", 1 }, { "source", "res://a.png" } };
+	bool saved = false;
+	std::string first_bytes;
+	std::string second_bytes;
+	if (document.open_embedded({ value, "Tex", log.sink() }).opened
+		&& document.edit([](json::value& shown) { shown.as_object()["source"] = "res://b.png"; return true; })) {
+		saved = document.save().saved;
+	}
+	if (saved && log.values.size() == 1u) {
+		first_bytes = json::serialize(log.values.front());
+		sink_log again;
+		edt::data_document reopened = make();
+		if (reopened.open_embedded({ log.values.front(), "Tex", again.sink() }).opened) {
+			second_bytes = json::serialize(reopened.embedded_canonical().value);
+		}
+	}
+	rs->set_asset_index(nullptr);
+	BOOST_REQUIRE(saved);
+	BOOST_TEST(first_bytes.find("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f") != std::string::npos);
+	BOOST_TEST(first_bytes.find("res://b.png") != std::string::npos);
+	BOOST_TEST(second_bytes == first_bytes);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

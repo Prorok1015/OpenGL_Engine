@@ -56,6 +56,28 @@ namespace edt
 		open_result open(const res::tag& file);
 		bool is_open() const { return m_open; }
 
+		// A value that lives in a record of another document, not in a file (EPIC-82 8.1, #1403): `{__type, __version, __parent, own fields}`, the
+		// material an instance gives a node. The document is the window's model for it, as for a file: `own` is the value, the chain of
+		// __parent files is read and watched, and a save is "Save to instance": the canonical form of the value (canonical_embedded_value, the
+		// references as a save writes them) goes to `sink`, which puts it into its owner; no file is written and `source()` is empty.
+		struct embedded_value
+		{
+			boost::json::object value;
+			std::string label;
+			std::function<save_result(const boost::json::object& canonical)> sink;
+		};
+		// An unreadable `__parent` does not stop the open: the value stays as it was, byte for byte, `chain_problem()` says why, edits are
+		// refused and a save with no edit writes nothing. The file, when it appears, is taken as any parent change is.
+		open_result open_embedded(embedded_value from);
+		bool embedded() const { return m_embedded.has_value(); }
+		// What a save would hand to the sink, or why not (the value fails validation).
+		struct embedded_form
+		{
+			boost::json::object value;
+			std::string error;
+		};
+		embedded_form embedded_canonical() const;
+
 		std::string_view kind() const override { return "data"; }
 		const std::string& title() const override { return m_title; }
 		const res::tag& source() const override { return m_source; }
@@ -183,6 +205,7 @@ namespace edt
 		void unwatch_files();
 		void on_changed(const res::tag& tag);
 		void announce() const;
+		bool embedded_unreadable() const { return m_embedded && m_embedded->unreadable; }
 		save_result write(bool over);
 		save_result write_checked(bool over);
 		open_result read_file(const res::tag& file, boost::json::object& out, std::string& version, desc_file_read* checks = nullptr,
@@ -214,6 +237,15 @@ namespace edt
 		// What each parent file sets (header keys out), nearest first, in step with m_parents: where an inherited value comes from.
 		std::vector<boost::json::object> m_parent_layers;
 		editor_events* m_events = nullptr;
+		struct embedded_state
+		{
+			std::function<save_result(const boost::json::object&)> sink;
+			// Stands for the file in what the chain reader names and avoids (a parent that is this very value).
+			res::tag origin;
+			// The __parent could not be read when the value was opened: the value is kept as it is until it can.
+			bool unreadable = false;
+		};
+		std::optional<embedded_state> m_embedded;
 		// The resource system the watchers are on (the base one, which outlives every document) and what is watched.
 		res::resource_system* m_watching = nullptr;
 		std::vector<res::tag> m_watched;
