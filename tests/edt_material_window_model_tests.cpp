@@ -317,7 +317,11 @@ BOOST_AUTO_TEST_CASE(TheShippedBaseAndDerivedMaterials_OpenAsDocuments_AndSaveUn
 	BOOST_TEST(!derived.migrated());
 	// #1440: drawn in both queues with the shader that has a transparent path.
 	BOOST_TEST(derived.shown().at("queue").as_string() == "mix");
-	BOOST_TEST(derived.shown().at("shader").as_string() == "res://shaders/mix_opaque_trans_scene.shader.desc");
+	// The project's references are {guid, path} (migration assets.refs); the document holds what the file has.
+	const json::value& shader = derived.shown().at("shader");
+	const json::value* shader_path = shader.is_object() ? shader.as_object().if_contains("path") : &shader;
+	BOOST_REQUIRE(shader_path && shader_path->is_string());
+	BOOST_TEST(shader_path->as_string() == "res://shaders/mix_opaque_trans_scene.shader.desc");
 	const edt::data_document::save_form form = derived.save_bytes();
 	BOOST_REQUIRE_MESSAGE(form.error.empty(), form.error);
 	BOOST_TEST((form.content == json::parse(derived_text)));
