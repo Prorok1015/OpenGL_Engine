@@ -328,4 +328,99 @@ BOOST_AUTO_TEST_CASE(TheSameRefusedTextAgain_DoesNotTouchAValueTheCodeSet)
 	BOOST_TEST(*v == 42);
 }
 
+// Review of #1540: a mark of a refused text is per name, so one variable refusing it must not keep it from another.
+BOOST_AUTO_TEST_CASE(ATextOneVariableRefusesAndAnotherTakes_GoesFromBothWhenItsLayerIsCleared)
+{
+	cfg::variable<int> number{ "game/shared", 1 };
+	cfg::variable<std::string> text{ "game/shared", "default" };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/shared", "p"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/shared", "abc"));
+	BOOST_TEST(*text == "abc");
+	BOOST_TEST(*number == 1);
+
+	BOOST_TEST(cfg::clear_layer_value(cfg::value_layer::user, "game/shared"));
+	BOOST_TEST(*text == "p");
+	BOOST_TEST(*number == 1);
+}
+
+BOOST_AUTO_TEST_CASE(AVariableOfAnotherType_DoesNotInheritTheRefusalsOfTheOneThatWent)
+{
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/retyped", "p"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/retyped", "abc"));
+	{
+		cfg::variable<int> number{ "game/retyped", 1 };
+		BOOST_TEST(*number == 1);
+	}
+	cfg::variable<std::string> text{ "game/retyped", "default" };
+	BOOST_TEST(*text == "abc");
+	*text = "set by code";
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/retyped", "q"));
+	BOOST_TEST(*text == "set by code");
+}
+
+BOOST_AUTO_TEST_CASE(ARefusedPlayerText_ReplacedByATakenOne_OrCleared_GivesTheRightValue)
+{
+	cfg::variable<int> v{ "game/refused_then", 1 };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_then", "40"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_then", "abc"));
+	BOOST_TEST(*v == 40);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_then", "50"));
+	BOOST_TEST(*v == 50);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_then", "abc"));
+	BOOST_TEST(*v == 40);
+	BOOST_TEST(cfg::clear_layer_value(cfg::value_layer::user, "game/refused_then"));
+	BOOST_TEST(*v == 40);
+	BOOST_TEST(cfg::clear_layer_value(cfg::value_layer::project, "game/refused_then"));
+	BOOST_TEST(*v == 1);
+}
+
+BOOST_AUTO_TEST_CASE(AListForAScalar_AndAScalarForAList_AreRefused_AndLeaveTheLayerBelow)
+{
+	test_util::temp_dir dir{ "cfg_layers_refused_kinds" };
+	const auto file = dir.write("config.yaml", "game:\n  list_for_int: [1, 2]\n  scalar_for_list: [a, b]\n");
+	cfg::variable<int> number{ "game/list_for_int", 1 };
+	cfg::variable<std::vector<std::string>> list{ "game/scalar_for_list", strings{} };
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(*number == 1);
+	BOOST_TEST((*list == strings{ "a", "b" }));
+
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/list_for_int", "5"));
+	BOOST_TEST(*number == 5);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/scalar_for_list", "abc"));
+	BOOST_TEST((*list == strings{ "a", "b" }));
+
+	dir.write("config.yaml", "game:\n  list_for_int: [1, 2]\n  scalar_for_list: [c]\n");
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST((*list == strings{ "c" }));
+}
+
+BOOST_AUTO_TEST_CASE(ABadCommandLineList_DoesNotHideTheProjectsList)
+{
+	test_util::temp_dir dir{ "cfg_layers_bad_cli_list" };
+	const auto file = dir.write("config.yaml", "game:\n  cli_list: [a]\n");
+	cfg::variable<std::vector<std::string>> list{ "game/cli_list", strings{} };
+	BOOST_TEST(cfg::load_config_file(file));
+	cfg::set_variable("game/cli_list", "[a, [b]]");
+	BOOST_TEST((*list == strings{ "a" }));
+
+	dir.write("config.yaml", "game:\n  cli_list: [z]\n");
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST((*list == strings{ "z" }));
+}
+
+BOOST_AUTO_TEST_CASE(ABoolTakesOnlyTrueFalseOneOrZero_AnyOtherTextIsRefused)
+{
+	cfg::variable<bool> flag{ "game/flag", false };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/flag", "TRUE"));
+	BOOST_TEST(*flag);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/flag", "abc"));
+	BOOST_TEST(*flag);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/flag", "0"));
+	BOOST_TEST(!*flag);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/flag", "False"));
+	BOOST_TEST(!*flag);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/flag", "1"));
+	BOOST_TEST(*flag);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

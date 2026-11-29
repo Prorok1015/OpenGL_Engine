@@ -312,4 +312,32 @@ BOOST_AUTO_TEST_CASE(ARefusedPlayerText_LetsAProjectFileReadAgainShow_AClampedOn
 	BOOST_TEST(clamped.get() == 100);
 }
 
+BOOST_AUTO_TEST_CASE(ATextOutsideTheOptions_AndANaN_AreRefused_AndLeaveTheProjectsValue)
+{
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_mode", "high"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_mode", "ultra"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_gain", "0.25"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_gain", "nan"));
+
+	gs::game_settings settings;
+	const char* choices[] = { "low", "high" };
+	gs::setting_meta options;
+	options.options = choices;
+	options.option_count = 2;
+	const gs::setting_text mode = settings.declare_text("refused_mode", "low", options);
+	const gs::setting_float gain = settings.declare_float("refused_gain", 0.5f);
+	const auto text_of = [&] {
+		char buffer[16] = {};
+		settings.copy_text(mode, buffer, sizeof(buffer));
+		return std::string(buffer);
+	};
+	BOOST_TEST(text_of() == "high");
+	BOOST_TEST(gain.get() == 0.25f);
+
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_mode", "low"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_gain", "0.75"));
+	BOOST_TEST(text_of() == "low");
+	BOOST_TEST(gain.get() == 0.75f);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

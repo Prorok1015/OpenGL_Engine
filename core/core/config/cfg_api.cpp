@@ -122,6 +122,7 @@ namespace cfg {
 
 		void mark_refused(std::string_view name)
 		{
+			require_main_thread();
 			if (applying && name == applying_name) {
 				applying->refused[layered_name::index(applying_layer)] = true;
 			}
@@ -168,11 +169,14 @@ namespace cfg {
 			}
 			const std::optional<layer_entry> before = named.winning();
 			// The same text again keeps what is known of it: a refused one stays refused.
-			if (!same(named.at(layer), entry)) {
+			const bool changed = !same(named.at(layer), entry);
+			// One variable of the name refusing the text does not mean all did: another one may hold it.
+			const bool was_refused = named.refused[layered_name::index(layer)];
+			if (changed) {
 				named.refused[layered_name::index(layer)] = false;
 			}
 			named.at(layer) = std::move(entry);
-			if (!same(before, named.winning())) {
+			if (!same(before, named.winning()) || (changed && was_refused)) {
 				reapply(name);
 			}
 		}
@@ -184,9 +188,10 @@ namespace cfg {
 				return;
 			}
 			const std::optional<layer_entry> before = found->second.winning();
+			const bool was_refused = found->second.refused[layered_name::index(layer)];
 			found->second.at(layer).reset();
 			found->second.refused[layered_name::index(layer)] = false;
-			if (!same(before, found->second.winning())) {
+			if (!same(before, found->second.winning()) || was_refused) {
 				reapply(name);
 			}
 		}
@@ -924,7 +929,14 @@ void cfg::reset_layers_for_tests()
 
 void cfg::unregistrate_variable(std::string_view name, variable_base* var)
 {
-	cfg::remove_registration(cfg::config_manager::instance().registered_variables, name, var);
+	auto& manager = cfg::config_manager::instance();
+	cfg::remove_registration(manager.registered_variables, name, var);
+	// What the variables that are gone refused says nothing of the next ones (another type may take the text).
+	if (!manager.registered_variables.contains(std::string{ name })) {
+		if (const auto named = manager.layers.find(std::string{ name }); named != manager.layers.end()) {
+			std::fill(std::begin(named->second.refused), std::end(named->second.refused), false);
+		}
+	}
 }
 
 void cfg::registrate_prefix(std::string_view prefix, variable_map* var)
