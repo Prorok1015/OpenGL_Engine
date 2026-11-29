@@ -13,8 +13,8 @@
 #include <utility>
 #include <vector>
 
-// The top toolbar of an editor window (EPIC-82 section 7, #1404): its buttons per context, why one is off, the question
-// before "Save to asset", and the usage count that feeds it without blocking the window.
+// The top toolbar of an editor window (EPIC-82 section 7, #1404): its buttons per context, why one is off, the
+// question before "Save to asset", and the usage count that feeds it without blocking the window.
 namespace {
 
 edt::toolbar_button button_of(const edt::toolbar_state& state, edt::toolbar_button_id id)

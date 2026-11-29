@@ -6,8 +6,8 @@
 #include <string_view>
 #include <vector>
 
-// The top toolbar of an editor window (EPIC-82 section 7, #1404): which buttons it has, which one Ctrl+S presses, and
-// why a button is off. No ImGui: panels/edt_document_toolbar.h draws it.
+// The top toolbar of an editor window (EPIC-82 section 7, #1404): which buttons it has, which one Ctrl+S presses,
+// and why a button is off. No ImGui: panels/edt_document_toolbar.h draws it.
 namespace edt
 {
 	// Where the link's edits go (EPIC-82 5.2): its file, an instance in its parent, or nowhere any more (the parent was

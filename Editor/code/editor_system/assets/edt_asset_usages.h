@@ -161,8 +161,9 @@ namespace edt
 		bool complete = false;
 	};
 
-	// The answers of usage_files_in per asset, each for one database revision; a count runs once per asset and revision,
-	// through `start` (a job: `done` comes on the main thread). An answer of an older revision is never given.
+	// The answers of usage_files_in per asset, each for one database revision; a count runs once per asset and
+	// revision, through `start` (a job: `done` comes on the main thread). An answer of an older revision is never
+	// given.
 	class usage_answers
 	{
 	public:

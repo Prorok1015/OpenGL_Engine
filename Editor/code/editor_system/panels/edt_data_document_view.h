@@ -32,8 +32,9 @@ namespace edt
 	// `project_migration`: Project > Migrate Project exists (UI of #761); until then the badge does not point to it.
 	data_document_status status_of(const data_document& document, bool project_migration = false);
 
-	// The toolbar of a data window (EPIC-82, #1404): an `asset` link, Save + Revert. `write_blocker` is why the project
-	// may not be written now (a migration). A file changed on disk keeps Save on: Save asks Reload / Overwrite / Cancel.
+	// The toolbar of a data window (EPIC-82, #1404): an `asset` link, Save + Revert. `write_blocker` is why the
+	// project may not be written now (a migration). A file changed on disk keeps Save on: Save asks Reload /
+	// Overwrite / Cancel.
 	toolbar_inputs data_document_toolbar_inputs(const data_document_status& status,
 		std::optional<std::string> write_blocker = std::nullopt);
 
