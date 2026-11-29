@@ -1415,6 +1415,24 @@ jobs:
           tools/headless/check_smoke.sh headless_out/card/scene.png headless_out/card/editor.log 100x100+100+100 0
           tools/headless/check_card.sh headless_out/card/scene.png
 
+      # #1473: an object's own material parameters. The project tools/headless/card_glow (in this repo, no samples) has
+      # two levels that put two cards of one material side by side; in glow_cards.desc a timeline preview gives the left
+      # one its own albedo and emissive through "material" tracks. check_card_glow.sh: the left card turns blue, the
+      # right one is the same in both captures (the shared material is untouched).
+      - name: Capture run (card glow)
+        run: |
+          for level in glow_cards_plain glow_cards; do
+            HEADLESS_USER_DIR="$PWD/headless_out/card_glow/$level/user" \
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/card_glow/$level/final.png \
+              --wait-for-log 'captured viewport' \
+              -- --project tools/headless/card_glow --set editor/startup_level levels/$level.desc \
+              capture/on_settled "$PWD/headless_out/card_glow/$level/scene.png"
+            if ! grep -q "level loaded: .*$level.desc" headless_out/card_glow/$level/editor.log; then
+              echo "::error::the level $level did not load"; tail -20 headless_out/card_glow/$level/editor.log; exit 1
+            fi
+          done
+          tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png
+
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.
       - name: Smoke runs leave nothing in the working directory

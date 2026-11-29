@@ -1,0 +1,100 @@
+{
+    "__type": "level_desc",
+    "__version": 2,
+    "name": "glow_cards_plain",
+    "worlds": [
+        {
+            "__type": "world_desc",
+            "__version": 5,
+            "name": "3d_scene",
+            "systems": [
+                "scn::timeline",
+                "scn::timeline_trs",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id": "cbf29ce484222325",
+            "components": {
+                "anchor": {
+                    "__type": "anchor_desc",
+                    "__version": 1
+                }
+            },
+            "children": [
+                {
+                    "__id": "4f2a8c6e1b3d5a79",
+                    "name": "Directional Light",
+                    "components": {
+                        "Directional Light": {
+                            "__type": "directional_light_desc",
+                            "__version": 1
+                        }
+                    }
+                },
+                {
+                    "__id": "7d1e3a5c9b2f4068",
+                    "name": "Glow card",
+                    "transform": {
+                        "position": [
+                            -2.5,
+                            0.0,
+                            -6.0
+                        ],
+                        "scale": [
+                            3.0,
+                            3.0,
+                            3.0
+                        ]
+                    },
+                    "components": {
+                        "mesh": {
+                            "__type": "mesh_node_desc",
+                            "__version": 1,
+                            "geometry": "res://card_quad.desc",
+                            "vx_begin": 0,
+                            "vx_end": 4,
+                            "ind_begin": 0,
+                            "ind_end": 6,
+                            "material": {
+                                "guid": "f90d3c03-865c-4193-aa09-cb2f98315634",
+                                "path": "res://base_material.desc"
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id": "1b9f6d2e4a8c3075",
+                    "name": "Plain card",
+                    "transform": {
+                        "position": [
+                            2.5,
+                            0.0,
+                            -6.0
+                        ],
+                        "scale": [
+                            3.0,
+                            3.0,
+                            3.0
+                        ]
+                    },
+                    "components": {
+                        "mesh": {
+                            "__type": "mesh_node_desc",
+                            "__version": 1,
+                            "geometry": "res://card_quad.desc",
+                            "vx_begin": 0,
+                            "vx_end": 4,
+                            "ind_begin": 0,
+                            "ind_end": 6,
+                            "material": {
+                                "guid": "f90d3c03-865c-4193-aa09-cb2f98315634",
+                                "path": "res://base_material.desc"
+                            }
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

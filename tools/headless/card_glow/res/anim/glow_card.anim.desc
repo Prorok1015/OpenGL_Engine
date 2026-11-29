@@ -1,0 +1,40 @@
+{
+    "__type": "timeline_desc",
+    "__version": 1,
+    "duration": 1.0,
+    "wrap": "loop",
+    "tracks": [
+        {
+            "target": [],
+            "component": "material",
+            "path": "/uniforms/albedo",
+            "type": "color",
+            "times": [
+                0.0
+            ],
+            "values": [
+                0.0,
+                0.0,
+                1.0,
+                1.0
+            ],
+            "interp": "linear"
+        },
+        {
+            "target": [],
+            "component": "material",
+            "path": "/uniforms/emissive",
+            "type": "color",
+            "times": [
+                0.0
+            ],
+            "values": [
+                0.0,
+                0.0,
+                0.5,
+                1.0
+            ],
+            "interp": "linear"
+        }
+    ]
+}
