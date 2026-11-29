@@ -90,11 +90,11 @@ namespace {
 		entt::entity entity = entt::null;
 		entt::entity holder = entt::null; // the instance node: its prefab_instance remembers the records a hot reload rebuilds from
 		const prefab_node* holder_node = nullptr;
-		std::string type;
-		std::string key;
-		res::res_handle<desc::desc_base> parent_desc;
-		boost::json::object own_overrides;
-		boost::json::object composed;
+		std::string type{};
+		std::string key{};
+		res::res_handle<desc::desc_base> parent_desc{};
+		boost::json::object own_overrides{};
+		boost::json::object composed{};
 		bool composed_from_records = false;
 	};
 

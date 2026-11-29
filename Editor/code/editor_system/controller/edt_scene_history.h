@@ -72,7 +72,7 @@ namespace edt
 		bool transform = false;
 		bool name = false;
 		std::vector<std::string> components; // the components whose data changed
-		std::vector<material_target> material_targets;
+		std::vector<material_target> material_targets{};
 	};
 
 	class scene_history_index
