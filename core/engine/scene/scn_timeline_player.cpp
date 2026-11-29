@@ -11,19 +11,53 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
+#include <snk/scene/scn_tween.h>
 #include <algorithm>
-#include <functional>
+#include <array>
 #include <cmath>
+#include <format>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <variant>
+#include <vector>
 #include <boost/json.hpp>
 #include <entt/entity/registry.hpp>
 
 struct scn::timeline_player_runtime
 {
+	// The clip a transition leaves (play_timeline with a blend, EPIC-83 section 9.4): it goes on at its own time and speed
+	// under the new one, sends no event, and is let go when the blend is over.
+	struct outgoing_clip
+	{
+		res::tag clip{};
+		res::res_handle<timeline_desc> handle{};
+		std::shared_ptr<bound_timeline> bound{};
+		double time = 0.0;
+		float speed = 1.0f;
+		bool previewing = false;
+	};
+
+	// A tween (scn_tween.h): its one-track timeline, made in memory, and its binding.
+	struct tween_state
+	{
+		std::uint64_t id = 0;
+		std::string component{};
+		std::string path{};
+		std::shared_ptr<timeline_desc> timeline{};
+		std::shared_ptr<bound_timeline> bound{};
+		double time = 0.0;
+		// When it started, against the clip's start (`clip_started`): the later one writes later.
+		std::uint64_t started = 0;
+		// It wrote its last value: it goes on the next frame, once the transform phase built that pose.
+		bool done = false;
+	};
+
 	res::tag loaded_clip{};
 	bool requested = false;
 	res::res_handle<timeline_desc> handle{};
@@ -46,6 +80,16 @@ struct scn::timeline_player_runtime
 	std::size_t errors_fingerprint = 0;
 	// The problems generation of the layer the player plays in (timeline_services::problems_generation).
 	std::uint64_t* problems_generation = nullptr;
+	std::optional<outgoing_clip> outgoing{};
+	// The length of the transition and how much of it has gone (seconds of the player's clock).
+	float blend = 0.0f;
+	double blended = 0.0;
+	// play_timeline with a blend moved the binding into `outgoing`: the next clip change keeps it.
+	bool handing_over = false;
+	std::vector<tween_state> tweens{};
+	// Counts the starts of the clip and of the tweens, to order their writes.
+	std::uint64_t starts = 0;
+	std::uint64_t clip_started = 0;
 
 	timeline_player_runtime() = default;
 	timeline_player_runtime(const timeline_player_runtime&) = delete;
@@ -80,22 +124,65 @@ namespace
 		std::unordered_map<entt::entity, std::shared_ptr<scn::timeline_player_runtime>> bound{};
 	};
 
+	// The transform tracks of the player's clip, of the clip a transition leaves and of its tweens write `node`.
+	bool writes_node(const scn::timeline_player_runtime& runtime, entt::entity node)
+	{
+		const auto in = [node](const std::shared_ptr<scn::bound_timeline>& bound) {
+			if (!bound) {
+				return false;
+			}
+			const std::vector<entt::entity> targets = scn::animated_trs_targets(*bound);
+			return std::ranges::find(targets, node) != targets.end();
+		};
+		if ((runtime.writing && in(runtime.bound)) || (runtime.outgoing && in(runtime.outgoing->bound))) {
+			return true;
+		}
+		return std::ranges::any_of(runtime.tweens, [&in](const scn::timeline_player_runtime::tween_state& tween) { return in(tween.bound); });
+	}
+
 	bool still_animates(const entt::registry& reg, const timeline_world& world, entt::entity released, entt::entity node)
 	{
 		for (const auto& [other, runtime] : world.bound) {
-			if (other == released || !runtime || !runtime->bound || !runtime->writing) {
+			if (other == released || !runtime) {
 				continue;
 			}
 			const auto* player = reg.try_get<scn::timeline_player>(other);
 			if (!player || player->runtime != runtime) {
 				continue;
 			}
-			const std::vector<entt::entity> targets = scn::animated_trs_targets(*runtime->bound);
-			if (std::ranges::find(targets, node) != targets.end()) {
+			if (writes_node(*runtime, node)) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	// Lets go of the clip a transition left: what its preview kept goes back where no other binding of the world still
+	// holds it (the new clip's tracks on the same field hold it on), and animated_trs comes off its nodes unless the
+	// player (when `keep_own`) or another one still writes them.
+	void release_outgoing(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime, bool keep_own)
+	{
+		if (!runtime.outgoing) {
+			return;
+		}
+		scn::timeline_player_runtime::outgoing_clip out = std::move(*runtime.outgoing);
+		runtime.outgoing.reset();
+		runtime.blend = 0.0f;
+		runtime.blended = 0.0;
+		if (!out.bound) {
+			return;
+		}
+		if (out.previewing) {
+			scn::restore_originals(*out.bound, reg);
+			scn::keep_originals(*out.bound, false);
+		}
+		for (const entt::entity node : scn::animated_trs_targets(*out.bound)) {
+			if (!reg.valid(node) || !reg.all_of<scn::animated_trs>(node) || (keep_own && writes_node(runtime, node))
+				|| still_animates(reg, world, player, node)) {
+				continue;
+			}
+			reg.remove<scn::animated_trs>(node);
+		}
 	}
 
 	// Ends what the binding wrote: a preview's kept values go back (EPIC-83 section 9.1: a preview never changes the level),
@@ -104,6 +191,7 @@ namespace
 	void release_targets(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime)
 	{
 		const bool was_writing = runtime.writing;
+		release_outgoing(reg, world, player, runtime, was_writing);
 		runtime.writing = false;
 		runtime.scrubbed = false;
 		if (!runtime.bound) {
@@ -119,9 +207,32 @@ namespace
 			return;
 		}
 		for (const entt::entity node : scn::animated_trs_targets(*runtime.bound)) {
-			if (reg.valid(node) && reg.all_of<scn::animated_trs>(node) && !still_animates(reg, world, player, node)) {
+			if (reg.valid(node) && reg.all_of<scn::animated_trs>(node) && !writes_node(runtime, node) && !still_animates(reg, world, player, node)) {
 				reg.remove<scn::animated_trs>(node);
 			}
+		}
+	}
+
+	// A tween goes: animated_trs comes off its node unless the player or another one still writes it.
+	void release_tween(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime,
+		std::size_t index)
+	{
+		const std::shared_ptr<scn::bound_timeline> bound = std::move(runtime.tweens[index].bound);
+		runtime.tweens.erase(runtime.tweens.begin() + static_cast<std::ptrdiff_t>(index));
+		if (!bound) {
+			return;
+		}
+		for (const entt::entity node : scn::animated_trs_targets(*bound)) {
+			if (reg.valid(node) && reg.all_of<scn::animated_trs>(node) && !writes_node(runtime, node) && !still_animates(reg, world, player, node)) {
+				reg.remove<scn::animated_trs>(node);
+			}
+		}
+	}
+
+	void release_tweens(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime)
+	{
+		while (!runtime.tweens.empty()) {
+			release_tween(reg, world, player, runtime, runtime.tweens.size() - 1);
 		}
 	}
 
@@ -134,6 +245,7 @@ namespace
 		const std::shared_ptr<scn::timeline_player_runtime> runtime = std::move(it->second);
 		world.bound.erase(it);
 		if (runtime) {
+			release_tweens(reg, world, entity, *runtime);
 			release_targets(reg, world, entity, *runtime);
 		}
 	}
@@ -226,6 +338,32 @@ namespace
 		world.order_spawn = spawn;
 	}
 
+	// A transition: the clip it leaves goes on by `dt` and writes first, whole; its steps only in the first half. The weight
+	// of the new clip (1: no transition, or it is over).
+	float blend_outgoing(scn::timeline_player_runtime& runtime, const scn::timeline_bind_context& incoming, const scn::timeline_frame& frame, float dt)
+	{
+		if (!runtime.outgoing) {
+			return 1.0f;
+		}
+		scn::timeline_player_runtime::outgoing_clip& out = *runtime.outgoing;
+		runtime.blended += dt;
+		const float weight = runtime.blend > 0.0f ? static_cast<float>(std::clamp(runtime.blended / runtime.blend, 0.0, 1.0)) : 1.0f;
+		const std::shared_ptr<scn::timeline_desc> timeline = out.handle.get();
+		if (weight >= 1.0f || !out.bound || !timeline) {
+			return weight;
+		}
+		out.time += static_cast<double>(dt) * static_cast<double>(out.speed);
+		scn::timeline_bind_context ctx = incoming;
+		ctx.timeline = timeline;
+		if (frame.editing && !out.previewing) {
+			scn::keep_originals(*out.bound, true);
+			out.previewing = true;
+		}
+		scn::apply_timeline(*out.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, out.time)),
+			1.0f, weight < 0.5f);
+		return weight;
+	}
+
 	void advance(entt::registry& reg, timeline_world& world, entt::entity entity, scn::timeline_player& player,
 		const scn::timeline_frame& frame, scn::timeline_frame_output& out)
 	{
@@ -253,7 +391,14 @@ namespace
 		scn::timeline_player_runtime& runtime = runtime_of(player);
 		runtime.problems_generation = services.problems_generation;
 		if (!runtime.requested || !(runtime.loaded_clip == player.clip)) {
-			if (runtime.requested) {
+			if (runtime.handing_over) {
+				// The binding went into `outgoing`: the flags of the next one start afresh.
+				runtime.handing_over = false;
+				runtime.writing = false;
+				runtime.previewing = false;
+				runtime.scrubbed = false;
+				problems_changed(runtime);
+			} else if (runtime.requested) {
 				release_targets(reg, world, entity, runtime);
 				problems_changed(runtime);
 			}
@@ -281,6 +426,7 @@ namespace
 		}
 		set_load_error(runtime, {});
 
+		const float dt = player.unscaled ? frame.unscaled_dt : frame.dt;
 		bool finished = false;
 		if (moving) {
 			const double duration = timeline->duration;
@@ -290,7 +436,6 @@ namespace
 					player.time = duration;
 				}
 			}
-			const float dt = player.unscaled ? frame.unscaled_dt : frame.dt;
 			const double from = player.time;
 			double to = from + static_cast<double>(dt) * static_cast<double>(player.speed);
 			if (timeline->wrap == scn::timeline_wrap::once) {
@@ -340,7 +485,13 @@ namespace
 			runtime.previewing = true;
 		}
 		runtime.writing = true;
-		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)));
+		const float weight = blend_outgoing(runtime, ctx, frame, moving ? dt : 0.0f);
+		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)),
+			weight, weight >= 0.5f);
+		if (runtime.outgoing && weight >= 1.0f) {
+			// The new clip wrote first, so what both write stays held by it when the old one lets go.
+			release_outgoing(reg, world, entity, runtime, true);
+		}
 		const std::span<const scn::timeline_bind_error> errors = scn::bind_errors(*runtime.bound);
 		if (const std::size_t fingerprint = fingerprint_of(errors); fingerprint != runtime.errors_fingerprint || errors.size() != runtime.errors_seen) {
 			runtime.errors_seen = errors.size();
@@ -356,6 +507,46 @@ namespace
 			if (!frame.editing && !frame.paused) {
 				out.finished.push_back({ entity, player.clip });
 			}
+		}
+	}
+
+	scn::timeline_bind_context tween_context(entt::registry& reg, const timeline_world& world, entt::entity entity,
+		const std::shared_ptr<scn::timeline_desc>& timeline)
+	{
+		scn::timeline_bind_context ctx;
+		ctx.registry = &reg;
+		ctx.root = entity;
+		ctx.timeline = timeline;
+		ctx.catalog = world.services.catalog;
+		ctx.resources = world.services.resources;
+		ctx.descs = world.services.descs;
+		return ctx;
+	}
+
+	// The tweens of a player that started before its clip (`before_clip`) or after it. Play only: in Edit they hold.
+	void run_tweens(entt::registry& reg, const timeline_world& world, entt::entity entity, scn::timeline_player& player,
+		const scn::timeline_frame& frame, bool before_clip)
+	{
+		if (frame.editing || !player.runtime) {
+			return;
+		}
+		scn::timeline_player_runtime& runtime = *player.runtime;
+		const float dt = player.unscaled ? frame.unscaled_dt : frame.dt;
+		for (std::size_t i = 0; i < runtime.tweens.size();) {
+			scn::timeline_player_runtime::tween_state& tween = runtime.tweens[i];
+			if ((tween.started < runtime.clip_started) != before_clip) {
+				++i;
+				continue;
+			}
+			if (tween.done) {
+				release_tween(reg, world, entity, runtime, i);
+				continue;
+			}
+			const double duration = tween.timeline->tracks.front().times.back();
+			tween.time = std::min(tween.time + static_cast<double>(dt), duration);
+			scn::apply_timeline(*tween.bound, tween_context(reg, world, entity, tween.timeline), static_cast<float>(tween.time));
+			tween.done = tween.time >= duration;
+			++i;
 		}
 	}
 
@@ -553,9 +744,37 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	player.playing = true;
 	player.paused = false;
 	timeline_player_runtime& runtime = runtime_of(player);
+	runtime.clip_started = ++runtime.starts;
 	runtime.fresh = true;
 	runtime.scrub = false;
 	runtime.start_at_end = speed < 0.0f;
+	return true;
+}
+
+bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend)
+{
+	ASSERT_MSG(main_thread(), "play_timeline: main thread only");
+	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
+	timeline_player_runtime* runtime = player ? player->runtime.get() : nullptr;
+	const bool hand_over = blend > 0.0f && std::isfinite(blend) && std::isfinite(speed) && clip.is_valid() && player && player->playing
+		&& !(player->clip == clip) && runtime && runtime->bound && runtime->handle.get();
+	if (!hand_over) {
+		return play_timeline(reg, entity, clip, speed);
+	}
+	// A transition still going: the clip it leaves goes now, the one that played becomes the clip left.
+	if (auto* world = reg.ctx().find<timeline_world>(); world && runtime->outgoing) {
+		release_outgoing(reg, *world, entity, *runtime, true);
+	}
+	timeline_player_runtime::outgoing_clip out{ player->clip, runtime->handle, runtime->bound, player->time, player->speed, runtime->previewing };
+	if (!play_timeline(reg, entity, clip, speed)) {
+		return false;
+	}
+	runtime->outgoing = std::move(out);
+	runtime->bound.reset();
+	runtime->handle = res::res_handle<timeline_desc>{};
+	runtime->blend = blend;
+	runtime->blended = 0.0;
+	runtime->handing_over = true;
 	return true;
 }
 
@@ -646,8 +865,17 @@ void scn::update_timeline_players(entt::registry& reg, const timeline_frame& fra
 	}
 	refresh_order(reg, *world);
 	for (const entt::entity entity : world->order) {
-		if (auto* player = reg.try_get<timeline_player>(entity)) {
-			advance(reg, *world, entity, *player, frame, out);
+		auto* player = reg.try_get<timeline_player>(entity);
+		if (!player) {
+			continue;
+		}
+		const bool tweens = player->runtime && !player->runtime->tweens.empty();
+		if (tweens) {
+			run_tweens(reg, *world, entity, *player, frame, true);
+		}
+		advance(reg, *world, entity, *player, frame, out);
+		if (tweens && (player = reg.try_get<timeline_player>(entity)) != nullptr) {
+			run_tweens(reg, *world, entity, *player, frame, false);
 		}
 	}
 }
@@ -676,6 +904,162 @@ std::vector<scn::timeline_player_problem> scn::timeline_player_problems(const en
 	return out;
 }
 
+
+namespace
+{
+	std::uint64_t next_tween_id = 0;
+
+	scn::timeline_value_type type_of(const scn::tween_value& value)
+	{
+		switch (value.index()) {
+		case 0: return scn::timeline_value_type::float_;
+		case 1: return scn::timeline_value_type::vec2;
+		case 2: return scn::timeline_value_type::vec3;
+		case 3: return scn::timeline_value_type::vec4;
+		default: return scn::timeline_value_type::quat;
+		}
+	}
+
+	// In the order of a track's keys: a quat w, x, y, z.
+	void append_numbers(const scn::tween_value& value, std::vector<float>& out)
+	{
+		std::visit([&out](const auto& v) {
+			using value_type = std::decay_t<decltype(v)>;
+			if constexpr (std::is_same_v<value_type, float>) {
+				out.push_back(v);
+			} else if constexpr (std::is_same_v<value_type, glm::quat>) {
+				out.insert(out.end(), { v.w, v.x, v.y, v.z });
+			} else {
+				for (glm::length_t i = 0; i < value_type::length(); ++i) {
+					out.push_back(v[i]);
+				}
+			}
+		}, value);
+	}
+
+	scn::timeline_interp_kind kind_of(scn::tween_ease ease, bool quat)
+	{
+		switch (ease) {
+		case scn::tween_ease::ease_in: return scn::timeline_interp_kind::ease_in;
+		case scn::tween_ease::ease_out: return scn::timeline_interp_kind::ease_out;
+		case scn::tween_ease::ease_in_out: return scn::timeline_interp_kind::ease_in_out;
+		case scn::tween_ease::linear: break;
+		}
+		return quat ? scn::timeline_interp_kind::slerp : scn::timeline_interp_kind::linear;
+	}
+
+	scn::tween_id refuse(std::string* error, std::string reason)
+	{
+		if (error) {
+			*error = std::move(reason);
+		}
+		return {};
+	}
+}
+
+scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_view component, std::string_view path,
+	const tween_value& to, float duration, tween_ease ease, std::optional<tween_value> from, std::string* error)
+{
+	ASSERT_MSG(main_thread(), "tween: main thread only");
+	if (!reg.valid(entity)) {
+		return refuse(error, "no such entity");
+	}
+	if (!std::isfinite(duration) || duration < 0.0f) {
+		return refuse(error, "the duration is not a number of seconds of 0 or more");
+	}
+	if (from && from->index() != to.index()) {
+		return refuse(error, "`from` is of another kind than `to`");
+	}
+	auto* world = reg.ctx().find<timeline_world>();
+	if (!world || !world->services.catalog || !world->services.resources) {
+		return refuse(error, "the world has no layer to bind a tween in");
+	}
+	auto timeline = std::make_shared<timeline_desc>();
+	timeline_track track;
+	track.component = std::string{ component };
+	track.path = std::string{ path };
+	track.type = type_of(to);
+	const bool quat = track.type == timeline_value_type::quat;
+	// A tween of 0 seconds is its end key alone.
+	if (duration > 0.0f) {
+		track.times = { 0.0f, duration };
+		timeline_interp interp;
+		interp.kind = kind_of(ease, quat);
+		track.interp.uniform = true;
+		track.interp.segments = { interp };
+		timeline->duration = duration;
+	} else {
+		track.times = { 0.0f };
+		timeline->duration = 1.0f;
+	}
+	append_numbers(to, track.values);
+	timeline->tracks.push_back(std::move(track));
+
+	const timeline_bind_context ctx = tween_context(reg, *world, entity, timeline);
+	auto bound = bind_timeline(ctx);
+	if (const auto errors = bind_errors(*bound); !errors.empty()) {
+		return refuse(error, std::format("'{}' of '{}': {}", path, component, errors.front().reason));
+	}
+	std::array<float, 4> now{};
+	const std::size_t stride = stride_of(timeline->tracks.front().type);
+	if (!read_track(*bound, ctx, 0, std::span<float>(now.data(), stride))) {
+		return refuse(error, std::format("the entity has no '{}' to tween", component));
+	}
+	std::vector<float>& values = timeline->tracks.front().values;
+	if (duration > 0.0f) {
+		std::vector<float> start;
+		if (from) {
+			append_numbers(*from, start);
+		} else {
+			start.assign(now.begin(), now.begin() + static_cast<std::ptrdiff_t>(stride));
+		}
+		values.insert(values.begin(), start.begin(), start.end());
+	}
+
+	timeline_player& player = reg.get_or_emplace<timeline_player>(entity);
+	timeline_player_runtime& runtime = runtime_of(player);
+	if (const auto same = std::ranges::find_if(runtime.tweens, [&](const timeline_player_runtime::tween_state& other) {
+			return other.component == component && other.path == path;
+		}); same != runtime.tweens.end()) {
+		// Its node is written by the new tween from the next frame: nothing comes off it.
+		runtime.tweens.erase(same);
+	}
+	timeline_player_runtime::tween_state state;
+	state.id = ++next_tween_id;
+	state.component = std::string{ component };
+	state.path = std::string{ path };
+	state.timeline = std::move(timeline);
+	state.bound = std::move(bound);
+	state.started = ++runtime.starts;
+	runtime.tweens.push_back(std::move(state));
+	world->bound[entity] = player.runtime;
+	return tween_id{ runtime.tweens.back().id };
+}
+
+void scn::cancel_tween(entt::registry& reg, entt::entity entity, tween_id id)
+{
+	ASSERT_MSG(main_thread(), "cancel_tween: main thread only");
+	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
+	const auto* world = reg.ctx().find<timeline_world>();
+	if (!player || !player->runtime || !world || !id) {
+		return;
+	}
+	auto& tweens = player->runtime->tweens;
+	const auto it = std::ranges::find(tweens, id.value, &timeline_player_runtime::tween_state::id);
+	if (it != tweens.end()) {
+		release_tween(reg, *world, entity, *player->runtime, static_cast<std::size_t>(it - tweens.begin()));
+	}
+}
+
+void scn::cancel_tweens(entt::registry& reg, entt::entity entity)
+{
+	ASSERT_MSG(main_thread(), "cancel_tweens: main thread only");
+	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
+	const auto* world = reg.ctx().find<timeline_world>();
+	if (player && player->runtime && world) {
+		release_tweens(reg, *world, entity, *player->runtime);
+	}
+}
 
 void scn::init_timeline_system(ecs::system_factory& factory)
 {

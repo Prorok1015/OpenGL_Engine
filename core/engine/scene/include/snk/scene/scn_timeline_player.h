@@ -137,6 +137,14 @@ namespace scn
 	// keeps its time, takes the new speed and is no longer paused, so a game may call it every frame. Adds the player when
 	// the entity has none. False, with a WARN "timeline": no such entity, an invalid tag, or a non-finite speed.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed = 1.0f);
+	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays and has
+	// been written: that clip goes on at its own time and speed under the new one, which it sends no event for. Of a field
+	// both write, the new clip's share grows from 0 to 1 over the blend (float, vector and color lerp, a quat slerps; an
+	// enum, tag or bool switches at the middle); a field only the new clip writes goes from what it holds towards it the
+	// same way; a field only the old clip writes keeps what it wrote last (a preview puts it back). Then the old clip is
+	// let go. A second transition before the first is over lets go of the clip the first one left. Blend 0, not a number,
+	// or no clip playing: the call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
+	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);
 	// Stops where it is (time kept); a preview ends. False: no player.
 	SNK_API bool stop_timeline(entt::registry& reg, entt::entity entity);
 	// Holds the time and the pose of a playing player. False: no player, or it does not play.
