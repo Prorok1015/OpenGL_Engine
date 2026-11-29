@@ -19,6 +19,7 @@
 #include <snk/resource/res_free_name.h>
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -741,6 +742,8 @@ namespace {
 	{
 		if (type == "geometry_desc") return field_key == "/layout" || field_key == "/bounds";
 		if (type == "texture_2d_desc") return field_key == "/header" || field_key == "/pixels";
+		// Interpolation names of a timeline's track (#1472).
+		if (type == "timeline_track") return field_key == "/interp";
 		return type == "input_actions_desc" && (field_key == "actions" || field_key == "/actions");
 	}
 
@@ -772,6 +775,16 @@ namespace {
 		}
 		if (!object.at("layout").is_object()) return "\"layout\" of a geometry_desc is an object of attribute names and types";
 		return {};
+	}
+
+	// The checks of a timeline's loader (scn::timeline_problems): a save refuses what a load would warn about (#1472). The
+	// fields are read by the schema alone, as the loader does before its checks.
+	std::vector<scn::timeline_problem> timeline_members_problems(std::string_view type, const json::object& fields)
+	{
+		if (type != scn::timeline_desc::__type) return {};
+		scn::timeline_desc timeline;
+		desc::deserialize(scn::timeline_desc::binding(), &timeline, fields);
+		return scn::timeline_problems(timeline);
 	}
 
 	// Why the value of a binary_ref field is not one; empty when it is a range, an array (the inline data of a file
@@ -1104,6 +1117,10 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 							schema_error(pointer + bad.pointer,
 								bad.status == desc::override_status::stale ? std::format("'{}' has no such field", owner)
 									: std::format("the value does not fit the field of '{}'{}{}", owner, expected.empty() ? "" : ": expected ", expected));
+						} else if (!object.contains("__parent")) {
+							for (scn::timeline_problem& problem : timeline_members_problems(type, patch)) {
+								schema_error(pointer + problem.pointer, std::move(problem.reason));
+							}
 						}
 						check_tag_fields(check_tag_fields, *schema, type, patch, pointer, 0);
 					}
