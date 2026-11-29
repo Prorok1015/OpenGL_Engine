@@ -8,6 +8,7 @@
 #include "edt_asset_operation_form.h"
 #include "edt_asset_ops.h"
 #include "edt_asset_problems.h"
+#include "edt_asset_startup_offer.h"
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_job_service.h>
 #include <snk/editor/edt_problem_list.h>
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -33,7 +35,8 @@
 
 // The asset browser's Rename, Move and Delete windows without ImGui (#775, EPIC-57 section 6.4, PR 3): the preview built from
 // asset_ops::plan, the refusal texts, the second question of a forced delete, the report, the undo from it, the manifest copy
-// read again and the Problems rows of what a forced delete left broken.
+// read again and the Problems rows of what a forced delete left broken. Folders and several assets in one window, and the offer at
+// startup to undo an operation the editor stopped in the middle of (#1209).
 namespace {
 
 namespace fs = std::filesystem;
@@ -151,8 +154,8 @@ struct form_fixture
 	edt::asset_operation_ports make_ports()
 	{
 		edt::asset_operation_ports out;
-		out.plan = [this](const edt::asset_request& request) { ++plan_calls; return operations.plan(std::span<const edt::asset_request>(&request, 1)); };
-		out.run = [this](const edt::asset_request& request, bool force) { return edt::run_asset_operation(sources, request, force); };
+		out.plan = [this](std::span<const edt::asset_request> requests) { ++plan_calls; return operations.plan(requests); };
+		out.run = [this](std::span<const edt::asset_request> requests, bool force) { return edt::run_asset_operation(sources, requests, force); };
 		// What asset_component::undo_operation does: the newest operation only.
 		out.undo = [this](const std::string& id) -> edt::asset_fix_result {
 			if (history.next_operation_id() != std::optional<std::string>(id)) return edt::asset_fix_result{ false, "something was done after it", true };
@@ -652,6 +655,255 @@ BOOST_AUTO_TEST_CASE(TheAssetsName_IsShownEscaped)
 	const std::string shown = form.asset_text();
 	BOOST_TEST(shown.find('\n') == std::string::npos);
 	BOOST_TEST(contains(shown, "\\n"));
+}
+
+BOOST_AUTO_TEST_CASE(AFolderMove_ThroughTheForm_ShowsEveryFileAndTheFolderMade_AndUndoPutsItBack)
+{
+	open();
+	const auto before = snapshot();
+	form.open(edt::asset_operation::move, res::tag::make("materials"));
+	BOOST_TEST(form.input().empty(), "a folder at the root starts at the root");
+	form.set_input("env");
+	BOOST_REQUIRE_MESSAGE(!form.refused(), form.refusal_text());
+	BOOST_REQUIRE(form.plan());
+	BOOST_TEST(form.can_submit());
+	const std::vector<std::string>& lines = form.preview_lines();
+	BOOST_TEST(contains(lines, "Move 1 asset(s):"));
+	BOOST_TEST(contains(lines, "res://materials  ->  res://env/materials"));
+	BOOST_TEST(contains(lines, "res://materials/child.desc  ->  res://env/materials/child.desc"));
+	BOOST_TEST(contains(lines, "Folders made"));
+
+	BOOST_REQUIRE_MESSAGE(form.submit(), form.error());
+	BOOST_TEST(has("env/materials/child.desc"));
+	BOOST_TEST(!has("materials/child.desc"));
+	BOOST_TEST(form.report_title() == "Moved res://materials");
+	BOOST_TEST(contains(form.report_lines(), "res://materials/child.desc  ->  res://env/materials/child.desc"));
+	BOOST_TEST(history.size() == 1u, "one entry for the whole folder");
+
+	BOOST_REQUIRE_MESSAGE(form.undo(), form.undo_error());
+	BOOST_TEST((snapshot() == before));
+	BOOST_TEST(history.size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ARenameOfSeveralAssets_IsRefused_AMoveOfSeveralGoesIntoOneFolder)
+{
+	open();
+	form.open(edt::asset_operation::rename, std::vector<res::tag>{ res::tag::make("lonely.desc"), res::tag::make("other.desc") });
+	BOOST_REQUIRE(form.refused());
+	BOOST_TEST((form.refused()->code == edt::refusal_code::bad_name));
+	BOOST_TEST(!form.can_submit());
+
+	form.open(edt::asset_operation::move, std::vector<res::tag>{ res::tag::make("lonely.desc"), res::tag::make("other.desc") });
+	BOOST_TEST(form.asset_text() == "2 items");
+	form.set_input("env");
+	BOOST_REQUIRE_MESSAGE(!form.refused(), form.refusal_text());
+	const std::vector<std::string>& lines = form.preview_lines();
+	BOOST_TEST(contains(lines, "Move 2 asset(s):"));
+	BOOST_TEST(contains(lines, "res://lonely.desc  ->  res://env/lonely.desc"));
+	BOOST_TEST(contains(lines, "res://other.desc.resource  ->  res://env/other.desc.resource"));
+	BOOST_TEST(form.can_submit());
+}
+
+BOOST_AUTO_TEST_CASE(ADeleteOfAList_RemovesThemAllInOneOperation_AndUndoBringsThemBack)
+{
+	open();
+	const auto before = snapshot();
+	form.open(edt::asset_operation::remove, std::vector<res::tag>{ res::tag::make("lonely.desc"), res::tag::make("levels/main.desc") });
+	BOOST_REQUIRE_MESSAGE(!form.refused(), form.refusal_text());
+	BOOST_TEST(!form.needs_force(), "references from the removed files do not count");
+	BOOST_TEST(form.can_submit());
+	const std::vector<std::string>& lines = form.preview_lines();
+	BOOST_TEST(contains(lines, "Delete 2 asset(s):"));
+	BOOST_TEST(contains(lines, "res://lonely.desc"));
+	BOOST_TEST(contains(lines, "res://lonely.desc.resource"));
+	BOOST_TEST(contains(lines, "res://levels/main.desc"));
+
+	BOOST_REQUIRE_MESSAGE(form.submit(), form.error());
+	BOOST_TEST(!has("lonely.desc"));
+	BOOST_TEST(!has("levels/main.desc"));
+	BOOST_TEST(form.report_title() == "Deleted 2 items");
+	BOOST_TEST(history.size() == 1u);
+	BOOST_REQUIRE_MESSAGE(form.undo(), form.undo_error());
+	BOOST_TEST((snapshot() == before));
+	BOOST_TEST(history.size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AForcedDeleteOfAList_AsksOverTheReferrersOfEveryItem)
+{
+	open();
+	const auto before = snapshot();
+	form.open(edt::asset_operation::remove, std::vector<res::tag>{ res::tag::make("sky.desc"), res::tag::make("other.desc") });
+	BOOST_REQUIRE_MESSAGE(!form.refused(), form.refusal_text());
+	BOOST_TEST(form.needs_force());
+	BOOST_TEST(!form.can_submit());
+	BOOST_TEST(contains(form.preview_lines(), "place(s) refer to what is deleted"));
+	BOOST_TEST(contains(form.preview_lines(), "res://sky.desc.resource"));
+	BOOST_TEST(contains(form.preview_lines(), "res://other.desc.resource"));
+	form.ask_force();
+	BOOST_REQUIRE((form.current() == edt::asset_operation_form::stage::confirming_force));
+	const std::string question = form.force_text();
+	BOOST_TEST(contains(question, "FORCE"));
+	BOOST_TEST(contains(question, "res://levels/main.desc"));
+	BOOST_TEST(contains(question, "res://materials/child.desc"));
+
+	BOOST_REQUIRE_MESSAGE(form.submit_force(), form.error());
+	BOOST_TEST(!has("sky.desc"));
+	BOOST_TEST(!has("other.desc"));
+	BOOST_TEST(history.size() == 1u);
+	BOOST_REQUIRE_MESSAGE(form.undo(), form.undo_error());
+	BOOST_TEST((snapshot() == before));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// The offer at startup, against the fixture's real history: an operation listed as interrupted (record_pending, never ended).
+struct offer_fixture : form_fixture
+{
+	edt::interrupted_operation_offer make_offer(bool headless)
+	{
+		edt::interrupted_operation_offer::ports ports;
+		ports.settled = [this] { return settled; };
+		ports.write_blocker = [this] { return blocked; };
+		ports.interrupted = [this]() -> std::optional<edt::interrupted_operation> {
+			const std::optional<std::string> id = history.next_operation_id();
+			if (!history.next_is_interrupted() || !id) return std::nullopt;
+			return edt::interrupted_operation{ *id, history.next_label().value_or(std::string{}) };
+		};
+		ports.undo = [this](const std::string& id) -> edt::asset_fix_result {
+			if (history.next_operation_id() != std::optional<std::string>(id)) return edt::asset_fix_result{ false, "something was done after it", true };
+			return history.undo_last(operations);
+		};
+		ports.choose = [this](std::string, std::string text, std::vector<std::string> options, std::function<void(std::optional<std::size_t>)> answer) {
+			questions.push_back(std::move(text));
+			offered = std::move(options);
+			reply = std::move(answer);
+		};
+		ports.message = [this](edt::message_level level, std::string text) { messages.emplace_back(level, std::move(text)); };
+		ports.warn = [this](const std::string& text) { warnings.push_back(text); };
+		ports.headless = headless;
+		return edt::interrupted_operation_offer(std::move(ports));
+	}
+
+	// lonely.desc renamed to alone.desc, the entry left as a crash leaves it.
+	std::string interrupt()
+	{
+		const edt::asset_request asked{ edt::asset_operation::rename, res::tag::make("lonely.desc"), "alone.desc" };
+		const edt::operation_plan plan = operations.plan(std::span<const edt::asset_request>(&asked, 1));
+		BOOST_REQUIRE(!plan.refused);
+		const edt::operation_report report = operations.execute(plan);
+		BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+		BOOST_REQUIRE(history.record_pending(report.journal).empty());
+		BOOST_REQUIRE(history.next_is_interrupted());
+		return history.next_label().value_or(std::string{});
+	}
+
+	bool settled = false;
+	std::vector<std::string> questions;
+	std::vector<std::string> offered;
+	std::function<void(std::optional<std::size_t>)> reply;
+	std::vector<std::pair<edt::message_level, std::string>> messages;
+	std::vector<std::string> warnings;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtAssetStartupOfferTests, offer_fixture)
+
+BOOST_AUTO_TEST_CASE(AnInterruptedOperation_IsOfferedOnceTheStartLevelSettled_AndUndoPutsItBack)
+{
+	open();
+	const auto before = snapshot();
+	const std::string label = interrupt();
+	BOOST_TEST(!label.empty());
+	edt::interrupted_operation_offer offer = make_offer(false);
+	BOOST_TEST(offer.tick(), "waits for the start level");
+	BOOST_TEST(questions.empty());
+
+	settled = true;
+	BOOST_TEST(!offer.tick());
+	BOOST_REQUIRE(questions.size() == 1u);
+	BOOST_TEST(contains(questions.front(), "The editor stopped in the middle of '" + label + "'"));
+	BOOST_TEST((offered == std::vector<std::string>{ "Undo", "Later" }));
+	BOOST_TEST(!offer.tick());
+	BOOST_TEST(questions.size() == 1u, "asked once per run");
+
+	BOOST_REQUIRE(reply);
+	reply(std::size_t{ 0 });
+	BOOST_TEST((snapshot() == before));
+	BOOST_TEST(history.size() == 0u);
+	BOOST_REQUIRE(messages.size() == 1u);
+	BOOST_TEST((messages.front().first == edt::message_level::info));
+	BOOST_TEST(contains(messages.front().second, "was undone"));
+}
+
+BOOST_AUTO_TEST_CASE(Later_LeavesTheOperationAsItIs)
+{
+	open();
+	interrupt();
+	settled = true;
+	edt::interrupted_operation_offer offer = make_offer(false);
+	BOOST_TEST(!offer.tick());
+	BOOST_REQUIRE(reply);
+	reply(std::size_t{ 1 });
+	reply(std::nullopt);
+	BOOST_TEST(has("alone.desc"));
+	BOOST_TEST(history.next_is_interrupted(), "Edit > Undo can still take it back");
+	BOOST_TEST(messages.empty());
+}
+
+BOOST_AUTO_TEST_CASE(Headless_OnlyWarns_AndAsksNothing)
+{
+	open();
+	const std::string label = interrupt();
+	edt::interrupted_operation_offer offer = make_offer(true);
+	BOOST_TEST(!offer.tick(), "headless does not wait for the start level");
+	BOOST_TEST(questions.empty());
+	BOOST_REQUIRE(warnings.size() == 1u);
+	BOOST_TEST(contains(warnings.front(), label));
+	BOOST_TEST(!offer.tick());
+	BOOST_TEST(warnings.size() == 1u);
+	BOOST_TEST(has("alone.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(NothingInterrupted_AsksNothing_AWriteBlockerMakesItWait)
+{
+	open();
+	form.open(edt::asset_operation::rename, res::tag::make("lonely.desc"));
+	form.set_input("alone.desc");
+	BOOST_REQUIRE_MESSAGE(form.submit(), form.error());
+	settled = true;
+	edt::interrupted_operation_offer done_offer = make_offer(false);
+	BOOST_TEST(!done_offer.tick());
+	BOOST_TEST(questions.empty(), "an operation that ended is no question");
+
+	BOOST_REQUIRE_MESSAGE(form.undo(), form.undo_error());
+	interrupt();
+	blocked = "a migration is running";
+	edt::interrupted_operation_offer offer = make_offer(false);
+	BOOST_TEST(offer.tick());
+	BOOST_TEST(questions.empty());
+	blocked.reset();
+	BOOST_TEST(!offer.tick());
+	BOOST_TEST(questions.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AnUndoThatIsRefused_SaysSo_AndTheEntryStays)
+{
+	open();
+	interrupt();
+	settled = true;
+	edt::interrupted_operation_offer offer = make_offer(false);
+	BOOST_TEST(!offer.tick());
+	write("alone.desc", canonical(R"({ "__type": "material_desc", "edited": true })"));
+	BOOST_REQUIRE(reply);
+	reply(std::size_t{ 0 });
+	BOOST_REQUIRE(messages.size() == 1u);
+	BOOST_TEST((messages.front().first == edt::message_level::error));
+	BOOST_TEST(contains(messages.front().second, "Edit > Undo Asset Action tries again"));
+	BOOST_TEST(history.size() == 1u);
+	BOOST_TEST(has("alone.desc"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

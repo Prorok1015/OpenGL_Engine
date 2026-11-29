@@ -63,22 +63,23 @@ std::vector<std::byte> res::seal_save(std::span<const std::byte> game_bytes, std
 	return file;
 }
 
+res::envelope_status res::check_save_header(std::span<const std::byte> first_bytes)
+{
+	if (first_bytes.size() < k_save_magic.size() + 4) return envelope_status::too_short;
+	if (!std::equal(k_save_magic.begin(), k_save_magic.end(), first_bytes.begin())) return envelope_status::bad_magic;
+	// Only a higher version is "a newer build": 0 is a damaged byte, not a save to leave alone.
+	const std::uint32_t envelope_version = get_u32(first_bytes.data() + 4);
+	if (envelope_version > k_save_envelope_version) return envelope_status::unsupported_version;
+	if (envelope_version < k_save_envelope_version) return envelope_status::bad_version;
+	return envelope_status::ok;
+}
+
 res::opened_save res::open_save(std::span<const std::byte> file)
 {
 	opened_save out;
 	if (file.size() < k_save_header_bytes) return out;
-	if (!std::equal(k_save_magic.begin(), k_save_magic.end(), file.begin())) {
-		out.status = envelope_status::bad_magic;
-		return out;
-	}
-	// Only a higher version is "a newer build": 0 is a damaged byte, not a save to leave alone.
-	const std::uint32_t envelope_version = get_u32(file.data() + 4);
-	if (envelope_version > k_save_envelope_version) {
-		out.status = envelope_status::unsupported_version;
-		return out;
-	}
-	if (envelope_version < k_save_envelope_version) {
-		out.status = envelope_status::bad_version;
+	if (const envelope_status header = check_save_header(file); header != envelope_status::ok) {
+		out.status = header;
 		return out;
 	}
 	const std::uint64_t size = get_u64(file.data() + 12);

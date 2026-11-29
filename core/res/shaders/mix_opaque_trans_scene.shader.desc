@@ -5,6 +5,7 @@
     "vertex" : "res://shaders/scene.vert",
     "fragment" : "res://shaders/mix_opaque_trans_scene.frag",
     "defines" : ["ALPHA_SPLIT"],
+    "transparent" : true,
     "parameters" : [
         {
             "name" : "albedo",

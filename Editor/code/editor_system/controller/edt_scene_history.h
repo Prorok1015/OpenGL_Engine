@@ -56,6 +56,15 @@ namespace edt
 	// A change of the node's own fields that can be applied to its live entity without rebuilding the world: the same
 	// node in the same place with the same set of components (none of them a prefab reference, none with edit records),
 	// no override records of the node. Anything else is structural (#1190).
+	struct material_target
+	{
+		std::vector<std::uint64_t> target; // the node inside the instance, as in override_record::target
+		std::string component;             // the key of its mesh_node_desc component
+	};
+
+	// `material_targets` (#1403): the only records of the node that changed are `set` records of `/material`; then nothing
+	// else of the node changed (transform, name, components stay false/empty), since the node is an instance and its
+	// entity is not touched, only the material of each target below it.
 	struct scene_node_edit
 	{
 		std::size_t world = 0;
@@ -63,6 +72,7 @@ namespace edt
 		bool transform = false;
 		bool name = false;
 		std::vector<std::string> components; // the components whose data changed
+		std::vector<material_target> material_targets{};
 	};
 
 	class scene_history_index
@@ -87,6 +97,13 @@ namespace edt
 		// a world's systems, a removed or created node, a move or nothing at all. Cleared by every diff().
 		bool last_diff_is_field_edits() const { return m_last_field_edits_only; }
 		const std::vector<scene_node_edit>& last_field_edits() const { return m_last_edits; }
+		// What undoing or redoing `changes` leaves to patch: only edits of materials of instances (#1403), else it is a
+		// rebuild as before; replaces last_field_edits().
+		// One history record can hold several changes (an agent's group): the patch is for the record only when ALL of them are
+		// material edits. begin_applied() before the record's changes are applied, note_applied() for each, end_applied() after.
+		void begin_applied();
+		void note_applied(const std::vector<scene_node_change>& changes, bool has_world_changes, bool undo);
+		void end_applied();
 
 		// Brings the node `id` of `world` to `state` in the index (nullopt: removes it); used when a change is applied.
 		void set(std::size_t world, std::uint64_t id, const std::optional<scene_node_state>& state);
@@ -109,6 +126,8 @@ namespace edt
 		std::vector<std::size_t> m_touched;
 		std::vector<scene_node_edit> m_last_edits;
 		bool m_last_field_edits_only = false;
+		bool m_applying = false;
+		bool m_applied_material_only = false;
 		bool m_valid = false;
 	};
 
