@@ -50,7 +50,7 @@ BOOST_FIXTURE_TEST_CASE(register_scene_types_registers_everything, scope_fixture
 	BOOST_CHECK_EQUAL(descs.current_version("material_desc"), 2);
 	for (auto type : scene_descs) BOOST_CHECK_MESSAGE(descs.is_registered(type), type);
 	for (auto type : scene_spawners) BOOST_CHECK_MESSAGE(assembler.has_spawner(type), type);
-	BOOST_CHECK_EQUAL(descs.get_component_type_names().size(), 4u);
+	BOOST_CHECK_EQUAL(descs.get_component_type_names().size(), 5u);
 }
 
 BOOST_FIXTURE_TEST_CASE(destroying_scope_restores_registries, scope_fixture)
