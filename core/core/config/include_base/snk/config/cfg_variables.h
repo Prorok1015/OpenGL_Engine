@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -78,6 +79,8 @@ namespace cfg {
 		virtual bool is_list() const { return false; }
 		virtual bool update_list(const std::vector<std::string>& /*values*/) { return false; }
 		virtual std::optional<std::vector<std::string>> list() const { return std::nullopt; }
+		// The value the variable was made with, exactly (not through text()): what the layers of a game variable start from.
+		virtual void reset_to_default() {}
 	};
 
 	// Variables of the same name (a test standing in for a module's variable) are all updated; removing one leaves the
@@ -89,7 +92,9 @@ namespace cfg {
 	// project (the config files), the player (user://settings), the command line (--set). They are kept by name, whether
 	// or not a variable of the name exists: a game module's variable is made when its library is loaded, long after the
 	// files and --set were read, and gets the values when it registers (also again after a code reload). Other names keep
-	// no layers: a value for a variable that is not there is dropped, as before.
+	// no layers: a value for a variable that is not there is dropped, as before. Main thread only, like the rest of the
+	// configuration (it has no lock): an entry point asserts it. A layer whose effective value does not change leaves the
+	// variables alone, so a value the code set stays until a layer really changes.
 	enum class value_layer : std::uint8_t { project, user, cli };
 
 	// Sets `text` as the value of `layer` for the name and applies the layers to the variables of the name. `location`
@@ -100,14 +105,20 @@ namespace cfg {
 	SNK_API bool clear_layer_value(value_layer layer, std::string_view name);
 	// The text the layer holds for the name; nullopt when none (a list is its JSON text).
 	SNK_API std::optional<std::string> layer_value(value_layer layer, std::string_view name);
-	// Tests only: forgets every layer.
+	// Names that hold a layer value but no variable has registered (a typo in --set, a module not loaded): one WARN each,
+	// once. Called after the modules are loaded.
+	SNK_API std::vector<std::string> unused_layer_names();
+	SNK_API void warn_unused_layers();
+	// Tests only: forgets every layer, and the warnings already given.
 	SNK_API void reset_layers_for_tests();
+	// Tests only: how many "wrong kind" warnings the log was given.
+	SNK_API std::size_t wrong_kind_warnings_for_tests();
 
 	template<class T>
 	struct variable : public variable_base
 	{
 		variable(std::string_view name, T default_value)
-		: name_(name), value_(default_value) {
+		: name_(name), value_(default_value), default_(default_value) {
 			registrate_variable(name, this);
 		}
 
@@ -160,6 +171,8 @@ namespace cfg {
 
 		bool is_list() const override { return std::is_same_v<T, std::vector<std::string>>; }
 
+		void reset_to_default() override { value_ = default_; }
+
 		bool update_list(const std::vector<std::string>& values) override {
 			if constexpr (std::is_same_v<T, std::vector<std::string>>) {
 				value_ = values;
@@ -193,6 +206,7 @@ namespace cfg {
 	private:
 		const std::string name_;
 		T value_;// TODO: atomic?
+		const T default_;
 	};
 
 	// Forward declarations for variable_map

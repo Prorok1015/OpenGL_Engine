@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
+#include "test_temp_dir.hpp"
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -135,6 +136,116 @@ BOOST_AUTO_TEST_CASE(TwoVariablesOfOneName_BothTakeTheLayers)
 	cfg::set_layer_value(cfg::value_layer::user, "game/twin", "8");
 	BOOST_TEST(*a == 8);
 	BOOST_TEST(*b == 8);
+}
+
+BOOST_AUTO_TEST_CASE(ACodeReloadWithAnotherDefault_ResetsToTheNewOne)
+{
+	{
+		cfg::variable<float> first{ "game/speed", 1.0f };
+	}
+	cfg::variable<float> second{ "game/speed", 5.0f };
+	cfg::set_layer_value(cfg::value_layer::user, "game/speed", "9");
+	BOOST_TEST(*second == 9.0f);
+	cfg::clear_layer_value(cfg::value_layer::user, "game/speed");
+	BOOST_TEST(*second == 5.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TheDefaultIsRestoredExactly_NotThroughItsText)
+{
+	cfg::variable<float> tiny{ "game/tiny", 1e-7f };
+	cfg::variable<float> third{ "game/third", 1.0f / 3.0f };
+	cfg::set_layer_value(cfg::value_layer::project, "game/tiny", "2");
+	cfg::set_layer_value(cfg::value_layer::project, "game/third", "2");
+	cfg::clear_layer_value(cfg::value_layer::project, "game/tiny");
+	cfg::clear_layer_value(cfg::value_layer::project, "game/third");
+	BOOST_TEST(*tiny == 1e-7f);
+	BOOST_TEST(*third == 1.0f / 3.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TwoVariablesOfOneNameKeepTheirOwnDefaults)
+{
+	cfg::variable<int> a{ "game/pair", 1 };
+	cfg::variable<int> b{ "game/pair", 2 };
+	cfg::set_layer_value(cfg::value_layer::user, "game/pair", "8");
+	cfg::clear_layer_value(cfg::value_layer::user, "game/pair");
+	BOOST_TEST(*a == 1);
+	BOOST_TEST(*b == 2);
+}
+
+BOOST_AUTO_TEST_CASE(AValueTheCodeSet_StaysWhileWhatWinsDoesNotChange)
+{
+	cfg::variable<int> v{ "game/held", 1 };
+	cfg::set_variable("game/held", "9");
+	*v = 42;
+
+	cfg::set_layer_value(cfg::value_layer::user, "game/held", "5");
+	BOOST_TEST(*v == 42);
+	cfg::set_variable("game/held", "9");
+	BOOST_TEST(*v == 42);
+	cfg::clear_layer_value(cfg::value_layer::user, "game/held");
+	BOOST_TEST(*v == 42);
+
+	cfg::set_variable("game/held", "10");
+	BOOST_TEST(*v == 10);
+}
+
+BOOST_AUTO_TEST_CASE(ANameNobodyRegistered_IsReportedOnce)
+{
+	cfg::set_variable("game/typo", "1");
+	BOOST_TEST((cfg::unused_layer_names() == strings{ "game/typo" }));
+	cfg::variable<int> known{ "game/known", 0 };
+	cfg::set_variable("game/known", "2");
+	BOOST_TEST((cfg::unused_layer_names() == strings{ "game/typo" }));
+	cfg::warn_unused_layers();
+	cfg::warn_unused_layers();
+	cfg::variable<int> typo{ "game/typo", 0 };
+	BOOST_TEST(cfg::unused_layer_names().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ATextTheVariableDoesNotTake_IsWarnedAboutOncePerValue)
+{
+	BOOST_TEST(load("game:\n  number: abc\n"));
+	{
+		cfg::variable<int> first{ "game/number", 3 };
+		BOOST_TEST(*first == 3);
+	}
+	BOOST_TEST(cfg::wrong_kind_warnings_for_tests() == 1u);
+	{
+		cfg::variable<int> again{ "game/number", 4 };
+		BOOST_TEST(*again == 4);
+		cfg::set_layer_value(cfg::value_layer::user, "game/number", "5");
+		cfg::clear_layer_value(cfg::value_layer::user, "game/number");
+	}
+	BOOST_TEST(cfg::wrong_kind_warnings_for_tests() == 1u);
+	cfg::variable<std::string> text{ "game/number", "x" };
+	BOOST_TEST(*text == "abc");
+	BOOST_TEST(cfg::wrong_kind_warnings_for_tests() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AConfigFileReadAgain_ReplacesTheProjectLayer_AndATouchedValueStaysWhenItIsTheSame)
+{
+	test_util::temp_dir dir{ "cfg_layers_reload" };
+	const auto file = dir.write("config.yaml", "game:\n  keep: 2\n  gone: 3\n");
+	cfg::variable<int> keep{ "game/keep", 1 };
+	cfg::variable<int> gone{ "game/gone", 1 };
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(*keep == 2);
+	BOOST_TEST(*gone == 3);
+
+	*keep = 77;
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(*keep == 77);
+
+	dir.write("config.yaml", "game:\n  keep: 2\n");
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(*keep == 77);
+	BOOST_TEST(*gone == 1);
+	BOOST_TEST(!cfg::layer_value(cfg::value_layer::project, "game/gone").has_value());
+
+	dir.write("config.yaml", "game:\n  keep: [unclosed\n");
+	BOOST_TEST(!cfg::load_config_file(file));
+	BOOST_TEST(*keep == 77);
+	BOOST_TEST(cfg::layer_value(cfg::value_layer::project, "game/keep").has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
