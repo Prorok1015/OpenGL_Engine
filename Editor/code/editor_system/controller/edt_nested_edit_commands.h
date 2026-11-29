@@ -40,14 +40,14 @@ namespace edt
 	{
 		document_manager& documents;
 		// Opens `source` as a data document, quietly. Unset: nothing opens.
-		std::function<open_outcome(const res::tag& source)> open_asset;
+		std::function<open_outcome(const res::tag& source)> open_asset{};
 		// Why documents may not be opened now (Play); empty: they may. Read before a new document is opened.
-		std::function<std::string()> lock_reason;
+		std::function<std::string()> lock_reason{};
 		// What the texts of an answer pass for an agent (absolute paths hidden, #935); null: as they are.
 		const cmd::log_read_filter* log_filter = nullptr;
 		// Opens `source` as an `instance` link of `parent` at `anchor`: the id of the link, or why not. Unset while no
 		// document kind can be opened that way.
-		std::function<std::optional<document_id>(document_id parent, const std::string& anchor, const res::tag& source, std::string& why)> open_instance;
+		std::function<std::optional<document_id>(document_id parent, const std::string& anchor, const res::tag& source, std::string& why)> open_instance{};
 	};
 
 	void register_nested_edit_commands(cmd::command_registry& commands, nested_edit_ports ports, std::vector<registration>& out);
