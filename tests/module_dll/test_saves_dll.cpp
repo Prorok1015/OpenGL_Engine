@@ -4,8 +4,8 @@
 #include <cstring>
 
 // A module as its own shared library, linked as a game.dll is (US-66-C): it builds and reads the plain types of gs::saves
-// and calls its exports, so a change of a signature or of a layout shows up as a library that does not load or reads wrong.
-// gs_saves_dll_tests.cpp loads it.
+// and calls its exports, so a change of a signature or of the plain types shows up as a library that does not load or reads
+// wrong. It does not check the module layout key (the app_module tests do). gs_saves_dll_tests.cpp loads it.
 
 #if defined(_WIN32)
 #define SNK_TEST_SAVES_EXPORT extern "C" __declspec(dllexport)

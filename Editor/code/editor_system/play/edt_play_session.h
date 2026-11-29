@@ -24,10 +24,16 @@
 #include <vector>
 
 namespace inp { class input_router; }
-namespace res { class resource_system; }
+namespace res { class resource_system; class save_service; }
+namespace gs { class saves; }
 
 namespace edt
 {
+	// What Play does before user:// is swapped: the game's queued writes are finished, then the tickets of gs::saves are dropped
+	// (a ticket of one session never meets the next one's profile). The order matters: a write's ticket is still there to be polled
+	// until the flush is over. Either may be null.
+	void finish_user_saves(res::save_service* service, gs::saves* saves);
+
 	class scene_document;
 	class selection_service;
 	class world_controller;

@@ -3,10 +3,13 @@
 #include "../test_temp_dir.hpp"
 #include <snk/game/gs_saves.h>
 #include <snk/resource/res_mount_table.h>
+#include <snk/resource/res_save_envelope.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #if defined(_WIN32)
@@ -29,6 +32,9 @@ namespace {
 constexpr int OK = static_cast<int>(gs::save_state::ok);
 constexpr int LOAD_OK = static_cast<int>(gs::load_state::ok);
 constexpr int LOAD_MISSING = static_cast<int>(gs::load_state::missing);
+constexpr int LOAD_FROM_BACKUP = static_cast<int>(gs::load_state::ok_from_backup);
+constexpr int LOAD_CORRUPT = static_cast<int>(gs::load_state::corrupt);
+constexpr int LOAD_UNSUPPORTED = static_cast<int>(gs::load_state::unsupported_version);
 
 struct saves_module
 {
@@ -97,6 +103,47 @@ struct saves_dll_fixture : test_util::ram_res_env
 		return status;
 	}
 
+	struct loaded {
+		int status = -1;
+		std::uint64_t size = 0;
+		std::uint32_t version = 0;
+		int backup_readable = 0;
+		std::string bytes;
+	};
+
+	loaded load_bytes(const char* slot, bool backup_only = false)
+	{
+		const std::uint64_t ticket = module.load(&api, slot, backup_only ? 1 : 0);
+		pump();
+		loaded result;
+		result.status = module.poll_load(&api, ticket, &result.size, &result.version, &result.backup_readable);
+		if (result.size > 0) {
+			result.bytes.assign(result.size, '\0');
+			BOOST_TEST(module.take(&api, ticket, result.bytes.data(), result.bytes.size()) == result.size);
+		}
+		return result;
+	}
+
+	std::filesystem::path slot_file(const char* suffix = ".sav") const { return dir.path() / "saves" / (std::string("slot") + suffix); }
+
+	void save_twice()
+	{
+		BOOST_REQUIRE(finished_save(module.save(&api, "slot", "first", 3)) == OK);
+		BOOST_REQUIRE(finished_save(module.save(&api, "slot", "second", 4)) == OK);
+	}
+
+	static void flip_byte(const std::filesystem::path& file, std::size_t at)
+	{
+		std::string content;
+		{
+			std::ifstream in(file, std::ios::binary);
+			content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		}
+		BOOST_REQUIRE(at < content.size());
+		content[at] = static_cast<char>(content[at] ^ 0x5A);
+		std::ofstream(file, std::ios::binary | std::ios::trunc) << content;
+	}
+
 	test_util::temp_dir dir{ "gs_saves_dll" };
 	res::save_service service{ tasks, *rs };
 	gs::saves api{ service };
@@ -148,6 +195,49 @@ BOOST_AUTO_TEST_CASE(AModuleDiscardsASlotAndItIsMissing)
 	BOOST_TEST(module.poll_load(&api, reading, &size, &version, &backup_readable) == LOAD_MISSING);
 	BOOST_TEST(size == 0u);
 	BOOST_TEST(module.live(&api) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ADamagedSlotFile_ReachesTheModuleAsTheBackupWithItsGameVersion)
+{
+	save_twice();
+	flip_byte(slot_file(), res::k_save_header_bytes);
+	const loaded from_backup = load_bytes("slot");
+	BOOST_TEST(from_backup.status == LOAD_FROM_BACKUP);
+	BOOST_TEST(from_backup.version == 3u);
+	BOOST_TEST(from_backup.bytes == "first");
+	BOOST_TEST(std::filesystem::exists(slot_file(".sav.corrupt")));
+}
+
+BOOST_AUTO_TEST_CASE(ASlotWithoutAWholeFile_ReachesTheModuleAsCorrupt_WithNoBytes)
+{
+	BOOST_REQUIRE(finished_save(module.save(&api, "slot", "only", 1)) == OK);
+	flip_byte(slot_file(), res::k_save_header_bytes);
+	const loaded damaged = load_bytes("slot");
+	BOOST_TEST(damaged.status == LOAD_CORRUPT);
+	BOOST_TEST(damaged.size == 0u);
+	BOOST_TEST(module.live(&api) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ASaveOfANewerBuild_IsUnsupported_ItsBackupIsReadableAndLoadedAlone)
+{
+	save_twice();
+	std::string newer;
+	{
+		std::ifstream in(slot_file(), std::ios::binary);
+		newer.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+	newer[4] = 2;
+	std::ofstream(slot_file(), std::ios::binary | std::ios::trunc) << newer;
+
+	const loaded blocked = load_bytes("slot");
+	BOOST_TEST(blocked.status == LOAD_UNSUPPORTED);
+	BOOST_TEST(blocked.backup_readable == 1);
+	BOOST_TEST(blocked.size == 0u);
+
+	const loaded backup = load_bytes("slot", true);
+	BOOST_TEST(backup.status == LOAD_FROM_BACKUP);
+	BOOST_TEST(backup.version == 3u);
+	BOOST_TEST(backup.bytes == "first");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

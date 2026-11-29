@@ -1012,8 +1012,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			return command ? agent_access_object()->policy().effective(*command).mode : cmd::policy_mode::deny;
 		},
 		.finish_user_writes = [&data] {
-			if (data.has_value<res::save_service>()) data.require<res::save_service>().flush();
-			if (data.has_value<gs::saves>()) data.require<gs::saves>().drop_all();
+			edt::finish_user_saves(data.has_value<res::save_service>() ? &data.require<res::save_service>() : nullptr,
+				data.has_value<gs::saves>() ? &data.require<gs::saves>() : nullptr);
 		} });
 	m_play_component->install(m_registrations);
 	m_play = m_play_component->play();

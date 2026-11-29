@@ -99,6 +99,8 @@
 // Play of the scene document (#490, US-63-B): the set "play" is built from copies of the document, the level is
 // hidden and the document locked while it runs, Stop brings the editor back as it was, and nothing is left behind.
 
+BOOST_TEST_DONT_PRINT_LOG_VALUE(gs::save_state)
+
 namespace {
 
 namespace json = boost::json;
@@ -1883,8 +1885,8 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 {
 	open_level();
 	namespace fs = std::filesystem;
-	const fs::path base = fs::temp_directory_path() / "snk_edt_play_profile_saves_tests";
-	fs::remove_all(base);
+	const test_util::temp_dir base_dir{ "edt_play_profile_saves" };
+	const fs::path base = base_dir.path();
 	const fs::path editor_profile = base / "user_profile";
 	const fs::path play_profile = base / "play_profile";
 	fs::create_directories(editor_profile);
@@ -1895,10 +1897,7 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		gs::saves game_saves(saves_service);
 		edt::play_session session(state, services, world_ctrl, selection, events,
 			{ .profile_resources = &profile_rs,
-				.finish_user_writes = [&] {
-					game_saves.drop_all();
-					saves_service.flush();
-				},
+				.finish_user_writes = [&] { edt::finish_user_saves(&saves_service, &game_saves); },
 				.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base });
 
 		BOOST_REQUIRE(session.start());
@@ -1909,7 +1908,7 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		BOOST_REQUIRE(game_saves.poll_save(writing, outcome));
 		BOOST_TEST(outcome.status == gs::save_state::ok);
 		BOOST_TEST(fs::exists(play_profile / "saves" / "slot.sav"));
-		BOOST_TEST(!fs::exists(editor_profile / "saves" / "slot.sav"));
+		BOOST_TEST(!fs::exists(editor_profile / "saves"));
 
 		const gs::save_ticket forgotten = game_saves.load("slot");
 		saves_service.flush();
@@ -1919,13 +1918,12 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		BOOST_TEST(game_saves.live() == 0u);
 		gs::load_outcome loaded;
 		BOOST_TEST(!game_saves.poll_load(forgotten, loaded));
-		BOOST_TEST(!fs::exists(editor_profile / "saves" / "slot.sav"));
+		BOOST_TEST(!fs::exists(editor_profile / "saves"));
 
 		BOOST_REQUIRE(session.start());
 		BOOST_TEST(!fs::exists(play_profile / "saves" / "slot.sav"));
 		session.stop();
 	}
-	fs::remove_all(base);
 }
 
 // #936: the profile is emptied at every start and Play writes into it. A project whose .cache or play_profile is a link
