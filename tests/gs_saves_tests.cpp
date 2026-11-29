@@ -5,6 +5,7 @@
 #include <snk/resource/res_mount_table.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,15 @@ struct saves_fixture : test_util::ram_res_env
 	}
 
 	fs::path saves_dir() const { return dir.path() / "saves"; }
+
+	std::vector<std::string> names_in_saves() const
+	{
+		std::vector<std::string> names;
+		std::error_code ec;
+		for (const auto& entry : fs::directory_iterator(saves_dir(), ec)) names.push_back(entry.path().filename().string());
+		std::sort(names.begin(), names.end());
+		return names;
+	}
 
 	gs::save_outcome finish_save(gs::save_ticket ticket)
 	{
@@ -165,15 +175,59 @@ BOOST_FIXTURE_TEST_CASE(NullArguments_AndTooManyTickets_GiveTheTicketZero, saves
 	BOOST_TEST(!api.load_backup(nullptr).valid());
 	BOOST_TEST(!api.discard(nullptr).valid());
 
+	BOOST_REQUIRE(save_text("kept", "kept bytes").status == gs::save_state::ok);
 	std::vector<gs::save_ticket> held;
 	for (std::size_t i = 0; i < gs::saves::k_max_tickets; ++i) held.push_back(api.load("nothing"));
 	BOOST_TEST(api.live() == gs::saves::k_max_tickets);
 	BOOST_TEST(!api.load("nothing").valid());
-	BOOST_TEST(!api.save("slot", "x", 1, 1).valid());
+	BOOST_TEST(!api.load_backup("nothing").valid());
+	BOOST_TEST(!api.save("kept", "overwritten", 11, 1).valid());
+	BOOST_TEST(!api.discard("kept").valid());
+	pump();
+	service.flush();
 	for (const gs::save_ticket ticket : held) api.drop(ticket);
 	BOOST_TEST(api.live() == 0u);
-	BOOST_TEST(api.load("nothing").valid());
+	BOOST_TEST(fs::exists(saves_dir() / "kept.sav"));
+	BOOST_TEST(names_in_saves() == (std::vector<std::string>{ "kept.sav" }), boost::test_tools::per_element());
+	const gs::load_outcome kept = finish_load(api.load("kept"));
+	BOOST_TEST(kept.status == gs::load_state::ok);
+	BOOST_TEST(kept.size == 10u);
+}
+
+BOOST_FIXTURE_TEST_CASE(DropAll_ForgetsEveryTicket_AndTheirBytes, saves_fixture)
+{
+	BOOST_REQUIRE(save_text("slot", "bytes").status == gs::save_state::ok);
+	const gs::save_ticket reading = api.load("slot");
+	finish_load(reading);
+	const gs::save_ticket writing = api.save("other", "x", 1, 1);
+	BOOST_TEST(api.live() == 2u);
+	api.drop_all();
+	BOOST_TEST(api.live() == 0u);
+	char sink[8] = {};
+	BOOST_TEST(api.take_loaded(reading, sink, sizeof(sink)) == 0u);
+	gs::save_outcome out;
+	BOOST_TEST(!api.poll_save(writing, out));
 	pump();
+	service.flush();
+	BOOST_TEST(api.load("slot").valid());
+	pump();
+}
+
+BOOST_FIXTURE_TEST_CASE(TheErrorText_IsCutAtACharacterBoundary, saves_fixture)
+{
+	std::string slot;
+	for (int i = 0; i < 40; ++i) slot += "\xD0\xB6";
+	const gs::save_outcome refused = finish_save(api.save(slot.c_str(), "x", 1, 1));
+	BOOST_TEST(refused.status == gs::save_state::refused);
+	const std::string text = refused.error;
+	BOOST_TEST(text.size() < gs::k_save_text_bytes);
+	std::size_t at = text.size();
+	while (at > 0 && (static_cast<unsigned char>(text[at - 1]) & 0xC0) == 0x80) --at;
+	if (at > 0 && static_cast<unsigned char>(text[at - 1]) >= 0xC0) {
+		const unsigned char lead = static_cast<unsigned char>(text[at - 1]);
+		const std::size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+		BOOST_TEST(text.size() - (at - 1) == need);
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(ABadSlotName_IsARefusalAsAValue_WithTheReasonCutAndTerminated, saves_fixture)
@@ -223,7 +277,7 @@ BOOST_FIXTURE_TEST_CASE(ANewerBuildsSlot_IsBlocked_ItsBackupIsLoadedAndDiscardFr
 	const gs::save_outcome discarded = finish_save(api.discard("slot"));
 	BOOST_TEST(discarded.status == gs::save_state::ok);
 	BOOST_TEST(discarded.bytes == 2u);
-	BOOST_TEST(fs::exists(saves_dir() / "slot.sav.discarded"));
+	BOOST_TEST(!fs::exists(saves_dir() / "slot.sav"));
 	BOOST_TEST(save_text("slot", "fresh").status == gs::save_state::ok);
 }
 

@@ -455,8 +455,24 @@ ds::task_handle<res::save_result> res::save_service::discard(std::string_view sl
 	}
 	const std::vector<fs::path> roots = m_resources.mount_roots(tag::user);
 	if (roots.empty()) return answer(failure(save_status::refused, "user:// is not mounted"));
-	return m_tasks.run(ds::lane::io, desc, m_life, [this, root = roots.back(), slot = std::move(slot)](ds::task_context&) {
-		return discard_now(root, slot);
+	const fs::path& root = roots.back();
+	std::string key = lowered(fs_paths::utf8_of(root));
+	key += '\n';
+	key += lowered(slot);
+	std::uint64_t ticket = 0;
+	{
+		std::lock_guard lock{ m_state->mutex };
+		shared_state::slot_state& state = m_state->slots[key];
+		ticket = ++state.issued;
+		++state.pending;
+	}
+	auto holder = std::make_shared<ticket_holder>();
+	holder->state = m_state;
+	holder->key = key;
+	return m_tasks.run(ds::lane::io, desc, m_life, [this, root, slot = std::move(slot), key = std::move(key), ticket, holder](ds::task_context&) {
+		save_result result = discard_now(root, slot, key, ticket);
+		holder->release();
+		return result;
 	});
 }
 
@@ -591,9 +607,15 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 	}
 }
 
-res::save_result res::save_service::discard_now(const fs::path& root, const std::string& slot)
+res::save_result res::save_service::discard_now(const fs::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket)
 {
 	std::lock_guard io{ m_io_mutex };
+	{
+		std::lock_guard lock{ m_state->mutex };
+		if (const auto found = m_state->slots.find(key); found != m_state->slots.end() && found->second.applied > ticket) {
+			return failure(save_status::superseded, "a newer write of the slot is already on disk");
+		}
+	}
 	try {
 		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
 		const fs::path folder = relative.parent_path();
@@ -607,8 +629,9 @@ res::save_result res::save_service::discard_now(const fs::path& root, const std:
 		};
 		save_result result;
 		bool failed = false;
+		const std::string discarded_suffix = std::format(".discarded.{}", random_hex());
 		for (const fs::path& name : { leaf, backup_leaf }) {
-			switch (move_aside(pinned, root, folder, name, ".discarded", slot, parked)) {
+			switch (move_aside(pinned, root, folder, name, discarded_suffix, slot, parked)) {
 			case aside_result::moved: ++result.bytes; break;
 			case aside_result::failed: failed = true; break;
 			case aside_result::nothing_there: break;
@@ -616,6 +639,11 @@ res::save_result res::save_service::discard_now(const fs::path& root, const std:
 		}
 		if (failed) {
 			return failure(save_status::io_error, "a file of the slot could not be set aside (see the log); the others were");
+		}
+		{
+			std::lock_guard lock{ m_state->mutex };
+			shared_state::slot_state& state = m_state->slots[key];
+			state.applied = std::max(state.applied, ticket);
 		}
 		return result;
 	} catch (const std::exception& problem) {

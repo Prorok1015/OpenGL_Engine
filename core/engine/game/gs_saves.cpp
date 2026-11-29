@@ -34,7 +34,22 @@ namespace {
 	void copy_text(char (&destination)[gs::k_save_text_bytes], std::string_view text)
 	{
 		std::memset(destination, 0, sizeof(destination));
-		std::memcpy(destination, text.data(), std::min(text.size(), sizeof(destination) - 1));
+		std::size_t length = std::min(text.size(), sizeof(destination) - 1);
+		const auto is_continuation = [](char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; };
+		if (length < text.size()) {
+			while (length > 0 && is_continuation(text[length])) --length;
+		}
+		std::memcpy(destination, text.data(), length);
+	}
+
+	gs::save_state to_state(res::save_status status)
+	{
+		return status <= res::save_status::busy ? static_cast<gs::save_state>(status) : gs::save_state::io_error;
+	}
+
+	gs::load_state to_state(res::load_status status)
+	{
+		return status <= res::load_status::refused ? static_cast<gs::load_state>(status) : gs::load_state::io_error;
 	}
 
 	res::load_result unfinished_load()
@@ -58,12 +73,15 @@ struct gs::saves::impl {
 
 	explicit impl(res::save_service& service_) : service(service_) {}
 
+	bool has_room() const
+	{
+		if (tickets.size() < k_max_tickets) return true;
+		egLOG_WARN("save", "{} tickets are alive: this call is refused and does nothing (poll, take or drop the others)", k_max_tickets);
+		return false;
+	}
+
 	save_ticket add(entry&& made)
 	{
-		if (tickets.size() >= k_max_tickets) {
-			egLOG_WARN("save", "{} tickets are alive: this call is refused (poll, take or drop the others)", k_max_tickets);
-			return {};
-		}
 		const std::uint64_t id = next++;
 		tickets.emplace(id, std::move(made));
 		return save_ticket{ id };
@@ -71,7 +89,7 @@ struct gs::saves::impl {
 
 	save_ticket start_load(const char* slot, bool backup_only)
 	{
-		if (slot == nullptr) return {};
+		if (slot == nullptr || !has_room()) return {};
 		entry made;
 		made.what = kind::load;
 		made.load_handle = backup_only ? service.read_backup(slot) : service.read(slot);
@@ -99,7 +117,7 @@ gs::saves::~saves() = default;
 
 gs::save_ticket gs::saves::save(const char* slot, const void* bytes, std::size_t size, std::uint32_t format_version)
 {
-	if (slot == nullptr || (bytes == nullptr && size > 0)) return {};
+	if (slot == nullptr || (bytes == nullptr && size > 0) || !m_impl->has_room()) return {};
 	impl::entry made;
 	made.what = impl::kind::write;
 	made.write_handle = m_impl->service.write_enveloped(slot, std::span<const std::byte>(static_cast<const std::byte*>(bytes), size), format_version);
@@ -118,7 +136,7 @@ gs::save_ticket gs::saves::load_backup(const char* slot)
 
 gs::save_ticket gs::saves::discard(const char* slot)
 {
-	if (slot == nullptr) return {};
+	if (slot == nullptr || !m_impl->has_room()) return {};
 	impl::entry made;
 	made.what = impl::kind::write;
 	made.write_handle = m_impl->service.discard(slot);
@@ -134,7 +152,7 @@ bool gs::saves::poll_save(save_ticket ticket, save_outcome& out)
 	save_outcome result;
 	if (handle.status() == ds::task_status::ready) {
 		const res::save_result& made = handle.get();
-		result.status = static_cast<save_state>(made.status);
+		result.status = to_state(made.status);
 		result.backup_made = made.backup_made ? 1 : 0;
 		result.backup_failed = made.backup_error.empty() ? 0 : 1;
 		result.bytes = made.bytes;
@@ -155,7 +173,7 @@ bool gs::saves::poll_load(save_ticket ticket, load_outcome& out)
 	const res::load_result* made = m_impl->settled(found->second);
 	if (made == nullptr) return false;
 	load_outcome result;
-	result.status = static_cast<load_state>(made->status);
+	result.status = to_state(made->status);
 	result.used_backup = made->used_backup ? 1 : 0;
 	result.backup_readable = made->backup_readable ? 1 : 0;
 	result.set_aside = made->set_aside;
@@ -183,6 +201,11 @@ std::size_t gs::saves::take_loaded(save_ticket ticket, void* destination, std::s
 void gs::saves::drop(save_ticket ticket)
 {
 	m_impl->tickets.erase(ticket.id);
+}
+
+void gs::saves::drop_all()
+{
+	m_impl->tickets.clear();
 }
 
 std::size_t gs::saves::live() const

@@ -14,7 +14,13 @@ namespace res { class save_service; }
 // A call returns a ticket at once and the engine does the disk work on its io lane; the module asks again each frame
 // (poll_save, poll_load, ...) from the main thread. A ticket is valid until its result is taken (a poll that returns true
 // for a write or a discard; take_loaded or drop for a load), and then no longer: a second poll, take or drop of it is false
-// or 0. At most k_max_tickets are alive at a time; a call over that gets the ticket 0.
+// or 0. At most k_max_tickets are alive at a time; a call over that gets the ticket 0 and does nothing (no file is
+// touched). A load that finds no bytes (missing, corrupt, ...) is not released by itself: its ticket goes with the first
+// poll_load that returns true, or with drop. The engine drops every ticket when a Play session starts or ends (drop_all),
+// so what a game forgets does not pile up; a game must not keep a ticket across it.
+//
+// Writes and discards of one slot are ordered by the calls: the last call wins (a discard then a save leaves the save, a
+// save then a discard leaves the slot free). A load sees what is on disk when it runs.
 namespace gs {
 	inline constexpr std::size_t k_save_text_bytes = 160;
 
@@ -102,7 +108,8 @@ namespace gs {
 		save_ticket load(const char* slot);
 		// Reads the backup alone, the slot's file left as it is.
 		save_ticket load_backup(const char* slot);
-		// Sets the slot's file and its backup aside as .discarded (nothing is deleted): the slot is free for a new save.
+		// Sets the slot's file and its backup aside as <file>.discarded.<random> (nothing is deleted, each discard keeps its
+		// own files): the slot is free for a new save.
 		save_ticket discard(const char* slot);
 
 		// false while the result is not there (and for a ticket that is not a save() or discard() ticket, or no longer
@@ -117,6 +124,8 @@ namespace gs {
 		std::size_t take_loaded(save_ticket ticket, void* destination, std::size_t capacity);
 		// Forgets a ticket whatever it holds: the result (and the bytes) are dropped, a write that is running still finishes.
 		void drop(save_ticket ticket);
+		// Forgets every ticket (the engine calls it when a Play session starts or ends).
+		void drop_all();
 		// The tickets alive now.
 		std::size_t live() const;
 

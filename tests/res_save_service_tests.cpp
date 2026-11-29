@@ -832,13 +832,46 @@ BOOST_FIXTURE_TEST_CASE(Discard_SetsTheSlotAndItsBackupAside_DeletesNothing_AndF
 	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
 	BOOST_TEST(handle.get().status == res::save_status::ok);
 	BOOST_TEST(handle.get().bytes == 2u);
-	BOOST_TEST(names_in(saves()) == (names{ "slot.sav.bak.discarded", "slot.sav.discarded" }), boost::test_tools::per_element());
-	BOOST_TEST(read_file(saves() / "slot.sav.discarded") == slot_bytes);
-	BOOST_TEST(read_file(saves() / "slot.sav.bak.discarded") == backup_bytes);
+	const names aside = names_in(saves());
+	BOOST_REQUIRE(aside.size() == 2u);
+	BOOST_TEST(aside[0].starts_with("slot.sav.bak.discarded."));
+	BOOST_TEST(aside[1].starts_with("slot.sav.discarded."));
+	BOOST_TEST(read_file(saves() / aside[1]) == slot_bytes);
+	BOOST_TEST(read_file(saves() / aside[0]) == backup_bytes);
 	BOOST_TEST(load("slot").status == res::load_status::missing);
 
 	BOOST_TEST(write_sealed("slot", "fresh").status == res::save_status::ok);
 	BOOST_TEST(text_of(load("slot").bytes) == "fresh");
+
+	auto second = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(second.status() == ds::task_status::ready);
+	BOOST_TEST(second.get().bytes == 1u);
+	BOOST_TEST(std::ranges::count_if(names_in(saves()), [](const std::string& name) { return name.starts_with("slot.sav.discarded."); }) == 2);
+	BOOST_TEST(read_file(saves() / aside[1]) == slot_bytes);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADiscardAndAWriteOfOneSlot_AreOrderedByTheirCalls_TheLastWins, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "old").status == res::save_status::ok);
+	{
+		auto discarding = service.discard("slot");
+		auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+		pump();
+		service.flush();
+		BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+		BOOST_TEST(writing.get().status == res::save_status::ok);
+		BOOST_TEST(text_of(load("slot").bytes) == "new");
+	}
+	{
+		auto writing = service.write_enveloped("slot", bytes_of("newer"), 1);
+		auto discarding = service.discard("slot");
+		pump();
+		service.flush();
+		BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+		BOOST_TEST(discarding.get().status == res::save_status::ok);
+		BOOST_TEST(load("slot").status == res::load_status::missing);
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(DiscardOfAMissingSlot_IsOkWithNothingSetAside, save_fixture)

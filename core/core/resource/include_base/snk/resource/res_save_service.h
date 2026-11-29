@@ -117,7 +117,7 @@ namespace res {
 	//   <slot>.sav        the save;
 	//   <slot>.sav.bak    the save before the last write;
 	//   <slot>.sav.corrupt, <slot>.sav.bak.corrupt   a file read() found damaged and set aside;
-	//   <slot>.sav.discarded, <slot>.sav.bak.discarded   a file discard() set aside;
+	//   <slot>.sav.discarded.<random>, <slot>.sav.bak.discarded.<random>   a file discard() set aside (each discard its own);
 	//   .<slot>.sav.<random>.tmp   the bytes being written, never read as a save; the ones a crash left are removed the first
 	//                          time the service writes in their folder (one process writes a profile at a time).
 	// The order of a write: (1) the file now at the slot is read, (2) the new bytes go to a unique temp file, flushed,
@@ -172,10 +172,11 @@ namespace res {
 		// ok_from_backup with used_backup, or why the backup could not be read.
 		[[nodiscard]] ds::task_handle<load_result> read_backup(std::string_view slot);
 
-		// Sets the slot's file and its backup aside as <file>.discarded (the ones set aside before are replaced), nothing is
-		// deleted: the slot is free for a new save. The answer is a save_result: ok with `bytes` the number of files set aside
-		// (0 when there was none), or io_error. A read or write called before it may still be queued: wait for its handle or
-		// flush() first.
+		// Sets the slot's file and its backup aside as <file>.discarded.<random> (every discard keeps its own files), nothing
+		// is deleted: the slot is free for a new save. It is ordered with the writes of the slot by the calls, the last one
+		// wins: a write called before a discard that comes to run after it is `superseded`, and the other way round. The
+		// answer is a save_result: ok with `bytes` the number of files set aside (0 when there was none), `superseded`, or
+		// io_error. A read called before it may still be queued: wait for its handle or flush() first.
 		[[nodiscard]] ds::task_handle<save_result> discard(std::string_view slot);
 
 		// Main thread: returns once every write queued so far has finished (cancel them first to make it short). Called
@@ -199,7 +200,7 @@ namespace res {
 			std::span<const std::byte> bytes, const save_options& options);
 		ds::task_handle<load_result> enqueue_read(std::string_view slot, bool backup_only);
 		load_result read_now(const std::filesystem::path& root, const std::string& slot, bool backup_only);
-		save_result discard_now(const std::filesystem::path& root, const std::string& slot);
+		save_result discard_now(const std::filesystem::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket);
 		void ensure_swept(platform::beneath::pinned_root& pinned, const std::filesystem::path& root, const std::filesystem::path& folder);
 		void sweep_stale_temp_files(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder);
 
