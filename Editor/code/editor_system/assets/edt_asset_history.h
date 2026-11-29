@@ -17,7 +17,8 @@
 // leaves there, is not in that list and is never undone. After a restart the list is read again, for as long as the journals are.
 namespace edt
 {
-	// "Rename sky.desc", "Move sky.desc", "Delete sky.desc": from the journal alone.
+	// "Rename sky.desc", "Move folder materials", "Delete 3 items": from the journal alone (a journal of an older editor names
+	// its main file).
 	std::string asset_operation_label(const operation_journal& journal);
 
 	// <settings>/asset_history/<key of the journal folder>.json, where <settings> is the person's settings folder: the last edt://
