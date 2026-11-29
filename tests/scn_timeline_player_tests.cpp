@@ -646,6 +646,147 @@ BOOST_AUTO_TEST_CASE(AnotherErrorOfTheSameCount_AndAClipChange_MoveTheProblemsGe
 	BOOST_TEST(problems != before_change);
 }
 
+BOOST_AUTO_TEST_CASE(AClipReloadedDuringAPreview_PutsTheOldValuesBackBeforeItRebinds)
+{
+	const entt::entity card = node(reg, { 1 });
+	reg.emplace<scn::local_transform>(card);
+	reg.get<gauge>(card).value = 3.0f;
+	const auto gauge_track = [] {
+		scn::timeline_track track;
+		track.component = "ptest.gauge";
+		track.path = "/value";
+		track.type = scn::timeline_value_type::float_;
+		track.times = { 0.0f, 1.0f };
+		track.values = { 0.0f, 10.0f };
+		return track;
+	};
+	const auto position_track = [] {
+		scn::timeline_track track;
+		track.component = "transform";
+		track.path = "/position";
+		track.type = scn::timeline_value_type::vec3;
+		track.times = { 0.0f, 1.0f };
+		track.values = { 0, 0, 0, 4, 0, 0 };
+		return track;
+	};
+	auto first = std::make_shared<scn::timeline_desc>();
+	first->tracks = { gauge_track(), position_track() };
+	// The reload swaps the tracks: index 0 is now a transform track, where the old snapshot was of a float field.
+	auto reloaded = std::make_shared<scn::timeline_desc>();
+	reloaded->tracks = { position_track(), gauge_track() };
+
+	scn::timeline_bind_context ctx;
+	ctx.registry = &reg;
+	ctx.root = card;
+	ctx.timeline = first;
+	ctx.catalog = &catalog;
+	auto bound = scn::bind_timeline(ctx);
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, ctx, 0.5f);
+	BOOST_TEST(reg.get<gauge>(card).value == 5.0f);
+
+	ctx.timeline = reloaded;
+	scn::apply_timeline(*bound, ctx, 0.25f);
+	BOOST_TEST(reg.get<gauge>(card).value == 2.5f);
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(reg.get<gauge>(card).value == 3.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AStoppedPreviewOfARotation_KeepsAMoveMadeMeanwhile_AndARotationMadeMeanwhile)
+{
+	put("turn.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "transform", "path": "/rotation", "type": "quat", "times": [0.0, 1.0],
+			"values": [1, 0, 0, 0, 0, 0, 1, 0], "interp": "slerp" } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("turn.anim.desc")));
+	const entt::entity moved = node(reg, { 1 });
+	const entt::entity turned = node(reg, { 2 });
+	const glm::mat4 authored = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ 0.0f, 7.0f, 0.0f });
+	reg.emplace<scn::local_transform>(moved).local = authored;
+	reg.emplace<scn::local_transform>(turned).local = authored;
+	for (const entt::entity card : { moved, turned }) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("turn.anim.desc")));
+		reg.get<scn::timeline_player>(card).preview = true;
+	}
+	step(0.25f, true);
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(reg, updated);
+
+	// One is moved (its rotation is the preview's), the other moved and turned by hand.
+	reg.get<scn::local_transform>(moved).local[3] = glm::vec4{ 5.0f, 0.0f, 0.0f, 1.0f };
+	reg.get<scn::local_transform>(turned).local = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ 5.0f, 0.0f, 0.0f })
+		* glm::rotate(glm::mat4{ 1.0f }, glm::radians(90.0f), glm::vec3{ 1.0f, 0.0f, 0.0f });
+	for (const entt::entity card : { moved, turned }) {
+		BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	}
+	step(0.25f, true);
+
+	const glm::mat4& kept_move = reg.get<scn::local_transform>(moved).local;
+	BOOST_TEST(kept_move[3].x == 5.0f);
+	BOOST_TEST(std::fabs(kept_move[1].y - 1.0f) < 1e-5f);
+	const glm::mat4& kept_turn = reg.get<scn::local_transform>(turned).local;
+	BOOST_TEST(kept_turn[3].x == 5.0f);
+	BOOST_TEST(std::fabs(kept_turn[1].y) < 1e-5f);
+}
+
+BOOST_AUTO_TEST_CASE(AFieldEditedDuringAPreview_KeepsTheEdit_AReAddedComponentIsLeftAlone)
+{
+	const entt::entity edited = node(reg, { 1 });
+	const entt::entity readded = node(reg, { 2 });
+	for (const entt::entity card : { edited, readded }) {
+		reg.get<gauge>(card).value = 3.0f;
+		BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+		reg.get<scn::timeline_player>(card).preview = true;
+	}
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(edited).value == 2.5f);
+
+	reg.get<gauge>(edited).value = 42.0f;
+	reg.remove<gauge>(readded);
+	reg.emplace<gauge>(readded);
+	for (const entt::entity card : { edited, readded }) {
+		BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	}
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(edited).value == 42.0f);
+	BOOST_TEST(reg.get<gauge>(readded).value == 0.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TwoPreviewsOfOneField_StoppedInEitherOrder_PutTheOriginalBack)
+{
+	put("far_gauge.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": ["0000000000000002"], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [20.0, 30.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("far_gauge.anim.desc")));
+	for (const bool parent_first : { true, false }) {
+		entt::registry world;
+		prepare(world);
+		const entt::entity parent = node(world, { 1 });
+		const entt::entity card = node(world, { 1, 2 });
+		world.get<gauge>(card).value = 3.0f;
+		BOOST_REQUIRE(scn::play_timeline(world, parent, tag_of("far_gauge.anim.desc")));
+		world.get<scn::timeline_player>(parent).preview = true;
+		step(world, 0.25f, true);
+		// The card's own preview starts a frame later on the same field.
+		BOOST_REQUIRE(scn::play_timeline(world, card, loop));
+		world.get<scn::timeline_player>(card).preview = true;
+		step(world, 0.25f, true);
+
+		BOOST_REQUIRE(scn::stop_timeline(world, parent_first ? parent : card));
+		step(world, 0.25f, true);
+		BOOST_REQUIRE(scn::stop_timeline(world, parent_first ? card : parent));
+		step(world, 0.25f, true);
+		BOOST_TEST(world.get<gauge>(card).value == 3.0f, (parent_first ? "parent stopped first" : "card stopped first"));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AResumeBeforeTheFirstFrame_KeepsABackwardsPlayStartingAtTheEnd)
+{
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, once, -1.0f));
+	BOOST_REQUIRE(scn::resume_timeline(reg, card));
+	step(0.25f);
+	BOOST_TEST(reg.get<scn::timeline_player>(card).time == 0.75);
+}
+
 BOOST_AUTO_TEST_CASE(TheTrsSystem_RunsRightAfterThePlayers_InPhaseUpdate)
 {
 	ecs::system_factory factory;

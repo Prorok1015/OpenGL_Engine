@@ -595,9 +595,8 @@ bool scn::resume_timeline(entt::registry& reg, entt::entity entity)
 	}
 	player->playing = true;
 	player->paused = false;
-	timeline_player_runtime& runtime = runtime_of(*player);
-	runtime.fresh = false;
-	runtime.start_at_end = false;
+	// A play backwards not yet started still starts at the end on its first frame.
+	runtime_of(*player).fresh = false;
 	return true;
 }
 

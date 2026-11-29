@@ -67,12 +67,15 @@ namespace scn
 	SNK_API std::size_t live_tracks(const bound_timeline& bound);
 	SNK_API std::size_t parked_tracks(const bound_timeline& bound);
 
-	// While `keep` (the editor's preview, #1472 PR 3a): before a track first writes a node, the value there is kept (the
-	// field's bytes, an enum or tag field's JSON, a node's local_transform once). keep_originals clears what was kept.
+	// While `keep` (the editor's preview, #1472 PR 3a): before a track first writes a field or a channel of a node's
+	// transform, the value there is kept in the world, once per entity and field or channel however many previews write
+	// it, with what a preview last wrote there. keep_originals lets go of what this binding held (restore_originals).
 	SNK_API void keep_originals(bound_timeline& bound, bool keep);
-	// Writes the kept values back, newest first, and forgets them: numbers by their bytes, enum and tag fields through
-	// component_entry::patch_field (that field alone), local_transform directly with a transform_updated when the world has
-	// that event. A node the track no longer writes is left as it is.
+	// Lets go of the kept values this binding takes part in; the last binding to let go of one writes the original back,
+	// but only where the value is still what a preview last wrote (someone's edit since is kept): numbers by their bytes,
+	// enum and tag fields through component_entry::patch_field (that field alone), a transform channel into
+	// local_transform (the other channels as they are now) with a transform_updated when the world has that event. The
+	// same happens when the binding rebinds (a reloaded clip, a catalog change) and, for one node, when a track leaves it.
 	SNK_API void restore_originals(bound_timeline& bound, entt::registry& reg);
 
 	// The entities the "transform" tracks of the timeline write animated_trs on (#1472 PR 3a): what the player takes it off

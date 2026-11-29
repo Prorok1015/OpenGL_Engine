@@ -85,7 +85,9 @@ namespace scn
 	};
 
 	// An event of the world bus: a clip with wrap "once" reached its end (its start, played backwards) and its player
-	// stopped there. Not sent for a loop or a ping_pong, nor for a player stopped before the end.
+	// stopped there. Not sent for a loop or a ping_pong, nor for a player stopped before the end, nor in Edit or in the
+	// world's Pause (the bus delivers nothing there): a player that ends there (an unscaled one, or one already at its
+	// end) only shows it as `playing` going false.
 	struct timeline_finished
 	{
 		entt::entity entity = entt::null;

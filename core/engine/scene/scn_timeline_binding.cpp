@@ -70,21 +70,21 @@ struct scn::bound_timeline
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
 		entt::entity shadow = entt::null;
 		entt::sparse_set* shadow_pool = nullptr;
-		// keep_originals: the entity whose value before the first write is in `originals`.
-		entt::entity original_of = entt::null;
 	};
 
-	// What a field (or a node's local_transform) held before the timeline first wrote it, while originals are kept.
-	struct original
+	// Where a value a preview overwrites lives: one per entity and field, or per channel of its local_transform.
+	struct kept_key
 	{
-		enum class kind : std::uint8_t { local, bytes, value };
-		kind what = kind::bytes;
-		std::size_t track = 0;
 		entt::entity entity = entt::null;
-		glm::mat4 local{ 1.0f };
-		std::array<std::byte, 16> bytes{};
-		std::size_t size = 0;
-		json::value value{};
+		// The component's pool; 0 for a channel of local_transform.
+		entt::id_type pool = 0;
+		// k_trs_position, k_trs_rotation or k_trs_scale for a channel.
+		std::uint8_t channel = 0;
+		// A number's offset, or where the structure holding an enum or tag field starts.
+		std::uint32_t offset = 0;
+		// Enum and tag fields: their ops.
+		const desc::field_ops* leaf = nullptr;
+		bool operator==(const kept_key&) const = default;
 	};
 
 	std::shared_ptr<const timeline_desc> timeline;
@@ -98,7 +98,8 @@ struct scn::bound_timeline
 	std::vector<timeline_bind_error> errors;
 	desc::desc_system* descs = nullptr;
 	bool keep_originals = false;
-	std::vector<original> originals;
+	// The values of the world's kept store this binding takes part in (keep_originals).
+	std::vector<kept_key> held;
 	// One copy of a component per enum or tag track. It holds the layer's component types: the bound timeline must not
 	// outlive the worlds of the layer it plays in.
 	entt::registry shadow;
@@ -107,7 +108,251 @@ struct scn::bound_timeline
 namespace
 {
 	using track_state = scn::bound_timeline::track_state;
-	using original = scn::bound_timeline::original;
+	using kept_key = scn::bound_timeline::kept_key;
+
+	void decompose(const glm::mat4& matrix, glm::vec3& position, glm::quat& rotation, glm::vec3& scale)
+	{
+		const glm::vec3 axis[3] = { glm::vec3(matrix[0]), glm::vec3(matrix[1]), glm::vec3(matrix[2]) };
+		scale = glm::vec3{ glm::length(axis[0]), glm::length(axis[1]), glm::length(axis[2]) };
+		if (glm::dot(glm::cross(axis[0], axis[1]), axis[2]) < 0.0f) {
+			scale.x = -scale.x;
+		}
+		rotation = glm::quat_cast(glm::mat3(1.0f));
+		if (scale.x != 0.0f && scale.y != 0.0f && scale.z != 0.0f) {
+			rotation = glm::normalize(glm::quat_cast(glm::mat3(axis[0] / scale.x, axis[1] / scale.y, axis[2] / scale.z)));
+		}
+		position = glm::vec3(matrix[3]);
+	}
+
+	glm::mat4 compose(const glm::vec3& position, const glm::quat& rotation, const glm::vec3& scale)
+	{
+		return glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation) * glm::scale(glm::mat4(1.0f), scale);
+	}
+
+	std::array<float, 4> channel_of(const glm::mat4& matrix, std::uint8_t channel)
+	{
+		glm::vec3 position;
+		glm::quat rotation;
+		glm::vec3 scale;
+		decompose(matrix, position, rotation, scale);
+		if (channel == scn::k_trs_rotation) {
+			return { rotation.x, rotation.y, rotation.z, rotation.w };
+		}
+		const glm::vec3& value = channel == scn::k_trs_position ? position : scale;
+		return { value.x, value.y, value.z, 0.0f };
+	}
+
+	// A channel read back from a composed matrix differs from what was written by rounding: equal within a small tolerance,
+	// a rotation also as its negation (the same rotation).
+	bool same_channel(const std::array<float, 4>& a, const std::array<float, 4>& b, std::uint8_t channel)
+	{
+		const auto near = [](const std::array<float, 4>& x, const std::array<float, 4>& y, float sign) {
+			for (std::size_t i = 0; i < 4; ++i) {
+				if (std::fabs(x[i] - sign * y[i]) > 1e-4f * std::max(1.0f, std::fabs(x[i]))) {
+					return false;
+				}
+			}
+			return true;
+		};
+		return near(a, b, 1.0f) || (channel == scn::k_trs_rotation && near(a, b, -1.0f));
+	}
+
+	// What a preview overwrote, kept once per world however many previews write it (the first keeps it, the last one to let
+	// go puts it back), with what was last written there: a value someone changed since is theirs, and stays.
+	struct kept_value
+	{
+		kept_key key{};
+		std::vector<const scn::bound_timeline*> holders{};
+		// Numbers: their bytes. Channels: x, y, z (w of a rotation) as floats.
+		std::array<std::byte, 16> original{};
+		std::array<std::byte, 16> last{};
+		std::array<std::byte, 16> previous{};
+		std::size_t size = 0;
+		// Enum and tag fields: their JSON, written back through the component's patch_field.
+		json::value original_json{};
+		json::value last_json{};
+		json::value previous_json{};
+		bool blob = false;
+		std::size_t layout_size = 0;
+		std::shared_ptr<const desc::schema_binding> schema{};
+		scn::component_entry::patch_field_fn patch = nullptr;
+		desc::desc_system* descs = nullptr;
+		std::shared_ptr<const scn::timeline_desc> owner{};
+	};
+
+	// In the world's ctx: the values its previews overwrote.
+	struct kept_store
+	{
+		std::vector<kept_value> values;
+	};
+
+	std::array<float, 4> floats_of(const std::array<std::byte, 16>& bytes)
+	{
+		std::array<float, 4> out{};
+		std::memcpy(out.data(), bytes.data(), sizeof(out));
+		return out;
+	}
+
+	std::array<std::byte, 16> bytes_of(const std::array<float, 4>& floats)
+	{
+		std::array<std::byte, 16> out{};
+		std::memcpy(out.data(), floats.data(), sizeof(floats));
+		return out;
+	}
+
+	kept_value* find_kept(entt::registry& reg, const kept_key& key)
+	{
+		auto* store = reg.ctx().find<kept_store>();
+		if (!store) {
+			return nullptr;
+		}
+		const auto it = std::ranges::find(store->values, key, &kept_value::key);
+		return it == store->values.end() ? nullptr : &*it;
+	}
+
+	// The value at `key`, kept by `snapshot` when no preview keeps it yet (false: nothing to keep); the binding holds it.
+	template<class Snapshot>
+	kept_value* acquire(scn::bound_timeline& bound, entt::registry& reg, const kept_key& key, Snapshot&& snapshot)
+	{
+		auto& store = reg.ctx().emplace<kept_store>();
+		auto it = std::ranges::find(store.values, key, &kept_value::key);
+		if (it == store.values.end()) {
+			kept_value value;
+			value.key = key;
+			if (!snapshot(value)) {
+				return nullptr;
+			}
+			value.last = value.original;
+			value.previous = value.original;
+			value.last_json = value.original_json;
+			value.previous_json = value.original_json;
+			store.values.push_back(std::move(value));
+			it = std::prev(store.values.end());
+		}
+		if (std::ranges::find(it->holders, &bound) == it->holders.end()) {
+			it->holders.push_back(&bound);
+		}
+		if (std::ranges::find(bound.held, key) == bound.held.end()) {
+			bound.held.push_back(key);
+		}
+		return &*it;
+	}
+
+	void note_written(kept_value& value, const std::array<std::byte, 16>& written)
+	{
+		value.previous = value.last;
+		value.last = written;
+	}
+
+	void note_written(kept_value& value, json::value written)
+	{
+		value.previous_json = std::move(value.last_json);
+		value.last_json = std::move(written);
+	}
+
+	void dispatch_updated(entt::registry& reg, entt::entity entity)
+	{
+		if (auto* updated = reg.ctx().find<ecs::event<scn::transform_updated>>()) {
+			updated->emit(entity);
+		}
+	}
+
+	// The last binding let go: the original goes back where it still holds what a preview wrote there last (this frame's
+	// write or the one before, as the transform phase may not have run since).
+	void put_back(entt::registry& reg, const kept_value& value)
+	{
+		const entt::entity entity = value.key.entity;
+		if (!reg.valid(entity)) {
+			return;
+		}
+		if (value.key.pool == 0) {
+			auto* local = reg.try_get<scn::local_transform>(entity);
+			if (!local) {
+				return;
+			}
+			const std::uint8_t channel = value.key.channel;
+			const std::array<float, 4> now = channel_of(local->local, channel);
+			if (!same_channel(now, floats_of(value.last), channel) && !same_channel(now, floats_of(value.previous), channel)) {
+				return;
+			}
+			glm::vec3 position;
+			glm::quat rotation;
+			glm::vec3 scale;
+			decompose(local->local, position, rotation, scale);
+			const std::array<float, 4> original = floats_of(value.original);
+			if (channel == scn::k_trs_rotation) {
+				rotation.x = original[0];
+				rotation.y = original[1];
+				rotation.z = original[2];
+				rotation.w = original[3];
+			} else {
+				(channel == scn::k_trs_position ? position : scale) = glm::vec3{ original[0], original[1], original[2] };
+			}
+			local->local = compose(position, rotation, scale);
+			dispatch_updated(reg, entity);
+			return;
+		}
+		entt::sparse_set* pool = reg.storage(value.key.pool);
+		if (!pool || !pool->contains(entity)) {
+			return;
+		}
+		void* component = pool->value(entity);
+		desc::dyn_blob* blob = value.blob ? static_cast<desc::dyn_blob*>(component) : nullptr;
+		if (blob && blob->bytes.size() != value.layout_size) {
+			return;
+		}
+		if (!value.key.leaf) {
+			std::byte* address = (blob ? blob->bytes.data() : static_cast<std::byte*>(component)) + value.key.offset;
+			if (std::memcmp(address, value.last.data(), value.size) == 0 || std::memcmp(address, value.previous.data(), value.size) == 0) {
+				std::memcpy(address, value.original.data(), value.size);
+			}
+			return;
+		}
+		json::value now;
+		if (blob) {
+			const desc::dyn_ref from{ blob, value.key.offset };
+			value.key.leaf->to_json(*value.key.leaf, &from, now);
+		} else {
+			value.key.leaf->to_json(*value.key.leaf, static_cast<const std::byte*>(component) + value.key.offset, now);
+		}
+		if ((now != value.last_json && now != value.previous_json) || !value.patch || !value.schema) {
+			return;
+		}
+		desc::read_context read;
+		read.system = value.descs;
+		read.owner = value.owner.get();
+		value.patch(*value.schema, reg, entity, value.key.offset, *value.key.leaf, value.original_json, read);
+	}
+
+	// Lets go of the kept values `which` names; the last binding to let go of one puts it back.
+	template<class Which>
+	void release_kept(scn::bound_timeline& bound, entt::registry& reg, Which&& which)
+	{
+		auto* store = reg.ctx().find<kept_store>();
+		for (auto held = bound.held.begin(); held != bound.held.end();) {
+			if (!which(*held)) {
+				++held;
+				continue;
+			}
+			if (store) {
+				const auto it = std::ranges::find(store->values, *held, &kept_value::key);
+				if (it != store->values.end()) {
+					std::erase(it->holders, &bound);
+					if (it->holders.empty()) {
+						const kept_value value = std::move(*it);
+						store->values.erase(it);
+						put_back(reg, value);
+					}
+				}
+			}
+			held = bound.held.erase(held);
+		}
+	}
+
+	void release_all_kept(scn::bound_timeline& bound, entt::registry& reg)
+	{
+		release_kept(bound, reg, [](const kept_key&) { return true; });
+	}
 
 	std::atomic<std::uint64_t> entity_lookups{ 0 };
 
@@ -315,8 +560,14 @@ namespace
 	{
 		const entt::entity entity = target_entity(bound, ctx, spawn, state.target);
 		if (entity != state.entity) {
+			const entt::entity before = state.entity;
 			forget_place(state);
 			state.entity = entity;
+			// A preview's values on the node the track left go back now, once no other track of the timeline writes it.
+			const bool still_written = std::ranges::any_of(bound.tracks, [before](const track_state& other) { return other.entity == before; });
+			if (before != entt::null && !bound.held.empty() && !still_written) {
+				release_kept(bound, *ctx.registry, [before](const kept_key& key) { return key.entity == before; });
+			}
 		}
 		if (entity == entt::null) {
 			return false;
@@ -386,51 +637,62 @@ namespace
 		return static_cast<std::byte*>(state.pool->value(state.entity)) + state.offset;
 	}
 
-	void keep_number(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, std::size_t size)
+	// The value a numeric track is about to overwrite, kept while the binding keeps originals.
+	kept_value* keep_number(scn::bound_timeline& bound, entt::registry& reg, const track_state& state, std::size_t size)
 	{
-		if (!bound.keep_originals || state.original_of == state.entity) {
-			return;
+		if (!bound.keep_originals) {
+			return nullptr;
 		}
-		state.original_of = state.entity;
-		original kept;
-		kept.track = index;
-		kept.entity = state.entity;
 		if (state.trs) {
-			// One original pose per node, however many of its channels are animated.
-			const auto* local = reg.try_get<scn::local_transform>(state.entity);
-			const bool known = std::ranges::any_of(bound.originals, [&state](const original& other) {
-				return other.what == original::kind::local && other.entity == state.entity;
+			const kept_key key{ state.entity, 0, state.trs_bit, 0, nullptr };
+			return acquire(bound, reg, key, [&](kept_value& value) {
+				const auto* local = reg.try_get<scn::local_transform>(state.entity);
+				if (!local) {
+					return false;
+				}
+				value.size = sizeof(float) * 4;
+				value.original = bytes_of(channel_of(local->local, state.trs_bit));
+				return true;
 			});
-			if (!local || known) {
-				return;
-			}
-			kept.what = original::kind::local;
-			kept.local = local->local;
-		} else {
+		}
+		const kept_key key{ state.entity, state.entry->id, 0, state.offset, nullptr };
+		return acquire(bound, reg, key, [&](kept_value& value) {
 			const std::byte* address = number_address(state);
 			if (!address) {
-				return;
+				return false;
 			}
-			kept.what = original::kind::bytes;
-			kept.size = size;
-			std::memcpy(kept.bytes.data(), address, size);
-		}
-		bound.originals.push_back(std::move(kept));
+			value.size = size;
+			std::memcpy(value.original.data(), address, size);
+			value.blob = state.blob;
+			value.layout_size = state.blob ? state.entry->schema->schema->layout.size : 0;
+			value.schema = state.entry->schema;
+			return true;
+		});
+	}
+
+	std::array<std::byte, 16> bytes_at(const std::byte* address, std::size_t size)
+	{
+		std::array<std::byte, 16> out{};
+		std::memcpy(out.data(), address, size);
+		return out;
 	}
 
 	// False: a blob laid out by another version of the component's schema, which the track's offset does not fit.
-	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state,
-		const scn::timeline_track& track, float t)
+	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, track_state& state, const scn::timeline_track& track, float t)
 	{
 		std::byte* address = number_address(state);
 		if (!state.trs && !address) {
 			return false;
 		}
-		keep_number(bound, reg, index, state, field_bytes(track.type));
+		const std::size_t size = field_bytes(track.type);
+		kept_value* kept = keep_number(bound, reg, state, size);
 		if (track.type == scn::timeline_value_type::bool_) {
 			const std::size_t key = scn::step_index(track, t, state.hint);
 			const bool value = track.values[key] != 0.0f;
 			std::memcpy(address, &value, sizeof(bool));
+			if (kept) {
+				note_written(*kept, bytes_at(address, size));
+			}
 			return true;
 		}
 		std::array<float, 4> numbers{};
@@ -448,11 +710,18 @@ namespace
 				auto& trs = reg.get_or_emplace<scn::animated_trs>(state.entity);
 				trs.rotation = rotation;
 				trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
+				if (kept) {
+					const glm::quat unit = glm::normalize(rotation);
+					note_written(*kept, bytes_of({ unit.x, unit.y, unit.z, unit.w }));
+				}
 			} else if (state.blob) {
 				const std::array<float, 4> stored{ rotation.x, rotation.y, rotation.z, rotation.w };
 				std::memcpy(address, stored.data(), sizeof(stored));
 			} else {
 				std::memcpy(address, &rotation, sizeof(glm::quat));
+			}
+			if (kept && !state.trs) {
+				note_written(*kept, bytes_at(address, size));
 			}
 			return true;
 		}
@@ -461,9 +730,15 @@ namespace
 			const glm::vec3 value{ numbers[0], numbers[1], numbers[2] };
 			(state.trs_bit == scn::k_trs_position ? trs.position : trs.scale) = value;
 			trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
+			if (kept) {
+				note_written(*kept, bytes_of({ value.x, value.y, value.z, 0.0f }));
+			}
 			return true;
 		}
 		std::memcpy(address, numbers.data(), stride * sizeof(float));
+		if (kept) {
+			note_written(*kept, bytes_at(address, size));
+		}
 		return true;
 	}
 
@@ -550,25 +825,40 @@ namespace
 		read.owner = ctx.timeline.get();
 		read.field_pointer = pointer;
 		const scn::component_entry& entry = *state.entry;
-		if (bound.keep_originals && state.original_of != state.entity) {
-			state.original_of = state.entity;
-			original kept;
-			kept.what = original::kind::value;
-			kept.track = index;
-			kept.entity = state.entity;
+		const auto field_json = [&state]() {
+			json::value out;
 			if (state.blob) {
 				const desc::dyn_ref from{ blob_of(state), state.parent_offset };
-				state.leaf->to_json(*state.leaf, &from, kept.value);
+				state.leaf->to_json(*state.leaf, &from, out);
 			} else {
-				state.leaf->to_json(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset, kept.value);
+				state.leaf->to_json(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset, out);
 			}
-			bound.originals.push_back(std::move(kept));
+			return out;
+		};
+		if (bound.keep_originals) {
+			const kept_key kept{ state.entity, entry.id, 0, state.parent_offset, state.leaf };
+			acquire(bound, *ctx.registry, kept, [&](kept_value& value) {
+				value.original_json = field_json();
+				value.blob = state.blob;
+				value.layout_size = state.blob ? entry.schema->schema->layout.size : 0;
+				value.schema = entry.schema;
+				value.patch = entry.patch_field;
+				value.descs = bound.descs;
+				value.owner = bound.timeline;
+				return true;
+			});
 		}
+
 		if (!entry.patch_field(*entry.schema, *ctx.registry, state.entity, state.parent_offset, *state.leaf, state.step_values[key], read)) {
 			return key_write::refused;
 		}
 		state.last_key = key;
 		remember_field(bound, read, state);
+		if (bound.keep_originals) {
+			if (kept_value* kept = find_kept(*ctx.registry, kept_key{ state.entity, entry.id, 0, state.parent_offset, state.leaf })) {
+				note_written(*kept, field_json());
+			}
+		}
 		return key_write::done;
 	}
 }
@@ -588,9 +878,22 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 	if (ctx.timeline != bound.timeline || ctx.layer_generation != bound.layer_generation || ctx.catalog != bound.catalog
 		|| (ctx.catalog && ctx.catalog->version() != bound.catalog_version)) {
 		// A reloaded desc, another game layer or a catalog entry that came or went: no slot of the old bind may be used,
-		// and a track that named a component unknown then may find it now.
+		// and a track that named a component unknown then may find it now. What a preview kept goes back first (the kept
+		// store does not depend on the tracks); the new binding keeps afresh on its first write.
+		if (!bound.held.empty()) {
+			if (bound.registry == ctx.registry) {
+				release_all_kept(bound, *ctx.registry);
+			}
+			bound.held.clear();
+		}
 		bind_all(bound, ctx);
 	} else if (ctx.registry != bound.registry || ctx.root != bound.root) {
+		if (!bound.held.empty()) {
+			if (bound.registry == ctx.registry) {
+				release_all_kept(bound, *ctx.registry);
+			}
+			bound.held.clear();
+		}
 		bound.registry = ctx.registry;
 		bound.root = ctx.root;
 		for (auto& target : bound.targets) {
@@ -611,7 +914,7 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		}
 		const timeline_track& track = ctx.timeline->tracks[i];
 		if (!written_through_entry(track.type)) {
-			if (!write_numbers(bound, reg, i, state, track, t)) {
+			if (!write_numbers(bound, reg, state, track, t)) {
 				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
 			}
 			continue;
@@ -657,58 +960,16 @@ std::size_t scn::parked_tracks(const bound_timeline& bound)
 
 void scn::keep_originals(bound_timeline& bound, bool keep)
 {
-	bound.keep_originals = keep;
-	bound.originals.clear();
-	for (auto& state : bound.tracks) {
-		state.original_of = entt::null;
+	if (!bound.held.empty() && bound.registry) {
+		release_all_kept(bound, *bound.registry);
 	}
+	bound.held.clear();
+	bound.keep_originals = keep;
 }
 
 void scn::restore_originals(bound_timeline& bound, entt::registry& reg)
 {
-	auto* updated = reg.ctx().find<ecs::event<transform_updated>>();
-	for (auto it = bound.originals.rbegin(); it != bound.originals.rend(); ++it) {
-		const original& kept = *it;
-		if (!reg.valid(kept.entity)) {
-			continue;
-		}
-		if (kept.what == original::kind::local) {
-			if (auto* local = reg.try_get<local_transform>(kept.entity)) {
-				local->local = kept.local;
-				if (updated) {
-					updated->emit(kept.entity);
-				}
-			}
-			continue;
-		}
-		if (kept.track >= bound.tracks.size()) {
-			continue;
-		}
-		track_state& state = bound.tracks[kept.track];
-		// A track placed on another node since then: the node it wrote is not where it writes now.
-		if (state.disabled || state.entity != kept.entity || !state.pool || !state.pool->contains(kept.entity)) {
-			continue;
-		}
-		if (kept.what == original::kind::bytes) {
-			if (std::byte* address = number_address(state)) {
-				std::memcpy(address, kept.bytes.data(), kept.size);
-			}
-			continue;
-		}
-		if (state.blob && !blob_of(state)) {
-			continue;
-		}
-		desc::read_context read;
-		read.system = bound.descs;
-		read.owner = bound.timeline.get();
-		const component_entry& entry = *state.entry;
-		entry.patch_field(*entry.schema, reg, kept.entity, state.parent_offset, *state.leaf, kept.value, read);
-		state.last_key = k_no_key;
-	}
-	bound.originals.clear();
-	for (auto& state : bound.tracks) {
-		state.original_of = entt::null;
-	}
+	release_all_kept(bound, reg);
 }
 
 std::vector<entt::entity> scn::animated_trs_targets(const bound_timeline& bound)
