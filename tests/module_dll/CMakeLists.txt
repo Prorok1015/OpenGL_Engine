@@ -73,3 +73,15 @@ set(_input_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_input_actions_dll_tests.cpp
 target_sources(unit_tests PRIVATE ${_input_dll_tests})
 set_source_files_properties(${_input_dll_tests} TARGET_DIRECTORY unit_tests
 	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_INPUT_ACTIONS_DLL_PATH=\"$<TARGET_FILE:test_input_actions_dll>\"" SKIP_PRECOMPILE_HEADERS ON)
+
+# US-66-C: a module that builds the plain results of gs::saves and calls its exports, loaded by gs_saves_dll_tests.
+add_library(test_saves_dll SHARED test_saves_dll.cpp)
+target_link_libraries(test_saves_dll PRIVATE snk::engine snk::engine_api snk::sanitizers)
+if(MSVC)
+	target_link_libraries(test_saves_dll PRIVATE Boost::json)
+endif()
+add_dependencies(unit_tests test_saves_dll)
+set(_saves_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_saves_dll_tests.cpp")
+target_sources(unit_tests PRIVATE ${_saves_dll_tests})
+set_source_files_properties(${_saves_dll_tests} TARGET_DIRECTORY unit_tests
+	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_SAVES_DLL_PATH=\"$<TARGET_FILE:test_saves_dll>\"" SKIP_PRECOMPILE_HEADERS ON)

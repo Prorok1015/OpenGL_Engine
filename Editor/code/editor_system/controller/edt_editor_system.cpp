@@ -841,6 +841,17 @@ void edt::editor_system::init(ds::app_data_storage& data)
 				: std::string{ "The settings could not be written: they apply until the editor closes." };
 		} });
 	install_autosave_recovery(headless);
+	if (m_asset_component) {
+		asset_component::startup_ports startup;
+		startup.register_frame = [this](std::string_view id, std::function<bool()> poll) { editor_layer->register_implicit(id, std::move(poll)); };
+		startup.settled = [this] { return !m_migration || m_migration->start_level_settled(); };
+		startup.choose = [this](std::string title, std::string text, std::vector<std::string> options, std::function<void(std::optional<std::size_t>)> answer) {
+			m_context->dialogs().choose(std::move(title), std::move(text), std::move(options), std::move(answer));
+		};
+		startup.message = [this](message_level level, std::string text) { m_context->dialogs().message(level, std::move(text)); };
+		startup.headless = headless;
+		m_asset_component->install_startup(std::move(startup));
+	}
 }
 
 void edt::editor_system::install_autosave_recovery(bool headless)
@@ -1036,8 +1047,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			return command ? agent_access_object()->policy().effective(*command).mode : cmd::policy_mode::deny;
 		},
 		.finish_user_writes = [&data] {
-			if (data.has_value<res::save_service>()) data.require<res::save_service>().flush();
-			if (data.has_value<gs::saves>()) data.require<gs::saves>().drop_all();
+			edt::finish_user_saves(data.has_value<res::save_service>() ? &data.require<res::save_service>() : nullptr,
+				data.has_value<gs::saves>() ? &data.require<gs::saves>() : nullptr);
 		} });
 	m_play_component->install(m_registrations);
 	m_play = m_play_component->play();

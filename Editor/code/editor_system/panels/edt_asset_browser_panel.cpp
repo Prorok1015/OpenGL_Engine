@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <system_error>
@@ -76,6 +77,7 @@ namespace edt
 	{
 		m_layers = std::move(layers);
 		m_current_rel.clear();
+		m_selection.clear();
 		m_desc_types.clear();
 		if (m_thumbnails)
 			m_thumbnails->release_all();
@@ -451,6 +453,7 @@ namespace edt
 	{
 		m_current_rel   = rel_dir;
 		m_needs_refresh = true;
+		m_selection.clear();
 		if (m_thumbnails)
 			m_thumbnails->release_all();
 	}
@@ -459,7 +462,21 @@ namespace edt
 
 	void asset_browser_panel::refresh_entries()
 	{
+		// The open folder may be gone (deleted, renamed or moved here or outside): show the nearest one that is still there.
+		const std::filesystem::path shown = nearest_existing_folder(m_current_rel, [this](const std::filesystem::path& relative) {
+			return std::ranges::any_of(m_layers, [&](const std::filesystem::path& layer) {
+				std::error_code ec;
+				return std::filesystem::is_directory(layer / relative, ec);
+			});
+		});
+		if (shown != m_current_rel) {
+			m_current_rel = shown;
+			m_selection.clear();
+			if (m_thumbnails)
+				m_thumbnails->release_all();
+		}
 		m_entries.clear();
+		m_rows.clear();
 		m_needs_refresh = false;
 		m_labels_have_icons = gui::ui_font_has_icons();
 
@@ -495,10 +512,13 @@ namespace edt
 			std::string label = src.is_dir
 				? std::string(folder_icon()) + " " + src.name
 				: std::string(get_file_icon(src.path)) + " " + src.name;
+			m_rows.push_back(fs_paths::generic_utf8_of(src.relative));
 			m_entries.push_back({std::move(src), std::move(label)});
 		}
 		if (types_pending)
 			m_needs_refresh = true;
+		else
+			m_selection.retain(m_rows);
 	}
 
 	void asset_browser_panel::draw_picture_row(const layer_entry& src, const std::string& label, float x, float y, float height, std::string& failure)
@@ -554,8 +574,11 @@ namespace edt
 
 			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
 				navigate_to(sub.relative);
-			if (has_folder_menu() && ImGui::BeginPopupContextItem()) {
+			if ((has_folder_menu() || m_operation_form) && ImGui::BeginPopupContextItem()) {
 				draw_create_menu_item(sub.relative);
+				if (has_folder_menu() && m_operation_form)
+					ImGui::Separator();
+				draw_operation_items(sub, false);
 				ImGui::EndPopup();
 			}
 
@@ -649,7 +672,8 @@ namespace edt
 			refresh_entries();
 
 		// Room under the list for "Used by" of the picked file.
-		const bool shows_usages = !m_selected_rel.empty() && m_usages.has_source();
+		m_usage_file = selected_file();
+		const bool shows_usages = !m_usage_file.empty() && m_usages.has_source();
 		const float usages_height = shows_usages ? ImGui::GetTextLineHeightWithSpacing() * 10.f : 0.f;
 		if (ImGui::BeginChild("##asset_files", ImVec2(0.f, -usages_height), ImGuiChildFlags_None)) {
 			// ".." back button (disabled at root)
@@ -665,13 +689,14 @@ namespace edt
 				m_ui_probe->begin_pass("asset_browser");
 
 			const size_t top_layer = m_layers.size() - 1;
-			for (const auto& e : m_entries) {
+			for (std::size_t index = 0; index < m_entries.size(); ++index) {
+				const entry& e = m_entries[index];
 				// Entries that come from a lower layer are dimmed; the tooltip names the layer root.
 				const bool from_lower_layer = e.src.layer != top_layer;
 				if (from_lower_layer)
 					ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 				const bool picture_row = m_thumbnails && !e.src.is_dir && thumbnail_decodable(e.src.name);
-				const bool selected_row = !e.src.is_dir && e.src.relative == m_selected_rel;
+				const bool selected_row = m_selection.contains(m_rows[index]);
 				std::string no_preview;
 				bool picked = false;
 				if (picture_row) {
@@ -709,24 +734,28 @@ namespace edt
 						ImGui::SetTooltip("%s", tip.c_str());
 				}
 
+				if (picked)
+					m_selection.click(index, ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift, m_rows);
 				if (e.src.is_dir) {
-					// Navigate into folder on click
+					// A click picks the folder, a double click opens it.
 					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 						navigate_to(e.src.relative);
-					if (has_folder_menu() && ImGui::BeginPopupContextItem()) {
+					if ((has_folder_menu() || m_operation_form) && ImGui::BeginPopupContextItem()) {
 						draw_create_menu_item(e.src.relative);
+						if (has_folder_menu() && m_operation_form)
+							ImGui::Separator();
+						draw_operation_items(e.src, true);
 						ImGui::EndPopup();
 					}
 				} else {
-					if (picked)
-						m_selected_rel = e.src.relative;
 					// Double-click on file
 					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
 						if (m_on_file_double_clicked)
 							m_on_file_double_clicked(e.src.relative);
 					}
 
-					// Drag source: path relative to res:// (the physical path would be wrong for lower layers)
+					// Drag source: path relative to res:// (the physical path would be wrong for lower layers); one file even when
+					// several are picked (dragging them all: #1494).
 					if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
 						const std::string full = fs_paths::generic_utf8_of(e.src.relative);
 						ImGui::SetDragDropPayload("ASSET_PATH", full.c_str(), full.size() + 1);
@@ -757,9 +786,7 @@ namespace edt
 							m_open_as_data(res::tag::make(e.src.relative.generic_string()));
 						}
 						if (m_operation_form) {
-							if (ImGui::MenuItem("Rename...")) ask_operation(asset_operation::rename, e.src.relative);
-							if (ImGui::MenuItem("Move...")) ask_operation(asset_operation::move, e.src.relative);
-							if (ImGui::MenuItem("Delete...")) ask_operation(asset_operation::remove, e.src.relative);
+							draw_operation_items(e.src, true);
 							ImGui::Separator();
 						}
 						if (ImGui::MenuItem("Copy path"))
@@ -817,7 +844,7 @@ namespace edt
 
 void edt::asset_browser_panel::draw_usages()
 {
-	if (m_selected_rel.empty() || !m_usages.has_source())
+	if (m_usage_file.empty() || !m_usages.has_source())
 		return;
 	ImGui::Separator();
 	if (ImGui::BeginChild("##asset_usages", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
@@ -827,7 +854,7 @@ void edt::asset_browser_panel::draw_usages()
 
 void edt::asset_browser_panel::draw_usage_rows()
 {
-	const std::string selected = fs_paths::generic_utf8_of(m_selected_rel);
+	const std::string selected = fs_paths::generic_utf8_of(m_usage_file);
 	ImGui::Text("Used by: %s", selected.c_str());
 	ImGui::SameLine();
 	ImGui::TextDisabled("(saved files)");
@@ -892,10 +919,72 @@ void edt::asset_browser_panel::set_asset_operations(asset_operation_ports ports)
 	m_operation_form = std::make_unique<asset_operation_form>(std::move(ports));
 }
 
-void edt::asset_browser_panel::ask_operation(asset_operation what, const std::filesystem::path& relative)
+void edt::asset_browser_panel::ask_operation(asset_operation what, std::vector<std::string> relatives)
 {
-	m_operation_form->open(what, res::tag::make(fs_paths::generic_utf8_of(relative)));
+	std::vector<res::tag> assets;
+	assets.reserve(relatives.size());
+	for (const std::string& relative : relatives) assets.push_back(res::tag::make(relative));
+	m_operation_form->open(what, std::move(assets));
 	m_operation_requested = true;
+}
+
+std::filesystem::path edt::asset_browser_panel::selected_file() const
+{
+	const std::string& primary = m_selection.primary();
+	if (primary.empty()) return {};
+	for (std::size_t index = 0; index < m_entries.size() && index < m_rows.size(); ++index) {
+		if (m_rows[index] == primary) return m_entries[index].src.is_dir ? std::filesystem::path{} : m_entries[index].src.relative;
+	}
+	return {};
+}
+
+void edt::asset_browser_panel::draw_operation_items(const layer_entry& row, bool in_grid)
+{
+	if (!m_operation_form) return;
+	const std::string relative = fs_paths::generic_utf8_of(row.relative);
+	if (in_grid && m_selection.size() > 1 && m_selection.contains(relative)) {
+		const std::size_t count = m_selection.size();
+		ImGui::BeginDisabled();
+		ImGui::MenuItem("Rename...");
+		ImGui::EndDisabled();
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Rename takes one file or folder: pick it alone.");
+		bool lower_folder = false;
+		for (std::size_t index = 0; index < m_entries.size() && index < m_rows.size(); ++index) {
+			const layer_entry& picked = m_entries[index].src;
+			if (picked.is_dir && !m_layers.empty() && picked.layer != m_layers.size() - 1 && m_selection.contains(m_rows[index])) lower_folder = true;
+		}
+		const auto explain = [&] {
+			if (lower_folder && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("A folder of a lower layer is picked: only the project's own folders can be changed.");
+		};
+		ImGui::BeginDisabled(lower_folder);
+		const bool moving = ImGui::MenuItem(std::format("Move {} items...", count).c_str());
+		explain();
+		const bool removing = ImGui::MenuItem(std::format("Delete {} items...", count).c_str());
+		explain();
+		ImGui::EndDisabled();
+		if (moving) ask_operation(asset_operation::move, m_selection.items());
+		if (removing) ask_operation(asset_operation::remove, m_selection.items());
+		return;
+	}
+	// A folder only a lower layer wins is not the project's own: the plan would refuse it.
+	const bool lower_folder = row.is_dir && !m_layers.empty() && row.layer != m_layers.size() - 1;
+	const auto explain = [&] {
+		if (lower_folder && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("A folder of a lower layer: only the project's own folders can be changed.");
+	};
+	ImGui::BeginDisabled(lower_folder);
+	const bool renaming = ImGui::MenuItem("Rename...");
+	explain();
+	const bool moving = ImGui::MenuItem("Move...");
+	explain();
+	const bool removing = ImGui::MenuItem("Delete...");
+	explain();
+	ImGui::EndDisabled();
+	if (renaming) ask_operation(asset_operation::rename, { relative });
+	if (moving) ask_operation(asset_operation::move, { relative });
+	if (removing) ask_operation(asset_operation::remove, { relative });
 }
 
 namespace
@@ -928,7 +1017,12 @@ void edt::asset_browser_panel::draw_operation_lines(const char* id, const std::v
 {
 	if (ImGui::BeginChild(id, ImVec2(em(480.f), em(lines.size() > 8 ? 220.f : 120.f)), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
 		if (error) ImGui::PushStyleColor(ImGuiCol_Text, colors().error);
-		for (const std::string& line : lines) ImGui::TextUnformatted(line.c_str());
+		// A folder of thousands of files is one line each: only the visible ones are drawn.
+		ImGuiListClipper clipper;
+		clipper.Begin(static_cast<int>(lines.size()));
+		while (clipper.Step()) {
+			for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) ImGui::TextUnformatted(lines[static_cast<std::size_t>(index)].c_str());
+		}
 		if (error) ImGui::PopStyleColor();
 	}
 	ImGui::EndChild();
@@ -996,7 +1090,7 @@ void edt::asset_browser_panel::draw_operation_editing(asset_operation_form& form
 	ImGui::EndDisabled();
 	const bool done = (clicked || (entered && form.can_submit())) && form.submit();
 	if (form.take_disk_changed()) m_needs_refresh = true;
-	if (done) m_selected_rel.clear();
+	if (done) m_selection.clear();
 	if (form.can_ask_force()) {
 		ImGui::SameLine();
 		if (ImGui::Button("Delete anyway (force)...")) form.ask_force();
@@ -1018,7 +1112,7 @@ void edt::asset_browser_panel::draw_operation_force(asset_operation_form& form)
 	ImGui::PopStyleColor();
 	const bool done = clicked && form.submit_force();
 	if (form.take_disk_changed()) m_needs_refresh = true;
-	if (done) m_selected_rel.clear();
+	if (done) m_selection.clear();
 	ImGui::SameLine();
 	if (ImGui::Button("Back") || ImGui::IsKeyPressed(ImGuiKey_Escape)) form.back();
 }

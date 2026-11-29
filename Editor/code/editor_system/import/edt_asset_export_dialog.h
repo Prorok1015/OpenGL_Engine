@@ -12,7 +12,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace res {
@@ -62,7 +64,17 @@ namespace edt {
 		// Why that list may be incomplete (an old record, an unreadable prefab); empty when it is not.
 		const std::string& no_longer_made_note() const { return m_left_over_note; }
 
-		// The re-import's check of the files it would overwrite (#1194): running, and what it found.
+		// The name and the folder of a new export, as typed into the form (ignored in re-import mode).
+		void set_name_and_folder(std::string_view name, std::string_view folder);
+		// A new export over files of the project's own layer (#1469) is checked as a re-import is: the check runs
+		// when the dialog opens and again once the name and the folder rest for `k_check_settle`; its key is the
+		// name and the folder. False while the answer is for another name or folder, or not asked yet. Always
+		// true in re-import mode.
+		bool check_current() const;
+		// Starts the check of a new export when the name and folder call for it; render() and start_export() call it.
+		void update_check();
+
+		// The check of the files it would overwrite (#1194, #1469): running, and what it found.
 		bool checking() const { return m_scanning; }
 		const std::optional<reimport_scan>& checked() const { return m_scan; }
 		// A file that changed after the import, or may have, would be overwritten: Export waits for the tick.
@@ -101,7 +113,13 @@ namespace edt {
 	private:
 		// Why the name, the folder or the files refuse the export (`remap` filled when they get that far).
 		std::string form_problem(std::unordered_map<res::tag, res::tag>& remap) const;
-		void start_check();
+		// What the check holds Export back with (the check runs or is not current, a file unreadable, the tick).
+		std::string overwrite_blocker() const;
+		// Drops a new export's check, its answer and the tick: after another name or folder, or a failed export.
+		void forget_check();
+		void start_check(const res::tag& prefab_target);
+		void start_check_job(std::uint64_t serial, std::unordered_map<res::tag, res::tag> remap,
+			const res::tag& prefab_target);
 		// The job ended without a word (cancelled): a re-import says what it left, or how it ended when its work ran to
 		// its end all the same (a cancel taken just before it began writing).
 		void export_stopped();
@@ -133,7 +151,24 @@ namespace edt {
 		std::optional<reimport_scan> m_scan{};
 		std::optional<made_files> m_made{};
 		bool m_overwrite_ticked = false;
+		// The export that runs heeds a stop only until it writes and cannot be cancelled after (an overwrite).
+		bool m_finish_once = false;
 		bool m_show_report = false;
+		// A new export's check (#1469): the name and folder it is for, what is typed, since when.
+		struct check_key
+		{
+			std::string name{};
+			std::string folder{};
+
+			bool operator==(const check_key&) const = default;
+		};
+		static constexpr std::chrono::milliseconds k_check_settle{ 300 };
+		std::optional<check_key> m_check_key{};
+		std::optional<check_key> m_typed_key{};
+		std::chrono::steady_clock::time_point m_typed_at{};
+		bool m_checked_once = false;
+		// Targets the project's own layer holds for the current key: those are overwrites.
+		std::unordered_set<res::tag> m_top_existing{};
 		std::function<std::string(const res::tag&)> m_open_with_unsaved_changes;
 		std::function<paths_of_guid_fn()> m_guid_paths;
 		// held_name_problem lists folders and the form is drawn every frame: its answer is kept per name, folder and

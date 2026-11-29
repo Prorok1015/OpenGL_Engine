@@ -29,6 +29,7 @@ edt::asset_open_component::asset_open_component(ports from)
 		[this](document& open) {
 			if (dynamic_cast<const prefab_document*>(&open)) m_ports.show_prefab();
 		});
+	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },

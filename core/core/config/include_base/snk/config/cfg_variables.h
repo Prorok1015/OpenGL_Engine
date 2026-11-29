@@ -1,4 +1,6 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <string>
@@ -14,6 +16,10 @@
 // configuration, and its value can be written. A game module reads through cfg::config_view (MODULE_LAYER.md).
 
 namespace cfg {
+
+	// The thread the layers of the configuration (value_layer below) are for: the caller's. The initialize_configs functions
+	// do it, so the host's main thread is the one.
+	SNK_API void bind_main_thread();
 
 	SNK_API void initialize_configs(std::filesystem::path init_file);
 	SNK_API bool initialize_configs(int argc, char* args[]);
@@ -77,6 +83,8 @@ namespace cfg {
 		virtual bool is_list() const { return false; }
 		virtual bool update_list(const std::vector<std::string>& /*values*/) { return false; }
 		virtual std::optional<std::vector<std::string>> list() const { return std::nullopt; }
+		// The value the variable was made with, exactly (not through text()): what the layers of a game variable start from.
+		virtual void reset_to_default() {}
 	};
 
 	// Variables of the same name (a test standing in for a module's variable) are all updated; removing one leaves the
@@ -84,11 +92,45 @@ namespace cfg {
 	SNK_API void registrate_variable(std::string_view name, variable_base* var);
 	SNK_API void unregistrate_variable(std::string_view name, variable_base* var);
 
+	// The layers a value of a game variable (`game/...`) comes from, each over the one before: the default in the code, the
+	// project (the config files), the player (user://settings), the command line (--set). They are kept by name, whether
+	// or not a variable of the name exists: a game module's variable is made when its library is loaded, long after the
+	// files and --set were read, and gets the values when it registers (also again after a code reload). Other names keep
+	// no layers: a value for a variable that is not there is dropped, as before. Main thread only, like the rest of the
+	// configuration (it has no lock): an entry point asserts it. A layer whose effective value does not change leaves the
+	// variables alone, so a value the code set stays until a layer really changes.
+	enum class value_layer : std::uint8_t { project, user, cli };
+
+	// Sets `text` as the value of `layer` for the name and applies the layers to the variables of the name. `location`
+	// is what a path value is relative to. False (nothing stored) when the name keeps no layers.
+	SNK_API bool set_layer_value(value_layer layer, std::string_view name, std::string_view text,
+		const std::filesystem::path& location = {});
+	// Takes the value of `layer` away (the variables fall back to the layers below). True when there was one.
+	SNK_API bool clear_layer_value(value_layer layer, std::string_view name);
+	// The text the layer holds for the name; nullopt when none (a list is its JSON text).
+	SNK_API std::optional<std::string> layer_value(value_layer layer, std::string_view name);
+	// Puts the layers on the variables of the name again, from their defaults. A variable whose class checks a value in update()
+	// calls it once it is built (the layers are first applied while its base is being made, before its own update exists).
+	SNK_API void reapply_layers(std::string_view name);
+	// Names that hold a layer value but no variable has registered (a typo in --set, a module not loaded): one WARN each,
+	// once. Called after the modules are loaded.
+	SNK_API std::vector<std::string> unused_layer_names();
+	SNK_API void warn_unused_layers();
+	// Forgets the warnings already given once (the unused names, the texts a variable did not take): a module loaded again
+	// gets them again.
+	SNK_API void reset_unused_warnings();
+	// Asserts the caller is on the main thread the host bound (nothing is checked before one is).
+	SNK_API void assert_main_thread();
+	// Tests only: forgets every layer, and the warnings already given.
+	SNK_API void reset_layers_for_tests();
+	// Tests only: how many "wrong kind" warnings the log was given.
+	SNK_API std::size_t wrong_kind_warnings_for_tests();
+
 	template<class T>
 	struct variable : public variable_base
 	{
 		variable(std::string_view name, T default_value)
-		: name_(name), value_(default_value) {
+		: name_(name), value_(default_value), default_(default_value) {
 			registrate_variable(name, this);
 		}
 
@@ -141,6 +183,8 @@ namespace cfg {
 
 		bool is_list() const override { return std::is_same_v<T, std::vector<std::string>>; }
 
+		void reset_to_default() override { value_ = default_; }
+
 		bool update_list(const std::vector<std::string>& values) override {
 			if constexpr (std::is_same_v<T, std::vector<std::string>>) {
 				value_ = values;
@@ -174,6 +218,7 @@ namespace cfg {
 	private:
 		const std::string name_;
 		T value_;// TODO: atomic?
+		const T default_;
 	};
 
 	// Forward declarations for variable_map

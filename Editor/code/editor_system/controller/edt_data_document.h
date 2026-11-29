@@ -56,10 +56,49 @@ namespace edt
 		open_result open(const res::tag& file);
 		bool is_open() const { return m_open; }
 
+		// A value that lives in a record of another document (EPIC-82 8.1, #1403): `{__type, __version, __parent, own fields}`, the
+		// material an instance gives a node. The document is the window's model for it, as for a file: `own` is the value, the chain of
+		// __parent files is read and watched, and a save is "Save to instance": the canonical form of the value (canonical_embedded_value, the
+		// references as a save writes them, a guid the owner's value had for a path kept) goes to `sink`; no file is written and `source()` is
+		// empty.
+		//
+		// What the sink owes (the owner is the caller's, this class knows nothing of it):
+		//  - `previous` is the value the owner held when this document opened it or last saved it. The sink refuses (a failed save_result) when
+		//    the owner's record is not `previous` any more (undone, reloaded, edited in another window, the node deleted): a save never writes
+		//    over or brings back a record it did not read.
+		//  - It refuses in Play, for a file of a lower layer or of the open level, and while the project may not be written, as any write does.
+		//  - It writes ONE step of the owner's history and marks the owner dirty; it must not outlive the owner (the host closes this document
+		//    first), and it runs on the main thread.
+		// `dirty` is by the canonical form: the same asset chosen again, or an undo and redo, is not a change.
+		//
+		// A limit of the references: a guid is kept for a path only from the owner's own value (`previous`), not from the scene the owner lives
+		// in. For an asset the index does not know, a save of the scene can still rewrite a path written as a string into `{guid, path}` (it
+		// replaces a file whose references had a guid), so the sink of a host that keeps its records in a scene file must run `write_references`
+		// over its record with that scene as the replaced one (3b).
+		struct embedded_value
+		{
+			boost::json::object value;
+			std::string label;
+			std::function<save_result(const boost::json::object& previous, const boost::json::object& canonical)> sink;
+		};
+		// An unreadable `__parent` does not stop the open: the value stays as it was given (after the in-memory migration), `chain_problem()`
+		// says why, edits and saves are refused for as long as the parent cannot be read (also when it breaks while the document is open), and
+		// a save with no edit writes nothing. The file, when it appears, is taken as any parent change is. A way out of a broken `__parent`
+		// (pick another file, drop it) is #1404.
+		open_result open_embedded(embedded_value from);
+		bool embedded() const { return m_embedded.has_value(); }
+		// What a save would hand to the sink, or why not (the value fails validation).
+		struct embedded_form
+		{
+			boost::json::object value;
+			std::string error;
+		};
+		embedded_form embedded_canonical() const;
+
 		std::string_view kind() const override { return "data"; }
 		const std::string& title() const override { return m_title; }
 		const res::tag& source() const override { return m_source; }
-		bool is_dirty() const override { return m_open && !(m_own == m_saved_own); }
+		bool is_dirty() const override { return m_open && (m_embedded ? embedded_dirty() : !(m_own == m_saved_own)); }
 		std::uint64_t generation() const override { return m_generation; }
 		bool can_save() const override { return m_open; }
 		save_result save() override;
@@ -151,7 +190,7 @@ namespace edt
 		// The same under `label` ("Set Diffuse texture") instead of the one made from the changed fields.
 		void commit_pending(std::string label);
 		// `own` differs from the last record (an edit the history has not taken yet).
-		bool has_pending_edit() const { return m_open && !(m_own == m_committed_own); }
+		bool has_pending_edit() const;
 		const document_history& history() const { return m_history; }
 
 	private:
@@ -183,6 +222,13 @@ namespace edt
 		void unwatch_files();
 		void on_changed(const res::tag& tag);
 		void announce() const;
+		// The parent of an embedded value cannot be read now: nothing is edited or written over it.
+		bool embedded_unreadable() const { return m_embedded && !m_chain_problem.empty(); }
+		bool embedded_dirty() const;
+		// `own` is what the history records and the document saved up to now: forgets what was worked out from the old one.
+		void commit_to_own();
+		// The canonical form of `own` over what the parents give now, without the validation of a save.
+		boost::json::object embedded_canonical_of(const boost::json::object& own) const;
 		save_result write(bool over);
 		save_result write_checked(bool over);
 		open_result read_file(const res::tag& file, boost::json::object& out, std::string& version, desc_file_read* checks = nullptr,
@@ -214,6 +260,21 @@ namespace edt
 		// What each parent file sets (header keys out), nearest first, in step with m_parents: where an inherited value comes from.
 		std::vector<boost::json::object> m_parent_layers;
 		editor_events* m_events = nullptr;
+		struct embedded_state
+		{
+			std::function<save_result(const boost::json::object&, const boost::json::object&)> sink;
+			// Stands for the file in what the chain reader names and avoids (a parent that is this very value).
+			res::tag origin;
+			// What the owner holds: the value as given at open, the canonical one handed over by the last save.
+			boost::json::object owner_value;
+			// Its canonical form: what `own` is compared with to say the document is dirty.
+			boost::json::object saved_canonical;
+			mutable std::optional<bool> dirty_cache;
+			mutable std::uint64_t dirty_cache_generation = 0;
+			mutable std::optional<bool> pending_cache;
+			mutable std::uint64_t pending_cache_generation = 0;
+		};
+		std::optional<embedded_state> m_embedded;
 		// The resource system the watchers are on (the base one, which outlives every document) and what is watched.
 		res::resource_system* m_watching = nullptr;
 		std::vector<res::tag> m_watched;
