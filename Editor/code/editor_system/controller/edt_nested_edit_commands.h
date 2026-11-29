@@ -29,7 +29,8 @@ namespace edt
 
 	// A data document (a .desc, a texture desc of the project's own layer), a prefab, a mesh and a shader source open
 	// quietly; a picture or a texture of a lower layer has only a viewer (no document), a module's kind no quiet way.
-	// `kind_id` is the asset kind that would open `source` (empty: none); `lower_layer` is read for a texture desc only.
+	// `kind_id` is the asset kind that would open `source` (empty: none); `lower_layer` is read for a texture
+	// desc only.
 	open_decision decide_agent_open(const res::tag& source, std::string_view kind_id, bool exists,
 		const std::string& lock_reason, bool lower_layer = false);
 

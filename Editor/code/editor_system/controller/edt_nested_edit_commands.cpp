@@ -101,8 +101,9 @@ namespace {
 
 	cmd::result loading_result(const edt::nested_edit_ports& ports, const cmd::call& call, const res::tag& source)
 	{
-		return cmd::result::success(json::object{
-			{ "opened", false }, { "loading", true }, { "source", shown(ports, source.string(), call) } });
+		return cmd::result::success(json::object{ { "opened", false }, { "loading", true },
+			{ "source", shown(ports, source.string(), call) },
+			{ "next", "it loads in the background: call editor.open with the same source again" } });
 	}
 
 	struct open_arguments
@@ -274,7 +275,7 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	open.args_schema = json::parse(std::string(R"({"type":"object","properties":{"source":{"type":"string"},
 		"context":)") + k_link_schema + R"(},"required":["source"],"additionalProperties":false})");
 	open.result_schema = json::parse(std::string(R"({"type":"object","properties":{"opened":{"type":"boolean"},
-		"loading":{"type":"boolean"},
+		"loading":{"type":"boolean"},"next":{"type":"string"},
 		"source":{"type":"string"},"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
 		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"}},"required":["opened"]})");
 	// Not `mutates`: the registry keeps `read` for commands that change no data, and opening a document edits nothing and writes nothing.

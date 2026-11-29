@@ -11,7 +11,9 @@
 #include <snk/model_codec/res_tag.h>
 #include <cstdint>
 #include <functional>
+#include <chrono>
 #include <map>
+#include <set>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -130,8 +132,15 @@ namespace edt
 			// Asked for by an agent only: no row in the window's banner, no window and no dialog when it ends.
 			bool quiet = false;
 		};
-		// Why a quiet load failed, by the tag's text, until the agent asks again.
-		std::map<std::string, std::string> m_quiet_failures;
+		// Why a quiet load did not open, by the tag's text, until the agent asks again or it is too old to be news.
+		struct quiet_failure
+		{
+			open_outcome outcome{};
+			std::chrono::steady_clock::time_point at{};
+		};
+		std::map<std::string, quiet_failure> m_quiet_failures;
+		// Opened for an agent and not yet shown in the window: a closed shown prefab does not hand the window to them.
+		std::set<document_id> m_quiet_documents;
 		std::vector<std::unique_ptr<pending_open>> m_pending;
 		std::uint64_t m_next_pending_id = 1;
 		// Set while finish_open opens a document that must not take the window: the activation listener leaves the window alone.
@@ -174,6 +183,7 @@ namespace edt
 		void keep_polling();
 		// What editor.open of the tag answers now: opened, loading, a failure kept for it (given once), else not_found.
 		open_outcome quiet_state(const res::tag& tag);
+		void keep_quiet_failure(const res::tag& tag, open_outcome outcome);
 		// Runs `proceed` at once, or after Save / Discard when `prefab` has unapplied edits (Cancel: never).
 		void confirm_close(prefab_document* prefab, std::function<void()> proceed);
 		bool apply(prefab_document& prefab);

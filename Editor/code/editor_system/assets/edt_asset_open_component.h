@@ -63,8 +63,8 @@ namespace edt
 			std::function<const picker::catalog*()> asset_catalog;
 			// What an agent's answers pass (#935); may be null.
 			const cmd::log_read_filter* agent_filter = nullptr;
-			// editor.open of an agent (#1499): each kind's quiet open, without a window or a new active document. Unset:
-			// that kind is not_openable.
+			// editor.open of an agent (#1499): each kind's quiet open, without a window or a new active
+			// document. Unset: that kind is not_openable.
 			std::function<open_outcome(const res::tag&)> open_prefab_quietly{};
 			std::function<open_outcome(const res::tag&)> open_mesh_quietly{};
 			std::function<open_outcome(const res::tag&)> open_shader_source_quietly{};
