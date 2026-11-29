@@ -1112,3 +1112,163 @@ BOOST_AUTO_TEST_CASE(ALeftoverWhoseNameDiffersOnlyInCase_IsRefused)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// A person's new import into a folder that may already hold files (#1469): the dialog checks them as a re-import does.
+struct overwrite_check_fixture : reimport_fixture
+{
+	// The person's import of the model, up to the export dialog with its check answered.
+	edt::asset_export_dialog& opened_dialog()
+	{
+		component->start_import(model);
+		frames_until([this] {
+			return component->dialog_open() && component->export_dialog().check_current()
+				&& !component->export_dialog().checking();
+		});
+		BOOST_REQUIRE(component->dialog_open());
+		return component->export_dialog();
+	}
+
+	// A first import of the model into assets/robot, run to its end.
+	void first_import()
+	{
+		make_component();
+		edt::asset_export_dialog& dialog = opened_dialog();
+		BOOST_REQUIRE(!dialog.checked().has_value());
+		export_now(dialog);
+		BOOST_REQUIRE(!component->dialog_open());
+	}
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtExportOverwriteCheckTests, overwrite_check_fixture)
+
+BOOST_AUTO_TEST_CASE(AnImportOverFilesEditedAfterTheFirst_ListsThemChanged_AndWaitsForTheTick)
+{
+	first_import();
+	dir.write("project/res/assets/robot/robot.prefab.desc", R"({"__type":"prefab_desc","edited":true})");
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","edited":true})");
+
+	edt::asset_export_dialog& dialog = opened_dialog();
+	BOOST_REQUIRE(dialog.checked().has_value());
+	for (const res::tag& tag : { prefab(), material() }) {
+		const edt::reimport_file_check* file = check_of(dialog, tag);
+		BOOST_REQUIRE(file != nullptr);
+		BOOST_CHECK(file->exists);
+		BOOST_CHECK(file->state == edt::edit_state::changed);
+		BOOST_CHECK(!file->same_as_new);
+	}
+	BOOST_CHECK_MESSAGE(contains(dialog.export_blocker(), "Overwrite the files listed above"), dialog.export_blocker());
+	BOOST_CHECK(!dialog.start_export());
+	BOOST_CHECK(contains(read_project("assets/robot/robot.mat.desc"), "edited"));
+
+	dialog.set_overwrite_ticked(true);
+	export_now(dialog);
+	BOOST_REQUIRE(!component->dialog_open());
+	BOOST_CHECK(!contains(read_project("assets/robot/robot.prefab.desc"), "edited"));
+	BOOST_CHECK(!contains(read_project("assets/robot/robot.mat.desc"), "edited"));
+}
+
+BOOST_AUTO_TEST_CASE(AnOldRecordWithoutMade_MakesTheFilesUnknown_AndNeedsTheTick)
+{
+	write_record();
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","mine":true})");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	for (const res::tag& tag : { prefab(), material() }) {
+		const edt::reimport_file_check* file = check_of(dialog, tag);
+		BOOST_REQUIRE(file != nullptr);
+		BOOST_CHECK(file->state == edt::edit_state::unknown);
+	}
+	BOOST_CHECK(dialog.needs_overwrite_tick());
+	BOOST_CHECK(!dialog.start_export());
+	dialog.set_overwrite_ticked(true);
+	BOOST_CHECK_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+}
+
+BOOST_AUTO_TEST_CASE(FilesWithNoRecordAtAll_AreUnknown_AndAreNotOverwrittenWithoutTheTick)
+{
+	dir.write("project/res/assets/robot/robot.prefab.desc", R"({"__type":"prefab_desc","mine":true})");
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","mine":true})");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	for (const res::tag& tag : { prefab(), material() }) {
+		const edt::reimport_file_check* file = check_of(dialog, tag);
+		BOOST_REQUIRE(file != nullptr);
+		BOOST_CHECK(file->state == edt::edit_state::unknown);
+	}
+	BOOST_CHECK(!dialog.start_export());
+	frames_until([] { return false; });
+	BOOST_CHECK(contains(read_project("assets/robot/robot.prefab.desc"), "mine"));
+	BOOST_CHECK(contains(read_project("assets/robot/robot.mat.desc"), "mine"));
+}
+
+BOOST_AUTO_TEST_CASE(ANameChangedToAFreeOne_IsCheckedAgainOnceItRests_AndBlocksNothing)
+{
+	dir.write("project/res/assets/robot/robot.prefab.desc", R"({"__type":"prefab_desc","mine":true})");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	BOOST_REQUIRE(!dialog.export_blocker().empty());
+	dialog.set_overwrite_ticked(true);
+	auto now = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+	dialog.set_clock_for_tests([&now] { return now; });
+	dialog.set_name_and_folder("robot2", "assets/robot2");
+	dialog.update_check();
+	BOOST_CHECK(!dialog.check_current());
+	BOOST_CHECK(!dialog.overwrite_ticked());
+	BOOST_CHECK_EQUAL(dialog.export_blocker(), "checking the files...");
+	now += std::chrono::milliseconds(100);
+	dialog.update_check();
+	BOOST_CHECK(!dialog.check_current());
+	now += std::chrono::milliseconds(400);
+	dialog.update_check();
+	BOOST_CHECK(dialog.check_current());
+	BOOST_CHECK(!dialog.checking());
+	BOOST_CHECK(!dialog.checked().has_value());
+	BOOST_CHECK_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+	dialog.set_clock_for_tests({});
+}
+
+BOOST_AUTO_TEST_CASE(AFileChangedAfterTheCheck_FailsTheExport_AndIsLeftAsItIs)
+{
+	first_import();
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","edited":true})");
+	edt::asset_export_dialog& dialog = opened_dialog();
+	dialog.set_overwrite_ticked(true);
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","edited":"again"})");
+	export_now(dialog);
+	BOOST_CHECK(component->dialog_open());
+	BOOST_CHECK_MESSAGE(contains(dialog.export_error(), "changed after the dialog looked at it"), dialog.export_error());
+	BOOST_CHECK(contains(read_project("assets/robot/robot.mat.desc"), "again"));
+}
+
+BOOST_AUTO_TEST_CASE(AnImportIntoANewFolder_ChecksNothing_AndExportsAsBefore)
+{
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	BOOST_CHECK(!dialog.checked().has_value());
+	BOOST_CHECK_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+	export_now(dialog);
+	BOOST_REQUIRE(!component->dialog_open());
+	BOOST_CHECK(fs::exists(project_res / "assets" / "robot" / "robot.prefab.desc"));
+	BOOST_CHECK(fs::exists(project_res / "assets" / "robot" / "robot.mat.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(ATargetOnlyALowerLayerHas_IsNoOverwrite)
+{
+	dir.write("engine_res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","engine":true})");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	BOOST_CHECK(!dialog.checked().has_value());
+	BOOST_CHECK_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+	export_now(dialog);
+	BOOST_REQUIRE(!component->dialog_open());
+	BOOST_CHECK(fs::exists(project_res / "assets" / "robot" / "robot.mat.desc"));
+	std::ifstream engine_file(engine_res / "assets" / "robot" / "robot.mat.desc", std::ios::binary);
+	const std::string engine_bytes{ std::istreambuf_iterator<char>(engine_file), std::istreambuf_iterator<char>() };
+	BOOST_CHECK(contains(engine_bytes, "engine"));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
