@@ -73,10 +73,15 @@ struct gs::saves::impl {
 
 	explicit impl(res::save_service& service_) : service(service_) {}
 
-	bool has_room() const
+	bool has_room()
 	{
-		if (tickets.size() < k_max_tickets) return true;
-		egLOG_WARN("save", "{} tickets are alive: this call is refused and does nothing (poll, take or drop the others)", k_max_tickets);
+		if (tickets.size() < k_max_tickets) {
+			warned_full = false;
+			return true;
+		}
+		if (!std::exchange(warned_full, true)) {
+			egLOG_WARN("save", "{} tickets are alive: calls are refused and do nothing until some are polled, taken or dropped", k_max_tickets);
+		}
 		return false;
 	}
 
@@ -109,6 +114,7 @@ struct gs::saves::impl {
 	res::save_service& service;
 	std::unordered_map<std::uint64_t, entry> tickets;
 	std::uint64_t next = 1;
+	bool warned_full = false;
 };
 
 gs::saves::saves(res::save_service& service) : m_impl(std::make_unique<impl>(service)) {}

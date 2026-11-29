@@ -7,12 +7,15 @@
 #include <snk/resource/res_system.h>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <format>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <utility>
 
 struct res::save_service::shared_state
@@ -21,8 +24,11 @@ struct res::save_service::shared_state
 		std::uint64_t issued = 0;
 		std::uint64_t applied = 0;
 		std::uint32_t pending = 0;
+		// The tickets of the calls not finished yet: a call runs when it is the lowest of them.
+		std::set<std::uint64_t> open;
 	};
 	std::mutex mutex;
+	std::condition_variable turn;
 	std::map<std::string, slot_state> slots;
 	std::uint64_t queued_bytes = 0;
 	std::uint64_t queue_limit = res::save_service::k_max_queued_bytes;
@@ -98,6 +104,11 @@ namespace {
 		return true;
 	}
 
+	std::uint64_t now_milliseconds()
+	{
+		return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+	}
+
 	std::string random_hex()
 	{
 		thread_local std::mt19937_64 random{ std::random_device{}() };
@@ -149,8 +160,7 @@ namespace {
 		if (name[name.size() - k_tail] != '.' || !std::ranges::all_of(digits, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; })) {
 			return false;
 		}
-		const std::string_view before = name.substr(0, name.size() - k_tail);
-		return before.ends_with(".corrupt") || before.ends_with(".discarded");
+		return name.substr(0, name.size() - k_tail).ends_with(".corrupt");
 	}
 
 	// The first `count` bytes of a file of any size (fewer when it is shorter); empty when it cannot be read.
@@ -246,19 +256,37 @@ namespace {
 	struct ticket_holder {
 		std::shared_ptr<state_t> state;
 		std::string key;
+		std::uint64_t ticket = 0;
 		std::uint64_t bytes = 0;
 		bool released = false;
 
 		void release()
 		{
-			std::lock_guard lock{ state->mutex };
-			if (std::exchange(released, true)) return;
-			state->queued_bytes -= bytes;
-			const auto found = state->slots.find(key);
-			if (found != state->slots.end() && --found->second.pending == 0) state->slots.erase(found);
+			{
+				std::lock_guard lock{ state->mutex };
+				if (std::exchange(released, true)) return;
+				state->queued_bytes -= bytes;
+				const auto found = state->slots.find(key);
+				if (found != state->slots.end()) {
+					found->second.open.erase(ticket);
+					if (--found->second.pending == 0) state->slots.erase(found);
+				}
+			}
+			state->turn.notify_all();
 		}
 		~ticket_holder() { release(); }
 	};
+
+	// Calls on one slot run in the order they were made: the io lane has two threads and starts its tasks in order, so the
+	// one this waits for has started (or is done) and cannot be stuck behind it.
+	void wait_for_turn(state_t& state, const std::string& key, std::uint64_t ticket)
+	{
+		std::unique_lock lock{ state.mutex };
+		state.turn.wait(lock, [&] {
+			const auto found = state.slots.find(key);
+			return found == state.slots.end() || found->second.open.empty() || *found->second.open.begin() >= ticket;
+		});
+	}
 }
 
 res::save_service::save_service(ds::task_system& tasks, resource_system& resources)
@@ -366,6 +394,7 @@ ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_v
 			shared_state::slot_state& state = m_state->slots[key];
 			ticket = ++state.issued;
 			++state.pending;
+			state.open.insert(ticket);
 		}
 	}
 	if (busy) {
@@ -374,10 +403,12 @@ ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_v
 	auto holder = std::make_shared<ticket_holder>();
 	holder->state = m_state;
 	holder->key = key;
+	holder->ticket = ticket;
 	holder->bytes = to_write;
 	auto data = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
 	return m_tasks.run(ds::lane::io, desc, m_life,
 		[this, root, slot = std::move(slot), key = std::move(key), ticket, data, seal_with, options = std::move(options), holder](ds::task_context&) {
+			wait_for_turn(*holder->state, key, ticket);
 			save_result result;
 			try {
 				std::vector<std::byte> sealed;
@@ -465,11 +496,14 @@ ds::task_handle<res::save_result> res::save_service::discard(std::string_view sl
 		shared_state::slot_state& state = m_state->slots[key];
 		ticket = ++state.issued;
 		++state.pending;
+		state.open.insert(ticket);
 	}
 	auto holder = std::make_shared<ticket_holder>();
 	holder->state = m_state;
 	holder->key = key;
+	holder->ticket = ticket;
 	return m_tasks.run(ds::lane::io, desc, m_life, [this, root, slot = std::move(slot), key = std::move(key), ticket, holder](ds::task_context&) {
+		wait_for_turn(*holder->state, key, ticket);
 		save_result result = discard_now(root, slot, key, ticket);
 		holder->release();
 		return result;
@@ -629,7 +663,7 @@ res::save_result res::save_service::discard_now(const fs::path& root, const std:
 		};
 		save_result result;
 		bool failed = false;
-		const std::string discarded_suffix = std::format(".discarded.{}", random_hex());
+		const std::string discarded_suffix = std::format(".discarded.{:013x}{}", now_milliseconds(), random_hex());
 		for (const fs::path& name : { leaf, backup_leaf }) {
 			switch (move_aside(pinned, root, folder, name, discarded_suffix, slot, parked)) {
 			case aside_result::moved: ++result.bytes; break;
@@ -640,6 +674,7 @@ res::save_result res::save_service::discard_now(const fs::path& root, const std:
 		if (failed) {
 			return failure(save_status::io_error, "a file of the slot could not be set aside (see the log); the others were");
 		}
+		trim_discarded(pinned, folder, leaf, backup_leaf);
 		{
 			std::lock_guard lock{ m_state->mutex };
 			shared_state::slot_state& state = m_state->slots[key];
@@ -672,6 +707,33 @@ void res::save_service::sweep_stale_temp_files(platform::beneath::pinned_root& p
 		if (std::string error = platform::beneath::remove_beneath(pinned, folder, entry.name, true); !error.empty()) {
 			egLOG_WARN("save", "the file '{}' a crash left was not removed: {}", name, error);
 		}
+	}
+}
+
+void res::save_service::trim_discarded(platform::beneath::pinned_root& pinned, const fs::path& folder, const fs::path& leaf, const fs::path& backup_leaf)
+{
+	const platform::beneath::list_result listed = platform::beneath::list_beneath(pinned, folder, k_max_listed_in_a_folder);
+	if (!listed.error.empty()) {
+		egLOG_WARN("save", "cannot look for the old discarded copies in '{}': {}", fs_paths::utf8_of(folder), listed.error);
+		return;
+	}
+	const std::string slot_prefix = fs_paths::utf8_of(leaf) + ".discarded.";
+	const std::string backup_prefix = fs_paths::utf8_of(backup_leaf) + ".discarded.";
+	std::map<std::string, std::vector<fs::path>> generations;
+	for (const platform::beneath::listed_entry& entry : listed.entries) {
+		const std::string name = fs_paths::utf8_of(entry.name);
+		if (entry.kind != platform::beneath::entry_kind::file) continue;
+		for (const std::string& prefix : { slot_prefix, backup_prefix }) {
+			if (name.starts_with(prefix) && name.size() > prefix.size()) generations[name.substr(prefix.size())].push_back(entry.name);
+		}
+	}
+	while (generations.size() > k_kept_discarded) {
+		for (const fs::path& old : generations.begin()->second) {
+			if (std::string error = platform::beneath::remove_beneath(pinned, folder, old, true); !error.empty()) {
+				egLOG_WARN("save", "the old discarded copy '{}' was not removed: {}", fs_paths::utf8_of(old), error);
+			}
+		}
+		generations.erase(generations.begin());
 	}
 }
 

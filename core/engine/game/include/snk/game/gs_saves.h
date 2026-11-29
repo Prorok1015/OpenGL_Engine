@@ -19,8 +19,8 @@ namespace res { class save_service; }
 // poll_load that returns true, or with drop. The engine drops every ticket when a Play session starts or ends (drop_all),
 // so what a game forgets does not pile up; a game must not keep a ticket across it.
 //
-// Writes and discards of one slot are ordered by the calls: the last call wins (a discard then a save leaves the save, a
-// save then a discard leaves the slot free). A load sees what is on disk when it runs.
+// Writes and discards of one slot run one after the other in the order of the calls: the last call wins (a discard then a
+// save leaves the save, a save then a discard leaves the slot free). A load sees what is on disk when it runs.
 namespace gs {
 	inline constexpr std::size_t k_save_text_bytes = 160;
 
@@ -108,8 +108,8 @@ namespace gs {
 		save_ticket load(const char* slot);
 		// Reads the backup alone, the slot's file left as it is.
 		save_ticket load_backup(const char* slot);
-		// Sets the slot's file and its backup aside as <file>.discarded.<random> (nothing is deleted, each discard keeps its
-		// own files): the slot is free for a new save.
+		// Sets the slot's file and its backup aside as <file>.discarded.<stamp>: the slot is free for a new save. The
+		// engine keeps the last 3 discarded copies of a slot and deletes the older ones.
 		save_ticket discard(const char* slot);
 
 		// false while the result is not there (and for a ticket that is not a save() or discard() ticket, or no longer
@@ -124,7 +124,7 @@ namespace gs {
 		std::size_t take_loaded(save_ticket ticket, void* destination, std::size_t capacity);
 		// Forgets a ticket whatever it holds: the result (and the bytes) are dropped, a write that is running still finishes.
 		void drop(save_ticket ticket);
-		// Forgets every ticket (the engine calls it when a Play session starts or ends).
+		// Forgets every ticket. For the engine, which calls it when a Play session starts or ends: a module never calls it.
 		void drop_all();
 		// The tickets alive now.
 		std::size_t live() const;

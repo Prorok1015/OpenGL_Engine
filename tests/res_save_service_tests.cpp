@@ -7,11 +7,13 @@
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(res::save_status)
@@ -935,6 +937,76 @@ BOOST_FIXTURE_TEST_CASE(WhenTheDamagedFileCannotBeMovedAfterTheOldOneWasParked_T
 	BOOST_TEST(loaded.status == res::load_status::ok_from_backup);
 	BOOST_TEST(read_file(saves() / "slot.sav.corrupt") == "the older damaged one");
 	for (const std::string& name : names_in(saves())) BOOST_TEST(!name.ends_with(".old"));
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveCalledAfterASlowDiscard_RunsAfterIt_ForASlotOfANewerBuild, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "old").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+
+	service.set_stage_hook_for_tests([](res::save_stage at) {
+		if (at == res::save_stage::set_aside_parked) std::this_thread::sleep_for(std::chrono::milliseconds(150));
+	});
+	auto discarding = service.discard("slot");
+	auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+	service.flush();
+	service.set_stage_hook_for_tests({});
+	pump();
+
+	BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+	BOOST_TEST(discarding.get().status == res::save_status::ok);
+	BOOST_TEST(writing.get().status == res::save_status::ok);
+	BOOST_TEST(text_of(load("slot").bytes) == "new");
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveCalledAfterASlowDiscard_DoesNotMakeTheDiscardedFileItsBackup, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "old").status == res::save_status::ok);
+	service.set_stage_hook_for_tests([](res::save_stage at) {
+		if (at == res::save_stage::set_aside_parked) std::this_thread::sleep_for(std::chrono::milliseconds(150));
+	});
+	auto discarding = service.discard("slot");
+	auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+	service.flush();
+	service.set_stage_hook_for_tests({});
+	pump();
+
+	BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+	BOOST_TEST(discarding.get().status == res::save_status::ok);
+	BOOST_TEST(discarding.get().bytes == 1u);
+	BOOST_TEST(writing.get().status == res::save_status::ok);
+	BOOST_TEST(!writing.get().backup_made);
+	BOOST_TEST(!fs::exists(saves() / "slot.sav.bak"));
+	BOOST_TEST(text_of(load("slot").bytes) == "new");
+}
+
+BOOST_FIXTURE_TEST_CASE(OnlyTheLastThreeDiscardedCopiesOfASlotAreKept, save_fixture)
+{
+	for (int i = 0; i < 5; ++i) {
+		BOOST_REQUIRE(write_sealed("slot", "v" + std::to_string(i)).status == res::save_status::ok);
+		BOOST_REQUIRE(write_sealed("slot", "w" + std::to_string(i)).status == res::save_status::ok);
+		auto handle = service.discard("slot");
+		pump();
+		service.flush();
+		BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	std::vector<std::string> kept;
+	for (const std::string& name : names_in(saves())) {
+		if (name.starts_with("slot.sav.discarded.")) kept.push_back(name);
+	}
+	BOOST_REQUIRE(kept.size() == 3u);
+	const auto game_text = [&](const std::string& name) {
+		const std::vector<std::byte> file = bytes_of(read_file(saves() / name));
+		const res::opened_save opened = res::open_save(file);
+		return std::string(reinterpret_cast<const char*>(opened.bytes.data()), opened.bytes.size());
+	};
+	BOOST_TEST(game_text(kept[0]) == "w2");
+	BOOST_TEST(game_text(kept[2]) == "w4");
+	const auto backups = std::ranges::count_if(names_in(saves()), [](const std::string& name) { return name.starts_with("slot.sav.bak.discarded."); });
+	BOOST_TEST(backups == 3);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
