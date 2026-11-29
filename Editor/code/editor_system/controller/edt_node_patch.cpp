@@ -2,6 +2,7 @@
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/model_codec/res_reference.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
@@ -86,6 +87,8 @@ namespace {
 	struct material_patch
 	{
 		entt::entity entity = entt::null;
+		entt::entity holder = entt::null; // the instance node: its prefab_instance remembers the records a hot reload rebuilds from
+		const prefab_node* holder_node = nullptr;
 		std::string type;
 		std::string key;
 		res::res_handle<desc::desc_base> parent_desc;
@@ -94,20 +97,42 @@ namespace {
 		bool composed_from_records = false;
 	};
 
+	// A rebuild spawns a component with records from the merged data, without its parent desc, so nothing tracks it for a hot
+	// reload of that parent: what an earlier spawn tracked goes too, as does the tracker when it holds nothing else.
+	void forget_tracked(entt::registry& reg, entt::entity entity, const std::string& key)
+	{
+		auto* tracker = reg.try_get<scn::component_tracker>(entity);
+		if (!tracker) {
+			return;
+		}
+		tracker->tracked_components.erase(key);
+		if (tracker->tracked_components.empty()) {
+			reg.remove<scn::component_tracker>(entity);
+		}
+	}
+
 	const prefab_node* child_with_id(const prefab_node& node, std::uint64_t id)
 	{
 		const auto found = std::ranges::find(node.children, id, &prefab_node::node_id);
 		return found == node.children.end() ? nullptr : &*found;
 	}
 
+	// What mesh_node_desc::read_reference accepts and makes a handle of; anything else leaves the entity without a material in a
+	// rebuild, which a patch cannot copy.
 	bool has_material(const boost::json::object& composed)
 	{
 		const boost::json::value* material = composed.if_contains("material");
-		if (!material || material->is_null()) {
+		if (!material) {
 			return false;
 		}
-		const boost::json::string* tag = material->if_string();
-		return !tag || !tag->empty();
+		if (const boost::json::string* tag = material->if_string()) {
+			return !tag->empty();
+		}
+		const boost::json::object* inline_desc = material->if_object();
+		if (inline_desc && inline_desc->contains("__type") && inline_desc->at("__type").is_string()) {
+			return true;
+		}
+		return res::reference_from_json(*material).has_value();
 	}
 
 	// The material of each target of `edit` below the instance node `holder`, found the way the rebuild finds it: the node
@@ -142,7 +167,7 @@ namespace {
 			std::vector<std::uint64_t> path = holder.path;
 			path.insert(path.end(), target_path.begin(), target_path.end());
 			const entt::entity entity = index.find(path);
-			material_patch patch{ .entity = entity, .key = key };
+			material_patch patch{ .entity = entity, .holder = index.find(holder.path), .holder_node = holder.node, .key = key };
 			const auto& cnode = component->second;
 			std::shared_ptr<desc::desc_base> parent;
 			if (cnode.parent_desc.is_valid() && !cnode.parent_desc.has_error() && cnode.parent_desc.get_tag().is_valid()) {
@@ -222,8 +247,14 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 		for (const auto& patch : materials) {
 			if (patch.composed_from_records) {
 				assembler.assemble_and_apply(reg, patch.entity, patch.type, {}, patch.composed, patch.key);
+				forget_tracked(reg, patch.entity, patch.key);
 			} else {
 				assembler.assemble_and_apply(reg, patch.entity, patch.type, patch.parent_desc, patch.own_overrides, patch.key);
+			}
+			if (reg.valid(patch.holder)) {
+				if (auto* instance = reg.try_get<scn::prefab_instance>(patch.holder)) {
+					instance->local_overrides = *patch.holder_node;
+				}
 			}
 		}
 		for (const auto& [entity, node, edit] : targets) {

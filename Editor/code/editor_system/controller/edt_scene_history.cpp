@@ -386,6 +386,8 @@ bool edt::scene_history_index::rebuild(const std::vector<scn::world_desc>& world
 {
 	m_last_edits.clear();
 	m_last_field_edits_only = false;
+	m_applying = false;
+	m_applied_material_only = false;
 	m_worlds.assign(worlds.size(), {});
 	m_systems.clear();
 	for (const auto& world : worlds) {
@@ -421,22 +423,40 @@ bool edt::scene_history_index::rebuild(const std::vector<scn::world_desc>& world
 	return true;
 }
 
-void edt::scene_history_index::note_applied(const std::vector<scene_node_change>& changes, bool has_world_changes, bool undo)
+void edt::scene_history_index::begin_applied()
 {
 	m_last_edits.clear();
 	m_last_field_edits_only = false;
+	m_applying = true;
+	m_applied_material_only = true;
+}
+
+void edt::scene_history_index::note_applied(const std::vector<scene_node_change>& changes, bool has_world_changes, bool undo)
+{
+	if (!m_applying || !m_applied_material_only) {
+		return;
+	}
 	if (has_world_changes) {
+		m_applied_material_only = false;
 		return;
 	}
 	for (const auto& change : changes) {
 		auto edit = field_edit_of(change, undo);
 		if (!edit || edit->material_targets.empty()) {
-			m_last_edits.clear();
+			m_applied_material_only = false;
 			return;
 		}
 		m_last_edits.push_back(std::move(*edit));
 	}
-	m_last_field_edits_only = !m_last_edits.empty();
+}
+
+void edt::scene_history_index::end_applied()
+{
+	m_applying = false;
+	m_last_field_edits_only = m_applied_material_only && !m_last_edits.empty();
+	if (!m_last_field_edits_only) {
+		m_last_edits.clear();
+	}
 }
 
 edt::scene_history_index::diff_result edt::scene_history_index::diff(std::vector<scn::world_desc>& worlds,

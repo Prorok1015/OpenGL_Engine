@@ -182,7 +182,9 @@ bool edt::scene_document::apply_history(std::string_view what, const std::functi
 		if (m_before_apply) {
 			m_before_apply();
 		}
+		m_index.begin_applied();
 		apply();
+		m_index.end_applied();
 	} catch (const std::exception& e) {
 		recover_from_apply(what, e.what());
 		ok = false;

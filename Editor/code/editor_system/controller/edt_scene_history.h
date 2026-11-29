@@ -99,7 +99,11 @@ namespace edt
 		const std::vector<scene_node_edit>& last_field_edits() const { return m_last_edits; }
 		// What undoing or redoing `changes` leaves to patch: only edits of materials of instances (#1403), else it is a
 		// rebuild as before; replaces last_field_edits().
+		// One history record can hold several changes (an agent's group): the patch is for the record only when ALL of them are
+		// material edits. begin_applied() before the record's changes are applied, note_applied() for each, end_applied() after.
+		void begin_applied();
 		void note_applied(const std::vector<scene_node_change>& changes, bool has_world_changes, bool undo);
+		void end_applied();
 
 		// Brings the node `id` of `world` to `state` in the index (nullopt: removes it); used when a change is applied.
 		void set(std::size_t world, std::uint64_t id, const std::optional<scene_node_state>& state);
@@ -122,6 +126,8 @@ namespace edt
 		std::vector<std::size_t> m_touched;
 		std::vector<scene_node_edit> m_last_edits;
 		bool m_last_field_edits_only = false;
+		bool m_applying = false;
+		bool m_applied_material_only = false;
 		bool m_valid = false;
 	};
 
