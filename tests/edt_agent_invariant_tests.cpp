@@ -2418,5 +2418,116 @@ BOOST_FIXTURE_TEST_CASE(GoToOnAShaderRow_OpensTheFileInTheEditor, shader_documen
 	BOOST_TEST(editor().shader_editor().shown_id() == shader->id());
 }
 
+namespace {
+
+// editor.open of an agent until it no longer answers `loading` (a prefab loads in the background); 5 s of wall clock.
+template <class Fixture>
+cmd::result open_for_agent_until_done(Fixture& fx, const res::tag& source)
+{
+	const boost::json::object args{ { "source", source.string() } };
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	cmd::result answer = fx.invoke_as_agent("editor.open", args);
+	while (answer.ok && answer.value.as_object().contains("loading") && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		answer = fx.invoke_as_agent("editor.open", args);
+	}
+	return answer;
+}
+
+edt::document_id document_in(const cmd::result& answer)
+{
+	return static_cast<edt::document_id>(answer.value.at("document").as_int64());
+}
+
+}
+
+BOOST_FIXTURE_TEST_CASE(AnAgentOpensAPrefab_AsATab_TheWindowAndTheActiveDocumentStayThePersons, multi_prefab_fixture)
+{
+	edt::prefab_document& persons = open('a');
+	const edt::document_id active_before = documents().active()->id();
+	BOOST_REQUIRE(active_before == persons.id());
+
+	const cmd::result first = invoke_as_agent("editor.open",
+		boost::json::object{ { "source", tag_of('b').string() } });
+	BOOST_REQUIRE_MESSAGE(first.ok, first.message);
+	const cmd::result answer = open_for_agent_until_done(*this, tag_of('b'));
+	BOOST_REQUIRE_MESSAGE(answer.ok, answer.message);
+	BOOST_REQUIRE_MESSAGE(answer.value.as_object().contains("document"), "the prefab was still loading after 5 s");
+	edt::prefab_document* opened = document_of('b');
+	BOOST_REQUIRE(opened && opened->is_open());
+	BOOST_TEST(document_in(answer) == opened->id());
+
+	BOOST_TEST(documents().active()->id() == active_before);
+	BOOST_TEST(editor().prefab_editor().shown_prefab() == &persons);
+	BOOST_TEST(editor().context()->dialogs().pending() == 0u);
+	entt::registry* reg = opened->get_registry();
+	BOOST_REQUIRE(reg);
+	for (auto ent : reg->view<scn::camera_component>()) {
+		BOOST_TEST((reg->get<scn::camera_component>(ent).m_viewport.size == glm::ivec2{ 0 }));
+	}
+
+	const std::string chain_args = "{\"document\":" + std::to_string(opened->id()) + "}";
+	const cmd::result chain = invoke_as_agent("editor.chain", boost::json::parse(chain_args));
+	BOOST_REQUIRE(chain.ok);
+	const std::int64_t last_link = chain.value.at("links").as_array().back().at("document").as_int64();
+	BOOST_TEST(last_link == static_cast<std::int64_t>(opened->id()));
+
+	// The person's click on its tab is what shows it.
+	gui().run_without_drawing([&] { documents().set_active(opened->id()); });
+	BOOST_TEST(editor().prefab_editor().shown_prefab() == opened);
+}
+
+BOOST_FIXTURE_TEST_CASE(AnAgentOpensAPrefab_WithNoPrefabOpen_NoWindowOpens, multi_prefab_fixture)
+{
+	const edt::document_id active_before = documents().active()->id();
+	const cmd::result answer = open_for_agent_until_done(*this, tag_of('c'));
+	BOOST_REQUIRE_MESSAGE(answer.ok, answer.message);
+	BOOST_REQUIRE(answer.value.as_object().contains("document"));
+	BOOST_TEST(!window->is_open());
+	BOOST_TEST(documents().active()->id() == active_before);
+	BOOST_TEST(editor().prefab_editor().shown_prefab() == nullptr);
+}
+
+BOOST_FIXTURE_TEST_CASE(APrefabThatDoesNotLoad_AnswersFailed_WithNoDialog, multi_prefab_fixture)
+{
+	project.write("res/prefabs/broken.prefab.desc", "{ not json");
+	const cmd::result answer = open_for_agent_until_done(*this, res::tag::make("prefabs/broken.prefab.desc"));
+	BOOST_TEST(!answer.ok);
+	BOOST_TEST(answer.code == cmd::codes::failed);
+	BOOST_TEST(editor().context()->dialogs().pending() == 0u);
+	BOOST_TEST(!window->is_open());
+}
+
+BOOST_FIXTURE_TEST_CASE(AnAgentOpensAMesh_WithoutItsWindow_OrANewActiveDocument, mixed_documents_fixture)
+{
+	const edt::document_id active_before = documents().active()->id();
+	const boost::json::object args{ { "source", poly_tag("m1").string() } };
+	const cmd::result answer = invoke_as_agent("editor.open", args);
+	BOOST_REQUIRE_MESSAGE(answer.ok, answer.message);
+	edt::mesh_document* mesh = edt::mesh_of_source(documents(), poly_tag("m1"));
+	BOOST_REQUIRE(mesh && mesh->is_open());
+	BOOST_TEST(document_in(answer) == mesh->id());
+	BOOST_TEST(documents().active()->id() == active_before);
+	BOOST_TEST(editor().modeller().shown_id() == edt::document_id{});
+	BOOST_TEST(!editor().context()->panels().find("mesh_editor")->is_open());
+	if (scn::camera_component* camera = mesh->camera()) BOOST_TEST((camera->m_viewport.size == glm::ivec2{ 0 }));
+	BOOST_TEST(dialogs().pending() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AnAgentOpensAShaderSource_WithoutItsWindow_OrANewActiveDocument, shader_documents_fixture)
+{
+	const edt::document_id active_before = documents().active()->id();
+	const boost::json::object args{ { "source", tag("scene.frag").string() } };
+	const cmd::result answer = invoke_as_agent("editor.open", args);
+	BOOST_REQUIRE_MESSAGE(answer.ok, answer.message);
+	edt::document* shader = documents().find_by_source(tag("scene.frag"));
+	BOOST_REQUIRE(shader);
+	BOOST_TEST(document_in(answer) == shader->id());
+	BOOST_TEST(documents().active()->id() == active_before);
+	BOOST_TEST(editor().shader_editor().shown_id() == edt::document_id{});
+	BOOST_TEST(!editor().context()->panels().find("shader_editor")->is_open());
+	BOOST_TEST(dialogs().pending() == 0u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 

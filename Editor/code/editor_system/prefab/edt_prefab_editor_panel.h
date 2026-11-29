@@ -65,6 +65,8 @@ namespace edt
 		void on_render() override;
 		// Closed by its X or the View menu: the preview document closes with it (on_close), as with the Close button.
 		void on_hidden() override;
+		// A prefab no window shows draws nothing into the render target the shown one draws into.
+		static void park_camera(prefab_document* ctx);
 
 	private:
 		void render_toolbar();
@@ -74,7 +76,6 @@ namespace edt
 		void render_viewport();
 		void render_loading_banner();
 		void update_camera_viewport(float width, float height);
-		static void park_camera(prefab_document* ctx);
 
 		rnd::render_system& m_rnd;
 		gui::gui_system& m_gui;

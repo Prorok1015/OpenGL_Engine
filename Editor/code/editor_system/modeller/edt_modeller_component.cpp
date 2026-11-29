@@ -111,6 +111,24 @@ void edt::modeller_component::report(const std::string& text)
 	m_ports.context.dialogs().message(message_level::error, text);
 }
 
+edt::open_outcome edt::modeller_component::open_quietly(const res::tag& source)
+{
+	document_manager& documents = m_ports.context.documents();
+	if (mesh_of_source(documents, source)) return { open_outcome::code::opened, {} };
+	const bool geometry = source.view().ends_with(".geom.desc");
+	const std::string_view preview_id = geometry ? k_mesh_geometry_preview_id : k_mesh_preview_id;
+	auto* mesh = dynamic_cast<mesh_document*>(documents.open_preview_quietly(preview_id, source));
+	if (!mesh) return { open_outcome::code::failed, std::format("'{}' cannot be opened as a mesh", source.view()) };
+	if (!mesh->is_open()) {
+		egLOG_WARN("editor", "'{}' was not opened: {}", source.view(), mesh->last_error());
+		const std::string reason = std::format("'{}' was not opened: {}", source.pure_name(), mesh->last_error());
+		return { open_outcome::code::failed, reason };
+	}
+	mesh->park_camera();
+	publish_problems();
+	return { open_outcome::code::opened, {} };
+}
+
 void edt::modeller_component::open(const res::tag& source)
 {
 	document_manager& documents = m_ports.context.documents();

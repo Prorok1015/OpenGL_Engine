@@ -91,6 +91,24 @@ void edt::shader_editor_component::report(const std::string& text, bool quiet)
 	if (!quiet) m_ports.context.dialogs().message(message_level::error, text);
 }
 
+edt::open_outcome edt::shader_editor_component::open_quietly(const res::tag& source)
+{
+	document_manager& documents = m_ports.context.documents();
+	if (documents.find_by_source(source)) return { open_outcome::code::opened, {} };
+	const std::string preview_id = shader_preview_id_of(source.view());
+	auto* opened = preview_id.empty() ? nullptr
+		: dynamic_cast<shader_source_document*>(documents.open_preview_quietly(preview_id, source));
+	if (!opened) {
+		return { open_outcome::code::failed, std::format("'{}' cannot be opened as a shader source", source.view()) };
+	}
+	if (!opened->is_open()) {
+		egLOG_WARN("editor", "'{}' was not opened: {}", source.view(), opened->last_error());
+		const std::string reason = std::format("'{}' was not opened: {}", source.pure_name(), opened->last_error());
+		return { open_outcome::code::failed, reason };
+	}
+	return { open_outcome::code::opened, {} };
+}
+
 bool edt::shader_editor_component::open(const res::tag& source, int line, bool quiet)
 {
 	document_manager& documents = m_ports.context.documents();

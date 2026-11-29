@@ -69,6 +69,9 @@ namespace edt
 		// form; null when no preview has that id).
 		previewable_document* open_preview(const res::tag& source);
 		previewable_document* open_preview(std::string_view preview_id, const res::tag& source);
+		// open_preview for an agent's call (#1499): the active document stays, nothing is activated, so no window
+		// comes to the front. Null also for a kind that is not `multiple`: it would close the person's preview.
+		previewable_document* open_preview_quietly(std::string_view preview_id, const res::tag& source);
 		// The open preview a caller that knows of one means: the active document when it is a preview, else the one opened last;
 		// null when there is none.
 		previewable_document* preview();
@@ -151,6 +154,7 @@ namespace edt
 		kept_preview* kind_holding(const previewable_document* instance);
 		previewable_document* preview_by_id(document_id id);
 		previewable_document* open_with(const asset_preview_desc& preview, const res::tag& source);
+		previewable_document* open_with(const asset_preview_desc& preview, const res::tag& source, bool activate);
 		// Closes the document and announces it; destroys nothing (the caller does, after the announcement).
 		void end_preview(previewable_document& closing);
 		void preview_removed(const asset_preview_desc& preview);
