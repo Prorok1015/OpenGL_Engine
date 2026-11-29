@@ -89,11 +89,12 @@ namespace {
 		edit.id = change.id;
 		edit.name = a.name != b.name;
 		edit.transform = a.position != b.position || a.rotation != b.rotation || a.scale != b.scale || a.has_transform != b.has_transform;
+		// An instance node has its prefab_desc component, which a material edit leaves as it is: any change of it ends up in edit.components below.
 		for (const auto& [key, component] : a.components) {
 			const auto other = b.components.find(key);
 			if (other == b.components.end() || component.type_name != other->second.type_name
 				|| !(component.parent_desc.get_tag() == other->second.parent_desc.get_tag())
-				|| component.type_name == "prefab_desc" || !component.edits.empty() || !other->second.edits.empty()) {
+				|| (component.type_name == "prefab_desc" && material_targets.empty()) || !component.edits.empty() || !other->second.edits.empty()) {
 				return std::nullopt;
 			}
 			if (component.overrides != other->second.overrides) {
