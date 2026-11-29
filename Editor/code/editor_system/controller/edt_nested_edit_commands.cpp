@@ -266,7 +266,8 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	open.result_schema = json::parse(std::string(R"({"type":"object","properties":{"opened":{"type":"boolean"},
 		"source":{"type":"string"},"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
 		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"}},"required":["opened"]})");
-	open.mutates = true;
+	// Not `mutates`: the registry keeps `read` for commands that change no data, and opening a document edits nothing and writes nothing.
+	open.mutates = false;
 	open.category = cmd::agent_category::read;
 	open.invoke = [shared](const cmd::call& call) { return open_command(shared, call); };
 

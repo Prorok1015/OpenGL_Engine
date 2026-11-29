@@ -223,6 +223,7 @@ BOOST_AUTO_TEST_CASE(TheDescriptions_SayEditorOpenWritesNothing_AndBothAreReads)
 	BOOST_TEST((open->risk == cmd::danger::none));
 	BOOST_TEST(open->summary.find("nothing is written to disk") != std::string::npos);
 	BOOST_TEST(!chain->mutates);
+	BOOST_TEST(!open->mutates, "the registry refuses a mutating command in the category read");
 }
 
 // The contract of the decision about windows: an agent's open adds a document and leaves the person's focus where it was.
