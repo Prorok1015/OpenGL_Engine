@@ -181,7 +181,7 @@ BOOST_FIXTURE_TEST_SUITE(RndMaterialMigrationThroughTheDescSystemTests, test_uti
 
 BOOST_AUTO_TEST_CASE(AnImportedMaterial_ConvertsWithTheEnginesBaseInTheIndex_AndIsRefusedOtherwise)
 {
-	BOOST_TEST(descs->current_version("material_desc") == 2);
+	BOOST_TEST(descs->current_version("material_desc") == 3);
 
 	auto index = std::make_shared<base_material_index>();
 	index->guid = engine_base_guid;
@@ -189,7 +189,7 @@ BOOST_AUTO_TEST_CASE(AnImportedMaterial_ConvertsWithTheEnginesBaseInTheIndex_And
 	json::object converted = json::parse(k_imported).as_object();
 	descs->migrate_tree(converted, "res://models/robot/robot.mat.desc");
 	BOOST_TEST(converted.at("shader").as_string() == "res://shaders/mix_opaque_trans_scene.shader.desc");
-	BOOST_TEST(converted.at("__version").as_int64() == 2);
+	BOOST_TEST(converted.at("__version").as_int64() == 3);
 	BOOST_TEST(!converted.contains("shader_fragment"));
 
 	// A project file of the same path.

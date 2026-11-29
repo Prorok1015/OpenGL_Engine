@@ -131,6 +131,45 @@ constexpr const char* k_lit_material = R"({"__type":"material_desc","__version":
 
 BOOST_FIXTURE_TEST_SUITE(EdtMaterialWindowModelTests, material_fixture)
 
+// #1461 PR 2: the window shows the material's values by name (inherited ones too) and the defaults of the parameters it
+// does not set; an edit of albedo writes only albedo into the material, one record, and the file keeps the rest inherited.
+BOOST_AUTO_TEST_CASE(TheWindowEditsAlbedo_AndWritesOnlyItIntoTheMaterial)
+{
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"uniforms":{"albedo":[1,1,1,1],"emissive":[0,0,0,0]}})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})"));
+	edt::material_window_model model(data, services);
+	model.scan();
+
+	const std::vector<edt::uniform_row> rows = model.uniform_rows();
+	std::vector<std::string> names;
+	for (const edt::uniform_row& row : rows) names.push_back(row.name);
+	BOOST_TEST((names == std::vector<std::string>{ "albedo", "emissive", "shininess", "alpha_cutoff" }));
+	BOOST_TEST(rows[0].set);
+	BOOST_TEST((rows[0].value == std::vector<float>{ 1.f, 1.f, 1.f, 1.f }));
+	BOOST_TEST(!rows[2].set);
+	BOOST_TEST((rows[2].value == std::vector<float>{ 32.f }));
+
+	BOOST_REQUIRE(model.set_uniform("albedo", { 0.5f, 0.25f, 0.125f, 1.f }));
+	BOOST_TEST(!model.set_uniform("albedo", { 0.5f, 0.25f, 0.125f, 1.f }));
+	data.commit_pending();
+	BOOST_TEST(data.is_dirty());
+	BOOST_REQUIRE(data.own().contains("uniforms"));
+	BOOST_TEST((data.own().at("uniforms") == json::parse(R"({"albedo":[0.5,0.25,0.125,1.0]})")));
+	BOOST_TEST((model.uniform_rows()[0].value == std::vector<float>{ 0.5f, 0.25f, 0.125f, 1.f }));
+
+	// A value the parent's default stands for: shininess is set as the material's own.
+	BOOST_REQUIRE(model.set_uniform("shininess", { 8.f }));
+	data.commit_pending();
+	BOOST_TEST((data.own().at("uniforms").at("shininess") == json::value(8.0)));
+
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(!data.own().at("uniforms").as_object().contains("shininess"));
+
+	const edt::data_document::save_form form = data.save_bytes();
+	BOOST_REQUIRE_MESSAGE(form.error.empty(), form.error);
+	BOOST_TEST((form.content.at("uniforms") == json::parse(R"({"albedo":[0.5,0.25,0.125,1.0]})")));
+}
+
 BOOST_AUTO_TEST_CASE(Toggle_OnThenOff_WritesTheOwnDefines_AndTakesThemOutAgain)
 {
 	edt::data_document& data = open(put("plain.desc", k_plain_material));

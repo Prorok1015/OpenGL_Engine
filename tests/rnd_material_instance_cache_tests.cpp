@@ -32,7 +32,7 @@ struct instance_cache_fixture : test_util::null_engine_fixture
 	std::shared_ptr<scn::material_desc> make_desc(float shininess = 32.f, std::vector<res::tag> samplers = {})
 	{
 		auto desc = std::make_shared<scn::material_desc>();
-		desc->shininess = shininess;
+		desc->set_uniform("shininess", json::value(shininess));
 		desc->shader = resources().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
 		desc->samplers_textures = std::move(samplers);
 		return desc;
@@ -165,7 +165,7 @@ BOOST_AUTO_TEST_CASE(ADescChangeRebuildsTheInstanceInPlaceOncePerFrame)
 	BOOST_TEST(cache.compilations() == 2u);
 
 	next_frame(cache);
-	desc->shininess = 99.f;
+	desc->set_uniform("shininess", json::value(99.f));
 	// Several meshes share the desc and are all marked.
 	for (int mesh = 0; mesh < 3; ++mesh) {
 		BOOST_CHECK(cache.acquire(desc, false, true) == id);	// the handle stays
@@ -384,7 +384,7 @@ BOOST_AUTO_TEST_CASE(AChangedShaderDescIsPickedUpWithItsNewDefines)
 	BOOST_TEST(cache.compilations() == 2u);
 
 	// A later rebuild for another reason keeps the reloaded shader, not the one the desc still holds.
-	desc->shininess = 5.f;
+	desc->set_uniform("shininess", json::value(5.f));
 	next_frame(cache);
 	cache.acquire(desc, false, true);
 	BOOST_TEST(cache.compilations() == 3u);
@@ -764,7 +764,7 @@ BOOST_AUTO_TEST_CASE(ASiblingsGoodCompileKeepsTheProblemOfAFailedReload)
 	BOOST_REQUIRE(cache.problems().size() == 1u);
 
 	// The edit reaches the static sibling through the skinned one: compiled right away, not through its own reload.
-	desc->shininess = 7.f;
+	desc->set_uniform("shininess", json::value(7.f));
 	const std::uint64_t serial = cache.get(plain).serial;
 	next_frame(cache);
 	cache.acquire(desc, true, true);

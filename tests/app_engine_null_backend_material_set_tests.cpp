@@ -18,6 +18,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -262,7 +263,8 @@ BOOST_AUTO_TEST_CASE(AMaterialRebuiltWithTheSameContentsKeepsItsGroupAndANewShin
 				// A real change: the compiled material is rebuilt and its contents are new.
 				BOOST_REQUIRE(registry);
 				auto& component = registry->get<scn::material_desc_component>(entity);
-				component.mlt_desc->shininess += 10.f;
+				const float shininess = component.mlt_desc->uniform_floats("shininess").value_or(std::vector<float>{ 32.f }).front();
+				component.mlt_desc->set_uniform("shininess", json::value(shininess + 10.f));
 				component.dirty = true;
 			}
 			if (frame == 4) {
@@ -405,18 +407,18 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 	BOOST_REQUIRE(compiler);
 
 	scn::material_desc desc;
-	desc.albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
-	desc.emissive = ds::color{ 0.1f, 0.2f, 0.3f, 0.f };
-	desc.shininess = 77.f;
-	desc.alpha_cutoff = 0.5f;
+	desc.set_uniform("albedo", json::array{ 0.25f, 0.5f, 0.75f, 1.f });
+	desc.set_uniform("emissive", json::array{ 0.1f, 0.2f, 0.3f, 0.f });
+	desc.set_uniform("shininess", json::value(77.f));
+	desc.set_uniform("alpha_cutoff", json::value(0.5f));
 	desc.shader = storage.require<res::resource_system>().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
 	desc.samplers_textures = { res::tag{}, res::tag{} };	// two slots without a texture
 
 	const auto config = compiler->compile(desc, rnd::material_compile_context{ &render.get_texture_manager(), false, std::nullopt });
 
 	rnd::material_params expected;
-	expected.diffuse_color = desc.albedo;
-	expected.emissive_color = desc.emissive;
+	expected.diffuse_color = glm::vec4{ 0.25f, 0.5f, 0.75f, 1.f };
+	expected.emissive_color = glm::vec4{ 0.1f, 0.2f, 0.3f, 0.f };
 	expected.shininess = 77.f;
 	expected.alpha_cutoff = 0.5f;
 	BOOST_REQUIRE(config.rdata.material_params.size() == sizeof(expected));
@@ -429,7 +431,7 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 }
 
 // #1461: a shader that declares its parameters gets them packed in its order at their std140 offsets: what the material
-// holds by name (the phong fields until PR 2), the declared default for the rest.
+// holds by name when its count of numbers fits the declared type, the declared default for the rest.
 BOOST_AUTO_TEST_CASE(TheCompilerPacksTheBlockTheShaderDeclares)
 {
 	auto& render = storage.require<rnd::render_system>();
@@ -445,8 +447,8 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheBlockTheShaderDeclares)
 		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {} },
 	};
 	scn::material_desc material;
-	material.albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
-	material.shininess = 77.f;
+	material.set_uniform("albedo", json::array{ 0.25f, 0.5f, 0.75f, 1.f });
+	material.set_uniform("shininess", json::value(77.f));
 
 	const auto config = compiler->compile(material,
 		rnd::material_compile_context{ &render.get_texture_manager(), false, rnd::material_shader_state{ shader, false } });
@@ -494,7 +496,7 @@ BOOST_AUTO_TEST_CASE(BytesShortOfTheDeclaredBlock_AreFilledFromTheDeclaredDefaul
 		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {} },
 	};
 	auto material = std::make_shared<scn::material_desc>();
-	material->albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
+	material->set_uniform("albedo", json::array{ 0.25f, 0.5f, 0.75f, 1.f });
 
 	rnd::shader_config_cache variants;
 	const auto compiled = rnd::build_compiled_material(compiler, variants, render.get_texture_manager(), material, false,
@@ -642,12 +644,12 @@ BOOST_AUTO_TEST_CASE(TheAlphaTestIsCompiledInOnlyForACutoffAboveZero)
 
 	scn::material_desc material;
 	material.shader = scene;
-	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 1);	// the default, 1: the old rule
-	material.alpha_cutoff = 0.5f;
+	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 1);	// no value: the shader's default, 1, the old rule
+	material.set_uniform("alpha_cutoff", json::value(0.5f));
 	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 1);
-	material.alpha_cutoff = 0.0f;
+	material.set_uniform("alpha_cutoff", json::value(0.0f));
 	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 0);
-	material.alpha_cutoff = 0.5f;
+	material.set_uniform("alpha_cutoff", json::value(0.5f));
 	material.defines = { std::string(rnd::k_alpha_test_define) };
 	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 1);
 
@@ -664,7 +666,7 @@ BOOST_AUTO_TEST_CASE(TheAlphaTestIsCompiledInOnlyForACutoffAboveZero)
 	material.shader = mix;
 	BOOST_TEST(count(defines_of(material), rnd::k_alpha_split_define) == 1);
 	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 0);
-	material.alpha_cutoff = 0.0f;
+	material.set_uniform("alpha_cutoff", json::value(0.0f));
 	BOOST_TEST(count(defines_of(material), rnd::k_alpha_test_define) == 0);
 }
 
@@ -763,7 +765,7 @@ BOOST_AUTO_TEST_CASE(ThePrepassDiscardsByTheSameRuleAsTheOpaquePass_ForEveryOpaq
 				test_util::pump(tasks);
 				scn::material_desc material;
 				material.shader = shader;
-				material.alpha_cutoff = cutoff;
+				material.set_uniform("alpha_cutoff", json::value(cutoff));
 				rnd::shader_config_cache variants;
 				const auto compiled = rnd::build_compiled_material(*compiler, variants, render.get_texture_manager(),
 					std::make_shared<const scn::material_desc>(material), false);

@@ -5,6 +5,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 // skybox_desc through the generic schema (#131-d): the bytes of the shipped file, every form of the material key, the
 // material as a tag and as an inline object (also across a save into a fresh system), and the declaration of the schema.
@@ -31,10 +32,9 @@ std::shared_ptr<scn::skybox_desc> make_skybox(test_util::scene_env& env, std::st
 }
 
 // core/res/skybox/sky_material.desc, header keys as they are on disk.
-constexpr const char* k_sky_material = R"({"__type":"material_desc","__version":1,"__guid":"ef0eb176-c36e-4b82-b6df-4e2c8dca625c",
+constexpr const char* k_sky_material = R"({"__type":"material_desc","__version":3,"__guid":"ef0eb176-c36e-4b82-b6df-4e2c8dca625c",
 	"defines":[],"samplers":["res://skybox/sky_texture_cubemap.desc"],"shader":"res://shaders/sky.shader.desc",
-	"queue":"opaque",
-	"uniforms":{"albedo":[1.0,1.0,1.0,1.0],"emissive":[0.0,0.0,0.0,0.0]},"render_mode":"TRIANGLE"})";
+	"queue":"opaque","render_mode":"TRIANGLE"})";
 
 constexpr const char* k_inline_material = R"({"__type":"material_desc","queue":"transparent","shader":"res://shaders/sky.shader.desc",
 	"uniforms":{"albedo":[0.5,0.25,0.5,1.0]}})";
@@ -76,6 +76,9 @@ BOOST_AUTO_TEST_CASE(SkyboxDesc_ShippedFileResavesToTheSameBytes)
 	BOOST_REQUIRE(material);
 	BOOST_TEST(material->shader.get_tag().string() == "res://shaders/sky.shader.desc");
 	BOOST_TEST((material->queue == scn::pass_queue::OPAQUE));
+	// #1461: the sky shader reads no uniforms, so the shipped material sets none
+	BOOST_TEST(material->uniforms.empty());
+	BOOST_TEST(material->uniform("albedo") == nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(SkyboxDesc_ReadsTheMaterialAsATag)
@@ -149,7 +152,8 @@ BOOST_AUTO_TEST_CASE(SkyboxDesc_ReadsTheMaterialAsAnInlineObjectAndWritesItInlin
 	const auto loaded = sky->material.get_sync();
 	BOOST_REQUIRE(loaded);
 	BOOST_TEST((loaded->queue == scn::pass_queue::TRANSPARENT));
-	BOOST_CHECK((loaded->albedo == ds::color{ 0.5f, 0.25f, 0.5f, 1.0f }));
+	BOOST_REQUIRE(loaded->uniform_floats("albedo").has_value());
+	BOOST_CHECK((*loaded->uniform_floats("albedo") == std::vector<float>{ 0.5f, 0.25f, 0.5f, 1.0f }));
 
 	// the memory copy lives only in this process, so the skybox is saved with the object
 	const json::object saved = ser(*sky);
@@ -297,7 +301,8 @@ BOOST_AUTO_TEST_CASE(SkyboxDesc_InlineMaterialSurvivesASaveIntoAFreshSystem)
 	const auto material = reloaded->material.get_sync();
 	BOOST_REQUIRE(material);
 	BOOST_TEST((material->queue == scn::pass_queue::TRANSPARENT));
-	BOOST_CHECK((material->albedo == ds::color{ 0.5f, 0.25f, 0.5f, 1.0f }));
+	BOOST_REQUIRE(material->uniform_floats("albedo").has_value());
+	BOOST_CHECK((*material->uniform_floats("albedo") == std::vector<float>{ 0.5f, 0.25f, 0.5f, 1.0f }));
 	BOOST_TEST(json::value(ser(*reloaded)) == json::value(saved));
 }
 

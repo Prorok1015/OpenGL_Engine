@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -122,7 +123,8 @@ BOOST_AUTO_TEST_CASE(CleanFramesCompileNothingAndADirtyDescIsCompiledOncePerInst
 				BOOST_REQUIRE(mesh.reg);
 				auto& mat = mesh.reg->get<scn::material_desc_component>(mesh.ent);
 				edited = mat.mlt_desc.get();
-				edited->shininess += 5.f;
+				const float shininess = edited->uniform_floats("shininess").value_or(std::vector<float>{ 32.f }).front();
+				edited->set_uniform("shininess", json::value(shininess + 5.f));
 				mat.dirty = true;
 			},
 			[&] {

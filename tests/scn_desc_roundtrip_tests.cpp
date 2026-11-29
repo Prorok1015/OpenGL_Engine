@@ -970,17 +970,17 @@ struct material_io
 BOOST_AUTO_TEST_CASE(MaterialDesc_ShippedFilesResaveToTheSameBytes)
 {
 	const material_io io{ *descs };
-	BOOST_TEST(io.resave(R"({"__type":"material_desc","__version":1,"__guid":"f90d3c03-865c-4193-aa09-cb2f98315634",
+	BOOST_TEST(io.resave(R"({"__type":"material_desc","__version":3,"__guid":"f90d3c03-865c-4193-aa09-cb2f98315634",
 		"defines":[],"samplers":[],"shader":"res://shaders/scene.shader.desc","queue":"opaque",
 		"uniforms":{"albedo":[1.0,1.0,1.0,1.0],"emissive":[0.0,0.0,0.0,0.0]},"render_mode":"TRIANGLE"})")
 		== R"({"defines":[],"samplers":[],"shader":"res://shaders/scene.shader.desc","queue":"opaque",)"
 		R"("uniforms":{"albedo":[1E0,1E0,1E0,1E0],"emissive":[0E0,0E0,0E0,0E0]},"render_mode":"TRIANGLE"})");
 
-	BOOST_TEST(io.resave(R"({"__type":"material_desc","defines":[],"samplers":["res://skybox/sky_texture_cubemap.desc"],
-		"shader":"res://shaders/sky.shader.desc","queue":"opaque",
-		"uniforms":{"albedo":[1.0,1.0,1.0,1.0],"emissive":[0.0,0.0,0.0,0.0]},"render_mode":"TRIANGLE"})")
+	// #1461: the sky shader reads no uniforms, so its material has none and writes none.
+	BOOST_TEST(io.resave(R"({"__type":"material_desc","__version":3,"defines":[],"samplers":["res://skybox/sky_texture_cubemap.desc"],
+		"shader":"res://shaders/sky.shader.desc","queue":"opaque","render_mode":"TRIANGLE"})")
 		== R"({"defines":[],"samplers":["res://skybox/sky_texture_cubemap.desc"],"shader":"res://shaders/sky.shader.desc",)"
-		R"("queue":"opaque","uniforms":{"albedo":[1E0,1E0,1E0,1E0],"emissive":[0E0,0E0,0E0,0E0]},"render_mode":"TRIANGLE"})");
+		R"("queue":"opaque","render_mode":"TRIANGLE"})");
 }
 
 BOOST_AUTO_TEST_CASE(MaterialDesc_OnDiskTextMatchesTheShippedFile)
@@ -1003,7 +1003,8 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_OnDiskTextMatchesTheShippedFile)
 }
 
 // What the model importer writes: a hole in the sampler slots is a null, the shader comes from the importer or the parent (so
-// it is not set here and not written), shininess is a number of the file.
+// it is not set here and not written), shininess is a number of the file. The uniforms are written as they were read (#1461):
+// an integer stays an integer.
 BOOST_AUTO_TEST_CASE(MaterialDesc_ImporterFormKeepsTheSlotHoleAndNowKeepsShininess)
 {
 	const material_io io{ *descs };
@@ -1013,76 +1014,99 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_ImporterFormKeepsTheSlotHoleAndNowKeepsShinine
 	BOOST_TEST(m.samplers_textures.size() == 2u);
 	BOOST_TEST(!m.samplers_textures[0].is_valid());
 	BOOST_TEST(m.samplers_textures[1].string() == "res://spec.png");
-	BOOST_TEST(m.shininess == 16.0f);
+	BOOST_REQUIRE(m.uniform_floats("shininess").has_value());
+	BOOST_TEST((*m.uniform_floats("shininess") == std::vector<float>{ 16.0f }));
 
 	const std::string written = json::serialize(ser(m));
 	BOOST_TEST(written == R"({"defines":["LIGHTS_ENABLED","USE_SPECULAR_MAP"],"samplers":[null,"res://spec.png"],)"
 		R"("queue":"opaque",)"
-		R"("uniforms":{"albedo":[5E-1,2.5E-1,5E-1,1E0],"emissive":[0E0,0E0,0E0,1E0],"shininess":1.6E1},"render_mode":"TRIANGLE"})");
+		R"("uniforms":{"albedo":[5E-1,2.5E-1,5E-1,1],"emissive":[0,0,0,1],"shininess":16},"render_mode":"TRIANGLE"})");
 	// and a second round trip is a fixed point
 	BOOST_TEST(io.resave(written.c_str()) == written);
 }
 
-// #321: shininess was read from uniforms but never written, so a changed value was lost on the next save.
-BOOST_AUTO_TEST_CASE(MaterialDesc_ShininessIsWrittenWhenItIsNotTheDefault)
+// #321: shininess was read from uniforms but never written, so a changed value was lost on the next save. Since #1461 every
+// value is written back as it was read, the default of the shader included; a value the material does not have is not.
+BOOST_AUTO_TEST_CASE(MaterialDesc_ShininessIsWrittenWhenTheMaterialHasIt)
 {
 	const material_io io{ *descs };
 
 	scn::material_desc changed;
-	changed.shininess = 64.0f;
+	changed.set_uniform("albedo", json::array{ 1.0, 1.0, 1.0, 1.0 });
+	changed.set_uniform("shininess", json::value(64.0));
 	const json::object written = ser(changed);
 	BOOST_REQUIRE(written.at("uniforms").as_object().if_contains("shininess"));
 	BOOST_TEST(written.at("uniforms").at("shininess").to_number<double>() == 64.0);
-	BOOST_TEST(reload(*descs, changed).shininess == 64.0f);
-	// after the colours, so the keys of the files without it keep their places
+	BOOST_REQUIRE(reload(*descs, changed).uniform_floats("shininess").has_value());
+	BOOST_TEST((*reload(*descs, changed).uniform_floats("shininess") == std::vector<float>{ 64.0f }));
+	// in the order they were set
 	std::vector<std::string> keys;
 	for (const auto& member : written.at("uniforms").as_object())
 		keys.emplace_back(member.key());
-	BOOST_TEST((keys == std::vector<std::string>{ "albedo", "emissive", "shininess" }));
+	BOOST_TEST((keys == std::vector<std::string>{ "albedo", "shininess" }));
 
-	// zero is not the default either
 	scn::material_desc none;
-	none.shininess = 0.0f;
+	none.set_uniform("shininess", json::value(0.0));
 	BOOST_TEST(ser(none).at("uniforms").as_object().if_contains("shininess") != nullptr);
-	BOOST_TEST(reload(*descs, none).shininess == 0.0f);
+	BOOST_REQUIRE(reload(*descs, none).uniform_floats("shininess").has_value());
+	BOOST_TEST((*reload(*descs, none).uniform_floats("shininess") == std::vector<float>{ 0.0f }));
 
-	// the default is not written, so the files that never had it stay as they are
-	BOOST_TEST(!ser(scn::material_desc{}).at("uniforms").as_object().contains("shininess"));
-	BOOST_TEST(!ser(io.read(R"({"uniforms":{"shininess":32}})")).at("uniforms").as_object().contains("shininess"));
-	BOOST_TEST(io.read(R"({"uniforms":{"shininess":32}})").shininess == 32.0f);
-	BOOST_TEST(io.read(R"({"uniforms":{"albedo":[1,1,1,1]}})").shininess == 32.0f); // the key is optional
+	// a material without values writes no uniforms; the shader's default (32) is written when the file has it
+	BOOST_TEST(scn::material_desc{}.uniforms.empty());
+	BOOST_TEST(!ser(scn::material_desc{}).contains("uniforms"));
+	const json::object kept = ser(io.read(R"({"uniforms":{"shininess":32}})"));
+	BOOST_REQUIRE(kept.at("uniforms").as_object().if_contains("shininess"));
+	BOOST_TEST(kept.at("uniforms").at("shininess").is_int64());
+	BOOST_TEST(kept.at("uniforms").at("shininess").as_int64() == 32);
+	BOOST_TEST(io.read(R"({"uniforms":{"albedo":[1,1,1,1]}})").uniform("shininess") == nullptr); // the key is optional
+
+	// a null takes a value away
+	scn::material_desc removed = io.read(R"({"uniforms":{"shininess":8,"albedo":[1,1,1,1]}})");
+	removed.deserialize(*descs, json::parse(R"({"uniforms":{"shininess":null}})").as_object());
+	BOOST_TEST(removed.uniform("shininess") == nullptr);
+	BOOST_TEST(removed.uniform("albedo") != nullptr);
 }
 
-// #1439: the alpha test of the opaque pass. Without the key a material keeps the old rule (discard below full alpha), so
-// no file changes; 0 turns the test off and is written.
-BOOST_AUTO_TEST_CASE(MaterialDesc_AlphaCutoffDefaultsToTheOldRuleAndIsWrittenOnlyWhenChanged)
+// #1439: the alpha test of the opaque pass. A material without the key has none (the shader's default, 1, applies: the old
+// rule, discard below full alpha), so no file changes; 0 turns the test off and is written.
+BOOST_AUTO_TEST_CASE(MaterialDesc_AlphaCutoffIsWrittenOnlyWhenTheMaterialHasIt)
 {
 	const material_io io{ *descs };
-	BOOST_TEST(scn::material_desc{}.alpha_cutoff == 1.0f);
-	BOOST_TEST(io.read(R"({"uniforms":{"albedo":[1,1,1,1]}})").alpha_cutoff == 1.0f);
-	BOOST_TEST(!ser(scn::material_desc{}).at("uniforms").as_object().contains("alpha_cutoff"));
+	BOOST_TEST(scn::material_desc{}.uniform("alpha_cutoff") == nullptr);
+	BOOST_TEST(io.read(R"({"uniforms":{"albedo":[1,1,1,1]}})").uniform("alpha_cutoff") == nullptr);
+	BOOST_TEST(!ser(scn::material_desc{}).contains("uniforms"));
 
 	for (const float cutoff : { 0.0f, 0.5f }) {
 		BOOST_TEST_CONTEXT("cutoff " << cutoff) {
 			scn::material_desc changed;
-			changed.alpha_cutoff = cutoff;
+			changed.set_uniform("alpha_cutoff", json::value(cutoff));
 			const json::object written = ser(changed);
 			BOOST_REQUIRE(written.at("uniforms").as_object().if_contains("alpha_cutoff"));
-			BOOST_TEST(reload(*descs, changed).alpha_cutoff == cutoff);
+			const std::optional<std::vector<float>> back = reload(*descs, changed).uniform_floats("alpha_cutoff");
+			BOOST_REQUIRE(back.has_value());
+			BOOST_TEST((*back == std::vector<float>{ cutoff }));
 		}
 	}
 	scn::material_desc both;
-	both.shininess = 8.0f;
-	both.alpha_cutoff = 0.25f;
+	both.set_uniform("shininess", json::value(8.0));
+	both.set_uniform("alpha_cutoff", json::value(0.25));
 	const auto both_written = ser(both);
 	std::vector<std::string> keys;
 	for (const auto& member : both_written.at("uniforms").as_object())
 		keys.emplace_back(member.key());
-	BOOST_TEST((keys == std::vector<std::string>{ "albedo", "emissive", "shininess", "alpha_cutoff" }));
+	BOOST_TEST((keys == std::vector<std::string>{ "shininess", "alpha_cutoff" }));
 
 	// The range is the editor's: a file that holds more would discard everything, so the reader clamps it.
-	BOOST_TEST(io.read(R"({"uniforms":{"alpha_cutoff":2.5}})").alpha_cutoff == 1.0f);
-	BOOST_TEST(io.read(R"({"uniforms":{"alpha_cutoff":-1}})").alpha_cutoff == 0.0f);
+	const auto cutoff_of = [&](const char* text) {
+		const std::optional<std::vector<float>> floats = io.read(text).uniform_floats("alpha_cutoff");
+		BOOST_REQUIRE(floats.has_value());
+		return *floats;
+	};
+	BOOST_TEST((cutoff_of(R"({"uniforms":{"alpha_cutoff":2.5}})") == std::vector<float>{ 1.0f }));
+	BOOST_TEST((cutoff_of(R"({"uniforms":{"alpha_cutoff":-1}})") == std::vector<float>{ 0.0f }));
+	const json::object clamped = ser(io.read(R"({"uniforms":{"alpha_cutoff":2.5}})"));
+	BOOST_TEST(clamped.at("uniforms").at("alpha_cutoff").is_double());
+	BOOST_TEST(clamped.at("uniforms").at("alpha_cutoff").as_double() == 1.0);
 }
 
 BOOST_AUTO_TEST_CASE(MaterialDesc_QueueReadsWordsAndNullAndWritesNullForNone)
@@ -1150,7 +1174,8 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_TheShaderIsWrittenOnlyWhileSetAndAnEmptyString
 	BOOST_TEST(!slots.samplers_textures[2].is_valid());
 }
 
-// The members the file never had are neither read nor written, but a copy of the desc (a prefab layer) carries them.
+// The members the file never had are neither read nor written, but a copy of the desc (a prefab layer) carries them. A
+// uniform of the same name is only a value of "uniforms" (#1461): kept and written back, it does not reach the members.
 BOOST_AUTO_TEST_CASE(MaterialDesc_AmbientAndSpecularStayOutOfTheFileButSurviveACopy)
 {
 	const material_io io{ *descs };
@@ -1158,30 +1183,49 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_AmbientAndSpecularStayOutOfTheFileButSurviveAC
 	BOOST_CHECK((m.ambient == ds::color(1.0f)));
 	BOOST_CHECK((m.specular == ds::color(1.0f)));
 	const json::object out = ser(m);
-	BOOST_TEST(!out.at("uniforms").as_object().contains("ambient"));
-	BOOST_TEST(!out.at("uniforms").as_object().contains("specular"));
+	BOOST_TEST(out.at("uniforms") == json::parse(R"({"ambient":[0,1,0,1],"specular":[0,0,1,1]})"));
 	BOOST_TEST(!out.contains("ambient"));
+	BOOST_TEST(!out.contains("specular"));
 
 	scn::material_desc source;
 	source.ambient = ds::color(0.25f);
 	source.specular = ds::color(0.5f);
-	source.shininess = 8.0f;
+	source.set_uniform("shininess", json::value(8.0));
 	scn::material_desc target;
 	source.copy_to(target);
 	BOOST_CHECK((target.ambient == ds::color(0.25f)));
 	BOOST_CHECK((target.specular == ds::color(0.5f)));
-	BOOST_TEST(target.shininess == 8.0f);
+	BOOST_TEST((target.uniforms == source.uniforms));
 }
 
-BOOST_AUTO_TEST_CASE(MaterialDesc_ADamagedValueKeepsWhatTheMaterialHas)
+// #1461: a value of "uniforms" is kept as the file has it, a damaged one too (with a warning): the material compiler takes the
+// shader's default for it. A "uniforms" that is no object keeps what the material has.
+BOOST_AUTO_TEST_CASE(MaterialDesc_ADamagedValueIsKeptAsReadAndHasNoNumbers)
 {
 	scn::material_desc m;
-	m.albedo = ds::color(0.5f);
+	m.set_uniform("albedo", json::array{ 0.5, 0.5, 0.5, 0.5 });
 	m.deserialize(*descs, json::parse(R"({"uniforms":{"albedo":[1,2],"emissive":"x","shininess":"hard"},"defines":3})").as_object());
-	BOOST_CHECK((m.albedo == ds::color(0.5f)));
-	BOOST_CHECK((m.emissive == ds::color(0.0f)));
-	BOOST_TEST(m.shininess == 32.0f);
+	BOOST_REQUIRE(m.uniform("albedo"));
+	BOOST_TEST(*m.uniform("albedo") == json::parse("[1,2]"));
+	BOOST_REQUIRE(m.uniform("emissive"));
+	BOOST_TEST(*m.uniform("emissive") == json::value("x"));
+	BOOST_TEST(!m.uniform_floats("emissive").has_value());
+	BOOST_REQUIRE(m.uniform("shininess"));
+	BOOST_TEST(!m.uniform_floats("shininess").has_value());
 	BOOST_TEST(m.defines.empty());
+
+	scn::material_desc not_an_object;
+	not_an_object.set_uniform("albedo", json::array{ 0.5, 0.5, 0.5, 0.5 });
+	not_an_object.deserialize(*descs, json::parse(R"({"uniforms":3})").as_object());
+	BOOST_REQUIRE(not_an_object.uniform_floats("albedo").has_value());
+	BOOST_TEST((*not_an_object.uniform_floats("albedo") == std::vector<float>{ 0.5f, 0.5f, 0.5f, 0.5f }));
+
+	// the numbers of a value: one for a number, the elements of an array of 1 to 4 numbers
+	BOOST_TEST((*rnd::uniform_numbers(json::value(2)) == std::vector<float>{ 2.0f }));
+	BOOST_TEST((*rnd::uniform_numbers(json::parse("[1,0.5]")) == std::vector<float>{ 1.0f, 0.5f }));
+	BOOST_TEST(!rnd::uniform_numbers(json::parse("[]")).has_value());
+	BOOST_TEST(!rnd::uniform_numbers(json::parse("[1,2,3,4,5]")).has_value());
+	BOOST_TEST(!rnd::uniform_numbers(json::parse("[1,\"a\"]")).has_value());
 }
 
 // The declaration of the schema: the keys (the file), the policies (what is written when), the enums.
@@ -1196,10 +1240,7 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_SchemaDeclaresTheKeysAndThePolicies)
 		{ "samplers_textures", "/samplers", desc::field_kind::custom, wp::always },
 		{ "shader", "/shader", desc::field_kind::desc_ref, wp::if_valid },
 		{ "queue", "/queue", desc::field_kind::enumeration, wp::null_if_empty },
-		{ "albedo", "/uniforms/albedo", desc::field_kind::vec4, wp::always },
-		{ "emissive", "/uniforms/emissive", desc::field_kind::vec4, wp::always },
-		{ "shininess", "/uniforms/shininess", desc::field_kind::f32, wp::if_not_default },
-		{ "alpha_cutoff", "/uniforms/alpha_cutoff", desc::field_kind::f32, wp::if_not_default },
+		{ "uniforms", "/uniforms", desc::field_kind::custom, wp::if_valid },
 		{ "render_mode", "/render_mode", desc::field_kind::enumeration, wp::always },
 	};
 	BOOST_REQUIRE_EQUAL(schema->fields.size(), std::size(fields));
@@ -1212,14 +1253,9 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_SchemaDeclaresTheKeysAndThePolicies)
 		}
 	}
 	BOOST_TEST(schema->fields[2].ref_type == "shader_desc");
-	BOOST_TEST(schema->fields[6].default_value.to_number<double>() == 32.0);
-	BOOST_REQUIRE(schema->fields[6].range);
-	BOOST_TEST(schema->fields[6].range->min == 0.0);
-	BOOST_TEST(schema->fields[6].range->max == 1000.0);
-	BOOST_TEST(schema->fields[7].default_value.to_number<double>() == 1.0);
-	BOOST_REQUIRE(schema->fields[7].range);
-	BOOST_TEST(schema->fields[7].range->min == 0.0);
-	BOOST_TEST(schema->fields[7].range->max == 1.0);
+	// #1461: the values by name are one field; no key below it is a field of the schema
+	BOOST_CHECK(schema->find_field("/uniforms/albedo") == nullptr);
+	BOOST_CHECK(schema->find_field("/uniforms/shininess") == nullptr);
 
 	const desc::enum_schema* queue = descs->schemas().find_enum("pass_queue");
 	BOOST_REQUIRE(queue);

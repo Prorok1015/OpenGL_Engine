@@ -400,15 +400,23 @@ bool edt::material_window_model::set_uniform(std::string_view name, const std::v
 		for (const float number : value) numbers.push_back(float_json(number));
 		written = std::move(numbers);
 	}
-	return m_document.edit([&](json::value& shown) {
-		if (!shown.is_object()) return false;
-		json::value& field = shown.as_object()["uniforms"];
-		if (!field.is_object()) field = json::object{};
-		json::value& slot = field.as_object()[name];
-		if (slot == written) return false;
-		slot = written;
-		return true;
-	});
+	// Into the own values only, by name: "uniforms" is one field of the schema, and an edit of the shown document would copy
+	// every inherited value into the material, which then would not follow its parent any more. The parent's value again
+	// takes the name out: the material follows its parent.
+	json::object own = m_document.own();
+	const json::value* parents = m_document.inherited().if_contains("uniforms");
+	const json::value* inherited = parents && parents->is_object() ? parents->as_object().if_contains(name) : nullptr;
+	json::value& field = own["uniforms"];
+	if (!field.is_object()) field = json::object{};
+	json::object& values = field.as_object();
+	if (inherited && *inherited == written) {
+		values.erase(name);
+	} else {
+		values[name] = written;
+	}
+	if (values.empty()) own.erase("uniforms");
+	if (own == m_document.own()) return false;
+	return m_document.restore_own(std::move(own));
 }
 
 bool edt::material_window_model::toggle(std::string_view name)

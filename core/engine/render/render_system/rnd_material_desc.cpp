@@ -105,6 +105,10 @@ std::optional<std::vector<float>> rnd::uniform_numbers(const json::value& value)
 
 json::value rnd::material_uniforms_to_json(const std::vector<material_uniform>& uniforms)
 {
+	// Null, not {}: the field is written only when the material has values.
+	if (uniforms.empty()) {
+		return json::value();
+	}
 	json::object object;
 	object.reserve(uniforms.size());
 	for (const material_uniform& uniform : uniforms) {

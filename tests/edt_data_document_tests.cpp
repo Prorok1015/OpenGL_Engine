@@ -2621,11 +2621,9 @@ BOOST_AUTO_TEST_CASE(NewMaterial_AVariantOfAnEngineMaterial_LandsInTheProjectLay
 	const auto material = require_loaded<scn::material_desc>(*made);
 	BOOST_REQUIRE(material.is_ready());
 	BOOST_REQUIRE(!material.has_error());
-	const auto albedo = material.get()->albedo;
-	BOOST_TEST(albedo.r == 0.25f);
-	BOOST_TEST(albedo.g == 0.5f);
-	BOOST_TEST(albedo.b == 0.75f);
-	BOOST_TEST(albedo.a == 1.0f);
+	const std::optional<std::vector<float>> albedo = material.get()->uniform_floats("albedo");
+	BOOST_REQUIRE(albedo.has_value());
+	BOOST_TEST((*albedo == std::vector<float>{ 0.25f, 0.5f, 0.75f, 1.0f }));
 	BOOST_TEST(material.get()->shader.get_tag().view() == "res://shaders/scene.shader.desc");
 }
 

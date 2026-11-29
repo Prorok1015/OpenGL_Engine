@@ -39,9 +39,9 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_RoundTrip_Scalars)
 	scn::material_desc src;
 	src.defines = { "USE_NORMAL_MAP", "USE_SPECULAR_MAP" };
 	src.queue = scn::pass_queue::MIX;
-	src.albedo = ds::color{ 0.1f, 0.2f, 0.3f, 0.4f };
-	src.emissive = ds::color{ 0.5f, 0.6f, 0.7f, 0.8f };
-	src.shininess = 48.0f;
+	src.set_uniform("albedo", json::array{ 0.1f, 0.2f, 0.3f, 0.4f });
+	src.set_uniform("emissive", json::array{ 0.5f, 0.6f, 0.7f, 0.8f });
+	src.set_uniform("shininess", json::value(48.0f));
 	src.samplers_textures = { res::tag{ "res://tex0.desc" }, res::tag{ "res://tex1.desc" } };
 
 	json::object data;
@@ -54,9 +54,13 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_RoundTrip_Scalars)
 	BOOST_TEST(!dst.shader.is_valid());
 	BOOST_TEST(dst.defines == src.defines);
 	BOOST_TEST((dst.queue == scn::pass_queue::MIX));
-	BOOST_TEST(dst.albedo == src.albedo);
-	BOOST_TEST(dst.emissive == src.emissive);
-	BOOST_TEST(dst.shininess == 48.0f); // #321: a non-default shininess is written and read back
+	BOOST_TEST((dst.uniforms == src.uniforms));
+	BOOST_REQUIRE(dst.uniform_floats("albedo").has_value());
+	BOOST_TEST((*dst.uniform_floats("albedo") == std::vector<float>{ 0.1f, 0.2f, 0.3f, 0.4f }));
+	BOOST_REQUIRE(dst.uniform_floats("emissive").has_value());
+	BOOST_TEST((*dst.uniform_floats("emissive") == std::vector<float>{ 0.5f, 0.6f, 0.7f, 0.8f }));
+	BOOST_REQUIRE(dst.uniform_floats("shininess").has_value());
+	BOOST_TEST((*dst.uniform_floats("shininess") == std::vector<float>{ 48.0f })); // #321: shininess is written and read back
 	BOOST_TEST(dst.samplers_textures.size() == src.samplers_textures.size());
 	BOOST_TEST(dst.samplers_textures[0] == src.samplers_textures[0]);
 	BOOST_TEST(dst.samplers_textures[1] == src.samplers_textures[1]);
@@ -131,7 +135,8 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_QueueValues_RoundTrip)
 
 BOOST_AUTO_TEST_SUITE_END()
 
-// #1196: the material is a data document (the editor's material window); its positional `samplers` is described by its codec.
+// #1196: the material is a data document (the editor's material window); its positional `samplers` and its `uniforms` by
+// name (#1461) are described by their codecs.
 BOOST_FIXTURE_TEST_SUITE(ScnMaterialDescDocumentTests, test_util::scene_env)
 
 BOOST_AUTO_TEST_CASE(MaterialDesc_IsADataDocumentType_ThroughTheCodecOfItsSamplers)
@@ -143,7 +148,7 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_IsADataDocumentType_ThroughTheCodecOfItsSample
 	BOOST_TEST((std::ranges::find(types, "material_desc") != types.end()));
 
 	const std::vector<std::string_view> codecs = desc::schema_generator<scn::material_desc>::codec_fields();
-	BOOST_TEST((codecs == std::vector<std::string_view>{ "samplers_textures" }));
+	BOOST_TEST((codecs == std::vector<std::string_view>{ "samplers_textures", "uniforms" }));
 	BOOST_TEST(desc::document_problem(*schema, descs->schemas(), codecs).empty());
 	BOOST_TEST(!desc::document_problem(*schema, descs->schemas()).empty());
 }

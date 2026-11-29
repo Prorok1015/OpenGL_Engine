@@ -330,9 +330,14 @@ BOOST_AUTO_TEST_CASE(component_edits_of_a_node_of_the_scene)
 	BOOST_TEST(call("transform.set", R"({"ref":)" + crate + R"(,"position":[1,2]})").code == cmd::codes::invalid_args);
 }
 
-// The nested fields of a schema are material_desc's /uniforms/albedo, /uniforms/emissive and /uniforms/shininess.
+// material_desc's "uniforms" is one custom field since #1461: a patch below it merges into the object, and any name fits
+// (the shader says what it means). The nested leaves of a schema are those of probe.nested (/uniforms/gloss, /uniforms/tint),
+// laid out as the material's were before.
 namespace {
 	constexpr const char* add_material = R"(,"key":"mat","type":"material_desc"})";
+	constexpr const char* nested_schema = R"({"name":"probe.nested","kind":"component","fields":[
+		{"name":"gloss","key":"/uniforms/gloss","kind":"f32","default":32},
+		{"name":"tint","key":"/uniforms/tint","kind":"vec4"}]})";
 }
 
 BOOST_AUTO_TEST_CASE(a_nested_patch_of_the_schema_leaves_is_applied_and_undone)
@@ -368,7 +373,7 @@ BOOST_AUTO_TEST_CASE(a_nested_patch_inside_a_prefab_instance_becomes_override_re
 			&& r.value.as_object().contains("uniforms") && r.value.as_object().at("uniforms").as_object().contains("shininess"); }));
 
 	BOOST_TEST(call("component.set", R"({"ref":)" + eye
-		+ R"(,"key":"material","patch":{"uniforms":{"gloss":1}}})").code == cmd::codes::invalid_args);
+		+ R"(,"key":"material","patch":{"defines":3}})").code == cmd::codes::invalid_args);
 	BOOST_REQUIRE(scene.undo());
 	BOOST_TEST(!scene.history().can_undo());
 }
@@ -396,25 +401,38 @@ BOOST_AUTO_TEST_CASE(a_patch_that_changes_nothing_commits_nothing_and_leaves_no_
 
 BOOST_AUTO_TEST_CASE(a_nested_field_is_refused_with_its_whole_path)
 {
+	BOOST_REQUIRE(descs->register_schema(desc::parse_type_schema(json::parse(nested_schema).as_object(), &descs->schemas())));
 	const std::string crate = ref({ "00000000000000a4" });
-	BOOST_REQUIRE(call("component.add", R"({"ref":)" + crate + add_material).ok);
+	BOOST_REQUIRE(call("component.add", R"({"ref":)" + crate + R"(,"key":"nested","type":"probe.nested"})").ok);
 	const auto before = scene.generation();
 	const auto steps = scene.history().size();
 	const auto unknown = call("component.set", R"({"ref":)" + crate
-		+ R"(,"key":"mat","patch":{"uniforms":{"shininess":10,"glow":[1,1,1,1]}}})");
+		+ R"(,"key":"nested","patch":{"uniforms":{"gloss":10,"glow":[1,1,1,1]}}})");
 	BOOST_TEST(unknown.code == cmd::codes::invalid_args);
 	BOOST_TEST(unknown.error.find("uniforms/glow (no such field)") != std::string::npos);
 
 	const auto not_fitting = call("component.set", R"({"ref":)" + crate
-		+ R"(,"key":"mat","patch":{"uniforms":{"shininess":"hard"}}})");
+		+ R"(,"key":"nested","patch":{"uniforms":{"gloss":"hard"}}})");
 	BOOST_TEST(not_fitting.code == cmd::codes::invalid_args);
-	BOOST_TEST(not_fitting.error.find("uniforms/shininess (the value does not fit)") != std::string::npos);
+	BOOST_TEST(not_fitting.error.find("uniforms/gloss (the value does not fit)") != std::string::npos);
 
-	const auto no_container = call("component.set", R"({"ref":)" + crate + R"(,"key":"mat","patch":{"uniforms":{"shininess":{"x":1}}}})");
+	const auto no_container = call("component.set", R"({"ref":)" + crate + R"(,"key":"nested","patch":{"uniforms":{"gloss":{"x":1}}}})");
 	BOOST_TEST(no_container.code == cmd::codes::invalid_args);
 
 	BOOST_TEST(scene.generation() == before);
 	BOOST_TEST(scene.history().size() == steps);
+}
+
+// #1461: a material takes a value of any name below "uniforms"; a field the schema lacks is still refused.
+BOOST_AUTO_TEST_CASE(a_material_takes_uniforms_of_any_name)
+{
+	const std::string crate = ref({ "00000000000000a4" });
+	BOOST_REQUIRE(call("component.add", R"({"ref":)" + crate + add_material).ok);
+	const auto glow = call("component.set", R"({"ref":)" + crate + R"(,"key":"mat","patch":{"uniforms":{"glow":[1,1,1,1]}}})");
+	BOOST_REQUIRE_MESSAGE(glow.ok, glow.error);
+	BOOST_TEST(child(root(), 0xa4)->components.at("mat").overrides.at("uniforms").as_object().contains("glow"));
+	const auto unknown = call("component.set", R"({"ref":)" + crate + R"(,"key":"mat","patch":{"glow":1}})");
+	BOOST_TEST(unknown.code == cmd::codes::invalid_args);
 }
 
 BOOST_AUTO_TEST_CASE(a_new_component_may_carry_nested_fields)
@@ -425,7 +443,7 @@ BOOST_AUTO_TEST_CASE(a_new_component_may_carry_nested_fields)
 	BOOST_REQUIRE_MESSAGE(added.ok, added.error);
 	BOOST_TEST(child(root(), 0xa4)->components.at("mat").overrides.at("uniforms").as_object().at("albedo").as_array().size() == 4u);
 	BOOST_TEST(call("component.add", R"({"ref":)" + crate
-		+ R"(,"key":"mat2","type":"material_desc","fields":{"uniforms":{"nope":1}}})").code == cmd::codes::invalid_args);
+		+ R"(,"key":"mat2","type":"material_desc","fields":{"nope":1}})").code == cmd::codes::invalid_args);
 }
 
 BOOST_AUTO_TEST_CASE(a_new_component_keeps_no_nulls)
