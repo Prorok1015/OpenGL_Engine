@@ -946,4 +946,34 @@ BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheOverrideOfTheRecordStay
 	expect_rebuild_parity();
 }
 
+BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheHeldHandleAndAFreshRequireAreTold)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	scn::override_record record = material_record("");
+	record.value = json_of(R"({ "__type": "material_desc", "__parent": "memory://t/a.mat.desc", "queue": "transparent" })");
+	node(INST_ID).overrides.push_back(record);
+	scene.commit("Edit material");
+	pump();
+	BOOST_REQUIRE(patches == 1);
+	const entt::entity mesh = deep_mesh();
+	const res::tag inline_tag = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_tag();
+	BOOST_REQUIRE(deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync());
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+
+	const auto fresh = rs->require_sync<scn::material_desc>(inline_tag).get_sync();
+	BOOST_REQUIRE(fresh);
+	BOOST_TEST_MESSAGE("inline tag " << inline_tag.view() << ", fresh defines " << fresh->defines.size());
+	BOOST_TEST(fresh->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+	BOOST_TEST((fresh->queue == scn::pass_queue::TRANSPARENT));
+
+	const auto held = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+	BOOST_REQUIRE(held);
+	BOOST_TEST_MESSAGE("held defines " << held->defines.size() << ", same object as fresh " << (held.get() == fresh.get()));
+	BOOST_TEST(held->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
