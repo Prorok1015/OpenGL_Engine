@@ -1772,7 +1772,7 @@ BOOST_AUTO_TEST_CASE(AMoveOfFilesFromDifferentFolders_IsOnePlan_AndAReferrerOfTw
 		request(edt::asset_operation::move, "kit/sub/rock.mesh.desc", "env"), request(edt::asset_operation::move, "sky.desc", "env") };
 	edt::asset_ops operations = ops();
 	const edt::operation_plan planned = operations.plan(asked);
-	BOOST_REQUIRE_MESSAGE(!planned.refused.has_value(), planned.refused ? planned.refused->reason : std::string{});
+	BOOST_REQUIRE_MESSAGE(!planned.refused.has_value(), (planned.refused ? planned.refused->reason : std::string{}));
 	BOOST_TEST(planned.items.size() == 3u);
 	BOOST_TEST(planned.make_folders.empty());
 	BOOST_TEST(planned.remove_folders.empty(), "a file asked by itself never takes its folder away");
@@ -1963,7 +1963,7 @@ BOOST_AUTO_TEST_CASE(FolderRequestsThatCannotBeDone_AreRefusedWithTheirOwnCode_A
 		request(edt::asset_operation::remove, "kit/sub/rock.mesh.bin"), request(edt::asset_operation::remove, "kit/a.desc.resource"),
 		request(edt::asset_operation::remove, "kit/sub") };
 	const edt::operation_plan one = ops().plan(agreeing);
-	BOOST_REQUIRE_MESSAGE(!one.refused.has_value(), one.refused ? one.refused->reason : std::string{});
+	BOOST_REQUIRE_MESSAGE(!one.refused.has_value(), (one.refused ? one.refused->reason : std::string{}));
 	BOOST_TEST(one.items.size() == 3u, "a file, its folder, its .resource and a desc's binary file are one item");
 	BOOST_TEST((one.remove_folders == std::vector<std::string>{ "kit/sub", "kit" }));
 	BOOST_TEST((tree() == before));
