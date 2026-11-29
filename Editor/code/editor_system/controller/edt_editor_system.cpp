@@ -354,15 +354,23 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		// A copy: the export's job asks it off the main thread.
 		.guid_paths = [this]() -> paths_of_guid_fn {
 			if (!m_asset_component) return {};
+			const asset_database& database = m_asset_component->database();
+			// The first walk has no records yet: "nobody holds it" would be a guess.
+			if (database.scanning()) {
+				return [](const res::asset_id&) { return guid_holders{ {}, std::string(k_guid_index_pending) }; };
+			}
 			auto holders = std::make_shared<std::multimap<res::asset_id, res::tag>>();
-			for (const auto& [key, record] : m_asset_component->database().records()) {
+			for (const auto& [key, record] : database.records()) {
 				if (record.id) holders->emplace(*record.id, record.path);
 			}
+			for (const asset_orphan& orphan : database.orphans()) {
+				if (orphan.id) holders->emplace(*orphan.id, orphan.meta_path);
+			}
 			return [holders](const res::asset_id& guid) {
-				std::vector<res::tag> paths;
+				guid_holders out;
 				const auto [first, last] = holders->equal_range(guid);
-				for (auto it = first; it != last; ++it) paths.push_back(it->second);
-				return paths;
+				for (auto it = first; it != last; ++it) out.paths.push_back(it->second);
+				return out;
 			};
 		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {

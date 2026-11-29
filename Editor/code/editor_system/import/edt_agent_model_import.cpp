@@ -219,6 +219,7 @@ namespace {
 		edt::model_file_limits limits;
 		std::vector<fs::path> layers;
 		fs::path top;
+		edt::paths_of_guid_fn paths_of_guid;
 		edt::agent_import_plan plan;
 		// An agent's import: the source and every side file pass the source rule again before they are read.
 		bool agent = false;
@@ -390,7 +391,7 @@ namespace {
 			const bool exported = in.exporter->export_to_project(result, remap, nullptr, &ctx, &written, true,
 				[&ctx](int done, int total) {
 					ctx.set_progress(0.5f + 0.5f * static_cast<float>(done) / static_cast<float>(std::max(total, 1)), "Writing the assets");
-				}, in.top, false, nullptr, false, in.layers);
+				}, in.top, false, nullptr, false, in.layers, in.paths_of_guid);
 			if (!exported) throw std::runtime_error("the assets could not be written");
 		} catch (...) {
 			take_back(written, in.top);
@@ -819,6 +820,7 @@ edt::agent_model_import::started edt::agent_model_import::start(const agent_impo
 	inputs.limits = m_options.file_limits;
 	inputs.layers = m_options.resource_layers ? m_options.resource_layers() : std::vector<fs::path>{};
 	inputs.top = m_options.resources_path ? m_options.resources_path() : fs::path{};
+	inputs.paths_of_guid = m_options.guid_paths ? m_options.guid_paths() : paths_of_guid_fn{};
 	inputs.agent = !person;
 	inputs.volumes = volumes();
 	inputs.plan = std::move(plan);

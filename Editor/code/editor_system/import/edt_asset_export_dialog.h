@@ -5,6 +5,7 @@
 #include "edt_file_dialog.h"
 #include <snk/common/ds/ds_task_system.hpp>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -48,6 +49,11 @@ namespace edt {
 		// database has them then, that the export's job may call. Null: the guid of a lower layer's `.resource` is
 		// not checked.
 		void set_guid_paths(std::function<paths_of_guid_fn()> snapshot) { m_guid_paths = std::move(snapshot); }
+		// Tests only: the clock a held name's re-check waits by.
+		void set_clock_for_tests(std::function<std::chrono::steady_clock::time_point()> clock)
+		{
+			m_clock = std::move(clock);
+		}
 		const res::tag& reimport_target() const { return m_reimport; }
 		const char* asset_name() const { return m_asset_name; }
 		const char* target_folder() const { return m_target_folder; }
@@ -131,14 +137,18 @@ namespace edt {
 		std::function<std::string(const res::tag&)> m_open_with_unsaved_changes;
 		std::function<paths_of_guid_fn()> m_guid_paths;
 		// held_name_problem lists folders and the form is drawn every frame: its answer is kept per name, folder and
-		// import (`m_import_serial` moves at open and after an export).
+		// import (`m_import_serial` moves at open and after an export); a refusal is looked at again every
+		// `k_held_name_recheck`, so a leftover removed meanwhile frees Export.
 		struct held_name_check
 		{
 			std::string name{};
 			std::string folder{};
 			std::uint64_t import_serial = 0;
 			std::string problem{};
+			std::chrono::steady_clock::time_point checked_at{};
 		};
+		static constexpr std::chrono::milliseconds k_held_name_recheck{ 300 };
+		std::function<std::chrono::steady_clock::time_point()> m_clock;
 		mutable std::optional<held_name_check> m_held_name{};
 		std::uint64_t m_import_serial = 0;
 

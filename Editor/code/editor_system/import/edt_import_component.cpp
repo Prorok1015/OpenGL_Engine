@@ -166,6 +166,9 @@ void edt::import_component::build()
 #endif
 	import_options.resource_layers = [&resources] { return resources.get_resource_layers(); };
 	import_options.resources_path = [&resources] { return resources.get_resources_path(); };
+	import_options.guid_paths = [this]() -> paths_of_guid_fn {
+		return m_ports.guid_paths ? m_ports.guid_paths() : paths_of_guid_fn{};
+	};
 #if SNK_HAS_ASSIMP
 	import_options.blocker = [this] { return agent_import_blocker(); };
 #else

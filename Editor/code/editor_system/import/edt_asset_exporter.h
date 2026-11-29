@@ -100,7 +100,8 @@ namespace edt {
 		// exit leaves no half-new asset and no `.resource` with the earlier `made`.
 		// `meta_layers` (#1436; empty: the resource system's layers, or `meta_top` alone when that is given): where the
 		// prefab's `.resource` is looked up, lowest first, the top layer last; one only a lower layer has is copied
-		// into the top layer with its guid, unless `paths_of_guid` (null: not asked) names another file with it.
+		// into the top layer with its guid, unless `paths_of_guid` (null: not asked; the person's export and the
+		// agent's job pass the asset database's) names another file with it or cannot tell yet.
 		bool export_to_project(
 			const import_result& result,
 			const std::unordered_map<res::tag, res::tag>& remap,

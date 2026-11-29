@@ -1061,4 +1061,54 @@ BOOST_AUTO_TEST_CASE(TheDecision_NamesNothingForFreeOrExistingTargets)
 	BOOST_CHECK_MESSAGE(contains(held, "'res://assets/robot/robot.mat.desc' was the name of a deleted asset"), held);
 }
 
+BOOST_AUTO_TEST_CASE(ALeftoverRemovedWhileTheDialogIsOpen_FreesExport_AtTheNextLook)
+{
+	dir.write("project/res/assets/robot/robot.prefab.desc.resource", "left over");
+	make_component();
+	component->start_import(model);
+	frames_until([this] { return component->dialog_open(); });
+	BOOST_REQUIRE(component->dialog_open());
+	edt::asset_export_dialog& dialog = component->export_dialog();
+	auto now = std::chrono::steady_clock::now();
+	dialog.set_clock_for_tests([&now] { return now; });
+	// Past any answer the frames kept: looked at now, on the test's clock.
+	now += std::chrono::seconds(1);
+	BOOST_REQUIRE(!dialog.export_blocker().empty());
+	fs::remove(project_res / "assets" / "robot" / "robot.prefab.desc.resource");
+	// Within the re-check time the answer is the one kept; after it the folder is looked at again.
+	now += std::chrono::milliseconds(100);
+	BOOST_CHECK(!dialog.export_blocker().empty());
+	now += std::chrono::milliseconds(400);
+	BOOST_CHECK_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+	dialog.set_clock_for_tests({});
+}
+
+BOOST_AUTO_TEST_CASE(ALeftoverGeometryBinaryOfASecondMesh_BlocksExport)
+{
+	extra_files.emplace_back(".geom.desc", R"({"__type":"geometry_desc"})");
+	extra_files.emplace_back("_body.geom.desc", R"({"__type":"geometry_desc"})");
+	dir.write("project/res/assets/robot/robot_body.geom.bin", "old bytes");
+	make_component();
+	component->start_import(model);
+	frames_until([this] { return component->dialog_open(); });
+	BOOST_REQUIRE(component->dialog_open());
+	edt::asset_export_dialog& dialog = component->export_dialog();
+	const std::string blocker = dialog.export_blocker();
+	BOOST_CHECK_MESSAGE(contains(blocker, "'res://assets/robot/robot_body.geom.desc' is held by "
+		"'robot_body.geom.bin'"), blocker);
+	BOOST_CHECK(!dialog.start_export());
+	BOOST_CHECK_EQUAL(read_project("assets/robot/robot_body.geom.bin"), "old bytes");
+}
+
+BOOST_AUTO_TEST_CASE(ALeftoverWhoseNameDiffersOnlyInCase_IsRefused)
+{
+	// Names fold ASCII case on every platform: the project must still work where names ignore case.
+	dir.write("project/res/assets/robot/ROBOT.mat.desc.resource", "left over");
+	const std::vector<fs::path> layers{ engine_res, project_res };
+	const std::unordered_map<res::tag, res::tag> remap{ { res::tag{ "memory://r/robot.mat.desc" }, material() } };
+	const std::string held = edt::asset_export_dialog::held_name_problem(layers, remap, {});
+	BOOST_CHECK_MESSAGE(contains(held, "'res://assets/robot/robot.mat.desc' was the name of a deleted asset: its "
+		"'ROBOT.mat.desc.resource'"), held);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

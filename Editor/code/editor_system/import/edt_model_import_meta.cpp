@@ -117,9 +117,9 @@ edt::model_meta_plan edt::plan_model_meta(const std::vector<fs::path>& layers, c
 	}
 
 	// Guid and flags of a `.resource` this editor wrote, with this import's importer and settings. `kept_as` says
-	// what is not done with it on a refusal.
+	// what is not done with it on a refusal; `canonical` refuses one whose bytes are not what the editor writes.
 	const auto take_over = [&](const std::string& text, const std::string& where, std::string_view kept_as,
-		res::asset_meta& meta) -> std::string {
+		bool canonical, res::asset_meta& meta) -> std::string {
 		const res::asset_meta_result read = res::read_asset_meta(text);
 		if (!read) {
 			if (read.error.kind == res::asset_meta_error_kind::newer_than_engine) {
@@ -129,7 +129,7 @@ edt::model_meta_plan edt::plan_model_meta(const std::vector<fs::path>& layers, c
 			return std::format("{}{} cannot be read ({}): it is not {}, nothing was written; fix or remove it",
 				named, where, shown(read.error.message), kept_as);
 		}
-		if (res::write_asset_meta(*read.meta) != text) {
+		if (canonical && res::write_asset_meta(*read.meta) != text) {
 			return std::format("{}{} is not in the form the editor writes (edited by hand?): it is not {}, "
 				"nothing was written; save it again in that form or remove it", named, where, kept_as);
 		}
@@ -179,13 +179,19 @@ edt::model_meta_plan edt::plan_model_meta(const std::vector<fs::path>& layers, c
 					shown(edt::without_paths(lower.error, layers, {})));
 				return plan;
 			}
-			if (std::string why = take_over(lower.text, where, "copied", meta); !why.empty()) {
+			if (std::string why = take_over(lower.text, where, "copied", false, meta); !why.empty()) {
 				plan.error = std::move(why);
 				return plan;
 			}
 			if (paths_of_guid) {
-				for (const res::tag& holder : paths_of_guid(meta.guid)) {
-					if (holder == prefab) continue;
+				const guid_holders holders = paths_of_guid(meta.guid);
+				if (!holders.pending.empty()) {
+					plan.error = std::format("{}{} is not copied: {}; nothing was written", named, where,
+						shown(holders.pending));
+					return plan;
+				}
+				for (const res::tag& holder : holders.paths) {
+					if (holder == prefab || holder == plan.tag) continue;
 					plan.error = std::format("{}{} holds the ID of {}: it is not copied, nothing was written; remove "
 						"or rename one of them", named, where, shown(holder.view()));
 					return plan;
@@ -206,7 +212,7 @@ edt::model_meta_plan edt::plan_model_meta(const std::vector<fs::path>& layers, c
 			plan.error = std::format("{} exists: nothing was written", named);
 			return plan;
 		}
-		if (std::string why = take_over(existing.text, {}, "rewritten", meta); !why.empty()) {
+		if (std::string why = take_over(existing.text, {}, "rewritten", true, meta); !why.empty()) {
 			plan.error = std::move(why);
 			return plan;
 		}

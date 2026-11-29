@@ -213,12 +213,14 @@ std::string edt::asset_export_dialog::form_problem(std::unordered_map<res::tag, 
 		}
 	}
 	if (problem.empty() && !m_reimport.is_valid()) {
+		const auto now = m_clock ? m_clock() : std::chrono::steady_clock::now();
 		const bool same = m_held_name && m_held_name->name == asset_name && m_held_name->folder == target_folder
-			&& m_held_name->import_serial == m_import_serial;
+			&& m_held_name->import_serial == m_import_serial
+			&& (m_held_name->problem.empty() || now - m_held_name->checked_at < k_held_name_recheck);
 		if (!same) {
 			m_held_name = held_name_check{ asset_name, target_folder, m_import_serial,
 				held_name_problem(m_resources.get_resource_layers(), remap,
-					[this](const res::tag& tag) { return m_resources.exists(tag); }) };
+					[this](const res::tag& tag) { return m_resources.exists(tag); }), now };
 		}
 		problem = m_held_name->problem;
 	}

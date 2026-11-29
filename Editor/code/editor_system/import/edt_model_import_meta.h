@@ -39,14 +39,22 @@ namespace edt {
 	model_meta_plan plan_model_meta(const std::filesystem::path& top, const res::tag& prefab,
 		const model_import_settings& settings, const model_source_record& source, bool may_replace);
 
-	// The res:// files that hold `guid` (the asset database's view); must be callable off the main thread.
-	using paths_of_guid_fn = std::function<std::vector<res::tag>(const res::asset_id&)>;
+	// Who holds a guid in the asset database (#1436): its files and leftover `.resource` files (orphans, as their
+	// `.resource` tag). `pending` non-empty: the database is still walking and cannot tell; the plan is refused.
+	struct guid_holders
+	{
+		std::vector<res::tag> paths{};
+		std::string pending{};
+	};
+	// Must be callable off the main thread (a snapshot).
+	using paths_of_guid_fn = std::function<guid_holders(const res::asset_id&)>;
 
 	// As above over every res:// layer (#1436), lowest first, the top layer last. When only a lower layer has the
 	// `.resource` (read below that layer's root through platform::beneath), the plan is a new file in the top layer
 	// (`before` nullopt, never over a file, for an agent too) with its guid and flags, its importer and settings
-	// following the replace rules; refused when it does not read, is not canonical or is newer, and when
-	// `paths_of_guid` (null: not asked) names another file holding its guid.
+	// following the replace rules, written in the editor's form (a lower file cannot be fixed from here, so one
+	// that reads but is not canonical is copied as it reads); refused when it does not read, is broken or newer,
+	// and when `paths_of_guid` (null: not asked) names another file holding its guid or is pending.
 	model_meta_plan plan_model_meta(const std::vector<std::filesystem::path>& layers, const res::tag& prefab,
 		const model_import_settings& settings, const model_source_record& source, bool may_replace,
 		const paths_of_guid_fn& paths_of_guid = {});
