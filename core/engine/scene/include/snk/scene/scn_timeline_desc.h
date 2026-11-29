@@ -60,7 +60,7 @@ namespace scn
 		std::string path{};
 		timeline_value_type type = timeline_value_type::float_;
 		std::vector<float> times{};
-		// `stride_of(type)` numbers per key; a quat is w, x, y, z, normalized by the load.
+		// `stride_of(type)` numbers per key; a quat is w, x, y, z as written, made unit by the sampler.
 		std::vector<float> values{};
 		std::vector<res::tag> tags{};
 		std::vector<std::string> enums{};
@@ -182,7 +182,7 @@ namespace scn
 		using base_type = desc::desc_base;
 
 		// The file is checked against the schema before anything is read: a value of the wrong shape or a list over a limit
-		// refuses the load at its full pointer, a key no field reads is a load warning. Then the quat keys are normalized and
+		// refuses the load at its full pointer, a key no field reads is a load warning (the first 16, then their count). Then
 		// timeline_problems runs: a problem that refuses the file throws, any other is a load warning that marks its track or
 		// event invalid.
 		virtual void deserialize(desc::desc_system& desc_system, const json::object& object) override;

@@ -367,24 +367,49 @@ BOOST_AUTO_TEST_CASE(ATrackGetsOneProblem_TheFirstFound)
 	BOOST_TEST(problems[1].track == 1u);
 }
 
-BOOST_AUTO_TEST_CASE(AQuatKeyOfLengthZero_IsAProblem_OtherKeysAreNormalizedAtLoad)
+BOOST_AUTO_TEST_CASE(AQuatKeyOfLengthZeroOrTooLong_IsAProblem_OtherKeysStayAsWritten)
 {
 	BOOST_TEST(says(timeline_problems(with_track(one_track(scn::timeline_value_type::quat, { 0.0f, 1.0f }, { 1, 0, 0, 0, 0, 0, 0, 0 }))),
 		"/tracks/0/values/4", "length 0"));
+	BOOST_TEST(says(timeline_problems(with_track(one_track(scn::timeline_value_type::quat, { 0.0f, 1.0f }, { 1, 0, 0, 0, 3e30f, 3e30f, 0, 0 }))),
+		"/tracks/0/values/4", "too long"));
 
 	put("quats.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
 		{ "component": "transform", "path": "/rotation", "type": "quat", "times": [0.0, 1.0], "values": [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5] },
 		{ "component": "transform", "path": "/other", "type": "quat", "times": [0.0, 1.0], "values": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] } ] })");
 	const auto timeline = load<scn::timeline_desc>(tag_of("quats.anim.desc"));
 	BOOST_REQUIRE(timeline);
-	BOOST_TEST((timeline->tracks[0].values == std::vector<float>{ 1, 0, 0, 0, 0, 0, 0, 1 }));
+	BOOST_TEST((timeline->tracks[0].values == std::vector<float>{ 2, 0, 0, 0, 0, 0, 0, 0.5f }));
 	BOOST_TEST(!timeline->tracks[0].invalid);
 	BOOST_TEST(timeline->tracks[1].invalid);
 	BOOST_TEST(at(diagnostics_of(tag_of("quats.anim.desc")), "/tracks/1/values/4"));
-	// A save writes the normalized keys.
-	const json::array& saved = fields_of(*timeline).at("tracks").as_array()[0].as_object().at("values").as_array();
-	BOOST_TEST(saved[0].as_double() == 1.0);
-	BOOST_TEST(saved[7].as_double() == 1.0);
+
+	// The sampler makes the keys unit: at a key and between them.
+	std::array<float, 4> out{};
+	std::size_t hint = 0;
+	scn::sample(timeline->tracks[0], 0.0f, out, hint);
+	BOOST_TEST(std::fabs(out[0] - 1.0f) < 1e-6f);
+	scn::sample(timeline->tracks[0], 1.0f, out, hint);
+	BOOST_TEST(std::fabs(out[3] - 1.0f) < 1e-6f);
+	scn::sample(timeline->tracks[0], 0.5f, out, hint);
+	BOOST_TEST(std::fabs(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3] - 1.0f) < 1e-5f);
+}
+
+BOOST_AUTO_TEST_CASE(TwoRoundsOfLoadAndSave_GiveTheSameBytes)
+{
+	const std::string file = R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+		{ "component": "transform", "path": "/rotation", "type": "quat", "times": [0.0, 1.0],
+		  "values": [0.70710677, 0.0, 0.70710677, 0.0, 0.5, 0.5, 0.5, 0.5], "interp": "slerp" },
+		{ "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 0.6],
+		  "values": [0.1, 0.2, 0.3, 0.7, 0.8, 0.9], "interp": [{ "bezier": [0.42, 0.0, 0.58, 1.0] }] } ] })";
+	const scn::timeline_desc first = read(file);
+	const std::string once = json::serialize(fields_of(first));
+	const scn::timeline_desc second = read(once);
+	const std::string twice = json::serialize(fields_of(second));
+	BOOST_TEST(once == twice);
+	BOOST_TEST((first.tracks[0].values == second.tracks[0].values));
+	BOOST_TEST(!first.tracks[0].invalid);
+	BOOST_TEST(!first.tracks[1].invalid);
 }
 
 BOOST_AUTO_TEST_CASE(ATrackAtTheAddressOfAnEarlierOne_IsWarnedAboutAndDisabled)
@@ -583,6 +608,29 @@ BOOST_AUTO_TEST_CASE(AValueOfTheWrongShape_AtAnyDepth_RefusesTheLoad_AtItsFullPo
 			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE(ATrackWithAProblem_DoesNotTakeItsAddressFromALaterGoodTrack)
+{
+	scn::timeline_desc timeline = with_track(one_track(scn::timeline_value_type::float_, { 0.5f, 0.25f }, { 0, 1 }));
+	timeline.tracks.push_back(one_track(scn::timeline_value_type::float_, { 0.0f }, { 1 }));
+	const auto problems = timeline_problems(timeline);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].track == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ManyKeysNoFieldReads_AreWarnedAboutAsTheFirst16AndTheirCount)
+{
+	std::string keys;
+	for (int i = 0; i < 20; ++i) keys += std::format("\"extra{}\": {}, ", i, i);
+	put("noisy.anim.desc", "{ \"__type\": \"timeline_desc\", " + keys + "\"duration\": 1.0 }");
+	const auto timeline = load<scn::timeline_desc>(tag_of("noisy.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	const auto items = diagnostics_of(tag_of("noisy.anim.desc"));
+	const auto per_key = std::ranges::count_if(items, [](const res::diagnostic& d) { return d.json_path.starts_with("/extra"); });
+	BOOST_TEST(per_key == 16);
+	const auto summary = std::ranges::find_if(items, [](const res::diagnostic& d) { return d.reason.find("20 in all") != std::string::npos; });
+	BOOST_TEST((summary != items.end()));
 }
 
 BOOST_AUTO_TEST_CASE(AKeyNoFieldReads_IsAWarningWithItsPointer)

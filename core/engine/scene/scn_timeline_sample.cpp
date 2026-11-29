@@ -1,5 +1,6 @@
 #include <snk/scene/scn_timeline_sample.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <snk/common/engine_assert.h>
@@ -53,6 +54,20 @@ namespace {
 	{
 		std::copy(key, key + out.size(), out.begin());
 	}
+
+	// The keys stay as written (a save gives the file's bytes back); a quat is made unit only when it is sampled.
+	void normalize(std::span<float> q)
+	{
+		const float largest = (std::max)({ std::fabs(q[0]), std::fabs(q[1]), std::fabs(q[2]), std::fabs(q[3]) });
+		if (!(largest > 0.0f)) return;
+		float squared = 0.0f;
+		for (float& c : q) {
+			c /= largest;
+			squared += c * c;
+		}
+		const float inverse = 1.0f / std::sqrt(squared);
+		for (float& c : q) c *= inverse;
+	}
 }
 
 float scn::ease(const timeline_interp& interp, float u)
@@ -96,21 +111,32 @@ void scn::sample(const timeline_track& track, float t, std::span<float> out, std
 	const std::size_t i = find_segment(times, t, hint);
 	hint = i;
 	const float* left = track.values.data() + i * stride;
+	const bool quat = track.type == timeline_value_type::quat;
 	if (i + 1 >= times.size() || !(t > times[i])) {
 		copy_key(left, out);
+		if (quat) normalize(out);
 		return;
 	}
 	const timeline_interp interp = interp_of(track, i);
 	if (interp.kind == timeline_interp_kind::step) {
 		copy_key(left, out);
+		if (quat) normalize(out);
 		return;
 	}
 	const float u = ease(interp, (t - times[i]) / (times[i + 1] - times[i]));
 	const float* right = left + stride;
-	if (track.type != timeline_value_type::quat) {
+	if (!quat) {
 		for (std::size_t k = 0; k < stride; ++k) out[k] = left[k] + (right[k] - left[k]) * u;
 		return;
 	}
+	std::array<float, 4> from_key{};
+	std::array<float, 4> to_key{};
+	copy_key(left, from_key);
+	copy_key(right, to_key);
+	normalize(from_key);
+	normalize(to_key);
+	left = from_key.data();
+	right = to_key.data();
 	float dot = 0.0f;
 	for (std::size_t k = 0; k < 4; ++k) dot += left[k] * right[k];
 	const float sign = dot < 0.0f ? -1.0f : 1.0f;

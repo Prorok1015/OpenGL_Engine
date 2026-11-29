@@ -1,4 +1,5 @@
 #include <snk/scene/scn_timeline_desc.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -237,9 +238,14 @@ namespace {
 		if (track.type == scn::timeline_value_type::quat) {
 			for (std::size_t i = 0; i + 4 <= track.values.size(); i += 4) {
 				const float* q = track.values.data() + i;
-				if (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] < 1.0e-12f) {
-					return problem(at(base, "values", i), "a quat key of length 0 is no rotation");
-				}
+				// Scaled by the largest component, so that keys near 1e20 neither overflow the square nor pass as length 0.
+				const float largest = (std::max)({ std::fabs(q[0]), std::fabs(q[1]), std::fabs(q[2]), std::fabs(q[3]) });
+				if (!(largest > 0.0f)) return problem(at(base, "values", i), "a quat key of length 0 is no rotation");
+				float squared = 0.0f;
+				for (std::size_t k = 0; k < 4; ++k) squared += (q[k] / largest) * (q[k] / largest);
+				const float length_squared = squared * largest * largest;
+				if (!std::isfinite(length_squared)) return problem(at(base, "values", i), "a quat key is too long to be a rotation");
+				if (length_squared < 1.0e-12f) return problem(at(base, "values", i), "a quat key of length 0 is no rotation");
 			}
 		}
 		if (track.type == scn::timeline_value_type::enum_) {
@@ -277,9 +283,12 @@ namespace {
 		return desc::json_codec<scn::timeline_interp_list>::from_json(parsed, value);
 	}
 
+	constexpr std::size_t k_unknown_keys_reported = 16;
+
 	struct shape_result
 	{
 		std::vector<std::string> unknown;
+		std::size_t unknown_count = 0;
 		std::optional<found_problem> refusal;
 	};
 
@@ -298,7 +307,8 @@ namespace {
 			std::size_t i = 0;
 			while (i < fields.size() && std::string_view{ fields[i].key }.substr(1) != key) ++i;
 			if (i == fields.size()) {
-				out.unknown.push_back(where);
+				if (out.unknown.size() < k_unknown_keys_reported) out.unknown.push_back(where);
+				++out.unknown_count;
 				continue;
 			}
 			const desc::field_schema& field = fields[i];
@@ -335,18 +345,6 @@ namespace {
 		}
 	}
 
-	void normalize_quats(std::vector<scn::timeline_track>& tracks)
-	{
-		for (scn::timeline_track& track : tracks) {
-			if (track.type != scn::timeline_value_type::quat) continue;
-			for (std::size_t i = 0; i + 4 <= track.values.size(); i += 4) {
-				float* q = track.values.data() + i;
-				const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-				if (!std::isfinite(length) || length < 1.0e-6f || length == 1.0f) continue;
-				for (std::size_t k = 0; k < 4; ++k) q[k] /= length;
-			}
-		}
-	}
 }
 
 json::value desc::json_codec<scn::timeline_interp_list>::to_json(const scn::timeline_interp_list& interp)
@@ -408,10 +406,12 @@ std::vector<scn::timeline_problem> scn::timeline_problems(const timeline_desc& t
 		for (std::size_t i = 0; i < timeline.tracks.size(); ++i) {
 			const timeline_track& track = timeline.tracks[i];
 			maybe_problem found = check_track(timeline, i, duration_valid);
-			const auto [first, added] = addresses.try_emplace(std::make_tuple(track.target, track.component, track.path), i);
-			if (!found && !added) {
-				found = problem(std::format("/tracks/{}", i),
-					std::format("the same target, component and path as /tracks/{}: only the first of them plays", first->second));
+			if (!found) {
+				const auto [first, added] = addresses.try_emplace(std::make_tuple(track.target, track.component, track.path), i);
+				if (!added) {
+					found = problem(std::format("/tracks/{}", i),
+						std::format("the same target, component and path as /tracks/{}: only the first of them plays", first->second));
+				}
 			}
 			if (found) out.push_back({ std::move(found->pointer), std::move(found->reason), i, npos, found->refuses_file });
 		}
@@ -453,6 +453,10 @@ void scn::timeline_desc::deserialize(desc::desc_system& desc_system, const json:
 	for (const std::string& pointer : shape.unknown) {
 		res::report_load_warning(res::diagnostic_kind::schema, pointer, "no field of a timeline reads this key: it is ignored, and a save leaves it out");
 	}
+	if (shape.unknown_count > shape.unknown.size()) {
+		res::report_load_warning(res::diagnostic_kind::schema, "", std::format("{} more keys no field of a timeline reads are ignored ({} in all)",
+			shape.unknown_count - shape.unknown.size(), shape.unknown_count));
+	}
 	for (std::size_t i = 0; i < schema.schema->fields.size(); ++i) {
 		const desc::field_schema& field = schema.schema->fields[i];
 		const json::value* value = object.if_contains(std::string_view{ field.key }.substr(1));
@@ -463,7 +467,6 @@ void scn::timeline_desc::deserialize(desc::desc_system& desc_system, const json:
 			throw res::load_error(res::diagnostic_kind::schema, field.key, std::format("'{}': the value does not fit {}", __type, desc::to_string(field.kind)));
 		}
 	}
-	normalize_quats(tracks);
 	// A parent's copy came with its own marks: the check below decides them again for what this file makes of it.
 	for (timeline_track& track : tracks) track.invalid = false;
 	for (timeline_marker& marker : events) marker.invalid = false;
