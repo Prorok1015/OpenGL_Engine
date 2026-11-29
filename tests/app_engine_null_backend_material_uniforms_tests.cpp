@@ -91,7 +91,7 @@ BOOST_AUTO_TEST_CASE(TheAlphaTestFollowsTheMaterialsCutoff_ElseTheDeclaredDefaul
 			rnd::material_shader_state{ shader, false });
 		return variants.resolve(compiled->base);
 	};
-	const auto declared = scene_shader({ { "alpha_cutoff", rnd::param_type::f32, false, { 0.0f }, {}, {} } });
+	const auto declared = scene_shader({ { "alpha_cutoff", rnd::param_type::f32, false, { 0.0f }, {}, {}, {}, true } });
 
 	auto material = std::make_shared<rnd::material_desc>();
 	BOOST_TEST(!has_define(defines_of(material, declared), rnd::k_alpha_test_define));	// the declared 0
