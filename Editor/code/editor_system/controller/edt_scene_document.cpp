@@ -182,7 +182,9 @@ bool edt::scene_document::apply_history(std::string_view what, const std::functi
 		if (m_before_apply) {
 			m_before_apply();
 		}
+		m_index.begin_applied();
 		apply();
+		m_index.end_applied();
 	} catch (const std::exception& e) {
 		recover_from_apply(what, e.what());
 		ok = false;
@@ -238,7 +240,9 @@ void edt::scene_document::finish_apply()
 {
 	touch_descs();
 	refresh_systems_cache();
-	reload_touched();
+	if (!patch_touched()) {
+		reload_touched();
+	}
 }
 
 void edt::scene_document::refresh_systems_cache()

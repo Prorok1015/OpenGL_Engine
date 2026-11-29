@@ -1,4 +1,5 @@
 #include "edt_asset_commands.h"
+#include "edt_agent_confirmations.h"
 #include "edt_forge_types.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/common/engine_assert.h>
@@ -28,6 +29,45 @@ namespace
 	// Lines of one list in a question or an error: the rest is counted.
 	constexpr std::size_t k_listed_places = 12;
 	constexpr std::size_t k_listed_files = 8;
+	// The most paths of one asset.move or asset.delete.
+	constexpr std::size_t k_max_paths = 256;
+	// An agent's delete lists every file it removes in the question a person answers, so it takes at most this many.
+	constexpr std::size_t k_max_agent_delete_files = 256;
+	// Under what the confirmation window shows (agent_confirmations::k_max_detail and k_max_detail_lines), with room for its own lines.
+	constexpr std::size_t k_max_question_bytes = edt::agent_confirmations::k_max_detail - 1024;
+	constexpr std::size_t k_max_question_lines = edt::agent_confirmations::k_max_detail_lines - 16;
+
+	std::size_t files_of(const edt::operation_plan& plan)
+	{
+		std::size_t files = plan.carried.size();
+		for (const edt::plan_item& item : plan.items) files += item.moves.size();
+		return files;
+	}
+
+	// Why an agent may not run this plan although asset_ops would: a delete too big to be shown whole (every file and folder is
+	// listed), or a question longer than a person is shown (agent_confirmations refuses those as unreadable).
+	std::optional<edt::refusal> agent_limit(const edt::operation_plan& plan, bool force)
+	{
+		if (plan.refused) return std::nullopt;
+		const auto refuse = [](std::string reason) {
+			edt::refusal out;
+			out.code = edt::refusal_code::too_many_files;
+			out.reason = std::move(reason);
+			return out;
+		};
+		const std::size_t entries = files_of(plan) + plan.remove_folders.size();
+		if (plan.operation == edt::asset_operation::remove && entries > k_max_agent_delete_files) {
+			return refuse(std::format("an agent deletes at most {} files and folders at once, so that the person sees each of them; this delete "
+				"takes {}: delete them in the asset browser by hand, or in smaller parts", k_max_agent_delete_files, entries));
+		}
+		const std::string question = edt::operation_question(plan, force);
+		const std::size_t lines = 1 + static_cast<std::size_t>(std::ranges::count(question, '\n'));
+		if (question.size() > k_max_question_bytes || lines > k_max_question_lines) {
+			return refuse(std::format("what this operation does takes {} lines ({} bytes) to tell, more than a person is shown ({} lines, {} bytes): "
+				"do it in the asset browser by hand, or in smaller parts", lines, question.size(), k_max_question_lines, k_max_question_bytes));
+		}
+		return std::nullopt;
+	}
 	// The plans a person was asked about and that have not run yet, by caller and ticket.
 	constexpr std::size_t k_max_shown = 32;
 	constexpr auto k_shown_lifetime = cmd::command_registry::confirmation_lifetime;
@@ -89,10 +129,9 @@ namespace
 	// a ticket of it cannot be approved and later spent on what the files have become since.
 	bool plan_runs(const edt::operation_plan& plan, bool force)
 	{
-		if (plan.refused || plan.items.size() != 1) return false;
-		const edt::plan_item& item = plan.items.front();
-		if (item.request.operation != edt::asset_operation::remove) return true;
-		return force || (!item.scan_problem && !item.needs_force);
+		if (plan.refused) return false;
+		if (plan.operation != edt::asset_operation::remove || force) return true;
+		return std::ranges::none_of(plan.items, [](const edt::plan_item& item) { return item.scan_problem || item.needs_force; });
 	}
 
 	void add_part(std::string& out, std::string_view part)
@@ -120,11 +159,25 @@ namespace
 	{
 		std::string text;
 		add_part(text, force ? "force" : "plain");
+		add_part(text, edt::asset_operation_name(plan.operation));
+		const auto add_list = [&](const std::vector<std::string>& list) {
+			add_part(text, std::to_string(list.size()));
+			for (const std::string& entry : list) add_part(text, entry);
+		};
+		add_list(plan.make_folders);
+		add_list(plan.remove_folders);
+		add_part(text, std::to_string(plan.carried.size()));
+		for (const edt::planned_move& move : plan.carried) {
+			add_part(text, move.from);
+			add_part(text, move.to);
+			add_part(text, move.hash);
+		}
 		add_part(text, std::to_string(plan.items.size()));
 		for (const edt::plan_item& item : plan.items) {
 			add_part(text, edt::asset_operation_name(item.request.operation));
 			add_part(text, item.request.asset.view());
 			add_part(text, item.request.to);
+			add_part(text, item.folder);
 			add_part(text, item.target.view());
 			add_part(text, fs_paths::generic_utf8_of(item.root));
 			add_part(text, std::to_string(item.moves.size()));
@@ -191,7 +244,7 @@ namespace
 
 	struct request_args
 	{
-		edt::asset_request request;
+		std::vector<edt::asset_request> requests;
 		bool force = false;
 		std::string error;
 	};
@@ -221,9 +274,16 @@ namespace
 			}
 
 			// A plan that is not one `plan_runs` offers is refused by execute, whatever was asked, so it needs no question behind it.
-			const edt::asset_run run = edt::run_asset_operation(m_sources, args.request, args.force,
+			const edt::asset_run run = edt::run_asset_operation(m_sources, args.requests, args.force,
 				[&](const edt::operation_plan& plan) -> std::optional<edt::asset_run> {
-					if (call.from.kind != cmd::origin_kind::agent || !plan_runs(plan, args.force)) return std::nullopt;
+					if (call.from.kind != cmd::origin_kind::agent) return std::nullopt;
+					if (std::optional<edt::refusal> limit = agent_limit(plan, args.force)) {
+						edt::asset_run stopped;
+						stopped.state = edt::asset_run_state::refused;
+						stopped.refused = std::move(limit);
+						return stopped;
+					}
+					if (!plan_runs(plan, args.force)) return std::nullopt;
 					return check_shown(call, plan, args.force);
 				});
 			switch (run.state) {
@@ -257,7 +317,11 @@ namespace
 				break;
 			}
 			const edt::operation_report& report = run.report;
-			const std::string target = report.moved.empty() ? std::string(args.request.asset.view())
+			// What was asked as the journal holds it: duplicates and a file inside a requested folder counted once, a name normalized.
+			const edt::requested_assets& asked = report.journal.requested;
+			const std::string target = asked.count > 1 ? std::format("{} items", asked.count)
+				: asked.count == 1 && asked.folder ? std::string(res::tag::make(asked.first).view())
+				: report.moved.empty() ? std::string(asked.count == 1 ? res::tag::make(asked.first).view() : args.requests.front().asset.view())
 				: report.moved.front().to.starts_with("cache://") ? report.moved.front().from : std::format("{} -> {}", report.moved.front().from, report.moved.front().to);
 			egLOG_INFO("agent", "asset.{} {} by {}", edt::asset_operation_name(operation), target, who(call.from));
 			if (m_sources.events && call.from.kind == cmd::origin_kind::agent) {
@@ -280,7 +344,12 @@ namespace
 			if (!operations) return refused_text("no project is open");
 			const request_args args = parse(operation, call);
 			if (!args.error.empty()) return refused_text(args.error);
-			const edt::operation_plan plan = operations->plan(std::span<const edt::asset_request>(&args.request, 1));
+			const edt::operation_plan plan = operations->plan(args.requests);
+			if (call.from.kind == cmd::origin_kind::agent) {
+				if (const std::optional<edt::refusal> limit = agent_limit(plan, args.force)) {
+					return refused_text(std::format("[{}] {}", edt::refusal_code_name(limit->code), limit->reason));
+				}
+			}
 			// Only a plan that can run is remembered: the ticket of a question that says "will be refused" has nothing to spend.
 			if (call.from.kind == cmd::origin_kind::agent && plan_runs(plan, args.force)) {
 				remember(key_of(call.from), call.confirmation, plan_fingerprint(plan, args.force));
@@ -370,42 +439,71 @@ namespace
 			return out;
 		}
 
+		// One res:// tag of `path` or of an entry of `paths`, or why it is none.
+		static std::optional<res::tag> tag_of(const json::value& value, std::string_view name, std::string& error)
+		{
+			if (!value.is_string()) {
+				error = std::format("`{}` is the asset's res:// path", name);
+				return std::nullopt;
+			}
+			const std::string_view text(value.as_string().data(), value.as_string().size());
+			if (text.empty() || !plain_text(text)) {
+				error = std::format("`{}` is a res:// path of at most 512 characters, without control characters or backslashes", name);
+				return std::nullopt;
+			}
+			res::tag tag = text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
+			if (tag.protocol() != res::tag::default_protocol()) {
+				error = std::format("only res:// assets are changed, not '{}'", tag.view());
+				return std::nullopt;
+			}
+			return tag;
+		}
+
 		static request_args parse(edt::asset_operation operation, const cmd::call& call)
 		{
 			request_args out;
-			out.request.operation = operation;
 			const json::object& args = call.args.as_object();
 			const json::value* path = args.if_contains("path");
-			if (!path || !path->is_string()) {
-				out.error = "`path` is the asset's res:// path";
+			const json::value* paths = operation == edt::asset_operation::rename ? nullptr : args.if_contains("paths");
+			if (path && paths) {
+				out.error = "give `path` or `paths`, not both";
 				return out;
 			}
-			const std::string_view text(path->as_string().data(), path->as_string().size());
-			if (text.empty() || !plain_text(text)) {
-				out.error = "`path` is a res:// path of at most 512 characters, without control characters or backslashes";
-				return out;
-			}
-			const res::tag tag = text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
-			if (tag.protocol() != res::tag::default_protocol()) {
-				out.error = std::format("only res:// assets are changed, not '{}'", tag.view());
-				return out;
-			}
-			out.request.asset = tag;
-			if (operation != edt::asset_operation::remove) {
-				const json::value* to = args.if_contains("to");
-				if (!to || !to->is_string()) {
-					out.error = operation == edt::asset_operation::rename ? "`to` is the new file name" : "`to` is the folder below res://";
+			std::vector<res::tag> tags;
+			if (paths) {
+				if (!paths->is_array() || paths->as_array().empty() || paths->as_array().size() > k_max_paths) {
+					out.error = std::format("`paths` is a list of 1 to {} res:// paths", k_max_paths);
 					return out;
 				}
-				const std::string_view target(to->as_string().data(), to->as_string().size());
-				if (!plain_text(target)) {
+				for (const json::value& entry : paths->as_array()) {
+					std::optional<res::tag> tag = tag_of(entry, "paths", out.error);
+					if (!tag) return out;
+					tags.push_back(std::move(*tag));
+				}
+			} else {
+				std::optional<res::tag> tag = path ? tag_of(*path, "path", out.error) : std::nullopt;
+				if (!path) out.error = operation == edt::asset_operation::rename ? "`path` is the res:// path of the file or folder"
+					: "`path` or `paths` names the files and folders";
+				if (!tag) return out;
+				tags.push_back(std::move(*tag));
+			}
+			std::string to;
+			if (operation != edt::asset_operation::remove) {
+				const json::value* target = args.if_contains("to");
+				if (!target || !target->is_string()) {
+					out.error = operation == edt::asset_operation::rename ? "`to` is the new name" : "`to` is the folder below res://";
+					return out;
+				}
+				const std::string_view text(target->as_string().data(), target->as_string().size());
+				if (!plain_text(text)) {
 					out.error = "`to` is at most 512 characters, without control characters or backslashes";
 					return out;
 				}
-				out.request.to = std::string(target);
+				to = std::string(text);
 			} else if (const json::value* force = args.if_contains("force"); force && force->is_bool()) {
 				out.force = force->as_bool();
 			}
+			for (res::tag& tag : tags) out.requests.push_back(edt::asset_request{ operation, std::move(tag), to });
 			return out;
 		}
 
@@ -416,10 +514,15 @@ namespace
 
 edt::asset_run edt::run_asset_operation(const asset_command_sources& sources, const asset_request& request, bool force, const asset_plan_check& before_execute)
 {
+	return run_asset_operation(sources, std::span<const asset_request>(&request, 1), force, before_execute);
+}
+
+edt::asset_run edt::run_asset_operation(const asset_command_sources& sources, std::span<const asset_request> requests, bool force, const asset_plan_check& before_execute)
+{
 	const asset_ops* operations = nullptr;
 	if (std::optional<asset_run> gate = open_gate(sources, operations)) return std::move(*gate);
 	asset_run out;
-	const operation_plan plan = operations->plan(std::span<const asset_request>(&request, 1));
+	const operation_plan plan = operations->plan(requests);
 	if (plan.refused) {
 		out.state = asset_run_state::refused;
 		out.refused = plan.refused;
@@ -521,9 +624,121 @@ json::value edt::operation_report_json(const operation_report& report)
 	for (const std::string& warning : report.warnings) warnings.push_back(json::string(warning));
 	json::array broken;
 	for (const asset_usage& usage : report.broken_references) broken.push_back(usage_json(usage));
+	const auto strings = [](const std::vector<std::string>& list) {
+		json::array out;
+		for (const std::string& entry : list) out.push_back(json::string(entry));
+		return out;
+	};
 	return json::object{ { "operation", report.operation_id }, { "action", std::string(asset_operation_name(report.journal.operation)) },
 		{ "moved", std::move(moved) }, { "rewritten", std::move(rewritten) }, { "could_not_rewrite", std::move(could_not) },
-		{ "warnings", std::move(warnings) }, { "broken_references", std::move(broken) } };
+		{ "warnings", std::move(warnings) }, { "broken_references", std::move(broken) }, { "folders_created", strings(report.folders_created) },
+		{ "folders_removed", strings(report.folders_removed) }, { "folders_kept", strings(report.folders_kept) } };
+}
+
+namespace
+{
+	// The question about a folder or several requests: what goes where in short, with the lists capped.
+	std::string group_question(const edt::operation_plan& plan, bool force)
+	{
+		const auto refused_text = [](std::string_view why) {
+			return "This request will be refused: " + edt::forge::escaped_text(why, 1024);
+		};
+		const bool removing = plan.operation == edt::asset_operation::remove;
+		std::size_t files = plan.carried.size();
+		std::size_t referrers = 0;
+		std::vector<edt::asset_usage> places;
+		std::vector<const edt::planned_rewrite*> rewrites;
+		std::vector<const edt::rewrite_failure*> could_not;
+		std::vector<edt::asset_usage> broken;
+		std::vector<std::string> warnings;
+		const edt::plan_item* scan_problem = nullptr;
+		bool needs_force = false;
+		for (const edt::plan_item& item : plan.items) {
+			files += item.moves.size();
+			referrers += item.referrers.size();
+			places.insert(places.end(), item.referrers.begin(), item.referrers.end());
+			for (const edt::planned_rewrite& rewrite : item.rewrites) rewrites.push_back(&rewrite);
+			for (const edt::rewrite_failure& failure : item.could_not_rewrite) could_not.push_back(&failure);
+			broken.insert(broken.end(), item.broken_references.begin(), item.broken_references.end());
+			warnings.insert(warnings.end(), item.warnings.begin(), item.warnings.end());
+			if (item.scan_problem && !scan_problem) scan_problem = &item;
+			needs_force = needs_force || item.needs_force;
+		}
+		if (removing && !force) {
+			if (scan_problem) return refused_text(std::format("[{}] {}", edt::refusal_code_name(scan_problem->scan_problem->code), scan_problem->scan_problem->reason));
+			if (needs_force) {
+				return refused_text(std::format("{} place(s) refer to what would be deleted (a delete over them is a separate question: `force`)", referrers))
+					+ place_lines(places, k_listed_places);
+			}
+		}
+
+		const std::size_t folders = std::max(plan.make_folders.size(), plan.remove_folders.size());
+		const char* verb = removing ? "Delete" : plan.operation == edt::asset_operation::rename ? "Rename" : "Move";
+		std::string text = std::format("{} {} asset(s) and {} file(s) that go with them", verb, plan.items.size(), files);
+		if (folders > 0) text += std::format(", in {} folder(s)", folders);
+		text += removing ? ".\nThe files go to the editor's journal folder and come back with Edit > Undo Asset Action." : ":";
+		std::vector<std::string> lines;
+		for (const edt::plan_item& item : plan.items) {
+			if (!removing) {
+				lines.push_back(std::format("{} -> {}", item.request.asset.view(), item.target.view()));
+				continue;
+			}
+			// A delete names every file it removes: a person confirms each of them (an agent's delete is held to k_max_agent_delete_files).
+			for (const edt::planned_move& move : item.moves) lines.push_back(std::string(res::tag::make(move.from).view()));
+		}
+		const std::size_t shown = removing ? lines.size() : std::min(lines.size(), k_listed_places);
+		for (std::size_t i = 0; i < shown; ++i) text += "\n  " + edt::forge::escaped_text(lines[i], 512);
+		if (lines.size() > shown) text += std::format("\n  ... and {} more", lines.size() - shown);
+		if (!plan.carried.empty()) {
+			text += std::format("\n\n{} file(s) that are no assets (hidden, temporary, a .resource of nothing) go along as they are:", plan.carried.size());
+			for (std::size_t i = 0; i < plan.carried.size() && i < k_listed_places; ++i) {
+				text += "\n  " + edt::forge::escaped_text(res::tag::make(plan.carried[i].from).view(), 256);
+			}
+			if (plan.carried.size() > k_listed_places) text += std::format("\n  ... and {} more", plan.carried.size() - k_listed_places);
+		}
+		// A delete names every folder it removes too.
+		const auto folder_lines = [&](std::string_view heading, const std::vector<std::string>& list) {
+			if (list.empty()) return;
+			text += std::format("\n\n{} ({}):", heading, list.size());
+			const std::size_t listed = removing ? list.size() : std::min(list.size(), k_listed_files);
+			for (std::size_t i = 0; i < listed; ++i) text += "\n  " + edt::forge::escaped_text(res::tag::make(list[i]).view(), 256);
+			if (list.size() > listed) text += std::format("\n  ... and {} more", list.size() - listed);
+		};
+		folder_lines("Folders made", plan.make_folders);
+		folder_lines("Folders removed once empty", plan.remove_folders);
+		if (!rewrites.empty()) {
+			std::size_t pointers = 0;
+			for (const edt::planned_rewrite* rewrite : rewrites) pointers += rewrite->pointers.size();
+			text += std::format("\n\n{} reference(s) in {} file(s) are rewritten:", pointers, rewrites.size());
+			for (std::size_t i = 0; i < rewrites.size() && i < k_listed_files; ++i) {
+				text += std::format("\n  {}  ({})", edt::forge::escaped_text(rewrites[i]->file, 256), rewrites[i]->pointers.size());
+			}
+			if (rewrites.size() > k_listed_files) text += std::format("\n  ... and {} more file(s)", rewrites.size() - k_listed_files);
+		}
+		if (!could_not.empty()) {
+			text += std::format("\n\n{} file(s) cannot be rewritten and keep the old path:", could_not.size());
+			for (std::size_t i = 0; i < could_not.size() && i < k_listed_files; ++i) {
+				text += std::format("\n  {}  ({})", edt::forge::escaped_text(could_not[i]->file, 256), edt::forge::escaped_text(could_not[i]->reason, 256));
+			}
+			if (could_not.size() > k_listed_files) text += std::format("\n  ... and {} more file(s)", could_not.size() - k_listed_files);
+		}
+		if (!broken.empty()) {
+			text += std::format("\n\n{} reference(s) written as a path only stay and will not find their asset:", broken.size());
+			text += place_lines(broken, k_listed_places);
+		}
+		if (removing && force) {
+			if (needs_force) {
+				text += std::format("\n\nFORCE: {} place(s) still refer to what is deleted and will be broken (they are left as they are, and Problems shows them):", referrers);
+				text += place_lines(places, k_listed_places);
+			} else {
+				text += "\n\nForce was asked, but nothing refers to what is deleted.";
+			}
+			if (scan_problem) text += "\n\nWho refers to it is not fully known: " + edt::forge::escaped_text(scan_problem->scan_problem->reason, 512);
+		}
+		for (std::size_t i = 0; i < warnings.size() && i < k_listed_places; ++i) text += "\n" + edt::forge::escaped_text(warnings[i], 512);
+		if (warnings.size() > k_listed_places) text += std::format("\n... and {} more warning(s)", warnings.size() - k_listed_places);
+		return text;
+	}
 }
 
 std::string edt::operation_question(const operation_plan& plan, bool force)
@@ -536,7 +751,9 @@ std::string edt::operation_question(const operation_plan& plan, bool force)
 		if (!plan.refused->referrers.empty()) text += place_lines(plan.refused->referrers, k_listed_places);
 		return text;
 	}
-	if (plan.items.size() != 1) return refused_text("one asset at a time");
+	const bool one_file = plan.items.size() == 1 && plan.items.front().folder.empty() && plan.carried.empty() && plan.make_folders.empty()
+		&& plan.remove_folders.empty();
+	if (!one_file) return group_question(plan, force);
 	const plan_item& item = plan.items.front();
 	const std::string shown = forge::escaped_text(item.request.asset.view(), 256);
 
@@ -616,6 +833,9 @@ std::vector<edt::registration> edt::register_asset_commands(cmd::command_registr
 				"items": { "type": "object", "properties": { "file": { "type": "string" }, "code": { "type": "string" }, "reason": { "type": "string" } }, "required": ["file", "code", "reason"] }
 			},
 			"warnings": { "type": "array", "items": { "type": "string" } },
+			"folders_created": { "type": "array", "description": "the folders the operation made (res:// tags)", "items": { "type": "string" } },
+			"folders_removed": { "type": "array", "description": "the folders removed once the operation emptied them (res:// tags)", "items": { "type": "string" } },
+			"folders_kept": { "type": "array", "description": "the folders left because something was still in them, a warning says what (res:// tags)", "items": { "type": "string" } },
 			"broken_references": {
 				"type": "array",
 				"description": "places that still name the old path and will not find the asset: path-only references that could not be rewritten, or what a forced delete left",
@@ -626,7 +846,7 @@ std::vector<edt::registration> edt::register_asset_commands(cmd::command_registr
 				}
 			}
 		},
-		"required": ["operation", "action", "moved", "rewritten", "could_not_rewrite", "warnings", "broken_references"]
+		"required": ["operation", "action", "moved", "rewritten", "could_not_rewrite", "warnings", "broken_references", "folders_created", "folders_removed", "folders_kept"]
 	})json";
 
 	const auto add = [&](std::string id, std::string summary, std::string_view args, asset_operation operation, bool destructive) {
@@ -647,28 +867,30 @@ std::vector<edt::registration> edt::register_asset_commands(cmd::command_registr
 		if (registration added = commands.add(std::move(desc)); added.active()) out.push_back(std::move(added));
 	};
 
-	add("asset.rename", "Rename one asset of the project's res/ folder (a person is asked each time: an `allow` of the project's or the personal policy file is still a question; only the --agent-policy answer of a headless run says yes in advance). Its .resource (and for a desc its binary file) go with it; "
+	add("asset.rename", "Rename one asset or one folder of the project's res/ folder (a folder takes every asset in it along, and its files that are no assets go as they are; a person is asked each time: an `allow` of the project's or the personal policy file is still a question; only the --agent-policy answer of a headless run says yes in advance). Its .resource (and for a desc its binary file) go with it; "
 			"references that name it by guid stay, references by path are rewritten in the files that hold them. The answer is a report: what moved, "
 			"which files were rewritten, what could not be, and an `operation` id. Refused with `busy` while the asset database reads the files or "
 			"a file that refers to the asset is open with unsaved changes; `unrewritable_references` (`failed`, nothing was changed) lists the referrers that cannot be rewritten (a lower layer's file, a guid that is another asset's, a file not laid out as the editor writes it) in the value's `unrewritable`; the refusal's value has a machine `code`",
 		R"json({"type":"object","properties":{
-			"path":{"type":"string","minLength":1,"description":"the asset, res://materials/a.mat.desc or materials/a.mat.desc"},
-			"to":{"type":"string","minLength":1,"description":"the new file name, without a folder"}},
+			"path":{"type":"string","minLength":1,"description":"the asset or folder, res://materials/a.mat.desc or materials/a.mat.desc"},
+			"to":{"type":"string","minLength":1,"description":"the new file or folder name, without a folder"}},
 			"required":["path","to"],"additionalProperties":false})json",
 		asset_operation::rename, false);
-	add("asset.move", "Move one asset of the project's res/ folder into another folder of it (a person is asked each time: an `allow` of a policy file is still a question, as for asset.rename); the references follow as in asset.rename",
+	add("asset.move", "Move assets and folders of the project's res/ folder into another folder of it as one operation with one undo; `path` names one, `paths` up to 256; a folder goes with everything in it and is removed where it was once empty (a person is asked each time: an `allow` of a policy file is still a question, as for asset.rename); the references follow as in asset.rename",
 		R"json({"type":"object","properties":{
-			"path":{"type":"string","minLength":1,"description":"the asset, res://materials/a.mat.desc or materials/a.mat.desc"},
+			"path":{"type":"string","minLength":1,"description":"the asset or folder, res://materials/a.mat.desc or materials/a.mat.desc"},
+			"paths":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"string","minLength":1},"description":"several assets and folders, instead of `path`"},
 			"to":{"type":"string","description":"the folder below res:// that exists in the project's own folder; an empty string is the root"}},
-			"required":["path","to"],"additionalProperties":false})json",
+			"required":["to"],"oneOf":[{"required":["path"]},{"required":["paths"]}],"additionalProperties":false})json",
 		asset_operation::move, false);
-	add("asset.delete", "Delete one asset of the project's res/ folder (a person is asked each time, always: a policy `allow` does not lift it, the call is then denied); its files go to the editor's journal folder and a person "
+	add("asset.delete", "Delete assets and folders of the project's res/ folder as one operation with one undo (`path` names one, `paths` up to 256; a folder that holds files which are no assets is refused) (a person is asked each time, always: a policy `allow` does not lift it, the call is then denied); its files go to the editor's journal folder and a person "
 			"can put them back with Edit > Undo Asset Action. Refused with `needs_input` and the list of the places that refer to it unless `force` is true; "
 			"`force` leaves those references broken, and a person confirms that apart, being shown them",
 		R"json({"type":"object","properties":{
-			"path":{"type":"string","minLength":1,"description":"the asset, res://materials/a.mat.desc or materials/a.mat.desc"},
+			"path":{"type":"string","minLength":1,"description":"the asset or folder, res://materials/a.mat.desc or materials/a.mat.desc"},
+			"paths":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"string","minLength":1},"description":"several assets and folders, instead of `path`"},
 			"force":{"type":"boolean","description":"delete although other files refer to it: they stay as they are and break; a person confirms it with the list of what breaks"}},
-			"required":["path"],"additionalProperties":false})json",
+			"oneOf":[{"required":["path"]},{"required":["paths"]}],"additionalProperties":false})json",
 		asset_operation::remove, true);
 	return out;
 }

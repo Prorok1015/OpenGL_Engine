@@ -146,4 +146,27 @@ BOOST_AUTO_TEST_CASE(IntegerSchema_AcceptsExactlyWhatIntegerOfReads)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(ItemCountsPropertyCountsAndOneOf_AreChecked)
+{
+	const boost::json::value paths = json_of(R"({"type":"object","properties":{
+		"path":{"type":"string"},"paths":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string"}},"force":{"type":"boolean"}},
+		"oneOf":[{"required":["path"]},{"required":["paths"]}],"maxProperties":2,"additionalProperties":false})");
+	BOOST_REQUIRE(!cmd::json_schema::check_schema(paths));
+	BOOST_CHECK(!cmd::json_schema::validate(paths, json_of(R"({"path":"a"})")));
+	BOOST_CHECK(!cmd::json_schema::validate(paths, json_of(R"({"paths":["a","b"],"force":true})")));
+	BOOST_CHECK(cmd::json_schema::validate(paths, json_of(R"({"force":true})")).has_value());
+	BOOST_CHECK(cmd::json_schema::validate(paths, json_of(R"({"path":"a","paths":["b"]})")).has_value());
+	BOOST_CHECK(cmd::json_schema::validate(paths, json_of(R"({"paths":[]})")).has_value());
+	BOOST_CHECK(cmd::json_schema::validate(paths, json_of(R"({"paths":["a","b","c"]})")).has_value());
+	BOOST_CHECK(cmd::json_schema::validate(paths, json_of(R"({"path":"a","force":true,"paths":["b"]})")).has_value());
+
+	for (const char* text : { R"({"type":"string","minItems":1})", R"({"type":"array","maxItems":-1})", R"({"type":"array","minItems":"1"})",
+		R"({"type":"array","maxProperties":1})", R"({"type":"object","properties":{"a":{}},"oneOf":[]})",
+		R"({"type":"object","properties":{"a":{}},"oneOf":[{"required":["b"]}]})",
+		R"({"type":"object","properties":{"a":{}},"oneOf":[{"required":["a"],"type":"object"}]})",
+		R"({"type":"object","oneOf":[{"required":["a"]}]})" }) {
+		BOOST_TEST(cmd::json_schema::check_schema(json_of(text)).has_value(), text);
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()

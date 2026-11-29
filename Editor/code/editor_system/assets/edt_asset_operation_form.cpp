@@ -1,5 +1,6 @@
 #include "edt_asset_operation_form.h"
 #include "edt_forge_types.h"
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <set>
@@ -36,12 +37,37 @@ namespace
 		if (pointers.size() > k_listed_pointers) out.push_back(std::format("      ... and {} more", pointers.size() - k_listed_pointers));
 	}
 
-	void add_failures(std::vector<std::string>& out, const std::vector<edt::rewrite_failure>& failures)
+	void add_failures(std::vector<std::string>& out, const std::vector<edt::rewrite_failure>& failures, std::size_t limit = k_listed_files)
 	{
-		for (std::size_t i = 0; i < failures.size() && i < k_listed_files; ++i) {
+		for (std::size_t i = 0; i < failures.size() && i < limit; ++i) {
 			out.push_back(std::format("  {}  ({})", shown(failures[i].file), shown(failures[i].reason)));
 		}
-		if (failures.size() > k_listed_files) out.push_back(std::format("  ... and {} more file(s)", failures.size() - k_listed_files));
+		if (failures.size() > limit) out.push_back(std::format("  ... and {} more file(s)", failures.size() - limit));
+	}
+
+	std::string tag_text(std::string_view relative)
+	{
+		return shown(res::tag::make(relative).view());
+	}
+
+	const char* verb_of(edt::asset_operation operation)
+	{
+		switch (operation) {
+		case edt::asset_operation::rename: return "Rename";
+		case edt::asset_operation::move: return "Move";
+		case edt::asset_operation::remove: return "Delete";
+		}
+		return "Change";
+	}
+
+	// Where a requested file or folder goes, from the input alone (the plan names each file's target).
+	std::string requested_target(edt::asset_operation operation, const std::string& relative, const std::string& input)
+	{
+		const std::size_t slash = relative.find_last_of('/');
+		const std::string parent = slash == std::string::npos ? std::string{} : relative.substr(0, slash);
+		const std::string name = slash == std::string::npos ? relative : relative.substr(slash + 1);
+		if (operation == edt::asset_operation::rename) return parent.empty() ? input : parent + "/" + input;
+		return input.empty() ? name : input + "/" + name;
 	}
 
 	const char* sentence_of(edt::refusal_code code)
@@ -128,14 +154,20 @@ edt::asset_operation_form::asset_operation_form(asset_operation_ports ports)
 
 void edt::asset_operation_form::open(asset_operation what, const res::tag& asset)
 {
+	open(what, std::vector<res::tag>{ asset });
+}
+
+void edt::asset_operation_form::open(asset_operation what, std::vector<res::tag> assets)
+{
 	m_operation = what;
-	m_asset = asset;
+	m_assets = std::move(assets);
 	m_error.clear();
 	m_run = asset_run{};
+	m_report.clear();
 	m_undone = false;
 	m_undo_dropped = false;
 	m_undo_error.clear();
-	const std::string relative = relative_of(asset);
+	const std::string relative = m_assets.empty() ? std::string{} : relative_of(m_assets.front());
 	const std::size_t slash = relative.find_last_of('/');
 	if (what == asset_operation::rename) {
 		m_input = slash == std::string::npos ? relative : relative.substr(slash + 1);
@@ -148,10 +180,18 @@ void edt::asset_operation_form::open(asset_operation what, const res::tag& asset
 	replan();
 }
 
+const res::tag& edt::asset_operation_form::asset() const
+{
+	static const res::tag none;
+	return m_assets.empty() ? none : m_assets.front();
+}
+
 void edt::asset_operation_form::close()
 {
 	m_stage = stage::closed;
-	m_item.reset();
+	m_plan.reset();
+	m_preview.clear();
+	m_report.clear();
 	m_refused.reset();
 	m_run = asset_run{};
 }
@@ -185,35 +225,45 @@ bool edt::asset_operation_form::take_disk_changed()
 
 std::string edt::asset_operation_form::asset_text() const
 {
-	return shown(m_asset.view());
+	if (m_assets.size() == 1) return shown(m_assets.front().view());
+	return std::format("{} items", m_assets.size());
 }
 
 void edt::asset_operation_form::replan()
 {
 	m_pending = false;
-	m_item.reset();
+	m_plan.reset();
+	m_preview.clear();
 	m_refused.reset();
 	if (!m_ports.plan) {
 		m_refused = refusal{ refusal_code::no_database, "no project is open", {}, {}, {}, {} };
 		return;
 	}
-	const asset_request asked = request();
+	if (m_operation == asset_operation::rename && m_assets.size() != 1) {
+		m_refused = refusal{ refusal_code::bad_name, "a rename takes exactly one file or folder", {}, {}, {}, {} };
+		return;
+	}
+	const std::vector<asset_request> asked = requests();
 	operation_plan plan = m_ports.plan(asked);
 	if (plan.refused) {
 		m_refused = std::move(plan.refused);
-	} else if (plan.items.size() != 1) {
-		m_refused = refusal{ refusal_code::one_asset_only, "one asset at a time", {}, {}, {}, {} };
 	} else {
-		m_item = std::move(plan.items.front());
+		m_plan = std::move(plan);
+		make_preview();
 	}
 }
 
-edt::asset_request edt::asset_operation_form::request() const
+std::vector<edt::asset_request> edt::asset_operation_form::requests() const
 {
-	asset_request out;
-	out.operation = m_operation;
-	out.asset = m_asset;
-	if (m_operation != asset_operation::remove) out.to = m_input;
+	std::vector<asset_request> out;
+	out.reserve(m_assets.size());
+	for (const res::tag& asset : m_assets) {
+		asset_request request;
+		request.operation = m_operation;
+		request.asset = asset;
+		if (m_operation != asset_operation::remove) request.to = m_input;
+		out.push_back(std::move(request));
+	}
 	return out;
 }
 
@@ -222,64 +272,137 @@ std::string edt::asset_operation_form::refusal_text() const
 	return m_refused ? refusal_message(*m_refused) : std::string{};
 }
 
-std::vector<std::string> edt::asset_operation_form::preview_lines() const
+void edt::asset_operation_form::make_preview()
 {
-	std::vector<std::string> out;
-	if (!m_item) return out;
-	const plan_item& item = *m_item;
-	const std::string source = shown(m_asset.view());
-	if (m_operation == asset_operation::remove) {
-		out.push_back("Delete " + source);
-		out.push_back(std::format("{} file(s) go to the editor's journal folder; Edit > Undo Asset Action brings them back:", item.moves.size()));
-		for (const planned_move& move : item.moves) out.push_back("  " + shown(res::tag::make(move.from).view()));
-		if (!item.referrers.empty()) {
-			out.push_back(std::format("{} place(s) refer to it:", item.referrers.size()));
-			add_places(out, item.referrers, k_listed_places);
+	std::vector<std::string>& out = m_preview;
+	out.clear();
+	if (!m_plan) return;
+	const operation_plan& plan = *m_plan;
+	const bool removing = m_operation == asset_operation::remove;
+	const bool one_file = m_assets.size() == 1 && plan.items.size() == 1 && plan.items.front().folder.empty() && plan.carried.empty()
+		&& plan.make_folders.empty() && plan.remove_folders.empty();
+	if (one_file) {
+		const plan_item& item = plan.items.front();
+		const std::string source = shown(m_assets.front().view());
+		if (removing) {
+			out.push_back("Delete " + source);
+			out.push_back(std::format("{} file(s) go to the editor's journal folder; Edit > Undo Asset Action brings them back:", item.moves.size()));
+			for (const planned_move& move : item.moves) out.push_back("  " + tag_text(move.from));
+			if (!item.referrers.empty()) {
+				out.push_back(std::format("{} place(s) refer to it:", item.referrers.size()));
+				add_places(out, item.referrers, k_listed_places);
+			}
+			if (item.scan_problem) out.push_back(shown(item.scan_problem->reason));
+			for (const std::string& warning : item.warnings) out.push_back(shown(warning));
+			return;
 		}
+		out.push_back(std::format("{} {}  ->  {}", verb_of(m_operation), source, shown(item.target.view())));
+		out.push_back(std::format("{} file(s) move together:", item.moves.size()));
+		for (const planned_move& move : item.moves) out.push_back(std::format("  {}  ->  {}", tag_text(move.from), tag_text(move.to)));
+		if (!item.rewrites.empty()) {
+			std::size_t places = 0;
+			for (const planned_rewrite& rewrite : item.rewrites) places += rewrite.pointers.size();
+			out.push_back(std::format("{} reference(s) in {} file(s) are rewritten:", places, item.rewrites.size()));
+			for (std::size_t i = 0; i < item.rewrites.size() && i < k_listed_files; ++i) {
+				out.push_back(std::format("  {}  ({})", shown(item.rewrites[i].file), item.rewrites[i].pointers.size()));
+				add_pointers(out, item.rewrites[i].pointers);
+			}
+			if (item.rewrites.size() > k_listed_files) out.push_back(std::format("  ... and {} more file(s)", item.rewrites.size() - k_listed_files));
+		}
+		if (!item.could_not_rewrite.empty()) {
+			out.push_back(std::format("{} file(s) cannot be rewritten and keep the old path:", item.could_not_rewrite.size()));
+			add_failures(out, item.could_not_rewrite);
+		}
+		if (!item.broken_references.empty()) {
+			out.push_back(std::format("{} reference(s) written as a path only stay and will not find the asset:", item.broken_references.size()));
+			add_places(out, item.broken_references, k_listed_places);
+		}
+		for (const std::string& warning : item.warnings) out.push_back(shown(warning));
+		return;
+	}
+
+	std::size_t moved = 0;
+	std::vector<asset_usage> referrers;
+	std::vector<const planned_rewrite*> rewrites;
+	std::vector<rewrite_failure> could_not;
+	std::vector<asset_usage> broken;
+	for (const plan_item& item : plan.items) {
+		moved += item.moves.size();
+		referrers.insert(referrers.end(), item.referrers.begin(), item.referrers.end());
+		for (const planned_rewrite& rewrite : item.rewrites) rewrites.push_back(&rewrite);
+		could_not.insert(could_not.end(), item.could_not_rewrite.begin(), item.could_not_rewrite.end());
+		broken.insert(broken.end(), item.broken_references.begin(), item.broken_references.end());
+	}
+	const std::size_t folders = std::max(plan.make_folders.size(), plan.remove_folders.size());
+	out.push_back(std::format("{} {} asset(s): {} file(s), {} folder(s)", verb_of(m_operation), m_assets.size(), moved + plan.carried.size(), folders));
+	if (!removing) {
+		for (const res::tag& asset : m_assets) {
+			out.push_back(std::format("  {}  ->  {}", shown(asset.view()), tag_text(requested_target(m_operation, relative_of(asset), m_input))));
+		}
+	}
+	if (removing) {
+		out.push_back(std::format("{} file(s) go to the editor's journal folder; Edit > Undo Asset Action brings them back:", moved));
+		for (const plan_item& item : plan.items) {
+			for (const planned_move& move : item.moves) out.push_back("  " + tag_text(move.from));
+		}
+	} else {
+		out.push_back(std::format("{} file(s) move:", moved));
+		for (const plan_item& item : plan.items) {
+			for (const planned_move& move : item.moves) out.push_back(std::format("  {}  ->  {}", tag_text(move.from), tag_text(move.to)));
+		}
+	}
+	if (!plan.carried.empty()) {
+		out.push_back(std::format("{} file(s) that are no assets (hidden, temporary, a .resource of nothing) go along as they are:", plan.carried.size()));
+		for (const planned_move& move : plan.carried) out.push_back(std::format("  {}  ->  {}", tag_text(move.from), tag_text(move.to)));
+	}
+	const auto folder_lines = [&](std::string_view heading, const std::vector<std::string>& list) {
+		if (list.empty()) return;
+		out.push_back(std::format("{} ({}):", heading, list.size()));
+		for (const std::string& folder : list) out.push_back("  " + tag_text(folder));
+	};
+	folder_lines("Folders made", plan.make_folders);
+	folder_lines("Folders removed once empty", plan.remove_folders);
+	if (!referrers.empty()) {
+		out.push_back(std::format("{} place(s) refer to what is {}:", referrers.size(), removing ? "deleted" : "moved"));
+		add_places(out, referrers, referrers.size());
+	}
+	if (!rewrites.empty()) {
+		std::size_t places = 0;
+		for (const planned_rewrite* rewrite : rewrites) places += rewrite->pointers.size();
+		out.push_back(std::format("{} reference(s) in {} file(s) are rewritten:", places, rewrites.size()));
+		for (const planned_rewrite* rewrite : rewrites) {
+			out.push_back(std::format("  {}  ({})", shown(rewrite->file), rewrite->pointers.size()));
+			add_pointers(out, rewrite->pointers);
+		}
+	}
+	if (!could_not.empty()) {
+		out.push_back(std::format("{} file(s) cannot be rewritten and keep the old path:", could_not.size()));
+		add_failures(out, could_not, could_not.size());
+	}
+	if (!broken.empty()) {
+		out.push_back(std::format("{} reference(s) written as a path only stay and will not find the asset:", broken.size()));
+		add_places(out, broken, broken.size());
+	}
+	for (const plan_item& item : plan.items) {
 		if (item.scan_problem) out.push_back(shown(item.scan_problem->reason));
 		for (const std::string& warning : item.warnings) out.push_back(shown(warning));
-		return out;
 	}
-	out.push_back(std::format("{} {}  ->  {}", m_operation == asset_operation::rename ? "Rename" : "Move", source, shown(item.target.view())));
-	out.push_back(std::format("{} file(s) move together:", item.moves.size()));
-	for (const planned_move& move : item.moves) {
-		out.push_back(std::format("  {}  ->  {}", shown(res::tag::make(move.from).view()), shown(res::tag::make(move.to).view())));
-	}
-	if (!item.rewrites.empty()) {
-		std::size_t places = 0;
-		for (const planned_rewrite& rewrite : item.rewrites) places += rewrite.pointers.size();
-		out.push_back(std::format("{} reference(s) in {} file(s) are rewritten:", places, item.rewrites.size()));
-		for (std::size_t i = 0; i < item.rewrites.size() && i < k_listed_files; ++i) {
-			out.push_back(std::format("  {}  ({})", shown(item.rewrites[i].file), item.rewrites[i].pointers.size()));
-			add_pointers(out, item.rewrites[i].pointers);
-		}
-		if (item.rewrites.size() > k_listed_files) out.push_back(std::format("  ... and {} more file(s)", item.rewrites.size() - k_listed_files));
-	}
-	if (!item.could_not_rewrite.empty()) {
-		out.push_back(std::format("{} file(s) cannot be rewritten and keep the old path:", item.could_not_rewrite.size()));
-		add_failures(out, item.could_not_rewrite);
-	}
-	if (!item.broken_references.empty()) {
-		out.push_back(std::format("{} reference(s) written as a path only stay and will not find the asset:", item.broken_references.size()));
-		add_places(out, item.broken_references, k_listed_places);
-	}
-	for (const std::string& warning : item.warnings) out.push_back(shown(warning));
-	return out;
 }
 
 bool edt::asset_operation_form::needs_force() const
 {
-	return m_operation == asset_operation::remove && m_item && (m_item->needs_force || m_item->scan_problem.has_value());
+	if (m_operation != asset_operation::remove || !m_plan) return false;
+	return std::ranges::any_of(m_plan->items, [](const plan_item& item) { return item.needs_force || item.scan_problem.has_value(); });
 }
 
 bool edt::asset_operation_form::can_submit() const
 {
-	return m_stage == stage::editing && !m_pending && m_item && !m_refused && !needs_force();
+	return m_stage == stage::editing && !m_pending && m_plan && !m_refused && !needs_force();
 }
 
 bool edt::asset_operation_form::can_ask_force() const
 {
-	return m_stage == stage::editing && m_item && !m_refused && needs_force();
+	return m_stage == stage::editing && m_plan && !m_refused && needs_force();
 }
 
 void edt::asset_operation_form::ask_force()
@@ -296,10 +419,7 @@ void edt::asset_operation_form::back()
 
 std::string edt::asset_operation_form::force_text() const
 {
-	if (!m_item) return {};
-	operation_plan plan;
-	plan.items.push_back(*m_item);
-	return operation_question(plan, true);
+	return m_plan ? operation_question(*m_plan, true) : std::string{};
 }
 
 bool edt::asset_operation_form::submit()
@@ -309,7 +429,7 @@ bool edt::asset_operation_form::submit()
 
 bool edt::asset_operation_form::submit_force()
 {
-	return m_stage == stage::confirming_force && m_item && !m_refused && needs_force() && run(true);
+	return m_stage == stage::confirming_force && m_plan && !m_refused && needs_force() && run(true);
 }
 
 bool edt::asset_operation_form::run(bool force)
@@ -319,13 +439,16 @@ bool edt::asset_operation_form::run(bool force)
 		m_error = "No project is open.";
 		return false;
 	}
-	m_run = m_ports.run(request(), force);
+	const std::vector<asset_request> asked = requests();
+	m_run = m_ports.run(asked, force);
 	m_disk_changed = m_disk_changed || (m_run.state != asset_run_state::blocked && m_run.state != asset_run_state::no_project);
 	switch (m_run.state) {
 	case asset_run_state::done:
 		m_stage = stage::reported;
-		m_item.reset();
+		m_plan.reset();
+		m_preview.clear();
 		m_refused.reset();
+		make_report();
 		return true;
 	case asset_run_state::blocked:
 	case asset_run_state::no_project:
@@ -351,16 +474,24 @@ std::string edt::asset_operation_form::report_title() const
 	return std::format("{} {}", label_of(m_run.report.journal.operation), asset_text());
 }
 
-std::vector<std::string> edt::asset_operation_form::report_lines() const
+void edt::asset_operation_form::make_report()
 {
-	std::vector<std::string> out;
-	if (m_stage != stage::reported) return out;
+	std::vector<std::string>& out = m_report;
+	out.clear();
 	const operation_report& report = m_run.report;
 	out.push_back(std::format("Moved ({}):", report.moved.size()));
 	for (const file_move& move : report.moved) {
 		out.push_back(move.to.starts_with("cache://") ? std::format("  {}  (kept in the journal)", shown(move.from))
 			: std::format("  {}  ->  {}", shown(move.from), shown(move.to)));
 	}
+	const auto folder_lines = [&](std::string_view heading, const std::vector<std::string>& list) {
+		if (list.empty()) return;
+		out.push_back(std::format("{} ({}):", heading, list.size()));
+		for (const std::string& folder : list) out.push_back("  " + shown(folder));
+	};
+	folder_lines("Folders made", report.folders_created);
+	folder_lines("Folders removed", report.folders_removed);
+	folder_lines("Folders kept, something is still in them", report.folders_kept);
 	out.push_back(std::format("Rewritten ({} file(s)):", report.rewritten.size()));
 	for (std::size_t i = 0; i < report.rewritten.size() && i < k_listed_files; ++i) {
 		out.push_back(std::format("  {}  ({})", shown(report.rewritten[i].file), report.rewritten[i].json_pointers.size()));
@@ -376,7 +507,6 @@ std::vector<std::string> edt::asset_operation_form::report_lines() const
 		add_places(out, report.broken_references, k_listed_places);
 	}
 	for (const std::string& warning : report.warnings) out.push_back("Warning: " + shown(warning));
-	return out;
 }
 
 bool edt::asset_operation_form::undo()
