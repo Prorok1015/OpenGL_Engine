@@ -559,6 +559,14 @@ BOOST_AUTO_TEST_CASE(TheMaterialIncludeTwiceIsOneBlock)
 	BOOST_TEST(std::ranges::count(result.sources[1], material_params_source()) == 1);
 }
 
+// The include is numbered as a file of its own, under memory://engine/ (the editor smoke hit "Path already has protocol!"
+// when its tag was made with the default protocol in front).
+BOOST_AUTO_TEST_CASE(TheMaterialIncludeIsAFileUnderMemoryEngine)
+{
+	BOOST_TEST(material_params_source().view() == "memory://engine/snk_material_params.glsl");
+	BOOST_TEST(material_params_source().protocol() == "memory");
+}
+
 // What the editor's define scan expands (expand_includes, no program) leaves the include empty and reads no file.
 BOOST_AUTO_TEST_CASE(ThePublicExpansionLeavesTheMaterialIncludeEmpty)
 {

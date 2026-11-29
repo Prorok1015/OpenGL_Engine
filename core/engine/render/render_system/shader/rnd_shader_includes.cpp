@@ -333,7 +333,7 @@ std::string rnd::expand_includes(std::string& source, const res::tag& origin, re
 
 const res::tag& rnd::material_params_source()
 {
-	static const res::tag tag = res::tag::make(std::string{ "memory://engine/" } + std::string{ rnd::material_params_include });
+	static const res::tag tag = res::tag{ std::string{ "memory://engine/" } + std::string{ rnd::material_params_include } };
 	return tag;
 }
 
