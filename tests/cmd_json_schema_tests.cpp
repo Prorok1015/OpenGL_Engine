@@ -148,7 +148,7 @@ BOOST_AUTO_TEST_CASE(IntegerSchema_AcceptsExactlyWhatIntegerOfReads)
 
 BOOST_AUTO_TEST_CASE(ItemCountsPropertyCountsAndOneOf_AreChecked)
 {
-	const json::value paths = json_of(R"({"type":"object","properties":{
+	const boost::json::value paths = json_of(R"({"type":"object","properties":{
 		"path":{"type":"string"},"paths":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string"}},"force":{"type":"boolean"}},
 		"oneOf":[{"required":["path"]},{"required":["paths"]}],"maxProperties":2,"additionalProperties":false})");
 	BOOST_REQUIRE(!cmd::json_schema::check_schema(paths));
