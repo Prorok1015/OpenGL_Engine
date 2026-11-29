@@ -3,6 +3,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_beneath.h>
 #include <snk/resource/res_path_sanitize.h>
+#include <snk/resource/res_save_envelope.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
 #include <cctype>
@@ -30,6 +31,7 @@ namespace {
 	using state_t = res::save_service::shared_state;
 
 	constexpr std::string_view k_saves_folder = "saves";
+	constexpr std::string_view k_save_extension = ".sav";
 	constexpr std::string_view k_reserved_suffixes[] = { ".bak", ".tmp", ".corrupt" };
 	constexpr std::size_t k_max_listed_in_a_folder = 4096;
 
@@ -107,6 +109,27 @@ namespace {
 		if (name.size() <= k_tail + 1 || name.front() != '.' || !name.ends_with(".tmp")) return false;
 		const std::string_view digits = name.substr(name.size() - 4 - 16, 16);
 		return name[name.size() - k_tail] == '.' && std::ranges::all_of(digits, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+	}
+
+	// What one file of a slot turned out to be.
+	struct examined {
+		enum class state { missing, good, bad, unsupported, unreadable } what = state::missing;
+		std::vector<std::byte> payload;
+		std::uint32_t format_version = 0;
+		std::string why;
+	};
+
+	std::string envelope_problem(res::envelope_status status)
+	{
+		switch (status) {
+		case res::envelope_status::ok: return {};
+		case res::envelope_status::too_short: return "too short to hold the header of a save";
+		case res::envelope_status::bad_magic: return "not a save file (the magic is wrong)";
+		case res::envelope_status::unsupported_version: return "written by a newer build";
+		case res::envelope_status::bad_size: return "the size in the header is not the size of the file";
+		case res::envelope_status::bad_hash: return "the SHA-256 is not that of the content";
+		}
+		return "damaged";
 	}
 
 	// Takes its share of the queue on construction and gives it back once: when its write is done, or when the task is
@@ -244,6 +267,162 @@ ds::task_handle<res::save_result> res::save_service::write(std::string_view slot
 		});
 }
 
+ds::task_handle<res::save_result> res::save_service::write_enveloped(std::string_view slot, std::span<const std::byte> game_bytes,
+	std::uint32_t format_version)
+{
+	save_options options;
+	options.is_valid = [](std::span<const std::byte> file) { return open_save(file).status == envelope_status::ok; };
+	return write(slot, seal_save(game_bytes, format_version), std::move(options));
+}
+
+ds::task_handle<res::load_result> res::save_service::read(std::string_view slot_view)
+{
+	std::string slot{ slot_view };
+	const ds::task_desc desc{ .name = std::format("load {}", slot), .category = "save" };
+	const auto answer = [&](load_result result) {
+		return m_tasks.run(ds::lane::io, desc, m_life, [result = std::move(result)](ds::task_context&) { return result; });
+	};
+	const auto refused = [](std::string why) {
+		load_result result;
+		result.status = load_status::refused;
+		result.error = std::move(why);
+		return result;
+	};
+	if (std::string problem = slot_problem(slot); !problem.empty()) {
+		return answer(refused(std::format("'{}' is not a name of a save: {}", slot, problem)));
+	}
+	const std::vector<fs::path> roots = m_resources.mount_roots(tag::user);
+	if (roots.empty()) return answer(refused("user:// is not mounted"));
+	return m_tasks.run(ds::lane::io, desc, m_life, [this, root = roots.back(), slot = std::move(slot)](ds::task_context&) {
+		return read_now(root, slot);
+	});
+}
+
+res::load_result res::save_service::read_now(const fs::path& root, const std::string& slot)
+{
+	std::lock_guard io{ m_io_mutex };
+	load_result result;
+	try {
+		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
+		const fs::path folder = relative.parent_path();
+		const fs::path leaf = relative.filename();
+		fs::path backup_leaf = leaf;
+		backup_leaf += ".bak";
+		platform::beneath::pinned_root pinned{ root };
+
+		const auto examine = [&](const fs::path& name) {
+			examined out;
+			std::vector<std::byte> file;
+			platform::beneath::read_request request;
+			request.root = root;
+			request.folder = folder;
+			request.leaf = name;
+			request.max_bytes = k_max_bytes;
+			const platform::beneath::read_result found = platform::beneath::read_beneath(request, file);
+			switch (found.status) {
+			case platform::beneath::read_status::missing:
+				break;
+			case platform::beneath::read_status::too_large:
+				out.what = examined::state::bad;
+				out.why = std::format("over {} bytes", k_max_bytes);
+				break;
+			case platform::beneath::read_status::not_regular:
+			case platform::beneath::read_status::failed:
+				out.what = examined::state::unreadable;
+				out.why = found.error.empty() ? std::string{ "not a regular file" } : found.error;
+				break;
+			case platform::beneath::read_status::ok: {
+				const opened_save opened = open_save(file);
+				if (opened.status == envelope_status::ok) {
+					out.what = examined::state::good;
+					out.format_version = opened.format_version;
+					out.payload.assign(opened.bytes.begin(), opened.bytes.end());
+				} else if (opened.status == envelope_status::unsupported_version) {
+					out.what = examined::state::unsupported;
+					out.why = envelope_problem(opened.status);
+				} else {
+					out.what = examined::state::bad;
+					out.why = envelope_problem(opened.status);
+				}
+				break;
+			}
+			}
+			return out;
+		};
+		// The damaged file stays on disk under another name; the one set aside before is replaced.
+		const auto set_aside = [&](const fs::path& name) {
+			fs::path moved = name;
+			moved += ".corrupt";
+			if (std::string error = platform::beneath::remove_beneath(pinned, folder, moved, true); !error.empty()) {
+				egLOG_WARN("save", "'{}': the file set aside before could not be replaced, '{}' stays: {}", slot, fs_paths::utf8_of(name), error);
+				return;
+			}
+			platform::beneath::rename_request request;
+			request.from_folder = folder;
+			request.from_leaf = name;
+			request.to_folder = folder;
+			request.to_leaf = moved;
+			if (std::string error = platform::beneath::rename_beneath(pinned, request); !error.empty()) {
+				egLOG_WARN("save", "'{}': '{}' could not be set aside: {}", slot, fs_paths::utf8_of(name), error);
+				return;
+			}
+			egLOG_WARN("save", "'{}': '{}' is damaged, set aside as '{}'", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
+			++result.set_aside;
+		};
+
+		examined target = examine(leaf);
+		if (target.what == examined::state::good) {
+			result.status = load_status::ok;
+			result.bytes = std::move(target.payload);
+			result.format_version = target.format_version;
+			return result;
+		}
+		// A save of a newer build is not replaced by what an older one can read: its backup is not looked at.
+		if (target.what == examined::state::unsupported) {
+			result.status = load_status::unsupported_version;
+			result.error = std::format("the slot's file is {}", target.why);
+			return result;
+		}
+		examined backup = examine(backup_leaf);
+		if (backup.what == examined::state::good) {
+			if (target.what == examined::state::bad) set_aside(leaf);
+			result.status = load_status::ok_from_backup;
+			result.used_backup = true;
+			result.bytes = std::move(backup.payload);
+			result.format_version = backup.format_version;
+			result.error = target.what == examined::state::missing ? std::string{ "the slot's file is missing" }
+				: std::format("the slot's file is {}", target.why);
+			egLOG_WARN("save", "'{}': read from its backup, {}", slot, result.error);
+			return result;
+		}
+
+		if (target.what == examined::state::bad) set_aside(leaf);
+		if (backup.what == examined::state::bad) set_aside(backup_leaf);
+		const bool any_bad = target.what == examined::state::bad || backup.what == examined::state::bad;
+		const bool any_unreadable = target.what == examined::state::unreadable || backup.what == examined::state::unreadable;
+		if (backup.what == examined::state::unsupported) {
+			result.status = load_status::unsupported_version;
+			result.error = std::format("the backup is {}", backup.why);
+		} else if (any_bad) {
+			result.status = load_status::corrupt;
+			result.error = std::format("no whole file: the slot's file is {}, its backup is {}",
+				target.what == examined::state::missing ? std::string{ "missing" } : target.why,
+				backup.what == examined::state::missing ? std::string{ "missing" } : backup.why);
+		} else if (any_unreadable) {
+			result.status = load_status::io_error;
+			result.error = target.what == examined::state::unreadable ? target.why : backup.why;
+		} else {
+			result.status = load_status::missing;
+		}
+		return result;
+	} catch (const std::exception& problem) {
+		egLOG_WARN("save", "'{}' not read: {}", slot, problem.what());
+		result.status = load_status::io_error;
+		result.error = problem.what();
+		return result;
+	}
+}
+
 void res::save_service::sweep_stale_temp_files(platform::beneath::pinned_root& pinned, const fs::path& folder)
 {
 	const platform::beneath::list_result listed = platform::beneath::list_beneath(pinned, folder, k_max_listed_in_a_folder);
@@ -274,7 +453,7 @@ res::save_result res::save_service::write_now(const fs::path& root, const std::s
 		if (m_stage_hook) m_stage_hook(at);
 	};
 	try {
-		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}", k_saves_folder, slot));
+		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
 		const fs::path folder = relative.parent_path();
 		const fs::path leaf = relative.filename();
 		platform::beneath::pinned_root pinned{ root };
