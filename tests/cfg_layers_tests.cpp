@@ -9,6 +9,7 @@
 #include <vector>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(cfg::value_layer)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(cfg::user_setting_kind)
 
 // The layers of a game variable's value (#1170): default, project (config files), player, --set. Kept by name, so a variable
 // made after the files and the command line were read (a game module's) still gets them.
