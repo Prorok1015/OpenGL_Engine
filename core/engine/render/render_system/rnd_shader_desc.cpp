@@ -142,14 +142,21 @@ namespace
 		"unpackSnorm4x8", "unpackUnorm2x16", "unpackUnorm4x8", "usubBorrow",
 	};
 
-	// The global names of the engine's shared shaders (snk_common.glsl, pipline_struct_lib.glsl, phong_model_lib.frag and
-	// the stages that include them): a member of MaterialParams is global too, so it would be declared twice.
+	// The global names of the programs a material draws with (scene.vert, scene.frag, z_prepass.*, mix_opaque_trans_scene.frag
+	// and what they include), the phong members aside: a member of MaterialParams is global too, so it would be declared
+	// twice. RndShaderDescTests checks the list against the files.
 	constexpr std::string_view engine_shader_names[] = {
-		"boneOffset", "calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "diffuseTxm",
-		"dirLightCount", "dirlights", "DirectionalLight", "fragColor", "getMaterialColor", "getMaterialSpecular",
-		"getNormalVector", "GlobalLights", "main", "MaterialParams", "Matrices", "normalTxm", "ObjectData", "PiplineStruct",
-		"PointLight", "pointLightCount", "pointLights", "projection", "PS", "specularTxm", "time", "view", "world",
+		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "BoneMatrices", "boneOffset", "bones",
+		"calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data",
+		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "fragColor", "fragWeight", "getMaterialColor",
+		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
+		"MaterialParams", "Matrices", "normalTxm", "ObjectData", "PiplineStruct", "PointLight", "pointLightCount",
+		"pointLights", "projection", "PS", "specularTxm", "time", "view", "world",
 	};
+
+	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are
+	// the materials' switches.
+	constexpr std::string_view engine_define_names[] = { "ALPHA_SPLIT", "ALPHA_TEST", "LIGHTS_ENABLED", "MAX_LIGHT_COUNT", "OPAQUE" };
 
 	bool is_digit_in(char c, char low, char high)
 	{
@@ -204,6 +211,9 @@ namespace
 		}
 		if (std::ranges::find(engine_shader_names, name) != std::end(engine_shader_names)) {
 			return std::format("'{}' is a name the engine's shaders already declare", name);
+		}
+		if (std::ranges::find(engine_define_names, name) != std::end(engine_define_names) || name.starts_with("USE_")) {
+			return std::format("'{}' is a macro the engine or a material defines", name);
 		}
 		return {};
 	}
@@ -276,18 +286,20 @@ namespace
 		return std::string_view(text.data(), text.size());
 	}
 
-	// One entry; `taken` holds the names of the usable entries before it. An entry with a problem keeps its JSON to be
-	// written back and is reported; one that cannot be a member of the block is not usable.
+	// One entry; `taken` holds the names of the usable entries before it. Every problem is reported; an entry that cannot be
+	// a member of the block is not usable and keeps its JSON to be written back.
 	rnd::shader_parameter read_parameter(const json::value& in, const std::string& pointer, const std::vector<std::string>& taken)
 	{
 		rnd::shader_parameter out;
 		const auto warn = [&](std::string_view where, std::string message) {
 			res::report_load_warning(res::diagnostic_kind::schema, pointer + std::string{ where }, std::move(message));
-			out.written = in;
 		};
+		// Only an entry that is no member is written back as read: a usable one is written from its fields, so an edit of
+		// them (the material window, a module) is what the save keeps.
 		const auto unusable = [&](std::string_view where, std::string message) {
 			warn(where, std::move(message));
 			out.usable = false;
+			out.written = in;
 			return out;
 		};
 		if (!in.is_object()) {
@@ -320,6 +332,11 @@ namespace
 		}
 		out.type = known->type;
 		out.color = known->color;
+		// phong_model_lib.frag reads these names with their phong types, also in the z prepass of any material.
+		const auto phong = std::ranges::find(rnd::phong_params, std::string_view{ out.name }, &rnd::param_decl::name);
+		if (phong != std::end(rnd::phong_params) && phong->type != out.type) {
+			return unusable("/type", std::format("'{}' is a {} in the engine's phong library", out.name, rnd::param_type_name(phong->type)));
+		}
 		const std::size_t components = component_count(out.type);
 		if (const json::value* value = object.if_contains("default")) {
 			const auto floats = floats_of(*value);

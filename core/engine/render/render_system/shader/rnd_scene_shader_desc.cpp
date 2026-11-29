@@ -131,13 +131,22 @@ static void add_material_block_problems(const std::vector<rnd::mapped_includes>&
 		}
 		for (const rnd::include_problem& site : stage.material_includes) {
 			included = true;
-			if (!cdata.material.empty() || std::ranges::find(reported, std::pair{ site.file, site.line }) != reported.end()) {
+			if (!cdata.material.empty()) {
 				continue;
 			}
-			reported.emplace_back(site.file, site.line);
-			out.push_back(make_problem(site.file, site.line, std::string{ code },
-				std::format("the program declares no \"parameters\", so {} gives the phong block (albedo, emissive, shininess, alpha_cutoff): "
-					"declare \"parameters\" in its .shader.desc", rnd::material_params_include)));
+			// The fix is in the .shader.desc that declares nothing, not in the file with the include (the engine's phong
+			// library, in the z prepass of any material): the warning goes to the desc, once, and names the include.
+			const bool to_desc = cdata.material.declared_in.is_valid();
+			const res::tag& file = to_desc ? cdata.material.declared_in : site.file;
+			const int line = to_desc ? 0 : site.line;
+			if (std::ranges::find(reported, std::pair{ file, line }) != reported.end()) {
+				continue;
+			}
+			reported.emplace_back(file, line);
+			const std::string where = to_desc ? std::format(" ({} line {})", site.file.view(), site.line) : std::string{};
+			out.push_back(make_problem(file, line, std::string{ code },
+				std::format("the program declares no \"parameters\", so {}{} gives the phong block (albedo, emissive, shininess, alpha_cutoff): "
+					"declare \"parameters\" in its .shader.desc", rnd::material_params_include, where)));
 		}
 	}
 	if (!cdata.material.empty() && !included) {

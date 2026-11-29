@@ -540,6 +540,7 @@ BOOST_AUTO_TEST_CASE(ThePrepassOfAnyBlock_HasEveryNameThePhongLibraryReads)
 				.set_vertex_shader(res::tag::make("shaders/scene.vert"))
 				.set_fragment_shader(res::tag::make("shaders/scene.frag"));
 			cdata.material = expected.block;
+			cdata.material.declared_in = res::tag::make("shaders/project.shader.desc");
 			const rnd::variant_id z = variants.with_program(variants.intern(cdata), prepass);
 			const rnd::shader_config::constant_data& resolved = variants.resolve(z);
 			BOOST_TEST((resolved.material == expected.block));
@@ -552,6 +553,14 @@ BOOST_AUTO_TEST_CASE(ThePrepassOfAnyBlock_HasEveryNameThePhongLibraryReads)
 			for (const std::string& name : expected.declared) {
 				BOOST_TEST(fragment.find("#define SNK_PARAM_" + name + " 1") != std::string::npos, name);
 			}
+			// The warning of a desc that declares nothing names the desc, never the engine's phong library.
+			for (const rnd::shader_problem& problem : loaded.problems) {
+				BOOST_TEST(problem.file.view().find("phong_model_lib") == std::string_view::npos, problem.file.view());
+			}
+			const bool warned = std::ranges::any_of(loaded.problems, [&](const rnd::shader_problem& problem) {
+				return problem.code == "shader/params" && problem.file == cdata.material.declared_in && problem.line == 0;
+			});
+			BOOST_TEST(warned == expected.block.empty());
 			for (const char* name : phong_names) {
 				const bool declared = std::ranges::find(expected.declared, std::string{ name }) != expected.declared.end();
 				BOOST_TEST(fragment.find(std::string{ "#ifndef SNK_PARAM_" } + name) != std::string::npos, name);

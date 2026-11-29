@@ -43,19 +43,21 @@ namespace rnd
 		std::vector<float> range;
 		// What the material window shows; empty: the name.
 		std::string label;
-		// The entry as the file has it when it has a problem: written back unchanged, so a save of the desc keeps what the
-		// person wrote. Null for an entry without one.
+		// The entry as the file has it when it is no member of the block: written back unchanged, so a save of the desc keeps
+		// what the person wrote. Null for a usable entry, which is written from its fields.
 		json::value written;
-		// False for an entry that is no member of the block: no usable name, a name taken, an unknown type, a bad default.
+		// False for an entry that is no member of the block: no usable name, a name taken, an unknown type, a phong name of
+		// another type, a bad default.
 		bool usable = true;
 
 		bool operator==(const shader_parameter&) const = default;
 	};
 
 	// The JSON of "parameters" both ways. A read keeps every entry and reports the problems at their pointer (`pointer`
-	// is the field's): a name that is no identifier, a GLSL word or a name the engine's shaders use, a second one, an
-	// unknown type, a default of the wrong size or not finite, a bad range. An entry with a problem is written back as it
-	// was read. Exported: what a shader may declare is the engine's to decide, also for a module's read.
+	// is the field's): a name that is no identifier, a GLSL word, a name or macro the engine's shaders use, a second one, an
+	// unknown type, a phong name of another type, a default of the wrong size or not finite, a bad range. An entry that is no
+	// member is written back as it was read. Exported: what a shader may declare is the engine's to decide, also for a
+	// module's read.
 	SNK_API json::value shader_parameters_to_json(const std::vector<shader_parameter>& parameters);
 	SNK_API bool shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer);
 

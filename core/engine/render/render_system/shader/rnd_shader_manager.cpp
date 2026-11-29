@@ -58,10 +58,11 @@ void rnd::ShaderManager::begin_frame() const
 	m_retired.clear();
 	++m_frame;
 	for (program_slot& slot : m_programs) {
-		if (!slot.problems.empty() && slot.last_used + unused_frames < m_frame) {
-			// Built again when it comes back, so its problems are found again.
-			slot.stale = true;
-			set_problems(slot, {});
+		if (!slot.hidden && slot.last_used + unused_frames < m_frame) {
+			slot.hidden = true;
+			if (!slot.problems.empty()) {
+				++m_problems_generation;
+			}
 		}
 	}
 }
@@ -127,6 +128,12 @@ rnd::driver::shader_interface* rnd::ShaderManager::require_program(variant_id va
 
 	auto& slot = m_programs[variant.value];
 	slot.last_used = m_frame;
+	if (slot.hidden) {
+		slot.hidden = false;
+		if (!slot.problems.empty()) {
+			++m_problems_generation;
+		}
+	}
 	if (slot.stale || (!slot.program && !slot.failed)) {
 		slot.stale = false;
 		built_program built = build_program(m_variants.resolve(variant), false);
@@ -168,7 +175,9 @@ std::vector<rnd::shader_problem> rnd::ShaderManager::problems() const
 {
 	std::vector<shader_problem> out;
 	for (const program_slot& slot : m_programs) {
-		out.insert(out.end(), slot.problems.begin(), slot.problems.end());
+		if (!slot.hidden) {
+			out.insert(out.end(), slot.problems.begin(), slot.problems.end());
+		}
 	}
 	return out;
 }

@@ -10,6 +10,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
+#include <sstream>
+#include <cctype>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -668,18 +671,56 @@ BOOST_AUTO_TEST_CASE(AParameterWithAProblem_IsAWarningAtItsPointer_AndIsKeptAsWr
 	BOOST_REQUIRE_EQUAL(block.members.size(), 2u);
 	BOOST_TEST(block.members[1].name == "far");
 
-	// Every entry here has a problem, so each goes back as it was read.
+	// An entry that is no member goes back as it was read; a usable one is written from its fields, so an edit of them is
+	// what a save keeps (its dropped range and unknown key go).
+	shader->parameters[6].label = "Far plane";
 	const json::value written = ser(*shader).at("parameters");
 	const json::value read = json::parse(R"([{"name":"2fast","type":"float"},{"name":"gl_Color","type":"float"},
 		{"name":"ok","type":"float","default":0.5,"range":[1,0]},{"name":"ok","type":"vec2"},{"name":"spin","type":"quat"},
 		{"name":"tint","type":"color","default":[1,1,1]},{"name":"far","type":"float","default":5,"range":[0,1],"unit":"m"},7])");
 	BOOST_REQUIRE(written.is_array());
 	BOOST_REQUIRE_EQUAL(written.as_array().size(), 8u);
-	for (std::size_t index = 0; index < 8; ++index) {
+	for (const std::size_t index : { 0u, 1u, 3u, 4u, 5u, 7u }) {
 		BOOST_TEST_CONTEXT(index) {
+			BOOST_TEST(shader->parameters[index].written == read.as_array()[index]);
 			BOOST_TEST(json::serialize(written.as_array()[index]) == json::serialize(read.as_array()[index]));
 		}
 	}
+	BOOST_TEST(shader->parameters[2].written.is_null());
+	BOOST_TEST(written.as_array()[2] == json::parse(R"({"name":"ok","type":"float","default":0.5})"));
+	const json::object& far = written.as_array()[6].as_object();
+	BOOST_TEST(far.at("label").as_string() == "Far plane");
+	BOOST_TEST(!far.contains("unit"));
+}
+
+// The phong library reads albedo, emissive, shininess and alpha_cutoff with their phong types, also in the z prepass of any
+// material: declared with another type, they are no member.
+BOOST_AUTO_TEST_CASE(APhongNameOfAnotherType_IsNoMember)
+{
+	put("phong_types.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"parameters":[
+			{"name":"albedo","type":"float"},
+			{"name":"emissive","type":"vec3"},
+			{"name":"shininess","type":"vec2"},
+			{"name":"alpha_cutoff","type":"color"},
+			{"name":"albedo","type":"color","default":[1,1,1,1]},
+			{"name":"shininess","type":"float","default":8}
+		]})");
+	const auto items = diagnostics_of(tag_of("phong_types.shader.desc"));
+	for (const char* pointer : { "/parameters/0/type", "/parameters/1/type", "/parameters/2/type", "/parameters/3/type" }) {
+		BOOST_TEST_CONTEXT(pointer) {
+			const res::diagnostic* item = at(items, pointer);
+			BOOST_REQUIRE(item);
+			BOOST_TEST(item->reason.find("phong library") != std::string::npos);
+		}
+	}
+	const auto shader = load<rnd::shader_desc>(tag_of("phong_types.shader.desc"));
+	BOOST_REQUIRE(shader);
+	const rnd::material_block block = shader->material();
+	BOOST_REQUIRE_EQUAL(block.members.size(), 2u);
+	BOOST_TEST(block.members[0].name == "albedo");
+	BOOST_TEST((block.members[0].type == rnd::param_type::vec4));
+	BOOST_TEST(block.members[1].name == "shininess");
 }
 
 // A member of MaterialParams is a global name of the program: a GLSL word, a built-in function, a name the engine's shaders
@@ -722,6 +763,133 @@ BOOST_AUTO_TEST_CASE(AReservedNameOrANumberThatIsNoFloat_IsNoMember)
 	// "wide" keeps its default, its range is dropped; a sampler word is a type only with a dimension, Cube or Buffer after it.
 	BOOST_TEST((members == std::vector<std::string>{ "wide", "samplerCount", "textured" }));
 	BOOST_TEST(shader->parameters[9].range.empty());
+}
+
+// The global names a GLSL file declares, as far as a member of MaterialParams can clash with them: #define names, and at
+// file scope (outside parentheses) the names of functions, variables, structs and blocks, and the members of uniform and
+// buffer blocks. Comments and other directives are skipped; struct members and locals are not global.
+static std::vector<std::string> global_names_of(const std::string& text)
+{
+	std::string code;
+	code.reserve(text.size());
+	for (std::size_t at = 0; at < text.size();) {
+		if (text.compare(at, 2, "/*") == 0) {
+			const std::size_t end = text.find("*/", at + 2);
+			at = end == std::string::npos ? text.size() : end + 2;
+			code += ' ';
+		} else if (text.compare(at, 2, "//") == 0) {
+			at = text.find('\n', at);
+			if (at == std::string::npos) at = text.size();
+		} else {
+			code += text[at++];
+		}
+	}
+	std::vector<std::string> names;
+	std::string body;
+	std::size_t start = 0;
+	while (start <= code.size()) {
+		std::size_t end = code.find('\n', start);
+		if (end == std::string::npos) end = code.size();
+		std::string line = code.substr(start, end - start);
+		const std::size_t first = line.find_first_not_of(" \t\r");
+		if (first != std::string::npos && line[first] == '#') {
+			std::istringstream words(line.substr(first + 1));
+			std::string directive, name;
+			words >> directive >> name;
+			if (directive == "define") names.push_back(name.substr(0, name.find('(')));
+		} else {
+			body += line;
+		}
+		body += '\n';
+		start = end + 1;
+	}
+	const auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+	std::vector<std::string> tokens;
+	for (std::size_t at = 0; at < body.size();) {
+		if (std::isspace(static_cast<unsigned char>(body[at]))) {
+			++at;
+		} else if (is_word(body[at])) {
+			std::size_t end = at;
+			while (end < body.size() && is_word(body[end])) ++end;
+			tokens.push_back(body.substr(at, end - at));
+			at = end;
+		} else {
+			tokens.push_back(std::string(1, body[at++]));
+		}
+	}
+	std::vector<bool> uniform_blocks;
+	std::vector<std::string> statement;
+	int parentheses = 0;
+	for (std::size_t index = 0; index < tokens.size(); ++index) {
+		const std::string& token = tokens[index];
+		const std::string next = index + 1 < tokens.size() ? tokens[index + 1] : std::string{};
+		const std::size_t depth = uniform_blocks.size();
+		if (token == "{") {
+			const auto said = [&](std::string_view word) { return std::find(statement.begin(), statement.end(), word) != statement.end(); };
+			const bool block = depth == 0 && (said("uniform") || said("buffer"));
+			uniform_blocks.push_back(block);
+			statement.clear();
+			continue;
+		}
+		if (token == "}") {
+			if (!uniform_blocks.empty()) uniform_blocks.pop_back();
+			statement.clear();
+			continue;
+		}
+		if (token == ";") {
+			statement.clear();
+			continue;
+		}
+		if (token == "(") ++parentheses;
+		if (token == ")") --parentheses;
+		statement.push_back(token);
+		if (!is_word(token.front()) || std::isdigit(static_cast<unsigned char>(token.front())) || parentheses != 0) continue;
+		const bool at_file_scope = depth == 0 && (next == "(" || next == ";" || next == "=" || next == "[" || next == "{");
+		const bool block_member = depth == 1 && uniform_blocks.front() && (next == ";" || next == "[");
+		if (at_file_scope || block_member) names.push_back(token);
+	}
+	return names;
+}
+
+// The engine's list of names a parameter cannot take holds every global name of the programs a material draws with:
+// their stages and what they include, read from the files (the phong members aside, which are declared with their type).
+BOOST_AUTO_TEST_CASE(EveryGlobalNameOfTheMaterialProgramsIsNoParameterName)
+{
+	const fs::path dir = fs::path{ SNK_CORE_RES_DIR } / "shaders";
+	std::vector<std::string> files{ "scene.vert", "scene.frag", "z_prepass.vert", "z_prepass.frag", "mix_opaque_trans_scene.frag" };
+	std::set<std::string> names;
+	for (std::size_t index = 0; index < files.size(); ++index) {
+		std::ifstream in(dir / files[index], std::ios::binary);
+		BOOST_REQUIRE_MESSAGE(in, files[index]);
+		const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		for (std::size_t at = text.find("#include \""); at != std::string::npos; at = text.find("#include \"", at + 1)) {
+			const std::size_t begin = at + 10;
+			const std::string included = text.substr(begin, text.find('"', begin) - begin);
+			if (included != "snk_material_params.glsl" && std::ranges::find(files, included) == files.end()) files.push_back(included);
+		}
+		for (const std::string& name : global_names_of(text)) names.insert(name);
+	}
+	BOOST_REQUIRE(names.contains("cameraPosition"));
+	BOOST_REQUIRE(names.contains("fragWeight"));
+	json::array entries;
+	std::vector<std::string> checked;
+	for (const std::string& name : names) {
+		const bool phong = std::ranges::any_of(rnd::phong_params, [&](const rnd::param_decl& decl) { return decl.name == name; });
+		if (phong) continue;
+		entries.push_back(json::object{ { "name", name }, { "type", "float" } });
+		checked.push_back(name);
+	}
+	// And the macros the engine and the materials define.
+	for (const char* macro : { "OPAQUE", "ALPHA_TEST", "ALPHA_SPLIT", "LIGHTS_ENABLED", "MAX_LIGHT_COUNT", "USE_ANIMATION", "USE_NORMAL_MAP" }) {
+		entries.push_back(json::object{ { "name", macro }, { "type", "float" } });
+		checked.push_back(macro);
+	}
+	std::vector<rnd::shader_parameter> parameters;
+	BOOST_REQUIRE(rnd::shader_parameters_from_json(parameters, json::value(entries), "/parameters"));
+	BOOST_REQUIRE_EQUAL(parameters.size(), checked.size());
+	for (std::size_t index = 0; index < checked.size(); ++index) {
+		BOOST_TEST_CONTEXT(checked[index]) { BOOST_TEST(!parameters[index].usable); }
+	}
 }
 
 // The block of the declaration is in the program's key: the same stages with other parameters are another program.
