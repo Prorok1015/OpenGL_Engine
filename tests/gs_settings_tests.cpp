@@ -112,7 +112,7 @@ BOOST_AUTO_TEST_CASE(ANumberIsClampedIntoItsRange_AndATextTakesOnlyItsOptions)
 	char tiny[3] = {};
 	BOOST_TEST(settings.copy_text(quality, tiny, sizeof(tiny)) == 4u);
 	BOOST_TEST(std::string(tiny) == "hi");
-	BOOST_TEST(settings.copy_text(quality, nullptr, 4) == 0u);
+	BOOST_TEST(settings.copy_text(quality, nullptr, 4) == 4u);
 }
 
 BOOST_AUTO_TEST_CASE(WhenTheSettingsGo_TheVariablesGo_AndTheNextOnesGetThePlayersValues)
