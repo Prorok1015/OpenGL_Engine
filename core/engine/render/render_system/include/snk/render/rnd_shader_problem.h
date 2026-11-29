@@ -19,8 +19,10 @@ namespace rnd
 		int line = 0;
 		// 1-based; 0: none.
 		int column = 0;
-		// "shader/compile", "shader/link", "shader/include", "shader/macro", "shader/load" or k_no_transparent_path_code.
-		// The last two are a material's: `program` is the material's tag, `file` its shader desc.
+		// "shader/compile", "shader/link", "shader/include", "shader/macro", "shader/load", "shader/params" or
+		// k_no_transparent_path_code. "shader/params" is a warning about the declared MaterialParams block (#1461) that does
+		// not stop the program from building. "shader/load" and k_no_transparent_path_code are a material's: `program` is the
+		// material's tag, `file` its shader desc.
 		std::string code;
 		std::string message;
 		// The stages of the program and its defines, as the log names it.
