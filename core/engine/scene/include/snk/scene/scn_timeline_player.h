@@ -138,13 +138,19 @@ namespace scn
 	// the entity has none. False, with a WARN "timeline": no such entity, an invalid tag, or a non-finite speed.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed = 1.0f);
 	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays and has
-	// been written: that clip goes on at its own time and speed under the new one, which it sends no event for. Of a field
-	// both write, the new clip's share grows from 0 to 1 over the blend (float, vector and color lerp, a quat slerps; an
-	// enum, tag or bool switches at the middle); a field only the new clip writes goes the same way from what it held when
-	// the transition began (read once, so no value depends on how the frames are cut); a field only the old clip writes
-	// keeps what it wrote last (a preview puts it back). Then the old clip is
-	// let go. A second transition before the first is over lets go of the clip the first one left. Blend 0, not a number,
-	// or no clip playing: the call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
+	// been bound. Until the new clip is loaded the clip that plays goes on as it was; when it cannot load, the transition is
+	// given up (the reason shows in timeline_player_problems) and the old clip plays on. From the frame the new clip is
+	// bound, the player's `clip`, `time` and `speed` are the new clip's and the old one goes on at its own time and speed
+	// under it, sending no event and no timeline_finished (a "once" clip left that way never sends its end). Over the blend,
+	// counted on the player's clock (the world's, or the unscaled one) whether the new clip still plays or holds its end,
+	// the new clip's share of a field both write grows from 0 to 1 (float, vector and color lerp, a quat slerps; an enum,
+	// tag or bool switches at the middle); a field only the new clip writes goes the same way from what it held when the
+	// new clip first wrote it, so no value depends on how the frames are cut; a field only the old clip writes keeps what
+	// it wrote last (a preview puts it back). Then the old clip is let go. pause_timeline holds the transition with the
+	// pose; stop_timeline lets the old clip go at once. A blend asked while another is still going blends every field the
+	// new clip writes from the values the two clips left, which are let go. Another play while the new clip still loads
+	// gives the blend up first (the same blend asked again keeps it). Blend 0, not a number, or no bound clip playing: the
+	// call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);
 	// Stops where it is (time kept); a preview ends. False: no player.
 	SNK_API bool stop_timeline(entt::registry& reg, entt::entity entity);

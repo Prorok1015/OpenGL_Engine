@@ -25,6 +25,7 @@
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_tween.h>
 
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -218,6 +219,14 @@ void dll_timeline_start(entt::registry& reg, entt::view<entt::get_t<dll_game::dl
 	}
 }
 
+void dll_tween_start(entt::registry& reg, entt::view<entt::get_t<dll_game::dll_tween_request>> requests)
+{
+	for (auto&& [entity, request] : requests.each()) {
+		if (request.started) continue;
+		request.started = static_cast<bool>(scn::tween(reg, entity, "transform", "/position", glm::vec3{ request.to, 0.0f, 0.0f }, 0.4f));
+	}
+}
+
 // One call to spawn a segment, one to remove one: no hand-made entities, no cleanup of the systems' queues.
 struct dll_snake : ecs::system_interface
 {
@@ -327,6 +336,8 @@ private:
 		layer.systems().register_system<&dll_timeline_heard>(std::string{ dll_game::timeline_heard_system_name },
 			{ .phase = ecs::phase::post_update });
 		layer.systems().register_system<&dll_timeline_start>(std::string{ dll_game::timeline_start_system_name },
+			{ .phase = ecs::phase::pre_update });
+		layer.systems().register_system<&dll_tween_start>(std::string{ dll_game::tween_start_system_name },
 			{ .phase = ecs::phase::pre_update });
 		layer.systems().register_system<&dll_keeper::run, dll_keeper>(std::string{ dll_game::keeper_system_name }, {});
 		layer.systems().register_system<&dll_snake::run, dll_snake>(std::string{ dll_game::snake_system_name }, {});

@@ -81,14 +81,39 @@ struct scn::timeline_player_runtime
 	std::size_t errors_fingerprint = 0;
 	// The problems generation of the layer the player plays in (timeline_services::problems_generation).
 	std::uint64_t* problems_generation = nullptr;
+	// play_timeline with a blend asks for a clip; until it is loaded the clip that plays goes on as it was.
+	struct pending_clip
+	{
+		res::tag clip{};
+		float speed = 1.0f;
+		float blend = 0.0f;
+		res::res_handle<timeline_desc> handle{};
+		bool requested = false;
+		// When it was asked for, against the tweens' starts.
+		std::uint64_t started = 0;
+	};
+
+	// A blend whose clip did not load: the transition was given up (the Problems source "anim").
+	struct transition_problem
+	{
+		res::tag clip{};
+		std::string reason{};
+	};
+
+	std::optional<pending_clip> pending{};
+	std::optional<transition_problem> transition_error{};
+	// The transition the clip that plays is in, with the clip it leaves (none: it interrupted another transition and
+	// blends from the values that one left).
+	bool blending = false;
 	std::optional<outgoing_clip> outgoing{};
-	// The length of the transition and how much of it has gone (seconds of the player's clock).
+	// The length of the transition and how much of it has gone (seconds of the world's or the unscaled clock).
 	float blend = 0.0f;
 	double blended = 0.0;
-	// play_timeline with a blend moved the binding into `outgoing`: the next clip change keeps it.
-	bool handing_over = false;
-	// The new clip's binding has not read the start values of its own fields yet (detail::take_blend_bases).
-	bool take_bases = false;
+	// What the new binding blends against (detail::begin_blend_bases), handed over once it is bound.
+	std::shared_ptr<const bound_timeline> bases_against{};
+	bool bases_due = false;
+	// The clips an interrupted transition played: let go once the new clip wrote its first frame.
+	std::vector<outgoing_clip> retiring{};
 	std::vector<tween_state> tweens{};
 	// Counts the starts of the clip and of the tweens, to order their writes.
 	std::uint64_t starts = 0;
@@ -99,7 +124,7 @@ struct scn::timeline_player_runtime
 	timeline_player_runtime& operator=(const timeline_player_runtime&) = delete;
 	~timeline_player_runtime()
 	{
-		if ((!load_error.empty() || errors_seen > 0) && problems_generation) {
+		if ((!load_error.empty() || errors_seen > 0 || transition_error) && problems_generation) {
 			++*problems_generation;
 		}
 	}
@@ -125,6 +150,8 @@ namespace
 		// (removed, its entity destroyed, replaced by another value) the world still has it to put back what a preview kept
 		// and take animated_trs off. Held here, in the world's ctx, so it goes with the world as the binding must.
 		std::unordered_map<entt::entity, std::shared_ptr<scn::timeline_player_runtime>> bound{};
+		// The id of the last tween started in the world.
+		std::uint64_t last_tween = 0;
 	};
 
 	// The transform tracks of the player's clip, of the clip a transition leaves and of its tweens write `node`.
@@ -137,7 +164,8 @@ namespace
 			const std::vector<entt::entity> targets = scn::animated_trs_targets(*bound);
 			return std::ranges::find(targets, node) != targets.end();
 		};
-		if ((runtime.writing && in(runtime.bound)) || (runtime.outgoing && in(runtime.outgoing->bound))) {
+		if ((runtime.writing && in(runtime.bound)) || (runtime.outgoing && in(runtime.outgoing->bound))
+			|| std::ranges::any_of(runtime.retiring, [&in](const scn::timeline_player_runtime::outgoing_clip& clip) { return in(clip.bound); })) {
 			return true;
 		}
 		return std::ranges::any_of(runtime.tweens, [&in](const scn::timeline_player_runtime::tween_state& tween) { return in(tween.bound); });
@@ -163,15 +191,9 @@ namespace
 	// Lets go of the clip a transition left: what its preview kept goes back where no other binding of the world still
 	// holds it (the new clip's tracks on the same field hold it on), and animated_trs comes off its nodes unless the
 	// player (when `keep_own`) or another one still writes them.
-	void release_outgoing(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime, bool keep_own)
+	void release_clip(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime,
+		scn::timeline_player_runtime::outgoing_clip out, bool keep_own)
 	{
-		if (!runtime.outgoing) {
-			return;
-		}
-		scn::timeline_player_runtime::outgoing_clip out = std::move(*runtime.outgoing);
-		runtime.outgoing.reset();
-		runtime.blend = 0.0f;
-		runtime.blended = 0.0;
 		if (!out.bound) {
 			return;
 		}
@@ -188,13 +210,42 @@ namespace
 		}
 	}
 
+	void release_retiring(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime, bool keep_own)
+	{
+		while (!runtime.retiring.empty()) {
+			scn::timeline_player_runtime::outgoing_clip out = std::move(runtime.retiring.back());
+			runtime.retiring.pop_back();
+			release_clip(reg, world, player, runtime, std::move(out), keep_own);
+		}
+	}
+
+	// The transition is over or given up: the clip it left goes, the new clip blends no more.
+	void end_transition(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime, bool keep_own)
+	{
+		runtime.blending = false;
+		runtime.blend = 0.0f;
+		runtime.blended = 0.0;
+		runtime.bases_against.reset();
+		runtime.bases_due = false;
+		if (runtime.bound) {
+			scn::detail::end_blend_bases(*runtime.bound);
+		}
+		if (runtime.outgoing) {
+			scn::timeline_player_runtime::outgoing_clip out = std::move(*runtime.outgoing);
+			runtime.outgoing.reset();
+			release_clip(reg, world, player, runtime, std::move(out), keep_own);
+		}
+		release_retiring(reg, world, player, runtime, keep_own);
+	}
+
 	// Ends what the binding wrote: a preview's kept values go back (EPIC-83 section 9.1: a preview never changes the level),
 	// then animated_trs comes off the nodes its transform tracks wrote, except a node another player still writes: its
 	// channels are written again every frame, so that player keeps the node out of a save on its own.
 	void release_targets(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime)
 	{
 		const bool was_writing = runtime.writing;
-		release_outgoing(reg, world, player, runtime, was_writing);
+		runtime.pending.reset();
+		end_transition(reg, world, player, runtime, was_writing);
 		runtime.writing = false;
 		runtime.scrubbed = false;
 		if (!runtime.bound) {
@@ -341,21 +392,21 @@ namespace
 		world.order_spawn = spawn;
 	}
 
-	// A transition: the clip it leaves goes on by `dt` and writes first, whole; its steps only in the first half. The weight
-	// of the new clip (1: no transition, or it is over).
-	float blend_outgoing(scn::timeline_player_runtime& runtime, const scn::timeline_bind_context& incoming, const scn::timeline_frame& frame, float dt)
+	// A step of the transition by `clock` seconds: the clip it leaves goes on and writes first, whole, its steps only in the
+	// first half. The weight of the new clip (1: the transition is over).
+	float transition_step(scn::timeline_player_runtime& runtime, const scn::timeline_bind_context& incoming, const scn::timeline_frame& frame, float clock)
 	{
-		if (!runtime.outgoing) {
-			return 1.0f;
-		}
-		scn::timeline_player_runtime::outgoing_clip& out = *runtime.outgoing;
-		runtime.blended += dt;
+		runtime.blended += clock;
 		const float weight = runtime.blend > 0.0f ? static_cast<float>(std::clamp(runtime.blended / runtime.blend, 0.0, 1.0)) : 1.0f;
-		const std::shared_ptr<scn::timeline_desc> timeline = out.handle.get();
-		if (weight >= 1.0f || !out.bound || !timeline) {
+		if (weight >= 1.0f || !runtime.outgoing || !runtime.outgoing->bound) {
 			return weight;
 		}
-		out.time += static_cast<double>(dt) * static_cast<double>(out.speed);
+		scn::timeline_player_runtime::outgoing_clip& out = *runtime.outgoing;
+		const std::shared_ptr<scn::timeline_desc> timeline = out.handle.get();
+		if (!timeline) {
+			return weight;
+		}
+		out.time += static_cast<double>(clock) * static_cast<double>(out.speed);
 		scn::timeline_bind_context ctx = incoming;
 		ctx.timeline = timeline;
 		if (frame.editing && !out.previewing) {
@@ -365,6 +416,52 @@ namespace
 		scn::apply_timeline(*out.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, out.time)),
 			1.0f, weight < 0.5f);
 		return weight;
+	}
+
+	// The clip a blend asked for is loaded: it becomes the clip that plays, the one that played is left (or, when it was in
+	// a transition itself, both clips of that one are let go after the new clip's first frame, which blends from the values
+	// they left).
+	void start_transition(scn::timeline_player& player, scn::timeline_player_runtime& runtime)
+	{
+		scn::timeline_player_runtime::pending_clip next = std::move(*runtime.pending);
+		runtime.pending.reset();
+		scn::timeline_player_runtime::outgoing_clip current{ player.clip, runtime.handle, runtime.bound, player.time, player.speed, runtime.previewing };
+		std::shared_ptr<const scn::bound_timeline> against;
+		if (runtime.blending) {
+			if (runtime.outgoing) {
+				runtime.retiring.push_back(std::move(*runtime.outgoing));
+				runtime.outgoing.reset();
+			}
+			runtime.retiring.push_back(std::move(current));
+		} else {
+			against = current.bound;
+			runtime.outgoing = std::move(current);
+		}
+		player.clip = next.clip;
+		player.speed = next.speed;
+		player.time = 0.0;
+		player.playing = true;
+		player.paused = false;
+		runtime.loaded_clip = next.clip;
+		runtime.requested = true;
+		runtime.handle = std::move(next.handle);
+		runtime.bound.reset();
+		runtime.previewing = false;
+		runtime.writing = false;
+		runtime.scrub = false;
+		runtime.scrubbed = false;
+		runtime.errors_seen = 0;
+		runtime.errors_fingerprint = 0;
+		runtime.warned_passes = false;
+		runtime.fresh = true;
+		runtime.start_at_end = next.speed < 0.0f;
+		runtime.clip_started = next.started;
+		runtime.blending = true;
+		runtime.blend = next.blend;
+		runtime.blended = 0.0;
+		runtime.bases_against = std::move(against);
+		runtime.bases_due = true;
+		problems_changed(runtime);
 	}
 
 	void advance(entt::registry& reg, timeline_world& world, entt::entity entity, scn::timeline_player& player,
@@ -380,7 +477,7 @@ namespace
 		if (frame.editing) {
 			// Edit (EPIC-83 section 9.1): only a preview writes, while it plays, is paused or was scrubbed. Anything else that
 			// wrote (a preview that ended, a player that played before the world went back to Edit) is released.
-			const bool held = player.preview && (player.playing || scrub || (player.runtime && player.runtime->scrubbed));
+			const bool held = player.preview && (player.playing || scrub || (player.runtime && (player.runtime->scrubbed || player.runtime->blending)));
 			if (!held) {
 				if (player.runtime && (player.runtime->writing || player.runtime->previewing)) {
 					release_targets(reg, world, entity, *player.runtime);
@@ -388,20 +485,15 @@ namespace
 				return;
 			}
 		}
-		if (!moving && !scrub) {
+		// A transition goes on its own clock while the new clip holds its end: only a pause stops it.
+		const bool transition = player.runtime && player.runtime->blending && !player.paused;
+		if (!moving && !scrub && !transition) {
 			return;
 		}
 		scn::timeline_player_runtime& runtime = runtime_of(player);
 		runtime.problems_generation = services.problems_generation;
-		if (!runtime.requested || !(runtime.loaded_clip == player.clip)) {
-			if (runtime.handing_over) {
-				// The binding went into `outgoing`: the flags of the next one start afresh.
-				runtime.handing_over = false;
-				runtime.writing = false;
-				runtime.previewing = false;
-				runtime.scrubbed = false;
-				problems_changed(runtime);
-			} else if (runtime.requested) {
+		if (!runtime.requested || !(runtime.loaded_clip == player.clip) || (!runtime.bound && !runtime.handle.is_valid())) {
+			if (runtime.requested) {
 				release_targets(reg, world, entity, runtime);
 				problems_changed(runtime);
 			}
@@ -419,6 +511,21 @@ namespace
 		}
 		if (!player.clip.is_valid()) {
 			return;
+		}
+		if (runtime.pending) {
+			scn::timeline_player_runtime::pending_clip& next = *runtime.pending;
+			if (!next.requested) {
+				next.handle = services.resources->require<scn::timeline_desc>(next.clip);
+				next.requested = true;
+			}
+			if (next.handle.has_error()) {
+				// The transition is given up: the clip that plays goes on.
+				runtime.transition_error = scn::timeline_player_runtime::transition_problem{ next.clip, next.handle.error_text() };
+				runtime.pending.reset();
+				problems_changed(runtime);
+			} else if (next.handle.get()) {
+				start_transition(player, runtime);
+			}
 		}
 		const std::shared_ptr<scn::timeline_desc> timeline = runtime.handle.get();
 		if (!timeline) {
@@ -483,22 +590,23 @@ namespace
 			runtime.bound = scn::bind_timeline(ctx);
 			world.bound[entity] = player.runtime;
 		}
+		if (runtime.bases_due) {
+			scn::detail::begin_blend_bases(*runtime.bound, std::move(runtime.bases_against));
+			runtime.bases_against.reset();
+			runtime.bases_due = false;
+		}
 		if (frame.editing && !runtime.previewing) {
 			scn::keep_originals(*runtime.bound, true);
 			runtime.previewing = true;
 		}
 		runtime.writing = true;
-		if (runtime.take_bases && runtime.outgoing && runtime.outgoing->bound) {
-			// Before either clip writes this frame: what a field only the new clip writes held when the transition began.
-			scn::detail::take_blend_bases(*runtime.bound, *runtime.outgoing->bound, ctx);
-		}
-		runtime.take_bases = false;
-		const float weight = blend_outgoing(runtime, ctx, frame, moving ? dt : 0.0f);
+		const float weight = runtime.blending ? transition_step(runtime, ctx, frame, player.paused ? 0.0f : dt) : 1.0f;
 		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)),
 			weight, weight >= 0.5f);
-		if (runtime.outgoing && weight >= 1.0f) {
-			// The new clip wrote first, so what both write stays held by it when the old one lets go.
-			release_outgoing(reg, world, entity, runtime, true);
+		// The new clip wrote first, so what it writes too stays held by it when the clips it leaves let go.
+		release_retiring(reg, world, entity, runtime, true);
+		if (runtime.blending && weight >= 1.0f) {
+			end_transition(reg, world, entity, runtime, true);
 		}
 		const std::span<const scn::timeline_bind_error> errors = scn::bind_errors(*runtime.bound);
 		if (const std::size_t fingerprint = fingerprint_of(errors); fingerprint != runtime.errors_fingerprint || errors.size() != runtime.errors_seen) {
@@ -741,6 +849,14 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 		return false;
 	}
 	timeline_player& player = reg.get_or_emplace<timeline_player>(entity);
+	if (player.runtime) {
+		// A blend still loading is given up: the clip that plays is the one this call starts from.
+		player.runtime->pending.reset();
+		if (player.runtime->transition_error) {
+			player.runtime->transition_error.reset();
+			problems_changed(*player.runtime);
+		}
+	}
 	if (player.playing && player.clip == clip) {
 		player.speed = speed;
 		player.paused = false;
@@ -764,26 +880,29 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	ASSERT_MSG(main_thread(), "play_timeline: main thread only");
 	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
 	timeline_player_runtime* runtime = player ? player->runtime.get() : nullptr;
-	const bool hand_over = blend > 0.0f && std::isfinite(blend) && std::isfinite(speed) && clip.is_valid() && player && player->playing
-		&& !(player->clip == clip) && runtime && runtime->bound && runtime->handle.get();
+	const bool valid = blend > 0.0f && std::isfinite(blend) && std::isfinite(speed) && clip.is_valid();
+	// The same blend asked again while its clip loads (a game may call it every frame).
+	if (valid && runtime && runtime->pending && runtime->pending->clip == clip) {
+		runtime->pending->speed = speed;
+		runtime->pending->blend = blend;
+		return true;
+	}
+	// Only a clip that plays and was bound under its own name is left: a play of another clip this frame has not been.
+	const bool hand_over = valid && player && player->playing && !(player->clip == clip) && runtime && runtime->bound
+		&& runtime->loaded_clip == player->clip;
 	if (!hand_over) {
 		return play_timeline(reg, entity, clip, speed);
 	}
-	// A transition still going: the clip it leaves goes now, the one that played becomes the clip left.
-	if (auto* world = reg.ctx().find<timeline_world>(); world && runtime->outgoing) {
-		release_outgoing(reg, *world, entity, *runtime, true);
+	if (runtime->transition_error) {
+		runtime->transition_error.reset();
+		problems_changed(*runtime);
 	}
-	timeline_player_runtime::outgoing_clip out{ player->clip, runtime->handle, runtime->bound, player->time, player->speed, runtime->previewing };
-	if (!play_timeline(reg, entity, clip, speed)) {
-		return false;
-	}
-	runtime->outgoing = std::move(out);
-	runtime->bound.reset();
-	runtime->handle = res::res_handle<timeline_desc>{};
-	runtime->blend = blend;
-	runtime->blended = 0.0;
-	runtime->handing_over = true;
-	runtime->take_bases = true;
+	timeline_player_runtime::pending_clip next;
+	next.clip = clip;
+	next.speed = speed;
+	next.blend = blend;
+	next.started = ++runtime->starts;
+	runtime->pending = std::move(next);
 	return true;
 }
 
@@ -797,8 +916,14 @@ bool scn::stop_timeline(entt::registry& reg, entt::entity entity)
 	player->playing = false;
 	player->paused = false;
 	if (player->runtime) {
-		player->runtime->scrub = false;
-		player->runtime->scrubbed = false;
+		timeline_player_runtime& runtime = *player->runtime;
+		runtime.scrub = false;
+		runtime.scrubbed = false;
+		runtime.pending.reset();
+		// The clip a transition leaves goes now; the new clip stops where it is.
+		if (const auto* world = reg.ctx().find<timeline_world>(); world && runtime.blending) {
+			end_transition(reg, *world, entity, runtime, true);
+		}
 	}
 	return true;
 }
@@ -904,6 +1029,9 @@ std::vector<scn::timeline_player_problem> scn::timeline_player_problems(const en
 		if (!runtime.load_error.empty()) {
 			out.push_back({ entity, player.clip, {}, runtime.load_error });
 		}
+		if (runtime.transition_error) {
+			out.push_back({ entity, runtime.transition_error->clip, {}, runtime.transition_error->reason });
+		}
 		if (runtime.bound) {
 			for (const timeline_bind_error& error : bind_errors(*runtime.bound)) {
 				out.push_back({ entity, player.clip, error.pointer, error.reason });
@@ -916,8 +1044,6 @@ std::vector<scn::timeline_player_problem> scn::timeline_player_problems(const en
 
 namespace
 {
-	std::uint64_t next_tween_id = 0;
-
 	scn::timeline_value_type type_of(const scn::tween_value& value)
 	{
 		switch (value.index()) {
@@ -979,6 +1105,10 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 	if (from && from->index() != to.index()) {
 		return refuse(error, "`from` is of another kind than `to`");
 	}
+	// A tween would add a player to the level in Edit, and nothing moves it there.
+	if (const auto* mode = reg.ctx().find<world_run_mode>(); mode && mode->mode == ecs::run_mode::edit) {
+		return refuse(error, "tweens run in Play only");
+	}
 	auto* world = reg.ctx().find<timeline_world>();
 	if (!world || !world->services.catalog || !world->services.resources) {
 		return refuse(error, "the world has no layer to bind a tween in");
@@ -1034,7 +1164,7 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 		runtime.tweens.erase(same);
 	}
 	timeline_player_runtime::tween_state state;
-	state.id = ++next_tween_id;
+	state.id = ++world->last_tween;
 	state.component = std::string{ component };
 	state.path = std::string{ path };
 	state.timeline = std::move(timeline);

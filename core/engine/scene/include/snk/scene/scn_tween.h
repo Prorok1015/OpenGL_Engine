@@ -33,10 +33,11 @@ namespace scn
 	// entity's player is `unscaled`), from `from` or else from what the field holds now. The track is bound at once: an
 	// address that does not resolve, a value that does not fit the field, or an entity without that component gives 0 and,
 	// with `error`, the reason. Adds a timeline_player when the entity has none; a second tween of the same field replaces
-	// the first. A tween started after the player's clip writes after it (the last one started wins). Tweens move in Play
-	// only (not in Edit, nor while the world is paused unless the player is unscaled), send no events, and are not kept in a
-	// copy of the player; destroying the entity or removing its player ends them. A duration of 0 writes `to` on the next
-	// frame. At its end the tween writes `to` and goes.
+	// the first. A tween started after the player's clip writes after it (the last one started wins). In a world in Edit
+	// the call is refused ("tweens run in Play only") and adds nothing. Tweens do not move while the world is paused
+	// unless the player is unscaled, send no events, and are not kept in a copy of the player; destroying the entity or
+	// removing its player ends them. A duration of 0 writes `to` on the next frame. At its end the tween writes `to` and
+	// goes.
 	SNK_API tween_id tween(entt::registry& reg, entt::entity entity, std::string_view component, std::string_view path,
 		const tween_value& to, float duration, tween_ease ease = tween_ease::linear, std::optional<tween_value> from = {},
 		std::string* error = nullptr);

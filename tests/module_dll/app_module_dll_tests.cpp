@@ -351,6 +351,29 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_events_and_the_end_of_a_timeline)
 	BOOST_TEST(got.data_seen);
 }
 
+// #1472 PR 3b: module code tweens a field with scn::tween; the engine's player moves it.
+BOOST_AUTO_TEST_CASE(module_code_tweens_a_position)
+{
+	scn::init_timeline_system(sf);
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(contexts().load_level(put("tween_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
+		{"__type":"world_desc","name":"w0","systems":["dll::tween_start","scn::timeline","scn::timeline_trs"]}]})")));
+	pump();
+	auto* world = contexts().level_set().find("w0");
+	BOOST_REQUIRE(world != nullptr);
+	contexts().level_set().set_mode(ecs::run_mode::play);
+	auto& reg = world->state();
+	const entt::entity card = reg.create();
+	reg.emplace<scn::local_transform>(card);
+	reg.emplace<dll_game::dll_tween_request>(card, dll_game::dll_tween_request{ 3.0f, false });
+	for (int i = 0; i < 5; ++i) {
+		contexts().update(std::chrono::duration<float>(0.2f));
+		pump();
+	}
+	BOOST_TEST(reg.get<dll_game::dll_tween_request>(card).started);
+	BOOST_TEST(reg.get<scn::local_transform>(card).local[3].x == 3.0f, boost::test_tools::tolerance(1e-5f));
+}
+
 // #606: a component the library describes by a schema alone lives in the worlds as a blob of the engine's code, and
 // goes with its pools when the library is unloaded.
 BOOST_AUTO_TEST_CASE(a_component_the_library_registers_by_its_schema_spawns_and_goes_with_it)
