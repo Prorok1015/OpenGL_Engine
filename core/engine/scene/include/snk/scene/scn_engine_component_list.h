@@ -2,6 +2,7 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_screen_anchor.h>
+#include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
@@ -27,5 +28,5 @@ namespace scn
 		mesh_component, geometry_component, material_desc_component, skeleton_component, skinning_component,
 		bone_component, sky_component, camera_component,
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
-		component_tracker>;
+		component_tracker, animated_trs>;
 }

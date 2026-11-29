@@ -86,6 +86,7 @@
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_time.h>
+#include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_system.h>
@@ -176,7 +177,7 @@ namespace gs
 			ecs::address, ecs::entity_ref, ecs::envelope<int>, ecs::outbox<int>, ecs::inbox<int>,
 			ecs::detail::channel_slot_impl<int>,
 			// Passed by value between a module and the engine's exports or callbacks.
-			desc::override_failure, desc::read_context, cmd::call, cmd::result, desc::enum_item, desc::enum_schema,
+			desc::override_failure, desc::read_context, cmd::call, cmd::result, desc::enum_item, desc::enum_schema, desc::resolved_field,
 			scn::blackboard_type,
 			// task_system::run makes the task's state in module code and then_main hands its callback the result.
 			// task_result<void> is an explicit specialization: <int> stands for the primary template.
@@ -214,8 +215,9 @@ namespace gs
 			// A material's sampler list (its json_codec's type); a timeline's tracks, events and the parts of their codecs.
 			rnd::material_texture_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
 			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
-			// scn::timeline_problems returns a vector of them.
-			scn::timeline_problem,
+			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
+			// hand out the errors.
+			scn::timeline_problem, scn::timeline_bind_context, scn::timeline_bind_error,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):
