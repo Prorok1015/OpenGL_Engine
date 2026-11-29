@@ -276,7 +276,7 @@ void edt::asset_operation_form::make_preview()
 {
 	std::vector<std::string>& out = m_preview;
 	out.clear();
-	if (!m_plan || (m_plan->items.empty() && m_plan->carried.empty())) return;
+	if (!m_plan) return;
 	const operation_plan& plan = *m_plan;
 	const bool removing = m_operation == asset_operation::remove;
 	const bool one_file = m_assets.size() == 1 && plan.items.size() == 1 && plan.items.front().folder.empty() && plan.carried.empty()
@@ -363,7 +363,7 @@ void edt::asset_operation_form::make_preview()
 	folder_lines("Folders made", plan.make_folders);
 	folder_lines("Folders removed once empty", plan.remove_folders);
 	if (!referrers.empty()) {
-		out.push_back(std::format("{} place(s) refer to what is deleted:", referrers.size()));
+		out.push_back(std::format("{} place(s) refer to what is {}:", referrers.size(), removing ? "deleted" : "moved"));
 		add_places(out, referrers, referrers.size());
 	}
 	if (!rewrites.empty()) {
