@@ -202,9 +202,10 @@ BOOST_AUTO_TEST_CASE(AnOlderFileGoesThroughTheMigrationSteps_AndTheVersionWritte
 	BOOST_TEST(gs::user_settings_version_problem(*env.descs).empty());
 	env.descs->register_migration("user_settings", 1, [](boost::json::object& document) {
 		boost::json::object& values = document["values"].as_object();
-		if (auto* old = values.if_contains("game/old_name")) {
-			values["game/new_name"] = *old;
+		if (const auto* old = values.if_contains("game/old_name")) {
+			const boost::json::value moved = *old;
 			values.erase("game/old_name");
+			values["game/new_name"] = moved;
 		}
 	});
 	const std::string problem = gs::user_settings_version_problem(*env.descs);
