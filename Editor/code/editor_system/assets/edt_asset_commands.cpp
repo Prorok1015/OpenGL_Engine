@@ -833,9 +833,9 @@ std::vector<edt::registration> edt::register_asset_commands(cmd::command_registr
 				"items": { "type": "object", "properties": { "file": { "type": "string" }, "code": { "type": "string" }, "reason": { "type": "string" } }, "required": ["file", "code", "reason"] }
 			},
 			"warnings": { "type": "array", "items": { "type": "string" } },
-			"folders_created": { "type": "array", "description": "res:// folders the operation made", "items": { "type": "string" } },
-			"folders_removed": { "type": "array", "description": "res:// folders removed once the operation emptied them", "items": { "type": "string" } },
-			"folders_kept": { "type": "array", "description": "res:// folders left because something was still in them (a warning says what)", "items": { "type": "string" } },
+			"folders_created": { "type": "array", "description": "the folders the operation made (res:// tags)", "items": { "type": "string" } },
+			"folders_removed": { "type": "array", "description": "the folders removed once the operation emptied them (res:// tags)", "items": { "type": "string" } },
+			"folders_kept": { "type": "array", "description": "the folders left because something was still in them, a warning says what (res:// tags)", "items": { "type": "string" } },
 			"broken_references": {
 				"type": "array",
 				"description": "places that still name the old path and will not find the asset: path-only references that could not be rewritten, or what a forced delete left",
