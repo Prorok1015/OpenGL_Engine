@@ -1001,7 +1001,6 @@ BOOST_AUTO_TEST_CASE(ACancelThatMetFinishedWork_ReportsTheOutcome)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
-#endif
 
 // A new export is refused before Export when a leftover file holds a target's name in a layer of res:// (#1436).
 BOOST_FIXTURE_TEST_SUITE(EdtExportHeldNameTests, reimport_fixture)
@@ -1112,3 +1111,4 @@ BOOST_AUTO_TEST_CASE(ALeftoverWhoseNameDiffersOnlyInCase_IsRefused)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+#endif
