@@ -2,6 +2,7 @@
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_settings.h>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -55,7 +56,7 @@ BOOST_AUTO_TEST_CASE(TheLayersOrderIsDefaultProjectPlayerCommandLine)
 BOOST_AUTO_TEST_CASE(AModuleCannotNameAVariableOutsideGame)
 {
 	gs::game_settings settings;
-	for (const char* bad : { "", "/x", "x/", "a//b", "../x", "project/trust", "Upper", "with space", "dot.name", "a-b" }) {
+	for (const char* bad : { "", "/x", "x/", "a//b", "../x", "Upper", "with space", "dot.name", "a-b" }) {
 		BOOST_TEST_CONTEXT(bad) {
 			BOOST_TEST(!gs::game_settings::name_problem(bad).empty());
 			BOOST_TEST(!settings.declare_bool(bad, true).valid());
@@ -65,9 +66,10 @@ BOOST_AUTO_TEST_CASE(AModuleCannotNameAVariableOutsideGame)
 	BOOST_TEST(gs::game_settings::name_problem("audio/music_volume").empty());
 
 	cfg::variable<bool> trust{ "project/trust", false };
-	const gs::setting_bool inside = settings.declare_bool("project/trust_it", false);
+	const gs::setting_bool inside = settings.declare_bool("project/trust", true);
 	BOOST_TEST(inside.valid());
-	BOOST_TEST(view.has("game/project/trust_it"));
+	BOOST_TEST(view.has("game/project/trust"));
+	BOOST_TEST(settings.set(inside, true));
 	BOOST_TEST(*trust == false);
 }
 
