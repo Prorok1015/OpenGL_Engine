@@ -499,7 +499,8 @@ BOOST_AUTO_TEST_CASE(TheBezierPoints_AreWrittenAsEveryFloatOfADesc)
 {
 	const scn::timeline_desc timeline = read(R"({ "duration": 1.0, "tracks": [ { "component": "transform", "path": "/x", "type": "float",
 		"times": [0.0, 1.0], "values": [0.0, 1.0], "interp": [ { "bezier": [0.42, 0, 0.58, 1] } ] } ] })");
-	const json::array& points = fields_of(timeline).at("tracks").as_array()[0].as_object().at("interp").as_array()[0]
+	const json::object saved = fields_of(timeline);
+	const json::array& points = saved.at("tracks").as_array()[0].as_object().at("interp").as_array()[0]
 		.as_object().at("bezier").as_array();
 	BOOST_REQUIRE_EQUAL(points.size(), 4u);
 	BOOST_TEST(points[0].as_double() == static_cast<double>(0.42f));
@@ -508,7 +509,7 @@ BOOST_AUTO_TEST_CASE(TheBezierPoints_AreWrittenAsEveryFloatOfADesc)
 	BOOST_TEST(points[2].as_double() == static_cast<double>(0.58f));
 	BOOST_TEST(points[3].as_double() == 1.0);
 	// The same writer as the values of the track.
-	const json::value& value = fields_of(timeline).at("tracks").as_array()[0].as_object().at("values").as_array()[1];
+	const json::value& value = saved.at("tracks").as_array()[0].as_object().at("values").as_array()[1];
 	BOOST_TEST(value.is_double());
 }
 
