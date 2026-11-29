@@ -13,9 +13,13 @@
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_world_context.h>
 #include <imgui.h>
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -140,6 +144,24 @@ void edt::problems_component::follow_input_actions(const gs::input_actions& acti
 void edt::problems_component::follow_shaders()
 {
 	m_shader.follow(m_ports.context.problems(), m_ports.context.render());
+}
+
+void edt::problems_component::follow_timelines()
+{
+	m_anim.follow(m_ports.context.problems(), scn::timeline_problems_generation(), [this] {
+		std::vector<scn::timeline_player_problem> items;
+		const auto manager = m_ports.services.ctx_manager.lock();
+		if (!manager) {
+			return items;
+		}
+		manager->for_each_set([&items](scn::context_set& set) {
+			set.for_each([&items](scn::world_context& world) {
+				std::vector<scn::timeline_player_problem> found = scn::timeline_player_problems(world.state());
+				items.insert(items.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+			});
+		});
+		return items;
+	});
 }
 
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)

@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_anim_problems.h"
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
 #include "edt_play_preflight.h"
@@ -75,6 +76,9 @@ namespace edt
 		// The shader programs that did not build are problems of the source "shader" (the frame hook; only when the renderer's
 		// problems changed).
 		void follow_shaders();
+		// The timeline players of every world that cannot play are problems of the source "anim" (the frame hook; only when
+		// scn::timeline_problems_generation moved).
+		void follow_timelines();
 		// The rows a Check made (#1386), next to the renderer's of the source "shader" until those change.
 		void show_shader_check(std::vector<rnd::shader_problem> rows) { m_shader.set_check(std::move(rows)); }
 		// What a row of Problems (double click, Enter, "Go to") leads to: its node selected in its world, or its file opened when an
@@ -91,6 +95,8 @@ namespace edt
 		play_preflight_publisher m_play_preflight;
 		// The source "shader" (#1201).
 		shader_problem_publisher m_shader;
+		// The source "anim" (#1472 PR 3a).
+		anim_problem_publisher m_anim;
 		// gs::input_actions::revision() the Problems of the source "input" were last made for.
 		std::uint64_t m_input_revision = ~std::uint64_t{ 0 };
 		// A fix's question holds it weakly: answered after this component went, it runs nothing.

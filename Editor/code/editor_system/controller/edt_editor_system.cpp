@@ -1032,6 +1032,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		// Before the shortcuts of the frame: Ctrl+Z goes to the document of the window the person is in.
 		if (m_asset_open) m_asset_open->data_documents().follow_focus();
 		if (m_context) m_problems->follow_shaders();
+		if (m_context) m_problems->follow_timelines();
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
 		const auto& actions = data.require<gs::input_actions>();
 		m_problems->follow_input_actions(actions);
