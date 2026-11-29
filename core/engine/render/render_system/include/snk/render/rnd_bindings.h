@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
 
 // What the engine's shaders read from bind groups. The numbers are the (set, slot) of SNK_UBO/SNK_SSBO/SNK_TEX in
 // core/res/shaders/snk_common.glsl and the shaders that include it; the backend's binding table turns them into
@@ -34,17 +35,39 @@ namespace rnd::bindings
 
 namespace rnd
 {
-	// std140 block ObjectData of snk_common.glsl.
+	// The material parameters one object may set for itself (#1473, EPIC-83 section 7): the slots of object_data::params,
+	// each a vec4 (a float parameter in .x), and the bits of object_data::param_mask. The fixed list of phong_params.
+	namespace object_param
+	{
+		inline constexpr std::uint32_t albedo = 0;
+		inline constexpr std::uint32_t emissive = 1;
+		inline constexpr std::uint32_t shininess = 2;
+		inline constexpr std::uint32_t alpha_cutoff = 3;
+		inline constexpr std::uint32_t count = 4;
+	}
+
+	// The values one draw takes over its material's: those whose bit (1 << object_param) is in `mask`.
+	struct object_params
+	{
+		std::uint32_t mask = 0;
+		glm::vec4 values[object_param::count]{};
+	};
+
+	// std140 block ObjectData of snk_common.glsl. A shader reads `params` only where `param_mask` has the bit.
 	struct object_data
 	{
 		glm::mat4 world{ 1.0f };
 		std::uint32_t bone_offset = 0;
-		std::uint32_t pad0[3]{};
+		std::uint32_t param_mask = 0;
+		std::uint32_t pad0[2]{};
+		glm::vec4 params[object_param::count]{};
 	};
 
 	static_assert(offsetof(object_data, world) == 0);
 	static_assert(offsetof(object_data, bone_offset) == 64);
-	static_assert(sizeof(object_data) == 80);
+	static_assert(offsetof(object_data, param_mask) == 68);
+	static_assert(offsetof(object_data, params) == 80);
+	static_assert(sizeof(object_data) == 144);
 
 	// Set 0: Matrices and GlobalLights, read by vertex and fragment stages.
 	inline driver::bind_group_layout_desc frame_layout_desc()
@@ -87,7 +110,7 @@ namespace rnd
 	inline driver::bind_group_layout_desc object_layout_desc()
 	{
 		driver::bind_group_layout_desc desc;
-		desc.entries.push_back({ driver::binding_type::ubo, bindings::object_slot, driver::shader_stage::vertex, true });
+		desc.entries.push_back({ driver::binding_type::ubo, bindings::object_slot, driver::shader_stage::vertex | driver::shader_stage::fragment, true });
 		desc.entries.push_back({ driver::binding_type::ssbo, bindings::bones_slot, driver::shader_stage::vertex, false });
 		desc.entries.push_back({ driver::binding_type::ssbo, bindings::skin_slot, driver::shader_stage::vertex, false });
 		return desc;

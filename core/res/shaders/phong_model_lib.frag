@@ -13,6 +13,40 @@ SNK_UBO(2, 0) uniform MaterialParams
 #ifdef USE_TXM_AS_DIFFUSE
 SNK_TEX(2, 0) uniform sampler2D diffuseTxm;
 #endif
+
+// The material's values, or the object's own where its ObjectData sets them (#1473): the mask is tested before
+// objParams is read, so an object that sets none reads what it read before.
+vec4 matDiffuse()
+{
+    if ((paramMask & 1u) != 0u) {
+        return objParams[0];
+    }
+    return diffuseColor;
+}
+
+vec4 matEmissive()
+{
+    if ((paramMask & 2u) != 0u) {
+        return objParams[1];
+    }
+    return emissiveColor;
+}
+
+float matShininess()
+{
+    if ((paramMask & 4u) != 0u) {
+        return objParams[2].x;
+    }
+    return shininess;
+}
+
+float matAlphaCutoff()
+{
+    if ((paramMask & 8u) != 0u) {
+        return objParams[3].x;
+    }
+    return alphaCutoff;
+}
 #ifdef USE_SPECULAR_MAP
 SNK_TEX(2, 1) uniform sampler2D specularTxm;
 #endif
@@ -20,9 +54,14 @@ SNK_TEX(2, 1) uniform sampler2D specularTxm;
 vec4 getMaterialColor(vec2 uv)
 {
 #ifdef USE_TXM_AS_DIFFUSE
-    return texture(diffuseTxm, uv);
+    // A map is the color; an albedo the object sets tints it.
+    vec4 color = texture(diffuseTxm, uv);
+    if ((paramMask & 1u) != 0u) {
+        color *= objParams[0];
+    }
+    return color;
 #else
-    return diffuseColor;
+    return matDiffuse();
 #endif
 }
 
@@ -41,7 +80,7 @@ vec4 calcDirectionalLight(DirectionalLight light, vec3 norm, vec4 materialColor,
     vec3 reflectDir = reflect(-lightDir, norm);  
     float diff = max(dot(norm, lightDir), 0.0);
 
-    float spec = pow(max(dot(viewDir, reflectDir), 0.0), shininess);
+    float spec = pow(max(dot(viewDir, reflectDir), 0.0), matShininess());
 
     vec4 ambientColor  = light.ambient  * materialColor;
     vec4 diffuseColor  = light.diffuse  * diff * materialColor;  
@@ -58,7 +97,7 @@ vec4 calcPointLight(PointLight light, vec3 normal, vec4 materialColor, vec4 mate
 
     // specular shading
     vec3 reflectDir = reflect(-lightDir, normal);
-    float spec = pow(max(dot(viewDir, reflectDir), 0.0), shininess);
+    float spec = pow(max(dot(viewDir, reflectDir), 0.0), matShininess());
 
     // attenuation
     float dist = length(light.position.xyz - fragPos);
@@ -94,7 +133,7 @@ vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, v
     result = materialColor;
 #endif
     
-    vec4 emissive = emissiveColor;
+    vec4 emissive = matEmissive();
 
     //vec4 gamma = vec4(1/2.2);
     vec4 gamma = vec4(1);

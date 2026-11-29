@@ -8,6 +8,7 @@
 #include <snk/resource/res_asset_meta.h>
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -200,7 +201,7 @@ BOOST_AUTO_TEST_CASE(ObjectOffsetsAreAlignedStartOverEveryFrameAndWrapTheFramesI
 			const auto binds = object_binds(log_begin);
 			BOOST_REQUIRE(!binds.empty());
 
-			const std::size_t stride = alignment;	// ObjectData (80 bytes) rounded up to the null backend's 256
+			const std::size_t stride = alignment;	// ObjectData (144 bytes) rounded up to the null backend's 256
 			std::set<std::size_t> used;
 			for (const auto* bind : binds) {
 				BOOST_REQUIRE(bind->dynamic_offsets.size() == 1u);
@@ -345,8 +346,8 @@ BOOST_AUTO_TEST_CASE(ShadersComeOutOfThePreprocessorWithTheBindingsOfTheBackend,
 				if (code.find("uniform GlobalLights") != std::string::npos) {
 					BOOST_TEST(code.find("layout(std140, binding = 1) uniform GlobalLights") != std::string::npos);
 				}
-				// The block sits behind #ifdef SNK_VERTEX_SHADER in the common source, so only vertex stages declare it.
-				if (vertex && code.find("uniform ObjectData") != std::string::npos) {
+				// The block sits behind the vertex and fragment stage defines in the common source (#1473).
+				if ((vertex || fragment) && code.find("uniform ObjectData") != std::string::npos) {
 					BOOST_TEST(code.find("layout(std140, binding = 6) uniform ObjectData") != std::string::npos);
 				}
 				if (code.find("buffer BoneMatrices") != std::string::npos) {
@@ -438,6 +439,78 @@ BOOST_AUTO_TEST_CASE(TheMaterialIsABlockAndThreeMapsOfSet2)
 	for (const char* frag : { "scene.frag", "z_prepass.frag", "mix_opaque_trans_scene.frag" }) {
 		BOOST_TEST(code_of(read_file(dir / frag)).find("SNK_TEX(2, 2) uniform sampler2D normalTxm") != std::string::npos, frag);
 	}
+}
+
+BOOST_AUTO_TEST_CASE(TheObjectDataBlock_HasTheStd140OffsetsOfItsCppStruct)
+{
+	// The members of ObjectData in snk_common.glsl, laid out by std140 (#1473): mat4 and vec4 align to 16, uint to 4, an
+	// array of vec4 to 16 with a stride of 16.
+	const std::string common = code_of(read_file(fs::path{ SNK_CORE_RES_DIR } / "shaders" / "snk_common.glsl"));
+	const auto block = common.find("uniform ObjectData");
+	BOOST_REQUIRE(block != std::string::npos);
+	const auto open = common.find('{', block);
+	const auto close = common.find('}', open);
+	BOOST_REQUIRE(open != std::string::npos);
+	BOOST_REQUIRE(close != std::string::npos);
+	std::istringstream members(common.substr(open + 1, close - open - 1));
+	std::vector<std::pair<std::string, std::size_t>> offsets;
+	std::size_t at = 0;
+	std::string type;
+	std::string name;
+	while (members >> type >> name) {
+		std::size_t count = 1;
+		if (const auto bracket = name.find('['); bracket != std::string::npos) {
+			count = static_cast<std::size_t>(std::stoul(name.substr(bracket + 1)));
+			name.erase(bracket);
+		}
+		if (!name.empty() && name.back() == ';') {
+			name.pop_back();
+		}
+		std::size_t align = 4;
+		std::size_t size = 4;
+		if (type == "mat4") {
+			align = 16;
+			size = 64;
+		} else if (type == "vec4") {
+			align = 16;
+			size = 16;
+		} else {
+			BOOST_TEST_REQUIRE((type == "uint" || type == "float" || type == "int"), "a member type the test does not lay out: " << type);
+		}
+		if (count > 1) {
+			align = 16;
+			size = 16 * count;
+		}
+		at = (at + align - 1) / align * align;
+		offsets.emplace_back(name, at);
+		at += size;
+	}
+	const std::vector<std::pair<std::string, std::size_t>> expected{
+		{ "world", offsetof(rnd::object_data, world) },
+		{ "boneOffset", offsetof(rnd::object_data, bone_offset) },
+		{ "paramMask", offsetof(rnd::object_data, param_mask) },
+		{ "objParams", offsetof(rnd::object_data, params) },
+	};
+	BOOST_TEST((offsets == expected));
+	BOOST_TEST((at + 15) / 16 * 16 == sizeof(rnd::object_data));
+}
+
+BOOST_AUTO_TEST_CASE(AnObjectWithoutItsOwnParameters_ReadsNoneOfThem)
+{
+	// Each parameter is read from objParams only behind its bit of paramMask (#1473): an object that sets none takes the
+	// path it took before.
+	const std::string phong = code_of(read_file(fs::path{ SNK_CORE_RES_DIR } / "shaders" / "phong_model_lib.frag"));
+	std::size_t from = 0;
+	std::size_t reads = 0;
+	while ((from = phong.find("objParams[", from)) != std::string::npos) {
+		// The read sits in the block of the test before it: no block closes between them.
+		const auto test = phong.rfind("(paramMask & ", from);
+		const auto closed = phong.rfind('}', from);
+		BOOST_TEST((test != std::string::npos && (closed == std::string::npos || closed < test)));
+		++reads;
+		++from;
+	}
+	BOOST_TEST(reads == 5u);
 }
 
 BOOST_AUTO_TEST_CASE(SkinningNeverReadsPastTheBufferItIsGiven)

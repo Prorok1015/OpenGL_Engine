@@ -90,10 +90,10 @@ BOOST_AUTO_TEST_CASE(ElementsAreAlignedToTheUniformOffsetAlignment)
 
 BOOST_AUTO_TEST_CASE(StrideRoundsUpToTheAlignmentOfAnyBackend)
 {
-	// A GPU with 64 byte alignment: 80 bytes of ObjectData take two alignment units.
-	BOOST_TEST((sizeof(rnd::object_data) + 63) / 64 * 64 == 128u);
+	// A GPU with 64 byte alignment: 144 bytes of ObjectData take three alignment units.
+	BOOST_TEST((sizeof(rnd::object_data) + 63) / 64 * 64 == 192u);
 	BOOST_TEST((sizeof(rnd::object_data) + 255) / 256 * 256 == 256u);
-	BOOST_TEST(sizeof(rnd::object_data) == 80u);
+	BOOST_TEST(sizeof(rnd::object_data) == 144u);
 }
 
 BOOST_AUTO_TEST_CASE(UploadWritesEveryElementAtItsStride)
@@ -557,6 +557,43 @@ BOOST_AUTO_TEST_CASE(NoPacketsMeansNoUploadAndNoFailure)
 	context.use_packets(&none);
 	BOOST_REQUIRE_NO_THROW(pass.execute(context, driver));
 	BOOST_TEST(driver.calls().buffer_updates == updates);
+}
+
+BOOST_AUTO_TEST_CASE(ADrawsOwnMaterialParameters_ReachItsObjectData_OthersReadNone)
+{
+	test_util::test_render_context context(&data);
+	std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
+	context.use_packets(&packets);
+
+	rnd::render_packet_t packet;
+	packet.params.reserve(1);
+	rnd::object_params own;
+	own.mask = (1u << rnd::object_param::emissive) | (1u << rnd::object_param::shininess);
+	own.values[rnd::object_param::emissive] = glm::vec4{ 0.5f, 0.25f, 0.125f, 1.0f };
+	own.values[rnd::object_param::shininess] = glm::vec4{ 64.0f, 0.0f, 0.0f, 0.0f };
+	rnd::draw_call_t glowing;
+	glowing.transform = at_x(1.f);
+	glowing.params.index = 0;
+	packet.params.push_back(own);
+	rnd::draw_call_t plain;
+	plain.transform = at_x(2.f);
+	// One material, two objects: the draws differ only in their own parameters.
+	packet.opaque_draws.push_back(glowing);
+	packet.opaque_draws.push_back(plain);
+	packets.push_back(std::move(packet));
+
+	rnd::frame_upload_pass pass;
+	pass.execute(context, driver);
+
+	const buffer_handle objects = ring();
+	const rnd::object_data first = object(objects, 0);
+	BOOST_TEST(first.param_mask == own.mask);
+	BOOST_TEST(first.params[rnd::object_param::emissive].y == 0.25f);
+	BOOST_TEST(first.params[rnd::object_param::shininess].x == 64.0f);
+	const rnd::object_data second = object(objects, 1);
+	BOOST_TEST(second.world[3][0] == 2.f);
+	BOOST_TEST(second.param_mask == 0u);
+	BOOST_TEST(second.params[rnd::object_param::emissive].y == 0.0f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

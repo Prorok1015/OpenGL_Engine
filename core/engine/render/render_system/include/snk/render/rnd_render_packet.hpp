@@ -13,6 +13,7 @@
 #include <glm/vec4.hpp>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 #include <snk/render/shader/rnd_shader_config_cache.h>
+#include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_light_data.hpp>
 #include <snk/common/engine_assert.h>
 #include <snk/common/mem_allocator.h>
@@ -153,6 +154,8 @@ namespace rnd {
 
 	using geometry_id = draw_ref<struct geometry_table>;
 	using skin_id = draw_ref<struct skin_table>;
+	// The material parameters a draw's object sets for itself (#1473): an index into the packet's object_params.
+	using object_params_id = draw_ref<struct object_params_table>;
 	// Names a material instance: an index into the renderer's material_instance_cache, valid for the frame
 	// the draw was extracted in.
 	using material_instance_id = draw_ref<struct material_table>;
@@ -212,6 +215,9 @@ namespace rnd {
 		skin_id  skin;
 		uint32_t bone_offset = 0;
 		uint32_t bone_count  = 0;
+
+		// Appended last (#1473): a module's pass that reads draws sees every field before it where it was.
+		object_params_id params;
 	};
 	static_assert(std::is_trivially_copyable_v<draw_call_t>, "a draw call is copied and sorted as plain data");
 	static_assert(std::is_standard_layout_v<draw_call_t>);
@@ -265,6 +271,11 @@ namespace rnd {
 
 		uint32_t opaque_object(std::size_t draw) const { return object_base + static_cast<uint32_t>(draw); }
 		uint32_t transparent_object(std::size_t draw) const { return object_base + static_cast<uint32_t>(opaque_draws.size() + draw); }
+
+		// Appended last (#1473): the material parameters of the draws that set some (draw_call_t::params).
+		std::pmr::vector<rnd::object_params> params{ds::frame_allocator()};
+		// What the draw's object sets of its material parameters; null for a draw without.
+		const rnd::object_params* params_of(const draw_call_t& draw) const { return draw.params.is_valid() ? &params[draw.params.index] : nullptr; }
 	};
 
 	// Puts the packets in render order: ascending render_priority, packets of one priority in the order they were
