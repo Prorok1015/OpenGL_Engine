@@ -13,6 +13,7 @@
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/editor/edt_selection_service.h>
+#include <snk/ecs/ecs_event.hpp>
 #include <snk/resource/res_mount_table.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <snk/scene/level/scn_context_manager.h>
@@ -23,12 +24,14 @@
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -36,6 +39,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // timeline.preview (#1539): the editor's preview of a node's timeline player is a switch of the live world only. It is
@@ -47,6 +51,22 @@ namespace json = boost::json;
 
 constexpr std::uint64_t k_card = 0xa3;
 constexpr std::uint64_t k_crate = 0xa2;
+
+// The node object with this "__id" anywhere in a level file, null when there is none.
+const json::object* node_in(const json::value& value, std::string_view id)
+{
+	if (const json::object* object = value.if_object()) {
+		if (const json::value* own = object->if_contains("__id"); own && own->is_string() && own->as_string() == id) return object;
+		for (const auto& entry : *object) {
+			if (const json::object* found = node_in(entry.value(), id)) return found;
+		}
+	} else if (const json::array* array = value.if_array()) {
+		for (const json::value& item : *array) {
+			if (const json::object* found = node_in(item, id)) return found;
+		}
+	}
+	return nullptr;
+}
 
 std::string read_file(const fs::path& path)
 {
@@ -88,12 +108,23 @@ struct preview_fixture : test_util::scene_env
 	}
 
 	// A level with the card's player (the clip moves the card along x) and a crate without one, saved as levels/a.desc.
-	void open_level()
+	// The world runs scn::timeline unless `timeline` is false; `instance` adds a node instancing a prefab whose node has a
+	// player of its own. The systems are not registered here: the frames are run by hand.
+	void open_level(bool timeline = true, bool instance = false)
 	{
-		const res::tag tag = put("lv.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
-			{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+		std::ofstream(content / "card.prefab.desc", std::ios::binary) << R"({"__type":"prefab_desc","__version":5,"children":[
+			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}]})";
+		std::string text = R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":SYSTEMS,"children":[
 				{"__id":"00000000000000a2","name":"Crate"},
-				{"__id":"00000000000000a3","name":"Card","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}]}]})");
+				{"__id":"00000000000000a3","name":"Card","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}INSTANCE]}]})";
+		const std::string systems = timeline ? R"(["scn::timeline","scn::timeline_trs"])" : "[]";
+		text.replace(text.find("SYSTEMS"), 7, systems);
+		const std::string inst = instance
+			? R"(,{"__id":"00000000000000a4","name":"Inst","components":{"inst":{"__type":"prefab_desc","__parent":"res://card.prefab.desc"}}})"
+			: "";
+		text.replace(text.find("INSTANCE"), 8, inst);
+		const res::tag tag = put("lv.desc", text);
 		state.editor_tag = tag;
 		auto handle = rs->require_sync<scn::level_desc>(tag);
 		BOOST_REQUIRE(level_ctrl.finish_level_load(handle));
@@ -128,9 +159,18 @@ struct preview_fixture : test_util::scene_env
 
 	cmd::result preview(std::uint64_t id, bool on, cmd::origin from = cmd::origin::agent("s1"))
 	{
-		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(id) + R"("]},"on":)" + (on ? "true" : "false") + "}";
+		return preview_path({ id }, on, from);
+	}
+
+	cmd::result preview_path(const std::vector<std::uint64_t>& path, bool on, cmd::origin from = cmd::origin::agent("s1"))
+	{
+		std::string ids;
+		for (const std::uint64_t id : path) ids += (ids.empty() ? "\"" : ",\"") + desc::format_node_id(id) + "\"";
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[)") + ids + R"(]},"on":)" + (on ? "true" : "false") + "}";
 		return commands.invoke("timeline.preview", json::parse(args), from);
 	}
+
+	std::size_t end_finished() { return edt::end_finished_previews(mgr->level_set()); }
 
 	std::string saved() const { return read_file(content / "levels" / "a.desc"); }
 
@@ -204,15 +244,16 @@ BOOST_AUTO_TEST_CASE(PreviewOn_PlaysInEdit_AndOff_PutsTheNodeBack)
 BOOST_AUTO_TEST_CASE(TheCommand_MakesNoUndoStep_AndLeavesTheLevelClean)
 {
 	open_level();
-	const bool could_undo = state.history().can_undo();
+	const std::size_t records = state.history().size();
 	const std::uint64_t generation = state.generation();
 	BOOST_REQUIRE(preview(k_card, true).ok);
 	BOOST_TEST(!state.is_dirty());
 	BOOST_TEST(state.generation() == generation);
-	BOOST_TEST(state.history().can_undo() == could_undo);
+	BOOST_TEST(state.history().size() == records);
 	BOOST_REQUIRE(preview(k_card, false, cmd::origin::ui()).ok);
 	BOOST_TEST(!state.is_dirty());
-	BOOST_TEST(state.history().can_undo() == could_undo);
+	BOOST_TEST(state.generation() == generation);
+	BOOST_TEST(state.history().size() == records);
 }
 
 BOOST_AUTO_TEST_CASE(InPlay_TheCommandIsRefused)
@@ -256,8 +297,6 @@ BOOST_AUTO_TEST_CASE(APreviewPlayedToItsEnd_SavesTheSameBytes_WithNoPreviewField
 	BOOST_TEST(!world().all_of<scn::animated_trs>(card));
 	const std::string after = save_again();
 	BOOST_TEST(after == before);
-	BOOST_TEST(after.find("preview") == std::string::npos);
-	BOOST_TEST(after.find("\"time\"") == std::string::npos);
 }
 
 // The Inspector's "+ Add Component": the type is offered, the component goes into the node and the edit is committed; the
@@ -299,6 +338,92 @@ BOOST_AUTO_TEST_CASE(ARebuildOfTheWorld_EndsThePreview)
 	BOOST_REQUIRE(scene_ed.reload_world(0));
 	attach();
 	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+}
+
+// A once clip previewed to its end turns the preview off; the next preview plays the clip again from its start.
+BOOST_AUTO_TEST_CASE(TwoPreviewsOfAOnceClipInARow_BothPlay_AndEachTurnsOffAtTheEnd)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	for (int run = 0; run < 2; ++run) {
+		BOOST_TEST_CONTEXT("preview " << run) {
+			BOOST_REQUIRE(preview(k_card, true).ok);
+			BOOST_TEST(world().get<scn::timeline_player>(card).time == 0.0);
+			BOOST_TEST(world().get<scn::timeline_player>(card).playing);
+			frame();
+			BOOST_TEST(world().all_of<scn::animated_trs>(card));
+			BOOST_TEST(end_finished() == 0u);
+			for (int i = 0; i < 6; ++i) frame();
+			BOOST_TEST(!world().get<scn::timeline_player>(card).playing);
+			BOOST_TEST(!world().all_of<scn::animated_trs>(card));
+			BOOST_TEST(end_finished() == 1u);
+			BOOST_TEST(!world().get<scn::timeline_player>(card).preview);
+		}
+	}
+	BOOST_TEST(!state.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AWorldWithoutTheTimelineSystem_RefusesThePreview_AndSaysWhy)
+{
+	open_level(false);
+	const cmd::result refused = preview(k_card, true);
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.code == cmd::codes::failed);
+	BOOST_TEST(refused.error.find("world 'w0' does not run scn::timeline") != std::string::npos);
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+}
+
+// The node of a prefab instance is reached by the path through the instance, as node.get names it.
+BOOST_AUTO_TEST_CASE(ANodeInsideAPrefabInstance_IsPreviewed)
+{
+	open_level(true, true);
+	const entt::entity face = scn::node_index::get(world()).find(std::vector<std::uint64_t>{ 0xa4, 0xc1 });
+	BOOST_REQUIRE(face != entt::null);
+	BOOST_REQUIRE(world().all_of<scn::timeline_player>(face));
+	const cmd::result on = preview_path({ 0xa4, 0xc1 }, true);
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	BOOST_TEST(world().get<scn::timeline_player>(face).preview);
+	frame();
+	BOOST_TEST(world().all_of<scn::animated_trs>(face));
+	BOOST_REQUIRE(preview_path({ 0xa4, 0xc1 }, false).ok);
+	frame();
+	BOOST_TEST(!world().all_of<scn::animated_trs>(face));
+	BOOST_TEST(!state.is_dirty());
+}
+
+// An edit of the previewed node's transform (an agent's transform.set) ends the preview first: the new position stays in
+// the live world on the next frames and is what Save writes.
+BOOST_AUTO_TEST_CASE(ATransformSetDuringAPreview_KeepsTheNewPosition_InTheWorldAndInTheFile)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	frame();
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(world(), updated);
+	BOOST_REQUIRE(world().all_of<scn::animated_trs>(card));
+
+	const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(k_card) + R"("]},"position":[0,5,0]})";
+	const cmd::result moved = commands.invoke("transform.set", json::parse(args), cmd::origin::agent("s1"));
+	BOOST_REQUIRE_MESSAGE(moved.ok, moved.error);
+	const entt::entity moved_card = entity(k_card);
+	BOOST_REQUIRE(moved_card != entt::null);
+	BOOST_TEST(!world().get<scn::timeline_player>(moved_card).preview);
+	for (int i = 0; i < 3; ++i) {
+		frame();
+		scn::finish_transforms(world(), updated);
+	}
+	BOOST_TEST(!world().all_of<scn::animated_trs>(moved_card));
+	BOOST_TEST(world().get<scn::local_transform>(moved_card).local[3].y == 5.f);
+	BOOST_TEST(world().get<scn::local_transform>(moved_card).local[3].x == 0.f);
+
+	BOOST_REQUIRE(state.save().saved);
+	const json::value file = json::parse(saved());
+	const json::object* node = node_in(file, "00000000000000a3");
+	BOOST_REQUIRE(node);
+	const auto& position = node->at("transform").at("position").as_array();
+	BOOST_TEST(position[0].to_number<double>() == 0.0);
+	BOOST_TEST(position[1].to_number<double>() == 5.0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

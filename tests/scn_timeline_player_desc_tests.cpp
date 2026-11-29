@@ -1,6 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include <snk/desc/desc_schema.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_time.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
@@ -155,6 +161,79 @@ BOOST_AUTO_TEST_CASE(APatchWithoutAPlayer_SpawnsOne)
 	scn::patch_timeline_player(reg, e, *desc);
 	BOOST_REQUIRE(reg.all_of<scn::timeline_player>(e));
 	BOOST_TEST(!reg.get<scn::timeline_player>(e).preview);
+}
+
+// A reload in Play leaves what the game did with its player: a stop or a pause stays.
+BOOST_AUTO_TEST_CASE(AHotReloadInPlay_KeepsThePlayingAndPausedTheGameSet)
+{
+	entt::registry reg;
+	reg.ctx().emplace<scn::world_run_mode>(scn::world_run_mode{ ecs::run_mode::play });
+	const entt::entity e = reg.create();
+	const auto desc = make_player_desc(*this, json::parse(R"({"clip":"res://flip.anim.desc","speed":2.0})").as_object());
+	assembler->spawn_from_desc(reg, e, *desc, "player");
+	reg.get<scn::timeline_player>(e).playing = false;
+	reg.get<scn::timeline_player>(e).paused = true;
+
+	scn::patch_timeline_player(reg, e, *desc);
+	BOOST_TEST(!reg.get<scn::timeline_player>(e).playing);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).paused);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).speed == 2.f);
+
+	// In Edit the desc is what the player is.
+	reg.ctx().get<scn::world_run_mode>().mode = ecs::run_mode::edit;
+	scn::patch_timeline_player(reg, e, *desc);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).playing);
+	BOOST_TEST(!reg.get<scn::timeline_player>(e).paused);
+}
+
+// A player bound to its clip: a reload of the same clip keeps the binding, another clip lets it go (what it wrote is put
+// back, animated_trs comes off) and binds the new one afresh.
+BOOST_AUTO_TEST_CASE(AHotReload_OfABoundPlayer_KeepsItsBinding_AnotherClipLetsItGo)
+{
+	const res::tag moves = put("moves.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[
+		{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})");
+	const res::tag still = put("still.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[]})");
+	const auto held_moves = require_loaded<scn::timeline_desc>(moves);
+	const auto held_still = require_loaded<scn::timeline_desc>(still);
+	BOOST_REQUIRE(held_moves.is_ready());
+	BOOST_REQUIRE(held_still.is_ready());
+
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	entt::registry reg;
+	scn::node_index::get(reg);
+	scn::attach_timeline_services(reg, { &catalog, rs.get(), descs.get(), nullptr });
+	const entt::entity e = reg.create();
+	reg.emplace<scn::node_id_component>(e, scn::node_id_component{ { 1 } });
+	reg.emplace<scn::local_transform>(e);
+
+	auto desc = make_player_desc(*this);
+	desc->clip = moves;
+	assembler->spawn_from_desc(reg, e, *desc, "player");
+	scn::timeline_frame frame;
+	frame.dt = 0.25f;
+	frame.unscaled_dt = 0.25f;
+	scn::timeline_frame_output out;
+	scn::update_timeline_players(reg, frame, out);
+	BOOST_REQUIRE(reg.get<scn::timeline_player>(e).runtime);
+	BOOST_REQUIRE(reg.all_of<scn::animated_trs>(e));
+	const auto* bound = reg.get<scn::timeline_player>(e).runtime.get();
+	const double played = reg.get<scn::timeline_player>(e).time;
+
+	desc->speed = 2.f;
+	scn::patch_timeline_player(reg, e, *desc);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).runtime.get() == bound);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).time == played);
+	BOOST_TEST(reg.all_of<scn::animated_trs>(e));
+
+	desc->clip = still;
+	scn::patch_timeline_player(reg, e, *desc);
+	BOOST_TEST(!reg.get<scn::timeline_player>(e).runtime);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).time == 0.0);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(e));
+	scn::update_timeline_players(reg, frame, out);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).runtime);
+	BOOST_TEST(reg.get<scn::timeline_player>(e).runtime.get() != bound);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

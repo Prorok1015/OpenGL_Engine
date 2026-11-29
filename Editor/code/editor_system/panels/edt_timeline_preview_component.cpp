@@ -36,10 +36,11 @@ void edt::timeline_preview_component::draw()
 	const selection& selected = m_ports.context.selection().current();
 	if (selected.empty() || selected.document != m_ports.state.id() || !selected.target.empty()) return;
 
-	const scn::timeline_player* player = live_timeline_player(m_ports.services, selected.world, selected.path);
+	const live_player found = find_live_player(m_ports.services, selected.world, selected.path);
+	const scn::timeline_player* player = found.player;
 	bool on = player && player->preview;
 	const bool locked = m_ports.state.edits_locked();
-	ImGui::BeginDisabled(locked || !player);
+	ImGui::BeginDisabled(locked || !player || (!on && !found.runs_timeline));
 	if (ImGui::Checkbox("Preview", &on)) {
 		boost::json::array path;
 		for (const std::uint64_t id : selected.path) path.emplace_back(desc::format_node_id(id));
@@ -50,7 +51,8 @@ void edt::timeline_preview_component::draw()
 	ImGui::EndDisabled();
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
 		ImGui::SetTooltip("%s", locked ? "Preview works in Edit only"
-			: player ? "Plays the clip in the editor; nothing of it is saved, and a rebuild of the world ends it"
-			: "The player is not in the live world yet");
+			: !player ? "The player is not in the live world yet"
+			: !found.runs_timeline ? "The world does not run scn::timeline: add it to the world's systems"
+			: "Plays the clip in the editor from its start; nothing of it is saved, and an edit of the level ends it");
 	}
 }

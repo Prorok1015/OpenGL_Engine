@@ -1,4 +1,5 @@
 #include <snk/scene/scn_timeline_player_desc.h>
+#include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <entt/entt.hpp>
 #include <utility>
@@ -20,13 +21,22 @@ void scn::patch_timeline_player(entt::registry& reg, entt::entity e, const timel
 		assemble_timeline_player(reg, e, desc, {});
 		return;
 	}
-	reg.patch<timeline_player>(e, [&desc](timeline_player& player) {
+	// In Play the game may have stopped or paused the player: a reload of its desc does not undo that.
+	const auto* mode = reg.ctx().find<world_run_mode>();
+	const bool editing = !mode || mode->mode == ecs::run_mode::edit;
+	reg.patch<timeline_player>(e, [&desc, editing](timeline_player& player) {
 		if (!(player.clip == desc.clip)) {
+			// Another clip is another binding: letting the runtime go releases the old one (the world's replace signal) and the
+			// next frame starts the new clip afresh.
 			player.clip = desc.clip;
 			player.time = 0.0;
+			player.runtime.reset();
 		}
-		player.playing = desc.playing;
-		player.paused = desc.paused;
+		if (editing) {
+			// A preview plays whatever the desc says about autoplay (timeline.preview started it).
+			if (!player.preview) player.playing = desc.playing;
+			player.paused = desc.paused;
+		}
 		player.speed = desc.speed;
 		player.unscaled = desc.unscaled;
 	});

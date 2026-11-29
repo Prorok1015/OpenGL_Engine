@@ -51,6 +51,7 @@ namespace scn {
 	// A new player at time 0, preview off.
 	SNK_API void assemble_timeline_player(entt::registry& reg, entt::entity e, const timeline_player_desc& desc, std::string_view name);
 	// A hot reload of the desc: the authored fields of the player there change in place, so its binding and preview stay;
-	// another clip starts again at time 0. Without a player: assemble_timeline_player.
+	// another clip starts again at time 0 with a new binding. Outside Edit (scn::world_run_mode) `playing` and `paused` stay
+	// as the game set them, and so does `playing` of a preview. Without a player: assemble_timeline_player.
 	SNK_API void patch_timeline_player(entt::registry& reg, entt::entity e, const timeline_player_desc& desc);
 }

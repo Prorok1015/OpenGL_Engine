@@ -6,6 +6,8 @@
 #include <snk/gui/gui_menu_layout.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -118,6 +120,39 @@ BOOST_AUTO_TEST_CASE(NoChange_NeverCommits)
 	for (int i = 0; i < 3; ++i)
 		imgui.frame([&] { panel.render(); });
 	BOOST_CHECK_EQUAL(commits, 0);
+}
+
+// Several sections hang under the components at once, each called with the component's type; a removed one is not called
+// again and the others stay (#1539).
+BOOST_AUTO_TEST_CASE(ComponentSections_AreAllDrawn_AndARemovedOneIsNot)
+{
+	imgui_ctx imgui;
+	auto node = make_node_with_camera();
+	edt::inspector_panel panel;
+	panel.set_selected_node(&node);
+	std::vector<std::string> first;
+	std::vector<std::string> second;
+	const int a = panel.add_component_section([&](const std::string& type, const scn::prefab_desc::prefab_comp_node&, const gui::theme_semantic_colors&) {
+		first.push_back(type);
+	});
+	const int b = panel.add_component_section([&](const std::string& type, const scn::prefab_desc::prefab_comp_node&, const gui::theme_semantic_colors&) {
+		second.push_back(type);
+	});
+	BOOST_TEST(a != b);
+
+	imgui.frame([&] { panel.render(); });
+	BOOST_TEST(first == std::vector<std::string>{ std::string(scn::camera_desc::__type) }, boost::test_tools::per_element());
+	BOOST_TEST(second == std::vector<std::string>{ std::string(scn::camera_desc::__type) }, boost::test_tools::per_element());
+
+	panel.remove_component_section(a);
+	panel.remove_component_section(a);
+	imgui.frame([&] { panel.render(); });
+	BOOST_TEST(first.size() == 1u);
+	BOOST_TEST(second.size() == 2u);
+
+	panel.remove_component_section(b);
+	imgui.frame([&] { panel.render(); });
+	BOOST_TEST(second.size() == 2u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
