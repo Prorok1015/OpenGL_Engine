@@ -104,6 +104,29 @@ void edt::asset_component::install(std::vector<registration>& out)
 		});
 }
 
+void edt::asset_component::install_startup(startup_ports from)
+{
+	interrupted_operation_offer::ports offer;
+	offer.settled = std::move(from.settled);
+	offer.write_blocker = m_ports.write_blocker;
+	offer.interrupted = [this]() -> std::optional<interrupted_operation> {
+		const std::optional<std::string> id = m_history->next_operation_id();
+		if (!m_history->next_is_interrupted() || !id) return std::nullopt;
+		return interrupted_operation{ *id, m_history->next_label().value_or(std::string{}) };
+	};
+	offer.undo = [this](const std::string& id) { return undo_operation(id); };
+	offer.choose = std::move(from.choose);
+	offer.message = std::move(from.message);
+	offer.warn = [](const std::string& text) { egLOG_WARN("asset_ops", "{}", text); };
+	offer.headless = from.headless;
+	auto startup = std::make_shared<interrupted_operation_offer>(std::move(offer));
+	if (from.headless || !from.register_frame) {
+		static_cast<void>(startup->tick());
+		return;
+	}
+	from.register_frame("edt/asset_interrupted_operation", [startup] { return startup->tick(); });
+}
+
 edt::asset_command_sources edt::asset_component::command_sources()
 {
 	asset_command_sources sources;
@@ -121,8 +144,8 @@ edt::asset_command_sources edt::asset_component::command_sources()
 edt::asset_operation_ports edt::asset_component::operation_ports()
 {
 	asset_operation_ports out;
-	out.plan = [this](const asset_request& request) { return m_ops->plan(std::span<const asset_request>(&request, 1)); };
-	out.run = [this](const asset_request& request, bool force) { return run_asset_operation(command_sources(), request, force); };
+	out.plan = [this](std::span<const asset_request> requests) { return m_ops->plan(requests); };
+	out.run = [this](std::span<const asset_request> requests, bool force) { return run_asset_operation(command_sources(), requests, force); };
 	out.undo = [this](const std::string& operation_id) { return undo_operation(operation_id); };
 	return out;
 }
