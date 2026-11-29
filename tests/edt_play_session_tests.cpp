@@ -36,6 +36,8 @@
 #include <snk/application/app_frame_control.h>
 #include <snk/application/app_module_source.h>
 #include <snk/common/mem_allocator.h>
+#include <snk/game/gs_saves.h>
+#include <snk/resource/res_save_service.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/ecs/ecs_system.h>
@@ -1871,6 +1873,57 @@ BOOST_AUTO_TEST_CASE(the_queued_user_writes_are_finished_before_the_profile_is_e
 		session.stop();
 		BOOST_REQUIRE_EQUAL(moments.size(), 2u);
 		BOOST_TEST((moments[1].mounted == std::vector<fs::path>{ play_profile }));
+	}
+	fs::remove_all(base);
+}
+
+// US-66-C: what the game saves through gs::saves during Play lands in the play profile, never in the editor's; the tickets
+// of a session are gone at its stop; the next session starts with an empty profile.
+BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_profile_and_its_tickets_end_with_the_session)
+{
+	open_level();
+	namespace fs = std::filesystem;
+	const fs::path base = fs::temp_directory_path() / "snk_edt_play_profile_saves_tests";
+	fs::remove_all(base);
+	const fs::path editor_profile = base / "user_profile";
+	const fs::path play_profile = base / "play_profile";
+	fs::create_directories(editor_profile);
+	fs::create_directories(play_profile);
+	{
+		res::resource_system profile_rs(tasks, res::mount_table{ res::mount{ .protocol = res::tag::user, .roots = { editor_profile } } });
+		res::save_service saves_service(tasks, profile_rs);
+		gs::saves game_saves(saves_service);
+		edt::play_session session(state, services, world_ctrl, selection, events,
+			{ .profile_resources = &profile_rs,
+				.finish_user_writes = [&] {
+					game_saves.drop_all();
+					saves_service.flush();
+				},
+				.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base });
+
+		BOOST_REQUIRE(session.start());
+		const gs::save_ticket writing = game_saves.save("slot", "play bytes", 10, 1);
+		BOOST_REQUIRE(writing.valid());
+		saves_service.flush();
+		gs::save_outcome outcome;
+		BOOST_REQUIRE(game_saves.poll_save(writing, outcome));
+		BOOST_TEST(outcome.status == gs::save_state::ok);
+		BOOST_TEST(fs::exists(play_profile / "saves" / "slot.sav"));
+		BOOST_TEST(!fs::exists(editor_profile / "saves" / "slot.sav"));
+
+		const gs::save_ticket forgotten = game_saves.load("slot");
+		saves_service.flush();
+		BOOST_TEST(game_saves.live() == 1u);
+
+		session.stop();
+		BOOST_TEST(game_saves.live() == 0u);
+		gs::load_outcome loaded;
+		BOOST_TEST(!game_saves.poll_load(forgotten, loaded));
+		BOOST_TEST(!fs::exists(editor_profile / "saves" / "slot.sav"));
+
+		BOOST_REQUIRE(session.start());
+		BOOST_TEST(!fs::exists(play_profile / "saves" / "slot.sav"));
+		session.stop();
 	}
 	fs::remove_all(base);
 }
