@@ -751,7 +751,7 @@ namespace desc
 
 			switch (field.kind) {
 			case field_kind::custom: {
-				// Named by its path from the top: "samplers", or "tracks/interp" for a field of the elements of "tracks" (#1472).
+				// Named by its path from the top: "samplers_textures", or "tracks/interp" for a field of the elements of "tracks" (#1472).
 				const bool has_codec = std::ranges::find(codec_fields, std::string_view{ where }) != codec_fields.end();
 				if (has_codec) {
 					return {};

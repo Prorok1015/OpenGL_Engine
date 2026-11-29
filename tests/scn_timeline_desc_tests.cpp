@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <limits>
 #include <span>
 #include <string>
@@ -30,7 +31,8 @@ std::string canonical(std::string_view text)
 	return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
 
-// The example of EPIC-83 section 5 with times and values a float keeps exactly, the event's data without a tag (#1472 PR 1).
+// The example of EPIC-83 section 5 with numbers a float keeps exactly (a save writes every f32 as the double of its float,
+// #1524), the event's data without a tag (#1472 PR 1).
 constexpr const char* k_example = R"({
 	"__type": "timeline_desc", "__version": 1,
 	"duration": 0.5, "wrap": "once",
@@ -39,7 +41,7 @@ constexpr const char* k_example = R"({
 			"times": [0.0, 0.5], "values": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], "interp": ["slerp"] },
 		{ "target": [], "component": "material", "path": "/uniforms/emissive", "type": "color",
 			"times": [0.0, 0.25, 0.5], "values": [0.0, 0.0, 0.0, 1.0, 1.0, 0.75, 0.25, 1.0, 0.0, 0.0, 0.0, 1.0],
-			"interp": [{ "bezier": [0.42, 0, 0.58, 1] }, "ease_out"] },
+			"interp": [{ "bezier": [0.5, 0.0, 0.75, 1.0] }, "ease_out"] },
 		{ "target": [], "component": "scn.material_desc", "path": "/mlt_desc", "type": "tag",
 			"times": [0.0, 0.25], "tags": ["res://materials/card_front.mat.desc", "res://materials/card_back.mat.desc"] }
 	],
@@ -225,7 +227,7 @@ BOOST_AUTO_TEST_CASE(TheExampleFile_SavesToItsOwnBytes)
 	BOOST_CHECK((timeline->tracks[0].type == scn::timeline_value_type::quat));
 	BOOST_TEST(timeline->tracks[2].tags[1].string() == "res://materials/card_back.mat.desc");
 	BOOST_CHECK((timeline->tracks[1].interp.segments[0].kind == scn::timeline_interp_kind::bezier));
-	BOOST_TEST(timeline->tracks[1].interp.segments[0].bezier[0] == 0.42f);
+	BOOST_TEST(timeline->tracks[1].interp.segments[0].bezier[0] == 0.5f);
 	BOOST_REQUIRE_EQUAL(timeline->events.size(), 1u);
 	BOOST_TEST(timeline->events[0].data.value.as_object().at("volume").as_double() == 0.8);
 
@@ -265,15 +267,26 @@ BOOST_AUTO_TEST_CASE(AGoodTimeline_HasNoProblem)
 	BOOST_TEST(timeline_problems(good_timeline()).empty());
 }
 
-BOOST_AUTO_TEST_CASE(TheDurationIsAFiniteNumberAboveZero)
+BOOST_AUTO_TEST_CASE(TheDurationIsAFiniteNumberAboveZero_ElseTheFileIsRefused)
 {
 	scn::timeline_desc timeline = good_timeline();
-	timeline.duration = 0.0f;
-	BOOST_TEST(says(timeline_problems(timeline), "/duration", "above 0"));
-	timeline.duration = std::numeric_limits<float>::quiet_NaN();
-	BOOST_TEST(says(timeline_problems(timeline), "/duration", "above 0"));
-	timeline.duration = -1.0f;
-	BOOST_TEST(problem_at(timeline_problems(timeline), "/duration"));
+	for (const float bad : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN() }) {
+		timeline.duration = bad;
+		const auto problems = timeline_problems(timeline);
+		BOOST_TEST(says(problems, "/duration", "above 0"));
+		BOOST_REQUIRE(problem_at(problems, "/duration"));
+		BOOST_TEST(problem_at(problems, "/duration")->refuses_file);
+	}
+	for (const char* duration : { "-1.0", "0.0", "0" }) {
+		BOOST_TEST_CONTEXT(duration) {
+			const std::string name = std::string("duration_") + (duration[0] == '-' ? "minus" : "zero") + std::to_string(std::string_view(duration).size()) + ".anim.desc";
+			put(name, std::string(R"({ "__type": "timeline_desc", "duration": )") + duration + " }");
+			BOOST_TEST(!load<scn::timeline_desc>(tag_of(name)));
+			const res::diagnostic* refused = at(diagnostics_of(tag_of(name)), "/duration");
+			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at /duration");
+			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(KeyTimes_AreThere_Finite_StrictlyIncreasing_AndWithinTheDuration)
@@ -281,7 +294,9 @@ BOOST_AUTO_TEST_CASE(KeyTimes_AreThere_Finite_StrictlyIncreasing_AndWithinTheDur
 	BOOST_TEST(says(timeline_problems(with_track(one_track(scn::timeline_value_type::float_, {}, {}))), "/tracks/0/times", "at least one key"));
 	const auto same = timeline_problems(with_track(one_track(scn::timeline_value_type::float_, { 0.0f, 0.5f, 0.5f }, { 0, 1, 2 })));
 	BOOST_TEST(says(same, "/tracks/0/times/2", "strictly increasing"));
+	BOOST_REQUIRE(problem_at(same, "/tracks/0/times/2"));
 	BOOST_TEST(problem_at(same, "/tracks/0/times/2")->track == 0u);
+	BOOST_TEST(!problem_at(same, "/tracks/0/times/2")->refuses_file);
 	BOOST_TEST(says(timeline_problems(with_track(one_track(scn::timeline_value_type::float_, { 0.0f, 2.0f }, { 0, 1 }))),
 		"/tracks/0/times/1", "outside [0, duration]"));
 	BOOST_TEST(says(timeline_problems(with_track(one_track(scn::timeline_value_type::float_, { -0.5f, 0.5f }, { 0, 1 }))),
@@ -302,10 +317,9 @@ BOOST_AUTO_TEST_CASE(TheKeys_AreInTheArrayOfTheType_WithItsStride_AndFinite)
 		"/tracks/0/values/1", "0 or 1"));
 
 	scn::timeline_track tag = one_track(scn::timeline_value_type::tag, { 0.0f, 1.0f }, { 0, 1 });
-	const auto numbers_for_tags = timeline_problems(with_track(tag));
-	BOOST_TEST(says(numbers_for_tags, "/tracks/0/values", "keeps its keys in \"tags\""));
-	BOOST_TEST(says(numbers_for_tags, "/tracks/0/tags", "0 entries for 2 keys"));
+	BOOST_TEST(says(timeline_problems(with_track(tag)), "/tracks/0/values", "keeps its keys in \"tags\""));
 	tag.values.clear();
+	BOOST_TEST(says(timeline_problems(with_track(tag)), "/tracks/0/tags", "0 entries for 2 keys"));
 	tag.tags = { res::tag{ "res://a.desc" } };
 	BOOST_TEST(says(timeline_problems(with_track(tag)), "/tracks/0/tags", "1 entries for 2 keys"));
 
@@ -324,14 +338,76 @@ BOOST_AUTO_TEST_CASE(TheAddressOfATrack_IsChecked)
 {
 	scn::timeline_track track = one_track(scn::timeline_value_type::float_, { 0.0f }, { 0 });
 	track.target = { "9f1c2a7b3d4e5f60", "" };
+	BOOST_TEST(says(timeline_problems(with_track(track)), "/tracks/0/target/1", "empty"));
+	track.target = { "9f1c2a7b3d4e5f60" };
 	track.component = "";
+	BOOST_TEST(says(timeline_problems(with_track(track)), "/tracks/0/component", "empty"));
+	track.component = "transform";
 	track.path = "rotation";
-	const auto problems = timeline_problems(with_track(track));
-	BOOST_TEST(says(problems, "/tracks/0/target/1", "empty"));
-	BOOST_TEST(says(problems, "/tracks/0/component", "empty"));
-	BOOST_TEST(says(problems, "/tracks/0/path", "JSON pointer"));
+	BOOST_TEST(says(timeline_problems(with_track(track)), "/tracks/0/path", "JSON pointer"));
 	track.path = "/a~2b";
 	BOOST_TEST(problem_at(timeline_problems(with_track(track)), "/tracks/0/path"));
+}
+
+BOOST_AUTO_TEST_CASE(ATrackGetsOneProblem_TheFirstFound)
+{
+	scn::timeline_track track = one_track(scn::timeline_value_type::bool_, { 0.0f, 0.5f, 0.5f, 3.0f }, { 0, 2, std::numeric_limits<float>::quiet_NaN() });
+	track.target = { "" };
+	track.component = "";
+	track.path = "x";
+	track.interp = uniform(scn::timeline_interp_kind::linear);
+	scn::timeline_desc timeline = with_track(track);
+	timeline.tracks.push_back(one_track(scn::timeline_value_type::float_, {}, {}));
+	timeline.tracks.back().path = "/y";
+	const auto problems = timeline_problems(timeline);
+	BOOST_REQUIRE_EQUAL(problems.size(), 2u);
+	BOOST_TEST(problems[0].pointer == "/tracks/0/target/0");
+	BOOST_TEST(problems[0].track == 0u);
+	BOOST_TEST(problems[1].pointer == "/tracks/1/times");
+	BOOST_TEST(problems[1].track == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AQuatKeyOfLengthZero_IsAProblem_OtherKeysAreNormalizedAtLoad)
+{
+	BOOST_TEST(says(timeline_problems(with_track(one_track(scn::timeline_value_type::quat, { 0.0f, 1.0f }, { 1, 0, 0, 0, 0, 0, 0, 0 }))),
+		"/tracks/0/values/4", "length 0"));
+
+	put("quats.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+		{ "component": "transform", "path": "/rotation", "type": "quat", "times": [0.0, 1.0], "values": [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5] },
+		{ "component": "transform", "path": "/other", "type": "quat", "times": [0.0, 1.0], "values": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] } ] })");
+	const auto timeline = load<scn::timeline_desc>(tag_of("quats.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_TEST((timeline->tracks[0].values == std::vector<float>{ 1, 0, 0, 0, 0, 0, 0, 1 }));
+	BOOST_TEST(!timeline->tracks[0].invalid);
+	BOOST_TEST(timeline->tracks[1].invalid);
+	BOOST_TEST(at(diagnostics_of(tag_of("quats.anim.desc")), "/tracks/1/values/4"));
+	// A save writes the normalized keys.
+	const json::array& saved = fields_of(*timeline).at("tracks").as_array()[0].as_object().at("values").as_array();
+	BOOST_TEST(saved[0].as_double() == 1.0);
+	BOOST_TEST(saved[7].as_double() == 1.0);
+}
+
+BOOST_AUTO_TEST_CASE(ATrackAtTheAddressOfAnEarlierOne_IsWarnedAboutAndDisabled)
+{
+	scn::timeline_desc timeline = with_track(one_track(scn::timeline_value_type::float_, { 0.0f }, { 0 }));
+	timeline.tracks.push_back(one_track(scn::timeline_value_type::float_, { 0.0f }, { 1 }));
+	timeline.tracks.push_back(one_track(scn::timeline_value_type::float_, { 0.0f }, { 2 }));
+	timeline.tracks.back().target = { "9f1c2a7b3d4e5f60" };
+	const auto problems = timeline_problems(timeline);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(says(problems, "/tracks/1", "as /tracks/0"));
+	BOOST_TEST(problems[0].track == 1u);
+
+	put("twice.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+		{ "component": "transform", "path": "/x", "type": "float", "times": [0.0], "values": [0.0] },
+		{ "component": "transform", "path": "/x", "type": "float", "times": [0.0], "values": [1.0] } ] })");
+	const auto loaded = load<scn::timeline_desc>(tag_of("twice.anim.desc"));
+	BOOST_REQUIRE(loaded);
+	BOOST_TEST(!loaded->tracks[0].invalid);
+	BOOST_TEST(loaded->tracks[1].invalid);
+	const res::diagnostic* warned = at(diagnostics_of(tag_of("twice.anim.desc")), "/tracks/1");
+	BOOST_REQUIRE_MESSAGE(warned, "no diagnostic at /tracks/1");
+	BOOST_TEST((warned->severity == res::diagnostic_severity::warning));
 }
 
 BOOST_AUTO_TEST_CASE(TheInterpolations_FitTheTypeAndTheSegments)
@@ -394,11 +470,29 @@ BOOST_AUTO_TEST_CASE(HermiteAndUnknownNames_ReadAndAreProblems)
 	BOOST_TEST(saved.at("tracks").as_array()[1].as_object().at("interp").as_array()[1].as_string() == "wobble");
 }
 
+BOOST_AUTO_TEST_CASE(TheBezierPoints_AreWrittenAsEveryFloatOfADesc)
+{
+	const scn::timeline_desc timeline = read(R"({ "duration": 1.0, "tracks": [ { "component": "transform", "path": "/x", "type": "float",
+		"times": [0.0, 1.0], "values": [0.0, 1.0], "interp": [ { "bezier": [0.42, 0, 0.58, 1] } ] } ] })");
+	const json::array& points = fields_of(timeline).at("tracks").as_array()[0].as_object().at("interp").as_array()[0]
+		.as_object().at("bezier").as_array();
+	BOOST_REQUIRE_EQUAL(points.size(), 4u);
+	BOOST_TEST(points[0].as_double() == static_cast<double>(0.42f));
+	BOOST_TEST(points[1].is_double());
+	BOOST_TEST(points[1].as_double() == 0.0);
+	BOOST_TEST(points[2].as_double() == static_cast<double>(0.58f));
+	BOOST_TEST(points[3].as_double() == 1.0);
+	// The same writer as the values of the track.
+	const json::value& value = fields_of(timeline).at("tracks").as_array()[0].as_object().at("values").as_array()[1];
+	BOOST_TEST(value.is_double());
+}
+
 BOOST_AUTO_TEST_CASE(AnEvent_IsWithinTheDuration_HasAName_AndItsDataIsAnObject)
 {
 	scn::timeline_desc timeline = good_timeline();
 	timeline.events[0].time = 2.0f;
-	timeline.events[0].name.clear();
+	scn::timeline_marker nameless = good_timeline().events[0];
+	nameless.name.clear();
 	scn::timeline_marker list = good_timeline().events[0];
 	list.data.value = json::array{ 1, 2 };
 	scn::timeline_marker text = list;
@@ -407,15 +501,37 @@ BOOST_AUTO_TEST_CASE(AnEvent_IsWithinTheDuration_HasAName_AndItsDataIsAnObject)
 	number.data.value = 3;
 	scn::timeline_marker object = list;
 	object.data.value = json::object{ { "volume", 0.5 } };
-	timeline.events.insert(timeline.events.end(), { list, text, number, object });
+	timeline.events.insert(timeline.events.end(), { nameless, list, text, number, object });
 	const auto problems = timeline_problems(timeline);
 	BOOST_TEST(says(problems, "/events/0/time", "outside [0, duration]"));
-	BOOST_TEST(says(problems, "/events/0/name", "a name"));
+	BOOST_TEST(says(problems, "/events/1/name", "a name"));
+	BOOST_REQUIRE(problem_at(problems, "/events/0/time"));
 	BOOST_TEST(problem_at(problems, "/events/0/time")->track == static_cast<std::size_t>(-1));
-	for (const char* pointer : { "/events/1/data", "/events/2/data", "/events/3/data" }) {
+	BOOST_TEST(problem_at(problems, "/events/0/time")->event == 0u);
+	BOOST_TEST(!problem_at(problems, "/events/0/time")->refuses_file);
+	for (const char* pointer : { "/events/2/data", "/events/3/data", "/events/4/data" }) {
 		BOOST_TEST(says(problems, pointer, "a JSON object"), pointer);
 	}
-	BOOST_TEST(!problem_at(problems, "/events/4/data"));
+	BOOST_TEST(!problem_at(problems, "/events/5/data"));
+}
+
+BOOST_AUTO_TEST_CASE(ABadEvent_Loads_IsWarnedAbout_AndOnlyItIsDisabled)
+{
+	put("bad_event.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "events": [
+		{ "time": 0.5, "name": "fine" }, { "time": 3.0, "name": "late" }, { "time": 0.5, "name": "" }, { "time": 0.5, "name": "list", "data": [1] } ] })");
+	const auto timeline = load<scn::timeline_desc>(tag_of("bad_event.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_REQUIRE_EQUAL(timeline->events.size(), 4u);
+	BOOST_TEST(!timeline->events[0].invalid);
+	BOOST_TEST(timeline->events[1].invalid);
+	BOOST_TEST(timeline->events[2].invalid);
+	BOOST_TEST(timeline->events[3].invalid);
+	const auto items = diagnostics_of(tag_of("bad_event.anim.desc"));
+	for (const char* pointer : { "/events/1/time", "/events/2/name", "/events/3/data" }) {
+		const res::diagnostic* warned = at(items, pointer);
+		BOOST_REQUIRE_MESSAGE(warned, pointer);
+		BOOST_TEST((warned->severity == res::diagnostic_severity::warning));
+	}
 }
 
 BOOST_AUTO_TEST_CASE(ABadTrack_Loads_IsWarnedAboutWithItsPointer_AndOnlyItIsInvalid)
@@ -436,27 +552,56 @@ BOOST_AUTO_TEST_CASE(ABadTrack_Loads_IsWarnedAboutWithItsPointer_AndOnlyItIsInva
 	BOOST_TEST(!at(items, "/tracks/0/times/1"));
 }
 
-BOOST_AUTO_TEST_CASE(AValueOfTheWrongShape_RefusesTheLoad)
+BOOST_AUTO_TEST_CASE(AValueOfTheWrongShape_AtAnyDepth_RefusesTheLoad_AtItsFullPointer)
 {
-	put("shape.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
-		{ "component": "transform", "path": "/x", "type": "vec5", "times": [0.0], "values": [0.0] } ] })");
-	BOOST_TEST(!load<scn::timeline_desc>(tag_of("shape.anim.desc")));
-	const auto items = diagnostics_of(tag_of("shape.anim.desc"));
-	const auto refused = std::ranges::find_if(items, [](const res::diagnostic& d) { return d.severity == res::diagnostic_severity::error; });
-	BOOST_REQUIRE(refused != items.end());
-	BOOST_TEST(refused->json_path.starts_with("/tracks"));
-
-	put("interp_shape.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
-		{ "component": "transform", "path": "/x", "type": "float", "times": [0.0, 1.0], "values": [0.0, 1.0], "interp": [5] } ] })");
-	BOOST_TEST(!load<scn::timeline_desc>(tag_of("interp_shape.anim.desc")));
-	put("wrap_shape.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "bounce" })");
-	BOOST_TEST(!load<scn::timeline_desc>(tag_of("wrap_shape.anim.desc")));
-	const res::diagnostic* wrap = at(diagnostics_of(tag_of("wrap_shape.anim.desc")), "/wrap");
-	BOOST_REQUIRE_MESSAGE(wrap, "no diagnostic at /wrap");
-	BOOST_TEST((wrap->severity == res::diagnostic_severity::error));
+	const std::pair<const char*, const char*> cases[] = {
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+			{ "component": "transform", "path": "/x", "type": "float", "times": [0.0], "values": [0.0] },
+			{ "target": "9f1c2a7b3d4e5f60", "component": "transform", "path": "/y", "type": "float", "times": [0.0], "values": [0.0] } ] })",
+			"/tracks/1/target" },
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+			{ "component": "transform", "path": "/x", "type": "float", "times": [0.0, 1.0], "values": [0.0, 1.0], "interp": [5] } ] })",
+			"/tracks/0/interp" },
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+			{ "component": "transform", "path": "/x", "type": "vec5", "times": [0.0], "values": [0.0] } ] })",
+			"/tracks/0/type" },
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+			{ "component": "transform", "path": "/x", "type": "float", "times": [0.0, "1"], "values": [0.0, 1.0] } ] })",
+			"/tracks/0/times" },
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [ 7 ] })", "/tracks/0" },
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": "late", "name": "e" } ] })", "/events/0/time" },
+		{ R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "bounce" })", "/wrap" },
+	};
+	std::size_t index = 0;
+	for (const auto& [text, pointer] : cases) {
+		BOOST_TEST_CONTEXT(pointer) {
+			const std::string name = std::format("shape_{}.anim.desc", index++);
+			put(name, text);
+			BOOST_TEST(!load<scn::timeline_desc>(tag_of(name)));
+			const res::diagnostic* refused = at(diagnostics_of(tag_of(name)), pointer);
+			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at the full pointer");
+			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
+		}
+	}
 }
 
-BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefused_NamingTheLimit)
+BOOST_AUTO_TEST_CASE(AKeyNoFieldReads_IsAWarningWithItsPointer)
+{
+	put("unknown.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "speed": 2, "tracks": [
+		{ "component": "transform", "path": "/x", "type": "float", "times": [0.0], "values": [0.0], "ease": "in" } ],
+		"events": [ { "time": 0.5, "name": "e", "sound": "x" } ] })");
+	const auto timeline = load<scn::timeline_desc>(tag_of("unknown.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_TEST(!timeline->tracks[0].invalid);
+	const auto items = diagnostics_of(tag_of("unknown.anim.desc"));
+	for (const char* pointer : { "/speed", "/tracks/0/ease", "/events/0/sound" }) {
+		const res::diagnostic* warned = at(items, pointer);
+		BOOST_REQUIRE_MESSAGE(warned, pointer);
+		BOOST_TEST((warned->severity == res::diagnostic_severity::warning));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefusedBeforeItIsRead_NamingTheLimit)
 {
 	put("keys.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [ )" + many_keys_track(scn::k_timeline_max_keys + 1) + "] }");
 	BOOST_TEST(!load<scn::timeline_desc>(tag_of("keys.anim.desc")));
@@ -464,6 +609,38 @@ BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefused_NamingTheLimit)
 	BOOST_REQUIRE_MESSAGE(keys, "no diagnostic at /tracks/0/times");
 	BOOST_TEST((keys->severity == res::diagnostic_severity::error));
 	BOOST_TEST(keys->reason.find("65536") != std::string::npos);
+
+	const auto list_of = [](std::size_t count, std::string_view entry) {
+		std::string out;
+		out.reserve(count * (entry.size() + 1));
+		for (std::size_t i = 0; i < count; ++i) {
+			if (i) out += ",";
+			out += entry;
+		}
+		return out;
+	};
+	const std::size_t over = scn::k_timeline_max_keys + 1;
+	const std::pair<std::string, const char*> lists[] = {
+		{ R"("type": "float", "times": [0.0], "values": [)" + list_of(scn::k_timeline_max_values + 1, "0") + "]", "/tracks/0/values" },
+		{ R"("type": "tag", "times": [0.0], "tags": [)" + list_of(over, R"("res://a.desc")") + "]", "/tracks/0/tags" },
+		{ R"("type": "enum", "times": [0.0], "enums": [)" + list_of(over, R"("a")") + "]", "/tracks/0/enums" },
+		{ R"("type": "float", "times": [0.0], "values": [0.0], "interp": [)" + list_of(over, R"("step")") + "]", "/tracks/0/interp" },
+		{ R"("type": "float", "times": [0.0], "values": [0.0], "target": [)" + list_of(over, R"("a")") + "]", "/tracks/0/target" },
+	};
+	std::size_t index = 0;
+	for (const auto& [fields, pointer] : lists) {
+		BOOST_TEST_CONTEXT(pointer) {
+			const std::string name = std::format("list_{}.anim.desc", index++);
+			put(name, R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [ { "component": "transform", "path": "/x", )" + fields + " } ] }");
+			BOOST_TEST(!load<scn::timeline_desc>(tag_of(name)));
+			const auto items = diagnostics_of(tag_of(name));
+			const res::diagnostic* refused = at(items, pointer);
+			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at the list");
+			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
+			BOOST_TEST(refused->reason.find("at most") != std::string::npos);
+			BOOST_TEST(std::ranges::count_if(items, [](const res::diagnostic& d) { return d.json_path.starts_with("/tracks/0"); }) == 1);
+		}
+	}
 
 	std::string tracks;
 	for (std::size_t i = 0; i <= scn::k_timeline_max_tracks; ++i) {
@@ -473,7 +650,7 @@ BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefused_NamingTheLimit)
 	BOOST_TEST(!load<scn::timeline_desc>(tag_of("tracks.anim.desc")));
 	const res::diagnostic* many_tracks = at(diagnostics_of(tag_of("tracks.anim.desc")), "/tracks");
 	BOOST_REQUIRE_MESSAGE(many_tracks, "no diagnostic at /tracks");
-	BOOST_TEST(many_tracks->reason.find("4096 tracks") != std::string::npos);
+	BOOST_TEST(many_tracks->reason.find("at most 4096") != std::string::npos);
 
 	std::string events;
 	for (std::size_t i = 0; i <= scn::k_timeline_max_events; ++i) {
@@ -483,10 +660,17 @@ BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefused_NamingTheLimit)
 	BOOST_TEST(!load<scn::timeline_desc>(tag_of("events.anim.desc")));
 	const res::diagnostic* many_events = at(diagnostics_of(tag_of("events.anim.desc")), "/events");
 	BOOST_REQUIRE_MESSAGE(many_events, "no diagnostic at /events");
-	BOOST_TEST(many_events->reason.find("4096 events") != std::string::npos);
+	BOOST_TEST(many_events->reason.find("at most 4096") != std::string::npos);
 
 	put("at_limit.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [ )" + many_keys_track(scn::k_timeline_max_keys) + "] }");
 	BOOST_TEST(load<scn::timeline_desc>(tag_of("at_limit.anim.desc")));
+
+	scn::timeline_track built = one_track(scn::timeline_value_type::float_, { 0.0f }, { 0.0f });
+	built.enums.assign(over, "a");
+	const auto problems = timeline_problems(with_track(built));
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].pointer == "/tracks/0/enums");
+	BOOST_TEST(problems[0].refuses_file);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

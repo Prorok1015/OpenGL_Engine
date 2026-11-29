@@ -14,8 +14,8 @@
 #include <snk/model_codec/res_tag.h>
 
 // A timeline of keyed values and events (.anim.desc, EPIC-83 section 5, #1472): tracks address a field of a component of a
-// node, keys are parallel arrays, times in seconds. The desc keeps the file as written; timeline_problems checks it and a
-// load warns about each problem and marks its track invalid.
+// node, keys are parallel arrays, times in seconds. timeline_problems checks it; a load refuses a value of the wrong shape, a
+// bad duration or a file over a limit, warns about any other problem and marks its track or event invalid.
 namespace scn
 {
 	enum class timeline_wrap : std::uint8_t { once, loop, ping_pong };
@@ -60,7 +60,7 @@ namespace scn
 		std::string path{};
 		timeline_value_type type = timeline_value_type::float_;
 		std::vector<float> times{};
-		// `stride_of(type)` numbers per key; a quat is w, x, y, z.
+		// `stride_of(type)` numbers per key; a quat is w, x, y, z, normalized by the load.
 		std::vector<float> values{};
 		std::vector<res::tag> tags{};
 		std::vector<std::string> enums{};
@@ -75,13 +75,17 @@ namespace scn
 		float time = 0.0f;
 		std::string name{};
 		timeline_event_data data{};
+		// Not in the file: the load found a problem in this event, nothing should send it.
+		bool invalid = false;
 	};
 	BOOST_DESCRIBE_STRUCT(timeline_marker, (), (time, name, data))
 
 	class timeline_desc;
 
-	// The limits of one file: past any of them the load is refused.
+	// The limits of one file: past any of them the load is refused. Every list of a track (times, tags, enums, interp, target)
+	// holds at most k_timeline_max_keys entries, its values four numbers per key.
 	inline constexpr std::size_t k_timeline_max_keys = 65536;
+	inline constexpr std::size_t k_timeline_max_values = 4 * k_timeline_max_keys;
 	inline constexpr std::size_t k_timeline_max_tracks = 4096;
 	inline constexpr std::size_t k_timeline_max_events = 4096;
 
@@ -177,8 +181,10 @@ namespace scn
 		static constexpr std::string_view __type = "timeline_desc";
 		using base_type = desc::desc_base;
 
-		// The schema read, then timeline_problems: a value of the wrong shape or a file over a limit refuses the load; any
-		// other problem is a load warning and marks its track invalid.
+		// The file is checked against the schema before anything is read: a value of the wrong shape or a list over a limit
+		// refuses the load at its full pointer, a key no field reads is a load warning. Then the quat keys are normalized and
+		// timeline_problems runs: a problem that refuses the file throws, any other is a load warning that marks its track or
+		// event invalid.
 		virtual void deserialize(desc::desc_system& desc_system, const json::object& object) override;
 
 		float duration = 1.0f;
@@ -197,13 +203,16 @@ namespace scn
 		// A JSON pointer into the file: "/tracks/2/times/3".
 		std::string pointer;
 		std::string reason;
-		// The track it is in; npos: not in a track.
+		// The track or the event it is in; npos: none.
 		std::size_t track = static_cast<std::size_t>(-1);
-		// Over one of the limits of a file: the whole file is refused, not one track.
-		bool over_limit = false;
+		std::size_t event = static_cast<std::size_t>(-1);
+		// A bad duration or a list over a limit: the whole file is refused, not one track.
+		bool refuses_file = false;
 	};
 
-	// Every problem of `timeline` (EPIC-83 section 5), in file order.
+	// The problems of `timeline` (EPIC-83 section 5), in file order, at most one per track and one per event (the first found).
+	// A bad duration and a list over a limit refuse the file; a quat key of length 0 and a track at the address (target,
+	// component, path) of an earlier one are problems of that track.
 	SNK_API std::vector<timeline_problem> timeline_problems(const timeline_desc& timeline);
 
 	// The interpolation of segment `segment` (from key `segment` to the next one): its own entry, the one for every segment,

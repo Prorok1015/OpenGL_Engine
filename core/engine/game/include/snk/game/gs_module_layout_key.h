@@ -214,6 +214,8 @@ namespace gs
 			// A material's sampler list (its json_codec's type); a timeline's tracks, events and the parts of their codecs.
 			rnd::material_texture_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
 			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
+			// scn::timeline_problems returns a vector of them.
+			scn::timeline_problem,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):
