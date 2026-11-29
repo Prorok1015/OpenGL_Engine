@@ -589,10 +589,9 @@ bool edt::asset_export_dialog::start_export()
 	if (m_scan) seen = m_scan->seen;
 	const std::optional<made_files> made = m_made;
 	paths_of_guid_fn paths_of_guid = m_guid_paths ? m_guid_paths() : paths_of_guid_fn{};
-	// What no check showed the person is created, never written over (#1505): a file there by then refuses the export.
-	// A target only a lower layer has gets its top-layer copy by a plain store.
+	// What no check showed the person is created in the top layer, never written over (#1505): a file there by then
+	// refuses the export; a target only a lower layer has gets its copy above it.
 	std::unordered_set<res::tag> create_only;
-	const std::unordered_set<res::tag> in_top = top_layer_holders(remap);
 	for (const auto& [mem_tag, res_tag] : remap) {
 		std::vector<res::tag> files{ res_tag };
 		const bool geometry = res_tag.view().ends_with(".geom.desc");
@@ -603,7 +602,7 @@ bool edt::asset_export_dialog::start_export()
 			const auto was = seen->find(file);
 			return was != seen->end() && !was->second.empty();
 		});
-		if (shown || (m_resources.exists(res_tag) && !in_top.contains(res_tag))) continue;
+		if (shown) continue;
 		create_only.insert(files.begin(), files.end());
 	}
 

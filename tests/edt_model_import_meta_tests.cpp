@@ -9,6 +9,7 @@
 #include <snk/editor/edt_job_service.h>
 #include <snk/command/cmd_types.h>
 #include <snk/resource/res_asset_meta.h>
+#include <snk/resource/res_vfs_test_hook.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
 #include <filesystem>
@@ -304,11 +305,28 @@ struct export_fixture : test_util::scene_env
 	{
 		fs::create_directories(res_root);
 		rs->unregistrate_resolver(res::tag::default_protocol());
-		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ res_root },
-			res::mount_access::read_write, res::write_policy::allow_all());
+		resolver = &rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(),
+			std::vector<fs::path>{ res_root }, res::mount_access::read_write, res::write_policy::allow_all());
 	}
 
 	~export_fixture() { rs->unregistrate_resolver(res::tag::default_protocol()); }
+
+	// Right before the temp file of `leaf` (below res_root/assets/rock) is moved in, `leaf` appears there: only the
+	// no-replace move itself can keep it.
+	void plant_at_rename(std::string leaf)
+	{
+		const fs::path target = res_root / "assets" / "rock" / leaf;
+		res::detail::write_hook_access::set(*resolver, [target, leaf](res::detail::write_stage stage,
+			const fs::path& tmp) {
+			const std::string name = tmp.filename().string();
+			if (stage != res::detail::write_stage::before_rename || !name.starts_with("." + leaf + ".")
+				|| name.starts_with("." + leaf + ".new.") || fs::exists(target)) {
+				return;
+			}
+			std::ofstream out(target, std::ios::binary);
+			out << "planted";
+		});
+	}
 
 	edt::import_result imported(std::string sha256 = std::string(k_sha))
 	{
@@ -340,6 +358,7 @@ struct export_fixture : test_util::scene_env
 
 	test_util::temp_dir dir{ "model_import_export_meta" };
 	const fs::path res_root = dir.path() / "res";
+	res::vfs_resolver* resolver = nullptr;
 	edt::asset_exporter exporter{ *rs };
 };
 
@@ -885,6 +904,25 @@ BOOST_AUTO_TEST_CASE(ATopLayerSidecarOverAPrefabOnlyALowerLayerHas_IsTheOneRepla
 	BOOST_CHECK(plan.before.has_value());
 }
 
+BOOST_AUTO_TEST_CASE(TargetsOnlyALowerLayerHas_AreCreatedInTheTopLayer)
+{
+	edt::import_result result = imported();
+	add_geometry(result);
+	dir.write("lower/assets/rock/textures/albedo.png", "lower png");
+	dir.write("lower/assets/rock/rock.geom.desc", R"({"__type":"geometry_desc"})");
+	dir.write("lower/assets/rock/rock.geom.bin", "lower bin");
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	edt::export_progress progress;
+	BOOST_REQUIRE_MESSAGE(exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, {}, {}, true,
+		nullptr, false, {}, {}, &create_only), progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "textures" / "albedo.png"), "png bytes");
+	BOOST_CHECK(fs::exists(res_root / "assets" / "rock" / "rock.geom.desc"));
+	BOOST_CHECK(fs::exists(res_root / "assets" / "rock" / "rock.geom.bin"));
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "rock.geom.bin"), "lower bin");
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "textures" / "albedo.png"), "lower png");
+}
+
 BOOST_AUTO_TEST_CASE(AnIndexStillBeingBuilt_RefusesTheCopy)
 {
 	write_lower();
@@ -951,6 +989,41 @@ BOOST_AUTO_TEST_CASE(AGeometryBinaryFileOrDescThatAppears_StopsTheExport_AndIsLe
 			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / other));
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE(APlainTargetThatAppearsAtTheRename_IsNotReplaced)
+{
+	const edt::import_result result = imported();
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	plant_at_rename("rock.prefab.desc");
+	edt::export_progress progress;
+	const bool exported = exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, {}, res_root,
+		false, nullptr, false, {}, {}, &create_only);
+	res::detail::write_hook_access::set(*resolver, nullptr);
+	BOOST_CHECK(!exported);
+	const std::string named = "'res://assets/rock/rock.prefab.desc' appeared after the check";
+	BOOST_CHECK_MESSAGE(progress.error.find(named) != std::string::npos, progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "rock.prefab.desc"), "planted");
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryBinaryFileThatAppearsAtTheRename_IsNotReplaced_AndTheDescIsTakenBack)
+{
+	edt::import_result result = imported();
+	add_geometry(result);
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	plant_at_rename("rock.geom.bin");
+	edt::export_progress progress;
+	const bool exported = exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, {}, res_root,
+		false, nullptr, false, {}, {}, &create_only);
+	res::detail::write_hook_access::set(*resolver, nullptr);
+	BOOST_CHECK(!exported);
+	BOOST_CHECK_MESSAGE(progress.error.find("'res://assets/rock/rock.geom.bin' appeared after the check")
+		!= std::string::npos, progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "rock.geom.bin"), "planted");
+	BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.geom.desc"));
+	BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.geom.bin.new"));
 }
 
 BOOST_AUTO_TEST_CASE(WithoutTheSet_AnExportWritesOverAsBefore)

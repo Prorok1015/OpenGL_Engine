@@ -55,6 +55,11 @@ namespace res
 		// A store that never replaces: the file is made only if nothing is there, also against a file that appears while
 		// the data is written (an IDE saving the same name). Returns once it is on disk.
 		virtual ::res::file_operation create_sync(const ::res::tag& tag, const std::vector<std::byte>& data) override;
+		// create_sync that looks at the top layer only (#1505): a file of a lower layer gets its top-layer copy, a file
+		// of the top layer, there before or appearing while the data is written, refuses it.
+		::res::file_operation create_in_top_sync(const ::res::tag& tag, const std::vector<std::byte>& data);
+		// Whether the top layer has `tag` (a queued store of it counts, an erased one does not); a link counts.
+		bool exists_in_top(const ::res::tag& tag) const;
 		// Only for the memory protocol (scratch data); false for the other protocols (their files stay) and for a tag
 		// this resolver does not hold.
 		virtual bool erase(const ::res::tag& tag) override;
@@ -115,6 +120,7 @@ namespace res
 		std::string remove_if_same_on_io(const tag& tag, const fs::path& path, const std::vector<std::byte>& bytes);
 		::res::file_operation commit_staged_as(const ::res::tag& staged, const ::res::tag& target,
 			const std::vector<std::byte>& bytes, bool replace);
+		::res::file_operation create_as(const ::res::tag& tag, const std::vector<std::byte>& data, bool any_layer);
 		// The file a remove or rename may touch: inside the top root and under the write policy as a tag and as the file
 		// it resolves to. nullopt with `why` set otherwise.
 		std::optional<fs::path> writable_path(const tag& tag, std::string& why) const;

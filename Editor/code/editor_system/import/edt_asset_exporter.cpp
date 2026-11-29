@@ -249,8 +249,8 @@ std::string edt::asset_exporter::export_geometry(const res::tag& from, const res
 		}
 		begin_write();
 		if (must_be_new) {
-			if (const res::file_operation created = m_res.create_sync(to, bytes); !created) {
-				return m_res.exists(to) ? appeared_text(to) : created.error;
+			if (const res::file_operation created = m_res.create_in_top_sync(to, bytes); !created) {
+				return m_res.exists_in_top(to) ? appeared_text(to) : created.error;
 			}
 		} else if (!m_res.store_sync(to, bytes)) {
 			return std::format("'{}' could not be written (see the log)", to.view());
@@ -286,13 +286,13 @@ std::string edt::asset_exporter::export_geometry(const res::tag& from, const res
 	// exactly that; a desc never goes without the staged file it needs.
 	begin_write();
 	if (must_be_new) {
-		if (std::string problem = rnd::write_new_geometry_files(m_res, to, geometry, options, written);
-			!problem.empty()) {
+		std::vector<res::tag> left;
+		std::string problem = rnd::write_new_geometry_files(m_res, to, geometry, options, &left);
+		if (written) written->insert(written->end(), left.begin(), left.end());
+		if (!problem.empty()) {
 			// What is there and was not left by this write is what appeared.
 			for (const res::tag& taken : { binary, to }) {
-				if (m_res.exists(taken) && !(written && std::ranges::count(*written, taken) > 0)) {
-					return appeared_text(taken);
-				}
+				if (m_res.exists_in_top(taken) && std::ranges::count(left, taken) == 0) return appeared_text(taken);
 			}
 			return problem;
 		}
@@ -706,8 +706,8 @@ bool edt::asset_exporter::export_to_project(
 			// Write via VFS — store() handles disk write + mark_written to suppress file_watcher.
 			begin_write();
 			if (new_file) {
-				if (const res::file_operation created = m_res.create_sync(res_tag, output_bytes); !created) {
-					return prefab_failed(m_res.exists(res_tag) ? appeared_text(res_tag) : created.error);
+				if (const res::file_operation created = m_res.create_in_top_sync(res_tag, output_bytes); !created) {
+					return prefab_failed(m_res.exists_in_top(res_tag) ? appeared_text(res_tag) : created.error);
 				}
 			} else if (wait_for_writes) {
 				if (!m_res.store_sync(res_tag, output_bytes)) {

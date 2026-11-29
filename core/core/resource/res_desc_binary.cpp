@@ -415,28 +415,58 @@ namespace
 	}
 }
 
+namespace
+{
+	res::desc_binary_written stage(res::resource_system& system, const res::desc_binary::save_lock& lock,
+		const res::tag& desc, std::span<const res::binary_chunk> chunks, bool create)
+	{
+		require_guard(lock, desc, create ? "write_pending_new" : "write_pending");
+		res::desc_binary_written out;
+		const auto staged = res::desc_binary::staged_tag(desc);
+		if (!staged) {
+			out.error = std::format("'{}' is not named <name>.<ext>.desc: it has no binary file", desc.view());
+			return out;
+		}
+		auto file = res::desc_binary::encode(chunks, out.ranges, out.error);
+		if (!file) {
+			out.ranges.clear();
+			return out;
+		}
+		if (create) {
+			if (const res::file_operation created = system.create_in_top_sync(*staged, *file); !created) {
+				out.ranges.clear();
+				out.error = created.error;
+				return out;
+			}
+		} else if (!system.store_sync(*staged, *file)) {
+			out.ranges.clear();
+			out.error = std::format("'{}' could not be written (see the log)", staged->view());
+			return out;
+		}
+		out.file = std::move(*file);
+		return out;
+	}
+}
+
 res::desc_binary_written res::desc_binary::write_pending(resource_system& system, const save_lock& lock, const tag& desc,
 	std::span<const binary_chunk> chunks)
 {
-	require_guard(lock, desc, "write_pending");
-	desc_binary_written out;
+	return stage(system, lock, desc, chunks, false);
+}
+
+res::desc_binary_written res::desc_binary::write_pending_new(resource_system& system, const save_lock& lock,
+	const tag& desc, std::span<const binary_chunk> chunks)
+{
+	return stage(system, lock, desc, chunks, true);
+}
+
+res::file_operation res::desc_binary::drop_pending(resource_system& system, const save_lock& lock, const tag& desc,
+	const desc_binary_written& written)
+{
+	require_guard(lock, desc, "drop_pending");
 	const auto staged = staged_tag(desc);
-	if (!staged) {
-		out.error = std::format("'{}' is not named <name>.<ext>.desc: it has no binary file", desc.view());
-		return out;
-	}
-	auto file = encode(chunks, out.ranges, out.error);
-	if (!file) {
-		out.ranges.clear();
-		return out;
-	}
-	if (!system.store_sync(*staged, *file)) {
-		out.ranges.clear();
-		out.error = std::format("'{}' could not be written (see the log)", staged->view());
-		return out;
-	}
-	out.file = std::move(*file);
-	return out;
+	if (!staged || written.file.empty()) return file_operation::success();
+	return detail::desc_binary_access::remove_if_same(system, *staged, written.file);
 }
 
 namespace

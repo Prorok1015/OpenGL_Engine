@@ -51,10 +51,14 @@ namespace
 		// The new desc may be on disk either way: what was loaded of the old one must not stay.
 		system.signal_changed(file);
 		if (!back) {
-			// The desc stays and needs the staged file: both go back together or not at all.
+			// The desc stays and needs the staged file: both go back together or not at all. A desc that no longer
+			// holds what this save wrote is not ours to name: whoever takes `left` away would remove it.
 			if (left) {
 				left->push_back(*res::desc_binary::staged_tag(file));
-				left->push_back(file);
+				const res::desc_binary::previous_desc now = res::desc_binary::read_previous_desc(system, lock, file);
+				if (now.from == res::desc_binary::previous_desc::origin::top_layer && now.bytes == written_desc) {
+					left->push_back(file);
+				}
 			}
 			return std::format("{}; taking it back failed too, the desc and its staged file stay: {}", error,
 				back.error);
@@ -130,15 +134,20 @@ std::string rnd::write_new_geometry_files(res::resource_system& system, const re
 		if (!binary || !staged) {
 			return std::format("'{}' is not named <name>.<ext>.desc: it has no binary file", file.view());
 		}
-		// A staged file there is another save's: staging over it would take its place.
-		for (const res::tag& taken : { file, *binary, *staged }) {
-			if (system.exists(taken)) return std::format("'{}' exists: nothing was written", taken.view());
+		// Only the top layer counts: a lower layer's pair gets a pair of its own above it. Every write below is a
+		// create as well, so a file that appears after this look refuses it too.
+		for (const res::tag& taken : { file, *binary }) {
+			if (system.exists_in_top(taken)) return std::format("'{}' exists: nothing was written", taken.view());
 		}
-		const res::desc_binary_written written = res::desc_binary::write_pending(system, lock, file, chunks.chunks);
+		const res::desc_binary_written written = res::desc_binary::write_pending_new(system, lock, file, chunks.chunks);
 		if (!written) return written.error;
 		const std::vector<std::byte> written_desc = detail::geometry_desc_bytes(view, options, written.ranges);
-		if (const res::file_operation created = system.create_sync(file, written_desc); !created) {
-			if (left) left->push_back(*staged);
+		if (const res::file_operation created = system.create_in_top_sync(file, written_desc); !created) {
+			// No desc names the staged file: it goes, while it still holds what this save staged.
+			if (const res::file_operation dropped = res::desc_binary::drop_pending(system, lock, file, written);
+				!dropped && left) {
+				left->push_back(*staged);
+			}
 			return std::format("'{}' was not written: {}", file.view(), created.error);
 		}
 		// Not tried twice: a binary file that appeared refuses again.

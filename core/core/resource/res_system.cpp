@@ -2752,6 +2752,24 @@ bool res::resource_system::store_sync(const tag& tag, const std::vector<std::byt
 
 res::file_operation res::resource_system::create_sync(const tag& tag, const std::vector<std::byte>& data)
 {
+	return create_as(tag, data, true);
+}
+
+res::file_operation res::resource_system::create_in_top_sync(const tag& tag, const std::vector<std::byte>& data)
+{
+	return create_as(tag, data, false);
+}
+
+bool res::resource_system::exists_in_top(const tag& tag) const
+{
+	const resolver_lease found = root().resolver_for(tag.protocol());
+	if (!found) return false;
+	const auto* vfs = dynamic_cast<const vfs_resolver*>(found.operator->());
+	return vfs != nullptr ? vfs->exists_in_top(tag) : found->exists(tag);
+}
+
+res::file_operation res::resource_system::create_as(const tag& tag, const std::vector<std::byte>& data, bool any_layer)
+{
 	check_writable(tag);
 	bool mounted = true;
 	auto result = [&] {
@@ -2762,7 +2780,13 @@ res::file_operation res::resource_system::create_sync(const tag& tag, const std:
 			egLOG_WARN("resource/store", "{}", error);
 			return file_operation::failure(std::move(error));
 		}
-		return found->create_sync(tag, data);
+		if (any_layer) return found->create_sync(tag, data);
+		auto* vfs = dynamic_cast<vfs_resolver*>(found.operator->());
+		if (vfs == nullptr) {
+			return file_operation::failure(
+				std::format("protocol '{}' has no top layer to create '{}' in", tag.protocol(), tag.view()));
+		}
+		return vfs->create_in_top_sync(tag, data);
 	}();
 	// Whatever was loaded under the tag meanwhile is dropped, created or refused.
 	if (mounted) {
