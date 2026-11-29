@@ -109,7 +109,7 @@ namespace
 		desc::dyn_blob& live = pool.get(entity);
 		desc::dyn_blob copy = live;
 		desc::dyn_ref read_parent{ &copy, parent_offset };
-		if (!leaf.from_json(leaf, &read_parent, value, ctx)) {
+		if (!leaf.from_json(leaf, &read_parent, value, ctx) || scn::detail::refused_reference(leaf, &read_parent, value)) {
 			return false;
 		}
 		const desc::dyn_ref live_parent{ &live, parent_offset };

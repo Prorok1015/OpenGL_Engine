@@ -86,9 +86,22 @@ namespace scn
 			return fits(schema, in);
 		}
 
+		// Whether a desc reference read into `parent` was refused (resource_system::refused): such a handle has an error and
+		// no tag of its own, so it writes back as "" though the value named a file (#1472). The read keeps it for its holders,
+		// but a timeline key must not put it into a component.
+		inline bool refused_reference(const desc::field_ops& leaf, const void* parent, const json::value& value)
+		{
+			if (leaf.kind != desc::field_kind::desc_ref || !leaf.to_json || value.is_null() || (value.is_string() && value.as_string().empty())) {
+				return false;
+			}
+			json::value read;
+			leaf.to_json(leaf, parent, read);
+			return read.is_string() && read.as_string().empty();
+		}
+
 		// One field of the component (#1472): `leaf` reads `value` into a copy of the component, at the structure that starts
-		// `parent_offset` bytes into it (desc::resolve_field). A value that does not fit changes nothing; one equal to the
-		// field's changes nothing either; any other is assigned to that field alone inside a patch, which raises on_update.
+		// `parent_offset` bytes into it (desc::resolve_field). A value that does not fit, one equal to the field's, or a
+		// refused desc reference changes nothing; any other is assigned to that field alone inside a patch (on_update).
 		template<typename T>
 		bool patch_field(const desc::schema_binding&, entt::registry& reg, entt::entity entity, std::uint32_t parent_offset,
 			const desc::field_ops& leaf, const json::value& value, const desc::read_context& ctx)
@@ -102,7 +115,7 @@ namespace scn
 				T& live = reg.get<T>(entity);
 				T copy = live;
 				std::byte* read_parent = reinterpret_cast<std::byte*>(std::addressof(copy)) + parent_offset;
-				if (!leaf.from_json(leaf, read_parent, value, ctx)) {
+				if (!leaf.from_json(leaf, read_parent, value, ctx) || refused_reference(leaf, read_parent, value)) {
 					return false;
 				}
 				if (leaf.equal(leaf, read_parent, reinterpret_cast<const std::byte*>(std::addressof(live)) + parent_offset)) {
@@ -131,8 +144,8 @@ namespace scn
 		using write_fn = bool (*)(const desc::schema_binding&, const entt::registry&, entt::entity, json::object&);
 		// False: the component was placed, but a value of the input did not fit its field (logged).
 		using read_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, const json::object&, const desc::read_context&);
-		// False: the entity has no such component, or the value does not fit the field (nothing changes). An equal value is
-		// true and changes nothing.
+		// False: the entity has no such component, the value does not fit the field, or it is a desc reference that was refused
+		// (nothing changes). An equal value is true and changes nothing.
 		using patch_field_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, std::uint32_t parent_offset,
 			const desc::field_ops& leaf, const json::value& value, const desc::read_context&);
 
