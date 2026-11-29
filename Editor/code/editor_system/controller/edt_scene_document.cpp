@@ -238,7 +238,9 @@ void edt::scene_document::finish_apply()
 {
 	touch_descs();
 	refresh_systems_cache();
-	reload_touched();
+	if (!patch_touched()) {
+		reload_touched();
+	}
 }
 
 void edt::scene_document::refresh_systems_cache()

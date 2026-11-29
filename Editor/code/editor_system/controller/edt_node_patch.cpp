@@ -1,11 +1,13 @@
 #include "edt_node_patch.h"
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,6 +22,7 @@ namespace {
 		std::vector<std::uint64_t> path;
 		const prefab_node* node = nullptr;
 		bool overridden = false; // the node or an ancestor has override records
+		bool overridden_above = false; // an ancestor has them: they apply to this node's subtree too
 	};
 
 	void locate_all(const prefab_node& node, std::vector<std::uint64_t>& path, bool overridden,
@@ -28,7 +31,7 @@ namespace {
 		for (const auto& child : node.children) {
 			path.push_back(child.node_id);
 			const bool below_records = overridden || !child.overrides.empty();
-			out.emplace(child.node_id, located{ path, &child, below_records });
+			out.emplace(child.node_id, located{ path, &child, below_records, overridden });
 			locate_all(child, path, below_records, out);
 			path.pop_back();
 		}
@@ -39,7 +42,8 @@ namespace {
 	// then leaves behind. A schema component (a module's) registers a patcher, which is the same promise.
 	// Left out on purpose, each rebuilds the world:
 	//   mesh_node_desc: a cleared geometry or material leaves its geometry_component / material_desc_component (and the
-	//     geometry hold) on the entity, which a rebuild would not have;
+	//     geometry hold) on the entity, which a rebuild would not have; the one patch of it is the material an instance's
+	//     record gives (plan_material_patches), which never clears anything;
 	//   skinning_desc, skin_weights_desc, bone_desc, animation_*_desc, animated_node_desc: they read the skeleton and the
 	//     nodes around them and register in managers keyed by the entity.
 	constexpr std::array<std::string_view, 6> k_patchable_engine_types{
@@ -65,12 +69,107 @@ namespace {
 		return may_be_prefab && component.parent_desc.is_valid();
 	}
 
+	bool names_a_prefab_in(const prefab_node& node)
+	{
+		return std::ranges::any_of(node.components, [](const auto& entry) { return names_a_prefab(entry.second); });
+	}
+
 	struct target
 	{
 		entt::entity entity = entt::null;
 		const prefab_node* node = nullptr;
 		const edt::scene_node_edit* edit = nullptr;
 	};
+
+	// The mesh_node_desc of one node below an instance as a rebuild spawns it (reconcile_node): the parent folded in with
+	// the instance's records when there are any. Everything is decided before the first entity is touched.
+	struct material_patch
+	{
+		entt::entity entity = entt::null;
+		std::string type;
+		std::string key;
+		res::res_handle<desc::desc_base> parent_desc;
+		boost::json::object own_overrides;
+		boost::json::object composed;
+		bool composed_from_records = false;
+	};
+
+	const prefab_node* child_with_id(const prefab_node& node, std::uint64_t id)
+	{
+		const auto found = std::ranges::find(node.children, id, &prefab_node::node_id);
+		return found == node.children.end() ? nullptr : &*found;
+	}
+
+	bool has_material(const boost::json::object& composed)
+	{
+		const boost::json::value* material = composed.if_contains("material");
+		if (!material || material->is_null()) {
+			return false;
+		}
+		const boost::json::string* tag = material->if_string();
+		return !tag || !tag->empty();
+	}
+
+	// The material of each target of `edit` below the instance node `holder`, found the way the rebuild finds it: the node
+	// expanded once (`expand_instance`), so what the records of the holder make of it is what is read. Nothing but the
+	// plain node and mesh_node_desc of each target below it is accepted; anything else is a rebuild.
+	bool plan_material_patches(const scn::ecs_assembler& assembler, const entt::registry& reg, const scn::node_index& index, const located& holder,
+		const edt::scene_node_edit& edit, std::vector<material_patch>& out)
+	{
+		if (holder.overridden_above || edit.transform || edit.name || !edit.components.empty()) {
+			return false;
+		}
+		prefab_node expanded;
+		res::tag source;
+		if (!scn::expand_instance(assembler, *holder.node, expanded, source)) {
+			return false;
+		}
+		for (const auto& [target_path, key] : edit.material_targets) {
+			const prefab_node* node = &expanded;
+			for (const std::uint64_t id : target_path) {
+				node = child_with_id(*node, id);
+				if (!node || !node->overrides.empty()) {
+					return false;
+				}
+			}
+			if (names_a_prefab_in(*node)) {
+				return false;
+			}
+			const auto component = node->components.find(key);
+			if (component == node->components.end()) {
+				return false;
+			}
+			std::vector<std::uint64_t> path = holder.path;
+			path.insert(path.end(), target_path.begin(), target_path.end());
+			const entt::entity entity = index.find(path);
+			material_patch patch{ .entity = entity, .key = key };
+			const auto& cnode = component->second;
+			std::shared_ptr<desc::desc_base> parent;
+			if (cnode.parent_desc.is_valid() && !cnode.parent_desc.has_error() && cnode.parent_desc.get_tag().is_valid()) {
+				parent = assembler.get_resource_system().require_sync<desc::desc_base>(cnode.parent_desc.get_tag()).get_sync();
+			}
+			patch.type = cnode.type_name.empty() && parent ? std::string{ parent->get_type() } : cnode.type_name;
+			if (patch.type != "mesh_node_desc" || std::ranges::count_if(node->components, [](const auto& entry) {
+					return entry.second.type_name == "mesh_node_desc" || entry.second.type_name.empty();
+				}) != 1) {
+				return false;
+			}
+			patch.composed = scn::compose_component_json(cnode, parent.get(), assembler.get_desc_system());
+			if (!has_material(patch.composed)) {
+				return false;
+			}
+			patch.composed_from_records = !cnode.edits.empty();
+			if (!patch.composed_from_records) {
+				patch.parent_desc = cnode.parent_desc;
+				patch.own_overrides = cnode.overrides;
+			}
+			if (entity == entt::null || !reg.valid(entity) || !reg.all_of<scn::mesh_component, scn::material_desc_component>(entity)) {
+				return false;
+			}
+			out.push_back(std::move(patch));
+		}
+		return true;
+	}
 
 }
 
@@ -85,10 +184,17 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 	locate_all(desc.get_root(), path, false, nodes);
 
 	std::vector<target> targets;
+	std::vector<material_patch> materials;
 	targets.reserve(edits.size());
 	const scn::node_index& index = scn::node_index::get(reg);
 	for (const auto& edit : edits) {
 		const auto found = nodes.find(edit.id);
+		if (found != nodes.end() && !edit.material_targets.empty()) {
+			if (!plan_material_patches(assembler, reg, index, found->second, edit, materials)) {
+				return false;
+			}
+			continue;
+		}
 		if (found == nodes.end() || found->second.overridden) {
 			return false;
 		}
@@ -113,6 +219,13 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 	}
 
 	try {
+		for (const auto& patch : materials) {
+			if (patch.composed_from_records) {
+				assembler.assemble_and_apply(reg, patch.entity, patch.type, {}, patch.composed, patch.key);
+			} else {
+				assembler.assemble_and_apply(reg, patch.entity, patch.type, patch.parent_desc, patch.own_overrides, patch.key);
+			}
+		}
 		for (const auto& [entity, node, edit] : targets) {
 			if (edit->transform) {
 				reg.get_or_emplace<scn::local_transform>(entity).local = node->get_local_transform();
