@@ -787,4 +787,121 @@ BOOST_AUTO_TEST_CASE(WritesOfOneSlotFromThreads_LeaveTheNewestOne_AndTheOlderOne
 	BOOST_TEST(std::ranges::all_of(left, [](const std::string& name) { return name == "slot.sav" || name == "slot.sav.bak"; }));
 }
 
+BOOST_FIXTURE_TEST_CASE(ASlotOfANewerBuild_ReportsItsReadableBackup_AndTheBackupIsReadAlone, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+
+	const res::load_result blocked = load("slot");
+	BOOST_TEST(blocked.status == res::load_status::unsupported_version);
+	BOOST_TEST(blocked.backup_readable);
+	BOOST_TEST(blocked.bytes.empty());
+
+	auto handle = service.read_backup("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::load_status::ok_from_backup);
+	BOOST_TEST(handle.get().used_backup);
+	BOOST_TEST(text_of(handle.get().bytes) == "first");
+	BOOST_TEST(read_file(saves() / "slot.sav") == newer);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASlotOfANewerBuildWithoutAReadableBackup_SaysSo, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "only").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+	const res::load_result blocked = load("slot");
+	BOOST_TEST(blocked.status == res::load_status::unsupported_version);
+	BOOST_TEST(!blocked.backup_readable);
+}
+
+BOOST_FIXTURE_TEST_CASE(Discard_SetsTheSlotAndItsBackupAside_DeletesNothing_AndFreesTheSlot, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	const std::string slot_bytes = read_file(saves() / "slot.sav");
+	const std::string backup_bytes = read_file(saves() / "slot.sav.bak");
+
+	auto handle = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::save_status::ok);
+	BOOST_TEST(handle.get().bytes == 2u);
+	BOOST_TEST(names_in(saves()) == (names{ "slot.sav.bak.discarded", "slot.sav.discarded" }), boost::test_tools::per_element());
+	BOOST_TEST(read_file(saves() / "slot.sav.discarded") == slot_bytes);
+	BOOST_TEST(read_file(saves() / "slot.sav.bak.discarded") == backup_bytes);
+	BOOST_TEST(load("slot").status == res::load_status::missing);
+
+	BOOST_TEST(write_sealed("slot", "fresh").status == res::save_status::ok);
+	BOOST_TEST(text_of(load("slot").bytes) == "fresh");
+}
+
+BOOST_FIXTURE_TEST_CASE(DiscardOfAMissingSlot_IsOkWithNothingSetAside, save_fixture)
+{
+	auto handle = service.discard("nothing");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::save_status::ok);
+	BOOST_TEST(handle.get().bytes == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AFileOverTheLimitWithANewerHeader_IsUnsupported_AndNotReplaced, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+	std::error_code ec;
+	fs::resize_file(saves() / "slot.sav", res::save_service::k_max_bytes + 1, ec);
+	if (ec) {
+		BOOST_TEST_MESSAGE("no room for a big file: " << ec.message());
+		return;
+	}
+	const res::load_result loaded = load("slot");
+	BOOST_TEST(loaded.status == res::load_status::unsupported_version);
+	BOOST_TEST(loaded.set_aside == 0u);
+
+	const res::save_result refused = write_sealed("slot", "from the older build");
+	BOOST_TEST(refused.status == res::save_status::refused);
+	BOOST_TEST(fs::file_size(saves() / "slot.sav") == res::save_service::k_max_bytes + 1);
+	BOOST_TEST(!fs::exists(saves() / "slot.sav.bak"));
+}
+
+BOOST_FIXTURE_TEST_CASE(AParkedFileACrashLeft_IsSweptWithTheTempFiles, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	const std::string parked = "slot.sav.corrupt.0123456789abcdef.old";
+	std::ofstream(saves() / parked, std::ios::binary) << "left";
+	BOOST_REQUIRE(fs::exists(saves() / parked));
+	res::save_service fresh{ tasks, *rs };
+	auto handle = fresh.write_enveloped("slot", bytes_of("second"), 1);
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(!fs::exists(saves() / parked));
+	BOOST_TEST(fs::exists(saves() / "slot.sav"));
+}
+
+BOOST_FIXTURE_TEST_CASE(WhenTheDamagedFileCannotBeMovedAfterTheOldOneWasParked_TheOldOneIsPutBack, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	change_byte(saves() / "slot.sav", res::k_save_header_bytes);
+	std::ofstream(saves() / "slot.sav.corrupt", std::ios::binary | std::ios::trunc) << "the older damaged one";
+
+	service.set_stage_hook_for_tests([this](res::save_stage at) {
+		if (at == res::save_stage::set_aside_parked) fs::remove(saves() / "slot.sav");
+	});
+	const res::load_result loaded = load("slot");
+	service.set_stage_hook_for_tests({});
+
+	BOOST_TEST(loaded.status == res::load_status::ok_from_backup);
+	BOOST_TEST(read_file(saves() / "slot.sav.corrupt") == "the older damaged one");
+	for (const std::string& name : names_in(saves())) BOOST_TEST(!name.ends_with(".old"));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

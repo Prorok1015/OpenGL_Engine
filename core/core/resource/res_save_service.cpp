@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -136,6 +138,107 @@ namespace {
 		case res::envelope_status::bad_version: return "the version of the envelope is 0";
 		}
 		return "damaged";
+	}
+
+	// What a file parked by move_aside is called: <name>.corrupt.<16 hex>.old or <name>.discarded.<16 hex>.old
+	bool is_parked_file_name(std::string_view name)
+	{
+		constexpr std::size_t k_tail = 1 + 16 + 4;
+		if (name.size() <= k_tail || !name.ends_with(".old")) return false;
+		const std::string_view digits = name.substr(name.size() - 4 - 16, 16);
+		if (name[name.size() - k_tail] != '.' || !std::ranges::all_of(digits, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; })) {
+			return false;
+		}
+		const std::string_view before = name.substr(0, name.size() - k_tail);
+		return before.ends_with(".corrupt") || before.ends_with(".discarded");
+	}
+
+	// The first `count` bytes of a file of any size (fewer when it is shorter); empty when it cannot be read.
+	std::vector<std::byte> read_first_bytes(const fs::path& root, const fs::path& folder, const fs::path& leaf, std::size_t count)
+	{
+		std::vector<std::byte> first;
+		platform::beneath::read_request request;
+		request.root = root;
+		request.folder = folder;
+		request.leaf = leaf;
+		request.max_bytes = std::numeric_limits<std::uint64_t>::max();
+		const platform::beneath::read_result found = platform::beneath::read_beneath_stream(request, [&](std::span<const std::byte> piece) {
+			const std::size_t wanted = std::min(count - first.size(), piece.size());
+			first.insert(first.end(), piece.begin(), piece.begin() + static_cast<std::ptrdiff_t>(wanted));
+			return first.size() < count;
+		});
+		if (found.status != platform::beneath::read_status::ok) first.clear();
+		return first;
+	}
+
+	enum class aside_result { nothing_there, moved, failed };
+
+	// Sets the file `name` aside as <name><suffix>. The one set aside before is parked, not deleted, until the new one is in
+	// place: a failed move gives it back. A file over the size of a save is a file all the same. `after_parking` is called
+	// between the two moves (tests).
+	aside_result move_aside(platform::beneath::pinned_root& pinned, const fs::path& root, const fs::path& folder, const fs::path& name,
+		std::string_view suffix, std::string_view slot, const std::function<void()>& after_parking)
+	{
+		fs::path moved = name;
+		moved += suffix;
+		const auto stamp = [&](const fs::path& leaf) {
+			platform::beneath::read_request request;
+			request.root = root;
+			request.folder = folder;
+			request.leaf = leaf;
+			request.max_bytes = res::save_service::k_max_bytes;
+			request.stamp_only = true;
+			std::vector<std::byte> none;
+			return platform::beneath::read_beneath(request, none).status;
+		};
+		const auto is_a_file = [](platform::beneath::read_status status) {
+			return status == platform::beneath::read_status::ok || status == platform::beneath::read_status::too_large;
+		};
+		const platform::beneath::read_status here = stamp(name);
+		if (here == platform::beneath::read_status::missing) return aside_result::nothing_there;
+		if (!is_a_file(here)) {
+			egLOG_WARN("save", "'{}': '{}' is not a file to set aside", slot, fs_paths::utf8_of(name));
+			return aside_result::failed;
+		}
+		const platform::beneath::read_status before = stamp(moved);
+		const bool had_one_before = before != platform::beneath::read_status::missing;
+		if (had_one_before && !is_a_file(before)) {
+			egLOG_WARN("save", "'{}': '{}' stays where it is: what is at '{}' is not a file to replace", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
+			return aside_result::failed;
+		}
+		const auto move = [&](const fs::path& from, const fs::path& to) {
+			platform::beneath::rename_request request;
+			request.from_folder = folder;
+			request.from_leaf = from;
+			request.to_folder = folder;
+			request.to_leaf = to;
+			return platform::beneath::rename_beneath(pinned, request);
+		};
+		fs::path parked = moved;
+		parked += std::format(".{}.old", random_hex());
+		if (had_one_before) {
+			if (std::string error = move(moved, parked); !error.empty()) {
+				egLOG_WARN("save", "'{}': the file set aside before could not be parked, '{}' stays: {}", slot, fs_paths::utf8_of(name), error);
+				return aside_result::failed;
+			}
+		}
+		if (after_parking) after_parking();
+		if (std::string error = move(name, moved); !error.empty()) {
+			egLOG_WARN("save", "'{}': '{}' could not be set aside: {}", slot, fs_paths::utf8_of(name), error);
+			if (had_one_before) {
+				if (std::string back = move(parked, moved); !back.empty()) {
+					egLOG_WARN("save", "'{}': the file set aside before stays as '{}': {}", slot, fs_paths::utf8_of(parked), back);
+				}
+			}
+			return aside_result::failed;
+		}
+		if (had_one_before) {
+			if (std::string error = platform::beneath::remove_beneath(pinned, folder, parked, true); !error.empty()) {
+				egLOG_WARN("save", "'{}': the file set aside before stays as '{}': {}", slot, fs_paths::utf8_of(parked), error);
+			}
+		}
+		egLOG_WARN("save", "'{}': '{}' set aside as '{}'", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
+		return aside_result::moved;
 	}
 
 	// Takes its share of the queue on construction and gives it back once: when its write is done, or when the task is
@@ -302,11 +405,22 @@ ds::task_handle<res::save_result> res::save_service::write_enveloped(std::string
 	options.is_valid = [](std::span<const std::byte> file) { return open_save(file).status == envelope_status::ok; };
 	// An older build must not overwrite a save a newer one wrote: its file is left as it is.
 	options.keep_untouched = [](std::span<const std::byte> file) { return open_save(file).status == envelope_status::unsupported_version; };
+	options.keep_untouched_by_header = [](std::span<const std::byte> first) { return check_save_header(first) == envelope_status::unsupported_version; };
 	// The envelope is made on the io lane, after the checks of the write: only the game's bytes are copied here.
 	return enqueue_write(slot, std::vector<std::byte>(game_bytes.begin(), game_bytes.end()), format_version, std::move(options));
 }
 
-ds::task_handle<res::load_result> res::save_service::read(std::string_view slot_view)
+ds::task_handle<res::load_result> res::save_service::read(std::string_view slot)
+{
+	return enqueue_read(slot, false);
+}
+
+ds::task_handle<res::load_result> res::save_service::read_backup(std::string_view slot)
+{
+	return enqueue_read(slot, true);
+}
+
+ds::task_handle<res::load_result> res::save_service::enqueue_read(std::string_view slot_view, bool backup_only)
 {
 	std::string slot{ slot_view };
 	const ds::task_desc desc{ .name = std::format("load {}", slot), .category = "save" };
@@ -324,12 +438,29 @@ ds::task_handle<res::load_result> res::save_service::read(std::string_view slot_
 	}
 	const std::vector<fs::path> roots = m_resources.mount_roots(tag::user);
 	if (roots.empty()) return answer(refused("user:// is not mounted"));
-	return m_tasks.run(ds::lane::io, desc, m_life, [this, root = roots.back(), slot = std::move(slot)](ds::task_context&) {
-		return read_now(root, slot);
+	return m_tasks.run(ds::lane::io, desc, m_life, [this, root = roots.back(), slot = std::move(slot), backup_only](ds::task_context&) {
+		return read_now(root, slot, backup_only);
 	});
 }
 
-res::load_result res::save_service::read_now(const fs::path& root, const std::string& slot)
+ds::task_handle<res::save_result> res::save_service::discard(std::string_view slot_view)
+{
+	std::string slot{ slot_view };
+	const ds::task_desc desc{ .name = std::format("discard {}", slot), .category = "save" };
+	const auto answer = [&](save_result result) {
+		return m_tasks.run(ds::lane::io, desc, m_life, [result = std::move(result)](ds::task_context&) { return result; });
+	};
+	if (std::string problem = slot_problem(slot); !problem.empty()) {
+		return answer(failure(save_status::refused, std::format("'{}' is not a name of a save: {}", slot, problem)));
+	}
+	const std::vector<fs::path> roots = m_resources.mount_roots(tag::user);
+	if (roots.empty()) return answer(failure(save_status::refused, "user:// is not mounted"));
+	return m_tasks.run(ds::lane::io, desc, m_life, [this, root = roots.back(), slot = std::move(slot)](ds::task_context&) {
+		return discard_now(root, slot);
+	});
+}
+
+res::load_result res::save_service::read_now(const fs::path& root, const std::string& slot, bool backup_only)
 {
 	std::lock_guard io{ m_io_mutex };
 	load_result result;
@@ -340,6 +471,7 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 		fs::path backup_leaf = leaf;
 		backup_leaf += ".bak";
 		platform::beneath::pinned_root pinned{ root };
+		ensure_swept(pinned, root, folder);
 
 		const auto examine = [&](const fs::path& name) {
 			examined out;
@@ -354,8 +486,14 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 			case platform::beneath::read_status::missing:
 				break;
 			case platform::beneath::read_status::too_large:
-				out.what = examined::state::bad;
-				out.why = std::format("over {} bytes", k_max_bytes);
+				// Not read whole, but its header says whether a newer build wrote it.
+				if (check_save_header(read_first_bytes(root, folder, name, k_save_header_prefix_bytes)) == envelope_status::unsupported_version) {
+					out.what = examined::state::unsupported;
+					out.why = envelope_problem(envelope_status::unsupported_version);
+				} else {
+					out.what = examined::state::bad;
+					out.why = std::format("over {} bytes", k_max_bytes);
+				}
 				break;
 			case platform::beneath::read_status::not_regular:
 			case platform::beneath::read_status::failed:
@@ -380,72 +518,30 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 			}
 			return out;
 		};
-		// The damaged file stays on disk under another name. The one set aside before is parked, not deleted, until the new
-		// one is in place: a failed move gives it back.
+		const std::function<void()> parked = [this] {
+			if (m_stage_hook) m_stage_hook(save_stage::set_aside_parked);
+		};
 		const auto set_aside = [&](const fs::path& name) {
-			fs::path moved = name;
-			moved += ".corrupt";
-			platform::beneath::read_request exists;
-			exists.root = root;
-			exists.folder = folder;
-			exists.leaf = moved;
-			exists.max_bytes = k_max_bytes;
-			exists.stamp_only = true;
-			std::vector<std::byte> none;
-			const platform::beneath::read_status before = platform::beneath::read_beneath(exists, none).status;
-			// A file over the limit is a file all the same: it is replaced like any other.
-			const bool nothing_there = before == platform::beneath::read_status::missing;
-			if (!nothing_there && before != platform::beneath::read_status::ok && before != platform::beneath::read_status::too_large) {
-				egLOG_WARN("save", "'{}': '{}' stays where it is: what is at '{}' is not a file to replace", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
-				return;
-			}
-			const auto move = [&](const fs::path& from, const fs::path& to) {
-				platform::beneath::rename_request request;
-				request.from_folder = folder;
-				request.from_leaf = from;
-				request.to_folder = folder;
-				request.to_leaf = to;
-				return platform::beneath::rename_beneath(pinned, request);
-			};
-			fs::path parked = moved;
-			parked += std::format(".{}.old", random_hex());
-			const bool had_one_before = !nothing_there;
-			if (had_one_before) {
-				if (std::string error = move(moved, parked); !error.empty()) {
-					egLOG_WARN("save", "'{}': the file set aside before could not be parked, '{}' stays: {}", slot, fs_paths::utf8_of(name), error);
-					return;
-				}
-			}
-			if (std::string error = move(name, moved); !error.empty()) {
-				egLOG_WARN("save", "'{}': '{}' could not be set aside: {}", slot, fs_paths::utf8_of(name), error);
-				if (had_one_before) {
-					if (std::string back = move(parked, moved); !back.empty()) {
-						egLOG_WARN("save", "'{}': the file set aside before stays as '{}': {}", slot, fs_paths::utf8_of(parked), back);
-					}
-				}
-				return;
-			}
-			if (had_one_before) {
-				if (std::string error = platform::beneath::remove_beneath(pinned, folder, parked, true); !error.empty()) {
-					egLOG_WARN("save", "'{}': the file set aside before stays as '{}': {}", slot, fs_paths::utf8_of(parked), error);
-				}
-			}
-			egLOG_WARN("save", "'{}': '{}' is damaged, set aside as '{}'", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
-			++result.set_aside;
+			if (move_aside(pinned, root, folder, name, ".corrupt", slot, parked) == aside_result::moved) ++result.set_aside;
 		};
 
-		examined target = examine(leaf);
-		if (target.what == examined::state::good) {
-			result.status = load_status::ok;
-			result.bytes = std::move(target.payload);
-			result.format_version = target.format_version;
-			return result;
-		}
-		// A save of a newer build is not replaced by what an older one can read: its backup is not looked at.
-		if (target.what == examined::state::unsupported) {
-			result.status = load_status::unsupported_version;
-			result.error = std::format("the slot's file is {}", target.why);
-			return result;
+		examined target;
+		if (!backup_only) {
+			target = examine(leaf);
+			if (target.what == examined::state::good) {
+				result.status = load_status::ok;
+				result.bytes = std::move(target.payload);
+				result.format_version = target.format_version;
+				return result;
+			}
+			// A save of a newer build is not replaced by what an older one can read: its backup is not used, but the game is
+			// told whether it could be asked for (read_backup).
+			if (target.what == examined::state::unsupported) {
+				result.status = load_status::unsupported_version;
+				result.error = std::format("the slot's file is {}", target.why);
+				result.backup_readable = examine(backup_leaf).what == examined::state::good;
+				return result;
+			}
 		}
 		examined backup = examine(backup_leaf);
 		if (backup.what == examined::state::good) {
@@ -454,8 +550,12 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 			result.used_backup = true;
 			result.bytes = std::move(backup.payload);
 			result.format_version = backup.format_version;
-			result.error = target.what == examined::state::missing ? std::string{ "the slot's file is missing" }
-				: std::format("the slot's file is {}", target.why);
+			if (backup_only) {
+				result.error = "the backup was asked for";
+			} else {
+				result.error = target.what == examined::state::missing ? std::string{ "the slot's file is missing" }
+					: std::format("the slot's file is {}", target.why);
+			}
 			egLOG_WARN("save", "'{}': read from its backup, {}", slot, result.error);
 			return result;
 		}
@@ -469,9 +569,13 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 			result.error = std::format("the backup is {}", backup.why);
 		} else if (any_bad) {
 			result.status = load_status::corrupt;
-			result.error = std::format("no whole file: the slot's file is {}, its backup is {}",
-				target.what == examined::state::missing ? std::string{ "missing" } : target.why,
-				backup.what == examined::state::missing ? std::string{ "missing" } : backup.why);
+			if (backup_only) {
+				result.error = std::format("no whole backup: it is {}", backup.why);
+			} else {
+				result.error = std::format("no whole file: the slot's file is {}, its backup is {}",
+					target.what == examined::state::missing ? std::string{ "missing" } : target.why,
+					backup.what == examined::state::missing ? std::string{ "missing" } : backup.why);
+			}
 		} else if (any_unreadable) {
 			result.status = load_status::io_error;
 			result.error = target.what == examined::state::unreadable ? target.why : backup.why;
@@ -487,17 +591,58 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 	}
 }
 
+res::save_result res::save_service::discard_now(const fs::path& root, const std::string& slot)
+{
+	std::lock_guard io{ m_io_mutex };
+	try {
+		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
+		const fs::path folder = relative.parent_path();
+		const fs::path leaf = relative.filename();
+		fs::path backup_leaf = leaf;
+		backup_leaf += ".bak";
+		platform::beneath::pinned_root pinned{ root };
+		ensure_swept(pinned, root, folder);
+		const std::function<void()> parked = [this] {
+			if (m_stage_hook) m_stage_hook(save_stage::set_aside_parked);
+		};
+		save_result result;
+		bool failed = false;
+		for (const fs::path& name : { leaf, backup_leaf }) {
+			switch (move_aside(pinned, root, folder, name, ".discarded", slot, parked)) {
+			case aside_result::moved: ++result.bytes; break;
+			case aside_result::failed: failed = true; break;
+			case aside_result::nothing_there: break;
+			}
+		}
+		if (failed) {
+			return failure(save_status::io_error, "a file of the slot could not be set aside (see the log); the others were");
+		}
+		return result;
+	} catch (const std::exception& problem) {
+		egLOG_WARN("save", "'{}' not discarded: {}", slot, problem.what());
+		return failure(save_status::io_error, std::format("interrupted: {}", problem.what()));
+	}
+}
+
+void res::save_service::ensure_swept(platform::beneath::pinned_root& pinned, const fs::path& root, const fs::path& folder)
+{
+	if (m_swept.insert(lowered(fs_paths::utf8_of(root)) + '\n' + lowered(fs_paths::utf8_of(folder))).second) {
+		sweep_stale_temp_files(pinned, folder);
+	}
+}
+
 void res::save_service::sweep_stale_temp_files(platform::beneath::pinned_root& pinned, const fs::path& folder)
 {
 	const platform::beneath::list_result listed = platform::beneath::list_beneath(pinned, folder, k_max_listed_in_a_folder);
 	if (!listed.error.empty()) {
-		egLOG_WARN("save", "cannot look for the temp files a crash left in '{}': {}", fs_paths::utf8_of(folder), listed.error);
+		egLOG_WARN("save", "cannot look for the files a crash left in '{}': {}", fs_paths::utf8_of(folder), listed.error);
 		return;
 	}
 	for (const platform::beneath::listed_entry& entry : listed.entries) {
-		if (entry.kind != platform::beneath::entry_kind::file || !is_temp_file_name(fs_paths::utf8_of(entry.name))) continue;
+		const std::string name = fs_paths::utf8_of(entry.name);
+		if (entry.kind != platform::beneath::entry_kind::file || !(is_temp_file_name(name) || is_parked_file_name(name))) continue;
 		if (std::string error = platform::beneath::remove_beneath(pinned, folder, entry.name, true); !error.empty()) {
-			egLOG_WARN("save", "the temp file '{}' a crash left was not removed: {}", fs_paths::utf8_of(entry.name), error);
+			egLOG_WARN("save", "the file '{}' a crash left was not removed: {}", name, error);
 		}
 	}
 }
@@ -537,9 +682,7 @@ res::save_result res::save_service::write_now(const fs::path& root, const std::s
 			egLOG_WARN("save", "'{}' not saved: {}", slot, error);
 			return failure(save_status::io_error, std::move(error));
 		}
-		if (m_swept.insert(lowered(fs_paths::utf8_of(root)) + '\n' + lowered(fs_paths::utf8_of(folder))).second) {
-			sweep_stale_temp_files(pinned, folder);
-		}
+		ensure_swept(pinned, root, folder);
 
 		stage(save_stage::before_read);
 		std::vector<std::byte> current;
@@ -581,6 +724,20 @@ res::save_result res::save_service::write_now(const fs::path& root, const std::s
 		case platform::beneath::read_status::not_regular:
 			return failure(save_status::refused, found.error.empty() ? std::string{ "what is at the slot is not a regular file" } : found.error);
 		case platform::beneath::read_status::too_large:
+			// Not read whole, but a save of a newer build is told by its first bytes all the same.
+			if (options.keep_untouched_by_header) {
+				bool untouched = false;
+				try {
+					untouched = options.keep_untouched_by_header(read_first_bytes(root, folder, leaf, k_save_header_prefix_bytes));
+				} catch (...) {
+					untouched = false;
+				}
+				if (untouched) {
+					egLOG_WARN("save", "'{}' not saved: the file at the slot must stay as it is (a save of a newer build?)", slot);
+					return failure(save_status::refused, "the file at the slot must stay as it is (a save of a newer build?)");
+				}
+			}
+			[[fallthrough]];
 		case platform::beneath::read_status::failed:
 			// A file nobody can read is no save to keep, and it must not make the slot unwritable for good.
 			egLOG_WARN("save", "'{}': the file now at the slot cannot be read ({}), it is not kept as the backup and is replaced", slot,
