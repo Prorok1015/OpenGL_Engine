@@ -768,6 +768,8 @@ namespace
 			}
 			if (ctx.registry) {
 				if (const auto* layout = ctx.registry->ctx().find<scn::material_params_layout>(); layout && layout->state && !layout->state->phong) {
+					// Refused for now: the engine's compiler coming back (a new generation) must rebind it.
+					bound.has_material = true;
 					fail(bound, index, "/component", "the world's materials are made by a module's material compiler: in v1 an object's own material parameters are drawn only with the engine's phong_params (EPIC-83 section 7)");
 					return;
 				}
