@@ -115,6 +115,8 @@ namespace edt {
 		std::string form_problem(std::unordered_map<res::tag, res::tag>& remap) const;
 		// What the check holds Export back with (the check runs or is not current, a file unreadable, the tick).
 		std::string overwrite_blocker() const;
+		// Drops a new export's check, its answer and the tick: after another name or folder, or a failed export.
+		void forget_check();
 		void start_check(const res::tag& prefab_target);
 		void start_check_job(std::uint64_t serial, std::unordered_map<res::tag, res::tag> remap,
 			const res::tag& prefab_target);

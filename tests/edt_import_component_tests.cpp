@@ -1242,6 +1242,99 @@ BOOST_AUTO_TEST_CASE(AFileChangedAfterTheCheck_FailsTheExport_AndIsLeftAsItIs)
 	BOOST_CHECK(component->dialog_open());
 	BOOST_CHECK_MESSAGE(contains(dialog.export_error(), "changed after the dialog looked at it"), dialog.export_error());
 	BOOST_CHECK(contains(read_project("assets/robot/robot.mat.desc"), "again"));
+
+	// The tick was for what the person saw: the new check lists the file again and waits for a new tick.
+	frames_until([&dialog] { return dialog.check_current() && !dialog.checking(); });
+	BOOST_CHECK(!dialog.overwrite_ticked());
+	const edt::reimport_file_check* file = check_of(dialog, material());
+	BOOST_REQUIRE(file != nullptr);
+	BOOST_CHECK(file->state == edt::edit_state::changed);
+	BOOST_CHECK_MESSAGE(contains(dialog.export_blocker(), "Overwrite the files listed above"), dialog.export_blocker());
+	BOOST_CHECK(!dialog.start_export());
+}
+
+BOOST_AUTO_TEST_CASE(AnEditedGeometryBinaryFile_IsChanged_AndNeedsTheTick)
+{
+	extra_files.emplace_back(".geom.desc", R"({"__type":"geometry_desc"})");
+	const std::string desc = R"({"__type":"geometry_desc","layout":{"position":"vec3"}})";
+	dir.write("project/res/assets/robot/robot.geom.desc", desc);
+	dir.write("project/res/assets/robot/robot.geom.bin", "edited bytes");
+	write_record();
+	// The record of an earlier import: the desc as it is, the binary file as it was.
+	const fs::path sidecar = project_res / "assets" / "robot" / "robot.prefab.desc.resource";
+	std::ifstream in(sidecar, std::ios::binary);
+	res::asset_meta meta = *res::read_asset_meta(std::string{ std::istreambuf_iterator<char>(in),
+		std::istreambuf_iterator<char>() }).meta;
+	in.close();
+	meta.settings["made"] = boost::json::object{
+		{ "robot.geom.desc", edt::sha256_hex(std::as_bytes(std::span(desc))) },
+		{ "robot.geom.bin", edt::sha256_hex(std::as_bytes(std::span(std::string_view{ "old bytes" }))) } };
+	dir.write("project/res/assets/robot/robot.prefab.desc.resource", res::write_asset_meta(meta));
+
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	const edt::reimport_file_check* file = check_of(dialog, res::tag::make("assets/robot/robot.geom.desc"));
+	BOOST_REQUIRE(file != nullptr);
+	BOOST_CHECK(file->exists);
+	BOOST_CHECK(file->state == edt::edit_state::changed);
+	BOOST_CHECK(dialog.needs_overwrite_tick());
+	BOOST_CHECK(!dialog.start_export());
+	BOOST_CHECK_EQUAL(read_project("assets/robot/robot.geom.bin"), "edited bytes");
+}
+
+BOOST_AUTO_TEST_CASE(AnAnswerForANameChangedMeanwhile_IsDropped_AndUnblocksNothing)
+{
+	dir.write("project/res/assets/robot/robot.prefab.desc", R"({"__type":"prefab_desc","mine":true})");
+	dir.write("project/res/assets/other/other.prefab.desc", R"({"__type":"prefab_desc","mine":true})");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	auto now = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+	dialog.set_clock_for_tests([&now] { return now; });
+	dialog.set_name_and_folder("other", "assets/other");
+	dialog.update_check();
+	now += std::chrono::milliseconds(400);
+	dialog.update_check();
+	BOOST_REQUIRE(dialog.checking());
+	// Typed again before the job ran: its answer is for files no longer named.
+	dialog.set_name_and_folder("third", "assets/third");
+	dialog.update_check();
+	test_util::pump(tasks);
+	test_util::pump(tasks);
+	BOOST_CHECK(!dialog.checked().has_value());
+	BOOST_CHECK(!dialog.check_current());
+	BOOST_CHECK_EQUAL(dialog.export_blocker(), "checking the files...");
+	BOOST_CHECK(!dialog.start_export());
+	dialog.set_clock_for_tests({});
+}
+
+BOOST_AUTO_TEST_CASE(FilesAsTheFirstImportLeftThem_NeedNoTick)
+{
+	first_import();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	BOOST_REQUIRE(dialog.checked().has_value());
+	for (const res::tag& tag : { prefab(), material() }) {
+		const edt::reimport_file_check* file = check_of(dialog, tag);
+		BOOST_REQUIRE(file != nullptr);
+		BOOST_CHECK(file->state == edt::edit_state::unchanged);
+	}
+	BOOST_CHECK(!dialog.needs_overwrite_tick());
+	BOOST_CHECK_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+	export_now(dialog);
+	BOOST_CHECK(!component->dialog_open());
+}
+
+BOOST_AUTO_TEST_CASE(AFileDeletedAfterTheCheck_IsWrittenAsANewFile)
+{
+	first_import();
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","edited":true})");
+	edt::asset_export_dialog& dialog = opened_dialog();
+	dialog.set_overwrite_ticked(true);
+	fs::remove(project_res / "assets" / "robot" / "robot.mat.desc");
+	// Nothing is overwritten there, so nothing unseen is lost: the export writes the file anew.
+	export_now(dialog);
+	BOOST_REQUIRE_MESSAGE(!component->dialog_open(), dialog.export_error());
+	BOOST_CHECK(fs::exists(project_res / "assets" / "robot" / "robot.mat.desc"));
+	BOOST_CHECK(!contains(read_project("assets/robot/robot.mat.desc"), "edited"));
 }
 
 BOOST_AUTO_TEST_CASE(AnImportIntoANewFolder_ChecksNothing_AndExportsAsBefore)

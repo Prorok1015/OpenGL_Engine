@@ -5,6 +5,7 @@
 #include <snk/editor/edt_job_service.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_free_name.h>
+#include <snk/resource/res_asset_walk.h>
 #include <snk/common/fs_paths.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/platform/plt_beneath.h>
@@ -19,6 +20,9 @@
 #include <vector>
 
 namespace {
+
+// A folder the overwrite check lists; one with more entries counts as holding every target.
+constexpr std::size_t k_max_listed_entries = std::size_t{ 1 } << 16;
 
 // Copies `text` into a fixed ImGui text buffer, truncating it, and always terminates it.
 template<std::size_t N>
@@ -164,6 +168,18 @@ void edt::asset_export_dialog::start_check_job(std::uint64_t serial, std::unorde
 		});
 }
 
+void edt::asset_export_dialog::forget_check()
+{
+	// The tick and the answer go with the key: a new check must be read and ticked again.
+	m_check_key.reset();
+	++m_scan_serial;
+	m_scan.reset();
+	m_made.reset();
+	m_scanning = false;
+	m_overwrite_ticked = false;
+	m_top_existing.clear();
+}
+
 void edt::asset_export_dialog::set_name_and_folder(std::string_view name, std::string_view folder)
 {
 	if (m_reimport.is_valid() || m_exporting) return;
@@ -186,13 +202,7 @@ void edt::asset_export_dialog::update_check()
 		// What was checked is for other files now: its answer and the tick go (#1469).
 		m_typed_key = key;
 		m_typed_at = now;
-		m_check_key.reset();
-		++m_scan_serial;
-		m_scan.reset();
-		m_made.reset();
-		m_scanning = false;
-		m_overwrite_ticked = false;
-		m_top_existing.clear();
+		forget_check();
 	}
 	// The first look runs at once; a name being typed waits until it rests.
 	if (m_checked_once && now - m_typed_at < k_check_settle) return;
@@ -200,12 +210,34 @@ void edt::asset_export_dialog::update_check()
 	m_check_key = key;
 	std::unordered_map<res::tag, res::tag> remap;
 	if (!form_problem(remap).empty() && remap.empty()) return;
-	const std::filesystem::path top = m_resources.get_resources_path();
-	// Only a file of the project's own layer is overwritten; one of a lower layer gets a copy above it.
+	// Only a file of the project's own layer is overwritten; one of a lower layer gets a copy above it. The target
+	// itself is what counts (its leftover `.resource` or `.bin` alone is held_name_problem's); each folder is listed
+	// once, names folded as the asset walk folds them.
+	platform::beneath::pinned_root top{ m_resources.get_resources_path() };
+	std::unordered_map<std::string, std::optional<std::unordered_set<std::string>>> folders;
 	for (const auto& [mem_tag, res_tag] : remap) {
 		if (!m_resources.exists(res_tag)) continue;
-		const std::optional<res::name_refusal> taken = res::name_taken({ top }, res_tag.relative());
-		if (taken && (!taken->error.empty() || !taken->meta_left)) m_top_existing.insert(res_tag);
+		const std::string_view relative = res_tag.relative();
+		const std::size_t slash = relative.rfind('/');
+		const std::string folder(slash == std::string_view::npos ? std::string_view{} : relative.substr(0, slash));
+		auto listed = folders.find(folder);
+		if (listed == folders.end()) {
+			const platform::beneath::list_result found = platform::beneath::list_beneath(top,
+				fs_paths::path_from_utf8(folder), k_max_listed_entries);
+			std::optional<std::unordered_set<std::string>> names;
+			if (found.missing || (found.error.empty() && !found.truncated)) {
+				names.emplace();
+				for (const platform::beneath::listed_entry& entry : found.entries) {
+					names->insert(res::asset_name_key(fs_paths::utf8_of(entry.name), true));
+				}
+			}
+			listed = folders.emplace(folder, std::move(names)).first;
+		}
+		const std::string_view leaf = slash == std::string_view::npos ? relative : relative.substr(slash + 1);
+		// A folder that cannot be read whole counts as holding it: the check then says why.
+		if (!listed->second || listed->second->contains(res::asset_name_key(leaf, true))) {
+			m_top_existing.insert(res_tag);
+		}
 	}
 	if (m_top_existing.empty()) return;
 	const auto root = remap.find(m_import.root_tag);
@@ -622,7 +654,7 @@ void edt::asset_export_dialog::finish_export(const std::string& job_error, bool 
 		egLOG_ERROR("edt/export", "Export failed: {}", m_export_error);
 		// What is on the disk now is what the next attempt must be checked against.
 		if (m_reimport.is_valid()) start_check(m_reimport);
-		else m_check_key.reset();
+		else forget_check();
 	}
 	m_export_done = true;
 }
@@ -646,7 +678,7 @@ void edt::asset_export_dialog::export_stopped()
 	m_export_error += written_before_text(m_written ? *m_written : std::vector<res::tag>{});
 	egLOG_ERROR("edt/export", "{}", m_export_error);
 	if (m_reimport.is_valid()) start_check(m_reimport);
-	else m_check_key.reset();
+	else forget_check();
 }
 
 void edt::asset_export_dialog::render_export_progress()
