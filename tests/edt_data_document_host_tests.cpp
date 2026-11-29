@@ -1365,4 +1365,152 @@ BOOST_AUTO_TEST_CASE(AMaterialOfALowerLayer_IsRefusedAsBefore)
 	BOOST_TEST(open_documents() == 1u);
 }
 
+namespace {
+
+edt::data_document_panel& window_of(edt::editor_context& context, const edt::document& document)
+{
+	edt::panel_base* found = context.panels().find(edt::data_document_panel_id(document.id()));
+	auto* panel = dynamic_cast<edt::data_document_panel*>(found);
+	BOOST_REQUIRE(panel != nullptr);
+	return *panel;
+}
+
+void draw_frame(edt::panel_base& panel)
+{
+	ImGui::NewFrame();
+	panel.render();
+	ImGui::EndFrame();
+}
+
+void set_speed(edt::document& document, double speed)
+{
+	auto& data = static_cast<edt::data_document&>(document);
+	BOOST_REQUIRE(data.edit([speed](json::value& shown) {
+		shown.as_object()["speed"] = speed;
+		return true;
+	}));
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(CtrlS_PressesTheActiveDataWindowsSave_OnlyWhileTheButtonIsOn)
+{
+	imgui_context imgui;
+	edt::document& config = open_config();
+	edt::data_document_panel& window = window_of(*context, config);
+	draw_frame(window);
+	BOOST_REQUIRE(context->documents().active() == &config);
+	// Nothing to save: the button is off and Ctrl+S goes on to the level, as before (#1404).
+	BOOST_TEST(!host->press_default_of_active());
+
+	make_dirty(config);
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(!config.is_dirty());
+	BOOST_TEST(read_text("config.desc").find("5") != std::string::npos);
+
+	set_speed(config, 7.0);
+	context->documents().set_active(context->documents().scene().id());
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(config.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(CtrlS_PressesNothing_InAWindowThatIsClosedOrNotDrawn)
+{
+	imgui_context imgui;
+	edt::document& config = open_config();
+	edt::data_document_panel& window = window_of(*context, config);
+	make_dirty(config);
+	// Not drawn yet.
+	BOOST_TEST(!host->press_default_of_active());
+
+	draw_frame(window);
+	window.set_open(false);
+	draw_frame(window);
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(config.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(InPlay_SaveAndRevertAreOff_WithTheReason_AndCtrlSPressesNothing)
+{
+	imgui_context imgui;
+	bool playing = true;
+	host->set_edits_locked([&playing] { return playing; });
+	edt::document& config = open_config();
+	edt::data_document_panel& window = window_of(*context, config);
+	draw_frame(window);
+	make_dirty(config);
+
+	const edt::toolbar_state state = window.toolbar();
+	const edt::toolbar_button* save = edt::find_button(state, edt::toolbar_button_id::save);
+	const edt::toolbar_button* revert = edt::find_button(state, edt::toolbar_button_id::revert);
+	BOOST_REQUIRE(save != nullptr);
+	BOOST_REQUIRE(revert != nullptr);
+	BOOST_TEST(!save->enabled);
+	BOOST_TEST(save->hint.find("Play") != std::string::npos);
+	BOOST_TEST(!revert->enabled);
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(config.is_dirty());
+
+	playing = false;
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(!config.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(CtrlS_UnderAWriteBlocker_PressesNothing)
+{
+	imgui_context imgui;
+	host.reset();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return res_root; };
+	layout.layers = [this] { return std::vector<fs::path>{ res_root }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	layout.write_blocker = [] { return std::optional<std::string>("a migration runs"); };
+	host = std::make_unique<edt::data_document_host>(*context, services, [layout] { return layout; },
+		[](edt::document&) {});
+	edt::document& config = open_config();
+	edt::data_document_panel& window = window_of(*context, config);
+	draw_frame(window);
+	make_dirty(config);
+
+	const edt::toolbar_state state = window.toolbar();
+	BOOST_TEST(edt::default_button(state)->hint == "a migration runs");
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(config.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(CtrlS_Twice_OnAFileThatChangedOnDisk_AsksOnce)
+{
+	imgui_context imgui;
+	edt::document& config = open_config();
+	draw_frame(window_of(*context, config));
+	make_dirty(config);
+	put("config.desc", R"({"__type":"test.config","speed":4.0})");
+
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(context->dialogs().list().size() == 1u);
+
+	// Cancel: the next Ctrl+S asks again.
+	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 2 } }).ok);
+	BOOST_TEST(context->dialogs().list().empty());
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(context->dialogs().list().size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(Revert_OfADirtyDocument_AsksBeforeItReloads)
+{
+	imgui_context imgui;
+	edt::document& config = open_config();
+	edt::data_document_panel& window = window_of(*context, config);
+	draw_frame(window);
+	make_dirty(config);
+
+	window.press(edt::toolbar_button_id::revert);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	BOOST_TEST(config.is_dirty());
+	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 0 } }).ok);
+	BOOST_TEST(!config.is_dirty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,5 +1,7 @@
 #pragma once
+#include "edt_document_toolbar_model.h"
 #include <snk/editor/edt_document.h>
+#include <optional>
 #include <string>
 
 namespace edt
@@ -29,6 +31,14 @@ namespace edt
 
 	// `project_migration`: Project > Migrate Project exists (UI of #761); until then the badge does not point to it.
 	data_document_status status_of(const data_document& document, bool project_migration = false);
+
+	// The toolbar of a data window (EPIC-82, #1404): an `asset` link, Save + Revert. `write_blocker` is why the
+	// project may not be written now (a migration). A file changed on disk keeps Save on: Save asks Reload /
+	// Overwrite / Cancel.
+	// `edits_locked`: why the document may not change now (Play).
+	toolbar_inputs data_document_toolbar_inputs(const data_document_status& status,
+		std::optional<std::string> write_blocker = std::nullopt,
+		std::optional<std::string> edits_locked = std::nullopt);
 
 	// The panel id and the ImGui window title of the window of document `id`: the label before "###" is shown, the rest
 	// is the window's identity, so a renamed or retyped document keeps its place in the layout.
