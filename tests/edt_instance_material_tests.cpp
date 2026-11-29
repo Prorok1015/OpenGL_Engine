@@ -1,14 +1,20 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include "edt_data_document.h"
 #include "edt_instance_material.h"
+#include "edt_node_patch.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
+#include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <boost/json/parse.hpp>
 #include <cstdint>
+#include <entt/entt.hpp>
 #include <format>
+#include <memory>
 #include <span>
 #include <string>
 
@@ -48,6 +54,10 @@ struct instance_fixture : test_util::scene_env
 		scene.active_world_idx = 0;
 		scene.set_pusher([] { return true; });
 		scene.set_world_reloader([](std::size_t) { return true; });
+		scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
+			++patches;
+			return edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, edits);
+		});
 
 		prefab_node instance;
 		instance.name = "Inst";
@@ -56,9 +66,39 @@ struct instance_fixture : test_util::scene_env
 		instance.components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of("model.prefab.desc"));
 		scene.world_descs[0].get_root().children.push_back(instance);
 		scene.commit("Add instance");
+		deep_root = deep.create();
+		scn::spawn_world(*assembler, deep, deep_root, scene.world_descs[0], "w0", res::tag{});
+		pump();
 	}
 
-	edt::instance_material_site site() const { return { { INST_ID }, { MESH_ID }, "mesh" }; }
+	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
+
+	entt::entity live_mesh() { return scn::node_index::get(deep).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID }); }
+
+	scn::pass_queue live_queue()
+	{
+		const entt::entity mesh = live_mesh();
+		BOOST_REQUIRE(deep.valid(mesh));
+		const auto material = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+		BOOST_REQUIRE(material);
+		return material->queue;
+	}
+
+	std::unique_ptr<edt::data_document> window(edt::instance_material_value&& opened)
+	{
+		auto document = std::make_unique<edt::data_document>(services, edt::desc_file_layout{});
+		const edt::open_result result = document->open_embedded(std::move(opened.value));
+		BOOST_REQUIRE_MESSAGE(result.opened, result.error);
+		return document;
+	}
+
+	static bool set_queue(edt::data_document& document, std::string_view queue)
+	{
+		return document.edit([queue](json::value& shown) {
+			shown.as_object()["queue"] = std::string(queue);
+			return true;
+		});
+	}
 
 	prefab_node& instance() { return scene.world_descs[0].get_root().children.back(); }
 
@@ -72,16 +112,27 @@ struct instance_fixture : test_util::scene_env
 
 	edt::editor_services services;
 	edt::scene_document scene;
+	entt::registry deep;
+	entt::entity deep_root = entt::null;
+	int patches = 0;
 };
 
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterial, instance_fixture)
 
-BOOST_AUTO_TEST_CASE(TheAnchor_NamesTheInstanceTheMeshNodeAndTheField)
+BOOST_AUTO_TEST_CASE(TheAnchor_NamesTheWorldTheInstanceTheMeshNodeAndTheField)
 {
-	BOOST_TEST(edt::instance_material_anchor(site()) == "node:c5/e1/mesh/material");
-	BOOST_TEST(edt::instance_material_anchor({ { 0xc5, 0xab }, {}, "mesh" }) == "node:c5.ab/mesh/material");
+	BOOST_TEST(edt::instance_material_anchor(site()) == "world:w0/node:c5/e1/mesh/material");
+	BOOST_TEST(edt::instance_material_anchor({ "w0", { 0xc5, 0xab }, {}, "mesh" }) == "world:w0/node:c5.ab/mesh/material");
+}
+
+BOOST_AUTO_TEST_CASE(TwoSitesNeverShareAnAnchor_ASlashInANameIsWrittenOut)
+{
+	BOOST_TEST(edt::instance_material_anchor({ "w0", { 0xa }, {}, "b/material" }) != edt::instance_material_anchor({ "w0", { 0xa }, { 0xb }, "material" }));
+	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) != edt::instance_material_anchor({ "a", { 1 }, {}, "b/m" }));
+	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) == "world:a%2Fb/node:1/m/material");
+	BOOST_TEST(edt::instance_material_anchor({ "100%", { 1 }, {}, "m" }) == "world:100%25/node:1/m/material");
 }
 
 BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
@@ -179,6 +230,130 @@ BOOST_AUTO_TEST_CASE(TheSink_RefusesWhenPlayRuns_AndWhenTheNodeIsGone)
 
 	scene.world_descs[0].get_root().children.pop_back();
 	BOOST_TEST(!opened.value.sink(opened.value.value, canonical("transparent")).saved);
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_WritesIntoTheWorldTheWindowWasOpenedFor_NotTheActiveOne)
+{
+	scene.world_descs.push_back(scene.world_descs[0]);
+	scene.world_names.emplace_back("w1");
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+
+	scene.active_world_idx = 1;
+	const edt::save_result saved = opened.value.sink(opened.value.value, canonical("transparent"));
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(records() == 1u);
+	BOOST_TEST(scene.world_descs[1].get_root().children.back().overrides.size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AWorldThatIsGone_RefusesTheOpenAndTheSave)
+{
+	scene.world_descs.push_back(scene.world_descs[0]);
+	scene.world_names.emplace_back("w1");
+	edt::instance_material_site other = site();
+	other.world = "w1";
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, other);
+	BOOST_REQUIRE(opened.error.empty());
+
+	scene.world_names.pop_back();
+	scene.world_descs.pop_back();
+	BOOST_TEST(!opened.value.sink(opened.value.value, canonical("transparent")).saved);
+	other.world = "nowhere";
+	BOOST_TEST(!edt::instance_material_of(scene, services, other).error.empty());
+}
+
+BOOST_AUTO_TEST_CASE(NoGameLayer_IsRefusedWithAReason)
+{
+	edt::editor_services none;
+	BOOST_TEST(edt::instance_material_of(scene, none, site()).error == "no game layer");
+}
+
+BOOST_AUTO_TEST_CASE(ASave_PatchesTheLiveMaterial_AndUndoAndRedoPatchItBack)
+{
+	const scn::pass_queue before = live_queue();
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	BOOST_REQUIRE(opened.value.sink(opened.value.value, canonical("transparent")).saved);
+	pump();
+	BOOST_TEST(patches == 1);
+	BOOST_TEST((live_queue() == scn::pass_queue::TRANSPARENT));
+
+	BOOST_REQUIRE(scene.undo());
+	pump();
+	BOOST_TEST(patches == 2);
+	BOOST_TEST((live_queue() == before));
+
+	BOOST_REQUIRE(scene.redo());
+	pump();
+	BOOST_TEST(patches == 3);
+	BOOST_TEST((live_queue() == scn::pass_queue::TRANSPARENT));
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_EditSave_ThenALevelUndo_ARereadMakesTheNextSaveWork)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE_MESSAGE(document->save().saved, document->save().error);
+	BOOST_REQUIRE(records() == 1u);
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(records() == 0u);
+	BOOST_TEST(!document->is_dirty());
+	const edt::open_result reread = document->reload();
+	BOOST_REQUIRE_MESSAGE(reread.opened, reread.error);
+	BOOST_TEST(!document->is_dirty());
+
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	const edt::save_result again = document->save();
+	BOOST_REQUIRE_MESSAGE(again.saved, again.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_WithEdits_KeepsThemWhenTheLevelChanges_RefusesToSave_AndReloadDropsThem)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	BOOST_REQUIRE(scene.undo());
+
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	const edt::save_result refused = document->save();
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(refused.error.find("reload") != std::string::npos);
+	BOOST_TEST(records() == 0u);
+	BOOST_TEST(document->is_dirty());
+
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(!document->is_dirty());
+	BOOST_TEST((document->shown().at("queue") != "mix"));
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_TEST(document->save().saved);
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_AfterUndoAndRedo_RereadsTheRecord)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(scene.redo());
+
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_WhenTheNodeIsGone_ARereadSaysSo_AndTheDocumentKeepsItsValue)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	scene.world_descs[0].get_root().children.pop_back();
+
+	const edt::open_result reread = document->reload();
+
+	BOOST_TEST(!reread.opened);
+	BOOST_TEST(!reread.error.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1365,4 +1365,67 @@ BOOST_AUTO_TEST_CASE(AMaterialOfALowerLayer_IsRefusedAsBefore)
 	BOOST_TEST(open_documents() == 1u);
 }
 
+namespace {
+
+edt::data_document::embedded_value embedded_speed(double speed = 3.0)
+{
+	return { json::object{ { "__type", "test.config" }, { "__version", 1 }, { "speed", speed } }, "Speed",
+		[](const json::object&, const json::object&) { return edt::save_result::ok(); } };
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(OpenInstance_MakesAnInstanceLinkAndItsWindow_AnOpenOneIsFocusedNotOpenedAgain)
+{
+	edt::document_manager& documents = context->documents();
+	const edt::document_id parent = documents.scene().id();
+	std::string why;
+
+	const std::optional<edt::document_id> first = host->open_instance(embedded_speed(), parent, "node:1/m", false, why);
+	BOOST_REQUIRE_MESSAGE(first, why);
+	BOOST_TEST((documents.link_kind_of(*first) == edt::link_kind::instance));
+	BOOST_TEST(documents.link_parent(*first) == parent);
+	BOOST_TEST(documents.link_anchor(*first) == "node:1/m");
+	BOOST_TEST(host->owns(*first));
+	BOOST_REQUIRE(documents.active() != nullptr);
+	BOOST_TEST(documents.active()->id() == *first);
+
+	documents.set_active(parent);
+	const std::optional<edt::document_id> second = host->open_instance(embedded_speed(9.0), parent, "node:1/m", false, why);
+	BOOST_REQUIRE(second.has_value());
+	BOOST_TEST(*second == *first);
+	BOOST_TEST(documents.active()->id() == *first);
+	BOOST_TEST(documents.descendants_of(parent).size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(OpenInstance_Quiet_LeavesTheActiveDocumentAlone)
+{
+	edt::document_manager& documents = context->documents();
+	const edt::document_id parent = documents.scene().id();
+	documents.set_active(parent);
+	std::string why;
+
+	const std::optional<edt::document_id> link = host->open_instance(embedded_speed(), parent, "node:2/m", true, why);
+
+	BOOST_REQUIRE_MESSAGE(link, why);
+	BOOST_TEST(host->owns(*link));
+	BOOST_TEST(documents.active()->id() == parent);
+}
+
+BOOST_AUTO_TEST_CASE(OpenInstance_AParentThatIsNotOpen_AndAValueThatIsNoDocument_AreRefusedWithAReason)
+{
+	edt::document_manager& documents = context->documents();
+	std::string why;
+
+	BOOST_TEST(!host->open_instance(embedded_speed(), 99999, "node:1/m", false, why).has_value());
+	BOOST_TEST(why == "the parent is not open");
+
+	why.clear();
+	edt::data_document::embedded_value broken = embedded_speed();
+	broken.value.erase("__type");
+	BOOST_TEST(!host->open_instance(std::move(broken), documents.scene().id(), "node:3/m", false, why).has_value());
+	BOOST_TEST(!why.empty());
+	BOOST_TEST(!documents.find_link(documents.scene().id(), "node:3/m").has_value());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -3,12 +3,18 @@
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
+#include <snk/resource/res_system.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
+#include <boost/json.hpp>
+#include <algorithm>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string>
+#include <utility>
 
 namespace {
 
@@ -30,9 +36,16 @@ namespace {
 		return node;
 	}
 
+	scn::world_desc* world_of(edt::scene_document& scene, const std::string& name)
+	{
+		const auto found = std::ranges::find(scene.world_names, name);
+		const std::size_t index = static_cast<std::size_t>(found - scene.world_names.begin());
+		return found != scene.world_names.end() && index < scene.world_descs.size() ? &scene.world_descs[index] : nullptr;
+	}
+
 	prefab_node* instance_node(edt::scene_document& scene, const edt::instance_material_site& site)
 	{
-		scn::world_desc* world = scene.active_world_desc();
+		scn::world_desc* world = world_of(scene, site.world);
 		return world ? walk(&world->get_root(), site.instance) : nullptr;
 	}
 
@@ -43,6 +56,22 @@ namespace {
 			text += std::format("{}{:x}", text.empty() ? "" : ".", id);
 		}
 		return text;
+	}
+
+	// A name goes into the anchor between `/`: its own `/` and `%` are written out so that two sites never share an anchor.
+	std::string escaped(std::string_view name)
+	{
+		std::string out;
+		for (const char c : name) {
+			if (c == '%') {
+				out += "%25";
+			} else if (c == '/') {
+				out += "%2F";
+			} else {
+				out += c;
+			}
+		}
+		return out;
 	}
 
 	// What the instance's records make of the mesh node's material, as a rebuild reads it: the instance expanded once.
@@ -58,6 +87,7 @@ namespace {
 		const auto& cnode = component->second;
 		std::shared_ptr<desc::desc_base> parent;
 		if (cnode.parent_desc.is_valid() && !cnode.parent_desc.has_error() && cnode.parent_desc.get_tag().is_valid()) {
+			// Blocks the main thread until the prefab's desc is read: it is in the cache, the instance was built from it.
 			parent = assembler.get_resource_system().require_sync<desc::desc_base>(cnode.parent_desc.get_tag()).get_sync();
 		}
 		composed = scn::compose_component_json(cnode, parent.get(), assembler.get_desc_system());
@@ -68,79 +98,104 @@ namespace {
 		return material;
 	}
 
-	// The record's value at open: what the sink compares the node with later. No record: nullopt.
+	// The record's value now: what the sink compares the node with later. No record: nullopt.
 	std::optional<boost::json::value> record_of(const prefab_node& holder, const edt::instance_material_site& site)
 	{
 		const boost::json::value* record = edt::override_edit::whole_value(holder, site.target, site.component, std::string(k_material_pointer));
 		return record ? std::optional<boost::json::value>(*record) : std::nullopt;
 	}
 
+	struct read_value
+	{
+		boost::json::object value;
+		std::optional<boost::json::value> record;
+		std::string name;
+		std::string error;
+	};
+
+	read_value read_material(edt::scene_document& scene, edt::editor_services& services, const edt::instance_material_site& site)
+	{
+		read_value out;
+		const scn::ecs_assembler* assembler = services.assembler();
+		const desc::desc_system* descs = services.descs();
+		if (!assembler || !descs) {
+			out.error = "no game layer";
+			return out;
+		}
+		const prefab_node* holder = instance_node(scene, site);
+		if (!holder) {
+			out.error = std::format("the instance node is not in the world '{}'", site.world);
+			return out;
+		}
+		prefab_node expanded;
+		res::tag source;
+		if (!scn::expand_instance(*assembler, *holder, expanded, source)) {
+			out.error = "the node is not an instance of a prefab";
+			return out;
+		}
+		boost::json::object composed;
+		const boost::json::value* material = composed_material(expanded, site, *assembler, composed, out.error);
+		if (!material) {
+			return out;
+		}
+		if (const boost::json::string* tag = material->if_string(); tag && !tag->empty()) {
+			out.value["__type"] = std::string(k_material_type);
+			out.value["__version"] = descs->current_version(std::string(k_material_type));
+			out.value["__parent"] = *tag;
+		} else if (const boost::json::object* inline_desc = material->if_object();
+			inline_desc && inline_desc->contains("__type") && inline_desc->at("__type").is_string()) {
+			out.value = *inline_desc;
+		} else {
+			out.error = "the material of the mesh node is neither a file nor an embedded desc";
+			return out;
+		}
+		out.record = record_of(*holder, site);
+		out.name = holder->name;
+		return out;
+	}
+
 }
 
 std::string edt::instance_material_anchor(const instance_material_site& site)
 {
-	std::string anchor = "node:" + hex_path(site.instance);
+	std::string anchor = "world:" + escaped(site.world) + "/node:" + hex_path(site.instance);
 	if (!site.target.empty()) {
 		anchor += "/" + hex_path(site.target);
 	}
-	return anchor + "/" + site.component + "/material";
+	return anchor + "/" + escaped(site.component) + "/material";
 }
 
 edt::instance_material_value edt::instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site)
 {
 	instance_material_value out;
-	const scn::ecs_assembler* assembler = services.assembler();
-	const desc::desc_system* descs = services.descs();
-	if (!assembler || !descs) {
-		out.error = "no game layer";
+	read_value first = read_material(scene, services, site);
+	if (!first.error.empty()) {
+		out.error = std::move(first.error);
 		return out;
 	}
-	const prefab_node* holder = instance_node(scene, site);
-	if (!holder) {
-		out.error = "the instance node is not in the active world";
-		return out;
-	}
-	prefab_node expanded;
-	res::tag source;
-	if (!scn::expand_instance(*assembler, *holder, expanded, source)) {
-		out.error = "the node is not an instance of a prefab";
-		return out;
-	}
-	boost::json::object composed;
-	const boost::json::value* material = composed_material(expanded, site, *assembler, composed, out.error);
-	if (!material) {
-		return out;
-	}
-	boost::json::object value;
-	if (const boost::json::string* tag = material->if_string(); tag && !tag->empty()) {
-		value["__type"] = std::string(k_material_type);
-		value["__version"] = descs->current_version(std::string(k_material_type));
-		value["__parent"] = *tag;
-	} else if (const boost::json::object* inline_desc = material->if_object();
-		inline_desc && inline_desc->contains("__type") && inline_desc->at("__type").is_string()) {
-		value = *inline_desc;
-	} else {
-		out.error = "the material of the mesh node is neither a file nor an embedded desc";
-		return out;
-	}
-
-	struct record_state
-	{
-		std::optional<boost::json::value> at_open;
+	// What the sink compares the record with: the one this window read, kept up to date by its saves and its re-reads.
+	auto at_read = std::make_shared<std::optional<boost::json::value>>(std::move(first.record));
+	out.value.label = std::format("Material of {}", first.name);
+	out.value.value = std::move(first.value);
+	out.value.reread = [&scene, &services, site, at_read](std::string& why) -> std::optional<boost::json::object> {
+		read_value fresh = read_material(scene, services, site);
+		if (!fresh.error.empty()) {
+			why = std::move(fresh.error);
+			return std::nullopt;
+		}
+		*at_read = std::move(fresh.record);
+		return std::move(fresh.value);
 	};
-	auto state = std::make_shared<record_state>(record_state{ record_of(*holder, site) });
-	out.value.label = std::format("Material of {}", holder->name);
-	out.value.value = std::move(value);
-	out.value.sink = [&scene, &services, site, state](const boost::json::object&, const boost::json::object& canonical) {
+	out.value.sink = [&scene, &services, site, at_read](const boost::json::object&, const boost::json::object& canonical) {
 		if (scene.edits_locked()) {
 			return save_result::failure("the level is running (Play): a record of it cannot be changed");
 		}
 		prefab_node* node = instance_node(scene, site);
 		if (!node) {
-			return save_result::failure("the instance node is gone");
+			return save_result::failure(std::format("the instance node is gone from the world '{}'", site.world));
 		}
-		if (record_of(*node, site) != state->at_open) {
-			return save_result::failure("the record of the material changed elsewhere since this window read it");
+		if (record_of(*node, site) != *at_read) {
+			return save_result::failure("the record of the material changed in the level since this window read it: reload the window (its edits are lost)");
 		}
 		const desc::desc_system* descs = services.descs();
 		if (!descs) {
@@ -148,7 +203,7 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		}
 		override_edit::set_whole_value(*node, site.target, site.component, std::string(k_material_pointer), boost::json::value(canonical),
 			descs->current_version("mesh_node_desc"));
-		state->at_open = record_of(*node, site);
+		*at_read = record_of(*node, site);
 		scene.commit("Edit instance material");
 		return save_result::ok();
 	};

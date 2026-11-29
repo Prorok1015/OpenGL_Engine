@@ -13,6 +13,11 @@ void edt::link_follower::follow(document_id link, reread callback)
 	m_entries.push_back({ link, parent, parent_document->generation(), std::move(callback) });
 }
 
+bool edt::link_follower::following(document_id link) const
+{
+	return std::ranges::any_of(m_entries, [link](const entry& item) { return item.link == link; });
+}
+
 void edt::link_follower::forget(document_id link)
 {
 	std::erase_if(m_entries, [link](const entry& item) { return item.link == link; });

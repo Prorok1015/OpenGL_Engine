@@ -107,14 +107,32 @@ edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
 	return { open_outcome::code::opened, {} };
 }
 
-std::optional<edt::document_id> edt::asset_open_component::open_instance_material(const instance_material_site& site, bool quiet, std::string& why)
+std::optional<edt::document_id> edt::asset_open_component::open_instance_material(instance_material_site site, bool quiet, std::string& why)
 {
+	if (site.world.empty()) {
+		const scn::world_desc* active = m_ports.state.active_world_desc();
+		if (!active) {
+			why = "the level has no active world";
+			return std::nullopt;
+		}
+		site.world = m_ports.state.world_names[static_cast<std::size_t>(m_ports.state.active_world_idx)];
+	}
 	instance_material_value material = instance_material_of(m_ports.state, m_ports.services, site);
 	if (!material.error.empty()) {
 		why = std::move(material.error);
 		return std::nullopt;
 	}
-	return m_data_documents->open_instance(std::move(material.value), m_ports.state.id(), instance_material_anchor(site), quiet, why);
+	const std::optional<document_id> link = m_data_documents->open_instance(std::move(material.value), m_ports.state.id(),
+		instance_material_anchor(site), quiet, why);
+	if (link && !m_link_follower.following(*link)) {
+		// A clean window takes the record again when the level changes it (a level undo, component.set); one with edits keeps them and its
+		// save is refused until the person reloads it (the record is not what the window read).
+		m_link_follower.follow(*link, [this](document_id id) {
+			auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(id));
+			if (window && !window->is_dirty()) window->reload();
+		});
+	}
+	return link;
 }
 
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)

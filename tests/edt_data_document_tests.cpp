@@ -3168,4 +3168,60 @@ BOOST_AUTO_TEST_CASE(Embedded_AParentThatMoves_ChangesWhatUnchangedMeans)
 	BOOST_TEST(!document.is_dirty());
 }
 
+BOOST_AUTO_TEST_CASE(Embedded_Reload_TakesTheValueTheOwnerHoldsNow_ItsEditsAreLost_AndWithoutARereadItRefuses)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	json::object held = embedded_config();
+	edt::data_document document = make();
+	edt::data_document::embedded_value from{ embedded_config(), "Face", log.sink() };
+	from.reread = [&held](std::string&) { return std::optional<json::object>(held); };
+	BOOST_REQUIRE(document.open_embedded(std::move(from)).opened);
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["speed"] = 9.0;
+		return true;
+	}));
+	BOOST_REQUIRE(document.is_dirty());
+
+	held = embedded_config("res://parent.desc", 5.0);
+	const edt::open_result reread = document.reload();
+
+	BOOST_REQUIRE_MESSAGE(reread.opened, reread.error);
+	BOOST_TEST(document.embedded());
+	BOOST_TEST(!document.is_dirty());
+	BOOST_TEST(document.title() == "Face");
+	BOOST_TEST(document.shown().at("speed").to_number<double>() == 5.0);
+
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["speed"] = 6.0;
+		return true;
+	}));
+	BOOST_TEST(document.save().saved);
+	BOOST_TEST(log.values.size() == 1u, "the sink is still the owner's");
+
+	edt::data_document once = make();
+	BOOST_REQUIRE(once.open_embedded({ embedded_config(), "Face", log.sink() }).opened);
+	BOOST_TEST(!once.reload().opened);
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_Reload_WhenTheOwnerHasNoValueAnyMore_SaysWhy_AndKeepsTheDocument)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	edt::data_document::embedded_value from{ embedded_config(), "Face", log.sink() };
+	from.reread = [](std::string& why) -> std::optional<json::object> {
+		why = "the record is gone";
+		return std::nullopt;
+	};
+	BOOST_REQUIRE(document.open_embedded(std::move(from)).opened);
+
+	const edt::open_result reread = document.reload();
+
+	BOOST_TEST(!reread.opened);
+	BOOST_TEST(reread.error == "the record is gone");
+	BOOST_TEST(document.embedded());
+	BOOST_TEST(document.shown().at("speed").to_number<double>() == 3.0);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

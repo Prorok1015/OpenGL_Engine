@@ -21,6 +21,7 @@ namespace edt
 		// the link of an open parent.
 		void follow(document_id link, reread callback);
 		void forget(document_id link);
+		bool following(document_id link) const;
 
 		// The links whose parent moved on since they last looked are told once each; a link that closed is dropped. The
 		// number of links told.
