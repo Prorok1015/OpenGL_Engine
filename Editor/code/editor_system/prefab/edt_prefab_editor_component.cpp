@@ -27,6 +27,16 @@ namespace
 {
 	// What a prefab that did not load reported: its own scope of the source "desc", so the scope "prefab" stays the shown prefab's.
 	constexpr const char* k_failed_open_scope = "prefab_open";
+	// A quiet load's failure no editor.open asked about by then is dropped: the file may have been fixed since.
+	constexpr std::chrono::seconds k_quiet_failure_life{ 60 };
+
+	std::string failed_open_reason(const std::vector<res::diagnostic>& items, bool timed_out)
+	{
+		const auto deadline = edt::prefab_open_watch::k_deadline.count();
+		if (timed_out) return std::format("it was still loading after {} s", deadline);
+		const auto error = std::ranges::find(items, res::diagnostic_severity::error, &res::diagnostic::severity);
+		return error != items.end() ? error->reason : std::string{ "the file could not be loaded" };
+	}
 }
 
 edt::prefab_editor_component::prefab_editor_component(ports from)
@@ -111,6 +121,7 @@ void edt::prefab_editor_component::install(std::vector<registration>& out)
 	}));
 	m_connections.push_back(events.document_closed.subscribe([this](document_id id) {
 		if (id == m_history_prefab) m_history_prefab = 0;
+		m_quiet_documents.erase(id);
 		if (m_inspector_target.is_prefab() && id == m_inspector_target.prefab()) release_inspector(true);
 		if (id == m_shown) leave_shown();
 	}));
@@ -230,6 +241,7 @@ void edt::prefab_editor_component::close()
 	auto& documents = m_ports.context.documents();
 	for (prefab_document* prefab : prefabs()) documents.close(prefab->id());
 	m_shown = document_id{};
+	m_quiet_failures.clear();
 	m_panel->set_context(nullptr);
 	m_panel->set_open(false);
 }
@@ -319,6 +331,7 @@ edt::prefab_document* edt::prefab_editor_component::shown() const
 void edt::prefab_editor_component::show_document(prefab_document& prefab)
 {
 	if (m_shown == prefab.id()) return;
+	m_quiet_documents.erase(prefab.id());
 	if (m_inspector_target.is_prefab()) release_inspector(true);
 	m_shown = prefab.id();
 	m_panel->clear_selection();
@@ -340,7 +353,9 @@ void edt::prefab_editor_component::leave_shown()
 {
 	m_shown = document_id{};
 	if (m_inspector_target.is_prefab()) release_inspector(true);
-	const std::vector<prefab_document*> left = prefabs();
+	std::vector<prefab_document*> left = prefabs();
+	// One an agent opened stays a tab: the window goes to a prefab the person had in it.
+	std::erase_if(left, [this](const prefab_document* prefab) { return m_quiet_documents.contains(prefab->id()); });
 	if (!left.empty()) {
 		show_document(*left.back());
 		// The tab strip highlights the active document: it follows the window.
@@ -359,8 +374,13 @@ void edt::prefab_editor_component::open_now(const res::tag& tag)
 		finish_open(tag, {});
 		return;
 	}
-	const bool waiting = std::ranges::any_of(m_pending, [&tag](const std::unique_ptr<pending_open>& open) { return open->watch.tag() == tag; });
-	if (waiting) {
+	m_quiet_failures.erase(std::string(tag.view()));
+	const auto waiting = std::ranges::find_if(m_pending,
+		[&tag](const std::unique_ptr<pending_open>& open) { return open->watch.tag() == tag; });
+	if (waiting != m_pending.end()) {
+		// The person asks for what an agent's load is opening: it ends in the window.
+		(*waiting)->quiet = false;
+		show_loadings();
 		m_panel->set_open(true);
 		return;
 	}
@@ -369,6 +389,49 @@ void edt::prefab_editor_component::open_now(const res::tag& tag)
 	m_pending.back()->watch.begin(resources->require<scn::prefab_desc>(tag));
 	if (settle_open()) return;
 	m_panel->set_open(true);
+	keep_polling();
+}
+
+edt::open_outcome edt::prefab_editor_component::quiet_state(const res::tag& tag)
+{
+	if (prefab_for(tag)) return { open_outcome::code::opened, {} };
+	if (opening(tag)) return { open_outcome::code::loading, {} };
+	const auto failed = m_quiet_failures.find(std::string(tag.view()));
+	if (failed == m_quiet_failures.end()) return { open_outcome::code::not_found, {} };
+	const bool fresh = std::chrono::steady_clock::now() - failed->second.at < k_quiet_failure_life;
+	open_outcome outcome = std::move(failed->second.outcome);
+	m_quiet_failures.erase(failed);
+	return fresh ? outcome : open_outcome{ open_outcome::code::not_found, {} };
+}
+
+void edt::prefab_editor_component::keep_quiet_failure(const res::tag& tag, open_outcome outcome)
+{
+	egLOG_WARN("editor", "'{}' was not opened for an agent: {}", tag.view(), outcome.why);
+	const auto now = std::chrono::steady_clock::now();
+	std::erase_if(m_quiet_failures, [now](const auto& entry) { return now - entry.second.at >= k_quiet_failure_life; });
+	m_quiet_failures[std::string(tag.view())] = quiet_failure{ std::move(outcome), now };
+}
+
+edt::open_outcome edt::prefab_editor_component::open_quietly(const res::tag& tag)
+{
+	if (const open_outcome known = quiet_state(tag); known.result != open_outcome::code::not_found) return known;
+	res::resource_system* resources = m_ports.services.resources();
+	if (!m_ports.register_frame || !resources) {
+		finish_quiet_open(tag, {});
+	} else {
+		m_pending.push_back(std::make_unique<pending_open>());
+		m_pending.back()->id = m_next_pending_id++;
+		m_pending.back()->quiet = true;
+		m_pending.back()->watch.begin(resources->require<scn::prefab_desc>(tag));
+		if (!settle_open()) keep_polling();
+	}
+	const open_outcome now = quiet_state(tag);
+	if (now.result == open_outcome::code::not_found) return { open_outcome::code::failed, "the load was stopped" };
+	return now;
+}
+
+void edt::prefab_editor_component::keep_polling()
+{
 	if (m_polling) return;
 	m_polling = true;
 	m_ports.register_frame("edt/prefab_open", [this, alive = std::weak_ptr<int>(m_alive)] {
@@ -384,6 +447,7 @@ void edt::prefab_editor_component::show_loadings()
 	std::vector<prefab_editor_panel::loading_item> items;
 	items.reserve(m_pending.size());
 	for (const auto& pending : m_pending) {
+		if (pending->quiet) continue;
 		items.push_back({ pending->id, std::format("Loading '{}'...", pending->watch.tag().pure_name()) });
 	}
 	m_panel->set_loadings(std::move(items));
@@ -396,6 +460,7 @@ bool edt::prefab_editor_component::settle_open()
 		res::tag tag;
 		res::res_handle<scn::prefab_desc> handle;
 		prefab_open_watch::state outcome;
+		bool quiet = false;
 	};
 	std::vector<ended> finished;
 	for (auto it = m_pending.begin(); it != m_pending.end();) {
@@ -411,16 +476,22 @@ bool edt::prefab_editor_component::settle_open()
 		}
 		if (outcome != prefab_open_watch::state::idle) {
 			// The handle outlives finish_open: the cache holds the prefab weakly, and the document opens from what the wait kept loaded.
-			finished.push_back({ pending.watch.tag(), pending.watch.take(), outcome });
+			finished.push_back({ pending.watch.tag(), pending.watch.take(), outcome, pending.quiet });
 		}
 		it = m_pending.erase(it);
 	}
 	show_loadings();
 	for (const ended& done : finished) {
-		if (done.outcome == prefab_open_watch::state::ready) {
+		const bool timed_out = done.outcome == prefab_open_watch::state::timed_out;
+		if (done.quiet && done.outcome == prefab_open_watch::state::ready) {
+			finish_quiet_open(done.tag, done.handle);
+		} else if (done.quiet) {
+			keep_quiet_failure(done.tag,
+				{ open_outcome::code::failed, failed_open_reason(diagnostics_of(done.handle), timed_out) });
+		} else if (done.outcome == prefab_open_watch::state::ready) {
 			finish_open(done.tag, done.handle);
 		} else {
-			report_failed_open(done.tag, done.handle, done.outcome == prefab_open_watch::state::timed_out);
+			report_failed_open(done.tag, done.handle, timed_out);
 		}
 	}
 	return m_pending.empty();
@@ -431,10 +502,7 @@ void edt::prefab_editor_component::report_failed_open(const res::tag& tag, const
 	const std::vector<res::diagnostic> items = diagnostics_of(handle);
 	// Not the scope "prefab": that one follows the prefab the window shows.
 	m_ports.desc_problems.report(m_ports.context.problems(), k_failed_open_scope, items);
-	std::string reason = timed_out ? std::format("it was still loading after {} s", prefab_open_watch::k_deadline.count()) : std::string{ "the file could not be loaded" };
-	if (const auto error = std::ranges::find(items, res::diagnostic_severity::error, &res::diagnostic::severity); !timed_out && error != items.end()) {
-		reason = error->reason;
-	}
+	const std::string reason = failed_open_reason(items, timed_out);
 	egLOG_WARN("editor", "'{}' was not opened: {}", tag.view(), reason);
 	m_ports.context.dialogs().message(message_level::error, std::format("'{}' was not opened:\n{}", tag.pure_name(), reason));
 	if (prefabs().empty() && !loading()) m_panel->set_open(false);
@@ -483,6 +551,32 @@ void edt::prefab_editor_component::finish_open(const res::tag& tag, const res::r
 		m_ports.desc_problems.report(m_ports.context.problems(), k_failed_open_scope, diagnostics_of(reread));
 		if (prefabs().empty() && !loading()) m_panel->set_open(false);
 	}
+}
+
+void edt::prefab_editor_component::finish_quiet_open(const res::tag& tag,
+	const res::res_handle<scn::prefab_desc>& loaded)
+{
+	// Play started while it loaded: editor.open opens no document in Play, and neither does its load. Nothing is
+	// kept, so the next editor.open after Play loads it again.
+	if (m_ports.level.edits_locked()) {
+		egLOG_INFO("editor", "'{}' loaded for an agent during Play: not opened", tag.view());
+		return;
+	}
+	document_manager& documents = m_ports.context.documents();
+	auto* prefab = dynamic_cast<prefab_document*>(documents.open_preview_quietly(k_prefab_preview_id, tag));
+	if (!prefab) {
+		keep_quiet_failure(tag, { open_outcome::code::failed, "the editor has no prefab document to open it in" });
+		return;
+	}
+	res::resource_system* resources = m_ports.services.resources();
+	const auto reread = loaded.is_valid() || !resources ? loaded : resources->require_sync<scn::prefab_desc>(tag);
+	if (!prefab->is_open()) {
+		keep_quiet_failure(tag, { open_outcome::code::failed, failed_open_reason(diagnostics_of(reread), false) });
+		return;
+	}
+	m_diagnostics[prefab->id()] = diagnostics_of(reread);
+	m_quiet_documents.insert(prefab->id());
+	prefab_editor_panel::park_camera(prefab);
 }
 
 bool edt::prefab_editor_component::person_is_working_in_shown() const

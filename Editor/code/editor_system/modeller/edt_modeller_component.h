@@ -1,6 +1,7 @@
 #pragma once
 #include "edt_modeller_settings.h"
 #include "edt_desc_file_commands.h"
+#include "edt_nested_edit_commands.h"
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
@@ -48,6 +49,9 @@ namespace edt
 
 		// Opens the mesh of `source` (a poly or geometry file) in the window; the reason is shown when it cannot be opened.
 		void open(const res::tag& source);
+		// editor.open of an agent (#1499): opens the mesh without a window, a dialog or a new active document; its
+		// camera stays parked until the person shows it.
+		open_outcome open_quietly(const res::tag& source);
 		// The window shows this document and comes to the front.
 		void show(document_id id);
 		// Closes the mesh after Save / Discard / Cancel when it has unsaved edits.

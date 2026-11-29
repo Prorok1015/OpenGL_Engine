@@ -25,6 +25,16 @@ namespace rnd
 
 	BOOST_DESCRIBE_ENUM(pass_queue, NONE, OPAQUE, TRANSPARENT, MIX)
 
+	// The sampler slots of a material. A type of its own, so that the codec below is the material's and a plain
+	// std::vector<res::tag> stays a schema array of res_tag in every other desc (#1472).
+	struct material_texture_list : std::vector<res::tag>
+	{
+		using std::vector<res::tag>::vector;
+		using std::vector<res::tag>::operator=;
+		material_texture_list() = default;
+		material_texture_list(std::vector<res::tag> tags) : std::vector<res::tag>(std::move(tags)) {}
+	};
+
 	class material_desc;
 }
 
@@ -38,8 +48,8 @@ namespace desc
 	// empty tag as "", so the list is a custom field: an empty tag is a null in both directions, any element that is not a
 	// string reads as an empty tag.
 	template<>
-	struct json_codec<std::vector<res::tag>> {
-		static json::value to_json(const std::vector<res::tag>& tags)
+	struct json_codec<rnd::material_texture_list> {
+		static json::value to_json(const rnd::material_texture_list& tags)
 		{
 			json::array array;
 			array.reserve(tags.size());
@@ -48,13 +58,13 @@ namespace desc
 			return json::value(std::move(array));
 		}
 
-		static bool from_json(std::vector<res::tag>& tags, const json::value& in)
+		static bool from_json(rnd::material_texture_list& tags, const json::value& in)
 		{
 			return from_json(tags, in, read_context{});
 		}
 
 		// An element the desc may not refer to (res::reference_problem, #697) reads as an empty tag: the slot stays positional.
-		static bool from_json(std::vector<res::tag>& tags, const json::value& in, const read_context& ctx)
+		static bool from_json(rnd::material_texture_list& tags, const json::value& in, const read_context& ctx)
 		{
 			if (!in.is_array())
 				return false;
@@ -138,7 +148,7 @@ namespace rnd
 		virtual void deserialize(desc::desc_system& desc_system, const json::object&) override;
 
 		std::vector<std::string> defines;
-		std::vector<res::tag> samplers_textures;
+		material_texture_list samplers_textures;
 		res::res_handle<shader_desc> shader;
 		pass_queue queue = pass_queue::OPAQUE;
 		ds::color albedo = ds::color(1.0f);

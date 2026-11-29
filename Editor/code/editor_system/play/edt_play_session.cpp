@@ -9,6 +9,8 @@
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/game/gs_saves.h>
+#include <snk/resource/res_save_service.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/ecs/ecs_bus.hpp>
 #include <snk/ecs/ecs_random.hpp>
@@ -898,6 +900,12 @@ void edt::play_session::follow_active_world()
 		inject_camera(twin->state(), m_play_camera);
 		m_camera_world = *name;
 	}
+}
+
+void edt::finish_user_saves(res::save_service* service, gs::saves* saves)
+{
+	if (service) service->flush();
+	if (saves) saves->drop_all();
 }
 
 void edt::play_session::mount_user(const std::vector<std::filesystem::path>& roots, bool fresh)

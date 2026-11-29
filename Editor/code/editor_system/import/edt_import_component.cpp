@@ -103,6 +103,9 @@ void edt::import_component::build()
 	m_export_dialog = std::make_unique<asset_export_dialog>(*m_exporter, m_ports.context.jobs(), resources,
 		m_ports.context.colors());
 	m_export_dialog->set_open_check([this](const res::tag& tag) { return unsaved_edits_of(tag); });
+	m_export_dialog->set_guid_paths([this]() -> paths_of_guid_fn {
+		return m_ports.guid_paths ? m_ports.guid_paths() : paths_of_guid_fn{};
+	});
 	agent_import_options import_options;
 #if SNK_HAS_ASSIMP
 	// An agent's model is parsed in a process of its own, with a memory limit and killed at its deadline (#647). There is
@@ -163,6 +166,9 @@ void edt::import_component::build()
 #endif
 	import_options.resource_layers = [&resources] { return resources.get_resource_layers(); };
 	import_options.resources_path = [&resources] { return resources.get_resources_path(); };
+	import_options.guid_paths = [this]() -> paths_of_guid_fn {
+		return m_ports.guid_paths ? m_ports.guid_paths() : paths_of_guid_fn{};
+	};
 #if SNK_HAS_ASSIMP
 	import_options.blocker = [this] { return agent_import_blocker(); };
 #else

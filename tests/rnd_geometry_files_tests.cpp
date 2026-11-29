@@ -30,6 +30,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -746,5 +747,177 @@ BOOST_AUTO_TEST_CASE(GenRobot_ImportAndGeometryLoad_AreTimed)
 		"SHA-256 of the binary file: {:.1f} ms", arrays_load_ms, binary_load_ms, sha_ms);
 }
 #endif
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #1505: a pair that must be new is created without replacing, and nothing is written over a file that appeared.
+BOOST_FIXTURE_TEST_SUITE(RndNewGeometryFilesTests, geometry_files_fixture)
+
+BOOST_AUTO_TEST_CASE(ANewPair_IsWritten_APairThatIsThere_IsRefusedUntouched)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	const std::string error = rnd::write_new_geometry_files(root(), tag, triangles(2));
+	BOOST_REQUIRE_MESSAGE(error.empty(), error);
+	BOOST_TEST(fs::exists(dir.path() / "a" / "mesh.geom.bin"));
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+	const std::vector<std::byte> desc = bytes_on_disk("mesh.geom.desc");
+	const std::vector<std::byte> binary = bytes_on_disk("mesh.geom.bin");
+
+	const std::string refused = rnd::write_new_geometry_files(root(), tag, triangles(3));
+	BOOST_TEST(mentions(refused, "exists: nothing was written"), refused);
+	BOOST_TEST((bytes_on_disk("mesh.geom.desc") == desc));
+	BOOST_TEST((bytes_on_disk("mesh.geom.bin") == binary));
+}
+
+BOOST_AUTO_TEST_CASE(ABinaryFileOnly_RefusesTheNewPair_AndStaysAsItIs)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	{
+		std::ofstream out(dir.path() / "a" / "mesh.geom.bin", std::ios::binary);
+		out << "somebody's bytes";
+	}
+	const std::string refused = rnd::write_new_geometry_files(root(), tag, triangles(2));
+	BOOST_TEST(mentions(refused, "mesh.geom.bin' exists"), refused);
+	BOOST_TEST(text_of(bytes_on_disk("mesh.geom.bin")) == "somebody's bytes");
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.desc"));
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+}
+
+BOOST_AUTO_TEST_CASE(ABinaryFileThatAppearsBeforeTheCommit_IsLeftAsItIs_AndTheNewDescIsTakenBack)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	const fs::path binary = dir.path() / "a" / "mesh.geom.bin";
+	// While the desc is written, after the pair was looked at: the binary file appears.
+	res::detail::write_hook_access::set(*resolver, [binary](res::detail::write_stage stage, const fs::path& tmp) {
+		if (stage != res::detail::write_stage::after_check || !tmp.filename().string().starts_with(".mesh.geom.desc.")) {
+			return;
+		}
+		if (!fs::exists(binary)) {
+			std::ofstream out(binary, std::ios::binary);
+			out << "appeared";
+		}
+	});
+	std::vector<res::tag> left;
+	const std::string refused = rnd::write_new_geometry_files(root(), tag, triangles(2), {}, &left);
+	stop_failing();
+	BOOST_TEST(mentions(refused, "its binary file was not committed"), refused);
+	BOOST_TEST(mentions(refused, "the desc was removed"), refused);
+	BOOST_TEST(text_of(bytes_on_disk("mesh.geom.bin")) == "appeared");
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.desc"));
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+	BOOST_TEST(left.empty());
+}
+
+namespace {
+
+// Right before the temp file of a/<leaf> is moved in, a/<leaf> appears: only the no-replace move can keep it.
+void plant_at_rename(res::vfs_resolver& resolver, const fs::path& folder, std::string leaf)
+{
+	const fs::path target = folder / leaf;
+	res::detail::write_hook_access::set(resolver, [target, leaf](res::detail::write_stage stage, const fs::path& tmp) {
+		const std::string name = tmp.filename().string();
+		if (stage != res::detail::write_stage::before_rename || !name.starts_with("." + leaf + ".")
+			|| name.starts_with("." + leaf + ".new.") || fs::exists(target)) {
+			return;
+		}
+		std::ofstream out(target, std::ios::binary);
+		out << "planted";
+	});
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(ABinaryFileThatAppearsAtItsRename_IsNotReplaced_AndTheNewDescIsTakenBack)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	plant_at_rename(*resolver, dir.path() / "a", "mesh.geom.bin");
+	std::vector<res::tag> left;
+	const std::string refused = rnd::write_new_geometry_files(root(), tag, triangles(2), {}, &left);
+	stop_failing();
+	BOOST_TEST(mentions(refused, "its binary file was not committed"), refused);
+	BOOST_TEST(text_of(bytes_on_disk("mesh.geom.bin")) == "planted");
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.desc"));
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+	BOOST_TEST(left.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ADescThatAppearsAtItsRename_IsNotReplaced_AndTheStagedFileGoes)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	plant_at_rename(*resolver, dir.path() / "a", "mesh.geom.desc");
+	std::vector<res::tag> left;
+	const std::string refused = rnd::write_new_geometry_files(root(), tag, triangles(2), {}, &left);
+	stop_failing();
+	BOOST_TEST(mentions(refused, "mesh.geom.desc' was not written"), refused);
+	BOOST_TEST(text_of(bytes_on_disk("mesh.geom.desc")) == "planted");
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin"));
+	BOOST_TEST(left.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AStagedFileThatAppearsAtItsRename_IsNotReplaced)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	const fs::path staged = dir.path() / "a" / "mesh.geom.bin.new";
+	res::detail::write_hook_access::set(*resolver, [staged](res::detail::write_stage stage, const fs::path& tmp) {
+		const bool staging = tmp.filename().string().starts_with(".mesh.geom.bin.new.");
+		if (stage == res::detail::write_stage::before_rename && staging && !fs::exists(staged)) {
+			std::ofstream out(staged, std::ios::binary);
+			out << "another save's";
+		}
+	});
+	const std::string refused = rnd::write_new_geometry_files(root(), tag, triangles(2));
+	stop_failing();
+	BOOST_TEST(!refused.empty());
+	BOOST_TEST(text_of(bytes_on_disk("mesh.geom.bin.new")) == "another save's");
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(APairOfALowerLayer_GetsANewPairInTheTopLayer)
+{
+	const fs::path lower = dir.path() / "lower";
+	const fs::path top = dir.path() / "top";
+	fs::create_directories(lower / "a");
+	fs::create_directories(top);
+	{
+		std::ofstream desc(lower / "a" / "mesh.geom.desc", std::ios::binary);
+		desc << R"({"__type":"geometry_desc"})";
+		std::ofstream binary(lower / "a" / "mesh.geom.bin", std::ios::binary);
+		binary << "lower bin";
+	}
+	root().registrate_resolver<res::vfs_resolver>("geomlayers", std::vector<fs::path>{ lower, top });
+	const std::string error = rnd::write_new_geometry_files(root(), res::tag{ "geomlayers://a/mesh.geom.desc" },
+		triangles(2));
+	root().unregistrate_resolver("geomlayers");
+	BOOST_TEST(error.empty(), error);
+	BOOST_TEST(fs::exists(top / "a" / "mesh.geom.desc"));
+	BOOST_TEST(fs::exists(top / "a" / "mesh.geom.bin"));
+	std::ifstream kept(lower / "a" / "mesh.geom.bin", std::ios::binary);
+	const std::string lower_bytes{ std::istreambuf_iterator<char>(kept), std::istreambuf_iterator<char>() };
+	BOOST_TEST(lower_bytes == "lower bin");
+}
+
+BOOST_AUTO_TEST_CASE(CommitPendingNew_RefusesOverABinaryFile_CommitPendingReplacesIt)
+{
+	const res::tag tag{ "geomfiles://a/mesh.geom.desc" };
+	const std::vector<float> positions{ 0.0f, 1.0f, 2.0f };
+	const res::desc_binary::save_lock lock(tag);
+	const std::vector<res::binary_chunk> data{ res::binary_chunk{ std::as_bytes(std::span(positions)), "f32x3" } };
+	const res::desc_binary_written staged = res::desc_binary::write_pending(root(), lock, tag, data);
+	BOOST_REQUIRE_MESSAGE(staged, staged.error);
+	{
+		std::ofstream out(dir.path() / "a" / "mesh.geom.bin", std::ios::binary);
+		out << "there first";
+	}
+	const res::file_operation refused = res::desc_binary::commit_pending_new(root(), lock, tag, staged);
+	BOOST_TEST(!refused);
+	BOOST_TEST(text_of(bytes_on_disk("mesh.geom.bin")) == "there first");
+	BOOST_TEST(fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+
+	const res::file_operation replaced = res::desc_binary::commit_pending(root(), lock, tag, staged);
+	BOOST_TEST(static_cast<bool>(replaced), replaced.error);
+	BOOST_TEST((bytes_on_disk("mesh.geom.bin") == staged.file));
+	BOOST_TEST(!fs::exists(dir.path() / "a" / "mesh.geom.bin.new"));
+}
 
 BOOST_AUTO_TEST_SUITE_END()

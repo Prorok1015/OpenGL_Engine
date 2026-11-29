@@ -287,8 +287,19 @@ namespace {
 		return current;
 	}
 
-	// Moves the entry without replacing one at the target. Linux has it atomically (renameat2, RENAME_NOREPLACE = 1);
-	// elsewhere, or on a file system without the flag, the target is looked up first inside the opened folder.
+	// What linkat answers where the file system has no hard links (or none across these folders).
+	bool no_hard_link(int error)
+	{
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+		if (error == EOPNOTSUPP) return true;
+#endif
+		return error == EPERM || error == EXDEV || error == ENOTSUP || error == EMLINK || error == ENOSYS;
+	}
+
+	// Moves the entry without replacing one at the target: atomically with renameat2(RENAME_NOREPLACE) on Linux and
+	// renameatx_np(RENAME_EXCL) on macOS where the file system supports the flag, else with a hard link (linkat never
+	// replaces) and the unlink of the source. Only where neither works (no hard links: FAT, some network and shared
+	// folders) the target is looked up first inside the opened folder, and that is not atomic (WARN once).
 	int rename_no_replace(int from_folder, const char* from, int to_folder, const char* to)
 	{
 #if defined(__linux__) && defined(SYS_renameat2)
@@ -307,8 +318,23 @@ namespace {
 			return -1;
 		}
 #endif
+		if (::linkat(from_folder, from, to_folder, to, 0) == 0) {
+			if (::unlinkat(from_folder, from, 0) != 0) {
+				egLOG_WARN("resource/write", "'{}' was moved in by a hard link, its old name stays: {}", to,
+					std::system_category().message(errno));
+			}
+			return 0;
+		}
+		if (!no_hard_link(errno)) {
+			return -1;
+		}
+		static std::once_flag warned;
+		std::call_once(warned, [] {
+			egLOG_WARN("resource/write", "The file system has no no-replace rename and no hard links: a file made by "
+				"another program at the moment a new file is moved in is replaced");
+		});
 		// Not atomic: an entry made at the target between the look-up and renameat is replaced. Callers that rely on
-		// "never replaces" to take a name exclusively (a migration journal) are exclusive only where the flag works.
+		// "never replaces" to take a name exclusively (a migration journal) are exclusive only where one above works.
 		struct stat existing;
 		if (::fstatat(to_folder, to, &existing, AT_SYMLINK_NOFOLLOW) == 0) {
 			errno = EEXIST;
@@ -1749,7 +1775,7 @@ std::string platform::beneath::write_beneath(pinned_root& root, const write_requ
 		}
 	}
 	if (!renamed) {
-		return last_error_text("cannot replace", target);
+		return last_error_text(request.replace ? "cannot replace" : "cannot create", target);
 	}
 	guard.dismiss();
 	return {};
