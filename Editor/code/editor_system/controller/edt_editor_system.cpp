@@ -15,6 +15,7 @@
 #include "edt_game_layer_component.h"
 #include <memory>
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/common/engine_assert.h>
@@ -350,7 +351,29 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.unsaved_edits_holder = [this](const res::tag& tag) {
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
-		.project_open = [&data] { return data.has_value<prj::project_context>(); } });
+		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		// A copy: the export's job asks it off the main thread.
+		.guid_paths = [this]() -> paths_of_guid_fn {
+			if (!m_asset_component) return {};
+			const asset_database& database = m_asset_component->database();
+			// The first walk has no records yet: "nobody holds it" would be a guess.
+			if (database.scanning()) {
+				return [](const res::asset_id&) { return guid_holders{ {}, std::string(k_guid_index_pending) }; };
+			}
+			auto holders = std::make_shared<std::multimap<res::asset_id, res::tag>>();
+			for (const auto& [key, record] : database.records()) {
+				if (record.id) holders->emplace(*record.id, record.path);
+			}
+			for (const asset_orphan& orphan : database.orphans()) {
+				if (orphan.id) holders->emplace(*orphan.id, orphan.meta_path);
+			}
+			return [holders](const res::asset_id& guid) {
+				guid_holders out;
+				const auto [first, last] = holders->equal_range(guid);
+				for (auto it = first; it != last; ++it) out.paths.push_back(it->second);
+				return out;
+			};
+		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {
 		editor_layer->register_implicit(id, std::move(draw));
 	});
@@ -482,7 +505,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.refused_during_play = [this](std::string text) { return refused_during_play(m_play, m_context->dialogs(), std::move(text)); },
 		.write_blocker = [this] { return project_write_blocker(); },
 		.asset_index_wait = [this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
-		.asset_catalog = asset_catalog };
+		.asset_catalog = asset_catalog,
+		.agent_filter = agent_filter };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_shown_prefab([this] {

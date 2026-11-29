@@ -5,11 +5,14 @@
 #include "edt_file_dialog.h"
 #include <snk/common/ds/ds_task_system.hpp>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace res {
@@ -42,6 +45,15 @@ namespace edt {
 		{
 			m_open_with_unsaved_changes = std::move(open_with_unsaved_changes);
 		}
+		// Called on the main thread when an export starts (#1436): a lookup of the files that hold a guid, as the asset
+		// database has them then, that the export's job may call. Null: the guid of a lower layer's `.resource` is
+		// not checked.
+		void set_guid_paths(std::function<paths_of_guid_fn()> snapshot) { m_guid_paths = std::move(snapshot); }
+		// Tests only: the clock a held name's re-check waits by.
+		void set_clock_for_tests(std::function<std::chrono::steady_clock::time_point()> clock)
+		{
+			m_clock = std::move(clock);
+		}
 		const res::tag& reimport_target() const { return m_reimport; }
 		const char* asset_name() const { return m_asset_name; }
 		const char* target_folder() const { return m_target_folder; }
@@ -73,6 +85,12 @@ namespace edt {
 		static bool may_cancel_export(bool reimport, bool writing) { return !reimport || !writing; }
 		// The veto a re-import's export job gets: it refuses every cancel (job.cancel too) once `progress` is writing.
 		static std::function<std::optional<std::string>(bool)> cancel_veto(std::shared_ptr<export_progress> progress);
+
+		// Why a target of a new export that is not there is refused (#1436): a leftover `.resource`, `.bin` or
+		// `.bin.new` holds its name in a layer of `layers` (res::name_taken), or a folder cannot be read. Empty when
+		// none is.
+		static std::string held_name_problem(const std::vector<std::filesystem::path>& layers,
+			const std::unordered_map<res::tag, res::tag>& remap, const std::function<bool(const res::tag&)>& exists);
 
 		// Render the dialog. Returns false when dialog is closed.
 		bool render();
@@ -117,6 +135,22 @@ namespace edt {
 		bool m_overwrite_ticked = false;
 		bool m_show_report = false;
 		std::function<std::string(const res::tag&)> m_open_with_unsaved_changes;
+		std::function<paths_of_guid_fn()> m_guid_paths;
+		// held_name_problem lists folders and the form is drawn every frame: its answer is kept per name, folder and
+		// import (`m_import_serial` moves at open and after an export); a refusal is looked at again every
+		// `k_held_name_recheck`, so a leftover removed meanwhile frees Export.
+		struct held_name_check
+		{
+			std::string name{};
+			std::string folder{};
+			std::uint64_t import_serial = 0;
+			std::string problem{};
+			std::chrono::steady_clock::time_point checked_at{};
+		};
+		static constexpr std::chrono::milliseconds k_held_name_recheck{ 300 };
+		std::function<std::chrono::steady_clock::time_point()> m_clock;
+		mutable std::optional<held_name_check> m_held_name{};
+		std::uint64_t m_import_serial = 0;
 
 		// Async export state
 		job_service& m_jobs;

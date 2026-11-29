@@ -461,7 +461,9 @@ bool edt::asset_exporter::export_to_project(
 	const std::filesystem::path& meta_top,
 	bool may_replace_meta,
 	const std::unordered_map<res::tag, std::string>* seen,
-	bool finish_once_writing) const
+	bool finish_once_writing,
+	const std::vector<std::filesystem::path>& meta_layers,
+	const paths_of_guid_fn& paths_of_guid) const
 {
 	// Process tags in order: leaves first (textures, geometry), then prefab (root) last.
 	// root_tag is already known from import_result — no filename guessing needed.
@@ -501,7 +503,10 @@ bool edt::asset_exporter::export_to_project(
 		}
 		const model_source_record source =
 			model_source_of(fs_paths::utf8_of(result.source_path.filename()), result.source_sha256);
-		meta = plan_model_meta(top, root->second, result.settings, source, may_replace_meta);
+		std::vector<std::filesystem::path> layers = !meta_layers.empty() ? meta_layers
+			: meta_top.empty() ? m_res.get_resource_layers() : std::vector<std::filesystem::path>{ meta_top };
+		if (layers.empty() || layers.back() != top) layers.push_back(top);
+		meta = plan_model_meta(layers, root->second, result.settings, source, may_replace_meta, paths_of_guid);
 		if (!meta->ok()) return fail(meta->error);
 		const std::string_view prefab = root->second.relative();
 		made_prefix = std::string(prefab.substr(0, prefab.rfind('/') + 1));
