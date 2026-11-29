@@ -400,6 +400,7 @@ edt::open_result edt::data_document::open_embedded(embedded_value from)
 	const std::string label = from.label.empty() ? std::string{ "value" } : from.label;
 	const res::tag origin{ std::format("memory://editor/embedded/{}", label) };
 	loaded state;
+	const json::object owner_value = from.value;
 	state.own = std::move(from.value);
 	const json::value* type_field = state.own.if_contains("__type");
 	if (!type_field || !type_field->is_string()) {
@@ -437,32 +438,35 @@ edt::open_result edt::data_document::open_embedded(embedded_value from)
 		state.inherited.clear();
 		state.layers.clear();
 	}
-	m_embedded = embedded_state{ std::move(from.sink), origin, !chain_problem.empty() };
+	m_embedded = embedded_state{};
+	m_embedded->sink = std::move(from.sink);
+	m_embedded->origin = origin;
+	m_embedded->owner_value = owner_value;
 	apply(res::tag{}, std::move(state));
 	m_title = label;
 	m_chain_problem = std::move(chain_problem);
 	m_open = true;
+	// What "unchanged" means is judged by this form: the value as it was given, canonical over the parents it has now.
+	m_embedded->saved_canonical = embedded_canonical_of(m_own);
 	return open_result::ok();
 }
 
-edt::data_document::embedded_form edt::data_document::embedded_canonical() const
+json::object edt::data_document::embedded_canonical_of(const json::object& own) const
 {
-	embedded_form out;
 	const desc::desc_system* descs = m_services.descs();
 	const res::resource_system* resources = m_services.resources();
 	const desc::type_schema* type_schema = schema();
 	if (!m_embedded || !descs || !resources || !type_schema) {
-		out.error = "the value cannot be written: the project resources or its type are not available";
-		return out;
+		return own;
 	}
 	json::object fields;
-	for (const auto& member : m_own) {
+	for (const auto& member : own) {
 		if (!member.key().starts_with("__")) {
 			fields.insert_or_assign(member.key(), member.value());
 		}
 	}
 	std::string parent;
-	if (const json::value* field = m_own.if_contains("__parent")) {
+	if (const json::value* field = own.if_contains("__parent")) {
 		if (const std::optional<res::reference> read = res::reference_from_json(*field)) {
 			parent = std::string{ read->path.view() };
 		}
@@ -471,7 +475,20 @@ edt::data_document::embedded_form edt::data_document::embedded_canonical() const
 	for (const auto& member : m_inherited) {
 		base.insert_or_assign(member.key(), member.value());
 	}
-	out.value = canonical_embedded_value(descs->schemas(), *type_schema, fields, base, m_current_version, parent, asset_reference_normalizer(*resources));
+	return canonical_embedded_value(descs->schemas(), *type_schema, fields, base, m_current_version, parent,
+		asset_reference_normalizer(*resources, m_embedded->owner_value));
+}
+
+edt::data_document::embedded_form edt::data_document::embedded_canonical() const
+{
+	embedded_form out;
+	const desc::desc_system* descs = m_services.descs();
+	const res::resource_system* resources = m_services.resources();
+	if (!m_embedded || !descs || !resources || !schema()) {
+		out.error = "the value cannot be written: the project resources or its type are not available";
+		return out;
+	}
+	out.value = embedded_canonical_of(m_own);
 	const json::value checked(out.value);
 	const desc_tree_check problems = validate_desc_tree(*descs, checked, m_embedded->origin.view(), resources, reference_rule::person);
 	for (const res::diagnostic& item : problems.problems) {
@@ -482,6 +499,27 @@ edt::data_document::embedded_form edt::data_document::embedded_canonical() const
 		}
 	}
 	return out;
+}
+
+bool edt::data_document::embedded_dirty() const
+{
+	if (m_own == m_saved_own) {
+		return false;
+	}
+	if (!m_embedded->dirty_cache || m_embedded->dirty_cache_generation != m_generation) {
+		m_embedded->dirty_cache = !(embedded_canonical_of(m_own) == m_embedded->saved_canonical);
+		m_embedded->dirty_cache_generation = m_generation;
+	}
+	return *m_embedded->dirty_cache;
+}
+
+bool edt::data_document::has_pending_edit() const
+{
+	if (!m_open || m_own == m_committed_own) {
+		return false;
+	}
+	// The same asset chosen again, or a value that means what it did, is no step of the history.
+	return !m_embedded || !(embedded_canonical_of(m_own) == embedded_canonical_of(m_committed_own));
 }
 
 edt::open_result edt::data_document::reload()
@@ -612,7 +650,6 @@ void edt::data_document::on_changed(const res::tag& tag)
 	}
 	const bool recovered = !m_chain_problem.empty();
 	m_chain_problem.clear();
-	if (m_embedded) m_embedded->unreadable = false;
 	if (!recovered && inherited == m_inherited && parents == m_parents && layers == m_parent_layers) {
 		return;
 	}
@@ -679,6 +716,30 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 
 bool edt::data_document::restore_own(json::object own)
 {
+	if (m_embedded) {
+		// A save writes the header in the canonical form (`__parent` a path string, `__version` current): a snapshot from before it is
+		// taken as the same value when it means the same type and parent file, and gets the header the document has now.
+		const auto parent_path = [](const json::object& value) -> std::optional<std::string> {
+			const json::value* field = value.if_contains("__parent");
+			if (!field) return std::nullopt;
+			const auto read = res::reference_from_json(*field);
+			return read ? std::optional<std::string>{ std::string{ read->path.view() } } : std::nullopt;
+		};
+		const json::value* type = own.if_contains("__type");
+		const json::value* current_type = m_own.if_contains("__type");
+		if (!type || !current_type || !(*type == *current_type) || parent_path(own) != parent_path(m_own)) {
+			return false;
+		}
+		for (const std::string_view key : { "__version", "__parent" }) {
+			own.erase(key);
+			if (const json::value* kept = m_own.if_contains(key)) own[key] = *kept;
+		}
+		if (!(own == m_own)) {
+			m_own = std::move(own);
+			++m_generation;
+		}
+		return true;
+	}
 	for (const std::string_view key : { "__type", "__parent" }) {
 		const json::value* current = m_own.if_contains(key);
 		const json::value* wanted = own.if_contains(key);
@@ -696,6 +757,7 @@ bool edt::data_document::restore_own(json::object own)
 void edt::data_document::commit_pending()
 {
 	if (!has_pending_edit()) {
+		if (m_embedded) m_committed_own = m_own;
 		return;
 	}
 	record_change(m_committed_own, m_own);
@@ -705,6 +767,7 @@ void edt::data_document::commit_pending()
 void edt::data_document::commit_pending(std::string label)
 {
 	if (!has_pending_edit()) {
+		if (m_embedded) m_committed_own = m_own;
 		return;
 	}
 	record_change(m_committed_own, m_own, std::move(label));
@@ -872,13 +935,17 @@ edt::save_result edt::data_document::write_checked(bool over)
 		if (!form.error.empty()) {
 			return save_result::failure(form.error);
 		}
-		if (const save_result written = m_embedded->sink(form.value); !written.saved) {
+		if (const save_result written = m_embedded->sink(m_embedded->owner_value, form.value); !written.saved) {
 			return written;
 		}
+		m_embedded->owner_value = form.value;
+		m_embedded->saved_canonical = form.value;
+		m_embedded->dirty_cache.reset();
 		m_own = std::move(form.value);
 		m_saved_own = m_own;
 		m_committed_own = m_own;
 		m_history.mark_saved();
+		++m_generation;
 		return save_result::ok();
 	}
 	// An overwrite writes the document even when it has no edits: the file on disk is what the person chose to replace.
