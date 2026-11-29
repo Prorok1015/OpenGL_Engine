@@ -43,7 +43,7 @@
 											"ind_end": 42696,
 											"material": {
 												"__type": "material_desc",
-												"__version": 2,
+												"__version": 3,
 												"__parent": "res://base_material.desc",
 												"name": "Material_0",
 												"samplers": [

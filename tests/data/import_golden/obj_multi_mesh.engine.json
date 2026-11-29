@@ -23,7 +23,7 @@
 									"ind_end": 3,
 									"material": {
 										"__type": "material_desc",
-										"__version": 2,
+										"__version": 3,
 										"__parent": "res://base_material.desc",
 										"name": "skin",
 										"samplers": [
@@ -74,7 +74,7 @@
 									"ind_end": 6,
 									"material": {
 										"__type": "material_desc",
-										"__version": 2,
+										"__version": 3,
 										"__parent": "res://base_material.desc",
 										"name": "red",
 										"uniforms": {
