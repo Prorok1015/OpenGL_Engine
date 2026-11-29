@@ -5,6 +5,7 @@
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/ecs/ecs_system_plan.hpp>
+#include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_time.h>
@@ -243,10 +244,11 @@ BOOST_AUTO_TEST_CASE(TheCap_CountsWholeRuns_ALoopOfThreeAndABitDropsNothing)
 
 BOOST_AUTO_TEST_CASE(BeginFrame_WritesTheUnscaledTime_AndTheRunMode)
 {
-	scn::world_context world(1, "w");
+	scn::context_set set("play", nullptr);
+	scn::world_context& world = set.create_context("w", 0, scn::context_kind::play);
 	const auto& ctx = std::as_const(world.state()).ctx();
-	world.set_mode(ecs::run_mode::play);
-	world.set_time_scale(2.0f);
+	set.set_mode(ecs::run_mode::play);
+	set.set_time_scale(2.0f);
 	world.begin_frame(std::chrono::duration<float>(0.1f));
 	BOOST_TEST(ctx.get<scn::delta_time>().dt == 0.2f);
 	BOOST_TEST(ctx.get<scn::unscaled_delta_time>().dt == 0.1f);
@@ -465,11 +467,11 @@ BOOST_AUTO_TEST_CASE(AClipThatDoesNotLoad_AndATrackSwitchedOff_AreTheProblemsOfT
 		pump();
 	}
 	BOOST_TEST(problems != before);
-	const auto problems = scn::timeline_player_problems(reg);
-	BOOST_REQUIRE(problems.size() == 2u);
+	const auto found = scn::timeline_player_problems(reg);
+	BOOST_REQUIRE(found.size() == 2u);
 	bool load_reported = false;
 	bool track_reported = false;
-	for (const auto& problem : problems) {
+	for (const auto& problem : found) {
 		load_reported = load_reported || (problem.entity == missing && problem.pointer.empty() && !problem.reason.empty());
 		track_reported = track_reported || (problem.entity == broken && problem.pointer.rfind("/tracks/0", 0) == 0);
 	}
