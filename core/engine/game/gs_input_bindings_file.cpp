@@ -272,6 +272,11 @@ inp::user_bindings gs::load_user_bindings(const std::filesystem::path& file, con
 	return bindings;
 }
 
+bool gs::move_user_file_aside(const std::filesystem::path& file)
+{
+	return move_aside(file);
+}
+
 bool gs::save_user_bindings(const std::filesystem::path& file, const inp::user_bindings& bindings)
 {
 	std::error_code ec;

@@ -18,6 +18,8 @@
 // setting (the default, the project's files, the player's file, --set): a number is clamped into the meta's range (a NaN or
 // an infinity is refused), a text must be one of the options; a value that fails is logged and the layer below stays.
 namespace gs {
+	class user_settings;
+
 	// What the menu of the game shows about a setting. The strings and the option list are copied when the setting is declared.
 	// Passed to an export by reference, so it does not grow (#1412): description, category and the reserved words are here for
 	// what the editor and the menu will ask for later.
@@ -77,7 +79,8 @@ namespace gs {
 		static constexpr std::size_t k_max_name_bytes = 80;
 		static constexpr std::size_t k_max_settings = 512;
 
-		game_settings();
+		// `file`: the host's file of the player's settings, for save(); null: none (the values stay in memory).
+		explicit game_settings(user_settings* file = nullptr);
 		~game_settings();
 		game_settings(const game_settings&) = delete;
 		game_settings& operator=(const game_settings&) = delete;
@@ -106,6 +109,9 @@ namespace gs {
 		// Takes the player's choice away: the value falls back to the lower layers.
 		bool reset(std::uint32_t id);
 
+		// Writes the player's settings to their file now (it is also written when the application ends). False when there is no
+		// file, or it is one this build must not write over, or the write failed (warned).
+		bool save();
 		// True while --set holds the setting's value: set() is stored for the player's file but does not show.
 		bool pinned_by_command_line(std::uint32_t id) const;
 

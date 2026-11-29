@@ -70,7 +70,14 @@ namespace cfg {
 		};
 		std::unordered_map<std::string, layered_name> layers;
 
-		static bool keeps_layers(std::string_view name) { return name.starts_with("game/") && name.size() > 5; }
+		bool keeps_layers(std::string_view name) const
+		{
+			return (name.starts_with("game/") && name.size() > 5) || user_settings.contains(std::string{ name });
+		}
+
+		// The engine variables the player may set, with their kinds.
+		std::unordered_map<std::string, cfg::user_setting_kind> user_settings;
+		std::uint64_t user_revision = 0;
 
 		static void apply_entry(std::string_view name, cfg::variable_base& var, const layer_entry& entry, bool from_command_line);
 
@@ -122,6 +129,9 @@ namespace cfg {
 				named.project_from_file = from_file;
 			}
 			const std::optional<layer_entry> before = named.effective();
+			if (layer == cfg::value_layer::user && !(named.user && named.user->text == entry.text && named.user->list == entry.list)) {
+				++user_revision;
+			}
 			named.at(layer) = std::move(entry);
 			if (!same(before, named.effective())) {
 				reapply(name);
@@ -135,6 +145,7 @@ namespace cfg {
 				return;
 			}
 			const std::optional<layer_entry> before = found->second.effective();
+			if (layer == cfg::value_layer::user) ++user_revision;
 			found->second.at(layer).reset();
 			if (!same(before, found->second.effective())) {
 				reapply(name);
@@ -274,7 +285,7 @@ void load_map(const std::filesystem::path& config_location, const std::string& p
 		if (value.IsScalar()) {
 			std::string val_str = value.as<std::string>();
 			auto& mgr = cfg::config_manager::instance();
-			if (cfg::config_manager::keeps_layers(current)) {
+			if (cfg::config_manager::instance().keeps_layers(current)) {
 				mgr.record(cfg::value_layer::project, current, { val_str, config_location, std::nullopt }, true);
 			} else if (mgr.registered_variables.contains(current)) {
 				mgr.update_variable(current, config_location, val_str);
@@ -302,7 +313,7 @@ void load_map(const std::filesystem::path& config_location, const std::string& p
 			std::vector<std::string> values;
 			if (const std::string problem = read_flat_list(value, values); !problem.empty()) {
 				cfg::warn_wrong_kind(current, problem);
-			} else if (cfg::config_manager::keeps_layers(current)) {
+			} else if (cfg::config_manager::instance().keeps_layers(current)) {
 				cfg::config_manager::instance().record(cfg::value_layer::project, current, { {}, config_location, values }, true);
 			} else if (cfg::config_manager::instance().registered_variables.contains(current)) {
 				cfg::config_manager::instance().update_list(current, values);
@@ -666,7 +677,7 @@ std::optional<std::vector<std::string>> parse_list_argument(std::string_view nam
 
 void cfg::set_variable(std::string_view name, std::string_view value)
 {
-	if (cfg::config_manager::keeps_layers(name)) {
+	if (cfg::config_manager::instance().keeps_layers(name)) {
 		cfg::config_manager::instance().record(cfg::value_layer::cli, std::string{ name }, { std::string{ value }, std::filesystem::current_path(), std::nullopt });
 		return;
 	}
@@ -779,7 +790,7 @@ void cfg::registrate_variable(std::string_view name, variable_base* var)
 
 bool cfg::set_layer_value(value_layer layer, std::string_view name, std::string_view text, const std::filesystem::path& location)
 {
-	if (!cfg::config_manager::keeps_layers(name)) {
+	if (!cfg::config_manager::instance().keeps_layers(name)) {
 		return false;
 	}
 	cfg::config_manager::instance().record(layer, std::string{ name }, { std::string{ text }, location, std::nullopt });
@@ -834,6 +845,39 @@ void cfg::warn_unused_layers()
 	}
 }
 
+void cfg::allow_user_setting(std::string_view name, user_setting_kind kind)
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	manager.user_settings[std::string{ name }] = kind;
+}
+
+std::optional<cfg::user_setting_kind> cfg::user_setting_kind_of(std::string_view name)
+{
+	const auto& allowed = cfg::config_manager::instance().user_settings;
+	const auto found = allowed.find(std::string{ name });
+	return found == allowed.end() ? std::nullopt : std::optional<user_setting_kind>{ found->second };
+}
+
+std::vector<std::pair<std::string, std::string>> cfg::user_layer_values()
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	std::vector<std::pair<std::string, std::string>> values;
+	for (const auto& [name, named] : manager.layers) {
+		if (named.user) {
+			values.emplace_back(name, named.user->list ? format_list(*named.user->list) : named.user->text);
+		}
+	}
+	std::sort(values.begin(), values.end());
+	return values;
+}
+
+std::uint64_t cfg::user_layer_revision()
+{
+	return cfg::config_manager::instance().user_revision;
+}
+
 void cfg::reapply_layers(std::string_view name)
 {
 	auto& manager = cfg::config_manager::instance();
@@ -858,6 +902,8 @@ void cfg::reset_layers_for_tests()
 	manager.layers.clear();
 	manager.warned.clear();
 	manager.wrong_kind_logged = 0;
+	manager.user_settings.clear();
+	manager.user_revision = 0;
 }
 
 void cfg::unregistrate_variable(std::string_view name, variable_base* var)

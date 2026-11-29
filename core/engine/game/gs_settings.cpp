@@ -1,4 +1,5 @@
 #include <snk/game/gs_settings.h>
+#include <snk/game/gs_user_settings_file.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <algorithm>
@@ -255,9 +256,13 @@ struct gs::game_settings::impl {
 	}
 
 	std::vector<std::unique_ptr<entry>> entries;
+	user_settings* file = nullptr;
 };
 
-gs::game_settings::game_settings() : m_impl(std::make_unique<impl>()) {}
+gs::game_settings::game_settings(user_settings* file) : m_impl(std::make_unique<impl>())
+{
+	m_impl->file = file;
+}
 
 gs::game_settings::~game_settings() = default;
 
@@ -388,6 +393,12 @@ bool gs::game_settings::reset(std::uint32_t id)
 	}
 	cfg::clear_layer_value(cfg::value_layer::user, full_name(found->name));
 	return true;
+}
+
+bool gs::game_settings::save()
+{
+	cfg::assert_main_thread();
+	return m_impl->file != nullptr && m_impl->file->save_if_changed();
 }
 
 bool gs::game_settings::pinned_by_command_line(std::uint32_t id) const

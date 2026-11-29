@@ -2,6 +2,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_settings.h>
+#include <snk/game/gs_user_settings_file.h>
 #include <snk/input/inp_input_router.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -44,7 +45,7 @@ namespace {
 			// Borrowed like the rest: the layer destroys its hot reload manager while its resources are still there.
 			m_storage.attach(borrowed(*m_layer->hot_reload()));
 			cfg::reset_unused_warnings();
-			m_storage.construct<gs::game_settings>();
+			m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr);
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
 				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts);
 			m_current = module;

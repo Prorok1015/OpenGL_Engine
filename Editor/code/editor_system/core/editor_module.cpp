@@ -5,6 +5,7 @@
 #include <snk/window/wnd_window_system.h>
 #include <snk/input/inp_input_system.h>
 #include <snk/game/gs_input_actions.h>
+#include <snk/game/gs_user_settings_file.h>
 #include "edt_editor_system.h"
 #include "edt_data_protocol.h"
 #include "edt_project_trust_service.h"
@@ -66,6 +67,9 @@ void editor::editor_module::initialize_services(ds::app_data_storage& data)
 	// An unusable user folder (the home directory was not found) leaves the player's bindings in memory only.
 	if (user_data_path.is_absolute() && data.has_value<gs::input_actions>()) {
 		data.require<gs::input_actions>().set_user_folder(user_data_path / "settings" / "input_bindings");
+	}
+	if (user_data_path.is_absolute() && data.has_value<gs::user_settings>()) {
+		data.require<gs::user_settings>().set_file(user_data_path / "settings" / "user_settings.json");
 	}
 
 	// With assimp, editor_system::init registers the adapter of .glb/.gltf/.obj/.fbx: through the decoder process (#925).

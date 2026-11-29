@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <type_traits>
 #include <optional>
 #include <unordered_map>
@@ -112,6 +113,17 @@ namespace cfg {
 	// Puts the layers on the variables of the name again, from their defaults. A variable whose class checks a value in update()
 	// calls it once it is built (the layers are first applied while its base is being made, before its own update exists).
 	SNK_API void reapply_layers(std::string_view name);
+	// Which engine variables the player may set (their volume, their graphics): only the ones named here, with the kind of value
+	// they take. A game/ name is the player's by nature; no other name is, so a file of the player cannot set project/trust or
+	// the like. A path or a list is never a user setting. Main thread. The name keeps layers from now on, like a game/ one.
+	enum class user_setting_kind : std::uint8_t { boolean, integer, real, text };
+	SNK_API void allow_user_setting(std::string_view name, user_setting_kind kind);
+	SNK_API std::optional<user_setting_kind> user_setting_kind_of(std::string_view name);
+	// The values the player's layer holds, by name (sorted); and a number that changes with every change of that layer, for
+	// whoever saves them.
+	SNK_API std::vector<std::pair<std::string, std::string>> user_layer_values();
+	SNK_API std::uint64_t user_layer_revision();
+
 	// Names that hold a layer value but no variable has registered (a typo in --set, a module not loaded): one WARN each,
 	// once. Called after the modules are loaded.
 	SNK_API std::vector<std::string> unused_layer_names();
