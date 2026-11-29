@@ -1177,7 +1177,7 @@ BOOST_AUTO_TEST_CASE(TheAskedAssetsOfAJournal_AreItsLabel_AndAreCheckedLikeItsSt
 	json::value old = written;
 	old.as_object().erase("requested");
 	const std::optional<edt::operation_journal> older = edt::journal_from_json(old);
-	BOOST_REQUIRE(older.has_value(), "a journal of an editor before it has no such field");
+	BOOST_REQUIRE_MESSAGE(older.has_value(), "a journal of an editor before it has no such field");
 	BOOST_TEST(older->requested.count == 0u);
 }
 
