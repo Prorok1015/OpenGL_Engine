@@ -13,9 +13,9 @@ namespace json = boost::json;
 namespace {
 	constexpr std::array<std::string_view, 7> TYPE_NAMES = { "integer", "number", "string", "boolean", "object", "array", "null" };
 
-	constexpr std::array<std::string_view, 12> KEYWORDS = {
+	constexpr std::array<std::string_view, 16> KEYWORDS = {
 		"type", "properties", "required", "additionalProperties", "enum", "minimum", "maximum", "minLength", "minProperties", "items",
-		"description", "title" };
+		"description", "title", "minItems", "maxItems", "maxProperties", "oneOf" };
 
 	std::size_t char_count(std::string_view utf8)
 	{
@@ -109,6 +109,31 @@ namespace {
 			if (!count->is_int64() || count->as_int64() < 0) return std::format("{}: minProperties must be a non-negative integer", path);
 			if (!declares_type(obj, "object")) return std::format("{}: minProperties needs type object", path);
 		}
+		for (const char* key : { "minItems", "maxItems" }) {
+			if (const json::value* count = obj.if_contains(key)) {
+				if (!count->is_int64() || count->as_int64() < 0) return std::format("{}: {} must be a non-negative integer", path, key);
+				if (!declares_type(obj, "array")) return std::format("{}: {} needs type array", path, key);
+			}
+		}
+		if (const json::value* count = obj.if_contains("maxProperties")) {
+			if (!count->is_int64() || count->as_int64() < 0) return std::format("{}: maxProperties must be a non-negative integer", path);
+			if (!declares_type(obj, "object")) return std::format("{}: maxProperties needs type object", path);
+		}
+		// Only the one form a command needs: which of the listed properties must be there, exactly one entry matching.
+		if (const json::value* choices = obj.if_contains("oneOf")) {
+			if (!choices->is_array() || choices->as_array().empty()) return std::format("{}: oneOf must be a non-empty array", path);
+			if (!declares_type(obj, "object") || !props) return std::format("{}: oneOf needs type object and properties", path);
+			for (const json::value& choice : choices->as_array()) {
+				const json::object* entry = choice.if_object();
+				const json::value* names = entry ? entry->if_contains("required") : nullptr;
+				if (!names || entry->size() != 1 || !names->is_array() || names->as_array().empty())
+					return std::format("{}: an entry of oneOf holds only a non-empty required list", path);
+				for (const json::value& name : names->as_array()) {
+					if (!name.is_string() || !props->as_object().contains(name.as_string()))
+						return std::format("{}: oneOf names a property that is not in properties", path);
+				}
+			}
+		}
 		if (const json::value* items = obj.if_contains("items")) {
 			if (!declares_type(obj, "array")) return std::format("{}: items needs type array", path);
 			if (auto err = check_node(*items, path + "[]")) return err;
@@ -152,6 +177,11 @@ namespace {
 				return std::format("{}: {} is above the maximum {}", path, json::serialize(v), json::serialize(*hi));
 		}
 		if (v.is_array()) {
+			const std::size_t size = v.as_array().size();
+			if (const json::value* min = schema.if_contains("minItems"); min && size < static_cast<std::size_t>(min->as_int64()))
+				return std::format("{}: needs at least {} items", path, min->as_int64());
+			if (const json::value* max = schema.if_contains("maxItems"); max && size > static_cast<std::size_t>(max->as_int64()))
+				return std::format("{}: holds at most {} items", path, max->as_int64());
 			if (const json::value* items = schema.if_contains("items")) {
 				std::size_t index = 0;
 				for (const auto& element : v.as_array()) {
@@ -164,6 +194,23 @@ namespace {
 			const json::object& obj = v.as_object();
 			if (const json::value* min = schema.if_contains("minProperties"); min && obj.size() < static_cast<std::size_t>(min->as_int64()))
 				return std::format("{}: needs at least {} properties", path, min->as_int64());
+			if (const json::value* max = schema.if_contains("maxProperties"); max && obj.size() > static_cast<std::size_t>(max->as_int64()))
+				return std::format("{}: holds at most {} properties", path, max->as_int64());
+			if (const json::value* choices = schema.if_contains("oneOf")) {
+				std::size_t matching = 0;
+				std::string listed;
+				for (const json::value& choice : choices->as_array()) {
+					bool all = true;
+					std::string names;
+					for (const json::value& name : choice.as_object().at("required").as_array()) {
+						all = all && obj.contains(name.as_string());
+						names += (names.empty() ? "" : "+") + std::string(name.as_string());
+					}
+					if (all) ++matching;
+					listed += (listed.empty() ? "" : ", ") + names;
+				}
+				if (matching != 1) return std::format("{}: needs exactly one of {}", path, listed);
+			}
 			const json::value* props = schema.if_contains("properties");
 			if (const json::value* required = schema.if_contains("required")) {
 				for (const auto& name : required->as_array()) {
