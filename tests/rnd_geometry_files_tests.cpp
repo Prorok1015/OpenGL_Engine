@@ -893,7 +893,8 @@ BOOST_AUTO_TEST_CASE(APairOfALowerLayer_GetsANewPairInTheTopLayer)
 	BOOST_TEST(fs::exists(top / "a" / "mesh.geom.desc"));
 	BOOST_TEST(fs::exists(top / "a" / "mesh.geom.bin"));
 	std::ifstream kept(lower / "a" / "mesh.geom.bin", std::ios::binary);
-	BOOST_TEST(std::string{ std::istreambuf_iterator<char>(kept), std::istreambuf_iterator<char>() } == "lower bin");
+	const std::string lower_bytes{ std::istreambuf_iterator<char>(kept), std::istreambuf_iterator<char>() };
+	BOOST_TEST(lower_bytes == "lower bin");
 }
 
 BOOST_AUTO_TEST_CASE(CommitPendingNew_RefusesOverABinaryFile_CommitPendingReplacesIt)
