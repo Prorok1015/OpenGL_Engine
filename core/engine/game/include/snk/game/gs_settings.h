@@ -20,6 +20,7 @@
 // an infinity is refused), a text must be one of the options; a value that fails is logged and the layer below stays.
 namespace gs {
 	class user_settings;
+	class settings_engine_access;
 
 	// What the menu of the game shows about a setting. The strings and the option list are copied when the setting is declared.
 	// Passed to an export by reference, so it does not grow (#1412): description, category and the reserved words are here for
