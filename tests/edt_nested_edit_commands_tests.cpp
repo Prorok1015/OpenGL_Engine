@@ -1,10 +1,12 @@
 #include <boost/test/unit_test.hpp>
+#include "edt_agent_job_result.h"
 #include "edt_link_follower.h"
 #include "edt_nested_edit_commands.h"
 #include "edt_scene_document.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
+#include <snk/scene/level/scn_world_desc.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
 #include <memory>
@@ -39,15 +41,24 @@ struct nested_fixture
 {
 	nested_fixture()
 	{
-		edt::nested_edit_ports ports{ documents,
-			[this](const res::tag& source) {
+		scn::world_desc world;
+		world.get_root().node_id = 1;
+		scn::prefab_desc::prefab_node node;
+		node.node_id = 20;
+		node.name = "b";
+		world.get_root().children.push_back(node);
+		scene.world_descs.push_back(std::move(world));
+		scene.reset_history();
+		scene.mark_clean();
+		edt::nested_edit_ports ports{ .documents = documents,
+			.open_asset = [this](const res::tag& source) -> edt::open_outcome {
 				++opened_by_asset;
-				if (refuse_asset) return false;
+				if (outcome.result != edt::open_outcome::code::opened) return outcome;
 				edt::document& opened = documents.adopt(std::make_unique<stub_document>("Asset", source));
 				documents.link_asset(opened.id());
-				return true;
+				return outcome;
 			},
-			{} };
+			.lock_reason = [this] { return lock; } };
 		if (with_instances) {
 			ports.open_instance = [this](edt::document_id parent, const std::string& anchor, const res::tag& source, std::string& why) -> std::optional<edt::document_id> {
 				if (refuse_instance) {
@@ -68,7 +79,8 @@ struct nested_fixture
 	edt::document_id level() { return documents.scene().id(); }
 
 	bool with_instances = true;
-	bool refuse_asset = false;
+	edt::open_outcome outcome{ edt::open_outcome::code::opened, {} };
+	std::string lock;
 	bool refuse_instance = false;
 	int opened_by_asset = 0;
 	edt::scene_document scene;
@@ -134,7 +146,7 @@ BOOST_AUTO_TEST_CASE(OpeningAnAsset_IsAsTheBrowserDoes_AndAnOpenFileIsNotOpenedT
 	BOOST_TEST(again.value.at("document") == first.value.at("document"));
 	BOOST_TEST(opened_by_asset == 1);
 
-	refuse_asset = true;
+	outcome = { edt::open_outcome::code::failed, "the file did not open" };
 	BOOST_TEST(call("editor.open", R"({"source":"res://other.png"})").code == cmd::codes::failed);
 }
 
@@ -189,15 +201,15 @@ BOOST_AUTO_TEST_CASE(TheChainSaysWhatAnAgentChanged_AndWhatIsDirty)
 	BOOST_TEST(last.at("dirty").as_bool());
 }
 
-BOOST_AUTO_TEST_CASE(WithoutADocumentKindThatOpensAsAnInstance_TheCallIsDisabled)
+BOOST_AUTO_TEST_CASE(WithoutADocumentKindThatOpensAsAnInstance_TheCallIsNotOpenable)
 {
 	cmd::command_registry bare;
 	std::vector<edt::registration> kept;
 	edt::register_nested_edit_commands(bare, edt::nested_edit_ports{ documents, {}, {} }, kept);
 	const cmd::result result = bare.invoke("editor.open",
 		json::parse(R"({"source":"res://m.mat.desc","context":{"kind":"instance","parent":)" + std::to_string(level()) + R"(,"anchor":"a"}})"), cmd::origin::ui());
-	BOOST_TEST(result.code == cmd::codes::disabled);
-	BOOST_TEST(bare.invoke("editor.open", json::parse(R"({"source":"res://m.mat.desc"})"), cmd::origin::ui()).code == cmd::codes::failed);
+	BOOST_TEST(result.code == "not_openable");
+	BOOST_TEST(bare.invoke("editor.open", json::parse(R"({"source":"res://m.mat.desc"})"), cmd::origin::ui()).code == "not_openable");
 }
 
 // The policy rests on these: opening writes nothing and is a `read`, said where an agent reads the description.
@@ -211,6 +223,123 @@ BOOST_AUTO_TEST_CASE(TheDescriptions_SayEditorOpenWritesNothing_AndBothAreReads)
 	BOOST_TEST((open->risk == cmd::danger::none));
 	BOOST_TEST(open->summary.find("nothing is written to disk") != std::string::npos);
 	BOOST_TEST(!chain->mutates);
+}
+
+BOOST_AUTO_TEST_CASE(AFileThatIsNotThere_ABrokenOne_AndAnOpenerThatRefuses_AreCoded)
+{
+	outcome = { edt::open_outcome::code::not_found, "there is no such file in the project" };
+	BOOST_TEST(call("editor.open", R"({"source":"res://gone.mat.desc"})").code == cmd::codes::not_found);
+	outcome = { edt::open_outcome::code::failed, "the file did not open as a data document (see the log)" };
+	const cmd::result broken = call("editor.open", R"({"source":"res://broken.mat.desc"})");
+	BOOST_TEST(broken.code == cmd::codes::failed);
+	BOOST_TEST(!broken.error.empty());
+	outcome = { edt::open_outcome::code::not_openable, "a window of its own" };
+	BOOST_TEST(call("editor.open", R"({"source":"res://a.prefab.desc"})").code == "not_openable");
+	outcome = { edt::open_outcome::code::opened, {} };
+}
+
+BOOST_AUTO_TEST_CASE(WhilePlayRuns_NothingNewIsOpened_AnOpenFileIsStillReturned)
+{
+	const cmd::result first = call("editor.open", R"({"source":"res://m.mat.desc"})");
+	BOOST_REQUIRE(first.ok);
+	lock = "Play is running";
+	BOOST_TEST(call("editor.open", R"({"source":"res://other.mat.desc"})").code == "locked");
+	BOOST_TEST(call("editor.open", std::string(R"({"source":"res://x.mat.desc","context":{"kind":"instance","parent":)") + std::to_string(level()) + R"(,"anchor":"a"}})").code == "locked");
+	BOOST_TEST(call("editor.open", R"({"source":"res://m.mat.desc"})").ok);
+}
+
+BOOST_AUTO_TEST_CASE(PathsThatLeaveRes_AreInvalidArgs)
+{
+	for (const char* source : { "res://../x.desc", "res://a/../x.desc", "res://./x.desc", "res://", "res://a//b.desc", "res://a\\b.desc" }) {
+		BOOST_TEST_CONTEXT(source) {
+			json::object args{ { "source", source } };
+			BOOST_TEST(registry.invoke("editor.open", args, cmd::origin::ui()).code == cmd::codes::invalid_args);
+		}
+	}
+	BOOST_TEST(call("editor.open", std::string(R"({"source":"res://)") + std::string(600, 'a') + R"(.desc"})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.open", "{\"source\":\"res://a\\u0001.desc\"}").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.open", R"({"source":"res://m.desc","context":"asset"})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.open", R"({"source":"res://m.desc","context":[]})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.open", R"({"source":5})").code == cmd::codes::invalid_args);
+	BOOST_TEST(opened_by_asset == 0);
+}
+
+BOOST_AUTO_TEST_CASE(TheChainOfADocumentThatIsNotThere_OrClosed_IsNotFound_AndZeroIsInvalid)
+{
+	BOOST_TEST(call("editor.chain", R"({"document":0})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.chain", R"({"document":-3})").code == cmd::codes::invalid_args);
+	const edt::document_id gone = documents.open_instance(std::make_unique<stub_document>("Gone", res::tag::null), level(), "x");
+	documents.close(gone);
+	BOOST_TEST(call("editor.chain", "{\"document\":" + std::to_string(gone) + "}").code == cmd::codes::not_found);
+}
+
+BOOST_AUTO_TEST_CASE(TheChainHasAsManyLinksAsThereAreLevels_RootFirst)
+{
+	const edt::document_id a = documents.open_instance(std::make_unique<stub_document>("A", res::tag::null), level(), "a");
+	const edt::document_id b = documents.open_instance(std::make_unique<stub_document>("B", res::tag::null), a, "b");
+	const edt::document_id c = documents.open_instance(std::make_unique<stub_document>("C", res::tag::null), b, "c");
+	const cmd::result chain = call("editor.chain", "{\"document\":" + std::to_string(c) + "}");
+	BOOST_REQUIRE(chain.ok);
+	const auto& links = chain.value.at("links").as_array();
+	BOOST_REQUIRE(links.size() == 4);
+	const std::vector<edt::document_id> expected{ level(), a, b, c };
+	for (std::size_t i = 0; i < links.size(); ++i) {
+		BOOST_TEST(links[i].at("document").as_int64() == static_cast<std::int64_t>(expected[i]));
+	}
+	BOOST_TEST(links[3].at("link").at("anchor").as_string() == "c");
+}
+
+// The agent's edit of the level, made as the commands make it: a group of the agent's origin, then read back by editor.chain.
+BOOST_AUTO_TEST_CASE(AnEditMadeByTheAgent_IsMarkedChangedByAgent_InTheChain)
+{
+	const auto agent = cmd::origin::agent("s1");
+	const auto group = scene.history().begin_group("Agent session", agent);
+	{
+		edt::edit_origin_scope scope(scene, agent);
+		scene.world_descs[0].get_root().children[0].name = "renamed by the agent";
+		scene.commit("rename");
+	}
+	scene.history().end_group(group);
+	const cmd::result chain = registry.invoke("editor.chain", json::object{}, agent);
+	BOOST_REQUIRE(chain.ok);
+	BOOST_TEST(chain.value.at("links").as_array().back().at("changed_by_agent").as_bool());
+}
+
+// Absolute paths in what an agent reads are hidden (#935); the person reads the text as it is.
+BOOST_AUTO_TEST_CASE(ATitleWithAnAbsolutePath_IsHiddenForTheAgent_NotForThePerson)
+{
+	cmd::log_read_filter filter;
+	filter.visible = [](std::string_view, const cmd::origin&) { return true; };
+	filter.redact = [](std::string_view text, const cmd::origin& from) {
+		return from.kind == cmd::origin_kind::ui ? std::string(text) : std::string("<path>");
+	};
+	cmd::command_registry filtered;
+	std::vector<edt::registration> kept;
+	edt::register_nested_edit_commands(filtered, edt::nested_edit_ports{ .documents = documents, .log_filter = &filter }, kept);
+	const edt::document_id link = documents.open_instance(std::make_unique<stub_document>("C:\\Users\\me\\secret.desc", res::tag::null), level(), "p");
+	const std::string args = "{\"document\":" + std::to_string(link) + "}";
+	const cmd::result agent_answer = filtered.invoke("editor.chain", json::parse(args), cmd::origin::agent("s1"));
+	BOOST_REQUIRE(agent_answer.ok);
+	BOOST_TEST(agent_answer.value.at("links").as_array().back().at("title").as_string() == "<path>");
+	const cmd::result person_answer = filtered.invoke("editor.chain", json::parse(args), cmd::origin::ui());
+	BOOST_TEST(person_answer.value.at("links").as_array().back().at("title").as_string() == "C:\\Users\\me\\secret.desc");
+}
+
+BOOST_AUTO_TEST_CASE(OnlyADataDocumentIsOpenedForAnAgent)
+{
+	const auto decide = [](std::string_view path, std::string_view kind, bool exists = true, const std::string& lock = {}) {
+		return edt::decide_agent_open(res::tag::make(path), kind, exists, lock).status;
+	};
+	BOOST_TEST((decide("a.mat.desc", "material_desc") == edt::open_status::open_it));
+	BOOST_TEST((decide("a.shader.desc", "shader_desc") == edt::open_status::open_it));
+	BOOST_TEST((decide("a.thing.desc", "") == edt::open_status::open_it));
+	BOOST_TEST((decide("a.prefab.desc", "prefab") == edt::open_status::not_openable));
+	BOOST_TEST((decide("a.txm.desc", "texture_2d_desc") == edt::open_status::not_openable));
+	BOOST_TEST((decide("a.png", "picture.png") == edt::open_status::not_openable));
+	BOOST_TEST((decide("a.glsl", "") == edt::open_status::not_openable));
+	BOOST_TEST((decide("a.custom.desc", "a_module_kind") == edt::open_status::not_openable));
+	BOOST_TEST((decide("a.mat.desc", "material_desc", false) == edt::open_status::not_found));
+	BOOST_TEST((decide("a.mat.desc", "material_desc", true, "Play is running") == edt::open_status::locked));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -257,6 +386,22 @@ BOOST_FIXTURE_TEST_CASE(ALinkThatClosesAnotherInItsCallback_DoesNotBreakTheRound
 	});
 	parent_doc().m_generation = 1;
 	BOOST_TEST(follower.tick() >= 1u);
+	BOOST_TEST(follower.tick() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AParentGenerationThatWentBackOrChangedByAReopen_IsSeenToo, follower_fixture)
+{
+	parent_doc().m_generation = 9;
+	BOOST_TEST(follower.tick() == 1u);
+	parent_doc().m_generation = 2;
+	BOOST_TEST(follower.tick() == 1u);
+	BOOST_TEST(follower.tick() == 0u);
+
+	documents.close(parent);
+	BOOST_TEST(follower.tick() == 0u);
+	BOOST_TEST(follower.size() == 0u);
+	const edt::document_id reopened = documents.adopt(std::make_unique<stub_document>("Parent", res::tag::make("p.desc"))).id();
+	BOOST_TEST(reopened != parent);
 	BOOST_TEST(follower.tick() == 0u);
 }
 

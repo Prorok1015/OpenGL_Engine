@@ -1,4 +1,5 @@
 #include "edt_nested_edit_commands.h"
+#include "edt_agent_job_result.h"
 #include <snk/editor/edt_document.h>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
@@ -21,6 +22,25 @@ namespace {
 			&& std::ranges::none_of(text, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f || c == '\\'; });
 	}
 
+	// A path that stays below res://: no empty, "." or ".." segment (the tag does not refuse `res://../x`).
+	bool stays_below_res(const res::tag& tag)
+	{
+		const std::string_view relative = tag.relative();
+		if (relative.empty()) {
+			return false;
+		}
+		std::size_t begin = 0;
+		while (begin <= relative.size()) {
+			const std::size_t end = std::min(relative.find('/', begin), relative.size());
+			const std::string_view segment = relative.substr(begin, end - begin);
+			if (segment.empty() || segment == "." || segment == "..") {
+				return false;
+			}
+			begin = end + 1;
+		}
+		return true;
+	}
+
 	std::string_view view_of(const json::string& text)
 	{
 		return { text.data(), text.size() };
@@ -29,6 +49,16 @@ namespace {
 	const char* link_kind_name(edt::link_kind kind)
 	{
 		return kind == edt::link_kind::instance ? "instance" : "asset";
+	}
+
+	std::string shown(const edt::nested_edit_ports& ports, std::string_view text, const cmd::call& call)
+	{
+		return edt::agent_shown_text(ports.log_filter, text, call.from);
+	}
+
+	cmd::result refused(const edt::nested_edit_ports& ports, const cmd::call& call, std::string code, std::string_view message)
+	{
+		return cmd::result::failure(std::move(code), shown(ports, message, call));
 	}
 
 	json::object link_json(const edt::document_manager& documents, edt::document_id id)
@@ -41,19 +71,30 @@ namespace {
 		return link;
 	}
 
-	json::object document_json(edt::document_manager& documents, edt::document& document)
+	json::object document_json(const edt::nested_edit_ports& ports, const cmd::call& call, edt::document& document)
 	{
 		json::object out{
 			{ "document", document.id() },
-			{ "title", document.title() },
+			{ "title", shown(ports, document.title(), call) },
 			{ "kind", document.kind() },
-			{ "link", link_json(documents, document.id()) },
+			{ "link", link_json(ports.documents, document.id()) },
 			{ "dirty", document.is_dirty() },
 			{ "changed_by_agent", document.has_agent_changes() } };
 		if (document.source().is_valid()) {
-			out["source"] = document.source().string();
+			out["source"] = shown(ports, document.source().string(), call);
 		}
 		return out;
+	}
+
+	cmd::result opened_result(const edt::nested_edit_ports& ports, const cmd::call& call, edt::document_id id, bool newly)
+	{
+		edt::document* document = ports.documents.find(id);
+		if (!document) {
+			return refused(ports, call, cmd::codes::failed, "the document closed while it was being opened");
+		}
+		json::object out = document_json(ports, call, *document);
+		out["opened"] = newly;
+		return cmd::result::success(std::move(out));
 	}
 
 	struct open_arguments
@@ -75,13 +116,17 @@ namespace {
 		}
 		const std::string_view text = view_of(source->as_string());
 		const res::tag tag = text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
-		if (tag.protocol() != res::tag::default_protocol()) {
-			out.error = "`source` is a res:// path";
+		if (tag.protocol() != res::tag::default_protocol() || !stays_below_res(tag)) {
+			out.error = "`source` is a res:// path of a file below res://";
 			return out;
 		}
 		out.source = tag;
 		const json::value* context = args.if_contains("context");
 		if (!context) {
+			return out;
+		}
+		if (!context->is_object()) {
+			out.error = "`context` is an object: {kind, parent?, anchor?}";
 			return out;
 		}
 		const json::object& given = context->as_object();
@@ -112,69 +157,81 @@ namespace {
 		return out;
 	}
 
-	cmd::result open_command(const std::shared_ptr<edt::nested_edit_ports>& ports, const cmd::call& call)
+	std::string lock_text(const edt::nested_edit_ports& ports)
 	{
+		return ports.lock_reason ? ports.lock_reason() : std::string{};
+	}
+
+	cmd::result open_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
 		const open_arguments args = parse_open(call.args.as_object());
 		if (!args.error.empty()) {
-			return cmd::result::failure(cmd::codes::invalid_args, args.error);
+			return refused(ports, call, cmd::codes::invalid_args, args.error);
 		}
-		edt::document_manager& documents = ports->documents;
+		edt::document_manager& documents = ports.documents;
 		if (!args.instance) {
 			if (edt::document* open = documents.find_by_source(args.source)) {
-				json::object out = document_json(documents, *open);
-				out["opened"] = false;
-				return cmd::result::success(std::move(out));
+				return opened_result(ports, call, open->id(), false);
 			}
-			if (!ports->open_asset || !ports->open_asset(args.source)) {
-				return cmd::result::failure(cmd::codes::failed, "the editor has nothing that opens this file");
+			if (const std::string reason = lock_text(ports); !reason.empty()) {
+				return refused(ports, call, "locked", reason);
+			}
+			if (!ports.open_asset) {
+				return refused(ports, call, "not_openable", "this editor opens no file from an agent's call");
+			}
+			const edt::open_outcome outcome = ports.open_asset(args.source);
+			switch (outcome.result) {
+			case edt::open_outcome::code::opened: break;
+			case edt::open_outcome::code::not_found: return refused(ports, call, cmd::codes::not_found, outcome.why);
+			case edt::open_outcome::code::not_openable: return refused(ports, call, "not_openable", outcome.why);
+			case edt::open_outcome::code::locked: return refused(ports, call, "locked", outcome.why);
+			case edt::open_outcome::code::failed: return refused(ports, call, cmd::codes::failed, outcome.why);
 			}
 			edt::document* opened = documents.find_by_source(args.source);
 			if (!opened) {
-				return cmd::result::success(json::object{ { "opened", true }, { "pending", true }, { "source", args.source.string() } });
+				return refused(ports, call, cmd::codes::failed, "the file did not open as a document (see the log)");
 			}
-			json::object out = document_json(documents, *opened);
-			out["opened"] = true;
-			return cmd::result::success(std::move(out));
+			return opened_result(ports, call, opened->id(), true);
 		}
 		if (!documents.find(args.parent)) {
-			return cmd::result::failure(cmd::codes::not_found, "`context.parent` is not an open document");
+			return refused(ports, call, cmd::codes::not_found, "`context.parent` is not an open document");
 		}
 		if (const std::optional<edt::document_id> linked = documents.find_link(args.parent, args.anchor)) {
-			json::object out = document_json(documents, *documents.find(*linked));
-			out["opened"] = false;
-			return cmd::result::success(std::move(out));
+			return opened_result(ports, call, *linked, false);
 		}
-		if (!ports->open_instance) {
-			return cmd::result::failure(cmd::codes::disabled, "no kind of document of this editor opens as an instance of another yet");
+		if (const std::string reason = lock_text(ports); !reason.empty()) {
+			return refused(ports, call, "locked", reason);
+		}
+		if (!ports.open_instance) {
+			return refused(ports, call, "not_openable", "no kind of document of this editor opens as an instance of another yet");
 		}
 		std::string why;
-		const std::optional<edt::document_id> link = ports->open_instance(args.parent, args.anchor, args.source, why);
-		edt::document* opened = link ? documents.find(*link) : nullptr;
-		if (!opened) {
-			return cmd::result::failure(cmd::codes::failed, why.empty() ? std::string{ "the file cannot be opened as an instance there" } : why);
+		const std::optional<edt::document_id> link = ports.open_instance(args.parent, args.anchor, args.source, why);
+		if (!link) {
+			return refused(ports, call, cmd::codes::failed, why.empty() ? std::string_view{ "the file cannot be opened as an instance there" } : std::string_view{ why });
 		}
-		json::object out = document_json(documents, *opened);
-		out["opened"] = true;
-		return cmd::result::success(std::move(out));
+		return opened_result(ports, call, *link, true);
 	}
 
-	cmd::result chain_command(const std::shared_ptr<edt::nested_edit_ports>& ports, const cmd::call& call)
+	cmd::result chain_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
 	{
-		edt::document_manager& documents = ports->documents;
+		const edt::nested_edit_ports& ports = *shared;
+		edt::document_manager& documents = ports.documents;
 		edt::document_id id = documents.active()->id();
 		if (const json::value* given = call.args.as_object().if_contains("document")) {
 			if (!given->is_int64() || given->as_int64() <= 0) {
-				return cmd::result::failure(cmd::codes::invalid_args, "`document` is the id of an open document");
+				return refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document");
 			}
 			id = static_cast<edt::document_id>(given->as_int64());
 		}
 		if (!documents.find(id)) {
-			return cmd::result::failure(cmd::codes::not_found, "`document` is not an open document");
+			return refused(ports, call, cmd::codes::not_found, "`document` is not an open document");
 		}
 		json::array links;
 		for (const edt::document_id link : documents.chain_of(id)) {
 			if (edt::document* document = documents.find(link)) {
-				links.push_back(document_json(documents, *document));
+				links.push_back(document_json(ports, call, *document));
 			}
 		}
 		return cmd::result::success(json::object{ { "links", std::move(links) } });
@@ -199,11 +256,13 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 
 	cmd::command_desc open;
 	open.id = "editor.open";
-	open.summary = "Open a file of the project as a document (as a double click in the asset browser does), or as an \"instance\" "
-		"link of an open document. Changes only which documents are open: nothing is written to disk";
+	open.summary = "Open a data file of the project (a .desc such as a material) as a document without making it the active one, or "
+		"as an \"instance\" link of an open document. Changes only which documents are open: nothing is written to disk. "
+		"A prefab, mesh, shader source, texture or picture opens a window of its own for a person, so it is refused as not_openable; "
+		"the window of the opened document may appear";
 	open.args_schema = json::parse(std::string(R"({"type":"object","properties":{"source":{"type":"string"},
 		"context":)") + k_link_schema + R"(},"required":["source"],"additionalProperties":false})");
-	open.result_schema = json::parse(std::string(R"({"type":"object","properties":{"opened":{"type":"boolean"},"pending":{"type":"boolean"},
+	open.result_schema = json::parse(std::string(R"({"type":"object","properties":{"opened":{"type":"boolean"},
 		"source":{"type":"string"},"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
 		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"}},"required":["opened"]})");
 	open.mutates = true;
@@ -224,4 +283,19 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 		registration added = commands.add(std::move(*desc));
 		if (added.active()) out.push_back(std::move(added));
 	}
+}
+
+edt::open_decision edt::decide_agent_open(const res::tag& source, std::string_view kind_id, bool exists, const std::string& lock_reason)
+{
+	if (!exists) {
+		return { open_status::not_found, "there is no such file in the project" };
+	}
+	if (!lock_reason.empty()) {
+		return { open_status::locked, lock_reason };
+	}
+	const bool data_kind = kind_id.empty() || kind_id == "material_desc" || kind_id == "shader_desc";
+	if (!source.relative().ends_with(".desc") || !data_kind) {
+		return { open_status::not_openable, "this file opens in a window of its own for a person; an agent opens data (.desc) documents only" };
+	}
+	return {};
 }

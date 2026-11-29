@@ -3,6 +3,7 @@
 #include "edt_desc_file_commands.h"
 #include "edt_document_creator.h"
 #include "edt_link_follower.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_texture_viewer_host.h"
 #include <snk/desc/desc_base.hpp>
 #include <snk/editor/edt_registration.h>
@@ -15,6 +16,7 @@
 #include <vector>
 
 namespace res { class resource_system; }
+namespace cmd { struct log_read_filter; }
 
 namespace edt
 {
@@ -59,6 +61,8 @@ namespace edt
 			std::function<std::optional<std::string>()> asset_index_wait;
 			// What the reference pickers choose from; null without a project.
 			std::function<const picker::catalog*()> asset_catalog;
+			// What an agent's answers pass (#935); may be null.
+			const cmd::log_read_filter* agent_filter = nullptr;
 		};
 
 		explicit asset_open_component(ports from);
@@ -75,6 +79,8 @@ namespace edt
 		// The kinds of the asset registry first, then any `.desc` as a data document. `quiet`: a problem or a link, not a double
 		// click: a file that is no data document is a log line, no window. False when nothing opens the file.
 		bool open(const res::tag& tag, bool quiet);
+		// `editor.open` of an agent: only a data document, without a window of the person's coming to the front.
+		open_outcome open_for_agent(const res::tag& tag);
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
 		desc_file_layout desc_layout();

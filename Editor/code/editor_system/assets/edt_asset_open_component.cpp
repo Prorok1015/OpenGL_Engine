@@ -60,10 +60,11 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	asset_hooks.open_picture = [this](const res::tag& tag) { m_texture_viewers->open_picture(tag); };
 	for (auto& kind : register_builtin_asset_kinds(m_ports.context.asset_kinds(), std::move(asset_hooks))) out.push_back(std::move(kind));
 	register_nested_edit_commands(m_ports.context.actions().commands(),
-		nested_edit_ports{ m_ports.context.documents(), [this](const res::tag& tag) {
-			const bool opened = open(tag, true);
-			return opened;
-		}, {} }, out);
+		nested_edit_ports{ .documents = m_ports.context.documents(),
+			.open_asset = [this](const res::tag& tag) { return open_for_agent(tag); },
+			.lock_reason = [this] { return m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{}; },
+			.log_filter = m_ports.agent_filter },
+		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.lock()) m_link_follower.tick();
 		return true;
@@ -86,6 +87,24 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 			return descs && resources ? open_level_claim(*resources, *descs, desc_layout(), tag) : std::string{};
 		}),
 		[this](const res::tag& tag) { m_ports.open_prefab(tag); });
+}
+
+edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
+{
+	const asset_kind_desc* kind = m_ports.context.asset_kinds().kind_for_open(tag.relative());
+	const std::string lock = m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{};
+	const open_decision decision = decide_agent_open(tag, kind ? kind->id : std::string_view{}, m_ports.resources.exists(tag), lock);
+	switch (decision.status) {
+	case open_status::not_found: return { open_outcome::code::not_found, decision.why };
+	case open_status::not_openable: return { open_outcome::code::not_openable, decision.why };
+	case open_status::locked: return { open_outcome::code::locked, decision.why };
+	case open_status::open_it: break;
+	}
+	m_data_documents->open(tag, true);
+	if (!m_ports.context.documents().find_by_source(tag)) {
+		return { open_outcome::code::failed, "the file did not open as a data document (see the log)" };
+	}
+	return { open_outcome::code::opened, {} };
 }
 
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
