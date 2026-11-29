@@ -9,6 +9,9 @@
 #include <snk/render/shader/rnd_shader_includes.h>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 #include <format>
 #include <string>
@@ -565,6 +568,33 @@ BOOST_AUTO_TEST_CASE(TheMaterialIncludeIsAFileUnderMemoryEngine)
 {
 	BOOST_TEST(material_params_source().view() == "memory://engine/snk_material_params.glsl");
 	BOOST_TEST(material_params_source().protocol() == "memory");
+}
+
+// The editor smoke's case (#1461 PR 1): the engine's own z prepass, through the real include resolver, with the phong block
+// (a material that declares nothing) and with a block that is no phong. Its phong_model_lib.frag includes the material
+// block after snk_common.glsl; the include's tag once asserted ("Path already has protocol!") right there.
+BOOST_AUTO_TEST_CASE(TheShippedPrepassLoadsWithThePhongBlockAndWithAnother)
+{
+	namespace fs = std::filesystem;
+	for (const auto& entry : fs::directory_iterator(fs::path{ SNK_CORE_RES_DIR } / "shaders")) {
+		if (!entry.is_regular_file()) {
+			continue;
+		}
+		std::ifstream in(entry.path(), std::ios::binary);
+		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		put("shaders/" + entry.path().filename().string(), text);
+	}
+	shader_config::constant_data cdata = program_of(env.tag_of("shaders/z_prepass.vert"), env.tag_of("shaders/z_prepass.frag"));
+
+	const auto phong = load(cdata);
+	BOOST_REQUIRE_MESSAGE(phong.ok(), phong.error);
+	BOOST_TEST(phong.headers[1].body.find("uniform MaterialParams") != std::string::npos);
+	BOOST_TEST(std::ranges::any_of(phong.sources[1], [](const res::tag& tag) { return tag == material_params_source(); }));
+
+	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
+	const auto other = load(cdata);
+	BOOST_REQUIRE_MESSAGE(other.ok(), other.error);
+	BOOST_TEST(other.headers[1].body.find("float glow;") != std::string::npos);
 }
 
 // What the editor's define scan expands (expand_includes, no program) leaves the include empty and reads no file.
