@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Pixel checks of an object's own material parameters (#1473): two in-process captures (capture/on_settled) of the same
-# layout, levels/glow_cards_plain.desc and levels/glow_cards.desc of the project tools/headless/card_glow (its own
-# project: the repository's resource trees are checked to save back byte for byte). Two cards draw one material
-# (res://base_material.desc); in glow_cards.desc a timeline preview (res://anim/glow_card.anim.desc, "material" tracks)
-# gives the left card its own albedo and emissive (blue), through material_params_override. The material itself is
-# never changed, so the right card must look the same in both shots.
+# Pixel checks of an object's own material parameters (#1473): two captures of the Scene view (viewport_capture over MCP,
+# tools/headless/card_glow_mcp.py) of the same layout, levels/glow_cards_plain.desc and levels/glow_cards.desc of the
+# project tools/headless/card_glow (its own project: the repository's resource trees are checked to save back byte for
+# byte). Two cards draw one material (res://materials/card_grey.mat.desc, albedo 0.5: the engine's white
+# base_material draws saturated white, where a blue tint would not show); in glow_cards.desc the left card's
+# timeline_player_desc plays res://anim/glow_card.anim.desc ("material" tracks) as a preview the driver turns on, and
+# gives it its own albedo and emissive (blue) through material_params_override. The material itself is never changed,
+# so the right card must look the same in both shots. The material has no specular map, so both cards of the plain shot
+# light alike (check d).
 #
 # Usage: check_card_glow.sh PLAIN_SHOT GLOW_SHOT
 #

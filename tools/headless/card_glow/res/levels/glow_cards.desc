@@ -65,16 +65,14 @@
                             "ind_begin": 0,
                             "ind_end": 6,
                             "material": {
-                                "guid": "f90d3c03-865c-4193-aa09-cb2f98315634",
-                                "path": "res://base_material.desc"
+                                "guid": "01857ed8-e490-439d-9163-b5ccee2c4161",
+                                "path": "res://materials/card_grey.mat.desc"
                             }
                         },
-                        "scn.timeline_player": {
-                            "__type": "scn.timeline_player",
-                            "__version": 1,
+                        "timeline_player": {
+                            "__type": "timeline_player_desc",
                             "clip": "res://anim/glow_card.anim.desc",
-                            "playing": true,
-                            "preview": true
+                            "playing": true
                         }
                     }
                 },
@@ -111,8 +109,8 @@
                             "ind_begin": 0,
                             "ind_end": 6,
                             "material": {
-                                "guid": "f90d3c03-865c-4193-aa09-cb2f98315634",
-                                "path": "res://base_material.desc"
+                                "guid": "01857ed8-e490-439d-9163-b5ccee2c4161",
+                                "path": "res://materials/card_grey.mat.desc"
                             }
                         }
                     }

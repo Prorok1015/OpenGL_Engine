@@ -65,8 +65,8 @@
                             "ind_begin": 0,
                             "ind_end": 6,
                             "material": {
-                                "guid": "f90d3c03-865c-4193-aa09-cb2f98315634",
-                                "path": "res://base_material.desc"
+                                "guid": "01857ed8-e490-439d-9163-b5ccee2c4161",
+                                "path": "res://materials/card_grey.mat.desc"
                             }
                         }
                     }
@@ -104,8 +104,8 @@
                             "ind_begin": 0,
                             "ind_end": 6,
                             "material": {
-                                "guid": "f90d3c03-865c-4193-aa09-cb2f98315634",
-                                "path": "res://base_material.desc"
+                                "guid": "01857ed8-e490-439d-9163-b5ccee2c4161",
+                                "path": "res://materials/card_grey.mat.desc"
                             }
                         }
                     }
