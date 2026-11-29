@@ -93,6 +93,9 @@ namespace res
 		// The last step of a two-file save: `target` gets `bytes`, then `staged` is removed only if it still holds them.
 		// Refused, writing nothing, when `staged` does not hold them first. Top root, write policy, no file_operations.
 		::res::file_operation commit_staged(const ::res::tag& staged, const ::res::tag& target, const std::vector<std::byte>& bytes);
+		// commit_staged for a `target` that must be new (#1505): created as create_sync creates, never over a file.
+		::res::file_operation commit_staged_new(const ::res::tag& staged, const ::res::tag& target,
+			const std::vector<std::byte>& bytes);
 		// Removes the top-root file of `tag` only if it holds exactly `bytes`, compared on the io thread right before.
 		::res::file_operation remove_if_same(const ::res::tag& tag, const std::vector<std::byte>& bytes);
 
@@ -110,6 +113,8 @@ namespace res
 		bool holds_exactly(const tag& tag, const fs::path& path, const std::vector<std::byte>& bytes, std::string& why) const;
 		// On the io thread: remove_on_io when the file still holds `bytes`; the error text, empty once removed.
 		std::string remove_if_same_on_io(const tag& tag, const fs::path& path, const std::vector<std::byte>& bytes);
+		::res::file_operation commit_staged_as(const ::res::tag& staged, const ::res::tag& target,
+			const std::vector<std::byte>& bytes, bool replace);
 		// The file a remove or rename may touch: inside the top root and under the write policy as a tag and as the file
 		// it resolves to. nullopt with `why` set otherwise.
 		std::optional<fs::path> writable_path(const tag& tag, std::string& why) const;

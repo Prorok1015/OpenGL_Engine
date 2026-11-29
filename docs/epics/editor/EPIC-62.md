@@ -400,6 +400,20 @@ overwriting files: it runs to its end»). Списка «больше не со�
 существующих целей проверки нет, всё как раньше. Путь агента не меняется: он отказывает в любом
 существующем файле (префаб — `plan_targets`, все цели с `.bin`/`.bin.new` — в задаче до записи).
 
+**Только создание там, где никто не видел файла (#1505).** `export_to_project` получает
+`create_only`: эти файлы создаются, а не перезаписываются (`create_sync`; пара геометрии —
+`rnd::write_new_geometry_files`: под тем же save lock отказ, если desc, `.bin` или `.bin.new` уже
+есть в любом слое; desc создаётся без замены, затем `.bin.new` коммитится без замены —
+`res::desc_binary::commit_pending_new`; появившийся `.bin` отказывает коммиту, новый desc забирается
+назад). Файл, появившийся после проверки, останавливает экспорт: «'<tag>' appeared after the check:
+nothing more was written», записанное раньше перечисляется. Агент передаёт все цели и `.bin`
+(`asset_exporter::files_of`). Диалог человека — цели, которых проверка не показала (без проверки —
+все), кроме целей только нижнего слоя (их копия в верхний слой пишется обычным store: `create_sync`
+отказал бы из-за нижнего файла). Показанные и разрешённые перезаписи — как раньше (`seen`).
+Без замены: Linux `renameat2(RENAME_NOREPLACE)`, macOS `renameatx_np(RENAME_EXCL)`, Windows
+`NtSetInformationFile` с `ReplaceIfExists = FALSE`; иначе `fstatat` + `renameat` с окном для другого
+процесса (`docs/abi/changes/1505.md`).
+
 ## 6. Вне эпика
 
 sRGB и сжатие текстур — #1371.

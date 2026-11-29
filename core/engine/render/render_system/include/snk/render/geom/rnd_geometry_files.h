@@ -39,6 +39,13 @@ namespace rnd
 	SNK_API std::string write_geometry_files(res::resource_system& system, const res::tag& file, const geometry_desc& geometry,
 		const geometry_file_options& options = {}, std::vector<res::tag>* left = nullptr);
 
+	// write_geometry_files for a pair that must be new (#1505), under the same save lock: refused, writing nothing, when
+	// the desc, its binary file or a staged file is in any layer; the desc is created without replacing, then the staged
+	// file is committed without replacing (res::desc_binary::commit_pending_new). A binary file that appears before the
+	// commit refuses it and the new desc is taken back (`left` as above when that fails). Empty when written.
+	SNK_API std::string write_new_geometry_files(res::resource_system& system, const res::tag& file,
+		const geometry_desc& geometry, const geometry_file_options& options = {}, std::vector<res::tag>* left = nullptr);
+
 	// The data of the geometry desc `desc` (the text of `file`) without the cache: arrays as they are, or the ranges of the
 	// binary file beside `file` with their hashes checked; bounds when the file has them. Empty when read into `out`.
 	SNK_API std::string read_geometry_file(res::resource_system& system, const res::tag& file, const boost::json::object& desc,

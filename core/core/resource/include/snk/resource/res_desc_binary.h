@@ -81,6 +81,10 @@ namespace res
 		// holds it. Throws like write_pending.
 		SNK_API file_operation commit_pending(resource_system& system, const save_lock& lock, const tag& desc,
 			const desc_binary_written& written);
+		// commit_pending for a binary file that must be new (#1505): the target is created without replacing (the
+		// resolver's create, a no-replace rename of its temp file), so one that is there refuses the commit.
+		SNK_API file_operation commit_pending_new(resource_system& system, const save_lock& lock, const tag& desc,
+			const desc_binary_written& written);
 
 		// The desc a save is about to replace, as read under that save's lock before the new one is written (#1093).
 		struct previous_desc

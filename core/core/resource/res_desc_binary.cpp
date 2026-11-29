@@ -94,8 +94,9 @@ namespace res::detail
 			return vfs != nullptr && vfs->writes_beside(anchor);
 		}
 
-		// Throws std::logic_error for a tag outside limit_writes_to.
-		static file_operation commit(resource_system& system, const tag& staged, const tag& target, const std::vector<std::byte>& bytes)
+		// Throws std::logic_error for a tag outside limit_writes_to. Without `replace`, a target there refuses it.
+		static file_operation commit(resource_system& system, const tag& staged, const tag& target,
+			const std::vector<std::byte>& bytes, bool replace = true)
 		{
 			system.check_writable(staged);
 			system.check_writable(target);
@@ -107,7 +108,7 @@ namespace res::detail
 			if (vfs == nullptr) {
 				return file_operation::failure(std::format("protocol '{}' cannot commit a staged file", staged.protocol()));
 			}
-			return vfs->commit_staged(staged, target, bytes);
+			return replace ? vfs->commit_staged(staged, target, bytes) : vfs->commit_staged_new(staged, target, bytes);
 		}
 
 		// Throws std::logic_error for a tag outside limit_writes_to.
@@ -438,19 +439,35 @@ res::desc_binary_written res::desc_binary::write_pending(resource_system& system
 	return out;
 }
 
+namespace
+{
+	res::file_operation commit_staged(res::resource_system& system, const res::desc_binary::save_lock& lock,
+		const res::tag& desc, const res::desc_binary_written& written, bool replace)
+	{
+		require_guard(lock, desc, replace ? "commit_pending" : "commit_pending_new");
+		const auto binary = res::desc_binary::binary_tag(desc);
+		const auto staged = res::desc_binary::staged_tag(desc);
+		if (!binary || !staged) {
+			return res::file_operation::failure(
+				std::format("'{}' is not named <name>.<ext>.desc: it has no binary file", desc.view()));
+		}
+		if (!written || written.file.empty()) {
+			return res::file_operation::failure(std::format("'{}': nothing was staged to commit", binary->view()));
+		}
+		return res::detail::desc_binary_access::commit(system, *staged, *binary, written.file, replace);
+	}
+}
+
 res::file_operation res::desc_binary::commit_pending(resource_system& system, const save_lock& lock, const tag& desc,
 	const desc_binary_written& written)
 {
-	require_guard(lock, desc, "commit_pending");
-	const auto binary = binary_tag(desc);
-	const auto staged = staged_tag(desc);
-	if (!binary || !staged) {
-		return file_operation::failure(std::format("'{}' is not named <name>.<ext>.desc: it has no binary file", desc.view()));
-	}
-	if (!written || written.file.empty()) {
-		return file_operation::failure(std::format("'{}': nothing was staged to commit", binary->view()));
-	}
-	return detail::desc_binary_access::commit(system, *staged, *binary, written.file);
+	return commit_staged(system, lock, desc, written, true);
+}
+
+res::file_operation res::desc_binary::commit_pending_new(resource_system& system, const save_lock& lock,
+	const tag& desc, const desc_binary_written& written)
+{
+	return commit_staged(system, lock, desc, written, false);
 }
 
 res::desc_binary::previous_desc res::desc_binary::read_previous_desc(resource_system& system, const save_lock& lock,

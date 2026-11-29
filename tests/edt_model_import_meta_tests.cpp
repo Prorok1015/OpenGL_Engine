@@ -21,6 +21,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 // The `.resource` of the prefab a model import writes (#1195): a new one with importer "model", the settings and a
@@ -893,6 +894,72 @@ BOOST_AUTO_TEST_CASE(AnIndexStillBeingBuilt_RefusesTheCopy)
 	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true, pending);
 	BOOST_CHECK(!plan.ok());
 	BOOST_CHECK_MESSAGE(plan.error.find("the asset index is still being built") != std::string::npos, plan.error);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #1505: what an export must make new (the agent's whole remap) is created, never written over: a file that appears
+// after the check stops the export and is left as it is.
+BOOST_FIXTURE_TEST_SUITE(EdtExportCreateOnlyTests, export_fixture)
+
+BOOST_AUTO_TEST_CASE(APlainTargetThatAppears_StopsTheExport_AndIsLeftAsItIs)
+{
+	const edt::import_result result = imported();
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	// After the texture, before the prefab: somebody writes the prefab.
+	const auto on_file = [this](int done, int) {
+		if (done == 1) dir.write("res/assets/rock/rock.prefab.desc", "made meanwhile");
+	};
+	std::vector<res::tag> written;
+	edt::export_progress progress;
+	BOOST_CHECK(!exporter.export_to_project(result, remap, &progress, nullptr, &written, true, on_file, res_root,
+		false, nullptr, false, {}, {}, &create_only));
+	const std::string named = "'res://assets/rock/rock.prefab.desc' appeared after the check: nothing more was written";
+	BOOST_CHECK_MESSAGE(progress.error.find(named) != std::string::npos, progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "rock.prefab.desc"), "made meanwhile");
+	// The prefab's new `.resource` went in before it and is taken back.
+	BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.prefab.desc.resource"));
+	BOOST_CHECK(fs::exists(res_root / "assets" / "rock" / "textures" / "albedo.png"));
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryBinaryFileOrDescThatAppears_StopsTheExport_AndIsLeftAsItIs)
+{
+	for (const char* appearing : { "rock.geom.bin", "rock.geom.desc" }) {
+		BOOST_TEST_CONTEXT(appearing) {
+			fs::remove_all(res_root / "assets");
+			edt::import_result result = imported();
+			const res::tag geometry = add_geometry(result);
+			// The texture first, then the geometry: the file appears between them.
+			std::erase(result.all_tags, geometry);
+			result.all_tags.insert(result.all_tags.begin() + 1, geometry);
+			const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+			const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+			const std::string relative = std::string("res/assets/rock/") + appearing;
+			const auto on_file = [&](int done, int) {
+				if (done == 1) dir.write(relative, "made meanwhile");
+			};
+			edt::export_progress progress;
+			BOOST_CHECK(!exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, on_file,
+				res_root, false, nullptr, false, {}, {}, &create_only));
+			const std::string named = std::format("'res://assets/rock/{}' appeared after the check", appearing);
+			BOOST_CHECK_MESSAGE(progress.error.find(named) != std::string::npos, progress.error);
+			BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / appearing), "made meanwhile");
+			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.geom.bin.new"));
+			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.prefab.desc"));
+			const char* other = std::string_view(appearing) == "rock.geom.bin" ? "rock.geom.desc" : "rock.geom.bin";
+			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / other));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(WithoutTheSet_AnExportWritesOverAsBefore)
+{
+	dir.write("res/assets/rock/textures/albedo.png", "older bytes");
+	const edt::import_result result = imported();
+	BOOST_REQUIRE(exporter.export_to_project(result, exporter.build_remap(result, "rock", "assets/rock"), nullptr,
+		nullptr, nullptr, true, {}, res_root));
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "textures" / "albedo.png"), "png bytes");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
