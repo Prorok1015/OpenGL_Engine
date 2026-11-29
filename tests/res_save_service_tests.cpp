@@ -466,8 +466,10 @@ BOOST_FIXTURE_TEST_CASE(TheFileSetAsideBefore_IsReplacedByTheNextOne_NotPiledUp,
 	BOOST_TEST(load("slot").status == res::load_status::corrupt);
 	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
 	change_byte(saves() / "slot.sav", res::k_save_header_bytes);
+	const std::string second_damaged = read_file(saves() / "slot.sav");
 	BOOST_TEST(load("slot").status == res::load_status::corrupt);
 	BOOST_TEST(names_in(saves()) == (names{ "slot.sav.corrupt" }), boost::test_tools::per_element());
+	BOOST_TEST(read_file(saves() / "slot.sav.corrupt") == second_damaged);
 }
 
 BOOST_FIXTURE_TEST_CASE(TheBackupCanBeTwoSavesOld_AndIsReadAsWhatItIs, save_fixture)
@@ -517,6 +519,127 @@ BOOST_FIXTURE_TEST_CASE(ASaveOfANewerBuild_IsNotReadNorReplacedByItsBackup, save
 	BOOST_TEST(loaded.set_aside == 0u);
 	BOOST_TEST(read_file(saves() / "slot.sav") == newer);
 	BOOST_TEST(names_in(saves()) == (names{ "slot.sav", "slot.sav.bak" }), boost::test_tools::per_element());
+
+	// An older build that saves does not overwrite it either: the write is refused and nothing changes.
+	const std::string backup = read_file(saves() / "slot.sav.bak");
+	const res::save_result refused = write_sealed("slot", "from the older build");
+	BOOST_TEST(refused.status == res::save_status::refused);
+	BOOST_TEST(!refused.error.empty());
+	BOOST_TEST(read_file(saves() / "slot.sav") == newer);
+	BOOST_TEST(read_file(saves() / "slot.sav.bak") == backup);
+	BOOST_TEST(names_in(saves()) == (names{ "slot.sav", "slot.sav.bak" }), boost::test_tools::per_element());
+	BOOST_TEST(load("slot").status == res::load_status::unsupported_version);
+}
+
+BOOST_FIXTURE_TEST_CASE(AnEnvelopeVersionOfZero_IsDamage_ItIsSetAsideAndTheBackupIsRead, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	std::string zero = read_file(saves() / "slot.sav");
+	zero[4] = 0;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << zero;
+
+	const res::load_result loaded = load("slot");
+	BOOST_TEST(loaded.status == res::load_status::ok_from_backup);
+	BOOST_TEST(text_of(loaded.bytes) == "first");
+	BOOST_TEST(loaded.set_aside == 1u);
+	BOOST_TEST(read_file(saves() / "slot.sav.corrupt") == zero);
+
+	// And it does not stop a write either: a file of version 0 is replaced, not kept.
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << zero;
+	BOOST_TEST(write_sealed("slot", "third").status == res::save_status::ok);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADamagedSlotFileAndABackupOfANewerBuild_IsNewer_AndTheDamagedOneIsSetAside, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	change_byte(saves() / "slot.sav", res::k_save_header_bytes);
+	std::string newer = read_file(saves() / "slot.sav.bak");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav.bak", std::ios::binary | std::ios::trunc) << newer;
+
+	const res::load_result loaded = load("slot");
+	BOOST_TEST(loaded.status == res::load_status::unsupported_version);
+	BOOST_TEST(loaded.set_aside == 1u);
+	BOOST_TEST(read_file(saves() / "slot.sav.bak") == newer);
+	BOOST_TEST(fs::exists(saves() / "slot.sav.corrupt"));
+}
+
+BOOST_FIXTURE_TEST_CASE(ALinkAtTheSlotFile_IsNotFollowed_WhenItIsRead, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	const fs::path outside = dir.path() / "outside.bin";
+	std::ofstream(outside, std::ios::binary) << read_file(saves() / "slot.sav");
+	fs::remove(saves() / "slot.sav");
+	std::error_code ec;
+	fs::create_symlink(outside, saves() / "slot.sav", ec);
+	if (ec) {
+		BOOST_TEST_MESSAGE("symlinks unavailable: " << ec.message());
+		return;
+	}
+
+	// The link would give "second": the backup is read, the link is left where it is.
+	const res::load_result with_backup = load("slot");
+	BOOST_TEST(with_backup.status == res::load_status::ok_from_backup);
+	BOOST_TEST(text_of(with_backup.bytes) == "first");
+	BOOST_TEST(with_backup.set_aside == 0u);
+	BOOST_TEST(fs::is_symlink(saves() / "slot.sav"));
+
+	fs::remove(saves() / "slot.sav.bak");
+	BOOST_TEST(load("slot").status == res::load_status::io_error);
+	fs::remove(saves() / "slot.sav");
+	fs::create_symlink(outside, saves() / "slot.sav.bak");
+	BOOST_TEST(load("slot").status == res::load_status::io_error);
+	BOOST_TEST(fs::is_symlink(saves() / "slot.sav.bak"));
+}
+
+BOOST_FIXTURE_TEST_CASE(AFileOverTheLimit_IsDamage_WithoutBeingRead, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	std::error_code ec;
+	fs::resize_file(saves() / "slot.sav", res::save_service::k_max_bytes + 1, ec);
+	if (ec) {
+		BOOST_TEST_MESSAGE("no room for a big file: " << ec.message());
+		return;
+	}
+	const res::load_result loaded = load("slot");
+	BOOST_TEST(loaded.status == res::load_status::ok_from_backup);
+	BOOST_TEST(text_of(loaded.bytes) == "first");
+	BOOST_TEST(loaded.set_aside == 1u);
+	BOOST_TEST(fs::file_size(saves() / "slot.sav.corrupt") == res::save_service::k_max_bytes + 1);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADamagedFileIsNotSetAside_WhenWhatIsAtItsNewNameIsNotAFile_AndNothingIsLost, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "only").status == res::save_status::ok);
+	change_byte(saves() / "slot.sav", res::k_save_header_bytes);
+	const std::string damaged = read_file(saves() / "slot.sav");
+	fs::create_directories(saves() / "slot.sav.corrupt");
+
+	const res::load_result loaded = load("slot");
+	BOOST_TEST(loaded.status == res::load_status::corrupt);
+	BOOST_TEST(loaded.set_aside == 0u);
+	BOOST_TEST(read_file(saves() / "slot.sav") == damaged);
+	BOOST_TEST(fs::is_directory(saves() / "slot.sav.corrupt"));
+}
+
+BOOST_FIXTURE_TEST_CASE(AnEnvelopedWriteIsCheckedBeforeItIsSealed, save_fixture)
+{
+	auto bad_name = service.write_enveloped("Slot", bytes_of("x"), 1);
+	pump();
+	BOOST_REQUIRE(bad_name.status() == ds::task_status::ready);
+	BOOST_TEST(bad_name.get().status == res::save_status::refused);
+
+	// The header counts in what waits to be written: 6 bytes and the header are over a limit of 10.
+	service.set_queue_limit_for_tests(10);
+	auto too_much = service.write_enveloped("slot", bytes_of("123456"), 1);
+	pump();
+	BOOST_REQUIRE(too_much.status() == ds::task_status::ready);
+	BOOST_TEST(too_much.get().status == res::save_status::busy);
+	BOOST_TEST(!fs::exists(saves()));
 }
 
 BOOST_FIXTURE_TEST_CASE(AFolderAtTheSlot_IsNotRead_AndNotMoved, save_fixture)

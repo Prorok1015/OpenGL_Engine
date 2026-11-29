@@ -12,7 +12,7 @@
 //
 // Layout, little-endian:
 //   magic            4 bytes "SNKS"
-//   envelope_version u32     1; a file of a higher one is `unsupported_version`, not damaged
+//   envelope_version u32     1; a file of a higher one is `unsupported_version`, not damaged; 0 is damage
 //   format_version   u32     the game's own version of the bytes inside (the game migrates by it)
 //   size             u64     the length of the game's bytes
 //   sha256           32 bytes of everything above and the game's bytes (this field left out)
@@ -35,6 +35,8 @@ namespace res {
 		// The size in the header is not what the file holds after the header.
 		bad_size,
 		bad_hash,
+		// The envelope's version is 0: no build wrote that, the byte is damaged.
+		bad_version,
 	};
 
 	struct opened_save {

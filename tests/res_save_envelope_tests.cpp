@@ -66,7 +66,7 @@ BOOST_AUTO_TEST_CASE(AFileCutShort_IsNeverASave)
 	BOOST_TEST(res::open_save(longer).status == res::envelope_status::bad_size);
 }
 
-BOOST_AUTO_TEST_CASE(AByteChangedAnywhere_IsNeverASave_ButTheEnvelopeVersion_IsTold)
+BOOST_AUTO_TEST_CASE(AByteChangedAnywhere_IsNeverASave_AndOnlyAHigherEnvelopeVersionIsANewerBuild)
 {
 	const std::vector<std::byte> file = res::seal_save(bytes_of(std::string(300, 'g')), 1);
 	for (std::size_t at = 0; at < file.size(); ++at) {
@@ -74,7 +74,10 @@ BOOST_AUTO_TEST_CASE(AByteChangedAnywhere_IsNeverASave_ButTheEnvelopeVersion_IsT
 		changed[at] ^= std::byte{ 0x01 };
 		BOOST_TEST_CONTEXT("changed at " << at) {
 			const res::envelope_status status = res::open_save(changed).status;
-			if (at >= 4 && at < 8) {
+			if (at == 4) {
+				// 1 with its low bit changed is 0: no build wrote that, it is damage and not "a newer build".
+				BOOST_TEST(status == res::envelope_status::bad_version);
+			} else if (at > 4 && at < 8) {
 				BOOST_TEST(status == res::envelope_status::unsupported_version);
 			} else {
 				BOOST_TEST(status != res::envelope_status::ok);
@@ -88,6 +91,43 @@ BOOST_AUTO_TEST_CASE(AFileThatIsNotASave_IsToldByItsMagic)
 	const std::vector<std::byte> zeros(200, std::byte{ 0 });
 	BOOST_TEST(res::open_save(zeros).status == res::envelope_status::bad_magic);
 	BOOST_TEST(res::open_save({}).status == res::envelope_status::too_short);
+}
+
+BOOST_AUTO_TEST_CASE(TheEnvelopeVersionZeroIsDamage_AndOnlyAHigherOneIsANewerBuild)
+{
+	std::vector<std::byte> file = res::seal_save(bytes_of("bytes"), 1);
+	file[4] = std::byte{ 0 };
+	BOOST_TEST(res::open_save(file).status == res::envelope_status::bad_version);
+	file[4] = std::byte{ 2 };
+	BOOST_TEST(res::open_save(file).status == res::envelope_status::unsupported_version);
+	file[4] = std::byte{ 0xFF };
+	file[7] = std::byte{ 0xFF };
+	BOOST_TEST(res::open_save(file).status == res::envelope_status::unsupported_version);
+}
+
+// The format on disk, byte for byte: a change of what the hash covers, of the order of the fields or of their width breaks
+// this test, and so it is a change of the format (a new envelope version), never a quiet one.
+BOOST_AUTO_TEST_CASE(TheFormatIsFixedByAKnownFile)
+{
+	const std::string expected =
+		"534e4b53"                                                          // magic SNKS
+		"01000000"                                                          // envelope version 1
+		"02000000"                                                          // the game's version 2
+		"0300000000000000"                                                  // size 3
+		"cd569f7c0900b6bd9ded8388781bebf44d352ec46c9611714ad2a62c73a95329"  // SHA-256 of the 20 bytes above and the payload
+		"616263";                                                           // "abc"
+	const std::vector<std::byte> file = res::seal_save(bytes_of("abc"), 2);
+	std::string hex;
+	for (const std::byte b : file) {
+		constexpr char digits[] = "0123456789abcdef";
+		hex += digits[std::to_integer<unsigned>(b) >> 4];
+		hex += digits[std::to_integer<unsigned>(b) & 0xF];
+	}
+	BOOST_TEST(hex == expected);
+	const res::opened_save opened = res::open_save(file);
+	BOOST_TEST(opened.status == res::envelope_status::ok);
+	BOOST_TEST(opened.format_version == 2u);
+	BOOST_TEST(text_of(opened.bytes) == "abc");
 }
 
 BOOST_AUTO_TEST_CASE(TheGamesVersionIsPartOfWhatTheHashCovers)

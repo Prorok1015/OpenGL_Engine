@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -56,6 +57,10 @@ namespace res {
 		// stays, and the damaged file is overwritten. A layer that knows the format (a header with a checksum, #1488)
 		// sets it. Called on the io thread; an exception is "not valid".
 		std::function<bool(std::span<const std::byte>)> is_valid;
+		// Not set: any file at the slot may be replaced. Set: a file it answers true for is never replaced, the write is
+		// `refused` and nothing changes (a save of a newer build, which an older one must not overwrite). Called on the io
+		// thread; an exception is "false".
+		std::function<bool(std::span<const std::byte>)> keep_untouched;
 	};
 
 	// Values are only added at the end.
@@ -169,6 +174,8 @@ namespace res {
 		void set_write_hook_for_tests(platform::beneath::write_hook hook);
 
 	private:
+		ds::task_handle<save_result> enqueue_write(std::string_view slot, std::vector<std::byte> bytes, std::optional<std::uint32_t> seal_with,
+			save_options options);
 		save_result write_now(const std::filesystem::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket,
 			std::span<const std::byte> bytes, const save_options& options);
 		load_result read_now(const std::filesystem::path& root, const std::string& slot);

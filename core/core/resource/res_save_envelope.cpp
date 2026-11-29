@@ -1,4 +1,5 @@
 #include <snk/resource/res_save_envelope.h>
+#include <snk/common/engine_assert.h>
 #include <snk/common/hash/sha256.h>
 #include <algorithm>
 #include <cstring>
@@ -56,9 +57,9 @@ std::vector<std::byte> res::seal_save(std::span<const std::byte> game_bytes, std
 	put_u32(file.data() + 8, format_version);
 	put_u64(file.data() + 12, game_bytes.size());
 	if (!game_bytes.empty()) std::memcpy(file.data() + k_save_header_bytes, game_bytes.data(), game_bytes.size());
-	if (const auto digest = hash_of(std::span<const std::byte>(file.data(), k_save_header_prefix_bytes), game_bytes)) {
-		std::copy(digest->begin(), digest->end(), file.begin() + k_save_header_prefix_bytes);
-	}
+	const auto digest = hash_of(std::span<const std::byte>(file.data(), k_save_header_prefix_bytes), game_bytes);
+	ASSERT_MSG(digest.has_value(), "seal_save: the SHA-256 of the save could not be made");
+	if (digest) std::copy(digest->begin(), digest->end(), file.begin() + k_save_header_prefix_bytes);
 	return file;
 }
 
@@ -70,8 +71,14 @@ res::opened_save res::open_save(std::span<const std::byte> file)
 		out.status = envelope_status::bad_magic;
 		return out;
 	}
-	if (get_u32(file.data() + 4) != k_save_envelope_version) {
+	// Only a higher version is "a newer build": 0 is a damaged byte, not a save to leave alone.
+	const std::uint32_t envelope_version = get_u32(file.data() + 4);
+	if (envelope_version > k_save_envelope_version) {
 		out.status = envelope_status::unsupported_version;
+		return out;
+	}
+	if (envelope_version < k_save_envelope_version) {
+		out.status = envelope_status::bad_version;
 		return out;
 	}
 	const std::uint64_t size = get_u64(file.data() + 12);
