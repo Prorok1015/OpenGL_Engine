@@ -1,4 +1,5 @@
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_material_groups.h>
 #include <snk/render/rnd_material_instance_cache.h>
@@ -395,6 +396,13 @@ rnd::skinning_manager* rnd::render_system::get_skinning_manager() const
 void rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
 {
 	m_material_compiler = std::move(mc);
+	m_material_params.phong = !m_material_compiler || dynamic_cast<const default_material_compiler*>(m_material_compiler.get()) != nullptr;
+	++m_material_params.generation;
+}
+
+const rnd::material_params_state& rnd::render_system::material_params() const
+{
+	return m_material_params;
 }
 
 rnd::material_compiler_interface* rnd::render_system::get_material_compiler() const

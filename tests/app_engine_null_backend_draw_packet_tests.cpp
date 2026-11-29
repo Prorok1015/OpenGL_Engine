@@ -3,6 +3,8 @@
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
@@ -11,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -255,6 +258,87 @@ BOOST_AUTO_TEST_CASE(AnObjectsOwnMaterialParameters_TravelWithItsDraw_InTheSameM
 	BOOST_TEST(plain_draws > 0u);
 	// No material was compiled for the object's own values: the draws name the instances they named before.
 	BOOST_TEST((materials_drawn() == before));
+}
+
+BOOST_AUTO_TEST_CASE(AMixMaterialsDraw_CarriesTheObjectsOwnParameters_InBothQueues, * boost::unit_test::enable_if<(SNK_HAS_ASSIMP != 0)>())
+{
+	load_bench_level();
+	std::set<transform_bytes> glowing;
+	storage.require<scn::context_manager>().level_set().for_each([&glowing](scn::world_context& w) {
+		auto& reg = w.state();
+		for (auto [ent, mat, trans] : reg.view<scn::material_desc_component, scn::world_transform>().each()) {
+			const auto desc = mat.mlt_desc.get();
+			if (!desc || !reg.all_of<scn::mesh_component>(ent)) {
+				continue;
+			}
+			desc->queue = scn::pass_queue::MIX;
+			scn::material_params_override own;
+			own.mask = 1u << rnd::object_param::albedo;
+			own.values[rnd::object_param::albedo] = glm::vec4{ 1.0f, 1.0f, 1.0f, 0.5f };
+			reg.emplace_or_replace<scn::material_params_override>(ent, own);
+			glowing.insert(bytes_of(trans.world));
+			break;
+		}
+	});
+	BOOST_REQUIRE(!glowing.empty());
+
+	std::size_t opaque = 0;
+	std::size_t transparent = 0;
+	run_probed(2, [&] {
+		for (const auto& packet : packets()) {
+			const auto count = [&](const std::pmr::vector<rnd::draw_call_t>& draws, std::size_t& seen) {
+				for (const auto& dc : draws) {
+					if (!glowing.contains(bytes_of(dc.transform))) {
+						continue;
+					}
+					const rnd::object_params* params = packet.params_of(dc);
+					BOOST_REQUIRE(params);
+					BOOST_TEST(params->values[rnd::object_param::albedo].w == 0.5f);
+					++seen;
+				}
+			};
+			count(packet.opaque_draws, opaque);
+			count(packet.transparent_draws, transparent);
+		}
+	});
+	BOOST_TEST(opaque > 0u);
+	BOOST_TEST(transparent > 0u);
+}
+
+namespace {
+	// A module's compiler: it makes the same materials, but the engine cannot tell that its shaders read ObjectData.
+	struct module_compiler : rnd::material_compiler_interface
+	{
+		rnd::shader_config compile(const rnd::material_desc& mat, const rnd::material_compile_context& ctx) override
+		{
+			return engine.compile(mat, ctx);
+		}
+		rnd::default_material_compiler engine;
+	};
+}
+
+BOOST_AUTO_TEST_CASE(AWorld_SeesTheCompilerOfTheRenderSystem_ThroughItsMaterialParams, * boost::unit_test::enable_if<(SNK_HAS_ASSIMP != 0)>())
+{
+	load_bench_level();
+	auto& render = storage.require<rnd::render_system>();
+	const auto check = [&](bool phong) {
+		std::size_t worlds = 0;
+		storage.require<scn::context_manager>().level_set().for_each([&](scn::world_context& w) {
+			const auto* layout = w.state().ctx().find<scn::material_params_layout>();
+			BOOST_REQUIRE(layout);
+			BOOST_REQUIRE(layout->state);
+			BOOST_TEST(layout->state->phong == phong);
+			++worlds;
+		});
+		BOOST_TEST(worlds > 0u);
+	};
+	check(true);
+	const std::uint64_t before = render.material_params().generation;
+	render.set_material_compiler(std::make_shared<module_compiler>());
+	check(false);
+	BOOST_TEST(render.material_params().generation > before);
+	render.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
+	check(true);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

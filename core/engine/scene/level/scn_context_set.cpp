@@ -1,5 +1,6 @@
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/scn_material_params_override.h>
 #include "scn_level_switch_slot.h"
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_geometry_holds.h>
@@ -251,6 +252,7 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 			{ &m_layer->catalog(), &m_layer->resources(), &m_layer->descs(), m_layer->timeline_problems_counter() });
 	}
 	scn::spatial_world::attach(w.state());
+	w.state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params });
 	m_channel.attach(id, w.get_name(), w.state());
 	w.state().ctx().insert_or_assign(detail::level_switch_port{ this });
 	bind_events(w).set_mode(m_mode == ecs::run_mode::edit ? ecs::bus_mode::discard : ecs::bus_mode::queue);
@@ -408,4 +410,12 @@ void scn::context_set::clear()
 	m_contexts.clear();
 	m_context_ids.clear();
 	m_channel.clear();
+}
+
+void scn::context_set::set_material_params(const rnd::material_params_state* state)
+{
+	m_material_params = state;
+	for (auto& [id, context] : m_contexts) {
+		context->state().ctx().insert_or_assign(scn::material_params_layout{ state });
+	}
 }

@@ -45,6 +45,9 @@ namespace scn
 		// A JSON pointer into the timeline file: "/tracks/2/path".
 		std::string pointer;
 		std::string reason;
+		// Appended (#1473): the track stays on, it only does nothing the object shows (a material parameter its material
+		// does not draw with).
+		bool warning = false;
 	};
 
 	// The bound state of one timeline. The engine keeps it behind a pointer: its layout is not part of the module ABI.

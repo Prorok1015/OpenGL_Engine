@@ -6,6 +6,7 @@
 #include <snk/scene/level/scn_set_channel.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_event_subscriptions.h>
+#include <snk/render/rnd_material_params_state.h>
 #include <snk/ecs/ecs_bus.hpp>
 #include <snk/ecs/ecs_fixed_stepper.hpp>
 #include <snk/ecs/ecs_invoker.hpp>
@@ -64,6 +65,8 @@ namespace scn
 		// the first context: a context takes the layer's meta context when it is created.
 		scene_layer* layer() const { return m_layer; }
 		void set_layer(scene_layer* layer) { m_layer = layer; }
+		// The render system's material parameters (#1473): every world of the set gets it in its ctx, those made later too.
+		void set_material_params(const rnd::material_params_state* state);
 
 		// The tasks a game module started for this set (gs::module_context::run on the main thread while the set is
 		// current(), and the tasks those start in turn for the layer). Each is a task of the layer as well; stopping the
@@ -322,5 +325,6 @@ namespace scn
 		uint32_t m_next_desc_index = 0;
 		event_subscriptions* m_subscriptions = nullptr;
 		std::unique_ptr<detail::level_switch_slot> m_level_switch;
+		const rnd::material_params_state* m_material_params = nullptr;
 	};
 }

@@ -1061,7 +1061,7 @@ std::vector<scn::timeline_player_problem> scn::timeline_player_problems(const en
 		}
 		if (runtime.bound) {
 			for (const timeline_bind_error& error : bind_errors(*runtime.bound)) {
-				out.push_back({ entity, player.clip, error.pointer, error.reason });
+				out.push_back({ entity, player.clip, error.pointer, error.reason, error.warning });
 			}
 		}
 	}
@@ -1163,8 +1163,9 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 
 	const timeline_bind_context ctx = tween_context(reg, *world, entity, timeline);
 	auto bound = bind_timeline(ctx);
-	if (const auto errors = bind_errors(*bound); !errors.empty()) {
-		return refuse(error, std::format("'{}' of '{}': {}", path, component, errors.front().reason));
+	const auto errors = bind_errors(*bound);
+	if (const auto refused = std::ranges::find_if(errors, [](const timeline_bind_error& one) { return !one.warning; }); refused != errors.end()) {
+		return refuse(error, std::format("'{}' of '{}': {}", path, component, refused->reason));
 	}
 	std::array<float, 4> now{};
 	const std::size_t stride = stride_of(timeline->tracks.front().type);

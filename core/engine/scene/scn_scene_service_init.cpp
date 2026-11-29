@@ -70,6 +70,7 @@ void scn::scene_init(ds::app_data_storage &store) {
 
   auto& render_system = store.require<rnd::render_system>();
   render_system.set_skinning_manager(&store.require<rnd::skinning_manager>());
+  contexts.set_material_params(&render_system.material_params());
 }
 
 void scn::stop_scene_loads(ds::app_data_storage &store) {

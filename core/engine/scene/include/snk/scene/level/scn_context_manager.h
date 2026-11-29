@@ -183,6 +183,8 @@ namespace scn
 		// The runtime types of the base (the engine's components, scene_init); every layer's catalog lies over it.
 		scn::component_catalog& catalog() { return m_catalog; }
 		const scn::component_catalog& catalog() const { return m_catalog; }
+		// The render system's material parameters (#1473), handed to every set and its worlds, made now or later.
+		void set_material_params(const rnd::material_params_state* state);
 
 		// Empties the pool `id` in every world of every set of `layer` (a component without a C++ type of that layer
 		// goes, #606). Sets of other layers keep theirs: a sibling layer registers the name on its own.
@@ -279,5 +281,6 @@ namespace scn
 		std::function<void(scn::context_set&)> m_on_level_switched;
 		std::shared_ptr<const bool> m_alive = std::make_shared<const bool>(true);
 		std::uint64_t m_game_layer_generation = 0;
+		const rnd::material_params_state* m_material_params = nullptr;
 	};
 }

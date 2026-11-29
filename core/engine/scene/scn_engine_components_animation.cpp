@@ -152,7 +152,7 @@ void scn::detail::register_animation_components(component_catalog& catalog)
 	add_engine_component<component_tracker>(catalog, "scn.component_tracker");
 	add_engine_derived<animated_trs>(catalog, "scn.animated_trs");
 	add_engine_component<timeline_player>(catalog, "scn.timeline_player");
-	add_engine_derived<material_params_override>(catalog, "scn.material_params_override");
+	add_engine_derived<material_params_override>(catalog, material_params_override_name);
 }
 
 std::optional<scn::material_param_slot> scn::material_param_of(std::string_view path)

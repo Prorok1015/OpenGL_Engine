@@ -12,7 +12,6 @@
 #include <snk/render/rnd_light_data.hpp>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
-#include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
@@ -43,10 +42,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
     static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
         "an object's material parameters are the slots of rnd::object_data");
-    // An object's own parameters are drawn by the engine's shaders over phong_params: a module's compiler may make
-    // materials whose shaders read neither, and a track that would write them is refused at its bind (EPIC-83 section 7).
-    const bool phong_params = !context.material_compiler
-        || dynamic_cast<const rnd::default_material_compiler*>(context.material_compiler) != nullptr;
 
     // Markers over objects (WORLD_MESSAGING 3): resolved here, after every update of the frame, from the
     // current transforms and cameras, so a marker never lags behind its target.
@@ -55,7 +50,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         auto& reg = w.state();
-        reg.ctx().insert_or_assign(scn::material_params_layout{ phong_params });
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
@@ -116,7 +110,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             // once. Their material is an id of the material instance cache.
             packet.geometries.reserve(mesh_count);
             packet.skins.reserve(skinned_mesh_estimate);
-            packet.params.reserve(reg.view<scn::material_params_override>().size());
+            const auto own_params = reg.view<scn::material_params_override>();
+            packet.params.reserve(own_params.size());
             std::pmr::unordered_map<res::tag, uint32_t> geometry_ids(ds::frame_allocator());
             std::pmr::unordered_map<res::tag, uint32_t> skin_ids(ds::frame_allocator());
             geometry_ids.reserve(mesh_count);
@@ -158,7 +153,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     dc.ind_begin = static_cast<uint32_t>(mesh.mesh.ind_begin);
                     dc.transform = m_trans.world;
                 }
-                if (const auto* own = reg.try_get<scn::material_params_override>(m_ent); own && own->mask != 0) {
+                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
                     rnd::object_params params;
                     params.mask = own->mask;
                     std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));

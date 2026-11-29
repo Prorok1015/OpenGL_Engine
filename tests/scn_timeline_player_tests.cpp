@@ -10,6 +10,7 @@
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -425,6 +426,30 @@ BOOST_AUTO_TEST_CASE(TwoPlayersOnOneField_TheLaterNodePathWins_WhateverTheOrderT
 	step(0.25f);
 	// [1] plays before [1, 2]: the child's own player writes last.
 	BOOST_TEST(reg.get<gauge>(child).value == 2.5f);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialTrackInAWorldOfAModulesCompiler_IsAProblemOnItsFirstFrame)
+{
+	// #1473: the world points at the render system's state from its creation, so the first bind already sees it.
+	rnd::material_params_state compiler;
+	compiler.phong = false;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ &compiler });
+	put("glow.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": [], "component": "material", "path": "/uniforms/emissive", "type": "color", "times": [0.0], "values": [1.0, 1.0, 1.0, 1.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("glow.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	reg.emplace<scn::material_desc_component>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("glow.anim.desc")));
+
+	for (int i = 0; i < 20 && scn::timeline_player_problems(reg).empty(); ++i) {
+		step(0.01f);
+		pump();
+	}
+	const auto problems = scn::timeline_player_problems(reg);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].pointer == "/tracks/0/component");
+	BOOST_TEST(!problems[0].warning);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(card));
 }
 
 BOOST_AUTO_TEST_CASE(AClipThatDoesNotLoad_AndATrackSwitchedOff_AreTheProblemsOfThePlayer)

@@ -5,6 +5,7 @@
 #include <snk/resource/res_diagnostics.h>
 #include <snk/scene/adapters/scn_worldwrap_adapter.h>
 #include <snk/scene/scn_scene_layer.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/ecs/ecs_channel.hpp>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <cmath>
@@ -174,6 +175,23 @@ BOOST_AUTO_TEST_CASE(Load_BuildsTheLevelFromADescTag)
 	BOOST_TEST(lvl.size() == 2u);
 	BOOST_TEST(lvl.tag() == tag);
 	BOOST_TEST(has_named(lvl.get("w0").state(), "c1"));
+}
+
+BOOST_AUTO_TEST_CASE(EveryWorld_PointsAtTheMaterialParamsOfTheRenderSystem_FromItsCreation)
+{
+	// #1473: the binding of a timeline reads them on its first frame, before anything is drawn.
+	BOOST_REQUIRE(mgr.load_level(put("lv.desc", LEVEL_V1)));
+	rnd::material_params_state state;
+	mgr.set_material_params(&state);
+	const auto* before = mgr.level_set().get("w0").state().ctx().find<scn::material_params_layout>();
+	BOOST_REQUIRE(before);
+	BOOST_TEST(before->state == &state);
+
+	BOOST_REQUIRE(mgr.load_level(put("lv3.desc", LEVEL_V3_DIFFERENT_WORLDS)));
+	const auto* made = mgr.level_set().get("only").state().ctx().find<scn::material_params_layout>();
+	BOOST_REQUIRE(made);
+	BOOST_TEST(made->state == &state);
+	mgr.set_material_params(nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(Load_MissingLevelReturnsFalseAndKeepsCurrentLevel)

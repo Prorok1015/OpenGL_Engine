@@ -196,6 +196,8 @@ namespace scn
 		res::tag clip{};
 		std::string pointer{};
 		std::string reason{};
+		// Appended (#1473): timeline_bind_error::warning.
+		bool warning = false;
 	};
 	// The counter that tells a reader when to ask again is the layer's (scene_layer::timeline_problems_generation): it grows
 	// whenever a player of the layer's worlds gets, loses or changes a problem, or changes its clip.

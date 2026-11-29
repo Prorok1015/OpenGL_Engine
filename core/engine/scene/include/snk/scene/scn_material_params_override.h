@@ -4,6 +4,7 @@
 #include <string_view>
 #include <glm/vec4.hpp>
 #include <snk/common/snk_api.h>
+#include <snk/render/rnd_material_params_state.h>
 #include <snk/scene/scn_timeline_desc.h>
 
 namespace scn
@@ -21,6 +22,7 @@ namespace scn
 	};
 
 	inline constexpr std::string_view material_pseudo_component = "material";
+	inline constexpr std::string_view material_params_override_name = "scn.material_params_override";
 
 	// The slot of a "material" track's path and the value type it takes.
 	struct material_param_slot
@@ -33,11 +35,13 @@ namespace scn
 	// (float): the keys of material_desc's fixed parameters. nullopt for any other path.
 	SNK_API std::optional<material_param_slot> material_param_of(std::string_view path);
 
-	// Whether the material parameters of the world's draws are the engine's phong_params, the only layout an object's
-	// parameters are drawn with in v1: false when a module's material compiler makes the materials. Set by the render
-	// extractor every frame; a world without it has the engine's compiler.
+	// In a world's ctx from its creation (context_set): the render system's material_params_state, which
+	// set_material_compiler changes. An object's own parameters are drawn only over phong_params in v1, so a "material"
+	// track of a world whose materials a module's compiler makes is a bind error, and a change of the compiler binds the
+	// timelines again. Per compiler, not per shader: a module compiler that keeps the engine's shaders is refused too
+	// (a per-shader check comes with #1461). A world without it has the engine's compiler.
 	struct material_params_layout
 	{
-		bool phong = true;
+		const rnd::material_params_state* state = nullptr;
 	};
 }
