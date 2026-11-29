@@ -29,6 +29,14 @@ namespace dll_game {
 	inline constexpr std::string_view animate_system_name = "dll::animate";
 	// After the delivery point: a model whose clip without loop ended (scn::animation_finished) plays idle again.
 	inline constexpr std::string_view back_to_idle_system_name = "dll::back_to_idle";
+	// After the delivery point: counts what the module heard of the engine's timeline players (#1472 PR 3a) into a
+	// dll_timeline_heard of the world.
+	inline constexpr std::string_view timeline_heard_system_name = "dll::timeline_heard";
+	struct dll_timeline_heard {
+		int events = 0;
+		int finished = 0;
+		bool data_seen = false;
+	};
 	inline constexpr std::string_view component_name = "dll.component";
 	// A component without a C++ type (#606), registered from this schema through module_context::register_component.
 	inline constexpr std::string_view schema_component_name = "dll.schema_health";

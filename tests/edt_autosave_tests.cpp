@@ -22,6 +22,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
@@ -646,6 +647,43 @@ BOOST_AUTO_TEST_CASE(APlayedNodesPose_IsNeitherAutosavedNorSaved_ButAMovedNodeBe
 	BOOST_TEST(read_file(content / "levels" / "a.desc") == autosaved);
 
 	reg.view<scn::animation_controller_component>().each([](scn::animation_controller_component& controller) { controller.playing = false; });
+	edit_level();
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(state.world_descs[0].get_root().children[1].position.y == 7.f);
+}
+
+// A node a timeline's transform track writes (#1472 PR 3a: it carries animated_trs while the timeline plays or previews) is
+// saved as authored; once the preview stops (animated_trs taken off) its live transform is level data again.
+BOOST_AUTO_TEST_CASE(ANodeATimelineAnimates_IsSavedAsAuthored_UntilItsAnimatedTrsGoes)
+{
+	const res::tag tag = put("lv.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+			{"__id":"00000000000000a2","name":"Crate","components":{"stat":{"__type":"stat_desc","hp":3}}},
+			{"__id":"00000000000000a3","name":"Card","components":{"stat":{"__type":"stat_desc","hp":4}}}]}]})");
+	state.editor_tag = tag;
+	auto handle = rs->require_sync<scn::level_desc>(tag);
+	BOOST_REQUIRE(level_ctrl.finish_level_load(handle));
+	BOOST_REQUIRE(state.has_active_world());
+	save_level();
+
+	entt::registry& reg = mgr->level_set().get("w0").state();
+	entt::entity card = entt::null;
+	reg.view<scn::node_id_component, scn::local_transform>().each([&](entt::entity entity, const scn::node_id_component& id, scn::local_transform& lt) {
+		if (id.path == std::vector<std::uint64_t>{ 0xa2 }) {
+			lt.local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f });
+		} else if (id.path == std::vector<std::uint64_t>{ 0xa3 }) {
+			lt.local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 7.f, 0.f });
+			reg.emplace<scn::animated_trs>(entity);
+			card = entity;
+		}
+	});
+	BOOST_REQUIRE(card != entt::null);
+	edit_level();
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(state.world_descs[0].get_root().children[0].position.x == 5.f);
+	BOOST_TEST(state.world_descs[0].get_root().children[1].position.y == 0.f);
+
+	reg.remove<scn::animated_trs>(card);
 	edit_level();
 	BOOST_REQUIRE(state.save().saved);
 	BOOST_TEST(state.world_descs[0].get_root().children[1].position.y == 7.f);

@@ -24,6 +24,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_schema_components.h>
+#include <snk/scene/scn_timeline_player.h>
 
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -193,6 +194,20 @@ void dll_back_to_idle(entt::registry& reg, const ecs::event_reader<scn::animatio
 	}
 }
 
+void dll_timeline_heard(entt::registry& reg, const ecs::event_reader<scn::timeline_event>& events,
+	const ecs::event_reader<scn::timeline_finished>& finished)
+{
+	if (events.events().empty() && finished.events().empty()) return;
+	auto heard = reg.view<dll_game::dll_timeline_heard>();
+	if (heard.empty()) reg.emplace<dll_game::dll_timeline_heard>(reg.create());
+	auto& counts = reg.get<dll_game::dll_timeline_heard>(reg.view<dll_game::dll_timeline_heard>().front());
+	for (const auto& e : events.events()) {
+		++counts.events;
+		if (const auto* data = e.payload.data.if_object(); data && data->contains("loud")) counts.data_seen = true;
+	}
+	counts.finished += static_cast<int>(finished.events().size());
+}
+
 // One call to spawn a segment, one to remove one: no hand-made entities, no cleanup of the systems' queues.
 struct dll_snake : ecs::system_interface
 {
@@ -298,6 +313,8 @@ private:
 		layer.systems().register_system<&dll_move>(std::string{ dll_game::system_name });
 		layer.systems().register_system<&dll_animate>(std::string{ dll_game::animate_system_name });
 		layer.systems().register_system<&dll_back_to_idle>(std::string{ dll_game::back_to_idle_system_name },
+			{ .phase = ecs::phase::post_update });
+		layer.systems().register_system<&dll_timeline_heard>(std::string{ dll_game::timeline_heard_system_name },
 			{ .phase = ecs::phase::post_update });
 		layer.systems().register_system<&dll_keeper::run, dll_keeper>(std::string{ dll_game::keeper_system_name }, {});
 		layer.systems().register_system<&dll_snake::run, dll_snake>(std::string{ dll_game::snake_system_name }, {});

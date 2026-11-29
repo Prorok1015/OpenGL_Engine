@@ -29,6 +29,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_schema_components.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <entt/entt.hpp>
 #include <algorithm>
 #include <chrono>
@@ -311,6 +312,38 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_end_of_a_clip_and_plays_idle_again)
 	BOOST_TEST(controller.playing);
 	BOOST_TEST(controller.loop);
 	BOOST_TEST(controller.current_time == 0.0f);
+}
+
+// #1472 PR 3a: the module hears a timeline's marker events and its end through the world bus, like animation_finished.
+BOOST_AUTO_TEST_CASE(module_code_hears_the_events_and_the_end_of_a_timeline)
+{
+	scn::init_timeline_system(sf);
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(contexts().load_level(put("timeline_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
+		{"__type":"world_desc","name":"w0","systems":["scn::timeline","dll::timeline_heard"]}]})")));
+	pump();
+	auto* world = contexts().level_set().find("w0");
+	BOOST_REQUIRE(world != nullptr);
+	contexts().level_set().set_mode(ecs::run_mode::play);
+	auto& reg = world->state();
+
+	const res::tag clip = put("dll_card.anim.desc", R"({"__type":"timeline_desc","duration":0.5,
+		"events":[{"time":0.0,"name":"start"},{"time":0.25,"name":"half","data":{"loud":true}}]})");
+	const entt::entity card = reg.create();
+	BOOST_REQUIRE(scn::play_timeline(reg, card, clip));
+
+	// The clip loads on the layer's resources in the first frames; 0.2 s a frame stays under max_frame_dt (0.25 s).
+	for (int i = 0; i < 20 && reg.get<scn::timeline_player>(card).playing; ++i) {
+		contexts().update(std::chrono::duration<float>(0.2f));
+		pump();
+	}
+	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
+	auto heard = reg.view<dll_game::dll_timeline_heard>();
+	BOOST_REQUIRE(!heard.empty());
+	const auto& counts = reg.get<dll_game::dll_timeline_heard>(heard.front());
+	BOOST_TEST(counts.events == 2);
+	BOOST_TEST(counts.finished == 1);
+	BOOST_TEST(counts.data_seen);
 }
 
 // #606: a component the library describes by a schema alone lives in the worlds as a blob of the engine's code, and

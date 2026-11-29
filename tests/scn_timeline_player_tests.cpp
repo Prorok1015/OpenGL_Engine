@@ -1,0 +1,384 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+#include <snk/desc/desc_describe_ops.h>
+#include <snk/ecs/ecs_system.h>
+#include <snk/ecs/ecs_system_plan.hpp>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <boost/json.hpp>
+#include <entt/entt.hpp>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The player of a timeline (#1472 PR 3a, EPIC-83 section 9): time and wrap, the events and when they fire, Edit and its
+// preview, copies, the order of the players, the problems a player reports and the order of its systems.
+
+namespace player_test
+{
+	struct gauge
+	{
+		float value = 0.0f;
+	};
+	BOOST_DESCRIBE_STRUCT(gauge, (), (value))
+}
+
+namespace
+{
+	namespace json = boost::json;
+	using player_test::gauge;
+
+	scn::timeline_desc markers(float duration, scn::timeline_wrap wrap, std::vector<float> times)
+	{
+		scn::timeline_desc timeline;
+		timeline.duration = duration;
+		timeline.wrap = wrap;
+		for (const float time : times) {
+			scn::timeline_marker marker;
+			marker.time = time;
+			marker.name = std::to_string(time);
+			timeline.events.push_back(marker);
+		}
+		return timeline;
+	}
+
+	std::vector<std::size_t> fired(const scn::timeline_crossings& crossings)
+	{
+		std::vector<std::size_t> out;
+		for (const auto& crossing : crossings.crossed) {
+			out.push_back(crossing.marker);
+		}
+		return out;
+	}
+
+	constexpr std::string_view k_gauge_clip = R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "WRAP",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [0.0, 10.0] } ],
+		"events": [ { "time": 0.0, "name": "start" }, { "time": 0.5, "name": "half", "data": { "loud": true } }, { "time": 1.0, "name": "end" } ] })";
+
+	std::string clip_text(std::string_view wrap)
+	{
+		std::string text{ k_gauge_clip };
+		text.replace(text.find("WRAP"), 4, wrap);
+		return text;
+	}
+
+	struct player_fixture : test_util::scene_env
+	{
+		player_fixture()
+		{
+			scn::register_engine_components(catalog);
+			catalog.add<gauge>("ptest.gauge", desc::bind_described<gauge>("ptest.gauge", 1, desc::schema_kind::component));
+			once = put("once.anim.desc", clip_text("once"));
+			loop = put("loop.anim.desc", clip_text("loop"));
+			ping_pong = put("ping_pong.anim.desc", clip_text("ping_pong"));
+			// The cache lets go of a block nobody holds: the clips stay loaded for the whole test.
+			held = { require_loaded<scn::timeline_desc>(once), require_loaded<scn::timeline_desc>(loop),
+				require_loaded<scn::timeline_desc>(ping_pong) };
+			prepare(reg);
+		}
+
+		void prepare(entt::registry& world)
+		{
+			scn::node_index::get(world);
+			scn::attach_timeline_services(world, { &catalog, rs.get(), descs.get() });
+		}
+
+		entt::entity node(entt::registry& world, std::vector<std::uint64_t> path)
+		{
+			const entt::entity entity = world.create();
+			world.emplace<scn::node_id_component>(entity, scn::node_id_component{ std::move(path) });
+			world.emplace<gauge>(entity);
+			return entity;
+		}
+
+		scn::timeline_frame_output step(float dt, bool editing = false, float unscaled_dt = -1.0f)
+		{
+			return step(reg, dt, editing, unscaled_dt);
+		}
+
+		scn::timeline_frame_output step(entt::registry& world, float dt, bool editing = false, float unscaled_dt = -1.0f)
+		{
+			scn::timeline_frame frame;
+			frame.dt = dt;
+			frame.unscaled_dt = unscaled_dt < 0.0f ? dt : unscaled_dt;
+			frame.editing = editing;
+			scn::timeline_frame_output out;
+			scn::update_timeline_players(world, frame, out);
+			return out;
+		}
+
+		scn::component_catalog catalog;
+		entt::registry reg;
+		res::tag once;
+		res::tag loop;
+		res::tag ping_pong;
+		std::vector<res::res_handle<scn::timeline_desc>> held;
+	};
+
+	std::vector<std::string> names_of(const scn::timeline_frame_output& out)
+	{
+		std::vector<std::string> names;
+		for (const auto& event : out.events) {
+			names.push_back(event.name);
+		}
+		return names;
+	}
+}
+
+BOOST_AUTO_TEST_SUITE(ScnTimelineMarkers)
+
+BOOST_AUTO_TEST_CASE(AMarkerFires_WhenTheTimeCrossesItForward_TheStartOnlyOnTheFirstStep)
+{
+	const scn::timeline_desc timeline = markers(1.0f, scn::timeline_wrap::once, { 0.0f, 0.5f, 1.0f });
+	BOOST_TEST((fired(scn::crossed_markers(timeline, 0.0, 0.25, true)) == std::vector<std::size_t>{ 0 }));
+	BOOST_TEST(fired(scn::crossed_markers(timeline, 0.0, 0.25, false)).empty());
+	BOOST_TEST((fired(scn::crossed_markers(timeline, 0.25, 0.5, false)) == std::vector<std::size_t>{ 1 }));
+	BOOST_TEST(fired(scn::crossed_markers(timeline, 0.5, 0.75, false)).empty());
+	// Once clamps: the end fires once and nothing past it.
+	BOOST_TEST((fired(scn::crossed_markers(timeline, 0.75, 3.0, false)) == std::vector<std::size_t>{ 2 }));
+}
+
+BOOST_AUTO_TEST_CASE(AtTheJointOfALoop_TheEndAndTheStartFireOnceEach_InOrder)
+{
+	const scn::timeline_desc timeline = markers(1.0f, scn::timeline_wrap::loop, { 0.0f, 1.0f });
+	const scn::timeline_crossings crossings = scn::crossed_markers(timeline, 0.75, 1.25, false);
+	BOOST_TEST((fired(crossings) == std::vector<std::size_t>{ 1, 0 }));
+	BOOST_TEST(crossings.crossed[0].pass == 0);
+	BOOST_TEST(crossings.crossed[1].pass == 1);
+	// The next step goes on from the joint: nothing fires twice.
+	BOOST_TEST(fired(scn::crossed_markers(timeline, 1.0, 1.25, false)).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AtTheTurnOfAPingPong_TheMarkerThereFiresOnce)
+{
+	const scn::timeline_desc timeline = markers(1.0f, scn::timeline_wrap::ping_pong, { 0.25f, 1.0f });
+	// Forward over 0.25 and the end, back over 0.25 (at 1.75 of time played).
+	BOOST_TEST((fired(scn::crossed_markers(timeline, 0.0, 2.0, false)) == std::vector<std::size_t>{ 0, 1, 0 }));
+}
+
+BOOST_AUTO_TEST_CASE(Backwards_TheMarkersFireInTheOtherOrder)
+{
+	const scn::timeline_desc timeline = markers(1.0f, scn::timeline_wrap::once, { 0.0f, 0.5f, 1.0f });
+	BOOST_TEST((fired(scn::crossed_markers(timeline, 1.0, 0.0, true)) == std::vector<std::size_t>{ 2, 1, 0 }));
+	BOOST_TEST((fired(scn::crossed_markers(timeline, 0.75, 0.25, false)) == std::vector<std::size_t>{ 1 }));
+}
+
+BOOST_AUTO_TEST_CASE(ALongStep_GivesAtMostFourPasses_AndCountsTheRest)
+{
+	const scn::timeline_desc timeline = markers(1.0f, scn::timeline_wrap::loop, { 0.5f });
+	const scn::timeline_crossings crossings = scn::crossed_markers(timeline, 0.0, 6.75, false);
+	BOOST_TEST(crossings.crossed.size() == scn::k_timeline_max_passes);
+	BOOST_TEST(crossings.skipped_passes == 3u);
+	BOOST_TEST(crossings.crossed.back().pass == 3);
+}
+
+BOOST_AUTO_TEST_CASE(TheLocalTime_ClampsLoopsAndGoesBack)
+{
+	BOOST_TEST(scn::timeline_local_time(scn::timeline_wrap::once, 2.0f, 2.5) == 2.0);
+	BOOST_TEST(scn::timeline_local_time(scn::timeline_wrap::once, 2.0f, -1.0) == 0.0);
+	BOOST_TEST(scn::timeline_local_time(scn::timeline_wrap::loop, 2.0f, 5.0) == 1.0);
+	BOOST_TEST(scn::timeline_local_time(scn::timeline_wrap::loop, 2.0f, -0.5) == 1.5);
+	BOOST_TEST(scn::timeline_local_time(scn::timeline_wrap::ping_pong, 2.0f, 2.5) == 1.5);
+	BOOST_TEST(scn::timeline_local_time(scn::timeline_wrap::ping_pong, 2.0f, 4.5) == 0.5);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(ScnTimelinePlayerTests, player_fixture)
+
+BOOST_AUTO_TEST_CASE(AClipOnce_PlaysToItsEnd_SendsFinished_AndStops)
+{
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, once));
+
+	const auto first = step(0.25f);
+	BOOST_TEST((names_of(first) == std::vector<std::string>{ "start" }));
+	BOOST_TEST(reg.get<gauge>(card).value == 2.5f);
+
+	const auto second = step(0.5f);
+	BOOST_TEST((names_of(second) == std::vector<std::string>{ "half" }));
+	BOOST_TEST(second.events[0].data.as_object().at("loud").as_bool());
+
+	const auto last = step(0.5f);
+	BOOST_TEST((names_of(last) == std::vector<std::string>{ "end" }));
+	BOOST_REQUIRE(last.finished.size() == 1u);
+	BOOST_TEST((last.finished[0].entity == card));
+	BOOST_TEST(reg.get<gauge>(card).value == 10.0f);
+	const auto& player = reg.get<scn::timeline_player>(card);
+	BOOST_TEST(!player.playing);
+	BOOST_TEST(player.time == 1.0);
+	BOOST_TEST(step(0.5f).events.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ALoop_CarriesTheRest_AndTheSameHistoryOfTimeGivesTheSameValue)
+{
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	step(0.75f);
+	step(0.5f);
+	BOOST_TEST(reg.get<scn::timeline_player>(card).time == 1.25);
+	BOOST_TEST(reg.get<gauge>(card).value == 2.5f);
+
+	// 0.375 s as three steps or as one: the sample depends on the time played, not on the steps.
+	entt::registry other;
+	prepare(other);
+	const entt::entity copy = node(other, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(other, copy, loop));
+	for (int i = 0; i < 3; ++i) {
+		step(other, 0.125f);
+	}
+	entt::registry whole;
+	prepare(whole);
+	const entt::entity single = node(whole, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(whole, single, loop));
+	step(whole, 0.375f);
+	BOOST_TEST(other.get<gauge>(copy).value == whole.get<gauge>(single).value);
+	BOOST_TEST(whole.get<gauge>(single).value == 3.75f);
+}
+
+BOOST_AUTO_TEST_CASE(SeekSendsNoEvent_AndANegativeSpeedPlaysOnceFromTheEnd)
+{
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, once));
+	step(0.125f);
+	BOOST_REQUIRE(scn::seek_timeline(reg, card, 0.75));
+	BOOST_TEST(step(0.125f).events.empty());
+
+	const entt::entity back = node(reg, { 2 });
+	BOOST_REQUIRE(scn::play_timeline(reg, back, once, -1.0f));
+	const auto out = step(0.25f);
+	// The other player goes over its end in the same step.
+	std::vector<std::string> of_back;
+	for (const auto& event : out.events) {
+		if (event.entity == back) of_back.push_back(event.name);
+	}
+	BOOST_TEST((of_back == std::vector<std::string>{ "end" }));
+	BOOST_TEST(reg.get<scn::timeline_player>(back).time == 0.75);
+	BOOST_TEST(reg.get<gauge>(back).value == 7.5f);
+}
+
+BOOST_AUTO_TEST_CASE(AnUnscaledPlayer_MovesInAPause_APlainOneStands)
+{
+	const entt::entity ui = node(reg, { 1 });
+	const entt::entity game = node(reg, { 2 });
+	BOOST_REQUIRE(scn::play_timeline(reg, ui, loop));
+	BOOST_REQUIRE(scn::play_timeline(reg, game, loop));
+	reg.get<scn::timeline_player>(ui).unscaled = true;
+	step(0.0f, false, 0.25f);
+	BOOST_TEST(reg.get<gauge>(ui).value == 2.5f);
+	BOOST_TEST(reg.get<gauge>(game).value == 0.0f);
+	BOOST_TEST(reg.get<scn::timeline_player>(game).time == 0.0);
+}
+
+BOOST_AUTO_TEST_CASE(InEdit_OnlyAPreviewMoves_SendsNoEvent_AndItsStopTakesAnimatedTrsOff)
+{
+	put("trs.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": [], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0],
+			"values": [0, 0, 0, 4, 0, 0] } ],
+		"events": [ { "time": 0.0, "name": "start" } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("trs.anim.desc")));
+	const entt::entity plain = node(reg, { 1 });
+	const entt::entity previewed = node(reg, { 2 });
+	reg.emplace<scn::local_transform>(plain);
+	reg.emplace<scn::local_transform>(previewed);
+	BOOST_REQUIRE(scn::play_timeline(reg, plain, tag_of("trs.anim.desc")));
+	BOOST_REQUIRE(scn::play_timeline(reg, previewed, tag_of("trs.anim.desc")));
+	reg.get<scn::timeline_player>(previewed).preview = true;
+
+	const auto out = step(0.25f, true);
+	BOOST_TEST(out.events.empty());
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(plain));
+	BOOST_TEST(reg.get<scn::timeline_player>(plain).time == 0.0);
+	BOOST_TEST((reg.get<scn::local_transform>(plain).local == glm::mat4{ 1.0f }));
+	BOOST_TEST(reg.all_of<scn::animated_trs>(previewed));
+	BOOST_TEST(reg.get<scn::animated_trs>(previewed).position.x == 1.0f);
+
+	reg.get<scn::timeline_player>(previewed).preview = false;
+	step(0.25f, true);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(previewed));
+}
+
+BOOST_AUTO_TEST_CASE(ACopyOfAPlayer_InAnotherRegistry_WritesOnlyItsOwnEntities)
+{
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	step(0.25f);
+	BOOST_TEST(reg.get<gauge>(card).value == 2.5f);
+
+	entt::registry played;
+	prepare(played);
+	const entt::entity twin = node(played, { 1 });
+	played.emplace<scn::timeline_player>(twin, reg.get<scn::timeline_player>(card));
+	BOOST_TEST(!played.get<scn::timeline_player>(twin).runtime);
+	step(played, 0.5f);
+	BOOST_TEST(played.get<gauge>(twin).value == 7.5f);
+	BOOST_TEST(reg.get<gauge>(card).value == 2.5f);
+}
+
+BOOST_AUTO_TEST_CASE(TwoPlayersOnOneField_TheLaterNodePathWins_WhateverTheOrderTheyWereMade)
+{
+	put("parent.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": ["0000000000000002"], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [100.0, 100.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("parent.anim.desc")));
+	// The child's player is made first: its pool slot comes first.
+	const entt::entity child = node(reg, { 1, 2 });
+	BOOST_REQUIRE(scn::play_timeline(reg, child, loop));
+	const entt::entity parent = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, parent, tag_of("parent.anim.desc")));
+	step(0.25f);
+	// [1] plays before [1, 2]: the child's own player writes last.
+	BOOST_TEST(reg.get<gauge>(child).value == 2.5f);
+}
+
+BOOST_AUTO_TEST_CASE(AClipThatDoesNotLoad_AndATrackSwitchedOff_AreTheProblemsOfThePlayer)
+{
+	put("bad_track.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": [], "component": "ptest.nothing", "path": "/value", "type": "float", "times": [0.0], "values": [1.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("bad_track.anim.desc")));
+	const entt::entity missing = node(reg, { 1 });
+	const entt::entity broken = node(reg, { 2 });
+	BOOST_REQUIRE(scn::play_timeline(reg, missing, tag_of("no_such.anim.desc")));
+	BOOST_REQUIRE(scn::play_timeline(reg, broken, tag_of("bad_track.anim.desc")));
+
+	const std::uint64_t before = scn::timeline_problems_generation();
+	for (int i = 0; i < 50 && scn::timeline_player_problems(reg).size() < 2; ++i) {
+		step(0.01f);
+		pump();
+	}
+	BOOST_TEST(scn::timeline_problems_generation() != before);
+	const auto problems = scn::timeline_player_problems(reg);
+	BOOST_REQUIRE(problems.size() == 2u);
+	bool load_reported = false;
+	bool track_reported = false;
+	for (const auto& problem : problems) {
+		load_reported = load_reported || (problem.entity == missing && problem.pointer.empty() && !problem.reason.empty());
+		track_reported = track_reported || (problem.entity == broken && problem.pointer.rfind("/tracks/0", 0) == 0);
+	}
+	BOOST_TEST(load_reported);
+	BOOST_TEST(track_reported);
+
+	const std::uint64_t reported = scn::timeline_problems_generation();
+	reg.destroy(missing);
+	reg.destroy(broken);
+	BOOST_TEST(scn::timeline_problems_generation() != reported);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheTrsSystem_RunsRightAfterThePlayers_InPhaseUpdate)
+{
+	ecs::system_factory factory;
+	scn::init_timeline_system(factory);
+	const std::vector<std::string> listed{ "scn::timeline_trs", "scn::timeline" };
+	const auto plan = ecs::build_system_plan(factory.registry(), listed, { .validate_access = false });
+	BOOST_TEST(plan.diagnostics.empty());
+	BOOST_TEST((plan.names_in(ecs::phase::update) == std::vector<std::string>{ "scn::timeline", "scn::timeline_trs" }),
+		boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
