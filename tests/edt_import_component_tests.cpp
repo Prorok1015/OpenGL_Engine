@@ -1070,8 +1070,11 @@ BOOST_AUTO_TEST_CASE(ALeftoverRemovedWhileTheDialogIsOpen_FreesExport_AtTheNextL
 	edt::asset_export_dialog& dialog = component->export_dialog();
 	auto now = std::chrono::steady_clock::now();
 	dialog.set_clock_for_tests([&now] { return now; });
-	// Past any answer the frames kept: looked at now, on the test's clock.
+	// Past any answer the frames kept: looked at now, on the test's clock. The dialog opened in the last frame's
+	// poll after its render, so its first look is the one the next frame's render would take.
 	now += std::chrono::seconds(1);
+	dialog.update_check();
+	BOOST_REQUIRE(dialog.check_current());
 	BOOST_REQUIRE(!dialog.export_blocker().empty());
 	fs::remove(project_res / "assets" / "robot" / "robot.prefab.desc.resource");
 	// Within the re-check time the answer is the one kept; after it the folder is looked at again.
