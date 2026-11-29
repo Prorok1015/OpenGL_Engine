@@ -184,7 +184,11 @@ BOOST_AUTO_TEST_CASE(ShippedProgramsLoadAndSaveToTheirOwnBytes)
 			BOOST_TEST(shader->vertex.extension() == "vert");
 			BOOST_TEST(shader->fragment.extension() == "frag");
 			BOOST_TEST(!shader->geometry.is_valid());
-			BOOST_TEST(shader->defines.empty());
+			// The mix shader splits by alpha itself, so its prepass needs ALPHA_SPLIT (#1439).
+			const std::vector<std::string> expected_defines = std::string_view{ name } == "mix_opaque_trans_scene"
+				? std::vector<std::string>{ "ALPHA_SPLIT" }
+				: std::vector<std::string>{};
+			BOOST_TEST(shader->defines == expected_defines, boost::test_tools::per_element());
 			BOOST_TEST(shader->backends.empty());
 
 			const std::vector<std::byte> saved = adapter.serialize(tag, shader);
