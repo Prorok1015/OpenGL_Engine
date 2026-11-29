@@ -7,6 +7,7 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 #include <boost/json.hpp>
 #include <entt/entity/registry.hpp>
@@ -40,6 +42,8 @@ struct scn::timeline_player_runtime
 	bool start_at_end = false;
 	// Edit: the tracks were written for the editor's preview, animated_trs is on the nodes.
 	bool previewing = false;
+	// The binding wrote its tracks and still does: false again once a preview stops.
+	bool writing = false;
 	bool warned_passes = false;
 	std::string load_error{};
 	std::size_t errors_seen = 0;
@@ -64,7 +68,76 @@ namespace
 		bool warned_without_services = false;
 		std::vector<entt::entity> order{};
 		std::uint64_t order_spawn = std::numeric_limits<std::uint64_t>::max();
+		// Every player whose binding may have put animated_trs on a node, with the state that binding lives in: when the
+		// component goes (removed, its entity destroyed, replaced by another value) the world still has it to take
+		// animated_trs off again. Held here, in the world's ctx, so it goes with the world as the binding must.
+		std::unordered_map<entt::entity, std::shared_ptr<scn::timeline_player_runtime>> bound{};
 	};
+
+	bool still_animates(const entt::registry& reg, const timeline_world& world, entt::entity released, entt::entity node)
+	{
+		for (const auto& [other, runtime] : world.bound) {
+			if (other == released || !runtime || !runtime->bound || !runtime->writing) {
+				continue;
+			}
+			const auto* player = reg.try_get<scn::timeline_player>(other);
+			if (!player || player->runtime != runtime || !player->playing) {
+				continue;
+			}
+			const std::vector<entt::entity> targets = scn::animated_trs_targets(*runtime->bound);
+			if (std::ranges::find(targets, node) != targets.end()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// animated_trs comes off the nodes the player's transform tracks wrote, except a node another playing player still
+	// animates: its channels are written again every frame, so that player keeps the node out of a save on its own.
+	void release_targets(entt::registry& reg, const timeline_world& world, entt::entity player, const scn::timeline_player_runtime& runtime)
+	{
+		if (!runtime.bound) {
+			return;
+		}
+		for (const entt::entity node : scn::animated_trs_targets(*runtime.bound)) {
+			if (reg.valid(node) && reg.all_of<scn::animated_trs>(node) && !still_animates(reg, world, player, node)) {
+				reg.remove<scn::animated_trs>(node);
+			}
+		}
+	}
+
+	void forget_player(entt::registry& reg, timeline_world& world, entt::entity entity)
+	{
+		const auto it = world.bound.find(entity);
+		if (it == world.bound.end()) {
+			return;
+		}
+		const std::shared_ptr<scn::timeline_player_runtime> runtime = std::move(it->second);
+		world.bound.erase(it);
+		if (runtime) {
+			release_targets(reg, world, entity, *runtime);
+		}
+	}
+
+	void on_player_destroyed(entt::registry& reg, entt::entity entity)
+	{
+		if (auto* world = reg.ctx().find<timeline_world>()) {
+			forget_player(reg, *world, entity);
+		}
+	}
+
+	// A replace (a catalog read, the Inspector) puts another value there: the binding of the old one is gone with it.
+	void on_player_replaced(entt::registry& reg, entt::entity entity)
+	{
+		auto* world = reg.ctx().find<timeline_world>();
+		if (!world) {
+			return;
+		}
+		const auto it = world->bound.find(entity);
+		if (it != world->bound.end() && reg.get<scn::timeline_player>(entity).runtime != it->second) {
+			forget_player(reg, *world, entity);
+		}
+	}
 
 	bool main_thread()
 	{
@@ -121,22 +194,26 @@ namespace
 		world.order_spawn = spawn;
 	}
 
-	void stop_preview(entt::registry& reg, scn::timeline_player& player)
+	void stop_preview(entt::registry& reg, const timeline_world& world, entt::entity entity, scn::timeline_player& player)
 	{
 		if (!player.runtime || !player.runtime->previewing) {
 			return;
 		}
-		if (player.runtime->bound) {
-			scn::release_animated_trs(*player.runtime->bound, reg);
-		}
+		player.runtime->writing = false;
+		release_targets(reg, world, entity, *player.runtime);
 		player.runtime->previewing = false;
 	}
 
-	void advance(entt::registry& reg, const scn::timeline_services& services, entt::entity entity, scn::timeline_player& player,
+	void advance(entt::registry& reg, timeline_world& world, entt::entity entity, scn::timeline_player& player,
 		const scn::timeline_frame& frame, scn::timeline_frame_output& out)
 	{
+		// A value put there without a replace signal (an assignment through get<>): its old binding is gone all the same.
+		if (const auto it = world.bound.find(entity); it != world.bound.end() && it->second != player.runtime) {
+			forget_player(reg, world, entity);
+		}
+		const scn::timeline_services& services = world.services;
 		if (frame.editing && (!player.preview || !player.playing)) {
-			stop_preview(reg, player);
+			stop_preview(reg, world, entity, player);
 			return;
 		}
 		if (!player.playing) {
@@ -146,6 +223,7 @@ namespace
 		if (!runtime.requested || !(runtime.loaded_clip == player.clip)) {
 			runtime.loaded_clip = player.clip;
 			runtime.requested = true;
+			release_targets(reg, world, entity, runtime);
 			runtime.bound.reset();
 			runtime.handle = res::res_handle<scn::timeline_desc>{};
 			if (!player.clip.is_valid()) {
@@ -214,7 +292,9 @@ namespace
 		ctx.layer_generation = 0;
 		if (!runtime.bound) {
 			runtime.bound = scn::bind_timeline(ctx);
+			world.bound[entity] = player.runtime;
 		}
+		runtime.writing = true;
 		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)));
 		if (const std::size_t errors = scn::bind_errors(*runtime.bound).size(); errors != runtime.errors_seen) {
 			runtime.errors_seen = errors;
@@ -300,6 +380,10 @@ std::string scn::timeline_finished_json(const timeline_finished& event)
 void scn::attach_timeline_services(entt::registry& world, const timeline_services& services)
 {
 	world.ctx().emplace<timeline_world>().services = services;
+	world.on_destroy<timeline_player>().disconnect<&on_player_destroyed>();
+	world.on_destroy<timeline_player>().connect<&on_player_destroyed>();
+	world.on_update<timeline_player>().disconnect<&on_player_replaced>();
+	world.on_update<timeline_player>().connect<&on_player_replaced>();
 }
 
 double scn::timeline_local_time(timeline_wrap wrap, float duration, double time)
@@ -466,10 +550,9 @@ void scn::update_timeline_players(entt::registry& reg, const timeline_frame& fra
 		return;
 	}
 	refresh_order(reg, *world);
-	const timeline_services services = world->services;
 	for (const entt::entity entity : world->order) {
 		if (auto* player = reg.try_get<timeline_player>(entity)) {
-			advance(reg, services, entity, *player, frame, out);
+			advance(reg, *world, entity, *player, frame, out);
 		}
 	}
 }

@@ -4,6 +4,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 #include <entt/entity/entity.hpp>
 #include <entt/entity/fwd.hpp>
 #include <snk/common/snk_api.h>
@@ -66,9 +67,9 @@ namespace scn
 	SNK_API std::size_t live_tracks(const bound_timeline& bound);
 	SNK_API std::size_t parked_tracks(const bound_timeline& bound);
 
-	// Takes animated_trs off every entity a "transform" track of the timeline wrote (a preview that stops in Edit, #1472
-	// PR 3): its channels would otherwise keep the node out of a level save and over the gizmo's edits.
-	SNK_API void release_animated_trs(bound_timeline& bound, entt::registry& reg);
+	// The entities the "transform" tracks of the timeline write animated_trs on (#1472 PR 3a): what the player takes it off
+	// again when its binding goes, unless another player still animates the node.
+	SNK_API std::vector<entt::entity> animated_trs_targets(const bound_timeline& bound);
 
 	// Tests only: how many times a timeline looked up a node by its path in this process, to count the lookups of a frame.
 	SNK_API std::uint64_t timeline_entity_lookups_for_tests();

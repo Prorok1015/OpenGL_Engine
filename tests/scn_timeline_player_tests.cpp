@@ -370,6 +370,51 @@ BOOST_AUTO_TEST_CASE(AClipThatDoesNotLoad_AndATrackSwitchedOff_AreTheProblemsOfT
 	BOOST_TEST(scn::timeline_player_problems(reg).empty());
 }
 
+BOOST_AUTO_TEST_CASE(TwoPlayersOnOneNode_OneDestroyed_TheOtherKeepsItsAnimatedTrs)
+{
+	put("trs_child.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": ["0000000000000002"], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0],
+			"values": [0, 0, 0, 4, 0, 0] } ] })");
+	put("trs_own.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "transform", "path": "/scale", "type": "vec3", "times": [0.0, 1.0],
+			"values": [1, 1, 1, 3, 3, 3] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("trs_child.anim.desc")));
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("trs_own.anim.desc")));
+	const entt::entity parent = node(reg, { 1 });
+	const entt::entity card = node(reg, { 1, 2 });
+	reg.emplace<scn::local_transform>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, parent, tag_of("trs_child.anim.desc")));
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("trs_own.anim.desc")));
+	step(0.25f);
+	BOOST_REQUIRE(reg.all_of<scn::animated_trs>(card));
+
+	reg.destroy(parent);
+	BOOST_TEST(reg.all_of<scn::animated_trs>(card));
+	step(0.25f);
+	BOOST_REQUIRE(reg.all_of<scn::animated_trs>(card));
+	BOOST_TEST(reg.get<scn::animated_trs>(card).scale.x == 2.0f);
+
+	reg.remove<scn::timeline_player>(card);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(card));
+}
+
+BOOST_AUTO_TEST_CASE(AChangedClip_TakesTheOldClipsAnimatedTrsOff)
+{
+	put("trs_far.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": ["0000000000000002"], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0],
+			"values": [0, 0, 0, 4, 0, 0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("trs_far.anim.desc")));
+	const entt::entity parent = node(reg, { 1 });
+	const entt::entity card = node(reg, { 1, 2 });
+	reg.emplace<scn::local_transform>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, parent, tag_of("trs_far.anim.desc")));
+	step(0.25f);
+	BOOST_REQUIRE(reg.all_of<scn::animated_trs>(card));
+	BOOST_REQUIRE(scn::play_timeline(reg, parent, loop));
+	step(0.25f);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(card));
+}
+
 BOOST_AUTO_TEST_CASE(TheTrsSystem_RunsRightAfterThePlayers_InPhaseUpdate)
 {
 	ecs::system_factory factory;

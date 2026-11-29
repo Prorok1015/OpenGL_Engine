@@ -23,6 +23,9 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
@@ -687,6 +690,73 @@ BOOST_AUTO_TEST_CASE(ANodeATimelineAnimates_IsSavedAsAuthored_UntilItsAnimatedTr
 	edit_level();
 	BOOST_REQUIRE(state.save().saved);
 	BOOST_TEST(state.world_descs[0].get_root().children[1].position.y == 7.f);
+}
+
+// A previewing player that goes without being stopped (its entity destroyed, its component removed) takes animated_trs off
+// the node it animated, so the save writes the node's own transform again (#1472 PR 3a).
+BOOST_AUTO_TEST_CASE(APreviewingPlayerThatGoes_TakesAnimatedTrsOff_AndTheSaveWritesTheNodeAgain)
+{
+	const res::tag tag = put("lv.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+			{"__id":"00000000000000a3","name":"Card","components":{"stat":{"__type":"stat_desc","hp":4}}}]}]})");
+	state.editor_tag = tag;
+	auto handle = rs->require_sync<scn::level_desc>(tag);
+	BOOST_REQUIRE(level_ctrl.finish_level_load(handle));
+	BOOST_REQUIRE(state.has_active_world());
+	save_level();
+
+	const res::tag clip = put("flip.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":["00000000000000a3"],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})");
+	const res::tag own_clip = put("flip_own.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})");
+	auto held = rs->require_sync<scn::timeline_desc>(clip);
+	auto held_own = rs->require_sync<scn::timeline_desc>(own_clip);
+	BOOST_REQUIRE(held.is_ready());
+	BOOST_REQUIRE(held_own.is_ready());
+
+	entt::registry& reg = mgr->level_set().get("w0").state();
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	scn::attach_timeline_services(reg, { &catalog, rs.get(), descs.get() });
+	entt::entity card = entt::null;
+	reg.view<scn::node_id_component, scn::local_transform>().each([&](entt::entity entity, const scn::node_id_component& id, scn::local_transform& lt) {
+		if (id.path == std::vector<std::uint64_t>{ 0xa3 }) {
+			lt.local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 7.f, 0.f });
+			card = entity;
+		}
+	});
+	BOOST_REQUIRE(card != entt::null);
+	const auto preview = [&reg](entt::entity player, const res::tag& played) {
+		BOOST_REQUIRE(scn::play_timeline(reg, player, played));
+		reg.get<scn::timeline_player>(player).preview = true;
+		scn::timeline_frame frame;
+		frame.dt = 0.25f;
+		frame.unscaled_dt = 0.25f;
+		frame.editing = true;
+		scn::timeline_frame_output out;
+		scn::update_timeline_players(reg, frame, out);
+	};
+
+	// A player of its own above the card (a node at the world's root path), its entity destroyed.
+	const entt::entity player = reg.create();
+	reg.emplace<scn::node_id_component>(player, scn::node_id_component{ {} });
+	preview(player, clip);
+	BOOST_REQUIRE(reg.all_of<scn::animated_trs>(card));
+	reg.destroy(player);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(card));
+	edit_level();
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(state.world_descs[0].get_root().children[0].position.y == 7.f);
+
+	// The card's own player, its component removed.
+	preview(card, own_clip);
+	BOOST_REQUIRE(reg.all_of<scn::animated_trs>(card));
+	reg.remove<scn::timeline_player>(card);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(card));
+	reg.get<scn::local_transform>(card).local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 9.f, 0.f });
+	edit_level();
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(state.world_descs[0].get_root().children[0].position.y == 9.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

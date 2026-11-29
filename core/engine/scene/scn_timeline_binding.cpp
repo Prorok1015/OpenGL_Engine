@@ -13,6 +13,7 @@
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_sample.h>
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cstring>
@@ -581,13 +582,15 @@ std::size_t scn::parked_tracks(const bound_timeline& bound)
 	return count;
 }
 
-void scn::release_animated_trs(bound_timeline& bound, entt::registry& reg)
+std::vector<entt::entity> scn::animated_trs_targets(const bound_timeline& bound)
 {
+	std::vector<entt::entity> out;
 	for (const auto& state : bound.tracks) {
-		if (state.trs && state.entity != entt::null && reg.valid(state.entity)) {
-			reg.remove<animated_trs>(state.entity);
+		if (state.trs && state.entity != entt::null && std::ranges::find(out, state.entity) == out.end()) {
+			out.push_back(state.entity);
 		}
 	}
+	return out;
 }
 
 std::uint64_t scn::timeline_entity_lookups_for_tests()
