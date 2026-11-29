@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,8 +32,7 @@ namespace res {
 		refused,
 		io_error,
 		too_large,
-		// A newer write of the same slot (of the same user:// folder) had already been put on disk when this one came to
-		// run: the slot holds newer bytes.
+		// Not given since the calls of a slot run in the order they were made (#1489): kept for the values' sake.
 		superseded,
 		// Too many bytes are waiting to be written (k_max_queued_bytes): nothing was queued, try again.
 		busy,
@@ -117,7 +117,8 @@ namespace res {
 	//   <slot>.sav        the save;
 	//   <slot>.sav.bak    the save before the last write;
 	//   <slot>.sav.corrupt, <slot>.sav.bak.corrupt   a file read() found damaged and set aside;
-	//   <slot>.sav.discarded.<random>, <slot>.sav.bak.discarded.<stamp>   a file discard() set aside (each discard its own; the last k_kept_discarded copies are kept);
+	//   <slot>.sav.discarded.<random>, <slot>.sav.bak.discarded.<stamp>   a file discard() set aside (a file and its backup of one discard share the stamp: 13 lowercase hex digits, always above those of
+	//                          the copies there are, whatever the clock says; the last k_kept_discarded copies are kept);
 	//   .<slot>.sav.<random>.tmp   the bytes being written, never read as a save; the ones a crash left are removed the first
 	//                          time the service writes in their folder (one process writes a profile at a time).
 	// The order of a write: (1) the file now at the slot is read, (2) the new bytes go to a unique temp file, flushed,
@@ -135,6 +136,7 @@ namespace res {
 		static constexpr std::size_t k_max_name_bytes = 100;
 		// The discarded copies of a slot kept (a file and its backup are one copy): the older ones are deleted by the next discard.
 		static constexpr std::size_t k_kept_discarded = 3;
+		static constexpr std::size_t k_discard_stamp_digits = 13;
 
 		// What the queued bodies share with the service (the tickets of the slots, the queued bytes): internal.
 		struct shared_state;
@@ -146,7 +148,7 @@ namespace res {
 
 		// Why `slot` is not a name of a save, or empty when it is: not portable (res::portable_path_problem), not valid
 		// UTF-8, over k_max_slot_bytes, a part over k_max_name_bytes, a character other than a-z, 0-9, space, '_', '-',
-		// '.' and '/', a part starting with '.', or ending in .bak, .tmp or .corrupt (those are the service's own files).
+		// '.' and '/', a part starting with '.', or ending in .bak, .tmp, .corrupt or .discarded (those are the service's own files).
 		// Names are lowercase ASCII only: slots are told apart without regard to case, so no name is "Save" and "save" at
 		// once on a file system that ignores the case (NTFS, APFS), nor "\xC3\x89" and "\xC3\xA9" (É and é). Pure.
 		[[nodiscard]] static std::string slot_problem(std::string_view slot);
@@ -190,6 +192,9 @@ namespace res {
 		void set_stage_hook_for_tests(std::function<void(save_stage)> hook);
 		// Tests only: the bytes that may wait to be written (k_max_queued_bytes by default).
 		void set_queue_limit_for_tests(std::uint64_t bytes);
+		// Tests only: called at the start of a write or a discard task ("write", "discard") before it waits for its turn on the slot;
+		// set while no call is in flight.
+		void set_task_start_hook_for_tests(std::function<void(std::string_view)> hook);
 		// Tests only. Handed to every file the service writes (the slot, then its backup): called with the temp file written
 		// and flushed, just before its rename; an exception stops that write there.
 		void set_write_hook_for_tests(platform::beneath::write_hook hook);
@@ -197,13 +202,17 @@ namespace res {
 	private:
 		ds::task_handle<save_result> enqueue_write(std::string_view slot, std::vector<std::byte> bytes, std::optional<std::uint32_t> seal_with,
 			save_options options);
-		save_result write_now(const std::filesystem::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket,
+		save_result write_now(const std::filesystem::path& root, const std::string& slot,
 			std::span<const std::byte> bytes, const save_options& options);
 		ds::task_handle<load_result> enqueue_read(std::string_view slot, bool backup_only);
 		load_result read_now(const std::filesystem::path& root, const std::string& slot, bool backup_only);
-		save_result discard_now(const std::filesystem::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket);
-		void trim_discarded(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder, const std::filesystem::path& leaf,
+		save_result discard_now(const std::filesystem::path& root, const std::string& slot);
+		std::map<std::string, std::vector<std::filesystem::path>> discarded_copies(platform::beneath::pinned_root& pinned,
+			const std::filesystem::path& folder, const std::filesystem::path& leaf, const std::filesystem::path& backup_leaf);
+		std::string next_discard_stamp(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder, const std::filesystem::path& leaf,
 			const std::filesystem::path& backup_leaf);
+		void trim_discarded(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder, const std::filesystem::path& leaf,
+			const std::filesystem::path& backup_leaf, const std::string& just_made);
 		void ensure_swept(platform::beneath::pinned_root& pinned, const std::filesystem::path& root, const std::filesystem::path& folder);
 		void sweep_stale_temp_files(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder);
 
@@ -215,6 +224,7 @@ namespace res {
 		std::mutex m_io_mutex;
 		std::set<std::string> m_swept;
 		std::function<void(save_stage)> m_stage_hook;
+		std::function<void(std::string_view)> m_task_start_hook;
 		platform::beneath::write_hook m_write_hook;
 		// After every member the bodies touch: destroyed first.
 		ds::lifetime m_life;

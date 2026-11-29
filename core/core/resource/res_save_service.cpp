@@ -1,4 +1,5 @@
 #include <snk/resource/res_save_service.h>
+#include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_beneath.h>
@@ -22,7 +23,6 @@ struct res::save_service::shared_state
 {
 	struct slot_state {
 		std::uint64_t issued = 0;
-		std::uint64_t applied = 0;
 		std::uint32_t pending = 0;
 		// The tickets of the calls not finished yet: a call runs when it is the lowest of them.
 		std::set<std::uint64_t> open;
@@ -40,7 +40,7 @@ namespace {
 
 	constexpr std::string_view k_saves_folder = "saves";
 	constexpr std::string_view k_save_extension = ".sav";
-	constexpr std::string_view k_reserved_suffixes[] = { ".bak", ".tmp", ".corrupt" };
+	constexpr std::string_view k_reserved_suffixes[] = { ".bak", ".tmp", ".corrupt", ".discarded" };
 	constexpr std::size_t k_max_listed_in_a_folder = 4096;
 
 	res::save_result failure(res::save_status status, std::string error)
@@ -336,6 +336,11 @@ void res::save_service::set_stage_hook_for_tests(std::function<void(save_stage)>
 	m_stage_hook = std::move(hook);
 }
 
+void res::save_service::set_task_start_hook_for_tests(std::function<void(std::string_view)> hook)
+{
+	m_task_start_hook = std::move(hook);
+}
+
 void res::save_service::set_queue_limit_for_tests(std::uint64_t bytes)
 {
 	std::lock_guard lock{ m_state->mutex };
@@ -356,6 +361,7 @@ ds::task_handle<res::save_result> res::save_service::write(std::string_view slot
 ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_view slot_view, std::vector<std::byte> bytes,
 	std::optional<std::uint32_t> seal_with, save_options options)
 {
+	ASSERT_MSG(!ds::detail::on_worker_thread(), "save_service::write: not from a task: a task of the slot would wait for itself");
 	std::string slot{ slot_view };
 	const ds::task_desc desc{ .name = std::format("save {}", slot), .category = "save" };
 
@@ -408,6 +414,7 @@ ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_v
 	auto data = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
 	return m_tasks.run(ds::lane::io, desc, m_life,
 		[this, root, slot = std::move(slot), key = std::move(key), ticket, data, seal_with, options = std::move(options), holder](ds::task_context&) {
+			if (m_task_start_hook) m_task_start_hook("write");
 			wait_for_turn(*holder->state, key, ticket);
 			save_result result;
 			try {
@@ -417,7 +424,7 @@ ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_v
 					sealed = seal_save(*data, *seal_with);
 					to_disk = sealed;
 				}
-				result = write_now(root, slot, key, ticket, to_disk, options);
+				result = write_now(root, slot, to_disk, options);
 			} catch (const std::exception& problem) {
 				egLOG_WARN("save", "'{}' not saved: {}", slot, problem.what());
 				result = failure(save_status::io_error, std::format("not made ready to be written: {}", problem.what()));
@@ -476,6 +483,7 @@ ds::task_handle<res::load_result> res::save_service::enqueue_read(std::string_vi
 
 ds::task_handle<res::save_result> res::save_service::discard(std::string_view slot_view)
 {
+	ASSERT_MSG(!ds::detail::on_worker_thread(), "save_service::discard: not from a task: a task of the slot would wait for itself");
 	std::string slot{ slot_view };
 	const ds::task_desc desc{ .name = std::format("discard {}", slot), .category = "save" };
 	const auto answer = [&](save_result result) {
@@ -503,8 +511,9 @@ ds::task_handle<res::save_result> res::save_service::discard(std::string_view sl
 	holder->key = key;
 	holder->ticket = ticket;
 	return m_tasks.run(ds::lane::io, desc, m_life, [this, root, slot = std::move(slot), key = std::move(key), ticket, holder](ds::task_context&) {
+		if (m_task_start_hook) m_task_start_hook("discard");
 		wait_for_turn(*holder->state, key, ticket);
-		save_result result = discard_now(root, slot, key, ticket);
+		save_result result = discard_now(root, slot);
 		holder->release();
 		return result;
 	});
@@ -641,15 +650,9 @@ res::load_result res::save_service::read_now(const fs::path& root, const std::st
 	}
 }
 
-res::save_result res::save_service::discard_now(const fs::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket)
+res::save_result res::save_service::discard_now(const fs::path& root, const std::string& slot)
 {
 	std::lock_guard io{ m_io_mutex };
-	{
-		std::lock_guard lock{ m_state->mutex };
-		if (const auto found = m_state->slots.find(key); found != m_state->slots.end() && found->second.applied > ticket) {
-			return failure(save_status::superseded, "a newer write of the slot is already on disk");
-		}
-	}
 	try {
 		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
 		const fs::path folder = relative.parent_path();
@@ -663,7 +666,7 @@ res::save_result res::save_service::discard_now(const fs::path& root, const std:
 		};
 		save_result result;
 		bool failed = false;
-		const std::string discarded_suffix = std::format(".discarded.{:013x}{}", now_milliseconds(), random_hex());
+		const std::string discarded_suffix = std::format(".discarded.{}", next_discard_stamp(pinned, folder, leaf, backup_leaf));
 		for (const fs::path& name : { leaf, backup_leaf }) {
 			switch (move_aside(pinned, root, folder, name, discarded_suffix, slot, parked)) {
 			case aside_result::moved: ++result.bytes; break;
@@ -674,12 +677,7 @@ res::save_result res::save_service::discard_now(const fs::path& root, const std:
 		if (failed) {
 			return failure(save_status::io_error, "a file of the slot could not be set aside (see the log); the others were");
 		}
-		trim_discarded(pinned, folder, leaf, backup_leaf);
-		{
-			std::lock_guard lock{ m_state->mutex };
-			shared_state::slot_state& state = m_state->slots[key];
-			state.applied = std::max(state.applied, ticket);
-		}
+		trim_discarded(pinned, folder, leaf, backup_leaf, discarded_suffix.substr(std::string_view{ ".discarded." }.size()));
 		return result;
 	} catch (const std::exception& problem) {
 		egLOG_WARN("save", "'{}' not discarded: {}", slot, problem.what());
@@ -710,24 +708,47 @@ void res::save_service::sweep_stale_temp_files(platform::beneath::pinned_root& p
 	}
 }
 
-void res::save_service::trim_discarded(platform::beneath::pinned_root& pinned, const fs::path& folder, const fs::path& leaf, const fs::path& backup_leaf)
+std::map<std::string, std::vector<fs::path>> res::save_service::discarded_copies(platform::beneath::pinned_root& pinned, const fs::path& folder,
+	const fs::path& leaf, const fs::path& backup_leaf)
 {
+	std::map<std::string, std::vector<fs::path>> generations;
 	const platform::beneath::list_result listed = platform::beneath::list_beneath(pinned, folder, k_max_listed_in_a_folder);
 	if (!listed.error.empty()) {
-		egLOG_WARN("save", "cannot look for the old discarded copies in '{}': {}", fs_paths::utf8_of(folder), listed.error);
-		return;
+		egLOG_WARN("save", "cannot look for the discarded copies in '{}': {}", fs_paths::utf8_of(folder), listed.error);
+		return generations;
 	}
 	const std::string slot_prefix = fs_paths::utf8_of(leaf) + ".discarded.";
 	const std::string backup_prefix = fs_paths::utf8_of(backup_leaf) + ".discarded.";
-	std::map<std::string, std::vector<fs::path>> generations;
+	const auto is_stamp = [](std::string_view tail) {
+		return tail.size() == k_discard_stamp_digits && std::ranges::all_of(tail, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+	};
 	for (const platform::beneath::listed_entry& entry : listed.entries) {
 		const std::string name = fs_paths::utf8_of(entry.name);
 		if (entry.kind != platform::beneath::entry_kind::file) continue;
 		for (const std::string& prefix : { slot_prefix, backup_prefix }) {
-			if (name.starts_with(prefix) && name.size() > prefix.size()) generations[name.substr(prefix.size())].push_back(entry.name);
+			if (name.starts_with(prefix) && is_stamp(std::string_view{ name }.substr(prefix.size()))) generations[name.substr(prefix.size())].push_back(entry.name);
 		}
 	}
-	while (generations.size() > k_kept_discarded) {
+	return generations;
+}
+
+std::string res::save_service::next_discard_stamp(platform::beneath::pinned_root& pinned, const fs::path& folder, const fs::path& leaf,
+	const fs::path& backup_leaf)
+{
+	std::uint64_t stamp = now_milliseconds();
+	const auto generations = discarded_copies(pinned, folder, leaf, backup_leaf);
+	if (!generations.empty()) {
+		const std::uint64_t newest = std::stoull(generations.rbegin()->first, nullptr, 16);
+		stamp = std::max(stamp, newest + 1);
+	}
+	return std::format("{:0{}x}", stamp, k_discard_stamp_digits);
+}
+
+void res::save_service::trim_discarded(platform::beneath::pinned_root& pinned, const fs::path& folder, const fs::path& leaf, const fs::path& backup_leaf,
+	const std::string& just_made)
+{
+	auto generations = discarded_copies(pinned, folder, leaf, backup_leaf);
+	while (generations.size() > k_kept_discarded && generations.begin()->first != just_made) {
 		for (const fs::path& old : generations.begin()->second) {
 			if (std::string error = platform::beneath::remove_beneath(pinned, folder, old, true); !error.empty()) {
 				egLOG_WARN("save", "the old discarded copy '{}' was not removed: {}", fs_paths::utf8_of(old), error);
@@ -737,16 +758,10 @@ void res::save_service::trim_discarded(platform::beneath::pinned_root& pinned, c
 	}
 }
 
-res::save_result res::save_service::write_now(const fs::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket,
+res::save_result res::save_service::write_now(const fs::path& root, const std::string& slot,
 	std::span<const std::byte> bytes, const save_options& options)
 {
 	std::lock_guard io{ m_io_mutex };
-	{
-		std::lock_guard lock{ m_state->mutex };
-		if (const auto found = m_state->slots.find(key); found != m_state->slots.end() && found->second.applied > ticket) {
-			return failure(save_status::superseded, "a newer write of the slot is already on disk");
-		}
-	}
 
 	const auto stage = [this](save_stage at) {
 		if (m_stage_hook) m_stage_hook(at);
@@ -841,11 +856,6 @@ res::save_result res::save_service::write_now(const fs::path& root, const std::s
 			return failure(save_status::io_error, std::move(error));
 		}
 		stage(save_stage::after_replace);
-		{
-			std::lock_guard lock{ m_state->mutex };
-			shared_state::slot_state& state = m_state->slots[key];
-			state.applied = std::max(state.applied, ticket);
-		}
 
 		save_result result;
 		result.bytes = bytes.size();

@@ -37,7 +37,7 @@ namespace gs {
 		refused,
 		io_error,
 		too_large,
-		// A newer write of the slot had already been put on disk.
+		// Not given: the calls of a slot run in the order they were made. The value stays.
 		superseded,
 		// Too many bytes wait to be written: nothing was queued, try again.
 		busy,
