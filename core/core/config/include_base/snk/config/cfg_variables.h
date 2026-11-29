@@ -67,6 +67,9 @@ namespace cfg {
 
 	// Reports a value of the wrong kind (a scalar for a list variable or the other way round); the value is ignored.
 	SNK_API void warn_wrong_kind(std::string_view name, std::string_view problem);
+	// The same report from a variable that did not take the text a layer gave it (its value stays): the layer below
+	// then decides the value, and a change there shows (#1531). A value taken changed (clamped) is warn_wrong_kind.
+	SNK_API void refuse_value(std::string_view name, std::string_view problem);
 
 	// The whole of `text` as a number of that type; nullopt when it is not one ("abc", "1.5" for an int, "12px") or
 	// does not fit. Never throws: a bad value in a config file or --set must not stop the program (#415).
@@ -143,13 +146,13 @@ namespace cfg {
 				if (const auto number = parse_int(val)) {
 					value_ = *number;
 				} else {
-					warn_wrong_kind(name_, "'" + std::string(val) + "' is not an int in range");
+					refuse_value(name_, "'" + std::string(val) + "' is not an int in range");
 				}
 			} else if constexpr (std::is_same_v<T, float>) {
 				if (const auto number = parse_float(val)) {
 					value_ = *number;
 				} else {
-					warn_wrong_kind(name_, "'" + std::string(val) + "' is not a float in range");
+					refuse_value(name_, "'" + std::string(val) + "' is not a float in range");
 				}
 			} else if constexpr (std::is_same_v<T, bool>) {
 				value_ = (val == "true" || val == "1");
@@ -159,7 +162,7 @@ namespace cfg {
 				// An empty value is an empty path, not the directory of the config file.
 				value_ = val.empty() ? std::filesystem::path{} : location / val;
 			} else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-				warn_wrong_kind(name_, "the variable is a list: write a yaml sequence (--set takes \"[a, b]\")");
+				refuse_value(name_, "the variable is a list: write a yaml sequence (--set takes \"[a, b]\")");
 			} else {
 				value_ = T{ val };
 			}

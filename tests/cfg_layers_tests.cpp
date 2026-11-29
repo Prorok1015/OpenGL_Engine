@@ -267,4 +267,65 @@ BOOST_AUTO_TEST_CASE(TheSameTextFromAnotherLayer_DoesNotTouchAValueTheCodeSet)
 	BOOST_TEST(*v == 42);
 }
 
+// #1531: a text a variable does not take is not what wins: the layer below it decides, and a change there shows.
+BOOST_AUTO_TEST_CASE(ARefusedPlayerText_DoesNotHideAProjectFileReadAgain)
+{
+	test_util::temp_dir dir{ "cfg_layers_refused_user" };
+	const auto file = dir.write("config.yaml", "game:\n  refused_user: 40\n");
+	cfg::variable<int> v{ "game/refused_user", 1 };
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_user", "abc"));
+	BOOST_TEST(*v == 40);
+
+	dir.write("config.yaml", "game:\n  refused_user: 60\n");
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(*v == 60);
+	BOOST_TEST(*cfg::layer_value(cfg::value_layer::user, "game/refused_user") == "abc");
+
+	BOOST_TEST(cfg::clear_layer_value(cfg::value_layer::project, "game/refused_user"));
+	BOOST_TEST(*v == 1);
+}
+
+BOOST_AUTO_TEST_CASE(ARefusedCommandLineText_DoesNotHideThePlayersValue)
+{
+	cfg::variable<int> v{ "game/refused_cli", 1 };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_cli", "5"));
+	cfg::set_variable("game/refused_cli", "1.5");
+	BOOST_TEST(*v == 5);
+
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_cli", "6"));
+	BOOST_TEST(*v == 6);
+}
+
+BOOST_AUTO_TEST_CASE(ATextRefusedBeforeTheVariableRegistered_DoesNotHideTheLayerBelow)
+{
+	BOOST_TEST(load("game:\n  refused_early: 40\n"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_early", "abc"));
+	cfg::variable<int> v{ "game/refused_early", 1 };
+	BOOST_TEST(*v == 40);
+
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_early", "60"));
+	BOOST_TEST(*v == 60);
+}
+
+BOOST_AUTO_TEST_CASE(ATakenPlayerText_StillHidesTheProject_AndTheValueTheCodeSetStays)
+{
+	cfg::variable<int> v{ "game/taken_user", 1 };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/taken_user", "40"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/taken_user", "50"));
+	*v = 42;
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/taken_user", "60"));
+	BOOST_TEST(*v == 42);
+}
+
+BOOST_AUTO_TEST_CASE(TheSameRefusedTextAgain_DoesNotTouchAValueTheCodeSet)
+{
+	cfg::variable<int> v{ "game/refused_again", 1 };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/refused_again", "40"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_again", "abc"));
+	*v = 42;
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/refused_again", "abc"));
+	BOOST_TEST(*v == 42);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
