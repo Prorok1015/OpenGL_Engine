@@ -282,7 +282,8 @@ BOOST_AUTO_TEST_CASE(TheDurationIsAFiniteNumberAboveZero_ElseTheFileIsRefused)
 			const std::string name = std::string("duration_") + (duration[0] == '-' ? "minus" : "zero") + std::to_string(std::string_view(duration).size()) + ".anim.desc";
 			put(name, std::string(R"({ "__type": "timeline_desc", "duration": )") + duration + " }");
 			BOOST_TEST(!load<scn::timeline_desc>(tag_of(name)));
-			const res::diagnostic* refused = at(diagnostics_of(tag_of(name)), "/duration");
+			const std::vector<res::diagnostic> refused_diagnostics = diagnostics_of(tag_of(name));
+			const res::diagnostic* refused = at(refused_diagnostics, "/duration");
 			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at /duration");
 			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
 		}
@@ -430,7 +431,8 @@ BOOST_AUTO_TEST_CASE(ATrackAtTheAddressOfAnEarlierOne_IsWarnedAboutAndDisabled)
 	BOOST_REQUIRE(loaded);
 	BOOST_TEST(!loaded->tracks[0].invalid);
 	BOOST_TEST(loaded->tracks[1].invalid);
-	const res::diagnostic* warned = at(diagnostics_of(tag_of("twice.anim.desc")), "/tracks/1");
+	const std::vector<res::diagnostic> warned_diagnostics = diagnostics_of(tag_of("twice.anim.desc"));
+	const res::diagnostic* warned = at(warned_diagnostics, "/tracks/1");
 	BOOST_REQUIRE_MESSAGE(warned, "no diagnostic at /tracks/1");
 	BOOST_TEST((warned->severity == res::diagnostic_severity::warning));
 }
@@ -604,7 +606,8 @@ BOOST_AUTO_TEST_CASE(AValueOfTheWrongShape_AtAnyDepth_RefusesTheLoad_AtItsFullPo
 			const std::string name = std::format("shape_{}.anim.desc", index++);
 			put(name, text);
 			BOOST_TEST(!load<scn::timeline_desc>(tag_of(name)));
-			const res::diagnostic* refused = at(diagnostics_of(tag_of(name)), pointer);
+			const std::vector<res::diagnostic> refused_diagnostics = diagnostics_of(tag_of(name));
+			const res::diagnostic* refused = at(refused_diagnostics, pointer);
 			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at the full pointer");
 			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
 		}
@@ -654,7 +657,8 @@ BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefusedBeforeItIsRead_NamingTheLimit)
 {
 	put("keys.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [ )" + many_keys_track(scn::k_timeline_max_keys + 1) + "] }");
 	BOOST_TEST(!load<scn::timeline_desc>(tag_of("keys.anim.desc")));
-	const res::diagnostic* keys = at(diagnostics_of(tag_of("keys.anim.desc")), "/tracks/0/times");
+	const std::vector<res::diagnostic> keys_diagnostics = diagnostics_of(tag_of("keys.anim.desc"));
+	const res::diagnostic* keys = at(keys_diagnostics, "/tracks/0/times");
 	BOOST_REQUIRE_MESSAGE(keys, "no diagnostic at /tracks/0/times");
 	BOOST_TEST((keys->severity == res::diagnostic_severity::error));
 	BOOST_TEST(keys->reason.find("65536") != std::string::npos);
@@ -697,7 +701,8 @@ BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefusedBeforeItIsRead_NamingTheLimit)
 	}
 	put("tracks.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [ )" + tracks + "] }");
 	BOOST_TEST(!load<scn::timeline_desc>(tag_of("tracks.anim.desc")));
-	const res::diagnostic* many_tracks = at(diagnostics_of(tag_of("tracks.anim.desc")), "/tracks");
+	const std::vector<res::diagnostic> many_tracks_diagnostics = diagnostics_of(tag_of("tracks.anim.desc"));
+	const res::diagnostic* many_tracks = at(many_tracks_diagnostics, "/tracks");
 	BOOST_REQUIRE_MESSAGE(many_tracks, "no diagnostic at /tracks");
 	BOOST_TEST(many_tracks->reason.find("at most 4096") != std::string::npos);
 
@@ -707,7 +712,8 @@ BOOST_AUTO_TEST_CASE(AFileOverALimit_IsRefusedBeforeItIsRead_NamingTheLimit)
 	}
 	put("events.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ )" + events + "] }");
 	BOOST_TEST(!load<scn::timeline_desc>(tag_of("events.anim.desc")));
-	const res::diagnostic* many_events = at(diagnostics_of(tag_of("events.anim.desc")), "/events");
+	const std::vector<res::diagnostic> many_events_diagnostics = diagnostics_of(tag_of("events.anim.desc"));
+	const res::diagnostic* many_events = at(many_events_diagnostics, "/events");
 	BOOST_REQUIRE_MESSAGE(many_events, "no diagnostic at /events");
 	BOOST_TEST(many_events->reason.find("at most 4096") != std::string::npos);
 
