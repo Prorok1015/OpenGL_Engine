@@ -584,5 +584,6 @@ std::size_t gs::game_settings::take_changes(setting_changed* destination, std::s
 
 std::size_t gs::game_settings::pending_changes() const
 {
+	cfg::assert_main_thread();
 	return m_impl->pending.size();
 }

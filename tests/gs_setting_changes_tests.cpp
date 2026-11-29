@@ -151,6 +151,17 @@ BOOST_AUTO_TEST_CASE(ABooleanToggledOnAndOff_IsAnnouncedBothTimes)
 	BOOST_TEST(settings.generation() == 2u);
 }
 
+BOOST_AUTO_TEST_CASE(ABooleanWhoseDefaultIsTrue_IsAnnouncedWhenItGoesToFalseAndBack)
+{
+	bind();
+	const gs::setting_bool subtitles = settings.declare_bool("subtitles", true);
+	BOOST_TEST(settings.set(subtitles, false));
+	BOOST_TEST(!subtitles.get());
+	BOOST_TEST((frame() == names({ "play/w:subtitles" })));
+	BOOST_TEST(settings.set(subtitles, true));
+	BOOST_TEST((frame() == names({ "play/w:subtitles" })));
+}
+
 BOOST_AUTO_TEST_CASE(WithAProjectLayerUnderneath_OneSetIsOneChange)
 {
 	bind();
