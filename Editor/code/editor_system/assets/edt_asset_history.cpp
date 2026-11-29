@@ -101,6 +101,10 @@ std::string edt::asset_operation_label(const operation_journal& journal)
 	case asset_operation::move: verb = "Move"; break;
 	case asset_operation::remove: verb = "Delete"; break;
 	}
+	if (journal.requested.count > 1) return std::format("{} {} items", verb, journal.requested.count);
+	if (journal.requested.count == 1 && journal.requested.folder) {
+		return std::format("{} folder {}", verb, forge::escaped_text(name_of(journal.requested.first), 128));
+	}
 	if (journal.steps.empty()) return std::string(verb) + " asset";
 	return std::format("{} {}", verb, forge::escaped_text(name_of(primary_file_of(journal)), 128));
 }

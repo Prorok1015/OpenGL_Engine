@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -43,7 +44,7 @@ namespace res {
 		std::string error;
 		// What was written (the bytes given), for ok.
 		std::uint64_t bytes = 0;
-		// The file the slot had was copied to <slot>.bak.
+		// The file the slot had was copied to <slot>.sav.bak.
 		bool backup_made = false;
 		// For ok: the slot is written, but the copy of the file it replaced could not be made (why); empty otherwise. The
 		// backup then still holds the generation before.
@@ -56,6 +57,46 @@ namespace res {
 		// stays, and the damaged file is overwritten. A layer that knows the format (a header with a checksum, #1488)
 		// sets it. Called on the io thread; an exception is "not valid".
 		std::function<bool(std::span<const std::byte>)> is_valid;
+		// Not set: any file at the slot may be replaced. Set: a file it answers true for is never replaced, the write is
+		// `refused` and nothing changes (a save of a newer build, which an older one must not overwrite). Called on the io
+		// thread; an exception is "false".
+		std::function<bool(std::span<const std::byte>)> keep_untouched;
+	};
+
+	// Values are only added at the end.
+	enum class load_status : std::uint8_t {
+		// The slot's file was read and is whole.
+		ok,
+		// The slot's file is missing or damaged and its backup (<slot>.sav.bak) was read instead: it may be the save
+		// before the last one, or older (see used_backup). The damaged file was set aside as .corrupt.
+		ok_from_backup,
+		// There is no file of the slot, and no backup.
+		missing,
+		// There is a file (or two), none of them whole: they were set aside as <file>.corrupt, nothing was deleted. The game
+		// gets no bytes and decides what to tell the player.
+		corrupt,
+		// The slot's file was written by a newer build (an envelope of a version this engine does not know): left alone,
+		// neither read nor replaced by an older save of its backup.
+		unsupported_version,
+		// A file of the slot cannot be read (a link, a failing disk, no access) and no whole one was found.
+		io_error,
+		// The slot's name is not a name of a save, or user:// is not mounted.
+		refused,
+	};
+
+	struct load_result {
+		load_status status = load_status::missing;
+		// The game's bytes, for ok and ok_from_backup.
+		std::vector<std::byte> bytes;
+		// The game's own version of the bytes (the one given to write_enveloped), for ok and ok_from_backup: the game
+		// migrates by it.
+		std::uint32_t format_version = 0;
+		// Why, when the status is not ok or ok_from_backup (and for ok_from_backup: why the slot's file was not used).
+		std::string error;
+		// The bytes are those of the backup.
+		bool used_backup = false;
+		// How many damaged files this read set aside as .corrupt.
+		std::uint8_t set_aside = 0;
 	};
 
 	// Where a test may stop a write, to leave the disk as a crash at that point would.
@@ -65,14 +106,15 @@ namespace res {
 	// opaque to it: what a save holds, and any header around it, is the caller's. Writes run on the io lane, one after
 	// the other.
 	//
-	// A slot is a path inside user://saves/ ('/' separated, portable: see slot_problem). Its files:
-	//   <slot>        the save;
-	//   <slot>.bak    the save before the last write;
-	//   .<slot>.<random>.tmp   the bytes being written, never read as a save; the ones a crash left are removed the first
+	// A slot is a path inside user://saves/ ('/' separated, portable: see slot_problem), without an extension: the service adds .sav. Its files:
+	//   <slot>.sav        the save;
+	//   <slot>.sav.bak    the save before the last write;
+	//   <slot>.sav.corrupt, <slot>.sav.bak.corrupt   a file read() found damaged and set aside;
+	//   .<slot>.sav.<random>.tmp   the bytes being written, never read as a save; the ones a crash left are removed the first
 	//                          time the service writes in their folder (one process writes a profile at a time).
 	// The order of a write: (1) the file now at the slot is read, (2) the new bytes go to a unique temp file, flushed,
-	// then over the slot by a rename, (3) only then the file that was read is copied to <slot>.bak (also by a temp file
-	// and a rename). Whatever stops the write, the slot is the old file or the new one, and <slot>.bak is never a copy
+	// then over the slot by a rename, (3) only then the file that was read is copied to <slot>.sav.bak (also by a temp file
+	// and a rename). Whatever stops the write, the slot is the old file or the new one, and <slot>.sav.bak is never a copy
 	// of what the slot holds before the new bytes are in place: when the disk is full, the backup keeps the generation
 	// before. Nothing is followed through a link.
 	class SNK_API save_service
@@ -104,6 +146,19 @@ namespace res {
 		// by their calls: when the newer one has been written, the older one that comes later is `superseded`.
 		[[nodiscard]] ds::task_handle<save_result> write(std::string_view slot, std::vector<std::byte> bytes, save_options options = {});
 
+		// write() of the game's bytes inside the envelope of res_save_envelope.h (a header with the game's own version of
+		// its bytes, their size and a SHA-256), the form read() takes. The backup is made only of a file whose envelope is
+		// whole. `format_version` is the game's; the game migrates by it when it reads.
+		[[nodiscard]] ds::task_handle<save_result> write_enveloped(std::string_view slot, std::span<const std::byte> game_bytes,
+			std::uint32_t format_version);
+
+		// Main thread (user:// is looked up here). Reads the slot written by write_enveloped: the slot's file, and when it
+		// is missing or not whole the backup. A damaged file is set aside as <file>.corrupt (the one before is replaced),
+		// never deleted. The backup is a reserve, not the "previous save": after a stop between the two steps of a write,
+		// or a full disk, it can be two saves old, or missing. A read sees what is on disk when it runs: after a write(),
+		// wait for its handle or flush() first.
+		[[nodiscard]] ds::task_handle<load_result> read(std::string_view slot);
+
 		// Main thread: returns once every write queued so far has finished (cancel them first to make it short). Called
 		// before user:// is served from other folders (Play's profile is emptied and swapped), so no write of before lands
 		// in the new one.
@@ -119,8 +174,11 @@ namespace res {
 		void set_write_hook_for_tests(platform::beneath::write_hook hook);
 
 	private:
+		ds::task_handle<save_result> enqueue_write(std::string_view slot, std::vector<std::byte> bytes, std::optional<std::uint32_t> seal_with,
+			save_options options);
 		save_result write_now(const std::filesystem::path& root, const std::string& slot, const std::string& key, std::uint64_t ticket,
 			std::span<const std::byte> bytes, const save_options& options);
+		load_result read_now(const std::filesystem::path& root, const std::string& slot);
 		void sweep_stale_temp_files(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder);
 
 		ds::task_system& m_tasks;
