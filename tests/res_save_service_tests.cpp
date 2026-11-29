@@ -20,6 +20,7 @@
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(res::save_status)
 BOOST_TEST_DONT_PRINT_LOG_VALUE(res::load_status)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(res::envelope_status)
 BOOST_TEST_DONT_PRINT_LOG_VALUE(ds::task_status)
 
 // The save service (#1487, EPIC-66): a slot written transactionally under user://saves/, the previous bytes kept as
