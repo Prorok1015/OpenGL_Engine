@@ -7,6 +7,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_timeline_player.h>
@@ -29,5 +30,5 @@ namespace scn
 		mesh_component, geometry_component, material_desc_component, skeleton_component, skinning_component,
 		bone_component, sky_component, camera_component,
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
-		component_tracker, animated_trs, timeline_player>;
+		component_tracker, animated_trs, timeline_player, material_params_override>;
 }

@@ -60,6 +60,8 @@ namespace scn
 	// through component_entry::patch_field when the field differs from the key's value (a new key, or someone else wrote
 	// it): that field alone changes and on_update is raised.
 	// Tracks of the pseudo-component "transform" write animated_trs; finish_transforms builds local_transform from it.
+	// Tracks of the pseudo-component "material" (/uniforms/albedo, emissive, shininess, alpha_cutoff) write the object's
+	// own value of that parameter into material_params_override: the object alone draws it, its material does not change.
 	SNK_API void apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t);
 	// The same with a weight (#1472 PR 3b, a transition of the player): below 1, a float, vector or color field goes that
 	// part of the way from what it holds now to the sample (a lerp), a quat slerps (a zero quat to start from gives the
@@ -91,8 +93,9 @@ namespace scn
 	// a rotation or scale with the other channels as they are now (the rotation of the node's rest pose where an axis is
 	// scaled to 0; a sheared matrix is left as it is, with a warning). The same happens when the binding rebinds (a
 	// reloaded clip, a catalog change), moves to another world or root and, for one node, when a track leaves it. A
-	// component removed meanwhile takes its kept value with it. The values are put back in the world they were kept in:
-	// `reg` is not read.
+	// component removed meanwhile takes its kept value with it. The values are put back in the world they were kept in.
+	// The material parameters a preview set on objects of `reg` (pseudo-component "material", #1473) come off: their bits
+	// leave material_params_override, which goes when it has none, and the objects draw their material again.
 	SNK_API void restore_originals(bound_timeline& bound, entt::registry& reg);
 
 	// The entities the "transform" tracks of the timeline write animated_trs on (#1472 PR 3a): what the player takes it off

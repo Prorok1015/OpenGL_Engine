@@ -3,6 +3,7 @@
 #include <snk/scene/scn_component_schema.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
@@ -151,4 +152,22 @@ void scn::detail::register_animation_components(component_catalog& catalog)
 	add_engine_component<component_tracker>(catalog, "scn.component_tracker");
 	add_engine_derived<animated_trs>(catalog, "scn.animated_trs");
 	add_engine_component<timeline_player>(catalog, "scn.timeline_player");
+	add_engine_derived<material_params_override>(catalog, "scn.material_params_override");
+}
+
+std::optional<scn::material_param_slot> scn::material_param_of(std::string_view path)
+{
+	if (path == "/uniforms/albedo") {
+		return material_param_slot{ 0, timeline_value_type::color };
+	}
+	if (path == "/uniforms/emissive") {
+		return material_param_slot{ 1, timeline_value_type::color };
+	}
+	if (path == "/uniforms/shininess") {
+		return material_param_slot{ 2, timeline_value_type::float_ };
+	}
+	if (path == "/uniforms/alpha_cutoff") {
+		return material_param_slot{ 3, timeline_value_type::float_ };
+	}
+	return std::nullopt;
 }
