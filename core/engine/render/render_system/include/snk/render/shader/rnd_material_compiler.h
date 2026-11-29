@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 #include <snk/common/common.h>
 #include <snk/common/snk_api.h>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
@@ -69,4 +71,9 @@ namespace rnd
 	SNK_API std::shared_ptr<compiled_material> build_compiled_material(
 		material_compiler_interface& compiler, shader_config_cache& variants, texture_manager& textures,
 		std::shared_ptr<const material_desc> mat, bool skinned, const material_shader_state& shader);
+
+	// What is wrong with the values of `mat` for the block its program declares (the phong block when `declared` is empty),
+	// one line per value (#1461): a name the shader does not declare (the value is kept), a value of another type or no
+	// numbers (the default is used). material_instance_cache lists them in its problems.
+	SNK_API std::vector<std::string> material_param_problems(const material_desc& mat, const material_block& declared);
 }

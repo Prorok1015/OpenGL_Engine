@@ -8,6 +8,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <array>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,6 +27,23 @@ namespace rnd
 	BOOST_DESCRIBE_ENUM(pass_queue, NONE, OPAQUE, TRANSPARENT, MIX)
 
 	class material_desc;
+
+	// One value of "uniforms" (#1461): a number or an array of numbers, kept as the file has it, so a save writes what was
+	// read. What it means is the shader's: its "parameters" say the type and give the default.
+	struct material_uniform
+	{
+		std::string name;
+		json::value value;
+
+		bool operator==(const material_uniform&) const = default;
+	};
+
+	// A value as numbers: one for a number, each element of an array of 1 to 4 numbers; nothing for another value.
+	SNK_API std::optional<std::vector<float>> uniform_numbers(const json::value& value);
+
+	// The JSON of "uniforms" both ways; `pointer` is the field's, for the warnings.
+	SNK_API json::value material_uniforms_to_json(const std::vector<material_uniform>& uniforms);
+	SNK_API bool material_uniforms_from_json(std::vector<material_uniform>& uniforms, const json::value& in, std::string_view pointer);
 }
 
 // The schema of the material: keys and hints of the fields, the defaults come from the members of the class. Declared before
@@ -75,6 +93,25 @@ namespace desc
 		}
 	};
 
+	// "uniforms" by name, in the order of the file. A read merges into the values the desc has (its parent's): a name sets
+	// or replaces its value, a null takes it away, as a map field reads. A value that is no number or array of 1 to 4
+	// numbers is kept with a warning; the material compiler takes the shader's default for it.
+	template<>
+	struct json_codec<std::vector<rnd::material_uniform>> {
+		static json::value to_json(const std::vector<rnd::material_uniform>& uniforms)
+		{
+			return rnd::material_uniforms_to_json(uniforms);
+		}
+		static bool from_json(std::vector<rnd::material_uniform>& uniforms, const json::value& in)
+		{
+			return rnd::material_uniforms_from_json(uniforms, in, {});
+		}
+		static bool from_json(std::vector<rnd::material_uniform>& uniforms, const json::value& in, const read_context& ctx)
+		{
+			return rnd::material_uniforms_from_json(uniforms, in, ctx.field_pointer);
+		}
+	};
+
 	template<>
 	inline constexpr auto field_attrs<rnd::material_desc> = attrs(
 		f("defines").tooltip("Shader preprocessor defines"),
@@ -82,13 +119,8 @@ namespace desc
 		// A reference only: an inline shader_desc is refused by material_desc::deserialize (#1200).
 		f("shader").kind(field_kind::desc_ref).ref("shader_desc").write_if_valid().reference_only().tooltip("Shader program: a .shader.desc tag"),
 		f("queue").write_null_if_empty().tooltip("Draw queue: opaque, transparent, or mix for both; null draws in none"),
-		f("albedo").key("/uniforms/albedo").color(),
-		f("emissive").key("/uniforms/emissive").color(),
-		// Written only when it is not the default. It used to be read but never written, so a changed value was lost on save (#321).
-		f("shininess").key("/uniforms/shininess").range(0, 1000, 1).write_if_not_default(),
-		// 1 keeps the old rule (discard below full alpha), so files written before #1439 draw as they did.
-		f("alpha_cutoff").key("/uniforms/alpha_cutoff").range(0, 1, 0.01).write_if_not_default()
-			.tooltip("Fragments with alpha below this are discarded; 0 turns the alpha test off"),
+		// By name, as the shader's "parameters" declare them (#1461); a name the material does not set takes the declared default.
+		f("uniforms").kind(field_kind::custom).write_if_valid().tooltip("Shader parameter values by name"),
 		f("render_mode"));
 
 	// Lower-case words in the desc; an unknown word reads as no queue, like null.
@@ -137,20 +169,26 @@ namespace rnd
 		// Generic read of the schema, after the forms it cannot say (a legacy queue, an inline shader): see rnd_material_desc.cpp.
 		virtual void deserialize(desc::desc_system& desc_system, const json::object&) override;
 
+		// The value of `name` in "uniforms", or null.
+		const json::value* uniform(std::string_view name) const;
+		// The value as numbers: one for a number, each element of an array of 1 to 4 numbers; nothing for another value.
+		std::optional<std::vector<float>> uniform_floats(std::string_view name) const;
+		// Sets `name` (appended when it is new); a null value takes it away.
+		void set_uniform(std::string_view name, json::value value);
+
 		std::vector<std::string> defines;
 		std::vector<res::tag> samplers_textures;
 		res::res_handle<shader_desc> shader;
 		pass_queue queue = pass_queue::OPAQUE;
-		ds::color albedo = ds::color(1.0f);
-		ds::color emissive = ds::color(0.0f);
-		float shininess = 32.0f; // 0.0 -> 1000
-		float alpha_cutoff = 1.0f;
+		// The values of the shader's parameters by name (#1461), in the order of the file: albedo, emissive, shininess and
+		// alpha_cutoff for the phong shaders.
+		std::vector<material_uniform> uniforms;
 		rnd::driver::RENDER_MODE render_mode = rnd::driver::RENDER_MODE::TRIANGLE;
 
 		// Not in the file: neither read nor written.
 		ds::color specular = ds::color(1.0f);
 		ds::color ambient = ds::color(1.0f);
 
-		BOOST_DESCRIBE_CLASS(material_desc, (), (defines, samplers_textures, shader, queue, albedo, emissive, shininess, alpha_cutoff, render_mode), (), ())
+		BOOST_DESCRIBE_CLASS(material_desc, (), (defines, samplers_textures, shader, queue, uniforms, render_mode), (), ())
 	};
 }

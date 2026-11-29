@@ -153,6 +153,10 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 		[](json::object&, desc::migration_context&) {});
 	scope.migration("material_desc", 1, "the shader stage tags become a reference to one of the engine's .shader.desc files",
 		[](json::object& obj, desc::migration_context& context) { rnd::migrate_material_v1(obj, context); });
+	// The keys stay: the phong shaders declare albedo, emissive, shininess and alpha_cutoff, the names "uniforms" had. What a
+	// key means is the shader's "parameters" now, which a step cannot read (#1461).
+	scope.migration("material_desc", 2, "nothing: \"uniforms\" are values by name of the shader's \"parameters\"",
+		[](json::object&, desc::migration_context&) {});
 
 	// The assembler that runs it: a prefab spawned in a layer builds its components with the layer's.
 	auto prefab_spawn = [](const ecs_assembler& running, entt::registry& reg, entt::entity e, const desc::desc_base& base, const std::string_view name) {

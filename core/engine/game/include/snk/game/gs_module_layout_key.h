@@ -195,8 +195,8 @@ namespace gs
 			// A module may make or copy a shader_desc: its constructors are implicit and inline, and pin_resource<T> allocates it
 			// in the caller (#1203). stages_for returns the stages by value.
 			rnd::shader_desc, rnd::shader_stage_sources,
-			// The element of shader_desc::parameters (#1461).
-			rnd::shader_parameter,
+			// The element of shader_desc::parameters and of material_desc::uniforms (#1461).
+			rnd::shader_parameter, rnd::material_uniform,
 			// The engine's other public descs (#1449): copy_to_same copies them inline, schema_desc's schema_generator builds a
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.

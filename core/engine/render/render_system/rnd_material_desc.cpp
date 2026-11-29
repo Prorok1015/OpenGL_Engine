@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <format>
+#include <optional>
+#include <string>
+#include <vector>
 #include <string_view>
 
 void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
@@ -38,10 +42,109 @@ void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json:
 
 	desc::schema_desc<material_desc, desc::schema_kind::desc>::deserialize(desc_system, rest);
 
-	// The schema's range is the editor's: a cutoff over 1 read from a file would discard every fragment (#1439).
-	if (!(alpha_cutoff >= 0.0f && alpha_cutoff <= 1.0f)) {
-		const float read = alpha_cutoff;
-		alpha_cutoff = std::isnan(read) ? 1.0f : std::clamp(read, 0.0f, 1.0f);
-		egLOG_WARN("render/material", "alpha_cutoff {} is outside [0, 1]: {} is used", read, alpha_cutoff);
+	// A cutoff over 1 read from a file would discard every fragment (#1439).
+	if (const json::value* cutoff = uniform("alpha_cutoff"); cutoff && cutoff->is_number()) {
+		const double read = cutoff->to_number<double>();
+		if (!(read >= 0.0 && read <= 1.0)) {
+			const double used = std::clamp(read, 0.0, 1.0);
+			set_uniform("alpha_cutoff", json::value(used));
+			egLOG_WARN("render/material", "alpha_cutoff {} is outside [0, 1]: {} is used", read, used);
+		}
 	}
+}
+
+const json::value* rnd::material_desc::uniform(std::string_view name) const
+{
+	const auto found = std::ranges::find(uniforms, name, &material_uniform::name);
+	return found == uniforms.end() ? nullptr : &found->value;
+}
+
+std::optional<std::vector<float>> rnd::material_desc::uniform_floats(std::string_view name) const
+{
+	const json::value* value = uniform(name);
+	if (!value) {
+		return std::nullopt;
+	}
+	return uniform_numbers(*value);
+}
+
+void rnd::material_desc::set_uniform(std::string_view name, json::value value)
+{
+	const auto found = std::ranges::find(uniforms, name, &material_uniform::name);
+	if (value.is_null()) {
+		if (found != uniforms.end()) {
+			uniforms.erase(found);
+		}
+		return;
+	}
+	if (found != uniforms.end()) {
+		found->value = std::move(value);
+	} else {
+		uniforms.push_back({ std::string{ name }, std::move(value) });
+	}
+}
+
+std::optional<std::vector<float>> rnd::uniform_numbers(const json::value& value)
+{
+	if (value.is_number()) {
+		return std::vector<float>{ static_cast<float>(value.to_number<double>()) };
+	}
+	if (!value.is_array() || value.as_array().empty() || value.as_array().size() > 4) {
+		return std::nullopt;
+	}
+	std::vector<float> out;
+	out.reserve(value.as_array().size());
+	for (const json::value& item : value.as_array()) {
+		if (!item.is_number()) {
+			return std::nullopt;
+		}
+		out.push_back(static_cast<float>(item.to_number<double>()));
+	}
+	return out;
+}
+
+json::value rnd::material_uniforms_to_json(const std::vector<material_uniform>& uniforms)
+{
+	json::object object;
+	object.reserve(uniforms.size());
+	for (const material_uniform& uniform : uniforms) {
+		object[uniform.name] = uniform.value;
+	}
+	return json::value(std::move(object));
+}
+
+bool rnd::material_uniforms_from_json(std::vector<material_uniform>& uniforms, const json::value& in, std::string_view pointer)
+{
+	if (in.is_null()) {
+		uniforms.clear();
+		return true;
+	}
+	if (!in.is_object()) {
+		return false;
+	}
+	std::vector<material_uniform> read = uniforms;
+	for (const auto& member : in.as_object()) {
+		const std::string_view name(member.key().data(), member.key().size());
+		if (name.empty()) {
+			return false;
+		}
+		const auto found = std::ranges::find(read, name, &material_uniform::name);
+		if (member.value().is_null()) {
+			if (found != read.end()) {
+				read.erase(found);
+			}
+			continue;
+		}
+		if (!uniform_numbers(member.value())) {
+			res::report_load_warning(res::diagnostic_kind::schema, std::string{ pointer } + "/" + res::json_pointer_token(name),
+				std::format("the value of '{}' is no number or array of 1 to 4 numbers: the shader's default is used", name));
+		}
+		if (found != read.end()) {
+			found->value = member.value();
+		} else {
+			read.push_back({ std::string{ name }, member.value() });
+		}
+	}
+	uniforms = std::move(read);
+	return true;
 }

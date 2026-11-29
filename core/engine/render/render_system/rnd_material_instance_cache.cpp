@@ -6,6 +6,7 @@
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -48,6 +49,10 @@ void rnd::material_instance_cache::begin_frame(material_compiler_interface* comp
 		if (!any_slot(shader, material, false)) {
 			clear_problem(shader, material);
 		}
+		const bool drawn = std::ranges::any_of(m_by_key, [&](const auto& entry) { return m_slots[entry.second].material_tag == material; });
+		if (!drawn) {
+			set_param_problems(res::tag{}, material, {});
+		}
 	}
 }
 
@@ -75,6 +80,10 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	s.material = build_compiled_material(*m_compiler, m_variants, m_textures, desc, skinned, shader);
 	s.built_frame = m_frame;
 	++m_compilations;
+	// Without its shader the block is not known yet: the values are checked once it has loaded.
+	if (shader.desc) {
+		set_param_problems(desc->get_tag(), s.material_tag, material_param_problems(*desc, m_variants.resolve(s.material->base).material));
+	}
 	if (shader.failed) {
 		report_problem(s.shader.get_tag(), s.material_tag, s.shader.error_text(), false);
 	} else if (shader.desc && !s.reload_failed && !any_slot(s.shader.get_tag(), s.material_tag, true)) {
@@ -136,7 +145,7 @@ void rnd::material_instance_cache::on_shader_changed(const res::tag& shader)
 
 void rnd::material_instance_cache::report_problem(const res::tag& shader, std::string_view material, const std::string& error, bool reload)
 {
-	const auto known = std::ranges::find_if(m_problems, [&](const shader_problem& p) { return p.file == shader && p.program == material; });
+	const auto known = std::ranges::find_if(m_problems, [&](const shader_problem& p) { return p.code != material_params_code && p.file == shader && p.program == material; });
 	if (known != m_problems.end()) {
 		// Logged once per pair; the panel still shows the latest reason.
 		if (known->message != error) {
@@ -156,9 +165,27 @@ void rnd::material_instance_cache::report_problem(const res::tag& shader, std::s
 	++m_problems_generation;
 }
 
+void rnd::material_instance_cache::set_param_problems(const res::tag& file, std::string_view material, std::vector<std::string> lines)
+{
+	const auto of_material = [&](const shader_problem& p) { return p.code == material_params_code && p.program == material; };
+	std::vector<shader_problem> rows;
+	rows.reserve(lines.size());
+	for (std::string& line : lines) {
+		rows.push_back(shader_problem{ file, 0, 0, std::string{ material_params_code }, std::move(line), std::string{ material } });
+	}
+	std::vector<shader_problem> had;
+	std::ranges::copy_if(m_problems, std::back_inserter(had), of_material);
+	if (had == rows) {
+		return;
+	}
+	std::erase_if(m_problems, of_material);
+	m_problems.insert(m_problems.end(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+	++m_problems_generation;
+}
+
 void rnd::material_instance_cache::clear_problem(const res::tag& shader, std::string_view material)
 {
-	if (std::erase_if(m_problems, [&](const shader_problem& p) { return p.file == shader && p.program == material; }) != 0) {
+	if (std::erase_if(m_problems, [&](const shader_problem& p) { return p.code != material_params_code && p.file == shader && p.program == material; }) != 0) {
 		++m_problems_generation;
 	}
 }

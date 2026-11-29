@@ -43,6 +43,9 @@ namespace rnd
 	class SNK_API material_instance_cache
 	{
 	public:
+		// The code of the rows about a material's values (#1461).
+		static constexpr std::string_view material_params_code = "material/params";
+
 		// How long an unused instance is kept: a viewport that renders every few frames does not recompile its
 		// materials for every frame it draws.
 		static constexpr std::uint64_t grace_frames = 8;
@@ -70,7 +73,8 @@ namespace rnd
 		// Compilations done so far; grows only when an instance is made or rebuilt.
 		std::uint64_t compilations() const noexcept;
 
-		// Shaders of materials that failed to load ("shader/load"), one per (shader, material), for the Problems panel.
+		// Shaders of materials that failed to load ("shader/load"), one per (shader, material), and the values of a material
+		// its shader does not take ("material/params", material_param_problems, one per value), for the Problems panel.
 		// The generation grows whenever they change.
 		std::vector<shader_problem> problems() const;
 		std::uint64_t problems_generation() const noexcept;
@@ -116,6 +120,8 @@ namespace rnd
 		void on_shader_changed(const res::tag& shader);
 		void report_problem(const res::tag& shader, std::string_view material, const std::string& error, bool reload);
 		void clear_problem(const res::tag& shader, std::string_view material);
+		// Replaces the "material/params" rows of `material` (filed under the material's `file`) with `lines`.
+		void set_param_problems(const res::tag& file, std::string_view material, std::vector<std::string> lines);
 		// Whether a live slot compiles `material` with `shader` (and, with reload_failed_only, its last reload failed).
 		bool any_slot(const res::tag& shader, std::string_view material, bool reload_failed_only) const;
 
