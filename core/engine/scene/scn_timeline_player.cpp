@@ -12,6 +12,7 @@
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_tween.h>
+#include "scn_timeline_binding_detail.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -86,6 +87,8 @@ struct scn::timeline_player_runtime
 	double blended = 0.0;
 	// play_timeline with a blend moved the binding into `outgoing`: the next clip change keeps it.
 	bool handing_over = false;
+	// The new clip's binding has not read the start values of its own fields yet (detail::take_blend_bases).
+	bool take_bases = false;
 	std::vector<tween_state> tweens{};
 	// Counts the starts of the clip and of the tweens, to order their writes.
 	std::uint64_t starts = 0;
@@ -485,6 +488,11 @@ namespace
 			runtime.previewing = true;
 		}
 		runtime.writing = true;
+		if (runtime.take_bases && runtime.outgoing && runtime.outgoing->bound) {
+			// Before either clip writes this frame: what a field only the new clip writes held when the transition began.
+			scn::detail::take_blend_bases(*runtime.bound, *runtime.outgoing->bound, ctx);
+		}
+		runtime.take_bases = false;
 		const float weight = blend_outgoing(runtime, ctx, frame, moving ? dt : 0.0f);
 		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)),
 			weight, weight >= 0.5f);
@@ -775,6 +783,7 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	runtime->blend = blend;
 	runtime->blended = 0.0;
 	runtime->handing_over = true;
+	runtime->take_bases = true;
 	return true;
 }
 

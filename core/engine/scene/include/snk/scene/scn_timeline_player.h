@@ -140,8 +140,9 @@ namespace scn
 	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays and has
 	// been written: that clip goes on at its own time and speed under the new one, which it sends no event for. Of a field
 	// both write, the new clip's share grows from 0 to 1 over the blend (float, vector and color lerp, a quat slerps; an
-	// enum, tag or bool switches at the middle); a field only the new clip writes goes from what it holds towards it the
-	// same way; a field only the old clip writes keeps what it wrote last (a preview puts it back). Then the old clip is
+	// enum, tag or bool switches at the middle); a field only the new clip writes goes the same way from what it held when
+	// the transition began (read once, so no value depends on how the frames are cut); a field only the old clip writes
+	// keeps what it wrote last (a preview puts it back). Then the old clip is
 	// let go. A second transition before the first is over lets go of the clip the first one left. Blend 0, not a number,
 	// or no clip playing: the call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);

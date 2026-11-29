@@ -1,4 +1,5 @@
 #include <snk/scene/scn_timeline_binding.h>
+#include "scn_timeline_binding_detail.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_base.hpp>
@@ -70,6 +71,9 @@ struct scn::bound_timeline
 		entt::sparse_set* pool = nullptr;
 
 		std::size_t hint = 0;
+		// A transition's start value of a field only this binding writes (detail::take_blend_bases): x, y, z, w of a quat.
+		bool from_base = false;
+		std::array<float, 4> base{};
 		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
 		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
@@ -1080,7 +1084,9 @@ namespace
 			rotation.z = numbers[3];
 			if (blend) {
 				glm::quat from;
-				if (state.trs) {
+				if (state.from_base) {
+					from = quat_of(state.base);
+				} else if (state.trs) {
 					from = quat_of(channel_now(reg, state.entity, state.trs_bit));
 				} else if (state.blob) {
 					std::array<float, 4> stored{};
@@ -1109,7 +1115,9 @@ namespace
 		}
 		if (blend) {
 			std::array<float, 4> from{};
-			if (state.trs) {
+			if (state.from_base) {
+				from = state.base;
+			} else if (state.trs) {
 				from = channel_now(reg, state.entity, state.trs_bit);
 			} else {
 				std::memcpy(from.data(), address, stride * sizeof(float));
@@ -1383,6 +1391,47 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	}
 	std::memcpy(out.data(), address, stride * sizeof(float));
 	return true;
+}
+
+void scn::detail::take_blend_bases(bound_timeline& incoming, const bound_timeline& outgoing, const timeline_bind_context& ctx)
+{
+	for (track_state& state : incoming.tracks) {
+		state.from_base = false;
+	}
+	if (!incoming.timeline) {
+		return;
+	}
+	const auto written_by_outgoing = [&outgoing](const track_state& state, const timeline_track& track) {
+		for (std::size_t i = 0; i < outgoing.tracks.size(); ++i) {
+			const track_state& other = outgoing.tracks[i];
+			if (other.disabled || other.entity != state.entity || other.trs != state.trs) {
+				continue;
+			}
+			if (state.trs ? other.trs_bit == state.trs_bit
+					: other.entry && state.entry && other.entry->id == state.entry->id && !other.leaf && outgoing.timeline
+						&& i < outgoing.timeline->tracks.size() && other.offset < state.offset + field_bytes(track.type)
+						&& state.offset < other.offset + field_bytes(outgoing.timeline->tracks[i].type)) {
+				return true;
+			}
+		}
+		return false;
+	};
+	for (std::size_t i = 0; i < incoming.tracks.size() && i < incoming.timeline->tracks.size(); ++i) {
+		const timeline_track& track = incoming.timeline->tracks[i];
+		if (written_through_entry(track.type) || track.type == timeline_value_type::bool_) {
+			continue;
+		}
+		std::array<float, 4> now{};
+		if (!read_track(incoming, ctx, i, now)) {
+			continue;
+		}
+		track_state& state = incoming.tracks[i];
+		if (written_by_outgoing(state, track)) {
+			continue;
+		}
+		state.base = track.type == timeline_value_type::quat ? std::array<float, 4>{ now[1], now[2], now[3], now[0] } : now;
+		state.from_base = true;
+	}
 }
 
 std::span<const scn::timeline_bind_error> scn::bind_errors(const bound_timeline& bound)

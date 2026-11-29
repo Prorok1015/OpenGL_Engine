@@ -1286,4 +1286,60 @@ BOOST_AUTO_TEST_CASE(DestroyingTheEntity_EndsItsTweens_CancelTweensEndsThemAll)
 	BOOST_TEST(reg.get<gauge>(second).value == held_value);
 }
 
+BOOST_AUTO_TEST_CASE(ATransition_GivesTheSameValuesHoweverTheFramesAreCut)
+{
+	catalog.add<player_test::flag>("ptest.flag", desc::bind_described<player_test::flag>("ptest.flag", 1, desc::schema_kind::component));
+	put("before.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [20.0, 30.0] } ] })");
+	put("after.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [0.0, 10.0] },
+			{ "target": [], "component": "ptest.flag", "path": "/level", "type": "float", "times": [0.0, 1.0], "values": [0.0, 10.0] },
+			{ "target": [], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0], "values": [0, 0, 0, 4, 0, 0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("before.anim.desc")));
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("after.anim.desc")));
+
+	struct sample
+	{
+		float gauge = 0.0f;
+		float level = 0.0f;
+		float x = 0.0f;
+	};
+	// Samples at every 1/30 s of a 0.5 s transition and a little after it, stepping by 1/30 / `cuts`.
+	const auto run = [&](int cuts) {
+		entt::registry world;
+		prepare(world);
+		const entt::entity card = node(world, { 1 });
+		world.emplace<player_test::flag>(card).level = 7.0f;
+		world.emplace<scn::local_transform>(card).local = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ -2.0f, 0.0f, 0.0f });
+		ecs::event<scn::transform_updated> updated;
+		BOOST_REQUIRE(scn::play_timeline(world, card, tag_of("before.anim.desc")));
+		step(world, 0.1f);
+		BOOST_REQUIRE(scn::play_timeline(world, card, tag_of("after.anim.desc"), 1.0f, 0.5f));
+		std::vector<sample> out;
+		const float dt = (1.0f / 30.0f) / static_cast<float>(cuts);
+		for (int frame = 0; frame < 20; ++frame) {
+			for (int cut = 0; cut < cuts; ++cut) {
+				step(world, dt);
+				scn::finish_transforms(world, updated);
+			}
+			out.push_back({ world.get<gauge>(card).value, world.get<player_test::flag>(card).level,
+				world.get<scn::local_transform>(card).local[3].x });
+		}
+		return out;
+	};
+	const std::vector<sample> coarse = run(1);
+	const std::vector<sample> fine = run(4);
+	BOOST_REQUIRE(coarse.size() == fine.size());
+	for (std::size_t i = 0; i < coarse.size(); ++i) {
+		BOOST_TEST_CONTEXT("at " << (i + 1) << "/30 s") {
+			BOOST_TEST(std::fabs(coarse[i].gauge - fine[i].gauge) < 1e-3f);
+			BOOST_TEST(std::fabs(coarse[i].level - fine[i].level) < 1e-3f);
+			BOOST_TEST(std::fabs(coarse[i].x - fine[i].x) < 1e-3f);
+		}
+	}
+	// 0.2 s in, weight 0.4: the level from its 7 at the start towards the new clip's 2, the position from -2 towards 0.8.
+	BOOST_TEST(coarse[5].level == 0.6f * 7.0f + 0.4f * 2.0f, boost::test_tools::tolerance(1e-3f));
+	BOOST_TEST(coarse[5].x == 0.6f * -2.0f + 0.4f * 0.8f, boost::test_tools::tolerance(1e-3f));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
