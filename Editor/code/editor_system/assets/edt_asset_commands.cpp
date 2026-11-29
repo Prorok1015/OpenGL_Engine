@@ -1,4 +1,5 @@
 #include "edt_asset_commands.h"
+#include "edt_agent_confirmations.h"
 #include "edt_forge_types.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/common/engine_assert.h>
@@ -32,6 +33,9 @@ namespace
 	constexpr std::size_t k_max_paths = 256;
 	// An agent's delete lists every file it removes in the question a person answers, so it takes at most this many.
 	constexpr std::size_t k_max_agent_delete_files = 256;
+	// Under what the confirmation window shows (agent_confirmations::k_max_detail and k_max_detail_lines), with room for its own lines.
+	constexpr std::size_t k_max_question_bytes = edt::agent_confirmations::k_max_detail - 1024;
+	constexpr std::size_t k_max_question_lines = edt::agent_confirmations::k_max_detail_lines - 16;
 
 	std::size_t files_of(const edt::operation_plan& plan)
 	{
@@ -40,15 +44,29 @@ namespace
 		return files;
 	}
 
-	// Why an agent may not run this plan although asset_ops would: a delete too big to be shown whole.
-	std::optional<edt::refusal> agent_limit(const edt::operation_plan& plan)
+	// Why an agent may not run this plan although asset_ops would: a delete too big to be shown whole (every file and folder is
+	// listed), or a question longer than a person is shown (agent_confirmations refuses those as unreadable).
+	std::optional<edt::refusal> agent_limit(const edt::operation_plan& plan, bool force)
 	{
-		if (plan.refused || plan.operation != edt::asset_operation::remove || files_of(plan) <= k_max_agent_delete_files) return std::nullopt;
-		edt::refusal out;
-		out.code = edt::refusal_code::too_many_files;
-		out.reason = std::format("an agent deletes at most {} files at once, so that the person sees each of them; this delete takes {}: "
-			"delete them in the asset browser by hand, or in smaller parts", k_max_agent_delete_files, files_of(plan));
-		return out;
+		if (plan.refused) return std::nullopt;
+		const auto refuse = [](std::string reason) {
+			edt::refusal out;
+			out.code = edt::refusal_code::too_many_files;
+			out.reason = std::move(reason);
+			return out;
+		};
+		const std::size_t entries = files_of(plan) + plan.remove_folders.size();
+		if (plan.operation == edt::asset_operation::remove && entries > k_max_agent_delete_files) {
+			return refuse(std::format("an agent deletes at most {} files and folders at once, so that the person sees each of them; this delete "
+				"takes {}: delete them in the asset browser by hand, or in smaller parts", k_max_agent_delete_files, entries));
+		}
+		const std::string question = edt::operation_question(plan, force);
+		const std::size_t lines = 1 + static_cast<std::size_t>(std::ranges::count(question, '\n'));
+		if (question.size() > k_max_question_bytes || lines > k_max_question_lines) {
+			return refuse(std::format("what this operation does takes {} lines ({} bytes) to tell, more than a person is shown ({} lines, {} bytes): "
+				"do it in the asset browser by hand, or in smaller parts", lines, question.size(), k_max_question_lines, k_max_question_bytes));
+		}
+		return std::nullopt;
 	}
 	// The plans a person was asked about and that have not run yet, by caller and ticket.
 	constexpr std::size_t k_max_shown = 32;
@@ -259,7 +277,7 @@ namespace
 			const edt::asset_run run = edt::run_asset_operation(m_sources, args.requests, args.force,
 				[&](const edt::operation_plan& plan) -> std::optional<edt::asset_run> {
 					if (call.from.kind != cmd::origin_kind::agent) return std::nullopt;
-					if (std::optional<edt::refusal> limit = agent_limit(plan)) {
+					if (std::optional<edt::refusal> limit = agent_limit(plan, args.force)) {
 						edt::asset_run stopped;
 						stopped.state = edt::asset_run_state::refused;
 						stopped.refused = std::move(limit);
@@ -299,9 +317,11 @@ namespace
 				break;
 			}
 			const edt::operation_report& report = run.report;
-			const std::string target = args.requests.size() > 1 ? std::format("{} items", args.requests.size())
-				: report.moved.empty() || !report.folders_created.empty() || !report.folders_removed.empty() || !report.folders_kept.empty()
-				? std::string(args.requests.front().asset.view())
+			// What was asked as the journal holds it: duplicates and a file inside a requested folder counted once, a name normalized.
+			const edt::requested_assets& asked = report.journal.requested;
+			const std::string target = asked.count > 1 ? std::format("{} items", asked.count)
+				: asked.count == 1 && asked.folder ? std::string(res::tag::make(asked.first).view())
+				: report.moved.empty() ? std::string(asked.count == 1 ? res::tag::make(asked.first).view() : args.requests.front().asset.view())
 				: report.moved.front().to.starts_with("cache://") ? report.moved.front().from : std::format("{} -> {}", report.moved.front().from, report.moved.front().to);
 			egLOG_INFO("agent", "asset.{} {} by {}", edt::asset_operation_name(operation), target, who(call.from));
 			if (m_sources.events && call.from.kind == cmd::origin_kind::agent) {
@@ -326,7 +346,7 @@ namespace
 			if (!args.error.empty()) return refused_text(args.error);
 			const edt::operation_plan plan = operations->plan(args.requests);
 			if (call.from.kind == cmd::origin_kind::agent) {
-				if (const std::optional<edt::refusal> limit = agent_limit(plan)) {
+				if (const std::optional<edt::refusal> limit = agent_limit(plan, args.force)) {
 					return refused_text(std::format("[{}] {}", edt::refusal_code_name(limit->code), limit->reason));
 				}
 			}
@@ -676,11 +696,13 @@ namespace
 			}
 			if (plan.carried.size() > k_listed_places) text += std::format("\n  ... and {} more", plan.carried.size() - k_listed_places);
 		}
+		// A delete names every folder it removes too.
 		const auto folder_lines = [&](std::string_view heading, const std::vector<std::string>& list) {
 			if (list.empty()) return;
 			text += std::format("\n\n{} ({}):", heading, list.size());
-			for (std::size_t i = 0; i < list.size() && i < k_listed_files; ++i) text += "\n  " + edt::forge::escaped_text(res::tag::make(list[i]).view(), 256);
-			if (list.size() > k_listed_files) text += std::format("\n  ... and {} more", list.size() - k_listed_files);
+			const std::size_t listed = removing ? list.size() : std::min(list.size(), k_listed_files);
+			for (std::size_t i = 0; i < listed; ++i) text += "\n  " + edt::forge::escaped_text(res::tag::make(list[i]).view(), 256);
+			if (list.size() > listed) text += std::format("\n  ... and {} more", list.size() - listed);
 		};
 		folder_lines("Folders made", plan.make_folders);
 		folder_lines("Folders removed once empty", plan.remove_folders);
@@ -857,18 +879,18 @@ std::vector<edt::registration> edt::register_asset_commands(cmd::command_registr
 	add("asset.move", "Move assets and folders of the project's res/ folder into another folder of it as one operation with one undo; `path` names one, `paths` up to 256; a folder goes with everything in it and is removed where it was once empty (a person is asked each time: an `allow` of a policy file is still a question, as for asset.rename); the references follow as in asset.rename",
 		R"json({"type":"object","properties":{
 			"path":{"type":"string","minLength":1,"description":"the asset or folder, res://materials/a.mat.desc or materials/a.mat.desc"},
-			"paths":{"type":"array","items":{"type":"string","minLength":1},"description":"1 to 256 assets and folders, instead of `path`"},
+			"paths":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"string","minLength":1},"description":"several assets and folders, instead of `path`"},
 			"to":{"type":"string","description":"the folder below res:// that exists in the project's own folder; an empty string is the root"}},
-			"required":["to"],"additionalProperties":false})json",
+			"required":["to"],"oneOf":[{"required":["path"]},{"required":["paths"]}],"additionalProperties":false})json",
 		asset_operation::move, false);
 	add("asset.delete", "Delete assets and folders of the project's res/ folder as one operation with one undo (`path` names one, `paths` up to 256; a folder that holds files which are no assets is refused) (a person is asked each time, always: a policy `allow` does not lift it, the call is then denied); its files go to the editor's journal folder and a person "
 			"can put them back with Edit > Undo Asset Action. Refused with `needs_input` and the list of the places that refer to it unless `force` is true; "
 			"`force` leaves those references broken, and a person confirms that apart, being shown them",
 		R"json({"type":"object","properties":{
 			"path":{"type":"string","minLength":1,"description":"the asset or folder, res://materials/a.mat.desc or materials/a.mat.desc"},
-			"paths":{"type":"array","items":{"type":"string","minLength":1},"description":"1 to 256 assets and folders, instead of `path`"},
+			"paths":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"string","minLength":1},"description":"several assets and folders, instead of `path`"},
 			"force":{"type":"boolean","description":"delete although other files refer to it: they stay as they are and break; a person confirms it with the list of what breaks"}},
-			"additionalProperties":false})json",
+			"oneOf":[{"required":["path"]},{"required":["paths"]}],"additionalProperties":false})json",
 		asset_operation::remove, true);
 	return out;
 }

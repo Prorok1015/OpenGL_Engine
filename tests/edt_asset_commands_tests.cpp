@@ -987,6 +987,15 @@ void write_pack(commands_fixture& f, bool with_note)
 	if (with_note) f.write("pack/.note", "not an asset");
 }
 
+// `count` assets (and their .resource) in `folder`, named <stem><i>.desc; `salt` keeps the guids of two folders apart.
+void write_assets(commands_fixture& f, std::string_view folder, std::string_view stem, int count, std::uint32_t salt)
+{
+	for (int i = 0; i < count; ++i) {
+		f.write(std::format("{}/{}{}.desc", folder, stem, i), canonical(R"({ "__type": "material_desc" })"));
+		f.write(std::format("{}/{}{}.desc.resource", folder, stem, i), meta_text(std::format("{:08x}-1b2c-4d3e-8f40-{:012x}", salt + i, i)));
+	}
+}
+
 std::vector<std::string> strings_of(const json::value& value)
 {
 	std::vector<std::string> out;
@@ -1189,7 +1198,7 @@ BOOST_AUTO_TEST_CASE(AnAgentsDeleteOfMoreThan256Files_IsRefusedWithItsReason_APe
 	BOOST_REQUIRE(pending.has_value());
 	BOOST_TEST(pending->detail.find("This request will be refused") != std::string::npos, "a delete too big to be shown whole is not offered");
 	BOOST_TEST(pending->detail.find("at most 256 files") != std::string::npos);
-	BOOST_TEST(pending->detail.find("258") != std::string::npos);
+	BOOST_TEST(pending->detail.find("takes 259") != std::string::npos, "258 files and their folder");
 
 	BOOST_REQUIRE(commands.approve(ticket));
 	request.confirmation = ticket;
@@ -1204,6 +1213,161 @@ BOOST_AUTO_TEST_CASE(AnAgentsDeleteOfMoreThan256Files_IsRefusedWithItsReason_APe
 	const cmd::result by_hand = call("asset.delete", json::object{ { "path", "big" } }, cmd::origin::ui());
 	BOOST_REQUIRE_MESSAGE(by_hand.ok, by_hand.error);
 	BOOST_TEST(!fs::exists(layer.path() / "big"));
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsQuestionTooLongToShow_IsRefusedAsTooManyFiles)
+{
+	// 125 assets with long names: 251 files and folders, under the count, but their full list is longer than a person is shown.
+	write_assets(*this, "long", std::string(120, 'n'), 125, 0xc1000000);
+	open();
+	ask_a_person();
+	cmd::call request = agent_call(json::object{ { "path", "long" } });
+	const cmd::result asked = commands.invoke("asset.delete", request);
+	BOOST_REQUIRE(asked.code == cmd::codes::confirmation_required);
+	const std::string ticket(asked.value.at("ticket").as_string());
+	const auto pending = commands.confirmation_of(ticket);
+	BOOST_REQUIRE(pending.has_value());
+	BOOST_TEST(pending->detail.find("This request will be refused: [too_many_files]") != std::string::npos);
+	BOOST_TEST(pending->detail.find("more than a person is shown") != std::string::npos);
+	BOOST_REQUIRE(commands.approve(ticket));
+	request.confirmation = ticket;
+	const cmd::result refused = commands.invoke("asset.delete", request);
+	BOOST_TEST(text_of(refused.value.at("code")) == "too_many_files");
+	BOOST_TEST(has("long/" + std::string(120, 'n') + "0.desc"));
+	commands.set_policy_gate(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(AFolderThatChangesBetweenTheQuestionAndTheRun_IsStale)
+{
+	write_pack(*this, false);
+	open();
+	ask_a_person();
+	cmd::call request = agent_call(json::object{ { "path", "pack" }, { "to", "env" } });
+	const cmd::result asked = commands.invoke("asset.move", request);
+	BOOST_REQUIRE(asked.code == cmd::codes::confirmation_required);
+	const std::string ticket(asked.value.at("ticket").as_string());
+	BOOST_REQUIRE(commands.approve(ticket));
+	write("pack/.late", "came in after the question");
+	const auto after = snapshot();
+
+	request.confirmation = ticket;
+	const cmd::result stale = commands.invoke("asset.move", request);
+	BOOST_TEST(stale.code == cmd::codes::stale);
+	BOOST_TEST((snapshot() == after));
+	BOOST_TEST(history.size() == 0u);
+	commands.set_policy_gate(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(ATicketOfAList_IsNoTicketOfTheListReorderedNorOfItWithForce)
+{
+	write_pack(*this, false);
+	open();
+	ask_a_person();
+	cmd::call request = agent_call(json::object{ { "paths", json::array{ "lonely.desc", "pack" } } });
+	const cmd::result asked = commands.invoke("asset.delete", request);
+	BOOST_REQUIRE(asked.code == cmd::codes::confirmation_required);
+	const std::string ticket(asked.value.at("ticket").as_string());
+	BOOST_REQUIRE(commands.approve(ticket));
+
+	cmd::call reordered = agent_call(json::object{ { "paths", json::array{ "pack", "lonely.desc" } } });
+	reordered.confirmation = ticket;
+	BOOST_TEST(commands.invoke("asset.delete", reordered).code == cmd::codes::denied);
+	cmd::call forced = agent_call(json::object{ { "paths", json::array{ "lonely.desc", "pack" } }, { "force", true } });
+	forced.confirmation = ticket;
+	BOOST_TEST(commands.invoke("asset.delete", forced).code == cmd::codes::denied);
+	BOOST_TEST(has("lonely.desc"));
+	BOOST_TEST(has("pack/a.desc"));
+	commands.set_policy_gate(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(ADeleteOfSeveralPathsWithReferrers_NeedsForce_AndChangesNothing)
+{
+	open();
+	const auto before = snapshot();
+	const cmd::result removed = call("asset.delete", json::object{ { "paths", json::array{ "lonely.desc", "sky.desc" } } });
+	BOOST_TEST(removed.code == cmd::codes::needs_input);
+	BOOST_TEST(text_of(removed.value.at("code")) == "has_referrers");
+	BOOST_TEST((snapshot() == before));
+	BOOST_TEST(history.size() == 0u);
+
+	ask_a_person();
+	cmd::call request = agent_call(json::object{ { "paths", json::array{ "lonely.desc", "sky.desc" } } });
+	const cmd::result asked = commands.invoke("asset.delete", request);
+	BOOST_REQUIRE(asked.code == cmd::codes::confirmation_required);
+	const auto pending = commands.confirmation_of(std::string(asked.value.at("ticket").as_string()));
+	BOOST_REQUIRE(pending.has_value());
+	BOOST_TEST(pending->detail.find("This request will be refused") != std::string::npos);
+	BOOST_TEST(pending->detail.find("`force`") != std::string::npos);
+	BOOST_TEST(pending->detail.find("res://levels/main.desc") != std::string::npos);
+	commands.set_policy_gate(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(DuplicatesAndAFileWithItsFolder_AreCountedOnce)
+{
+	write_pack(*this, false);
+	open();
+	const cmd::result removed = call("asset.delete", json::object{ { "paths", json::array{ "pack", "pack/a.desc", "res://pack", "pack/sub",
+		"lonely.desc", "lonely.desc.resource", "lonely.desc" } } });
+	BOOST_REQUIRE_MESSAGE(removed.ok, removed.error);
+	BOOST_TEST((history.next_label() == std::optional<std::string>("Delete 2 items")));
+	BOOST_TEST(!has("pack/sub/b.desc"));
+	BOOST_TEST(!has("lonely.desc.resource"));
+	settle();
+
+	write("one.desc", canonical(R"({ "__type": "material_desc" })"));
+	write("one.desc.resource", meta_text("e2738495-a0b1-4c23-94d5-60718293a4b5"));
+	open();
+	const cmd::result moved = call("asset.move", json::object{ { "paths", json::array{ "one.desc", "res://one.desc" } }, { "to", "env" } });
+	BOOST_REQUIRE_MESSAGE(moved.ok, moved.error);
+	BOOST_TEST((history.next_label() == std::optional<std::string>("Move one.desc")), "one file asked twice is one file");
+}
+
+BOOST_AUTO_TEST_CASE(AFolderThatALowerLayerHasToo_IsRefused_AndNothingIsDeleted)
+{
+	write_pack(*this, false);
+	engine.write("pack/e.desc", canonical(R"({ "__type": "material_desc" })"));
+	open();
+	const auto before = snapshot();
+	const cmd::result removed = call("asset.delete", json::object{ { "paths", json::array{ "lonely.desc", "pack" } } });
+	BOOST_TEST(!removed.ok);
+	BOOST_TEST(text_of(removed.value.at("code")) == "folder_in_lower_layer");
+	BOOST_TEST((snapshot() == before));
+	BOOST_TEST(history.size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AnEmptyFolder_IsDeleted_AndComesBackWithTheUndo)
+{
+	fs::create_directories(layer.path() / "void" / "inner");
+	open();
+	const cmd::result removed = call("asset.delete", json::object{ { "path", "void" } });
+	BOOST_REQUIRE_MESSAGE(removed.ok, removed.error);
+	BOOST_TEST(!fs::exists(layer.path() / "void"));
+	BOOST_TEST((strings_of(removed.value.at("folders_removed")) == std::vector<std::string>{ "res://void/inner", "res://void" }));
+	BOOST_TEST(removed.value.at("moved").as_array().empty());
+	BOOST_TEST((history.next_label() == std::optional<std::string>("Delete folder void")));
+	const edt::asset_fix_result undone = history.undo_last(operations);
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	BOOST_TEST(fs::is_directory(layer.path() / "void" / "inner"));
+}
+
+BOOST_AUTO_TEST_CASE(TheAskedAssets_SurviveAJournalOfMoreThan64Steps_AndARestart)
+{
+	write_assets(*this, "big", "m", 40, 0xd1000000);
+	open();
+	const cmd::result moved = call("asset.move", json::object{ { "path", "big" }, { "to", "env" } });
+	BOOST_REQUIRE_MESSAGE(moved.ok, moved.error);
+	const std::string id = text_of(moved.value.at("operation"));
+	std::ifstream in(journal.path() / id / "journal.json", std::ios::binary);
+	const std::string header((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	BOOST_TEST(header.find("\"more_steps\"") != std::string::npos, "80 moves and the folder steps do not fit the first file");
+	BOOST_TEST(header.find("\"requested\"") != std::string::npos);
+
+	edt::asset_history restarted = make_history(10);
+	BOOST_TEST(restarted.restore(operations.changeable_roots()) == 1u);
+	BOOST_TEST((restarted.next_label() == std::optional<std::string>("Move folder big")));
+	const edt::asset_fix_result undone = restarted.undo_last(operations);
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	BOOST_TEST(has("big/m39.desc"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
