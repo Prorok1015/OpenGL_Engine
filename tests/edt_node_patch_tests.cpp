@@ -694,7 +694,6 @@ BOOST_AUTO_TEST_CASE(AMaterialRecordBesideAnotherOne_IsPatched_TheOtherStaysAsIt
 	scene.commit("Add record");
 	rebuild_deep();
 	patch_deep_through_the_scene();
-	const entt::entity mesh = deep_mesh();
 
 	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
 	scene.commit("Edit material");
