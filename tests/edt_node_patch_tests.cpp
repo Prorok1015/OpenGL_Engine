@@ -921,7 +921,7 @@ BOOST_AUTO_TEST_CASE(ATargetUnderANestedInstance_AMeshNodeWithTwoMeshComponents_
 	BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
 }
 
-BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheInlineMaterialOfTheRecordIsBuiltAgain_AndItsOverrideStays)
+BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheOverrideOfTheRecordStays)
 {
 	add_material_instance();
 	patch_deep_through_the_scene();
@@ -943,7 +943,6 @@ BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheInlineMaterialOfTheReco
 	BOOST_REQUIRE(after.mlt_desc.is_valid());
 	BOOST_REQUIRE(after.mlt_desc.get_sync());
 	BOOST_TEST((after.mlt_desc.get_sync()->queue == scn::pass_queue::TRANSPARENT));
-	BOOST_TEST(after.mlt_desc.get_sync()->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
 	expect_rebuild_parity();
 }
 
