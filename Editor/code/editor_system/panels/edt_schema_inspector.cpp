@@ -32,6 +32,7 @@ namespace
 {
 	using desc::field_kind;
 	using edt::schema_ui::context;
+	using edt::schema_ui::named_value_hint;
 	using edt::schema_ui::widget;
 	using edt::schema_ui::widget_spec;
 
