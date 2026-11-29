@@ -125,9 +125,9 @@ namespace
 				for (const json::value& item : in.as_array()) out.push_back(value(item, at));
 				return out;
 			}
-			if (in.is_string() && at.reference && normalize) return normalize(in);
+			if (in.is_string() && at.reference && normalize) return sorted(normalize(in));
 			if (!in.is_object()) return in;
-			if (at.reference && normalize && !in.as_object().contains("__type")) return normalize(in);
+			if (at.reference && normalize && !in.as_object().contains("__type")) return sorted(normalize(in));
 
 			const json::object& object = in.as_object();
 			context inside = at;

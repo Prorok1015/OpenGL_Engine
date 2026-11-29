@@ -214,7 +214,7 @@ BOOST_AUTO_TEST_CASE(AMapField_IsWrittenWhole_ASomewhereRemovedKeyCanBeSaid)
 	maps.name = "test.maps";
 	desc::field_schema weights;
 	weights.name = "weights";
-	weights.key = "weights";
+	weights.key = "/weights";
 	weights.kind = desc::field_kind::map;
 	weights.element = desc::field_kind::f32;
 	maps.fields.push_back(weights);
@@ -354,7 +354,7 @@ constexpr const char* k_mesh_schema = R"({
 	"name": "test.meshish", "kind": "desc",
 	"fields": [
 		{ "name": "material", "kind": "desc_ref", "ref_type": "test.material" },
-		{ "name": "visible", "kind": "boolean", "default": true }
+		{ "name": "visible", "kind": "bool", "default": true }
 	]
 })";
 
