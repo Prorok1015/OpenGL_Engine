@@ -77,7 +77,7 @@ namespace desc
 		field_kind element = field_kind::boolean;
 		bool accepts_null = false; // the field has write_policy::null_if_empty: a JSON null reads as the empty value (tag, string, array, desc_ref) or as the enum's null_value
 		// Runtime bindings: where the field is in the blob (or in its struct). C++ bindings (#1472): the offset of the member
-		// in its (non-polymorphic) type when it is a bool, float, glm::vec2/3/4 or glm::quat whose kind no attribute changed
+		// in its standard-layout type when it is a bool, float, glm::vec2/3/4 or glm::quat whose kind no attribute changed
 		// (vec4 may be a color), or a nested structure; k_not_animatable for every other member (std::optional, strings,
 		// tags, containers, custom fields...), whose bytes a timeline must not write.
 		std::uint32_t offset = 0;
@@ -93,8 +93,8 @@ namespace desc
 		const std::type_info* object_type = nullptr; // what `obj` points to; two bindings copy member-wise only if it matches
 	};
 
-	// The field a JSON pointer names in an object of `binding` (#1472): the longest key that is the pointer or a prefix of it
-	// before a '/', then the rest of the pointer in that field's nested structure. `offset` is the sum of the offsets on the
+	// The field a JSON pointer names in an object of `binding` (#1472): the longest key whose tokens (~0 and ~1 decoded) begin
+	// the pointer's, then the rest of the pointer in that field's nested structure. `offset` is the sum of the offsets on the
 	// way, k_not_animatable when one of them is; `parent_offset` is the same sum without the field's own offset: where the
 	// structure that holds the field starts, the `obj` its from_json takes. `reason` is empty when the field was found, else it
 	// says why not (no such field, a path through a list or a map, a field with no nested fields).
@@ -109,8 +109,8 @@ namespace desc
 	};
 
 	SNK_API resolved_field resolve_field(const schema_binding& binding, std::string_view pointer);
-	// How many times resolve_field ran in this process: a test counts the lookups a loop does.
-	SNK_API std::uint64_t resolve_field_calls();
+	// Tests only: how many times resolve_field ran in this process, to count the lookups a loop does.
+	SNK_API std::uint64_t resolve_field_calls_for_tests();
 
 	// A runtime object: bytes laid out by compute_layout plus the table behind string/res_tag/desc_ref/array/custom
 	// fields (the blob holds slot+1 as u32, 0 meaning "never set").

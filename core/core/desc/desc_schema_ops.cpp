@@ -1446,9 +1446,13 @@ namespace
 {
 	std::atomic<std::uint64_t> resolve_field_count{ 0 };
 
-	bool key_starts(std::string_view pointer, std::string_view key)
+	// Whether the decoded tokens of `key` are the first ones of `tokens` from `at` on.
+	bool key_matches(const std::vector<std::string>& key, const std::vector<std::string>& tokens, std::size_t at)
 	{
-		return pointer == key || (pointer.size() > key.size() && pointer.starts_with(key) && pointer[key.size()] == '/');
+		if (key.empty() || key.size() > tokens.size() - at) {
+			return false;
+		}
+		return std::equal(key.begin(), key.end(), tokens.begin() + static_cast<std::ptrdiff_t>(at));
 	}
 }
 
@@ -1456,29 +1460,34 @@ desc::resolved_field desc::resolve_field(const schema_binding& binding, std::str
 {
 	resolve_field_count.fetch_add(1, std::memory_order_relaxed);
 	resolved_field out;
+	std::vector<std::string> tokens;
+	if (!json_pointer_tokens(pointer, tokens) || tokens.empty()) {
+		out.reason = std::format("'{}' is not a JSON pointer to a field", pointer);
+		return out;
+	}
 	const schema_binding* current = &binding;
-	std::string_view rest = pointer;
+	std::size_t at = 0;
 	std::uint32_t offset = 0;
 	std::string walked;
+	std::vector<std::string> key;
 	while (true) {
 		std::size_t best = current->ops.size();
 		std::size_t best_length = 0;
 		for (std::size_t i = 0; i < current->ops.size() && i < current->schema->fields.size(); ++i) {
-			const std::string& key = current->schema->fields[i].key;
-			if (key.size() > best_length && key_starts(rest, key)) {
+			if (json_pointer_tokens(current->schema->fields[i].key, key) && key.size() > best_length && key_matches(key, tokens, at)) {
 				best = i;
 				best_length = key.size();
 			}
 		}
 		if (best == current->ops.size()) {
-			out.reason = std::format("'{}' has no field '{}'", current->schema->name, rest);
+			out.reason = std::format("'{}' has no field '{}'", current->schema->name, tokens[at]);
 			return out;
 		}
 		const field_ops& ops = current->ops[best];
 		const field_schema& field = current->schema->fields[best];
 		walked += field.key;
-		rest.remove_prefix(best_length);
-		if (rest.empty()) {
+		at += best_length;
+		if (at == tokens.size()) {
 			out.kind = ops.kind;
 			out.parent_offset = offset;
 			out.offset = offset == k_not_animatable || ops.offset == k_not_animatable ? k_not_animatable : offset + ops.offset;
@@ -1499,7 +1508,7 @@ desc::resolved_field desc::resolve_field(const schema_binding& binding, std::str
 	}
 }
 
-std::uint64_t desc::resolve_field_calls()
+std::uint64_t desc::resolve_field_calls_for_tests()
 {
 	return resolve_field_count.load(std::memory_order_relaxed);
 }

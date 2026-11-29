@@ -546,11 +546,12 @@ namespace desc
 				value_ops<member_type>::assign(static_cast<T*>(dst)->*Pointer, static_cast<const T*>(src)->*Pointer);
 			}
 
-			// Whether a timeline may write the member by its address (field_ops::offset).
+			// Whether a timeline may write the member by its address (field_ops::offset): only in a standard-layout type,
+			// where a member's offset is well defined.
 			static bool writable_by_address(const field_attr_data* attr)
 			{
 				(void)attr;
-				if constexpr (std::is_polymorphic_v<T> || detail::optional_traits<member_type>::value) {
+				if constexpr (!std::is_standard_layout_v<T> || detail::optional_traits<member_type>::value) {
 					return false;
 				} else if constexpr (kind_of<member_type> == field_kind::structure) {
 					return !attr || !attr->has_kind || attr->kind == field_kind::structure;
@@ -566,19 +567,19 @@ namespace desc
 			static std::uint32_t member_offset(const field_attr_data* attr)
 			{
 				(void)attr;
-				if constexpr (std::is_polymorphic_v<T>) {
+				if constexpr (!std::is_standard_layout_v<T>) {
 					return k_not_animatable;
 				} else {
 					if (!writable_by_address(attr)) {
 						return k_not_animatable;
 					}
-					if constexpr (std::is_standard_layout_v<T> && std::is_trivially_default_constructible_v<T>) {
+					if constexpr (std::is_trivially_default_constructible_v<T>) {
 						const T object{};
 						const auto* member = reinterpret_cast<const std::byte*>(std::addressof(object.*Pointer));
 						return static_cast<std::uint32_t>(member - reinterpret_cast<const std::byte*>(std::addressof(object)));
 					} else {
-						// Building a T may be impossible or costly: the member's address in storage of T's size and alignment is
-						// the same as in any T. The storage is never read.
+						// Building a T may be impossible or costly. In a standard-layout type a member's offset is the same in
+						// every object; the storage is never read.
 						alignas(T) std::byte storage[sizeof(T)];
 						const auto* member = reinterpret_cast<const std::byte*>(std::addressof(reinterpret_cast<T*>(&storage)->*Pointer));
 						return static_cast<std::uint32_t>(member - storage);

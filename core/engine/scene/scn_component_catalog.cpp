@@ -38,7 +38,13 @@ bool scn::component_catalog::remove(std::string_view name)
 	m_by_id.erase(entry->id);
 	m_by_name.erase(it);
 	std::erase_if(m_entries, [entry](const std::unique_ptr<component_entry>& stored) { return stored.get() == entry; });
+	++m_removals;
 	return true;
+}
+
+std::uint64_t scn::component_catalog::removals() const
+{
+	return m_removals + (m_parent ? m_parent->removals() : 0);
 }
 
 void scn::component_catalog::clear()
@@ -46,6 +52,7 @@ void scn::component_catalog::clear()
 	m_by_name.clear();
 	m_by_id.clear();
 	m_entries.clear();
+	++m_removals;
 }
 
 bool scn::component_catalog::shadowed(const component_entry& entry) const

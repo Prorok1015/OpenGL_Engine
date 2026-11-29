@@ -86,23 +86,32 @@ namespace scn
 			return fits(schema, in);
 		}
 
-		// One field of the component, in place: `leaf` reads `value` into the structure that starts `parent_offset` bytes into
-		// the component (desc::resolve_field), inside a patch, so only that field changes and on_update is raised.
+		// One field of the component (#1472): `leaf` reads `value` into a copy of the component, at the structure that starts
+		// `parent_offset` bytes into it (desc::resolve_field). A value that does not fit changes nothing; one equal to the
+		// field's changes nothing either; any other is assigned to that field alone inside a patch, which raises on_update.
 		template<typename T>
 		bool patch_field(const desc::schema_binding&, entt::registry& reg, entt::entity entity, std::uint32_t parent_offset,
 			const desc::field_ops& leaf, const json::value& value, const desc::read_context& ctx)
 		{
-			if constexpr (std::is_empty_v<T>) {
+			if constexpr (std::is_empty_v<T> || !std::is_copy_constructible_v<T>) {
 				return false;
 			} else {
-				if (!leaf.from_json || !reg.all_of<T>(entity)) {
+				if (!leaf.from_json || !leaf.equal || !leaf.assign || !reg.all_of<T>(entity)) {
 					return false;
 				}
-				bool fits = false;
+				T& live = reg.get<T>(entity);
+				T copy = live;
+				std::byte* read_parent = reinterpret_cast<std::byte*>(std::addressof(copy)) + parent_offset;
+				if (!leaf.from_json(leaf, read_parent, value, ctx)) {
+					return false;
+				}
+				if (leaf.equal(leaf, read_parent, reinterpret_cast<const std::byte*>(std::addressof(live)) + parent_offset)) {
+					return true;
+				}
 				reg.patch<T>(entity, [&](T& component) {
-					fits = leaf.from_json(leaf, reinterpret_cast<std::byte*>(std::addressof(component)) + parent_offset, value, ctx);
+					leaf.assign(leaf, reinterpret_cast<std::byte*>(std::addressof(component)) + parent_offset, read_parent);
 				});
-				return fits;
+				return true;
 			}
 		}
 
@@ -122,7 +131,8 @@ namespace scn
 		using write_fn = bool (*)(const desc::schema_binding&, const entt::registry&, entt::entity, json::object&);
 		// False: the component was placed, but a value of the input did not fit its field (logged).
 		using read_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, const json::object&, const desc::read_context&);
-		// False: the entity has no such component, or the value does not fit the field (the field keeps its value).
+		// False: the entity has no such component, or the value does not fit the field (nothing changes). An equal value is
+		// true and changes nothing.
 		using patch_field_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, std::uint32_t parent_offset,
 			const desc::field_ops& leaf, const json::value& value, const desc::read_context&);
 
@@ -224,6 +234,10 @@ namespace scn
 		// This layer's own entries, without the parent's.
 		std::size_t size() const { return m_by_name.size(); }
 
+		// Grows each time an entry of this layer or of a parent goes (remove, clear): a pointer to an entry kept from before
+		// may dangle (#1472).
+		std::uint64_t removals() const;
+
 	private:
 		template<typename T>
 		component_entry make_entry(std::string name, component_category category, std::shared_ptr<const desc::schema_binding> schema)
@@ -257,6 +271,8 @@ namespace scn
 		std::vector<std::unique_ptr<component_entry>> m_entries;
 		std::unordered_map<std::string, const component_entry*> m_by_name;
 		std::unordered_map<entt::id_type, const component_entry*> m_by_id;
+		// Last: the inline code of a module built before it reads the members above at their offsets.
+		std::uint64_t m_removals = 0;
 	};
 
 	// A storage of `reg` holding at least one component whose type `catalog` does not know. entt's own entity

@@ -98,19 +98,29 @@ namespace
 		return desc::check_override_object(*schema.schema, in).status == desc::override_status::valid;
 	}
 
+	// As detail::patch_field of a typed component: the value is read into a copy of the blob first.
 	bool patch_field(const desc::schema_binding& schema, entt::registry& reg, entt::entity entity, std::uint32_t parent_offset,
 		const desc::field_ops& leaf, const json::value& value, const desc::read_context& ctx)
 	{
 		pool_type& pool = reg.storage<desc::dyn_blob>(scn::schema_component_id(schema.schema->name));
-		if (!leaf.from_json || !pool.contains(entity) || pool.get(entity).bytes.size() != schema.schema->layout.size) {
+		if (!leaf.from_json || !leaf.equal || !leaf.assign || !pool.contains(entity) || pool.get(entity).bytes.size() != schema.schema->layout.size) {
 			return false;
 		}
-		bool fits = false;
+		desc::dyn_blob& live = pool.get(entity);
+		desc::dyn_blob copy = live;
+		desc::dyn_ref read_parent{ &copy, parent_offset };
+		if (!leaf.from_json(leaf, &read_parent, value, ctx)) {
+			return false;
+		}
+		const desc::dyn_ref live_parent{ &live, parent_offset };
+		if (leaf.equal(leaf, &read_parent, &live_parent)) {
+			return true;
+		}
 		pool.patch(entity, [&](desc::dyn_blob& blob) {
-			desc::dyn_ref ref{ &blob, parent_offset };
-			fits = leaf.from_json(leaf, &ref, value, ctx);
+			desc::dyn_ref target{ &blob, parent_offset };
+			leaf.assign(leaf, &target, &read_parent);
 		});
-		return fits;
+		return true;
 	}
 
 	void spawn(entt::id_type id, const desc::schema_binding& registered, entt::registry& reg, entt::entity entity, const desc::desc_base& source)
