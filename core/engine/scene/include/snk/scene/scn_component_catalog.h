@@ -86,6 +86,26 @@ namespace scn
 			return fits(schema, in);
 		}
 
+		// One field of the component, in place: `leaf` reads `value` into the structure that starts `parent_offset` bytes into
+		// the component (desc::resolve_field), inside a patch, so only that field changes and on_update is raised.
+		template<typename T>
+		bool patch_field(const desc::schema_binding&, entt::registry& reg, entt::entity entity, std::uint32_t parent_offset,
+			const desc::field_ops& leaf, const json::value& value, const desc::read_context& ctx)
+		{
+			if constexpr (std::is_empty_v<T>) {
+				return false;
+			} else {
+				if (!leaf.from_json || !reg.all_of<T>(entity)) {
+					return false;
+				}
+				bool fits = false;
+				reg.patch<T>(entity, [&](T& component) {
+					fits = leaf.from_json(leaf, reinterpret_cast<std::byte*>(std::addressof(component)) + parent_offset, value, ctx);
+				});
+				return fits;
+			}
+		}
+
 		template<typename T>
 		bool read_ctx(const desc::schema_binding& schema, entt::registry& reg, entt::entity, const json::object& in, const desc::read_context& ctx)
 		{
@@ -102,6 +122,9 @@ namespace scn
 		using write_fn = bool (*)(const desc::schema_binding&, const entt::registry&, entt::entity, json::object&);
 		// False: the component was placed, but a value of the input did not fit its field (logged).
 		using read_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, const json::object&, const desc::read_context&);
+		// False: the entity has no such component, or the value does not fit the field (the field keeps its value).
+		using patch_field_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, std::uint32_t parent_offset,
+			const desc::field_ops& leaf, const json::value& value, const desc::read_context&);
 
 		std::string name;
 		entt::id_type id = 0;
@@ -113,6 +136,8 @@ namespace scn
 		write_fn write = nullptr;
 		read_fn read = nullptr;
 		const std::type_info* object_type = nullptr;
+		// Null for a ctx resource. A timeline writes its enum and tag keys through it (#1472).
+		patch_field_fn patch_field = nullptr;
 
 		// Whether an entity has it: scn::holds (scn_schema_components.h), which also answers for a component without a
 		// C++ type, whose `contains` cannot.
@@ -219,6 +244,7 @@ namespace scn
 			entry.contains = &detail::contains<T>;
 			entry.write = &detail::write<T>;
 			entry.read = &detail::read<T>;
+			entry.patch_field = &detail::patch_field<T>;
 			return add_entry(std::move(entry));
 		}
 

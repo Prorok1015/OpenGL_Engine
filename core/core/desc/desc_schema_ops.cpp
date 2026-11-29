@@ -1478,12 +1478,10 @@ desc::resolved_field desc::resolve_field(const schema_binding& binding, std::str
 		const field_schema& field = current->schema->fields[best];
 		walked += field.key;
 		rest.remove_prefix(best_length);
-		if (offset != k_not_animatable) {
-			offset = ops.offset == k_not_animatable ? k_not_animatable : offset + ops.offset;
-		}
 		if (rest.empty()) {
 			out.kind = ops.kind;
-			out.offset = offset;
+			out.parent_offset = offset;
+			out.offset = offset == k_not_animatable || ops.offset == k_not_animatable ? k_not_animatable : offset + ops.offset;
 			out.leaf = &ops;
 			out.schema = &field;
 			return out;
@@ -1496,6 +1494,7 @@ desc::resolved_field desc::resolve_field(const schema_binding& binding, std::str
 			out.reason = std::format("'{}' has no fields, '{}' names one", walked, pointer);
 			return out;
 		}
+		offset = offset == k_not_animatable || ops.offset == k_not_animatable ? k_not_animatable : offset + ops.offset;
 		current = ops.nested.get();
 	}
 }

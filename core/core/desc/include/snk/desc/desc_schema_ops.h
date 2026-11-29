@@ -95,12 +95,14 @@ namespace desc
 
 	// The field a JSON pointer names in an object of `binding` (#1472): the longest key that is the pointer or a prefix of it
 	// before a '/', then the rest of the pointer in that field's nested structure. `offset` is the sum of the offsets on the
-	// way, k_not_animatable when one of them is; `reason` is empty when the field was found, else it says why not (no such
-	// field, a path through a list or a map, a field with no nested fields).
+	// way, k_not_animatable when one of them is; `parent_offset` is the same sum without the field's own offset: where the
+	// structure that holds the field starts, the `obj` its from_json takes. `reason` is empty when the field was found, else it
+	// says why not (no such field, a path through a list or a map, a field with no nested fields).
 	struct resolved_field
 	{
 		field_kind kind = field_kind::custom;
 		std::uint32_t offset = k_not_animatable;
+		std::uint32_t parent_offset = k_not_animatable;
 		const field_ops* leaf = nullptr;
 		const field_schema* schema = nullptr;
 		std::string reason;

@@ -98,6 +98,21 @@ namespace
 		return desc::check_override_object(*schema.schema, in).status == desc::override_status::valid;
 	}
 
+	bool patch_field(const desc::schema_binding& schema, entt::registry& reg, entt::entity entity, std::uint32_t parent_offset,
+		const desc::field_ops& leaf, const json::value& value, const desc::read_context& ctx)
+	{
+		pool_type& pool = reg.storage<desc::dyn_blob>(scn::schema_component_id(schema.schema->name));
+		if (!leaf.from_json || !pool.contains(entity) || pool.get(entity).bytes.size() != schema.schema->layout.size) {
+			return false;
+		}
+		bool fits = false;
+		pool.patch(entity, [&](desc::dyn_blob& blob) {
+			desc::dyn_ref ref{ &blob, parent_offset };
+			fits = leaf.from_json(leaf, &ref, value, ctx);
+		});
+		return fits;
+	}
+
 	void spawn(entt::id_type id, const desc::schema_binding& registered, entt::registry& reg, entt::entity entity, const desc::desc_base& source)
 	{
 		const auto* dynamic = dynamic_cast<const desc::dynamic_desc*>(&source);
@@ -163,6 +178,7 @@ const scn::component_entry* scn::component_catalog::add_schema_component(std::st
 	entry.contains = &contains_unknown;
 	entry.write = &write;
 	entry.read = &read;
+	entry.patch_field = &patch_field;
 	entry.object_type = &typeid(desc::dyn_ref);
 	return add_entry(std::move(entry));
 }
