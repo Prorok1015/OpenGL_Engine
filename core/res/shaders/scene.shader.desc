@@ -4,5 +4,33 @@
     "__guid" : "77f4fc60-9a12-4df0-8471-9a57d3e400db",
     "vertex" : "res://shaders/scene.vert",
     "fragment" : "res://shaders/scene.frag",
-    "defines" : []
+    "defines" : [],
+    "parameters" : [
+        {
+            "name" : "albedo",
+            "type" : "color",
+            "default" : [1.0, 1.0, 1.0, 1.0],
+            "label" : "Albedo"
+        },
+        {
+            "name" : "emissive",
+            "type" : "color",
+            "default" : [0.0, 0.0, 0.0, 0.0],
+            "label" : "Emissive"
+        },
+        {
+            "name" : "shininess",
+            "type" : "float",
+            "default" : 32.0,
+            "range" : [0.0, 1000.0, 1.0],
+            "label" : "Shininess"
+        },
+        {
+            "name" : "alpha_cutoff",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 1.0, 0.01],
+            "label" : "Alpha cutoff"
+        }
+    ]
 }

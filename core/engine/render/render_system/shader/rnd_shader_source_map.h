@@ -28,7 +28,14 @@ namespace rnd
 		// file in the order it was reached.
 		std::vector<res::tag> sources;
 		std::vector<include_problem> problems;
+		// Every #include "snk_material_params.glsl" (#1461), at the line of the file that has it (no message).
+		std::vector<include_problem> material_includes;
+		// A file under that name that exists, which the include does not read.
+		std::vector<res::tag> shadowed_material_files;
 	};
+
+	// The source the text of #include "snk_material_params.glsl" is numbered as in the #line directives and the problems.
+	SNK_API const res::tag& material_params_source();
 
 	// expand_includes that also wraps every included file in `#line 1 <k>` before its text and `#line <n> <parent>`
 	// after it (n: the line after the include in the file that has it), k its index in `sources`: one index per file,
@@ -37,7 +44,10 @@ namespace rnd
 	// expansion, keeps the first copy it takes (#1301). A line the expansion leaves out (an include that failed) keeps its
 	// line break, so the lines after it keep their numbers. In every file an #else, #elif or #endif line is followed by
 	// `#line <n> <k>` again: a #line in a group the compiler skips is not followed.
-	mapped_includes expand_includes_with_lines(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files);
+	// `material_text` is the text #include "snk_material_params.glsl" gives, in any folder (material_block_glsl of the
+	// program's block, empty when it declares none); the include is never read from the resource system.
+	mapped_includes expand_includes_with_lines(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files,
+		const std::string& material_text = {});
 
 	struct source_location
 	{

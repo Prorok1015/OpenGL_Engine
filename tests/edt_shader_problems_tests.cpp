@@ -45,6 +45,16 @@ BOOST_AUTO_TEST_CASE(ARowIsAnErrorAtTheFileAndLineWithTheProgramAsItsNote)
 	BOOST_TEST((rows[0].notes == std::vector<std::string>{ "scene.vert + scene.frag { OPAQUE }" }));
 }
 
+// #1461: what the declared MaterialParams block warns about does not stop the program, so it is a warning.
+BOOST_AUTO_TEST_CASE(AMaterialParamsRowIsAWarning)
+{
+	rnd::shader_problem params = compile_error("res://shaders/lib.glsl", 3, 0, "the program declares no \"parameters\"");
+	params.code = "shader/params";
+	const auto rows = edt::shader_problem_publisher::to_problems({ params });
+	BOOST_REQUIRE(rows.size() == 1u);
+	BOOST_TEST((rows[0].severity == edt::problem_severity::warning));
+}
+
 BOOST_AUTO_TEST_CASE(TheSameProblemInTwoVariantsIsOneRow)
 {
 	rnd::shader_problem other = compile_error("res://shaders/lib.glsl", 12, 5, "error: `x' undeclared");

@@ -10,10 +10,11 @@
 #include <boost/describe.hpp>
 #include <snk/common/common.h>
 #include <snk/common/snk_api.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 
-// A shader program as a resource (.shader.desc, #1199): its stages and preprocessor defines. Parameters and samplers come
-// later; a material refers to one through material_desc::shader (#1200).
+// A shader program as a resource (.shader.desc, #1199): its stages, preprocessor defines and the parameters of its
+// MaterialParams block (#1461); a material refers to one through material_desc::shader (#1200).
 namespace rnd
 {
 	// The stages of one program; an empty tag: the stage is not named.
@@ -27,6 +28,31 @@ namespace rnd
 
 	class shader_desc;
 
+	// One entry of "parameters" (#1461): a member of the MaterialParams block the preprocessor writes for
+	// #include "snk_material_params.glsl", in the order of the list.
+	struct shader_parameter
+	{
+		// A GLSL identifier, unique in the shader; the material's value is /uniforms/<name>.
+		std::string name;
+		param_type type = param_type::f32;
+		// A vec4 shown and written as "color".
+		bool color = false;
+		// One float per component of the type.
+		std::vector<float> default_value;
+		// Empty, or {min, max} or {min, max, step}.
+		std::vector<float> range;
+		// What the material window shows; empty: the name.
+		std::string label;
+
+		bool operator==(const shader_parameter&) const = default;
+	};
+
+	// The JSON of "parameters" both ways. A read keeps every entry it can use and reports the others at their pointer
+	// (`pointer` is the field's): a name that is no identifier or a second one, an unknown type, a default of the wrong
+	// size, a bad range. Exported: what a shader may declare is the engine's to decide, also for a module's read.
+	SNK_API json::value shader_parameters_to_json(const std::vector<shader_parameter>& parameters);
+	SNK_API bool shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer);
+
 	// The graphics backends a .shader.desc may name in "backends"; another name is kept with a load warning.
 	inline constexpr std::string_view k_shader_backends[] = { "opengl", "vulkan", "d3d12", "metal" };
 }
@@ -34,6 +60,24 @@ namespace rnd
 // Declared before the class so that the serializer generated for schema_desc sees the attributes.
 namespace desc
 {
+	template<>
+	struct json_codec<std::vector<rnd::shader_parameter>> {
+		static json::value to_json(const std::vector<rnd::shader_parameter>& parameters)
+		{
+			return rnd::shader_parameters_to_json(parameters);
+		}
+
+		static bool from_json(std::vector<rnd::shader_parameter>& parameters, const json::value& in)
+		{
+			return rnd::shader_parameters_from_json(parameters, in, {});
+		}
+
+		static bool from_json(std::vector<rnd::shader_parameter>& parameters, const json::value& in, const read_context& ctx)
+		{
+			return rnd::shader_parameters_from_json(parameters, in, ctx.field_pointer);
+		}
+	};
+
 	template<>
 	inline constexpr auto field_attrs<rnd::shader_stage_sources> = attrs(
 		f("vertex").write_if_valid().tooltip("Vertex stage of this backend; empty: the shared one"),
@@ -48,7 +92,10 @@ namespace desc
 		f("defines").tooltip("Preprocessor defines, one per entry: NAME or NAME VALUE"),
 		// Not if_valid: an empty map is the JSON {}, which if_valid writes; if_not_default leaves it out.
 		f("backends").ref("shader_stage_sources").write_if_not_default()
-			.tooltip("Stage sources per graphics backend (opengl, vulkan, d3d12, metal) over the shared ones; the runtime does not select a backend yet (#1029)"));
+			.tooltip("Stage sources per graphics backend (opengl, vulkan, d3d12, metal) over the shared ones; the runtime does not select a backend yet (#1029)"),
+		// Written only when the list has entries: a file without it keeps its bytes.
+		f("parameters").kind(field_kind::custom).write_if_valid()
+			.tooltip("The MaterialParams block: name, type (float, vec2, vec3, vec4, color), default, range, label"));
 }
 
 namespace rnd
@@ -74,6 +121,9 @@ namespace rnd
 		// Not used by the runtime yet (#1029).
 		shader_stage_sources stages_for(std::string_view backend) const;
 
+		// The MaterialParams block of `parameters`, at its std140 offsets; empty when the shader declares none.
+		material_block material() const;
+
 		res::tag vertex;
 		res::tag fragment;
 		res::tag geometry;
@@ -81,7 +131,9 @@ namespace rnd
 		std::vector<std::string> defines;
 		// Backend name -> the stages it replaces (#1203). Last: appended after the fields of #1199.
 		std::map<std::string, shader_stage_sources, std::less<>> backends;
+		// The members of the MaterialParams block (#1461). Last: appended after the fields of #1203.
+		std::vector<shader_parameter> parameters;
 
-		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends), (), ())
+		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, parameters), (), ())
 	};
 }

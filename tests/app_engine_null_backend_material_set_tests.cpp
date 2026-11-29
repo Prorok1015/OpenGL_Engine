@@ -428,6 +428,44 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 	static_assert(std::is_same_v<decltype(config.rdata.material_params), std::vector<std::byte>>);
 }
 
+// #1461: a shader that declares its parameters gets them packed in its order at their std140 offsets: what the material
+// holds by name (the phong fields until PR 2), the declared default for the rest.
+BOOST_AUTO_TEST_CASE(TheCompilerPacksTheBlockTheShaderDeclares)
+{
+	auto& render = storage.require<rnd::render_system>();
+	rnd::material_compiler_interface* compiler = render.get_material_compiler();
+	BOOST_REQUIRE(compiler);
+
+	auto shader = std::make_shared<rnd::shader_desc>();
+	shader->vertex = res::tag::make("shaders/scene.vert");
+	shader->fragment = res::tag::make("shaders/scene.frag");
+	shader->parameters = {
+		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {} },
+		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {} },
+		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {} },
+	};
+	scn::material_desc material;
+	material.albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
+	material.shininess = 77.f;
+
+	const auto config = compiler->compile(material,
+		rnd::material_compile_context{ &render.get_texture_manager(), false, rnd::material_shader_state{ shader, false } });
+
+	BOOST_REQUIRE_EQUAL(config.cdata.material.members.size(), 3u);
+	// glow at 0, albedo at 16, the vec2 at 32; rounded up to 48.
+	BOOST_REQUIRE(config.rdata.material_params.size() == 48u);
+	float glow = 0.f;
+	glm::vec4 albedo{ 0.f };
+	glm::vec2 shininess{ 0.f };
+	std::memcpy(&glow, config.rdata.material_params.data(), sizeof(glow));
+	std::memcpy(&albedo, config.rdata.material_params.data() + 16, sizeof(albedo));
+	std::memcpy(&shininess, config.rdata.material_params.data() + 32, sizeof(shininess));
+	BOOST_TEST(glow == 0.75f);
+	BOOST_TEST((albedo == glm::vec4{ 0.25f, 0.5f, 0.75f, 1.f }));
+	// The material's shininess is a float, the shader declares a vec2: the declared default.
+	BOOST_TEST((shininess == glm::vec2{ 3.0f, 4.0f }));
+}
+
 // #1386: Check builds the program of a shader desc without a material, and leaves the renderer's problems and generation as they were.
 BOOST_AUTO_TEST_CASE(ACheckOfAShaderDescBuildsItWithoutChangingTheRenderersProblems)
 {

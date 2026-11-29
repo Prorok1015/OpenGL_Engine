@@ -12,8 +12,9 @@
 
 namespace rnd
 {
-	// The std140 block MaterialParams of set 2, slot 0 (core/res/shaders/phong_model_lib.frag). The material
-	// compiler turns a material into these bytes; the bind group of the material points at a buffer holding them.
+	// The std140 block MaterialParams of set 2, slot 0 of the phong shaders, as their .shader.desc declares it
+	// (#1461): a typed view of the bytes the material compiler packs for them. The bind group of the material points at a
+	// buffer holding the bytes.
 	struct material_params
 	{
 		glm::vec4 diffuse_color{ 1.0f };
@@ -76,12 +77,13 @@ namespace rnd
 		return true;
 	}
 
-	// The params of the phong shaders (scene, z_prepass, mix_opaque_trans_scene): what MaterialParams holds.
+	// The params of the phong shaders (scene, z_prepass, mix_opaque_trans_scene): the "parameters" of their .shader.desc.
+	// Also how a shader that declares none is packed, while its block is still written by hand (#1507).
 	inline constexpr param_decl phong_params[] = {
-		{ "diffuseColor", param_type::vec4, offsetof(material_params, diffuse_color) },
-		{ "emissiveColor", param_type::vec4, offsetof(material_params, emissive_color) },
+		{ "albedo", param_type::vec4, offsetof(material_params, diffuse_color) },
+		{ "emissive", param_type::vec4, offsetof(material_params, emissive_color) },
 		{ "shininess", param_type::f32, offsetof(material_params, shininess) },
-		{ "alphaCutoff", param_type::f32, offsetof(material_params, alpha_cutoff) },
+		{ "alpha_cutoff", param_type::f32, offsetof(material_params, alpha_cutoff) },
 	};
 
 	static_assert(is_std140_schema(phong_params, sizeof(material_params)));
@@ -106,4 +108,43 @@ namespace rnd
 	// without a value, a value of another type or a value no member asks for is an error: the block would not
 	// hold what the shader reads.
 	SNK_API packed_params pack_params(std::span<const param_decl> schema, std::size_t block_size, std::span<const named_param> values);
+
+	// One member of the MaterialParams block a .shader.desc declares (#1461), owning its name.
+	struct material_block_member
+	{
+		std::string name;
+		param_type type = param_type::f32;
+		std::uint32_t offset = 0;
+
+		bool operator==(const material_block_member&) const = default;
+	};
+
+	// The MaterialParams block of a program: what the preprocessor writes for #include "snk_material_params.glsl" and what
+	// the material compiler packs. Empty: the program's shader declares no parameters.
+	struct material_block
+	{
+		std::vector<material_block_member> members;
+		std::uint32_t size = 0;
+
+		bool empty() const noexcept { return members.empty(); }
+		bool operator==(const material_block&) const = default;
+	};
+
+	// The include the preprocessor fills from the declaration instead of reading a file: the name is the engine's, in any
+	// folder (#1461).
+	inline constexpr std::string_view material_params_include = "snk_material_params.glsl";
+
+	// The members in the order given, at the offsets std140 puts them; the size rounded up to 16. The offsets of `members`
+	// are ignored.
+	SNK_API material_block layout_material_block(std::vector<material_block_member> members);
+
+	// The block as one line of GLSL (`SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; ... };` and a line break), so the
+	// lines after the include keep their numbers; empty for an empty block: GLSL has no empty uniform block.
+	SNK_API std::string material_block_glsl(const material_block& block);
+
+	// The schema pack_params takes for `block`; the names point into it.
+	SNK_API std::vector<param_decl> param_decls_of(const material_block& block);
+
+	// "float", "vec2", "vec3", "vec4".
+	SNK_API std::string_view param_type_name(param_type type) noexcept;
 }

@@ -1,14 +1,9 @@
 #include "snk_common.glsl"
 
-// Set 2: the material. The block is rnd::material_params (rnd_material_params.h), the maps are the three
-// texture slots of rnd_bindings.h; a map the material lacks is a placeholder, only the defines say it is used.
-SNK_UBO(2, 0) uniform MaterialParams
-{
-    vec4 diffuseColor;
-    vec4 emissiveColor;
-    float shininess;
-    float alphaCutoff;
-};
+// Set 2: the material. The block MaterialParams is written by the engine from the "parameters" of the program's
+// .shader.desc (#1461); the maps are the three texture slots of rnd_bindings.h; a map the material lacks is a
+// placeholder, only the defines say it is used.
+#include "snk_material_params.glsl"
 
 #ifdef USE_TXM_AS_DIFFUSE
 SNK_TEX(2, 0) uniform sampler2D diffuseTxm;
@@ -22,7 +17,7 @@ vec4 getMaterialColor(vec2 uv)
 #ifdef USE_TXM_AS_DIFFUSE
     return texture(diffuseTxm, uv);
 #else
-    return diffuseColor;
+    return albedo;
 #endif
 }
 
@@ -94,8 +89,6 @@ vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, v
     result = materialColor;
 #endif
     
-    vec4 emissive = emissiveColor;
-
     //vec4 gamma = vec4(1/2.2);
     vec4 gamma = vec4(1);
     return pow(result + vec4(emissive.rgb, 0), gamma);

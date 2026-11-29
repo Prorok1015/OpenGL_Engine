@@ -1,5 +1,6 @@
 #include <snk/render/shader/rnd_shader_includes.h>
 #include "rnd_shader_source_map.h"
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
@@ -33,7 +34,18 @@ namespace {
 		std::vector<res::tag>* files = nullptr;
 		// Set: every included file is wrapped in #line directives that name its index here (0: the origin).
 		std::vector<res::tag>* sources = nullptr;
+		// The text of #include "snk_material_params.glsl" (#1461) and where it was included.
+		const std::string* material_text = nullptr;
+		std::vector<rnd::include_problem>* material_includes = nullptr;
+		std::vector<res::tag>* shadowed_material_files = nullptr;
 	};
+
+	bool names_material_params(std::string_view include_name)
+	{
+		const std::size_t slash = include_name.find_last_of('/');
+		const std::string_view file = slash == std::string_view::npos ? include_name : include_name.substr(slash + 1);
+		return file == rnd::material_params_include;
+	}
 
 	// `found` tells the line is an include directive at all; `name` is empty when it is not written as "name".
 	struct directive
@@ -222,8 +234,19 @@ namespace {
 				report("#include needs a file name in double quotes");
 				continue;
 			}
-			const res::tag target = file + res::tag::make(include.name);
+			const bool material = ctx.material_text && names_material_params(include.name);
+			const res::tag target = material ? rnd::material_params_source() : file + res::tag::make(include.name);
 			const std::string key = target.string();
+			if (material) {
+				if (ctx.material_includes) {
+					ctx.material_includes->push_back({ file, static_cast<int>(line_number), {} });
+				}
+				const res::tag shadowed = file + res::tag::make(include.name);
+				if (ctx.shadowed_material_files && ctx.res_sys.exists(shadowed)
+					&& std::ranges::find(*ctx.shadowed_material_files, shadowed) == ctx.shadowed_material_files->end()) {
+					ctx.shadowed_material_files->push_back(shadowed);
+				}
+			}
 			if (std::ranges::find(ctx.chain, key) != ctx.chain.end()) {
 				report(std::format("include cycle {}", chain_text(ctx, key)));
 				continue;
@@ -232,16 +255,22 @@ namespace {
 				report(std::format("include depth exceeded ({} files deep) {}", max_include_depth, chain_text(ctx, key)));
 				continue;
 			}
-			if (ctx.files && ctx.listed.insert(key).second) {
-				ctx.files->push_back(target);
-			}
-			const auto included = ctx.res_sys.require_sync<res::text_resource>(target).get_sync();
-			if (!included) {
-				report(std::format("cannot read include \"{}\" ({})", include.name, key));
-				continue;
+			std::string body;
+			if (material) {
+				body = *ctx.material_text;
+			} else {
+				if (ctx.files && ctx.listed.insert(key).second) {
+					ctx.files->push_back(target);
+				}
+				const auto included = ctx.res_sys.require_sync<res::text_resource>(target).get_sync();
+				if (!included) {
+					report(std::format("cannot read include \"{}\" ({})", include.name, key));
+					continue;
+				}
+				body = included->str();
 			}
 			// Checked after the read so one huge file counts as well as a file included again and again.
-			if (ctx.expanded_bytes + included->str().size() > max_expanded_bytes) {
+			if (ctx.expanded_bytes + body.size() > max_expanded_bytes) {
 				if (ctx.too_large_reported) {
 					drop_line();
 				} else {
@@ -250,7 +279,6 @@ namespace {
 				}
 				continue;
 			}
-			std::string body = included->str();
 			// Expanded at every #include: the guard, not the expansion, leaves out a copy the compiler already has. An
 			// include in a group the compiler skips does not hide the file from a later include in a group it keeps.
 			const std::string guard = guard_macro(key);
@@ -286,7 +314,9 @@ namespace {
 
 std::string rnd::expand_includes(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files)
 {
-	include_context ctx{ res_sys, {}, {}, {}, 0, false, {}, files, nullptr };
+	// No program here, so the material's include is empty: it is never read as a file.
+	static const std::string no_material_text;
+	include_context ctx{ res_sys, {}, {}, {}, 0, false, {}, files, nullptr, &no_material_text, nullptr, nullptr };
 	ctx.chain.push_back(origin.string());
 	ctx.listed.insert(origin.string());
 	expand(source, origin, 0, ctx);
@@ -297,11 +327,18 @@ std::string rnd::expand_includes(std::string& source, const res::tag& origin, re
 	return errors;
 }
 
-rnd::mapped_includes rnd::expand_includes_with_lines(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files)
+const res::tag& rnd::material_params_source()
+{
+	static const res::tag tag = res::tag::make(std::string{ "memory://engine/" } + std::string{ rnd::material_params_include });
+	return tag;
+}
+
+rnd::mapped_includes rnd::expand_includes_with_lines(std::string& source, const res::tag& origin, res::resource_system& res_sys, std::vector<res::tag>* files,
+	const std::string& material_text)
 {
 	mapped_includes out;
 	out.sources.push_back(origin);
-	include_context ctx{ res_sys, {}, {}, {}, 0, false, {}, files, &out.sources };
+	include_context ctx{ res_sys, {}, {}, {}, 0, false, {}, files, &out.sources, &material_text, &out.material_includes, &out.shadowed_material_files };
 	ctx.chain.push_back(origin.string());
 	ctx.listed.insert(origin.string());
 	ctx.source_index.emplace(origin.string(), 0);

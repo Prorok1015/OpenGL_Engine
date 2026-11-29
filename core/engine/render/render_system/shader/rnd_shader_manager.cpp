@@ -6,6 +6,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/engine_assert.h>
 #include <algorithm>
+#include <iterator>
 
 
 rnd::ShaderManager::ShaderManager(driver::driver_interface* ptr, res::resource_system& res_sys)
@@ -68,6 +69,8 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 		driver::shader_build_log log;
 		out.program = drv->create_shader(source.headers, &log);
 		if (!out.program) {
+			// The load's problems are warnings here (it prepared the source); they stay next to the compiler's.
+			std::vector<shader_problem> warnings = std::move(out.problems);
 			out.problems = problems_of_build_log(log, source.headers, source.sources, source.program, cdata.constants.size());
 			if (out.problems.empty()) {
 				shader_problem unknown;
@@ -77,6 +80,7 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 				unknown.program = source.program;
 				out.problems.push_back(std::move(unknown));
 			}
+			out.problems.insert(out.problems.end(), std::make_move_iterator(warnings.begin()), std::make_move_iterator(warnings.end()));
 		}
 	}
 	return out;

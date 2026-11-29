@@ -15,7 +15,8 @@ namespace rnd
 		int line = 0;
 		// 1-based; 0: none.
 		int column = 0;
-		// "shader/compile", "shader/link", "shader/include", "shader/macro" or "shader/load".
+		// "shader/compile", "shader/link", "shader/include", "shader/macro", "shader/load", or "shader/params": a warning
+		// about the declared MaterialParams block (#1461) that does not stop the program from building.
 		std::string code;
 		std::string message;
 		// The stages of the program and its defines, as the log names it.

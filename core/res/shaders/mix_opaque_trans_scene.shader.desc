@@ -4,5 +4,33 @@
     "__guid" : "ecb283a7-19cf-40bd-a394-675b63d0b67c",
     "vertex" : "res://shaders/scene.vert",
     "fragment" : "res://shaders/mix_opaque_trans_scene.frag",
-    "defines" : ["ALPHA_SPLIT"]
+    "defines" : ["ALPHA_SPLIT"],
+    "parameters" : [
+        {
+            "name" : "albedo",
+            "type" : "color",
+            "default" : [1.0, 1.0, 1.0, 1.0],
+            "label" : "Albedo"
+        },
+        {
+            "name" : "emissive",
+            "type" : "color",
+            "default" : [0.0, 0.0, 0.0, 0.0],
+            "label" : "Emissive"
+        },
+        {
+            "name" : "shininess",
+            "type" : "float",
+            "default" : 32.0,
+            "range" : [0.0, 1000.0, 1.0],
+            "label" : "Shininess"
+        },
+        {
+            "name" : "alpha_cutoff",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 1.0, 0.01],
+            "label" : "Alpha cutoff"
+        }
+    ]
 }

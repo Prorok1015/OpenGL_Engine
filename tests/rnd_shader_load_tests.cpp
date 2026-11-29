@@ -8,6 +8,7 @@
 #include <snk/render/shader/rnd_shader_includes.h>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <algorithm>
+#include <vector>
 #include <format>
 #include <string>
 
@@ -431,6 +432,90 @@ BOOST_AUTO_TEST_CASE(ReloadingAShaderOverAndOverKeepsTheProgramsAndPipelinesBehi
 	auto& inner = dynamic_cast<driver::null::driver&>(dynamic_cast<driver::validation::driver&>(*drv).inner());
 	reload_and_count(*drv, [&] { return inner.stats().shaders.live(); }, [&] { return inner.pipelines().size(); });
 	BOOST_TEST(chain.state().total() == 0u);
+}
+
+// #1461: #include "snk_material_params.glsl" is the block the program declares, in any folder and through any include;
+// it is no file of the program and no problem.
+BOOST_AUTO_TEST_CASE(TheMaterialIncludeIsTheDeclaredBlock)
+{
+	put("libs/lib.glsl", "#include \"snk_material_params.glsl\"\nvec4 tint() { return albedo * glow; }\n");
+	const auto vertex = put("declared.vert", "#version 450 core\n#include \"libs/lib.glsl\"\nvoid main() {}\n");
+	shader_config::constant_data cdata = program_of(vertex, put("declared.frag", good_fragment));
+	cdata.material = layout_material_block({ { "albedo", param_type::vec4, 0 }, { "glow", param_type::f32, 0 } });
+
+	const auto result = load(cdata);
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_TEST(result.problems.empty());
+	const std::string& body = result.headers[0].body;
+	BOOST_TEST(body.find("uniform MaterialParams { vec4 albedo; float glow; };") != std::string::npos);
+	BOOST_TEST(body.find("SNK_UBO") == std::string::npos);
+	BOOST_TEST(std::ranges::none_of(result.files, [](const res::tag& file) { return file.name() == "snk_material_params.glsl"; }));
+}
+
+// A program that declares no parameters gets an empty block: a warning at the line of the include, the program still loads.
+BOOST_AUTO_TEST_CASE(TheMaterialIncludeOfAProgramWithoutADeclaration_IsEmptyAndAWarningAtItsLine)
+{
+	const auto vertex = put("undeclared.vert", "#version 450 core\n\n#include \"snk_material_params.glsl\"\nvoid main() {}\n");
+	const auto result = load(program_of(vertex, put("undeclared.frag", good_fragment)));
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_TEST(result.headers[0].body.find("MaterialParams") == std::string::npos);
+	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
+	BOOST_TEST(result.problems[0].code == "shader/params");
+	BOOST_TEST(result.problems[0].file == vertex);
+	BOOST_TEST(result.problems[0].line == 3);
+}
+
+BOOST_AUTO_TEST_CASE(ADeclarationNoStageIncludes_IsAWarning)
+{
+	const auto vertex = put("unused.vert", "#version 450 core\nvoid main() {}\n");
+	shader_config::constant_data cdata = program_of(vertex, put("unused.frag", good_fragment));
+	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
+	const auto result = load(cdata);
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
+	BOOST_TEST(result.problems[0].code == "shader/params");
+	BOOST_TEST(result.problems[0].message.find("no stage includes") != std::string::npos);
+}
+
+// A block written by hand in a program without a declaration is still packed as the phong one, with a warning that
+// names the issue removing that (#1507).
+BOOST_AUTO_TEST_CASE(AHandWrittenBlockWithoutADeclaration_IsAWarningAtItsLine)
+{
+	const auto fragment = put("hand.frag", "#version 450 core\nSNK_UBO(2, 0) uniform MaterialParams\n{ vec4 tint; };\nout vec4 c;\nvoid main() { c = tint; }\n");
+	const auto result = load(program_of(put("hand.vert", "#version 450 core\nvoid main() {}\n"), fragment));
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
+	BOOST_TEST(result.problems[0].code == "shader/params");
+	BOOST_TEST(result.problems[0].file == fragment);
+	BOOST_TEST(result.problems[0].line == 2);
+	BOOST_TEST(result.problems[0].message.find("#1507") != std::string::npos);
+}
+
+// The name is the engine's: a file under it is never read, and says so.
+BOOST_AUTO_TEST_CASE(AFileNamedLikeTheMaterialInclude_IsNotRead)
+{
+	const auto shadowed = put("snk_material_params.glsl", "float should_not_appear;\n");
+	const auto vertex = put("shadow.vert", "#version 450 core\n#include \"snk_material_params.glsl\"\nvoid main() {}\n");
+	shader_config::constant_data cdata = program_of(vertex, put("shadow.frag", good_fragment));
+	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
+	const auto result = load(cdata);
+	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+	BOOST_TEST(result.headers[0].body.find("should_not_appear") == std::string::npos);
+	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
+	BOOST_TEST(result.problems[0].file == shadowed);
+	BOOST_TEST(result.problems[0].code == "shader/params");
+}
+
+// What the editor's define scan expands (expand_includes, no program) leaves the include empty and reads no file.
+BOOST_AUTO_TEST_CASE(ThePublicExpansionLeavesTheMaterialIncludeEmpty)
+{
+	put("snk_material_params.glsl", "float should_not_appear;\n");
+	const res::tag origin = put("scan.frag", "#version 450 core\n#include \"snk_material_params.glsl\"\nvoid main() {}\n");
+	std::string source = "#version 450 core\n#include \"snk_material_params.glsl\"\nvoid main() {}\n";
+	std::vector<res::tag> files;
+	BOOST_TEST(rnd::expand_includes(source, origin, *env.rs, &files).empty());
+	BOOST_TEST(source.find("should_not_appear") == std::string::npos);
+	BOOST_TEST(files.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

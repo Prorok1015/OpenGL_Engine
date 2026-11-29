@@ -23,7 +23,8 @@ std::vector<edt::problem> edt::shader_problem_publisher::to_problems(const std::
 			continue;
 		}
 		problem row;
-		row.severity = problem_severity::error;
+		// The declared MaterialParams block's rows (#1461) do not stop a program from building.
+		row.severity = item.code == "shader/params" ? problem_severity::warning : problem_severity::error;
 		row.file = item.file.string();
 		row.line = item.line;
 		row.column = item.column;

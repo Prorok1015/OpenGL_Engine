@@ -190,6 +190,15 @@ BOOST_AUTO_TEST_CASE(ShippedProgramsLoadAndSaveToTheirOwnBytes)
 				: std::vector<std::string>{};
 			BOOST_TEST(shader->defines == expected_defines, boost::test_tools::per_element());
 			BOOST_TEST(shader->backends.empty());
+			// The phong programs declare their MaterialParams block (#1461); the sky has none.
+			std::vector<std::string> names;
+			for (const rnd::shader_parameter& parameter : shader->parameters) {
+				names.push_back(parameter.name);
+			}
+			const std::vector<std::string> expected_names = std::string_view{ name } == "sky"
+				? std::vector<std::string>{}
+				: std::vector<std::string>{ "albedo", "emissive", "shininess", "alpha_cutoff" };
+			BOOST_TEST(names == expected_names, boost::test_tools::per_element());
 
 			const std::vector<std::byte> saved = adapter.serialize(tag, shader);
 			const std::vector<std::byte>& file = ram_res.files.at(tag);
@@ -562,6 +571,119 @@ BOOST_AUTO_TEST_CASE(ABackendNameThatDiffersOnlyInCase_GetsAHint)
 	const auto shader = load<rnd::shader_desc>(tag_of("case.shader.desc"));
 	BOOST_REQUIRE(shader);
 	BOOST_TEST(shader->stages_for("vulkan").fragment.string() == "res://shaders/a.frag");
+}
+
+// #1461: "parameters" is written only when the list has entries, in its order, a one-component default as a number and a
+// float as its shortest text (0.01, not 0.009999999776482582).
+BOOST_AUTO_TEST_CASE(AParameterListSavesToTheBytesOfItsFile)
+{
+	rs->unregistrate_resolver(res::tag::default_protocol());
+	auto& ram_res = rs->registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
+	const std::string text =
+		"{\n"
+		"    \"__type\" : \"shader_desc\",\n"
+		"    \"__version\" : 1,\n"
+		"    \"vertex\" : \"res://shaders/scene.vert\",\n"
+		"    \"fragment\" : \"res://shaders/scene.frag\",\n"
+		"    \"defines\" : [],\n"
+		"    \"parameters\" : [\n"
+		"        {\n"
+		"            \"name\" : \"glow\",\n"
+		"            \"type\" : \"float\",\n"
+		"            \"default\" : 0.25,\n"
+		"            \"range\" : [0.0, 1.0, 0.01],\n"
+		"            \"label\" : \"Glow\"\n"
+		"        },\n"
+		"        {\n"
+		"            \"name\" : \"tint\",\n"
+		"            \"type\" : \"color\",\n"
+		"            \"default\" : [1.0, 0.5, 0.0, 1.0]\n"
+		"        },\n"
+		"        {\n"
+		"            \"name\" : \"offset\",\n"
+		"            \"type\" : \"vec3\",\n"
+		"            \"default\" : [0.0, 0.0, 0.0]\n"
+		"        }\n"
+		"    ]\n"
+		"}\n";
+	const res::tag tag = res::tag::make("shaders/params.shader.desc");
+	ram_res.files[tag] = test_util::to_bytes(text);
+
+	const auto shader = load<rnd::shader_desc>(tag);
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->parameters.size(), 3u);
+	BOOST_TEST(shader->parameters[0].name == "glow");
+	BOOST_TEST((shader->parameters[0].type == rnd::param_type::f32));
+	BOOST_TEST((shader->parameters[0].range == std::vector<float>{ 0.0f, 1.0f, 0.01f }));
+	BOOST_TEST(shader->parameters[0].label == "Glow");
+	BOOST_TEST((shader->parameters[1].type == rnd::param_type::vec4));
+	BOOST_TEST(shader->parameters[1].color);
+	BOOST_TEST((shader->parameters[1].default_value == std::vector<float>{ 1.0f, 0.5f, 0.0f, 1.0f }));
+	BOOST_TEST((shader->parameters[2].type == rnd::param_type::vec3));
+	BOOST_TEST(shader->parameters[2].label.empty());
+
+	const std::vector<std::byte> saved = adapter.serialize(tag, shader);
+	BOOST_CHECK_MESSAGE(saved == ram_res.files.at(tag), "the file with parameters did not save to its own bytes");
+
+	BOOST_TEST(!ser(program({})).contains("parameters"));
+}
+
+// What cannot be a member of the block is left out, with a warning at its pointer; a bad range is dropped, the
+// parameter stays.
+BOOST_AUTO_TEST_CASE(AParameterThatCannotBeAMember_IsAWarningAtItsPointer_AndIsLeftOut)
+{
+	put("bad.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"parameters":[
+			{"name":"2fast","type":"float"},
+			{"name":"gl_Color","type":"float"},
+			{"name":"ok","type":"float","default":0.5,"range":[1,0]},
+			{"name":"ok","type":"vec2"},
+			{"name":"spin","type":"quat"},
+			{"name":"tint","type":"color","default":[1,1,1]},
+			{"name":"far","type":"float","default":5,"range":[0,1],"unit":"m"},
+			7
+		]})");
+	const auto items = diagnostics_of(tag_of("bad.shader.desc"));
+	for (const char* pointer : { "/parameters/0/name", "/parameters/1/name", "/parameters/2/range", "/parameters/3/name",
+		"/parameters/4/type", "/parameters/5/default", "/parameters/6/default", "/parameters/6/unit", "/parameters/7" }) {
+		BOOST_TEST_CONTEXT(pointer) {
+			const res::diagnostic* item = at(items, pointer);
+			BOOST_REQUIRE_MESSAGE(item, "no diagnostic");
+			BOOST_TEST((item->severity == res::diagnostic_severity::warning));
+		}
+	}
+	BOOST_TEST(at(items, "/parameters/3/name")->reason.find("declared twice") != std::string::npos);
+
+	const auto shader = load<rnd::shader_desc>(tag_of("bad.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->parameters.size(), 2u);
+	BOOST_TEST(shader->parameters[0].name == "ok");
+	BOOST_TEST(shader->parameters[0].range.empty());
+	BOOST_TEST(shader->parameters[1].name == "far");
+	BOOST_TEST((shader->parameters[1].range == std::vector<float>{ 0.0f, 1.0f }));
+}
+
+// The block of the declaration is in the program's key: the same stages with other parameters are another program.
+BOOST_AUTO_TEST_CASE(TheDeclaredBlockIsPartOfTheProgram)
+{
+	rnd::shader_desc plain = program({});
+	rnd::shader_desc declared = program({});
+	declared.parameters = {
+		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {} },
+		{ "glow", rnd::param_type::f32, false, { 0.0f }, {}, {} },
+	};
+	const rnd::shader_config::constant_data with = declared.config().cdata;
+	BOOST_REQUIRE_EQUAL(with.material.members.size(), 2u);
+	BOOST_TEST(with.material.members[1].name == "glow");
+	BOOST_TEST(with.material.members[1].offset == 16u);
+	BOOST_TEST(with.material.size == 32u);
+	BOOST_TEST(plain.config().cdata.material.empty());
+
+	BOOST_TEST(!(with == plain.config().cdata));
+	BOOST_TEST(with.variant_hash() != plain.config().cdata.variant_hash());
+	rnd::shader_desc renamed = declared;
+	renamed.parameters[1].name = "pulse";
+	BOOST_TEST(renamed.config().cdata.variant_hash() != with.variant_hash());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

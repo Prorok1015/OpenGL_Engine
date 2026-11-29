@@ -19,15 +19,14 @@ namespace {
 		}
 	}
 
-	const char* type_name(param_type type)
+	std::string_view type_name(param_type type)
 	{
-		switch (type) {
-		case param_type::f32: return "float";
-		case param_type::vec2: return "vec2";
-		case param_type::vec3: return "vec3";
-		case param_type::vec4: return "vec4";
-		}
-		return "?";
+		return rnd::param_type_name(type);
+	}
+
+	std::uint32_t align_up(std::uint32_t value, std::uint32_t alignment)
+	{
+		return (value + alignment - 1) / alignment * alignment;
 	}
 
 	void write_value(std::byte* at, const param_value& value)
@@ -69,4 +68,51 @@ rnd::packed_params rnd::pack_params(std::span<const param_decl> schema, std::siz
 		}
 	}
 	return result;
+}
+
+std::string_view rnd::param_type_name(param_type type) noexcept
+{
+	switch (type) {
+	case param_type::f32: return "float";
+	case param_type::vec2: return "vec2";
+	case param_type::vec3: return "vec3";
+	case param_type::vec4: return "vec4";
+	}
+	return "?";
+}
+
+rnd::material_block rnd::layout_material_block(std::vector<material_block_member> members)
+{
+	material_block block;
+	std::uint32_t end = 0;
+	for (material_block_member& member : members) {
+		member.offset = align_up(end, param_alignment(member.type));
+		end = member.offset + param_size(member.type);
+	}
+	block.members = std::move(members);
+	block.size = block.members.empty() ? 0 : align_up(end, 16);
+	return block;
+}
+
+std::string rnd::material_block_glsl(const material_block& block)
+{
+	if (block.empty()) {
+		return {};
+	}
+	std::string text = "SNK_UBO(2, 0) uniform MaterialParams {";
+	for (const material_block_member& member : block.members) {
+		text += std::format(" {} {};", param_type_name(member.type), member.name);
+	}
+	text += " };\n";
+	return text;
+}
+
+std::vector<rnd::param_decl> rnd::param_decls_of(const material_block& block)
+{
+	std::vector<param_decl> decls;
+	decls.reserve(block.members.size());
+	for (const material_block_member& member : block.members) {
+		decls.push_back({ member.name, member.type, member.offset });
+	}
+	return decls;
 }
