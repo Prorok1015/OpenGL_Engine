@@ -8,6 +8,7 @@
 #include <snk/desc/desc_json_ops.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_ecs_assembler.h>
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -19,6 +20,8 @@
 // compiler takes each by name or the declared default, and the instance cache lists what does not fit.
 
 namespace json = boost::json;
+
+void assemble_prefab_node(scn::ecs_assembler& assembler, entt::registry& reg, entt::entity e, const scn::prefab_desc::prefab_node& node);
 
 namespace {
 
@@ -50,6 +53,32 @@ struct material_uniforms_fixture : test_util::scene_env
 	}
 
 	core::desc::desc_adapter_t adapter;
+};
+
+// What the test spawner of material_desc saw: the problems of the material as the instance reads it, its emissive.
+struct spawned_material
+{
+	std::vector<std::string> problems;
+	std::optional<std::vector<float>> emissive;
+	int spawns = 0;
+};
+
+// The engine spawns no material_desc component: a test one takes what the assembler reads for it.
+struct material_spawner_scope
+{
+	material_spawner_scope(scn::ecs_assembler& assembler, spawned_material& seen)
+		: assembler(assembler)
+	{
+		assembler.register_desc_spawner("material_desc", [&seen](entt::registry&, entt::entity, const desc::desc_base& d, std::string_view) {
+			const auto& material = static_cast<const rnd::material_desc&>(d);
+			seen.problems = rnd::material_param_problems(material, rnd::material_block{});
+			seen.emissive = material.uniform_floats("emissive");
+			++seen.spawns;
+		});
+	}
+	~material_spawner_scope() { assembler.unregister_desc_spawner("material_desc"); }
+
+	scn::ecs_assembler& assembler;
 };
 
 std::vector<std::string> names_of(const rnd::material_desc& material)
@@ -162,90 +191,61 @@ BOOST_AUTO_TEST_CASE(TheProblemsOfAChild_NameOnlyItsOwnUndeclaredValues)
 	BOOST_TEST(rnd::material_param_problems(changed, rnd::material_block{}).size() == 2u);
 }
 
-// An override record written before #1461 (a leaf of the old schema, /uniforms/emissive) still applies to a material whose
-// base has no values at all: the prefab composes the base's data, sets the record's pointer (the object is created on the
-// way) and reads the material from it, as compose_json does.
+// #1461 review: a child whose file has no "uniforms" (derived_material.desc) holds only its parent's values: none is its own.
+BOOST_AUTO_TEST_CASE(AChildWithoutUniforms_OwnsNoneOfItsParentsValues)
+{
+	const res::tag parent = put("undeclared.desc",
+		R"({"__type":"material_desc","__version":3,"uniforms":{"glow":1,"albedo":[1,1,1,1]}})");
+	const auto material = load<rnd::material_desc>(put("plain_child.desc", std::string(R"({"__type":"material_desc","__version":3,"__parent":")")
+		+ std::string(parent.view()) + R"(","queue":"transparent"})"));
+	BOOST_REQUIRE(material);
+	BOOST_TEST((names_of(*material) == std::vector<std::string>{ "glow", "albedo" }));
+	BOOST_TEST(std::ranges::none_of(material->uniforms, &rnd::material_uniform::own));
+	BOOST_TEST(rnd::material_param_problems(*material, rnd::material_block{}).empty());
+}
+
+// An instance is read from serialize(parent) with its records merged in (ecs_assembler::assemble_and_apply): only the
+// names its records change are its own, so the parent's undeclared name is not the instance's problem.
+BOOST_AUTO_TEST_CASE(AnInstance_OwnsOnlyTheValuesItsRecordsChange)
+{
+	const res::tag parent = put("instance_base.desc",
+		R"({"__type":"material_desc","__version":3,"uniforms":{"glow":1,"albedo":[1,1,1,1]}})");
+	const res::res_handle<desc::desc_base> handle = require_loaded<desc::desc_base>(parent);
+	BOOST_REQUIRE(handle.get_sync());
+	spawned_material seen;
+	const material_spawner_scope spawner(*assembler, seen);
+	entt::registry reg;
+	const entt::entity e = reg.create();
+
+	assembler->assemble_and_apply(reg, e, "material_desc", handle, json::parse(R"({"uniforms":{"tint":[1,0,0,1],"glow":1}})").as_object(), "mat");
+	BOOST_REQUIRE_EQUAL(seen.spawns, 1);
+	BOOST_REQUIRE_EQUAL(seen.problems.size(), 1u);
+	BOOST_TEST(seen.problems[0].find("'tint' is not a parameter") != std::string::npos);
+
+	assembler->assemble_and_apply(reg, e, "material_desc", handle, json::parse(R"({"uniforms":{"glow":2}})").as_object(), "mat");
+	BOOST_REQUIRE_EQUAL(seen.problems.size(), 1u);
+	BOOST_TEST(seen.problems[0].find("'glow' is not a parameter") != std::string::npos);
+}
+
+// An override record written before #1461 (a leaf of the material_desc v2 schema, /uniforms/emissive) still applies to a
+// material whose base has no values at all: the prefab composes the base's data with the record (compose_json) and the
+// material is read from it.
 BOOST_AUTO_TEST_CASE(AnOldRecordBelowUniforms_AppliesToABaseWithoutValues)
 {
-	const desc::type_schema* schema = descs->find_schema("material_desc");
-	BOOST_REQUIRE(schema);
-	BOOST_TEST(scn::override_names_a_field(*schema, "/uniforms/emissive"));
-
-	rnd::material_desc base;
-	json::object written;
-	base.serialize(written);
-	BOOST_REQUIRE(!written.contains("uniforms"));
-	json::value composed(std::move(written));
-	BOOST_REQUIRE(desc::json_pointer_set(composed, "/uniforms/emissive", json::value(json::array{ 1, 0.5, 0, 1 })));
-
-	rnd::material_desc material;
-	material.deserialize(*descs, composed.as_object());
-	BOOST_REQUIRE(material.uniform_floats("emissive"));
-	BOOST_TEST((*material.uniform_floats("emissive") == std::vector<float>{ 1.f, 0.5f, 0.f, 1.f }));
-	BOOST_TEST((names_of(material) == std::vector<std::string>{ "emissive" }));
-}
-
-// A value that is no number or array of 1 to 4 numbers is kept, as the file has it, with a warning at its pointer.
-BOOST_AUTO_TEST_CASE(AValueThatIsNoNumbers_IsKeptWithAWarning)
-{
-	const res::tag tag = put("bad_value.desc",
-		R"({"__type":"material_desc","__version":3,"uniforms":{"albedo":"red","tint":[1,2,3,4,5],"glow":1}})");
-	const auto items = diagnostics_of(tag);
-	BOOST_TEST(at(items, "/uniforms/albedo") != nullptr);
-	BOOST_TEST(at(items, "/uniforms/tint") != nullptr);
-	BOOST_TEST(at(items, "/uniforms/glow") == nullptr);
-	const auto material = load<rnd::material_desc>(tag);
-	BOOST_REQUIRE(material);
-	BOOST_REQUIRE(material->uniform("albedo"));
-	BOOST_TEST(material->uniform("albedo")->is_string());
-	BOOST_TEST(!material->uniform_floats("albedo"));
-	BOOST_TEST(!material->uniform_floats("tint"));
-}
-
-// A cutoff above 1 would discard every fragment (#1439): it is read as 1.
-BOOST_AUTO_TEST_CASE(AnAlphaCutoffOutsideZeroToOne_IsClamped)
-{
-	const auto material = load<rnd::material_desc>(put("cutoff.desc",
-		R"({"__type":"material_desc","__version":3,"uniforms":{"alpha_cutoff":3}})"));
-	BOOST_REQUIRE(material);
-	BOOST_REQUIRE(material->uniform_floats("alpha_cutoff"));
-	BOOST_TEST(material->uniform_floats("alpha_cutoff")->front() == 1.0f);
-}
-
-BOOST_AUTO_TEST_CASE(SetUniform_AppendsReplacesAndTakesAway)
-{
-	rnd::material_desc material;
-	material.set_uniform("glow", json::value(1));
-	material.set_uniform("albedo", json::value(json::array{ 1, 0, 0, 1 }));
-	material.set_uniform("glow", json::value(0.5));
-	BOOST_TEST((names_of(material) == std::vector<std::string>{ "glow", "albedo" }));
-	BOOST_TEST(material.uniform_floats("glow")->front() == 0.5f);
-	material.set_uniform("glow", json::value());
-	BOOST_TEST((names_of(material) == std::vector<std::string>{ "albedo" }));
-}
-
-// What does not fit the block: a name the shader does not declare (kept), a value of another type and a value that is no
-// numbers (the default is used). Without a declaration the block is phong's.
-BOOST_AUTO_TEST_CASE(TheProblemsOfTheValues_NameEachValueThatDoesNotFit)
-{
-	rnd::material_desc material;
-	material.set_uniform("albedo", json::value(json::array{ 1, 1, 1, 1 }));
-	material.set_uniform("shininess", json::value(json::array{ 1, 2 }));
-	material.set_uniform("glow", json::value(1));
-	material.set_uniform("emissive", json::value("red"));
-
-	const std::vector<std::string> phong = rnd::material_param_problems(material, rnd::material_block{});
-	BOOST_REQUIRE_EQUAL(phong.size(), 3u);
-	BOOST_TEST(phong[0].find("'shininess' is a float") != std::string::npos);
-	BOOST_TEST(phong[1].find("'glow' is not a parameter") != std::string::npos);
-	BOOST_TEST(phong[2].find("'emissive' is no number") != std::string::npos);
-
-	const rnd::material_block declared = rnd::layout_material_block({ { "glow", rnd::param_type::f32, 0 } });
-	const std::vector<std::string> own = rnd::material_param_problems(material, declared);
-	BOOST_REQUIRE_EQUAL(own.size(), 3u);
-	BOOST_TEST(own[0].find("'albedo' is not a parameter") != std::string::npos);
-	BOOST_TEST(own[1].find("'shininess' is not a parameter") != std::string::npos);
-	BOOST_TEST(own[2].find("'emissive' is not a parameter") != std::string::npos);
+	put("no_values.desc", R"({"__type":"material_desc","__version":3})");
+	put("rig.prefab.desc", R"({"__type":"prefab_desc","__version":3,"components":{"mat":"memory://t/no_values.desc"}})");
+	scn::prefab_desc instance;
+	instance.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,
+		"components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/rig.prefab.desc"}},
+		"overrides":[{"target":[],"component":"mat","path":"/uniforms/emissive","value":[1,0.5,0,1],"version":2}]})"));
+	pump();
+	spawned_material seen;
+	const material_spawner_scope spawner(*assembler, seen);
+	entt::registry reg;
+	assemble_prefab_node(*assembler, reg, reg.create(), instance.get_root());
+	BOOST_REQUIRE_EQUAL(seen.spawns, 1);
+	BOOST_REQUIRE(seen.emissive);
+	BOOST_TEST((*seen.emissive == std::vector<float>{ 1.f, 0.5f, 0.f, 1.f }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

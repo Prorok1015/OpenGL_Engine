@@ -40,6 +40,11 @@ void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json:
 		}
 	}
 
+	// What the desc holds before the read is its parent's (copy_to), also when the file has no "uniforms" for the codec
+	// to read: a value is the material's own only when its file sets it.
+	for (material_uniform& uniform : uniforms) {
+		uniform.own = false;
+	}
 	desc::schema_desc<material_desc, desc::schema_kind::desc>::deserialize(desc_system, rest);
 
 	// A cutoff over 1 read from a file would discard every fragment (#1439).
@@ -119,6 +124,16 @@ json::value rnd::material_uniforms_to_json(const std::vector<material_uniform>& 
 	return json::value(std::move(object));
 }
 
+namespace
+{
+	bool same_uniform_value(const boost::json::value& a, const boost::json::value& b)
+	{
+		const auto numbers_a = rnd::uniform_numbers(a);
+		const auto numbers_b = rnd::uniform_numbers(b);
+		return numbers_a && numbers_b ? *numbers_a == *numbers_b : a == b;
+	}
+}
+
 bool rnd::material_uniforms_from_json(std::vector<material_uniform>& uniforms, const json::value& in, std::string_view pointer)
 {
 	if (in.is_null()) {
@@ -162,7 +177,9 @@ bool rnd::material_uniforms_from_json(std::vector<material_uniform>& uniforms, c
 				continue;
 			}
 		}
-		read.push_back({ std::string{ name }, member.value(), true });
+		// The parent's value given again stays the parent's: an instance is read from serialize(parent) with its records
+		// merged in (ecs_assembler), so only the names its records change are its own.
+		read.push_back({ std::string{ name }, member.value(), !(inherited && same_uniform_value(parent->value, member.value())) });
 	}
 	uniforms = std::move(read);
 	return true;

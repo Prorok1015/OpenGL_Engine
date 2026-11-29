@@ -259,6 +259,9 @@ namespace edt::schema_ui
 	// place. True when the user changed a value. Needs an ImGui frame.
 	bool draw_fields(const desc::type_schema& schema, boost::json::value& object, const context& ctx);
 
+	// A float as a file shows it: the double of its shortest text, so 0.1f is written 0.1, not 0.10000000149011612.
+	boost::json::value float_json(float value);
+
 	// Writes the difference between `before` and `after` (what one edit did) into `overrides`, one JSON pointer per
 	// changed field. A field the edit sets back to its `base` value loses its pointer (it is inherited again); pointers
 	// the edit did not touch stay as they are (a revert also drops the field's legacy alias keys). Returns how many

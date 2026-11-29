@@ -336,17 +336,7 @@ bool edt::material_window_model::write_defines(const std::function<void(json::ar
 
 namespace
 {
-	// The value of a float as a file shows it: the double of its shortest text, so 0.1f is written 0.1.
-	json::value float_json(float value)
-	{
-		char text[64];
-		const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
-		if (!std::isfinite(value) || written.ec != std::errc{}) {
-			return json::value(static_cast<double>(value));
-		}
-		*written.ptr = '\0';
-		return json::value(std::strtod(text, nullptr));
-	}
+	using edt::schema_ui::float_json;
 }
 
 std::vector<edt::uniform_row> edt::material_window_model::uniform_rows() const

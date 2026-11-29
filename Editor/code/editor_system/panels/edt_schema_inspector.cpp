@@ -9,12 +9,15 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/resource/res_diagnostics.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <limits>
 #include <optional>
@@ -727,7 +730,7 @@ namespace
 
 	// A row per name of a keyed field (material uniforms, #1461), an editor by the count of numbers: a drag for 1 to 3, a colour
 	// for 4. A null is a value taken away (the parent's or the shader's default stands); anything else is shown as it is.
-	bool edit_named(const char* label, json::value& value, const context& ctx)
+	bool edit_named(const char* label, json::value& value, const std::string& pointer, const context& ctx)
 	{
 		if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) {
 			return false;
@@ -741,7 +744,15 @@ namespace
 			const named_value_hint hint = ctx.named_hint ? ctx.named_hint(name) : named_value_hint{};
 			const std::optional<std::vector<float>> numbers = named_numbers(item);
 			if (item.is_null()) {
-				ImGui::TextDisabled("%s: reset to the parent's or the shader's default", name.c_str());
+				ImGui::TextDisabled("%s: taken away here, the shader's default is used", name.c_str());
+				// The null is a record of this file: Reset takes it out and the parent's value comes back.
+				if (ctx.origin) {
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Reset")) {
+						ctx.origin->requests.resets.push_back(pointer + "/" + res::json_pointer_token(name));
+					}
+					report_target(ctx, pointer + "/" + res::json_pointer_token(name) + "#reset");
+				}
 			} else if (!numbers) {
 				ImGui::TextDisabled("%s: %s", name.c_str(), json::serialize(item).c_str());
 			} else {
@@ -765,10 +776,10 @@ namespace
 						for (float& number : edited) number = std::clamp(number, low, high);
 					}
 					if (edited.size() == 1) {
-						item = static_cast<double>(edited.front());
+						item = edt::schema_ui::float_json(edited.front());
 					} else {
 						json::array array;
-						for (const float number : edited) array.push_back(static_cast<double>(number));
+						for (const float number : edited) array.push_back(edt::schema_ui::float_json(number));
 						item = std::move(array);
 					}
 					changed = true;
@@ -1090,7 +1101,7 @@ namespace
 			break;
 		}
 		case widget::json: changed = edit_json(label.c_str(), value, ctx); break;
-		case widget::named: changed = edit_named(label.c_str(), value, ctx); break;
+		case widget::named: changed = edit_named(label.c_str(), value, pointer, ctx); break;
 		case widget::hidden: break;
 		}
 		if (spec.disabled) {
@@ -1499,6 +1510,17 @@ std::size_t edt::schema_ui::apply_resets(json::object& own, const desc::type_sch
 		own = std::move(holder.as_object());
 	}
 	return removed;
+}
+
+json::value edt::schema_ui::float_json(float value)
+{
+	char text[64];
+	const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
+	if (!std::isfinite(value) || written.ec != std::errc{}) {
+		return json::value(static_cast<double>(value));
+	}
+	*written.ptr = '\0';
+	return json::value(std::strtod(text, nullptr));
 }
 
 std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type_schema& schema, const desc::schema_registry& registry,

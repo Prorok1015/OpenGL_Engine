@@ -762,6 +762,13 @@ BOOST_AUTO_TEST_CASE(ApplyEdit_AMaterialValueIsOneRecordByName)
 	BOOST_CHECK(overrides.empty());
 }
 
+// What a value widget writes for a float: its shortest text, so a dragged 0.1 is saved 0.1, not 0.10000000149011612.
+BOOST_AUTO_TEST_CASE(FloatJson_IsTheShortestTextOfTheFloat)
+{
+	BOOST_TEST(ui::float_json(0.1f).as_double() == 0.1);
+	BOOST_TEST(ui::float_json(0.5f).as_double() == 0.5);
+}
+
 // ---------------------------------------------------------------- the skybox (#131-d)
 
 BOOST_AUTO_TEST_CASE(SkyboxInspectorFieldComesFromTheSchema)
