@@ -45,9 +45,10 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 }
 
 edt::toolbar_inputs edt::data_document_toolbar_inputs(const data_document_status& status,
-	std::optional<std::string> write_blocker)
+	std::optional<std::string> write_blocker, std::optional<std::string> edits_locked)
 {
 	toolbar_inputs out;
+	out.edits_locked = std::move(edits_locked);
 	out.context = toolbar_context::asset;
 	out.dirty = status.dirty;
 	out.outdated = status.migrated;

@@ -39,9 +39,13 @@ namespace edt
 		{
 			m_write_blocker = std::move(blocker);
 		}
+		// Whether Play runs: Save and Revert are off with the reason. Unset: never.
+		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
 		// The toolbar as it is now (EPIC-82, #1404) and what pressing one of its buttons does; Ctrl+S presses the
 		// default one.
 		toolbar_state toolbar() const;
+		// Open and drawn at the last frame (not collapsed, not behind another tab).
+		bool is_shown() const { return is_open() && m_shown; }
 		void press(toolbar_button_id id);
 		// Whether the editor has a project migration the badge of an outdated file may point to (S56-6; the action of #761).
 		void set_has_project_migration(std::function<bool()> has) { m_has_project_migration = std::move(has); }
@@ -82,6 +86,8 @@ namespace edt
 		std::function<void()> m_on_overwrite;
 		std::function<void()> m_on_revert;
 		std::function<std::optional<std::string>()> m_write_blocker;
+		std::function<bool()> m_edits_locked;
+		bool m_shown = false;
 		// The outside change the person put off with Later (data_document::disk_change_serial); a newer one shows the banner again.
 		std::uint64_t m_dismissed_serial = 0;
 		bool m_dismissed = false;

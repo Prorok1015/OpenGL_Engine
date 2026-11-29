@@ -272,31 +272,50 @@ edt::usage_answers::usage_answers(start_count start)
 {
 }
 
-edt::usage_answer edt::usage_answers::get(const res::tag& asset, std::uint64_t revision)
+edt::usage_answer edt::usage_answers::get(const res::tag& asset, std::uint64_t revision, bool complete)
 {
-	entry& known = m_entries[std::string(asset.view())];
-	if (known.has_answer && known.answered == revision) return known.answer;
-	if (!known.running || known.asked != revision) {
-		known.running = true;
-		known.asked = revision;
-		++m_started;
-		// A count of an older revision that comes back later is dropped: only the one asked last is taken.
-		auto done = [this, key = std::string(asset.view()), revision, alive = std::weak_ptr<int>(m_alive)](
-			usage_answer answer) {
-			if (!alive.lock()) return;
-			const auto found = m_entries.find(key);
-			if (found == m_entries.end() || found->second.asked != revision) return;
-			found->second.running = false;
-			found->second.has_answer = true;
-			found->second.answered = revision;
-			answer.ready = true;
-			found->second.answer = std::move(answer);
-		};
-		m_start(asset, std::move(done));
+	const std::string key(asset.view());
+	auto [found, made] = m_entries.try_emplace(key);
+	entry& known = found->second;
+	known.used = ++m_uses;
+	known.wanted = state{ revision, complete };
+	if (made) {
+		known.asset = asset;
+		forget_oldest();
 	}
+	if (known.has_answer && known.answered == known.wanted) return known.answer;
+	if (!known.running) start(key, known);
 	// A count may answer before `start` returns (one that could not be started).
-	if (known.has_answer && known.answered == revision) return known.answer;
+	if (known.has_answer && known.answered == known.wanted) return known.answer;
 	return usage_answer{};
+}
+
+void edt::usage_answers::start(const std::string& key, entry& known)
+{
+	known.running = true;
+	known.asked = known.wanted;
+	++m_started;
+	m_start(known.asset, [this, key, asked = known.asked, alive = std::weak_ptr<int>(m_alive)](usage_answer answer) {
+		if (!alive.lock()) return;
+		const auto found = m_entries.find(key);
+		if (found == m_entries.end() || !found->second.running || !(found->second.asked == asked)) return;
+		entry& known = found->second;
+		known.running = false;
+		known.has_answer = true;
+		known.answered = asked;
+		answer.ready = true;
+		known.answer = std::move(answer);
+		// The database moved while it counted: once more, for what was asked last.
+		if (!(known.wanted == asked)) start(key, known);
+	});
+}
+
+void edt::usage_answers::forget_oldest()
+{
+	while (m_entries.size() > k_max_entries) {
+		const auto oldest = std::ranges::min_element(m_entries, {}, [](const auto& item) { return item.second.used; });
+		m_entries.erase(oldest);
+	}
 }
 
 std::string edt::usage_row_text(const asset_usage& usage)

@@ -161,38 +161,56 @@ namespace edt
 		bool complete = false;
 	};
 
-	// The answers of usage_files_in per asset, each for one database revision; a count runs once per asset and
-	// revision, through `start` (a job: `done` comes on the main thread). An answer of an older revision is never
-	// given.
+	// The answers of usage_files_in per asset, each for one state of the database (its revision and whether it had
+	// read every file); a count runs through `start` (a job: `done` comes on the main thread), one at a time per asset.
+	// An answer of another state is never given; the newest k_max_entries assets are kept.
 	class usage_answers
 	{
 	public:
 		static constexpr std::size_t k_first_files = 5;
+		static constexpr std::size_t k_max_entries = 64;
 		using start_count = std::function<void(const res::tag& asset, std::function<void(usage_answer)> done)>;
 
 		explicit usage_answers(start_count start);
 		usage_answers(const usage_answers&) = delete;
 		usage_answers& operator=(const usage_answers&) = delete;
 
-		// The answer at `revision`, else `ready == false` and the count for it is started (once).
-		usage_answer get(const res::tag& asset, std::uint64_t revision);
+		// The answer at `revision` / `complete`, else `ready == false` and its count is started, unless one runs:
+		// that one is counted again for the newest state once it ends.
+		usage_answer get(const res::tag& asset, std::uint64_t revision, bool complete);
 		// How many counts were started. For tests.
 		std::size_t started() const { return m_started; }
+		std::size_t size() const { return m_entries.size(); }
 
 	private:
+		struct state
+		{
+			std::uint64_t revision = 0;
+			bool complete = false;
+
+			bool operator==(const state&) const = default;
+		};
+
 		struct entry
 		{
-			// The revision the answer is of, and the one a running count was started at.
-			std::uint64_t answered = 0;
-			std::uint64_t asked = 0;
+			res::tag asset{};
+			// The state the answer is of, the one the running count was started at and the newest one asked.
+			state answered{};
+			state asked{};
+			state wanted{};
 			bool has_answer = false;
 			bool running = false;
+			std::uint64_t used = 0;
 			usage_answer answer{};
 		};
+
+		void start(const std::string& key, entry& known);
+		void forget_oldest();
 
 		start_count m_start;
 		std::map<std::string, entry> m_entries;
 		std::size_t m_started = 0;
+		std::uint64_t m_uses = 0;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 	};
 

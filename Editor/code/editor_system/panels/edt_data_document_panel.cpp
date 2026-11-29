@@ -31,6 +31,7 @@ void edt::data_document_panel::on_before_begin()
 
 void edt::data_document_panel::on_hidden()
 {
+	m_shown = false;
 	m_document.commit_pending();
 	// Collapsed or behind another tab the window is still open: only a closed one asks for its document to go. The editor
 	// opens the window again when it keeps the document (unsaved changes), so this is not asked every frame.
@@ -42,7 +43,9 @@ void edt::data_document_panel::on_hidden()
 edt::toolbar_state edt::data_document_panel::toolbar() const
 {
 	std::optional<std::string> blocker = m_write_blocker ? m_write_blocker() : std::nullopt;
-	return toolbar_state_of(data_document_toolbar_inputs(status_of(m_document), std::move(blocker)));
+	std::optional<std::string> locked;
+	if (m_edits_locked && m_edits_locked()) locked = "Play is running: stop it first";
+	return toolbar_state_of(data_document_toolbar_inputs(status_of(m_document), std::move(blocker), std::move(locked)));
 }
 
 void edt::data_document_panel::press(toolbar_button_id id)
@@ -69,6 +72,7 @@ void edt::data_document_panel::press(toolbar_button_id id)
 
 void edt::data_document_panel::on_render()
 {
+	m_shown = true;
 	if (m_header) m_header(colors());
 	const data_document_status status = status_of(m_document, m_has_project_migration && m_has_project_migration());
 	ImGui::TextDisabled("%s", status.path.c_str());

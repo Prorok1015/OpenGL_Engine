@@ -251,37 +251,92 @@ BOOST_AUTO_TEST_CASE(UsageFiles_FollowFindUsagesRule_GuidFirst_ThenPath)
 	BOOST_TEST((files == std::vector<std::string>{ "res://by_guid.desc", "res://by_path.desc", "res://twice.desc" }));
 }
 
+struct answers_rig
+{
+	edt::usage_answers answers{ [this](const res::tag& asset, std::function<void(edt::usage_answer)> done) {
+		asked.push_back(std::string(asset.view()));
+		pending.push_back(std::move(done));
+	} };
+	std::vector<std::string> asked;
+	std::vector<std::function<void(edt::usage_answer)>> pending;
+};
+
+edt::usage_answer counted(std::size_t count)
+{
+	edt::usage_answer out;
+	out.count = count;
+	return out;
+}
+
 BOOST_AUTO_TEST_CASE(UsageAnswers_AreNotReady_WhileCounting_ThenReady_AndCountedAgainForANewRevision)
 {
-	std::vector<std::function<void(edt::usage_answer)>> pending;
-	edt::usage_answers answers([&pending](const res::tag&, std::function<void(edt::usage_answer)> done) {
-		pending.push_back(std::move(done));
-	});
+	answers_rig rig;
 	const res::tag face{ "res://face.mat.desc" };
 
-	BOOST_TEST(!answers.get(face, 1).ready);
-	BOOST_TEST(!answers.get(face, 1).ready);
-	BOOST_TEST(answers.started() == 1u);
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	BOOST_TEST(rig.answers.started() == 1u);
 
-	edt::usage_answer counted;
-	counted.count = 7;
-	counted.first_files = { "res://a.desc" };
-	pending.front()(counted);
-	const edt::usage_answer ready = answers.get(face, 1);
+	rig.pending.front()(counted(7));
+	const edt::usage_answer ready = rig.answers.get(face, 1, true);
 	BOOST_TEST(ready.ready);
 	BOOST_TEST(ready.count == 7u);
-	BOOST_TEST(answers.started() == 1u);
+	BOOST_TEST(rig.answers.started() == 1u);
 
 	// The database moved: the old count is not given, a new one starts.
-	BOOST_TEST(!answers.get(face, 2).ready);
-	BOOST_TEST(answers.started() == 2u);
-	// A count of an older revision that comes back late is dropped.
-	pending.front()(counted);
-	BOOST_TEST(!answers.get(face, 2).ready);
-	edt::usage_answer recounted;
-	recounted.count = 2;
-	pending.back()(recounted);
-	BOOST_TEST(answers.get(face, 2).count == 2u);
+	BOOST_TEST(!rig.answers.get(face, 2, true).ready);
+	BOOST_TEST(rig.answers.started() == 2u);
+	rig.pending.back()(counted(2));
+	BOOST_TEST(rig.answers.get(face, 2, true).count == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(UsageAnswers_StartNoSecondCount_WhileOneRuns_AndCountOnceMoreForTheNewestRevision)
+{
+	answers_rig rig;
+	const res::tag face{ "res://face.mat.desc" };
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	BOOST_TEST(!rig.answers.get(face, 2, true).ready);
+	BOOST_TEST(!rig.answers.get(face, 3, true).ready);
+	BOOST_TEST(rig.answers.started() == 1u);
+
+	// The count of revision 1 ends: it is not the answer of 3, and 3 is counted once.
+	rig.pending.front()(counted(4));
+	BOOST_TEST(rig.answers.started() == 2u);
+	BOOST_TEST(!rig.answers.get(face, 3, true).ready);
+	BOOST_TEST(rig.answers.started() == 2u);
+	rig.pending.back()(counted(5));
+	const edt::usage_answer now = rig.answers.get(face, 3, true);
+	BOOST_TEST(now.ready);
+	BOOST_TEST(now.count == 5u);
+}
+
+BOOST_AUTO_TEST_CASE(UsageAnswers_OfADatabaseStillReading_AreCountedAgainOnceItIsComplete)
+{
+	answers_rig rig;
+	const res::tag face{ "res://face.mat.desc" };
+	BOOST_TEST(!rig.answers.get(face, 1, false).ready);
+	rig.pending.front()(counted(1));
+	BOOST_TEST(rig.answers.get(face, 1, false).ready);
+	BOOST_TEST(rig.answers.started() == 1u);
+
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	BOOST_TEST(rig.answers.started() == 2u);
+	rig.pending.back()(counted(3));
+	BOOST_TEST(rig.answers.get(face, 1, true).count == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(UsageAnswers_KeepTheNewestAssetsOnly)
+{
+	answers_rig rig;
+	for (std::size_t i = 0; i < edt::usage_answers::k_max_entries + 10; ++i) {
+		static_cast<void>(rig.answers.get(res::tag{ "res://m" + std::to_string(i) + ".desc" }, 1, true));
+	}
+	BOOST_TEST(rig.answers.size() == edt::usage_answers::k_max_entries);
+	// The first asset was dropped: asking it again starts a new count.
+	const std::size_t before = rig.answers.started();
+	static_cast<void>(rig.answers.get(res::tag{ "res://m0.desc" }, 1, true));
+	BOOST_TEST(rig.answers.started() == before + 1);
+	BOOST_TEST(rig.answers.size() == edt::usage_answers::k_max_entries);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

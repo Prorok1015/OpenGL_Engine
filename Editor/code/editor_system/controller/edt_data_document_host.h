@@ -66,6 +66,8 @@ namespace edt
 		// Ctrl+S (#1404): presses the default toolbar button of the active document's window when it is ours and
 		// the button is on; true when it did. Otherwise nothing, and Ctrl+S does what it did before.
 		bool press_default_of_active();
+		// Whether Play runs: the windows' Save and Revert are off meanwhile (#1404). Null: never.
+		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
 		// A crumb was clicked: brings the window of the document to the front (the data window, or the level's / prefab's through `focus_other`).
 		void show_link(document_id id);
 		bool owns(document_id id) const { return m_windows.contains(id); }
@@ -146,9 +148,12 @@ namespace edt
 		std::function<document_id()> m_shown_shader_source;
 		std::function<document_id()> m_shown_prefab;
 		inp::input_router* m_input_router = nullptr;
+		std::function<bool()> m_edits_locked;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;
+		// The documents whose Save question (changed on disk, a new version) is open.
+		std::set<document_id> m_save_questions;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		connection m_closed;
 	};

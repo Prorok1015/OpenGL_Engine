@@ -107,6 +107,11 @@ struct file_menu_fixture
 			calls.push_back("import:" + p.generic_string());
 		};
 		hooks.exit = [this] { calls.push_back("exit"); };
+		hooks.press_focused_window = [this] {
+			if (!window_takes_ctrl_s) return false;
+			calls.push_back("window");
+			return true;
+		};
 		menu = std::make_unique<edt::file_menu>(dialogs, actions, hooks);
 		menu->register_actions();
 	}
@@ -119,6 +124,8 @@ struct file_menu_fixture
 	bool dirty = false;
 	bool has_scene = true;
 	bool save_ok = true;
+	// A focused data window whose Save is on (#1404).
+	bool window_takes_ctrl_s = false;
 	std::string path = "levels/saved.desc";
 	std::vector<std::string> calls;
 };
@@ -612,6 +619,23 @@ BOOST_AUTO_TEST_CASE(FileMenu_KeepsItsOrderSeparatorsAndShortcutText)
 BOOST_AUTO_TEST_CASE(FileMenu_CtrlSOverwritesTheSavedLevel)
 {
 	file_menu_fixture f;
+	BOOST_CHECK(f.actions.dispatch(chord("Ctrl+S")));
+	BOOST_TEST((f.calls == std::vector<std::string>{ "quick_save" }));
+}
+
+BOOST_AUTO_TEST_CASE(FileMenu_CtrlSPressesTheFocusedWindow_TheSaveLevelItemAlwaysSavesTheLevel)
+{
+	file_menu_fixture f;
+	f.window_takes_ctrl_s = true;
+	BOOST_CHECK(f.actions.dispatch(chord("Ctrl+S")));
+	BOOST_TEST((f.calls == std::vector<std::string>{ "window" }));
+
+	f.calls.clear();
+	BOOST_CHECK(f.actions.activate("file.save"));
+	BOOST_TEST((f.calls == std::vector<std::string>{ "quick_save" }));
+
+	f.calls.clear();
+	f.window_takes_ctrl_s = false;
 	BOOST_CHECK(f.actions.dispatch(chord("Ctrl+S")));
 	BOOST_TEST((f.calls == std::vector<std::string>{ "quick_save" }));
 }

@@ -105,7 +105,8 @@ edt::asset_component::asset_component(ports from)
 
 edt::usage_answer edt::asset_component::usages_of(const res::tag& asset)
 {
-	return m_usage_answers->get(asset, m_database->revision());
+	const bool complete = m_database->walked_once() && m_database->pending_hashes() == 0;
+	return m_usage_answers->get(asset, m_database->revision(), complete);
 }
 
 edt::asset_component::~asset_component() = default;
