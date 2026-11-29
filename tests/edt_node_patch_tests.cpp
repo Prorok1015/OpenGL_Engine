@@ -976,4 +976,26 @@ BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheHeldHandleAndAFreshRequ
 	BOOST_TEST(held->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
 }
 
+BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_APlainHeldHandleWithoutARecord_IsTheBaseline)
+{
+	add_material_instance();
+	rebuild_deep();
+	const entt::entity mesh = deep_mesh();
+	BOOST_REQUIRE(deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync());
+	const res::tag base_tag = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_tag();
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+
+	const auto fresh = rs->require_sync<scn::material_desc>(base_tag).get_sync();
+	BOOST_REQUIRE(fresh);
+	const auto held = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+	BOOST_REQUIRE(held);
+	BOOST_TEST_MESSAGE("plain tag " << base_tag.view() << ", fresh defines " << fresh->defines.size() << ", held defines " << held->defines.size()
+		<< ", same object " << (held.get() == fresh.get()));
+	BOOST_TEST(fresh->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+	BOOST_TEST(held->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
