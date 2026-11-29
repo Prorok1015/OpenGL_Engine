@@ -29,7 +29,7 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			gs::route_input(router, contexts, actions);
 			router.clear_bindings();
 		}
-		gs::deliver_setting_changes(contexts);
+		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
 		contexts.update(c.dt);
 	});
 	registry.set_body(app::builtin_stage::post_update, [](app::stage_context& c) {

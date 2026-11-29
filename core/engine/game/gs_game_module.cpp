@@ -46,9 +46,13 @@ namespace {
 			// Borrowed like the rest: the layer destroys its hot reload manager while its resources are still there.
 			m_storage.attach(borrowed(*m_layer->hot_reload()));
 			cfg::reset_unused_warnings();
-			gs::bind_settings_to_layer(m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr), *m_layer);
+			m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr);
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
 				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts);
+			if (root.has_value<gs::setting_delivery>()) {
+				m_delivery = &root.require<gs::setting_delivery>();
+				m_delivery->bind(m_storage.require<gs::game_settings>(), *m_layer, m_contexts);
+			}
 			m_current = module;
 		}
 
@@ -58,7 +62,7 @@ namespace {
 			// then the module's services: none of them may run the module's code after the layer is gone.
 			// gs::game_module::shutdown_services already stopped the tasks and ran their continuations, before the module's
 			// shutdown_content (#579); this finds nothing left then, and covers a layer whose module never got that far.
-			if (m_storage.has_value<gs::game_settings>()) gs::unbind_settings(m_storage.require<gs::game_settings>());
+			if (m_delivery) m_delivery->unbind(m_storage.require<gs::game_settings>());
 			m_layer->stop_tasks();
 			// Stopping them queued the main-thread continuations of the module's tasks (then_main, with an owner or
 			// without): they run now, while the layer is there, so none of them holds the module's code past its unload
@@ -112,6 +116,7 @@ namespace {
 		scn::context_manager& m_contexts;
 		ds::task_system* m_tasks = nullptr;
 		std::string& m_current;
+		gs::setting_delivery* m_delivery = nullptr;
 		scn::scene_layer* m_layer = nullptr;
 		bool m_active = false;
 		ds::app_data_storage m_storage;

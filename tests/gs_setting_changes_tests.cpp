@@ -36,11 +36,15 @@ struct changes_fixture : test_util::scene_env
 		cfg::reset_layers_for_tests();
 		mgr.add_event<gs::setting_changed>();
 		layer = &mgr.create_layer();
+		world("play", "w", layer);
+		subscription = layer->subscriptions().subscribe<gs::setting_changed>({}, [this](ecs::bus_context& ctx, const ecs::envelope<gs::setting_changed>& e) {
+			heard.push_back(std::string{ ctx.set() } + "/" + std::string{ ctx.world() } + ":" + e.payload.name);
+		});
 	}
 
 	~changes_fixture()
 	{
-		gs::unbind_settings(settings);
+		delivery.unbind(settings);
 		cfg::reset_layers_for_tests();
 	}
 
@@ -50,70 +54,151 @@ struct changes_fixture : test_util::scene_env
 		return set.create_context(name, static_cast<uint32_t>(set.size()));
 	}
 
-	std::vector<std::string> take_all()
+	void bind() { delivery.bind(settings, *layer, mgr); }
+
+	std::vector<std::string> frame()
 	{
-		std::vector<gs::setting_changed> out(gs::game_settings::k_max_settings);
-		const std::size_t count = settings.take_changes(out.data(), out.size());
-		std::vector<std::string> names;
-		for (std::size_t i = 0; i < count; ++i) names.emplace_back(out[i].name);
-		return names;
+		heard.clear();
+		delivery.deliver(mgr);
+		mgr.update(one_frame);
+		return heard;
+	}
+
+	static std::vector<std::string> names(std::initializer_list<const char*> list)
+	{
+		return { list.begin(), list.end() };
 	}
 
 	ecs::system_factory sf;
 	scn::context_manager mgr;
 	scn::scene_layer* layer = nullptr;
 	gs::game_settings settings;
+	gs::setting_delivery delivery;
+	std::vector<std::string> heard;
+	ecs::connection subscription;
 };
 
 }
 
 BOOST_FIXTURE_TEST_SUITE(GsSettingChangesTests, changes_fixture)
 
-BOOST_AUTO_TEST_CASE(ManyChangesOfOneSetting_AreOneEntry_AndGenerationCountsEachChange)
+BOOST_AUTO_TEST_CASE(ManyChangesOfOneSetting_AreOneEvent_AndGenerationCountsEachChange)
 {
+	bind();
 	const gs::setting_int volume = settings.declare_int("volume", 10);
 	BOOST_TEST(settings.generation() == 0u);
 	BOOST_TEST(settings.set(volume, 20));
 	BOOST_TEST(settings.set(volume, 30));
 	BOOST_TEST(settings.set(volume, 40));
 	BOOST_TEST(settings.generation() == 3u);
-	const std::vector<std::string> names = take_all();
-	BOOST_TEST_REQUIRE(names.size() == 1u);
-	BOOST_TEST(names[0] == "volume");
-	BOOST_TEST(take_all().empty());
+	BOOST_TEST((frame() == names({ "play/w:volume" })));
+	BOOST_TEST(frame().empty());
 }
 
-BOOST_AUTO_TEST_CASE(AValueEqualToTheCurrentOne_AddsNoEntryAndNoGeneration)
+BOOST_AUTO_TEST_CASE(AValueEqualToTheCurrentOne_IsNoEventAndNoGeneration)
 {
+	bind();
 	const gs::setting_int volume = settings.declare_int("volume", 10);
 	BOOST_TEST(settings.set(volume, 20));
-	take_all();
+	frame();
 	const std::uint64_t before = settings.generation();
 	BOOST_TEST(settings.set(volume, 20));
 	BOOST_TEST(settings.generation() == before);
-	BOOST_TEST(take_all().empty());
+	BOOST_TEST(frame().empty());
 }
 
 BOOST_AUTO_TEST_CASE(TheStartingValueOfADeclaration_IsNotAChange)
 {
+	bind();
 	cfg::set_variable("game/volume", "55");
 	const gs::setting_int volume = settings.declare_int("volume", 10);
 	BOOST_TEST(volume.get() == 55);
 	BOOST_TEST(settings.generation() == 0u);
-	BOOST_TEST(take_all().empty());
+	BOOST_TEST(frame().empty());
+}
+
+BOOST_AUTO_TEST_CASE(PuttingTheValueBackToTheDefault_IsAChange)
+{
+	bind();
+	const gs::setting_int volume = settings.declare_int("volume", 10);
+	BOOST_TEST(settings.set(volume, 20));
+	frame();
+	BOOST_TEST(settings.set(volume, 10));
+	BOOST_TEST(volume.get() == 10);
+	BOOST_TEST((frame() == names({ "play/w:volume" })));
 }
 
 BOOST_AUTO_TEST_CASE(AResetThatChangesTheValue_IsAChange)
 {
+	bind();
 	const gs::setting_int volume = settings.declare_int("volume", 10);
 	BOOST_TEST(settings.set(volume, 20));
-	take_all();
+	frame();
 	BOOST_TEST(settings.reset(volume.id));
 	BOOST_TEST(volume.get() == 10);
-	BOOST_TEST_REQUIRE(take_all().size() == 1u);
+	BOOST_TEST(settings.generation() == 2u);
+	BOOST_TEST((frame() == names({ "play/w:volume" })));
 }
 
-BOOST_AUTO_TEST_CASE(DescribeShowsTheSourceOfTheValue_AndItsMeta)
+BOOST_AUTO_TEST_CASE(ABooleanToggledOnAndOff_IsAnnouncedBothTimes)
+{
+	bind();
+	const gs::setting_bool mute = settings.declare_bool("mute", false);
+	BOOST_TEST(settings.set(mute, true));
+	BOOST_TEST((frame() == names({ "play/w:mute" })));
+	BOOST_TEST(settings.set(mute, false));
+	BOOST_TEST((frame() == names({ "play/w:mute" })));
+	BOOST_TEST(settings.generation() == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(WithAProjectLayerUnderneath_OneSetIsOneChange)
+{
+	bind();
+	cfg::load_config_text("game:\n  volume: 40\n", std::filesystem::path{});
+	const gs::setting_int volume = settings.declare_int("volume", 10);
+	BOOST_TEST(volume.get() == 40);
+	BOOST_TEST(settings.generation() == 0u);
+	BOOST_TEST(settings.set(volume, 55));
+	BOOST_TEST(settings.generation() == 1u);
+	BOOST_TEST((frame() == names({ "play/w:volume" })));
+	BOOST_TEST(settings.set(volume, 40));
+	BOOST_TEST(settings.generation() == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(TheSameNumberWrittenInAnotherWay_IsNoChange)
+{
+	bind();
+	const gs::setting_float gain = settings.declare_float("gain", 0.5f);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/gain", "0.50"));
+	BOOST_TEST(settings.generation() == 0u);
+	BOOST_TEST(frame().empty());
+	BOOST_TEST(gain.get() == 0.5f);
+}
+
+BOOST_AUTO_TEST_CASE(AProjectFileReadAgain_AnnouncesWhatItChanged)
+{
+	bind();
+	cfg::load_config_text("game:\n  volume: 40\n", std::filesystem::path{});
+	const gs::setting_int volume = settings.declare_int("volume", 10);
+	cfg::load_config_text("game:\n  volume: 60\n", std::filesystem::path{});
+	BOOST_TEST(volume.get() == 60);
+	BOOST_TEST((frame() == names({ "play/w:volume" })));
+	cfg::load_config_text("game:\n  volume: 60\n", std::filesystem::path{});
+	BOOST_TEST(frame().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ASettingTheCommandLineHolds_IsNeverAnnounced)
+{
+	bind();
+	cfg::set_variable("game/volume", "70");
+	const gs::setting_int volume = settings.declare_int("volume", 10);
+	BOOST_TEST(settings.set(volume, 20));
+	BOOST_TEST(volume.get() == 70);
+	BOOST_TEST(settings.generation() == 0u);
+	BOOST_TEST(frame().empty());
+}
+
+BOOST_AUTO_TEST_CASE(DescribeShowsTheLayerTheValueCameFrom_AndItsMeta)
 {
 	const char* const options[] = { "low", "high" };
 	gs::setting_meta meta;
@@ -145,6 +230,23 @@ BOOST_AUTO_TEST_CASE(DescribeShowsTheSourceOfTheValue_AndItsMeta)
 	BOOST_TEST(info.source == gs::setting_source::command_line);
 }
 
+BOOST_AUTO_TEST_CASE(TheSourceIsUserForAValueTheFileGave_AndNotForOneThatWasRefused)
+{
+	const char* const options[] = { "low", "high" };
+	gs::setting_meta meta;
+	meta.options = options;
+	meta.option_count = 2;
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/video/quality", "high"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/video/shadows", "ultra"));
+	const gs::setting_text quality = settings.declare_text("video/quality", "low", meta);
+	const gs::setting_text shadows = settings.declare_text("video/shadows", "low", meta);
+	gs::setting_info info;
+	BOOST_TEST_REQUIRE(settings.describe(quality.id, info));
+	BOOST_TEST(info.source == gs::setting_source::user);
+	BOOST_TEST_REQUIRE(settings.describe(shadows.id, info));
+	BOOST_TEST(info.source == gs::setting_source::default_value);
+}
+
 BOOST_AUTO_TEST_CASE(CopyValueWritesNumbersAndBooleansAsText)
 {
 	const gs::setting_bool mute = settings.declare_bool("mute", false);
@@ -157,50 +259,52 @@ BOOST_AUTO_TEST_CASE(CopyValueWritesNumbersAndBooleansAsText)
 	BOOST_TEST(settings.copy_value(999, buffer, sizeof(buffer)) == 0u);
 }
 
-BOOST_AUTO_TEST_CASE(TheEventGoesOncePerFrame_ToEveryWorldOfTheLayer)
+BOOST_AUTO_TEST_CASE(ANameLongerThanTheEventCanCarry_IsRefused)
 {
-	gs::bind_settings_to_layer(settings, *layer);
-	world("play", "a", layer);
+	BOOST_TEST(settings.declare_int(std::string(80, 'a'), 1).valid());
+	BOOST_TEST(!settings.declare_int(std::string(81, 'a'), 1).valid());
+}
+
+BOOST_AUTO_TEST_CASE(TheEventGoesOncePerFrame_ToEveryWorldOfTheLayer_AndToNoOtherLayer)
+{
+	bind();
 	world("play", "b", layer);
 	scn::scene_layer& other = mgr.create_layer();
 	world("other", "c", &other);
-
-	std::vector<std::string> heard;
-	auto sub = mgr.subscribe<gs::setting_changed>({}, [&](ecs::bus_context& ctx, const ecs::envelope<gs::setting_changed>& e) {
-		heard.push_back(std::string{ ctx.set() } + "/" + std::string{ ctx.world() } + ":" + e.payload.name);
-	});
 
 	const gs::setting_int volume = settings.declare_int("volume", 10);
 	const gs::setting_bool mute = settings.declare_bool("mute", false);
 	settings.set(volume, 20);
 	settings.set(volume, 30);
 	settings.set(mute, true);
-	gs::deliver_setting_changes(mgr);
-	mgr.update(one_frame);
-	std::ranges::sort(heard);
-	BOOST_TEST((heard == std::vector<std::string>{ "play/a:mute", "play/a:volume", "play/b:mute", "play/b:volume" }));
-
-	heard.clear();
-	gs::deliver_setting_changes(mgr);
-	mgr.update(one_frame);
-	BOOST_TEST(heard.empty());
+	std::vector<std::string> got = frame();
+	std::ranges::sort(got);
+	BOOST_TEST((got == names({ "play/b:mute", "play/b:volume", "play/w:mute", "play/w:volume" })));
+	BOOST_TEST(frame().empty());
 }
 
 BOOST_AUTO_TEST_CASE(AWorldMadeAfterTheChange_DoesNotHearIt_ButGenerationTellsIt)
 {
-	gs::bind_settings_to_layer(settings, *layer);
-	world("play", "early", layer);
-	std::vector<std::string> heard;
-	auto sub = mgr.subscribe<gs::setting_changed>({}, [&](ecs::bus_context& ctx, const ecs::envelope<gs::setting_changed>&) {
-		heard.push_back(std::string{ ctx.world() });
-	});
+	bind();
 	const gs::setting_int volume = settings.declare_int("volume", 10);
 	settings.set(volume, 20);
-	gs::deliver_setting_changes(mgr);
+	heard.clear();
+	delivery.deliver(mgr);
 	world("play", "late", layer);
 	mgr.update(one_frame);
-	BOOST_TEST((heard == std::vector<std::string>{ "early" }));
+	BOOST_TEST((heard == names({ "play/w:volume" })));
 	BOOST_TEST(settings.generation() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AnotherContextManager_DoesNotTakeTheChanges)
+{
+	bind();
+	const gs::setting_int volume = settings.declare_int("volume", 10);
+	settings.set(volume, 20);
+	scn::context_manager stranger(*rs, *assembler, sf);
+	stranger.add_event<gs::setting_changed>();
+	delivery.deliver(stranger);
+	BOOST_TEST((frame() == names({ "play/w:volume" })));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

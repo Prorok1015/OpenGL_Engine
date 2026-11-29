@@ -6,36 +6,34 @@
 #include <algorithm>
 #include <vector>
 
-namespace {
-	struct binding {
-		gs::game_settings* settings = nullptr;
-		const scn::scene_layer* layer = nullptr;
-	};
-
-	std::vector<binding>& bindings()
+class gs::settings_engine_access {
+public:
+	static std::size_t pending(const game_settings& settings) { return settings.pending_changes(); }
+	static std::size_t take(game_settings& settings, setting_changed* destination, std::size_t capacity)
 	{
-		static std::vector<binding> all;
-		return all;
+		return settings.take_changes(destination, capacity);
 	}
+};
+
+void gs::setting_delivery::bind(game_settings& settings, const scn::scene_layer& layer, scn::context_manager& contexts)
+{
+	unbind(settings);
+	m_bindings.push_back({ &settings, &layer, &contexts });
 }
 
-void gs::bind_settings_to_layer(game_settings& settings, const scn::scene_layer& layer)
+void gs::setting_delivery::unbind(game_settings& settings)
 {
-	unbind_settings(settings);
-	bindings().push_back({ &settings, &layer });
+	std::erase_if(m_bindings, [&](const binding& entry) { return entry.settings == &settings; });
 }
 
-void gs::unbind_settings(game_settings& settings)
+void gs::setting_delivery::deliver(scn::context_manager& contexts)
 {
-	std::erase_if(bindings(), [&](const binding& entry) { return entry.settings == &settings; });
-}
-
-void gs::deliver_setting_changes(scn::context_manager& contexts)
-{
-	std::vector<setting_changed> changes(game_settings::k_max_settings);
-	for (const binding& entry : bindings()) {
-		const std::size_t count = entry.settings->take_changes(changes.data(), changes.size());
-		if (count == 0) continue;
+	for (const binding& entry : m_bindings) {
+		if (entry.contexts != &contexts) continue;
+		const std::size_t pending = settings_engine_access::pending(*entry.settings);
+		if (pending == 0) continue;
+		std::vector<setting_changed> changes(pending);
+		const std::size_t count = settings_engine_access::take(*entry.settings, changes.data(), changes.size());
 		contexts.for_each_set([&](scn::context_set& set) {
 			if (set.layer() != entry.layer) return;
 			set.for_each([&](scn::world_context& world) {

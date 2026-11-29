@@ -99,6 +99,8 @@ namespace gs {
 	class SNK_API game_settings {
 	public:
 		static constexpr std::size_t k_max_name_bytes = 80;
+		static_assert(k_max_name_bytes < sizeof(setting_changed::name) && k_max_name_bytes < sizeof(setting_info::name),
+			"a setting's name and its zero must fit the event and the info");
 		static constexpr std::size_t k_max_settings = 512;
 
 		// `file`: the host's file of the player's settings, for save(); null: none (the values stay in memory).
@@ -141,10 +143,16 @@ namespace gs {
 		// capacity 0 (nothing is written then): the way to ask how long the buffer must be. 0 for a setting that is not here.
 		std::size_t copy_text(setting_text setting, char* destination, std::size_t capacity) const;
 
+		// The change signal. gs::setting_changed reaches the worlds of the module's layer once per frame, one per setting, and only
+		// while the world's set runs (Play, Step); in Pause the events queue up with the bus, and in Edit they are not delivered
+		// at all, so a module that must not miss a change polls generation(). The value itself is read from the handle (or
+		// copy_value), never from the event or describe().
+		// Main thread only, like the rest.
+		//
 		// Counts the changes of any value (a set(), a reset, a project file read again, never a value that stays what it was):
 		// poll it to learn that something changed, also in a world made after the change. Starts at 0.
 		std::uint64_t generation() const;
-		// Fills `info` for a setting; false (logged) for an id that is not a setting here.
+		// Fills `info` for a setting (kind, source, meta; not the value, see copy_value); false (logged) for an id that is not here.
 		bool describe(std::uint32_t id, setting_info& info) const;
 		// The current value as text (true/false, a number, or the text itself), copied like copy_text: cut to `capacity - 1`
 		// bytes, zero-terminated, the full length returned (also with a null buffer or capacity 0). 0 for an id that is not here.
@@ -152,11 +160,13 @@ namespace gs {
 		// The `index`th option of a text setting, or null.
 		const char* option(std::uint32_t id, std::uint32_t index) const;
 
-		// The engine's: the settings that changed since the last call, each name once (the changes of a frame are one
-		// entry per setting), at most `capacity`; returns how many were written. The engine posts them as setting_changed.
-		std::size_t take_changes(setting_changed* destination, std::size_t capacity);
-
 	private:
+		friend class settings_engine_access;
+		// The engine's (gs_setting_delivery.h): the settings that changed since the last call, each name once, at most
+		// `capacity`; returns how many were written. The engine posts them as setting_changed.
+		std::size_t take_changes(setting_changed* destination, std::size_t capacity);
+		std::size_t pending_changes() const;
+
 		struct impl;
 		std::unique_ptr<impl> m_impl;
 	};

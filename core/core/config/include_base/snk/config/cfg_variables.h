@@ -87,6 +87,9 @@ namespace cfg {
 		virtual std::optional<std::vector<std::string>> list() const { return std::nullopt; }
 		// The value the variable was made with, exactly (not through text()): what the layers of a game variable start from.
 		virtual void reset_to_default() {}
+		// Called once after the layers of the name were put on the variable again (reset_to_default, then every layer in order): the
+		// place to compare what the variable holds now with what it held before.
+		virtual void layers_applied() {}
 	};
 
 	// Variables of the same name (a test standing in for a module's variable) are all updated; removing one leaves the

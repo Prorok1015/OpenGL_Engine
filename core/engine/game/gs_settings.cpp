@@ -10,6 +10,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -90,6 +91,21 @@ namespace {
 		setting_variable(std::string name, T default_value, rules r, std::function<void()> changed)
 			: cfg::variable<T>(name, std::move(default_value)), m_name(std::move(name)), m_rules(std::move(r)), m_changed(std::move(changed)) {}
 
+		void reset_to_default() override
+		{
+			m_before = this->cfg::variable<T>::operator*();
+			cfg::variable<T>::reset_to_default();
+		}
+
+		// Once per replay of the layers, after the last one: one comparison of typed values, whatever the layers wrote in between.
+		void layers_applied() override
+		{
+			if (m_changed && m_before && !(*m_before == this->cfg::variable<T>::operator*())) {
+				m_changed();
+			}
+			m_before.reset();
+		}
+
 		void update(const std::filesystem::path& location, std::string_view text) override
 		{
 			T before = this->cfg::variable<T>::operator*();
@@ -102,16 +118,29 @@ namespace {
 			if (!problem.empty()) {
 				cfg::warn_wrong_kind(m_name, problem);
 			}
-			if (m_changed && !(now == before)) {
-				m_changed();
-			}
 		}
 
 	private:
 		std::string m_name;
 		rules m_rules;
 		std::function<void()> m_changed;
+		std::optional<T> m_before;
 	};
+
+	bool parse_for(std::string_view text, bool& out) { out = text == "true" || text == "1"; return true; }
+	bool parse_for(std::string_view text, int& out)
+	{
+		const auto number = cfg::parse_int(text);
+		if (number) out = *number;
+		return number.has_value();
+	}
+	bool parse_for(std::string_view text, float& out)
+	{
+		const auto number = cfg::parse_float(text);
+		if (number) out = *number;
+		return number.has_value();
+	}
+	bool parse_for(std::string_view text, std::string& out) { out = std::string{ text }; return true; }
 
 	template<class T>
 	T& value_of(std::unique_ptr<cfg::variable<T>>& variable)
@@ -288,12 +317,25 @@ struct gs::game_settings::impl {
 		}
 	}
 
+	// The highest layer whose text gives the value the variable holds (a layer that was refused, or clamped to something
+	// else, is not the source).
 	setting_source source_of(const entry& found) const
 	{
 		const std::string full = std::string{ k_prefix } + found.name;
-		if (cfg::layer_value(cfg::value_layer::cli, full)) return setting_source::command_line;
-		if (cfg::layer_value(cfg::value_layer::user, full)) return setting_source::user;
-		if (cfg::layer_value(cfg::value_layer::project, full)) return setting_source::project;
+		constexpr std::pair<cfg::value_layer, setting_source> order[] = { { cfg::value_layer::cli, setting_source::command_line },
+			{ cfg::value_layer::user, setting_source::user }, { cfg::value_layer::project, setting_source::project } };
+		for (const auto& [layer, source] : order) {
+			const std::optional<std::string> text = cfg::layer_value(layer, full);
+			if (!text) continue;
+			const bool gives_current = std::visit([&](const auto& variable) {
+				using value_type = std::decay_t<decltype(**variable)>;
+				value_type value{};
+				if (!parse_for(*text, value)) return false;
+				std::string problem;
+				return fit(value, found.accepts, problem) && value == **variable;
+			}, found.var);
+			if (gives_current) return source;
+		}
 		return setting_source::default_value;
 	}
 
@@ -472,6 +514,7 @@ std::size_t gs::game_settings::copy_text(setting_text setting, char* destination
 
 std::uint64_t gs::game_settings::generation() const
 {
+	cfg::assert_main_thread();
 	return m_impl->generation;
 }
 
@@ -516,6 +559,7 @@ std::size_t gs::game_settings::copy_value(std::uint32_t id, char* destination, s
 
 const char* gs::game_settings::option(std::uint32_t id, std::uint32_t index) const
 {
+	cfg::assert_main_thread();
 	const impl::entry* found = m_impl->find(id);
 	if (!found || index >= found->accepts.options.size()) return nullptr;
 	return found->accepts.options[index].c_str();
@@ -536,4 +580,9 @@ std::size_t gs::game_settings::take_changes(setting_changed* destination, std::s
 	}
 	m_impl->pending.erase(m_impl->pending.begin(), m_impl->pending.begin() + static_cast<std::ptrdiff_t>(index));
 	return written;
+}
+
+std::size_t gs::game_settings::pending_changes() const
+{
+	return m_impl->pending.size();
 }
