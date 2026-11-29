@@ -168,9 +168,15 @@ void scn::context_manager::set_game_layer(scn::scene_layer* layer)
 	*it = std::move(replacement);
 	m_level_set = it->get();
 	m_game_layer = layer;
+	++m_game_layer_generation;
 	if (m_on_game_layer_change) {
 		m_on_game_layer_change(game_layer_change::after);
 	}
+}
+
+std::uint64_t scn::context_manager::game_layer_generation() const
+{
+	return m_game_layer_generation;
 }
 
 scn::context_set& scn::context_manager::create_set(std::string_view name, scn::scene_layer* layer, scn::set_options options)

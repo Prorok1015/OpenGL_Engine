@@ -27,6 +27,10 @@ namespace scn
 
 		std::size_t size() const { return m_entries.size(); }
 
+		// Grows each time a node gets its path (a spawn, a changed path): a timeline waiting for a node it did not find looks
+		// again only when it changed (#1472).
+		std::uint64_t spawn_generation() const;
+
 	private:
 		struct entry {
 			entt::entity entity;
@@ -41,5 +45,6 @@ namespace scn
 
 		std::unordered_multimap<uint64_t, entry> m_entries;
 		std::unordered_map<entt::entity, uint64_t> m_hash_of;
+		std::uint64_t m_spawn_generation = 0;
 	};
 }

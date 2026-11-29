@@ -45,6 +45,12 @@ void scn::node_index::on_set(entt::registry& reg, entt::entity e)
 	const uint64_t h = hash_path(path);
 	m_entries.emplace(h, entry{ e, path });
 	m_hash_of[e] = h;
+	++m_spawn_generation;
+}
+
+std::uint64_t scn::node_index::spawn_generation() const
+{
+	return m_spawn_generation;
 }
 
 void scn::node_index::on_destroy(entt::registry&, entt::entity e)
