@@ -162,7 +162,7 @@ struct skeleton_bench_fixture : test_util::scene_env
 	entt::entity model()
 	{
 		const entt::entity root = node(entt::null);
-		std::vector<entt::entity> bones(bones_per_copy, entt::null);
+		std::vector<entt::entity> bones(static_cast<std::size_t>(bones_per_copy), entt::entity{ entt::null });
 		for (int bone = 0; bone < bones_per_copy; ++bone) {
 			const bool spine = bone % chain_length == 0;
 			const entt::entity parent = bone == 0 ? root : bones[static_cast<std::size_t>(spine ? bone - chain_length : bone - 1)];
