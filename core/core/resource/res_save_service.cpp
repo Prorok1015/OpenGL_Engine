@@ -275,13 +275,21 @@ ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_v
 	auto data = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
 	return m_tasks.run(ds::lane::io, desc, m_life,
 		[this, root, slot = std::move(slot), key = std::move(key), ticket, data, seal_with, options = std::move(options), holder](ds::task_context&) {
-			std::vector<std::byte> sealed;
-			std::span<const std::byte> to_disk = *data;
-			if (seal_with) {
-				sealed = seal_save(*data, *seal_with);
-				to_disk = sealed;
+			save_result result;
+			try {
+				std::vector<std::byte> sealed;
+				std::span<const std::byte> to_disk = *data;
+				if (seal_with) {
+					sealed = seal_save(*data, *seal_with);
+					to_disk = sealed;
+				}
+				result = write_now(root, slot, key, ticket, to_disk, options);
+			} catch (const std::exception& problem) {
+				egLOG_WARN("save", "'{}' not saved: {}", slot, problem.what());
+				result = failure(save_status::io_error, std::format("not made ready to be written: {}", problem.what()));
+			} catch (...) {
+				result = failure(save_status::io_error, "not made ready to be written");
 			}
-			save_result result = write_now(root, slot, key, ticket, to_disk, options);
 			holder->release();
 			return result;
 		});
