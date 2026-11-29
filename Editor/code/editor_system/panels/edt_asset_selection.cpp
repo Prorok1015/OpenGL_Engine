@@ -2,6 +2,12 @@
 #include <algorithm>
 #include <set>
 
+std::filesystem::path edt::nearest_existing_folder(std::filesystem::path current, const std::function<bool(const std::filesystem::path&)>& exists)
+{
+	while (!current.empty() && !exists(current)) current = current.parent_path();
+	return current;
+}
+
 void edt::asset_selection::add(const std::string& relative)
 {
 	if (!contains(relative)) m_items.push_back(relative);

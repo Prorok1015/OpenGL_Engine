@@ -1,5 +1,8 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_asset_selection.h"
+#include <algorithm>
+#include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -93,6 +96,74 @@ BOOST_AUTO_TEST_CASE(Retain_DropsWhatIsNoLongerShown_AndClearEmptiesIt)
 	selection.clear();
 	BOOST_TEST(selection.empty());
 	BOOST_TEST(selection.primary().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AShiftClickAfterTheAnchorWasDropped_StartsFromTheRowItself)
+{
+	edt::asset_selection selection;
+	selection.click(2, false, false, k_rows);
+	selection.retain({ "kit", "levels", "b.desc", "c.desc", "d.desc" });
+	BOOST_TEST(selection.anchor().empty());
+	const std::vector<std::string> rows{ "kit", "levels", "b.desc", "c.desc", "d.desc" };
+	selection.click(3, false, true, rows);
+	BOOST_TEST((picked(selection) == std::vector<std::string>{ "c.desc" }));
+	BOOST_TEST(selection.anchor() == "c.desc", "the row becomes the anchor");
+	selection.click(1, false, true, rows);
+	BOOST_TEST((picked(selection) == std::vector<std::string>{ "levels", "b.desc", "c.desc" }));
+}
+
+BOOST_AUTO_TEST_CASE(AClickOnNoRows_ChangesNothing)
+{
+	edt::asset_selection selection;
+	selection.click(1, false, false, k_rows);
+	selection.click(0, false, false, {});
+	selection.click(0, true, true, {});
+	BOOST_TEST((picked(selection) == std::vector<std::string>{ "levels" }));
+	BOOST_TEST(selection.primary() == "levels");
+}
+
+BOOST_AUTO_TEST_CASE(CtrlTakingThePrimaryOff_FallsBackToTheLastPicked)
+{
+	edt::asset_selection selection;
+	selection.click(2, false, false, k_rows);
+	selection.click(3, true, false, k_rows);
+	selection.click(4, true, false, k_rows);
+	BOOST_TEST(selection.primary() == "c.desc");
+	selection.click(4, true, false, k_rows);
+	BOOST_TEST((picked(selection) == std::vector<std::string>{ "a.desc", "b.desc" }));
+	BOOST_TEST(selection.primary() == "b.desc");
+}
+
+BOOST_AUTO_TEST_CASE(AShiftClickAfterCtrlPicks_ReplacesThemWithTheRange)
+{
+	edt::asset_selection selection;
+	selection.click(0, false, false, k_rows);
+	selection.click(5, true, false, k_rows);
+	selection.click(3, false, true, k_rows);
+	BOOST_TEST((picked(selection) == std::vector<std::string>{ "b.desc", "c.desc", "d.desc" }), "the anchor is the last Ctrl click");
+}
+
+BOOST_AUTO_TEST_CASE(RetainingNoRows_EmptiesEverything)
+{
+	edt::asset_selection selection;
+	selection.click(1, false, false, k_rows);
+	selection.click(3, false, true, k_rows);
+	selection.retain({});
+	BOOST_TEST(selection.empty());
+	BOOST_TEST(selection.primary().empty());
+	BOOST_TEST(selection.anchor().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AFolderThatIsGone_IsShownAsItsNearestParentThatIsThere)
+{
+	const auto there = [](std::initializer_list<const char*> folders) {
+		std::vector<std::filesystem::path> list(folders.begin(), folders.end());
+		return [list](const std::filesystem::path& relative) { return std::ranges::find(list, relative) != list.end(); };
+	};
+	BOOST_TEST(edt::nearest_existing_folder("a/b/c", there({ "a", "a/b", "a/b/c" })) == std::filesystem::path("a/b/c"));
+	BOOST_TEST(edt::nearest_existing_folder("a/b/c", there({ "a" })) == std::filesystem::path("a"));
+	BOOST_TEST(edt::nearest_existing_folder("a/b/c", there({})).empty(), "res:// itself is always there");
+	BOOST_TEST(edt::nearest_existing_folder("", there({})).empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

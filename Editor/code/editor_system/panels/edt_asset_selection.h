@@ -1,5 +1,7 @@
 #pragma once
 #include <cstddef>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -8,6 +10,10 @@
 // picked, with the anchor a Shift click spans from. `rows` is what the folder shows now, top to bottom.
 namespace edt
 {
+	// The folder the browser can show after `current` went away (deleted, renamed or moved): `current` or its nearest parent
+	// that `exists`; empty is res:// itself.
+	std::filesystem::path nearest_existing_folder(std::filesystem::path current, const std::function<bool(const std::filesystem::path&)>& exists);
+
 	class asset_selection
 	{
 	public:

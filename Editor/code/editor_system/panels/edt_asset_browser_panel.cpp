@@ -462,6 +462,19 @@ namespace edt
 
 	void asset_browser_panel::refresh_entries()
 	{
+		// The open folder may be gone (deleted, renamed or moved here or outside): show the nearest one that is still there.
+		const std::filesystem::path shown = nearest_existing_folder(m_current_rel, [this](const std::filesystem::path& relative) {
+			return std::ranges::any_of(m_layers, [&](const std::filesystem::path& layer) {
+				std::error_code ec;
+				return std::filesystem::is_directory(layer / relative, ec);
+			});
+		});
+		if (shown != m_current_rel) {
+			m_current_rel = shown;
+			m_selection.clear();
+			if (m_thumbnails)
+				m_thumbnails->release_all();
+		}
 		m_entries.clear();
 		m_rows.clear();
 		m_needs_refresh = false;
@@ -930,10 +943,23 @@ void edt::asset_browser_panel::draw_operation_items(const layer_entry& row, bool
 		ImGui::EndDisabled();
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 			ImGui::SetTooltip("Rename takes one file or folder: pick it alone.");
-		if (ImGui::MenuItem(std::format("Move {} items...", count).c_str()))
-			ask_operation(asset_operation::move, m_selection.items());
-		if (ImGui::MenuItem(std::format("Delete {} items...", count).c_str()))
-			ask_operation(asset_operation::remove, m_selection.items());
+		bool lower_folder = false;
+		for (std::size_t index = 0; index < m_entries.size() && index < m_rows.size(); ++index) {
+			const layer_entry& picked = m_entries[index].src;
+			if (picked.is_dir && !m_layers.empty() && picked.layer != m_layers.size() - 1 && m_selection.contains(m_rows[index])) lower_folder = true;
+		}
+		const auto explain = [&] {
+			if (lower_folder && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("A folder of a lower layer is picked: only the project's own folders can be changed.");
+		};
+		ImGui::BeginDisabled(lower_folder);
+		const bool moving = ImGui::MenuItem(std::format("Move {} items...", count).c_str());
+		explain();
+		const bool removing = ImGui::MenuItem(std::format("Delete {} items...", count).c_str());
+		explain();
+		ImGui::EndDisabled();
+		if (moving) ask_operation(asset_operation::move, m_selection.items());
+		if (removing) ask_operation(asset_operation::remove, m_selection.items());
 		return;
 	}
 	// A folder only a lower layer wins is not the project's own: the plan would refuse it.
