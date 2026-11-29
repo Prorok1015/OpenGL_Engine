@@ -898,8 +898,8 @@ BOOST_AUTO_TEST_CASE(TheDeclaredBlockIsPartOfTheProgram)
 	rnd::shader_desc plain = program({});
 	rnd::shader_desc declared = program({});
 	declared.parameters = {
-		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {} },
-		{ "glow", rnd::param_type::f32, false, { 0.0f }, {}, {} },
+		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {}, {}, true },
+		{ "glow", rnd::param_type::f32, false, { 0.0f }, {}, {}, {}, true },
 	};
 	const rnd::shader_config::constant_data with = declared.config().cdata;
 	BOOST_REQUIRE_EQUAL(with.material.members.size(), 2u);

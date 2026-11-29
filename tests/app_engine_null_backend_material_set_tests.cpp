@@ -440,9 +440,9 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheBlockTheShaderDeclares)
 	shader->vertex = res::tag::make("shaders/scene.vert");
 	shader->fragment = res::tag::make("shaders/scene.frag");
 	shader->parameters = {
-		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {} },
-		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {} },
-		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {} },
+		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {}, {}, true },
+		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {}, {}, true },
+		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {}, {}, true },
 	};
 	scn::material_desc material;
 	material.albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
@@ -489,9 +489,9 @@ BOOST_AUTO_TEST_CASE(BytesShortOfTheDeclaredBlock_AreFilledFromTheDeclaredDefaul
 	shader->vertex = res::tag::make("shaders/scene.vert");
 	shader->fragment = res::tag::make("shaders/scene.frag");
 	shader->parameters = {
-		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {} },
-		{ "albedo", rnd::param_type::vec4, true, { 0.5f, 0.5f, 0.5f, 1.0f }, {}, {} },
-		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {} },
+		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {}, {}, true },
+		{ "albedo", rnd::param_type::vec4, true, { 0.5f, 0.5f, 0.5f, 1.0f }, {}, {}, {}, true },
+		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {}, {}, true },
 	};
 	auto material = std::make_shared<scn::material_desc>();
 	material->albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
