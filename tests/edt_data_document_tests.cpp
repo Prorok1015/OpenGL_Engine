@@ -3141,4 +3141,31 @@ BOOST_AUTO_TEST_CASE(Embedded_ANonCanonicalValue_IsNotDirty_AndAParentAsAnObject
 	BOOST_TEST(!by_object.is_dirty());
 }
 
+// The owner holds `speed` 2 over a parent that had 2; the parent moves to 5; following the parent now is a change of the record.
+BOOST_AUTO_TEST_CASE(Embedded_AParentThatMoves_ChangesWhatUnchangedMeans)
+{
+	const res::tag parent = put("parent.desc", R"({"__type":"test.config","speed":2.0})");
+	sink_log log;
+	json::object value = embedded_config("res://parent.desc", 2.0);
+	value["goals"] = json::array{ 7, 8 };
+	log.current = value;
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open_embedded({ value, "Face", log.sink() }).opened);
+	BOOST_TEST(!document.is_dirty());
+
+	put("parent.desc", R"({"__type":"test.config","speed":5.0})");
+	rs->signal_changed(parent);
+	pump();
+	BOOST_TEST(!document.is_dirty(), "the record did not change: it holds speed 2 over the new parent");
+
+	BOOST_TEST(document.edit([](json::value& shown) { shown.as_object()["speed"] = 5.0; return true; }));
+	BOOST_TEST(document.is_dirty(), "following the parent is not what the owner holds");
+	const edt::save_result saved = document.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(log.values.size() == 1u);
+	BOOST_TEST(!log.values.front().contains("speed"), "it follows the parent now");
+	BOOST_TEST(log.values.front().at("goals").as_array().size() == 2u);
+	BOOST_TEST(!document.is_dirty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

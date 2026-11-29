@@ -356,7 +356,7 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_type = std::move(state.type);
 	m_own = std::move(state.own);
 	m_saved_own = m_own;
-	m_committed_own = m_own;
+	commit_to_own();
 	m_history.clear();
 	m_history.mark_saved();
 	m_inherited = std::move(state.inherited);
@@ -465,6 +465,8 @@ json::object edt::data_document::embedded_canonical_of(const json::object& own) 
 			fields.insert_or_assign(member.key(), member.value());
 		}
 	}
+	// The path as a string, as EPIC-82 8.1 says and the desc adapter reads it (write_references skips a nested `__parent`). When references
+	// move to guids (#964) this is the place that has to change.
 	std::string parent;
 	if (const json::value* field = own.if_contains("__parent")) {
 		if (const std::optional<res::reference> read = res::reference_from_json(*field)) {
@@ -518,8 +520,24 @@ bool edt::data_document::has_pending_edit() const
 	if (!m_open || m_own == m_committed_own) {
 		return false;
 	}
-	// The same asset chosen again, or a value that means what it did, is no step of the history.
-	return !m_embedded || !(embedded_canonical_of(m_own) == embedded_canonical_of(m_committed_own));
+	if (!m_embedded) {
+		return true;
+	}
+	// The same asset chosen again, or a value that means what it did, is no step of the history. Asked several times a frame, and
+	// while a value is dragged: the canonical forms are made once per generation.
+	if (!m_embedded->pending_cache || m_embedded->pending_cache_generation != m_generation) {
+		m_embedded->pending_cache = !(embedded_canonical_of(m_own) == embedded_canonical_of(m_committed_own));
+		m_embedded->pending_cache_generation = m_generation;
+	}
+	return *m_embedded->pending_cache;
+}
+
+void edt::data_document::commit_to_own()
+{
+	m_committed_own = m_own;
+	if (m_embedded) {
+		m_embedded->pending_cache.reset();
+	}
 }
 
 edt::open_result edt::data_document::reload()
@@ -656,6 +674,12 @@ void edt::data_document::on_changed(const res::tag& tag)
 	m_inherited = std::move(inherited);
 	m_parents = std::move(parents);
 	m_parent_layers = std::move(layers);
+	if (m_embedded) {
+		// What the owner holds means something else over other parents: "unchanged" is judged against that, not against the old base.
+		m_embedded->saved_canonical = embedded_canonical_of(m_saved_own);
+		m_embedded->dirty_cache.reset();
+		m_embedded->pending_cache.reset();
+	}
 	watch_files();
 	++m_generation;
 	announce();
@@ -757,21 +781,21 @@ bool edt::data_document::restore_own(json::object own)
 void edt::data_document::commit_pending()
 {
 	if (!has_pending_edit()) {
-		if (m_embedded) m_committed_own = m_own;
+		if (m_embedded) commit_to_own();
 		return;
 	}
 	record_change(m_committed_own, m_own);
-	m_committed_own = m_own;
+	commit_to_own();
 }
 
 void edt::data_document::commit_pending(std::string label)
 {
 	if (!has_pending_edit()) {
-		if (m_embedded) m_committed_own = m_own;
+		if (m_embedded) commit_to_own();
 		return;
 	}
 	record_change(m_committed_own, m_own, std::move(label));
-	m_committed_own = m_own;
+	commit_to_own();
 }
 
 void edt::data_document::record_change(const json::object& before, const json::object& after, std::string label)
@@ -799,7 +823,7 @@ bool edt::data_document::undo()
 		egLOG_WARN("editor", "{}: an undo was refused (the __type or __parent is not the one it was recorded for), the record is dropped", m_source.view());
 		return false;
 	}
-	m_committed_own = m_own;
+	commit_to_own();
 	announce();
 	return true;
 }
@@ -819,7 +843,7 @@ bool edt::data_document::redo()
 		egLOG_WARN("editor", "{}: a redo was refused (the __type or __parent is not the one it was recorded for), the record is dropped", m_source.view());
 		return false;
 	}
-	m_committed_own = m_own;
+	commit_to_own();
 	announce();
 	return true;
 }
@@ -943,7 +967,7 @@ edt::save_result edt::data_document::write_checked(bool over)
 		m_embedded->dirty_cache.reset();
 		m_own = std::move(form.value);
 		m_saved_own = m_own;
-		m_committed_own = m_own;
+		commit_to_own();
 		m_history.mark_saved();
 		++m_generation;
 		return save_result::ok();
@@ -1011,7 +1035,7 @@ edt::save_result edt::data_document::write_checked(bool over)
 
 	m_own = std::move(form.content.as_object());
 	m_saved_own = m_own;
-	m_committed_own = m_own;
+	commit_to_own();
 	m_history.mark_saved();
 	m_version = code_version_of(bytes);
 	m_disk.clear();

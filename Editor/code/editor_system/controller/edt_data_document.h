@@ -70,6 +70,11 @@ namespace edt
 		//  - It writes ONE step of the owner's history and marks the owner dirty; it must not outlive the owner (the host closes this document
 		//    first), and it runs on the main thread.
 		// `dirty` is by the canonical form: the same asset chosen again, or an undo and redo, is not a change.
+		//
+		// A limit of the references: a guid is kept for a path only from the owner's own value (`previous`), not from the scene the owner lives
+		// in. For an asset the index does not know, a save of the scene can still rewrite a path written as a string into `{guid, path}` (it
+		// replaces a file whose references had a guid), so the sink of a host that keeps its records in a scene file must run `write_references`
+		// over its record with that scene as the replaced one (3b).
 		struct embedded_value
 		{
 			boost::json::object value;
@@ -220,6 +225,8 @@ namespace edt
 		// The parent of an embedded value cannot be read now: nothing is edited or written over it.
 		bool embedded_unreadable() const { return m_embedded && !m_chain_problem.empty(); }
 		bool embedded_dirty() const;
+		// `own` is what the history records and the document saved up to now: forgets what was worked out from the old one.
+		void commit_to_own();
 		// The canonical form of `own` over what the parents give now, without the validation of a save.
 		boost::json::object embedded_canonical_of(const boost::json::object& own) const;
 		save_result write(bool over);
@@ -264,6 +271,8 @@ namespace edt
 			boost::json::object saved_canonical;
 			mutable std::optional<bool> dirty_cache;
 			mutable std::uint64_t dirty_cache_generation = 0;
+			mutable std::optional<bool> pending_cache;
+			mutable std::uint64_t pending_cache_generation = 0;
 		};
 		std::optional<embedded_state> m_embedded;
 		// The resource system the watchers are on (the base one, which outlives every document) and what is watched.
