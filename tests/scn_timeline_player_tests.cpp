@@ -18,6 +18,7 @@
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -146,6 +147,18 @@ namespace
 		res::tag ping_pong;
 		std::vector<res::res_handle<scn::timeline_desc>> held;
 	};
+
+	bool same_matrix(const glm::mat4& a, const glm::mat4& b)
+	{
+		for (glm::length_t column = 0; column < 4; ++column) {
+			for (glm::length_t row = 0; row < 4; ++row) {
+				if (std::fabs(a[column][row] - b[column][row]) > 1e-4f) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
 
 	std::vector<std::string> names_of(const scn::timeline_frame_output& out)
 	{
@@ -720,9 +733,11 @@ BOOST_AUTO_TEST_CASE(AStoppedPreviewOfARotation_KeepsAMoveMadeMeanwhile_AndARota
 	}
 	step(0.25f, true);
 
+	// The preview turned about y: the x and z axes show whether its rotation went back.
 	const glm::mat4& kept_move = reg.get<scn::local_transform>(moved).local;
 	BOOST_TEST(kept_move[3].x == 5.0f);
-	BOOST_TEST(std::fabs(kept_move[1].y - 1.0f) < 1e-5f);
+	BOOST_TEST(std::fabs(kept_move[0].x - 1.0f) < 1e-5f);
+	BOOST_TEST(std::fabs(kept_move[2].z - 1.0f) < 1e-5f);
 	const glm::mat4& kept_turn = reg.get<scn::local_transform>(turned).local;
 	BOOST_TEST(kept_turn[3].x == 5.0f);
 	BOOST_TEST(std::fabs(kept_turn[1].y) < 1e-5f);
@@ -795,6 +810,190 @@ BOOST_AUTO_TEST_CASE(TheTrsSystem_RunsRightAfterThePlayers_InPhaseUpdate)
 	const auto plan = ecs::build_system_plan(factory.registry(), listed, { .validate_access = false });
 	BOOST_TEST(plan.diagnostics.empty());
 	BOOST_TEST((plan.names_in(ecs::phase::update) == std::vector<std::string>{ "scn::timeline", "scn::timeline_trs" }));
+}
+
+BOOST_AUTO_TEST_CASE(AComponentReAddedDuringAPreview_KeepsItsOwnValue_AfterSeveralFrames)
+{
+	const entt::entity card = node(reg, { 1 });
+	reg.get<gauge>(card).value = 3.0f;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	reg.get<scn::timeline_player>(card).preview = true;
+	step(0.25f, true);
+
+	reg.remove<gauge>(card);
+	reg.emplace<gauge>(card).value = 7.0f;
+	step(0.25f, true);
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(card).value == 7.5f);
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(card).value == 7.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AFieldEditedToTheValueOfTheScrubStepBefore_KeepsTheEdit)
+{
+	const entt::entity card = node(reg, { 1 });
+	reg.get<gauge>(card).value = 3.0f;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	reg.get<scn::timeline_player>(card).preview = true;
+	BOOST_REQUIRE(scn::pause_timeline(reg, card));
+	BOOST_REQUIRE(scn::seek_timeline(reg, card, 0.25));
+	step(0.0f, true);
+	BOOST_REQUIRE(scn::seek_timeline(reg, card, 0.5));
+	step(0.0f, true);
+	BOOST_REQUIRE(reg.get<gauge>(card).value == 5.0f);
+
+	reg.get<gauge>(card).value = 2.5f;
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.0f, true);
+	BOOST_TEST(reg.get<gauge>(card).value == 2.5f);
+}
+
+BOOST_AUTO_TEST_CASE(AScaleThroughZero_KeepsTheRotation_AndAStopThereGivesTheWholeTransformBack)
+{
+	put("squash.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": [], "component": "transform", "path": "/scale", "type": "vec3", "times": [0.0, 0.25, 0.5, 0.75],
+			"values": [1, 1, 1, 0, 0, 0, 0.5, 0.5, 0.5, 0, 0, 0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("squash.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	const glm::mat4 authored = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ 1.0f, 2.0f, 3.0f })
+		* glm::rotate(glm::mat4{ 1.0f }, glm::radians(60.0f), glm::vec3{ 0.0f, 0.0f, 1.0f });
+	reg.emplace<scn::local_transform>(card).local = authored;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("squash.anim.desc")));
+	reg.get<scn::timeline_player>(card).preview = true;
+	ecs::event<scn::transform_updated> updated;
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+	BOOST_REQUIRE(reg.get<scn::local_transform>(card).local[0].x == 0.0f);
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+
+	// Out of 0 the node turns as it did before.
+	const glm::mat4& grown = reg.get<scn::local_transform>(card).local;
+	BOOST_TEST(std::fabs(grown[0].x - 0.5f * 0.5f) < 1e-5f);
+	BOOST_TEST(std::fabs(grown[0].y - 0.5f * std::sqrt(3.0f) / 2.0f) < 1e-5f);
+	BOOST_TEST(grown[3].x == 1.0f);
+
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+	BOOST_REQUIRE(reg.get<scn::local_transform>(card).local[0].x == 0.0f);
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f, true);
+	BOOST_TEST(same_matrix(reg.get<scn::local_transform>(card).local, authored));
+}
+
+BOOST_AUTO_TEST_CASE(AMirroredNode_GetsItsMatrixBack_AfterAPreviewOfItsScaleAndPosition)
+{
+	put("mirror.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "transform", "path": "/scale", "type": "vec3", "times": [0.0, 1.0], "values": [1, 1, 1, 3, 3, 3] },
+			{ "target": [], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0], "values": [0, 0, 0, 4, 0, 0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("mirror.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	const glm::mat4 authored = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ 1.0f, 2.0f, 3.0f })
+		* glm::rotate(glm::mat4{ 1.0f }, glm::radians(30.0f), glm::vec3{ 0.0f, 1.0f, 0.0f })
+		* glm::scale(glm::mat4{ 1.0f }, glm::vec3{ 1.0f, -1.0f, 1.0f });
+	reg.emplace<scn::local_transform>(card).local = authored;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("mirror.anim.desc")));
+	reg.get<scn::timeline_player>(card).preview = true;
+	ecs::event<scn::transform_updated> updated;
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+	BOOST_REQUIRE(!same_matrix(reg.get<scn::local_transform>(card).local, authored));
+
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f, true);
+	BOOST_TEST(same_matrix(reg.get<scn::local_transform>(card).local, authored));
+}
+
+BOOST_AUTO_TEST_CASE(AShearedMatrixAtTheStop_IsLeftAsItIs_WithAWarningNamingTheNode)
+{
+	put("turn_y.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "transform", "path": "/rotation", "type": "quat", "times": [0.0, 1.0],
+			"values": [1, 0, 0, 0, 0, 0, 1, 0], "interp": "slerp" } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("turn_y.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	reg.emplace<scn::name_component>(card, scn::name_component{ "skewed card" });
+	reg.emplace<scn::local_transform>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("turn_y.anim.desc")));
+	reg.get<scn::timeline_player>(card).preview = true;
+	ecs::event<scn::transform_updated> updated;
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+
+	glm::mat4 sheared{ 1.0f };
+	sheared[1].x = 0.5f;
+	reg.get<scn::local_transform>(card).local = sheared;
+	bool warned = false;
+	const engine::log_sink_handle sink = engine::add_log_sink([&warned](std::string_view category, engine::log_level level, std::string_view text) {
+		warned = warned || (category == "timeline" && level == engine::log_level::warn && text.find("skewed card") != std::string_view::npos);
+	});
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f, true);
+	BOOST_TEST(warned);
+	BOOST_TEST(same_matrix(reg.get<scn::local_transform>(card).local, sheared));
+}
+
+BOOST_AUTO_TEST_CASE(AClipSwappedDuringAPreview_PutsTheFieldAndThePositionBack)
+{
+	put("both.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [0.0, 10.0] },
+			{ "target": [], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0], "values": [0, 0, 0, 4, 0, 0] } ] })");
+	put("both_swapped.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0], "values": [0, 0, 0, 8, 0, 0] },
+			{ "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0, 1.0], "values": [0.0, 20.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("both.anim.desc")));
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("both_swapped.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	const glm::mat4 authored = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ 0.0f, 7.0f, 0.0f });
+	reg.emplace<scn::local_transform>(card).local = authored;
+	reg.get<gauge>(card).value = 3.0f;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("both.anim.desc")));
+	reg.get<scn::timeline_player>(card).preview = true;
+	ecs::event<scn::transform_updated> updated;
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+
+	reg.get<scn::timeline_player>(card).clip = tag_of("both_swapped.anim.desc");
+	step(0.25f, true);
+	scn::finish_transforms(reg, updated);
+	BOOST_TEST(reg.get<gauge>(card).value == 10.0f);
+	BOOST_TEST(reg.get<scn::local_transform>(card).local[3].x == 4.0f);
+
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(card).value == 3.0f);
+	BOOST_TEST(same_matrix(reg.get<scn::local_transform>(card).local, authored));
+}
+
+BOOST_AUTO_TEST_CASE(AWorldDestroyedDuringAPreview_TakesItsKeptValuesWithIt)
+{
+	auto world = std::make_unique<entt::registry>();
+	prepare(*world);
+	const entt::entity card = node(*world, { 1 });
+	world->emplace<scn::local_transform>(card);
+	put("trs_gone.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "transform", "path": "/position", "type": "vec3", "times": [0.0, 1.0], "values": [0, 0, 0, 4, 0, 0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("trs_gone.anim.desc")));
+	BOOST_REQUIRE(scn::play_timeline(*world, card, tag_of("trs_gone.anim.desc")));
+	world->get<scn::timeline_player>(card).preview = true;
+	const entt::entity other = node(*world, { 2 });
+	BOOST_REQUIRE(scn::play_timeline(*world, other, loop));
+	world->get<scn::timeline_player>(other).preview = true;
+	step(*world, 0.25f, true);
+	BOOST_REQUIRE(world->get<gauge>(other).value == 2.5f);
+	world.reset();
+
+	// A world made afresh keeps from scratch.
+	entt::registry next;
+	prepare(next);
+	const entt::entity again = node(next, { 1 });
+	next.get<gauge>(again).value = 6.0f;
+	BOOST_REQUIRE(scn::play_timeline(next, again, loop));
+	next.get<scn::timeline_player>(again).preview = true;
+	step(next, 0.25f, true);
+	BOOST_REQUIRE(scn::stop_timeline(next, again));
+	step(next, 0.25f, true);
+	BOOST_TEST(next.get<gauge>(again).value == 6.0f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

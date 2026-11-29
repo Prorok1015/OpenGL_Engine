@@ -74,8 +74,12 @@ namespace scn
 	// Lets go of the kept values this binding takes part in; the last binding to let go of one writes the original back,
 	// but only where the value is still what a preview last wrote (someone's edit since is kept): numbers by their bytes,
 	// enum and tag fields through component_entry::patch_field (that field alone), a transform channel into
-	// local_transform (the other channels as they are now) with a transform_updated when the world has that event. The
-	// same happens when the binding rebinds (a reloaded clip, a catalog change) and, for one node, when a track leaves it.
+	// local_transform with a transform_updated when the world has that event: a position as the translation column alone,
+	// a rotation or scale with the other channels as they are now (the rotation of the node's rest pose where an axis is
+	// scaled to 0; a sheared matrix is left as it is, with a warning). The same happens when the binding rebinds (a
+	// reloaded clip, a catalog change), moves to another world or root and, for one node, when a track leaves it. A
+	// component removed meanwhile takes its kept value with it. The values are put back in the world they were kept in:
+	// `reg` is not read.
 	SNK_API void restore_originals(bound_timeline& bound, entt::registry& reg);
 
 	// The entities the "transform" tracks of the timeline write animated_trs on (#1472 PR 3a): what the player takes it off
@@ -87,6 +91,7 @@ namespace scn
 
 	// Builds local_transform for every entity whose animated_trs has channels this frame, then clears them: a channel not
 	// animated keeps what local_transform holds (taken apart into translation, rotation and scale; a shear is lost, a
-	// mirror becomes a negative x scale). Emits one transform_updated per entity.
+	// mirror becomes a negative x scale; where an axis is scaled to 0 the rotation is animated_trs::held_rotation). A
+	// position alone replaces the translation column, the rest of the matrix stays. Emits one transform_updated per entity.
 	SNK_API void finish_transforms(entt::registry& reg, ecs::event<transform_updated>& updated);
 }

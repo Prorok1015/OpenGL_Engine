@@ -732,6 +732,156 @@ BOOST_AUTO_TEST_CASE(AComponentWithoutACppType_IsWrittenAtItsBlobOffset_AndByIts
 	BOOST_TEST(out.at("icon").as_string() == "res://icons/b.png");
 }
 
+BOOST_AUTO_TEST_CASE(TwoTracksWritingTheSameBytes_AreABindError_NamingBoth)
+{
+	reg.emplace<spin>(root);
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f });
+	speed.values = { 1.0f };
+	scn::timeline_track again = speed;
+	again.values = { 2.0f };
+	scn::timeline_track on = track_of("test.spin", "/on", scn::timeline_value_type::bool_, { 0.0f });
+	on.values = { 1.0f };
+	scn::timeline_track position = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f });
+	position.values = { 1.0f, 2.0f, 3.0f };
+	timeline->tracks = { speed, on, again, position, position };
+	auto bound = scn::bind_timeline(context());
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 2u);
+	BOOST_TEST(errors[0].pointer == "/tracks/2/path");
+	BOOST_TEST(errors[0].reason.find("/tracks/0/path") != std::string::npos);
+	BOOST_TEST(errors[1].pointer == "/tracks/4/path");
+	BOOST_TEST(errors[1].reason.find("/tracks/3/path") != std::string::npos);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.get<spin>(root).speed == 1.0f);
+	BOOST_TEST(reg.get<spin>(root).on);
+}
+
+BOOST_AUTO_TEST_CASE(AnEnumEditedDuringAPreview_ToTheValueOfAnEarlierWrite_IsKept)
+{
+	reg.emplace<scn::camera_component>(root);
+	timeline->tracks = { projection_track({ 0.0f, 0.5f }, { "ortho", "perspective" }) };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.1f);
+	scn::apply_timeline(*bound, context(), 0.7f);
+	BOOST_REQUIRE((reg.get<scn::camera_component>(root).projection == scn::camera_projection::perspective));
+
+	reg.get<scn::camera_component>(root).projection = scn::camera_projection::ortho;
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST((reg.get<scn::camera_component>(root).projection == scn::camera_projection::ortho));
+}
+
+BOOST_AUTO_TEST_CASE(ACatalogChangeDuringAPreview_PutsBack_ThenKeepsAfresh)
+{
+	reg.emplace<spin>(root).speed = 3.0f;
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	speed.values = { 0.0f, 10.0f };
+	timeline->tracks = { speed };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.5f);
+	BOOST_REQUIRE(reg.get<spin>(root).speed == 5.0f);
+
+	BOOST_REQUIRE(catalog.remove("test.badge"));
+	scn::apply_timeline(*bound, context(), 0.25f);
+	BOOST_TEST(reg.get<spin>(root).speed == 2.5f);
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(reg.get<spin>(root).speed == 3.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ARootChangeDuringAPreview_GivesTheOldRootItsValueBack)
+{
+	reg.emplace<spin>(root).speed = 3.0f;
+	const entt::entity other = reg.create();
+	reg.emplace<scn::node_id_component>(other, scn::node_id_component{ { 9 } });
+	reg.emplace<spin>(other).speed = 4.0f;
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	speed.values = { 0.0f, 10.0f };
+	timeline->tracks = { speed };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.5f);
+
+	scn::timeline_bind_context moved = context();
+	moved.root = other;
+	scn::apply_timeline(*bound, moved, 0.5f);
+	BOOST_TEST(reg.get<spin>(root).speed == 3.0f);
+	BOOST_TEST(reg.get<spin>(other).speed == 5.0f);
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(reg.get<spin>(other).speed == 4.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ARetargetedTrack_GivesTheNodeItLeftItsValueBack)
+{
+	const entt::entity first = spawn_child(2);
+	reg.emplace<spin>(first).speed = 3.0f;
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	speed.target = { "0000000000000002" };
+	speed.values = { 0.0f, 10.0f };
+	timeline->tracks = { speed };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.5f);
+	BOOST_REQUIRE(reg.get<spin>(first).speed == 5.0f);
+
+	reg.remove<scn::node_id_component>(first);
+	const entt::entity second = spawn_child(2);
+	reg.emplace<spin>(second).speed = 4.0f;
+	scn::apply_timeline(*bound, context(), 0.5f);
+	BOOST_TEST(reg.get<spin>(first).speed == 3.0f);
+	BOOST_TEST(reg.get<spin>(second).speed == 5.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ATransformPutBack_RaisesTransformUpdated)
+{
+	auto& updated = reg.ctx().emplace<ecs::event<scn::transform_updated>>();
+	reg.emplace<scn::local_transform>(root, scn::local_transform{ glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 7.0f, 0.0f)) });
+	scn::timeline_track position = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f, 1.0f });
+	position.values = { 0.0f, 0.0f, 0.0f, 4.0f, 0.0f, 0.0f };
+	timeline->tracks = { position };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.5f);
+	scn::finish_transforms(reg, updated);
+	updated.clear();
+
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST((updated.list() == std::vector<entt::entity>{ root }));
+	BOOST_TEST(reg.get<scn::local_transform>(root).local[3].y == 7.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AWorldDestroyedDuringAPreview_LeavesTheBindingSafeToUseAndDrop)
+{
+	for (const bool binding_first : { false, true }) {
+		auto world = std::make_unique<entt::registry>();
+		scn::node_index::get(*world);
+		const entt::entity node = world->create();
+		world->emplace<scn::node_id_component>(node, scn::node_id_component{ { 1 } });
+		world->emplace<spin>(node).speed = 3.0f;
+		scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+		speed.values = { 0.0f, 10.0f };
+		timeline->tracks = { speed };
+		scn::timeline_bind_context ctx = context();
+		ctx.registry = world.get();
+		ctx.root = node;
+		auto bound = scn::bind_timeline(ctx);
+		scn::keep_originals(*bound, true);
+		scn::apply_timeline(*bound, ctx, 0.5f);
+		BOOST_REQUIRE(world->get<spin>(node).speed == 5.0f);
+		if (binding_first) {
+			bound.reset();
+			// The binding went without putting back; its kept value went with it.
+			BOOST_TEST(world->get<spin>(node).speed == 5.0f);
+			world.reset();
+			continue;
+		}
+		world.reset();
+		scn::restore_originals(*bound, reg);
+		scn::keep_originals(*bound, false);
+		bound.reset();
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(ScnTimelineBindingDescTests, material_fixture)

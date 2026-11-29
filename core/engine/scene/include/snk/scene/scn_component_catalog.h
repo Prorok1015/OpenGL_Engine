@@ -29,8 +29,26 @@ namespace scn
 
 	struct component_entry;
 
+	// What a timeline preview connects to the destruction of a component in one pool (#1472): what it kept of the
+	// component goes with it, as a component added in its place is another value.
+	struct component_watch
+	{
+		void (*destroyed)(component_watch&, entt::registry&, entt::entity) = nullptr;
+	};
+
 	namespace detail
 	{
+		inline void forward_destroyed(component_watch& watch, entt::registry& reg, entt::entity entity)
+		{
+			watch.destroyed(watch, reg, entity);
+		}
+
+		template<typename T>
+		void watch_destroy(entt::registry& reg, entt::id_type pool, component_watch& watch)
+		{
+			reg.on_destroy<T>(pool).template connect<&forward_destroyed>(watch);
+		}
+
 		template<typename T>
 		bool contains(const entt::registry& reg, entt::entity entity)
 		{
@@ -148,6 +166,7 @@ namespace scn
 		// (nothing changes). An equal value is true and changes nothing.
 		using patch_field_fn = bool (*)(const desc::schema_binding&, entt::registry&, entt::entity, std::uint32_t parent_offset,
 			const desc::field_ops& leaf, const json::value& value, const desc::read_context&);
+		using watch_destroy_fn = void (*)(entt::registry&, entt::id_type pool, component_watch&);
 
 		std::string name;
 		entt::id_type id = 0;
@@ -161,6 +180,8 @@ namespace scn
 		const std::type_info* object_type = nullptr;
 		// Null for a ctx resource. A timeline writes its enum and tag keys through it (#1472).
 		patch_field_fn patch_field = nullptr;
+		// Null for a ctx resource. Connects `watch` to the component's removal from the pool (#1472).
+		watch_destroy_fn watch_destroy = nullptr;
 
 		// Whether an entity has it: scn::holds (scn_schema_components.h), which also answers for a component without a
 		// C++ type, whose `contains` cannot.
@@ -272,6 +293,7 @@ namespace scn
 			entry.write = &detail::write<T>;
 			entry.read = &detail::read<T>;
 			entry.patch_field = &detail::patch_field<T>;
+			entry.watch_destroy = &detail::watch_destroy<T>;
 			return add_entry(std::move(entry));
 		}
 

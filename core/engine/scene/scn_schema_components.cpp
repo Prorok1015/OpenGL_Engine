@@ -189,6 +189,7 @@ const scn::component_entry* scn::component_catalog::add_schema_component(std::st
 	entry.write = &write;
 	entry.read = &read;
 	entry.patch_field = &patch_field;
+	entry.watch_destroy = &detail::watch_destroy<desc::dyn_blob>;
 	entry.object_type = &typeid(desc::dyn_ref);
 	return add_entry(std::move(entry));
 }

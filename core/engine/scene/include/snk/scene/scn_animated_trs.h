@@ -14,6 +14,9 @@ namespace scn
 		// The identity, built without relying on the order GLM gives the components of a constructor.
 		glm::quat rotation = glm::quat_cast(glm::mat3(1.0f));
 		glm::vec3 scale{ 1.0f };
+		// The rotation the node last had where its matrix showed one: a matrix with an axis scaled to 0 holds none, and a
+		// channel the timeline does not write is then taken from here.
+		glm::quat held_rotation = glm::quat_cast(glm::mat3(1.0f));
 		std::uint8_t mask = 0;
 	};
 
