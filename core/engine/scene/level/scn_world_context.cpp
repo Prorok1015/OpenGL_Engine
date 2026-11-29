@@ -203,6 +203,8 @@ scn::world_context::world_context(uint32_t id, std::string_view name)
 {
 	// Present from the start, so a system never sees a missing time resource.
 	m_state.ctx().insert_or_assign(scn::delta_time{ 0.0f });
+	m_state.ctx().insert_or_assign(scn::unscaled_delta_time{ 0.0f });
+	m_state.ctx().insert_or_assign(scn::world_run_mode{ m_mode });
 	m_state.ctx().insert_or_assign(scn::update_alpha{ 0.0f });
 	m_state.ctx().insert_or_assign(scn::world_time{ 0.0 });
 	m_state.ctx().insert_or_assign(scn::fixed_time{ m_stepper.step() });
@@ -216,22 +218,28 @@ void scn::world_context::seed(uint64_t base_seed)
 void scn::world_context::begin_frame(std::chrono::duration<float> dt)
 {
 	float frame_dt = 0.0f;
+	float unscaled_dt = 0.0f;
 	m_fixed_steps = 0;
 	switch (m_mode) {
 	case ecs::run_mode::pause:
+		unscaled_dt = static_cast<float>(m_stepper.clamp_dt(static_cast<double>(dt.count())));
 		break; // time is frozen
 	case ecs::run_mode::step:
 		frame_dt = m_stepper.step();
+		unscaled_dt = frame_dt;
 		m_fixed_steps = 1;
 		break;
 	case ecs::run_mode::edit:
 	case ecs::run_mode::play:
 		// Scaled before the clamp: max_frame_dt keeps bounding the simulated time of one frame.
 		frame_dt = static_cast<float>(m_stepper.clamp_dt(static_cast<double>(dt.count()) * m_time_scale));
+		unscaled_dt = static_cast<float>(m_stepper.clamp_dt(static_cast<double>(dt.count())));
 		m_fixed_steps = m_stepper.advance(frame_dt);
 		break;
 	}
 	m_state.ctx().insert_or_assign(scn::delta_time{ frame_dt });
+	m_state.ctx().insert_or_assign(scn::unscaled_delta_time{ unscaled_dt });
+	m_state.ctx().insert_or_assign(scn::world_run_mode{ m_mode });
 	m_state.ctx().insert_or_assign(scn::update_alpha{ m_stepper.alpha() });
 	m_state.ctx().get<scn::world_time>().seconds += frame_dt;
 }

@@ -6,6 +6,7 @@
 #include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <algorithm>
 #include <string>
@@ -22,6 +23,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(animated_node_component, (), (node_name))
 	BOOST_DESCRIBE_STRUCT(prefab_instance, (), (source_prefab, local_overrides, content_of))
 	BOOST_DESCRIBE_STRUCT(component_tracker, (), (tracked_components))
+	// `runtime` is the engine's (the loaded clip and its binding): a restored player binds again.
+	BOOST_DESCRIBE_STRUCT(timeline_player, (), (clip, playing, speed, time, unscaled, preview))
 }
 
 namespace desc
@@ -147,4 +150,5 @@ void scn::detail::register_animation_components(component_catalog& catalog)
 	add_engine_component<prefab_instance>(catalog, "scn.prefab_instance");
 	add_engine_component<component_tracker>(catalog, "scn.component_tracker");
 	add_engine_derived<animated_trs>(catalog, "scn.animated_trs");
+	add_engine_component<timeline_player>(catalog, "scn.timeline_player");
 }

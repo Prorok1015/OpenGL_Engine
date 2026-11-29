@@ -88,6 +88,7 @@
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_system.h>
 
@@ -158,7 +159,8 @@ namespace gs
 			scn::prefab_desc::comp_edit, scn::override_record,
 			// ctx resources a module's system takes by reference from registry.ctx() and reads or writes inline, with the
 			// elements of their lists. ctx().emplace<event<T>>() runs in module code; its members do not depend on T.
-			scn::delta_time, scn::fixed_time, scn::update_alpha, scn::world_time, ecs::rng, ecs::entity_changer,
+			scn::delta_time, scn::fixed_time, scn::update_alpha, scn::world_time, scn::unscaled_delta_time, scn::world_run_mode,
+			ecs::rng, ecs::entity_changer,
 			ecs::entity_spawner, inp::action_state, inp::fixed_action_state, inp::action_map_ref, inp::action_trace,
 			inp::action_trace::edge, inp::action_input, inp::action_reach, inp::action_injection, inp::injected_edge,
 			inp::input_capture, scn::node_index, ecs::event<int>,
@@ -166,7 +168,7 @@ namespace gs
 			// overlap_shape (#1328).
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,
 			// Engine events a module's event_reader<T> copies out of the bus.
-			inp::action_event, scn::animation_finished,
+			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
 			// The module constructs and moves it, so its size stays in the key; its logic is behind exports since #922 PR 3.
 			ds::app_data_storage,
 			// register_desc_spawner builds the pair and inserts it into the assembler's map in module code;
@@ -218,6 +220,9 @@ namespace gs
 			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
 			// hand out the errors.
 			scn::timeline_problem, scn::timeline_bind_context, scn::timeline_bind_error,
+			// The player's exports (#1472 PR 3a) take and return them by value or by reference.
+			scn::timeline_services, scn::timeline_crossing, scn::timeline_crossings, scn::timeline_frame,
+			scn::timeline_frame_output, scn::timeline_player_problem,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):

@@ -581,6 +581,15 @@ std::size_t scn::parked_tracks(const bound_timeline& bound)
 	return count;
 }
 
+void scn::release_animated_trs(bound_timeline& bound, entt::registry& reg)
+{
+	for (const auto& state : bound.tracks) {
+		if (state.trs && state.entity != entt::null && reg.valid(state.entity)) {
+			reg.remove<animated_trs>(state.entity);
+		}
+	}
+}
+
 std::uint64_t scn::timeline_entity_lookups_for_tests()
 {
 	return entity_lookups.load(std::memory_order_relaxed);

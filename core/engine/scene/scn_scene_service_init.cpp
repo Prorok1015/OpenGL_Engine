@@ -11,6 +11,7 @@
 #include <snk/scene/scn_camera_controller_system.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_transform_system.h>
 
 
@@ -22,6 +23,8 @@
 void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<inp::action_event>({}, &inp::action_event_json);
   contexts.add_event<scn::animation_finished>({}, &scn::animation_finished_json);
+  contexts.add_event<scn::timeline_event>({}, &scn::timeline_event_json);
+  contexts.add_event<scn::timeline_finished>({}, &scn::timeline_finished_json);
 }
 
 scn::spawn_limits scn::project_spawn_limits(const ds::app_data_storage &store) {
@@ -40,6 +43,7 @@ void scn::scene_init(ds::app_data_storage &store) {
 
   auto &assembler = store.construct<scn::ecs_assembler>(desc_sys, resource);
   init_animation_system(sfactory);
+  init_timeline_system(sfactory);
   init_transform_system(sfactory);
   init_mouse_controller_system(sfactory);
   store.construct<scn::hot_reload_manager>(store.require<scn::ecs_assembler>(),
