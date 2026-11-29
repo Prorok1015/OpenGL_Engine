@@ -36,6 +36,8 @@
 #include <snk/application/app_frame_control.h>
 #include <snk/application/app_module_source.h>
 #include <snk/common/mem_allocator.h>
+#include <snk/game/gs_saves.h>
+#include <snk/resource/res_save_service.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/ecs/ecs_system.h>
@@ -96,6 +98,8 @@
 
 // Play of the scene document (#490, US-63-B): the set "play" is built from copies of the document, the level is
 // hidden and the document locked while it runs, Stop brings the editor back as it was, and nothing is left behind.
+
+BOOST_TEST_DONT_PRINT_LOG_VALUE(gs::save_state)
 
 namespace {
 
@@ -1873,6 +1877,53 @@ BOOST_AUTO_TEST_CASE(the_queued_user_writes_are_finished_before_the_profile_is_e
 		BOOST_TEST((moments[1].mounted == std::vector<fs::path>{ play_profile }));
 	}
 	fs::remove_all(base);
+}
+
+// US-66-C: what the game saves through gs::saves during Play lands in the play profile, never in the editor's; the tickets
+// of a session are gone at its stop; the next session starts with an empty profile.
+BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_profile_and_its_tickets_end_with_the_session)
+{
+	open_level();
+	namespace fs = std::filesystem;
+	const test_util::temp_dir base_dir{ "edt_play_profile_saves" };
+	const fs::path base = base_dir.path();
+	const fs::path editor_profile = base / "user_profile";
+	const fs::path play_profile = base / "play_profile";
+	fs::create_directories(editor_profile);
+	fs::create_directories(play_profile);
+	{
+		res::resource_system profile_rs(tasks, res::mount_table{ res::mount{ .protocol = res::tag::user, .roots = { editor_profile } } });
+		res::save_service saves_service(tasks, profile_rs);
+		gs::saves game_saves(saves_service);
+		edt::play_session session(state, services, world_ctrl, selection, events,
+			{ .profile_resources = &profile_rs,
+				.finish_user_writes = [&] { edt::finish_user_saves(&saves_service, &game_saves); },
+				.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base });
+
+		BOOST_REQUIRE(session.start());
+		const gs::save_ticket writing = game_saves.save("slot", "play bytes", 10, 1);
+		BOOST_REQUIRE(writing.valid());
+		saves_service.flush();
+		gs::save_outcome outcome;
+		BOOST_REQUIRE(game_saves.poll_save(writing, outcome));
+		BOOST_TEST(outcome.status == gs::save_state::ok);
+		BOOST_TEST(fs::exists(play_profile / "saves" / "slot.sav"));
+		BOOST_TEST(!fs::exists(editor_profile / "saves"));
+
+		const gs::save_ticket forgotten = game_saves.load("slot");
+		saves_service.flush();
+		BOOST_TEST(game_saves.live() == 1u);
+
+		session.stop();
+		BOOST_TEST(game_saves.live() == 0u);
+		gs::load_outcome loaded;
+		BOOST_TEST(!game_saves.poll_load(forgotten, loaded));
+		BOOST_TEST(!fs::exists(editor_profile / "saves"));
+
+		BOOST_REQUIRE(session.start());
+		BOOST_TEST(!fs::exists(play_profile / "saves" / "slot.sav"));
+		session.stop();
+	}
 }
 
 // #936: the profile is emptied at every start and Play writes into it. A project whose .cache or play_profile is a link
