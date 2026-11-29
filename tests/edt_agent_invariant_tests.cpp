@@ -2566,12 +2566,14 @@ BOOST_FIXTURE_TEST_CASE(AskingTwiceWhileAPrefabLoads_LoadsItOnce, multi_prefab_f
 	BOOST_TEST(opened == 1);
 }
 
-BOOST_FIXTURE_TEST_CASE(APrefabFileDeletedWhileItLoads_AnswersFailed_WithNoDialog, multi_prefab_fixture)
+// The file is broken before the call: removing it after the call races the resolver's io thread, which may
+// already have read it (ASan run of #1527).
+BOOST_FIXTURE_TEST_CASE(APrefabThatFailsToLoad_AnswersFailed_WithNoDialog, multi_prefab_fixture)
 {
+	project.write("res/prefabs/multi_b.prefab.desc", "{ not a prefab");
 	const cmd::result first = invoke_as_agent_without_a_frame("editor.open",
 		boost::json::object{ { "source", tag_of('b').string() } });
 	BOOST_REQUIRE_MESSAGE(first.ok && first.value.at("loading").as_bool(), first.error);
-	std::filesystem::remove(project.path() / "res" / "prefabs" / "multi_b.prefab.desc");
 
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	while (editor().prefab_editor().opening(tag_of('b')) && std::chrono::steady_clock::now() < deadline) {
