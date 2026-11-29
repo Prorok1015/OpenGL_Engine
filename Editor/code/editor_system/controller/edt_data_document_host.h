@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_data_document.h"
 #include "edt_desc_file_commands.h"
 #include "edt_window_host.h"
 #include <snk/editor/edt_document.h>
@@ -7,6 +8,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <set>
@@ -50,6 +52,10 @@ namespace edt
 		// message window, or with `quiet` (a problem, a link: not a double click) a line in the log.
 		// A document that is open already keeps the window it has, whatever `kind` asks.
 		void open(const res::tag& tag, bool quiet, data_window_kind kind = data_window_kind::by_type);
+		// Opens the value of a record of `parent` as an `instance` link at `anchor` and shows it in a window of its own (EPIC-82 c, #1403): the
+		// material an instance gives a node. The link that is open already for that pair is focused and returned. `why` says what failed (nullopt).
+		std::optional<document_id> open_instance(data_document::embedded_value value, document_id parent, std::string_view anchor, bool quiet,
+			std::string& why);
 		// Whether "Open as data" is offered for `tag`: a file whose own `__type` has a window of its own (a material). Reads the
 		// file (read_desc_file); false when it cannot be read.
 		bool has_own_window(const res::tag& tag) const;
@@ -117,6 +123,8 @@ namespace edt
 		};
 
 		void focus(document& open);
+		// The window of an adopted data document: the panel by its type, the header of its link, the callbacks; the link is recorded by the caller.
+		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
 		void close_chain(document_id id);
 		void commit_pending_except(std::string_view focused_window);

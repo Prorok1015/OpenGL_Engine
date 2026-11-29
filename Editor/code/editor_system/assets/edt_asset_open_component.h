@@ -2,6 +2,7 @@
 #include "edt_data_document_host.h"
 #include "edt_desc_file_commands.h"
 #include "edt_document_creator.h"
+#include "edt_instance_material.h"
 #include "edt_link_follower.h"
 #include "edt_nested_edit_commands.h"
 #include "edt_texture_viewer_host.h"
@@ -81,6 +82,10 @@ namespace edt
 		bool open(const res::tag& tag, bool quiet);
 		// `editor.open` of an agent: only a data document, without a window of the person's coming to the front.
 		open_outcome open_for_agent(const res::tag& tag);
+		// The material an instance gives a node as an `instance` link of the level (EPIC-82 c, #1403): the record's value in a window of its
+		// own, a save is the one `set /material` record of the instance node (one history step of the level). The link that is open for that
+		// record is focused. Nullopt with `why` when the node is no instance, the mesh node or its material is not there, or the level is not open.
+		std::optional<document_id> open_instance_material(const instance_material_site& site, bool quiet, std::string& why);
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
 		desc_file_layout desc_layout();

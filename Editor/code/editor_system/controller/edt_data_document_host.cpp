@@ -170,6 +170,37 @@ void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_
 	data_document& data = *created;
 	const document_id id = documents.adopt(std::move(created)).id();
 	if (!quiet) documents.set_active(id);
+	documents.link_asset(id);
+	attach_window(id, data, quiet, kind);
+}
+
+std::optional<edt::document_id> edt::data_document_host::open_instance(data_document::embedded_value value, document_id parent,
+	std::string_view anchor, bool quiet, std::string& why)
+{
+	document_manager& documents = m_context.documents();
+	if (const std::optional<document_id> existing = documents.find_link(parent, anchor)) {
+		if (document* open = documents.find(*existing)) focus(*open);
+		return existing;
+	}
+	auto created = std::make_unique<data_document>(m_services, m_layout());
+	data_document& data = *created;
+	if (const open_result opened = created->open_embedded(std::move(value)); !opened.opened) {
+		why = opened.error;
+		return std::nullopt;
+	}
+	const document_id id = documents.open_instance(std::move(created), parent, anchor);
+	if (id == 0) {
+		why = "the parent is not open";
+		return std::nullopt;
+	}
+	if (!quiet) documents.set_active(id);
+	attach_window(id, data, quiet, data_window_kind::by_type);
+	return id;
+}
+
+void edt::data_document_host::attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind)
+{
+	document_manager& documents = m_context.documents();
 	std::shared_ptr<data_document_panel> panel;
 	const preview_view view{ .render = &m_context.render(), .gui = &m_context.gui(), .input = m_input_router };
 	if (kind == data_window_kind::by_type && data.type() == k_texture_type) {
@@ -182,7 +213,6 @@ void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_
 		panel = std::make_shared<data_document_panel>(data, m_services, id, quiet);
 	}
 	// The window is a host of its link; its crumbs lead to the other windows, none is dragged out yet (a data window shows its own document only).
-	documents.link_asset(id);
 	auto host = std::make_shared<window_host>(documents, id, window_host::ports{ [this](document_id link) { show_link(link); }, false });
 	panel->set_header([host](const gui::theme_semantic_colors& colors) { host->draw(colors); });
 	panel->set_on_close([this, id] { request_close(id); });

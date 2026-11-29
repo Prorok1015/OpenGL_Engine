@@ -107,6 +107,16 @@ edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
 	return { open_outcome::code::opened, {} };
 }
 
+std::optional<edt::document_id> edt::asset_open_component::open_instance_material(const instance_material_site& site, bool quiet, std::string& why)
+{
+	instance_material_value material = instance_material_of(m_ports.state, m_ports.services, site);
+	if (!material.error.empty()) {
+		why = std::move(material.error);
+		return std::nullopt;
+	}
+	return m_data_documents->open_instance(std::move(material.value), m_ports.state.id(), instance_material_anchor(site), quiet, why);
+}
+
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
 {
 	m_open_quiet = quiet;
