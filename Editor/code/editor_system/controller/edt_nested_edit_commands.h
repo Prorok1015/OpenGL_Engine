@@ -40,6 +40,9 @@ namespace edt
 		enum class code { opened, loading, not_found, not_openable, locked, failed };
 		code result = code::failed;
 		std::string why;
+		// The document opened, when it is not the one find_by_source gives for the source (a mesh opened by its
+		// geometry file is the document of its poly file); 0: look it up by the source.
+		document_id document = 0;
 	};
 
 	struct nested_edit_ports

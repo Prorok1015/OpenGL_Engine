@@ -198,7 +198,8 @@ namespace {
 			case edt::open_outcome::code::locked: return refused(ports, call, "locked", outcome.why);
 			case edt::open_outcome::code::failed: return refused(ports, call, cmd::codes::failed, outcome.why);
 			}
-			edt::document* opened = documents.find_by_source(args.source);
+			edt::document* opened = outcome.document != 0 ? documents.find(outcome.document)
+				: documents.find_by_source(args.source);
 			if (!opened) {
 				return refused(ports, call, cmd::codes::failed, "the file did not open as a document (see the log)");
 			}

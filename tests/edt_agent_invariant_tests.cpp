@@ -2436,7 +2436,7 @@ cmd::result open_for_agent_until_done(Fixture& fx, const res::tag& source)
 
 edt::document_id document_in(const cmd::result& answer)
 {
-	return static_cast<edt::document_id>(answer.value.at("document").as_int64());
+	return answer.value.at("document").to_number<edt::document_id>();
 }
 
 }
@@ -2464,8 +2464,8 @@ BOOST_FIXTURE_TEST_CASE(AnAgentOpensAPrefab_AsATab_TheWindowAndTheActiveDocument
 	const std::string chain_args = "{\"document\":" + std::to_string(opened->id()) + "}";
 	const cmd::result chain = invoke_as_agent("editor.chain", boost::json::parse(chain_args));
 	BOOST_REQUIRE(chain.ok);
-	const std::int64_t last_link = chain.value.at("links").as_array().back().at("document").as_int64();
-	BOOST_TEST(last_link == static_cast<std::int64_t>(opened->id()));
+	const auto last_link = chain.value.at("links").as_array().back().at("document").to_number<edt::document_id>();
+	BOOST_TEST(last_link == opened->id());
 
 	// The person's click on its tab is what shows it.
 	gui().run_without_drawing([&] { documents().set_active(opened->id()); });

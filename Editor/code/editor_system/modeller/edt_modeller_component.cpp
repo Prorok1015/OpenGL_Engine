@@ -114,7 +114,9 @@ void edt::modeller_component::report(const std::string& text)
 edt::open_outcome edt::modeller_component::open_quietly(const res::tag& source)
 {
 	document_manager& documents = m_ports.context.documents();
-	if (mesh_of_source(documents, source)) return { open_outcome::code::opened, {} };
+	if (mesh_document* open_already = mesh_of_source(documents, source)) {
+		return { open_outcome::code::opened, {}, open_already->id() };
+	}
 	const bool geometry = source.view().ends_with(".geom.desc");
 	const std::string_view preview_id = geometry ? k_mesh_geometry_preview_id : k_mesh_preview_id;
 	auto* mesh = dynamic_cast<mesh_document*>(documents.open_preview_quietly(preview_id, source));
@@ -126,7 +128,7 @@ edt::open_outcome edt::modeller_component::open_quietly(const res::tag& source)
 	}
 	mesh->park_camera();
 	publish_problems();
-	return { open_outcome::code::opened, {} };
+	return { open_outcome::code::opened, {}, mesh->id() };
 }
 
 void edt::modeller_component::open(const res::tag& source)
