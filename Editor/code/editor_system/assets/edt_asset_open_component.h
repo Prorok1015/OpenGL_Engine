@@ -2,6 +2,7 @@
 #include "edt_data_document_host.h"
 #include "edt_desc_file_commands.h"
 #include "edt_document_creator.h"
+#include "edt_link_follower.h"
 #include "edt_texture_viewer_host.h"
 #include <snk/desc/desc_base.hpp>
 #include <snk/editor/edt_registration.h>
@@ -68,6 +69,9 @@ namespace edt
 		// The asset kinds, and the asset browser's double click and Create Document.
 		void install(std::vector<registration>& out);
 
+		// The links that follow the generation of the document they were opened from (EPIC-82 14); `tick()` runs every frame.
+		link_follower& link_followers() { return m_link_follower; }
+
 		// The kinds of the asset registry first, then any `.desc` as a data document. `quiet`: a problem or a link, not a double
 		// click: a file that is no data document is a log line, no window. False when nothing opens the file.
 		bool open(const res::tag& tag, bool quiet);
@@ -105,6 +109,8 @@ namespace edt
 		std::unique_ptr<texture_viewer_host> m_texture_viewers;
 		// The `quiet` of the open() running now: a kind's open callback has no parameter for it.
 		bool m_open_quiet = false;
+		link_follower m_link_follower;
+		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		res::res_handle<desc::desc_base> m_pending_handle;
 		res::tag m_pending_tag;
 		std::string m_pending_key;
