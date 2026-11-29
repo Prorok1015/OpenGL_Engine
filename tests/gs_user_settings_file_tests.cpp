@@ -173,6 +173,28 @@ BOOST_AUTO_TEST_CASE(MoreThan1024Values_AreReadOnlyToTheLimit_AndTheRestIsKept)
 	BOOST_TEST(document.kept.size() == 76u);
 }
 
+BOOST_AUTO_TEST_CASE(TheValuesAreWrittenBeforeTheEntriesThatAreKept_SoTheReadLimitNeverPushesOneOut)
+{
+	gs::user_settings_document document;
+	for (int i = 0; i < 1024; ++i) document.values.push_back({ "game/v" + std::to_string(i), std::to_string(i), cfg::user_setting_kind::integer });
+	for (int i = 0; i < 5; ++i) document.kept.push_back({ "engine/future/k" + std::to_string(i), "1" });
+	gs::user_file_state state;
+	const auto read = parse(gs::write_user_settings(document), state);
+	BOOST_TEST(read.values.size() == 1024u);
+	BOOST_TEST(read.kept.size() == 5u);
+}
+
+BOOST_AUTO_TEST_CASE(TheWarningAboutAFileThatIsKept_IsGivenOncePerSession)
+{
+	write_file(R"({"__type":"user_settings","__version":99,"values":{}})");
+	gs::user_settings service;
+	service.set_file(file());
+	cfg::set_layer_value(cfg::value_layer::user, "game/x", "1");
+	BOOST_TEST(!service.save_if_changed());
+	cfg::set_layer_value(cfg::value_layer::user, "game/x", "2");
+	BOOST_TEST(!service.save_if_changed());
+}
+
 BOOST_AUTO_TEST_CASE(AnOlderFileGoesThroughTheMigrationSteps_AndTheVersionWrittenMustBeWhereTheyLead)
 {
 	test_util::scene_env env;

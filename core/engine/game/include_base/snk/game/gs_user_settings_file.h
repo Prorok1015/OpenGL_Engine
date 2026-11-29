@@ -77,11 +77,13 @@ namespace gs {
 		user_settings& operator=(const user_settings&) = delete;
 
 		// Reads the file and puts its values into the player's layer; the file is written from there from now on. An empty path:
-		// no file, the values stay in memory.
+		// no file, the values stay in memory. The engine variables open to the player (cfg::allow_user_setting) are named before
+		// this is called: a value of the file for a name that is not open yet is ignored.
 		void set_file(std::filesystem::path file);
 		// Writes what this session changed in the player's layer: the file is read again first and only those names are put over
 		// it, so another instance's changes and the entries this build does not use stay. True when it is saved or nothing needed
-		// saving; false (warned) when the file is one this build must not write over, or the write failed.
+		// saving; false (warned once) when the file is one this build must not write over, or the write failed. Two instances that
+		// save in the same instant can lose the changes of one of them (the rename is atomic, the merge is not).
 		bool save_if_changed();
 		bool kept() const;
 		const std::filesystem::path& file() const;

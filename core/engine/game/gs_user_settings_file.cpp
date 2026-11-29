@@ -11,6 +11,7 @@
 #include <cmath>
 #include <format>
 #include <system_error>
+#include <utility>
 
 namespace json = boost::json;
 
@@ -221,18 +222,20 @@ gs::user_settings_document gs::parse_user_settings(std::string_view text, std::s
 
 std::string gs::write_user_settings(const user_settings_document& document)
 {
+	// The values first: a reader takes the first 1024 entries, and what this build uses must not be pushed out by what it keeps.
 	json::object entries;
-	for (const user_setting_extra& extra : document.kept) {
-		boost::system::error_code error;
-		json::value value = json::parse(extra.json, error);
-		if (!error) entries[extra.name] = std::move(value);
-	}
 	for (const user_setting_value& value : document.values) {
 		if (const std::string problem = user_setting_text_problem(value.text); !problem.empty()) {
 			egLOG_WARN(k_category, "{}: {}, not written", value.name, problem);
 			continue;
 		}
 		entries[value.name] = json_of(value);
+	}
+	for (const user_setting_extra& extra : document.kept) {
+		if (entries.contains(extra.name)) continue;
+		boost::system::error_code error;
+		json::value value = json::parse(extra.json, error);
+		if (!error) entries[extra.name] = std::move(value);
 	}
 	json::object root;
 	root["__type"] = json::string(k_type);
@@ -300,6 +303,7 @@ struct gs::user_settings::impl {
 	const desc::desc_system* descs = nullptr;
 	std::filesystem::path file;
 	bool kept = false;
+	bool warned_kept = false;
 	std::uint64_t saved_revision = 0;
 };
 
@@ -334,7 +338,9 @@ bool gs::user_settings::save_if_changed()
 	user_settings_document document = load_user_settings(m_impl->file, m_impl->descs, keep);
 	if (keep || m_impl->kept) {
 		m_impl->kept = true;
-		egLOG_WARN(k_category, "{} is not written over: it is newer, or could not be read or moved aside", fs_paths::utf8_of(m_impl->file));
+		if (!std::exchange(m_impl->warned_kept, true)) {
+			egLOG_WARN(k_category, "{} is not written over: it is newer, or could not be read or moved aside", fs_paths::utf8_of(m_impl->file));
+		}
 		return false;
 	}
 	std::error_code ec;
