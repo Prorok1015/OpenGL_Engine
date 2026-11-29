@@ -60,6 +60,9 @@ namespace edt
 		std::function<bool()> quick_save;     // overwrite the saved level, true if written
 		// Ctrl+S and Save Level: saves the focused document when it is one the level's save must not take (a shader source, #1202); true when it did.
 		std::function<bool()> save_focused_document = {};
+		// Ctrl+S only, before the above: presses the focused window's default toolbar button when it is on (a data
+		// window, #1404); true when it did. Save Level never asks it.
+		std::function<bool()> press_focused_window = {};
 		std::function<bool(const std::string&)> save_level_as; // true if written
 		std::function<void()> discard_changes;
 		// The documents besides the scene (data documents): unsaved changes among them count for New, Open and Exit, the
@@ -147,6 +150,8 @@ namespace edt
 		void save_level();
 		// Save: overwrites the saved level, asks for a path if it has none yet (Ctrl+S).
 		void quick_save();
+		// Ctrl+S: the focused window's default toolbar button when it takes the chord, else quick_save.
+		void save_shortcut();
 		// Save All (Ctrl+Shift+S): writes what can be written, then asks about each document that changed on disk (or needs a yes)
 		// one after the other, then tells the person what was saved and what was not. The questions of Exit, New and Open
 		// still stop at the first refusal (save_other_documents).
