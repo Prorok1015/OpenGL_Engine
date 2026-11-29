@@ -625,6 +625,8 @@ BOOST_AUTO_TEST_CASE(APlayedNodesPose_IsNeitherAutosavedNorSaved_ButAMovedNodeBe
 		} else if (id.path == std::vector<std::uint64_t>{ 0xa3 }) {
 			lt.local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 7.f, 0.f });
 			reg.emplace<scn::animated_node_component>(entity, scn::animated_node_component{ "Arm" });
+			// The animation system looks for a node's player on the top of its hierarchy, below the scene anchor: the node's parent is that anchor here.
+			if (const auto* parent = reg.try_get<scn::parent_component>(entity)) reg.emplace_or_replace<scn::scene_anchor_component>(parent->parent);
 			reg.emplace<scn::animation_controller_component>(entity).playing = true;
 			++moved;
 		}
