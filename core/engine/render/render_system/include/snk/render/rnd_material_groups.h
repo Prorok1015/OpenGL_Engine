@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace rnd
 {
@@ -56,7 +57,8 @@ namespace rnd
 	private:
 		struct content_key
 		{
-			std::array<std::byte, sizeof(material_params)> block{};
+			// The MaterialParams bytes as the shader declares them (#1461): a multiple of 16, at least 16.
+			std::vector<std::byte> block;
 			// (texture_id index << 32) | slot generation; 0 for the placeholder.
 			std::array<std::uint64_t, bindings::material_texture_count> textures{};
 
