@@ -117,7 +117,7 @@ namespace res {
 	//   <slot>.sav        the save;
 	//   <slot>.sav.bak    the save before the last write;
 	//   <slot>.sav.corrupt, <slot>.sav.bak.corrupt   a file read() found damaged and set aside;
-	//   <slot>.sav.discarded.<random>, <slot>.sav.bak.discarded.<stamp>   a file discard() set aside (a file and its backup of one discard share the stamp: 13 lowercase hex digits, always above those of
+	//   <slot>.sav.discarded.<stamp>, <slot>.sav.bak.discarded.<stamp>   a file discard() set aside (a file and its backup of one discard share the stamp: 13 lowercase hex digits, always above those of
 	//                          the copies there are, whatever the clock says; the last k_kept_discarded copies are kept);
 	//   .<slot>.sav.<random>.tmp   the bytes being written, never read as a save; the ones a crash left are removed the first
 	//                          time the service writes in their folder (one process writes a profile at a time).
@@ -208,9 +208,11 @@ namespace res {
 		load_result read_now(const std::filesystem::path& root, const std::string& slot, bool backup_only);
 		save_result discard_now(const std::filesystem::path& root, const std::string& slot);
 		std::map<std::string, std::vector<std::filesystem::path>> discarded_copies(platform::beneath::pinned_root& pinned,
-			const std::filesystem::path& folder, const std::filesystem::path& leaf, const std::filesystem::path& backup_leaf);
+			const std::filesystem::path& folder, const std::filesystem::path& leaf, const std::filesystem::path& backup_leaf,
+			std::string& error);
 		std::string next_discard_stamp(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder, const std::filesystem::path& leaf,
-			const std::filesystem::path& backup_leaf);
+			const std::filesystem::path& backup_leaf, std::string& error);
+		void run_task_start_hook(std::string_view what);
 		void trim_discarded(platform::beneath::pinned_root& pinned, const std::filesystem::path& folder, const std::filesystem::path& leaf,
 			const std::filesystem::path& backup_leaf, const std::string& just_made);
 		void ensure_swept(platform::beneath::pinned_root& pinned, const std::filesystem::path& root, const std::filesystem::path& folder);
@@ -220,6 +222,8 @@ namespace res {
 		resource_system& m_resources;
 		// Shared with the queued bodies, which outlive a service whose tasks were cancelled: the tickets and the queued bytes.
 		std::shared_ptr<shared_state> m_state;
+		// Held from the ticket of a call to its submit, so the order of the tickets of a slot is that of the queue.
+		std::mutex m_enqueue_mutex;
 		// Held for the disk work of one write: the writes of the service run one after the other. Guards the members below.
 		std::mutex m_io_mutex;
 		std::set<std::string> m_swept;

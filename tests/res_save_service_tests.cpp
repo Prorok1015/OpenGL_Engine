@@ -948,8 +948,6 @@ struct threaded_save_fixture
 {
 	threaded_save_fixture()
 	{
-		std::filesystem::create_directories("./res");
-		std::filesystem::create_directories("./sandbox");
 		BOOST_REQUIRE(rs.add_mount(res::mount{ res::tag::user, { dir.path() }, res::mount_access::read_write }));
 	}
 
@@ -980,6 +978,14 @@ struct threaded_save_fixture
 
 	fs::path saves() const { return dir.path() / "saves"; }
 
+	static bool make_folders()
+	{
+		std::filesystem::create_directories("./res");
+		std::filesystem::create_directories("./sandbox");
+		return true;
+	}
+
+	const bool folders_made = make_folders();
 	test_util::temp_dir dir{ "res_save_service_order" };
 	ds::task_system tasks{ config() };
 	res::resource_system rs{ tasks };
@@ -1069,6 +1075,18 @@ BOOST_FIXTURE_TEST_CASE(TheStampOfADiscard_IsAboveEveryCopyThereIs_WhateverTheCl
 	BOOST_TEST(stamp_of(kept.back()) == "fffffffffff03");
 	BOOST_TEST(stamp_of(kept.front()) == "fffffffffff01");
 	BOOST_TEST(res::open_save(bytes_of(read_file(saves() / kept.back()))).status == res::envelope_status::ok);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADiscardWithoutAFreeStamp_IsAnErrorAndMovesNothing, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "live").status == res::save_status::ok);
+	std::ofstream(saves() / "slot.sav.discarded.fffffffffffff", std::ios::binary) << "last";
+	auto handle = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::save_status::io_error);
+	BOOST_TEST(fs::exists(saves() / "slot.sav"));
+	BOOST_TEST(read_file(saves() / "slot.sav.discarded.fffffffffffff") == "last");
 }
 
 BOOST_FIXTURE_TEST_CASE(OnlyAFileOfTheServiceCountsAsADiscardedCopy_NotASlotThatLooksLikeOne, save_fixture)
