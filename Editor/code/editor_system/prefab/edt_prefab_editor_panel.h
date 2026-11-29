@@ -59,14 +59,14 @@ namespace edt
 		void set_input_router(inp::input_router* router) { m_router = router; }
 		// A shape picked in "Add shape" (the request names the parent node); called after the tree is drawn, so the edit may change the working copy.
 		void set_on_add_shape(std::function<void(const shape_request&)> cb) { m_on_add_shape = std::move(cb); }
+		// A prefab no window shows draws nothing into the render target the shown one draws into.
+		static void park_camera(prefab_document* ctx);
 
 	protected:
 		void on_before_begin() override;
 		void on_render() override;
 		// Closed by its X or the View menu: the preview document closes with it (on_close), as with the Close button.
 		void on_hidden() override;
-		// A prefab no window shows draws nothing into the render target the shown one draws into.
-		static void park_camera(prefab_document* ctx);
 
 	private:
 		void render_toolbar();
