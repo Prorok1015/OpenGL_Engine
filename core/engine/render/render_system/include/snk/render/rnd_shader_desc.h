@@ -101,6 +101,8 @@ namespace desc
 		// Not if_valid: an empty map is the JSON {}, which if_valid writes; if_not_default leaves it out.
 		f("backends").ref("shader_stage_sources").write_if_not_default()
 			.tooltip("Stage sources per graphics backend (opengl, vulkan, d3d12, metal) over the shared ones; the runtime does not select a backend yet (#1029)"),
+		f("transparent").write_if_not_default()
+			.tooltip("The program has a transparent path: without OPAQUE it writes the outputs of the transparent pass (#1440)"),
 		// Written only when the list has entries: a file without it keeps its bytes.
 		f("parameters").kind(field_kind::custom).write_if_valid()
 			.tooltip("The MaterialParams block: name, type (float, vec2, vec3, vec4, color), default, range, label"));
@@ -139,9 +141,12 @@ namespace rnd
 		std::vector<std::string> defines;
 		// Backend name -> the stages it replaces (#1203). Last: appended after the fields of #1199.
 		std::map<std::string, shader_stage_sources, std::less<>> backends;
-		// The members of the MaterialParams block (#1461). Last: appended after the fields of #1203.
+		// A material of the transparent or mix queue needs it: the transparent pass blends two outputs a program without
+		// it does not write (#1440).
+		bool transparent = false;
+		// The members of the MaterialParams block (#1461). Last: appended after the fields of #1440.
 		std::vector<shader_parameter> parameters;
 
-		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, parameters), (), ())
+		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters), (), ())
 	};
 }

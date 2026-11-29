@@ -5,6 +5,7 @@
 #include "edt_asset_operation_form.h"
 #include "edt_asset_picker.h"
 #include "edt_asset_problems.h"
+#include "edt_asset_startup_offer.h"
 #include <snk/editor/edt_registration.h>
 #include <snk/model_codec/res_tag.h>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace desc { class desc_system; }
@@ -70,6 +72,19 @@ namespace edt
 
 		// asset.usages, asset.rename/move/delete and the asset browser's usage list.
 		void install(std::vector<registration>& out);
+
+		struct startup_ports
+		{
+			std::function<void(std::string_view id, std::function<bool()> poll)> register_frame;
+			// The start level settled (migration_component::start_level_settled).
+			std::function<bool()> settled;
+			interrupted_operation_offer::choose_port choose;
+			std::function<void(message_level, std::string)> message;
+			bool headless = false;
+		};
+		// The offer to undo an operation the editor stopped in the middle of (#1209), once the start level settled; headless the
+		// warning only, at once.
+		void install_startup(startup_ports from);
 		// The `editor_assets` frame stage: files waiting for an ID, the index, the Problems rows.
 		void tick();
 		void rebuild() { m_database->rebuild(); }
