@@ -572,12 +572,17 @@ namespace desc
 					if (!writable_by_address(attr)) {
 						return k_not_animatable;
 					}
-					// No T is built (it may have no default constructor): the member's address in storage of T's size and
-					// alignment is the same as in any T.
-					alignas(T) std::byte storage[sizeof(T)]{};
-					const T* object = reinterpret_cast<const T*>(storage);
-					const auto* member = reinterpret_cast<const std::byte*>(std::addressof(object->*Pointer));
-					return static_cast<std::uint32_t>(member - storage);
+					if constexpr (std::is_standard_layout_v<T> && std::is_trivially_default_constructible_v<T>) {
+						const T object{};
+						const auto* member = reinterpret_cast<const std::byte*>(std::addressof(object.*Pointer));
+						return static_cast<std::uint32_t>(member - reinterpret_cast<const std::byte*>(std::addressof(object)));
+					} else {
+						// Building a T may be impossible or costly: the member's address in storage of T's size and alignment is
+						// the same as in any T. The storage is never read.
+						alignas(T) std::byte storage[sizeof(T)];
+						const auto* member = reinterpret_cast<const std::byte*>(std::addressof(reinterpret_cast<T*>(&storage)->*Pointer));
+						return static_cast<std::uint32_t>(member - storage);
+					}
 				}
 			}
 

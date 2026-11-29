@@ -11,7 +11,8 @@ namespace scn
 	struct animated_trs
 	{
 		glm::vec3 position{ 0.0f };
-		glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		// The identity, built without relying on the order GLM gives the components of a constructor.
+		glm::quat rotation = glm::quat_cast(glm::mat3(1.0f));
 		glm::vec3 scale{ 1.0f };
 		std::uint8_t mask = 0;
 	};

@@ -24,7 +24,8 @@
 #include <vector>
 
 // Binding a timeline to the fields it animates (#1472 PR 2, EPIC-83 section 6): offsets of C++ members, the slot a track
-// writes through, parked tracks and when they look again, the pseudo-component transform.
+// writes through (in place, or one field patched for an enum or a tag), parked tracks and when they look again, the
+// pseudo-component transform.
 
 namespace binding_test
 {
@@ -189,7 +190,7 @@ BOOST_AUTO_TEST_CASE(AFloatAndAQuat_AreWrittenInPlace_WithoutOnUpdate)
 	BOOST_TEST(updates.count == 0);
 }
 
-BOOST_AUTO_TEST_CASE(AnEnumTrack_ReplacesTheComponentOnlyWhenTheKeyChanges)
+BOOST_AUTO_TEST_CASE(AnEnumTrack_PatchesItsField_OnlyWhenTheKeyChanges)
 {
 	reg.emplace<scn::camera_component>(root);
 	update_counter updates;
@@ -209,6 +210,45 @@ BOOST_AUTO_TEST_CASE(AnEnumTrack_ReplacesTheComponentOnlyWhenTheKeyChanges)
 	scn::apply_timeline(*bound, context(), 0.9f);
 	BOOST_TEST(updates.count == 2);
 	BOOST_TEST((reg.get<scn::camera_component>(root).projection == scn::camera_projection::ortho));
+}
+
+BOOST_AUTO_TEST_CASE(AnEnumTrack_ChangesOnlyItsField)
+{
+	scn::camera_component& camera = reg.emplace<scn::camera_component>(root);
+	camera.wireframe = true;
+	camera.fov = 60.0f;
+	scn::timeline_track projection = track_of("scn.camera", "/projection", scn::timeline_value_type::enum_, { 0.0f, 0.5f });
+	projection.enums = { "perspective", "ortho" };
+	timeline.tracks = { projection };
+	auto bound = scn::bind_timeline(context());
+
+	scn::apply_timeline(*bound, context(), 0.1f);
+	scn::apply_timeline(*bound, context(), 0.9f);
+	const scn::camera_component& after = reg.get<scn::camera_component>(root);
+	BOOST_TEST((after.projection == scn::camera_projection::ortho));
+	BOOST_TEST(after.wireframe);
+	BOOST_TEST(after.fov == 60.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ATagTrack_RaisesOnUpdate_OnlyWhenTheKeyChanges)
+{
+	reg.emplace<scn::geometry_component>(root);
+	update_counter updates;
+	reg.on_update<scn::geometry_component>().connect<&update_counter::on_update>(updates);
+	scn::timeline_track geometry = track_of("scn.geometry", "/geom_tag", scn::timeline_value_type::tag, { 0.0f, 0.5f });
+	geometry.tags = { res::tag{ "res://meshes/a.geom.desc" }, res::tag{ "res://meshes/b.geom.desc" } };
+	timeline.tracks = { geometry };
+	auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	scn::apply_timeline(*bound, context(), 0.6f);
+	updates.count = 0;
+	scn::apply_timeline(*bound, context(), 0.7f);
+	scn::apply_timeline(*bound, context(), 0.8f);
+	BOOST_TEST(updates.count == 0);
+	scn::apply_timeline(*bound, context(), 0.2f);
+	BOOST_TEST(updates.count == 1);
+	BOOST_TEST(reg.get<scn::geometry_component>(root).geom_tag.view() == "res://meshes/a.geom.desc");
 }
 
 BOOST_AUTO_TEST_CASE(ATagTrack_WritesTheTagOfTheKey)
@@ -321,6 +361,43 @@ BOOST_AUTO_TEST_CASE(AMissingComponent_ParksTheTrack_UntilItIsAdded)
 	scn::apply_timeline(*bound, context(), 0.0f);
 	BOOST_TEST(scn::live_tracks(*bound) == 1u);
 	BOOST_TEST(reg.get<spin>(child).speed == 7.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AComponentRemovedAndAddedBetweenTwoFrames_IsStillWritten)
+{
+	reg.emplace<spin>(root);
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f });
+	speed.values = { 3.0f };
+	timeline.tracks = { speed };
+	auto bound = scn::bind_timeline(context());
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.get<spin>(root).speed == 3.0f);
+
+	reg.remove<spin>(root);
+	reg.emplace<spin>(root);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+	BOOST_TEST(reg.get<spin>(root).speed == 3.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AComponentRemoved_ParksTheTrack_UntilItIsBack)
+{
+	reg.emplace<spin>(root);
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f });
+	speed.values = { 5.0f };
+	timeline.tracks = { speed };
+	auto bound = scn::bind_timeline(context());
+
+	reg.remove<spin>(root);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::parked_tracks(*bound) == 1u);
+	const std::uint64_t lookups = scn::timeline_entity_lookups();
+	reg.emplace<spin>(root);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+	BOOST_TEST(reg.get<spin>(root).speed == 5.0f);
+	// The node was known: only its component was asked for.
+	BOOST_TEST(scn::timeline_entity_lookups() == lookups);
 }
 
 BOOST_AUTO_TEST_CASE(ANewDescOrAnotherGameLayer_ResolvesEveryTrackAgain)

@@ -1,7 +1,6 @@
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_base.hpp>
-#include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/ecs/ecs_event.hpp>
@@ -44,17 +43,20 @@ struct scn::bound_timeline
 		bool blob = false;
 		desc::field_kind kind = desc::field_kind::custom;
 		std::uint32_t offset = desc::k_not_animatable;
+		// Enum and tag tracks: the field's ops and where the structure holding it starts (component_entry::patch_field).
+		const desc::field_ops* leaf = nullptr;
+		std::uint32_t parent_offset = desc::k_not_animatable;
 		std::vector<std::uint64_t> target;
 		// The JSON of each key of an enum or tag track, and the descs a desc_ref track's keys name, loaded at the bind.
 		std::vector<json::value> step_values;
 		std::vector<res::res_handle<desc::desc_base>> held;
 
-		// Resolved again when the node or the component comes back: where the track writes.
+		// Resolved again when a node is spawned: where the track writes. A parked track whose node is known waits for the
+		// component on it.
 		bool parked = true;
 		entt::entity entity = entt::null;
 		entt::sparse_set* pool = nullptr;
 		std::uint64_t parked_spawn = std::numeric_limits<std::uint64_t>::max();
-		std::size_t parked_size = std::numeric_limits<std::size_t>::max();
 
 		std::size_t hint = 0;
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
@@ -182,6 +184,13 @@ namespace
 			return;
 		}
 
+		if (field.parent_offset == desc::k_not_animatable || !field.leaf || !state.entry->patch_field) {
+			fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: the structure that holds it has no known place in the component", track.path, track.component));
+			return;
+		}
+		state.leaf = field.leaf;
+		state.parent_offset = field.parent_offset;
+
 		if (track.type == scn::timeline_value_type::enum_) {
 			state.step_values.reserve(track.enums.size());
 			for (std::size_t i = 0; i < track.enums.size(); ++i) {
@@ -202,15 +211,20 @@ namespace
 		}
 	}
 
+	entt::id_type pool_id_of(const track_state& state)
+	{
+		return state.trs ? entt::type_hash<scn::local_transform>::value() : state.entry->id;
+	}
+
 	void park(track_state& state, entt::registry& reg, entt::sparse_set* pool)
 	{
 		state.parked = true;
 		state.pool = pool;
 		state.parked_spawn = scn::node_index::get(reg).spawn_generation();
-		state.parked_size = pool ? pool->size() : std::numeric_limits<std::size_t>::max();
 	}
 
-	// The entity part: the node the track writes and its pool. Parks the track when either is missing.
+	// The entity part: the node the track writes and its pool. Parks the track when either is missing; a found node is kept,
+	// so that the component's arrival is one contains() away.
 	void find_entity(const scn::timeline_bind_context& ctx, track_state& state)
 	{
 		entity_lookups.fetch_add(1, std::memory_order_relaxed);
@@ -237,31 +251,34 @@ namespace
 				entity = scn::node_index::get(reg).find(path);
 			}
 		}
+		state.entity = entity;
 		if (entity == entt::null || !pool || !pool->contains(entity)) {
 			park(state, reg, pool);
 			return;
 		}
-		state.entity = entity;
 		state.pool = pool;
 		state.parked = false;
 	}
 
-	// A parked track looks again only when a node got its path or its pool changed size since it parked.
-	bool may_wake(const track_state& state, entt::registry& reg, entt::id_type pool_id)
+	// A parked track resolves its node again only after a spawn; a known node is asked whether it has the component now.
+	void try_wake(const scn::timeline_bind_context& ctx, track_state& state)
 	{
+		entt::registry& reg = *ctx.registry;
 		if (const auto* index = reg.ctx().find<scn::node_index>(); index && index->spawn_generation() != state.parked_spawn) {
-			return true;
+			find_entity(ctx, state);
+			return;
+		}
+		if (state.entity == entt::null) {
+			return;
 		}
 		if (!state.pool) {
-			// The pool did not exist yet: one appears with the first component of its type.
-			return reg.storage(pool_id) != nullptr;
+			// No pool yet: one appears with the first component of its type.
+			state.pool = reg.storage(pool_id_of(state));
 		}
-		return state.pool->size() != state.parked_size;
-	}
-
-	entt::id_type pool_id_of(const track_state& state)
-	{
-		return state.trs ? entt::type_hash<scn::local_transform>::value() : state.entry->id;
+		if (state.pool && state.pool->contains(state.entity)) {
+			state.parked = false;
+			state.last_key = k_no_key;
+		}
 	}
 
 	void bind_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
@@ -305,24 +322,36 @@ namespace
 		}
 		scn::sample(track, t, std::span<float>(numbers.data(), stride), state.hint);
 		if (track.type == scn::timeline_value_type::quat) {
-			// The file writes w, x, y, z; glm::quat and a runtime blob hold x, y, z, w.
-			numbers = { numbers[1], numbers[2], numbers[3], numbers[0] };
+			// The file writes w, x, y, z. Set by name, a glm::quat does not depend on how GLM orders its storage; a runtime
+			// blob holds x, y, z, w (the JSON order of a quat field).
+			glm::quat rotation;
+			rotation.w = numbers[0];
+			rotation.x = numbers[1];
+			rotation.y = numbers[2];
+			rotation.z = numbers[3];
+			if (state.trs) {
+				auto& trs = reg.get_or_emplace<scn::animated_trs>(state.entity);
+				trs.rotation = rotation;
+				trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
+			} else if (state.blob) {
+				const std::array<float, 4> stored{ rotation.x, rotation.y, rotation.z, rotation.w };
+				std::memcpy(field_address(state), stored.data(), sizeof(stored));
+			} else {
+				std::memcpy(field_address(state), &rotation, sizeof(glm::quat));
+			}
+			return;
 		}
 		if (state.trs) {
 			auto& trs = reg.get_or_emplace<scn::animated_trs>(state.entity);
-			if (state.trs_bit == scn::k_trs_rotation) {
-				trs.rotation = glm::quat(numbers[3], numbers[0], numbers[1], numbers[2]);
-			} else {
-				const glm::vec3 value{ numbers[0], numbers[1], numbers[2] };
-				(state.trs_bit == scn::k_trs_position ? trs.position : trs.scale) = value;
-			}
+			const glm::vec3 value{ numbers[0], numbers[1], numbers[2] };
+			(state.trs_bit == scn::k_trs_position ? trs.position : trs.scale) = value;
 			trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
 			return;
 		}
 		std::memcpy(field_address(state), numbers.data(), stride * sizeof(float));
 	}
 
-	// Enum and tag keys: the component goes through its catalog entry, as an override does.
+	// Enum and tag keys: only that field of the component is read, through its catalog entry, which raises on_update.
 	bool write_key(const scn::timeline_bind_context& ctx, track_state& state, const scn::timeline_track& track, float t)
 	{
 		const std::size_t key = scn::step_index(track, t, state.hint);
@@ -330,17 +359,9 @@ namespace
 			return true;
 		}
 		const scn::component_entry& entry = *state.entry;
-		json::object current;
-		if (!entry.write(*entry.schema, *ctx.registry, state.entity, current)) {
-			return false;
-		}
-		json::value whole(std::move(current));
-		if (!desc::json_pointer_set(whole, track.path, state.step_values[key])) {
-			return false;
-		}
 		desc::read_context read;
 		read.system = ctx.descs;
-		if (!entry.read(*entry.schema, *ctx.registry, state.entity, whole.as_object(), read)) {
+		if (!entry.patch_field(*entry.schema, *ctx.registry, state.entity, state.parent_offset, *state.leaf, state.step_values[key], read)) {
 			return false;
 		}
 		state.last_key = key;
@@ -381,10 +402,7 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		}
 		const timeline_track& track = ctx.timeline->tracks[i];
 		if (state.parked) {
-			if (!may_wake(state, reg, pool_id_of(state))) {
-				continue;
-			}
-			find_entity(ctx, state);
+			try_wake(ctx, state);
 			if (state.parked) {
 				continue;
 			}
@@ -447,7 +465,7 @@ void scn::finish_transforms(entt::registry& reg, ecs::event<transform_updated>& 
 			if (glm::dot(glm::cross(axis[0], axis[1]), axis[2]) < 0.0f) {
 				live_scale.x = -live_scale.x;
 			}
-			glm::quat live_rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			glm::quat live_rotation = glm::quat_cast(glm::mat3(1.0f));
 			if (live_scale.x != 0.0f && live_scale.y != 0.0f && live_scale.z != 0.0f) {
 				live_rotation = glm::normalize(glm::quat_cast(glm::mat3(axis[0] / live_scale.x, axis[1] / live_scale.y, axis[2] / live_scale.z)));
 			}

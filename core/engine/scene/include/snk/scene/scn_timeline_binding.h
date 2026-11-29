@@ -48,14 +48,14 @@ namespace scn
 	// The bound state of one timeline. The engine keeps it behind a pointer: its layout is not part of the module ABI.
 	struct bound_timeline;
 
-	// Resolves every track of ctx.timeline. A track whose node or component is missing now is parked: it writes nothing
-	// and looks again only after a node was spawned (node_index::spawn_generation) or the number of components in its
-	// pool changed.
+	// Resolves every track of ctx.timeline. A track whose node or component is missing now is parked: it writes nothing.
+	// It looks for its node again only after a node was spawned (node_index::spawn_generation); a known node is asked once
+	// per apply whether it has the component (one contains() of the pool).
 	SNK_API std::shared_ptr<bound_timeline> bind_timeline(const timeline_bind_context& ctx);
 
 	// Writes every live track at time `t` (seconds, clamped to the keys). Float, vector, color, quat and bool fields are
-	// written in place by their offset: no patch, on_update is not raised. Enum and tag fields go through the component's
-	// catalog entry (write, then read: the component is replaced, on_update is raised) and only when the key changes.
+	// written in place by their offset: no patch, on_update is not raised. Enum and tag fields are read into the component
+	// through component_entry::patch_field, only when the key changes: that field alone changes and on_update is raised.
 	// Tracks of the pseudo-component "transform" write animated_trs; finish_transforms builds local_transform from it.
 	SNK_API void apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t);
 
