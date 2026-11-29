@@ -1199,6 +1199,7 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_SchemaDeclaresTheKeysAndThePolicies)
 		{ "albedo", "/uniforms/albedo", desc::field_kind::vec4, wp::always },
 		{ "emissive", "/uniforms/emissive", desc::field_kind::vec4, wp::always },
 		{ "shininess", "/uniforms/shininess", desc::field_kind::f32, wp::if_not_default },
+		{ "alpha_cutoff", "/uniforms/alpha_cutoff", desc::field_kind::f32, wp::if_not_default },
 		{ "render_mode", "/render_mode", desc::field_kind::enumeration, wp::always },
 	};
 	BOOST_REQUIRE_EQUAL(schema->fields.size(), std::size(fields));
@@ -1215,6 +1216,10 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_SchemaDeclaresTheKeysAndThePolicies)
 	BOOST_REQUIRE(schema->fields[6].range);
 	BOOST_TEST(schema->fields[6].range->min == 0.0);
 	BOOST_TEST(schema->fields[6].range->max == 1000.0);
+	BOOST_TEST(schema->fields[7].default_value.to_number<double>() == 1.0);
+	BOOST_REQUIRE(schema->fields[7].range);
+	BOOST_TEST(schema->fields[7].range->min == 0.0);
+	BOOST_TEST(schema->fields[7].range->max == 1.0);
 
 	const desc::enum_schema* queue = descs->schemas().find_enum("pass_queue");
 	BOOST_REQUIRE(queue);
