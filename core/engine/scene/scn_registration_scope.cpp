@@ -23,6 +23,7 @@
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player_desc.h>
 
 scn::registration_scope::registration_scope(desc::desc_system& desc_sys, ecs_assembler& assembler)
 	: m_desc_sys(&desc_sys)
@@ -145,6 +146,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.schema(desc::schema_generator<timeline_marker>::make("timeline_marker", 1, desc::schema_kind::structure));
 	scope.desc<timeline_desc>(timeline_desc::__type);
 	desc_sys.mark_document(timeline_desc::__type, k_timeline_codec_fields);
+	scope.desc<timeline_player_desc>(timeline_player_desc::__type, true);
 
 	const auto v1 = [](json::object& obj, desc::migration_context&) { migrate_prefab_v1(obj); };
 	const auto v2 = [](json::object& obj, desc::migration_context&) { migrate_prefab_v2(obj); };
@@ -199,6 +201,13 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<animation_controller_desc>(scope, animation_controller_desc::__type, assemble_animation_controller);
 	simple_spawner<animated_node_desc>(scope, animated_node_desc::__type, assemble_animated_node);
 	simple_spawner<animation_collection_desc>(scope, animation_collection_desc::__type, assemble_animation_collection);
+	scope.spawner(timeline_player_desc::__type,
+		[](entt::registry& reg, entt::entity e, const desc::desc_base& base, const std::string_view name) {
+			assemble_timeline_player(reg, e, static_cast<const timeline_player_desc&>(base), name);
+		},
+		[](entt::registry& reg, entt::entity e, const desc::desc_base& base) {
+			patch_timeline_player(reg, e, static_cast<const timeline_player_desc&>(base));
+		});
 
 	scope.spawner(skin_weights_desc::__type, [&skinning](entt::registry& reg, entt::entity e, const desc::desc_base& base, const std::string_view name) {
 		assemble_skin_weights(skinning, reg, e, static_cast<const skin_weights_desc&>(base), name);

@@ -12,6 +12,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_screen_anchor.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <boost/json/array.hpp>
 #include <cstddef>
 #include <algorithm>
@@ -286,6 +287,33 @@ BOOST_AUTO_TEST_CASE(AScreenAnchorField_GivesWhatARebuildGives)
 	BOOST_TEST((patched.offset == fresh.offset));
 	BOOST_TEST((patched.offset == glm::vec3{ 1.f, 2.f, 3.f }));
 	BOOST_TEST((patched.target == fresh.target));
+}
+
+// A field edit of a timeline player is patched (it registers a patcher), through its spawner: the player is replaced, so
+// a running preview ends there (#1539, accepted for v1).
+BOOST_AUTO_TEST_CASE(ATimelinePlayerField_IsPatched_AndAPreviewEndsThere)
+{
+	scn::prefab_desc::prefab_comp_node player;
+	player.type_name = "timeline_player_desc";
+	player.overrides["clip"] = "res://a.anim.desc";
+	node(BOX_ID).components["player"] = player;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::timeline_player>(box));
+	live_world.get<scn::timeline_player>(box).preview = true;
+	live_world.get<scn::timeline_player>(box).time = 0.5;
+
+	node(BOX_ID).components["player"].overrides["speed"] = 2.0;
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "player" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	const auto& patched = live_world.get<scn::timeline_player>(box);
+	BOOST_TEST(patched.speed == 2.f);
+	BOOST_TEST(!patched.preview);
+	BOOST_TEST(patched.time == 0.0);
+	BOOST_TEST(patched.clip.string() == "res://a.anim.desc");
+	node(BOX_ID).components.erase("player");
 }
 
 BOOST_AUTO_TEST_CASE(ASkyboxAnObjectAndAnAnchor_GiveWhatARebuildGives)

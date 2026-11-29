@@ -40,5 +40,6 @@ namespace edt
 	private:
 		ports m_ports;
 		std::unique_ptr<shape_parameters_section> m_section;
+		int m_section_id = 0;
 	};
 }

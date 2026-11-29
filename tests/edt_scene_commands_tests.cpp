@@ -147,7 +147,7 @@ struct commands_fixture : test_util::scene_env
 };
 
 const std::vector<const char*> all_commands = { "scene.node.create", "scene.node.delete", "scene.node.duplicate",
-	"scene.node.reparent", "scene.node.rename", "component.add", "component.remove", "component.set", "transform.set", "shape.add_base", "shape.update_nodes" };
+	"scene.node.reparent", "scene.node.rename", "component.add", "component.remove", "component.set", "transform.set", "shape.add_base", "shape.update_nodes", "timeline.preview" };
 
 }
 
@@ -328,6 +328,26 @@ BOOST_AUTO_TEST_CASE(component_edits_of_a_node_of_the_scene)
 	BOOST_TEST(child(root(), 0xa4)->position.y == 2.0f);
 	BOOST_TEST(child(root(), 0xa4)->has_transform);
 	BOOST_TEST(call("transform.set", R"({"ref":)" + crate + R"(,"position":[1,2]})").code == cmd::codes::invalid_args);
+}
+
+// A timeline player is added like any component with a schema; its preview is no field of it (#1539).
+BOOST_AUTO_TEST_CASE(component_add_of_a_timeline_player_takes_its_fields_and_refuses_a_preview)
+{
+	const std::string crate = ref({ "00000000000000a4" });
+	BOOST_REQUIRE(call("component.add", R"({"ref":)" + crate
+		+ R"(,"key":"player","type":"timeline_player_desc","fields":{"clip":"res://flip.anim.desc","playing":false,"speed":2.0}})").ok);
+	const auto& added = child(root(), 0xa4)->components.at("player");
+	BOOST_TEST(added.type_name == "timeline_player_desc");
+	BOOST_TEST(added.overrides.at("speed").to_number<double>() == 2.0);
+	BOOST_TEST(!added.overrides.at("playing").as_bool());
+
+	const auto preview = call("component.add", R"({"ref":)" + crate + R"(,"key":"other","type":"timeline_player_desc","fields":{"preview":true}})");
+	BOOST_TEST(preview.code == cmd::codes::invalid_args);
+	const auto speed = call("component.add", R"({"ref":)" + crate + R"(,"key":"other","type":"timeline_player_desc","fields":{"speed":"fast"}})");
+	BOOST_TEST(speed.code == cmd::codes::invalid_args);
+	BOOST_TEST(!child(root(), 0xa4)->components.contains("other"));
+	const auto set_preview = call("component.set", R"({"ref":)" + crate + R"(,"key":"player","patch":{"preview":true}})");
+	BOOST_TEST(set_preview.code == cmd::codes::invalid_args);
 }
 
 // The nested fields of a schema are material_desc's /uniforms/albedo, /uniforms/emissive and /uniforms/shininess.
