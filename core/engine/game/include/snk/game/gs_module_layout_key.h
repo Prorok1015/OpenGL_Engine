@@ -34,6 +34,7 @@
 #include <snk/game/gs_input_stack_handle.h>
 #include <snk/game/gs_module_layout.h>
 #include <snk/game/gs_settings.h>
+#include <snk/game/gs_saves.h>
 #include <snk/gui/gui_theme_desc.h>
 #include <snk/input/inp_action_state.h>
 #include <snk/input/inp_events.hpp>
@@ -187,6 +188,8 @@ namespace gs
 			inp::gamepad_config, inp::user_bindings,
 			// The handles and the meta of gs::game_settings (#1170): plain data a module builds, passes and reads inline.
 			gs::setting_meta, gs::setting_bool, gs::setting_int, gs::setting_float, gs::setting_text,
+			// gs::saves (#1489): the module reads and builds these plain results; they hold no pointer, string or container.
+			gs::save_ticket, gs::save_outcome, gs::load_outcome,
 			// Returned by value from the exports of user_bindings; rng::save and rng::load are inline.
 			inp::rebind_result, inp::binding_conflict, ecs::rng::position,
 			// A module may make, copy or assign a geometry_desc (inline since #1068 PR5, with its binary state as a member).
