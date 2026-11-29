@@ -109,10 +109,18 @@ namespace cfg {
 	SNK_API bool clear_layer_value(value_layer layer, std::string_view name);
 	// The text the layer holds for the name; nullopt when none (a list is its JSON text).
 	SNK_API std::optional<std::string> layer_value(value_layer layer, std::string_view name);
+	// Puts the layers on the variables of the name again, from their defaults. A variable whose class checks a value in update()
+	// calls it once it is built (the layers are first applied while its base is being made, before its own update exists).
+	SNK_API void reapply_layers(std::string_view name);
 	// Names that hold a layer value but no variable has registered (a typo in --set, a module not loaded): one WARN each,
 	// once. Called after the modules are loaded.
 	SNK_API std::vector<std::string> unused_layer_names();
 	SNK_API void warn_unused_layers();
+	// Forgets the warnings already given once (the unused names, the texts a variable did not take): a module loaded again
+	// gets them again.
+	SNK_API void reset_unused_warnings();
+	// Asserts the caller is on the main thread the host bound (nothing is checked before one is).
+	SNK_API void assert_main_thread();
 	// Tests only: forgets every layer, and the warnings already given.
 	SNK_API void reset_layers_for_tests();
 	// Tests only: how many "wrong kind" warnings the log was given.

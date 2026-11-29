@@ -1,5 +1,7 @@
 #include <snk/game/gs_game_module.h>
 #include <snk/command/cmd_registry.h>
+#include <snk/config/cfg_variables.h>
+#include <snk/game/gs_settings.h>
 #include <snk/input/inp_input_router.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -41,6 +43,8 @@ namespace {
 			m_storage.attach(borrowed(m_layer->components()));
 			// Borrowed like the rest: the layer destroys its hot reload manager while its resources are still there.
 			m_storage.attach(borrowed(*m_layer->hot_reload()));
+			cfg::reset_unused_warnings();
+			m_storage.construct<gs::game_settings>();
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
 				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts);
 			m_current = module;
@@ -88,6 +92,8 @@ namespace {
 			// Before the swap: a throwing layer-change callback leaves m_layer as the game layer, and the destructor
 			// must then put a fresh one in its place.
 			m_active = true;
+			// The module has registered: a value of game/ that no setting claims is a typo or belongs to a module that is not loaded.
+			cfg::warn_unused_layers();
 			m_contexts.set_game_layer(m_layer);
 			if (previous) {
 				m_contexts.destroy_layer(*previous);
