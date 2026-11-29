@@ -68,12 +68,12 @@ BOOST_AUTO_TEST_SUITE(EdtDocumentToolbar)
 BOOST_AUTO_TEST_CASE(TheDefaultButton_IsSave_SaveToInstance_SaveAsNew_PerContext)
 {
 	using enum edt::toolbar_button_id;
-	const edt::toolbar_button* asset =
-		edt::default_button(edt::toolbar_state_of(dirty_inputs(edt::toolbar_context::asset)));
-	const edt::toolbar_button* instance =
-		edt::default_button(edt::toolbar_state_of(dirty_inputs(edt::toolbar_context::instance)));
-	const edt::toolbar_button* orphan =
-		edt::default_button(edt::toolbar_state_of(dirty_inputs(edt::toolbar_context::orphan)));
+	const edt::toolbar_state asset_state = edt::toolbar_state_of(dirty_inputs(edt::toolbar_context::asset));
+	const edt::toolbar_state instance_state = edt::toolbar_state_of(dirty_inputs(edt::toolbar_context::instance));
+	const edt::toolbar_state orphan_state = edt::toolbar_state_of(dirty_inputs(edt::toolbar_context::orphan));
+	const edt::toolbar_button* asset = edt::default_button(asset_state);
+	const edt::toolbar_button* instance = edt::default_button(instance_state);
+	const edt::toolbar_button* orphan = edt::default_button(orphan_state);
 	BOOST_REQUIRE(asset != nullptr);
 	BOOST_REQUIRE(instance != nullptr);
 	BOOST_REQUIRE(orphan != nullptr);

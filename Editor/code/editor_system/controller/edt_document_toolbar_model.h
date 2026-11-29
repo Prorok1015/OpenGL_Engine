@@ -84,6 +84,9 @@ namespace edt
 	// The button Ctrl+S presses; null when the toolbar has none.
 	const toolbar_button* default_button(const toolbar_state& state);
 	const toolbar_button* find_button(const toolbar_state& state, toolbar_button_id id);
+	// The pointer is into the state: a temporary one would leave it dangling.
+	const toolbar_button* default_button(toolbar_state&&) = delete;
+	const toolbar_button* find_button(toolbar_state&&, toolbar_button_id) = delete;
 
 	// The question before "Save to asset" when the edit reaches other users of the file: the first
 	// k_confirmation_files of `first_files` and "and M more". nullopt for one user or none: no question.

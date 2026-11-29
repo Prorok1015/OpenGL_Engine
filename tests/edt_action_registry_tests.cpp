@@ -925,7 +925,9 @@ BOOST_AUTO_TEST_CASE(EveryRegisteredActionHasValidSchemas)
 	file_menu_fixture f;
 	auto menus = edt::register_builtin_menus(f.actions);
 	const auto ids = f.actions.ids();
-	BOOST_CHECK_EQUAL(ids.size(), 9u);
+	// file.save_shortcut (Ctrl+S, #1404) is the tenth.
+	BOOST_CHECK_EQUAL(ids.size(), 10u);
+	BOOST_CHECK(f.actions.find("file.save_shortcut") != nullptr);
 	for (const auto& id : ids) {
 		const auto* desc = f.actions.find(id);
 		BOOST_REQUIRE(desc != nullptr);
