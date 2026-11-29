@@ -142,6 +142,14 @@ namespace edt
 		std::string source;
 	};
 
+	// What a call asked, for the history's label: how many requests, and the first of them (below res://, a folder or not).
+	struct requested_assets
+	{
+		std::size_t count = 0;
+		std::string first;
+		bool folder = false;
+	};
+
 	struct plan_item
 	{
 		// For a file of a requested folder: that file, with the folder request's operation and `to`.
@@ -179,6 +187,7 @@ namespace edt
 		// before its parent.
 		std::vector<std::string> make_folders;
 		std::vector<std::string> remove_folders;
+		requested_assets requested;
 	};
 
 	struct execute_options
@@ -223,6 +232,8 @@ namespace edt
 		// Absolute folder of the journal.
 		std::string directory;
 		std::vector<journal_step> steps;
+		// Absent (count 0) in a journal of an editor before #1209 PR 2.
+		requested_assets requested;
 	};
 
 	// The most a journal on the disk may hold (journal.json and its steps.<n>.json together): a bigger one is not read back.
@@ -254,6 +265,10 @@ namespace edt
 		std::vector<rewrite_failure> could_not_rewrite;
 		std::vector<std::string> warnings;
 		std::vector<asset_usage> broken_references;
+		// res:// tags of the folders the operation made, removed once empty, and left because something was still in them.
+		std::vector<std::string> folders_created;
+		std::vector<std::string> folders_removed;
+		std::vector<std::string> folders_kept;
 		// Steps that could not be taken back after a failure: the project is left half done there.
 		std::vector<std::string> rollback_failures;
 		std::string operation_id;
