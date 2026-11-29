@@ -86,6 +86,7 @@
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_time.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_system.h>
 
@@ -202,7 +203,7 @@ namespace gs
 			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
-			desc::dynamic_desc, gui::theme_desc,
+			scn::timeline_desc, desc::dynamic_desc, gui::theme_desc,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
@@ -210,6 +211,9 @@ namespace gs
 			// override_record, inp::gamepad_config, desc::dyn_blob, desc::schema_binding, glm::mat4, boost::json::value.
 			scn::animation_node, scn::animation_pos_key, scn::animation_rotate_key, scn::input_action_list,
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
+			// A material's sampler list (its json_codec's type); a timeline's tracks, events and the parts of their codecs.
+			rnd::material_texture_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
+			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):
