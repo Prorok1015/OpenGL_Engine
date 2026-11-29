@@ -546,9 +546,45 @@ namespace desc
 				value_ops<member_type>::assign(static_cast<T*>(dst)->*Pointer, static_cast<const T*>(src)->*Pointer);
 			}
 
+			// Whether a timeline may write the member by its address (field_ops::offset).
+			static bool writable_by_address(const field_attr_data* attr)
+			{
+				(void)attr;
+				if constexpr (std::is_polymorphic_v<T> || detail::optional_traits<member_type>::value) {
+					return false;
+				} else if constexpr (kind_of<member_type> == field_kind::structure) {
+					return !attr || !attr->has_kind || attr->kind == field_kind::structure;
+				} else if constexpr (std::is_same_v<member_type, bool> || std::is_same_v<member_type, float> || std::is_same_v<member_type, glm::vec2>
+					|| std::is_same_v<member_type, glm::vec3> || std::is_same_v<member_type, glm::vec4> || std::is_same_v<member_type, glm::quat>) {
+					constexpr field_kind natural = kind_of<member_type>;
+					return !attr || !attr->has_kind || attr->kind == natural || (natural == field_kind::vec4 && attr->kind == field_kind::color);
+				} else {
+					return false;
+				}
+			}
+
+			static std::uint32_t member_offset(const field_attr_data* attr)
+			{
+				(void)attr;
+				if constexpr (std::is_polymorphic_v<T>) {
+					return k_not_animatable;
+				} else {
+					if (!writable_by_address(attr)) {
+						return k_not_animatable;
+					}
+					// No T is built (it may have no default constructor): the member's address in storage of T's size and
+					// alignment is the same as in any T.
+					alignas(T) std::byte storage[sizeof(T)]{};
+					const T* object = reinterpret_cast<const T*>(storage);
+					const auto* member = reinterpret_cast<const std::byte*>(std::addressof(object->*Pointer));
+					return static_cast<std::uint32_t>(member - storage);
+				}
+			}
+
 			static field_ops make(const field_attr_data* attr)
 			{
 				field_ops ops = make_value_context<member_type>(attr);
+				ops.offset = member_offset(attr);
 				ops.to_json = &to_json;
 				ops.from_json = &from_json;
 				ops.equal = &equal;

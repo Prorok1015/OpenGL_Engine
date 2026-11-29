@@ -57,6 +57,9 @@ namespace desc
 	// Not inline, so what a reference loads is the engine's to decide, also for a module's fields.
 	SNK_API std::optional<res::tag> reference_tag(const json::value& in, const read_context& ctx);
 
+	// The offset of a field a C++ binding cannot write by address (#1472): see field_ops::offset.
+	inline constexpr std::uint32_t k_not_animatable = 0xFFFFFFFFu;
+
 	// obj is the address of the whole object (a T* for C++ bindings, a dyn_ref* for runtime ones).
 	struct field_ops
 	{
@@ -73,7 +76,11 @@ namespace desc
 		field_kind kind = field_kind::custom;
 		field_kind element = field_kind::boolean;
 		bool accepts_null = false; // the field has write_policy::null_if_empty: a JSON null reads as the empty value (tag, string, array, desc_ref) or as the enum's null_value
-		std::uint32_t offset = 0; // runtime bindings
+		// Runtime bindings: where the field is in the blob (or in its struct). C++ bindings (#1472): the offset of the member
+		// in its (non-polymorphic) type when it is a bool, float, glm::vec2/3/4 or glm::quat whose kind no attribute changed
+		// (vec4 may be a color), or a nested structure; k_not_animatable for every other member (std::optional, strings,
+		// tags, containers, custom fields...), whose bytes a timeline must not write.
+		std::uint32_t offset = 0;
 		std::shared_ptr<const enum_schema> enumeration; // enumeration fields (and array elements of enumerations)
 		std::shared_ptr<const schema_binding> nested; // structure fields
 		std::shared_ptr<const field_ops> element_ops; // C++ array fields
@@ -85,6 +92,23 @@ namespace desc
 		std::vector<field_ops> ops; // parallel to schema->fields
 		const std::type_info* object_type = nullptr; // what `obj` points to; two bindings copy member-wise only if it matches
 	};
+
+	// The field a JSON pointer names in an object of `binding` (#1472): the longest key that is the pointer or a prefix of it
+	// before a '/', then the rest of the pointer in that field's nested structure. `offset` is the sum of the offsets on the
+	// way, k_not_animatable when one of them is; `reason` is empty when the field was found, else it says why not (no such
+	// field, a path through a list or a map, a field with no nested fields).
+	struct resolved_field
+	{
+		field_kind kind = field_kind::custom;
+		std::uint32_t offset = k_not_animatable;
+		const field_ops* leaf = nullptr;
+		const field_schema* schema = nullptr;
+		std::string reason;
+	};
+
+	SNK_API resolved_field resolve_field(const schema_binding& binding, std::string_view pointer);
+	// How many times resolve_field ran in this process: a test counts the lookups a loop does.
+	SNK_API std::uint64_t resolve_field_calls();
 
 	// A runtime object: bytes laid out by compute_layout plus the table behind string/res_tag/desc_ref/array/custom
 	// fields (the blob holds slot+1 as u32, 0 meaning "never set").
