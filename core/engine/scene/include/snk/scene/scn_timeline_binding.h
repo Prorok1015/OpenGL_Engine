@@ -23,13 +23,14 @@ namespace scn
 
 	// What a timeline is bound against. Every pointer must outlive the calls it is passed to. `root` is the node the
 	// timeline plays on: an empty target is that node, any other is the node ids below it (node_index). `layer_generation`
-	// is context_manager::game_layer_generation(): when it or `timeline` (a reloaded .anim.desc is a new desc) differs from
-	// the bind, every track is resolved again before anything is written.
+	// is context_manager::game_layer_generation(): when it, `timeline` (a reloaded .anim.desc is a new desc; the bind holds
+	// the old one, so its address is not reused) or the catalog's removals() differ from the bind, every track is resolved
+	// again before anything is written. `descs` reads the tags of a desc reference field (the timeline is their owner).
 	struct timeline_bind_context
 	{
 		entt::registry* registry = nullptr;
 		entt::entity root = entt::null;
-		const timeline_desc* timeline = nullptr;
+		std::shared_ptr<const timeline_desc> timeline;
 		const component_catalog* catalog = nullptr;
 		res::resource_system* resources = nullptr;
 		desc::desc_system* descs = nullptr;
@@ -49,13 +50,14 @@ namespace scn
 	struct bound_timeline;
 
 	// Resolves every track of ctx.timeline. A track whose node or component is missing now is parked: it writes nothing.
-	// It looks for its node again only after a node was spawned (node_index::spawn_generation); a known node is asked once
-	// per apply whether it has the component (one contains() of the pool).
+	// Its node is looked up again only after a node was spawned (node_index::spawn_generation), once per distinct target
+	// of the timeline; a known node is asked once per apply whether it has the component (one contains() of the pool).
 	SNK_API std::shared_ptr<bound_timeline> bind_timeline(const timeline_bind_context& ctx);
 
 	// Writes every live track at time `t` (seconds, clamped to the keys). Float, vector, color, quat and bool fields are
 	// written in place by their offset: no patch, on_update is not raised. Enum and tag fields are read into the component
-	// through component_entry::patch_field, only when the key changes: that field alone changes and on_update is raised.
+	// through component_entry::patch_field when the field differs from the key's value (a new key, or someone else wrote
+	// it): that field alone changes and on_update is raised.
 	// Tracks of the pseudo-component "transform" write animated_trs; finish_transforms builds local_transform from it.
 	SNK_API void apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t);
 
@@ -64,8 +66,8 @@ namespace scn
 	SNK_API std::size_t live_tracks(const bound_timeline& bound);
 	SNK_API std::size_t parked_tracks(const bound_timeline& bound);
 
-	// How many times a track looked up its node and pool in this process: a test counts the lookups of a frame.
-	SNK_API std::uint64_t timeline_entity_lookups();
+	// Tests only: how many times a timeline looked up a node by its path in this process, to count the lookups of a frame.
+	SNK_API std::uint64_t timeline_entity_lookups_for_tests();
 
 	// Builds local_transform for every entity whose animated_trs has channels this frame, then clears them: a channel not
 	// animated keeps what local_transform holds (taken apart into translation, rotation and scale; a shear is lost, a

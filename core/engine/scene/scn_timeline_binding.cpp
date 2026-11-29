@@ -15,7 +15,6 @@
 #include <snk/scene/scn_timeline_sample.h>
 #include <atomic>
 #include <array>
-#include <cmath>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -32,6 +31,15 @@ namespace json = boost::json;
 
 struct scn::bound_timeline
 {
+	// A distinct `target` of the timeline: tracks of one node share it, so a spawn looks each node up once.
+	struct target_state
+	{
+		std::vector<std::uint64_t> ids;
+		entt::entity entity = entt::null;
+		// The node_index::spawn_generation the entity was looked up at.
+		std::uint64_t looked_at = std::numeric_limits<std::uint64_t>::max();
+	};
+
 	struct track_state
 	{
 		bool disabled = false;
@@ -41,31 +49,33 @@ struct scn::bound_timeline
 		bool trs = false;
 		std::uint8_t trs_bit = 0;
 		bool blob = false;
-		desc::field_kind kind = desc::field_kind::custom;
 		std::uint32_t offset = desc::k_not_animatable;
+		std::size_t target = 0;
 		// Enum and tag tracks: the field's ops and where the structure holding it starts (component_entry::patch_field).
 		const desc::field_ops* leaf = nullptr;
 		std::uint32_t parent_offset = desc::k_not_animatable;
-		std::vector<std::uint64_t> target;
 		// The JSON of each key of an enum or tag track, and the descs a desc_ref track's keys name, loaded at the bind.
 		std::vector<json::value> step_values;
 		std::vector<res::res_handle<desc::desc_base>> held;
 
-		// Resolved again when a node is spawned: where the track writes. A parked track whose node is known waits for the
-		// component on it.
+		// Where the track writes; parked while the node or its component is missing.
 		bool parked = true;
 		entt::entity entity = entt::null;
 		entt::sparse_set* pool = nullptr;
-		std::uint64_t parked_spawn = std::numeric_limits<std::uint64_t>::max();
 
 		std::size_t hint = 0;
+		// Enum and tag tracks: the key last written and the field's JSON right after it, to see that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
+		json::value written;
 	};
 
-	const timeline_desc* timeline = nullptr;
+	std::shared_ptr<const timeline_desc> timeline;
 	std::uint64_t layer_generation = 0;
+	const component_catalog* catalog = nullptr;
+	std::uint64_t catalog_removals = 0;
 	entt::registry* registry = nullptr;
 	entt::entity root = entt::null;
+	std::vector<target_state> targets;
 	std::vector<track_state> tracks;
 	std::vector<timeline_bind_error> errors;
 };
@@ -114,6 +124,17 @@ namespace
 		bound.errors.push_back(std::move(error));
 	}
 
+	std::size_t target_of(scn::bound_timeline& bound, std::vector<std::uint64_t> ids)
+	{
+		for (std::size_t i = 0; i < bound.targets.size(); ++i) {
+			if (bound.targets[i].ids == ids) {
+				return i;
+			}
+		}
+		bound.targets.push_back({ std::move(ids) });
+		return bound.targets.size() - 1;
+	}
+
 	// The schema part: what the track's component and path are, checked against the track's type.
 	void resolve_track(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::size_t index)
 	{
@@ -125,15 +146,17 @@ namespace
 			bound.errors.push_back({ index, std::format("/tracks/{}", index), "the track has a problem the load reported" });
 			return;
 		}
-		state.target.reserve(track.target.size());
+		std::vector<std::uint64_t> ids;
+		ids.reserve(track.target.size());
 		for (std::size_t i = 0; i < track.target.size(); ++i) {
 			const std::optional<std::uint64_t> id = desc::parse_node_id(track.target[i]);
 			if (!id) {
 				fail(bound, index, std::format("/target/{}", i), std::format("'{}' is no node id", track.target[i]));
 				return;
 			}
-			state.target.push_back(*id);
+			ids.push_back(*id);
 		}
+		state.target = target_of(bound, std::move(ids));
 
 		if (track.component == scn::transform_pseudo_component) {
 			state.trs = true;
@@ -145,7 +168,6 @@ namespace
 				state.trs_bit = scn::k_trs_scale;
 			} else {
 				fail(bound, index, "/path", std::format("a transform track is /position (vec3), /rotation (quat) or /scale (vec3), not {}", track.path));
-				return;
 			}
 			return;
 		}
@@ -168,24 +190,26 @@ namespace
 			fail(bound, index, "/type", std::format("'{}' of '{}' is a {} field, the track's keys do not fit it", track.path, track.component, desc::to_string(field.kind)));
 			return;
 		}
-		state.kind = field.kind;
 		state.blob = scn::is_schema_component(*state.entry);
 
 		if (!written_through_entry(track.type)) {
 			if (field.offset == desc::k_not_animatable) {
-				fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member is", track.path, track.component));
+				fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member of a standard-layout type is", track.path, track.component));
 				return;
 			}
 			state.offset = field.offset;
 			if (state.blob && field.offset + field_bytes(track.type) > state.entry->schema->schema->layout.size) {
 				fail(bound, index, "/path", std::format("'{}' of '{}' lies outside the component", track.path, track.component));
-				return;
 			}
 			return;
 		}
 
-		if (field.parent_offset == desc::k_not_animatable || !field.leaf || !state.entry->patch_field) {
+		if (field.parent_offset == desc::k_not_animatable || !field.leaf || !field.leaf->to_json || !state.entry->patch_field) {
 			fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: the structure that holds it has no known place in the component", track.path, track.component));
+			return;
+		}
+		if (field.kind == desc::field_kind::desc_ref && !ctx.descs) {
+			fail(bound, index, "/path", std::format("'{}' of '{}' references descs: the bind has no desc_system to read them", track.path, track.component));
 			return;
 		}
 		state.leaf = field.leaf;
@@ -194,7 +218,7 @@ namespace
 		if (track.type == scn::timeline_value_type::enum_) {
 			state.step_values.reserve(track.enums.size());
 			for (std::size_t i = 0; i < track.enums.size(); ++i) {
-				if (field.leaf && field.leaf->enumeration && !field.leaf->enumeration->find(track.enums[i])) {
+				if (field.leaf->enumeration && !field.leaf->enumeration->find(track.enums[i])) {
 					fail(bound, index, std::format("/enums/{}", i), std::format("'{}' is no value of {}", track.enums[i], field.leaf->enumeration->name));
 					return;
 				}
@@ -211,83 +235,80 @@ namespace
 		}
 	}
 
-	entt::id_type pool_id_of(const track_state& state)
+	// The node of a target, looked up again only when a node got its path since the last look.
+	entt::entity target_entity(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::uint64_t spawn, std::size_t target)
 	{
-		return state.trs ? entt::type_hash<scn::local_transform>::value() : state.entry->id;
+		scn::bound_timeline::target_state& state = bound.targets[target];
+		if (state.looked_at == spawn) {
+			return state.entity;
+		}
+		entity_lookups.fetch_add(1, std::memory_order_relaxed);
+		state.looked_at = spawn;
+		state.entity = entt::null;
+		entt::registry& reg = *ctx.registry;
+		if (!reg.valid(ctx.root)) {
+			return state.entity;
+		}
+		if (state.ids.empty()) {
+			state.entity = ctx.root;
+		} else if (const auto* root_id = reg.try_get<scn::node_id_component>(ctx.root)) {
+			std::vector<std::uint64_t> path = root_id->path;
+			path.insert(path.end(), state.ids.begin(), state.ids.end());
+			state.entity = scn::node_index::get(reg).find(path);
+		}
+		return state.entity;
 	}
 
-	void park(track_state& state, entt::registry& reg, entt::sparse_set* pool)
+	entt::sparse_set* pool_of(entt::registry& reg, const track_state& state)
+	{
+		// A component without a C++ type lives in a pool of desc::dyn_blob under its own id: the same lookup finds it.
+		return reg.storage(state.trs ? entt::type_hash<scn::local_transform>::value() : state.entry->id);
+	}
+
+	void forget_place(track_state& state)
 	{
 		state.parked = true;
-		state.pool = pool;
-		state.parked_spawn = scn::node_index::get(reg).spawn_generation();
-	}
-
-	// The entity part: the node the track writes and its pool. Parks the track when either is missing; a found node is kept,
-	// so that the component's arrival is one contains() away.
-	void find_entity(const scn::timeline_bind_context& ctx, track_state& state)
-	{
-		entity_lookups.fetch_add(1, std::memory_order_relaxed);
-		entt::registry& reg = *ctx.registry;
 		state.entity = entt::null;
+		state.pool = nullptr;
 		state.last_key = k_no_key;
-
-		entt::sparse_set* pool = nullptr;
-		if (state.trs) {
-			pool = reg.storage(entt::type_hash<scn::local_transform>::value());
-		} else if (state.blob) {
-			pool = &reg.storage<desc::dyn_blob>(state.entry->id);
-		} else {
-			pool = reg.storage(state.entry->id);
-		}
-
-		entt::entity entity = entt::null;
-		if (reg.valid(ctx.root)) {
-			if (state.target.empty()) {
-				entity = ctx.root;
-			} else if (const auto* root_id = reg.try_get<scn::node_id_component>(ctx.root)) {
-				std::vector<std::uint64_t> path = root_id->path;
-				path.insert(path.end(), state.target.begin(), state.target.end());
-				entity = scn::node_index::get(reg).find(path);
-			}
-		}
-		state.entity = entity;
-		if (entity == entt::null || !pool || !pool->contains(entity)) {
-			park(state, reg, pool);
-			return;
-		}
-		state.pool = pool;
-		state.parked = false;
+		state.written = nullptr;
 	}
 
-	// A parked track resolves its node again only after a spawn; a known node is asked whether it has the component now.
-	void try_wake(const scn::timeline_bind_context& ctx, track_state& state)
+	// Where a track writes this frame: its node (looked up again after a spawn) and the component on it. False: parked.
+	bool place(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::uint64_t spawn, track_state& state)
 	{
-		entt::registry& reg = *ctx.registry;
-		if (const auto* index = reg.ctx().find<scn::node_index>(); index && index->spawn_generation() != state.parked_spawn) {
-			find_entity(ctx, state);
-			return;
+		const entt::entity entity = target_entity(bound, ctx, spawn, state.target);
+		if (entity != state.entity) {
+			forget_place(state);
+			state.entity = entity;
 		}
-		if (state.entity == entt::null) {
-			return;
+		if (entity == entt::null) {
+			return false;
 		}
 		if (!state.pool) {
-			// No pool yet: one appears with the first component of its type.
-			state.pool = reg.storage(pool_id_of(state));
+			state.pool = pool_of(*ctx.registry, state);
 		}
-		if (state.pool && state.pool->contains(state.entity)) {
-			state.parked = false;
-			state.last_key = k_no_key;
+		if (!state.pool || !state.pool->contains(entity)) {
+			if (!state.parked) {
+				state.parked = true;
+				state.last_key = k_no_key;
+			}
+			return false;
 		}
+		state.parked = false;
+		return true;
 	}
 
 	void bind_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
 	{
 		bound.timeline = ctx.timeline;
 		bound.layer_generation = ctx.layer_generation;
+		bound.catalog = ctx.catalog;
+		bound.catalog_removals = ctx.catalog ? ctx.catalog->removals() : 0;
 		bound.registry = ctx.registry;
 		bound.root = ctx.root;
 		bound.errors.clear();
+		bound.targets.clear();
 		bound.tracks.clear();
 		if (!ctx.timeline) {
 			return;
@@ -295,31 +316,48 @@ namespace
 		bound.tracks.resize(ctx.timeline->tracks.size());
 		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
 			resolve_track(bound, ctx, i);
-			if (!bound.tracks[i].disabled && ctx.registry) {
-				find_entity(ctx, bound.tracks[i]);
+		}
+		if (!ctx.registry) {
+			return;
+		}
+		const std::uint64_t spawn = scn::node_index::get(*ctx.registry).spawn_generation();
+		for (track_state& state : bound.tracks) {
+			if (!state.disabled) {
+				place(bound, ctx, spawn, state);
 			}
 		}
 	}
 
-	std::byte* field_address(const track_state& state)
+	// The blob of a component without a C++ type, when it is laid out by the schema the track was bound with.
+	desc::dyn_blob* blob_of(const track_state& state)
 	{
-		void* value = state.pool->value(state.entity);
-		if (state.blob) {
-			return static_cast<desc::dyn_blob*>(value)->bytes.data() + state.offset;
-		}
-		return static_cast<std::byte*>(value) + state.offset;
+		auto* blob = static_cast<desc::dyn_blob*>(state.pool->value(state.entity));
+		return blob->bytes.size() == state.entry->schema->schema->layout.size ? blob : nullptr;
 	}
 
-	void write_numbers(entt::registry& reg, track_state& state, const scn::timeline_track& track, float t)
+	// False: a blob laid out by another version of the component's schema, which the track's offset does not fit.
+	bool write_numbers(entt::registry& reg, track_state& state, const scn::timeline_track& track, float t)
 	{
-		std::array<float, 4> numbers{};
-		const std::size_t stride = scn::stride_of(track.type);
+		std::byte* address = nullptr;
+		if (!state.trs) {
+			if (state.blob) {
+				desc::dyn_blob* blob = blob_of(state);
+				if (!blob) {
+					return false;
+				}
+				address = blob->bytes.data() + state.offset;
+			} else {
+				address = static_cast<std::byte*>(state.pool->value(state.entity)) + state.offset;
+			}
+		}
 		if (track.type == scn::timeline_value_type::bool_) {
 			const std::size_t key = scn::step_index(track, t, state.hint);
 			const bool value = track.values[key] != 0.0f;
-			std::memcpy(field_address(state), &value, sizeof(bool));
-			return;
+			std::memcpy(address, &value, sizeof(bool));
+			return true;
 		}
+		std::array<float, 4> numbers{};
+		const std::size_t stride = scn::stride_of(track.type);
 		scn::sample(track, t, std::span<float>(numbers.data(), stride), state.hint);
 		if (track.type == scn::timeline_value_type::quat) {
 			// The file writes w, x, y, z. Set by name, a glm::quat does not depend on how GLM orders its storage; a runtime
@@ -335,37 +373,66 @@ namespace
 				trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
 			} else if (state.blob) {
 				const std::array<float, 4> stored{ rotation.x, rotation.y, rotation.z, rotation.w };
-				std::memcpy(field_address(state), stored.data(), sizeof(stored));
+				std::memcpy(address, stored.data(), sizeof(stored));
 			} else {
-				std::memcpy(field_address(state), &rotation, sizeof(glm::quat));
+				std::memcpy(address, &rotation, sizeof(glm::quat));
 			}
-			return;
+			return true;
 		}
 		if (state.trs) {
 			auto& trs = reg.get_or_emplace<scn::animated_trs>(state.entity);
 			const glm::vec3 value{ numbers[0], numbers[1], numbers[2] };
 			(state.trs_bit == scn::k_trs_position ? trs.position : trs.scale) = value;
 			trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
-			return;
-		}
-		std::memcpy(field_address(state), numbers.data(), stride * sizeof(float));
-	}
-
-	// Enum and tag keys: only that field of the component is read, through its catalog entry, which raises on_update.
-	bool write_key(const scn::timeline_bind_context& ctx, track_state& state, const scn::timeline_track& track, float t)
-	{
-		const std::size_t key = scn::step_index(track, t, state.hint);
-		if (key == state.last_key) {
 			return true;
 		}
-		const scn::component_entry& entry = *state.entry;
+		std::memcpy(address, numbers.data(), stride * sizeof(float));
+		return true;
+	}
+
+	// The field's JSON as it is in the component now. False: a blob of another layout.
+	bool live_value(const track_state& state, json::value& out)
+	{
+		out = nullptr;
+		if (state.blob) {
+			desc::dyn_blob* blob = blob_of(state);
+			if (!blob) {
+				return false;
+			}
+			const desc::dyn_ref parent{ blob, state.parent_offset };
+			state.leaf->to_json(*state.leaf, &parent, out);
+			return true;
+		}
+		state.leaf->to_json(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset, out);
+		return true;
+	}
+
+	enum class key_write : std::uint8_t { done, refused, bad_layout };
+
+	// Enum and tag keys. The field is read once a frame and compared with what the last write left there, so a component
+	// replaced or edited between two frames gets the key's value again; patch_field changes nothing when it is equal.
+	key_write write_key(const scn::timeline_bind_context& ctx, std::size_t index, track_state& state, const scn::timeline_track& track, float t)
+	{
+		const std::size_t key = scn::step_index(track, t, state.hint);
+		json::value live;
+		if (!live_value(state, live)) {
+			return key_write::bad_layout;
+		}
+		if (key == state.last_key && live == state.written) {
+			return key_write::done;
+		}
+		const std::string pointer = std::format("/tracks/{}/{}/{}", index, track.type == scn::timeline_value_type::enum_ ? "enums" : "tags", key);
 		desc::read_context read;
 		read.system = ctx.descs;
+		read.owner = ctx.timeline.get();
+		read.field_pointer = pointer;
+		const scn::component_entry& entry = *state.entry;
 		if (!entry.patch_field(*entry.schema, *ctx.registry, state.entity, state.parent_offset, *state.leaf, state.step_values[key], read)) {
-			return false;
+			return key_write::refused;
 		}
 		state.last_key = key;
-		return true;
+		live_value(state, state.written);
+		return key_write::done;
 	}
 }
 
@@ -381,43 +448,49 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 	if (!ctx.registry || !ctx.timeline) {
 		return;
 	}
-	if (ctx.timeline != bound.timeline || ctx.layer_generation != bound.layer_generation) {
-		// A reloaded desc or another game layer: no slot of the old bind may be used, its entries may be gone.
+	if (ctx.timeline != bound.timeline || ctx.layer_generation != bound.layer_generation || ctx.catalog != bound.catalog
+		|| (ctx.catalog && ctx.catalog->removals() != bound.catalog_removals)) {
+		// A reloaded desc, another game layer or a catalog entry gone: no slot of the old bind may be used.
 		bind_all(bound, ctx);
 	} else if (ctx.registry != bound.registry || ctx.root != bound.root) {
 		bound.registry = ctx.registry;
 		bound.root = ctx.root;
-		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
-			if (!bound.tracks[i].disabled) {
-				find_entity(ctx, bound.tracks[i]);
-			}
+		for (auto& target : bound.targets) {
+			target.looked_at = std::numeric_limits<std::uint64_t>::max();
+		}
+		for (auto& state : bound.tracks) {
+			forget_place(state);
 		}
 	}
 
 	entt::registry& reg = *ctx.registry;
+	const auto* index = reg.ctx().find<node_index>();
+	const std::uint64_t spawn = index ? index->spawn_generation() : 0;
 	for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
 		track_state& state = bound.tracks[i];
-		if (state.disabled) {
+		if (state.disabled || !place(bound, ctx, spawn, state)) {
 			continue;
 		}
 		const timeline_track& track = ctx.timeline->tracks[i];
-		if (state.parked) {
-			try_wake(ctx, state);
-			if (state.parked) {
-				continue;
-			}
-		}
-		if (!state.pool->contains(state.entity)) {
-			park(state, reg, state.pool);
-			continue;
-		}
-		if (written_through_entry(track.type)) {
-			if (!write_key(ctx, state, track, t)) {
-				fail(bound, i, "/path", std::format("'{}' of '{}' did not take the key's value", track.path, track.component));
+		if (!written_through_entry(track.type)) {
+			if (!write_numbers(reg, state, track, t)) {
+				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
 			}
 			continue;
 		}
-		write_numbers(reg, state, track, t);
+		switch (write_key(ctx, i, state, track, t)) {
+		case key_write::done:
+			break;
+		case key_write::bad_layout:
+			fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
+			break;
+		case key_write::refused: {
+			const std::size_t key = scn::step_index(track, t, state.hint);
+			fail(bound, i, std::format("/{}/{}", track.type == timeline_value_type::enum_ ? "enums" : "tags", key),
+				std::format("the key's value does not fit '{}' of '{}'", track.path, track.component));
+			break;
+		}
+		}
 	}
 }
 
@@ -444,7 +517,7 @@ std::size_t scn::parked_tracks(const bound_timeline& bound)
 	return count;
 }
 
-std::uint64_t scn::timeline_entity_lookups()
+std::uint64_t scn::timeline_entity_lookups_for_tests()
 {
 	return entity_lookups.load(std::memory_order_relaxed);
 }
