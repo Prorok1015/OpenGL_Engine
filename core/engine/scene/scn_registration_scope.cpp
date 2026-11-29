@@ -22,6 +22,7 @@
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
+#include <snk/scene/scn_timeline_desc.h>
 
 scn::registration_scope::registration_scope(desc::desc_system& desc_sys, ecs_assembler& assembler)
 	: m_desc_sys(&desc_sys)
@@ -61,6 +62,17 @@ void scn::registration_scope::spawner(std::string_view type,
 {
 	m_assembler->register_desc_spawner(type, std::move(spawn), std::move(patch), category);
 	m_entries.push_back({ entry_kind::spawner, std::string{ type } });
+}
+
+void scn::registration_scope::schema(desc::type_schema schema, std::vector<desc::enum_schema> enums)
+{
+	for (desc::enum_schema& enumeration : enums) {
+		m_desc_sys->schemas().add_enum(std::move(enumeration));
+	}
+	std::string name = schema.name;
+	if (m_desc_sys->register_schema(std::move(schema))) {
+		m_entries.push_back({ entry_kind::desc, std::move(name) });
+	}
 }
 
 void scn::registration_scope::structural_spawner(std::string_view type, ecs_assembler::desc_structural_fn spawn)
@@ -126,6 +138,13 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<animation_clip_desc>(animation_clip_desc::__type);
 	scope.desc<animation_collection_desc>(animation_collection_desc::__type);
 	scope.desc<input_actions_desc>(input_actions_desc::__type);
+	// A document (#1472): the editor opens a .anim.desc as data. The schemas of its list elements come first, and their
+	// custom fields (interp, data) are described by their codecs.
+	scope.schema(desc::schema_generator<timeline_track>::make("timeline_track", 1, desc::schema_kind::structure),
+		desc::schema_generator<timeline_track>::enums());
+	scope.schema(desc::schema_generator<timeline_marker>::make("timeline_marker", 1, desc::schema_kind::structure));
+	scope.desc<timeline_desc>(timeline_desc::__type);
+	desc_sys.mark_document(timeline_desc::__type, k_timeline_codec_fields);
 
 	const auto v1 = [](json::object& obj, desc::migration_context&) { migrate_prefab_v1(obj); };
 	const auto v2 = [](json::object& obj, desc::migration_context&) { migrate_prefab_v2(obj); };

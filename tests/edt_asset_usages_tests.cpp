@@ -4,11 +4,13 @@
 #include "test_temp_dir.hpp"
 #include "edt_asset_database.h"
 #include "edt_asset_usages.h"
+#include "edt_reference_rewrite.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_job_service.h>
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_asset_walk.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -516,6 +518,31 @@ BOOST_AUTO_TEST_CASE(TheIndex_FindsWhatAWalkOverEveryReferenceFinds)
 
 	const edt::usage_report gone = index.find(*db, nullptr, edt::usage_target{ std::nullopt, res::asset_id_from_text(k_gone_guid) });
 	BOOST_TEST(rows_of(gone) == usages_by_walking(*db, gone));
+}
+
+// #1472: the tags of a timeline's track are fields of its schema: found with their pointer, and a rename rewrites them there.
+BOOST_AUTO_TEST_CASE(TheTagsOfATimelineTrack_AreFieldUsages_ThatARenameRewrites)
+{
+	const std::vector<std::byte> bytes = res::pretty_json_bytes(json::parse(R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": [], "component": "scn.material_desc", "path": "/mlt_desc", "type": "tag", "times": [0.0, 0.5],
+		"tags": ["res://other.desc", "res://sky.desc"] } ] })"));
+	const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+	write("anims/flip.anim.desc", text);
+	open();
+	test_util::scene_env scene;
+	const edt::usage_report report = edt::find_usages(*db, scene.descs.get(), edt::usage_target{ res::tag::make("sky.desc"), std::nullopt });
+	const edt::asset_usage* tag = at(report, "res://anims/flip.anim.desc", "/tracks/0/tags/1");
+	BOOST_REQUIRE_MESSAGE(tag, "the tag of the track is a usage");
+	BOOST_TEST((tag->kind == edt::usage_kind::field));
+	BOOST_TEST(!at(report, "res://anims/flip.anim.desc", "/tracks/0/tags/0"));
+
+	const std::vector<std::string> pointers{ tag->json_pointer };
+	const edt::rewrite_outcome outcome = edt::rewrite_references(text, pointers, "res://sky.desc", "res://env/clouds.desc", false);
+	BOOST_REQUIRE((outcome.status == edt::rewrite_status::rewritten));
+	const json::value rewritten = json::parse(outcome.text);
+	const json::array& tags = rewritten.at("tracks").as_array()[0].at("tags").as_array();
+	BOOST_TEST(tags[0].as_string() == "res://other.desc");
+	BOOST_TEST(tags[1].as_string() == "res://env/clouds.desc");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

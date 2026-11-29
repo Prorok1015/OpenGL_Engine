@@ -115,6 +115,9 @@ namespace edt {
 		std::string form_problem(std::unordered_map<res::tag, res::tag>& remap) const;
 		// What the check holds Export back with (the check runs or is not current, a file unreadable, the tick).
 		std::string overwrite_blocker() const;
+		// The targets of `remap` the project's own layer holds (a geometry desc also by its `.bin` or `.bin.new`); a
+		// folder that cannot be read whole holds all of its targets. Each folder is listed once.
+		std::unordered_set<res::tag> top_layer_holders(const std::unordered_map<res::tag, res::tag>& remap) const;
 		// Drops a new export's check, its answer and the tick: after another name or folder, or a failed export.
 		void forget_check();
 		void start_check(const res::tag& prefab_target);

@@ -21,6 +21,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace json = boost::json;
@@ -387,11 +388,13 @@ namespace {
 			}
 
 			ctx.set_progress(0.5f, "Writing the assets");
-			// Never over a file: an agent's `.resource` of the prefab is new too.
+			// Never over a file (#1505): what the check above found missing is created, never replaced; an agent's
+			// `.resource` of the prefab is new too.
+			const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
 			const bool exported = in.exporter->export_to_project(result, remap, nullptr, &ctx, &written, true,
 				[&ctx](int done, int total) {
 					ctx.set_progress(0.5f + 0.5f * static_cast<float>(done) / static_cast<float>(std::max(total, 1)), "Writing the assets");
-				}, in.top, false, nullptr, false, in.layers, in.paths_of_guid);
+				}, in.top, false, nullptr, false, in.layers, in.paths_of_guid, &create_only);
 			if (!exported) throw std::runtime_error("the assets could not be written");
 		} catch (...) {
 			take_back(written, in.top);

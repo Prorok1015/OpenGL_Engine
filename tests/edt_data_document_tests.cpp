@@ -1689,8 +1689,8 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_Types_AreTheDocumentTypesOnly)
 {
 	const edt::document_creator creator{ { [this] { return descs.get(); }, [this] { return rs.get(); },
 		[this] { return std::vector<fs::path>{ lower, res_root }; } } };
-	// material_desc is the engine's (#1196): the scene types are registered here too.
-	BOOST_TEST((creator.types() == std::vector<std::string>{ "material_desc", "test.config", "test.linked", "test.tagged" }));
+	// material_desc (#1196) and timeline_desc (#1472) are the engine's: the scene types are registered here too.
+	BOOST_TEST((creator.types() == std::vector<std::string>{ "material_desc", "test.config", "test.linked", "test.tagged", "timeline_desc" }));
 }
 
 BOOST_AUTO_TEST_CASE(DocumentCreator_FileName_MakesTheExtensionDotDesc)
@@ -2104,7 +2104,7 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_TheForm_CreatesWhenTheNameIsGood_AndSaysWha
 	edt::document_create_form form(creator);
 	form.open("configs");
 	BOOST_TEST(form.folder() == "configs");
-	BOOST_TEST(form.types().size() == 4u);
+	BOOST_TEST(form.types().size() == 5u);
 	BOOST_TEST(!form.can_submit());
 	BOOST_TEST(form.problem().empty());
 	BOOST_TEST(!form.submit().has_value());

@@ -6,6 +6,7 @@
 #include "edt_asset_picker.h"
 #include "edt_asset_problems.h"
 #include "edt_asset_startup_offer.h"
+#include "edt_asset_usages.h"
 #include <snk/editor/edt_registration.h>
 #include <snk/model_codec/res_tag.h>
 #include <cstdint>
@@ -108,6 +109,10 @@ namespace edt
 		asset_fix_result undo_operation(const std::string& operation_id);
 		// The asset browser's Rename, Move and Delete windows run through these: the commands' own path as a person's call.
 		asset_operation_ports operation_ports();
+		// How many files use `asset` (the document toolbar's "Save to asset (N users)", EPIC-82): counted by an io job
+		// over a copy of the records taken here, cached per tag and database revision; `ready` is false while it runs.
+		// Main thread.
+		usage_answer usages_of(const res::tag& asset);
 
 	private:
 		asset_command_sources command_sources();
@@ -125,5 +130,8 @@ namespace edt
 		std::unique_ptr<asset_problem_publisher> m_problems;
 		std::unique_ptr<asset_ops> m_ops;
 		std::unique_ptr<asset_history> m_history;
+		std::unique_ptr<usage_answers> m_usage_answers;
+		// Last: a count still running is cancelled before what its answer would reach goes.
+		ds::lifetime m_usage_jobs{ ds::lifetime_option::cancel_on_destroy };
 	};
 }

@@ -29,6 +29,7 @@ edt::asset_open_component::asset_open_component(ports from)
 		[this](document& open) {
 			if (dynamic_cast<const prefab_document*>(&open)) m_ports.show_prefab();
 		});
+	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },
@@ -92,13 +93,25 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
 {
 	const asset_kind_desc* kind = m_ports.context.asset_kinds().kind_for_open(tag.relative());
+	const std::string_view kind_id = kind ? std::string_view{ kind->id } : std::string_view{};
 	const std::string lock = m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{};
-	const open_decision decision = decide_agent_open(tag, kind ? kind->id : std::string_view{}, m_ports.resources.exists(tag), lock);
+	const bool lower_layer = kind_id == "texture_2d_desc" && m_texture_viewers->is_lower_layer_desc(tag);
+	const open_decision decision = decide_agent_open(tag, kind_id, m_ports.resources.exists(tag), lock, lower_layer);
 	switch (decision.status) {
 	case open_status::not_found: return { open_outcome::code::not_found, decision.why };
 	case open_status::not_openable: return { open_outcome::code::not_openable, decision.why };
 	case open_status::locked: return { open_outcome::code::locked, decision.why };
 	case open_status::open_it: break;
+	}
+	const auto through = [&tag](const std::function<open_outcome(const res::tag&)>& open) {
+		if (open) return open(tag);
+		return open_outcome{ open_outcome::code::not_openable, "this editor opens no such document for an agent" };
+	};
+	switch (decision.route) {
+	case agent_open_route::prefab: return through(m_ports.open_prefab_quietly);
+	case agent_open_route::mesh: return through(m_ports.open_mesh_quietly);
+	case agent_open_route::shader_source: return through(m_ports.open_shader_source_quietly);
+	case agent_open_route::data: break;
 	}
 	m_data_documents->open(tag, true);
 	if (!m_ports.context.documents().find_by_source(tag)) {
