@@ -1349,6 +1349,20 @@ BOOST_AUTO_TEST_CASE(AnImportIntoANewFolder_ChecksNothing_AndExportsAsBefore)
 	BOOST_CHECK(fs::exists(project_res / "assets" / "robot" / "robot.mat.desc"));
 }
 
+BOOST_AUTO_TEST_CASE(ATopLayerBinaryBesideALowerLayersGeometryDesc_IsChecked_AndNeedsTheTick)
+{
+	extra_files.emplace_back(".geom.desc", R"({"__type":"geometry_desc"})");
+	dir.write("engine_res/assets/robot/robot.geom.desc", R"({"__type":"geometry_desc","engine":true})");
+	dir.write("project/res/assets/robot/robot.geom.bin", "left in the project");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	// The desc is a lower layer's, but its .bin would be written over the project's own file.
+	BOOST_REQUIRE(dialog.checked().has_value());
+	BOOST_CHECK(dialog.needs_overwrite_tick());
+	BOOST_CHECK(!dialog.start_export());
+	BOOST_CHECK_EQUAL(read_project("assets/robot/robot.geom.bin"), "left in the project");
+}
+
 BOOST_AUTO_TEST_CASE(ATargetOnlyALowerLayerHas_IsNoOverwrite)
 {
 	dir.write("engine_res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","engine":true})");

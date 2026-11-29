@@ -6,6 +6,7 @@
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_free_name.h>
 #include <snk/resource/res_asset_walk.h>
+#include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/common/fs_paths.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/platform/plt_beneath.h>
@@ -234,8 +235,22 @@ void edt::asset_export_dialog::update_check()
 			listed = folders.emplace(folder, std::move(names)).first;
 		}
 		const std::string_view leaf = slash == std::string_view::npos ? relative : relative.substr(slash + 1);
+		const auto in_top = [&listed](std::string_view name) {
+			return listed->second->contains(res::asset_name_key(name, true));
+		};
+		// A geometry desc of a lower layer with a .bin (or .bin.new) of the top layer beside it overwrites that file.
+		bool binary_in_top = false;
+		if (listed->second) {
+			if (const std::optional<res::tag> binary = res::desc_binary::binary_tag(res_tag)) {
+				const std::string_view binary_relative = binary->relative();
+				const std::size_t binary_slash = binary_relative.rfind('/');
+				const std::string binary_leaf(binary_slash == std::string_view::npos ? binary_relative
+					: binary_relative.substr(binary_slash + 1));
+				binary_in_top = in_top(binary_leaf) || in_top(binary_leaf + ".new");
+			}
+		}
 		// A folder that cannot be read whole counts as holding it: the check then says why.
-		if (!listed->second || listed->second->contains(res::asset_name_key(leaf, true))) {
+		if (!listed->second || in_top(leaf) || binary_in_top) {
 			m_top_existing.insert(res_tag);
 		}
 	}
