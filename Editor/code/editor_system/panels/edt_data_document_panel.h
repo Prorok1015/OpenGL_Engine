@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace gui { struct theme_semantic_colors; }
 
@@ -55,6 +56,8 @@ namespace edt
 		virtual void draw_after_fields() {}
 		// A field the schema cannot draw (a custom one): its label and its JSON, read-only here. True when it changed `value`.
 		virtual bool draw_custom_field(const std::string& label, boost::json::value& value);
+		// The hint of a named value of a keyed field (a range, HDR); none here.
+		virtual schema_ui::named_value_hint value_hint(std::string_view) const { return {}; }
 		// The files the pickers choose from this frame; null: none.
 		const picker::catalog* asset_catalog() const { return m_asset_source ? m_asset_source() : nullptr; }
 

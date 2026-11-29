@@ -98,6 +98,8 @@ namespace desc
 		std::uint32_t offset = 0; // in the blob; runtime schemas only, not part of equality
 		// desc_ref only: a reference to a file, never an inline desc object (#1200). Last, after offset: layout_revision 20.
 		bool reference_only = false;
+		// custom only: the value is an object of named values, diffed and overridden by name (#1461). Appended last.
+		bool keyed = false;
 	};
 
 	struct type_schema
@@ -130,7 +132,7 @@ namespace desc
 			&& a.write == b.write && a.read_aliases == b.read_aliases && a.optional == b.optional
 			&& a.editor_hidden == b.editor_hidden && a.read_only == b.read_only && a.color == b.color
 			&& a.degrees == b.degrees && a.nullable == b.nullable && a.tooltip == b.tooltip && a.filter == b.filter
-			&& a.reference_only == b.reference_only;
+			&& a.reference_only == b.reference_only && a.keyed == b.keyed;
 	}
 
 	inline bool operator==(const type_schema& a, const type_schema& b)

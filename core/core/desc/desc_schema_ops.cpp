@@ -657,6 +657,24 @@ namespace desc
 			}
 		}
 
+		// The values of a keyed custom field by name: numbers compare as floats (an integer and the double of it are one value).
+		void diff_keyed(const std::string& pointer, const json::object& before, const json::object& after, std::vector<json_change>& out)
+		{
+			const double tolerance = tolerance_for(field_kind::f32, field_kind::f32);
+			for (const auto& member : after) {
+				if (member.key().empty()) continue;
+				const json::value* was = before.if_contains(member.key());
+				if (!was || !json_equal(*was, member.value(), tolerance)) {
+					out.push_back({ pointer + "/" + res::json_pointer_token(member.key()), member.value() });
+				}
+			}
+			for (const auto& member : before) {
+				if (!member.key().empty() && !after.contains(member.key())) {
+					out.push_back({ pointer + "/" + res::json_pointer_token(member.key()), json::value() });
+				}
+			}
+		}
+
 		void diff_fields(const std::string& prefix, const type_schema& schema, const json::value& base, const json::value& edited,
 			const schema_registry* resolve, std::vector<json_change>& out)
 		{
@@ -674,6 +692,12 @@ namespace desc
 				}
 				if (field.kind == field_kind::map && before && before->is_object() && after->is_object()) {
 					diff_map(pointer, field, before->as_object(), after->as_object(), out);
+					continue;
+				}
+				// By name as a map: an edit of one value is one change, so an override does not take the others from the parent.
+				if (field.kind == field_kind::custom && field.keyed && after->is_object() && (!before || before->is_null() || before->is_object())) {
+					static const json::object none;
+					diff_keyed(pointer, before && before->is_object() ? before->as_object() : none, after->as_object(), out);
 					continue;
 				}
 				if (field.kind == field_kind::structure && before && before->is_object() && after->is_object()) {

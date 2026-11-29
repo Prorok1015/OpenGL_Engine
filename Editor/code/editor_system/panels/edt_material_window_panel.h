@@ -41,8 +41,8 @@ namespace edt
 		void on_hidden() override;
 		void draw_before_fields() override;
 		void draw_after_fields() override;
-		// "uniforms" is drawn as Parameters under the fields (draw_parameters), not as JSON among them.
-		bool draw_custom_field(const std::string& label, boost::json::value& value) override;
+		// alpha_cutoff is kept in [0, 1] (a cutoff above 1 discards every fragment), emissive is an HDR colour.
+		schema_ui::named_value_hint value_hint(std::string_view name) const override;
 
 	private:
 		void draw_parameters();

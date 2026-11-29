@@ -274,9 +274,15 @@ std::vector<std::string> rnd::material_param_problems(const material_desc& mat, 
 	const material_block& block = declared.empty() ? phong : declared;
 	std::vector<std::string> out;
 	for (const material_uniform& uniform : mat.uniforms) {
+		if (uniform.value.is_null()) {
+			continue;
+		}
 		const auto member = std::ranges::find(block.members, uniform.name, &material_block_member::name);
 		if (member == block.members.end()) {
-			out.push_back(std::format("'{}' is not a parameter of the shader: the value is kept, nothing reads it", uniform.name));
+			// A parent's value for another shader is the parent's to answer for.
+			if (uniform.own) {
+				out.push_back(std::format("'{}' is not a parameter of the shader: the value is kept, nothing reads it", uniform.name));
+			}
 			continue;
 		}
 		const std::optional<param_value> value = material_value(mat, uniform.name);

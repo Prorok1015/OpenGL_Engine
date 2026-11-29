@@ -34,8 +34,11 @@ namespace rnd
 	{
 		std::string name;
 		json::value value;
+		// Read from this material's own file, not taken from a parent: what Problems names a value the shader does not take
+		// for. Not part of the value.
+		bool own = true;
 
-		bool operator==(const material_uniform&) const = default;
+		bool operator==(const material_uniform& other) const { return name == other.name && value == other.value; }
 	};
 
 	// A value as numbers: one for a number, each element of an array of 1 to 4 numbers; nothing for another value.
@@ -95,7 +98,8 @@ namespace desc
 
 	// "uniforms" by name, in the order of the file. A read merges into the values the desc has (its parent's): a name sets
 	// or replaces its value, a null takes it away, as a map field reads. A value that is no number or array of 1 to 4
-	// numbers is kept with a warning; the material compiler takes the shader's default for it.
+	// numbers is a warning: it keeps the parent's value when the parent has one of numbers, else it is kept as read (the
+	// material compiler takes the shader's default for it).
 	template<>
 	struct json_codec<std::vector<rnd::material_uniform>> {
 		static json::value to_json(const std::vector<rnd::material_uniform>& uniforms)
@@ -120,7 +124,7 @@ namespace desc
 		f("shader").kind(field_kind::desc_ref).ref("shader_desc").write_if_valid().reference_only().tooltip("Shader program: a .shader.desc tag"),
 		f("queue").write_null_if_empty().tooltip("Draw queue: opaque, transparent, or mix for both; null draws in none"),
 		// By name, as the shader's "parameters" declare them (#1461); a name the material does not set takes the declared default.
-		f("uniforms").kind(field_kind::custom).write_if_valid().tooltip("Shader parameter values by name"),
+		f("uniforms").kind(field_kind::custom).keyed().write_if_valid().tooltip("Shader parameter values by name"),
 		f("render_mode"));
 
 	// Lower-case words in the desc; an unknown word reads as no queue, like null.
@@ -169,7 +173,7 @@ namespace rnd
 		// Generic read of the schema, after the forms it cannot say (a legacy queue, an inline shader): see rnd_material_desc.cpp.
 		virtual void deserialize(desc::desc_system& desc_system, const json::object&) override;
 
-		// The value of `name` in "uniforms", or null.
+		// The value of `name` in "uniforms", or null (also for a null in the list: a parent's value the file takes away).
 		const json::value* uniform(std::string_view name) const;
 		// The value as numbers: one for a number, each element of an array of 1 to 4 numbers; nothing for another value.
 		std::optional<std::vector<float>> uniform_floats(std::string_view name) const;

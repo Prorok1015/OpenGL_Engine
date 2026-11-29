@@ -36,6 +36,7 @@ namespace desc
 		bool color = false;
 		bool degrees = false;
 		bool reference_only = false;
+		bool keyed = false;
 	};
 
 	class field_attr
@@ -80,6 +81,9 @@ namespace desc
 		constexpr field_attr degrees() const { auto c = *this; c.m_data.degrees = true; return c; }
 		// A desc_ref that takes only a reference to a file (a tag or {guid, path}), never an inline desc object.
 		constexpr field_attr reference_only() const { auto c = *this; c.m_data.reference_only = true; return c; }
+		// A custom field whose value is an object of named values (material_desc's "uniforms", #1461): compared, overridden and
+		// edited by name, as a map field is.
+		constexpr field_attr keyed() const { auto c = *this; c.m_data.keyed = true; return c; }
 
 		constexpr const field_attr_data& data() const { return m_data; }
 

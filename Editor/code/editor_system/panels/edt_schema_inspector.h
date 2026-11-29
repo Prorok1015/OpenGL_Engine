@@ -37,6 +37,16 @@ namespace edt::schema_ui
 		map,      // map: a row per key (rename, remove), "+ Add" asks for the key
 		label,    // node_ref, entity, binary_ref: shown, not edited
 		json,     // custom, or a value the schema cannot draw: the generic JSON editor
+		named,    // a keyed custom field (material uniforms, #1461): a row per name, an editor by its count of numbers
+	};
+
+	// What a caller knows of one named value of a keyed field: a range for a number, HDR for a colour.
+	struct named_value_hint
+	{
+		bool bounded = false;
+		double min = 0.0;
+		double max = 0.0;
+		bool hdr = false;
 	};
 
 	struct widget_spec
@@ -241,6 +251,8 @@ namespace edt::schema_ui
 		const field_origin* origin = nullptr;
 		// The editor's semantic colours (panel_base::colors()); null: the defaults (tests).
 		const gui::theme_semantic_colors* colors = nullptr;
+		// The hint of a named value of a keyed field (#1461); null: none.
+		std::function<named_value_hint(std::string_view name)> named_hint = nullptr;
 	};
 
 	// Draws the visible fields of `schema` for `object` (the whole component, or a nested structure) and edits it in

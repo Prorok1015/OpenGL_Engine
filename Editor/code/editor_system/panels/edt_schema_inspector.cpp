@@ -275,6 +275,7 @@ namespace
 		case widget::group: return value.is_object();
 		case widget::list: return value.is_array();
 		case widget::map: return value.is_object();
+		case widget::named: return value.is_object();
 		case widget::hidden:
 		case widget::label:
 		case widget::json: return true;
@@ -710,6 +711,75 @@ namespace
 		return changed;
 	}
 
+	// The numbers of a named value: a number, or an array of 1 to 4 numbers.
+	std::optional<std::vector<float>> named_numbers(const json::value& value)
+	{
+		if (value.is_number()) {
+			return std::vector<float>{ static_cast<float>(value.to_number<double>()) };
+		}
+		if (!value.is_array() || value.as_array().empty() || value.as_array().size() > 4 || !all_numbers(value.as_array())) {
+			return std::nullopt;
+		}
+		std::vector<float> out;
+		for (const json::value& item : value.as_array()) out.push_back(static_cast<float>(item.to_number<double>()));
+		return out;
+	}
+
+	// A row per name of a keyed field (material uniforms, #1461), an editor by the count of numbers: a drag for 1 to 3, a colour
+	// for 4. A null is a value taken away (the parent's or the shader's default stands); anything else is shown as it is.
+	bool edit_named(const char* label, json::value& value, const context& ctx)
+	{
+		if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) {
+			return false;
+		}
+		std::vector<std::string> names;
+		for (const auto& member : value.as_object()) names.emplace_back(member.key());
+		bool changed = false;
+		for (const std::string& name : names) {
+			ImGui::PushID(name.c_str());
+			json::value& item = value.as_object()[name];
+			const named_value_hint hint = ctx.named_hint ? ctx.named_hint(name) : named_value_hint{};
+			const std::optional<std::vector<float>> numbers = named_numbers(item);
+			if (item.is_null()) {
+				ImGui::TextDisabled("%s: reset to the parent's or the shader's default", name.c_str());
+			} else if (!numbers) {
+				ImGui::TextDisabled("%s: %s", name.c_str(), json::serialize(item).c_str());
+			} else {
+				std::vector<float> edited = *numbers;
+				const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
+				const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
+				bool row = false;
+				switch (edited.size()) {
+				case 1: row = ImGui::DragFloat(name.c_str(), edited.data(), 0.01f, low, high); break;
+				case 2: row = ImGui::DragFloat2(name.c_str(), edited.data(), 0.01f, low, high); break;
+				case 3: row = ImGui::DragFloat3(name.c_str(), edited.data(), 0.01f, low, high); break;
+				default: {
+					ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
+					if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
+					row = ImGui::ColorEdit4(name.c_str(), edited.data(), flags);
+					break;
+				}
+				}
+				if (row) {
+					if (hint.bounded) {
+						for (float& number : edited) number = std::clamp(number, low, high);
+					}
+					if (edited.size() == 1) {
+						item = static_cast<double>(edited.front());
+					} else {
+						json::array array;
+						for (const float number : edited) array.push_back(static_cast<double>(number));
+						item = std::move(array);
+					}
+					changed = true;
+				}
+			}
+			ImGui::PopID();
+		}
+		ImGui::TreePop();
+		return changed;
+	}
+
 	bool edit_json(const char* label, json::value& value, const context& ctx)
 	{
 		if (ctx.draw_json) {
@@ -1020,6 +1090,7 @@ namespace
 			break;
 		}
 		case widget::json: changed = edit_json(label.c_str(), value, ctx); break;
+		case widget::named: changed = edit_named(label.c_str(), value, ctx); break;
 		case widget::hidden: break;
 		}
 		if (spec.disabled) {
@@ -1073,7 +1144,7 @@ edt::schema_ui::widget_spec edt::schema_ui::describe_widget(const desc::field_sc
 	case field_kind::structure: spec.kind = nested_known ? widget::group : widget::json; break;
 	case field_kind::array: spec.kind = widget::list; break;
 	case field_kind::map: spec.kind = widget::map; break;
-	case field_kind::custom: spec.kind = widget::json; break;
+	case field_kind::custom: spec.kind = field.keyed ? widget::named : widget::json; break;
 	// Written only by saving the mesh with its binary file.
 	case field_kind::binary_ref:
 		spec.kind = widget::label;

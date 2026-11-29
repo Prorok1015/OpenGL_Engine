@@ -55,8 +55,9 @@ void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json:
 
 const json::value* rnd::material_desc::uniform(std::string_view name) const
 {
+	// A null is a parent's value taken away: no value.
 	const auto found = std::ranges::find(uniforms, name, &material_uniform::name);
-	return found == uniforms.end() ? nullptr : &found->value;
+	return found == uniforms.end() || found->value.is_null() ? nullptr : &found->value;
 }
 
 std::optional<std::vector<float>> rnd::material_desc::uniform_floats(std::string_view name) const
@@ -79,8 +80,9 @@ void rnd::material_desc::set_uniform(std::string_view name, json::value value)
 	}
 	if (found != uniforms.end()) {
 		found->value = std::move(value);
+		found->own = true;
 	} else {
-		uniforms.push_back({ std::string{ name }, std::move(value) });
+		uniforms.push_back({ std::string{ name }, std::move(value), true });
 	}
 }
 
@@ -126,28 +128,41 @@ bool rnd::material_uniforms_from_json(std::vector<material_uniform>& uniforms, c
 	if (!in.is_object()) {
 		return false;
 	}
-	std::vector<material_uniform> read = uniforms;
-	for (const auto& member : in.as_object()) {
+	// What the desc has before the read is its parent's. The values the file does not name come first, then the file's own
+	// in its order, so a save over the parent writes them as the file has them; a null that takes a parent's value away stays
+	// at its place as a null value (no value to read, written back as it was).
+	const json::object& file = in.as_object();
+	std::vector<material_uniform> read;
+	read.reserve(uniforms.size() + file.size());
+	for (const material_uniform& uniform : uniforms) {
+		if (!file.contains(uniform.name)) {
+			read.push_back({ uniform.name, uniform.value, false });
+		}
+	}
+	for (const auto& member : file) {
 		const std::string_view name(member.key().data(), member.key().size());
 		if (name.empty()) {
 			return false;
 		}
-		const auto found = std::ranges::find(read, name, &material_uniform::name);
+		const auto parent = std::ranges::find(uniforms, name, &material_uniform::name);
+		const bool inherited = parent != uniforms.end();
 		if (member.value().is_null()) {
-			if (found != read.end()) {
-				read.erase(found);
+			if (inherited) {
+				read.push_back({ std::string{ name }, json::value(), true });
 			}
 			continue;
 		}
 		if (!uniform_numbers(member.value())) {
+			const bool parent_holds = inherited && uniform_numbers(parent->value);
 			res::report_load_warning(res::diagnostic_kind::schema, std::string{ pointer } + "/" + res::json_pointer_token(name),
-				std::format("the value of '{}' is no number or array of 1 to 4 numbers: the shader's default is used", name));
+				parent_holds ? std::format("the value of '{}' is no number or array of 1 to 4 numbers: the parent's is kept", name)
+					: std::format("the value of '{}' is no number or array of 1 to 4 numbers: the shader's default is used", name));
+			if (parent_holds) {
+				read.push_back({ parent->name, parent->value, false });
+				continue;
+			}
 		}
-		if (found != read.end()) {
-			found->value = member.value();
-		} else {
-			read.push_back({ std::string{ name }, member.value() });
-		}
+		read.push_back({ std::string{ name }, member.value(), true });
 	}
 	uniforms = std::move(read);
 	return true;

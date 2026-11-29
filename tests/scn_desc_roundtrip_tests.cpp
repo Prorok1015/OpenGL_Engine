@@ -1174,9 +1174,10 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_TheShaderIsWrittenOnlyWhileSetAndAnEmptyString
 	BOOST_TEST(!slots.samplers_textures[2].is_valid());
 }
 
-// The members the file never had are neither read nor written, but a copy of the desc (a prefab layer) carries them. A
-// uniform of the same name is only a value of "uniforms" (#1461): kept and written back, it does not reach the members.
-BOOST_AUTO_TEST_CASE(MaterialDesc_AmbientAndSpecularStayOutOfTheFileButSurviveACopy)
+// The members the file never had are neither read nor written, but a copy of the desc (a prefab layer) carries them. Since
+// #1461 a value of "uniforms" named ambient or specular is a value by name like any other: kept and written back (a name the
+// shader does not declare is kept, owner's answer 2), and it does not reach the members.
+BOOST_AUTO_TEST_CASE(MaterialDesc_UniformsNamedAmbientAndSpecularAreValuesByName_AndTheMembersSurviveACopy)
 {
 	const material_io io{ *descs };
 	const scn::material_desc m = io.read(R"({"uniforms":{"ambient":[0,1,0,1],"specular":[0,0,1,1]}})");
@@ -1198,19 +1199,21 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_AmbientAndSpecularStayOutOfTheFileButSurviveAC
 	BOOST_TEST((target.uniforms == source.uniforms));
 }
 
-// #1461: a value of "uniforms" is kept as the file has it, a damaged one too (with a warning): the material compiler takes the
-// shader's default for it. A "uniforms" that is no object keeps what the material has.
-BOOST_AUTO_TEST_CASE(MaterialDesc_ADamagedValueIsKeptAsReadAndHasNoNumbers)
+// A damaged value does not take what the material has (a parent's value): it is a warning and the value stays. A damaged
+// value of a name the material has nothing for is kept as read, without numbers: the material compiler takes the shader's
+// default. A "uniforms" that is no object keeps what the material has.
+BOOST_AUTO_TEST_CASE(MaterialDesc_ADamagedValueKeepsWhatTheMaterialHas)
 {
 	scn::material_desc m;
 	m.set_uniform("albedo", json::array{ 0.5, 0.5, 0.5, 0.5 });
-	m.deserialize(*descs, json::parse(R"({"uniforms":{"albedo":[1,2],"emissive":"x","shininess":"hard"},"defines":3})").as_object());
-	BOOST_REQUIRE(m.uniform("albedo"));
-	BOOST_TEST(*m.uniform("albedo") == json::parse("[1,2]"));
-	BOOST_REQUIRE(m.uniform("emissive"));
-	BOOST_TEST(*m.uniform("emissive") == json::value("x"));
-	BOOST_TEST(!m.uniform_floats("emissive").has_value());
+	m.set_uniform("emissive", json::array{ 0, 0, 0, 1 });
+	m.deserialize(*descs, json::parse(R"({"uniforms":{"albedo":"red","emissive":[1,2,3,4,5],"shininess":"hard"},"defines":3})").as_object());
+	BOOST_REQUIRE(m.uniform_floats("albedo").has_value());
+	BOOST_TEST((*m.uniform_floats("albedo") == std::vector<float>{ 0.5f, 0.5f, 0.5f, 0.5f }));
+	BOOST_REQUIRE(m.uniform_floats("emissive").has_value());
+	BOOST_TEST((*m.uniform_floats("emissive") == std::vector<float>{ 0.f, 0.f, 0.f, 1.f }));
 	BOOST_REQUIRE(m.uniform("shininess"));
+	BOOST_TEST(*m.uniform("shininess") == json::value("hard"));
 	BOOST_TEST(!m.uniform_floats("shininess").has_value());
 	BOOST_TEST(m.defines.empty());
 

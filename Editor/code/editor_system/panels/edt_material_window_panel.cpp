@@ -12,6 +12,7 @@
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
 #include <imgui.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -93,52 +94,58 @@ void edt::material_window_panel::draw_after_fields()
 	draw_compile_errors();
 }
 
-bool edt::material_window_panel::draw_custom_field(const std::string& label, boost::json::value& value)
+edt::schema_ui::named_value_hint edt::material_window_panel::value_hint(std::string_view name) const
 {
-	static const std::string uniforms_label = [] {
-		desc::field_schema field;
-		field.key = "/uniforms";
-		return schema_ui::display_label(field);
-	}();
-	if (label == uniforms_label) {
-		return false;
+	schema_ui::named_value_hint hint;
+	if (name == "alpha_cutoff") {
+		hint.bounded = true;
+		hint.min = 0.0;
+		hint.max = 1.0;
+	} else if (name == "emissive") {
+		hint.hdr = true;
 	}
-	return data_document_panel::draw_custom_field(label, value);
+	return hint;
 }
 
-// The values as the material holds them (#1461 PR 2): an editor by the count of numbers, a colour for four. The parameters
-// the shader declares and the material does not set show their default; an edit writes the material's own value.
+// The parameters the shader declares that the material does not set (#1461 PR 2), at the shader's default: an edit writes the
+// material's own value. What the material sets is the Uniforms field above.
 void edt::material_window_panel::draw_parameters()
 {
-	ImGui::Spacing();
-	ImGui::SeparatorText("Parameters");
 	m_model.scan();
-	for (const uniform_row& row : m_model.uniform_rows()) {
-		ImGui::PushID(row.name.c_str());
-		if (row.value.empty()) {
-			ImGui::TextDisabled("%s: %s", row.name.c_str(), row.text.c_str());
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("No number or array of 1 to 4 numbers: the shader's default is used.");
-			}
-			ImGui::PopID();
+	const std::vector<uniform_row> rows = m_model.uniform_rows();
+	if (std::ranges::none_of(rows, [](const uniform_row& row) { return !row.set; })) {
+		return;
+	}
+	ImGui::Spacing();
+	ImGui::SeparatorText("Shader defaults");
+	for (const uniform_row& row : rows) {
+		if (row.set || row.value.empty()) {
 			continue;
 		}
+		ImGui::PushID(row.name.c_str());
 		std::vector<float> value = row.value;
+		const schema_ui::named_value_hint hint = value_hint(row.name);
+		const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
+		const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
 		bool changed = false;
 		switch (value.size()) {
-		case 1: changed = ImGui::DragFloat(row.name.c_str(), value.data(), 0.01f); break;
-		case 2: changed = ImGui::DragFloat2(row.name.c_str(), value.data(), 0.01f); break;
-		case 3: changed = ImGui::DragFloat3(row.name.c_str(), value.data(), 0.01f); break;
-		default: changed = ImGui::ColorEdit4(row.name.c_str(), value.data(), ImGuiColorEditFlags_Float); break;
+		case 1: changed = ImGui::DragFloat(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		case 2: changed = ImGui::DragFloat2(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		case 3: changed = ImGui::DragFloat3(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		default: {
+			ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
+			if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
+			changed = ImGui::ColorEdit4(row.name.c_str(), value.data(), flags);
+			break;
 		}
-		if (!row.set) {
-			ImGui::SameLine();
-			ImGui::TextDisabled("(default)");
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("The shader's default: an edit sets the material's own value.");
-			}
+		}
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("The shader's default: an edit sets the material's own value.");
 		}
 		if (changed) {
+			if (hint.bounded) {
+				for (float& number : value) number = std::clamp(number, low, high);
+			}
 			m_model.set_uniform(row.name, value);
 		}
 		ImGui::PopID();

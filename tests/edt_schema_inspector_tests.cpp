@@ -697,9 +697,9 @@ BOOST_AUTO_TEST_CASE(MaterialInspectorFieldsComeFromTheSchema)
 	BOOST_CHECK(spec_of(*schema, "shader").kind == ui::widget::asset);	// a desc reference (#1200)
 	BOOST_CHECK(spec_of(*schema, "defines").kind == ui::widget::list);
 	BOOST_CHECK(spec_of(*schema, "samplers_textures").kind == ui::widget::json);
-	// #1461: the values by name are one custom field, shown as JSON; the rows by the shader's declaration are the material
-	// window's, not the schema's
-	BOOST_CHECK(spec_of(*schema, "uniforms").kind == ui::widget::json);
+	// #1461: the values by name are one keyed custom field: a row per name, an editor by the count of numbers (the same
+	// widget in the inspector and the material window); the labels by the shader's declaration are not the schema's
+	BOOST_CHECK(spec_of(*schema, "uniforms").kind == ui::widget::named);
 	BOOST_CHECK(schema->find_field("/uniforms/shininess") == nullptr);
 	BOOST_CHECK(schema->find_field("/uniforms/albedo") == nullptr);
 
@@ -716,12 +716,50 @@ BOOST_AUTO_TEST_CASE(MaterialInspectorFieldsComeFromTheSchema)
 	json::value value = shown;
 	BOOST_REQUIRE(desc::json_pointer_set(value, "/uniforms", json::parse(R"({"shininess":32,"albedo":[1,1,1,1],"ambient":[0,1,0,1]})")));
 	const drawn_list drawn = draw_twice(imgui, *schema, descs->schemas(), value);
-	BOOST_CHECK(widget_at(drawn, "/uniforms") == ui::widget::json);	// one row for the whole object
+	BOOST_CHECK(widget_at(drawn, "/uniforms") == ui::widget::named);	// the field's own widget draws each name
 	BOOST_CHECK(!was_drawn(drawn, "/uniforms/shininess"));
 	BOOST_CHECK(!was_drawn(drawn, "/uniforms/albedo"));
 	BOOST_CHECK(widget_at(drawn, "/queue") == ui::widget::combo);
 	BOOST_CHECK(widget_at(drawn, "/shader") == ui::widget::asset);
 	BOOST_CHECK(!was_drawn(drawn, "/uniforms/ambient"));
+}
+
+// #1461 review: an instance edits one value by name. Dragging albedo writes one record at /uniforms/albedo, so the
+// instance keeps following its parent's other values; a value set back to the parent's, an integer as its double
+// included, is inherited again and leaves no record.
+BOOST_AUTO_TEST_CASE(ApplyEdit_AMaterialValueIsOneRecordByName)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::material_desc::__type);
+	BOOST_REQUIRE(schema);
+	const auto& registry = descs->schemas();
+	const json::object parent = parse(R"({ "uniforms": { "albedo": [1, 1, 1, 1], "shininess": 8, "emissive": [0, 0, 0, 1] } })");
+	json::object overrides;
+	const json::value base = ui::compose(*schema, registry, { &parent }, false);
+
+	json::value before = ui::compose(*schema, registry, { &parent, &overrides });
+	json::value after = before;
+	desc::json_pointer_set(after, "/uniforms/albedo", json::parse("[0.5, 1.0, 1.0, 1.0]"));
+	BOOST_CHECK_EQUAL(ui::apply_edit(overrides, *schema, registry, base, before, after), 1u);
+	BOOST_REQUIRE(overrides.if_contains("uniforms"));
+	const json::object& own = overrides.at("uniforms").as_object();
+	BOOST_CHECK_EQUAL(own.size(), 1u);
+	BOOST_REQUIRE(own.if_contains("albedo"));
+	BOOST_TEST(own.at("albedo").as_array().at(0).to_number<double>() == 0.5);
+	BOOST_CHECK_EQUAL(overrides.size(), 1u);
+
+	// the editor writes doubles: 8.0 over the parent's integer 8 is no change
+	before = ui::compose(*schema, registry, { &parent, &overrides });
+	after = before;
+	desc::json_pointer_set(after, "/uniforms/shininess", json::value(8.0));
+	BOOST_CHECK_EQUAL(ui::apply_edit(overrides, *schema, registry, base, before, after), 0u);
+	BOOST_CHECK(!overrides.at("uniforms").as_object().contains("shininess"));
+
+	// albedo back to the parent's (as doubles) is inherited again
+	before = ui::compose(*schema, registry, { &parent, &overrides });
+	after = before;
+	desc::json_pointer_set(after, "/uniforms/albedo", json::parse("[1.0, 1.0, 1.0, 1.0]"));
+	ui::apply_edit(overrides, *schema, registry, base, before, after);
+	BOOST_CHECK(overrides.empty());
 }
 
 // ---------------------------------------------------------------- the skybox (#131-d)

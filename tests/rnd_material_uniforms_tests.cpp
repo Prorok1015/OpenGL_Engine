@@ -5,7 +5,9 @@
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/shader/rnd_material_params.h>
+#include <snk/desc/desc_json_ops.h>
 #include <snk/resource/res_diagnostics.h>
+#include <snk/scene/level/scn_prefab_desc.h>
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -96,7 +98,8 @@ BOOST_AUTO_TEST_CASE(AMaterialSavesItsUniformsToTheBytesOfItsFile)
 }
 
 // A child reads its values over its parent's, by name, as a map field does: a value replaces, a new name comes after the
-// parent's, a null takes the parent's away.
+// parent's, a null takes the parent's away. The parent's values the file does not name come first, then the file's own in
+// its order; the null stays at its place as a value that is not there.
 BOOST_AUTO_TEST_CASE(AChildReadsItsUniformsOverItsParentsByName)
 {
 	const res::tag parent = put("parent.desc",
@@ -105,9 +108,81 @@ BOOST_AUTO_TEST_CASE(AChildReadsItsUniformsOverItsParentsByName)
 		+ std::string(parent.view()) + R"(","uniforms":{"emissive":[1,0,0,1],"glow":2,"shininess":null}})");
 	const auto material = load<rnd::material_desc>(child);
 	BOOST_REQUIRE(material);
-	BOOST_TEST((names_of(*material) == std::vector<std::string>{ "albedo", "emissive", "glow" }));
+	BOOST_TEST((names_of(*material) == std::vector<std::string>{ "albedo", "emissive", "glow", "shininess" }));
 	BOOST_TEST((*material->uniform_floats("emissive") == std::vector<float>{ 1.f, 0.f, 0.f, 1.f }));
 	BOOST_TEST(material->uniform("shininess") == nullptr);
+	BOOST_TEST(!material->uniform_floats("shininess"));
+}
+
+// #1461 review: a child over its parent saves to the bytes of its file - its own values in its order (not the parent's),
+// the null that takes the parent's value away, an integer as an integer; the parent's values it does not change stay out.
+BOOST_AUTO_TEST_CASE(AChildSavesItsOwnUniformsInItsOrder_WithItsNull)
+{
+	const res::tag parent = put("base.desc",
+		R"({"__type":"material_desc","__version":3,"uniforms":{"albedo":[1,1,1,1],"emissive":[0,0,0,0],"shininess":8}})");
+	const std::string text = std::string(
+		"{\n"
+		"    \"__type\" : \"material_desc\",\n"
+		"    \"__version\" : 3,\n"
+		"    \"__parent\" : \"") + std::string(parent.view()) + "\",\n"
+		"    \"uniforms\" : {\n"
+		"        \"glow\" : 2,\n"
+		"        \"emissive\" : [1, 0, 0, 1],\n"
+		"        \"shininess\" : null\n"
+		"    }\n"
+		"}\n";
+	const res::tag tag = put("derived.desc", text);
+	const auto material = load<rnd::material_desc>(tag);
+	BOOST_REQUIRE(material);
+	BOOST_TEST((names_of(*material) == std::vector<std::string>{ "albedo", "glow", "emissive", "shininess" }));
+	BOOST_TEST(material->uniform("glow")->is_int64());
+
+	const std::vector<std::byte> saved = adapter.serialize(tag, material);
+	BOOST_CHECK_MESSAGE(saved == test_util::to_bytes(text), "the child did not save to its own bytes: "
+		+ std::string(reinterpret_cast<const char*>(saved.data()), saved.size()));
+}
+
+// A value the parent has for a name the shader does not declare is the parent's to answer for: the child is told only of
+// its own.
+BOOST_AUTO_TEST_CASE(TheProblemsOfAChild_NameOnlyItsOwnUndeclaredValues)
+{
+	const res::tag parent = put("other_shader.desc",
+		R"({"__type":"material_desc","__version":3,"uniforms":{"glow":1,"albedo":[1,1,1,1]}})");
+	const auto material = load<rnd::material_desc>(put("on_phong.desc", std::string(R"({"__type":"material_desc","__version":3,"__parent":")")
+		+ std::string(parent.view()) + R"(","uniforms":{"tint":[1,0,0,1]}})"));
+	BOOST_REQUIRE(material);
+	const std::vector<std::string> problems = rnd::material_param_problems(*material, rnd::material_block{});
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].find("'tint' is not a parameter") != std::string::npos);
+
+	// A value the child sets itself is its own, even under a name its parent had.
+	rnd::material_desc changed;
+	changed.uniforms = material->uniforms;
+	changed.set_uniform("glow", json::value(2));
+	BOOST_TEST(rnd::material_param_problems(changed, rnd::material_block{}).size() == 2u);
+}
+
+// An override record written before #1461 (a leaf of the old schema, /uniforms/emissive) still applies to a material whose
+// base has no values at all: the prefab composes the base's data, sets the record's pointer (the object is created on the
+// way) and reads the material from it, as compose_json does.
+BOOST_AUTO_TEST_CASE(AnOldRecordBelowUniforms_AppliesToABaseWithoutValues)
+{
+	const desc::type_schema* schema = descs->find_schema("material_desc");
+	BOOST_REQUIRE(schema);
+	BOOST_TEST(scn::override_names_a_field(*schema, "/uniforms/emissive"));
+
+	rnd::material_desc base;
+	json::object written;
+	base.serialize(written);
+	BOOST_REQUIRE(!written.contains("uniforms"));
+	json::value composed(std::move(written));
+	BOOST_REQUIRE(desc::json_pointer_set(composed, "/uniforms/emissive", json::value(json::array{ 1, 0.5, 0, 1 })));
+
+	rnd::material_desc material;
+	material.deserialize(*descs, composed.as_object());
+	BOOST_REQUIRE(material.uniform_floats("emissive"));
+	BOOST_TEST((*material.uniform_floats("emissive") == std::vector<float>{ 1.f, 0.5f, 0.f, 1.f }));
+	BOOST_TEST((names_of(material) == std::vector<std::string>{ "emissive" }));
 }
 
 // A value that is no number or array of 1 to 4 numbers is kept, as the file has it, with a warning at its pointer.
