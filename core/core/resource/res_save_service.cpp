@@ -3,6 +3,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_beneath.h>
 #include <snk/resource/res_path_sanitize.h>
+#include <snk/resource/res_save_envelope.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
 #include <cctype>
@@ -30,6 +31,7 @@ namespace {
 	using state_t = res::save_service::shared_state;
 
 	constexpr std::string_view k_saves_folder = "saves";
+	constexpr std::string_view k_save_extension = ".sav";
 	constexpr std::string_view k_reserved_suffixes[] = { ".bak", ".tmp", ".corrupt" };
 	constexpr std::size_t k_max_listed_in_a_folder = 4096;
 
@@ -94,10 +96,15 @@ namespace {
 		return true;
 	}
 
-	std::string temp_leaf_of(const fs::path& leaf)
+	std::string random_hex()
 	{
 		thread_local std::mt19937_64 random{ std::random_device{}() };
-		return std::format(".{}.{:016x}.tmp", fs_paths::utf8_of(leaf), random());
+		return std::format("{:016x}", random());
+	}
+
+	std::string temp_leaf_of(const fs::path& leaf)
+	{
+		return std::format(".{}.{}.tmp", fs_paths::utf8_of(leaf), random_hex());
 	}
 
 	// What a temp file of the service is called: .<name>.<16 hex digits>.tmp
@@ -107,6 +114,28 @@ namespace {
 		if (name.size() <= k_tail + 1 || name.front() != '.' || !name.ends_with(".tmp")) return false;
 		const std::string_view digits = name.substr(name.size() - 4 - 16, 16);
 		return name[name.size() - k_tail] == '.' && std::ranges::all_of(digits, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+	}
+
+	// What one file of a slot turned out to be.
+	struct examined {
+		enum class state { missing, good, bad, unsupported, unreadable } what = state::missing;
+		std::vector<std::byte> payload;
+		std::uint32_t format_version = 0;
+		std::string why;
+	};
+
+	std::string envelope_problem(res::envelope_status status)
+	{
+		switch (status) {
+		case res::envelope_status::ok: return {};
+		case res::envelope_status::too_short: return "too short to hold the header of a save";
+		case res::envelope_status::bad_magic: return "not a save file (the magic is wrong)";
+		case res::envelope_status::unsupported_version: return "written by a newer build";
+		case res::envelope_status::bad_size: return "the size in the header is not the size of the file";
+		case res::envelope_status::bad_hash: return "the SHA-256 is not that of the content";
+		case res::envelope_status::bad_version: return "the version of the envelope is 0";
+		}
+		return "damaged";
 	}
 
 	// Takes its share of the queue on construction and gives it back once: when its write is done, or when the task is
@@ -188,7 +217,13 @@ void res::save_service::set_write_hook_for_tests(platform::beneath::write_hook h
 	m_write_hook = std::move(hook);
 }
 
-ds::task_handle<res::save_result> res::save_service::write(std::string_view slot_view, std::vector<std::byte> bytes, save_options options)
+ds::task_handle<res::save_result> res::save_service::write(std::string_view slot, std::vector<std::byte> bytes, save_options options)
+{
+	return enqueue_write(slot, std::move(bytes), std::nullopt, std::move(options));
+}
+
+ds::task_handle<res::save_result> res::save_service::enqueue_write(std::string_view slot_view, std::vector<std::byte> bytes,
+	std::optional<std::uint32_t> seal_with, save_options options)
 {
 	std::string slot{ slot_view };
 	const ds::task_desc desc{ .name = std::format("save {}", slot), .category = "save" };
@@ -199,8 +234,10 @@ ds::task_handle<res::save_result> res::save_service::write(std::string_view slot
 	if (std::string problem = slot_problem(slot); !problem.empty()) {
 		return answer(failure(save_status::refused, std::format("'{}' is not a name of a save: {}", slot, problem)));
 	}
-	if (bytes.size() > k_max_bytes) {
-		return answer(failure(save_status::too_large, std::format("{} bytes, the limit is {}", bytes.size(), k_max_bytes)));
+	// What goes to disk: the game's bytes and, sealed, the header before them.
+	const std::uint64_t to_write = bytes.size() + (seal_with ? k_save_header_bytes : 0);
+	if (to_write > k_max_bytes) {
+		return answer(failure(save_status::too_large, std::format("{} bytes, the limit is {}", to_write, k_max_bytes)));
 	}
 	const std::vector<fs::path> roots = m_resources.mount_roots(tag::user);
 	if (roots.empty()) {
@@ -220,9 +257,9 @@ ds::task_handle<res::save_result> res::save_service::write(std::string_view slot
 		std::lock_guard lock{ m_state->mutex };
 		queued_before = m_state->queued_bytes;
 		queue_limit = m_state->queue_limit;
-		busy = queued_before + bytes.size() > m_state->queue_limit;
+		busy = queued_before + to_write > m_state->queue_limit;
 		if (!busy) {
-			m_state->queued_bytes += bytes.size();
+			m_state->queued_bytes += to_write;
 			shared_state::slot_state& state = m_state->slots[key];
 			ticket = ++state.issued;
 			++state.pending;
@@ -234,14 +271,220 @@ ds::task_handle<res::save_result> res::save_service::write(std::string_view slot
 	auto holder = std::make_shared<ticket_holder>();
 	holder->state = m_state;
 	holder->key = key;
-	holder->bytes = bytes.size();
+	holder->bytes = to_write;
 	auto data = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
 	return m_tasks.run(ds::lane::io, desc, m_life,
-		[this, root, slot = std::move(slot), key = std::move(key), ticket, data, options = std::move(options), holder](ds::task_context&) {
-			save_result result = write_now(root, slot, key, ticket, *data, options);
+		[this, root, slot = std::move(slot), key = std::move(key), ticket, data, seal_with, options = std::move(options), holder](ds::task_context&) {
+			save_result result;
+			try {
+				std::vector<std::byte> sealed;
+				std::span<const std::byte> to_disk = *data;
+				if (seal_with) {
+					sealed = seal_save(*data, *seal_with);
+					to_disk = sealed;
+				}
+				result = write_now(root, slot, key, ticket, to_disk, options);
+			} catch (const std::exception& problem) {
+				egLOG_WARN("save", "'{}' not saved: {}", slot, problem.what());
+				result = failure(save_status::io_error, std::format("not made ready to be written: {}", problem.what()));
+			} catch (...) {
+				result = failure(save_status::io_error, "not made ready to be written");
+			}
 			holder->release();
 			return result;
 		});
+}
+
+ds::task_handle<res::save_result> res::save_service::write_enveloped(std::string_view slot, std::span<const std::byte> game_bytes,
+	std::uint32_t format_version)
+{
+	save_options options;
+	options.is_valid = [](std::span<const std::byte> file) { return open_save(file).status == envelope_status::ok; };
+	// An older build must not overwrite a save a newer one wrote: its file is left as it is.
+	options.keep_untouched = [](std::span<const std::byte> file) { return open_save(file).status == envelope_status::unsupported_version; };
+	// The envelope is made on the io lane, after the checks of the write: only the game's bytes are copied here.
+	return enqueue_write(slot, std::vector<std::byte>(game_bytes.begin(), game_bytes.end()), format_version, std::move(options));
+}
+
+ds::task_handle<res::load_result> res::save_service::read(std::string_view slot_view)
+{
+	std::string slot{ slot_view };
+	const ds::task_desc desc{ .name = std::format("load {}", slot), .category = "save" };
+	const auto answer = [&](load_result result) {
+		return m_tasks.run(ds::lane::io, desc, m_life, [result = std::move(result)](ds::task_context&) { return result; });
+	};
+	const auto refused = [](std::string why) {
+		load_result result;
+		result.status = load_status::refused;
+		result.error = std::move(why);
+		return result;
+	};
+	if (std::string problem = slot_problem(slot); !problem.empty()) {
+		return answer(refused(std::format("'{}' is not a name of a save: {}", slot, problem)));
+	}
+	const std::vector<fs::path> roots = m_resources.mount_roots(tag::user);
+	if (roots.empty()) return answer(refused("user:// is not mounted"));
+	return m_tasks.run(ds::lane::io, desc, m_life, [this, root = roots.back(), slot = std::move(slot)](ds::task_context&) {
+		return read_now(root, slot);
+	});
+}
+
+res::load_result res::save_service::read_now(const fs::path& root, const std::string& slot)
+{
+	std::lock_guard io{ m_io_mutex };
+	load_result result;
+	try {
+		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
+		const fs::path folder = relative.parent_path();
+		const fs::path leaf = relative.filename();
+		fs::path backup_leaf = leaf;
+		backup_leaf += ".bak";
+		platform::beneath::pinned_root pinned{ root };
+
+		const auto examine = [&](const fs::path& name) {
+			examined out;
+			std::vector<std::byte> file;
+			platform::beneath::read_request request;
+			request.root = root;
+			request.folder = folder;
+			request.leaf = name;
+			request.max_bytes = k_max_bytes;
+			const platform::beneath::read_result found = platform::beneath::read_beneath(request, file);
+			switch (found.status) {
+			case platform::beneath::read_status::missing:
+				break;
+			case platform::beneath::read_status::too_large:
+				out.what = examined::state::bad;
+				out.why = std::format("over {} bytes", k_max_bytes);
+				break;
+			case platform::beneath::read_status::not_regular:
+			case platform::beneath::read_status::failed:
+				out.what = examined::state::unreadable;
+				out.why = found.error.empty() ? std::string{ "not a regular file" } : found.error;
+				break;
+			case platform::beneath::read_status::ok: {
+				const opened_save opened = open_save(file);
+				if (opened.status == envelope_status::ok) {
+					out.what = examined::state::good;
+					out.format_version = opened.format_version;
+					out.payload.assign(opened.bytes.begin(), opened.bytes.end());
+				} else if (opened.status == envelope_status::unsupported_version) {
+					out.what = examined::state::unsupported;
+					out.why = envelope_problem(opened.status);
+				} else {
+					out.what = examined::state::bad;
+					out.why = envelope_problem(opened.status);
+				}
+				break;
+			}
+			}
+			return out;
+		};
+		// The damaged file stays on disk under another name. The one set aside before is parked, not deleted, until the new
+		// one is in place: a failed move gives it back.
+		const auto set_aside = [&](const fs::path& name) {
+			fs::path moved = name;
+			moved += ".corrupt";
+			platform::beneath::read_request exists;
+			exists.root = root;
+			exists.folder = folder;
+			exists.leaf = moved;
+			exists.max_bytes = k_max_bytes;
+			exists.stamp_only = true;
+			std::vector<std::byte> none;
+			const platform::beneath::read_status before = platform::beneath::read_beneath(exists, none).status;
+			// A file over the limit is a file all the same: it is replaced like any other.
+			const bool nothing_there = before == platform::beneath::read_status::missing;
+			if (!nothing_there && before != platform::beneath::read_status::ok && before != platform::beneath::read_status::too_large) {
+				egLOG_WARN("save", "'{}': '{}' stays where it is: what is at '{}' is not a file to replace", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
+				return;
+			}
+			const auto move = [&](const fs::path& from, const fs::path& to) {
+				platform::beneath::rename_request request;
+				request.from_folder = folder;
+				request.from_leaf = from;
+				request.to_folder = folder;
+				request.to_leaf = to;
+				return platform::beneath::rename_beneath(pinned, request);
+			};
+			fs::path parked = moved;
+			parked += std::format(".{}.old", random_hex());
+			const bool had_one_before = !nothing_there;
+			if (had_one_before) {
+				if (std::string error = move(moved, parked); !error.empty()) {
+					egLOG_WARN("save", "'{}': the file set aside before could not be parked, '{}' stays: {}", slot, fs_paths::utf8_of(name), error);
+					return;
+				}
+			}
+			if (std::string error = move(name, moved); !error.empty()) {
+				egLOG_WARN("save", "'{}': '{}' could not be set aside: {}", slot, fs_paths::utf8_of(name), error);
+				if (had_one_before) {
+					if (std::string back = move(parked, moved); !back.empty()) {
+						egLOG_WARN("save", "'{}': the file set aside before stays as '{}': {}", slot, fs_paths::utf8_of(parked), back);
+					}
+				}
+				return;
+			}
+			if (had_one_before) {
+				if (std::string error = platform::beneath::remove_beneath(pinned, folder, parked, true); !error.empty()) {
+					egLOG_WARN("save", "'{}': the file set aside before stays as '{}': {}", slot, fs_paths::utf8_of(parked), error);
+				}
+			}
+			egLOG_WARN("save", "'{}': '{}' is damaged, set aside as '{}'", slot, fs_paths::utf8_of(name), fs_paths::utf8_of(moved));
+			++result.set_aside;
+		};
+
+		examined target = examine(leaf);
+		if (target.what == examined::state::good) {
+			result.status = load_status::ok;
+			result.bytes = std::move(target.payload);
+			result.format_version = target.format_version;
+			return result;
+		}
+		// A save of a newer build is not replaced by what an older one can read: its backup is not looked at.
+		if (target.what == examined::state::unsupported) {
+			result.status = load_status::unsupported_version;
+			result.error = std::format("the slot's file is {}", target.why);
+			return result;
+		}
+		examined backup = examine(backup_leaf);
+		if (backup.what == examined::state::good) {
+			if (target.what == examined::state::bad) set_aside(leaf);
+			result.status = load_status::ok_from_backup;
+			result.used_backup = true;
+			result.bytes = std::move(backup.payload);
+			result.format_version = backup.format_version;
+			result.error = target.what == examined::state::missing ? std::string{ "the slot's file is missing" }
+				: std::format("the slot's file is {}", target.why);
+			egLOG_WARN("save", "'{}': read from its backup, {}", slot, result.error);
+			return result;
+		}
+
+		if (target.what == examined::state::bad) set_aside(leaf);
+		if (backup.what == examined::state::bad) set_aside(backup_leaf);
+		const bool any_bad = target.what == examined::state::bad || backup.what == examined::state::bad;
+		const bool any_unreadable = target.what == examined::state::unreadable || backup.what == examined::state::unreadable;
+		if (backup.what == examined::state::unsupported) {
+			result.status = load_status::unsupported_version;
+			result.error = std::format("the backup is {}", backup.why);
+		} else if (any_bad) {
+			result.status = load_status::corrupt;
+			result.error = std::format("no whole file: the slot's file is {}, its backup is {}",
+				target.what == examined::state::missing ? std::string{ "missing" } : target.why,
+				backup.what == examined::state::missing ? std::string{ "missing" } : backup.why);
+		} else if (any_unreadable) {
+			result.status = load_status::io_error;
+			result.error = target.what == examined::state::unreadable ? target.why : backup.why;
+		} else {
+			result.status = load_status::missing;
+		}
+		return result;
+	} catch (const std::exception& problem) {
+		egLOG_WARN("save", "'{}' not read: {}", slot, problem.what());
+		result.status = load_status::io_error;
+		result.error = problem.what();
+		return result;
+	}
 }
 
 void res::save_service::sweep_stale_temp_files(platform::beneath::pinned_root& pinned, const fs::path& folder)
@@ -274,7 +517,7 @@ res::save_result res::save_service::write_now(const fs::path& root, const std::s
 		if (m_stage_hook) m_stage_hook(at);
 	};
 	try {
-		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}", k_saves_folder, slot));
+		const fs::path relative = fs_paths::path_from_utf8(std::format("{}/{}{}", k_saves_folder, slot, k_save_extension));
 		const fs::path folder = relative.parent_path();
 		const fs::path leaf = relative.filename();
 		platform::beneath::pinned_root pinned{ root };
@@ -309,6 +552,18 @@ res::save_result res::save_service::write_now(const fs::path& root, const std::s
 		bool keep_as_backup = false;
 		switch (found.status) {
 		case platform::beneath::read_status::ok:
+			if (options.keep_untouched) {
+				bool untouched = false;
+				try {
+					untouched = options.keep_untouched(current);
+				} catch (...) {
+					untouched = false;
+				}
+				if (untouched) {
+					egLOG_WARN("save", "'{}' not saved: the file at the slot must stay as it is (a save of a newer build?)", slot);
+					return failure(save_status::refused, "the file at the slot must stay as it is (a save of a newer build?)");
+				}
+			}
 			keep_as_backup = !current.empty();
 			if (keep_as_backup && options.is_valid) {
 				try {
