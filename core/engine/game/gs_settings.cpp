@@ -29,6 +29,7 @@ namespace {
 	struct rules {
 		double min = 0.0;
 		double max = 0.0;
+		double step = 0.0;
 		std::vector<std::string> options;
 
 		bool has_range() const { return max > min; }
@@ -152,8 +153,18 @@ struct gs::game_settings::impl {
 		if (!std::isfinite(meta.min) || !std::isfinite(meta.max) || !std::isfinite(meta.step) || meta.step < 0.0) {
 			return refuse("the range and the step must be finite numbers, the step not negative");
 		}
+		if (meta.flags != 0 || std::ranges::any_of(meta.reserved, [](std::uint64_t word) { return word != 0; })) {
+			return refuse("the flags and the reserved words of the meta must be zero");
+		}
+		if (kind == 2) {
+			const double limit = std::numeric_limits<float>::max();
+			if (meta.min < -limit || meta.max > limit || meta.min > limit || meta.max < -limit) {
+				return refuse("the range of a float setting must be inside the float range");
+			}
+		}
 		out.min = meta.min;
 		out.max = meta.max;
+		out.step = meta.step;
 		if (kind == 1 && out.has_range()) {
 			const bool whole = out.min == std::floor(out.min) && out.max == std::floor(out.max);
 			const bool inside = out.min >= std::numeric_limits<int>::min() && out.max <= std::numeric_limits<int>::max();
@@ -183,7 +194,7 @@ struct gs::game_settings::impl {
 	// The declaration of a name that is already a setting: the first one stays; a different default or meta is logged.
 	void note_redeclaration(const entry& first, const std::string& default_text, const rules& wanted, const setting_meta& meta) const
 	{
-		const bool same = first.declared_default == default_text && first.accepts.min == wanted.min && first.accepts.max == wanted.max
+		const bool same = first.declared_default == default_text && first.accepts.min == wanted.min && first.accepts.max == wanted.max && first.accepts.step == wanted.step
 			&& first.accepts.options == wanted.options && first.label == (meta.label ? meta.label : "")
 			&& first.description == (meta.description ? meta.description : "") && first.category == (meta.category ? meta.category : "");
 		if (!same) {
@@ -305,17 +316,34 @@ namespace {
 	std::string full_name(const std::string& name) { return std::string{ k_prefix } + name; }
 }
 
+namespace {
+	// The entry a handle of `kind` names; null (logged) for an id that is not a setting here or is another kind.
+	template<class Entry>
+	Entry* checked(Entry* found, std::uint32_t id, std::size_t kind, const char* what)
+	{
+		if (!found) {
+			egLOG_WARN("config", "{}: {} is not a setting of this module", what, id);
+			return nullptr;
+		}
+		if (found->var.index() != kind) {
+			egLOG_WARN("config", "{}: '{}' is another kind of setting", what, found->name);
+			return nullptr;
+		}
+		return found;
+	}
+}
+
 bool gs::game_settings::set(setting_bool setting, bool value)
 {
-	impl::entry* found = m_impl->find(setting.id);
-	if (!found || found->var.index() != 0) return false;
+	impl::entry* found = checked(m_impl->find(setting.id), setting.id, 0, "set(bool)");
+	if (!found) return false;
 	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text_of(value));
 }
 
 bool gs::game_settings::set(setting_int setting, int value)
 {
-	impl::entry* found = m_impl->find(setting.id);
-	if (!found || found->var.index() != 1) return false;
+	impl::entry* found = checked(m_impl->find(setting.id), setting.id, 1, "set(int)");
+	if (!found) return false;
 	std::string problem;
 	fit(value, found->accepts, problem);
 	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text_of(value));
@@ -323,20 +351,25 @@ bool gs::game_settings::set(setting_int setting, int value)
 
 bool gs::game_settings::set(setting_float setting, float value)
 {
-	impl::entry* found = m_impl->find(setting.id);
-	if (!found || found->var.index() != 2) return false;
+	impl::entry* found = checked(m_impl->find(setting.id), setting.id, 2, "set(float)");
+	if (!found) return false;
 	std::string problem;
 	if (!fit(value, found->accepts, problem)) {
 		egLOG_WARN("config", "setting '{}': {}", found->name, problem);
 		return false;
 	}
-	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text_of(value));
+	const std::string text = text_of(value);
+	if (!cfg::parse_float(text)) {
+		egLOG_WARN("config", "setting '{}': {} cannot be read back as a float", found->name, text);
+		return false;
+	}
+	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text);
 }
 
 bool gs::game_settings::set(setting_text setting, std::string_view value)
 {
-	impl::entry* found = m_impl->find(setting.id);
-	if (!found || found->var.index() != 3) return false;
+	impl::entry* found = checked(m_impl->find(setting.id), setting.id, 3, "set(text)");
+	if (!found) return false;
 	std::string text{ value };
 	std::string problem;
 	if (!fit(text, found->accepts, problem)) {
@@ -349,7 +382,10 @@ bool gs::game_settings::set(setting_text setting, std::string_view value)
 bool gs::game_settings::reset(std::uint32_t id)
 {
 	impl::entry* found = m_impl->find(id);
-	if (!found) return false;
+	if (!found) {
+		egLOG_WARN("config", "reset: {} is not a setting of this module", id);
+		return false;
+	}
 	cfg::clear_layer_value(cfg::value_layer::user, full_name(found->name));
 	return true;
 }

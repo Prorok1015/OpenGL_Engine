@@ -3,6 +3,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_settings.h>
 #include <filesystem>
+#include <format>
 #include <limits>
 #include <memory>
 #include <string>
@@ -209,10 +210,80 @@ BOOST_AUTO_TEST_CASE(CopyTextTellsTheLengthWithoutABuffer_AndTheCommandLinePinIs
 	BOOST_TEST(!settings.pinned_by_command_line(free_name.id));
 }
 
-BOOST_AUTO_TEST_CASE(AHandleThatWasNotDeclared_ReadsAsTheDefaultOfItsType)
+BOOST_AUTO_TEST_CASE(AHandleThatWasNotDeclared_IsNotValid_AndReadsAsZeroWithoutAsserts)
 {
 	const gs::setting_int none;
 	BOOST_TEST(!none.valid());
+#ifdef NDEBUG
+	BOOST_TEST(none.get() == 0);
+#endif
+}
+
+BOOST_AUTO_TEST_CASE(ReservedWordsAndFlagsOfTheMetaMustBeZero)
+{
+	gs::game_settings settings;
+	gs::setting_meta word;
+	word.reserved[2] = 1;
+	BOOST_TEST(!settings.declare_int("reserved_word", 1, word).valid());
+	gs::setting_meta flag;
+	flag.flags = 4;
+	BOOST_TEST(!settings.declare_bool("reserved_flag", true, flag).valid());
+	BOOST_TEST(settings.declare_bool("reserved_ok", true).valid());
+}
+
+BOOST_AUTO_TEST_CASE(AFloatRangeBeyondTheFloatsIsRefused)
+{
+	gs::game_settings settings;
+	gs::setting_meta wide;
+	wide.min = -1.0e300;
+	wide.max = 1.0e300;
+	BOOST_TEST(!settings.declare_float("float_wide", 0.0f, wide).valid());
+	gs::setting_meta edge;
+	edge.min = -static_cast<double>(std::numeric_limits<float>::max());
+	edge.max = static_cast<double>(std::numeric_limits<float>::max());
+	BOOST_TEST(settings.declare_float("float_edge", 0.0f, edge).valid());
+}
+
+BOOST_AUTO_TEST_CASE(ASubnormalFloat_ThatTheVariableCannotReadBack_IsNotStored)
+{
+	gs::game_settings settings;
+	const gs::setting_float tiny = settings.declare_float("subnormal", 1.0f);
+	const float subnormal = std::numeric_limits<float>::denorm_min();
+	const bool stored = settings.set(tiny, subnormal);
+	BOOST_TEST(stored == cfg::layer_value(cfg::value_layer::user, "game/subnormal").has_value());
+	if (stored) BOOST_TEST(tiny.get() == subnormal);
+	else BOOST_TEST(tiny.get() == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TooManySettingsAreRefused)
+{
+	gs::game_settings settings;
+	for (std::size_t i = 0; i < gs::game_settings::k_max_settings; ++i) {
+		BOOST_REQUIRE(settings.declare_int(std::format("many/s{}", i), 0).valid());
+	}
+	BOOST_TEST(!settings.declare_int("many/one_more", 0).valid());
+	BOOST_TEST(settings.declare_int("many/s0", 0).valid());
+}
+
+BOOST_AUTO_TEST_CASE(TheMainThreadTheHostBoundIsTheOneThatMayDeclare)
+{
+	cfg::bind_main_thread();
+	gs::game_settings settings;
+	BOOST_TEST(settings.declare_int("bound_thread", 1).valid());
+	char buffer[4] = {};
+	BOOST_TEST(settings.copy_text(gs::setting_text{}, buffer, sizeof(buffer)) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ADifferentStepIsAnotherDeclaration_TheFirstStays)
+{
+	gs::game_settings settings;
+	gs::setting_meta first;
+	first.step = 1.0;
+	gs::setting_meta second;
+	second.step = 5.0;
+	const gs::setting_int a = settings.declare_int("stepped", 1, first);
+	const gs::setting_int b = settings.declare_int("stepped", 1, second);
+	BOOST_TEST(a.id == b.id);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

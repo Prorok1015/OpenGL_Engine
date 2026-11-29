@@ -116,7 +116,8 @@ namespace cfg {
 	// once. Called after the modules are loaded.
 	SNK_API std::vector<std::string> unused_layer_names();
 	SNK_API void warn_unused_layers();
-	// Forgets the unused-name warnings already given: a module loaded again gets them again.
+	// Forgets the warnings already given once (the unused names, the texts a variable did not take): a module loaded again
+	// gets them again.
 	SNK_API void reset_unused_warnings();
 	// Asserts the caller is on the main thread the host bound (nothing is checked before one is).
 	SNK_API void assert_main_thread();

@@ -844,7 +844,7 @@ void cfg::reapply_layers(std::string_view name)
 void cfg::reset_unused_warnings()
 {
 	auto& manager = cfg::config_manager::instance();
-	std::erase_if(manager.warned, [](const std::string& key) { return key.starts_with("unused\n"); });
+	manager.warned.clear();
 }
 
 void cfg::assert_main_thread()

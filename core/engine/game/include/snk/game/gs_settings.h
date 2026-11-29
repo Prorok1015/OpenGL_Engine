@@ -32,10 +32,12 @@ namespace gs {
 		// The choices of a text setting: set() takes only one of them. Null or 0: any text.
 		const char* const* options = nullptr;
 		std::uint32_t option_count = 0;
+		// Must be zero (for later): a declaration with a bit set is refused.
+		std::uint32_t flags = 0;
 		// A line under the caption, and the group the setting is shown in (audio, video, controls...); null: none.
 		const char* description = nullptr;
 		const char* category = nullptr;
-		// Zero: for later.
+		// Must be zero (for later): a declaration with a word set is refused.
 		std::uint64_t reserved[4] = {};
 	};
 
@@ -45,6 +47,7 @@ namespace gs {
 		std::uint32_t id = 0;
 		const bool* value = nullptr;
 		bool valid() const noexcept { return id != 0 && value != nullptr; }
+		// With asserts on, get() of a handle that was not declared aborts; without them (NDEBUG) it returns the type's zero.
 		bool get() const noexcept { ASSERT_MSG(value != nullptr, "get() of a setting that was not declared"); return value ? *value : false; }
 	};
 
