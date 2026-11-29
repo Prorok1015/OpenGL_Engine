@@ -13,6 +13,7 @@
 #include <string>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(gs::user_file_state)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(cfg::user_setting_kind)
 
 // The player's settings file (#1170): what is read from it, what may be set by it, how it is written.
 namespace {
