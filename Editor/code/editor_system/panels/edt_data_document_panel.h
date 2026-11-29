@@ -53,6 +53,8 @@ namespace edt
 		virtual void draw_before_fields() {}
 		// Under the fields, in their scrolling child; nothing here. Not called while the type has no schema.
 		virtual void draw_after_fields() {}
+		// A field the schema cannot draw (a custom one): its label and its JSON, read-only here. True when it changed `value`.
+		virtual bool draw_custom_field(const std::string& label, boost::json::value& value);
 		// The files the pickers choose from this frame; null: none.
 		const picker::catalog* asset_catalog() const { return m_asset_source ? m_asset_source() : nullptr; }
 

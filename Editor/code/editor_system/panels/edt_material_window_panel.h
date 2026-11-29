@@ -41,8 +41,11 @@ namespace edt
 		void on_hidden() override;
 		void draw_before_fields() override;
 		void draw_after_fields() override;
+		// "uniforms" is drawn as Parameters under the fields (draw_parameters), not as JSON among them.
+		bool draw_custom_field(const std::string& label, boost::json::value& value) override;
 
 	private:
+		void draw_parameters();
 		void draw_textures();
 		void draw_texture_slot(const texture_slot& slot, const picker::catalog* catalog);
 		// `loadable`: the slot's text names a file that can be a texture (judge_texture_text gave no error).

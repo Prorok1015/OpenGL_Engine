@@ -87,9 +87,62 @@ void edt::material_window_panel::draw_before_fields()
 
 void edt::material_window_panel::draw_after_fields()
 {
+	draw_parameters();
 	draw_textures();
 	draw_defines();
 	draw_compile_errors();
+}
+
+bool edt::material_window_panel::draw_custom_field(const std::string& label, boost::json::value& value)
+{
+	static const std::string uniforms_label = [] {
+		desc::field_schema field;
+		field.key = "/uniforms";
+		return schema_ui::display_label(field);
+	}();
+	if (label == uniforms_label) {
+		return false;
+	}
+	return data_document_panel::draw_custom_field(label, value);
+}
+
+// The values as the material holds them (#1461 PR 2): an editor by the count of numbers, a colour for four. The parameters
+// the shader declares and the material does not set show their default; an edit writes the material's own value.
+void edt::material_window_panel::draw_parameters()
+{
+	ImGui::Spacing();
+	ImGui::SeparatorText("Parameters");
+	m_model.scan();
+	for (const uniform_row& row : m_model.uniform_rows()) {
+		ImGui::PushID(row.name.c_str());
+		if (row.value.empty()) {
+			ImGui::TextDisabled("%s: %s", row.name.c_str(), row.text.c_str());
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("No number or array of 1 to 4 numbers: the shader's default is used.");
+			}
+			ImGui::PopID();
+			continue;
+		}
+		std::vector<float> value = row.value;
+		bool changed = false;
+		switch (value.size()) {
+		case 1: changed = ImGui::DragFloat(row.name.c_str(), value.data(), 0.01f); break;
+		case 2: changed = ImGui::DragFloat2(row.name.c_str(), value.data(), 0.01f); break;
+		case 3: changed = ImGui::DragFloat3(row.name.c_str(), value.data(), 0.01f); break;
+		default: changed = ImGui::ColorEdit4(row.name.c_str(), value.data(), ImGuiColorEditFlags_Float); break;
+		}
+		if (!row.set) {
+			ImGui::SameLine();
+			ImGui::TextDisabled("(default)");
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("The shader's default: an edit sets the material's own value.");
+			}
+		}
+		if (changed) {
+			m_model.set_uniform(row.name, value);
+		}
+		ImGui::PopID();
+	}
 }
 
 void edt::material_window_panel::draw_textures()

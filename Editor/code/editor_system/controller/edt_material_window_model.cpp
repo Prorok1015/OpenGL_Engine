@@ -6,20 +6,28 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/rnd_material_desc.h>
 #include <snk/render/shader/rnd_material_compiler.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
 #include <snk/render/shader/rnd_shader_includes.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
+#include <boost/json/serialize.hpp>
 #include <boost/json/value.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <format>
 #include <memory>
 #include <optional>
+#include <system_error>
 #include <ranges>
 #include <utility>
 
@@ -324,6 +332,83 @@ bool edt::material_window_model::write_defines(const std::function<void(json::ar
 	});
 	m_document.commit_pending();
 	return changed;
+}
+
+namespace
+{
+	// The value of a float as a file shows it: the double of its shortest text, so 0.1f is written 0.1.
+	json::value float_json(float value)
+	{
+		char text[64];
+		const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
+		if (!std::isfinite(value) || written.ec != std::errc{}) {
+			return json::value(static_cast<double>(value));
+		}
+		*written.ptr = '\0';
+		return json::value(std::strtod(text, nullptr));
+	}
+}
+
+std::vector<edt::uniform_row> edt::material_window_model::uniform_rows() const
+{
+	std::vector<uniform_row> rows;
+	const json::value shown = m_document.shown();
+	const json::value* field = shown.is_object() ? shown.as_object().if_contains("uniforms") : nullptr;
+	if (const json::object* own = field ? field->if_object() : nullptr) {
+		for (const auto& member : *own) {
+			uniform_row row;
+			row.name = std::string{ member.key() };
+			row.set = true;
+			if (const auto numbers = rnd::uniform_numbers(member.value())) {
+				row.value = *numbers;
+			} else {
+				row.text = json::serialize(member.value());
+			}
+			rows.push_back(std::move(row));
+		}
+	}
+	const auto listed = [&](std::string_view name) { return std::ranges::any_of(rows, [&](const uniform_row& row) { return row.name == name; }); };
+	if (m_program && std::ranges::any_of(m_program->parameters, &rnd::shader_parameter::usable)) {
+		for (const rnd::shader_parameter& parameter : m_program->parameters) {
+			if (parameter.usable && !listed(parameter.name)) {
+				rows.push_back({ parameter.name, parameter.default_value, {}, false });
+			}
+		}
+	} else {
+		const rnd::material_params phong;
+		const std::pair<std::string_view, std::vector<float>> defaults[] = {
+			{ "albedo", { phong.diffuse_color.r, phong.diffuse_color.g, phong.diffuse_color.b, phong.diffuse_color.a } },
+			{ "emissive", { phong.emissive_color.r, phong.emissive_color.g, phong.emissive_color.b, phong.emissive_color.a } },
+			{ "shininess", { phong.shininess } },
+			{ "alpha_cutoff", { phong.alpha_cutoff } },
+		};
+		for (const auto& [name, value] : defaults) {
+			if (!listed(name)) rows.push_back({ std::string{ name }, value, {}, false });
+		}
+	}
+	return rows;
+}
+
+bool edt::material_window_model::set_uniform(std::string_view name, const std::vector<float>& value)
+{
+	if (name.empty() || value.empty() || value.size() > 4) return false;
+	json::value written;
+	if (value.size() == 1) {
+		written = float_json(value.front());
+	} else {
+		json::array numbers;
+		for (const float number : value) numbers.push_back(float_json(number));
+		written = std::move(numbers);
+	}
+	return m_document.edit([&](json::value& shown) {
+		if (!shown.is_object()) return false;
+		json::value& field = shown.as_object()["uniforms"];
+		if (!field.is_object()) field = json::object{};
+		json::value& slot = field.as_object()[name];
+		if (slot == written) return false;
+		slot = written;
+		return true;
+	});
 }
 
 bool edt::material_window_model::toggle(std::string_view name)
