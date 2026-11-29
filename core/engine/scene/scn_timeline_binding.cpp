@@ -1008,13 +1008,51 @@ namespace
 
 	// `refused` set: the track may not write (it is not written). False: a blob laid out by another version of the
 	// component's schema, which the track's offset does not fit.
+	// What a channel of a node holds before a track of this frame writes it: what an earlier binding wrote this frame
+	// (animated_trs), else what local_transform shows.
+	std::array<float, 4> channel_now(entt::registry& reg, entt::entity entity, std::uint8_t channel)
+	{
+		if (const auto* trs = reg.try_get<scn::animated_trs>(entity); trs && (trs->mask & channel) != 0) {
+			if (channel == scn::k_trs_rotation) {
+				return { trs->rotation.x, trs->rotation.y, trs->rotation.z, trs->rotation.w };
+			}
+			const glm::vec3& value = channel == scn::k_trs_position ? trs->position : trs->scale;
+			return { value.x, value.y, value.z, 0.0f };
+		}
+		pose now;
+		if (const auto* local = reg.try_get<scn::local_transform>(entity)) {
+			if (read_pose(local->local, now) == pose_read::flat) {
+				if (const auto* trs = reg.try_get<scn::animated_trs>(entity)) {
+					now.rotation = trs->held_rotation;
+				}
+			}
+		}
+		return channel_floats(now, channel);
+	}
+
+	glm::quat quat_of(const std::array<float, 4>& xyzw)
+	{
+		glm::quat out;
+		out.x = xyzw[0];
+		out.y = xyzw[1];
+		out.z = xyzw[2];
+		out.w = xyzw[3];
+		return out;
+	}
+
+	// `weight` below 1: the value goes that far from what the field holds now towards the sample (a rotation slerps). A bool
+	// is a step: written only with `steps`.
 	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track,
-		float t, std::string& refused)
+		float t, float weight, bool steps, std::string& refused)
 	{
 		std::byte* address = number_address(state);
 		if (!state.trs && !address) {
 			return false;
 		}
+		if (track.type == scn::timeline_value_type::bool_ && !steps) {
+			return true;
+		}
+		const bool blend = weight < 1.0f;
 		const std::size_t size = field_bytes(track.type);
 		kept_value* kept = keep_number(bound, reg, state, size, index, refused);
 		if (!refused.empty()) {
@@ -1040,6 +1078,19 @@ namespace
 			rotation.x = numbers[1];
 			rotation.y = numbers[2];
 			rotation.z = numbers[3];
+			if (blend) {
+				glm::quat from;
+				if (state.trs) {
+					from = quat_of(channel_now(reg, state.entity, state.trs_bit));
+				} else if (state.blob) {
+					std::array<float, 4> stored{};
+					std::memcpy(stored.data(), address, sizeof(stored));
+					from = quat_of(stored);
+				} else {
+					std::memcpy(&from, address, sizeof(glm::quat));
+				}
+				rotation = glm::slerp(glm::normalize(from), glm::normalize(rotation), weight);
+			}
 			if (state.trs) {
 				// The channel's last write is noted once the transform phase made it (finish_transforms).
 				auto& trs = trs_of(reg, state.entity);
@@ -1055,6 +1106,17 @@ namespace
 				note_written(*kept, bytes_at(address, size));
 			}
 			return true;
+		}
+		if (blend) {
+			std::array<float, 4> from{};
+			if (state.trs) {
+				from = channel_now(reg, state.entity, state.trs_bit);
+			} else {
+				std::memcpy(from.data(), address, stride * sizeof(float));
+			}
+			for (std::size_t i = 0; i < stride; ++i) {
+				numbers[i] = from[i] + (numbers[i] - from[i]) * weight;
+			}
 		}
 		if (state.trs) {
 			auto& trs = trs_of(reg, state.entity);
@@ -1199,6 +1261,13 @@ std::shared_ptr<scn::bound_timeline> scn::bind_timeline(const timeline_bind_cont
 
 void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t)
 {
+	apply_timeline(bound, ctx, t, 1.0f, true);
+}
+
+void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t, float weight, bool steps)
+{
+	// Not a number counts as the whole weight.
+	weight = weight >= 0.0f ? std::min(weight, 1.0f) : (weight < 0.0f ? 0.0f : 1.0f);
 	if (!ctx.registry || !ctx.timeline) {
 		return;
 	}
@@ -1233,11 +1302,14 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		const timeline_track& track = ctx.timeline->tracks[i];
 		if (!written_through_entry(track.type)) {
 			std::string refused;
-			if (!write_numbers(bound, reg, i, state, track, t, refused)) {
+			if (!write_numbers(bound, reg, i, state, track, t, weight, steps, refused)) {
 				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
 			} else if (!refused.empty()) {
 				fail(bound, i, "/path", std::move(refused));
 			}
+			continue;
+		}
+		if (!steps) {
 			continue;
 		}
 		switch (write_key(bound, ctx, i, state, track, t)) {
@@ -1254,6 +1326,63 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		}
 		}
 	}
+}
+
+bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, std::size_t track, std::span<float> out)
+{
+	if (!ctx.registry || !bound.timeline || track >= bound.tracks.size() || track >= bound.timeline->tracks.size()) {
+		return false;
+	}
+	track_state& state = bound.tracks[track];
+	entt::registry& reg = *ctx.registry;
+	const auto* index = reg.ctx().find<node_index>();
+	if (state.disabled || !place(bound, ctx, index ? index->spawn_generation() : 0, state)) {
+		return false;
+	}
+	const timeline_track& keys = bound.timeline->tracks[track];
+	const std::size_t stride = stride_of(keys.type);
+	if (written_through_entry(keys.type) || stride == 0 || out.size() < stride) {
+		return false;
+	}
+	if (state.trs) {
+		const std::array<float, 4> now = channel_now(reg, state.entity, state.trs_bit);
+		if (state.trs_bit == k_trs_rotation) {
+			out[0] = now[3];
+			out[1] = now[0];
+			out[2] = now[1];
+			out[3] = now[2];
+		} else {
+			std::copy_n(now.begin(), 3, out.begin());
+		}
+		return true;
+	}
+	const std::byte* address = number_address(state);
+	if (!address) {
+		return false;
+	}
+	if (keys.type == timeline_value_type::bool_) {
+		bool value = false;
+		std::memcpy(&value, address, sizeof(bool));
+		out[0] = value ? 1.0f : 0.0f;
+		return true;
+	}
+	if (keys.type == timeline_value_type::quat) {
+		glm::quat now;
+		if (state.blob) {
+			std::array<float, 4> stored{};
+			std::memcpy(stored.data(), address, sizeof(stored));
+			now = quat_of(stored);
+		} else {
+			std::memcpy(&now, address, sizeof(glm::quat));
+		}
+		out[0] = now.w;
+		out[1] = now.x;
+		out[2] = now.y;
+		out[3] = now.z;
+		return true;
+	}
+	std::memcpy(out.data(), address, stride * sizeof(float));
+	return true;
 }
 
 std::span<const scn::timeline_bind_error> scn::bind_errors(const bound_timeline& bound)

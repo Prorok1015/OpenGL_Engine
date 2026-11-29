@@ -16,9 +16,11 @@
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <string>
@@ -880,6 +882,80 @@ BOOST_AUTO_TEST_CASE(AWorldDestroyedDuringAPreview_LeavesTheBindingSafeToUseAndD
 		scn::keep_originals(*bound, false);
 		bound.reset();
 	}
+}
+
+BOOST_AUTO_TEST_CASE(TheApplyWithoutAWeight_IsTheApplyOfWeightOneWithSteps)
+{
+	const float half = std::sqrt(0.5f);
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	speed.values = { 0.0f, 10.0f };
+	scn::timeline_track rotation = track_of("test.spin", "/rotation", scn::timeline_value_type::quat, { 0.0f, 1.0f });
+	rotation.values = { 1.0f, 0.0f, 0.0f, 0.0f, half, 0.0f, 0.0f, half };
+	scn::timeline_track on = track_of("test.spin", "/on", scn::timeline_value_type::bool_, { 0.0f, 0.5f });
+	on.values = { 0.0f, 1.0f };
+	timeline->tracks = { speed, rotation, on, projection_track({ 0.0f, 0.5f }, { "ortho", "perspective" }) };
+
+	const entt::entity other = reg.create();
+	reg.emplace<scn::node_id_component>(other, scn::node_id_component{ { 2 } });
+	update_counter updates;
+	for (const entt::entity node : { root, other }) {
+		reg.emplace<spin>(node);
+		reg.emplace<scn::camera_component>(node);
+	}
+	reg.on_update<scn::camera_component>().connect<&update_counter::on_update>(updates);
+	auto first = scn::bind_timeline(context());
+	scn::timeline_bind_context at_other = context();
+	at_other.root = other;
+	auto second = scn::bind_timeline(at_other);
+	for (const float t : { 0.1f, 0.7f, 0.2f, 0.9f }) {
+		updates.count = 0;
+		scn::apply_timeline(*first, context(), t);
+		const int plain_updates = updates.count;
+		updates.count = 0;
+		scn::apply_timeline(*second, at_other, t, 1.0f, true);
+		BOOST_TEST(updates.count == plain_updates);
+		const spin& a = reg.get<spin>(root);
+		const spin& b = reg.get<spin>(other);
+		BOOST_TEST(std::memcmp(&a.speed, &b.speed, sizeof(float)) == 0);
+		BOOST_TEST(std::memcmp(&a.rotation, &b.rotation, sizeof(glm::quat)) == 0);
+		BOOST_TEST(a.on == b.on);
+		BOOST_TEST((reg.get<scn::camera_component>(root).projection == reg.get<scn::camera_component>(other).projection));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AWeightBelowOne_GoesThatFarFromTheField_AndWithoutStepsLeavesThemAlone)
+{
+	spin& value = reg.emplace<spin>(root);
+	value.speed = 2.0f;
+	reg.emplace<scn::camera_component>(root);
+	reg.emplace<scn::local_transform>(root, scn::local_transform{ glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 0.0f, 0.0f)) });
+	const float half = std::sqrt(0.5f);
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f });
+	speed.values = { 10.0f };
+	scn::timeline_track rotation = track_of("test.spin", "/rotation", scn::timeline_value_type::quat, { 0.0f });
+	rotation.values = { half, 0.0f, 0.0f, half };
+	scn::timeline_track on = track_of("test.spin", "/on", scn::timeline_value_type::bool_, { 0.0f });
+	on.values = { 1.0f };
+	scn::timeline_track position = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f });
+	position.values = { 10.0f, 0.0f, 0.0f };
+	timeline->tracks = { speed, rotation, on, position, projection_track({ 0.0f }, { "ortho" }) };
+	auto bound = scn::bind_timeline(context());
+	BOOST_REQUIRE(scn::bind_errors(*bound).empty());
+
+	scn::apply_timeline(*bound, context(), 0.0f, 0.25f, false);
+	BOOST_TEST(reg.get<spin>(root).speed == 4.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(!reg.get<spin>(root).on);
+	BOOST_TEST((reg.get<scn::camera_component>(root).projection == scn::camera_projection::perspective));
+	BOOST_TEST(reg.get<scn::animated_trs>(root).position.x == 4.0f, boost::test_tools::tolerance(1e-5f));
+	// A quarter of the way from no turn to 90 degrees about z.
+	const glm::quat turned = reg.get<spin>(root).rotation;
+	BOOST_TEST(glm::degrees(glm::angle(turned)) == 22.5f, boost::test_tools::tolerance(1e-3f));
+
+	scn::apply_timeline(*bound, context(), 0.0f, 0.5f, true);
+	BOOST_TEST(reg.get<spin>(root).on);
+	BOOST_TEST((reg.get<scn::camera_component>(root).projection == scn::camera_projection::ortho));
+	// From what the frame's earlier write left in animated_trs: 4 -> 10 halfway.
+	BOOST_TEST(reg.get<scn::animated_trs>(root).position.x == 7.0f, boost::test_tools::tolerance(1e-5f));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
