@@ -232,8 +232,8 @@ BOOST_AUTO_TEST_CASE(AHotReload_OfABoundPlayer_KeepsItsBinding_AnotherClipLetsIt
 	BOOST_TEST(reg.get<scn::timeline_player>(e).time == 0.0);
 	BOOST_TEST(!reg.all_of<scn::animated_trs>(e));
 	scn::update_timeline_players(reg, frame, out);
+	// A fresh runtime may reuse the freed one's address: only its presence is checked.
 	BOOST_TEST(reg.get<scn::timeline_player>(e).runtime);
-	BOOST_TEST(reg.get<scn::timeline_player>(e).runtime.get() != bound);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
