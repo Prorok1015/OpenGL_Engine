@@ -2,9 +2,14 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_registration.h>
 #include <functional>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace scn { struct timeline_player; }
 
 namespace edt
 {
@@ -29,5 +34,10 @@ namespace edt
 	// ref as in node.get; every edit is one commit of the scene, recorded under the caller's origin. An optional
 	// `expected_generation` (the argument, else cmd::call::expected_generation) that is not the scene's gives `stale`.
 	// Inside a prefab instance only component.set and transform.set work: they write override records.
+	// timeline.preview {ref, on} sets the live player's preview in Edit and changes nothing of the document.
 	[[nodiscard]] std::vector<registration> register_scene_commands(cmd::command_registry& commands, scene_command_sources sources);
+
+	// The player of the node at `path` (node ids from the world root) in the level's live world `world`; null: no such
+	// world, node or player.
+	scn::timeline_player* live_timeline_player(const editor_services& services, std::string_view world, std::span<const std::uint64_t> path);
 }

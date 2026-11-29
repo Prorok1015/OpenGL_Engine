@@ -16,8 +16,12 @@
 #include <snk/desc/desc_system.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/resource/res_diagnostics.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <boost/json.hpp>
 #include <glm/vec3.hpp>
 #include <algorithm>
@@ -1199,6 +1203,29 @@ namespace {
 		}, true);
 	}
 
+	// ---- timeline.preview --------------------------------------------------------------------------------------
+
+	// Not an edit of the document: the player's `preview` lives only in the live world, so there is no commit, no undo step
+	// and the level stays as clean as it was (EPIC-83 section 9.1).
+	cmd::result timeline_preview(context& ctx, const cmd::call& call)
+	{
+		const json::object& args = call.args.as_object();
+		edt::scene_document& scene = edt::scene_of(ctx.sources.documents);
+		if (scene.edits_locked()) {
+			return failure(cmd::codes::busy, "the scene is playing: timeline.preview works in Edit only, stop play first");
+		}
+		edt::scene_ref::location<const prefab_node> at;
+		cmd::result error;
+		if (!edt::scene_ref::locate(std::as_const(scene), args.at("ref"), at, error)) return error;
+		scn::timeline_player* player = edt::live_timeline_player(ctx.sources.services, at.world_name, at.path);
+		if (!player) {
+			return failure(cmd::codes::not_found, "the node has no timeline player in the live world (add a timeline_player_desc component)");
+		}
+		const bool on = args.at("on").as_bool();
+		player->preview = on;
+		return cmd::result::success(json::object{ { "preview", on } });
+	}
+
 	// ---- registration -----------------------------------------------------------------------------------------
 
 	constexpr std::string_view common_args = R"("document":{"type":"integer","minimum":1,"description":"the scene document's id; default: the scene"},
@@ -1274,6 +1301,12 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 		"A reference with a guid is answered `busy` while the editor's asset index is still being built",
 		args_with(R"("ref":@REF@,"key":{"type":"string","minLength":1},"patch":{"type":"object"})", R"("ref","key","patch")"),
 		generation_result, &component_set);
+	add("timeline.preview", "Turn the editor's preview of the timeline player of a node on or off (Edit only, refused in Play). "
+			"The player plays its clip in the editor while it is on and puts back every value it wrote when it goes off; nothing of it "
+			"is saved or recorded for undo, and a rebuild of the world (any structural edit, a field edit of the player, a reload) turns it off",
+		R"({"type":"object","properties":{"ref":@REF@,"on":{"type":"boolean","description":"true starts the preview, false ends it"}},"required":["ref","on"],"additionalProperties":false})",
+		R"({"type":"object","properties":{"preview":{"type":"boolean","description":"the player's preview now"}},"required":["preview"]})",
+		&timeline_preview);
 	add("transform.set", "Set position, rotation (Euler degrees) and/or scale of a node; inside a prefab instance as override records",
 		args_with(R"("ref":@REF@,"position":{"type":"array","items":{"type":"number"}},"rotation":{"type":"array","items":{"type":"number"}},"scale":{"type":"array","items":{"type":"number"}})",
 			R"("ref")"),
@@ -1302,4 +1335,14 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 		if (added.active()) out.push_back(std::move(added));
 	}
 	return out;
+}
+
+scn::timeline_player* edt::live_timeline_player(const editor_services& services, std::string_view world, std::span<const std::uint64_t> path)
+{
+	scn::context_set* level = services.level_set();
+	if (!level || path.empty() || !level->has(world)) return nullptr;
+	entt::registry& reg = level->get(world).state();
+	const entt::entity entity = scn::node_index::get(reg).find(path);
+	if (entity == entt::null || !reg.valid(entity)) return nullptr;
+	return reg.try_get<scn::timeline_player>(entity);
 }

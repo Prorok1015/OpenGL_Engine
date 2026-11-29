@@ -90,6 +90,7 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/scene/scn_tween.h>
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_system.h>
@@ -208,7 +209,7 @@ namespace gs
 			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
-			scn::timeline_desc, desc::dynamic_desc, gui::theme_desc,
+			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
