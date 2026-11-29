@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -109,6 +110,39 @@ namespace {
 		if (tracker->tracked_components.empty()) {
 			reg.remove<scn::component_tracker>(entity);
 		}
+	}
+
+	// What reconcile_node remembers of an instance node (scn_prefab_desc.cpp `kept_copy`, #827): the json copied into the default
+	// resource, so the copy outlives whatever resource the desc's json lived in. Every field of prefab_node: a new one goes here too.
+	prefab_node kept_copy(const prefab_node& node)
+	{
+		prefab_node copy;
+		copy.name = node.name;
+		copy.node_id = node.node_id;
+		copy.position = node.position;
+		copy.rotation = node.rotation;
+		copy.scale = node.scale;
+		copy.has_transform = node.has_transform;
+		for (const auto& [key, component] : node.components) {
+			auto& kept = copy.components[key];
+			kept.type_name = component.type_name;
+			kept.parent_desc = component.parent_desc;
+			kept.overrides = component.overrides;
+			kept.edits.reserve(component.edits.size());
+			for (const auto& edit : component.edits) {
+				kept.edits.push_back({ edit.path, boost::json::value(edit.value, boost::json::storage_ptr{}) });
+			}
+		}
+		copy.overrides.reserve(node.overrides.size());
+		for (const auto& record : node.overrides) {
+			copy.overrides.push_back({ record.target, record.component, record.path, boost::json::value(record.value, boost::json::storage_ptr{}),
+				record.op, record.type_version });
+		}
+		copy.children.reserve(node.children.size());
+		for (const auto& child : node.children) {
+			copy.children.push_back(kept_copy(child));
+		}
+		return copy;
 	}
 
 	const prefab_node* child_with_id(const prefab_node& node, std::uint64_t id)
@@ -251,10 +285,14 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 			} else {
 				assembler.assemble_and_apply(reg, patch.entity, patch.type, patch.parent_desc, patch.own_overrides, patch.key);
 			}
-			if (reg.valid(patch.holder)) {
-				if (auto* instance = reg.try_get<scn::prefab_instance>(patch.holder)) {
-					instance->local_overrides = *patch.holder_node;
-				}
+		}
+		std::unordered_set<entt::entity> remembered;
+		for (const auto& patch : materials) {
+			if (!reg.valid(patch.holder) || !remembered.insert(patch.holder).second) {
+				continue;
+			}
+			if (auto* instance = reg.try_get<scn::prefab_instance>(patch.holder)) {
+				instance->local_overrides = kept_copy(*patch.holder_node);
 			}
 		}
 		for (const auto& [entity, node, edit] : targets) {
