@@ -1169,7 +1169,7 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 	const asset_operation operation = requests.front().operation;
 	out.operation = operation;
 	// What was asked, each folder or file once: the label of the history counts these.
-	std::vector<std::pair<std::string, bool>> asked;
+	std::vector<std::pair<std::string, bool>> requested_entries;
 	if (std::ranges::any_of(requests, [operation](const asset_request& request) { return request.operation != operation; })) {
 		return stop(refusal_code::mixed_operations, "one operation at a time: a plan renames, moves or deletes, never a mix of them");
 	}
@@ -1231,7 +1231,7 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 		if (operation == asset_operation::move) targets.emplace_back(key_of(into_folder(request.to)), relative);
 		if (!has_top || db->find_any_case(request.asset)) {
 			file_requests.push_back(&request);
-			asked.emplace_back(relative, false);
+			requested_entries.emplace_back(relative, false);
 			continue;
 		}
 		// Only a name that passed these checks is looked at on the disk, and never through a link.
@@ -1255,10 +1255,10 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 			}
 			// plan_one says what it is (not_found).
 			file_requests.push_back(&request);
-			asked.emplace_back(relative, false);
+			requested_entries.emplace_back(relative, false);
 			continue;
 		}
-		asked.emplace_back(relative, true);
+		requested_entries.emplace_back(relative, true);
 
 		std::string dest;
 		if (!removing) {
@@ -1512,23 +1512,23 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 	if (std::optional<refusal> why = plan_rewrites(out.items, facts)) return why;
 
 	// A request inside a requested folder, the .resource or binary file of a requested file, or one asked twice is no request of its own.
-	const auto covered = [&](const std::pair<std::string, bool>& entry, std::size_t self) {
+	const auto is_covered = [&](const std::pair<std::string, bool>& entry, std::size_t self) {
 		const std::string key = key_of(entry.first);
 		const std::optional<std::string> owner = companion_owner(entry.first);
-		for (std::size_t other = 0; other < asked.size(); ++other) {
+		for (std::size_t other = 0; other < requested_entries.size(); ++other) {
 			if (other == self) continue;
-			const std::string other_key = key_of(asked[other].first);
+			const std::string other_key = key_of(requested_entries[other].first);
 			if (other_key == key && other < self) return true;
-			if (asked[other].second && key.starts_with(other_key + "/")) return true;
+			if (requested_entries[other].second && key.starts_with(other_key + "/")) return true;
 			if (owner && key_of(*owner) == other_key) return true;
 		}
 		return false;
 	};
-	for (std::size_t i = 0; i < asked.size(); ++i) {
-		if (covered(asked[i], i)) continue;
+	for (std::size_t i = 0; i < requested_entries.size(); ++i) {
+		if (is_covered(requested_entries[i], i)) continue;
 		if (out.requested.count++ == 0) {
-			out.requested.first = asked[i].first;
-			out.requested.folder = asked[i].second;
+			out.requested.first = requested_entries[i].first;
+			out.requested.folder = requested_entries[i].second;
 		}
 	}
 	return journal_too_long(out, limits.max_journal_bytes);
