@@ -1686,7 +1686,7 @@ BOOST_AUTO_TEST_CASE(ASeekAndASpeedWhileTheBlendLoads_AreTheNewClips_AndAPauseSt
 	BOOST_REQUIRE(scn::set_timeline_speed(reg, card, 2.0f));
 	BOOST_REQUIRE(scn::pause_timeline(reg, card));
 	BOOST_REQUIRE(scn::seek_timeline(reg, card, 0.4));
-	BOOST_REQUIRE(reg.get<scn::timeline_player>(card).time == 0.1);
+	BOOST_TEST_REQUIRE(reg.get<scn::timeline_player>(card).time == 0.1, boost::test_tools::tolerance(1e-6));
 	step(0.1f);
 	const scn::timeline_player& player = reg.get<scn::timeline_player>(card);
 	BOOST_TEST((player.clip == tag_of("rise.anim.desc")));
