@@ -483,7 +483,7 @@ BOOST_AUTO_TEST_CASE(ADeclarationNoStageIncludes_IsAWarningOfItsDesc)
 	const auto vertex = put("unused.vert", "#version 450 core\nvoid main() {}\n");
 	shader_config::constant_data cdata = program_of(vertex, put("unused.frag", good_fragment));
 	cdata.material = layout_material_block({ { "glow", param_type::f32, 0 } });
-	cdata.material.declared_in = res::tag::make("memory://t/unused.shader.desc");
+	cdata.material.declared_in = res::tag{ "memory://t/unused.shader.desc" };
 	const auto result = load(cdata);
 	BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
 	BOOST_REQUIRE_EQUAL(result.problems.size(), 1u);
