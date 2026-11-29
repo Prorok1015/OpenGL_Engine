@@ -24,6 +24,8 @@
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/ecs/ecs_event.hpp>
+#include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/level/scn_node_index.h>
@@ -717,7 +719,7 @@ BOOST_AUTO_TEST_CASE(APreviewingPlayerThatGoes_TakesAnimatedTrsOff_AndTheSaveWri
 	entt::registry& reg = mgr->level_set().get("w0").state();
 	scn::component_catalog catalog;
 	scn::register_engine_components(catalog);
-	scn::attach_timeline_services(reg, { &catalog, rs.get(), descs.get() });
+	scn::attach_timeline_services(reg, { &catalog, rs.get(), descs.get(), nullptr });
 	entt::entity card = entt::null;
 	reg.view<scn::node_id_component, scn::local_transform>().each([&](entt::entity entity, const scn::node_id_component& id, scn::local_transform& lt) {
 		if (id.path == std::vector<std::uint64_t>{ 0xa3 }) {
@@ -757,6 +759,22 @@ BOOST_AUTO_TEST_CASE(APreviewingPlayerThatGoes_TakesAnimatedTrsOff_AndTheSaveWri
 	edit_level();
 	BOOST_REQUIRE(state.save().saved);
 	BOOST_TEST(state.world_descs[0].get_root().children[0].position.y == 9.f);
+
+	// A preview stopped by stop_timeline after the transform phase built its pose: the save holds the node as it was.
+	preview(card, own_clip);
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(reg, updated);
+	BOOST_REQUIRE(reg.get<scn::local_transform>(card).local[3].x == 1.f);
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	scn::timeline_frame frame;
+	frame.editing = true;
+	scn::timeline_frame_output out;
+	scn::update_timeline_players(reg, frame, out);
+	BOOST_TEST(!reg.all_of<scn::animated_trs>(card));
+	edit_level();
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(state.world_descs[0].get_root().children[0].position.y == 9.f);
+	BOOST_TEST(state.world_descs[0].get_root().children[0].position.x == 0.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

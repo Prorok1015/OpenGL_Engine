@@ -25,16 +25,23 @@ namespace scn
 
 	// Plays `clip` on the entity it is on: an empty target of a track is that entity, any other the node ids below it.
 	// `time` is the time played so far in seconds, never wrapped (a loop at 2.5 s of a 1 s clip holds 2.5); what is sampled
-	// is timeline_local_time of it. Saved with the level: clip, playing, speed, time, unscaled, preview.
-	// - `unscaled`: the player takes unscaled_delta_time, so it moves while the game is paused.
-	// - `preview`: in Edit only a playing player with it binds and moves (the editor's preview); without it nothing is
-	//   bound and no animated_trs is set. Stopping the preview takes animated_trs off again. Play ignores the flag.
+	// is timeline_local_time of it. Saved with the level: clip, playing, paused, speed, time, unscaled, preview.
+	// - `paused`: a playing player that holds its time and pose (pause_timeline / resume_timeline).
+	// - `unscaled`: the player takes unscaled_delta_time, so it moves while the game is paused. In the world's Pause the
+	//   bus delivers nothing, so such a player sends no event there: what it crosses is dropped (as on a seek), and its
+	//   end shows only as `playing` going false.
+	// - `preview`: in Edit only a player with it binds and writes (the editor's preview), while it plays, is paused or was
+	//   scrubbed; without it nothing is bound and no animated_trs is set. Before a preview first writes a field or a node,
+	//   its value is kept; when the preview ends (preview cleared, stop_timeline, another clip, the player removed or its
+	//   entity destroyed) the kept values are written back and animated_trs comes off, so a preview never changes the
+	//   level. Play ignores the flag.
 	// A copy does not share the binding (EPIC-83 section 6.5): it binds by itself on its first frame, so the copy of a world
 	// (Play) never writes into the entities of the original. A move takes the binding along.
 	struct timeline_player
 	{
 		res::tag clip{};
 		bool playing = false;
+		bool paused = false;
 		float speed = 1.0f;
 		double time = 0.0;
 		bool unscaled = false;
@@ -43,8 +50,8 @@ namespace scn
 
 		timeline_player() = default;
 		timeline_player(const timeline_player& other)
-			: clip(other.clip), playing(other.playing), speed(other.speed), time(other.time), unscaled(other.unscaled),
-			  preview(other.preview)
+			: clip(other.clip), playing(other.playing), paused(other.paused), speed(other.speed), time(other.time),
+			  unscaled(other.unscaled), preview(other.preview)
 		{
 		}
 		timeline_player& operator=(const timeline_player& other)
@@ -52,6 +59,7 @@ namespace scn
 			if (this != &other) {
 				clip = other.clip;
 				playing = other.playing;
+				paused = other.paused;
 				speed = other.speed;
 				time = other.time;
 				unscaled = other.unscaled;
@@ -88,13 +96,15 @@ namespace scn
 	SNK_API std::string timeline_event_json(const timeline_event& event);
 	SNK_API std::string timeline_finished_json(const timeline_finished& event);
 
-	// What a world's players bind against: its layer's catalog, resources and descs. context_set attaches them to every
-	// world of a layer; a world without them plays nothing (one warning).
+	// What a world's players bind against: its layer's catalog, resources and descs, and the layer's counter of their
+	// problems (scene_layer::timeline_problems_generation; null: not counted). context_set attaches them to every world of
+	// a layer; a world without them plays nothing (one warning).
 	struct timeline_services
 	{
 		const component_catalog* catalog = nullptr;
 		res::resource_system* resources = nullptr;
 		desc::desc_system* descs = nullptr;
+		std::uint64_t* problems_generation = nullptr;
 	};
 	SNK_API void attach_timeline_services(entt::registry& world, const timeline_services& services);
 
@@ -122,12 +132,18 @@ namespace scn
 	SNK_API timeline_crossings crossed_markers(const timeline_desc& timeline, double from, double to, bool from_included);
 
 	// Main thread only (asserted). Play: starts `clip` at 0 (at its end for a negative speed); the clip that already plays
-	// keeps its time and takes the new speed, so a game may call it every frame. Adds the player when the entity has none.
-	// False, with a WARN "timeline": no such entity, an invalid tag, or a non-finite speed.
+	// keeps its time, takes the new speed and is no longer paused, so a game may call it every frame. Adds the player when
+	// the entity has none. False, with a WARN "timeline": no such entity, an invalid tag, or a non-finite speed.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed = 1.0f);
-	// Stops where it is (time kept). False: no player.
+	// Stops where it is (time kept); a preview ends. False: no player.
 	SNK_API bool stop_timeline(entt::registry& reg, entt::entity entity);
-	// Sets the time played so far; sends no event, the next frame goes on from there. False: no player, a non-finite time.
+	// Holds the time and the pose of a playing player. False: no player, or it does not play.
+	SNK_API bool pause_timeline(entt::registry& reg, entt::entity entity);
+	// Plays on from the time it holds (paused or stopped), sending no event for the point it starts from. False: no player
+	// or no clip.
+	SNK_API bool resume_timeline(entt::registry& reg, entt::entity entity);
+	// Sets the time played so far; sends no event, the next frame goes on from there. A player that does not move (stopped
+	// or paused) writes the pose of that time once on the next frame (a scrub). False: no player, a non-finite time.
 	SNK_API bool seek_timeline(entt::registry& reg, entt::entity entity, double time);
 	// False: no player, a non-finite speed.
 	SNK_API bool set_timeline_speed(entt::registry& reg, entt::entity entity, float speed);
@@ -139,6 +155,8 @@ namespace scn
 		float dt = 0.0f;
 		float unscaled_dt = 0.0f;
 		bool editing = false;
+		// The world is in Pause: no event goes on the bus.
+		bool paused = false;
 	};
 	struct timeline_frame_output
 	{
@@ -156,9 +174,9 @@ namespace scn
 		std::string pointer{};
 		std::string reason{};
 	};
+	// The counter that tells a reader when to ask again is the layer's (scene_layer::timeline_problems_generation): it grows
+	// whenever a player of the layer's worlds gets, loses or changes a problem, or changes its clip.
 	SNK_API std::vector<timeline_player_problem> timeline_player_problems(const entt::registry& reg);
-	// Grows whenever a player of any world gets or loses a problem: a reader asks timeline_player_problems again only then.
-	SNK_API std::uint64_t timeline_problems_generation();
 
 	// scn::timeline (phase update, run_in_edit) moves the players and writes their tracks; scn::timeline_trs right after it
 	// builds local_transform from animated_trs (finish_transforms), before the transform phase.

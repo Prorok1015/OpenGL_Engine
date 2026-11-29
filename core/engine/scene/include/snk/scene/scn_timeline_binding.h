@@ -67,6 +67,14 @@ namespace scn
 	SNK_API std::size_t live_tracks(const bound_timeline& bound);
 	SNK_API std::size_t parked_tracks(const bound_timeline& bound);
 
+	// While `keep` (the editor's preview, #1472 PR 3a): before a track first writes a node, the value there is kept (the
+	// field's bytes, an enum or tag field's JSON, a node's local_transform once). keep_originals clears what was kept.
+	SNK_API void keep_originals(bound_timeline& bound, bool keep);
+	// Writes the kept values back, newest first, and forgets them: numbers by their bytes, enum and tag fields through
+	// component_entry::patch_field (that field alone), local_transform directly with a transform_updated when the world has
+	// that event. A node the track no longer writes is left as it is.
+	SNK_API void restore_originals(bound_timeline& bound, entt::registry& reg);
+
 	// The entities the "transform" tracks of the timeline write animated_trs on (#1472 PR 3a): what the player takes it off
 	// again when its binding goes, unless another player still animates the node.
 	SNK_API std::vector<entt::entity> animated_trs_targets(const bound_timeline& bound);

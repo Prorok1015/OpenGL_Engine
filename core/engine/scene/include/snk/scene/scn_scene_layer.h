@@ -13,6 +13,7 @@
 #include <snk/scene/scn_event_subscriptions.h>
 #include <snk/common/snk_api.h>
 #include <entt/meta/context.hpp>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -72,6 +73,12 @@ namespace scn
 		blackboard_catalog& blackboard_types();
 		const blackboard_catalog& blackboard_types() const;
 
+		// Grows whenever a timeline player of the layer's worlds gets, loses or changes a problem (#1472 PR 3a): a reader of
+		// scn::timeline_player_problems asks again only then, as the shader problems of rnd::render_system.
+		std::uint64_t timeline_problems_generation() const;
+		// The counter the layer's worlds bump (timeline_services::problems_generation). Main thread only.
+		std::uint64_t* timeline_problems_counter();
+
 		// Owner of the module's tasks: run them with task_system::run(lane, desc, layer.tasks(), fn).
 		const ds::lifetime& tasks() const;
 		// Cancels the layer's tasks and waits for them; a task started after that (from one of their continuations) is
@@ -112,5 +119,6 @@ namespace scn
 		std::shared_ptr<ecs::bus_registry> m_events;
 		event_subscriptions m_subscriptions;
 		blackboard_catalog m_blackboard_types;
+		std::uint64_t m_timeline_problems_generation = 0;
 	};
 }

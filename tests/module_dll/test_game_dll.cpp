@@ -200,12 +200,22 @@ void dll_timeline_heard(entt::registry& reg, const ecs::event_reader<scn::timeli
 	if (events.events().empty() && finished.events().empty()) return;
 	auto heard = reg.view<dll_game::dll_timeline_heard>();
 	if (heard.empty()) reg.emplace<dll_game::dll_timeline_heard>(reg.create());
-	auto& counts = reg.get<dll_game::dll_timeline_heard>(reg.view<dll_game::dll_timeline_heard>().front());
+	auto& heard_so_far = reg.get<dll_game::dll_timeline_heard>(reg.view<dll_game::dll_timeline_heard>().front());
 	for (const auto& e : events.events()) {
-		++counts.events;
-		if (const auto* data = e.payload.data.if_object(); data && data->contains("loud")) counts.data_seen = true;
+		heard_so_far.order.push_back(e.payload.name);
+		if (const auto* data = e.payload.data.if_object(); data && data->contains("loud")) heard_so_far.data_seen = true;
 	}
-	counts.finished += static_cast<int>(finished.events().size());
+	for (std::size_t i = 0; i < finished.events().size(); ++i) {
+		heard_so_far.order.push_back("finished");
+	}
+}
+
+void dll_timeline_start(entt::registry& reg, entt::view<entt::get_t<dll_game::dll_timeline_request>> requests)
+{
+	for (auto&& [entity, request] : requests.each()) {
+		if (request.started) continue;
+		request.started = scn::play_timeline(reg, entity, res::tag{ request.clip });
+	}
 }
 
 // One call to spawn a segment, one to remove one: no hand-made entities, no cleanup of the systems' queues.
@@ -316,6 +326,8 @@ private:
 			{ .phase = ecs::phase::post_update });
 		layer.systems().register_system<&dll_timeline_heard>(std::string{ dll_game::timeline_heard_system_name },
 			{ .phase = ecs::phase::post_update });
+		layer.systems().register_system<&dll_timeline_start>(std::string{ dll_game::timeline_start_system_name },
+			{ .phase = ecs::phase::pre_update });
 		layer.systems().register_system<&dll_keeper::run, dll_keeper>(std::string{ dll_game::keeper_system_name }, {});
 		layer.systems().register_system<&dll_snake::run, dll_snake>(std::string{ dll_game::snake_system_name }, {});
 		g_config_resources = &layer.resources();

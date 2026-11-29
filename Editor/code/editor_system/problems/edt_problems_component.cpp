@@ -16,6 +16,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_scene_layer.h>
 #include <imgui.h>
 #include <algorithm>
 #include <format>
@@ -148,7 +149,13 @@ void edt::problems_component::follow_shaders()
 
 void edt::problems_component::follow_timelines()
 {
-	m_anim.follow(m_ports.context.problems(), scn::timeline_problems_generation(), [this] {
+	// The game layer's counter; a new layer starts it again, so its generation is part of the key.
+	const auto manager = m_ports.services.ctx_manager.lock();
+	const scn::scene_layer* layer = manager ? manager->game_layer() : nullptr;
+	const std::uint64_t layer_generation = manager ? manager->game_layer_generation() : 0;
+	const std::uint64_t problems = layer ? layer->timeline_problems_generation() : 0;
+	const std::uint64_t key = (layer_generation << 40) ^ problems ^ (layer ? 1u : 0u);
+	m_anim.follow(m_ports.context.problems(), key, [this] {
 		std::vector<scn::timeline_player_problem> items;
 		const auto manager = m_ports.services.ctx_manager.lock();
 		if (!manager) {

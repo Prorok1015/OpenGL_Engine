@@ -16,7 +16,8 @@ namespace scn {
 	// The frame's time without the time scale, bounded like delta_time (#1472 PR 3, EPIC-83 section 9.2): it runs in
 	// Pause, where delta_time is 0, so a UI animation can play while the game stands. A step is one fixed step.
 	struct unscaled_delta_time { float dt; };
-	// How the world runs this frame: a system that runs in Edit too (run_in_edit) tells Edit from Play by it.
+	// How the world runs this frame: a system that runs in Edit too (run_in_edit) tells Edit from Play by it. Written only by
+	// the engine (world_context::begin_frame); read-only to modules.
 	struct world_run_mode { ecs::run_mode mode; };
 
 } // namespace scn

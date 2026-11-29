@@ -77,7 +77,7 @@ namespace edt
 		// problems changed).
 		void follow_shaders();
 		// The timeline players of every world that cannot play are problems of the source "anim" (the frame hook; only when
-		// scn::timeline_problems_generation moved).
+		// the game layer's scene_layer::timeline_problems_generation moved).
 		void follow_timelines();
 		// The rows a Check made (#1386), next to the renderer's of the source "shader" until those change.
 		void show_shader_check(std::vector<rnd::shader_problem> rows) { m_shader.set_check(std::move(rows)); }

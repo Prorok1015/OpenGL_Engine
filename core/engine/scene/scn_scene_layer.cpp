@@ -131,6 +131,16 @@ const scn::blackboard_catalog& scn::scene_layer::blackboard_types() const
 	return m_blackboard_types;
 }
 
+std::uint64_t scn::scene_layer::timeline_problems_generation() const
+{
+	return m_timeline_problems_generation;
+}
+
+std::uint64_t* scn::scene_layer::timeline_problems_counter()
+{
+	return &m_timeline_problems_generation;
+}
+
 const ds::lifetime& scn::scene_layer::tasks() const
 {
 	return m_tasks;

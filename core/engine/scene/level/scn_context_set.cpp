@@ -247,7 +247,8 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 		: m_hot_reload_manager ? &m_hot_reload_manager->resources() : nullptr;
 	scn::geometry_holds::attach(w.state(), resources);
 	if (m_layer) {
-		scn::attach_timeline_services(w.state(), { &m_layer->catalog(), &m_layer->resources(), &m_layer->descs() });
+		scn::attach_timeline_services(w.state(),
+			{ &m_layer->catalog(), &m_layer->resources(), &m_layer->descs(), m_layer->timeline_problems_counter() });
 	}
 	scn::spatial_world::attach(w.state());
 	m_channel.attach(id, w.get_name(), w.state());

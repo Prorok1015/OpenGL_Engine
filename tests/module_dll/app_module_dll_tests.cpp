@@ -320,7 +320,7 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_events_and_the_end_of_a_timeline)
 	scn::init_timeline_system(sf);
 	loader.load(game_library(), root);
 	BOOST_REQUIRE(contexts().load_level(put("timeline_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
-		{"__type":"world_desc","name":"w0","systems":["scn::timeline","dll::timeline_heard"]}]})")));
+		{"__type":"world_desc","name":"w0","systems":["dll::timeline_start","scn::timeline","scn::timeline_trs","dll::timeline_heard"]}]})")));
 	pump();
 	auto* world = contexts().level_set().find("w0");
 	BOOST_REQUIRE(world != nullptr);
@@ -329,21 +329,26 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_events_and_the_end_of_a_timeline)
 
 	const res::tag clip = put("dll_card.anim.desc", R"({"__type":"timeline_desc","duration":0.5,
 		"events":[{"time":0.0,"name":"start"},{"time":0.25,"name":"half","data":{"loud":true}}]})");
+	// The module itself starts the clip with scn::play_timeline.
 	const entt::entity card = reg.create();
-	BOOST_REQUIRE(scn::play_timeline(reg, card, clip));
+	reg.emplace<dll_game::dll_timeline_request>(card, dll_game::dll_timeline_request{ std::string(clip.view()), false });
 
 	// The clip loads on the layer's resources in the first frames; 0.2 s a frame stays under max_frame_dt (0.25 s).
-	for (int i = 0; i < 20 && reg.get<scn::timeline_player>(card).playing; ++i) {
+	const auto still_playing = [&reg, card] {
+		const auto* player = reg.try_get<scn::timeline_player>(card);
+		return !player || player->playing;
+	};
+	for (int i = 0; i < 20 && still_playing(); ++i) {
 		contexts().update(std::chrono::duration<float>(0.2f));
 		pump();
 	}
+	BOOST_REQUIRE(reg.all_of<scn::timeline_player>(card));
 	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
 	auto heard = reg.view<dll_game::dll_timeline_heard>();
 	BOOST_REQUIRE(!heard.empty());
-	const auto& counts = reg.get<dll_game::dll_timeline_heard>(heard.front());
-	BOOST_TEST(counts.events == 2);
-	BOOST_TEST(counts.finished == 1);
-	BOOST_TEST(counts.data_seen);
+	const auto& got = reg.get<dll_game::dll_timeline_heard>(heard.front());
+	BOOST_TEST((got.order == std::vector<std::string>{ "start", "half", "finished" }));
+	BOOST_TEST(got.data_seen);
 }
 
 // #606: a component the library describes by a schema alone lives in the worlds as a blob of the engine's code, and

@@ -18,7 +18,7 @@ namespace edt
 		// One row per item; equal rows (one clip played by several players) are one row.
 		static std::vector<problem> to_problems(const std::vector<scn::timeline_player_problem>& items);
 
-		// Sets the source when `generation` (scn::timeline_problems_generation) differs from the last call, asking `snapshot`
+		// Sets the source when `generation` (from scene_layer::timeline_problems_generation) differs from the last call, asking `snapshot`
 		// only then; clears it when there are none.
 		void follow(problem_list& problems, std::uint64_t generation,
 			const std::function<std::vector<scn::timeline_player_problem>()>& snapshot);

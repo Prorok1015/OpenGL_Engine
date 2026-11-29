@@ -1,6 +1,8 @@
 #pragma once
 #include <cstddef>
+#include <string>
 #include <string_view>
+#include <vector>
 #include <entt/entity/entity.hpp>
 
 // What the host test knows of the game module in test_game_dll (a shared library loaded from disk).
@@ -32,10 +34,16 @@ namespace dll_game {
 	// After the delivery point: counts what the module heard of the engine's timeline players (#1472 PR 3a) into a
 	// dll_timeline_heard of the world.
 	inline constexpr std::string_view timeline_heard_system_name = "dll::timeline_heard";
+	// What the module heard, in order: the marker names, then "finished" for an end.
 	struct dll_timeline_heard {
-		int events = 0;
-		int finished = 0;
+		std::vector<std::string> order;
 		bool data_seen = false;
+	};
+	// Before the players: the module starts the clip of each request itself with scn::play_timeline.
+	inline constexpr std::string_view timeline_start_system_name = "dll::timeline_start";
+	struct dll_timeline_request {
+		std::string clip;
+		bool started = false;
 	};
 	inline constexpr std::string_view component_name = "dll.component";
 	// A component without a C++ type (#606), registered from this schema through module_context::register_component.

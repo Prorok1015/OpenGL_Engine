@@ -12,23 +12,15 @@
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <algorithm>
-#include <atomic>
+#include <functional>
 #include <cmath>
 #include <limits>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <boost/json.hpp>
 #include <entt/entity/registry.hpp>
-
-namespace
-{
-	std::atomic<std::uint64_t> g_problems_generation{ 0 };
-
-	void problems_changed()
-	{
-		g_problems_generation.fetch_add(1, std::memory_order_relaxed);
-	}
-}
 
 struct scn::timeline_player_runtime
 {
@@ -40,27 +32,41 @@ struct scn::timeline_player_runtime
 	bool fresh = false;
 	// play_timeline with a negative speed: a clip "once" starts at its end once its duration is known.
 	bool start_at_end = false;
-	// Edit: the tracks were written for the editor's preview, animated_trs is on the nodes.
+	// Edit: the tracks were written for the editor's preview, the values before them are kept (keep_originals).
 	bool previewing = false;
-	// The binding wrote its tracks and still does: false again once a preview stops.
+	// The binding wrote its tracks and still does: false again once they are released.
 	bool writing = false;
+	// seek_timeline on a player that does not move: the pose at that time is written once, without events.
+	bool scrub = false;
+	// A preview that stopped and was scrubbed since: it keeps its pose until the preview ends.
+	bool scrubbed = false;
 	bool warned_passes = false;
 	std::string load_error{};
 	std::size_t errors_seen = 0;
+	std::size_t errors_fingerprint = 0;
+	// The problems generation of the layer the player plays in (timeline_services::problems_generation).
+	std::uint64_t* problems_generation = nullptr;
 
 	timeline_player_runtime() = default;
 	timeline_player_runtime(const timeline_player_runtime&) = delete;
 	timeline_player_runtime& operator=(const timeline_player_runtime&) = delete;
 	~timeline_player_runtime()
 	{
-		if (!load_error.empty() || errors_seen > 0) {
-			problems_changed();
+		if ((!load_error.empty() || errors_seen > 0) && problems_generation) {
+			++*problems_generation;
 		}
 	}
 };
 
 namespace
 {
+	void problems_changed(scn::timeline_player_runtime& runtime)
+	{
+		if (runtime.problems_generation) {
+			++*runtime.problems_generation;
+		}
+	}
+
 	// Engine-only state of a world's players, in its ctx.
 	struct timeline_world
 	{
@@ -68,9 +74,9 @@ namespace
 		bool warned_without_services = false;
 		std::vector<entt::entity> order{};
 		std::uint64_t order_spawn = std::numeric_limits<std::uint64_t>::max();
-		// Every player whose binding may have put animated_trs on a node, with the state that binding lives in: when the
-		// component goes (removed, its entity destroyed, replaced by another value) the world still has it to take
-		// animated_trs off again. Held here, in the world's ctx, so it goes with the world as the binding must.
+		// Every player whose binding may have written a node, with the state that binding lives in: when the component goes
+		// (removed, its entity destroyed, replaced by another value) the world still has it to put back what a preview kept
+		// and take animated_trs off. Held here, in the world's ctx, so it goes with the world as the binding must.
 		std::unordered_map<entt::entity, std::shared_ptr<scn::timeline_player_runtime>> bound{};
 	};
 
@@ -81,7 +87,7 @@ namespace
 				continue;
 			}
 			const auto* player = reg.try_get<scn::timeline_player>(other);
-			if (!player || player->runtime != runtime || !player->playing) {
+			if (!player || player->runtime != runtime) {
 				continue;
 			}
 			const std::vector<entt::entity> targets = scn::animated_trs_targets(*runtime->bound);
@@ -92,11 +98,24 @@ namespace
 		return false;
 	}
 
-	// animated_trs comes off the nodes the player's transform tracks wrote, except a node another playing player still
-	// animates: its channels are written again every frame, so that player keeps the node out of a save on its own.
-	void release_targets(entt::registry& reg, const timeline_world& world, entt::entity player, const scn::timeline_player_runtime& runtime)
+	// Ends what the binding wrote: a preview's kept values go back (EPIC-83 section 9.1: a preview never changes the level),
+	// then animated_trs comes off the nodes its transform tracks wrote, except a node another player still writes: its
+	// channels are written again every frame, so that player keeps the node out of a save on its own.
+	void release_targets(entt::registry& reg, const timeline_world& world, entt::entity player, scn::timeline_player_runtime& runtime)
 	{
+		const bool was_writing = runtime.writing;
+		runtime.writing = false;
+		runtime.scrubbed = false;
 		if (!runtime.bound) {
+			runtime.previewing = false;
+			return;
+		}
+		if (runtime.previewing) {
+			scn::restore_originals(*runtime.bound, reg);
+			scn::keep_originals(*runtime.bound, false);
+		}
+		runtime.previewing = false;
+		if (!was_writing) {
 			return;
 		}
 		for (const entt::entity node : scn::animated_trs_targets(*runtime.bound)) {
@@ -158,8 +177,21 @@ namespace
 	{
 		if (runtime.load_error != error) {
 			runtime.load_error = std::move(error);
-			problems_changed();
+			problems_changed(runtime);
 		}
+	}
+
+	// What the binding reports, as one number: another set of errors of the same size is a change too.
+	std::size_t fingerprint_of(std::span<const scn::timeline_bind_error> errors)
+	{
+		std::size_t seed = errors.size();
+		const auto mix = [&seed](std::size_t value) { seed ^= value + 0x9e3779b97f4a7c15ull + (seed << 6) + (seed >> 2); };
+		for (const scn::timeline_bind_error& error : errors) {
+			mix(error.track);
+			mix(std::hash<std::string>{}(error.pointer));
+			mix(std::hash<std::string>{}(error.reason));
+		}
+		return seed;
 	}
 
 	bool path_less(const entt::registry& reg, entt::entity a, entt::entity b)
@@ -194,16 +226,6 @@ namespace
 		world.order_spawn = spawn;
 	}
 
-	void stop_preview(entt::registry& reg, const timeline_world& world, entt::entity entity, scn::timeline_player& player)
-	{
-		if (!player.runtime || !player.runtime->previewing) {
-			return;
-		}
-		player.runtime->writing = false;
-		release_targets(reg, world, entity, *player.runtime);
-		player.runtime->previewing = false;
-	}
-
 	void advance(entt::registry& reg, timeline_world& world, entt::entity entity, scn::timeline_player& player,
 		const scn::timeline_frame& frame, scn::timeline_frame_output& out)
 	{
@@ -212,19 +234,34 @@ namespace
 			forget_player(reg, world, entity);
 		}
 		const scn::timeline_services& services = world.services;
-		if (frame.editing && (!player.preview || !player.playing)) {
-			stop_preview(reg, world, entity, player);
-			return;
+		const bool moving = player.playing && !player.paused;
+		const bool scrub = player.runtime && player.runtime->scrub;
+		if (frame.editing) {
+			// Edit (EPIC-83 section 9.1): only a preview writes, while it plays, is paused or was scrubbed. Anything else that
+			// wrote (a preview that ended, a player that played before the world went back to Edit) is released.
+			const bool held = player.preview && (player.playing || scrub || (player.runtime && player.runtime->scrubbed));
+			if (!held) {
+				if (player.runtime && (player.runtime->writing || player.runtime->previewing)) {
+					release_targets(reg, world, entity, *player.runtime);
+				}
+				return;
+			}
 		}
-		if (!player.playing) {
+		if (!moving && !scrub) {
 			return;
 		}
 		scn::timeline_player_runtime& runtime = runtime_of(player);
+		runtime.problems_generation = services.problems_generation;
 		if (!runtime.requested || !(runtime.loaded_clip == player.clip)) {
+			if (runtime.requested) {
+				release_targets(reg, world, entity, runtime);
+				problems_changed(runtime);
+			}
 			runtime.loaded_clip = player.clip;
 			runtime.requested = true;
-			release_targets(reg, world, entity, runtime);
 			runtime.bound.reset();
+			runtime.errors_seen = 0;
+			runtime.errors_fingerprint = 0;
 			runtime.handle = res::res_handle<scn::timeline_desc>{};
 			if (!player.clip.is_valid()) {
 				set_load_error(runtime, "the player has no clip");
@@ -244,42 +281,46 @@ namespace
 		}
 		set_load_error(runtime, {});
 
-		const double duration = timeline->duration;
-		if (runtime.start_at_end) {
-			runtime.start_at_end = false;
-			if (timeline->wrap == scn::timeline_wrap::once) {
-				player.time = duration;
-			}
-		}
-		const float dt = player.unscaled ? frame.unscaled_dt : frame.dt;
-		const double from = player.time;
-		double to = from + static_cast<double>(dt) * static_cast<double>(player.speed);
 		bool finished = false;
-		if (timeline->wrap == scn::timeline_wrap::once) {
-			if (player.speed >= 0.0f && to >= duration) {
-				to = duration;
-				finished = true;
-			} else if (player.speed < 0.0f && to <= 0.0) {
-				to = 0.0;
-				finished = true;
-			}
-		}
-		if (to != from) {
-			if (!frame.editing && !timeline->events.empty()) {
-				const scn::timeline_crossings crossings = scn::crossed_markers(*timeline, from, to, runtime.fresh);
-				if (crossings.skipped_passes > 0 && !runtime.warned_passes) {
-					runtime.warned_passes = true;
-					egLOG_WARN("timeline", "'{}': a frame went over more than {} runs of the clip, the events of {} more were dropped",
-						player.clip.view(), scn::k_timeline_max_passes, crossings.skipped_passes);
-				}
-				for (const scn::timeline_crossing& crossing : crossings.crossed) {
-					const scn::timeline_marker& marker = timeline->events[crossing.marker];
-					out.events.push_back({ entity, player.clip, marker.name, marker.data.value });
+		if (moving) {
+			const double duration = timeline->duration;
+			if (runtime.start_at_end) {
+				runtime.start_at_end = false;
+				if (timeline->wrap == scn::timeline_wrap::once) {
+					player.time = duration;
 				}
 			}
-			runtime.fresh = false;
+			const float dt = player.unscaled ? frame.unscaled_dt : frame.dt;
+			const double from = player.time;
+			double to = from + static_cast<double>(dt) * static_cast<double>(player.speed);
+			if (timeline->wrap == scn::timeline_wrap::once) {
+				if (player.speed >= 0.0f && to >= duration) {
+					to = duration;
+					finished = true;
+				} else if (player.speed < 0.0f && to <= 0.0) {
+					to = 0.0;
+					finished = true;
+				}
+			}
+			if (to != from) {
+				// In Pause the bus delivers nothing until Play: what an unscaled player crosses there is dropped, as on a seek.
+				if (!frame.editing && !frame.paused && !timeline->events.empty()) {
+					const scn::timeline_crossings crossings = scn::crossed_markers(*timeline, from, to, runtime.fresh);
+					if (crossings.skipped_passes > 0 && !runtime.warned_passes) {
+						runtime.warned_passes = true;
+						egLOG_WARN("timeline", "'{}': a frame went over more than {} runs of the clip, the events of {} more were dropped",
+							player.clip.view(), scn::k_timeline_max_passes, crossings.skipped_passes);
+					}
+					for (const scn::timeline_crossing& crossing : crossings.crossed) {
+						const scn::timeline_marker& marker = timeline->events[crossing.marker];
+						out.events.push_back({ entity, player.clip, marker.name, marker.data.value });
+					}
+				}
+				runtime.fresh = false;
+			}
+			player.time = to;
+			runtime.scrubbed = false;
 		}
-		player.time = to;
 
 		scn::timeline_bind_context ctx;
 		ctx.registry = &reg;
@@ -294,18 +335,25 @@ namespace
 			runtime.bound = scn::bind_timeline(ctx);
 			world.bound[entity] = player.runtime;
 		}
+		if (frame.editing && !runtime.previewing) {
+			scn::keep_originals(*runtime.bound, true);
+			runtime.previewing = true;
+		}
 		runtime.writing = true;
 		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)));
-		if (const std::size_t errors = scn::bind_errors(*runtime.bound).size(); errors != runtime.errors_seen) {
-			runtime.errors_seen = errors;
-			problems_changed();
+		const std::span<const scn::timeline_bind_error> errors = scn::bind_errors(*runtime.bound);
+		if (const std::size_t fingerprint = fingerprint_of(errors); fingerprint != runtime.errors_fingerprint || errors.size() != runtime.errors_seen) {
+			runtime.errors_seen = errors.size();
+			runtime.errors_fingerprint = fingerprint;
+			problems_changed(runtime);
 		}
-		if (frame.editing) {
-			runtime.previewing = true;
+		if (scrub) {
+			runtime.scrub = false;
+			runtime.scrubbed = !moving;
 		}
 		if (finished) {
 			player.playing = false;
-			if (!frame.editing) {
+			if (!frame.editing && !frame.paused) {
 				out.finished.push_back({ entity, player.clip });
 			}
 		}
@@ -331,6 +379,7 @@ namespace
 		frame.dt = dt.dt;
 		frame.unscaled_dt = unscaled.dt;
 		frame.editing = mode.mode == ecs::run_mode::edit;
+		frame.paused = mode.mode == ecs::run_mode::pause;
 		scn::timeline_frame_output out;
 		scn::update_timeline_players(reg, frame, out);
 		// A set whose bus does not carry the types (a standalone test set) has nobody to tell.
@@ -421,6 +470,13 @@ scn::timeline_crossings scn::crossed_markers(const timeline_desc& timeline, doub
 		return out;
 	}
 	const bool forward = to >= from;
+	// The cap counts the distance played, in whole runs: 0.9 -> 4.1 of a 1 s loop is 3.2 runs, under the cap, though it
+	// touches five of them. What lies past the cap is dropped, counted in whole runs.
+	const double reach = static_cast<double>(k_timeline_max_passes) * length;
+	if (std::abs(to - from) > reach) {
+		out.skipped_passes = static_cast<std::size_t>(std::ceil((std::abs(to - from) - reach) / length));
+		to = forward ? from + reach : from - reach;
+	}
 	const double low = std::min(from, to);
 	const double high = std::max(from, to);
 	std::int64_t first_pass = static_cast<std::int64_t>(std::floor(low / length));
@@ -429,9 +485,7 @@ scn::timeline_crossings scn::crossed_markers(const timeline_desc& timeline, doub
 		first_pass = 0;
 		last_pass = 0;
 	}
-	const std::size_t passes = static_cast<std::size_t>(last_pass - first_pass) + 1;
-	const std::size_t taken = std::min(passes, k_timeline_max_passes);
-	out.skipped_passes = passes - taken;
+	const std::size_t taken = static_cast<std::size_t>(last_pass - first_pass) + 1;
 
 	const auto crossed = [&](double at) {
 		if (from_included && at == from) {
@@ -464,12 +518,18 @@ scn::timeline_crossings scn::crossed_markers(const timeline_desc& timeline, doub
 			});
 	}
 	out.crossed.reserve(instances.size());
+	// The turn of a ping_pong is the end of one run and the start of the next: each marker there fires once. Instances at
+	// one time follow each other (the passes go in order, each sorted), whatever the number of markers there.
+	std::vector<std::size_t> at_this_time;
 	for (std::size_t i = 0; i < instances.size(); ++i) {
-		// The turn of a ping_pong is the end of one run and the start of the next: its marker fires once.
-		const bool repeated = i > 0 && instances[i].marker == instances[i - 1].marker && instances[i].at == instances[i - 1].at;
-		if (!repeated) {
-			out.crossed.push_back({ instances[i].pass, instances[i].marker });
+		if (i == 0 || instances[i].at != instances[i - 1].at) {
+			at_this_time.clear();
 		}
+		if (std::ranges::find(at_this_time, instances[i].marker) != at_this_time.end()) {
+			continue;
+		}
+		at_this_time.push_back(instances[i].marker);
+		out.crossed.push_back({ instances[i].pass, instances[i].marker });
 	}
 	return out;
 }
@@ -484,14 +544,17 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	timeline_player& player = reg.get_or_emplace<timeline_player>(entity);
 	if (player.playing && player.clip == clip) {
 		player.speed = speed;
+		player.paused = false;
 		return true;
 	}
 	player.clip = clip;
 	player.speed = speed;
 	player.time = 0.0;
 	player.playing = true;
+	player.paused = false;
 	timeline_player_runtime& runtime = runtime_of(player);
 	runtime.fresh = true;
+	runtime.scrub = false;
 	runtime.start_at_end = speed < 0.0f;
 	return true;
 }
@@ -504,6 +567,37 @@ bool scn::stop_timeline(entt::registry& reg, entt::entity entity)
 		return false;
 	}
 	player->playing = false;
+	player->paused = false;
+	if (player->runtime) {
+		player->runtime->scrub = false;
+		player->runtime->scrubbed = false;
+	}
+	return true;
+}
+
+bool scn::pause_timeline(entt::registry& reg, entt::entity entity)
+{
+	ASSERT_MSG(main_thread(), "pause_timeline: main thread only");
+	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
+	if (!player || !player->playing) {
+		return false;
+	}
+	player->paused = true;
+	return true;
+}
+
+bool scn::resume_timeline(entt::registry& reg, entt::entity entity)
+{
+	ASSERT_MSG(main_thread(), "resume_timeline: main thread only");
+	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
+	if (!player || !player->clip.is_valid()) {
+		return false;
+	}
+	player->playing = true;
+	player->paused = false;
+	timeline_player_runtime& runtime = runtime_of(*player);
+	runtime.fresh = false;
+	runtime.start_at_end = false;
 	return true;
 }
 
@@ -518,6 +612,8 @@ bool scn::seek_timeline(entt::registry& reg, entt::entity entity, double time)
 	timeline_player_runtime& runtime = runtime_of(*player);
 	runtime.fresh = false;
 	runtime.start_at_end = false;
+	// A player that does not move shows the pose of that time on the next frame (a scrub).
+	runtime.scrub = !player->playing || player->paused;
 	return true;
 }
 
@@ -581,10 +677,6 @@ std::vector<scn::timeline_player_problem> scn::timeline_player_problems(const en
 	return out;
 }
 
-std::uint64_t scn::timeline_problems_generation()
-{
-	return g_problems_generation.load(std::memory_order_relaxed);
-}
 
 void scn::init_timeline_system(ecs::system_factory& factory)
 {

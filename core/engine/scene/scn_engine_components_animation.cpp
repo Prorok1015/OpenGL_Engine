@@ -24,7 +24,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(prefab_instance, (), (source_prefab, local_overrides, content_of))
 	BOOST_DESCRIBE_STRUCT(component_tracker, (), (tracked_components))
 	// `runtime` is the engine's (the loaded clip and its binding): a restored player binds again.
-	BOOST_DESCRIBE_STRUCT(timeline_player, (), (clip, playing, speed, time, unscaled, preview))
+	BOOST_DESCRIBE_STRUCT(timeline_player, (), (clip, playing, paused, speed, time, unscaled, preview))
 }
 
 namespace desc
