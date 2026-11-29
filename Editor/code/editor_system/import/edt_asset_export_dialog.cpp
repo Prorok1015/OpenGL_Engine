@@ -1,8 +1,10 @@
 #include "edt_asset_export_dialog.h"
 #include "edt_ui_metrics.h"
 #include "edt_model_import_meta.h"
+#include "edt_agent_source_rule.h"
 #include <snk/editor/edt_job_service.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_free_name.h>
 #include <snk/common/fs_paths.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/platform/plt_beneath.h>
@@ -73,6 +75,7 @@ edt::asset_export_dialog::~asset_export_dialog() = default;
 void edt::asset_export_dialog::open(import_result result, res::tag reimport)
 {
 	m_import = std::move(result);
+	++m_import_serial;
 	m_is_open = true;
 	m_exported_tag = res::tag::null;
 	m_exporting = false;
@@ -166,6 +169,32 @@ std::string edt::asset_export_dialog::reimport_blocker(bool checking, const reim
 	return {};
 }
 
+std::string edt::asset_export_dialog::held_name_problem(const std::vector<std::filesystem::path>& layers,
+	const std::unordered_map<res::tag, res::tag>& remap, const std::function<bool(const res::tag&)>& exists)
+{
+	// In a fixed order, so the same files give the same text.
+	std::vector<res::tag> targets;
+	targets.reserve(remap.size());
+	for (const auto& entry : remap) targets.push_back(entry.second);
+	std::ranges::sort(targets, [](const res::tag& a, const res::tag& b) { return a.view() < b.view(); });
+	for (const res::tag& target : targets) {
+		if (exists && exists(target)) continue;
+		const std::optional<res::name_refusal> taken = res::name_taken(layers, target.relative());
+		if (!taken) continue;
+		if (!taken->error.empty()) {
+			return std::format("'{}' cannot be checked: {}", target.view(), without_paths(taken->error, layers, {}));
+		}
+		const std::string held = fs_paths::utf8_of(taken->existing.filename());
+		if (taken->meta_left) {
+			return std::format("'{}' was the name of a deleted asset: its '{}' is still there and would give the new "
+				"file that asset's ID; remove or rename it, or choose another name or folder", target.view(), held);
+		}
+		return std::format("'{}' is held by '{}' in a layer of res://: remove or rename it, or choose another name or "
+			"folder", target.view(), held);
+	}
+	return {};
+}
+
 std::string edt::asset_export_dialog::form_problem(std::unordered_map<res::tag, res::tag>& remap) const
 {
 	const std::string asset_name(m_asset_name);
@@ -182,6 +211,16 @@ std::string edt::asset_export_dialog::form_problem(std::unordered_map<res::tag, 
 			problem = std::format("the model's prefab would be written as {}, not over {}",
 				root == remap.end() ? std::string("nothing") : std::string(root->second.view()), m_reimport.view());
 		}
+	}
+	if (problem.empty() && !m_reimport.is_valid()) {
+		const bool same = m_held_name && m_held_name->name == asset_name && m_held_name->folder == target_folder
+			&& m_held_name->import_serial == m_import_serial;
+		if (!same) {
+			m_held_name = held_name_check{ asset_name, target_folder, m_import_serial,
+				held_name_problem(m_resources.get_resource_layers(), remap,
+					[this](const res::tag& tag) { return m_resources.exists(tag); }) };
+		}
+		problem = m_held_name->problem;
 	}
 	if (problem.empty() && m_open_with_unsaved_changes) {
 		for (const auto& [mem_tag, res_tag] : remap) {
@@ -417,6 +456,7 @@ bool edt::asset_export_dialog::start_export()
 	std::optional<std::unordered_map<res::tag, std::string>> seen;
 	if (reimport && m_scan) seen = m_scan->seen;
 	const std::optional<made_files> made = m_made;
+	paths_of_guid_fn paths_of_guid = m_guid_paths ? m_guid_paths() : paths_of_guid_fn{};
 
 	// io lane: the work is writing files to the project; the exporter reports through export_progress.
 	// wait_for_writes: a write the resource system refuses ends the export with its reason instead of a "successful"
@@ -424,14 +464,15 @@ bool edt::asset_export_dialog::start_export()
 	m_export_job = m_jobs.start(ds::lane::io, { "Export " + std::string(m_asset_name), "export" }, m_lifetime,
 		[exporter_ptr, import_copy = std::move(import_copy), remap = std::move(remap), progress_ptr, written,
 		 left_over, returned, top, reimport_target, target_folder, seen = std::move(seen),
-		 made](ds::task_context& ctx) {
+		 made, paths_of_guid = std::move(paths_of_guid)](ds::task_context& ctx) {
 			ctx.throw_if_stopped();
 			// The prefab as the earlier import left it, read before it is overwritten.
 			const std::optional<std::string> before =
 				reimport_target.is_valid() ? prefab_text(top, reimport_target) : std::nullopt;
 			// A re-import heeds a stop only until it begins writing: exit waits for the rest.
 			const bool done = exporter_ptr->export_to_project(import_copy, remap, progress_ptr.get(), &ctx,
-				written.get(), true, {}, {}, true, seen ? &*seen : nullptr, reimport_target.is_valid());
+				written.get(), true, {}, {}, true, seen ? &*seen : nullptr, reimport_target.is_valid(), {},
+				paths_of_guid);
 			if (done && reimport_target.is_valid()) {
 				*left_over = asset_exporter::no_longer_made(made, before, target_folder, remap);
 			}
@@ -466,6 +507,8 @@ void edt::asset_export_dialog::finish_export(const std::string& job_error, bool 
 {
 	const std::shared_ptr<std::vector<res::tag>> written = m_written;
 	const std::shared_ptr<no_longer_made_list> left_over = m_left_over_result;
+	// What the export wrote may hold a name now.
+	++m_import_serial;
 	if (!job_error.empty()) {
 		m_export_error = job_error;
 	} else if (!returned || !m_export_progress || !m_export_progress->success.load()) {
@@ -510,6 +553,7 @@ void edt::asset_export_dialog::finish_export(const std::string& job_error, bool 
 void edt::asset_export_dialog::export_stopped()
 {
 	m_export_done = true;
+	++m_import_serial;
 	if (!m_reimport.is_valid()) {
 		egLOG("edt/export", "Export cancelled");
 		return;

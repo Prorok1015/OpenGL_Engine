@@ -15,6 +15,7 @@
 #include "edt_game_layer_component.h"
 #include <memory>
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/common/engine_assert.h>
@@ -349,7 +350,21 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.unsaved_edits_holder = [this](const res::tag& tag) {
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
-		.project_open = [&data] { return data.has_value<prj::project_context>(); } });
+		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		// A copy: the export's job asks it off the main thread.
+		.guid_paths = [this]() -> paths_of_guid_fn {
+			if (!m_asset_component) return {};
+			auto holders = std::make_shared<std::multimap<res::asset_id, res::tag>>();
+			for (const auto& [key, record] : m_asset_component->database().records()) {
+				if (record.id) holders->emplace(*record.id, record.path);
+			}
+			return [holders](const res::asset_id& guid) {
+				std::vector<res::tag> paths;
+				const auto [first, last] = holders->equal_range(guid);
+				for (auto it = first; it != last; ++it) paths.push_back(it->second);
+				return paths;
+			};
+		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {
 		editor_layer->register_implicit(id, std::move(draw));
 	});

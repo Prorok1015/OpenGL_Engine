@@ -113,7 +113,7 @@ namespace {
 		const std::string held = fs_paths::utf8_of(taken->existing.filename());
 		if (taken->meta_left) {
 			return std::format("'res://{}' was the name of a deleted asset: its '{}' is still there and would give "
-				"the new file that asset's ID; choose another name or folder, or a person removes that file",
+				"the new file that asset's ID; remove or rename it, or choose another name or folder",
 				relative, held);
 		}
 		return std::format("'res://{}' is held by '{}' in a layer of res://: choose another name or folder", relative,
@@ -390,7 +390,7 @@ namespace {
 			const bool exported = in.exporter->export_to_project(result, remap, nullptr, &ctx, &written, true,
 				[&ctx](int done, int total) {
 					ctx.set_progress(0.5f + 0.5f * static_cast<float>(done) / static_cast<float>(std::max(total, 1)), "Writing the assets");
-				}, in.top, false);
+				}, in.top, false, nullptr, false, in.layers);
 			if (!exported) throw std::runtime_error("the assets could not be written");
 		} catch (...) {
 			take_back(written, in.top);

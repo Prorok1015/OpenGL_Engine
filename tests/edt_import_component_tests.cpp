@@ -49,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1001,3 +1002,63 @@ BOOST_AUTO_TEST_CASE(ACancelThatMetFinishedWork_ReportsTheOutcome)
 
 BOOST_AUTO_TEST_SUITE_END()
 #endif
+
+// A new export is refused before Export when a leftover file holds a target's name in a layer of res:// (#1436).
+BOOST_FIXTURE_TEST_SUITE(EdtExportHeldNameTests, reimport_fixture)
+
+BOOST_AUTO_TEST_CASE(AnOrphanedPrefabResource_BlocksExport_AndIsLeftAsItIs)
+{
+	dir.write("project/res/assets/robot/robot.prefab.desc.resource", "left over");
+	make_component();
+	component->start_import(model);
+	frames_until([this] { return component->dialog_open(); });
+	BOOST_REQUIRE(component->dialog_open());
+	edt::asset_export_dialog& dialog = component->export_dialog();
+	const std::string blocker = dialog.export_blocker();
+	BOOST_CHECK_MESSAGE(contains(blocker, "'res://assets/robot/robot.prefab.desc' was the name of a deleted asset: "
+		"its 'robot.prefab.desc.resource' is still there"), blocker);
+	BOOST_CHECK_MESSAGE(contains(blocker, "remove or rename it, or choose another name or folder"), blocker);
+	BOOST_CHECK_MESSAGE(!contains(blocker, dir.path().generic_string()), blocker);
+	BOOST_CHECK(!dialog.start_export());
+	frames_until([] { return false; });
+	BOOST_CHECK_EQUAL(read_project("assets/robot/robot.prefab.desc.resource"), "left over");
+	BOOST_CHECK(!fs::exists(project_res / "assets" / "robot" / "robot.prefab.desc"));
+	BOOST_CHECK(!fs::exists(project_res / "assets" / "robot" / "robot.mat.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(ALeftoverGeometryBinary_BlocksExport_AndIsLeftAsItIs)
+{
+	extra_files.emplace_back(".geom.desc", R"({"__type":"geometry_desc"})");
+	dir.write("project/res/assets/robot/robot.geom.bin", "old bytes");
+	make_component();
+	component->start_import(model);
+	frames_until([this] { return component->dialog_open(); });
+	BOOST_REQUIRE(component->dialog_open());
+	edt::asset_export_dialog& dialog = component->export_dialog();
+	const std::string blocker = dialog.export_blocker();
+	BOOST_CHECK_MESSAGE(contains(blocker, "'res://assets/robot/robot.geom.desc' is held by 'robot.geom.bin' in a "
+		"layer of res://: remove or rename it"), blocker);
+	BOOST_CHECK(!dialog.start_export());
+	frames_until([] { return false; });
+	BOOST_CHECK_EQUAL(read_project("assets/robot/robot.geom.bin"), "old bytes");
+	BOOST_CHECK(!fs::exists(project_res / "assets" / "robot" / "robot.geom.desc"));
+	BOOST_CHECK(!fs::exists(project_res / "assets" / "robot" / "robot.prefab.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(TheDecision_NamesNothingForFreeOrExistingTargets)
+{
+	const std::vector<fs::path> layers{ engine_res, project_res };
+	dir.write("project/res/assets/robot/robot.prefab.desc", "{}");
+	dir.write("project/res/assets/robot/robot.prefab.desc.resource", "its own");
+	const std::unordered_map<res::tag, res::tag> remap{
+		{ res::tag{ "memory://r/robot.prefab.desc" }, prefab() },
+		{ res::tag{ "memory://r/robot.mat.desc" }, material() } };
+	const auto exists = [this](const res::tag& tag) { return rs().exists(tag); };
+	// The prefab is there (an overwrite): its `.resource` is its own; the material's name is free.
+	BOOST_CHECK(edt::asset_export_dialog::held_name_problem(layers, remap, exists).empty());
+	dir.write("engine_res/assets/robot/robot.mat.desc.resource", "left over below");
+	const std::string held = edt::asset_export_dialog::held_name_problem(layers, remap, exists);
+	BOOST_CHECK_MESSAGE(contains(held, "'res://assets/robot/robot.mat.desc' was the name of a deleted asset"), held);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

@@ -702,6 +702,7 @@ BOOST_AUTO_TEST_CASE(AnAssetNameALeftoverResourceHolds_FailsTheJob_AndWritesNoth
 	BOOST_REQUIRE(info.has_value());
 	BOOST_CHECK(info->status == edt::job_status::failed);
 	BOOST_CHECK_MESSAGE(info->error.find("hero.geom.desc.resource") != std::string::npos, info->error);
+	BOOST_CHECK_MESSAGE(info->error.find("remove or rename it") != std::string::npos, info->error);
 	for (const char* name : { "hero.prefab.desc", "hero.geom.desc", "hero.geom.bin" }) {
 		BOOST_TEST_CONTEXT(name) { BOOST_CHECK(!fs::exists(res_root / "models" / name)); }
 	}

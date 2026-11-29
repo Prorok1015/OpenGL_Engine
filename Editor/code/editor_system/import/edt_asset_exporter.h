@@ -3,6 +3,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/res_system.h>
 #include "edt_model_importer.h"
+#include "edt_model_import_meta.h"
 #include <snk/common/ds/ds_task_system.hpp>
 #include <unordered_map>
 #include <filesystem>
@@ -97,6 +98,9 @@ namespace edt {
 		// is no longer what the check saw stops the export. `finish_once_writing` (a re-import): `ctx` is heeded only
 		// until the first write begins (`progress->writing`); from then on the export writes to its end, so a stop at
 		// exit leaves no half-new asset and no `.resource` with the earlier `made`.
+		// `meta_layers` (#1436; empty: the resource system's layers, or `meta_top` alone when that is given): where the
+		// prefab's `.resource` is looked up, lowest first, the top layer last; one only a lower layer has is copied
+		// into the top layer with its guid, unless `paths_of_guid` (null: not asked) names another file with it.
 		bool export_to_project(
 			const import_result& result,
 			const std::unordered_map<res::tag, res::tag>& remap,
@@ -108,7 +112,9 @@ namespace edt {
 			const std::filesystem::path& meta_top = {},
 			bool may_replace_meta = true,
 			const std::unordered_map<res::tag, std::string>* seen = nullptr,
-			bool finish_once_writing = false) const;
+			bool finish_once_writing = false,
+			const std::vector<std::filesystem::path>& meta_layers = {},
+			const paths_of_guid_fn& paths_of_guid = {}) const;
 
 		// The bytes the export writes for `mem_tag` (a desc remapped and pretty-printed, else as it is); nullopt for a
 		// geometry desc (written with its binary file), and with `error` set when it cannot be read.

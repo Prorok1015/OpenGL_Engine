@@ -65,6 +65,9 @@ namespace edt
 			std::function<std::string(const res::tag&)> unsaved_edits_holder = {};
 			// Whether a project is open: without one no image import starts. Null: none is.
 			std::function<bool()> project_open = {};
+			// Main thread, as a person's export starts (#1436): which files hold a guid, as the asset database has them
+			// now, callable from the export's job. Null: not checked.
+			std::function<paths_of_guid_fn()> guid_paths = {};
 		};
 
 		explicit import_component(ports from);

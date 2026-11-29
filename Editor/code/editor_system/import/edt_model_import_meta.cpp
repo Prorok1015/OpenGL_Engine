@@ -1,5 +1,6 @@
 #include "edt_model_import_meta.h"
 #include "edt_agent_source_rule.h"
+#include "edt_asset_picker.h"
 #include "edt_file_identity.h"
 #include <snk/command/cmd_types.h>
 #include <snk/common/fs_paths.h>
@@ -12,6 +13,7 @@
 #include <format>
 #include <random>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -88,6 +90,13 @@ std::string write_text(const fs::path& top, const edt::model_meta_plan& plan, co
 edt::model_meta_plan edt::plan_model_meta(const fs::path& top, const res::tag& prefab,
 	const model_import_settings& settings, const model_source_record& source, bool may_replace)
 {
+	return plan_model_meta(std::vector<fs::path>{ top }, prefab, settings, source, may_replace);
+}
+
+edt::model_meta_plan edt::plan_model_meta(const std::vector<fs::path>& layers, const res::tag& prefab,
+	const model_import_settings& settings, const model_source_record& source, bool may_replace,
+	const paths_of_guid_fn& paths_of_guid)
+{
 	model_meta_plan plan;
 	const std::string relative = std::string(prefab.relative()) + std::string(res::asset_meta_suffix);
 	plan.tag = res::tag::make(relative);
@@ -95,10 +104,11 @@ edt::model_meta_plan edt::plan_model_meta(const fs::path& top, const res::tag& p
 	plan.folder = path.parent_path();
 	plan.leaf = path.filename();
 	const std::string named = shown(plan.tag.view());
-	if (top.empty()) {
+	if (layers.empty() || layers.back().empty()) {
 		plan.error = std::format("{} cannot be written: no project is open", named);
 		return plan;
 	}
+	const fs::path& top = layers.back();
 	// What is written must read back by this editor's own rule.
 	const boost::json::object written_settings = model_settings_json(settings, source);
 	if (const model_settings_parse check = parse_model_settings(written_settings); !check.ok()) {
@@ -106,52 +116,99 @@ edt::model_meta_plan edt::plan_model_meta(const fs::path& top, const res::tag& p
 		return plan;
 	}
 
-	const read_meta existing = read_existing(top, plan);
-	res::asset_meta meta;
-	switch (existing.status) {
-	case platform::beneath::read_status::missing:
-		meta.guid = res::generate_asset_id();
-		meta.importer = std::string(k_model_importer);
-		meta.settings = written_settings;
-		break;
-	case platform::beneath::read_status::ok: {
-		if (!may_replace) {
-			plan.error = std::format("{} exists: nothing was written", named);
-			return plan;
-		}
-		const res::asset_meta_result read = res::read_asset_meta(existing.text);
+	// Guid and flags of a `.resource` this editor wrote, with this import's importer and settings. `kept_as` says
+	// what is not done with it on a refusal.
+	const auto take_over = [&](const std::string& text, const std::string& where, std::string_view kept_as,
+		res::asset_meta& meta) -> std::string {
+		const res::asset_meta_result read = res::read_asset_meta(text);
 		if (!read) {
-			const bool newer = read.error.kind == res::asset_meta_error_kind::newer_than_engine;
-			plan.error = newer
-				? std::format("{} was written by a newer editor: it is not rewritten, nothing was written", named)
-				: std::format("{} cannot be read ({}): it is not rewritten, nothing was written; fix or remove it",
-					named, shown(read.error.message));
-			return plan;
+			if (read.error.kind == res::asset_meta_error_kind::newer_than_engine) {
+				return std::format("{}{} was written by a newer editor: it is not {}, nothing was written", named,
+					where, kept_as);
+			}
+			return std::format("{}{} cannot be read ({}): it is not {}, nothing was written; fix or remove it",
+				named, where, shown(read.error.message), kept_as);
 		}
-		if (res::write_asset_meta(*read.meta) != existing.text) {
-			plan.error = std::format("{} is not in the form the editor writes (edited by hand?): it is not rewritten, "
-				"nothing was written; save it again in that form or remove it", named);
-			return plan;
+		if (res::write_asset_meta(*read.meta) != text) {
+			return std::format("{}{} is not in the form the editor writes (edited by hand?): it is not {}, "
+				"nothing was written; save it again in that form or remove it", named, where, kept_as);
 		}
 		meta = *read.meta;
 		if (meta.importer == k_model_importer) {
 			boost::json::object kept;
 			const std::string why = rewrite_model_settings(boost::json::value(meta.settings), settings, source, kept);
 			if (!why.empty()) {
-				plan.error = std::format("{}: {}; it is not rewritten, nothing was written", named, shown(why));
-				return plan;
+				return std::format("{}{}: {}; it is not {}, nothing was written", named, where, shown(why), kept_as);
 			}
 			// Read back as a `.resource` is read: the keys of a newer editor that were kept are ignored there.
 			const model_settings_parse check = parse_model_settings(kept, unknown_settings_keys::ignore);
 			if (!check.ok()) {
-				plan.error = std::format("{}: {}; it is not rewritten, nothing was written", named, shown(check.error));
-				return plan;
+				return std::format("{}{}: {}; it is not {}, nothing was written", named, where, shown(check.error),
+					kept_as);
 			}
 			meta.settings = std::move(kept);
 		} else {
 			// Another importer's settings mean nothing to a model.
 			meta.importer = std::string(k_model_importer);
 			meta.settings = written_settings;
+		}
+		return {};
+	};
+
+	const read_meta existing = read_existing(top, plan);
+	res::asset_meta meta;
+	switch (existing.status) {
+	case platform::beneath::read_status::missing: {
+		// A lower layer's `.resource` (#1436): copied into the top layer, the same guid at the same path overrides it.
+		bool copied = false;
+		for (std::size_t index = layers.size() - 1; index-- > 0;) {
+			const read_meta lower = read_existing(layers[index], plan);
+			if (lower.status == platform::beneath::read_status::missing) continue;
+			const std::string where = std::format(" in the {} layer", picker::layer_label(index, layers.size()));
+			switch (lower.status) {
+			case platform::beneath::read_status::ok:
+				break;
+			case platform::beneath::read_status::not_regular:
+				plan.error = std::format("{}{} is not a plain file: nothing was written", named, where);
+				return plan;
+			case platform::beneath::read_status::too_large:
+				plan.error = std::format("{}{} is larger than a .resource can be: nothing was written", named, where);
+				return plan;
+			default:
+				plan.error = std::format("{}{} cannot be read: {}; nothing was written", named, where,
+					shown(edt::without_paths(lower.error, layers, {})));
+				return plan;
+			}
+			if (std::string why = take_over(lower.text, where, "copied", meta); !why.empty()) {
+				plan.error = std::move(why);
+				return plan;
+			}
+			if (paths_of_guid) {
+				for (const res::tag& holder : paths_of_guid(meta.guid)) {
+					if (holder == prefab) continue;
+					plan.error = std::format("{}{} holds the ID of {}: it is not copied, nothing was written; remove "
+						"or rename one of them", named, where, shown(holder.view()));
+					return plan;
+				}
+			}
+			copied = true;
+			break;
+		}
+		if (!copied) {
+			meta.guid = res::generate_asset_id();
+			meta.importer = std::string(k_model_importer);
+			meta.settings = written_settings;
+		}
+		break;
+	}
+	case platform::beneath::read_status::ok: {
+		if (!may_replace) {
+			plan.error = std::format("{} exists: nothing was written", named);
+			return plan;
+		}
+		if (std::string why = take_over(existing.text, {}, "rewritten", meta); !why.empty()) {
+			plan.error = std::move(why);
+			return plan;
 		}
 		plan.before = existing.text;
 		break;
