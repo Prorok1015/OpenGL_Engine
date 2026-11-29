@@ -546,7 +546,10 @@ std::string active_code(const std::string& code, const std::vector<std::string>&
 	std::size_t start = 0;
 	while (start <= code.size()) {
 		const std::size_t end = std::min(code.find('\n', start), code.size());
-		const std::string_view line(code.data() + start, end - start);
+		std::string_view line(code.data() + start, end - start);
+		if (line.ends_with('\r')) {
+			line.remove_suffix(1);
+		}
 		const std::string_view text = line.substr(std::min(line.find_first_not_of(" \t"), line.size()));
 		const bool on = stack.empty() || stack.back().active;
 		if (text.starts_with("#ifdef ") || text.starts_with("#ifndef ") || text.starts_with("#if defined(")) {

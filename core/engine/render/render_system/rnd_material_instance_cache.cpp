@@ -104,7 +104,7 @@ void rnd::material_instance_cache::check_transparent_path(const slot& s, const m
 		return;
 	}
 	const std::string message = std::format("the queue {} needs a shader with a transparent path (\"transparent\": true, e.g. "
-		"res://shaders/mix_opaque_trans_scene.shader.desc); the transparent pass gets nothing it can blend",
+		"res://shaders/mix_opaque_trans_scene.shader.desc" "); the transparent pass gets nothing it can blend",
 		desc.queue == pass_queue::MIX ? "mix" : "transparent");
 	egLOG_WARN("render/material", "'{}': {}", s.material_tag, message);
 	m_problems.push_back(shader_problem{ s.shader.get_tag(), 0, 0, std::string(k_no_transparent_path_code), message, s.material_tag });
