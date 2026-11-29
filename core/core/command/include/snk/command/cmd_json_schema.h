@@ -8,9 +8,10 @@
 namespace cmd::json_schema
 {
 	// A small subset of JSON Schema: type (name or list of names; integer, number, string, boolean, object,
-	// array, null), required, properties, additionalProperties (bool), minProperties (objects), items (one schema
-	// for every element), enum, minimum, maximum, minLength (strings, in characters), plus description and title,
-	// which only document. Kept apart from the command
+	// array, null), required, properties, additionalProperties (bool), minProperties / maxProperties (objects),
+	// oneOf (objects, only as a list of {"required": [...]}: exactly one of them is met), items (one schema for every
+	// element), minItems / maxItems (arrays), enum, minimum, maximum, minLength (strings, in characters), plus
+	// description and title, which only document. Kept apart from the command
 	// registry so the desc schemas (#128) can replace it.
 
 	// The integer a value stands for: the schema type "integer" accepts a uint64, an int64 and a double with no
