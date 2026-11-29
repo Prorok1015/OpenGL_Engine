@@ -225,6 +225,21 @@ BOOST_AUTO_TEST_CASE(TheDescriptions_SayEditorOpenWritesNothing_AndBothAreReads)
 	BOOST_TEST(!chain->mutates);
 }
 
+// The contract of the decision about windows: an agent's open adds a document and leaves the person's focus where it was.
+BOOST_AUTO_TEST_CASE(OpeningAFile_DoesNotChangeTheActiveDocument)
+{
+	const edt::document_id active_before = documents.active()->id();
+	const cmd::result opened = call("editor.open", R"({"source":"res://m.mat.desc"})");
+	BOOST_REQUIRE(opened.ok);
+	BOOST_TEST(documents.active()->id() == active_before);
+	BOOST_TEST(opened.value.at("document").as_int64() != static_cast<std::int64_t>(active_before));
+
+	const cmd::result instance = call("editor.open",
+		R"({"source":"res://n.mat.desc","context":{"kind":"instance","parent":)" + std::to_string(level()) + R"(,"anchor":"a"}})");
+	BOOST_REQUIRE(instance.ok);
+	BOOST_TEST(documents.active()->id() == active_before);
+}
+
 BOOST_AUTO_TEST_CASE(AFileThatIsNotThere_ABrokenOne_AndAnOpenerThatRefuses_AreCoded)
 {
 	outcome = { edt::open_outcome::code::not_found, "there is no such file in the project" };

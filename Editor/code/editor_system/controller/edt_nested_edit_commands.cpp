@@ -61,12 +61,13 @@ namespace {
 		return cmd::result::failure(std::move(code), shown(ports, message, call));
 	}
 
-	json::object link_json(const edt::document_manager& documents, edt::document_id id)
+	json::object link_json(const edt::nested_edit_ports& ports, const cmd::call& call, edt::document_id id)
 	{
+		const edt::document_manager& documents = ports.documents;
 		json::object link{ { "kind", link_kind_name(documents.link_kind_of(id)) } };
 		if (documents.link_kind_of(id) == edt::link_kind::instance) {
 			link["parent"] = documents.link_parent(id);
-			link["anchor"] = documents.link_anchor(id);
+			link["anchor"] = shown(ports, documents.link_anchor(id), call);
 		}
 		return link;
 	}
@@ -76,8 +77,8 @@ namespace {
 		json::object out{
 			{ "document", document.id() },
 			{ "title", shown(ports, document.title(), call) },
-			{ "kind", document.kind() },
-			{ "link", link_json(ports.documents, document.id()) },
+			{ "kind", shown(ports, document.kind(), call) },
+			{ "link", link_json(ports, call, document.id()) },
 			{ "dirty", document.is_dirty() },
 			{ "changed_by_agent", document.has_agent_changes() } };
 		if (document.source().is_valid()) {
@@ -259,7 +260,7 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	open.summary = "Open a data file of the project (a .desc such as a material) as a document without making it the active one, or "
 		"as an \"instance\" link of an open document. Changes only which documents are open: nothing is written to disk. "
 		"A prefab, mesh, shader source, texture or picture opens a window of its own for a person, so it is refused as not_openable; "
-		"the window of the opened document may appear";
+		"the window of the opened document may appear, and the file's __type picks which window it is";
 	open.args_schema = json::parse(std::string(R"({"type":"object","properties":{"source":{"type":"string"},
 		"context":)") + k_link_schema + R"(},"required":["source"],"additionalProperties":false})");
 	open.result_schema = json::parse(std::string(R"({"type":"object","properties":{"opened":{"type":"boolean"},
