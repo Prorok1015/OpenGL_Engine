@@ -33,6 +33,7 @@
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <snk/game/gs_input_stack_handle.h>
 #include <snk/game/gs_module_layout.h>
+#include <snk/game/gs_settings.h>
 #include <snk/gui/gui_theme_desc.h>
 #include <snk/input/inp_action_state.h>
 #include <snk/input/inp_events.hpp>
@@ -184,6 +185,8 @@ namespace gs
 			ds::task_handle_base, ds::task_handle<void>,
 			// Module code copies them: gs::input_actions' exports return them by value or by reference.
 			inp::gamepad_config, inp::user_bindings,
+			// The handles and the meta of gs::game_settings (#1170): plain data a module builds, passes and reads inline.
+			gs::setting_meta, gs::setting_bool, gs::setting_int, gs::setting_float, gs::setting_text,
 			// Returned by value from the exports of user_bindings; rng::save and rng::load are inline.
 			inp::rebind_result, inp::binding_conflict, ecs::rng::position,
 			// A module may make, copy or assign a geometry_desc (inline since #1068 PR5, with its binary state as a member).
