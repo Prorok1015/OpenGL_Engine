@@ -482,6 +482,12 @@ void edt::file_menu::open_project()
 	});
 }
 
+void edt::file_menu::save_shortcut()
+{
+	if (m_hooks.press_focused_window && m_hooks.press_focused_window()) return;
+	quick_save();
+}
+
 void edt::file_menu::quick_save()
 {
 	if (m_hooks.save_focused_document && m_hooks.save_focused_document()) return;
@@ -743,7 +749,8 @@ void edt::file_menu::register_actions()
 		return std::nullopt;
 	};
 
-	add({ .id = "file.save", .label = "Save Level", .menu_path = "File", .shortcut = "Ctrl+S",
+	// The chord is file.save_shortcut's: only Ctrl+S, not the menu item, presses the focused window's own button.
+	add({ .id = "file.save", .label = "Save Level", .menu_path = "File", .shortcut_hint = "Ctrl+S",
 		.execute = [this, level_write_busy](const json::value&) {
 			if (auto busy = level_write_busy()) return *busy;
 			if (!m_hooks.has_scene()) return action_result::failure("failed", "no level is loaded");
@@ -757,6 +764,12 @@ void edt::file_menu::register_actions()
 		},
 		.activate = [this] { quick_save(); },
 		.category = cmd::agent_category::scene_edit });
+
+	add({ .id = "file.save_shortcut", .label = "Save", .shortcut = "Ctrl+S",
+		.execute = [this](const json::value&) { return m_actions.invoke("file.save", json::object{}); },
+		.expose_as_tool = false,
+		.activate = [this] { save_shortcut(); },
+		.category = cmd::agent_category::not_for_agents });
 
 	add({ .id = "file.save_as", .label = "Save Level As...", .menu_path = "File",
 		.execute_call = [this, restricted, file_state, level_write_busy](const cmd::call& request) {

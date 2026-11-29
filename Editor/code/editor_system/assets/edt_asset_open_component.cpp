@@ -3,6 +3,7 @@
 #include "edt_asset_browser_panel.h"
 #include "edt_builtin_asset_kinds.h"
 #include "edt_desc_problems.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_document_creator.h"
 #include "edt_editor_layer.h"
 #include "edt_level_controller.h"
@@ -22,12 +23,13 @@
 #include <vector>
 
 edt::asset_open_component::asset_open_component(ports from)
-	: m_ports(std::move(from))
+	: m_ports(std::move(from)), m_link_follower(m_ports.context.documents())
 {
 	m_data_documents = std::make_unique<data_document_host>(m_ports.context, m_ports.services, [this] { return desc_layout(); },
 		[this](document& open) {
 			if (dynamic_cast<const prefab_document*>(&open)) m_ports.show_prefab();
 		});
+	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },
@@ -58,6 +60,16 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	asset_hooks.open_texture = [this](const res::tag& tag) { open_texture(tag); };
 	asset_hooks.open_picture = [this](const res::tag& tag) { m_texture_viewers->open_picture(tag); };
 	for (auto& kind : register_builtin_asset_kinds(m_ports.context.asset_kinds(), std::move(asset_hooks))) out.push_back(std::move(kind));
+	register_nested_edit_commands(m_ports.context.actions().commands(),
+		nested_edit_ports{ .documents = m_ports.context.documents(),
+			.open_asset = [this](const res::tag& tag) { return open_for_agent(tag); },
+			.lock_reason = [this] { return m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{}; },
+			.log_filter = m_ports.agent_filter },
+		out);
+	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.lock()) m_link_follower.tick();
+		return true;
+	});
 	m_ports.browser.set_document_creator(m_creator, [this](const res::tag& tag) { open(tag, false); });
 	m_ports.browser.set_on_file_double_clicked([this](const std::filesystem::path& res_rel) {
 		open(res::tag::make(res_rel.generic_string()), false);
@@ -76,6 +88,24 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 			return descs && resources ? open_level_claim(*resources, *descs, desc_layout(), tag) : std::string{};
 		}),
 		[this](const res::tag& tag) { m_ports.open_prefab(tag); });
+}
+
+edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
+{
+	const asset_kind_desc* kind = m_ports.context.asset_kinds().kind_for_open(tag.relative());
+	const std::string lock = m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{};
+	const open_decision decision = decide_agent_open(tag, kind ? kind->id : std::string_view{}, m_ports.resources.exists(tag), lock);
+	switch (decision.status) {
+	case open_status::not_found: return { open_outcome::code::not_found, decision.why };
+	case open_status::not_openable: return { open_outcome::code::not_openable, decision.why };
+	case open_status::locked: return { open_outcome::code::locked, decision.why };
+	case open_status::open_it: break;
+	}
+	m_data_documents->open(tag, true);
+	if (!m_ports.context.documents().find_by_source(tag)) {
+		return { open_outcome::code::failed, "the file did not open as a data document (see the log)" };
+	}
+	return { open_outcome::code::opened, {} };
 }
 
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)

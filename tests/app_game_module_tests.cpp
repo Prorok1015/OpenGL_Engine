@@ -7,6 +7,8 @@
 #include <snk/ecs/ecs_component.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_game_module.h>
+#include <snk/game/gs_settings.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/game/gs_module_layout_key.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -114,6 +116,20 @@ protected:
 		g_task = context.run(ds::lane::compute, ds::task_desc{ .name = "game.background" }, [](ds::task_context&) { g_task_ran = true; });
 	}
 	// game_service stays in the layer's storage: it goes after the layer.
+};
+
+gs::setting_int g_module_volume;
+
+class settings_game_module final : public gs::game_module {
+public:
+	std::string_view name() const override { return "settings_game"; }
+	std::vector<std::string_view> depends_on() const override { return {}; }
+
+protected:
+	void register_content(scn::scene_layer&, ds::app_data_storage& data) override
+	{
+		g_module_volume = data.require<gs::game_settings>().declare_int("module_volume", 7);
+	}
 };
 
 class other_game_module final : public gs::game_module {
@@ -463,6 +479,29 @@ BOOST_AUTO_TEST_CASE(a_game_module_registers_into_its_layer_and_its_worlds_run)
 	BOOST_REQUIRE(view.size() == 1u);
 	contexts().update(std::chrono::duration<float>(0.016f));
 	BOOST_TEST(view.get<game_component>(view.front()).value == 3);
+}
+
+BOOST_AUTO_TEST_CASE(a_game_module_declares_settings_through_its_layer_and_they_go_with_it)
+{
+	cfg::reset_layers_for_tests();
+	const cfg::config_view config;
+	BOOST_TEST(!config.has("game/module_volume"));
+
+	loader.load(std::make_unique<settings_game_module>(), root);
+	BOOST_REQUIRE(g_module_volume.valid());
+	BOOST_TEST(g_module_volume.get() == 7);
+	BOOST_TEST(config.has("game/module_volume"));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/module_volume", "3"));
+	BOOST_TEST(g_module_volume.get() == 3);
+
+	loader.unload("settings_game", root);
+	BOOST_TEST(!config.has("game/module_volume"));
+
+	loader.load(std::make_unique<settings_game_module>(), root);
+	BOOST_REQUIRE(g_module_volume.valid());
+	BOOST_TEST(g_module_volume.get() == 3);
+	loader.unload("settings_game", root);
+	cfg::reset_layers_for_tests();
 }
 
 BOOST_AUTO_TEST_CASE(unloading_leaves_the_root_and_the_base_as_they_were)
