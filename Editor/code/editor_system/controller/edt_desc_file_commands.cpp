@@ -17,6 +17,7 @@
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_free_name.h>
+#include <snk/resource/res_json_body.h>
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -777,14 +778,78 @@ namespace {
 		return {};
 	}
 
-	// The checks of a timeline's loader (scn::timeline_problems): a save refuses what a load would warn about (#1472). The
-	// fields are read by the schema alone, as the loader does before its checks.
-	std::vector<scn::timeline_problem> timeline_members_problems(std::string_view type, const json::object& fields)
+	struct timeline_check
 	{
-		if (type != scn::timeline_desc::__type) return {};
+		std::vector<scn::timeline_problem> problems;
+		// Why the __parent chain was not read: nothing was checked.
+		std::string unread;
+	};
+
+	constexpr std::size_t k_max_timeline_parents = 16;
+
+	// The checks of a timeline's loader (scn::timeline_problems) over what a load reads: the file's fields over its __parent
+	// chain, each parent read as the desc adapter reads it (the parent copied in first, the child's fields over it), so a save
+	// refuses what a load would refuse or warn about (#1472).
+	timeline_check timeline_members_problems(const desc::desc_system& descs, const res::resource_system* resources, std::string_view type,
+		const json::object& object, const json::object& fields)
+	{
+		timeline_check out;
+		if (type != scn::timeline_desc::__type) return out;
+		std::vector<json::object> parents;
+		std::unordered_set<std::string> seen;
+		const json::object* current = &object;
+		while (const json::value* parent = current->if_contains("__parent")) {
+			if (!resources) {
+				out.unread = "its __parent chain is not read while the asset index is built";
+				return out;
+			}
+			if (parents.size() >= k_max_timeline_parents) {
+				out.unread = std::format("its __parent chain is longer than {}", k_max_timeline_parents);
+				return out;
+			}
+			const std::optional<res::reference> reference = res::reference_from_json(*parent);
+			const res::tag tag = reference ? resources->resolve_reference(*reference) : res::tag{};
+			if (!tag.is_valid() || !seen.insert(std::string(tag.view())).second) {
+				out.unread = "its __parent chain does not name each file once";
+				return out;
+			}
+			const auto raw = resources->fetch_data(tag);
+			if (!raw || !raw->wait_for(k_read_timeout) || !raw->is_ready() || raw->data.size() > res::max_json_bytes) {
+				out.unread = std::format("its __parent '{}' could not be read", tag.view());
+				return out;
+			}
+			boost::system::error_code ec;
+			json::value parsed = json::parse(std::string_view(reinterpret_cast<const char*>(raw->data.data()), raw->data.size()), ec);
+			if (ec || !parsed.is_object()) {
+				out.unread = std::format("its __parent '{}' is not a JSON object", tag.view());
+				return out;
+			}
+			try {
+				descs.migrate_tree(parsed.as_object(), tag.view());
+			} catch (const std::exception& e) {
+				out.unread = std::format("its __parent '{}' does not migrate: {}", tag.view(), e.what());
+				return out;
+			}
+			const json::value* parent_type = parsed.as_object().if_contains("__type");
+			if (!parent_type || !parent_type->is_string() || view_of(parent_type->as_string()) != type) {
+				out.unread = std::format("its __parent '{}' is no {}", tag.view(), type);
+				return out;
+			}
+			parents.push_back(std::move(parsed.as_object()));
+			current = &parents.back();
+		}
 		scn::timeline_desc timeline;
+		for (auto it = parents.rbegin(); it != parents.rend(); ++it) desc::deserialize(scn::timeline_desc::binding(), &timeline, *it);
 		desc::deserialize(scn::timeline_desc::binding(), &timeline, fields);
-		return scn::timeline_problems(timeline);
+		out.problems = scn::timeline_problems(timeline);
+		if (!parents.empty()) {
+			for (scn::timeline_problem& problem : out.problems) {
+				const std::size_t end = problem.pointer.find('/', 1);
+				const std::string first = problem.pointer.substr(1, end == std::string::npos ? std::string::npos : end - 1);
+				if (!fields.contains(first)) problem.reason += " (a value of the __parent chain)";
+			}
+		}
+		return out;
 	}
 
 	// Why the value of a binary_ref field is not one; empty when it is a range, an array (the inline data of a file
@@ -1117,9 +1182,14 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 							schema_error(pointer + bad.pointer,
 								bad.status == desc::override_status::stale ? std::format("'{}' has no such field", owner)
 									: std::format("the value does not fit the field of '{}'{}{}", owner, expected.empty() ? "" : ": expected ", expected));
-						} else if (!object.contains("__parent")) {
-							for (scn::timeline_problem& problem : timeline_members_problems(type, patch)) {
+						} else {
+							timeline_check timeline = timeline_members_problems(descs, resources, type, object, patch);
+							for (scn::timeline_problem& problem : timeline.problems) {
 								schema_error(pointer + problem.pointer, std::move(problem.reason));
+							}
+							if (!timeline.unread.empty()) {
+								add(std::string(res::diagnostic_kind::schema), pointer + "/__parent", std::format("the timeline is not checked: {}", timeline.unread),
+									res::diagnostic_severity::warning);
 							}
 						}
 						check_tag_fields(check_tag_fields, *schema, type, patch, pointer, 0);
