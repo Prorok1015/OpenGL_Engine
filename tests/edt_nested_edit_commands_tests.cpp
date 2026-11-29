@@ -341,21 +341,48 @@ BOOST_AUTO_TEST_CASE(ATitleWithAnAbsolutePath_IsHiddenForTheAgent_NotForThePerso
 	BOOST_TEST(person_answer.value.at("links").as_array().back().at("title").as_string() == "C:\\Users\\me\\secret.desc");
 }
 
-BOOST_AUTO_TEST_CASE(OnlyADataDocumentIsOpenedForAnAgent)
+BOOST_AUTO_TEST_CASE(EachKindOpensForAnAgentByItsQuietWay_ViewersAndModuleKindsDoNot)
 {
-	const auto decide = [](std::string_view path, std::string_view kind, bool exists = true, const std::string& lock = {}) {
-		return edt::decide_agent_open(res::tag::make(path), kind, exists, lock).status;
+	const auto decide = [](std::string_view path, std::string_view kind, bool exists = true,
+		const std::string& lock = {}, bool lower_layer = false) {
+		return edt::decide_agent_open(res::tag::make(path), kind, exists, lock, lower_layer);
 	};
-	BOOST_TEST((decide("a.mat.desc", "material_desc") == edt::open_status::open_it));
-	BOOST_TEST((decide("a.shader.desc", "shader_desc") == edt::open_status::open_it));
-	BOOST_TEST((decide("a.thing.desc", "") == edt::open_status::open_it));
-	BOOST_TEST((decide("a.prefab.desc", "prefab") == edt::open_status::not_openable));
-	BOOST_TEST((decide("a.txm.desc", "texture_2d_desc") == edt::open_status::not_openable));
-	BOOST_TEST((decide("a.png", "picture.png") == edt::open_status::not_openable));
-	BOOST_TEST((decide("a.glsl", "") == edt::open_status::not_openable));
-	BOOST_TEST((decide("a.custom.desc", "a_module_kind") == edt::open_status::not_openable));
-	BOOST_TEST((decide("a.mat.desc", "material_desc", false) == edt::open_status::not_found));
-	BOOST_TEST((decide("a.mat.desc", "material_desc", true, "Play is running") == edt::open_status::locked));
+	const auto opens_by = [&decide](std::string_view path, std::string_view kind, edt::agent_open_route route) {
+		const edt::open_decision decision = decide(path, kind);
+		return decision.status == edt::open_status::open_it && decision.route == route;
+	};
+	BOOST_TEST(opens_by("a.mat.desc", "material_desc", edt::agent_open_route::data));
+	BOOST_TEST(opens_by("a.shader.desc", "shader_desc", edt::agent_open_route::data));
+	BOOST_TEST(opens_by("a.thing.desc", "", edt::agent_open_route::data));
+	BOOST_TEST(opens_by("a.txm.desc", "texture_2d_desc", edt::agent_open_route::data));
+	BOOST_TEST(opens_by("a.prefab.desc", "prefab", edt::agent_open_route::prefab));
+	BOOST_TEST(opens_by("a.poly.desc", "poly", edt::agent_open_route::mesh));
+	BOOST_TEST(opens_by("a.geom.desc", "mesh", edt::agent_open_route::mesh));
+	BOOST_TEST(opens_by("a.frag", "shader_source.frag", edt::agent_open_route::shader_source));
+
+	const edt::open_decision lower_texture = decide("a.txm.desc", "texture_2d_desc", true, {}, true);
+	BOOST_TEST((lower_texture.status == edt::open_status::not_openable));
+	BOOST_TEST(lower_texture.why.find("viewer") != std::string::npos);
+	const edt::open_decision picture = decide("a.png", "picture.png");
+	BOOST_TEST((picture.status == edt::open_status::not_openable));
+	BOOST_TEST(picture.why.find("viewer") != std::string::npos);
+	const edt::open_decision module_kind = decide("a.custom.desc", "a_module_kind");
+	BOOST_TEST((module_kind.status == edt::open_status::not_openable));
+	BOOST_TEST(module_kind.why.find("module") != std::string::npos);
+	BOOST_TEST((decide("a.glsl", "").status == edt::open_status::not_openable));
+	BOOST_TEST((decide("a.prefab.desc", "prefab", false).status == edt::open_status::not_found));
+	BOOST_TEST((decide("a.prefab.desc", "prefab", true, "Play is running").status == edt::open_status::locked));
+}
+
+BOOST_AUTO_TEST_CASE(APrefabStillLoading_AnswersLoading_WithTheSource)
+{
+	outcome = edt::open_outcome{ edt::open_outcome::code::loading, {} };
+	const cmd::result answer = call("editor.open", R"({"source":"res://props/crate.prefab.desc"})");
+	BOOST_REQUIRE(answer.ok);
+	BOOST_TEST(answer.value.at("loading").as_bool());
+	BOOST_TEST(!answer.value.at("opened").as_bool());
+	BOOST_TEST(answer.value.at("source").as_string() == "res://props/crate.prefab.desc");
+	BOOST_TEST(!answer.value.as_object().contains("document"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

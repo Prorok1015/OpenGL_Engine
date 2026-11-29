@@ -17,29 +17,38 @@ namespace edt
 	// What `editor.open` of a file does: the decision, before anything opens.
 	enum class open_status { open_it, not_found, not_openable, locked };
 
+	// Which quiet way a file opens by (#1499): none makes it the active document or brings a window to the front.
+	enum class agent_open_route { data, prefab, mesh, shader_source };
+
 	struct open_decision
 	{
 		open_status status = open_status::open_it;
+		agent_open_route route = agent_open_route::data;
 		std::string why;
 	};
 
-	// Only a data document opens without moving the person's windows (it does not become the active document); a prefab, mesh,
-	// shader source, texture or picture and a module's kind open in a window of their own that comes to the front, so they are
-	// the person's call. `kind_id` is the asset kind that would open `source` (empty: none).
-	open_decision decide_agent_open(const res::tag& source, std::string_view kind_id, bool exists, const std::string& lock_reason);
+	// A data document (a .desc, a texture desc of the project's own layer), a prefab, a mesh and a shader source open
+	// quietly; a picture or a texture of a lower layer has only a viewer (no document), a module's kind no quiet way.
+	// `kind_id` is the asset kind that would open `source` (empty: none); `lower_layer` is read for a texture
+	// desc only.
+	open_decision decide_agent_open(const res::tag& source, std::string_view kind_id, bool exists,
+		const std::string& lock_reason, bool lower_layer = false);
 
-	// The way out of `open_asset`: opened (the document is open), or why not.
+	// The way out of `open_asset`: opened, loading (a prefab: ask `editor.open` again), or why not.
 	struct open_outcome
 	{
-		enum class code { opened, not_found, not_openable, locked, failed };
+		enum class code { opened, loading, not_found, not_openable, locked, failed };
 		code result = code::failed;
 		std::string why;
+		// The document opened, when it is not the one find_by_source gives for the source (a mesh opened by its
+		// geometry file is the document of its poly file); 0: look it up by the source.
+		document_id document = 0;
 	};
 
 	struct nested_edit_ports
 	{
 		document_manager& documents;
-		// Opens `source` as a data document, quietly. Unset: nothing opens.
+		// Opens `source` quietly (decide_agent_open). Unset: nothing opens.
 		std::function<open_outcome(const res::tag& source)> open_asset{};
 		// Why documents may not be opened now (Play); empty: they may. Read before a new document is opened.
 		std::function<std::string()> lock_reason{};

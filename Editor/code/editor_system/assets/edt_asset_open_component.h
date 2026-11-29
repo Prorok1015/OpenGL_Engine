@@ -63,6 +63,11 @@ namespace edt
 			std::function<const picker::catalog*()> asset_catalog;
 			// What an agent's answers pass (#935); may be null.
 			const cmd::log_read_filter* agent_filter = nullptr;
+			// editor.open of an agent (#1499): each kind's quiet open, without a window or a new active
+			// document. Unset: that kind is not_openable.
+			std::function<open_outcome(const res::tag&)> open_prefab_quietly{};
+			std::function<open_outcome(const res::tag&)> open_mesh_quietly{};
+			std::function<open_outcome(const res::tag&)> open_shader_source_quietly{};
 		};
 
 		explicit asset_open_component(ports from);
@@ -79,7 +84,8 @@ namespace edt
 		// The kinds of the asset registry first, then any `.desc` as a data document. `quiet`: a problem or a link, not a double
 		// click: a file that is no data document is a log line, no window. False when nothing opens the file.
 		bool open(const res::tag& tag, bool quiet);
-		// `editor.open` of an agent: only a data document, without a window of the person's coming to the front.
+		// `editor.open` of an agent: a document that does not become the active one, with no window of the person's
+		// coming to the front (decide_agent_open).
 		open_outcome open_for_agent(const res::tag& tag);
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }

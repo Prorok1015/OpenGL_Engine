@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_desc_file_commands.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_inspector_target.h"
 #include <snk/command/cmd_types.h>
 #include "edt_prefab_open_watch.h"
@@ -10,7 +11,9 @@
 #include <snk/model_codec/res_tag.h>
 #include <cstdint>
 #include <functional>
+#include <chrono>
 #include <map>
+#include <set>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -68,6 +71,9 @@ namespace edt
 		// Opens the prefab for editing next to the ones already open (#1185): an open one is brought to the front, a prefab still
 		// loading is not asked for twice. Every prefab loads on its own, so opening a second does not cancel the first.
 		void open(const res::tag& tag);
+		// editor.open of an agent (#1499): starts the load with no window, no dialog and no new active document, and
+		// answers `loading` until the prefab is open; a load that failed answers `failed` once, at the next call.
+		open_outcome open_quietly(const res::tag& tag);
 		// The prefab of that file is still loading after open() (crash recovery waits for it, #1187).
 		bool opening(const res::tag& tag) const;
 		// The open prefab document of that file, else null.
@@ -123,7 +129,18 @@ namespace edt
 			std::uint64_t id = 0;
 			prefab_open_watch watch;
 			bool depth_warned = false;
+			// Asked for by an agent only: no row in the window's banner, no window and no dialog when it ends.
+			bool quiet = false;
 		};
+		// Why a quiet load did not open, by the tag's text, until the agent asks again or it is too old to be news.
+		struct quiet_failure
+		{
+			open_outcome outcome{};
+			std::chrono::steady_clock::time_point at{};
+		};
+		std::map<std::string, quiet_failure> m_quiet_failures;
+		// Opened for an agent and not yet shown in the window: a closed shown prefab does not hand the window to them.
+		std::set<document_id> m_quiet_documents;
 		std::vector<std::unique_ptr<pending_open>> m_pending;
 		std::uint64_t m_next_pending_id = 1;
 		// Set while finish_open opens a document that must not take the window: the activation listener leaves the window alone.
@@ -162,6 +179,11 @@ namespace edt
 		// One poll of the wait: false while it is still loading; true when it ended (opened, failed or timed out) or is not running.
 		bool settle_open();
 		void report_failed_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& handle, bool timed_out);
+		void finish_quiet_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& loaded);
+		void keep_polling();
+		// What editor.open of the tag answers now: opened, loading, a failure kept for it (given once), else not_found.
+		open_outcome quiet_state(const res::tag& tag);
+		void keep_quiet_failure(const res::tag& tag, open_outcome outcome);
 		// Runs `proceed` at once, or after Save / Discard when `prefab` has unapplied edits (Cancel: never).
 		void confirm_close(prefab_document* prefab, std::function<void()> proceed);
 		bool apply(prefab_document& prefab);
