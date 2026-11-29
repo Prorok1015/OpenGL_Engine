@@ -1227,7 +1227,7 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 		}
 		std::string relative(request.asset.relative());
 		while (relative.ends_with('/')) relative.pop_back();
-		if (relative.empty()) return stop(refusal_code::bad_name, "res:// itself is not renamed, moved or deleted");
+		if (relative.empty()) return stop(refusal_code::bad_name, "the root of res:// itself is not renamed, moved or deleted");
 		if (operation == asset_operation::move) targets.emplace_back(key_of(into_folder(request.to)), relative);
 		if (!has_top || db->find_any_case(request.asset)) {
 			file_requests.push_back(&request);
