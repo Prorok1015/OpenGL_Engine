@@ -1178,6 +1178,25 @@ BOOST_AUTO_TEST_CASE(ARebindThatDropsAMaterialTrack_TakesItsSlotOffAtOnce)
 	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 2));
 }
 
+BOOST_AUTO_TEST_CASE(ARebindThatDropsAMaterialTrack_LeavesTheSlot_WhenSomeoneWroteItSince)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+	scn::apply_timeline(*bound, context(), 0.0f);
+	// A tween, or another player, writes the slot after this one.
+	reg.get<scn::material_params_override>(root).values[1] = glm::vec4{ 0.5f };
+
+	timeline = std::make_shared<scn::timeline_desc>();
+	timeline->duration = 1.0f;
+	scn::apply_timeline(*bound, context(), 0.0f);
+	const auto& own = reg.get<scn::material_params_override>(root);
+	BOOST_TEST(own.mask == (1u << 1));
+	BOOST_TEST(own.values[1].x == 0.5f);
+}
+
 BOOST_AUTO_TEST_CASE(APreviewsMaterialParameters_GoOnRestore_WhatTheGameSetStays)
 {
 	reg.emplace<scn::material_desc_component>(root);
@@ -1402,6 +1421,75 @@ BOOST_AUTO_TEST_CASE(AParameterTheMaterialDoesNotDrawWith_IsAWarning_AndTheTrack
 	BOOST_TEST(errors[0].warning);
 	BOOST_TEST(errors[0].reason == "alpha has no effect in the opaque queue");
 	BOOST_TEST(scn::live_tracks(*see_through) == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialsWarning_ComesAndGoes_WithTheMaterialTheObjectDraws)
+{
+	put("untested.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	put("tested.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.5 } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	const auto untested = require_loaded<scn::material_desc>(tag_of("untested.mat.desc"));
+	const auto tested = require_loaded<scn::material_desc>(tag_of("tested.mat.desc"));
+	BOOST_REQUIRE(untested.get() && tested.get());
+	drawn.mlt_desc = untested;
+
+	scn::timeline_track cutoff = track_of("material", "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.0f });
+	cutoff.values = { 0.25f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, cutoff, ctx);
+	// Already at the bind.
+	BOOST_REQUIRE_EQUAL(scn::bind_errors(*bound).size(), 1u);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).size() == 1u);
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = tested;
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = untested;
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].warning);
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(TwoPreviewsOfOneMaterialSlot_PutTheGamesValueBack_WhicheverStopsFirst)
+{
+	for (const bool first_stops_first : { true, false }) {
+		BOOST_TEST_CONTEXT("first stops first: " << first_stops_first)
+		{
+			const entt::entity root = reg.create();
+			reg.emplace<scn::material_desc_component>(root);
+			scn::material_params_override set_before;
+			set_before.mask = 1u << 1;
+			set_before.values[1] = glm::vec4{ 0.25f };
+			reg.emplace<scn::material_params_override>(root, set_before);
+
+			scn::timeline_track red = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+			red.values = { 1.0f, 0.0f, 0.0f, 1.0f };
+			scn::timeline_track green = red;
+			green.values = { 0.0f, 1.0f, 0.0f, 1.0f };
+			scn::timeline_bind_context first_ctx;
+			scn::timeline_bind_context second_ctx;
+			auto first = bind_material_track(reg, catalog, root, red, first_ctx);
+			auto second = bind_material_track(reg, catalog, root, green, second_ctx);
+			scn::keep_originals(*first, true);
+			scn::keep_originals(*second, true);
+			scn::apply_timeline(*first, first_ctx, 0.0f);
+			scn::apply_timeline(*second, second_ctx, 0.0f);
+			BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].y == 1.0f);
+
+			scn::restore_originals(first_stops_first ? *first : *second, reg);
+			BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].y == 1.0f);
+			scn::restore_originals(first_stops_first ? *second : *first, reg);
+			const auto& own = reg.get<scn::material_params_override>(root);
+			BOOST_TEST(own.mask == (1u << 1));
+			BOOST_TEST(own.values[1].x == 0.25f);
+			BOOST_TEST(own.values[1].y == 0.25f);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -84,6 +84,8 @@ void scn::scene_term(ds::app_data_storage &store) {
   store.destruct<rnd::skinning_manager>();
   auto &resource = store.require<res::resource_system>();
   resource.unregistrate_adapter(scn::worldwrap_adapter::INFO);
+  // Shared (require_shared): a holder may keep the manager past the render system, whose state its worlds point at.
+  store.require<scn::context_manager>().set_material_params(nullptr);
   store.destruct<scn::context_manager>();
   [[maybe_unused]] auto &sfactory = store.require<ecs::system_factory>();
   store.destruct<scn::ecs_assembler>();

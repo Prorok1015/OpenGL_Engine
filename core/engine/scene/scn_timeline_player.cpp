@@ -361,6 +361,7 @@ namespace
 			mix(error.track);
 			mix(std::hash<std::string>{}(error.pointer));
 			mix(std::hash<std::string>{}(error.reason));
+			mix(error.warning ? 1 : 0);
 		}
 		return seed;
 	}

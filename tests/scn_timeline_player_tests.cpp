@@ -441,10 +441,7 @@ BOOST_AUTO_TEST_CASE(AMaterialTrackInAWorldOfAModulesCompiler_IsAProblemOnItsFir
 	reg.emplace<scn::material_desc_component>(card);
 	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("glow.anim.desc")));
 
-	for (int i = 0; i < 20 && scn::timeline_player_problems(reg).empty(); ++i) {
-		step(0.01f);
-		pump();
-	}
+	step(0.01f);
 	const auto problems = scn::timeline_player_problems(reg);
 	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
 	BOOST_TEST(problems[0].pointer == "/tracks/0/component");
@@ -1226,6 +1223,20 @@ BOOST_AUTO_TEST_CASE(ATweenFromTheCurrentValue_ReachesItsTarget_ThenLeavesTheFie
 	BOOST_TEST(reg.get<gauge>(card).value == 1.0f);
 	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
 	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ATweenOfAParameterItsMaterialDoesNotDrawWith_Starts_WithAWarning)
+{
+	put("no_test.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	const entt::entity card = node(reg, { 1 });
+	auto& drawn = reg.emplace<scn::material_desc_component>(card);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("no_test.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	std::string error;
+	const scn::tween_id id = scn::tween(reg, card, "material", "/uniforms/alpha_cutoff", 0.5f, 1.0f, scn::tween_ease::linear, {}, &error);
+	BOOST_REQUIRE_MESSAGE(id, error);
+	step(0.5f);
+	BOOST_TEST(reg.get<scn::material_params_override>(card).values[3].x == 0.25f, boost::test_tools::tolerance(1e-5f));
 }
 
 BOOST_AUTO_TEST_CASE(ATweenThatCannotBind_SaysWhyAndStartsNothing)
