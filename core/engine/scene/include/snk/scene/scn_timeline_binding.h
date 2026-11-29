@@ -62,10 +62,12 @@ namespace scn
 	// Tracks of the pseudo-component "transform" write animated_trs; finish_transforms builds local_transform from it.
 	SNK_API void apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t);
 	// The same with a weight (#1472 PR 3b, a transition of the player): below 1, a float, vector or color field goes that
-	// part of the way from what it holds now to the sample (a lerp), a quat slerps; a transform channel blends from what
-	// an earlier binding wrote into animated_trs this frame, else from local_transform. Enum, tag and bool fields (steps)
-	// are written only when `steps`, at the whole value. Weight 1 with `steps` is the call above, byte for byte; a weight
-	// out of [0, 1] is clamped, not a number counts as 1.
+	// part of the way from what it holds now to the sample (a lerp), a quat slerps (a zero quat to start from gives the
+	// sample); a transform channel blends from what an earlier binding wrote into animated_trs this frame, else from
+	// local_transform. During the player's own transition a field blends instead from the value it had when the transition
+	// first wrote it (a snapshot, unless the clip left writes it too), so the result depends on the weight alone. Enum,
+	// tag and bool fields (steps) are written only when `steps`, at the whole value. Weight 1 with `steps` is the call
+	// above, byte for byte; a weight out of [0, 1] is clamped, not a number counts as 1.
 	SNK_API void apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t, float weight, bool steps);
 
 	// What the field of track `track` holds now, in the order of its keys (a quat w, x, y, z; a bool 0 or 1); a transform

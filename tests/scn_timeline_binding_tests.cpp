@@ -893,7 +893,13 @@ BOOST_AUTO_TEST_CASE(TheApplyWithoutAWeight_IsTheApplyOfWeightOneWithSteps)
 	rotation.values = { 1.0f, 0.0f, 0.0f, 0.0f, half, 0.0f, 0.0f, half };
 	scn::timeline_track on = track_of("test.spin", "/on", scn::timeline_value_type::bool_, { 0.0f, 0.5f });
 	on.values = { 0.0f, 1.0f };
-	timeline->tracks = { speed, rotation, on, projection_track({ 0.0f, 0.5f }, { "ortho", "perspective" }) };
+	scn::timeline_track position = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f, 1.0f });
+	position.values = { 0.0f, 0.0f, 0.0f, 4.0f, 2.0f, 1.0f };
+	scn::timeline_track turn = track_of("transform", "/rotation", scn::timeline_value_type::quat, { 0.0f, 1.0f });
+	turn.values = { 1.0f, 0.0f, 0.0f, 0.0f, half, half, 0.0f, 0.0f };
+	turn.interp.uniform = true;
+	turn.interp.segments = { scn::timeline_interp{ scn::timeline_interp_kind::slerp, { 0.0f, 0.0f, 1.0f, 1.0f }, {} } };
+	timeline->tracks = { speed, rotation, on, projection_track({ 0.0f, 0.5f }, { "ortho", "perspective" }), position, turn };
 
 	const entt::entity other = reg.create();
 	reg.emplace<scn::node_id_component>(other, scn::node_id_component{ { 2 } });
@@ -901,6 +907,7 @@ BOOST_AUTO_TEST_CASE(TheApplyWithoutAWeight_IsTheApplyOfWeightOneWithSteps)
 	for (const entt::entity node : { root, other }) {
 		reg.emplace<spin>(node);
 		reg.emplace<scn::camera_component>(node);
+		reg.emplace<scn::local_transform>(node);
 	}
 	reg.on_update<scn::camera_component>().connect<&update_counter::on_update>(updates);
 	auto first = scn::bind_timeline(context());
@@ -920,10 +927,17 @@ BOOST_AUTO_TEST_CASE(TheApplyWithoutAWeight_IsTheApplyOfWeightOneWithSteps)
 		BOOST_TEST(std::memcmp(&a.rotation, &b.rotation, sizeof(glm::quat)) == 0);
 		BOOST_TEST(a.on == b.on);
 		BOOST_TEST((reg.get<scn::camera_component>(root).projection == reg.get<scn::camera_component>(other).projection));
+		const scn::animated_trs& ta = reg.get<scn::animated_trs>(root);
+		const scn::animated_trs& tb = reg.get<scn::animated_trs>(other);
+		BOOST_TEST(std::memcmp(&ta.position, &tb.position, sizeof(glm::vec3)) == 0);
+		BOOST_TEST(std::memcmp(&ta.rotation, &tb.rotation, sizeof(glm::quat)) == 0);
+		BOOST_TEST(ta.mask == tb.mask);
 	}
 }
 
-BOOST_AUTO_TEST_CASE(AWeightBelowOne_GoesThatFarFromTheField_AndWithoutStepsLeavesThemAlone)
+// The public weighted apply has no snapshot: it blends from what the field holds. The player's transition blends from a
+// snapshot taken on the first weighted write (scn_timeline_player_tests: ATransition_GivesTheSameValuesHoweverTheFramesAreCut).
+BOOST_AUTO_TEST_CASE(AWeightBelowOne_WithoutATransition_GoesThatFarFromWhatTheFieldHolds_AndWithoutStepsLeavesThemAlone)
 {
 	spin& value = reg.emplace<spin>(root);
 	value.speed = 2.0f;
@@ -956,6 +970,41 @@ BOOST_AUTO_TEST_CASE(AWeightBelowOne_GoesThatFarFromTheField_AndWithoutStepsLeav
 	BOOST_TEST((reg.get<scn::camera_component>(root).projection == scn::camera_projection::ortho));
 	// From what the frame's earlier write left in animated_trs: 4 -> 10 halfway.
 	BOOST_TEST(reg.get<scn::animated_trs>(root).position.x == 7.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+BOOST_AUTO_TEST_CASE(AWeightedQuat_TakesTheShortWay_AndAZeroStartGivesTheSample)
+{
+	spin& value = reg.emplace<spin>(root);
+	// 10 degrees about z one way, the key 10 degrees the other way written as its negation (the same rotation).
+	const float c = std::cos(glm::radians(5.0f));
+	const float sn = std::sin(glm::radians(5.0f));
+	value.rotation = glm::quat(c, 0.0f, 0.0f, sn);
+	scn::timeline_track rotation = track_of("test.spin", "/rotation", scn::timeline_value_type::quat, { 0.0f });
+	rotation.values = { -c, 0.0f, 0.0f, sn };
+	timeline->tracks = { rotation };
+	auto bound = scn::bind_timeline(context());
+	scn::apply_timeline(*bound, context(), 0.0f, 0.5f, true);
+	BOOST_TEST(glm::degrees(glm::angle(reg.get<spin>(root).rotation)) < 1e-2f);
+
+	reg.get<spin>(root).rotation = glm::quat(0.0f, 0.0f, 0.0f, 0.0f);
+	scn::apply_timeline(*bound, context(), 0.0f, 0.5f, true);
+	const glm::quat written = reg.get<spin>(root).rotation;
+	BOOST_TEST(std::fabs(std::fabs(written.w) - c) < 1e-5f);
+	BOOST_TEST(std::fabs(std::fabs(written.z) - sn) < 1e-5f);
+}
+
+BOOST_AUTO_TEST_CASE(AWeightedTransformRotation_SlerpsFromTheMatrix)
+{
+	reg.emplace<scn::local_transform>(root);
+	const float half = std::sqrt(0.5f);
+	scn::timeline_track rotation = track_of("transform", "/rotation", scn::timeline_value_type::quat, { 0.0f });
+	rotation.values = { half, 0.0f, 0.0f, half };
+	timeline->tracks = { rotation };
+	auto bound = scn::bind_timeline(context());
+	scn::apply_timeline(*bound, context(), 0.0f, 0.5f, true);
+	const glm::quat turned = reg.get<scn::animated_trs>(root).rotation;
+	BOOST_TEST(glm::degrees(glm::angle(turned)) == 45.0f, boost::test_tools::tolerance(1e-3f));
+	BOOST_TEST(std::fabs(glm::axis(turned).z) == 1.0f, boost::test_tools::tolerance(1e-4f));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
