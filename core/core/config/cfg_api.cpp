@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <fstream>
+#include <thread>
+#include <unordered_set>
+#include <snk/common/engine_assert.h>
 #include <stdexcept>
 #include <unordered_map>
 #include <optional>
@@ -29,6 +32,10 @@ namespace {
 constexpr auto EXTENDS_KEY = "extends";
 constexpr auto SEPARATOR = '/';
 
+namespace {
+std::optional<std::vector<std::string>> parse_list_argument(std::string_view name, std::string_view value);
+}
+
 namespace cfg {
 	struct config_manager
 	{
@@ -41,6 +48,150 @@ namespace cfg {
 		// Several variables may share a name: every one is updated, and each one leaves on its own.
 		std::unordered_map<std::string, std::vector<cfg::variable_base*>> registered_variables;
 		std::unordered_map<std::string, std::vector<cfg::variable_map*>>  registered_prefixes;
+
+		// A value of a layer: what the file or the command line wrote, and what a path in it is relative to.
+		struct layer_entry {
+			std::string text;
+			std::filesystem::path location;
+			std::optional<std::vector<std::string>> list;
+		};
+		struct layered_name {
+			std::optional<layer_entry> project, user, cli;
+			// The project value was read from a config file (not set through set_layer_value): a file read again owns it.
+			bool project_from_file = false;
+
+			// What wins today: the highest layer that holds a value.
+			const std::optional<layer_entry>& effective() const { return cli ? cli : user ? user : project; }
+
+			std::optional<layer_entry>& at(cfg::value_layer layer)
+			{
+				return layer == cfg::value_layer::project ? project : layer == cfg::value_layer::user ? user : cli;
+			}
+		};
+		std::unordered_map<std::string, layered_name> layers;
+
+		static bool keeps_layers(std::string_view name) { return name.starts_with("game/") && name.size() > 5; }
+
+		static void apply_entry(std::string_view name, cfg::variable_base& var, const layer_entry& entry, bool from_command_line);
+
+		void apply_layers(std::string_view name, cfg::variable_base& var, const layered_name& named)
+		{
+			for (const auto* entry : { &named.project, &named.user, &named.cli }) {
+				if (entry->has_value()) {
+					apply_entry(name, var, **entry, entry == &named.cli);
+				}
+			}
+		}
+
+		// Every variable of the name goes back to its own default and takes the layers in order.
+		void reapply(const std::string& name)
+		{
+			const auto named = layers.find(name);
+			const auto vars = registered_variables.find(name);
+			if (named == layers.end() || vars == registered_variables.end()) {
+				return;
+			}
+			replaying = true;
+			for (auto* var : vars->second) {
+				var->reset_to_default();
+				apply_layers(name, *var, named->second);
+			}
+			replaying = false;
+		}
+
+		static bool same(const std::optional<layer_entry>& a, const std::optional<layer_entry>& b)
+		{
+			if (a.has_value() != b.has_value()) {
+				return false;
+			}
+			// Not the location: the same text from another layer wins the same way (a path relative to another folder is the
+			// one case this misses, and only when two layers write the same relative path).
+			return !a || (a->text == b->text && a->list == b->list);
+		}
+
+		// The variables are touched only when what wins for the name changes: a layer hidden under a higher one, or the same
+		// value written again, leaves a value the code set alone.
+		void record(cfg::value_layer layer, const std::string& name, layer_entry entry, bool from_file = false)
+		{
+			require_main_thread();
+			if (layer == cfg::value_layer::project) {
+				stale_project.erase(name);
+			}
+			layered_name& named = layers[name];
+			if (layer == cfg::value_layer::project) {
+				named.project_from_file = from_file;
+			}
+			const std::optional<layer_entry> before = named.effective();
+			named.at(layer) = std::move(entry);
+			if (!same(before, named.effective())) {
+				reapply(name);
+			}
+		}
+
+		void clear(cfg::value_layer layer, const std::string& name)
+		{
+			const auto found = layers.find(name);
+			if (found == layers.end() || !found->second.at(layer)) {
+				return;
+			}
+			const std::optional<layer_entry> before = found->second.effective();
+			found->second.at(layer).reset();
+			if (!same(before, found->second.effective())) {
+				reapply(name);
+			}
+		}
+
+		void on_registered(const std::string& name, cfg::variable_base& var)
+		{
+			if (!keeps_layers(name)) {
+				return;
+			}
+			const auto named = layers.find(name);
+			if (named != layers.end()) {
+				replaying = true;
+				apply_layers(name, var, named->second);
+				replaying = false;
+			}
+		}
+
+		void require_main_thread() const
+		{
+			ASSERT_MSG(!main_thread || std::this_thread::get_id() == *main_thread, "the layers of the configuration are for the main thread only");
+		}
+
+		// The project layer is what the config files hold: a file read again replaces it whole. The names it held are marked,
+		// each one written again is unmarked, and the ones left are cleared when the read is done: a value that is the same
+		// is not touched, and one the file no longer has goes.
+		void begin_project_reload()
+		{
+			require_main_thread();
+			stale_project.clear();
+			for (const auto& [name, named] : layers) {
+				if (named.project && named.project_from_file) {
+					stale_project.insert(name);
+				}
+			}
+		}
+
+		void end_project_reload(bool finished)
+		{
+			std::unordered_set<std::string> left;
+			left.swap(stale_project);
+			if (finished) {
+				for (const std::string& name : left) {
+					clear(cfg::value_layer::project, name);
+				}
+			}
+		}
+
+		// Set by the host (initialize_configs, bind_main_thread): the first use of the manager may be a static initializer or a
+		// library load on any thread, so it is not taken from there. Not set: nothing is checked.
+		std::optional<std::thread::id> main_thread;
+		// While a layer is applied again, a text a variable does not take is warned about once, not at every application.
+		bool replaying = false;
+		std::unordered_set<std::string> warned;
+		std::unordered_set<std::string> stale_project;
+		std::size_t wrong_kind_logged = 0;
 
 		void update_variable(std::string_view name, const std::filesystem::path& location, std::string_view value)
 		{
@@ -63,6 +214,21 @@ namespace cfg {
 			}
 		}
 	};
+
+	inline void config_manager::apply_entry(std::string_view name, cfg::variable_base& var, const layer_entry& entry, bool from_command_line)
+	{
+		if (entry.list) {
+			if (!var.update_list(*entry.list)) {
+				cfg::warn_wrong_kind(name, "a list was given but the variable is not a list");
+			}
+		} else if (var.is_list() && from_command_line) {
+			if (const auto values = parse_list_argument(name, entry.text)) {
+				var.update_list(*values);
+			}
+		} else {
+			var.update(entry.location, entry.text);
+		}
+	}
 
 	template<class T>
 	void remove_registration(std::unordered_map<std::string, std::vector<T*>>& map, std::string_view name, T* var)
@@ -108,7 +274,9 @@ void load_map(const std::filesystem::path& config_location, const std::string& p
 		if (value.IsScalar()) {
 			std::string val_str = value.as<std::string>();
 			auto& mgr = cfg::config_manager::instance();
-			if (mgr.registered_variables.contains(current)) {
+			if (cfg::config_manager::keeps_layers(current)) {
+				mgr.record(cfg::value_layer::project, current, { val_str, config_location, std::nullopt }, true);
+			} else if (mgr.registered_variables.contains(current)) {
 				mgr.update_variable(current, config_location, val_str);
 			} else {
 				// Check prefix variables by walking up the path.
@@ -134,6 +302,8 @@ void load_map(const std::filesystem::path& config_location, const std::string& p
 			std::vector<std::string> values;
 			if (const std::string problem = read_flat_list(value, values); !problem.empty()) {
 				cfg::warn_wrong_kind(current, problem);
+			} else if (cfg::config_manager::keeps_layers(current)) {
+				cfg::config_manager::instance().record(cfg::value_layer::project, current, { {}, config_location, values }, true);
 			} else if (cfg::config_manager::instance().registered_variables.contains(current)) {
 				cfg::config_manager::instance().update_list(current, values);
 			}
@@ -186,8 +356,14 @@ void load_config_file_with_extends(const std::filesystem::path& file_path, std::
 }
 }
 
+void cfg::bind_main_thread()
+{
+	cfg::config_manager::instance().main_thread = std::this_thread::get_id();
+}
+
 void cfg::initialize_configs(std::filesystem::path init_file)
 {
+	bind_main_thread();
 	if (is_initialized) {
 		return;
 	}
@@ -280,6 +456,7 @@ bool cfg::initialize_configs(int argc, char* argv[])
 
 bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path& default_config)
 {
+	bind_main_thread();
 	po::options_description desc("Allowed options");
 	desc.add_options()
 		("help,h", "call list of variables")
@@ -434,11 +611,15 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 
 bool cfg::load_config_file(const std::filesystem::path& file)
 {
+	auto& manager = cfg::config_manager::instance();
+	manager.begin_project_reload();
 	try {
 		std::vector<std::filesystem::path> visiting;
 		load_config_file_with_extends(file, visiting, nullptr);
+		manager.end_project_reload(true);
 		return true;
 	} catch (const std::exception& e) {
+		manager.end_project_reload(false);
 		egLOG_ERROR("config", "cannot load '{}': {}", fs_paths::utf8_of(file), e.what());
 		return false;
 	}
@@ -485,6 +666,10 @@ std::optional<std::vector<std::string>> parse_list_argument(std::string_view nam
 
 void cfg::set_variable(std::string_view name, std::string_view value)
 {
+	if (cfg::config_manager::keeps_layers(name)) {
+		cfg::config_manager::instance().record(cfg::value_layer::cli, std::string{ name }, { std::string{ value }, std::filesystem::current_path(), std::nullopt });
+		return;
+	}
 	const auto& vars = cfg::config_manager::instance().registered_variables;
 	const auto it = vars.find(std::string{ name });
 	if (it == vars.end()) {
@@ -540,7 +725,17 @@ std::string cfg::format_list(const std::vector<std::string>& values)
 
 void cfg::warn_wrong_kind(std::string_view name, std::string_view problem)
 {
+	auto& manager = cfg::config_manager::instance();
+	if (manager.replaying && !manager.warned.insert(std::string{ name } + '\n' + std::string{ problem }).second) {
+		return;
+	}
+	++manager.wrong_kind_logged;
 	egLOG_WARN("config", "'{}': {}; the value is ignored", name, problem);
+}
+
+std::size_t cfg::wrong_kind_warnings_for_tests()
+{
+	return cfg::config_manager::instance().wrong_kind_logged;
 }
 
 namespace {
@@ -577,7 +772,92 @@ std::optional<float> cfg::parse_float(std::string_view text)
 
 void cfg::registrate_variable(std::string_view name, variable_base* var)
 {
-	cfg::config_manager::instance().registered_variables[std::string{ name }].push_back(var);
+	auto& manager = cfg::config_manager::instance();
+	manager.registered_variables[std::string{ name }].push_back(var);
+	manager.on_registered(std::string{ name }, *var);
+}
+
+bool cfg::set_layer_value(value_layer layer, std::string_view name, std::string_view text, const std::filesystem::path& location)
+{
+	if (!cfg::config_manager::keeps_layers(name)) {
+		return false;
+	}
+	cfg::config_manager::instance().record(layer, std::string{ name }, { std::string{ text }, location, std::nullopt });
+	return true;
+}
+
+bool cfg::clear_layer_value(value_layer layer, std::string_view name)
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	const auto found = manager.layers.find(std::string{ name });
+	if (found == manager.layers.end() || !found->second.at(layer)) {
+		return false;
+	}
+	manager.clear(layer, found->first);
+	return true;
+}
+
+std::optional<std::string> cfg::layer_value(value_layer layer, std::string_view name)
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	const auto found = manager.layers.find(std::string{ name });
+	if (found == manager.layers.end() || !found->second.at(layer)) {
+		return std::nullopt;
+	}
+	const auto& entry = *found->second.at(layer);
+	return entry.list ? format_list(*entry.list) : entry.text;
+}
+
+std::vector<std::string> cfg::unused_layer_names()
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	std::vector<std::string> names;
+	for (const auto& [name, named] : manager.layers) {
+		if ((named.project || named.user || named.cli) && !manager.registered_variables.contains(name)) {
+			names.push_back(name);
+		}
+	}
+	std::sort(names.begin(), names.end());
+	return names;
+}
+
+void cfg::warn_unused_layers()
+{
+	auto& manager = cfg::config_manager::instance();
+	for (const std::string& name : unused_layer_names()) {
+		if (manager.warned.insert("unused\n" + name).second) {
+			egLOG_WARN("config", "'{}' has a value but no variable of that name is registered (a typo, or a module that is not loaded)", name);
+		}
+	}
+}
+
+void cfg::reapply_layers(std::string_view name)
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	manager.reapply(std::string{ name });
+}
+
+void cfg::reset_unused_warnings()
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.warned.clear();
+}
+
+void cfg::assert_main_thread()
+{
+	cfg::config_manager::instance().require_main_thread();
+}
+
+void cfg::reset_layers_for_tests()
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.layers.clear();
+	manager.warned.clear();
+	manager.wrong_kind_logged = 0;
 }
 
 void cfg::unregistrate_variable(std::string_view name, variable_base* var)

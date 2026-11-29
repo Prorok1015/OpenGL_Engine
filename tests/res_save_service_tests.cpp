@@ -7,15 +7,20 @@
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(res::save_status)
 BOOST_TEST_DONT_PRINT_LOG_VALUE(res::load_status)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(res::envelope_status)
 BOOST_TEST_DONT_PRINT_LOG_VALUE(ds::task_status)
 
 // The save service (#1487, EPIC-66): a slot written transactionally under user://saves/, the previous bytes kept as
@@ -107,7 +112,7 @@ BOOST_AUTO_TEST_CASE(ASlotIsAPortableRelativeNameThatIsNotAFileOfTheServiceItsel
 		BOOST_TEST_CONTEXT(good) { BOOST_TEST(res::save_service::slot_problem(good).empty()); }
 	}
 	for (const char* bad : { "", "../x", "a/../x", "/abs", "a//b", "a\\b", ".hidden", "dir/.hidden", ".dir/x", "x.bak", "dir/x.tmp", "x.corrupt",
-			"x.BAK", "X.Bak", "x.TMP", "x.bak/y", "x.BAK/y/z", "C:x", "con", "nul.sav", "trailing.", "trailing ", "a<b", "a>b", "a\"b", "a|b",
+			"x.discarded", "x.DISCARDED", "x.BAK", "X.Bak", "x.TMP", "x.bak/y", "x.BAK/y/z", "C:x", "con", "nul.sav", "trailing.", "trailing ", "a<b", "a>b", "a\"b", "a|b",
 			"a?b", "a*b", "bad\xFF", "bad\xC3", "over\xED\xA0\x80", "Save", "SLOT", "profiles/Slot", "caf\xC3\xA9", "caf\xC3\x89", "slot~1", "a@b" }) {
 		BOOST_TEST_CONTEXT(bad) { BOOST_TEST(!res::save_service::slot_problem(bad).empty()); }
 	}
@@ -785,6 +790,345 @@ BOOST_AUTO_TEST_CASE(WritesOfOneSlotFromThreads_LeaveTheNewestOne_AndTheOlderOne
 	BOOST_TEST(read_file(dir.path() / "saves" / "slot.sav") == "v" + std::to_string(k_writes - 1));
 	const names left = names_in(dir.path() / "saves");
 	BOOST_TEST(std::ranges::all_of(left, [](const std::string& name) { return name == "slot.sav" || name == "slot.sav.bak"; }));
+}
+
+BOOST_FIXTURE_TEST_CASE(ASlotOfANewerBuild_ReportsItsReadableBackup_AndTheBackupIsReadAlone, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+
+	const res::load_result blocked = load("slot");
+	BOOST_TEST(blocked.status == res::load_status::unsupported_version);
+	BOOST_TEST(blocked.backup_readable);
+	BOOST_TEST(blocked.bytes.empty());
+
+	auto handle = service.read_backup("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::load_status::ok_from_backup);
+	BOOST_TEST(handle.get().used_backup);
+	BOOST_TEST(text_of(handle.get().bytes) == "first");
+	BOOST_TEST(read_file(saves() / "slot.sav") == newer);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASlotOfANewerBuildWithoutAReadableBackup_SaysSo, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "only").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+	const res::load_result blocked = load("slot");
+	BOOST_TEST(blocked.status == res::load_status::unsupported_version);
+	BOOST_TEST(!blocked.backup_readable);
+}
+
+BOOST_FIXTURE_TEST_CASE(Discard_SetsTheSlotAndItsBackupAside_DeletesNothing_AndFreesTheSlot, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	const std::string slot_bytes = read_file(saves() / "slot.sav");
+	const std::string backup_bytes = read_file(saves() / "slot.sav.bak");
+
+	auto handle = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::save_status::ok);
+	BOOST_TEST(handle.get().bytes == 2u);
+	const names aside = names_in(saves());
+	BOOST_REQUIRE(aside.size() == 2u);
+	BOOST_TEST(aside[0].starts_with("slot.sav.bak.discarded."));
+	BOOST_TEST(aside[1].starts_with("slot.sav.discarded."));
+	BOOST_TEST(read_file(saves() / aside[1]) == slot_bytes);
+	BOOST_TEST(read_file(saves() / aside[0]) == backup_bytes);
+	BOOST_TEST(load("slot").status == res::load_status::missing);
+
+	BOOST_TEST(write_sealed("slot", "fresh").status == res::save_status::ok);
+	BOOST_TEST(text_of(load("slot").bytes) == "fresh");
+
+	auto second = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(second.status() == ds::task_status::ready);
+	BOOST_TEST(second.get().bytes == 1u);
+	BOOST_TEST(std::ranges::count_if(names_in(saves()), [](const std::string& name) { return name.starts_with("slot.sav.discarded."); }) == 2);
+	BOOST_TEST(read_file(saves() / aside[1]) == slot_bytes);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADiscardAndAWriteOfOneSlot_AreOrderedByTheirCalls_TheLastWins, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "old").status == res::save_status::ok);
+	{
+		auto discarding = service.discard("slot");
+		auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+		pump();
+		service.flush();
+		BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+		BOOST_TEST(writing.get().status == res::save_status::ok);
+		BOOST_TEST(text_of(load("slot").bytes) == "new");
+	}
+	{
+		auto writing = service.write_enveloped("slot", bytes_of("newer"), 1);
+		auto discarding = service.discard("slot");
+		pump();
+		service.flush();
+		BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+		BOOST_TEST(discarding.get().status == res::save_status::ok);
+		BOOST_TEST(load("slot").status == res::load_status::missing);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(DiscardOfAMissingSlot_IsOkWithNothingSetAside, save_fixture)
+{
+	auto handle = service.discard("nothing");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::save_status::ok);
+	BOOST_TEST(handle.get().bytes == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AFileOverTheLimitWithANewerHeader_IsUnsupported_AndNotReplaced, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+	std::error_code ec;
+	fs::resize_file(saves() / "slot.sav", res::save_service::k_max_bytes + 1, ec);
+	if (ec) {
+		BOOST_TEST_MESSAGE("no room for a big file: " << ec.message());
+		return;
+	}
+	const res::load_result loaded = load("slot");
+	BOOST_TEST(loaded.status == res::load_status::unsupported_version);
+	BOOST_TEST(loaded.set_aside == 0u);
+
+	const res::save_result refused = write_sealed("slot", "from the older build");
+	BOOST_TEST(refused.status == res::save_status::refused);
+	BOOST_TEST(fs::file_size(saves() / "slot.sav") == res::save_service::k_max_bytes + 1);
+	BOOST_TEST(!fs::exists(saves() / "slot.sav.bak"));
+}
+
+BOOST_FIXTURE_TEST_CASE(AParkedFileACrashLeft_IsSweptWithTheTempFiles, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	const std::string parked = "slot.sav.corrupt.0123456789abcdef.old";
+	std::ofstream(saves() / parked, std::ios::binary) << "left";
+	BOOST_REQUIRE(fs::exists(saves() / parked));
+	res::save_service fresh{ tasks, *rs };
+	auto handle = fresh.write_enveloped("slot", bytes_of("second"), 1);
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(!fs::exists(saves() / parked));
+	BOOST_TEST(fs::exists(saves() / "slot.sav"));
+}
+
+BOOST_FIXTURE_TEST_CASE(WhenTheDamagedFileCannotBeMovedAfterTheOldOneWasParked_TheOldOneIsPutBack, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "first").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("slot", "second").status == res::save_status::ok);
+	change_byte(saves() / "slot.sav", res::k_save_header_bytes);
+	std::ofstream(saves() / "slot.sav.corrupt", std::ios::binary | std::ios::trunc) << "the older damaged one";
+
+	service.set_stage_hook_for_tests([this](res::save_stage at) {
+		if (at == res::save_stage::set_aside_parked) fs::remove(saves() / "slot.sav");
+	});
+	const res::load_result loaded = load("slot");
+	service.set_stage_hook_for_tests({});
+
+	BOOST_TEST(loaded.status == res::load_status::ok_from_backup);
+	BOOST_TEST(read_file(saves() / "slot.sav.corrupt") == "the older damaged one");
+	for (const std::string& name : names_in(saves())) BOOST_TEST(!name.ends_with(".old"));
+}
+
+// Two io threads, as in the engine (the other fixture runs its tasks by hand, one at a time, and proves nothing about order).
+namespace {
+
+struct threaded_save_fixture
+{
+	threaded_save_fixture()
+	{
+		BOOST_REQUIRE(rs.add_mount(res::mount{ res::tag::user, { dir.path() }, res::mount_access::read_write }));
+	}
+
+	static ds::task_system_config config()
+	{
+		ds::task_system_config result;
+		result.mode = ds::policy::threaded;
+		result.io_threads = 2;
+		return result;
+	}
+
+	// The first discard or write to start is held up, the way a slow disk or a preempted thread would hold it.
+	void slow_first_task_of(std::string_view what)
+	{
+		service.set_task_start_hook_for_tests([what = std::string(what), slowed = std::make_shared<std::atomic<bool>>(false)](std::string_view started) {
+			if (started == what && !slowed->exchange(true)) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		});
+	}
+
+	std::string loaded_text(std::string_view slot)
+	{
+		auto handle = service.read(slot);
+		service.flush();
+		BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+		const res::load_result& loaded = handle.get();
+		return std::string(reinterpret_cast<const char*>(loaded.bytes.data()), loaded.bytes.size());
+	}
+
+	fs::path saves() const { return dir.path() / "saves"; }
+
+	static bool make_folders()
+	{
+		std::filesystem::create_directories("./res");
+		std::filesystem::create_directories("./sandbox");
+		return true;
+	}
+
+	const bool folders_made = make_folders();
+	test_util::temp_dir dir{ "res_save_service_order" };
+	ds::task_system tasks{ config() };
+	res::resource_system rs{ tasks };
+	res::save_service service{ tasks, rs };
+};
+
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveCalledAfterASlowDiscard_RunsAfterIt_ForASlotOfANewerBuild, threaded_save_fixture)
+{
+	auto first = service.write_enveloped("slot", bytes_of("old"), 1);
+	service.flush();
+	BOOST_REQUIRE(first.get().status == res::save_status::ok);
+	std::string newer = read_file(saves() / "slot.sav");
+	newer[4] = 2;
+	std::ofstream(saves() / "slot.sav", std::ios::binary | std::ios::trunc) << newer;
+
+	slow_first_task_of("discard");
+	auto discarding = service.discard("slot");
+	auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+	service.flush();
+	service.set_task_start_hook_for_tests({});
+
+	BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+	BOOST_TEST(discarding.get().status == res::save_status::ok);
+	BOOST_TEST(writing.get().status == res::save_status::ok);
+	BOOST_TEST(loaded_text("slot") == "new");
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveCalledAfterASlowDiscard_DoesNotMakeTheDiscardedFileItsBackup, threaded_save_fixture)
+{
+	auto first = service.write_enveloped("slot", bytes_of("old"), 1);
+	service.flush();
+	BOOST_REQUIRE(first.get().status == res::save_status::ok);
+
+	slow_first_task_of("discard");
+	auto discarding = service.discard("slot");
+	auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+	service.flush();
+	service.set_task_start_hook_for_tests({});
+
+	BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+	BOOST_TEST(discarding.get().status == res::save_status::ok);
+	BOOST_TEST(discarding.get().bytes == 1u);
+	BOOST_TEST(writing.get().status == res::save_status::ok);
+	BOOST_TEST(!writing.get().backup_made);
+	BOOST_TEST(!fs::exists(saves() / "slot.sav.bak"));
+	BOOST_TEST(loaded_text("slot") == "new");
+}
+
+BOOST_FIXTURE_TEST_CASE(ADiscardCalledAfterASlowSave_RunsAfterIt_AndLeavesTheSlotFree, threaded_save_fixture)
+{
+	slow_first_task_of("write");
+	auto writing = service.write_enveloped("slot", bytes_of("new"), 1);
+	auto discarding = service.discard("slot");
+	service.flush();
+	service.set_task_start_hook_for_tests({});
+
+	BOOST_REQUIRE(discarding.status() == ds::task_status::ready && writing.status() == ds::task_status::ready);
+	BOOST_TEST(writing.get().status == res::save_status::ok);
+	BOOST_TEST(discarding.get().bytes == 1u);
+	BOOST_TEST(!fs::exists(saves() / "slot.sav"));
+}
+
+BOOST_FIXTURE_TEST_CASE(TheStampOfADiscard_IsAboveEveryCopyThereIs_WhateverTheClockSays, save_fixture)
+{
+	const auto stamp_of = [](const std::string& name) { return name.substr(name.size() - res::save_service::k_discard_stamp_digits); };
+	const auto copies = [&] {
+		std::vector<std::string> found;
+		for (const std::string& name : names_in(saves())) {
+			if (name.starts_with("slot.sav.discarded.")) found.push_back(name);
+		}
+		return found;
+	};
+	for (const char* far_ahead : { "fffffffffff00", "fffffffffff01", "fffffffffff02" }) {
+		BOOST_REQUIRE(write_sealed("slot", far_ahead).status == res::save_status::ok);
+		fs::rename(saves() / "slot.sav", saves() / (std::string("slot.sav.discarded.") + far_ahead));
+	}
+	BOOST_REQUIRE(write_sealed("slot", "live").status == res::save_status::ok);
+	auto handle = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().bytes == 1u);
+
+	const std::vector<std::string> kept = copies();
+	BOOST_REQUIRE(kept.size() == 3u);
+	BOOST_TEST(stamp_of(kept.back()) == "fffffffffff03");
+	BOOST_TEST(stamp_of(kept.front()) == "fffffffffff01");
+	BOOST_TEST(res::open_save(bytes_of(read_file(saves() / kept.back()))).status == res::envelope_status::ok);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADiscardWithoutAFreeStamp_IsAnErrorAndMovesNothing, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("slot", "live").status == res::save_status::ok);
+	std::ofstream(saves() / "slot.sav.discarded.fffffffffffff", std::ios::binary) << "last";
+	auto handle = service.discard("slot");
+	pump();
+	BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+	BOOST_TEST(handle.get().status == res::save_status::io_error);
+	BOOST_TEST(fs::exists(saves() / "slot.sav"));
+	BOOST_TEST(read_file(saves() / "slot.sav.discarded.fffffffffffff") == "last");
+}
+
+BOOST_FIXTURE_TEST_CASE(OnlyAFileOfTheServiceCountsAsADiscardedCopy_NotASlotThatLooksLikeOne, save_fixture)
+{
+	BOOST_REQUIRE(write_sealed("a", "live a").status == res::save_status::ok);
+	BOOST_REQUIRE(write_sealed("a.sav.discarded.000", "a lookalike").status == res::save_status::ok);
+	for (int i = 0; i < 5; ++i) {
+		BOOST_REQUIRE(write_sealed("a", "again").status == res::save_status::ok);
+		auto handle = service.discard("a");
+		pump();
+		BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	BOOST_TEST(text_of(load("a.sav.discarded.000").bytes) == "a lookalike");
+}
+
+BOOST_FIXTURE_TEST_CASE(OnlyTheLastThreeDiscardedCopiesOfASlotAreKept, save_fixture)
+{
+	for (int i = 0; i < 5; ++i) {
+		BOOST_REQUIRE(write_sealed("slot", "v" + std::to_string(i)).status == res::save_status::ok);
+		BOOST_REQUIRE(write_sealed("slot", "w" + std::to_string(i)).status == res::save_status::ok);
+		auto handle = service.discard("slot");
+		pump();
+		service.flush();
+		BOOST_REQUIRE(handle.status() == ds::task_status::ready);
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	std::vector<std::string> kept;
+	for (const std::string& name : names_in(saves())) {
+		if (name.starts_with("slot.sav.discarded.")) kept.push_back(name);
+	}
+	BOOST_REQUIRE(kept.size() == 3u);
+	const auto game_text = [&](const std::string& name) {
+		const std::vector<std::byte> file = bytes_of(read_file(saves() / name));
+		const res::opened_save opened = res::open_save(file);
+		return std::string(reinterpret_cast<const char*>(opened.bytes.data()), opened.bytes.size());
+	};
+	BOOST_TEST(game_text(kept[0]) == "w2");
+	BOOST_TEST(game_text(kept[2]) == "w4");
+	const auto backups = std::ranges::count_if(names_in(saves()), [](const std::string& name) { return name.starts_with("slot.sav.bak.discarded."); });
+	BOOST_TEST(backups == 3);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
