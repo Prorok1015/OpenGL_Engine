@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -68,10 +69,24 @@ namespace cfg {
 
 	// Reports a value of the wrong kind (a scalar for a list variable or the other way round); the value is ignored.
 	SNK_API void warn_wrong_kind(std::string_view name, std::string_view problem);
+	// The same report from a variable that did not take the text a layer gave it (its value stays): the layer below
+	// then decides the value, and a change there shows (#1531). A value taken changed (clamped) is warn_wrong_kind.
+	SNK_API void refuse_value(std::string_view name, std::string_view problem);
 
 	// The whole of `text` as a number of that type; nullopt when it is not one ("abc", "1.5" for an int, "12px") or
 	// does not fit. Never throws: a bad value in a config file or --set must not stop the program (#415).
 	SNK_API std::optional<int> parse_int(std::string_view text);
+	// true, false (in any case), 1 or 0; nullopt for anything else.
+	inline std::optional<bool> parse_bool(std::string_view text)
+	{
+		const auto is = [text](std::string_view word) {
+			return text.size() == word.size() && std::equal(text.begin(), text.end(), word.begin(),
+				[](char a, char b) { return (a >= 'A' && a <= 'Z' ? char(a - 'A' + 'a') : a) == b; });
+		};
+		if (is("true") || text == "1") return true;
+		if (is("false") || text == "0") return false;
+		return std::nullopt;
+	}
 	SNK_API std::optional<float> parse_float(std::string_view text);
 
 	struct variable_base
@@ -99,8 +114,9 @@ namespace cfg {
 	// or not a variable of the name exists: a game module's variable is made when its library is loaded, long after the
 	// files and --set were read, and gets the values when it registers (also again after a code reload). Other names keep
 	// no layers: a value for a variable that is not there is dropped, as before. Main thread only, like the rest of the
-	// configuration (it has no lock): an entry point asserts it. A layer whose effective value does not change leaves the
-	// variables alone, so a value the code set stays until a layer really changes.
+	// configuration (it has no lock): an entry point asserts it. The highest layer whose text the variables took
+	// decides the value: a text one refuses (cfg::refuse_value) leaves the layer below it (#1531). A change that
+	// leaves that text, and touches no refused one, leaves the variables alone: a value the code set stays.
 	enum class value_layer : std::uint8_t { project, user, cli };
 
 	// Sets `text` as the value of `layer` for the name and applies the layers to the variables of the name. `location`
@@ -166,23 +182,27 @@ namespace cfg {
 				if (const auto number = parse_int(val)) {
 					value_ = *number;
 				} else {
-					warn_wrong_kind(name_, "'" + std::string(val) + "' is not an int in range");
+					refuse_value(name_, "'" + std::string(val) + "' is not an int in range");
 				}
 			} else if constexpr (std::is_same_v<T, float>) {
 				if (const auto number = parse_float(val)) {
 					value_ = *number;
 				} else {
-					warn_wrong_kind(name_, "'" + std::string(val) + "' is not a float in range");
+					refuse_value(name_, "'" + std::string(val) + "' is not a float in range");
 				}
 			} else if constexpr (std::is_same_v<T, bool>) {
-				value_ = (val == "true" || val == "1");
+				if (const auto flag = parse_bool(val)) {
+					value_ = *flag;
+				} else {
+					refuse_value(name_, "'" + std::string(val) + "' is not true, false, 1 or 0");
+				}
 			} else if constexpr (std::is_same_v<T, std::string>) {
 				value_ = std::string(val);
 			} else if constexpr (std::is_same_v<T, std::filesystem::path>) {
 				// An empty value is an empty path, not the directory of the config file.
 				value_ = val.empty() ? std::filesystem::path{} : location / val;
 			} else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-				warn_wrong_kind(name_, "the variable is a list: write a yaml sequence (--set takes \"[a, b]\")");
+				refuse_value(name_, "the variable is a list: write a yaml sequence (--set takes \"[a, b]\")");
 			} else {
 				value_ = T{ val };
 			}
