@@ -572,7 +572,10 @@ struct reimport_fixture : import_component_fixture
 	void export_now(edt::asset_export_dialog& dialog)
 	{
 		BOOST_REQUIRE_MESSAGE(dialog.start_export(), dialog.export_blocker());
-		frames_until([this, &dialog] { return !component->dialog_open() || !dialog.exporting(); });
+		// The dialog closes a frame after the export ends, and the component sees it closed the frame after that.
+		frames_until([this, &dialog] {
+			return !component->dialog_open() || (!dialog.exporting() && !dialog.export_error().empty());
+		});
 	}
 
 	// The first re-import over a record of before #1194 (no `made`): every file is unknown, the tick lets it through.
