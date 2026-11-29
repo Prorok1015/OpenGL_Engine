@@ -1,6 +1,7 @@
 #include "edt_data_document_view.h"
 #include "edt_data_document.h"
 #include <format>
+#include <utility>
 
 std::string edt::migration_note_text(int file_version, int current_version, bool nested_outdated, bool project_migration)
 {
@@ -40,6 +41,21 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 	out.can_save = document.can_save();
 	out.changed_on_disk = document.changed_on_disk();
 	out.chain_problem = document.chain_problem();
+	return out;
+}
+
+edt::toolbar_inputs edt::data_document_toolbar_inputs(const data_document_status& status,
+	std::optional<std::string> write_blocker)
+{
+	toolbar_inputs out;
+	out.context = toolbar_context::asset;
+	out.dirty = status.dirty;
+	out.outdated = status.migrated;
+	if (write_blocker) {
+		out.source_write_blocker = std::move(write_blocker);
+	} else if (!status.can_save) {
+		out.source_write_blocker = "the document is not open";
+	}
 	return out;
 }
 

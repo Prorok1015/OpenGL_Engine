@@ -9,6 +9,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_context.h>
+#include <snk/editor/edt_job_service.h>
 #include <snk/editor/edt_problem_list.h>
 #include <snk/project/prj_manifest.h>
 #include <snk/project/prj_project.h>
@@ -74,6 +75,37 @@ edt::asset_component::asset_component(ports from)
 	m_history = std::make_unique<asset_history>(journal_root,
 		asset_history_file(m_ports.resources.mount_roots("edt"), default_user_data_dir(), journal_root), [this] { return m_database->next_history_serial(); });
 	m_history->restore(m_ops->changeable_roots());
+
+	m_usage_answers = std::make_unique<usage_answers>([this](const res::tag& asset,
+		std::function<void(usage_answer)> done) {
+		// The records are copied here, on the main thread (their reference lists are shared and never changed), as the
+		// database's own save job does: the job reads nothing the database changes.
+		const bool complete = m_database->walked_once() && m_database->pending_hashes() == 0;
+		m_ports.context.jobs().start(ds::lane::io, ds::task_desc{ "Count asset usages", "assets", false }, m_usage_jobs,
+			[records = m_database->records(), case_insensitive = m_database->case_insensitive(), asset, complete](
+				ds::task_context&) {
+				std::vector<std::string> files = usage_files_in(records, case_insensitive, asset);
+				usage_answer answer;
+				answer.count = files.size();
+				if (files.size() > usage_answers::k_first_files) files.resize(usage_answers::k_first_files);
+				answer.first_files = std::move(files);
+				answer.complete = complete;
+				return answer;
+			},
+			[done = std::move(done), asset](ds::task_result<usage_answer>& result) {
+				// A failed count stays unanswered until the database moves: it is not started again every frame.
+				if (!result.ok()) {
+					egLOG_WARN("assets", "the usages of '{}' were not counted: {}", asset.view(), result.error);
+					return;
+				}
+				done(std::move(*result.value));
+			});
+	});
+}
+
+edt::usage_answer edt::asset_component::usages_of(const res::tag& asset)
+{
+	return m_usage_answers->get(asset, m_database->revision());
 }
 
 edt::asset_component::~asset_component() = default;

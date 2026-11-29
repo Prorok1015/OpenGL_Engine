@@ -44,6 +44,7 @@ Editor/
     │
     ├── panels/                       # 7 UI panels, all extend panel_base
     │   ├── edt_document_tabs_bar.cpp/h # the strip of document tabs (#1184): drawn in the dock host between the main menu and the dock space (`dockspace::set_tabs_bar`, one call; outside the dock tree, so layout.ini stays valid; not drawn in game mode), a tab per open document (scene always, not closable; prefab; data), a dirty one marked and in the `warning` colour; a click = `focus_document`, the close button = the document's own close question (`data_document_host::request_close`, `prefab_editor_component::request_close`: Cancel keeps it); drawn by `file_menu_component::draw_document_tabs`; the model is `controller/edt_document_tabs.*`. Tests: `EdtDocumentTabs`
+    │   ├── edt_document_toolbar.cpp/h # window toolbar (#1404): model `controller/edt_document_toolbar_model.*`
     │   └── edt_panels_component.cpp/h # panels_component (#1004): makes the editor's panels, wires them to the controllers and registers them in the View menu order (`install(out, after_assets)`: the prefab editor's window goes in after the Asset Browser; `add()` for the panels made elsewhere: migration, agents); `editor_system` reaches a panel through its accessors
     │
     ├── edt_component_renderers/      # per-type ImGui renderers for components

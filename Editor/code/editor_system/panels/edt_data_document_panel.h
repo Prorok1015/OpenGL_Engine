@@ -1,9 +1,11 @@
 #pragma once
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_panel_base.h>
+#include "edt_document_toolbar_model.h"
 #include "edt_schema_inspector.h"
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace gui { struct theme_semantic_colors; }
@@ -14,10 +16,10 @@ namespace edt
 	struct editor_services;
 
 	// The window of one data document (EPIC-56, #793): its fields from the schema (schema_ui::draw_fields over
-	// data_document::edit), a Save button and what the document says about itself (the parents it inherits from, a broken
-	// chain, a file changed on disk). Closing the window asks for the document to be closed (`on_close`): the editor decides,
-	// it asks first when there are unsaved changes. A window of one type adds its sections above or under the fields (the material
-	// window, #1196).
+	// data_document::edit), a toolbar (Save, Revert; #1404) and what the document says about itself (the parents it
+	// inherits from, a broken chain, a file changed on disk). Closing the window asks for the document to be closed
+	// (`on_close`): the editor decides, it asks first when there are unsaved changes. A window of one type adds its
+	// sections above or under the fields (the material window, #1196).
 	class data_document_panel : public panel_base
 	{
 	public:
@@ -30,6 +32,17 @@ namespace edt
 		void set_on_save(std::function<void()> on_save) { m_on_save = std::move(on_save); }
 		void set_on_reload(std::function<void()> on_reload) { m_on_reload = std::move(on_reload); }
 		void set_on_overwrite(std::function<void()> on_overwrite) { m_on_overwrite = std::move(on_overwrite); }
+		// The toolbar's Revert: reads the file again, dropping the edits (the editor asks first). Unset: reloads.
+		void set_on_revert(std::function<void()> on_revert) { m_on_revert = std::move(on_revert); }
+		// Why the project may not be written now (a migration runs): Save is off with it. Unset: never.
+		void set_write_blocker(std::function<std::optional<std::string>()> blocker)
+		{
+			m_write_blocker = std::move(blocker);
+		}
+		// The toolbar as it is now (EPIC-82, #1404) and what pressing one of its buttons does; Ctrl+S presses the
+		// default one.
+		toolbar_state toolbar() const;
+		void press(toolbar_button_id id);
 		// Whether the editor has a project migration the badge of an outdated file may point to (S56-6; the action of #761).
 		void set_has_project_migration(std::function<bool()> has) { m_has_project_migration = std::move(has); }
 		// The files a reference field may point at, asked for at each frame (null: no picker).
@@ -67,6 +80,8 @@ namespace edt
 		std::function<void()> m_on_save;
 		std::function<void()> m_on_reload;
 		std::function<void()> m_on_overwrite;
+		std::function<void()> m_on_revert;
+		std::function<std::optional<std::string>()> m_write_blocker;
 		// The outside change the person put off with Later (data_document::disk_change_serial); a newer one shows the banner again.
 		std::uint64_t m_dismissed_serial = 0;
 		bool m_dismissed = false;

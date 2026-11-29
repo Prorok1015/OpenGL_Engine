@@ -191,6 +191,8 @@ void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_
 	panel->set_asset_source(m_asset_source);
 	panel->set_on_reload([this, id] { request_reload(id); });
 	panel->set_on_overwrite([this, id] { request_overwrite(id); });
+	panel->set_on_revert([this, id] { request_reload(id); });
+	panel->set_write_blocker(m_layout().write_blocker);
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
@@ -440,6 +442,19 @@ void edt::data_document_host::request_reload(document_id id)
 		[this, id, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> choice) {
 			if (alive.lock() && choice && *choice == 0) reload_now(id);
 		});
+}
+
+bool edt::data_document_host::press_default_of_active()
+{
+	const document* active = m_context.documents().active();
+	if (!active) return false;
+	const auto found = m_windows.find(active->id());
+	if (found == m_windows.end()) return false;
+	const toolbar_state state = found->second.panel->toolbar();
+	const toolbar_button* pressed = default_button(state);
+	if (!pressed || !pressed->enabled) return false;
+	found->second.panel->press(pressed->id);
+	return true;
 }
 
 void edt::data_document_host::request_overwrite(document_id id)

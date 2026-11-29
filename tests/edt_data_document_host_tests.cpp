@@ -1365,4 +1365,26 @@ BOOST_AUTO_TEST_CASE(AMaterialOfALowerLayer_IsRefusedAsBefore)
 	BOOST_TEST(open_documents() == 1u);
 }
 
+BOOST_AUTO_TEST_CASE(CtrlS_PressesTheActiveDataWindowsSave_OnlyWhileTheButtonIsOn)
+{
+	edt::document& config = open_config();
+	BOOST_REQUIRE(context->documents().active() == &config);
+	// Nothing to save: the button is off and Ctrl+S goes on to the level, as before (#1404).
+	BOOST_TEST(!host->press_default_of_active());
+
+	make_dirty(config);
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(!config.is_dirty());
+	BOOST_TEST(read_text("config.desc").find("5") != std::string::npos);
+
+	auto& data = static_cast<edt::data_document&>(config);
+	BOOST_REQUIRE(data.edit([](json::value& shown) {
+		shown.as_object()["speed"] = 7.0;
+		return true;
+	}));
+	context->documents().set_active(context->documents().scene().id());
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(config.is_dirty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

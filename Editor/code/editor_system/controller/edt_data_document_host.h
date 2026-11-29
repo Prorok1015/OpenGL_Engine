@@ -63,6 +63,9 @@ namespace edt
 		// The banner's buttons: Reload asks first when there are unsaved edits (they are lost), Overwrite always asks.
 		void request_reload(document_id id);
 		void request_overwrite(document_id id);
+		// Ctrl+S (#1404): presses the default toolbar button of the active document's window when it is ours and
+		// the button is on; true when it did. Otherwise nothing, and Ctrl+S does what it did before.
+		bool press_default_of_active();
 		// A crumb was clicked: brings the window of the document to the front (the data window, or the level's / prefab's through `focus_other`).
 		void show_link(document_id id);
 		bool owns(document_id id) const { return m_windows.contains(id); }

@@ -2,6 +2,7 @@
 #include <snk/gui/gui_theme.h>
 #include "edt_data_document.h"
 #include "edt_data_document_view.h"
+#include "edt_document_toolbar.h"
 #include "edt_schema_inspector.h"
 #include "edt_ui_metrics.h"
 #include <snk/common/logger/engine_log.h>
@@ -35,6 +36,34 @@ void edt::data_document_panel::on_hidden()
 	// opens the window again when it keeps the document (unsaved changes), so this is not asked every frame.
 	if (!is_open() && m_on_close) {
 		m_on_close();
+	}
+}
+
+edt::toolbar_state edt::data_document_panel::toolbar() const
+{
+	std::optional<std::string> blocker = m_write_blocker ? m_write_blocker() : std::nullopt;
+	return toolbar_state_of(data_document_toolbar_inputs(status_of(m_document), std::move(blocker)));
+}
+
+void edt::data_document_panel::press(toolbar_button_id id)
+{
+	// A drag still held is one record of its own, before the save or the reload.
+	m_document.commit_pending();
+	if (id == toolbar_button_id::save) {
+		if (m_on_save) {
+			m_on_save();
+			return;
+		}
+		const save_result saved = m_document.save();
+		m_error = saved.saved ? std::string{} : saved.error;
+		if (!saved.saved) egLOG_WARN("editor", "{}", saved.error);
+	} else if (id == toolbar_button_id::revert) {
+		if (m_on_revert) {
+			m_on_revert();
+			return;
+		}
+		const open_result reloaded = m_document.reload();
+		m_error = reloaded.opened ? std::string{} : reloaded.error;
 	}
 }
 
@@ -73,18 +102,7 @@ void edt::data_document_panel::on_render()
 		}
 	}
 
-	// An outdated file can be saved as it is (the new version, after a question), even before any edit.
-	ImGui::BeginDisabled(!(status.dirty || status.migrated) || !status.can_save);
-	if (ImGui::Button("Save")) {
-		if (m_on_save) {
-			m_on_save();
-		} else {
-			const save_result saved = m_document.save();
-			m_error = saved.saved ? std::string{} : saved.error;
-			if (!saved.saved) egLOG_WARN("editor", "{}", saved.error);
-		}
-	}
-	ImGui::EndDisabled();
+	if (const std::optional<toolbar_button_id> pressed = draw_document_toolbar(toolbar(), colors())) press(*pressed);
 	if (status.dirty) {
 		ImGui::SameLine();
 		ImGui::TextDisabled("unsaved changes");

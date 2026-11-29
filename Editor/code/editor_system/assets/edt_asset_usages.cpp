@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 namespace json = boost::json;
@@ -227,6 +228,75 @@ edt::usage_report edt::usage_index::find(const asset_database& assets, const des
 	}
 	std::ranges::sort(out.items, {}, [](const asset_usage& usage) { return std::tie(usage.file, usage.json_pointer); });
 	return out;
+}
+
+std::vector<std::string> edt::usage_files_in(const std::map<std::string, asset_record>& records, bool case_insensitive,
+	const res::tag& asset)
+{
+	// As usage_index: a guid a file holds names that file, so its path no longer counts.
+	std::unordered_set<res::asset_id> held;
+	for (const auto& [key, record] : records) {
+		if (record.id) held.insert(*record.id);
+	}
+	// As asset_database::find_any_case: the file as the disk spells it.
+	const asset_record* target = nullptr;
+	if (const auto exact = records.find(asset.string()); exact != records.end()) {
+		target = &exact->second;
+	} else if (case_insensitive) {
+		const std::string folded = res::asset_name_key(asset.view(), true);
+		const auto found = std::ranges::find_if(records,
+			[&folded](const auto& entry) { return res::asset_name_key(entry.second.path.view(), true) == folded; });
+		if (found != records.end()) target = &found->second;
+	}
+	const std::optional<res::asset_id> id = target ? target->id : std::nullopt;
+	const std::string path_key = res::asset_name_key(target ? target->path.view() : asset.view(), case_insensitive);
+
+	std::vector<std::string> files;
+	for (const auto& [key, record] : records) {
+		const auto refers = [&](const raw_reference& reference) {
+			if (id && reference.guid == id) return true;
+			if (reference.guid && held.contains(*reference.guid)) return false;
+			if (reference.path.empty()) return false;
+			const res::tag written{ reference.path };
+			return written.protocol() == res::tag::default_protocol()
+				&& res::asset_name_key(written.view(), case_insensitive) == path_key;
+		};
+		if (std::ranges::any_of(references_in(record.references), refers)) files.emplace_back(record.path.view());
+	}
+	std::ranges::sort(files);
+	return files;
+}
+
+edt::usage_answers::usage_answers(start_count start)
+	: m_start(std::move(start))
+{
+}
+
+edt::usage_answer edt::usage_answers::get(const res::tag& asset, std::uint64_t revision)
+{
+	entry& known = m_entries[std::string(asset.view())];
+	if (known.has_answer && known.answered == revision) return known.answer;
+	if (!known.running || known.asked != revision) {
+		known.running = true;
+		known.asked = revision;
+		++m_started;
+		// A count of an older revision that comes back later is dropped: only the one asked last is taken.
+		auto done = [this, key = std::string(asset.view()), revision, alive = std::weak_ptr<int>(m_alive)](
+			usage_answer answer) {
+			if (!alive.lock()) return;
+			const auto found = m_entries.find(key);
+			if (found == m_entries.end() || found->second.asked != revision) return;
+			found->second.running = false;
+			found->second.has_answer = true;
+			found->second.answered = revision;
+			answer.ready = true;
+			found->second.answer = std::move(answer);
+		};
+		m_start(asset, std::move(done));
+	}
+	// A count may answer before `start` returns (one that could not be started).
+	if (known.has_answer && known.answered == revision) return known.answer;
+	return usage_answer{};
 }
 
 std::string edt::usage_row_text(const asset_usage& usage)

@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -139,6 +141,58 @@ namespace edt
 		std::optional<usage_report> m_cached;
 		std::vector<std::string> m_rows;
 		std::size_t m_queries = 0;
+	};
+
+	// The files that refer to an asset, by find_usages' rule (its guid, else its path), from a copy of the database's
+	// records: it reads nothing shared, so it runs off the main thread. Each file once, sorted. The manifest is not
+	// looked at.
+	std::vector<std::string> usage_files_in(const std::map<std::string, asset_record>& records, bool case_insensitive,
+		const res::tag& asset);
+
+	// How many files use an asset, as the document toolbar's "Save to asset (N users)" says it (EPIC-82, #1404).
+	struct usage_answer
+	{
+		// False while the count runs: the caller shows "..." and waits, nothing blocks.
+		bool ready = false;
+		std::size_t count = 0;
+		// The first files, at most usage_answers::k_first_files.
+		std::vector<std::string> first_files{};
+		// The database had walked and hashed every file when the count was taken.
+		bool complete = false;
+	};
+
+	// The answers of usage_files_in per asset, each for one database revision; a count runs once per asset and revision,
+	// through `start` (a job: `done` comes on the main thread). An answer of an older revision is never given.
+	class usage_answers
+	{
+	public:
+		static constexpr std::size_t k_first_files = 5;
+		using start_count = std::function<void(const res::tag& asset, std::function<void(usage_answer)> done)>;
+
+		explicit usage_answers(start_count start);
+		usage_answers(const usage_answers&) = delete;
+		usage_answers& operator=(const usage_answers&) = delete;
+
+		// The answer at `revision`, else `ready == false` and the count for it is started (once).
+		usage_answer get(const res::tag& asset, std::uint64_t revision);
+		// How many counts were started. For tests.
+		std::size_t started() const { return m_started; }
+
+	private:
+		struct entry
+		{
+			// The revision the answer is of, and the one a running count was started at.
+			std::uint64_t answered = 0;
+			std::uint64_t asked = 0;
+			bool has_answer = false;
+			bool running = false;
+			usage_answer answer{};
+		};
+
+		start_count m_start;
+		std::map<std::string, entry> m_entries;
+		std::size_t m_started = 0;
+		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 	};
 
 	struct asset_usage_sources
