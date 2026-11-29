@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <string>
@@ -83,6 +84,24 @@ namespace cfg {
 	// others registered.
 	SNK_API void registrate_variable(std::string_view name, variable_base* var);
 	SNK_API void unregistrate_variable(std::string_view name, variable_base* var);
+
+	// The layers a value of a game variable (`game/...`) comes from, each over the one before: the default in the code, the
+	// project (the config files), the player (user://settings), the command line (--set). They are kept by name, whether
+	// or not a variable of the name exists: a game module's variable is made when its library is loaded, long after the
+	// files and --set were read, and gets the values when it registers (also again after a code reload). Other names keep
+	// no layers: a value for a variable that is not there is dropped, as before.
+	enum class value_layer : std::uint8_t { project, user, cli };
+
+	// Sets `text` as the value of `layer` for the name and applies the layers to the variables of the name. `location`
+	// is what a path value is relative to. False (nothing stored) when the name keeps no layers.
+	SNK_API bool set_layer_value(value_layer layer, std::string_view name, std::string_view text,
+		const std::filesystem::path& location = {});
+	// Takes the value of `layer` away (the variables fall back to the layers below). True when there was one.
+	SNK_API bool clear_layer_value(value_layer layer, std::string_view name);
+	// The text the layer holds for the name; nullopt when none (a list is its JSON text).
+	SNK_API std::optional<std::string> layer_value(value_layer layer, std::string_view name);
+	// Tests only: forgets every layer.
+	SNK_API void reset_layers_for_tests();
 
 	template<class T>
 	struct variable : public variable_base
