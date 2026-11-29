@@ -310,6 +310,19 @@ jobs:
             --run_test=AnimSkeletonBench/SkeletonSystemsOnCopiesOfA64BoneModel --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_anim_skeleton.log"
 
+      # An object's own material parameters (#1473, EPIC-83 section 13): the frame of N objects of one material with their
+      # own emissive tracks, and the per-draw upload at the 80-byte against the 144-byte ObjectData; report-only too.
+      - name: Run material override benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_material_override.json" \
+          SNK_BENCH_BLOCK_JSON="$BENCH_DIR/bench_material_override_block.json" ./unit_tests \
+            --run_test=MaterialOverrideBench --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_material_override.log"
+
       - name: Summary
         if: always()
         run: |
@@ -323,6 +336,8 @@ jobs:
           else
             echo "no bench_anim_skeleton.json: the skeleton benchmark did not finish" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+          tools/ci/bench_material_override_summary.sh "$BENCH_DIR/bench_material_override.json" \
+            "$BENCH_DIR/bench_material_override_block.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark report
         if: always()
