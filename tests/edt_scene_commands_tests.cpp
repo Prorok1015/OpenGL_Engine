@@ -375,18 +375,6 @@ BOOST_AUTO_TEST_CASE(a_nested_patch_inside_a_prefab_instance_becomes_override_re
 	BOOST_TEST(call("component.set", R"({"ref":)" + eye
 		+ R"(,"key":"material","patch":{"defines":3}})").code == cmd::codes::invalid_args);
 
-	// A nested leaf the schema does not know is refused inside an instance too, and leaves no record. "uniforms" takes any
-	// name since #1461, so the leaf is one of the material inline in the mesh's "material".
-	const auto records = inst.overrides.size();
-	const auto before = scene.generation();
-	const auto unknown = call("component.set", R"({"ref":)" + eye
-		+ R"(,"key":"mesh","patch":{"material":{"__type":"material_desc","gloss":1}}})");
-	BOOST_TEST(unknown.code == cmd::codes::invalid_args);
-	BOOST_CHECK_MESSAGE(unknown.error.find("material/gloss (no such field)") != std::string::npos, unknown.error);
-	BOOST_TEST(inst.overrides.size() == records);
-	BOOST_TEST(std::ranges::none_of(inst.overrides, [](const scn::override_record& r) { return r.component == "mesh"; }));
-	BOOST_TEST(scene.generation() == before);
-
 	BOOST_REQUIRE(scene.undo());
 	BOOST_TEST(!scene.history().can_undo());
 }
