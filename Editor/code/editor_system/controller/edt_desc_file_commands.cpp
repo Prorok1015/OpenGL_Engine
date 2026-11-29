@@ -2,6 +2,7 @@
 #include "edt_forge_types.h"
 #include "edt_code_commands.h"
 #include "edt_file_menu.h"
+#include "edt_material_creator.h"
 #include "edt_forge_types.h"
 #include "edt_reference.h"
 #include "edt_tag_text.h"
@@ -9,6 +10,7 @@
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_events.h>
@@ -529,6 +531,13 @@ namespace {
 		return {};
 	}
 
+	std::string lowered_copy(std::string_view text)
+	{
+		std::string out(text);
+		std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		return out;
+	}
+
 	std::string type_of_text(std::string_view text)
 	{
 		boost::system::error_code ec;
@@ -556,6 +565,27 @@ namespace {
 			if (!edt::is_valid_utf8(text)) return cmd::result::failure(cmd::codes::failed, std::format("'{}' is not a text file (not UTF-8)", path.relative));
 			return cmd::result::success(json::object{ { "text", text }, { "type", type_of_text(text) },
 				{ "version", edt::code_version_of(file.bytes) }, { "bytes", file.bytes.size() } });
+		}
+
+		// A material's file is named and checked as the menu's New Material names and checks it (#1198): its kind's suffix (another
+		// name is refused, naming the one to use), then document_creator::check (a name before the suffix, no hidden name).
+		std::string material_name_refusal(const std::string& relative, const json::value& content) const
+		{
+			if (type_name_of(content) != edt::k_material_type) return {};
+			const std::shared_ptr<const edt::document_creator>& names = m_files.deps().document_names;
+			if (!names) return std::format("'res://{}': no material can be created here (the editor's file names are not wired)", relative);
+			const std::size_t slash = relative.rfind('/');
+			const std::string folder = slash == std::string::npos ? std::string{} : relative.substr(0, slash);
+			const std::string file = slash == std::string::npos ? relative : relative.substr(slash + 1);
+			const std::string expected = names->file_name_of(edt::k_material_type, file);
+			if (lowered_copy(expected) != lowered_copy(file)) {
+				return std::format("'res://{}': a material's file is named like 'res://{}' (its kind's suffix); create that instead", relative,
+					folder.empty() ? expected : folder + "/" + expected);
+			}
+			if (std::string problem = names->check(folder, edt::k_material_type, file); !problem.empty()) {
+				return std::format("'res://{}': {}", relative, problem);
+			}
+			return {};
 		}
 
 		cmd::result create(const cmd::call& call) const
@@ -587,7 +617,13 @@ namespace {
 					std::format("'res://{}' is a name of the open level (its file or one of its worlds): change the level with the scene commands and save it with file.save", path.relative));
 			}
 			if (level.claim == level_claim::unreadable_entry) return cmd::result::failure(cmd::codes::busy, unreadable_entry_text(level));
-			const prepared_file ready = prepare(m_files.deps().descs, m_files.deps().res, m_files.index_wait(), path.relative, call.args.as_object().at("desc"));
+			// After the name checks above, so a taken name stays `needs_input`.
+			if (std::string why = material_name_refusal(path.relative, call.args.as_object().at("desc")); !why.empty()) {
+				return cmd::result::failure(cmd::codes::invalid_args, std::move(why));
+			}
+			json::value content = call.args.as_object().at("desc");
+			if (content.is_object()) edt::add_material_defaults(content.as_object());
+			const prepared_file ready = prepare(m_files.deps().descs, m_files.deps().res, m_files.index_wait(), path.relative, content);
 			if (!ready.problems.empty()) return invalid_content(ready.problems);
 			if (!ready.busy.empty()) return cmd::result::failure(cmd::codes::busy, ready.busy);
 			if (!ready.error.empty()) return cmd::result::failure(cmd::codes::invalid_args, ready.error);
@@ -706,6 +742,24 @@ namespace {
 		if (type == "geometry_desc") return field_key == "/layout" || field_key == "/bounds";
 		if (type == "texture_2d_desc") return field_key == "/header" || field_key == "/pixels";
 		return type == "input_actions_desc" && (field_key == "actions" || field_key == "/actions");
+	}
+
+	// A field's key or one of its read aliases: a JSON pointer into the object (registration refuses any other key; the
+	// plain name is for the legacy spelling holds_plain_text also knows).
+	const json::value* value_at_key(const json::object& object, std::string_view key)
+	{
+		if (!key.starts_with('/')) return object.if_contains(key);
+		const std::size_t rest = key.find('/', 1);
+		std::vector<std::string> first;
+		if (!desc::json_pointer_tokens(key.substr(0, rest), first) || first.size() != 1) return nullptr;
+		const json::value* held = object.if_contains(first.front());
+		if (!held || rest == std::string_view::npos) return held;
+		return desc::json_pointer_get(*held, key.substr(rest));
+	}
+
+	std::string pointer_of_key(std::string_view key)
+	{
+		return key.starts_with('/') ? std::string(key) : "/" + res::json_pointer_token(key);
 	}
 
 	// The loader reads these of every geometry_desc, a child of another one too: __parent is copied in first and the
@@ -838,11 +892,11 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 			schema_error(pointer, "nested deeper than 32: not checked");
 			return;
 		}
-		for (const desc::field_schema& field : schema.fields) {
-			const std::string_view key = std::string_view(field.key).starts_with('/') ? std::string_view(field.key).substr(1) : std::string_view(field.key);
-			const json::value* held = object.if_contains(key);
-			if (!held) continue;
-			const std::string at = pointer + "/" + res::json_pointer_token(key);
+		// Under its key and under each read alias: the loader takes either (#1450).
+		const auto check_field = [&](const desc::field_schema& field, std::string_view field_key) {
+			const json::value* held = value_at_key(object, field_key);
+			if (!held) return;
+			const std::string at = pointer + pointer_of_key(field_key);
 			const bool container = field.kind == desc::field_kind::array || field.kind == desc::field_kind::map;
 			if (field.kind == desc::field_kind::structure || (container && field.element == desc::field_kind::structure)) {
 				const desc::type_schema* nested = descs.find_schema(field.ref_type);
@@ -857,7 +911,7 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 							res::diagnostic_severity::warning);
 					}
 					check_references_by_shape(check_references_by_shape, *held, at);
-					continue;
+					return;
 				}
 				const auto check_nested = [&](const json::value& value, const std::string& nested_at) {
 					const json::object* members = value.if_object();
@@ -879,18 +933,22 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 						check_nested(entry.value(), at + "/" + res::json_pointer_token(std::string_view(entry.key().data(), entry.key().size())));
 					}
 				}
-				continue;
+				return;
 			}
 			// A custom field (a list of tags by slot, say) is read as tags too: the strict side.
-			const bool tag_field = field.kind == desc::field_kind::res_tag || field.kind == desc::field_kind::desc_ref
-				|| field.kind == desc::field_kind::custom
+			// The elements of a list or map of a custom type are read as a single custom field is (#1450). A list or map of
+			// lists or maps is too: deduce_kind gives any sequence the kind array, a codec of its own or not.
+			const bool custom = field.kind == desc::field_kind::custom
+				|| (container && (field.element == desc::field_kind::custom || field.element == desc::field_kind::array
+					|| field.element == desc::field_kind::map));
+			const bool tag_field = field.kind == desc::field_kind::res_tag || field.kind == desc::field_kind::desc_ref || custom
 				|| (container && (field.element == desc::field_kind::res_tag || field.element == desc::field_kind::desc_ref));
-			if (!tag_field || (field.kind == desc::field_kind::custom && holds_plain_text(type, field.key))) continue;
+			if (!tag_field || (custom && holds_plain_text(type, field.key))) return;
 			// Inline descs (desc_ref objects) are walked as descs; the values of any other object are all tags.
 			const bool inline_descs_allowed = field.kind == desc::field_kind::desc_ref || field.element == desc::field_kind::desc_ref;
 			// A custom field's codec reads its own objects (the samplers of a material): only a res_tag or a
 			// desc_ref holds a {guid, path} reference.
-			const bool references = field.kind != desc::field_kind::custom;
+			const bool references = !custom;
 			const auto check_tag = [&](const auto& self_tag, const json::value& tag, const std::string& tag_at) -> void {
 				if (tag.is_string()) {
 					if (tag.as_string().empty()) return;
@@ -913,9 +971,13 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 						check_tag(check_tag, entry.value(), at + "/" + res::json_pointer_token(std::string_view(entry.key().data(), entry.key().size())));
 					}
 				}
-				continue;
+				return;
 			}
 			check_tag(check_tag, *held, at);
+		};
+		for (const desc::field_schema& field : schema.fields) {
+			check_field(field, field.key);
+			for (const std::string& alias : field.read_aliases) check_field(field, alias);
 		}
 	};
 
@@ -1107,6 +1169,8 @@ std::vector<edt::registration> edt::register_desc_file_commands(cmd::command_reg
 			"Every object with a `__type` must fit its schema (unknown fields are refused), else nothing is written and the errors name the JSON pointer. "
 			"A reference is a res:// string or a {\"guid\", \"path\"} object (desc.read may show one); a string is enough. "
 			"Content with a guid is answered `busy` while the editor's asset index is still being built. "
+			"A material_desc is named <name>.mat.desc (another name is refused, naming the one to use) and gets `__parent` res://base_material.desc "
+			"when the content names no `__parent`, as the editor's New Material makes it. "
 			"*.geom.desc and *.poly.desc files (and content whose `__type` is geometry_desc or poly_mesh_desc) are refused: mesh data is written only by the editor, "
 			"a geometry's vertices living in a binary file next to the desc (EPIC-79); a geometry comes from a model import (file.import_model), "
 			"an editable mesh from the editor's mesh editing (no tool)",
