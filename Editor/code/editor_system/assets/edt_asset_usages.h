@@ -169,7 +169,9 @@ namespace edt
 	public:
 		static constexpr std::size_t k_first_files = 5;
 		static constexpr std::size_t k_max_entries = 64;
-		using start_count = std::function<void(const res::tag& asset, std::function<void(usage_answer)> done)>;
+		// `done` gets nullopt when the count failed: it is not started again until the state asked for moves.
+		using start_count =
+			std::function<void(const res::tag& asset, std::function<void(std::optional<usage_answer>)> done)>;
 
 		explicit usage_answers(start_count start);
 		usage_answers(const usage_answers&) = delete;
@@ -200,6 +202,8 @@ namespace edt
 			state wanted{};
 			bool has_answer = false;
 			bool running = false;
+			// The state whose count failed last; nullopt: none failed.
+			std::optional<state> failed{};
 			std::uint64_t used = 0;
 			usage_answer answer{};
 		};

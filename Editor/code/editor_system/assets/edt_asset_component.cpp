@@ -77,7 +77,7 @@ edt::asset_component::asset_component(ports from)
 	m_history->restore(m_ops->changeable_roots());
 
 	m_usage_answers = std::make_unique<usage_answers>([this](const res::tag& asset,
-		std::function<void(usage_answer)> done) {
+		std::function<void(std::optional<usage_answer>)> done) {
 		// The records are copied here, on the main thread (their reference lists are shared and never changed), as the
 		// database's own save job does: the job reads nothing the database changes.
 		const bool complete = m_database->walked_once() && m_database->pending_hashes() == 0;
@@ -93,9 +93,9 @@ edt::asset_component::asset_component(ports from)
 				return answer;
 			},
 			[done = std::move(done), asset](ds::task_result<usage_answer>& result) {
-				// A failed count stays unanswered until the database moves: it is not started again every frame.
 				if (!result.ok()) {
 					egLOG_WARN("assets", "the usages of '{}' were not counted: {}", asset.view(), result.error);
+					done(std::nullopt);
 					return;
 				}
 				done(std::move(*result.value));

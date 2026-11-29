@@ -253,12 +253,13 @@ BOOST_AUTO_TEST_CASE(UsageFiles_FollowFindUsagesRule_GuidFirst_ThenPath)
 
 struct answers_rig
 {
-	edt::usage_answers answers{ [this](const res::tag& asset, std::function<void(edt::usage_answer)> done) {
+	using done_fn = std::function<void(std::optional<edt::usage_answer>)>;
+	edt::usage_answers answers{ [this](const res::tag& asset, done_fn done) {
 		asked.push_back(std::string(asset.view()));
 		pending.push_back(std::move(done));
 	} };
 	std::vector<std::string> asked;
-	std::vector<std::function<void(edt::usage_answer)>> pending;
+	std::vector<done_fn> pending;
 };
 
 edt::usage_answer counted(std::size_t count)
@@ -323,6 +324,33 @@ BOOST_AUTO_TEST_CASE(UsageAnswers_OfADatabaseStillReading_AreCountedAgainOnceItI
 	BOOST_TEST(rig.answers.started() == 2u);
 	rig.pending.back()(counted(3));
 	BOOST_TEST(rig.answers.get(face, 1, true).count == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(AFailedCount_IsNotStartedAgainForTheSameRevision_ButIsForTheNextOne)
+{
+	answers_rig rig;
+	const res::tag face{ "res://face.mat.desc" };
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	rig.pending.front()(std::nullopt);
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	BOOST_TEST(rig.answers.started() == 1u);
+
+	BOOST_TEST(!rig.answers.get(face, 2, true).ready);
+	BOOST_TEST(rig.answers.started() == 2u);
+	rig.pending.back()(counted(6));
+	BOOST_TEST(rig.answers.get(face, 2, true).count == 6u);
+}
+
+BOOST_AUTO_TEST_CASE(ACountThatFailsWhileTheRevisionMoves_IsStartedAgainForTheNewest)
+{
+	answers_rig rig;
+	const res::tag face{ "res://face.mat.desc" };
+	BOOST_TEST(!rig.answers.get(face, 1, true).ready);
+	BOOST_TEST(!rig.answers.get(face, 2, true).ready);
+	rig.pending.front()(std::nullopt);
+	BOOST_TEST(rig.answers.started() == 2u);
+	rig.pending.back()(counted(1));
+	BOOST_TEST(rig.answers.get(face, 2, true).ready);
 }
 
 BOOST_AUTO_TEST_CASE(UsageAnswers_KeepTheNewestAssetsOnly)

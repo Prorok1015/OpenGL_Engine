@@ -284,7 +284,7 @@ edt::usage_answer edt::usage_answers::get(const res::tag& asset, std::uint64_t r
 		forget_oldest();
 	}
 	if (known.has_answer && known.answered == known.wanted) return known.answer;
-	if (!known.running) start(key, known);
+	if (!known.running && known.failed != known.wanted) start(key, known);
 	// A count may answer before `start` returns (one that could not be started).
 	if (known.has_answer && known.answered == known.wanted) return known.answer;
 	return usage_answer{};
@@ -295,12 +295,20 @@ void edt::usage_answers::start(const std::string& key, entry& known)
 	known.running = true;
 	known.asked = known.wanted;
 	++m_started;
-	m_start(known.asset, [this, key, asked = known.asked, alive = std::weak_ptr<int>(m_alive)](usage_answer answer) {
+	m_start(known.asset, [this, key, asked = known.asked, alive = std::weak_ptr<int>(m_alive)](
+		std::optional<usage_answer> answered) {
 		if (!alive.lock()) return;
 		const auto found = m_entries.find(key);
 		if (found == m_entries.end() || !found->second.running || !(found->second.asked == asked)) return;
 		entry& known = found->second;
 		known.running = false;
+		if (!answered) {
+			known.failed = asked;
+			if (!(known.wanted == asked)) start(key, known);
+			return;
+		}
+		usage_answer answer = std::move(*answered);
+		known.failed.reset();
 		known.has_answer = true;
 		known.answered = asked;
 		answer.ready = true;
