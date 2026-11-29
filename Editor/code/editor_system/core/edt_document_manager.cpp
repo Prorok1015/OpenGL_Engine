@@ -258,6 +258,12 @@ edt::document_manager::kept_preview* edt::document_manager::kind_holding(const p
 
 edt::previewable_document* edt::document_manager::open_with(const asset_preview_desc& preview, const res::tag& source)
 {
+	return open_with(preview, source, true);
+}
+
+edt::previewable_document* edt::document_manager::open_with(const asset_preview_desc& preview, const res::tag& source,
+	bool activate)
+{
 	// A preview that closed itself is no open preview any more.
 	std::erase_if(m_open_previews, [](const previewable_document* d) { return !d->is_open(); });
 	// A document of a `multiple` kind that closed itself never came back through close(): it is destroyed here, not kept.
@@ -273,7 +279,7 @@ edt::previewable_document* edt::document_manager::open_with(const asset_preview_
 		for (const auto& candidate : kind_of(preview).instances) {
 			if (candidate->is_open() && source_key(candidate->source()) == wanted) {
 				const document_id id = candidate->id();
-				set_active(id);
+				if (activate) set_active(id);
 				return preview_by_id(id);
 			}
 		}
@@ -306,7 +312,7 @@ edt::previewable_document* edt::document_manager::open_with(const asset_preview_
 		next->assign_id(id);
 		m_open_previews.push_back(next);
 		m_events.document_opened.emit(id);
-		set_active(id);
+		if (activate) set_active(id);
 		// A listener may have closed it, and a multiple kind destroys a closed document.
 		return multiple ? preview_by_id(id) : next;
 	} else if (multiple) {
@@ -334,6 +340,14 @@ edt::previewable_document* edt::document_manager::open_preview(std::string_view 
 	ASSERT_MSG(m_kinds && m_services, "document_manager::set_preview_kinds was not called: there is no asset preview to make a document");
 	const asset_preview_desc* preview = m_kinds->find_preview(preview_id);
 	return preview ? open_with(*preview, source) : nullptr;
+}
+
+edt::previewable_document* edt::document_manager::open_preview_quietly(std::string_view preview_id,
+	const res::tag& source)
+{
+	ASSERT_MSG(m_kinds && m_services, "document_manager::set_preview_kinds was not called: there is no asset preview");
+	const asset_preview_desc* preview = m_kinds->find_preview(preview_id);
+	return preview && preview->multiple ? open_with(*preview, source, false) : nullptr;
 }
 
 edt::document& edt::document_manager::adopt_quiet(std::unique_ptr<document> adopted)
