@@ -1,4 +1,5 @@
 #include <snk/scene/scn_timeline_binding.h>
+#include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_node_id.h>
@@ -233,6 +234,8 @@ namespace
 		scn::component_entry::patch_field_fn patch = nullptr;
 		desc::desc_system* descs = nullptr;
 		std::shared_ptr<const scn::timeline_desc> owner{};
+		// Numbers: the track that kept it, named to a preview whose bytes would overlap.
+		std::string writer{};
 	};
 
 	struct kept_hash
@@ -374,8 +377,11 @@ namespace
 		watch->pool = pool;
 		if (pool == 0) {
 			scn::detail::watch_destroy<scn::local_transform>(*store.owner, entt::type_hash<scn::local_transform>::value(), *watch);
-		} else if (entry && entry->watch_destroy) {
-			entry->watch_destroy(*store.owner, entry->id, *watch);
+		} else {
+			ASSERT_MSG(entry && entry->watch_destroy, "a kept component has no watch_destroy: its removal would leave its kept value behind");
+			if (entry && entry->watch_destroy) {
+				entry->watch_destroy(*store.owner, entry->id, *watch);
+			}
 		}
 		store.watches.emplace(pool, std::move(watch));
 	}
@@ -439,8 +445,13 @@ namespace
 		if (!same_channel(channel_floats(now, channel), floats_of(value.last), channel)) {
 			return;
 		}
-		if (read == pose_read::flat && rest) {
-			now.rotation = rest->at.rotation;
+		if (read == pose_read::flat) {
+			// The rotation the node last showed; its rest pose when nothing animated it since.
+			if (const auto* trs = reg.try_get<scn::animated_trs>(entity)) {
+				now.rotation = trs->held_rotation;
+			} else if (rest) {
+				now.rotation = rest->at.rotation;
+			}
 		}
 		assign_channel(now, channel, original);
 		local->local = compose(now);
@@ -897,8 +908,27 @@ namespace
 		return static_cast<std::byte*>(state.pool->value(state.entity)) + state.offset;
 	}
 
-	// The value a numeric track is about to overwrite, kept while the binding keeps originals.
-	kept_value* keep_number(scn::bound_timeline& bound, entt::registry& reg, const track_state& state, std::size_t size)
+	// Another preview keeps bytes of the same component of the node that overlap these, under another key: one of them
+	// would put back a value the other changed.
+	const kept_value* overlapping(entt::registry& reg, const kept_key& key)
+	{
+		const kept_store* store = find_store(reg);
+		if (!store || !store->per_entity.contains(key.entity) || store->values.contains(key)) {
+			return nullptr;
+		}
+		for (const auto& [other, value] : store->values) {
+			if (other.entity == key.entity && other.pool == key.pool && !other.leaf && other.offset < key.offset + key.size
+				&& key.offset < other.offset + other.size) {
+				return &value;
+			}
+		}
+		return nullptr;
+	}
+
+	// The value a numeric track is about to overwrite, kept while the binding keeps originals. `refused`: the reason it
+	// may not write.
+	kept_value* keep_number(scn::bound_timeline& bound, entt::registry& reg, const track_state& state, std::size_t size, std::size_t index,
+		std::string& refused)
 	{
 		if (!bound.keep_originals) {
 			return nullptr;
@@ -915,16 +945,26 @@ namespace
 						rest->second.at.rotation = trs->held_rotation;
 					}
 				}
-				value.original = bytes_of(channel_floats(rest->second.at, state.trs_bit));
+				// The channel as it is now: another preview may have kept the node earlier, and someone changed it since.
+				pose now;
+				if (read_pose(local->local, now) == pose_read::flat) {
+					now.rotation = rest->second.at.rotation;
+				}
+				value.original = bytes_of(channel_floats(now, state.trs_bit));
 				return true;
 			});
 		}
 		const kept_key key{ state.entity, state.entry->id, 0, state.offset, static_cast<std::uint32_t>(size), nullptr };
+		if (const kept_value* other = overlapping(reg, key)) {
+			refused = std::format("another preview on this node writes bytes of '{}' that overlap these ({})", state.entry->name, other->writer);
+			return nullptr;
+		}
 		return acquire(bound, reg, key, state.entry, [&](kept_value& value, kept_store&) {
 			const std::byte* address = number_address(state);
 			if (!address) {
 				return false;
 			}
+			value.writer = std::format("/tracks/{}/path of '{}'", index, bound.timeline ? bound.timeline->get_tag().view() : std::string_view{});
 			std::memcpy(value.original.data(), address, size);
 			value.blob = state.blob;
 			value.layout_size = state.blob ? state.entry->schema->schema->layout.size : 0;
@@ -966,15 +1006,20 @@ namespace
 		return out;
 	}
 
-	// False: a blob laid out by another version of the component's schema, which the track's offset does not fit.
-	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, track_state& state, const scn::timeline_track& track, float t)
+	// `refused` set: the track may not write (it is not written). False: a blob laid out by another version of the
+	// component's schema, which the track's offset does not fit.
+	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track,
+		float t, std::string& refused)
 	{
 		std::byte* address = number_address(state);
 		if (!state.trs && !address) {
 			return false;
 		}
 		const std::size_t size = field_bytes(track.type);
-		kept_value* kept = keep_number(bound, reg, state, size);
+		kept_value* kept = keep_number(bound, reg, state, size, index, refused);
+		if (!refused.empty()) {
+			return true;
+		}
 		if (track.type == scn::timeline_value_type::bool_) {
 			const std::size_t key = scn::step_index(track, t, state.hint);
 			const bool value = track.values[key] != 0.0f;
@@ -1187,8 +1232,11 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		}
 		const timeline_track& track = ctx.timeline->tracks[i];
 		if (!written_through_entry(track.type)) {
-			if (!write_numbers(bound, reg, state, track, t)) {
+			std::string refused;
+			if (!write_numbers(bound, reg, i, state, track, t, refused)) {
 				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
+			} else if (!refused.empty()) {
+				fail(bound, i, "/path", std::move(refused));
 			}
 			continue;
 		}
@@ -1290,6 +1338,9 @@ void scn::finish_transforms(entt::registry& reg, ecs::event<transform_updated>& 
 			// The translation column alone: a matrix that is no position, rotation and scale keeps the rest of itself.
 			composed = local.local;
 			composed[3] = glm::vec4(trs.position, 1.0f);
+			if (pose live; read_pose(local.local, live) == pose_read::exact) {
+				trs.held_rotation = live.rotation;
+			}
 		} else {
 			pose next{ trs.position, trs.rotation, trs.scale };
 			if ((trs.mask & k_trs_all) != k_trs_all) {

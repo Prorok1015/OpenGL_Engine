@@ -30,7 +30,8 @@ namespace scn
 	struct component_entry;
 
 	// What a timeline preview connects to the destruction of a component in one pool (#1472): what it kept of the
-	// component goes with it, as a component added in its place is another value.
+	// component goes with it, as a component added in its place is another value. Only the engine builds one; module code
+	// reads it (detail::forward_destroyed): fields are only ever appended.
 	struct component_watch
 	{
 		void (*destroyed)(component_watch&, entt::registry&, entt::entity) = nullptr;
