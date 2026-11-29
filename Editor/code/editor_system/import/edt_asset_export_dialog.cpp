@@ -5,6 +5,8 @@
 #include <snk/editor/edt_job_service.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_free_name.h>
+#include <snk/resource/res_asset_walk.h>
+#include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/common/fs_paths.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/platform/plt_beneath.h>
@@ -19,6 +21,9 @@
 #include <vector>
 
 namespace {
+
+// A folder the overwrite check lists; one with more entries counts as holding every target.
+constexpr std::size_t k_max_listed_entries = std::size_t{ 1 } << 16;
 
 // Copies `text` into a fixed ImGui text buffer, truncating it, and always terminates it.
 template<std::size_t N>
@@ -88,6 +93,10 @@ void edt::asset_export_dialog::open(import_result result, res::tag reimport)
 	m_made.reset();
 	m_scanning = false;
 	m_overwrite_ticked = false;
+	m_check_key.reset();
+	m_typed_key.reset();
+	m_checked_once = false;
+	m_top_existing.clear();
 
 	if (m_reimport.is_valid()) {
 		// The prefab's own name and folder: the files land where the earlier import put them.
@@ -97,7 +106,7 @@ void edt::asset_export_dialog::open(import_result result, res::tag reimport)
 		if (file.ends_with(k_prefab_suffix)) file.resize(file.size() - k_prefab_suffix.size());
 		copy_to_buffer(m_asset_name, file);
 		copy_to_buffer(m_target_folder, slash == std::string::npos ? std::string{} : relative.substr(0, slash));
-		start_check();
+		start_check(m_reimport);
 	} else {
 		std::string name = m_import.source_path.stem().string();
 		copy_to_buffer(m_asset_name, name);
@@ -112,14 +121,21 @@ void edt::asset_export_dialog::open(import_result result, res::tag reimport)
 	m_folder_dialog.clear_extension_filters();
 }
 
-void edt::asset_export_dialog::start_check()
+void edt::asset_export_dialog::start_check(const res::tag& prefab_target)
 {
 	const std::uint64_t serial = ++m_scan_serial;
 	m_scan.reset();
+	m_made.reset();
 	m_overwrite_ticked = false;
 	m_scanning = false;
 	std::unordered_map<res::tag, res::tag> remap;
 	if (!form_problem(remap).empty() && remap.empty()) return;
+	start_check_job(serial, std::move(remap), prefab_target);
+}
+
+void edt::asset_export_dialog::start_check_job(std::uint64_t serial, std::unordered_map<res::tag, res::tag> remap,
+	const res::tag& prefab_target)
+{
 	m_scanning = true;
 	struct checked_files
 	{
@@ -127,12 +143,15 @@ void edt::asset_export_dialog::start_check()
 		reimport_scan scan{};
 	};
 	const std::filesystem::path top = m_resources.get_resources_path();
-	m_scan_job = m_jobs.start(ds::lane::io, { "Check " + std::string(m_reimport.view()), "export" }, m_lifetime,
+	m_scan_job = m_jobs.start(ds::lane::io, { "Check " + std::string(prefab_target.view()), "export" }, m_lifetime,
 		[exporter = &m_exporter, remap = std::move(remap), top, folder = std::string(m_target_folder),
-		 prefab = m_reimport](ds::task_context& ctx) {
+		 prefab = prefab_target](ds::task_context& ctx) {
 			checked_files out;
-			if (const model_import_record record = read_model_import_record(top, prefab); record.ok()) {
-				out.made = record.made;
+			// No record of a model import (none, another importer, unreadable): every file there is unknown.
+			if (prefab.is_valid()) {
+				if (const model_import_record record = read_model_import_record(top, prefab); record.ok()) {
+					out.made = record.made;
+				}
 			}
 			out.scan = exporter->scan_reimport(remap, top, folder, out.made, &ctx);
 			return out;
@@ -148,6 +167,105 @@ void edt::asset_export_dialog::start_check()
 				m_scan->error = result.error.empty() ? std::string("the files could not be checked") : result.error;
 			}
 		});
+}
+
+void edt::asset_export_dialog::forget_check()
+{
+	// The tick and the answer go with the key: a new check must be read and ticked again.
+	m_check_key.reset();
+	++m_scan_serial;
+	m_scan.reset();
+	m_made.reset();
+	m_scanning = false;
+	m_overwrite_ticked = false;
+	m_top_existing.clear();
+}
+
+void edt::asset_export_dialog::set_name_and_folder(std::string_view name, std::string_view folder)
+{
+	if (m_reimport.is_valid() || m_exporting) return;
+	copy_to_buffer(m_asset_name, name);
+	copy_to_buffer(m_target_folder, folder);
+}
+
+bool edt::asset_export_dialog::check_current() const
+{
+	if (m_reimport.is_valid()) return true;
+	return m_check_key && m_check_key->name == m_asset_name && m_check_key->folder == m_target_folder;
+}
+
+void edt::asset_export_dialog::update_check()
+{
+	if (!m_is_open || m_reimport.is_valid() || m_exporting || m_show_report || check_current()) return;
+	const auto now = m_clock ? m_clock() : std::chrono::steady_clock::now();
+	const check_key key{ m_asset_name, m_target_folder };
+	if (!m_typed_key || !(*m_typed_key == key)) {
+		// What was checked is for other files now: its answer and the tick go (#1469).
+		m_typed_key = key;
+		m_typed_at = now;
+		forget_check();
+	}
+	// The first look, and the one after a failed export, runs at once; a name being typed waits until it rests.
+	if (m_checked_once && now - m_typed_at < k_check_settle) return;
+	m_checked_once = true;
+	m_check_key = key;
+	std::unordered_map<res::tag, res::tag> remap;
+	if (!form_problem(remap).empty() && remap.empty()) return;
+	// Only a file of the project's own layer is overwritten; one of a lower layer gets a copy above it. The target
+	// itself is what counts (its leftover `.resource` or `.bin` alone is held_name_problem's); each folder is listed
+	// once, names folded as the asset walk folds them.
+	platform::beneath::pinned_root top{ m_resources.get_resources_path() };
+	std::unordered_map<std::string, std::optional<std::unordered_set<std::string>>> folders;
+	for (const auto& [mem_tag, res_tag] : remap) {
+		if (!m_resources.exists(res_tag)) continue;
+		const std::string_view relative = res_tag.relative();
+		const std::size_t slash = relative.rfind('/');
+		const std::string folder(slash == std::string_view::npos ? std::string_view{} : relative.substr(0, slash));
+		auto listed = folders.find(folder);
+		if (listed == folders.end()) {
+			const platform::beneath::list_result found = platform::beneath::list_beneath(top,
+				fs_paths::path_from_utf8(folder), k_max_listed_entries);
+			std::optional<std::unordered_set<std::string>> names;
+			if (found.missing || (found.error.empty() && !found.truncated)) {
+				names.emplace();
+				for (const platform::beneath::listed_entry& entry : found.entries) {
+					names->insert(res::asset_name_key(fs_paths::utf8_of(entry.name), true));
+				}
+			}
+			listed = folders.emplace(folder, std::move(names)).first;
+		}
+		const std::string_view leaf = slash == std::string_view::npos ? relative : relative.substr(slash + 1);
+		const auto in_top = [&listed](std::string_view name) {
+			return listed->second->contains(res::asset_name_key(name, true));
+		};
+		// A geometry desc of a lower layer with a .bin (or .bin.new) of the top layer beside it overwrites that file.
+		bool binary_in_top = false;
+		if (listed->second) {
+			if (const std::optional<res::tag> binary = res::desc_binary::binary_tag(res_tag)) {
+				const std::string_view binary_relative = binary->relative();
+				const std::size_t binary_slash = binary_relative.rfind('/');
+				const std::string binary_leaf(binary_slash == std::string_view::npos ? binary_relative
+					: binary_relative.substr(binary_slash + 1));
+				binary_in_top = in_top(binary_leaf) || in_top(binary_leaf + ".new");
+			}
+		}
+		// A folder that cannot be read whole counts as holding it: the check then says why.
+		if (!listed->second || in_top(leaf) || binary_in_top) {
+			m_top_existing.insert(res_tag);
+		}
+	}
+	if (m_top_existing.empty()) return;
+	const auto root = remap.find(m_import.root_tag);
+	const res::tag prefab_target = root == remap.end() ? res::tag{} : root->second;
+	start_check_job(m_scan_serial, std::move(remap), prefab_target);
+}
+
+std::string edt::asset_export_dialog::overwrite_blocker() const
+{
+	if (m_reimport.is_valid()) return reimport_blocker(m_scanning, m_scan ? &*m_scan : nullptr, m_overwrite_ticked);
+	if (!check_current()) return "checking the files...";
+	if (m_scanning || m_scan) return reimport_blocker(m_scanning, m_scan ? &*m_scan : nullptr, m_overwrite_ticked);
+	return {};
 }
 
 bool edt::asset_export_dialog::needs_overwrite_tick() const
@@ -240,9 +358,7 @@ std::string edt::asset_export_dialog::export_blocker() const
 {
 	std::unordered_map<res::tag, res::tag> remap;
 	std::string problem = form_problem(remap);
-	if (problem.empty() && m_reimport.is_valid()) {
-		problem = reimport_blocker(m_scanning, m_scan ? &*m_scan : nullptr, m_overwrite_ticked);
-	}
+	if (problem.empty()) problem = overwrite_blocker();
 	return problem;
 }
 
@@ -250,6 +366,8 @@ bool edt::asset_export_dialog::render()
 {
 	if (!m_is_open)
 		return false;
+
+	update_check();
 
 	if (m_needs_open) {
 		ImGui::OpenPopup("Export to Project##edt_export");
@@ -338,8 +456,7 @@ void edt::asset_export_dialog::render_export_form()
 
 	std::unordered_map<res::tag, res::tag> remap;
 	const std::string problem = form_problem(remap);
-	const std::string hold = problem.empty() && reimport
-		? reimport_blocker(m_scanning, m_scan ? &*m_scan : nullptr, m_overwrite_ticked) : std::string{};
+	const std::string hold = problem.empty() ? overwrite_blocker() : std::string{};
 	if (!problem.empty()) {
 		ImGui::PushStyleColor(ImGuiCol_Text, error_color);
 		ImGui::TextWrapped("%s", problem.c_str());
@@ -352,11 +469,11 @@ void edt::asset_export_dialog::render_export_form()
 	ImGui::Separator();
 	ImGui::Spacing();
 
-	const bool scanned = reimport && m_scan && !m_scanning;
+	const bool scanned = m_scan && !m_scanning;
 	const bool tick = scanned && m_scan->error.empty() && needs_overwrite_tick();
 	if (problem.empty()) {
-		ImGui::Text("%s", reimport ? "Files to be written ([overwrite] keeps its .resource and ID):"
-			: "Files to be created:");
+		ImGui::Text("%s", reimport || !m_top_existing.empty()
+			? "Files to be written ([overwrite] keeps its .resource and ID):" : "Files to be created:");
 		float buttons_height =
 			ImGui::GetFrameHeightWithSpacing() * (tick ? 3.f : 2.f) + ImGui::GetStyle().ItemSpacing.y * 3.f;
 		if (!m_export_error.empty()) {
@@ -374,7 +491,8 @@ void edt::asset_export_dialog::render_export_form()
 		for (const auto& [mem_tag, res_tag] : remap) {
 			const std::string rel(res_tag.relative());
 			const auto check = checks.find(res_tag);
-			const bool exists = check != checks.end() ? check->second->exists : m_resources.exists(res_tag);
+			const bool exists = check != checks.end() ? check->second->exists
+				: reimport ? m_resources.exists(res_tag) : m_top_existing.contains(res_tag);
 			if (!exists) {
 				ImGui::Text("%s", rel.c_str());
 				continue;
@@ -432,9 +550,13 @@ bool edt::asset_export_dialog::start_export()
 	std::unordered_map<res::tag, res::tag> remap;
 	if (!form_problem(remap).empty()) return false;
 	const bool reimport = m_reimport.is_valid();
-	if (reimport && !reimport_blocker(m_scanning, m_scan ? &*m_scan : nullptr, m_overwrite_ticked).empty()) {
-		return false;
-	}
+	update_check();
+	if (!overwrite_blocker().empty()) return false;
+	// Over files the check looked at (#1469), the export runs as a re-import does: each is hashed again before it
+	// is overwritten, and once writing began it runs to its end.
+	m_finish_once = reimport || (m_scan && std::ranges::any_of(m_scan->files,
+		[](const reimport_file_check& file) { return file.exists; }));
+	const bool finish_once = m_finish_once;
 
 	m_export_progress = std::make_shared<export_progress>();
 	m_exporting = true;
@@ -456,7 +578,7 @@ bool edt::asset_export_dialog::start_export()
 	const std::string target_folder(m_target_folder);
 	// What the check saw: a file that is something else by the time it would be overwritten stops the export.
 	std::optional<std::unordered_map<res::tag, std::string>> seen;
-	if (reimport && m_scan) seen = m_scan->seen;
+	if (m_scan) seen = m_scan->seen;
 	const std::optional<made_files> made = m_made;
 	paths_of_guid_fn paths_of_guid = m_guid_paths ? m_guid_paths() : paths_of_guid_fn{};
 
@@ -466,15 +588,14 @@ bool edt::asset_export_dialog::start_export()
 	m_export_job = m_jobs.start(ds::lane::io, { "Export " + std::string(m_asset_name), "export" }, m_lifetime,
 		[exporter_ptr, import_copy = std::move(import_copy), remap = std::move(remap), progress_ptr, written,
 		 left_over, returned, top, reimport_target, target_folder, seen = std::move(seen),
-		 made, paths_of_guid = std::move(paths_of_guid)](ds::task_context& ctx) {
+		 made, paths_of_guid = std::move(paths_of_guid), finish_once](ds::task_context& ctx) {
 			ctx.throw_if_stopped();
 			// The prefab as the earlier import left it, read before it is overwritten.
 			const std::optional<std::string> before =
 				reimport_target.is_valid() ? prefab_text(top, reimport_target) : std::nullopt;
-			// A re-import heeds a stop only until it begins writing: exit waits for the rest.
+			// An overwrite heeds a stop only until it begins writing: exit waits for the rest.
 			const bool done = exporter_ptr->export_to_project(import_copy, remap, progress_ptr.get(), &ctx,
-				written.get(), true, {}, {}, true, seen ? &*seen : nullptr, reimport_target.is_valid(), {},
-				paths_of_guid);
+				written.get(), true, {}, {}, true, seen ? &*seen : nullptr, finish_once, {}, paths_of_guid);
 			if (done && reimport_target.is_valid()) {
 				*left_over = asset_exporter::no_longer_made(made, before, target_folder, remap);
 			}
@@ -489,8 +610,8 @@ bool edt::asset_export_dialog::start_export()
 				finish_export({}, *result.value);
 			}
 		});
-	if (reimport) {
-		// Also against job.cancel from the job list: once writing, the re-import runs to its end.
+	if (finish_once) {
+		// Also against job.cancel from the job list: once writing, the overwrite runs to its end.
 		m_jobs.set_cancel_veto(m_export_job, cancel_veto(progress_ptr));
 	}
 	return true;
@@ -501,7 +622,7 @@ std::function<std::optional<std::string>(bool)> edt::asset_export_dialog::cancel
 {
 	return [progress = std::move(progress)](bool) -> std::optional<std::string> {
 		if (may_cancel_export(true, progress->writing.load())) return std::nullopt;
-		return std::string("the re-import has begun writing files: it runs to its end");
+		return std::string("the export has begun overwriting files: it runs to its end");
 	};
 }
 
@@ -546,8 +667,13 @@ void edt::asset_export_dialog::finish_export(const std::string& job_error, bool 
 		// Not taken back: a written file may have replaced one the project had, which is gone by now.
 		m_export_error += written_before_text(*written);
 		egLOG_ERROR("edt/export", "Export failed: {}", m_export_error);
-		// What is on the disk now is what the next attempt must be checked against.
-		if (m_reimport.is_valid()) start_check();
+		// What is on the disk now is what the next attempt must be checked against, at the next look: the settle
+		// time is for a name being typed, not for files an export just changed.
+		if (m_reimport.is_valid()) start_check(m_reimport);
+		else {
+			forget_check();
+			m_checked_once = false;
+		}
 	}
 	m_export_done = true;
 }
@@ -556,7 +682,7 @@ void edt::asset_export_dialog::export_stopped()
 {
 	m_export_done = true;
 	++m_import_serial;
-	if (!m_reimport.is_valid()) {
+	if (!m_finish_once) {
 		egLOG("edt/export", "Export cancelled");
 		return;
 	}
@@ -566,10 +692,16 @@ void edt::asset_export_dialog::export_stopped()
 		finish_export({}, returned == 1);
 		return;
 	}
-	m_export_error = "The re-import was cancelled part way";
+	m_export_error = m_reimport.is_valid() ? "The re-import was cancelled part way"
+		: "The export was cancelled part way";
 	m_export_error += written_before_text(m_written ? *m_written : std::vector<res::tag>{});
 	egLOG_ERROR("edt/export", "{}", m_export_error);
-	start_check();
+	// As after a failed export: the files are checked again at the next look.
+	if (m_reimport.is_valid()) start_check(m_reimport);
+	else {
+		forget_check();
+		m_checked_once = false;
+	}
 }
 
 void edt::asset_export_dialog::render_export_progress()
@@ -591,15 +723,14 @@ void edt::asset_export_dialog::render_export_progress()
 	if (!m_export_done && !m_jobs.is_running(m_export_job))
 		export_stopped();
 
-	const bool reimport = m_reimport.is_valid();
-	const bool may_cancel = !m_export_done && may_cancel_export(reimport, m_export_progress->writing.load());
+	const bool may_cancel = !m_export_done && may_cancel_export(m_finish_once, m_export_progress->writing.load());
 	if (!may_cancel) ImGui::BeginDisabled();
 	const bool cancel = ImGui::Button("Cancel", { em(110.f), 0.f });
 	if (!may_cancel) ImGui::EndDisabled();
 	if (may_cancel && (cancel || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
 		ImGui::IsKeyPressed(ImGuiKey_Escape, false)))) {
-		// A re-import waits for its job to stop, then reports what it wrote.
-		if (m_jobs.cancel(m_export_job) && !reimport) {
+		// An overwrite waits for its job to stop, then reports what it wrote.
+		if (m_jobs.cancel(m_export_job) && !m_finish_once) {
 			egLOG("edt/export", "Export cancelled");
 			m_export_done = true;
 		}
