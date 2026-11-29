@@ -482,15 +482,15 @@ BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus144Bytes, block_bench_fixture, * tt
 	};
 	std::vector<variant> variants;
 	variants.push_back({ "frame_upload_pass (144)", sizeof(rnd::object_data), draw_data.object_stride(),
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { context.use_packets(&packets); pass.execute(context, driver); } });
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { context.use_packets(&packets); pass.execute(context, driver); }, {} });
 	variants.push_back({ "copy 80", sizeof(object_data_80), small_driver.stride,
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_driver.upload(packets.front()); } });
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_driver.upload(packets.front()); }, {} });
 	variants.push_back({ "copy 144", sizeof(rnd::object_data), large_driver.stride,
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_driver.upload(packets.front()); } });
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_driver.upload(packets.front()); }, {} });
 	variants.push_back({ "copy 80, align 64", sizeof(object_data_80), small_64.stride,
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_64.upload(packets.front()); } });
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_64.upload(packets.front()); }, {} });
 	variants.push_back({ "copy 144, align 64", sizeof(rnd::object_data), large_64.stride,
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_64.upload(packets.front()); } });
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_64.upload(packets.front()); }, {} });
 	for (auto& v : variants) v.ms.reserve(measured_frames);
 
 	for (int frame = 0; frame < warmup_frames + measured_frames; ++frame) {
