@@ -8,6 +8,7 @@
 #include "edt_project_trust_service.h"
 #include <snk/application/app_module_source.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/config/cfg_variables.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/platform/plt_process.h>
 #include <snk/desc/desc_base.hpp>
@@ -213,6 +214,17 @@ BOOST_AUTO_TEST_CASE(a_module_reads_a_world_through_the_exported_accessors)
 }
 
 BOOST_FIXTURE_TEST_SUITE(app_module_dll_tests, test_util::module_env)
+
+BOOST_AUTO_TEST_CASE(opening_a_library_seals_what_engine_variables_the_players_file_may_set)
+{
+	cfg::reset_layers_for_tests();
+	BOOST_TEST(cfg::allow_user_setting("engine/test/before_open", cfg::user_setting_kind::integer));
+	auto source = game_library();
+	BOOST_TEST(source->open().empty());
+	BOOST_TEST(!cfg::allow_user_setting("engine/test/after_open", cfg::user_setting_kind::integer));
+	BOOST_TEST(cfg::user_setting_kind_of("engine/test/before_open").has_value());
+	cfg::reset_layers_for_tests();
+}
 
 BOOST_AUTO_TEST_CASE(a_module_library_fills_its_layer_and_its_worlds_run)
 {

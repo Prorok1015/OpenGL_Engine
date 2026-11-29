@@ -5,7 +5,6 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
 #include <snk/common/logger/engine_log.h>
-#include <snk/config/cfg_variables.h>
 #include <snk/platform/plt_beneath.h>
 #include <snk/platform/plt_process.h>
 #include <snk/project/prj_modules.h>
@@ -529,9 +528,6 @@ namespace {
 	std::string load_module(app::modules::module_loader& loader, ds::app_data_storage& data,
 		std::unique_ptr<app::modules::module_source> source, const std::string& name, std::uint64_t layout_key)
 	{
-		// Before the library is opened (its static initializers are the module's first code): what engine variables the player's
-		// file may set is settled by now (#1170).
-		cfg::seal_user_settings();
 		auto prepared = app::modules::module_loader::prepare(with_layout_check(std::move(source), layout_key));
 		if (prepared.name() != name) {
 			return std::format("{} is the module '{}'", prepared.describe(), prepared.name());
