@@ -1,11 +1,12 @@
 #include <snk/game/gs_settings.h>
-#include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -23,6 +24,84 @@ namespace {
 		const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
 		return std::string(buffer, result.ptr);
 	}
+
+	// What a setting accepts, copied from its meta when it is declared.
+	struct rules {
+		double min = 0.0;
+		double max = 0.0;
+		std::vector<std::string> options;
+
+		bool has_range() const { return max > min; }
+	};
+
+	// Puts a value inside the rules; false when it cannot be (the caller keeps what it had).
+	bool fit(bool&, const rules&, std::string&) { return true; }
+
+	bool fit(int& value, const rules& r, std::string& problem)
+	{
+		if (r.has_range() && (value < r.min || value > r.max)) {
+			const int fitted = static_cast<int>(std::clamp(static_cast<double>(value), r.min, r.max));
+			problem = std::format("{} is outside {}..{}, taken as {}", value, r.min, r.max, fitted);
+			value = fitted;
+		}
+		return true;
+	}
+
+	bool fit(float& value, const rules& r, std::string& problem)
+	{
+		if (!std::isfinite(value)) {
+			problem = "a number is expected, not NaN or an infinity";
+			return false;
+		}
+		if (r.has_range() && (value < r.min || value > r.max)) {
+			const float fitted = static_cast<float>(std::clamp(static_cast<double>(value), r.min, r.max));
+			problem = std::format("{} is outside {}..{}, taken as {}", value, r.min, r.max, fitted);
+			value = fitted;
+		}
+		return true;
+	}
+
+	bool fit(std::string& value, const rules& r, std::string& problem)
+	{
+		if (!r.options.empty() && std::ranges::find(r.options, value) == r.options.end()) {
+			problem = std::format("'{}' is not one of the options", value);
+			return false;
+		}
+		return true;
+	}
+
+	// The engine's variable of a setting: every value a layer puts on it goes through the rules of the meta, so a project file or
+	// --set cannot give what set() would not.
+	template<class T>
+	class setting_variable final : public cfg::variable<T> {
+	public:
+		setting_variable(std::string name, T default_value, rules r)
+			: cfg::variable<T>(name, std::move(default_value)), m_name(std::move(name)), m_rules(std::move(r)) {}
+
+		void update(const std::filesystem::path& location, std::string_view text) override
+		{
+			T before = this->cfg::variable<T>::operator*();
+			cfg::variable<T>::update(location, text);
+			T& now = this->cfg::variable<T>::operator*();
+			std::string problem;
+			if (!fit(now, m_rules, problem)) {
+				now = std::move(before);
+			}
+			if (!problem.empty()) {
+				cfg::warn_wrong_kind(m_name, problem);
+			}
+		}
+
+	private:
+		std::string m_name;
+		rules m_rules;
+	};
+
+	template<class T>
+	T& value_of(std::unique_ptr<cfg::variable<T>>& variable)
+	{
+		return **variable;
+	}
 }
 
 struct gs::game_settings::impl {
@@ -32,9 +111,12 @@ struct gs::game_settings::impl {
 	struct entry {
 		std::string name;
 		variable var;
+		rules accepts;
 		setting_meta meta;
 		std::string label;
-		std::vector<std::string> options;
+		std::string description;
+		std::string category;
+		std::string declared_default;
 	};
 
 	entry* find(std::uint32_t id)
@@ -47,7 +129,7 @@ struct gs::game_settings::impl {
 		return id >= 1 && id <= entries.size() ? entries[id - 1].get() : nullptr;
 	}
 
-	// The id of a setting already declared under the name (0: none); `kind` is the index of its variable.
+	// 0 when no setting has the name; `other_kind` when one has, of another kind.
 	std::uint32_t existing(const std::string& name, std::size_t kind, bool& other_kind) const
 	{
 		other_kind = false;
@@ -60,39 +142,105 @@ struct gs::game_settings::impl {
 		return 0;
 	}
 
-	// 0 when it is refused (logged); `reused` when the name was declared before.
-	bool admit(std::string_view name, std::size_t kind, std::uint32_t& reused)
+	// The meta as the rules and the strings it is made of; false (logged) when it does not fit the kind.
+	bool read_meta(std::string_view name, std::size_t kind, const setting_meta& meta, rules& out) const
 	{
-		reused = 0;
-		if (const std::string problem = gs::game_settings::name_problem(name); !problem.empty()) {
-			egLOG_ERROR("config", "setting '{}' refused: {}", name, problem);
+		const auto refuse = [&](const char* why) {
+			egLOG_ERROR("config", "setting '{}' refused: {}", name, why);
 			return false;
+		};
+		if (!std::isfinite(meta.min) || !std::isfinite(meta.max) || !std::isfinite(meta.step) || meta.step < 0.0) {
+			return refuse("the range and the step must be finite numbers, the step not negative");
 		}
-		bool other_kind = false;
-		reused = existing(std::string{ name }, kind, other_kind);
-		if (other_kind) {
-			egLOG_ERROR("config", "setting '{}' refused: the name is declared with another kind", name);
-			return false;
+		out.min = meta.min;
+		out.max = meta.max;
+		if (kind == 1 && out.has_range()) {
+			const bool whole = out.min == std::floor(out.min) && out.max == std::floor(out.max);
+			const bool inside = out.min >= std::numeric_limits<int>::min() && out.max <= std::numeric_limits<int>::max();
+			if (!whole || !inside) return refuse("the range of an int setting must be whole numbers inside the int range");
 		}
-		if (reused == 0 && entries.size() >= gs::game_settings::k_max_settings) {
-			egLOG_ERROR("config", "setting '{}' refused: {} settings are declared", name, gs::game_settings::k_max_settings);
-			return false;
+		if (meta.options != nullptr) {
+			for (std::uint32_t i = 0; i < meta.option_count; ++i) {
+				out.options.push_back(meta.options[i] ? meta.options[i] : "");
+			}
 		}
 		return true;
 	}
 
-	void copy_meta(entry& made, const setting_meta& meta)
+	void keep_meta(entry& made, const setting_meta& meta)
 	{
 		made.meta = meta;
 		made.label = meta.label ? meta.label : "";
+		made.description = meta.description ? meta.description : "";
+		made.category = meta.category ? meta.category : "";
 		made.meta.label = made.label.c_str();
-		if (meta.options != nullptr) {
-			for (std::uint32_t i = 0; i < meta.option_count; ++i) {
-				made.options.push_back(meta.options[i] ? meta.options[i] : "");
-			}
-		}
+		made.meta.description = made.description.c_str();
+		made.meta.category = made.category.c_str();
 		made.meta.options = nullptr;
-		made.meta.option_count = static_cast<std::uint32_t>(made.options.size());
+		made.meta.option_count = static_cast<std::uint32_t>(made.accepts.options.size());
+	}
+
+	// The declaration of a name that is already a setting: the first one stays; a different default or meta is logged.
+	void note_redeclaration(const entry& first, const std::string& default_text, const rules& wanted, const setting_meta& meta) const
+	{
+		const bool same = first.declared_default == default_text && first.accepts.min == wanted.min && first.accepts.max == wanted.max
+			&& first.accepts.options == wanted.options && first.label == (meta.label ? meta.label : "")
+			&& first.description == (meta.description ? meta.description : "") && first.category == (meta.category ? meta.category : "");
+		if (!same) {
+			egLOG_WARN("config", "setting '{}' is declared again with another default or meta: the first declaration stays", first.name);
+		}
+	}
+
+	// The common part of the four declarations; null when it is refused (logged).
+	template<class T>
+	entry* declare(std::string_view name, std::size_t kind, T default_value, const setting_meta& meta, std::uint32_t& id, bool& reused)
+	{
+		cfg::assert_main_thread();
+		id = 0;
+		reused = false;
+		if (const std::string problem = gs::game_settings::name_problem(name); !problem.empty()) {
+			egLOG_ERROR("config", "setting '{}' refused: {}", name, problem);
+			return nullptr;
+		}
+		rules wanted;
+		if (!read_meta(name, kind, meta, wanted)) return nullptr;
+		bool other_kind = false;
+		const std::uint32_t found = existing(std::string{ name }, kind, other_kind);
+		if (other_kind) {
+			egLOG_ERROR("config", "setting '{}' refused: the name is declared with another kind", name);
+			return nullptr;
+		}
+		std::string problem;
+		if (!fit(default_value, wanted, problem)) {
+			egLOG_ERROR("config", "setting '{}' refused: its default is wrong: {}", name, problem);
+			return nullptr;
+		}
+		if (!problem.empty()) {
+			egLOG_WARN("config", "setting '{}': the default {}", name, problem);
+		}
+		std::string default_text;
+		if constexpr (std::is_same_v<T, std::string>) default_text = default_value; else default_text = text_of(default_value);
+		if (found != 0) {
+			note_redeclaration(*entries[found - 1], default_text, wanted, meta);
+			id = found;
+			reused = true;
+			return entries[found - 1].get();
+		}
+		if (entries.size() >= gs::game_settings::k_max_settings) {
+			egLOG_ERROR("config", "setting '{}' refused: {} settings are declared", name, gs::game_settings::k_max_settings);
+			return nullptr;
+		}
+		auto made = std::make_unique<entry>();
+		made->name = std::string{ name };
+		made->accepts = wanted;
+		made->declared_default = default_text;
+		made->var = std::unique_ptr<cfg::variable<T>>(
+			std::make_unique<setting_variable<T>>(std::string{ k_prefix } + made->name, std::move(default_value), wanted));
+		keep_meta(*made, meta);
+		entries.push_back(std::move(made));
+		id = static_cast<std::uint32_t>(entries.size());
+		cfg::reapply_layers(std::string{ k_prefix } + entries.back()->name);
+		return entries.back().get();
 	}
 
 	std::vector<std::unique_ptr<entry>> entries;
@@ -123,125 +271,105 @@ std::string gs::game_settings::name_problem(std::string_view name)
 
 gs::setting_bool gs::game_settings::declare_bool(std::string_view name, bool default_value, const setting_meta& meta)
 {
-	std::uint32_t reused = 0;
-	if (!m_impl->admit(name, 0, reused)) return {};
-	if (reused != 0) {
-		return { reused, &**std::get<0>(m_impl->find(reused)->var) };
-	}
-	auto made = std::make_unique<impl::entry>();
-	made->name = std::string{ name };
-	made->var = std::make_unique<cfg::variable<bool>>(std::string{ k_prefix } + made->name, default_value);
-	m_impl->copy_meta(*made, meta);
-	const bool* value = &**std::get<0>(made->var);
-	m_impl->entries.push_back(std::move(made));
-	return { static_cast<std::uint32_t>(m_impl->entries.size()), value };
+	std::uint32_t id = 0;
+	bool reused = false;
+	impl::entry* made = m_impl->declare<bool>(name, 0, default_value, meta, id, reused);
+	return made ? setting_bool{ id, &value_of(std::get<0>(made->var)) } : setting_bool{};
 }
 
 gs::setting_int gs::game_settings::declare_int(std::string_view name, int default_value, const setting_meta& meta)
 {
-	std::uint32_t reused = 0;
-	if (!m_impl->admit(name, 1, reused)) return {};
-	if (reused != 0) {
-		return { reused, &**std::get<1>(m_impl->find(reused)->var) };
-	}
-	auto made = std::make_unique<impl::entry>();
-	made->name = std::string{ name };
-	made->var = std::make_unique<cfg::variable<int>>(std::string{ k_prefix } + made->name, default_value);
-	m_impl->copy_meta(*made, meta);
-	const int* value = &**std::get<1>(made->var);
-	m_impl->entries.push_back(std::move(made));
-	return { static_cast<std::uint32_t>(m_impl->entries.size()), value };
+	std::uint32_t id = 0;
+	bool reused = false;
+	impl::entry* made = m_impl->declare<int>(name, 1, default_value, meta, id, reused);
+	return made ? setting_int{ id, &value_of(std::get<1>(made->var)) } : setting_int{};
 }
 
 gs::setting_float gs::game_settings::declare_float(std::string_view name, float default_value, const setting_meta& meta)
 {
-	std::uint32_t reused = 0;
-	if (!m_impl->admit(name, 2, reused)) return {};
-	if (reused != 0) {
-		return { reused, &**std::get<2>(m_impl->find(reused)->var) };
-	}
-	auto made = std::make_unique<impl::entry>();
-	made->name = std::string{ name };
-	made->var = std::make_unique<cfg::variable<float>>(std::string{ k_prefix } + made->name, default_value);
-	m_impl->copy_meta(*made, meta);
-	const float* value = &**std::get<2>(made->var);
-	m_impl->entries.push_back(std::move(made));
-	return { static_cast<std::uint32_t>(m_impl->entries.size()), value };
+	std::uint32_t id = 0;
+	bool reused = false;
+	impl::entry* made = m_impl->declare<float>(name, 2, default_value, meta, id, reused);
+	return made ? setting_float{ id, &value_of(std::get<2>(made->var)) } : setting_float{};
 }
 
 gs::setting_text gs::game_settings::declare_text(std::string_view name, std::string_view default_value, const setting_meta& meta)
 {
-	std::uint32_t reused = 0;
-	if (!m_impl->admit(name, 3, reused)) return {};
-	if (reused != 0) {
-		return { reused };
-	}
-	auto made = std::make_unique<impl::entry>();
-	made->name = std::string{ name };
-	made->var = std::make_unique<cfg::variable<std::string>>(std::string{ k_prefix } + made->name, std::string{ default_value });
-	m_impl->copy_meta(*made, meta);
-	m_impl->entries.push_back(std::move(made));
-	return { static_cast<std::uint32_t>(m_impl->entries.size()) };
+	std::uint32_t id = 0;
+	bool reused = false;
+	impl::entry* made = m_impl->declare<std::string>(name, 3, std::string{ default_value }, meta, id, reused);
+	return made ? setting_text{ id } : setting_text{};
 }
 
 namespace {
-	template<class Number>
-	Number clamped(Number value, double min, double max)
-	{
-		if (!(max > min)) return value;
-		return static_cast<Number>(std::clamp(static_cast<double>(value), min, max));
-	}
+	std::string full_name(const std::string& name) { return std::string{ k_prefix } + name; }
 }
 
 bool gs::game_settings::set(setting_bool setting, bool value)
 {
 	impl::entry* found = m_impl->find(setting.id);
 	if (!found || found->var.index() != 0) return false;
-	return cfg::set_layer_value(cfg::value_layer::user, std::string{ k_prefix } + found->name, text_of(value));
+	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text_of(value));
 }
 
 bool gs::game_settings::set(setting_int setting, int value)
 {
 	impl::entry* found = m_impl->find(setting.id);
 	if (!found || found->var.index() != 1) return false;
-	return cfg::set_layer_value(cfg::value_layer::user, std::string{ k_prefix } + found->name,
-		text_of(clamped(value, found->meta.min, found->meta.max)));
+	std::string problem;
+	fit(value, found->accepts, problem);
+	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text_of(value));
 }
 
 bool gs::game_settings::set(setting_float setting, float value)
 {
 	impl::entry* found = m_impl->find(setting.id);
 	if (!found || found->var.index() != 2) return false;
-	return cfg::set_layer_value(cfg::value_layer::user, std::string{ k_prefix } + found->name,
-		text_of(clamped(value, found->meta.min, found->meta.max)));
+	std::string problem;
+	if (!fit(value, found->accepts, problem)) {
+		egLOG_WARN("config", "setting '{}': {}", found->name, problem);
+		return false;
+	}
+	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text_of(value));
 }
 
 bool gs::game_settings::set(setting_text setting, std::string_view value)
 {
 	impl::entry* found = m_impl->find(setting.id);
 	if (!found || found->var.index() != 3) return false;
-	if (!found->options.empty() && std::ranges::find(found->options, std::string{ value }) == found->options.end()) {
-		egLOG_WARN("config", "setting '{}': '{}' is not one of its options", found->name, value);
+	std::string text{ value };
+	std::string problem;
+	if (!fit(text, found->accepts, problem)) {
+		egLOG_WARN("config", "setting '{}': {}", found->name, problem);
 		return false;
 	}
-	return cfg::set_layer_value(cfg::value_layer::user, std::string{ k_prefix } + found->name, value);
+	return cfg::set_layer_value(cfg::value_layer::user, full_name(found->name), text);
 }
 
 bool gs::game_settings::reset(std::uint32_t id)
 {
 	impl::entry* found = m_impl->find(id);
 	if (!found) return false;
-	cfg::clear_layer_value(cfg::value_layer::user, std::string{ k_prefix } + found->name);
+	cfg::clear_layer_value(cfg::value_layer::user, full_name(found->name));
 	return true;
+}
+
+bool gs::game_settings::pinned_by_command_line(std::uint32_t id) const
+{
+	const impl::entry* found = m_impl->find(id);
+	return found && cfg::layer_value(cfg::value_layer::cli, full_name(found->name)).has_value();
 }
 
 std::size_t gs::game_settings::copy_text(setting_text setting, char* destination, std::size_t capacity) const
 {
+	cfg::assert_main_thread();
 	const impl::entry* found = m_impl->find(setting.id);
-	if (!found || found->var.index() != 3 || destination == nullptr || capacity == 0) return 0;
+	if (!found || found->var.index() != 3) return 0;
 	const std::string& text = **std::get<3>(found->var);
-	const std::size_t copied = std::min(text.size(), capacity - 1);
-	std::memcpy(destination, text.data(), copied);
-	destination[copied] = '\0';
+	if (destination != nullptr && capacity > 0) {
+		const std::size_t copied = std::min(text.size(), capacity - 1);
+		std::memcpy(destination, text.data(), copied);
+		destination[copied] = '\0';
+	}
 	return text.size();
 }

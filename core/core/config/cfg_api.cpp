@@ -834,6 +834,24 @@ void cfg::warn_unused_layers()
 	}
 }
 
+void cfg::reapply_layers(std::string_view name)
+{
+	auto& manager = cfg::config_manager::instance();
+	manager.require_main_thread();
+	manager.reapply(std::string{ name });
+}
+
+void cfg::reset_unused_warnings()
+{
+	auto& manager = cfg::config_manager::instance();
+	std::erase_if(manager.warned, [](const std::string& key) { return key.starts_with("unused\n"); });
+}
+
+void cfg::assert_main_thread()
+{
+	cfg::config_manager::instance().require_main_thread();
+}
+
 void cfg::reset_layers_for_tests()
 {
 	auto& manager = cfg::config_manager::instance();

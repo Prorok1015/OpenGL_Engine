@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/common/engine_assert.h>
 #include <snk/common/snk_api.h>
 #include <cstddef>
 #include <cstdint>
@@ -12,9 +13,14 @@
 // the value on it (the default of the declaration, the project's config files, the player's file, --set) and takes the
 // variable away when the module's layer goes. The module never defines a variable of its own: no type of the configuration
 // with a vtable crosses the module boundary, and the name it gives is always put under game/, so it cannot name an engine
-// variable. Main thread only, like the configuration.
+// variable. Main thread only, like the configuration: the declarations, set(), copy_text() and the handles' get() are not
+// synchronised (the value is the engine's variable, read where it lives). The engine checks every value a layer puts on a
+// setting (the default, the project's files, the player's file, --set): a number is clamped into the meta's range (a NaN or
+// an infinity is refused), a text must be one of the options; a value that fails is logged and the layer below stays.
 namespace gs {
 	// What the menu of the game shows about a setting. The strings and the option list are copied when the setting is declared.
+	// Passed to an export by reference, so it does not grow (#1412): description, category and the reserved words are here for
+	// what the editor and the menu will ask for later.
 	struct setting_meta {
 		// The caption in the menu; null: none.
 		const char* label = nullptr;
@@ -26,6 +32,11 @@ namespace gs {
 		// The choices of a text setting: set() takes only one of them. Null or 0: any text.
 		const char* const* options = nullptr;
 		std::uint32_t option_count = 0;
+		// A line under the caption, and the group the setting is shown in (audio, video, controls...); null: none.
+		const char* description = nullptr;
+		const char* category = nullptr;
+		// Zero: for later.
+		std::uint64_t reserved[4] = {};
 	};
 
 	// The result of a declaration: id 0 is "refused" (the reason is in the log). `value` is the engine's own variable, valid until
@@ -34,21 +45,21 @@ namespace gs {
 		std::uint32_t id = 0;
 		const bool* value = nullptr;
 		bool valid() const noexcept { return id != 0 && value != nullptr; }
-		bool get() const noexcept { return *value; }
+		bool get() const noexcept { ASSERT_MSG(value != nullptr, "get() of a setting that was not declared"); return value ? *value : false; }
 	};
 
 	struct setting_int {
 		std::uint32_t id = 0;
 		const int* value = nullptr;
 		bool valid() const noexcept { return id != 0 && value != nullptr; }
-		int get() const noexcept { return *value; }
+		int get() const noexcept { ASSERT_MSG(value != nullptr, "get() of a setting that was not declared"); return value ? *value : 0; }
 	};
 
 	struct setting_float {
 		std::uint32_t id = 0;
 		const float* value = nullptr;
 		bool valid() const noexcept { return id != 0 && value != nullptr; }
-		float get() const noexcept { return *value; }
+		float get() const noexcept { ASSERT_MSG(value != nullptr, "get() of a setting that was not declared"); return value ? *value : 0.0f; }
 	};
 
 	// A text is read through game_settings::copy_text: the engine's string is not a type the module shares.
@@ -72,16 +83,19 @@ namespace gs {
 		// non-empty parts, at most k_max_name_bytes. The variable is game/<name>.
 		[[nodiscard]] static std::string name_problem(std::string_view name);
 
-		// Declares a setting; the same name and kind again gives the same setting. An invalid handle (logged) for a bad name,
-		// a name taken by another kind, or too many settings. The default is the value of the lowest layer: a project file, the
-		// player's file or --set over it decide the value it starts with.
+		// Declares a setting; the same name and kind again gives the first handle (a different default or meta is logged, the
+		// first stays). An invalid handle (logged) for a bad name, a name taken by another kind, too many settings, or a meta
+		// that does not fit the type (an int's range outside int or not whole, a NaN or an infinity). The default is the value
+		// of the lowest layer, clamped into the range (a project file, the player's file or --set over it decide the value it
+		// starts with).
 		setting_bool declare_bool(std::string_view name, bool default_value, const setting_meta& meta = {});
 		setting_int declare_int(std::string_view name, int default_value, const setting_meta& meta = {});
 		setting_float declare_float(std::string_view name, float default_value, const setting_meta& meta = {});
 		setting_text declare_text(std::string_view name, std::string_view default_value, const setting_meta& meta = {});
 
-		// Sets the value the player chose (the user layer; --set still wins over it). A number is clamped into the range of the
-		// meta, a text must be one of its options. False (logged) for a setting that is not here.
+		// Sets the value the player chose (the user layer; --set still wins over it, see pinned_by_command_line). A number is
+		// clamped into the range of the meta; false for a NaN or an infinity, for a text that is not one of the options, and for
+		// a setting that is not here (logged).
 		bool set(setting_bool setting, bool value);
 		bool set(setting_int setting, int value);
 		bool set(setting_float setting, float value);
@@ -89,8 +103,11 @@ namespace gs {
 		// Takes the player's choice away: the value falls back to the lower layers.
 		bool reset(std::uint32_t id);
 
-		// Copies the text, cut to `capacity - 1` bytes and zero-terminated; returns its full length (0 and nothing written for a
-		// setting that is not here or a null buffer).
+		// True while --set holds the setting's value: set() is stored for the player's file but does not show.
+		bool pinned_by_command_line(std::uint32_t id) const;
+
+		// Copies the text, cut to `capacity - 1` bytes and zero-terminated; returns its full length, also with a null buffer or
+		// capacity 0 (nothing is written then): the way to ask how long the buffer must be. 0 for a setting that is not here.
 		std::size_t copy_text(setting_text setting, char* destination, std::size_t capacity) const;
 
 	private:

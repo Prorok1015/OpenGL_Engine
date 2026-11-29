@@ -3,6 +3,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_settings.h>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -73,13 +74,14 @@ BOOST_AUTO_TEST_CASE(AModuleCannotNameAVariableOutsideGame)
 	BOOST_TEST(*trust == false);
 }
 
-BOOST_AUTO_TEST_CASE(ADeclarationTwiceGivesTheSameSetting_AnotherKindIsRefused)
+BOOST_AUTO_TEST_CASE(ADeclarationTwiceGivesTheFirstSetting_AnotherKindIsRefused)
 {
 	gs::game_settings settings;
 	const gs::setting_int first = settings.declare_int("same", 1);
 	const gs::setting_int again = settings.declare_int("same", 99);
 	BOOST_TEST(first.id == again.id);
 	BOOST_TEST(first.value == again.value);
+	BOOST_TEST(first.get() == 1);
 	BOOST_TEST(!settings.declare_float("same", 1.0f).valid());
 	BOOST_TEST(!settings.declare_text("same", "").valid());
 }
@@ -138,6 +140,79 @@ BOOST_AUTO_TEST_CASE(AHandleThatIsNotThere_ChangesNothing)
 	BOOST_TEST(!settings.reset(5));
 	const gs::setting_int kind = settings.declare_int("kind", 1);
 	BOOST_TEST(!settings.set(gs::setting_float{ kind.id, nullptr }, 1.0f));
+}
+
+BOOST_AUTO_TEST_CASE(EveryLayerIsCheckedByTheRulesOfTheSetting)
+{
+	BOOST_TEST(load("game:\n  checked_volume: 250\n  checked_mode: ultra\n  checked_gain: nan\n"));
+	cfg::set_variable("game/checked_other", "9999");
+
+	gs::game_settings settings;
+	gs::setting_meta range;
+	range.min = 0.0;
+	range.max = 100.0;
+	const gs::setting_int volume = settings.declare_int("checked_volume", 10, range);
+	BOOST_TEST(volume.get() == 100);
+	const gs::setting_int other = settings.declare_int("checked_other", 10, range);
+	BOOST_TEST(other.get() == 100);
+	const gs::setting_float gain = settings.declare_float("checked_gain", 0.5f);
+	BOOST_TEST(gain.get() == 0.5f);
+
+	const char* choices[] = { "low", "high" };
+	gs::setting_meta options;
+	options.options = choices;
+	options.option_count = 2;
+	const gs::setting_text mode = settings.declare_text("checked_mode", "low", options);
+	char buffer[8] = {};
+	settings.copy_text(mode, buffer, sizeof(buffer));
+	BOOST_TEST(std::string(buffer) == "low");
+
+	const gs::setting_int late = settings.declare_int("checked_default", 500, range);
+	BOOST_TEST(late.get() == 100);
+}
+
+BOOST_AUTO_TEST_CASE(ANumberThatIsNotFinite_IsRefusedAndStoresNothing)
+{
+	gs::game_settings settings;
+	const gs::setting_float gain = settings.declare_float("finite_gain", 1.0f);
+	BOOST_TEST(!settings.set(gain, std::numeric_limits<float>::quiet_NaN()));
+	BOOST_TEST(!settings.set(gain, std::numeric_limits<float>::infinity()));
+	BOOST_TEST(!cfg::layer_value(cfg::value_layer::user, "game/finite_gain").has_value());
+	BOOST_TEST(gain.get() == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AMetaThatDoesNotFitTheType_RefusesTheDeclaration)
+{
+	gs::game_settings settings;
+	gs::setting_meta fractional;
+	fractional.min = 0.5;
+	fractional.max = 10.0;
+	BOOST_TEST(!settings.declare_int("meta_fractional", 1, fractional).valid());
+	gs::setting_meta huge;
+	huge.min = 0.0;
+	huge.max = 1.0e12;
+	BOOST_TEST(!settings.declare_int("meta_huge", 1, huge).valid());
+	gs::setting_meta nan;
+	nan.min = std::numeric_limits<double>::quiet_NaN();
+	BOOST_TEST(!settings.declare_float("meta_nan", 1.0f, nan).valid());
+	BOOST_TEST(settings.declare_float("meta_fractional_ok", 1.0f, fractional).valid());
+}
+
+BOOST_AUTO_TEST_CASE(CopyTextTellsTheLengthWithoutABuffer_AndTheCommandLinePinIsShown)
+{
+	cfg::set_variable("game/pinned_name", "from the command line");
+	gs::game_settings settings;
+	const gs::setting_text name = settings.declare_text("pinned_name", "x");
+	BOOST_TEST(settings.copy_text(name, nullptr, 0) == 21u);
+	BOOST_TEST(settings.pinned_by_command_line(name.id));
+	const gs::setting_text free_name = settings.declare_text("free_name", "x");
+	BOOST_TEST(!settings.pinned_by_command_line(free_name.id));
+}
+
+BOOST_AUTO_TEST_CASE(AHandleThatWasNotDeclared_ReadsAsTheDefaultOfItsType)
+{
+	const gs::setting_int none;
+	BOOST_TEST(!none.valid());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -43,6 +43,7 @@ namespace {
 			m_storage.attach(borrowed(m_layer->components()));
 			// Borrowed like the rest: the layer destroys its hot reload manager while its resources are still there.
 			m_storage.attach(borrowed(*m_layer->hot_reload()));
+			cfg::reset_unused_warnings();
 			m_storage.construct<gs::game_settings>();
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
 				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts);
