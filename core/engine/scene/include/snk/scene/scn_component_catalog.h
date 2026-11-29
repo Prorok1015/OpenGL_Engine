@@ -234,9 +234,9 @@ namespace scn
 		// This layer's own entries, without the parent's.
 		std::size_t size() const { return m_by_name.size(); }
 
-		// Grows each time an entry of this layer or of a parent goes (remove, clear): a pointer to an entry kept from before
-		// may dangle (#1472).
-		std::uint64_t removals() const;
+		// Grows each time an entry of this layer or of a parent comes or goes (add, remove, clear): what was resolved
+		// against the entries before may be stale, a pointer to one may dangle (#1472).
+		std::uint64_t version() const;
 
 	private:
 		template<typename T>
@@ -272,7 +272,7 @@ namespace scn
 		std::unordered_map<std::string, const component_entry*> m_by_name;
 		std::unordered_map<entt::id_type, const component_entry*> m_by_id;
 		// Last: the inline code of a module built before it reads the members above at their offsets.
-		std::uint64_t m_removals = 0;
+		std::uint64_t m_version = 0;
 	};
 
 	// A storage of `reg` holding at least one component whose type `catalog` does not know. entt's own entity

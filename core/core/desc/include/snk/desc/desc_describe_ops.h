@@ -66,8 +66,10 @@ namespace desc
 				egLOG_WARN("desc", "an inline desc needs an owner with a tag to name its memory copy, keeping the current reference");
 				return false;
 			}
+			// A refused reference (resource_system::refused: an error and no tag of its own) is kept, so its holders see the
+			// error and why, but it is not a value that fits. A reference to a file that failed to load is not refused here.
 			handle = ctx.system->get_field_desc<T>(*ctx.owner, in, ctx.field_pointer);
-			return true;
+			return !(handle.has_error() && !handle.get_tag().is_valid());
 		}
 
 		// Main thread only: the inline memory copy is read with get_sync (it waits for the load).
@@ -602,6 +604,7 @@ namespace desc
 		auto binding = std::make_shared<schema_binding>();
 		binding->schema = std::move(schema);
 		binding->object_type = &typeid(T);
+		binding->addressable = !std::is_polymorphic_v<T> && std::is_default_constructible_v<T>;
 		binding->ops.reserve(binding->schema->fields.size());
 
 		const auto& table = field_attrs<T>;

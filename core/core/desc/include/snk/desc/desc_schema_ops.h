@@ -91,6 +91,9 @@ namespace desc
 		std::shared_ptr<const type_schema> schema;
 		std::vector<field_ops> ops; // parallel to schema->fields
 		const std::type_info* object_type = nullptr; // what `obj` points to; two bindings copy member-wise only if it matches
+		// Whether a member can be found by an offset (#1472): a runtime binding, or a C++ type that is default-constructible
+		// and not polymorphic (field_ops::offset). Last: the members above keep their offsets.
+		bool addressable = true;
 	};
 
 	// The field a JSON pointer names in an object of `binding` (#1472): the longest key whose tokens (~0 and ~1 decoded) begin
@@ -103,6 +106,8 @@ namespace desc
 		field_kind kind = field_kind::custom;
 		std::uint32_t offset = k_not_animatable;
 		std::uint32_t parent_offset = k_not_animatable;
+		// False when a binding on the way is not schema_binding::addressable: why the offsets are k_not_animatable.
+		bool addressable = true;
 		const field_ops* leaf = nullptr;
 		const field_schema* schema = nullptr;
 		std::string reason;

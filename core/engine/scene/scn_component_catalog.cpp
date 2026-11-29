@@ -25,6 +25,7 @@ const scn::component_entry* scn::component_catalog::add_entry(component_entry en
 	const component_entry& stored = *m_entries.emplace_back(std::make_unique<component_entry>(std::move(entry)));
 	m_by_name.emplace(stored.name, &stored);
 	m_by_id.emplace(stored.id, &stored);
+	++m_version;
 	return &stored;
 }
 
@@ -38,13 +39,13 @@ bool scn::component_catalog::remove(std::string_view name)
 	m_by_id.erase(entry->id);
 	m_by_name.erase(it);
 	std::erase_if(m_entries, [entry](const std::unique_ptr<component_entry>& stored) { return stored.get() == entry; });
-	++m_removals;
+	++m_version;
 	return true;
 }
 
-std::uint64_t scn::component_catalog::removals() const
+std::uint64_t scn::component_catalog::version() const
 {
-	return m_removals + (m_parent ? m_parent->removals() : 0);
+	return m_version + (m_parent ? m_parent->version() : 0);
 }
 
 void scn::component_catalog::clear()
@@ -52,7 +53,7 @@ void scn::component_catalog::clear()
 	m_by_name.clear();
 	m_by_id.clear();
 	m_entries.clear();
-	++m_removals;
+	++m_version;
 }
 
 bool scn::component_catalog::shadowed(const component_entry& entry) const

@@ -24,7 +24,7 @@ namespace scn
 	// What a timeline is bound against. Every pointer must outlive the calls it is passed to. `root` is the node the
 	// timeline plays on: an empty target is that node, any other is the node ids below it (node_index). `layer_generation`
 	// is context_manager::game_layer_generation(): when it, `timeline` (a reloaded .anim.desc is a new desc; the bind holds
-	// the old one, so its address is not reused) or the catalog's removals() differ from the bind, every track is resolved
+	// the old one, so its address is not reused) or the catalog's version() differ from the bind, every track is resolved
 	// again before anything is written. `descs` reads the tags of a desc reference field (the timeline is their owner).
 	struct timeline_bind_context
 	{

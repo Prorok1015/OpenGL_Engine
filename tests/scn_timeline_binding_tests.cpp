@@ -66,6 +66,11 @@ namespace binding_test
 		std::optional<float> maybe;
 	};
 
+	struct late
+	{
+		float speed = 0.0f;
+	};
+
 	struct mode_inner
 	{
 		float x = 0.0f;
@@ -83,6 +88,7 @@ namespace binding_test
 	BOOST_DESCRIBE_STRUCT(listed, (), (a, list, maybe))
 	BOOST_DESCRIBE_STRUCT(spin, (), (speed, rotation, on))
 	BOOST_DESCRIBE_STRUCT(badge, (), (icon, maybe))
+	BOOST_DESCRIBE_STRUCT(late, (), (speed))
 	BOOST_DESCRIBE_STRUCT(mode_inner, (), (x, projection))
 	BOOST_DESCRIBE_STRUCT(mode_holder, (), (pad, inner))
 
@@ -624,6 +630,54 @@ BOOST_AUTO_TEST_CASE(ANewDescAnotherGameLayerOrARemovedEntry_ResolveEveryTrackAg
 	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves + 1);
 }
 
+BOOST_AUTO_TEST_CASE(AComponentRegisteredAfterTheBind_IsFoundOnTheNextApply)
+{
+	scn::timeline_track speed = track_of("test.late", "/speed", scn::timeline_value_type::float_, { 0.0f });
+	speed.values = { 8.0f };
+	timeline->tracks = { speed };
+	auto bound = scn::bind_timeline(context());
+	BOOST_REQUIRE_EQUAL(scn::bind_errors(*bound).size(), 1u);
+	BOOST_TEST(scn::bind_errors(*bound)[0].pointer == "/tracks/0/component");
+
+	add_component<binding_test::late>(catalog, "test.late");
+	reg.emplace<binding_test::late>(root);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	BOOST_TEST(reg.get<binding_test::late>(root).speed == 8.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ABlobOfAnotherLayout_SwitchesTheTrackOff_AndIsNotWritten)
+{
+	desc::schema_registry resolve;
+	const auto binding = desc::bind_runtime(desc::parse_type_schema(json::parse(R"json({
+		"name": "mod.sized", "kind": "component",
+		"fields": [ { "name": "power", "kind": "f32" }, { "name": "icon", "kind": "res_tag" } ]
+	})json").as_object()), resolve);
+	BOOST_REQUIRE(catalog.add_schema_component("mod.sized", binding));
+	desc::dyn_blob small;
+	small.bytes.assign(2, std::byte{ 0x5a });
+	scn::emplace_schema_component(reg, root, scn::schema_component_id("mod.sized"), small);
+
+	scn::timeline_track power = track_of("mod.sized", "/power", scn::timeline_value_type::float_, { 0.0f });
+	power.values = { 4.0f };
+	scn::timeline_track icon = track_of("mod.sized", "/icon", scn::timeline_value_type::tag, { 0.0f });
+	icon.tags = { res::tag{ "res://icons/a.png" } };
+	timeline->tracks = { power, icon };
+	auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	scn::apply_timeline(*bound, context(), 0.0f);
+
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 2u);
+	BOOST_TEST(errors[0].pointer == "/tracks/0/component");
+	BOOST_TEST(errors[1].pointer == "/tracks/1/component");
+	BOOST_TEST(scn::live_tracks(*bound) == 0u);
+	const desc::dyn_blob* blob = scn::find_schema_component(reg, root, scn::schema_component_id("mod.sized"));
+	BOOST_REQUIRE(blob);
+	BOOST_REQUIRE_EQUAL(blob->bytes.size(), 2u);
+	BOOST_TEST((blob->bytes[0] == std::byte{ 0x5a } && blob->bytes[1] == std::byte{ 0x5a }));
+}
+
 BOOST_AUTO_TEST_CASE(ARotationTrack_KeepsThePositionTheGameSet)
 {
 	reg.emplace<scn::local_transform>(root, scn::local_transform{ glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f)) });
@@ -709,6 +763,38 @@ BOOST_AUTO_TEST_CASE(ADescReferenceTrack_ReadsTheMaterialOfTheKey)
 	BOOST_TEST(reg.get<scn::material_desc_component>(root).mlt_desc.get_tag().view() == "memory://t/b.mat.desc");
 	scn::apply_timeline(*bound, ctx, 0.25f);
 	BOOST_TEST(reg.get<scn::material_desc_component>(root).mlt_desc.get_tag().view() == "memory://t/a.mat.desc");
+}
+
+BOOST_AUTO_TEST_CASE(ARefusedReference_SwitchesTheTrackOffAtItsKey_WithoutOnUpdate)
+{
+	// A timeline whose key names the timeline itself: get_field_desc refuses a desc that refers to itself.
+	put("self.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0, "tracks": [
+		{ "target": [], "component": "scn.material_desc", "path": "/mlt_desc", "type": "tag",
+			"times": [0.0], "tags": ["memory://t/self.anim.desc"] } ] })");
+	std::shared_ptr<scn::timeline_desc> timeline = load<scn::timeline_desc>(tag_of("self.anim.desc"));
+	BOOST_REQUIRE(timeline);
+
+	const entt::entity root = reg.create();
+	reg.emplace<scn::material_desc_component>(root);
+	update_counter updates;
+	reg.on_update<scn::material_desc_component>().connect<&update_counter::on_update>(updates);
+	scn::timeline_bind_context ctx;
+	ctx.registry = &reg;
+	ctx.root = root;
+	ctx.timeline = timeline;
+	ctx.catalog = &catalog;
+	ctx.resources = rs.get();
+	ctx.descs = descs.get();
+	auto bound = scn::bind_timeline(ctx);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].pointer == "/tracks/0/tags/0");
+	BOOST_TEST(updates.count == 0);
+	BOOST_TEST(scn::live_tracks(*bound) == 0u);
+	BOOST_TEST(!reg.get<scn::material_desc_component>(root).mlt_desc.is_valid());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

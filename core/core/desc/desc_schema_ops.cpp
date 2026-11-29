@@ -1471,6 +1471,7 @@ desc::resolved_field desc::resolve_field(const schema_binding& binding, std::str
 	std::string walked;
 	std::vector<std::string> key;
 	while (true) {
+		out.addressable = out.addressable && current->addressable;
 		std::size_t best = current->ops.size();
 		std::size_t best_length = 0;
 		for (std::size_t i = 0; i < current->ops.size() && i < current->schema->fields.size(); ++i) {

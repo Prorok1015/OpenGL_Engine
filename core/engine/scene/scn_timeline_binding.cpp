@@ -64,20 +64,25 @@ struct scn::bound_timeline
 		entt::sparse_set* pool = nullptr;
 
 		std::size_t hint = 0;
-		// Enum and tag tracks: the key last written and the field's JSON right after it, to see that someone else changed it.
+		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
+		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
-		json::value written;
+		entt::entity shadow = entt::null;
+		entt::sparse_set* shadow_pool = nullptr;
 	};
 
 	std::shared_ptr<const timeline_desc> timeline;
 	std::uint64_t layer_generation = 0;
 	const component_catalog* catalog = nullptr;
-	std::uint64_t catalog_removals = 0;
+	std::uint64_t catalog_version = 0;
 	entt::registry* registry = nullptr;
 	entt::entity root = entt::null;
 	std::vector<target_state> targets;
 	std::vector<track_state> tracks;
 	std::vector<timeline_bind_error> errors;
+	// One copy of a component per enum or tag track. It holds the layer's component types: the bound timeline must not
+	// outlive the worlds of the layer it plays in.
+	entt::registry shadow;
 };
 
 namespace
@@ -133,6 +138,17 @@ namespace
 		}
 		bound.targets.push_back({ std::move(ids) });
 		return bound.targets.size() - 1;
+	}
+
+	std::string not_animatable(const desc::resolved_field& field, const scn::timeline_track& track)
+	{
+		if (!field.addressable) {
+			return std::format("'{}' of '{}' is not animatable: its type, or a structure on the way, is polymorphic or has no default constructor, so its members have no known offset", track.path, track.component);
+		}
+		if (field.schema && field.schema->nullable) {
+			return std::format("'{}' of '{}' is not animatable: it is an optional value, which may be absent", track.path, track.component);
+		}
+		return std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member is", track.path, track.component);
 	}
 
 	// The schema part: what the track's component and path are, checked against the track's type.
@@ -194,7 +210,7 @@ namespace
 
 		if (!written_through_entry(track.type)) {
 			if (field.offset == desc::k_not_animatable) {
-				fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member is", track.path, track.component));
+				fail(bound, index, "/path", not_animatable(field, track));
 				return;
 			}
 			state.offset = field.offset;
@@ -204,8 +220,9 @@ namespace
 			return;
 		}
 
-		if (field.parent_offset == desc::k_not_animatable || !field.leaf || !field.leaf->to_json || !state.entry->patch_field) {
-			fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: the structure that holds it has no known place in the component", track.path, track.component));
+		if (field.parent_offset == desc::k_not_animatable || !field.leaf || !field.leaf->equal || !field.leaf->assign || !state.entry->patch_field) {
+			fail(bound, index, "/path", field.addressable ? std::format("'{}' of '{}' is not animatable: the structure that holds it has no known place in the component", track.path, track.component)
+				: not_animatable(field, track));
 			return;
 		}
 		if (field.kind == desc::field_kind::desc_ref && !ctx.descs) {
@@ -271,7 +288,6 @@ namespace
 		state.entity = entt::null;
 		state.pool = nullptr;
 		state.last_key = k_no_key;
-		state.written = nullptr;
 	}
 
 	// Where a track writes this frame: its node (looked up again after a spawn) and the component on it. False: parked.
@@ -304,12 +320,13 @@ namespace
 		bound.timeline = ctx.timeline;
 		bound.layer_generation = ctx.layer_generation;
 		bound.catalog = ctx.catalog;
-		bound.catalog_removals = ctx.catalog ? ctx.catalog->removals() : 0;
+		bound.catalog_version = ctx.catalog ? ctx.catalog->version() : 0;
 		bound.registry = ctx.registry;
 		bound.root = ctx.root;
 		bound.errors.clear();
 		bound.targets.clear();
 		bound.tracks.clear();
+		bound.shadow.clear();
 		if (!ctx.timeline) {
 			return;
 		}
@@ -390,35 +407,81 @@ namespace
 		return true;
 	}
 
-	// The field's JSON as it is in the component now. False: a blob of another layout.
-	bool live_value(const track_state& state, json::value& out)
+	// A field of a blob: the 32-bit enum value, or the handle a res_tag or desc_ref field points at. No allocation.
+	bool blob_field_equal(const desc::dyn_blob& a, const desc::dyn_blob& b, std::uint32_t at, desc::field_kind kind)
 	{
-		out = nullptr;
-		if (state.blob) {
-			desc::dyn_blob* blob = blob_of(state);
-			if (!blob) {
-				return false;
-			}
-			const desc::dyn_ref parent{ blob, state.parent_offset };
-			state.leaf->to_json(*state.leaf, &parent, out);
-			return true;
+		std::uint32_t left = 0;
+		std::uint32_t right = 0;
+		std::memcpy(&left, a.bytes.data() + at, sizeof(left));
+		std::memcpy(&right, b.bytes.data() + at, sizeof(right));
+		if (kind == desc::field_kind::enumeration) {
+			return left == right;
 		}
-		state.leaf->to_json(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset, out);
-		return true;
+		// Handle kinds hold slot + 1 into the blob's handle table, 0 for never set.
+		const json::value* first = left != 0 && left <= a.handles.size() ? &a.handles[left - 1] : nullptr;
+		const json::value* second = right != 0 && right <= b.handles.size() ? &b.handles[right - 1] : nullptr;
+		if (!first || !second) {
+			return first == second;
+		}
+		return *first == *second;
+	}
+
+	// Whether the field still holds what the last write left there (its copy in the shadow component).
+	bool field_unchanged(const track_state& state)
+	{
+		if (state.shadow == entt::null || !state.shadow_pool || !state.shadow_pool->contains(state.shadow)) {
+			return false;
+		}
+		const void* copy = state.shadow_pool->value(state.shadow);
+		if (state.blob) {
+			const desc::dyn_blob* live = blob_of(state);
+			const auto* written = static_cast<const desc::dyn_blob*>(copy);
+			return live && written->bytes.size() == live->bytes.size()
+				&& blob_field_equal(*live, *written, state.parent_offset + state.leaf->offset, state.leaf->kind);
+		}
+		return state.leaf->equal(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset,
+			static_cast<const std::byte*>(copy) + state.parent_offset);
+	}
+
+	// Copies the field just written into the shadow component, made on the first write from the component's defaults.
+	void remember_field(scn::bound_timeline& bound, const desc::read_context& read, track_state& state)
+	{
+		const scn::component_entry& entry = *state.entry;
+		if (state.shadow == entt::null) {
+			state.shadow = bound.shadow.create();
+			entry.read(*entry.schema, bound.shadow, state.shadow, json::object{}, read);
+			state.shadow_pool = bound.shadow.storage(entry.id);
+		}
+		if (!state.shadow_pool || !state.shadow_pool->contains(state.shadow)) {
+			return;
+		}
+		void* copy = state.shadow_pool->value(state.shadow);
+		if (state.blob) {
+			desc::dyn_blob* live = blob_of(state);
+			auto* written = static_cast<desc::dyn_blob*>(copy);
+			if (live && written->bytes.size() == live->bytes.size()) {
+				desc::dyn_ref to{ written, state.parent_offset };
+				const desc::dyn_ref from{ live, state.parent_offset };
+				state.leaf->assign(*state.leaf, &to, &from);
+			}
+			return;
+		}
+		state.leaf->assign(*state.leaf, static_cast<std::byte*>(copy) + state.parent_offset,
+			static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset);
 	}
 
 	enum class key_write : std::uint8_t { done, refused, bad_layout };
 
-	// Enum and tag keys. The field is read once a frame and compared with what the last write left there, so a component
+	// Enum and tag keys. Each frame the field is compared, typed, with what the last write left there, so a component
 	// replaced or edited between two frames gets the key's value again; patch_field changes nothing when it is equal.
-	key_write write_key(const scn::timeline_bind_context& ctx, std::size_t index, track_state& state, const scn::timeline_track& track, float t)
+	key_write write_key(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::size_t index, track_state& state,
+		const scn::timeline_track& track, float t)
 	{
 		const std::size_t key = scn::step_index(track, t, state.hint);
-		json::value live;
-		if (!live_value(state, live)) {
+		if (state.blob && !blob_of(state)) {
 			return key_write::bad_layout;
 		}
-		if (key == state.last_key && live == state.written) {
+		if (key == state.last_key && field_unchanged(state)) {
 			return key_write::done;
 		}
 		const std::string pointer = std::format("/tracks/{}/{}/{}", index, track.type == scn::timeline_value_type::enum_ ? "enums" : "tags", key);
@@ -431,7 +494,7 @@ namespace
 			return key_write::refused;
 		}
 		state.last_key = key;
-		live_value(state, state.written);
+		remember_field(bound, read, state);
 		return key_write::done;
 	}
 }
@@ -449,8 +512,9 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		return;
 	}
 	if (ctx.timeline != bound.timeline || ctx.layer_generation != bound.layer_generation || ctx.catalog != bound.catalog
-		|| (ctx.catalog && ctx.catalog->removals() != bound.catalog_removals)) {
-		// A reloaded desc, another game layer or a catalog entry gone: no slot of the old bind may be used.
+		|| (ctx.catalog && ctx.catalog->version() != bound.catalog_version)) {
+		// A reloaded desc, another game layer or a catalog entry that came or went: no slot of the old bind may be used,
+		// and a track that named a component unknown then may find it now.
 		bind_all(bound, ctx);
 	} else if (ctx.registry != bound.registry || ctx.root != bound.root) {
 		bound.registry = ctx.registry;
@@ -478,7 +542,7 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 			}
 			continue;
 		}
-		switch (write_key(ctx, i, state, track, t)) {
+		switch (write_key(bound, ctx, i, state, track, t)) {
 		case key_write::done:
 			break;
 		case key_write::bad_layout:
