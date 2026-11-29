@@ -77,7 +77,7 @@ namespace desc
 		field_kind element = field_kind::boolean;
 		bool accepts_null = false; // the field has write_policy::null_if_empty: a JSON null reads as the empty value (tag, string, array, desc_ref) or as the enum's null_value
 		// Runtime bindings: where the field is in the blob (or in its struct). C++ bindings (#1472): the offset of the member
-		// in its standard-layout type when it is a bool, float, glm::vec2/3/4 or glm::quat whose kind no attribute changed
+		// in its type (default-constructible, not polymorphic; measured on a T{}) when it is a bool, float, glm::vec2/3/4 or glm::quat whose kind no attribute changed
 		// (vec4 may be a color), or a nested structure; k_not_animatable for every other member (std::optional, strings,
 		// tags, containers, custom fields...), whose bytes a timeline must not write.
 		std::uint32_t offset = 0;

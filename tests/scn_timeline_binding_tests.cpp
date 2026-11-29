@@ -86,8 +86,6 @@ namespace binding_test
 	BOOST_DESCRIBE_STRUCT(mode_inner, (), (x, projection))
 	BOOST_DESCRIBE_STRUCT(mode_holder, (), (pad, inner))
 
-	// The offsets checked below are only defined for these.
-	static_assert(std::is_standard_layout_v<probe> && std::is_standard_layout_v<mode_holder> && std::is_standard_layout_v<spin>);
 }
 
 namespace desc
@@ -264,6 +262,35 @@ BOOST_AUTO_TEST_CASE(AFloatAndAQuat_AreWrittenInPlace_WithoutOnUpdate)
 	BOOST_TEST(value.rotation.z == half, boost::test_tools::tolerance(1e-5f));
 	BOOST_TEST(value.rotation.x == 0.0f, boost::test_tools::tolerance(1e-5f));
 	BOOST_TEST(updates.count == 0);
+}
+
+BOOST_AUTO_TEST_CASE(TheFovOfACamera_IsAnimatable_WithItsStringsAndTagsAround)
+{
+	const scn::component_entry* camera_entry = catalog.find("scn.camera");
+	BOOST_REQUIRE(camera_entry && camera_entry->schema);
+	const scn::camera_component object;
+	const desc::resolved_field fov = desc::resolve_field(*camera_entry->schema, "/fov");
+	BOOST_TEST(fov.reason.empty());
+	BOOST_TEST(fov.offset != desc::k_not_animatable);
+	BOOST_TEST(fov.offset == offset_in(&object, &object.fov));
+
+	reg.emplace<scn::camera_component>(root);
+	scn::timeline_track track = track_of("scn.camera", "/fov", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	track.values = { 40.0f, 80.0f };
+	timeline->tracks = { track };
+	auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	scn::apply_timeline(*bound, context(), 0.5f);
+	BOOST_TEST(reg.get<scn::camera_component>(root).fov == 60.0f, boost::test_tools::tolerance(1e-4f));
+}
+
+BOOST_AUTO_TEST_CASE(TheTimeOfAnAnimationController_IsAnimatable_NextToAString)
+{
+	const scn::component_entry* controller = catalog.find("scn.animation_controller");
+	BOOST_REQUIRE(controller && controller->schema);
+	const scn::animation_controller_component object;
+	BOOST_TEST(desc::resolve_field(*controller->schema, "/current_time").offset == offset_in(&object, &object.current_time));
+	BOOST_TEST(desc::resolve_field(*controller->schema, "/current_animation").offset == desc::k_not_animatable);
 }
 
 BOOST_AUTO_TEST_CASE(AnEnumTrack_PatchesItsField_OnlyWhenTheValueChanges)

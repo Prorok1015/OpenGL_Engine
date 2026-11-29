@@ -194,7 +194,7 @@ namespace
 
 		if (!written_through_entry(track.type)) {
 			if (field.offset == desc::k_not_animatable) {
-				fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member of a standard-layout type is", track.path, track.component));
+				fail(bound, index, "/path", std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member is", track.path, track.component));
 				return;
 			}
 			state.offset = field.offset;
