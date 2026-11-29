@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,9 @@ namespace edt
 	// The commands wrap it with their own checks (origin, arguments, the agent's ticket, the plan a person was shown) and keep the
 	// answer path-free; the asset browser runs it as a person's call, having asked for `force` apart, and shows `message`/`report` whole.
 	asset_run run_asset_operation(const asset_command_sources& sources, const asset_request& request, bool force, const asset_plan_check& before_execute = {});
+	// One operation over several requests (files and folders, #1209): one plan, one journal, one history entry.
+	asset_run run_asset_operation(const asset_command_sources& sources, std::span<const asset_request> requests, bool force,
+		const asset_plan_check& before_execute = {});
 
 	[[nodiscard]] std::vector<registration> register_asset_commands(cmd::command_registry& commands, asset_command_sources sources);
 
@@ -76,9 +80,10 @@ namespace edt
 	const char* command_code_of(refusal_code code);
 	// {code, reason, referrers: [{file, json_pointer, kind, via}], skipped: [file]}: what is in the payload of a refused call.
 	boost::json::value refusal_json(const refusal& why);
-	// {operation, action, moved, rewritten, could_not_rewrite, warnings, broken_references}.
+	// {operation, action, moved, rewritten, could_not_rewrite, warnings, broken_references, folders_created, folders_removed, folders_kept}.
 	boost::json::value operation_report_json(const operation_report& report);
 	// What a person is asked before the call runs: the files moved, the references rewritten or left broken (`force`), capped;
+	// for a folder or several requests a summary (files, folders, what goes along as it is, folders made and removed);
 	// "This request will be refused: ..." when the plan is refused.
 	std::string operation_question(const operation_plan& plan, bool force);
 }

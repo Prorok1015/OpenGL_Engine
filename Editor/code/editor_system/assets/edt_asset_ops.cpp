@@ -4,6 +4,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_document.h>
+#include <snk/editor/edt_document_manager.h>
 #include <snk/model_codec/res_asset_id.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/platform/plt_beneath.h>
@@ -803,6 +804,12 @@ namespace
 		return std::format("steps.{}.json", index);
 	}
 
+	void add_requested(json::object& out, const edt::requested_assets& requested)
+	{
+		if (requested.count == 0) return;
+		out["requested"] = json::object{ { "count", static_cast<std::uint64_t>(requested.count) }, { "first", requested.first }, { "folder", requested.folder } };
+	}
+
 	// Writes the journal so that each step is on the disk before its action. journal.json holds the first k_steps_per_file steps,
 	// each further run of them is a steps.<n>.json, so a step rewrites one bounded file, not the whole journal (`last_only`: only
 	// what the newest step changed; the step file before journal.json, so journal.json never names a file not yet there).
@@ -823,6 +830,7 @@ namespace
 		const auto header = [&] {
 			json::object out{ { "id", journal.id }, { "operation", std::string(edt::asset_operation_name(journal.operation)) },
 				{ "directory", journal.directory }, { "steps", steps_of(0) } };
+			add_requested(out, journal.requested);
 			if (more > 0) out["more_steps"] = static_cast<std::uint64_t>(more);
 			return write(std::string(k_journal_file), out);
 		};
@@ -973,8 +981,10 @@ json::value edt::journal_to_json(const operation_journal& journal)
 {
 	json::array steps;
 	for (const journal_step& step : journal.steps) steps.push_back(step_json(step));
-	return json::object{ { "id", journal.id }, { "operation", std::string(asset_operation_name(journal.operation)) },
+	json::object out{ { "id", journal.id }, { "operation", std::string(asset_operation_name(journal.operation)) },
 		{ "directory", journal.directory }, { "steps", std::move(steps) } };
+	add_requested(out, journal.requested);
+	return out;
 }
 
 std::optional<json::value> edt::read_journal(const fs::path& journal_root, std::string_view id, std::string& reason)
@@ -1027,6 +1037,9 @@ std::optional<json::value> edt::read_journal(const fs::path& journal_root, std::
 std::string edt::journal_problem(const operation_journal& journal)
 {
 	if (!is_safe_id(journal.id)) return "the id is not one plain name";
+	if (journal.requested.count == 0 ? !journal.requested.first.empty() || journal.requested.folder : !is_safe_relative(journal.requested.first)) {
+		return "the asked assets of the journal are not one safe name below res://";
+	}
 	for (const journal_step& step : journal.steps) {
 		if (step.root.empty()) return "a step has no root";
 		if (!is_canonical_root(step.root)) return std::format("the root '{}' is not written plainly (normalized, no '..', no trailing slash)", step.root);
@@ -1076,6 +1089,19 @@ std::optional<edt::operation_journal> edt::journal_from_json(const json::value& 
 		return std::nullopt;
 	}
 	out.operation = *kind;
+	if (const json::value* requested = object->if_contains("requested")) {
+		const json::object* fields = requested->if_object();
+		const json::value* count = fields ? fields->if_contains("count") : nullptr;
+		const std::optional<std::string> first = fields ? text(*fields, "first") : std::nullopt;
+		const json::value* folder = fields ? fields->if_contains("folder") : nullptr;
+		const std::optional<std::uint64_t> asked = !count ? std::nullopt : count->is_uint64() ? std::optional<std::uint64_t>(count->as_uint64())
+			: count->is_int64() && count->as_int64() > 0 ? std::optional<std::uint64_t>(static_cast<std::uint64_t>(count->as_int64())) : std::nullopt;
+		if (!asked || *asked == 0 || !first || !folder || !folder->is_bool()) {
+			reason = "the asked assets of the journal are written wrongly";
+			return std::nullopt;
+		}
+		out.requested = requested_assets{ static_cast<std::size_t>(*asked), *first, folder->as_bool() };
+	}
 	for (const json::value& item : steps->as_array()) {
 		const json::object* step = item.if_object();
 		if (!step) {
@@ -1120,6 +1146,32 @@ bool edt::is_open_with_unsaved_changes(const document* open, const document& sce
 	return is_editor_copy || open == &scene || (open != nullptr && open->is_dirty());
 }
 
+bool edt::is_open_with_unsaved_changes(document_manager& documents, const res::tag& tag, bool is_editor_copy)
+{
+	if (is_open_with_unsaved_changes(documents.find_by_source(tag), documents.scene(), is_editor_copy)) return true;
+	return !unsaved_edits_holder(documents, tag).empty();
+}
+
+std::string edt::unsaved_edits_holder(document_manager& documents, const res::tag& tag)
+{
+	std::vector<document_id> linked;
+	documents.for_each([&](document& open) {
+		if (open.source() == tag && documents.has_link(open.id())) linked.push_back(open.id());
+	});
+	for (const document_id link : linked) {
+		std::vector<document_id> family = documents.chain_of(link);
+		const std::vector<document_id> below = documents.descendants_of(link);
+		family.insert(family.end(), below.begin(), below.end());
+		for (const document_id id : family) {
+			const document* open = documents.find(id);
+			if (open == nullptr || !open->is_dirty()) continue;
+			if (open->kind() == "scene") return std::format("the level {}", open->source().view());
+			return open->source().is_valid() ? std::string(open->source().view()) : std::format("'{}'", open->title());
+		}
+	}
+	return {};
+}
+
 edt::asset_ops::asset_ops(asset_ops_ports ports)
 	: m_ports(std::move(ports))
 {
@@ -1143,6 +1195,8 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 	if (requests.empty()) return stop(refusal_code::bad_name, "nothing was asked: name a file or a folder");
 	const asset_operation operation = requests.front().operation;
 	out.operation = operation;
+	// What was asked, each folder or file once: the label of the history counts these.
+	std::vector<std::pair<std::string, bool>> requested_entries;
 	if (std::ranges::any_of(requests, [operation](const asset_request& request) { return request.operation != operation; })) {
 		return stop(refusal_code::mixed_operations, "one operation at a time: a plan renames, moves or deletes, never a mix of them");
 	}
@@ -1204,6 +1258,7 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 		if (operation == asset_operation::move) targets.emplace_back(key_of(into_folder(request.to)), relative);
 		if (!has_top || db->find_any_case(request.asset)) {
 			file_requests.push_back(&request);
+			requested_entries.emplace_back(relative, false);
 			continue;
 		}
 		// Only a name that passed these checks is looked at on the disk, and never through a link.
@@ -1227,8 +1282,10 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 			}
 			// plan_one says what it is (not_found).
 			file_requests.push_back(&request);
+			requested_entries.emplace_back(relative, false);
 			continue;
 		}
+		requested_entries.emplace_back(relative, true);
 
 		std::string dest;
 		if (!removing) {
@@ -1456,6 +1513,27 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 	out.remove_folders = std::move(source_folders);
 	std::ranges::stable_sort(out.remove_folders, std::ranges::greater{}, depth);
 
+	// A request inside a requested folder, the .resource or binary file of a requested file, or one asked twice is no request of its own.
+	const auto is_covered = [&](const std::pair<std::string, bool>& entry, std::size_t self) {
+		const std::string key = key_of(entry.first);
+		const std::optional<std::string> owner = companion_owner(entry.first);
+		for (std::size_t other = 0; other < requested_entries.size(); ++other) {
+			if (other == self) continue;
+			const std::string other_key = key_of(requested_entries[other].first);
+			if (other_key == key && other < self) return true;
+			if (requested_entries[other].second && key.starts_with(other_key + "/")) return true;
+			if (owner && key_of(*owner) == other_key) return true;
+		}
+		return false;
+	};
+	for (std::size_t i = 0; i < requested_entries.size(); ++i) {
+		if (is_covered(requested_entries[i], i)) continue;
+		if (out.requested.count++ == 0) {
+			out.requested.first = requested_entries[i].first;
+			out.requested.folder = requested_entries[i].second;
+		}
+	}
+
 	if (removing) {
 		// A file the delete takes away does not count as a referrer: it goes too.
 		for (plan_item& item : out.items) {
@@ -1480,6 +1558,7 @@ std::optional<edt::refusal> edt::asset_ops::plan_into(std::span<const asset_requ
 		if (std::optional<refusal> why = check_target(move)) return why;
 	}
 	if (std::optional<refusal> why = plan_rewrites(out.items, facts)) return why;
+
 	return journal_too_long(out, limits.max_journal_bytes);
 }
 
@@ -1991,6 +2070,8 @@ void edt::asset_ops::execute_into(const operation_plan& plan, const execute_opti
 	operation_journal& journal = report.journal;
 	journal.id = res::to_text(res::generate_asset_id());
 	journal.operation = plan.operation;
+	// Only a label: a name journal_problem would refuse is left out rather than make the journal unreadable.
+	if (is_safe_relative(plan.requested.first)) journal.requested = plan.requested;
 	journal.directory = utf8(m_ports.journal_root / journal.id);
 	report.operation_id = journal.id;
 	const fs::path& journal_root = m_ports.journal_root;
@@ -2044,6 +2125,7 @@ void edt::asset_ops::execute_into(const operation_plan& plan, const execute_opti
 				persist(journal, journal_root);
 				return error;
 			}
+			report.folders_created.push_back(std::string(res::tag::make(folder).view()));
 		}
 		for (const planned_move* move : moves) {
 			if (removing) {
@@ -2077,11 +2159,15 @@ void edt::asset_ops::execute_into(const operation_plan& plan, const execute_opti
 			std::string problem;
 			if (!folder_is_empty(layer, folder, problem)) {
 				report.warnings.push_back(std::format("the folder '{}' stays: {}", res::tag::make(folder).view(), problem.empty() ? "it is not empty" : problem));
+				report.folders_kept.push_back(std::string(res::tag::make(folder).view()));
 				continue;
 			}
 			if (std::string error = record(journal_step{ journal_step_kind::remove_folder, root, folder, {}, {}, {}, {} }); !error.empty()) return error;
 			if (const std::string error = remove_empty_folder(layer, folder); !error.empty()) {
 				report.warnings.push_back(std::format("the folder '{}' stays: {}", res::tag::make(folder).view(), error));
+				report.folders_kept.push_back(std::string(res::tag::make(folder).view()));
+			} else {
+				report.folders_removed.push_back(std::string(res::tag::make(folder).view()));
 			}
 		}
 		return {};

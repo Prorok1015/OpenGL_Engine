@@ -15,6 +15,7 @@
 #include "edt_game_layer_component.h"
 #include <memory>
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/common/engine_assert.h>
@@ -111,6 +112,8 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_system.h>
+#include <snk/game/gs_saves.h>
+#include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_start_level.h>
 #include <snk/project/prj_create.h>
@@ -341,11 +344,36 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.open_with_unsaved_changes = [this](const res::tag& tag) {
 			const res::tag& editor_copy = m_state.editor_tag;
-			document_manager& documents = m_context->documents();
-			return edt::is_open_with_unsaved_changes(documents.find_by_source(tag), documents.scene(),
+			// A link of the file (EPIC-82) is busy too when its chain or what hangs below it is unsaved.
+			return edt::is_open_with_unsaved_changes(m_context->documents(), tag,
 				editor_copy.is_valid() && editor_copy.relative() == tag.relative());
 		},
-		.project_open = [&data] { return data.has_value<prj::project_context>(); } });
+		.unsaved_edits_holder = [this](const res::tag& tag) {
+			return edt::unsaved_edits_holder(m_context->documents(), tag);
+		},
+		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		// A copy: the export's job asks it off the main thread.
+		.guid_paths = [this]() -> paths_of_guid_fn {
+			if (!m_asset_component) return {};
+			const asset_database& database = m_asset_component->database();
+			// The first walk has no records yet: "nobody holds it" would be a guess.
+			if (database.scanning()) {
+				return [](const res::asset_id&) { return guid_holders{ {}, std::string(k_guid_index_pending) }; };
+			}
+			auto holders = std::make_shared<std::multimap<res::asset_id, res::tag>>();
+			for (const auto& [key, record] : database.records()) {
+				if (record.id) holders->emplace(*record.id, record.path);
+			}
+			for (const asset_orphan& orphan : database.orphans()) {
+				if (orphan.id) holders->emplace(*orphan.id, orphan.meta_path);
+			}
+			return [holders](const res::asset_id& guid) {
+				guid_holders out;
+				const auto [first, last] = holders->equal_range(guid);
+				for (auto it = first; it != last; ++it) out.paths.push_back(it->second);
+				return out;
+			};
+		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {
 		editor_layer->register_implicit(id, std::move(draw));
 	});
@@ -477,7 +505,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.refused_during_play = [this](std::string text) { return refused_during_play(m_play, m_context->dialogs(), std::move(text)); },
 		.write_blocker = [this] { return project_write_blocker(); },
 		.asset_index_wait = [this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
-		.asset_catalog = asset_catalog };
+		.asset_catalog = asset_catalog,
+		.agent_filter = agent_filter };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_shown_prefab([this] {
@@ -571,6 +600,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.request_close_shader_source = [this](document_id id) { m_shader_editor->request_close(id); },
 		.level_disk = m_level_disk.get() });
 	m_file_menu->install(m_registrations);
+	m_panels->asset_browser()->set_model_reimport([this](const res::tag& prefab) {
+		m_file_menu->reimport_model(prefab);
+	});
 	m_level_load->install(m_registrations);
 	m_file_menu->install_edit_actions(m_registrations);
 	// A5 (#291): the agent's edits of the scene. Offered over MCP by the agent policy (scene_edit: allowed by default).
@@ -1002,6 +1034,10 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			if (!agent_access_object()) return cmd::policy_mode::allow;
 			const cmd::command_desc* command = m_context->actions().find(command_id);
 			return command ? agent_access_object()->policy().effective(*command).mode : cmd::policy_mode::deny;
+		},
+		.finish_user_writes = [&data] {
+			if (data.has_value<res::save_service>()) data.require<res::save_service>().flush();
+			if (data.has_value<gs::saves>()) data.require<gs::saves>().drop_all();
 		} });
 	m_play_component->install(m_registrations);
 	m_play = m_play_component->play();
