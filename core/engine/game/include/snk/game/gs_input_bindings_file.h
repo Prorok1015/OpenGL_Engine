@@ -48,5 +48,5 @@ namespace gs
 	// Renames a player's file that cannot be read to <name>.broken-<UTC time> next to it (the folder opened without following a
 	// link, a file already at the new name never replaced), with a warning naming it. False (warned) when it could not be moved: it
 	// stays where it is. The one place both the bindings and the settings of the player go through.
-	SNK_API bool move_user_file_aside(const std::filesystem::path& file);
+	SNK_API bool move_user_file_aside(const std::filesystem::path& file, std::string_view log_category = "input");
 }

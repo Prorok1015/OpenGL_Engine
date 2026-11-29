@@ -267,4 +267,70 @@ BOOST_AUTO_TEST_CASE(TheSameTextFromAnotherLayer_DoesNotTouchAValueTheCodeSet)
 	BOOST_TEST(*v == 42);
 }
 
+BOOST_AUTO_TEST_CASE(OnlyEngineVariablesCanBeOpenedToThePlayer_AndNeverAPathOrAList)
+{
+	BOOST_TEST(!cfg::allow_user_setting("project/trust", cfg::user_setting_kind::boolean));
+	BOOST_TEST(!cfg::allow_user_setting("engine/", cfg::user_setting_kind::boolean));
+	BOOST_TEST(!cfg::allow_user_setting("game/anything", cfg::user_setting_kind::boolean));
+
+	cfg::variable<std::filesystem::path> folder{ "engine/test/folder", std::filesystem::path{} };
+	cfg::variable<strings> tags{ "engine/test/tags", strings{} };
+	BOOST_TEST(!cfg::allow_user_setting("engine/test/folder", cfg::user_setting_kind::text));
+	BOOST_TEST(!cfg::allow_user_setting("engine/test/tags", cfg::user_setting_kind::text));
+
+	cfg::variable<float> gain{ "engine/test/gain", 1.0f };
+	BOOST_TEST(cfg::allow_user_setting("engine/test/gain", cfg::user_setting_kind::real));
+	BOOST_TEST(*cfg::user_setting_kind_of("engine/test/gain") == cfg::user_setting_kind::real);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "engine/test/gain", "0.25"));
+	BOOST_TEST(*gain == 0.25f);
+	BOOST_TEST(!cfg::set_layer_value(cfg::value_layer::user, "engine/test/folder", "elsewhere"));
+}
+
+BOOST_AUTO_TEST_CASE(TheOpeningIsSealedWhenAModuleLoads)
+{
+	BOOST_TEST(cfg::allow_user_setting("engine/test/before", cfg::user_setting_kind::integer));
+	cfg::seal_user_settings();
+	BOOST_TEST(!cfg::allow_user_setting("engine/test/after", cfg::user_setting_kind::integer));
+	BOOST_TEST(!cfg::user_setting_kind_of("engine/test/after").has_value());
+	BOOST_TEST(cfg::user_setting_kind_of("engine/test/before").has_value());
+}
+
+BOOST_AUTO_TEST_CASE(AValueOfAConfigFileOrTheCommandLine_IsNotLostWhenTheNameIsOpenedLater)
+{
+	cfg::variable<int> volume{ "engine/test/late_volume", 1 };
+	BOOST_TEST(load("engine:\n  test:\n    late_volume: 30\n"));
+	BOOST_TEST(*volume == 30);
+	cfg::set_variable("engine/test/late_volume", "50");
+	BOOST_TEST(*volume == 50);
+	BOOST_TEST(cfg::allow_user_setting("engine/test/late_volume", cfg::user_setting_kind::integer));
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "engine/test/late_volume", "70"));
+	BOOST_TEST(*volume == 50);
+	BOOST_TEST(*cfg::layer_value(cfg::value_layer::project, "engine/test/late_volume") == "30");
+	BOOST_TEST(*cfg::layer_value(cfg::value_layer::cli, "engine/test/late_volume") == "50");
+}
+
+BOOST_AUTO_TEST_CASE(ThePlayersChangesAreListedUntilTheyAreCleared)
+{
+	cfg::variable<int> v{ "game/changes", 1 };
+	cfg::clear_user_layer_changes();
+	cfg::set_layer_value(cfg::value_layer::user, "game/changes", "5");
+	auto changes = cfg::user_layer_changes();
+	BOOST_REQUIRE(changes.size() == 1u);
+	BOOST_TEST(changes[0].first == "game/changes");
+	BOOST_TEST(*changes[0].second == "5");
+	cfg::clear_layer_value(cfg::value_layer::user, "game/changes");
+	changes = cfg::user_layer_changes();
+	BOOST_REQUIRE(changes.size() == 1u);
+	BOOST_TEST(!changes[0].second.has_value());
+	cfg::clear_user_layer_changes();
+	BOOST_TEST(cfg::user_layer_changes().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ThePlayersLayerDoesNotSetAPathOrAListVariableOfAGameName)
+{
+	cfg::variable<std::filesystem::path> folder{ "game/folder_for_player", std::filesystem::path{ "default" } };
+	cfg::set_layer_value(cfg::value_layer::user, "game/folder_for_player", "/etc");
+	BOOST_TEST(folder->generic_string() == "default");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

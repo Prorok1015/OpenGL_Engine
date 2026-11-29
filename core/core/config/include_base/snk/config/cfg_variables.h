@@ -82,6 +82,7 @@ namespace cfg {
 		virtual std::string text() const = 0;
 		// List variables only (variable<std::vector<std::string>>): the whole list is replaced.
 		virtual bool is_list() const { return false; }
+		virtual bool is_path() const { return false; }
 		virtual bool update_list(const std::vector<std::string>& /*values*/) { return false; }
 		virtual std::optional<std::vector<std::string>> list() const { return std::nullopt; }
 		// The value the variable was made with, exactly (not through text()): what the layers of a game variable start from.
@@ -115,10 +116,20 @@ namespace cfg {
 	SNK_API void reapply_layers(std::string_view name);
 	// Which engine variables the player may set (their volume, their graphics): only the ones named here, with the kind of value
 	// they take. A game/ name is the player's by nature; no other name is, so a file of the player cannot set project/trust or
-	// the like. A path or a list is never a user setting. Main thread. The name keeps layers from now on, like a game/ one.
+	// the like. Only engine/ names are accepted; a path or a list is never a user setting (a variable of the name that is one
+	// refuses the player's layer). Main thread. The name keeps layers from now on, like a game/ one; a value a config file or
+	// --set gave it earlier is put into its layers. The engine calls it while it starts: it is sealed when the first game module
+	// loads (seal_user_settings), and later calls are refused (ERROR), so a module cannot open a variable to the player's file.
 	enum class user_setting_kind : std::uint8_t { boolean, integer, real, text };
-	SNK_API void allow_user_setting(std::string_view name, user_setting_kind kind);
+	SNK_API bool allow_user_setting(std::string_view name, user_setting_kind kind);
+	SNK_API void seal_user_settings();
 	SNK_API std::optional<user_setting_kind> user_setting_kind_of(std::string_view name);
+	// The kind a setting's value has (what its declaration or the player's file said); the file writes a value as that JSON type.
+	SNK_API void note_value_kind(std::string_view name, user_setting_kind kind);
+	SNK_API std::optional<user_setting_kind> value_kind_of(std::string_view name);
+	// What the player's layer changed since the last clear_user_layer_changes: a value, or nothing for a value taken away.
+	SNK_API std::vector<std::pair<std::string, std::optional<std::string>>> user_layer_changes();
+	SNK_API void clear_user_layer_changes();
 	// The values the player's layer holds, by name (sorted); and a number that changes with every change of that layer, for
 	// whoever saves them.
 	SNK_API std::vector<std::pair<std::string, std::string>> user_layer_values();
@@ -194,6 +205,7 @@ namespace cfg {
 		}
 
 		bool is_list() const override { return std::is_same_v<T, std::vector<std::string>>; }
+		bool is_path() const override { return std::is_same_v<T, std::filesystem::path>; }
 
 		void reset_to_default() override { value_ = default_; }
 

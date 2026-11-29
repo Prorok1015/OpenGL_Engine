@@ -29,7 +29,7 @@ namespace
 	// <name>.broken-<UTC time> next to it, -2, -3... when one of that second is there; the way save_user_bindings
 	// writes it (prj::write_project_file): its folder opened without following a link, and a file already at the new
 	// name is never replaced. False, with a warning, when the file could not be moved: it is then kept as it is.
-	bool move_aside(const std::filesystem::path& file)
+	bool move_aside(const std::filesystem::path& file, std::string_view category)
 	{
 		const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
 		const prj::project_file_location where = prj::project_file_location_of(file);
@@ -48,11 +48,11 @@ namespace
 			if (std::filesystem::exists(std::filesystem::symlink_status(file.parent_path() / request.to_leaf, ec))) continue;
 			error = platform::beneath::rename_beneath(root, request);
 			if (!error.empty()) break;
-			egLOG_WARN("input", "{} could not be read: moved aside to {}, the next save writes a new file", fs_paths::utf8_of(file),
+			egLOG_WARN(category, "{} could not be read: moved aside to {}, the next save writes a new file", fs_paths::utf8_of(file),
 				fs_paths::utf8_of(file.parent_path() / request.to_leaf));
 			return true;
 		}
-		egLOG_WARN("input", "{} could not be read and could not be moved aside{}{}; it is not written over", fs_paths::utf8_of(file),
+		egLOG_WARN(category, "{} could not be read and could not be moved aside{}{}; it is not written over", fs_paths::utf8_of(file),
 			error.empty() ? "" : ": ", error);
 		return false;
 	}
@@ -254,7 +254,7 @@ inp::user_bindings gs::load_user_bindings(const std::filesystem::path& file, con
 		const bool regular = std::filesystem::is_regular_file(std::filesystem::symlink_status(file, ec));
 		if (regular && !ec && std::filesystem::file_size(file, ec) > k_max_file_bytes && !ec) {
 			egLOG_WARN("input", "{} is over {} bytes, no bindings document", name, k_max_file_bytes);
-			keep_file = !move_aside(file);
+			keep_file = !move_aside(file, "input");
 			return {};
 		}
 		egLOG_WARN("input", "cannot read {}: {}; it is not written over", name, found.error);
@@ -267,14 +267,14 @@ inp::user_bindings gs::load_user_bindings(const std::filesystem::path& file, con
 	if (state == user_file_state::newer) {
 		keep_file = true;
 	} else if (state == user_file_state::unreadable) {
-		keep_file = !move_aside(file);
+		keep_file = !move_aside(file, "input");
 	}
 	return bindings;
 }
 
-bool gs::move_user_file_aside(const std::filesystem::path& file)
+bool gs::move_user_file_aside(const std::filesystem::path& file, std::string_view log_category)
 {
-	return move_aside(file);
+	return move_aside(file, log_category);
 }
 
 bool gs::save_user_bindings(const std::filesystem::path& file, const inp::user_bindings& bindings)

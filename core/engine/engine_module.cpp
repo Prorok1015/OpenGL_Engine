@@ -93,7 +93,7 @@ void engine::engine_module::initialize_services(ds::app_data_storage& data)
 	// EPIC-58 section 7.2: a format of the player's written at another version than its steps lead to would read back as
 	// newer (bindings never saved again) or go through a step it needs not.
 	const auto& descs = data.require<desc::desc_system>();
-	for (const std::string& problem : { gs::user_bindings_version_problem(descs), scn::world_snapshot_version_problem(descs) }) {
+	for (const std::string& problem : { gs::user_bindings_version_problem(descs), gs::user_settings_version_problem(descs), scn::world_snapshot_version_problem(descs) }) {
 		if (problem.empty()) continue;
 		egLOG_ERROR("desc/error", "{}", problem);
 		ASSERT_FAIL("{}", problem);

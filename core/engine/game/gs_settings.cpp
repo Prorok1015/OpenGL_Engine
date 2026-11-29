@@ -17,6 +17,14 @@
 namespace {
 	constexpr std::string_view k_prefix = "game/";
 
+	// The kinds of the variable alternatives, in their order.
+	cfg::user_setting_kind kind_of(std::size_t index)
+	{
+		constexpr cfg::user_setting_kind kinds[] = { cfg::user_setting_kind::boolean, cfg::user_setting_kind::integer,
+			cfg::user_setting_kind::real, cfg::user_setting_kind::text };
+		return kinds[index];
+	}
+
 	std::string text_of(bool value) { return value ? "true" : "false"; }
 	std::string text_of(int value) { return std::to_string(value); }
 	std::string text_of(float value)
@@ -249,6 +257,7 @@ struct gs::game_settings::impl {
 		made->var = std::unique_ptr<cfg::variable<T>>(
 			std::make_unique<setting_variable<T>>(std::string{ k_prefix } + made->name, std::move(default_value), wanted));
 		keep_meta(*made, meta);
+		cfg::note_value_kind(std::string{ k_prefix } + made->name, kind_of(kind));
 		entries.push_back(std::move(made));
 		id = static_cast<std::uint32_t>(entries.size());
 		cfg::reapply_layers(std::string{ k_prefix } + entries.back()->name);
@@ -376,6 +385,10 @@ bool gs::game_settings::set(setting_text setting, std::string_view value)
 	impl::entry* found = checked(m_impl->find(setting.id), setting.id, 3, "set(text)");
 	if (!found) return false;
 	std::string text{ value };
+	if (const std::string why = user_setting_text_problem(text); !why.empty()) {
+		egLOG_WARN("config", "setting '{}': {}", found->name, why);
+		return false;
+	}
 	std::string problem;
 	if (!fit(text, found->accepts, problem)) {
 		egLOG_WARN("config", "setting '{}': {}", found->name, problem);
