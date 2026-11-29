@@ -205,7 +205,7 @@ void edt::asset_export_dialog::update_check()
 		m_typed_at = now;
 		forget_check();
 	}
-	// The first look runs at once; a name being typed waits until it rests.
+	// The first look, and the one after a failed export, runs at once; a name being typed waits until it rests.
 	if (m_checked_once && now - m_typed_at < k_check_settle) return;
 	m_checked_once = true;
 	m_check_key = key;
@@ -667,9 +667,13 @@ void edt::asset_export_dialog::finish_export(const std::string& job_error, bool 
 		// Not taken back: a written file may have replaced one the project had, which is gone by now.
 		m_export_error += written_before_text(*written);
 		egLOG_ERROR("edt/export", "Export failed: {}", m_export_error);
-		// What is on the disk now is what the next attempt must be checked against.
+		// What is on the disk now is what the next attempt must be checked against, at the next look: the settle
+		// time is for a name being typed, not for files an export just changed.
 		if (m_reimport.is_valid()) start_check(m_reimport);
-		else forget_check();
+		else {
+			forget_check();
+			m_checked_once = false;
+		}
 	}
 	m_export_done = true;
 }
@@ -692,8 +696,12 @@ void edt::asset_export_dialog::export_stopped()
 		: "The export was cancelled part way";
 	m_export_error += written_before_text(m_written ? *m_written : std::vector<res::tag>{});
 	egLOG_ERROR("edt/export", "{}", m_export_error);
+	// As after a failed export: the files are checked again at the next look.
 	if (m_reimport.is_valid()) start_check(m_reimport);
-	else forget_check();
+	else {
+		forget_check();
+		m_checked_once = false;
+	}
 }
 
 void edt::asset_export_dialog::render_export_progress()
