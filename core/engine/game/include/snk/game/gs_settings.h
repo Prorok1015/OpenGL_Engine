@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/common/engine_assert.h>
 #include <snk/common/snk_api.h>
+#include <snk/scene/scn_setting_changed.h>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -73,6 +74,27 @@ namespace gs {
 		bool valid() const noexcept { return id != 0; }
 	};
 
+	enum class setting_kind : std::uint8_t { boolean, integer, real, text };
+	// The layer whose value the setting has now: its default, the project's files, the player's file, or --set.
+	enum class setting_source : std::uint8_t { default_value, project, user, command_line };
+
+	// What the menu or the editor shows about a setting; the strings belong to the engine and live as long as the module's
+	// layer. A module may build one (a plain struct), the engine fills it by reference, so it does not grow (#1412).
+	struct setting_info {
+		setting_kind kind = setting_kind::boolean;
+		setting_source source = setting_source::default_value;
+		char name[96] = {};
+		const char* label = nullptr;
+		const char* description = nullptr;
+		const char* category = nullptr;
+		double min = 0.0;
+		double max = 0.0;
+		double step = 0.0;
+		std::uint32_t option_count = 0;
+		std::uint32_t reserved32 = 0;
+		std::uint64_t reserved[4] = {};
+	};
+
 	// The settings of one module's layer, built by the engine into the layer's storage.
 	class SNK_API game_settings {
 	public:
@@ -118,6 +140,21 @@ namespace gs {
 		// Copies the text, cut to `capacity - 1` bytes and zero-terminated; returns its full length, also with a null buffer or
 		// capacity 0 (nothing is written then): the way to ask how long the buffer must be. 0 for a setting that is not here.
 		std::size_t copy_text(setting_text setting, char* destination, std::size_t capacity) const;
+
+		// Counts the changes of any value (a set(), a reset, a project file read again, never a value that stays what it was):
+		// poll it to learn that something changed, also in a world made after the change. Starts at 0.
+		std::uint64_t generation() const;
+		// Fills `info` for a setting; false (logged) for an id that is not a setting here.
+		bool describe(std::uint32_t id, setting_info& info) const;
+		// The current value as text (true/false, a number, or the text itself), copied like copy_text: cut to `capacity - 1`
+		// bytes, zero-terminated, the full length returned (also with a null buffer or capacity 0). 0 for an id that is not here.
+		std::size_t copy_value(std::uint32_t id, char* destination, std::size_t capacity) const;
+		// The `index`th option of a text setting, or null.
+		const char* option(std::uint32_t id, std::uint32_t index) const;
+
+		// The engine's: the settings that changed since the last call, each name once (the changes of a frame are one
+		// entry per setting), at most `capacity`; returns how many were written. The engine posts them as setting_changed.
+		std::size_t take_changes(setting_changed* destination, std::size_t capacity);
 
 	private:
 		struct impl;

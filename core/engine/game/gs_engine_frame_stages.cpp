@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_input_routing.h>
+#include <snk/game/gs_setting_delivery.h>
 #include <snk/input/inp_ecs_input_manager.h>
 #include <snk/input/inp_input_router.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -28,6 +29,7 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			gs::route_input(router, contexts, actions);
 			router.clear_bindings();
 		}
+		gs::deliver_setting_changes(contexts);
 		contexts.update(c.dt);
 	});
 	registry.set_body(app::builtin_stage::post_update, [](app::stage_context& c) {

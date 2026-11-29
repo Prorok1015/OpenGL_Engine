@@ -11,6 +11,7 @@
 #include <snk/scene/scn_camera_controller_system.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_setting_changed.h>
 #include <snk/scene/scn_transform_system.h>
 
 
@@ -22,6 +23,9 @@
 void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<inp::action_event>({}, &inp::action_event_json);
   contexts.add_event<scn::animation_finished>({}, &scn::animation_finished_json);
+  contexts.add_event<gs::setting_changed>({}, [](const gs::setting_changed& event) {
+    return std::string{ R"({"name":")" } + event.name + R"("})";
+  });
 }
 
 scn::spawn_limits scn::project_spawn_limits(const ds::app_data_storage &store) {

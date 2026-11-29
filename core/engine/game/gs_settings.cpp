@@ -7,9 +7,11 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -85,8 +87,8 @@ namespace {
 	template<class T>
 	class setting_variable final : public cfg::variable<T> {
 	public:
-		setting_variable(std::string name, T default_value, rules r)
-			: cfg::variable<T>(name, std::move(default_value)), m_name(std::move(name)), m_rules(std::move(r)) {}
+		setting_variable(std::string name, T default_value, rules r, std::function<void()> changed)
+			: cfg::variable<T>(name, std::move(default_value)), m_name(std::move(name)), m_rules(std::move(r)), m_changed(std::move(changed)) {}
 
 		void update(const std::filesystem::path& location, std::string_view text) override
 		{
@@ -100,11 +102,15 @@ namespace {
 			if (!problem.empty()) {
 				cfg::warn_wrong_kind(m_name, problem);
 			}
+			if (m_changed && !(now == before)) {
+				m_changed();
+			}
 		}
 
 	private:
 		std::string m_name;
 		rules m_rules;
+		std::function<void()> m_changed;
 	};
 
 	template<class T>
@@ -119,6 +125,10 @@ struct gs::game_settings::impl {
 		std::unique_ptr<cfg::variable<float>>, std::unique_ptr<cfg::variable<std::string>>>;
 
 	struct entry {
+		std::uint32_t id = 0;
+		// False while the declaration applies the layers: the value it starts with is not a change.
+		bool armed = false;
+		bool queued = false;
 		std::string name;
 		variable var;
 		rules accepts;
@@ -251,18 +261,44 @@ struct gs::game_settings::impl {
 			return nullptr;
 		}
 		auto made = std::make_unique<entry>();
+		made->id = static_cast<std::uint32_t>(entries.size() + 1);
 		made->name = std::string{ name };
 		made->accepts = wanted;
 		made->declared_default = default_text;
 		made->var = std::unique_ptr<cfg::variable<T>>(
-			std::make_unique<setting_variable<T>>(std::string{ k_prefix } + made->name, std::move(default_value), wanted));
+			std::make_unique<setting_variable<T>>(std::string{ k_prefix } + made->name, std::move(default_value), wanted,
+				[this, raw = made.get()] { note_change(*raw); }));
 		keep_meta(*made, meta);
 		cfg::note_value_kind(std::string{ k_prefix } + made->name, kind_of(kind));
 		entries.push_back(std::move(made));
 		id = static_cast<std::uint32_t>(entries.size());
 		cfg::reapply_layers(std::string{ k_prefix } + entries.back()->name);
+		entries.back()->armed = true;
 		return entries.back().get();
 	}
+
+	// One entry per setting between two takes, however many times the value changed.
+	void note_change(entry& changed)
+	{
+		if (!changed.armed) return;
+		++generation;
+		if (!changed.queued) {
+			changed.queued = true;
+			pending.push_back(changed.id);
+		}
+	}
+
+	setting_source source_of(const entry& found) const
+	{
+		const std::string full = std::string{ k_prefix } + found.name;
+		if (cfg::layer_value(cfg::value_layer::cli, full)) return setting_source::command_line;
+		if (cfg::layer_value(cfg::value_layer::user, full)) return setting_source::user;
+		if (cfg::layer_value(cfg::value_layer::project, full)) return setting_source::project;
+		return setting_source::default_value;
+	}
+
+	std::uint64_t generation = 0;
+	std::vector<std::uint32_t> pending;
 
 	std::vector<std::unique_ptr<entry>> entries;
 	user_settings* file = nullptr;
@@ -432,4 +468,72 @@ std::size_t gs::game_settings::copy_text(setting_text setting, char* destination
 		destination[copied] = '\0';
 	}
 	return text.size();
+}
+
+std::uint64_t gs::game_settings::generation() const
+{
+	return m_impl->generation;
+}
+
+bool gs::game_settings::describe(std::uint32_t id, setting_info& info) const
+{
+	const impl::entry* found = m_impl->find(id);
+	if (!found) {
+		egLOG_WARN("config", "describe: {} is not a setting of this module", id);
+		return false;
+	}
+	info = setting_info{};
+	info.kind = static_cast<setting_kind>(found->var.index());
+	info.source = m_impl->source_of(*found);
+	std::memcpy(info.name, found->name.data(), std::min(found->name.size(), sizeof(info.name) - 1));
+	info.label = found->label.c_str();
+	info.description = found->description.c_str();
+	info.category = found->category.c_str();
+	info.min = found->accepts.min;
+	info.max = found->accepts.max;
+	info.step = found->accepts.step;
+	info.option_count = static_cast<std::uint32_t>(found->accepts.options.size());
+	return true;
+}
+
+std::size_t gs::game_settings::copy_value(std::uint32_t id, char* destination, std::size_t capacity) const
+{
+	cfg::assert_main_thread();
+	const impl::entry* found = m_impl->find(id);
+	if (!found) return 0;
+	const std::string text = std::visit([](const auto& variable) {
+		const auto& value = **variable;
+		if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::string>) return value;
+		else return text_of(value);
+	}, found->var);
+	if (destination != nullptr && capacity > 0) {
+		const std::size_t copied = std::min(text.size(), capacity - 1);
+		std::memcpy(destination, text.data(), copied);
+		destination[copied] = '\0';
+	}
+	return text.size();
+}
+
+const char* gs::game_settings::option(std::uint32_t id, std::uint32_t index) const
+{
+	const impl::entry* found = m_impl->find(id);
+	if (!found || index >= found->accepts.options.size()) return nullptr;
+	return found->accepts.options[index].c_str();
+}
+
+std::size_t gs::game_settings::take_changes(setting_changed* destination, std::size_t capacity)
+{
+	cfg::assert_main_thread();
+	std::size_t written = 0;
+	std::size_t index = 0;
+	for (; index < m_impl->pending.size() && written < capacity; ++index) {
+		impl::entry* found = m_impl->find(m_impl->pending[index]);
+		if (!found) continue;
+		found->queued = false;
+		setting_changed event;
+		std::memcpy(event.name, found->name.data(), std::min(found->name.size(), sizeof(event.name) - 1));
+		destination[written++] = event;
+	}
+	m_impl->pending.erase(m_impl->pending.begin(), m_impl->pending.begin() + static_cast<std::ptrdiff_t>(index));
+	return written;
 }
