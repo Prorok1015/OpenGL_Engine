@@ -30,6 +30,26 @@ namespace
 	constexpr std::size_t k_listed_files = 8;
 	// The most paths of one asset.move or asset.delete.
 	constexpr std::size_t k_max_paths = 256;
+	// An agent's delete lists every file it removes in the question a person answers, so it takes at most this many.
+	constexpr std::size_t k_max_agent_delete_files = 256;
+
+	std::size_t files_of(const edt::operation_plan& plan)
+	{
+		std::size_t files = plan.carried.size();
+		for (const edt::plan_item& item : plan.items) files += item.moves.size();
+		return files;
+	}
+
+	// Why an agent may not run this plan although asset_ops would: a delete too big to be shown whole.
+	std::optional<edt::refusal> agent_limit(const edt::operation_plan& plan)
+	{
+		if (plan.refused || plan.operation != edt::asset_operation::remove || files_of(plan) <= k_max_agent_delete_files) return std::nullopt;
+		edt::refusal out;
+		out.code = edt::refusal_code::too_many_files;
+		out.reason = std::format("an agent deletes at most {} files at once, so that the person sees each of them; this delete takes {}: "
+			"delete them in the asset browser by hand, or in smaller parts", k_max_agent_delete_files, files_of(plan));
+		return out;
+	}
 	// The plans a person was asked about and that have not run yet, by caller and ticket.
 	constexpr std::size_t k_max_shown = 32;
 	constexpr auto k_shown_lifetime = cmd::command_registry::confirmation_lifetime;
@@ -238,7 +258,14 @@ namespace
 			// A plan that is not one `plan_runs` offers is refused by execute, whatever was asked, so it needs no question behind it.
 			const edt::asset_run run = edt::run_asset_operation(m_sources, args.requests, args.force,
 				[&](const edt::operation_plan& plan) -> std::optional<edt::asset_run> {
-					if (call.from.kind != cmd::origin_kind::agent || !plan_runs(plan, args.force)) return std::nullopt;
+					if (call.from.kind != cmd::origin_kind::agent) return std::nullopt;
+					if (std::optional<edt::refusal> limit = agent_limit(plan)) {
+						edt::asset_run stopped;
+						stopped.state = edt::asset_run_state::refused;
+						stopped.refused = std::move(limit);
+						return stopped;
+					}
+					if (!plan_runs(plan, args.force)) return std::nullopt;
 					return check_shown(call, plan, args.force);
 				});
 			switch (run.state) {
@@ -298,6 +325,11 @@ namespace
 			const request_args args = parse(operation, call);
 			if (!args.error.empty()) return refused_text(args.error);
 			const edt::operation_plan plan = operations->plan(args.requests);
+			if (call.from.kind == cmd::origin_kind::agent) {
+				if (const std::optional<edt::refusal> limit = agent_limit(plan)) {
+					return refused_text(std::format("[{}] {}", edt::refusal_code_name(limit->code), limit->reason));
+				}
+			}
 			// Only a plan that can run is remembered: the ticket of a question that says "will be refused" has nothing to spend.
 			if (call.from.kind == cmd::origin_kind::agent && plan_runs(plan, args.force)) {
 				remember(key_of(call.from), call.confirmation, plan_fingerprint(plan, args.force));
@@ -627,10 +659,16 @@ namespace
 		text += removing ? ".\nThe files go to the editor's journal folder and come back with Edit > Undo Asset Action." : ":";
 		std::vector<std::string> lines;
 		for (const edt::plan_item& item : plan.items) {
-			lines.push_back(removing ? std::string(item.request.asset.view()) : std::format("{} -> {}", item.request.asset.view(), item.target.view()));
+			if (!removing) {
+				lines.push_back(std::format("{} -> {}", item.request.asset.view(), item.target.view()));
+				continue;
+			}
+			// A delete names every file it removes: a person confirms each of them (an agent's delete is held to k_max_agent_delete_files).
+			for (const edt::planned_move& move : item.moves) lines.push_back(std::string(res::tag::make(move.from).view()));
 		}
-		for (std::size_t i = 0; i < lines.size() && i < k_listed_places; ++i) text += "\n  " + edt::forge::escaped_text(lines[i], 512);
-		if (lines.size() > k_listed_places) text += std::format("\n  ... and {} more", lines.size() - k_listed_places);
+		const std::size_t shown = removing ? lines.size() : std::min(lines.size(), k_listed_places);
+		for (std::size_t i = 0; i < shown; ++i) text += "\n  " + edt::forge::escaped_text(lines[i], 512);
+		if (lines.size() > shown) text += std::format("\n  ... and {} more", lines.size() - shown);
 		if (!plan.carried.empty()) {
 			text += std::format("\n\n{} file(s) that are no assets (hidden, temporary, a .resource of nothing) go along as they are:", plan.carried.size());
 			for (std::size_t i = 0; i < plan.carried.size() && i < k_listed_places; ++i) {

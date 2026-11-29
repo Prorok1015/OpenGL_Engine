@@ -1115,6 +1115,9 @@ BOOST_AUTO_TEST_CASE(AnAgentsDeleteOfAList_RunsOnlyOnTheTicketOfThatList)
 	const auto pending = commands.confirmation_of(ticket);
 	BOOST_REQUIRE(pending.has_value());
 	BOOST_TEST(pending->detail.find("Delete 3 asset(s)") != std::string::npos);
+	for (const std::string_view file : { "res://lonely.desc.resource", "res://pack/a.desc", "res://pack/sub/b.desc.resource" }) {
+		BOOST_TEST(pending->detail.find(file) != std::string::npos, "a delete names every file it removes: " << file);
+	}
 	BOOST_REQUIRE(commands.approve(ticket));
 
 	cmd::call shorter = agent_call(json::object{ { "paths", json::array{ "lonely.desc" } } });
@@ -1167,6 +1170,40 @@ BOOST_AUTO_TEST_CASE(TheAskedAssetsOfAJournal_AreItsLabel_AndAreCheckedLikeItsSt
 	const std::optional<edt::operation_journal> older = edt::journal_from_json(old);
 	BOOST_REQUIRE(older.has_value(), "a journal of an editor before it has no such field");
 	BOOST_TEST(older->requested.count == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsDeleteOfMoreThan256Files_IsRefusedWithItsReason_APersonsIsNot)
+{
+	// 129 assets and their .resource: 258 files.
+	for (int i = 0; i < 129; ++i) {
+		write(std::format("big/m{}.desc", i), canonical(R"({ "__type": "material_desc" })"));
+		write(std::format("big/m{}.desc.resource", i), meta_text(std::format("{:08x}-1b2c-4d3e-8f40-{:012x}", 0xb1000000 + i, i)));
+	}
+	open();
+	ask_a_person();
+	cmd::call request = agent_call(json::object{ { "path", "big" } });
+	const cmd::result asked = commands.invoke("asset.delete", request);
+	BOOST_REQUIRE(asked.code == cmd::codes::confirmation_required);
+	const std::string ticket(asked.value.at("ticket").as_string());
+	const auto pending = commands.confirmation_of(ticket);
+	BOOST_REQUIRE(pending.has_value());
+	BOOST_TEST(pending->detail.find("This request will be refused") != std::string::npos, "a delete too big to be shown whole is not offered");
+	BOOST_TEST(pending->detail.find("at most 256 files") != std::string::npos);
+	BOOST_TEST(pending->detail.find("258") != std::string::npos);
+
+	BOOST_REQUIRE(commands.approve(ticket));
+	request.confirmation = ticket;
+	const cmd::result refused = commands.invoke("asset.delete", request);
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(text_of(refused.value.at("code")) == "too_many_files");
+	BOOST_TEST(refused.error.find("asset browser") != std::string::npos);
+	BOOST_TEST(has("big/m0.desc"));
+	BOOST_TEST(history.size() == 0u);
+	commands.set_policy_gate(nullptr);
+
+	const cmd::result by_hand = call("asset.delete", json::object{ { "path", "big" } }, cmd::origin::ui());
+	BOOST_REQUIRE_MESSAGE(by_hand.ok, by_hand.error);
+	BOOST_TEST(!fs::exists(layer.path() / "big"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
