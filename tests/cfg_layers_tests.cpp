@@ -422,6 +422,7 @@ BOOST_AUTO_TEST_CASE(ABoolTakesOnlyTrueFalseOneOrZero_AnyOtherTextIsRefused)
 	BOOST_TEST(!*flag);
 	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/flag", "1"));
 	BOOST_TEST(*flag);
+}
 
 BOOST_AUTO_TEST_CASE(OnlyEngineVariablesCanBeOpenedToThePlayer_AndNeverAPathOrAList)
 {
