@@ -152,7 +152,8 @@ namespace scn
 	// pose; stop_timeline, or `playing` set false by hand, lets the old clip go at once. A blend asked while another is still going blends every field the
 	// new clip writes from the values the two clips left, which are let go (in a preview, an enum, tag or bool field
 	// the new clip has not written yet, before the middle, goes back to its kept value until it does). Another play while the new clip still loads
-	// gives the blend up first (the same blend asked again keeps it). Blend 0, not a number, or no bound clip playing: the
+	// gives the blend up first (the same blend asked again keeps it, with its own speed over one set_timeline_speed gave
+	// meanwhile). A seek of a paused player hands the loaded clip over at weight 0, so the old pose stays until resume. Blend 0, not a number, or no bound clip playing: the
 	// call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);
 	// Stops where it is (time kept); a preview ends. False: no player.
