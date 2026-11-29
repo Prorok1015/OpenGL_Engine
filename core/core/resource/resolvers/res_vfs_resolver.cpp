@@ -249,8 +249,33 @@ bool res::vfs_resolver::store_sync(const::res::tag& tag, const std::vector<std::
 
 res::file_operation res::vfs_resolver::create_sync(const::res::tag& tag, const std::vector<std::byte>& data)
 {
+	return create_as(tag, data, true);
+}
+
+res::file_operation res::vfs_resolver::create_in_top_sync(const ::res::tag& tag, const std::vector<std::byte>& data)
+{
+	return create_as(tag, data, false);
+}
+
+bool res::vfs_resolver::exists_in_top(const ::res::tag& tag) const
+{
+	{
+		std::shared_lock lock(m_pending_mutex);
+		if (m_pending_writes.contains(tag)) return true;
+		if (m_erased.contains(tag)) return false;
+	}
+	if (entries_stack.empty()) return false;
+	const auto path = safe_path(entries_stack.top(), tag);
+	std::error_code ec;
+	return path.has_value() && fs::exists(fs::symlink_status(*path, ec));
+}
+
+res::file_operation res::vfs_resolver::create_as(const ::res::tag& tag, const std::vector<std::byte>& data,
+	bool any_layer)
+{
 	ASSERT_MSG(std::this_thread::get_id() != io_thread.get_id(), "create_sync on the io thread would wait for itself");
-	if (exists(tag)) {
+	// The write itself never replaces (write_beneath, replace = false): this look only spares the temp file.
+	if (any_layer ? exists(tag) : exists_in_top(tag)) {
 		return file_operation::failure(std::format("'{}' already exists", tag.view()));
 	}
 	auto done = std::make_shared<std::promise<bool>>();
@@ -943,6 +968,18 @@ res::file_operation res::vfs_resolver::remove_if_same(const tag& tag, const std:
 
 res::file_operation res::vfs_resolver::commit_staged(const tag& staged, const tag& target, const std::vector<std::byte>& bytes)
 {
+	return commit_staged_as(staged, target, bytes, true);
+}
+
+res::file_operation res::vfs_resolver::commit_staged_new(const tag& staged, const tag& target,
+	const std::vector<std::byte>& bytes)
+{
+	return commit_staged_as(staged, target, bytes, false);
+}
+
+res::file_operation res::vfs_resolver::commit_staged_as(const tag& staged, const tag& target,
+	const std::vector<std::byte>& bytes, bool replace)
+{
 	ASSERT_MSG(std::this_thread::get_id() != io_thread.get_id(), "commit_staged on the io thread would wait for itself");
 	if (staged.protocol() != protocol || target.protocol() != protocol) {
 		return file_operation::failure(std::format("'{}' and '{}' are not both in protocol '{}'", staged.view(), target.view(), protocol));
@@ -960,8 +997,12 @@ res::file_operation res::vfs_resolver::commit_staged(const tag& staged, const ta
 		return file_operation::failure(std::format("'{}' no longer holds the bytes to commit ({}): nothing was written",
 			staged.view(), why));
 	}
-	// Replaced through a temp file and a rename like every store: the old target stays whole until the new one is in.
-	if (!store_sync(target, bytes)) {
+	if (!replace) {
+		// Moved in without replacing (write_beneath, replace = false): a top-layer target refuses the commit.
+		if (const file_operation created = create_in_top_sync(target, bytes); !created) return created;
+	} else if (!store_sync(target, bytes)) {
+		// Replaced through a temp file and a rename like every store: the old target stays whole until the new one
+		// is in.
 		return file_operation::failure(std::format("'{}' could not be written (see the log)", target.view()));
 	}
 

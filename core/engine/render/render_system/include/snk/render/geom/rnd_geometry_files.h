@@ -33,11 +33,21 @@ namespace rnd
 	// Encodes and writes the pair through res::desc_binary::save, under the save lock from the staged binary file through
 	// the desc to the commit, then signals the desc changed (it depends on the binary file: what was built from either
 	// reloads). A commit that fails twice takes the desc back (the previous one, or none) and then the staged file; when
-	// that fails too, `left` gets the desc and the staged file, which then belong together. A save that stopped before
+	// that fails too, `left` gets the staged file and the desc while it still holds what this save wrote (a desc
+	// somebody else wrote is not named, so whoever takes `left` away never removes it). A save that stopped before
 	// the desc gives `left` the staged file. A protocol without layers (memory:// of the tests) cannot commit. Empty when
 	// written.
 	SNK_API std::string write_geometry_files(res::resource_system& system, const res::tag& file, const geometry_desc& geometry,
 		const geometry_file_options& options = {}, std::vector<res::tag>* left = nullptr);
+
+	// write_geometry_files for a pair that must be new (#1505), under the same save lock: refused, writing nothing, when
+	// the top layer has the desc or its binary file (a lower layer's pair gets a pair of its own above it); then every
+	// write is a create in the top layer without replacing: the staged file (write_pending_new), the desc, the commit
+	// (commit_pending_new). A desc that appears meanwhile refuses it and the staged file goes (drop_pending); a binary
+	// file that appears refuses the commit and the new desc is taken back (`left` as above when that fails). Empty
+	// when written.
+	SNK_API std::string write_new_geometry_files(res::resource_system& system, const res::tag& file,
+		const geometry_desc& geometry, const geometry_file_options& options = {}, std::vector<res::tag>* left = nullptr);
 
 	// The data of the geometry desc `desc` (the text of `file`) without the cache: arrays as they are, or the ranges of the
 	// binary file beside `file` with their hashes checked; bounds when the file has them. Empty when read into `out`.

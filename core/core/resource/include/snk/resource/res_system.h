@@ -213,6 +213,11 @@ namespace res
 		// store_sync() for a new file: refused when the tag already has one, also when one appears while the data is
 		// written (the resolver moves the temp file in without replacing). Says why it did not happen.
 		file_operation create_sync(const tag& tag, const std::vector<std::byte>& data);
+		// create_sync against the top layer only (#1505): a file only a lower layer has gets its copy above it. Only a
+		// protocol mounted from folders can; another refuses.
+		file_operation create_in_top_sync(const tag& tag, const std::vector<std::byte>& data);
+		// Whether the layer a store writes to has `tag` (#1505); exists() for a protocol not mounted from folders.
+		bool exists_in_top(const tag& tag) const;
 
 
 		// keep_dependencies retains graph edges until unwatch, without retaining resource data.
@@ -818,6 +823,7 @@ namespace res
 		// hold_changes (root only): what a resolver reports goes through these first; true when a hold took it in.
 		friend class change_hold;
 		friend struct detail::desc_binary_access;
+		file_operation create_as(const tag& tag, const std::vector<std::byte>& data, bool any_layer);
 		struct held_changes;
 		bool hold_signal(const res::tag& tag);
 		bool hold_batch(const std::string& protocol, const std::vector<file_change>& batch);

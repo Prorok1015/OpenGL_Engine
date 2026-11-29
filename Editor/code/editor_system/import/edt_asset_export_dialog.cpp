@@ -211,11 +211,22 @@ void edt::asset_export_dialog::update_check()
 	m_check_key = key;
 	std::unordered_map<res::tag, res::tag> remap;
 	if (!form_problem(remap).empty() && remap.empty()) return;
+	m_top_existing = top_layer_holders(remap);
+	if (m_top_existing.empty()) return;
+	const auto root = remap.find(m_import.root_tag);
+	const res::tag prefab_target = root == remap.end() ? res::tag{} : root->second;
+	start_check_job(m_scan_serial, std::move(remap), prefab_target);
+}
+
+std::unordered_set<res::tag> edt::asset_export_dialog::top_layer_holders(
+	const std::unordered_map<res::tag, res::tag>& remap) const
+{
 	// Only a file of the project's own layer is overwritten; one of a lower layer gets a copy above it. The target
 	// itself is what counts (its leftover `.resource` or `.bin` alone is held_name_problem's); each folder is listed
 	// once, names folded as the asset walk folds them.
 	platform::beneath::pinned_root top{ m_resources.get_resources_path() };
 	std::unordered_map<std::string, std::optional<std::unordered_set<std::string>>> folders;
+	std::unordered_set<res::tag> held;
 	for (const auto& [mem_tag, res_tag] : remap) {
 		if (!m_resources.exists(res_tag)) continue;
 		const std::string_view relative = res_tag.relative();
@@ -251,13 +262,10 @@ void edt::asset_export_dialog::update_check()
 		}
 		// A folder that cannot be read whole counts as holding it: the check then says why.
 		if (!listed->second || in_top(leaf) || binary_in_top) {
-			m_top_existing.insert(res_tag);
+			held.insert(res_tag);
 		}
 	}
-	if (m_top_existing.empty()) return;
-	const auto root = remap.find(m_import.root_tag);
-	const res::tag prefab_target = root == remap.end() ? res::tag{} : root->second;
-	start_check_job(m_scan_serial, std::move(remap), prefab_target);
+	return held;
 }
 
 std::string edt::asset_export_dialog::overwrite_blocker() const
@@ -581,6 +589,22 @@ bool edt::asset_export_dialog::start_export()
 	if (m_scan) seen = m_scan->seen;
 	const std::optional<made_files> made = m_made;
 	paths_of_guid_fn paths_of_guid = m_guid_paths ? m_guid_paths() : paths_of_guid_fn{};
+	// What no check showed the person is created in the top layer, never written over (#1505): a file there by then
+	// refuses the export; a target only a lower layer has gets its copy above it.
+	std::unordered_set<res::tag> create_only;
+	for (const auto& [mem_tag, res_tag] : remap) {
+		std::vector<res::tag> files{ res_tag };
+		const bool geometry = res_tag.view().ends_with(".geom.desc");
+		if (geometry) {
+			if (const std::optional<res::tag> binary = res::desc_binary::binary_tag(res_tag)) files.push_back(*binary);
+		}
+		const bool shown = seen && std::ranges::any_of(files, [&seen](const res::tag& file) {
+			const auto was = seen->find(file);
+			return was != seen->end() && !was->second.empty();
+		});
+		if (shown) continue;
+		create_only.insert(files.begin(), files.end());
+	}
 
 	// io lane: the work is writing files to the project; the exporter reports through export_progress.
 	// wait_for_writes: a write the resource system refuses ends the export with its reason instead of a "successful"
@@ -588,14 +612,16 @@ bool edt::asset_export_dialog::start_export()
 	m_export_job = m_jobs.start(ds::lane::io, { "Export " + std::string(m_asset_name), "export" }, m_lifetime,
 		[exporter_ptr, import_copy = std::move(import_copy), remap = std::move(remap), progress_ptr, written,
 		 left_over, returned, top, reimport_target, target_folder, seen = std::move(seen),
-		 made, paths_of_guid = std::move(paths_of_guid), finish_once](ds::task_context& ctx) {
+		 made, paths_of_guid = std::move(paths_of_guid), finish_once,
+		 create_only = std::move(create_only)](ds::task_context& ctx) {
 			ctx.throw_if_stopped();
 			// The prefab as the earlier import left it, read before it is overwritten.
 			const std::optional<std::string> before =
 				reimport_target.is_valid() ? prefab_text(top, reimport_target) : std::nullopt;
 			// An overwrite heeds a stop only until it begins writing: exit waits for the rest.
 			const bool done = exporter_ptr->export_to_project(import_copy, remap, progress_ptr.get(), &ctx,
-				written.get(), true, {}, {}, true, seen ? &*seen : nullptr, finish_once, {}, paths_of_guid);
+				written.get(), true, {}, {}, true, seen ? &*seen : nullptr, finish_once, {}, paths_of_guid,
+				&create_only);
 			if (done && reimport_target.is_valid()) {
 				*left_over = asset_exporter::no_longer_made(made, before, target_folder, remap);
 			}
