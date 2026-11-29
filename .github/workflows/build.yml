@@ -241,7 +241,7 @@ jobs:
       - name: Check the .resource files of the repository's resource trees
         run: |
           python3 tools/ci/asset_ids.py --self-test
-          python3 tools/ci/asset_ids.py --check core/res projects/sandbox/res tests/static_game/project/res
+          python3 tools/ci/asset_ids.py --check core/res projects/sandbox/res tests/static_game/project/res tools/headless/card_glow/res
 
   build:
     name: ${{ matrix.name }}
@@ -1418,7 +1418,9 @@ jobs:
       # #1473: an object's own material parameters. The project tools/headless/card_glow (in this repo, no samples) has
       # two levels that put two cards of one material side by side; in glow_cards.desc a timeline preview gives the left
       # one its own albedo and emissive through "material" tracks. check_card_glow.sh: the left card turns blue, the
-      # right one is the same in both captures (the shared material is untouched).
+      # right one is the same in both captures (the shared material is untouched). The capture waits for the settled scene
+      # (no pending load, the clip included) and then capture/delay_frames: the preview binds and writes in the first update
+      # after its clip loaded, so 60 frames lie between its first write and the shot.
       - name: Capture run (card glow)
         run: |
           for level in glow_cards_plain glow_cards; do
@@ -1426,11 +1428,16 @@ jobs:
             tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/card_glow/$level/final.png \
               --wait-for-log 'captured viewport' \
               -- --project tools/headless/card_glow --set editor/startup_level levels/$level.desc \
-              capture/on_settled "$PWD/headless_out/card_glow/$level/scene.png"
+              capture/delay_frames 60 capture/on_settled "$PWD/headless_out/card_glow/$level/scene.png"
             if ! grep -q "level loaded: .*$level.desc" headless_out/card_glow/$level/editor.log; then
               echo "::error::the level $level did not load"; tail -20 headless_out/card_glow/$level/editor.log; exit 1
             fi
           done
+          # The preview reported nothing: a track it refused would leave the card as its material draws it.
+          if grep -E 'track [0-9]+ of a timeline|play_timeline .*: no such entity|no layer to bind them' \
+              headless_out/card_glow/glow_cards/editor.log; then
+            echo "::error::the glow preview logged a problem (above)"; exit 1
+          fi
           tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png
 
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):

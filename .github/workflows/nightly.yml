@@ -336,8 +336,10 @@ jobs:
           else
             echo "no bench_anim_skeleton.json: the skeleton benchmark did not finish" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+          # Report-only: an unreadable report is a warning, never a red night.
           tools/ci/bench_material_override_summary.sh "$BENCH_DIR/bench_material_override.json" \
-            "$BENCH_DIR/bench_material_override_block.json" | tee -a "$GITHUB_STEP_SUMMARY"
+            "$BENCH_DIR/bench_material_override_block.json" | tee -a "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::the material override benchmark report could not be read"
 
       - name: Upload benchmark report
         if: always()

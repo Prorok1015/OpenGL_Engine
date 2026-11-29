@@ -17,7 +17,9 @@
 #       differs from the same card in PLAIN_SHOT by more than SNK_GLOW_MIN_DIFF (default 60, euclidean RGB);
 #   (b) the right card is the same in both shots: within SNK_GLOW_MAX_SAME (default 6); the object's parameters did
 #       not reach the material every object of it shares;
-#   (c) in PLAIN_SHOT the right card is not blue (blue does not exceed red and green by SNK_GLOW_MIN_BLUE).
+#   (c) in PLAIN_SHOT the right card is not blue (blue does not exceed red and green by SNK_GLOW_MIN_BLUE);
+#   (d) control: in PLAIN_SHOT both cards look alike, within SNK_GLOW_MAX_PAIR (default 12): the layout draws them the
+#       same way, so (a) and (b) compare like with like.
 # Both shots must have the same size and an aspect within SNK_GLOW_ASPECT (default 1.70,1.90). A failed check prints
 # an ::error:: line; the crops are written next to each shot (<shot>.<region>.png) for the artifact. Needs ImageMagick.
 set -euo pipefail
@@ -31,6 +33,7 @@ done
 min_blue="${SNK_GLOW_MIN_BLUE:-40}"
 min_diff="${SNK_GLOW_MIN_DIFF:-60}"
 max_same="${SNK_GLOW_MAX_SAME:-6}"
+max_pair="${SNK_GLOW_MAX_PAIR:-12}"
 glow_region="${SNK_GLOW_CARD:-0.26,0.42,0.34,0.58}"
 plain_region="${SNK_PLAIN_CARD:-0.66,0.42,0.74,0.58}"
 fail=0
@@ -111,6 +114,14 @@ fi
 echo "(c) plain card, plain shot: rgb $plain_before"
 if blue_dominant "$plain_before"; then
 	echo "::error::glow card check (c): the shared material is blue already (rgb $plain_before): the check proves nothing"
+	fail=1
+fi
+
+# (d) control: without the preview the two cards are drawn alike.
+d=$(distance "$glow_before" "$plain_before")
+echo "(d) the two cards, plain shot: $d (max $max_pair)"
+if above "$d" "$max_pair"; then
+	echo "::error::glow card check (d): the two cards differ already without the preview (distance $d > $max_pair)"
 	fail=1
 fi
 

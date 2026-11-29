@@ -250,7 +250,11 @@ struct frame_bench_fixture : test_util::null_engine_fixture
 
 struct block_bench_fixture
 {
-	block_bench_fixture() { ds::frame_allocator_reset(); }
+	block_bench_fixture()
+	{
+		ds::frame_allocator_reset();
+		driver.record_bindings(true);
+	}
 	~block_bench_fixture() { ds::frame_allocator_reset(); }
 
 	rnd::driver::null::driver driver;
@@ -438,6 +442,35 @@ BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus144Bytes, block_bench_fixture, * tt
 	upload_copy<rnd::object_data> large_driver(driver, objects, alignment);
 	upload_copy<object_data_80> small_64(driver, objects, small_alignment);
 	upload_copy<rnd::object_data> large_64(driver, objects, small_alignment);
+
+	// The copy is the production upload: same stride, same bytes for an object, or the comparison measures something else.
+	BOOST_TEST(large_driver.stride == draw_data.object_stride());
+	{
+		std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
+		packets.emplace_back();
+		packets.front().opaque_draws.assign(draws.begin(), draws.end());
+		packets.front().params.assign(params.begin(), params.end());
+		context.use_packets(&packets);
+		pass.execute(context, driver);
+		large_driver.upload(packets.front());
+		rnd::driver::render_pass_desc backbuffer;
+		backbuffer.backbuffer = true;
+		backbuffer.colors.push_back({});
+		driver.begin_render_pass(backbuffer);
+		draw_data.bind_object(0, {}, nullptr);
+		const rnd::driver::bind_group_handle group = driver.bound(rnd::driver::object_set).group;
+		driver.end_render_pass();
+		const auto* info = driver.group_info(group);
+		BOOST_REQUIRE(info);
+		const auto* real = driver.buffer_bytes(info->entries[0].buffer);
+		const auto* copied = driver.buffer_bytes(large_driver.ring);
+		BOOST_REQUIRE(real);
+		BOOST_REQUIRE(copied);
+		const std::size_t compared = std::min<std::size_t>(objects, 2) * draw_data.object_stride();
+		BOOST_REQUIRE(real->size() >= compared);
+		BOOST_REQUIRE(copied->size() >= compared);
+		BOOST_CHECK_MESSAGE(std::memcmp(real->data(), copied->data(), compared) == 0, "the bench's copy packs other bytes than frame_upload_pass");
+	}
 
 	struct variant
 	{

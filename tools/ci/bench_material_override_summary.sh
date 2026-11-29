@@ -31,11 +31,11 @@ fi
 if [[ -f "$block" ]]; then
 	jq -r '
 		def r: . * 1000 | round / 1000;
-		"#### Object block: 80 against 144 bytes",
+		"#### Object block: 80 against 144 bytes, CPU pack+copy",
 		"",
-		"\(.objects) objects, uniform offset alignment \(.uniform_offset_alignment); the upload of the per-draw data in ms.",
+		"\(.objects) objects, uniform offset alignment \(.uniform_offset_alignment); CPU pack+copy of the per-draw data (packing, staging copy, update_buffer on the null backend) in ms.",
 		"",
-		"| upload | element | stride | mean | p50 | p95 | max |",
+		"| CPU pack+copy | element | stride | mean | p50 | p95 | max |",
 		"|---|---:|---:|---:|---:|---:|---:|",
 		(.variants[] | "| \(.name) | \(.element_bytes) | \(.stride_bytes) | \(.upload_ms.mean | r) | \(.upload_ms.p50 | r) | \(.upload_ms.p95 | r) | \(.upload_ms.max | r) |")
 	' "$block"

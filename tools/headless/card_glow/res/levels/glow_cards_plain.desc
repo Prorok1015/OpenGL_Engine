@@ -45,13 +45,21 @@
                             3.0,
                             3.0,
                             3.0
+                        ],
+                        "rotation": [
+                            90.0,
+                            0.0,
+                            0.0
                         ]
                     },
                     "components": {
                         "mesh": {
                             "__type": "mesh_node_desc",
                             "__version": 1,
-                            "geometry": "res://card_quad.desc",
+                            "geometry": {
+                                "guid": "ae286fd4-2800-4b75-87d8-7c95402635e4",
+                                "path": "res://shapes/plane.geom.desc"
+                            },
                             "vx_begin": 0,
                             "vx_end": 4,
                             "ind_begin": 0,
@@ -76,13 +84,21 @@
                             3.0,
                             3.0,
                             3.0
+                        ],
+                        "rotation": [
+                            90.0,
+                            0.0,
+                            0.0
                         ]
                     },
                     "components": {
                         "mesh": {
                             "__type": "mesh_node_desc",
                             "__version": 1,
-                            "geometry": "res://card_quad.desc",
+                            "geometry": {
+                                "guid": "ae286fd4-2800-4b75-87d8-7c95402635e4",
+                                "path": "res://shapes/plane.geom.desc"
+                            },
                             "vx_begin": 0,
                             "vx_end": 4,
                             "ind_begin": 0,
