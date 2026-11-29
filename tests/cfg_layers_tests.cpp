@@ -248,4 +248,23 @@ BOOST_AUTO_TEST_CASE(AConfigFileReadAgain_ReplacesTheProjectLayer_AndATouchedVal
 	BOOST_TEST(cfg::layer_value(cfg::value_layer::project, "game/keep").has_value());
 }
 
+BOOST_AUTO_TEST_CASE(AProjectValueSetByCode_IsNotTheFilesToClear)
+{
+	test_util::temp_dir dir{ "cfg_layers_set_project" };
+	const auto file = dir.write("config.yaml", "game:\n  other: 1\n");
+	cfg::variable<int> set_by_code{ "game/by_code", 1 };
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::project, "game/by_code", "5"));
+	BOOST_TEST(cfg::load_config_file(file));
+	BOOST_TEST(*set_by_code == 5);
+}
+
+BOOST_AUTO_TEST_CASE(TheSameTextFromAnotherLayer_DoesNotTouchAValueTheCodeSet)
+{
+	cfg::variable<int> v{ "game/same_text", 1 };
+	BOOST_TEST(cfg::load_config_text("game:\n  same_text: 2\n", std::filesystem::path{ "somewhere" }));
+	*v = 42;
+	cfg::set_variable("game/same_text", "2");
+	BOOST_TEST(*v == 42);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

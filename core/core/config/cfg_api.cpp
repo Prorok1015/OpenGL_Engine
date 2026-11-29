@@ -57,6 +57,8 @@ namespace cfg {
 		};
 		struct layered_name {
 			std::optional<layer_entry> project, user, cli;
+			// The project value was read from a config file (not set through set_layer_value): a file read again owns it.
+			bool project_from_file = false;
 
 			// What wins today: the highest layer that holds a value.
 			const std::optional<layer_entry>& effective() const { return cli ? cli : user ? user : project; }
@@ -102,18 +104,23 @@ namespace cfg {
 			if (a.has_value() != b.has_value()) {
 				return false;
 			}
-			return !a || (a->text == b->text && a->location == b->location && a->list == b->list);
+			// Not the location: the same text from another layer wins the same way (a path relative to another folder is the
+			// one case this misses, and only when two layers write the same relative path).
+			return !a || (a->text == b->text && a->list == b->list);
 		}
 
 		// The variables are touched only when what wins for the name changes: a layer hidden under a higher one, or the same
 		// value written again, leaves a value the code set alone.
-		void record(cfg::value_layer layer, const std::string& name, layer_entry entry)
+		void record(cfg::value_layer layer, const std::string& name, layer_entry entry, bool from_file = false)
 		{
 			require_main_thread();
 			if (layer == cfg::value_layer::project) {
 				stale_project.erase(name);
 			}
 			layered_name& named = layers[name];
+			if (layer == cfg::value_layer::project) {
+				named.project_from_file = from_file;
+			}
 			const std::optional<layer_entry> before = named.effective();
 			named.at(layer) = std::move(entry);
 			if (!same(before, named.effective())) {
@@ -149,7 +156,7 @@ namespace cfg {
 
 		void require_main_thread() const
 		{
-			ASSERT_MSG(std::this_thread::get_id() == main_thread, "the layers of the configuration are for the main thread only");
+			ASSERT_MSG(!main_thread || std::this_thread::get_id() == *main_thread, "the layers of the configuration are for the main thread only");
 		}
 
 		// The project layer is what the config files hold: a file read again replaces it whole. The names it held are marked,
@@ -160,7 +167,7 @@ namespace cfg {
 			require_main_thread();
 			stale_project.clear();
 			for (const auto& [name, named] : layers) {
-				if (named.project) {
+				if (named.project && named.project_from_file) {
 					stale_project.insert(name);
 				}
 			}
@@ -177,7 +184,9 @@ namespace cfg {
 			}
 		}
 
-		const std::thread::id main_thread = std::this_thread::get_id();
+		// Set by the host (initialize_configs, bind_main_thread): the first use of the manager may be a static initializer or a
+		// library load on any thread, so it is not taken from there. Not set: nothing is checked.
+		std::optional<std::thread::id> main_thread;
 		// While a layer is applied again, a text a variable does not take is warned about once, not at every application.
 		bool replaying = false;
 		std::unordered_set<std::string> warned;
@@ -266,7 +275,7 @@ void load_map(const std::filesystem::path& config_location, const std::string& p
 			std::string val_str = value.as<std::string>();
 			auto& mgr = cfg::config_manager::instance();
 			if (cfg::config_manager::keeps_layers(current)) {
-				mgr.record(cfg::value_layer::project, current, { val_str, config_location, std::nullopt });
+				mgr.record(cfg::value_layer::project, current, { val_str, config_location, std::nullopt }, true);
 			} else if (mgr.registered_variables.contains(current)) {
 				mgr.update_variable(current, config_location, val_str);
 			} else {
@@ -294,7 +303,7 @@ void load_map(const std::filesystem::path& config_location, const std::string& p
 			if (const std::string problem = read_flat_list(value, values); !problem.empty()) {
 				cfg::warn_wrong_kind(current, problem);
 			} else if (cfg::config_manager::keeps_layers(current)) {
-				cfg::config_manager::instance().record(cfg::value_layer::project, current, { {}, config_location, values });
+				cfg::config_manager::instance().record(cfg::value_layer::project, current, { {}, config_location, values }, true);
 			} else if (cfg::config_manager::instance().registered_variables.contains(current)) {
 				cfg::config_manager::instance().update_list(current, values);
 			}
@@ -347,8 +356,14 @@ void load_config_file_with_extends(const std::filesystem::path& file_path, std::
 }
 }
 
+void cfg::bind_main_thread()
+{
+	cfg::config_manager::instance().main_thread = std::this_thread::get_id();
+}
+
 void cfg::initialize_configs(std::filesystem::path init_file)
 {
+	bind_main_thread();
 	if (is_initialized) {
 		return;
 	}
@@ -441,6 +456,7 @@ bool cfg::initialize_configs(int argc, char* argv[])
 
 bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path& default_config)
 {
+	bind_main_thread();
 	po::options_description desc("Allowed options");
 	desc.add_options()
 		("help,h", "call list of variables")

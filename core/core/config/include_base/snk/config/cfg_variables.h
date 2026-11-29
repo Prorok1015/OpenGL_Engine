@@ -17,6 +17,10 @@
 
 namespace cfg {
 
+	// The thread the layers of the configuration (value_layer below) are for: the caller's. The initialize_configs functions
+	// do it, so the host's main thread is the one.
+	SNK_API void bind_main_thread();
+
 	SNK_API void initialize_configs(std::filesystem::path init_file);
 	SNK_API bool initialize_configs(int argc, char* args[]);
 	// As above, but without --config it loads `default_config` when that file exists (#160). Throws when the file
