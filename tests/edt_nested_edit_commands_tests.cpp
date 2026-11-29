@@ -158,7 +158,7 @@ BOOST_AUTO_TEST_CASE(AnInstance_IsLinkedToItsParentAtItsAnchor_AndTheChainReadsF
 	BOOST_REQUIRE(opened.ok);
 	const auto& link = opened.value.at("link").as_object();
 	BOOST_TEST(link.at("kind").as_string() == "instance");
-	BOOST_TEST(link.at("parent").as_int64() == static_cast<std::int64_t>(level()));
+	BOOST_TEST(link.at("parent").to_number<std::int64_t>() == static_cast<std::int64_t>(level()));
 	BOOST_TEST(link.at("anchor").as_string() == "node:3/material");
 
 	const cmd::result same = call("editor.open",
@@ -167,11 +167,11 @@ BOOST_AUTO_TEST_CASE(AnInstance_IsLinkedToItsParentAtItsAnchor_AndTheChainReadsF
 	BOOST_TEST(!same.value.at("opened").as_bool());
 	BOOST_TEST(same.value.at("document") == opened.value.at("document"));
 
-	const cmd::result chain = call("editor.chain", "{\"document\":" + std::to_string(opened.value.at("document").as_int64()) + "}");
+	const cmd::result chain = call("editor.chain", "{\"document\":" + std::to_string(opened.value.at("document").to_number<std::int64_t>()) + "}");
 	BOOST_REQUIRE(chain.ok);
 	const auto& links = chain.value.at("links").as_array();
 	BOOST_REQUIRE(links.size() == 2);
-	BOOST_TEST(links[0].at("document").as_int64() == static_cast<std::int64_t>(level()));
+	BOOST_TEST(links[0].at("document").to_number<std::int64_t>() == static_cast<std::int64_t>(level()));
 	BOOST_TEST(links[1].at("link").at("kind").as_string() == "instance");
 	BOOST_TEST(call("editor.chain", "{}").ok);
 	BOOST_TEST(call("editor.chain", R"({"document":99999})").code == cmd::codes::not_found);
@@ -233,7 +233,7 @@ BOOST_AUTO_TEST_CASE(OpeningAFile_DoesNotChangeTheActiveDocument)
 	const cmd::result opened = call("editor.open", R"({"source":"res://m.mat.desc"})");
 	BOOST_REQUIRE(opened.ok);
 	BOOST_TEST(documents.active()->id() == active_before);
-	BOOST_TEST(opened.value.at("document").as_int64() != static_cast<std::int64_t>(active_before));
+	BOOST_TEST(opened.value.at("document").to_number<std::int64_t>() != static_cast<std::int64_t>(active_before));
 
 	const cmd::result instance = call("editor.open",
 		R"({"source":"res://n.mat.desc","context":{"kind":"instance","parent":)" + std::to_string(level()) + R"(,"anchor":"a"}})");
@@ -300,7 +300,7 @@ BOOST_AUTO_TEST_CASE(TheChainHasAsManyLinksAsThereAreLevels_RootFirst)
 	BOOST_REQUIRE(links.size() == 4);
 	const std::vector<edt::document_id> expected{ level(), a, b, c };
 	for (std::size_t i = 0; i < links.size(); ++i) {
-		BOOST_TEST(links[i].at("document").as_int64() == static_cast<std::int64_t>(expected[i]));
+		BOOST_TEST(links[i].at("document").to_number<std::int64_t>() == static_cast<std::int64_t>(expected[i]));
 	}
 	BOOST_TEST(links[3].at("link").at("anchor").as_string() == "c");
 }
