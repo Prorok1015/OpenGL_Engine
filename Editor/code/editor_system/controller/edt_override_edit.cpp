@@ -674,14 +674,20 @@ void edt::override_edit::write_component(
 	for (scn::override_record& record : whole) owner.overrides.push_back(std::move(record));
 }
 
-void edt::override_edit::set_whole_value(prefab_node& owner, std::span<const uint64_t> target, const std::string& component, const std::string& pointer,
-	json::value value, int version)
+void edt::override_edit::remove_whole_value(prefab_node& owner, std::span<const uint64_t> target, const std::string& component, const std::string& pointer)
 {
-	ASSERT_MSG(!pointer.empty() && pointer.front() == '/', "set_whole_value: the pointer of a field starts with '/' (an empty one is the whole component: write_component)");
+	ASSERT_MSG(!pointer.empty() && pointer.front() == '/', "remove_whole_value: the pointer of a field starts with '/'");
 	const std::string below = pointer + "/";
 	std::erase_if(owner.overrides, [&] (const scn::override_record& r) {
 		return same_target(r, target, component) && !r.path.empty() && (r.path == pointer || r.path.starts_with(below));
 	});
+}
+
+void edt::override_edit::set_whole_value(prefab_node& owner, std::span<const uint64_t> target, const std::string& component, const std::string& pointer,
+	json::value value, int version)
+{
+	ASSERT_MSG(!pointer.empty() && pointer.front() == '/', "set_whole_value: the pointer of a field starts with '/' (an empty one is the whole component: write_component)");
+	remove_whole_value(owner, target, component, pointer);
 	scn::override_record record;
 	record.target.assign(target.begin(), target.end());
 	record.component = component;
