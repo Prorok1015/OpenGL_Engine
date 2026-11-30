@@ -4,12 +4,16 @@
 #include <snk/resource/res_diagnostics.h>
 #include "edt_desc_problems.h"
 #include <snk/editor/edt_document.h>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
+
+namespace res { class resource_system; }
 
 namespace edt
 {
@@ -32,6 +36,8 @@ namespace edt
 		std::map<std::string, desc_target> targets;
 		// How many different embedded values the records hold.
 		std::size_t distinct = 0;
+		// The files the values name as `__parent` and the chains above them (also those that could not be read): a change of one is a reason to scan again.
+		std::set<std::string> parents;
 	};
 
 	// The records `/material` that hold an embedded desc, EPIC-82 c: a row (severity error, kind `reference`) for each record whose `__parent`
@@ -58,17 +64,25 @@ namespace edt
 		};
 
 		explicit instance_material_problem_source(ports ports) : m_ports(std::move(ports)) {}
+		~instance_material_problem_source();
+		instance_material_problem_source(const instance_material_problem_source&) = delete;
+		instance_material_problem_source& operator=(const instance_material_problem_source&) = delete;
 		void tick();
 
 	private:
 		void scan_level();
 		void scan_prefabs();
 		void publish(const std::string& scope, instance_material_scan scan);
+		void keep_watching(const std::set<std::string>& wanted);
 
 		ports m_ports;
 		std::uint64_t m_level_generation = 0;
 		res::tag m_level_tag;
 		std::map<document_id, std::uint64_t> m_prefab_generations;
 		std::map<document_id, std::string> m_prefab_scopes;
+		// The files a scanned value has as parents, watched so that a parent deleted or broken on disk is seen without a change of the level.
+		res::resource_system* m_watching = nullptr;
+		std::set<std::string> m_watched;
+		std::atomic<bool> m_files_changed = false;
 	};
 }

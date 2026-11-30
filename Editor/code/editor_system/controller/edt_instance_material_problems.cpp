@@ -6,8 +6,10 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/editor/edt_problem_list.h>
+#include <snk/resource/res_system.h>
 #include <boost/json.hpp>
 #include <format>
+#include <set>
 #include <unordered_map>
 
 namespace {
@@ -36,13 +38,19 @@ namespace {
 		return text;
 	}
 
-	std::string chain_problem_of(edt::editor_services& services, const boost::json::object& value)
+	std::string chain_problem_of(edt::editor_services& services, const boost::json::object& value, std::set<std::string>& parents)
 	{
+		if (const boost::json::value* parent = value.if_contains("__parent"); parent && parent->is_string()) {
+			parents.emplace(parent->as_string());
+		}
 		edt::data_document probe(services, {});
 		edt::data_document::embedded_value from;
 		from.value = value;
 		from.label = "instance material";
 		probe.open_embedded(std::move(from));
+		for (const res::tag& parent : probe.parents()) {
+			parents.emplace(parent.view());
+		}
 		return probe.chain_problem();
 	}
 
@@ -55,7 +63,7 @@ namespace {
 			const std::string text = boost::json::serialize(record.value);
 			const auto known = state.problems.find(text);
 			const std::string& problem = known != state.problems.end() ? known->second
-				: state.problems.emplace(text, chain_problem_of(state.services, record.value.as_object())).first->second;
+				: state.problems.emplace(text, chain_problem_of(state.services, record.value.as_object(), state.out.parents)).first->second;
 			if (problem.empty()) {
 				continue;
 			}
@@ -119,6 +127,7 @@ edt::instance_material_scan edt::scan_instance_materials(editor_services& servic
 
 void edt::instance_material_problem_source::publish(const std::string& scope, instance_material_scan scan)
 {
+	keep_watching(scan.parents);
 	const std::map<std::string, desc_target> targets = std::move(scan.targets);
 	m_ports.publisher.report(m_ports.problems, scope, scan.rows, {}, {}, [&targets](const res::diagnostic& item) {
 		if (const auto found = targets.find(item.json_path); found != targets.end()) {
@@ -177,8 +186,39 @@ void edt::instance_material_problem_source::scan_prefabs()
 	}
 }
 
+edt::instance_material_problem_source::~instance_material_problem_source()
+{
+	if (m_watching) {
+		for (const std::string& tag : m_watched) {
+			m_watching->unwatch(res::tag{ tag }, this);
+		}
+	}
+}
+
+void edt::instance_material_problem_source::keep_watching(const std::set<std::string>& wanted)
+{
+	res::resource_system* resources = m_ports.services.writable_resources();
+	if (m_watching != resources) {
+		m_watched.clear();
+		m_watching = resources;
+	}
+	if (!m_watching) {
+		return;
+	}
+	for (const std::string& tag : wanted) {
+		if (m_watched.insert(tag).second) {
+			m_watching->watch(res::tag{ tag }, this, [this](const res::tag&) { m_files_changed = true; });
+		}
+	}
+}
+
 void edt::instance_material_problem_source::tick()
 {
+	if (m_files_changed) {
+		m_files_changed = false;
+		m_level_generation = 0;
+		m_prefab_generations.clear();
+	}
 	scan_level();
 	scan_prefabs();
 }

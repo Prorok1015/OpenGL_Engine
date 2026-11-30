@@ -105,6 +105,27 @@ BOOST_AUTO_TEST_CASE(TheRows_FollowTheLevelsGeneration_AndGoWhenTheRecordIsFixed
 	BOOST_TEST(rows().empty());
 }
 
+BOOST_AUTO_TEST_CASE(AParentDeletedOnDisk_GivesTheRowAtOnce_AndItsReturnTakesItAway_WithoutAChangeOfTheLevel)
+{
+	add_instance(0, value(BASE_MATERIAL, 1));
+	scene.commit("Add instance");
+	source->tick();
+	BOOST_REQUIRE(rows().empty());
+	const res::tag parent{ std::string(BASE_MATERIAL) };
+
+	std::filesystem::remove(base_folder() / "a.mat.desc");
+	rs->signal_changed(parent);
+	pump();
+	source->tick();
+	BOOST_TEST(rows().size() == 1u);
+
+	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	rs->signal_changed(parent);
+	pump();
+	source->tick();
+	BOOST_TEST(rows().empty());
+}
+
 BOOST_AUTO_TEST_CASE(MoreDifferentValuesThanTheLimit_GiveOneWarning_AndNoLimitGivesNone)
 {
 	for (std::size_t i = 0; i < 5; ++i) add_instance(i, value(BASE_MATERIAL, i + 1));
