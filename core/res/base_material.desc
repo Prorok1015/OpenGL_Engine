@@ -1,6 +1,6 @@
 {
     "__type" : "material_desc",
-    "__version" : 2,
+    "__version" : 3,
     "__guid" : "f90d3c03-865c-4193-aa09-cb2f98315634",
     "defines" : [],
     "samplers" : [],
