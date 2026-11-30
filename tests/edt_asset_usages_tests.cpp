@@ -545,4 +545,19 @@ BOOST_AUTO_TEST_CASE(TheTagsOfATimelineTrack_AreFieldUsages_ThatARenameRewrites)
 	BOOST_TEST(tags[1].as_string() == "res://env/clouds.desc");
 }
 
+BOOST_AUTO_TEST_CASE(Acceptance_AMaterialNamedOnlyAsTheParentOfAnInstanceRecord_HasThatLevelAsAUser)
+{
+	write("levels/instance.desc", R"({
+		"__type": "level_desc",
+		"children": [ { "overrides": [ { "target": [], "component": "mesh_node_desc", "path": "/material",
+			"value": { "__type": "material_desc", "__parent": "res://sky.desc", "queue": "transparent" } } ] } ]
+	})");
+	open();
+	const edt::usage_report report = sky_usages();
+	const edt::asset_usage* record = at(report, "res://levels/instance.desc", "/children/0/overrides/0/value/__parent");
+	BOOST_REQUIRE_MESSAGE(record, "the level's only reference to the material is inside a record");
+	BOOST_TEST((record->kind == edt::usage_kind::parent));
+	BOOST_TEST(!record->by_guid);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
