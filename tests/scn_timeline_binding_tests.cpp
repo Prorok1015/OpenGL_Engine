@@ -1320,8 +1320,8 @@ BOOST_AUTO_TEST_CASE(AnObjectsOwnEmissive_GoesOverItsMaterials_AndBlendsFromIt)
 	BOOST_TEST(halfway.x == 0.5f, boost::test_tools::tolerance(1e-5f));
 	BOOST_TEST(halfway.y == 0.5f, boost::test_tools::tolerance(1e-5f));
 	// The material keeps its red.
-	BOOST_TEST(drawn.mlt_desc.get()->emissive.x == 1.0f);
-	BOOST_TEST(drawn.mlt_desc.get()->emissive.y == 0.0f);
+	BOOST_TEST(drawn.mlt_desc.get()->uniform_floats("emissive")->at(0) == 1.0f);
+	BOOST_TEST(drawn.mlt_desc.get()->uniform_floats("emissive")->at(1) == 0.0f);
 }
 
 namespace
@@ -1375,7 +1375,7 @@ BOOST_AUTO_TEST_CASE(AnInstanceMaterial_IsWhereTheObjectsOwnValueStarts_ItsValue
 	auto& drawn = reg.emplace<scn::material_desc_component>(root);
 	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("instance.mat.desc"));
 	BOOST_REQUIRE(drawn.mlt_desc.get());
-	BOOST_REQUIRE(drawn.mlt_desc.get()->emissive.z == 1.0f);
+	BOOST_REQUIRE(drawn.mlt_desc.get()->uniform_floats("emissive")->at(2) == 1.0f);
 	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
 	emissive.values = { 0.0f, 1.0f, 0.0f, 1.0f };
 	scn::timeline_bind_context ctx;
@@ -1387,7 +1387,7 @@ BOOST_AUTO_TEST_CASE(AnInstanceMaterial_IsWhereTheObjectsOwnValueStarts_ItsValue
 	BOOST_TEST(own.x == 0.0f);
 	scn::apply_timeline(*bound, ctx, 0.0f);
 	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].y == 1.0f);
-	BOOST_TEST(drawn.mlt_desc.get()->emissive.z == 1.0f);
+	BOOST_TEST(drawn.mlt_desc.get()->uniform_floats("emissive")->at(2) == 1.0f);
 }
 
 BOOST_AUTO_TEST_CASE(AParameterTheMaterialDoesNotDrawWith_IsAWarning_AndTheTrackStaysOn)

@@ -92,6 +92,9 @@ namespace edt {
 		std::function<std::vector<std::filesystem::path>()> resource_layers;
 		// The folder an import writes into (the top layer of the project that is open now).
 		std::function<std::filesystem::path()> resources_path;
+		// Called on the main thread as the job starts (#1436): who holds a guid, for the prefab's `.resource` a lower
+		// layer has. Null: not checked.
+		std::function<paths_of_guid_fn()> guid_paths;
 		// Why no import may start now (Play, the dialog import is running); null or nullopt: it may.
 		std::function<std::optional<std::string>()> blocker;
 		// What the decoder's OS sandbox is as far as the editor knows before a run (#1076); null: nothing is known, the

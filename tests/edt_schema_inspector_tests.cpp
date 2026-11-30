@@ -692,26 +692,21 @@ BOOST_AUTO_TEST_CASE(MaterialInspectorFieldsComeFromTheSchema)
 	const desc::type_schema* schema = descs->find_schema(scn::material_desc::__type);
 	BOOST_REQUIRE(schema);
 
-	BOOST_CHECK(spec_of(*schema, "albedo").kind == ui::widget::color);
-	BOOST_CHECK(spec_of(*schema, "emissive").kind == ui::widget::color);
 	BOOST_CHECK(spec_of(*schema, "queue").kind == ui::widget::combo);
 	BOOST_CHECK(spec_of(*schema, "render_mode").kind == ui::widget::combo);
 	BOOST_CHECK(spec_of(*schema, "shader").kind == ui::widget::asset);	// a desc reference (#1200)
 	BOOST_CHECK(spec_of(*schema, "defines").kind == ui::widget::list);
 	BOOST_CHECK(spec_of(*schema, "samplers_textures").kind == ui::widget::json);
+	// #1461: the values by name are one keyed custom field: a row per name, an editor by the count of numbers (the same
+	// widget in the inspector and the material window); the labels by the shader's declaration are not the schema's
+	BOOST_CHECK(spec_of(*schema, "uniforms").kind == ui::widget::named);
+	BOOST_CHECK(schema->find_field("/uniforms/shininess") == nullptr);
+	BOOST_CHECK(schema->find_field("/uniforms/albedo") == nullptr);
 
-	// shininess is an ordinary number field now that it is saved: bounded by the range of the header
-	const ui::widget_spec shininess = spec_of(*schema, "shininess");
-	BOOST_CHECK(shininess.kind == ui::widget::real);
-	BOOST_CHECK(shininess.bounded);
-	BOOST_TEST(shininess.min == 0.0);
-	BOOST_TEST(shininess.max == 1000.0);
-
-	// what the inspector shows for a material without data is what the desc holds
+	// what the inspector shows for a material without data is what the desc holds: no uniforms
 	const json::value shown = ui::compose(*schema, descs->schemas(), {});
-	BOOST_TEST(number_at(shown, "/uniforms/shininess") == 32.0);
-	BOOST_TEST(number_at(shown, "/uniforms/albedo/0") == 1.0);
-	BOOST_TEST(number_at(shown, "/uniforms/emissive/3") == 0.0);
+	BOOST_CHECK(desc::json_pointer_get(shown, "/uniforms/shininess") == nullptr);
+	BOOST_CHECK(desc::json_pointer_get(shown, "/uniforms/albedo") == nullptr);
 	BOOST_REQUIRE(desc::json_pointer_get(shown, "/queue"));
 	BOOST_TEST(desc::json_pointer_get(shown, "/queue")->as_string() == "opaque");
 	BOOST_REQUIRE(desc::json_pointer_get(shown, "/render_mode"));
@@ -719,12 +714,59 @@ BOOST_AUTO_TEST_CASE(MaterialInspectorFieldsComeFromTheSchema)
 
 	imgui_ctx imgui;
 	json::value value = shown;
+	BOOST_REQUIRE(desc::json_pointer_set(value, "/uniforms", json::parse(R"({"shininess":32,"albedo":[1,1,1,1],"ambient":[0,1,0,1]})")));
 	const drawn_list drawn = draw_twice(imgui, *schema, descs->schemas(), value);
-	BOOST_CHECK(widget_at(drawn, "/uniforms/shininess") == ui::widget::real);
-	BOOST_CHECK(widget_at(drawn, "/uniforms/albedo") == ui::widget::color);
+	BOOST_CHECK(widget_at(drawn, "/uniforms") == ui::widget::named);	// the field's own widget draws each name
+	BOOST_CHECK(!was_drawn(drawn, "/uniforms/shininess"));
+	BOOST_CHECK(!was_drawn(drawn, "/uniforms/albedo"));
 	BOOST_CHECK(widget_at(drawn, "/queue") == ui::widget::combo);
 	BOOST_CHECK(widget_at(drawn, "/shader") == ui::widget::asset);
-	BOOST_CHECK(!was_drawn(drawn, "/uniforms/ambient")); // not a field of the file, so not of the inspector
+	BOOST_CHECK(!was_drawn(drawn, "/uniforms/ambient"));
+}
+
+// #1461 review: an instance edits one value by name. Dragging albedo writes one record at /uniforms/albedo, so the
+// instance keeps following its parent's other values; a value set back to the parent's, an integer as its double
+// included, is inherited again and leaves no record.
+BOOST_AUTO_TEST_CASE(ApplyEdit_AMaterialValueIsOneRecordByName)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::material_desc::__type);
+	BOOST_REQUIRE(schema);
+	const auto& registry = descs->schemas();
+	const json::object parent = parse(R"({ "uniforms": { "albedo": [1, 1, 1, 1], "shininess": 8, "emissive": [0, 0, 0, 1] } })");
+	json::object overrides;
+	const json::value base = ui::compose(*schema, registry, { &parent }, false);
+
+	json::value before = ui::compose(*schema, registry, { &parent, &overrides });
+	json::value after = before;
+	desc::json_pointer_set(after, "/uniforms/albedo", json::parse("[0.5, 1.0, 1.0, 1.0]"));
+	BOOST_CHECK_EQUAL(ui::apply_edit(overrides, *schema, registry, base, before, after), 1u);
+	BOOST_REQUIRE(overrides.if_contains("uniforms"));
+	const json::object& own = overrides.at("uniforms").as_object();
+	BOOST_CHECK_EQUAL(own.size(), 1u);
+	BOOST_REQUIRE(own.if_contains("albedo"));
+	BOOST_TEST(own.at("albedo").as_array().at(0).to_number<double>() == 0.5);
+	BOOST_CHECK_EQUAL(overrides.size(), 1u);
+
+	// the editor writes doubles: 8.0 over the parent's integer 8 is no change
+	before = ui::compose(*schema, registry, { &parent, &overrides });
+	after = before;
+	desc::json_pointer_set(after, "/uniforms/shininess", json::value(8.0));
+	BOOST_CHECK_EQUAL(ui::apply_edit(overrides, *schema, registry, base, before, after), 0u);
+	BOOST_CHECK(!overrides.at("uniforms").as_object().contains("shininess"));
+
+	// albedo back to the parent's (as doubles) is inherited again
+	before = ui::compose(*schema, registry, { &parent, &overrides });
+	after = before;
+	desc::json_pointer_set(after, "/uniforms/albedo", json::parse("[1.0, 1.0, 1.0, 1.0]"));
+	ui::apply_edit(overrides, *schema, registry, base, before, after);
+	BOOST_CHECK(overrides.empty());
+}
+
+// What a value widget writes for a float: its shortest text, so a dragged 0.1 is saved 0.1, not 0.10000000149011612.
+BOOST_AUTO_TEST_CASE(FloatJson_IsTheShortestTextOfTheFloat)
+{
+	BOOST_TEST(ui::float_json(0.1f).as_double() == 0.1);
+	BOOST_TEST(ui::float_json(0.5f).as_double() == 0.5);
 }
 
 // ---------------------------------------------------------------- the skybox (#131-d)
@@ -1063,6 +1105,21 @@ BOOST_AUTO_TEST_CASE(TheMarksMenu_Reset_TakesTheRecordOutOfTheOwnData)
 	driver.frames(2);
 	driver.click("/weights/a#reset");
 	BOOST_CHECK(driver.overrides == parse(R"({ "extra": 1.5 })"));
+}
+
+// #1461 review: a value the document takes away (its own null) has a Reset that brings the parent's back; a null of the
+// parent's file has none: it is the parent's to undo.
+BOOST_AUTO_TEST_CASE(ANamedValueTakenAwayHere_HasAReset_OneTakenAwayByTheParentHasNot)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::material_desc::__type);
+	BOOST_REQUIRE(schema);
+	mark_driver driver(*schema, descs->schemas(), parse(R"({ "uniforms": { "albedo": [1, 1, 1, 1], "glow": null } })"),
+		parse(R"({ "uniforms": { "albedo": null } })"));
+	driver.frames(3);
+	BOOST_REQUIRE(driver.targets.contains("/uniforms/albedo#reset"));
+	BOOST_CHECK(!driver.targets.contains("/uniforms/glow#reset"));
+	driver.click("/uniforms/albedo#reset");
+	BOOST_CHECK(driver.overrides.empty());
 }
 
 BOOST_AUTO_TEST_CASE(TheMarksMenu_Unset_WritesANullOverAnInheritedValue)

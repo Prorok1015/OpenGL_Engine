@@ -4,8 +4,14 @@
 #include <snk/resource/res_diagnostics.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
+#include <system_error>
 #include <format>
+#include <optional>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -63,6 +69,308 @@ namespace
 		}
 	}
 
+	struct parameter_type_name
+	{
+		std::string_view word;
+		rnd::param_type type;
+		bool color;
+	};
+
+	constexpr std::array<parameter_type_name, 5> parameter_types{ {
+		{ "float", rnd::param_type::f32, false },
+		{ "vec2", rnd::param_type::vec2, false },
+		{ "vec3", rnd::param_type::vec3, false },
+		{ "vec4", rnd::param_type::vec4, false },
+		{ "color", rnd::param_type::vec4, true },
+	} };
+
+	std::size_t component_count(rnd::param_type type)
+	{
+		return rnd::param_size(type) / sizeof(float);
+	}
+
+	std::string_view type_word(const rnd::shader_parameter& parameter)
+	{
+		if (parameter.color) {
+			return "color";
+		}
+		return rnd::param_type_name(parameter.type);
+	}
+
+	// GLSL's rules for a name of our own: letters, digits and '_', not a digit first, no "gl_" prefix and no "__".
+	bool is_glsl_identifier(std::string_view name)
+	{
+		if (name.empty() || std::isdigit(static_cast<unsigned char>(name.front()))) {
+			return false;
+		}
+		const bool plain = std::ranges::all_of(name, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+		return plain && !name.starts_with("gl_") && name.find("__") == std::string_view::npos;
+	}
+
+	// GLSL 4.50's keywords and reserved words, without the families is_glsl_type_family covers.
+	constexpr std::string_view glsl_words[] = {
+		"active", "asm", "atomic_uint", "attribute", "bool", "break", "buffer", "case", "cast", "centroid", "class", "coherent",
+		"common", "const", "continue", "default", "discard", "do", "double", "else", "enum", "extern", "external", "false",
+		"filter", "fixed", "flat", "float", "for", "goto", "half", "highp", "if", "in", "inline", "inout", "input", "int",
+		"interface", "invariant", "layout", "long", "lowp", "mediump", "namespace", "noinline", "noperspective", "out",
+		"output", "partition", "patch", "precise", "precision", "public", "readonly", "resource", "restrict", "return",
+		"sample", "shared", "short", "sizeof", "smooth", "static", "struct", "subroutine", "superp", "switch", "template",
+		"this", "true", "typedef", "uint", "uniform", "union", "unsigned", "using", "varying", "void", "volatile", "while",
+		"writeonly",
+	};
+
+	// GLSL 4.50's built-in functions, without the image* family.
+	constexpr std::string_view glsl_functions[] = {
+		"abs", "acos", "acosh", "all", "any", "asin", "asinh", "atan", "atanh", "atomicAdd", "atomicAnd", "atomicCompSwap",
+		"atomicCounter", "atomicCounterDecrement", "atomicCounterIncrement", "atomicExchange", "atomicMax", "atomicMin",
+		"atomicOr", "atomicXor", "barrier", "bitCount", "bitfieldExtract", "bitfieldInsert", "bitfieldReverse", "ceil",
+		"clamp", "cos", "cosh", "cross", "dFdx", "dFdxCoarse", "dFdxFine", "dFdy", "dFdyCoarse", "dFdyFine", "degrees",
+		"determinant", "distance", "dot", "EmitStreamVertex", "EmitVertex", "EndPrimitive", "EndStreamPrimitive", "equal",
+		"exp", "exp2", "faceforward", "findLSB", "findMSB", "floatBitsToInt", "floatBitsToUint", "floor", "fma", "fract",
+		"frexp", "fwidth", "fwidthCoarse", "fwidthFine", "greaterThan", "greaterThanEqual", "groupMemoryBarrier",
+		"imulExtended", "intBitsToFloat", "interpolateAtCentroid", "interpolateAtOffset", "interpolateAtSample", "inverse",
+		"inversesqrt", "isinf", "isnan", "ldexp", "length", "lessThan", "lessThanEqual", "log", "log2", "matrixCompMult",
+		"max", "memoryBarrier", "memoryBarrierAtomicCounter", "memoryBarrierBuffer", "memoryBarrierImage",
+		"memoryBarrierShared", "min", "mix", "mod", "modf", "noise1", "noise2", "noise3", "noise4", "normalize", "not",
+		"notEqual", "outerProduct", "packDouble2x32", "packHalf2x16", "packSnorm2x16", "packSnorm4x8", "packUnorm2x16",
+		"packUnorm4x8", "pow", "radians", "reflect", "refract", "round", "roundEven", "sign", "sin", "sinh", "smoothstep",
+		"sqrt", "step", "tan", "tanh", "texelFetch", "texelFetchOffset", "texture", "textureGather", "textureGatherOffset",
+		"textureGatherOffsets", "textureGrad", "textureGradOffset", "textureLod", "textureLodOffset", "textureOffset",
+		"textureProj", "textureProjGrad", "textureProjGradOffset", "textureProjLod", "textureProjLodOffset",
+		"textureProjOffset", "textureQueryLevels", "textureQueryLod", "textureSamples", "textureSize", "transpose", "trunc",
+		"uaddCarry", "uintBitsToFloat", "umulExtended", "unpackDouble2x32", "unpackHalf2x16", "unpackSnorm2x16",
+		"unpackSnorm4x8", "unpackUnorm2x16", "unpackUnorm4x8", "usubBorrow",
+	};
+
+	// The global names of the programs a material draws with (scene.vert, scene.frag, z_prepass.*, mix_opaque_trans_scene.frag
+	// and what they include), the phong members aside: a member of MaterialParams is global too, so it would be declared
+	// twice. RndShaderDescTests checks the list against the files.
+	constexpr std::string_view engine_shader_names[] = {
+		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "BoneMatrices", "boneOffset", "bones",
+		"calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data",
+		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "fragColor", "fragWeight", "getMaterialColor",
+		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
+		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "Matrices", "matShininess", "normalTxm", "ObjectData",
+		"objParams", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
+		"specularTxm", "time", "view", "world",
+	};
+
+	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are
+	// the materials' switches.
+	constexpr std::string_view engine_define_names[] = { "ALPHA_SPLIT", "ALPHA_TEST", "LIGHTS_ENABLED", "MAX_LIGHT_COUNT", "OPAQUE" };
+
+	bool is_digit_in(char c, char low, char high)
+	{
+		return c >= low && c <= high;
+	}
+
+	// vec2..4 with a b/d/i/u/h/f prefix, mat2..4 and matNxM with a d prefix, the sampler and image types.
+	bool is_glsl_type_family(std::string_view name)
+	{
+		std::string_view rest = name;
+		if (!rest.empty() && std::string_view{ "bdiuhf" }.find(rest.front()) != std::string_view::npos && rest.substr(1).starts_with("vec")) {
+			rest.remove_prefix(1);
+		}
+		if (rest.size() == 4 && rest.starts_with("vec") && is_digit_in(rest[3], '2', '4')) {
+			return true;
+		}
+		rest = name.starts_with("dmat") ? name.substr(1) : name;
+		if (rest.starts_with("mat") && rest.size() >= 4 && is_digit_in(rest[3], '2', '4')
+			&& (rest.size() == 4 || (rest.size() == 6 && rest[4] == 'x' && is_digit_in(rest[5], '2', '4')))) {
+			return true;
+		}
+		// sampler2D, isamplerCube, imageBuffer...: the word, then a dimension, Cube or Buffer.
+		const std::string_view plain = (name.starts_with("i") || name.starts_with("u")) ? name.substr(1) : name;
+		for (const std::string_view family : { std::string_view{ "sampler" }, std::string_view{ "image" } }) {
+			if (!plain.starts_with(family)) {
+				continue;
+			}
+			const std::string_view kind = plain.substr(family.size());
+			if ((!kind.empty() && is_digit_in(kind.front(), '1', '3')) || kind.starts_with("Cube") || kind.starts_with("Buffer")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool starts_with_ignoring_case(std::string_view text, std::string_view prefix)
+	{
+		return text.size() >= prefix.size() && equal_ignoring_case(text.substr(0, prefix.size()), prefix);
+	}
+
+	// Why `name` cannot be a member of the block, or empty.
+	std::string reserved_name_reason(std::string_view name)
+	{
+		if (starts_with_ignoring_case(name, "snk_")) {
+			return std::format("'{}': names that start with snk_ are the engine's", name);
+		}
+		if (std::ranges::find(glsl_words, name) != std::end(glsl_words) || is_glsl_type_family(name)) {
+			return std::format("'{}' is a GLSL keyword", name);
+		}
+		if (std::ranges::find(glsl_functions, name) != std::end(glsl_functions)) {
+			return std::format("'{}' is a GLSL built-in function", name);
+		}
+		if (std::ranges::find(engine_shader_names, name) != std::end(engine_shader_names)) {
+			return std::format("'{}' is a name the engine's shaders already declare", name);
+		}
+		if (std::ranges::find(engine_define_names, name) != std::end(engine_define_names) || name.starts_with("USE_")) {
+			return std::format("'{}' is a macro the engine or a material defines", name);
+		}
+		return {};
+	}
+
+	// The value of a float as the file shows it: the double of its shortest text, so 0.01f is written 0.01.
+	json::value float_value(float value)
+	{
+		if (!std::isfinite(value)) {
+			return json::value(static_cast<double>(value));
+		}
+		char text[64];
+		const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
+		if (written.ec != std::errc{}) {
+			return json::value(static_cast<double>(value));
+		}
+		*written.ptr = '\0';
+		return json::value(std::strtod(text, nullptr));
+	}
+
+	// A number that is a finite float: 1e39 is none, it would be infinite in the block.
+	std::optional<float> number_of(const json::value& value)
+	{
+		if (!value.is_number()) {
+			return std::nullopt;
+		}
+		const float number = static_cast<float>(value.to_number<double>());
+		if (!std::isfinite(number)) {
+			return std::nullopt;
+		}
+		return number;
+	}
+
+	// A number for one component, an array of numbers for more.
+	std::optional<std::vector<float>> floats_of(const json::value& value)
+	{
+		if (const auto one = number_of(value)) {
+			return std::vector<float>{ *one };
+		}
+		if (!value.is_array()) {
+			return std::nullopt;
+		}
+		std::vector<float> out;
+		for (const json::value& item : value.as_array()) {
+			const auto number = number_of(item);
+			if (!number) {
+				return std::nullopt;
+			}
+			out.push_back(*number);
+		}
+		return out;
+	}
+
+	json::value floats_value(const std::vector<float>& values, bool as_array)
+	{
+		if (!as_array && values.size() == 1) {
+			return float_value(values.front());
+		}
+		json::array array;
+		array.reserve(values.size());
+		for (const float value : values) {
+			array.push_back(float_value(value));
+		}
+		return json::value(std::move(array));
+	}
+
+	constexpr std::string_view parameter_keys[] = { "name", "type", "default", "range", "label" };
+
+	std::string_view text_of(const json::string& text)
+	{
+		return std::string_view(text.data(), text.size());
+	}
+
+	// One entry; `taken` holds the names of the usable entries before it. Every problem is reported; an entry that cannot be
+	// a member of the block is not usable and keeps its JSON to be written back.
+	rnd::shader_parameter read_parameter(const json::value& in, const std::string& pointer, const std::vector<std::string>& taken)
+	{
+		rnd::shader_parameter out;
+		const auto warn = [&](std::string_view where, std::string message) {
+			res::report_load_warning(res::diagnostic_kind::schema, pointer + std::string{ where }, std::move(message));
+		};
+		// Only an entry that is no member is written back as read: a usable one is written from its fields, so an edit of
+		// them (the material window, a module) is what the save keeps.
+		const auto unusable = [&](std::string_view where, std::string message) {
+			warn(where, std::move(message));
+			out.usable = false;
+			out.written = in;
+			return out;
+		};
+		if (!in.is_object()) {
+			return unusable("", "a parameter is an object: {\"name\", \"type\", \"default\"}");
+		}
+		const json::object& object = in.as_object();
+		for (const auto& entry : object) {
+			const std::string_view key(entry.key().data(), entry.key().size());
+			if (std::ranges::find(parameter_keys, key) == std::end(parameter_keys)) {
+				warn("/" + res::json_pointer_token(key), std::format("unknown key '{}' of a parameter", key));
+			}
+		}
+		const json::value* name = object.if_contains("name");
+		if (!name || !name->is_string() || !is_glsl_identifier(text_of(name->as_string()))) {
+			return unusable("/name", "the name of a parameter is a GLSL identifier: letters, digits and _, no gl_ prefix, no __");
+		}
+		out.name = std::string(text_of(name->as_string()));
+		if (const std::string reason = reserved_name_reason(out.name); !reason.empty()) {
+			return unusable("/name", reason);
+		}
+		if (std::ranges::find(taken, out.name) != taken.end()) {
+			return unusable("/name", std::format("the parameter '{}' is declared twice", out.name));
+		}
+		const json::value* type = object.if_contains("type");
+		const auto known = type && type->is_string()
+			? std::ranges::find(parameter_types, text_of(type->as_string()), &parameter_type_name::word)
+			: parameter_types.end();
+		if (known == parameter_types.end()) {
+			return unusable("/type", std::format("the type of '{}' is float, vec2, vec3, vec4 or color", out.name));
+		}
+		out.type = known->type;
+		out.color = known->color;
+		// phong_model_lib.frag reads these names with their phong types, also in the z prepass of any material.
+		const auto phong = std::ranges::find(rnd::phong_params, std::string_view{ out.name }, &rnd::param_decl::name);
+		if (phong != std::end(rnd::phong_params) && phong->type != out.type) {
+			return unusable("/type", std::format("'{}' is a {} in the engine's phong library", out.name, rnd::param_type_name(phong->type)));
+		}
+		const std::size_t components = component_count(out.type);
+		if (const json::value* value = object.if_contains("default")) {
+			const auto floats = floats_of(*value);
+			if (!floats || floats->size() != components) {
+				return unusable("/default", std::format("the default of '{}' is {} finite number{}", out.name, components, components == 1 ? "" : "s"));
+			}
+			out.default_value = *floats;
+		} else {
+			out.default_value.assign(components, 0.0f);
+		}
+		if (const json::value* range = object.if_contains("range")) {
+			const auto floats = floats_of(*range);
+			const bool shape = floats && range->is_array() && (floats->size() == 2 || floats->size() == 3);
+			if (!shape || (*floats)[0] > (*floats)[1] || (floats->size() == 3 && (*floats)[2] <= 0.0f)) {
+				warn("/range", std::format("the range of '{}' is [min, max] or [min, max, step] of finite numbers, min not above max, step above 0", out.name));
+			} else {
+				out.range = *floats;
+				const auto outside = std::ranges::any_of(out.default_value, [&](float v) { return v < out.range[0] || v > out.range[1]; });
+				if (outside) {
+					warn("/default", std::format("the default of '{}' is outside its range", out.name));
+				}
+			}
+		}
+		if (const json::value* label = object.if_contains("label")) {
+			if (label->is_string()) {
+				out.label = std::string(text_of(label->as_string()));
+			} else {
+				warn("/label", "a label is a string");
+			}
+		}
+		return out;
+	}
+
 	void check_stage(const res::tag& stage, const std::string& pointer, std::string_view key, std::string_view extension, bool required)
 	{
 		if (!stage.is_valid()) {
@@ -78,9 +386,67 @@ namespace
 	}
 }
 
+json::value rnd::shader_parameters_to_json(const std::vector<shader_parameter>& parameters)
+{
+	json::array array;
+	array.reserve(parameters.size());
+	for (const shader_parameter& parameter : parameters) {
+		if (!parameter.written.is_null()) {
+			array.push_back(parameter.written);
+			continue;
+		}
+		json::object object;
+		object["name"] = parameter.name;
+		object["type"] = type_word(parameter);
+		object["default"] = floats_value(parameter.default_value, component_count(parameter.type) > 1);
+		if (!parameter.range.empty()) {
+			object["range"] = floats_value(parameter.range, true);
+		}
+		if (!parameter.label.empty()) {
+			object["label"] = parameter.label;
+		}
+		array.push_back(json::value(std::move(object)));
+	}
+	return json::value(std::move(array));
+}
+
+bool rnd::shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer)
+{
+	if (!in.is_array()) {
+		return false;
+	}
+	std::vector<shader_parameter> read;
+	std::vector<std::string> taken;
+	read.reserve(in.as_array().size());
+	for (std::size_t index = 0; index < in.as_array().size(); ++index) {
+		shader_parameter parameter = read_parameter(in.as_array()[index], std::format("{}/{}", pointer, index), taken);
+		if (parameter.usable) {
+			taken.push_back(parameter.name);
+		}
+		read.push_back(std::move(parameter));
+	}
+	parameters = std::move(read);
+	return true;
+}
+
+rnd::material_block rnd::shader_desc::material() const
+{
+	std::vector<material_block_member> members;
+	members.reserve(parameters.size());
+	for (const shader_parameter& parameter : parameters) {
+		if (parameter.usable) {
+			members.push_back({ parameter.name, parameter.type, 0 });
+		}
+	}
+	material_block block = layout_material_block(std::move(members));
+	block.declared_in = get_tag();
+	return block;
+}
+
 rnd::shader_config rnd::shader_desc::config(const std::vector<std::string>& extra_defines) const
 {
 	shader_config out;
+	out.cdata.material = material();
 	out.cdata.program = shader_config::shader_program_data::build();
 	out.cdata.program.set_vertex_shader(vertex);
 	out.cdata.program.set_fragment_shader(fragment);

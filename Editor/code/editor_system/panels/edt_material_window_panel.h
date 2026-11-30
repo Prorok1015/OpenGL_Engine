@@ -41,8 +41,11 @@ namespace edt
 		void on_hidden() override;
 		void draw_before_fields() override;
 		void draw_after_fields() override;
+		// alpha_cutoff is kept in [0, 1] (a cutoff above 1 discards every fragment), emissive is an HDR colour.
+		schema_ui::named_value_hint value_hint(std::string_view name) const override;
 
 	private:
+		void draw_parameters();
 		void draw_textures();
 		void draw_texture_slot(const texture_slot& slot, const picker::catalog* catalog);
 		// `loadable`: the slot's text names a file that can be a texture (judge_texture_text gave no error).

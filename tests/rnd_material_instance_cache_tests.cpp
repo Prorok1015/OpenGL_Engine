@@ -32,7 +32,7 @@ struct instance_cache_fixture : test_util::null_engine_fixture
 	std::shared_ptr<scn::material_desc> make_desc(float shininess = 32.f, std::vector<res::tag> samplers = {})
 	{
 		auto desc = std::make_shared<scn::material_desc>();
-		desc->shininess = shininess;
+		desc->set_uniform("shininess", json::value(shininess));
 		desc->shader = resources().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
 		desc->samplers_textures = std::move(samplers);
 		return desc;
@@ -165,7 +165,7 @@ BOOST_AUTO_TEST_CASE(ADescChangeRebuildsTheInstanceInPlaceOncePerFrame)
 	BOOST_TEST(cache.compilations() == 2u);
 
 	next_frame(cache);
-	desc->shininess = 99.f;
+	desc->set_uniform("shininess", json::value(99.f));
 	// Several meshes share the desc and are all marked.
 	for (int mesh = 0; mesh < 3; ++mesh) {
 		BOOST_CHECK(cache.acquire(desc, false, true) == id);	// the handle stays
@@ -384,11 +384,52 @@ BOOST_AUTO_TEST_CASE(AChangedShaderDescIsPickedUpWithItsNewDefines)
 	BOOST_TEST(cache.compilations() == 2u);
 
 	// A later rebuild for another reason keeps the reloaded shader, not the one the desc still holds.
-	desc->shininess = 5.f;
+	desc->set_uniform("shininess", json::value(5.f));
 	next_frame(cache);
 	cache.acquire(desc, false, true);
 	BOOST_TEST(cache.compilations() == 3u);
 	BOOST_TEST(has_define(variants.resolve(cache.get(id).base), "USE_NORMAL_MAP"));
+}
+
+// #1461: a hot reload that changes only "parameters" gives the instance the new block, another program and the new bytes.
+BOOST_AUTO_TEST_CASE(AReloadThatChangesOnlyTheParameters_RebuildsTheInstanceWithTheNewBlock)
+{
+	const res::tag tag{ res::tag::memory, "t/reload_parameters.shader.desc" };
+	const auto write = [&](std::string_view parameters) {
+		write_file(tag, std::string(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag","parameters":)")
+			+ std::string(parameters) + "}");
+	};
+	write(R"([{"name":"glow","type":"float","default":0.5}])");
+	const auto desc = make_desc_with_shader(tag);
+	BOOST_REQUIRE(desc->shader.is_ready());
+
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	next_frame(cache);
+	const auto id = cache.acquire(desc, false, false);
+	const std::uint32_t before = cache.get(id).base.value;
+	BOOST_TEST(variants.resolve(cache.get(id).base).material.members.size() == 1u);
+	BOOST_TEST(cache.get(id).runtime.material_params.size() == 16u);
+
+	write(R"([{"name":"glow","type":"float","default":0.5},{"name":"tint","type":"vec4","default":[1,0,0,1]}])");
+	signal(tag);
+	next_frame(cache);
+	cache.acquire(desc, false, false);	// asks for the changed shader
+	test_util::pump(tasks);
+	next_frame(cache);
+	BOOST_CHECK(cache.acquire(desc, false, false) == id);
+	const rnd::material_block& block = variants.resolve(cache.get(id).base).material;
+	BOOST_REQUIRE_EQUAL(block.members.size(), 2u);
+	BOOST_TEST(block.members[1].name == "tint");
+	BOOST_TEST(cache.get(id).base.value != before);
+	const auto& bytes = cache.get(id).runtime.material_params;
+	BOOST_REQUIRE_EQUAL(bytes.size(), 32u);
+	float glow = 0.f;
+	glm::vec4 tint{ 0.f };
+	std::memcpy(&glow, bytes.data(), sizeof(glow));
+	std::memcpy(&tint, bytes.data() + 16, sizeof(tint));
+	BOOST_TEST(glow == 0.5f);
+	BOOST_TEST((tint == glm::vec4{ 1.f, 0.f, 0.f, 1.f }));
 }
 
 BOOST_AUTO_TEST_CASE(TheOldInstanceDrawsWhileTheChangedShaderLoads)
@@ -677,6 +718,171 @@ BOOST_AUTO_TEST_CASE(ACacheDestroyedWithAChangeStillQueuedLetsItsWatchGo)
 	BOOST_TEST(resources().watched_tag_count() == watched);
 }
 
+// #1440: a material of the transparent or mix queue whose shader writes nothing the transparent pass can blend is drawn as
+// before and reported once per shader and material, until the queue or the shader suits it.
+BOOST_AUTO_TEST_CASE(ABlendedQueueWithAShaderWithoutATransparentPathIsReportedOnceUntilFixed)
+{
+	const res::tag opaque_only{ res::tag::memory, "t/opaque_only.shader.desc" };
+	write_shader(opaque_only, "[]");
+	const auto desc = make_desc_with_shader(opaque_only);
+	BOOST_REQUIRE(desc->shader.is_ready());
+	BOOST_TEST(!desc->shader.get()->transparent);
+
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_TEST(cache.problems().empty());	// opaque: nothing to say
+
+	for (const scn::pass_queue queue : { scn::pass_queue::TRANSPARENT, scn::pass_queue::MIX }) {
+		BOOST_TEST_CONTEXT("queue " << static_cast<int>(queue)) {
+			desc->queue = queue;
+			next_frame(cache);
+			const auto id = cache.acquire(desc, false, true);
+			cache.acquire(desc, true, false);
+			BOOST_TEST(id.is_valid());	// still drawn
+			BOOST_REQUIRE(cache.problems().size() == 1u);
+			const rnd::shader_problem problem = cache.problems().front();
+			BOOST_TEST(problem.code == std::string(rnd::k_no_transparent_path_code));
+			BOOST_TEST(problem.file == opaque_only);
+			BOOST_TEST(problem.program == std::string(desc->get_tag().view()));
+			BOOST_TEST(problem.message.find("mix_opaque_trans_scene.shader.desc") != std::string::npos);
+
+			// Another frame and another compile of the same pair: still one row, the generation stays.
+			const std::uint64_t generation = cache.problems_generation();
+			next_frame(cache);
+			cache.acquire(desc, false, true);
+			BOOST_TEST(cache.problems().size() == 1u);
+			BOOST_TEST(cache.problems_generation() == generation);
+		}
+	}
+
+	desc->queue = scn::pass_queue::OPAQUE;
+	next_frame(cache);
+	cache.acquire(desc, false, true);
+	cache.acquire(desc, true, true);
+	BOOST_TEST(cache.problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AShaderThatDeclaresATransparentPath_SuitsTheBlendedQueues)
+{
+	const res::tag blended{ res::tag::memory, "t/blended.shader.desc" };
+	write_file(blended, R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",)"
+		R"("fragment":"res://shaders/mix_opaque_trans_scene.frag","defines":[],"transparent":true})");
+	const auto desc = make_desc_with_shader(blended);
+	BOOST_REQUIRE(desc->shader.is_ready());
+	BOOST_TEST(desc->shader.get()->transparent);
+
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	for (const scn::pass_queue queue : { scn::pass_queue::TRANSPARENT, scn::pass_queue::MIX }) {
+		desc->queue = queue;
+		next_frame(cache);
+		cache.acquire(desc, false, true);
+		BOOST_TEST(cache.problems().empty());
+	}
+}
+
+// The shipped shaders say what they can draw: the mix shader has the transparent path, the scene shader has not.
+BOOST_AUTO_TEST_CASE(TheShippedMixShaderHasATransparentPath_TheSceneShaderHasNot)
+{
+	const auto mix = resources().require_sync<rnd::shader_desc>(res::tag::make("shaders/mix_opaque_trans_scene.shader.desc"));
+	const auto scene = resources().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+	test_util::pump(tasks);
+	BOOST_REQUIRE(mix.get_sync());
+	BOOST_REQUIRE(scene.get_sync());
+	BOOST_TEST(mix.get_sync()->transparent);
+	BOOST_TEST(!scene.get_sync()->transparent);
+}
+
+// A shader that changes so that it suits the queue takes the problem away on its reload.
+BOOST_AUTO_TEST_CASE(AShaderReloadedWithATransparentPathLosesTheProblem)
+{
+	const res::tag tag{ res::tag::memory, "t/gains_transparent.shader.desc" };
+	write_shader(tag, "[]");
+	const auto desc = make_desc_with_shader(tag);
+	desc->queue = scn::pass_queue::TRANSPARENT;
+
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_REQUIRE(cache.problems().size() == 1u);
+
+	write_file(tag, R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",)"
+		R"("fragment":"res://shaders/mix_opaque_trans_scene.frag","defines":[],"transparent":true})");
+	signal(tag);
+	for (int frame = 0; frame < 4 && !cache.problems().empty(); ++frame) {
+		next_frame(cache);
+		cache.acquire(desc, false, false);
+		test_util::pump(tasks);
+	}
+	BOOST_TEST(cache.problems().empty());
+}
+
+// The other way round: a reload that loses the path reports it.
+BOOST_AUTO_TEST_CASE(AShaderReloadedWithoutItsTransparentPathIsReported)
+{
+	const res::tag tag{ res::tag::memory, "t/loses_transparent.shader.desc" };
+	write_file(tag, R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",)"
+		R"("fragment":"res://shaders/mix_opaque_trans_scene.frag","defines":[],"transparent":true})");
+	const auto desc = make_desc_with_shader(tag);
+	desc->queue = scn::pass_queue::MIX;
+
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_REQUIRE(cache.problems().empty());
+
+	write_shader(tag, "[]");
+	signal(tag);
+	for (int frame = 0; frame < 4 && cache.problems().empty(); ++frame) {
+		next_frame(cache);
+		cache.acquire(desc, false, false);
+		test_util::pump(tasks);
+	}
+	BOOST_REQUIRE(cache.problems().size() == 1u);
+	BOOST_TEST(cache.problems().front().code == std::string(rnd::k_no_transparent_path_code));
+}
+
+// A material nobody draws any more takes its problem with it; one pointed at a shader with the path loses it at once.
+BOOST_AUTO_TEST_CASE(TheQueueProblemGoesWithTheInstance_AndWithTheOldShader)
+{
+	const res::tag opaque_only{ res::tag::memory, "t/queue_opaque_only.shader.desc" };
+	const res::tag blended{ res::tag::memory, "t/queue_blended.shader.desc" };
+	write_shader(opaque_only, "[]");
+	write_file(blended, R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",)"
+		R"("fragment":"res://shaders/mix_opaque_trans_scene.frag","defines":[],"transparent":true})");
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+
+	{
+		const auto dropped = make_desc_with_shader(opaque_only);
+		dropped->queue = scn::pass_queue::TRANSPARENT;
+		next_frame(cache);
+		cache.acquire(dropped, false, false);
+		BOOST_REQUIRE(cache.problems().size() == 1u);
+		for (std::uint64_t frame = 0; frame <= rnd::material_instance_cache::grace_frames; ++frame) {
+			next_frame(cache);
+		}
+		BOOST_TEST(cache.size() == 0u);
+		BOOST_TEST(cache.problems().empty());
+	}
+
+	const auto retargeted = make_desc_with_shader(opaque_only);
+	retargeted->queue = scn::pass_queue::TRANSPARENT;
+	next_frame(cache);
+	const auto id = cache.acquire(retargeted, false, false);
+	BOOST_REQUIRE(cache.problems().size() == 1u);
+	retargeted->shader = resources().require<rnd::shader_desc>(blended);
+	test_util::pump(tasks);
+	BOOST_REQUIRE(retargeted->shader.is_ready());
+	next_frame(cache);
+	BOOST_CHECK(cache.acquire(retargeted, false, true) == id);
+	BOOST_TEST(cache.problems().empty());
+}
+
 // The render system's own cache: its problems reach shader_problems() and move its generation.
 BOOST_AUTO_TEST_CASE(TheRenderSystemReportsTheMaterialCachesProblems)
 {
@@ -723,7 +929,7 @@ BOOST_AUTO_TEST_CASE(ASiblingsGoodCompileKeepsTheProblemOfAFailedReload)
 	BOOST_REQUIRE(cache.problems().size() == 1u);
 
 	// The edit reaches the static sibling through the skinned one: compiled right away, not through its own reload.
-	desc->shininess = 7.f;
+	desc->set_uniform("shininess", json::value(7.f));
 	const std::uint64_t serial = cache.get(plain).serial;
 	next_frame(cache);
 	cache.acquire(desc, true, true);

@@ -74,6 +74,18 @@ namespace edt
 		bool sky = false;
 	};
 
+	// A value of the material's "uniforms" as the window shows it (#1461 PR 2): what the material holds, else the default of
+	// a parameter its shader declares (phong's for a shader without a declaration). Labels and ranges come with PR 3.
+	struct uniform_row
+	{
+		std::string name;
+		// The numbers of the value; empty when it holds none (`text` then shows it).
+		std::vector<float> value;
+		std::string text;
+		// The material (or a parent) sets it; false: the shader's default is shown.
+		bool set = false;
+	};
+
 	// The defines the material compiler sets on its own: a toggle of them would do nothing.
 	bool is_compiler_define(std::string_view name);
 	// A preprocessor identifier: [A-Za-z_][A-Za-z0-9_]*.
@@ -105,6 +117,13 @@ namespace edt
 		std::string add(std::string_view name);
 		// Turns `name` off and forgets that it was added here. False when nothing changed.
 		bool remove(std::string_view name);
+		// The material's values first, in its order, then the parameters the shader declares that it does not set. Uses the
+		// shader the last scan() read.
+		std::vector<uniform_row> uniform_rows() const;
+		// Sets `name` to `value` (one number or 2 to 4), an edit of the document that stays pending until commit_pending, so a
+		// drag is one record. False when nothing changed or `value` has no number.
+		bool set_uniform(std::string_view name, const std::vector<float>& value);
+
 		// The material has a parent and an own `defines`: reset_to_inherited would drop it.
 		bool can_reset_to_inherited() const;
 		// Drops the own `defines` (the mark's Reset of the field): one record of the history. False when nothing changed.

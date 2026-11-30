@@ -9,12 +9,15 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/resource/res_diagnostics.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <limits>
 #include <optional>
@@ -29,6 +32,7 @@ namespace
 {
 	using desc::field_kind;
 	using edt::schema_ui::context;
+	using edt::schema_ui::named_value_hint;
 	using edt::schema_ui::widget;
 	using edt::schema_ui::widget_spec;
 
@@ -275,6 +279,7 @@ namespace
 		case widget::group: return value.is_object();
 		case widget::list: return value.is_array();
 		case widget::map: return value.is_object();
+		case widget::named: return value.is_object();
 		case widget::hidden:
 		case widget::label:
 		case widget::json: return true;
@@ -710,6 +715,85 @@ namespace
 		return changed;
 	}
 
+	// The numbers of a named value: a number, or an array of 1 to 4 numbers.
+	std::optional<std::vector<float>> named_numbers(const json::value& value)
+	{
+		if (value.is_number()) {
+			return std::vector<float>{ static_cast<float>(value.to_number<double>()) };
+		}
+		if (!value.is_array() || value.as_array().empty() || value.as_array().size() > 4 || !all_numbers(value.as_array())) {
+			return std::nullopt;
+		}
+		std::vector<float> out;
+		for (const json::value& item : value.as_array()) out.push_back(static_cast<float>(item.to_number<double>()));
+		return out;
+	}
+
+	// A row per name of a keyed field (material uniforms, #1461), an editor by the count of numbers: a drag for 1 to 3, a colour
+	// for 4. A null is a value taken away (the parent's or the shader's default stands); anything else is shown as it is.
+	bool edit_named(const char* label, json::value& value, const std::string& pointer, const context& ctx)
+	{
+		if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) {
+			return false;
+		}
+		std::vector<std::string> names;
+		for (const auto& member : value.as_object()) names.emplace_back(member.key());
+		bool changed = false;
+		for (const std::string& name : names) {
+			ImGui::PushID(name.c_str());
+			json::value& item = value.as_object()[name];
+			const named_value_hint hint = ctx.named_hint ? ctx.named_hint(name) : named_value_hint{};
+			const std::optional<std::vector<float>> numbers = named_numbers(item);
+			if (item.is_null()) {
+				ImGui::TextDisabled("%s: taken away here, the shader's default is used", name.c_str());
+				// Only a null of the own data is a record to take out (the parent's value comes back); a parent's null is the
+				// parent's to undo.
+				const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
+				if (ctx.origin && edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Reset")) {
+						ctx.origin->requests.resets.push_back(item_pointer);
+					}
+					report_target(ctx, item_pointer + "#reset");
+				}
+			} else if (!numbers) {
+				ImGui::TextDisabled("%s: %s", name.c_str(), json::serialize(item).c_str());
+			} else {
+				std::vector<float> edited = *numbers;
+				const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
+				const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
+				bool row = false;
+				switch (edited.size()) {
+				case 1: row = ImGui::DragFloat(name.c_str(), edited.data(), 0.01f, low, high); break;
+				case 2: row = ImGui::DragFloat2(name.c_str(), edited.data(), 0.01f, low, high); break;
+				case 3: row = ImGui::DragFloat3(name.c_str(), edited.data(), 0.01f, low, high); break;
+				default: {
+					ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
+					if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
+					row = ImGui::ColorEdit4(name.c_str(), edited.data(), flags);
+					break;
+				}
+				}
+				if (row) {
+					if (hint.bounded) {
+						for (float& number : edited) number = std::clamp(number, low, high);
+					}
+					if (edited.size() == 1) {
+						item = edt::schema_ui::float_json(edited.front());
+					} else {
+						json::array array;
+						for (const float number : edited) array.push_back(edt::schema_ui::float_json(number));
+						item = std::move(array);
+					}
+					changed = true;
+				}
+			}
+			ImGui::PopID();
+		}
+		ImGui::TreePop();
+		return changed;
+	}
+
 	bool edit_json(const char* label, json::value& value, const context& ctx)
 	{
 		if (ctx.draw_json) {
@@ -1020,6 +1104,7 @@ namespace
 			break;
 		}
 		case widget::json: changed = edit_json(label.c_str(), value, ctx); break;
+		case widget::named: changed = edit_named(label.c_str(), value, pointer, ctx); break;
 		case widget::hidden: break;
 		}
 		if (spec.disabled) {
@@ -1073,7 +1158,7 @@ edt::schema_ui::widget_spec edt::schema_ui::describe_widget(const desc::field_sc
 	case field_kind::structure: spec.kind = nested_known ? widget::group : widget::json; break;
 	case field_kind::array: spec.kind = widget::list; break;
 	case field_kind::map: spec.kind = widget::map; break;
-	case field_kind::custom: spec.kind = widget::json; break;
+	case field_kind::custom: spec.kind = field.keyed ? widget::named : widget::json; break;
 	// Written only by saving the mesh with its binary file.
 	case field_kind::binary_ref:
 		spec.kind = widget::label;
@@ -1428,6 +1513,17 @@ std::size_t edt::schema_ui::apply_resets(json::object& own, const desc::type_sch
 		own = std::move(holder.as_object());
 	}
 	return removed;
+}
+
+json::value edt::schema_ui::float_json(float value)
+{
+	char text[64];
+	const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
+	if (!std::isfinite(value) || written.ec != std::errc{}) {
+		return json::value(static_cast<double>(value));
+	}
+	*written.ptr = '\0';
+	return json::value(std::strtod(text, nullptr));
 }
 
 std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type_schema& schema, const desc::schema_registry& registry,

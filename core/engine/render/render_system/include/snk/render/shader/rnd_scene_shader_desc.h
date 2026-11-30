@@ -12,6 +12,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_shader_problem.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_id.h>
 
 namespace res { class resource_system; }
@@ -98,6 +99,10 @@ namespace rnd
 			std::unordered_map<std::string, std::string> constants;
 			std::vector<std::string> defines;
 			shader_program_data program = shader_program_data::build();
+			// The parameters of the program's .shader.desc (#1461): the text of #include "snk_material_params.glsl" and
+			// what the material compiler packs. Part of the key: two descs of the same stages with other parameters are
+			// two programs.
+			material_block material;
 			bool operator==(const constant_data&) const noexcept = default;
 
 			// Platform- and iteration-order-independent: the same program, defines and constants always give
@@ -119,7 +124,15 @@ namespace rnd
 					constants_sum += mix((fnv1a(name) * fnv_prime) ^ fnv1a(value));
 				}
 
-				return mix(hash ^ mix(defines_sum) ^ (mix(constants_sum) << 1) ^ (std::uint64_t{ pass_mask } << 32));
+				// Ordered: the members are the block in its order.
+				std::uint64_t material_hash = fnv1a(std::string_view{ "material" });
+				for (const material_block_member& member : material.members) {
+					material_hash = (material_hash ^ fnv1a(member.name)) * fnv_prime;
+					material_hash = (material_hash ^ ((static_cast<std::uint64_t>(member.type) << 32) | member.offset)) * fnv_prime;
+				}
+
+				return mix(hash ^ mix(defines_sum) ^ (mix(constants_sum) << 1) ^ (std::uint64_t{ pass_mask } << 32)
+					^ (material.empty() ? 0 : mix(material_hash) << 2));
 			}
 
 			static constexpr std::uint64_t fnv_prime = 1099511628211ull;

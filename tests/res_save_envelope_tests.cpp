@@ -137,4 +137,21 @@ BOOST_AUTO_TEST_CASE(TheGamesVersionIsPartOfWhatTheHashCovers)
 	BOOST_TEST(res::open_save(file).status == res::envelope_status::bad_hash);
 }
 
+BOOST_AUTO_TEST_CASE(TheHeaderAloneTellsANewerBuildFromDamage)
+{
+	const std::vector<std::byte> file = res::seal_save(bytes_of("x"), 1);
+	const auto head = [&](std::size_t count) { return std::span<const std::byte>(file.data(), count); };
+	BOOST_TEST(res::check_save_header(head(res::k_save_header_bytes)) == res::envelope_status::ok);
+	BOOST_TEST(res::check_save_header(head(3)) == res::envelope_status::too_short);
+
+	std::vector<std::byte> changed = file;
+	changed[4] = std::byte{ 2 };
+	BOOST_TEST(res::check_save_header(changed) == res::envelope_status::unsupported_version);
+	changed[4] = std::byte{ 0 };
+	BOOST_TEST(res::check_save_header(changed) == res::envelope_status::bad_version);
+	changed = file;
+	changed[0] = std::byte{ 'X' };
+	BOOST_TEST(res::check_save_header(changed) == res::envelope_status::bad_magic);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

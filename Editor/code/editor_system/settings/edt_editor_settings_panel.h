@@ -2,10 +2,12 @@
 #include "../autosave/edt_autosave_settings.h"
 #include "../modeller/edt_modeller_settings.h"
 #include <snk/editor/edt_panel_base.h>
+#include <snk/editor/edt_search_sources.h>
 
 #include <array>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace edt
 {
@@ -28,6 +30,10 @@ namespace edt
 		// Applies the settings and stores them in the person's settings; the error, empty when they were written.
 		std::function<std::string(const modeller_settings&)> set;
 	};
+
+	// The fields of the Editor Settings window as the search index knows them (#1510); `reveal` opens the window. Keep it in step
+	// with what the window draws: a new field of the window is a new entry here.
+	std::vector<settings_search_entry> editor_settings_search_entries(std::function<bool()> reveal);
 
 	// "Editor Settings" (#1109): the theme, chosen from the shipped presets and the person's own, and the editor of a
 	// preset of edt://themes/ (colors, sizes, font), shown at once and written by Save. Only draws theme_settings_model.
