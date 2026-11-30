@@ -80,6 +80,23 @@ struct nested_fixture
 			};
 		}
 		ports.instance_save_refusal = [this](edt::document_id) { return refusal; };
+		if (with_asset_saves) {
+			ports.save_to_asset_blocker = [this](edt::document_id) { return asset_blocker; };
+			ports.save_as_new_blocker = [this](edt::document_id) { return new_blocker; };
+			ports.save_to_asset = [this](edt::document_id) -> std::optional<std::string> {
+				if (!asset_error.empty()) return asset_error;
+				++asset_saves;
+				return std::nullopt;
+			};
+			ports.save_as_new = [this](edt::document_id, const std::string& folder, const std::string& name, res::tag& created) -> std::optional<std::string> {
+				if (!new_error.empty()) return new_error;
+				++new_saves;
+				created = res::tag::make(folder + "/" + name + ".mat.desc");
+				return std::nullopt;
+			};
+			ports.instance_asset = [](edt::document_id) { return std::optional<res::tag>(res::tag::make("materials/face.mat.desc")); };
+			ports.asset_users = [this](const res::tag&) { return users; };
+		}
 		edt::register_nested_edit_commands(registry, std::move(ports), registrations);
 	}
 
@@ -104,6 +121,14 @@ struct nested_fixture
 	std::string lock;
 	bool refuse_instance = false;
 	std::optional<edt::save_refusal> refusal;
+	bool with_asset_saves = true;
+	std::optional<std::string> asset_blocker;
+	std::optional<std::string> new_blocker;
+	std::string asset_error;
+	std::string new_error;
+	int asset_saves = 0;
+	int new_saves = 0;
+	std::optional<std::size_t> users;
 	int opened_by_asset = 0;
 	edt::scene_document scene;
 	edt::editor_events events;
@@ -312,6 +337,125 @@ BOOST_AUTO_TEST_CASE(EditorSave_IsAMutatingSceneEdit_WithoutAFileTarget)
 	BOOST_TEST(save->summary.find("Nothing is written to a file") != std::string::npos);
 	const json::object& target = save->args_schema.at("properties").at("target").as_object();
 	BOOST_TEST(target.at("enum").as_array().size() == 1u);
+}
+
+std::string asset_args(edt::document_id link) { return R"({"document":)" + std::to_string(link) + "}"; }
+
+std::string new_args(edt::document_id link, std::string_view name = "face2")
+{
+	return R"({"document":)" + std::to_string(link) + R"(,"folder":"materials","name":")" + std::string(name) + R"("})";
+}
+
+// The policy rests on these: both write a file other objects may use or a new one, so a person is asked, and no session grant lets an
+// agent skip it.
+BOOST_AUTO_TEST_CASE(SaveToAsset_AndSaveAsNew_AreConfirmedSceneEdits)
+{
+	for (const char* id : { "editor.save_to_asset", "editor.save_as_new" }) {
+		const cmd::command_desc* command = registry.find(id);
+		BOOST_REQUIRE_MESSAGE(command, id);
+		BOOST_TEST((command->risk == cmd::danger::confirm), id);
+		BOOST_TEST(command->mutates, id);
+		BOOST_TEST((command->category == cmd::agent_category::scene_edit), id);
+		BOOST_TEST(static_cast<bool>(command->describe), id);
+		BOOST_TEST(static_cast<bool>(command->enabled), id);
+	}
+	BOOST_TEST((registry.find("editor.save")->risk == cmd::danger::none));
+}
+
+BOOST_AUTO_TEST_CASE(TheQuestionOfSaveToAsset_NamesTheFile_AndHowManyUseIt_OrSaysUnknown)
+{
+	const edt::document_id link = dirty_link();
+	cmd::call call;
+	call.args = json::parse(asset_args(link));
+	call.from = cmd::origin::agent("s1");
+	const cmd::command_desc* command = registry.find("editor.save_to_asset");
+	BOOST_REQUIRE(command && command->describe);
+	const std::optional<std::string> unknown = command->describe(call);
+	BOOST_REQUIRE(unknown.has_value());
+	BOOST_TEST(unknown->find("materials/face.mat.desc") != std::string::npos);
+	BOOST_TEST(unknown->find("users: unknown") != std::string::npos);
+	users = 3;
+	const std::optional<std::string> counted = command->describe(call);
+	BOOST_REQUIRE(counted.has_value());
+	BOOST_TEST(counted->find("users: 3") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TheQuestionOfSaveAsNew_NamesTheNewFile)
+{
+	const edt::document_id link = dirty_link();
+	cmd::call call;
+	call.args = json::parse(new_args(link));
+	call.from = cmd::origin::agent("s1");
+	const std::optional<std::string> question = registry.find("editor.save_as_new")->describe(call);
+	BOOST_REQUIRE(question.has_value());
+	BOOST_TEST(question->find("materials/face2") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WritesTheFile_AndAnswersWhichOne)
+{
+	const edt::document_id link = dirty_link();
+	const cmd::result saved = call("editor.save_to_asset", asset_args(link));
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(saved.value.at("saved").as_bool());
+	BOOST_TEST(saved.value.at("asset").as_string() == "res://materials/face.mat.desc");
+	BOOST_TEST(asset_saves == 1);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_Refusals_AreCoded_AndWriteNothing)
+{
+	const edt::document_id link = dirty_link();
+	asset_blocker = "the file is of a lower layer";
+	const cmd::result blocked = call("editor.save_to_asset", asset_args(link));
+	BOOST_TEST(blocked.code == "disabled");
+	BOOST_TEST(blocked.error == "the file is of a lower layer");
+	asset_blocker.reset();
+	lock = "Play is running";
+	BOOST_TEST(call("editor.save_to_asset", asset_args(link)).code == "disabled");
+	lock.clear();
+	asset_error = "the file changed on disk";
+	const cmd::result failed = call("editor.save_to_asset", asset_args(link));
+	BOOST_TEST(failed.code == cmd::codes::failed);
+	BOOST_TEST(failed.error == "the file changed on disk");
+	edt::document& asset = documents.adopt(std::make_unique<stub_document>("Asset", res::tag::make("a.desc")));
+	documents.link_asset(asset.id());
+	BOOST_TEST(call("editor.save_to_asset", asset_args(asset.id())).code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save_to_asset", R"({"document":987654})").code == cmd::codes::not_found);
+	BOOST_TEST(asset_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_MakesTheFile_AndAnswersWhichOne)
+{
+	const edt::document_id link = dirty_link();
+	const cmd::result saved = call("editor.save_as_new", new_args(link));
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(saved.value.at("created").as_string() == "res://materials/face2.mat.desc");
+	BOOST_TEST(new_saves == 1);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_BadNames_BlockersAndFailures_AreCoded)
+{
+	const edt::document_id link = dirty_link();
+	BOOST_TEST(call("editor.save_as_new", R"({"document":)" + std::to_string(link) + R"(,"folder":"materials"})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save_as_new", new_args(link, "a\\b")).code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save_as_new", new_args(link, "")).code == cmd::codes::invalid_args);
+	new_blocker = "a project migration runs";
+	BOOST_TEST(call("editor.save_as_new", new_args(link)).code == "disabled");
+	new_blocker.reset();
+	new_error = "there is a file of that name";
+	const cmd::result failed = call("editor.save_as_new", new_args(link));
+	BOOST_TEST(failed.code == cmd::codes::failed);
+	BOOST_TEST(failed.error == "there is a file of that name");
+	BOOST_TEST(new_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(WithoutThePortsOfTheSaves_TheyAreNotOpenable)
+{
+	cmd::command_registry bare;
+	std::vector<edt::registration> kept;
+	edt::register_nested_edit_commands(bare, edt::nested_edit_ports{ .documents = documents }, kept);
+	const edt::document_id link = dirty_link();
+	BOOST_TEST(bare.invoke("editor.save_to_asset", json::parse(asset_args(link)), cmd::origin::ui()).code == "not_openable");
+	BOOST_TEST(bare.invoke("editor.save_as_new", json::parse(new_args(link)), cmd::origin::ui()).code == "not_openable");
 }
 
 BOOST_AUTO_TEST_CASE(WithoutADocumentKindThatOpensAsAnInstance_TheCallIsNotOpenable)

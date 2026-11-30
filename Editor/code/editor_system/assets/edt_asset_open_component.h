@@ -72,6 +72,9 @@ namespace edt
 			std::function<open_outcome(const res::tag&)> open_prefab_quietly{};
 			std::function<open_outcome(const res::tag&)> open_mesh_quietly{};
 			std::function<open_outcome(const res::tag&)> open_shader_source_quietly{};
+			// How many files use an asset (asset.usages); nullopt while it is not counted. Null: unknown. For what an agent is asked before
+			// `editor.save_to_asset`.
+			std::function<std::optional<std::size_t>(const res::tag&)> asset_users{};
 		};
 
 		explicit asset_open_component(ports from);

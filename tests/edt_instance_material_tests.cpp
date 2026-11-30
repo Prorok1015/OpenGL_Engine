@@ -950,4 +950,20 @@ BOOST_FIXTURE_TEST_CASE(TheRefusalOfASave_IsInvalidArgsForALinkThatIsNoRecordOfT
 	BOOST_TEST(!edt::instance_save_refusal_of(scene, documents, link).has_value());
 }
 
+// EPIC-82 14 (#1405), the file under an open link changed by an edit of the file (desc.*, the person, git): the link reads the new inherited values
+// and its own edits and its save go on.
+BOOST_FIXTURE_TEST_CASE(TheBaseFileChangedOnDisk_IsSeenByTheLink_AndTheEditorSaveStillWorks, agent_save_fixture)
+{
+	std::ofstream(instance_files::base_folder() / "a.mat.desc", std::ios::binary | std::ios::trunc) << R"({ "__type": "material_desc", "queue": "transparent" })";
+	rs->signal_changed(res::tag::make("instance_material_tests/a.mat.desc"));
+	pump();
+	BOOST_TEST(window_of_link->base().at("queue").as_string() == "transparent");
+
+	BOOST_REQUIRE(set_queue(*window_of_link, "mix"));
+	const cmd::result saved = save();
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

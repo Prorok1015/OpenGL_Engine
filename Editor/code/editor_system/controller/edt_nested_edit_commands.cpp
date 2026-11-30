@@ -9,6 +9,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -306,6 +307,139 @@ namespace {
 		return cmd::result::success(std::move(out));
 	}
 
+	// The `instance` link a call of a save names (`document`, default the active one), or the answer that refuses it.
+	struct link_choice
+	{
+		edt::document* document = nullptr;
+		std::optional<cmd::result> refusal{};
+	};
+
+	link_choice choose_link(const edt::nested_edit_ports& ports, const cmd::call& call)
+	{
+		edt::document_manager& documents = ports.documents;
+		edt::document* active = documents.active();
+		edt::document_id id = active ? active->id() : 0;
+		if (const json::value* given = call.args.as_object().if_contains("document")) {
+			if (!given->is_int64() || given->as_int64() <= 0) {
+				return { nullptr, refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document") };
+			}
+			id = static_cast<edt::document_id>(given->as_int64());
+		}
+		edt::document* document = documents.find(id);
+		if (!document) {
+			return { nullptr, refused(ports, call, cmd::codes::not_found, id == 0 ? "no document is open: pass `document`" : "`document` is not an open document") };
+		}
+		if (documents.link_kind_of(id) != edt::link_kind::instance) {
+			return { nullptr, refused(ports, call, cmd::codes::invalid_args,
+				"this saves a document opened as an instance of another (editor.open with a `context`); pass the `document` of the link") };
+		}
+		return { document, std::nullopt };
+	}
+
+	std::string users_text(const edt::nested_edit_ports& ports, const std::optional<res::tag>& asset)
+	{
+		if (!asset || !ports.asset_users) {
+			return "users: unknown";
+		}
+		const std::optional<std::size_t> users = ports.asset_users(*asset);
+		return users ? "users: " + std::to_string(*users) : std::string{ "users: unknown" };
+	}
+
+	cmd::result save_to_asset_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
+		if (!ports.save_to_asset || !ports.save_to_asset_blocker) {
+			return refused(ports, call, "not_openable", "this editor saves no link into an asset");
+		}
+		link_choice chosen = choose_link(ports, call);
+		if (chosen.refusal) {
+			return std::move(*chosen.refusal);
+		}
+		edt::document& document = *chosen.document;
+		if (const std::string reason = save_lock_text(ports); !reason.empty()) {
+			return refused(ports, call, "disabled", reason);
+		}
+		if (const std::optional<std::string> blocker = ports.save_to_asset_blocker(document.id())) {
+			return refused(ports, call, "disabled", *blocker);
+		}
+		auto* level = dynamic_cast<edt::scene_document*>(&ports.documents.scene());
+		std::optional<edt::edit_origin_scope> origin;
+		if (level) origin.emplace(*level, call.from);
+		if (const std::optional<std::string> why = ports.save_to_asset(document.id())) {
+			return refused(ports, call, cmd::codes::failed, *why);
+		}
+		json::object out = document_json(ports, call, document);
+		out["saved"] = true;
+		if (const std::optional<res::tag> asset = ports.instance_asset ? ports.instance_asset(document.id()) : std::nullopt) {
+			out["asset"] = shown(ports, asset->string(), call);
+		}
+		return cmd::result::success(std::move(out));
+	}
+
+	cmd::result save_as_new_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
+		if (!ports.save_as_new || !ports.save_as_new_blocker) {
+			return refused(ports, call, "not_openable", "this editor saves no link as a new file");
+		}
+		const json::object& args = call.args.as_object();
+		const json::value* folder = args.if_contains("folder");
+		const json::value* name = args.if_contains("name");
+		if (!folder || !folder->is_string() || !plain_text(view_of(folder->as_string())) || !name || !name->is_string() || !plain_text(view_of(name->as_string()))) {
+			return refused(ports, call, cmd::codes::invalid_args,
+				"`folder` is a folder below res:// and `name` the name of the new file (no extension): each at most 512 characters, no control characters or backslashes");
+		}
+		link_choice chosen = choose_link(ports, call);
+		if (chosen.refusal) {
+			return std::move(*chosen.refusal);
+		}
+		edt::document& document = *chosen.document;
+		if (const std::string reason = save_lock_text(ports); !reason.empty()) {
+			return refused(ports, call, "disabled", reason);
+		}
+		if (const std::optional<std::string> blocker = ports.save_as_new_blocker(document.id())) {
+			return refused(ports, call, "disabled", *blocker);
+		}
+		auto* level = dynamic_cast<edt::scene_document*>(&ports.documents.scene());
+		std::optional<edt::edit_origin_scope> origin;
+		if (level) origin.emplace(*level, call.from);
+		res::tag created;
+		if (const std::optional<std::string> why = ports.save_as_new(document.id(), std::string(view_of(folder->as_string())), std::string(view_of(name->as_string())), created)) {
+			return refused(ports, call, cmd::codes::failed, *why);
+		}
+		json::object out = document_json(ports, call, document);
+		out["saved"] = true;
+		out["created"] = shown(ports, created.string(), call);
+		return cmd::result::success(std::move(out));
+	}
+
+	std::optional<std::string> describe_save_to_asset(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
+		link_choice chosen = choose_link(ports, call);
+		if (!chosen.document) {
+			return std::nullopt;
+		}
+		const std::optional<res::tag> asset = ports.instance_asset ? ports.instance_asset(chosen.document->id()) : std::nullopt;
+		return std::format("Writes the material of '{}' into the file {} that other objects may use ({}); the node then refers to that file.",
+			chosen.document->title(), asset ? asset->string() : std::string{ "(none)" }, users_text(ports, asset));
+	}
+
+	std::optional<std::string> describe_save_as_new(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
+		link_choice chosen = choose_link(ports, call);
+		if (!chosen.document) {
+			return std::nullopt;
+		}
+		const json::object& args = call.args.as_object();
+		const json::value* folder = args.if_contains("folder");
+		const json::value* name = args.if_contains("name");
+		return std::format("Creates the file '{}/{}' from the material of '{}'; the file it was based on stays as it is, and the node then refers to the new one.",
+			folder && folder->is_string() ? std::string(view_of(folder->as_string())) : std::string{},
+			name && name->is_string() ? std::string(view_of(name->as_string())) : std::string{}, chosen.document->title());
+	}
+
 	constexpr const char* k_link_schema = R"({"type":"object","properties":{
 		"kind":{"type":"string","enum":["asset","instance","orphan"]},"parent":{"type":"integer"},"anchor":{"type":"string"}},
 		"required":["kind"],"additionalProperties":false})";
@@ -368,7 +502,43 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	save.disabled_reason = [shared] { return save_lock_text(*shared); };
 	save.invoke = [shared](const cmd::call& call) { return save_command(shared, call); };
 
-	for (cmd::command_desc* desc : { &open, &chain, &save }) {
+	const std::string result_schema = std::string(R"({"type":"object","properties":{"saved":{"type":"boolean"},"asset":{"type":"string"},"created":{"type":"string"},
+		"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
+		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"},"source":{"type":"string"}},"required":["saved"]})";
+
+	cmd::command_desc save_to_asset;
+	save_to_asset.id = "editor.save_to_asset";
+	save_to_asset.summary = "Write the material of an open instance link into its material file and make the node refer to that file. The file may be "
+		"used by other objects, which then change too: a person is asked first, told how many files use it (\"users: unknown\" while that is not counted). "
+		"Disabled while Play runs or while the file cannot be written (a lower layer, an open window of the file with unsaved edits)";
+	save_to_asset.args_schema = json::parse(R"({"type":"object","properties":{"document":{"type":"integer"}},"additionalProperties":false})");
+	save_to_asset.result_schema = json::parse(result_schema);
+	save_to_asset.risk = cmd::danger::confirm;
+	save_to_asset.mutates = true;
+	save_to_asset.destructive = true;
+	save_to_asset.category = cmd::agent_category::scene_edit;
+	save_to_asset.describe = [shared](const cmd::call& call) { return describe_save_to_asset(shared, call); };
+	save_to_asset.enabled = [shared] { return save_lock_text(*shared).empty(); };
+	save_to_asset.disabled_reason = [shared] { return save_lock_text(*shared); };
+	save_to_asset.invoke = [shared](const cmd::call& call) { return save_to_asset_command(shared, call); };
+
+	cmd::command_desc save_as_new;
+	save_as_new.id = "editor.save_as_new";
+	save_as_new.summary = "Make a new material file `<folder>/<name>.mat.desc` from the material of an open instance link (the file it was based on stays "
+		"as it is, it is the new file's parent) and make the node refer to the new file. A person is asked first. `name` is checked as Create Document "
+		"checks it; an existing file is never replaced";
+	save_as_new.args_schema = json::parse(R"({"type":"object","properties":{"document":{"type":"integer"},"folder":{"type":"string"},"name":{"type":"string"}},
+		"required":["folder","name"],"additionalProperties":false})");
+	save_as_new.result_schema = json::parse(result_schema);
+	save_as_new.risk = cmd::danger::confirm;
+	save_as_new.mutates = true;
+	save_as_new.category = cmd::agent_category::scene_edit;
+	save_as_new.describe = [shared](const cmd::call& call) { return describe_save_as_new(shared, call); };
+	save_as_new.enabled = [shared] { return save_lock_text(*shared).empty(); };
+	save_as_new.disabled_reason = [shared] { return save_lock_text(*shared); };
+	save_as_new.invoke = [shared](const cmd::call& call) { return save_as_new_command(shared, call); };
+
+	for (cmd::command_desc* desc : { &open, &chain, &save, &save_to_asset, &save_as_new }) {
 		registration added = commands.add(std::move(*desc));
 		if (added.active()) out.push_back(std::move(added));
 	}

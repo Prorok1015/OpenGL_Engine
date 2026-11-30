@@ -5,6 +5,7 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_registration.h>
 #include <functional>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -67,6 +68,17 @@ namespace edt
 		// What keeps the instance link `link` from saving into its parent now (the parent cannot take it, the record is not the one the link
 		// read): read by `editor.save` before the link's own save. Unset: nothing does.
 		std::function<std::optional<save_refusal>(document_id link)> instance_save_refusal{};
+		// "Save to asset" and "Save as new" of an instance link's material (EPIC-82 8.2, 8.3, `editor.save_to_asset`, `editor.save_as_new`). The
+		// blockers say why the save cannot run now (nullopt: it can); the saves answer nullopt when done, else why not. Unset: the commands
+		// answer `not_openable`.
+		std::function<std::optional<std::string>(document_id link)> save_to_asset_blocker{};
+		std::function<std::optional<std::string>(document_id link)> save_as_new_blocker{};
+		std::function<std::optional<std::string>(document_id link)> save_to_asset{};
+		std::function<std::optional<std::string>(document_id link, const std::string& folder, const std::string& name, res::tag& created)> save_as_new{};
+		// The material file under the link's value; nullopt when it has none the editor can name.
+		std::function<std::optional<res::tag>(document_id link)> instance_asset{};
+		// How many files use `asset` (asset.usages); nullopt while it is not counted: what a person is asked reads "users: unknown".
+		std::function<std::optional<std::size_t>(const res::tag& asset)> asset_users{};
 	};
 
 	void register_nested_edit_commands(cmd::command_registry& commands, nested_edit_ports ports, std::vector<registration>& out);

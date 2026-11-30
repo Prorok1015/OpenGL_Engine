@@ -87,7 +87,15 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 			.open_instance = [this](document_id parent, const std::string& anchor, const res::tag& source, std::string& why) {
 				return open_instance_for_agent(parent, anchor, source, why);
 			},
-			.instance_save_refusal = [this](document_id link) { return instance_save_refusal(link); } },
+			.instance_save_refusal = [this](document_id link) { return instance_save_refusal(link); },
+			.save_to_asset_blocker = [this](document_id link) { return save_to_asset_blocker(link); },
+			.save_as_new_blocker = [this](document_id link) { return save_as_new_blocker(link); },
+			.save_to_asset = [this](document_id link) { return save_instance_to_asset(link); },
+			.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
+				return save_instance_as_new(link, folder, name, created);
+			},
+			.instance_asset = [this](document_id link) { return instance_asset_of(link); },
+			.asset_users = m_ports.asset_users },
 		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.lock()) m_link_follower.tick();
