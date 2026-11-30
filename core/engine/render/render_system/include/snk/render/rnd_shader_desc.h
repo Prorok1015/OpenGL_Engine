@@ -68,11 +68,11 @@ namespace rnd
 	{
 		std::uint32_t slot = 0;
 		// An identifier, unique in the shader.
-		std::string name;
+		std::string name{};
 		// What the material window shows; empty: the name.
-		std::string label;
+		std::string label{};
 		// The entry as the file has it when it is not usable, written back unchanged (as for shader_parameter).
-		json::value written;
+		json::value written{};
 		// False for an entry with no slot of the material's (0 .. material_texture_count - 1), a slot or name taken, or a name
 		// that is no identifier.
 		bool usable = true;

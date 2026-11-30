@@ -20,7 +20,7 @@ namespace edt
 	struct texture_slot
 	{
 		std::size_t index = 0;
-		std::string name;
+		std::string name{};
 		// The material's shader declares the slot (#1461 PR 3); false: a texture of a slot the shader does not name.
 		bool declared = true;
 	};
