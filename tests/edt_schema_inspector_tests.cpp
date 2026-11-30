@@ -1057,6 +1057,10 @@ namespace
 		{
 			for (int i = 0; i < count; ++i) {
 				imgui.frame([&] {
+					// A fixed size: a new window fits its content for two frames only, so a button after a drag (whose width
+					// follows the window's) could stay past the edge, clipped and not clickable.
+					ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+					ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize, ImGuiCond_Always);
 					ImGui::Begin("schema_test");
 					ui::context ctx{ registry, {}, {} };
 					ctx.map_state = &state;
