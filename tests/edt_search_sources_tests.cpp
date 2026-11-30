@@ -65,10 +65,12 @@ BOOST_AUTO_TEST_CASE(TheFieldSourceListsTheFieldsOfTheSchemas_NotTheHiddenOnes_A
 	test_util::scene_env env;
 	desc::type_schema shadow;
 	shadow.name = "ZorbShadowParams";
+	shadow.id = desc::schema_id(shadow.name);
 	shadow.kind = desc::schema_kind::structure;
 	shadow.fields = { field_of("Zbias", "zbias") };
 	desc::type_schema light;
 	light.name = "ZorbLight";
+	light.id = desc::schema_id(light.name);
 	light.kind = desc::schema_kind::component;
 	desc::field_schema hidden = field_of("Zorb Internal Counter", "zorbcounter");
 	hidden.editor_hidden = true;
@@ -103,6 +105,7 @@ BOOST_AUTO_TEST_CASE(TheFieldSourceFollowsAFieldThatWasRenamed_WithTheSameNumber
 	test_util::scene_env env;
 	desc::type_schema type;
 	type.name = "ZorbRenamed";
+	type.id = desc::schema_id(type.name);
 	type.kind = desc::schema_kind::component;
 	type.fields = { field_of("Zorbalpha", "zorbalpha") };
 	BOOST_REQUIRE(env.descs->schemas().add(type));
