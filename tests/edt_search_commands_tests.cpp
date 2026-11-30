@@ -7,7 +7,9 @@
 #include "test_temp_dir.hpp"
 #include "edt_agent_access.h"
 #include <snk/command/cmd_registry.h>
+#include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
+#include <boost/json/serialize.hpp>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -180,6 +182,7 @@ BOOST_FIXTURE_TEST_CASE(SearchQuery_RefusesABadCall_AndLimitsTheAnswer, search_c
 	BOOST_TEST(call("search.query", R"({"text":"rock","limit":2.5})", cmd::origin::agent("s1")).code == cmd::codes::invalid_args);
 	BOOST_TEST(call("search.query", R"({"text":""})", cmd::origin::agent("s1")).code == cmd::codes::invalid_args);
 	BOOST_TEST(call("search.query", R"({})", cmd::origin::agent("s1")).code == cmd::codes::invalid_args);
+	BOOST_TEST(call("search.query", json::serialize(json::object{ { "text", std::string(900, 'a') } }), cmd::origin::agent("s1")).code == cmd::codes::invalid_args);
 	BOOST_TEST(call("search.query", R"({"text":"rock","limit":0})", cmd::origin::agent("s1")).code == cmd::codes::invalid_args);
 	BOOST_TEST(call("search.query", R"({"text":"rock","limit":51})", cmd::origin::agent("s1")).code == cmd::codes::invalid_args);
 	const cmd::result limited = call("search.query", R"({"text":"rock","limit":2})", cmd::origin::agent("s1"));

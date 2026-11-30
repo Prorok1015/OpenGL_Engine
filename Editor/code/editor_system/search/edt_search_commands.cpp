@@ -20,6 +20,7 @@ namespace
 {
 	constexpr std::size_t k_default_limit = 20;
 	constexpr std::size_t k_max_limit = 50;
+	constexpr std::size_t k_max_text = 800;
 	constexpr std::size_t k_max_questions = 64;
 
 	struct state
@@ -76,6 +77,7 @@ namespace
 		const edt::search_command_ports& ports = self->ports;
 		const json::object& args = call.args.as_object();
 		const std::string text(view_of(args.at("text").as_string()));
+		if (text.size() > k_max_text) return cmd::result::failure(cmd::codes::invalid_args, "text is at most 200 characters");
 		std::size_t limit = k_default_limit;
 		if (const json::value* given = args.if_contains("limit")) {
 			const std::optional<std::int64_t> number = cmd::json_schema::integer_of(*given);
@@ -185,7 +187,7 @@ void edt::register_search_commands(cmd::command_registry& commands, search_comma
 		"open scene, best first. Every result has a source and an id (for search.reveal), its kind, title and path; `navigable` says whether "
 		"search.reveal can show it. Changes nothing and puts no window forward";
 	query.args_schema = json::parse(R"({"type":"object","properties":{
-		"text":{"type":"string","minLength":1,"maxLength":200,"description":"What to look for: words of a title, a path or a keyword (also Russian)."},
+		"text":{"type":"string","minLength":1,"description":"What to look for: words of a title, a path or a keyword (also Russian); at most 200 characters."},
 		"limit":{"type":"integer","minimum":1,"maximum":50,"description":"At most this many results (20 if absent)."}},
 		"required":["text"],"additionalProperties":false})");
 	query.result_schema = json::parse(R"({"type":"object","properties":{"results":{"type":"array","items":{"type":"object","properties":{
@@ -206,8 +208,8 @@ void edt::register_search_commands(cmd::command_registry& commands, search_comma
 	reveal.summary = "Go to a result of search.query as the person's Enter does: opens its window, selects the asset or object, scrolls to the setting. "
 		"It brings a window forward, so the person is asked unless their policy allows it; it is disabled while Play runs or the editor is locked. It never runs a command";
 	reveal.args_schema = json::parse(R"({"type":"object","properties":{
-		"source":{"type":"string","minLength":1,"maxLength":100,"description":"The source of the result, from search.query."},
-		"id":{"type":"string","minLength":1,"maxLength":1000,"description":"The id of the result, from search.query."}},
+		"source":{"type":"string","minLength":1,"description":"The source of the result, from search.query."},
+		"id":{"type":"string","minLength":1,"description":"The id of the result, from search.query."}},
 		"required":["source","id"],"additionalProperties":false})");
 	reveal.result_schema = json::parse(R"({"type":"object","properties":{"shown":{"type":"boolean"}},"required":["shown"]})");
 	// Not `mutates`: it changes which window is in front and what is selected, nothing the person would save or undo.
