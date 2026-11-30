@@ -336,7 +336,7 @@ BOOST_AUTO_TEST_CASE(TheHighlight_DrawsWhileItFlashes_AndForgetsTheTargetWhenOve
 		ImGui::Button("Rounding");
 		framed_after = highlight.draw_if_target("Rounding", colors);
 		ImGui::End();
-	}, edt::reveal_highlight::k_duration * 2);
+	}, static_cast<float>(edt::reveal_highlight::k_duration * 2));
 	BOOST_TEST(!framed_after);
 	BOOST_TEST(!highlight.is_target("Rounding"));
 }
