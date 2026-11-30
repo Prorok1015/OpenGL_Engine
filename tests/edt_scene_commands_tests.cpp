@@ -6,6 +6,7 @@
 #include "edt_scene_commands.h"
 #include "edt_scene_document.h"
 #include "edt_document_cast.h"
+#include "edt_link_follower.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_describe_ops.h>
@@ -305,6 +306,33 @@ BOOST_AUTO_TEST_CASE(delete_duplicate_rename_and_reparent)
 	BOOST_TEST(!scene.history().can_undo());
 	BOOST_TEST(root().children.size() == 3u);
 	BOOST_TEST(child(root(), 0xa4)->name == "Crate2");
+}
+
+// EPIC-82 14 (#1405): an instance link of the level follows the level's generation, so an agent's component.set under it is seen.
+BOOST_AUTO_TEST_CASE(an_instance_link_of_the_level_sees_component_set_under_it)
+{
+	struct link_stub final : edt::document
+	{
+		std::string_view kind() const override { return "stub"; }
+		const std::string& title() const override { return m_title; }
+		const res::tag& source() const override { return m_source; }
+		bool is_dirty() const override { return false; }
+		std::uint64_t generation() const override { return 0; }
+		std::string m_title = "Face";
+		res::tag m_source = res::tag::null;
+	};
+	const std::string crate = ref({ "00000000000000a4" });
+	BOOST_REQUIRE(call("component.add", R"({"ref":)" + crate + R"(,"key":"cam","type":"camera_desc","fields":{"fov":30.0}})").ok);
+	const edt::document_id link = documents.open_instance(std::make_unique<link_stub>(), scene.id(), "world:w0/node:a4/cam/material");
+	edt::link_follower follower(documents);
+	std::vector<edt::document_id> told;
+	follower.follow(link, [&told](edt::document_id id) { told.push_back(id); });
+	BOOST_TEST(follower.tick() == 0u);
+
+	BOOST_REQUIRE(call("component.set", R"({"ref":)" + crate + R"(,"key":"cam","patch":{"fov":45.0}})").ok);
+	BOOST_TEST(follower.tick() == 1u);
+	BOOST_TEST((told == std::vector<edt::document_id>{ link }), boost::test_tools::per_element());
+	BOOST_TEST(follower.tick() == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(component_edits_of_a_node_of_the_scene)
