@@ -16,8 +16,8 @@ namespace edt
 	public:
 		static constexpr const char* source = "anim";
 
-		// One row per item; equal rows (one clip played by several players) are one row, and so are the rows of tweens of
-		// one field with one warning on several entities (they have no file).
+		// One row per item; equal rows (one clip played by several players) are one row, and so are the rows of
+		// tweens of one field with one warning on several entities (they have no file).
 		static std::vector<problem> to_problems(const std::vector<scn::timeline_player_problem>& items);
 
 		// Sets the source when `generation` (from scene_layer::timeline_problems_generation) differs from the last call, asking `snapshot`
