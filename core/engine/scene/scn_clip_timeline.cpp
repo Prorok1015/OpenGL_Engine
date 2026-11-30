@@ -1,7 +1,6 @@
 #include <snk/scene/scn_clip_timeline.h>
 #include <snk/desc/desc_pretty_json.h>
-#include <snk/resource/res_json_body.h>
-#include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_limits.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -41,6 +40,18 @@ namespace
 		{ "scale", "/scale", "vec3", "linear", 3 },
 	};
 
+	// The check a load of the file makes (scn_timeline_desc.cpp): the length scaled by the largest component, so that a
+	// tiny but valid rotation does not pass as length 0 and a huge one does not overflow.
+	bool loadable_rotation(const float* q)
+	{
+		const float largest = (std::max)({ std::fabs(q[0]), std::fabs(q[1]), std::fabs(q[2]), std::fabs(q[3]) });
+		if (!(largest > 0.0f)) return false;
+		float squared = 0.0f;
+		for (std::size_t k = 0; k < 4; ++k) squared += (q[k] / largest) * (q[k] / largest);
+		const float length_squared = squared * largest * largest;
+		return std::isfinite(length_squared) && length_squared >= 1.0e-12f;
+	}
+
 	double number_or(const json::object& object, std::string_view key, double fallback)
 	{
 		const json::value* found = object.if_contains(key);
@@ -79,7 +90,6 @@ namespace
 				throw conversion_error(std::format("clip '{}': node '{}' has a {} key of {} numbers, not {}", clip, node, kind.list,
 					value.size(), kind.stride));
 			}
-			float length = 0.0f;
 			for (std::size_t c = 0; c < kind.stride; ++c) {
 				const float component = static_cast<float>(value[c].to_number<double>());
 				if (!std::isfinite(component)) {
@@ -87,10 +97,9 @@ namespace
 						kind.list));
 				}
 				read[i * kind.stride + c] = component;
-				length += component * component;
 			}
-			if (kind.stride == 4 && !(length > 0.0f && std::isfinite(length))) {
-				throw conversion_error(std::format("clip '{}': node '{}' has a rotation key of length 0 or too long to normalize", clip,
+			if (kind.stride == 4 && !loadable_rotation(read.data() + i * kind.stride)) {
+				throw conversion_error(std::format("clip '{}': node '{}' has a rotation key of length 0 or too long to be a rotation", clip,
 					node));
 			}
 			order.push_back({ time, i });
@@ -119,8 +128,8 @@ namespace
 	}
 }
 
-json::object scn::timeline_json_of_clip(const json::object& clip, const clip_target_resolver& target_of, std::string& error,
-	std::vector<std::string>& skipped_channels)
+std::vector<std::byte> scn::timeline_file_of_clip(const json::object& clip, const clip_target_resolver& target_of, std::size_t max_bytes,
+	std::string& error, std::vector<std::string>& skipped_channels)
 {
 	error.clear();
 	skipped_channels.clear();
@@ -168,11 +177,10 @@ json::object scn::timeline_json_of_clip(const json::object& clip, const clip_tar
 	}
 	json::object timeline{ { "__type", "timeline_desc" }, { "__version", 1 }, { "duration", duration }, { "wrap", "loop" },
 		{ "tracks", std::move(tracks) } };
-	// The bytes the writers store (desc::pretty_json_bytes), against the limit a load of a .anim.desc applies.
-	const std::size_t limit = res::json_byte_limit("clip.anim.desc");
-	if (const std::size_t bytes = desc::pretty_json_bytes(timeline).size(); bytes > limit) {
-		error = std::format("clip '{}' would be a .anim.desc of {} bytes, more than the {} of one file", name, bytes, limit);
+	std::vector<std::byte> bytes = desc::pretty_json_bytes(timeline);
+	if (bytes.size() > max_bytes) {
+		error = std::format("clip '{}' would be a .anim.desc of {} bytes, more than the {} of one file", name, bytes.size(), max_bytes);
 		return {};
 	}
-	return timeline;
+	return bytes;
 }

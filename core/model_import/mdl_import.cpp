@@ -13,6 +13,7 @@
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/model_codec/rnd_geometry_encode.h>
 #include <snk/resource/res_desc_binary.h>
+#include <snk/resource/res_json_body.h>
 #include <snk/resource/res_image_format.h>
 #include <snk/resource/res_image_header.h>
 #include <snk/resource/res_model_reference.h>
@@ -437,19 +438,14 @@ private:
 	// no timeline (past a limit of one file) is logged and left as the inline clip only.
 	void store_clip_timeline(const std::string& clip_name, const json::object& clip)
 	{
-		const std::string path = clip_timeline_path(clip_name);
-		if (path.empty()) {
-			egLOG_WARN(k_log, "model '{}': clip '{}': no file name of it fits beside the prefab: no .anim.desc for it",
-				logged(m_options.display_name), logged(clip_name));
-			return;
-		}
 		std::string error;
 		std::vector<std::string> skipped;
-		const json::object timeline = scn::timeline_json_of_clip(clip, [this](std::string_view node) -> std::optional<std::vector<std::string>> {
+		// res::json_byte_limit's limit for a .anim.desc; the decoder process links no resource system to ask it.
+		const std::vector<std::byte> file = scn::timeline_file_of_clip(clip, [this](std::string_view node) -> std::optional<std::vector<std::string>> {
 			const auto found = m_node_targets.find(std::string(node));
 			if (found == m_node_targets.end()) return std::nullopt;
 			return found->second;
-		}, error, skipped);
+		}, res::max_json_bytes, error, skipped);
 		if (!error.empty()) {
 			egLOG_WARN(k_log, "model '{}': {}: no .anim.desc for it", logged(m_options.display_name), logged(error));
 			return;
@@ -463,8 +459,14 @@ private:
 			egLOG_WARN(k_log, "model '{}': clip '{}' animates {} node(s) the model does not have ({}{}): left out of its .anim.desc",
 				logged(m_options.display_name), logged(clip_name), skipped.size(), listed, skipped.size() > k_listed ? ", ..." : "");
 		}
+		const std::string path = clip_timeline_path(clip_name);
+		if (path.empty()) {
+			egLOG_WARN(k_log, "model '{}': clip '{}': no file name of it fits beside the prefab: no .anim.desc for it",
+				logged(m_options.display_name), logged(clip_name));
+			return;
+		}
 		const res::tag tag{ path };
-		store_desc(tag, timeline);
+		m_sink.store(tag, file);
 		refer(tag);
 	}
 

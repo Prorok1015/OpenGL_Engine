@@ -27,15 +27,20 @@ namespace
 
 	struct conversion
 	{
+		std::vector<std::byte> bytes;
 		json::object timeline;
 		std::string error;
 		std::vector<std::string> skipped_channels;
 	};
 
-	conversion convert(const json::object& clip, const scn::clip_target_resolver& target_of = bones)
+	conversion convert(const json::object& clip, const scn::clip_target_resolver& target_of = bones,
+		std::size_t max_bytes = res::max_json_bytes)
 	{
 		conversion out;
-		out.timeline = scn::timeline_json_of_clip(clip, target_of, out.error, out.skipped_channels);
+		out.bytes = scn::timeline_file_of_clip(clip, target_of, max_bytes, out.error, out.skipped_channels);
+		if (!out.bytes.empty()) {
+			out.timeline = json::parse(std::string_view(reinterpret_cast<const char*>(out.bytes.data()), out.bytes.size())).as_object();
+		}
 		return out;
 	}
 
@@ -51,12 +56,6 @@ namespace
 		return clip;
 	}
 
-	// Puts the real limits of res::json_byte_limit back when the test ends.
-	struct byte_limit
-	{
-		explicit byte_limit(std::size_t bytes) { res::detail::set_json_byte_limit_for_tests(bytes); }
-		~byte_limit() { res::detail::set_json_byte_limit_for_tests(0); }
-	};
 
 	json::object clip_of(std::string_view text)
 	{
@@ -111,7 +110,7 @@ BOOST_AUTO_TEST_CASE(TicksBecomeSeconds_AndEveryListATrackOnItsBone)
 	BOOST_TEST(scale.at("target").as_array() == (json::array{ "00000000000000a1", "00000000000000a2" }));
 	BOOST_TEST(number(scale.at("times").as_array()[0]) == 0.25f);
 
-	put("walk.anim.desc", json::serialize(out.timeline));
+	put("walk.anim.desc", std::string_view(reinterpret_cast<const char*>(out.bytes.data()), out.bytes.size()));
 	const auto loaded = load<scn::timeline_desc>(tag_of("walk.anim.desc"));
 	BOOST_REQUIRE(loaded);
 	BOOST_TEST(scn::timeline_problems(*loaded).empty());
@@ -137,7 +136,7 @@ BOOST_AUTO_TEST_CASE(KeysThatRoundToOneTime_KeepTheLast)
 	BOOST_REQUIRE_EQUAL(position.at("times").as_array().size(), 3u);
 	BOOST_TEST(number(position.at("values").as_array()[3]) == 2.0f);
 
-	put("twitch.anim.desc", json::serialize(out.timeline));
+	put("twitch.anim.desc", std::string_view(reinterpret_cast<const char*>(out.bytes.data()), out.bytes.size()));
 	const auto loaded = load<scn::timeline_desc>(tag_of("twitch.anim.desc"));
 	BOOST_REQUIRE(loaded);
 	BOOST_TEST(scn::timeline_problems(*loaded).empty());
@@ -230,13 +229,15 @@ BOOST_AUTO_TEST_CASE(MoreTracksThanOneFileHolds_IsNoTimeline)
 	BOOST_TEST(out.error.find(std::to_string(scn::k_timeline_max_tracks)) != std::string::npos, out.error);
 }
 
-// The limit is that of the bytes a writer stores (desc::pretty_json_bytes), as a load of the file applies it.
+// The limit is that of the bytes a writer stores (the result itself), as a load of the file applies it.
 BOOST_AUTO_TEST_CASE(AClipPastTheByteLimitOfOneFile_IsNoTimeline)
 {
 	const json::object clip = one_list("Big", "position", json::array{ key_of({ 0, 0, 0 }, 0.0), key_of({ 1, 0, 0 }, 1.0) });
-	BOOST_REQUIRE(convert(clip).error.empty());
-	const byte_limit small(64);
-	const conversion out = convert(clip);
+	const conversion fits = convert(clip);
+	BOOST_REQUIRE(fits.error.empty());
+	BOOST_TEST(convert(clip, bones, fits.bytes.size()).error.empty());
+	const conversion out = convert(clip, bones, fits.bytes.size() - 1);
+	BOOST_TEST(out.bytes.empty());
 	BOOST_TEST(out.timeline.empty());
 	BOOST_TEST(out.error.find("bytes") != std::string::npos, out.error);
 	BOOST_TEST(out.error.find("clip 'Big'") != std::string::npos, out.error);
