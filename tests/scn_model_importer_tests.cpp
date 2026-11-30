@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include <snk/model_import/mdl_model_adapter.h>
 #include <snk/model_codec/scn_glm_json_convert.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_mesh_node_desc.h>
 #include <snk/scene/scn_model.h>
 #include <snk/common/logger/engine_log_sinks.h>
@@ -391,6 +392,31 @@ BOOST_AUTO_TEST_CASE(Gltf_AnimationBecomesInlineClipAndMarksAnimatedNodes)
 	BOOST_REQUIRE(pos.size() == 2u);
 	BOOST_TEST((json::value_to<glm::vec3>(pos[1].at("value")) == glm::vec3{ 10, 0, 0 }));
 	BOOST_TEST(pos[1].at("time").to_number<double>() == clip.at("duration").to_number<double>());
+}
+
+// EPIC-83 US-83-C (#1474): the clip is also a .anim.desc beside the prefab that loads without a problem, its track on the
+// animated node by node id (the root "Parent" here: the player's own node, an empty target), its time in seconds.
+BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
+{
+	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
+	BOOST_REQUIRE(prefab);
+	std::vector<res::tag> timelines;
+	for (const auto& [tag, bytes] : ram->files) {
+		if (tag.view().ends_with(".anim.desc")) timelines.push_back(tag);
+	}
+	BOOST_REQUIRE_EQUAL(timelines.size(), 1u);
+	BOOST_TEST(timelines[0].view().ends_with(".Move.anim.desc"), timelines[0].view());
+	const auto timeline = require_loaded<scn::timeline_desc>(timelines[0]).get_sync();
+	BOOST_REQUIRE(timeline);
+	BOOST_TEST(scn::timeline_problems(*timeline).empty());
+	BOOST_REQUIRE_EQUAL(timeline->tracks.size(), 1u);
+	const scn::timeline_track& track = timeline->tracks[0];
+	BOOST_TEST(track.component == "transform");
+	BOOST_TEST(track.path == "/position");
+	BOOST_TEST(track.target.empty());
+	BOOST_REQUIRE_EQUAL(track.times.size(), 2u);
+	BOOST_TEST(track.times[1] == timeline->duration);
+	BOOST_TEST(track.values[3] == 10.0f);
 }
 
 BOOST_AUTO_TEST_CASE(Gltf_CombinedRotationRoundTripsThroughPrefabTransform)
