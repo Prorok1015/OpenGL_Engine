@@ -1,3 +1,4 @@
+#include "edt_instance_material.h"
 #include "edt_editor_system.h"
 #include "edt_agent_log_filter.h"
 #include "edt_level_load_component.h"
@@ -32,6 +33,7 @@
 #include "edt_prefab_editor_component.h"
 #include "edt_prefab_file_edit.h"
 #include "edt_editor_camera.h"
+#include <snk/common/mem_allocator.h>
 #include <snk/editor/edt_document_manager.h>
 
 #include "edt_editor_layer.h"
@@ -316,6 +318,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	if (auto& catalog = m_services.ctx_manager.lock()->catalog(); !catalog.find("edt.editor_camera")) {
 		catalog.add_editor_only<edt::editor_camera_tag>("edt.editor_camera");
 		catalog.add_editor_only<edt::prefab_camera_tag>("edt.prefab_camera");
+		catalog.add_editor_only<edt::agent_camera_tag>("edt.agent_camera");
 	}
 	// The editor scene is authored, not played: only run_in_edit systems tick (transforms, camera, animation preview).
 	m_services.ctx_manager.lock()->level_set().set_mode(ecs::run_mode::edit);
@@ -465,7 +468,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.default_configuration = *cfg_build_configuration,
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },
 		.stop_live_build = [this] { stop_live_build(); },
-		.play_active = [this] { return m_play && m_play->active(); } });
+		.play_active = [this] { return m_play && m_play->active(); },
+		.agent = &m_agent_camera });
 	for (auto& renderer : register_desc_component_renderers(m_context->inspectors())) m_registrations.push_back(std::move(renderer));
 
 	// Wire all controller + panel callbacks
@@ -520,7 +524,17 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return error;
 		},
 		.instances_in_level = [this](const res::tag& tag) { return override_edit::count_instances(m_state.world_descs, tag); },
-		.can_apply = [this] { return !m_prefab->owns_inspector(); } });
+		.can_apply = [this] { return !m_prefab->owns_inspector(); },
+		.open_material = [this](std::uint64_t owner, const std::vector<std::uint64_t>& target, const std::string& key) {
+			instance_material_site site;
+			site.instance = instance_path_of(m_state, owner);
+			if (site.instance.empty()) return std::string{ "the instance node is not in the active world" };
+			site.target = target;
+			site.component = key;
+			std::string why;
+			m_asset_open->open_instance_material(std::move(site), false, why);
+			return why;
+		} });
 
 	asset_open_component::ports open_ports{ .context = *m_context, .services = m_services, .layer = *editor_layer, .resources = m_res,
 		.state = m_state, .scene = m_scene_editor, .level_ctrl = m_level_ctrl, .desc_problems = m_problems->desc(),
@@ -852,6 +866,21 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_search_popup = std::make_unique<search_popup>(search_popup::ports{ .index = m_context->search(),
 		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
 		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
+	editor_layer->register_implicit("edt/agent_camera", [this] {
+		// Frame-temporary: gone with the frame allocator at the next frame start.
+		std::pmr::vector<entt::registry*> registries(ds::frame_allocator());
+		registries.reserve(16);
+		if (const auto contexts = m_services.ctx_manager.lock()) {
+			contexts->for_each_set([&registries](scn::context_set& set) {
+				set.for_each([&registries](scn::world_context& world) { registries.push_back(&world.state()); });
+			});
+		}
+		m_agent_camera.tick(view_registry(m_services, m_state), registries, agent_camera::now_seconds());
+		if (m_agent_camera.take_slept()) {
+			for (const std::string_view name : agent_camera::k_target_names) m_rnd.get_texture_manager().remove(res::tag(res::tag::memory, name));
+		}
+		return true;
+	});
 	register_search_commands(m_context->actions().commands(), search_command_ports{ .index = m_context->search(),
 		.log_filter = agent_filter,
 		.lock_reason = [this] {
