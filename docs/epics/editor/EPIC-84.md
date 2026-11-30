@@ -1,7 +1,7 @@
 # EPIC-84: Поиск по редактору и камера агента
 
 **Theme:** editor
-**Status:** design (план US-84-A утверждён координатором 2026-11-30; US-84-B (#1511) в работе: поле поиска Ctrl+K, фокус окна через `ImGui::SetWindowFocus`, рамка `reveal_highlight` (внутри редактора, не в API); US-84-C…D ждут своих планов)
+**Status:** design (план US-84-A утверждён координатором 2026-11-30; US-84-B (#1511) в работе: поле поиска Ctrl+K, фокус окна через `ImGui::SetWindowFocus`, рамка `reveal_highlight` (внутри редактора, не в API); US-84-D (#1513) в работе, PR 1: камера агента (`controller/edt_agent_camera.*`, editor-only, рендерится по требованию), пункт «Agent camera» в тулбаре вьюпорта, цель capture `agent`; PR 2: команды `camera.*`)
 **Issue:** [#1509](https://github.com/Prorok1015/OpenGL_Engine/issues/1509)
 **Depends on:** EPIC-26 (панели и реестры редактора), EPIC-56 (data_document и схемы), `docs/roadmap/design/MODULE_LAYER.md` (ключ раскладки редактора)
 **Связано:** EPIC-82 (переход к найденному открывает те же окна), EPIC-60 (автосохранение)

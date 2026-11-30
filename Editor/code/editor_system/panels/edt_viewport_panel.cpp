@@ -12,6 +12,7 @@
 #include <snk/input/inp_events.hpp>
 #include "edt_guizmo.hpp"
 #include "edt_level_disk_banner.h"
+#include "edt_agent_camera.h"
 #include "edt_editor_camera.h"
 #include "edt_ui_probe_imgui.h"
 #include "edt_ui_metrics.h"
@@ -27,6 +28,7 @@
 namespace edt
 {
 	static const res::tag s_editor_cam_tag = res::tag(res::tag::memory, "__editor_camera_rt");
+	static const res::tag s_agent_cam_tag = res::tag(res::tag::memory, "__agent_camera_rt");
 
 	viewport_panel::viewport_panel(rnd::render_system& rnd, gui::gui_system& gui)
 		: panel_base("viewport", "Viewport")
@@ -117,12 +119,19 @@ namespace edt
 		// drag of the rotate ring that was in progress ends.
 		const bool world_replaced = m_selection.refresh(reg);
 		if (world_replaced) m_rotate.reset();
-		const bool locked = m_edits_locked && m_edits_locked();
+		const bool play_locked = m_edits_locked && m_edits_locked();
+		const bool agent_view = m_show_agent && m_agent_camera != nullptr;
+		// The agent's camera is only looked through: nothing is picked, dragged or dropped on it.
+		const bool locked = play_locked || agent_view;
 
 		render_toolbar();
-		if (locked) {
+		if (play_locked) {
 			ImGui::SameLine();
 			ImGui::TextDisabled("Playing: stop Play to edit");
+		}
+		if (agent_view) {
+			ImGui::SameLine();
+			ImGui::TextColored(colors().agent, "Agent camera (view only)");
 		}
 		render_disk_banner();
 
@@ -139,10 +148,18 @@ namespace edt
 		bool have_camera = false;
 		const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
 		if (reg && size.x > 0 && size.y > 0) {
+			const glm::ivec2 pixels = edt::to_framebuffer_size({ size.x, size.y }, { fb_scale.x, fb_scale.y });
+			// Only the camera that is shown renders into the panel; the person's camera rests while the agent's is looked through.
+			if (agent_view) m_agent_camera->request_view(pixels);
 			for (auto ent : reg->view<scn::camera_component>()) {
 				auto& cam = reg->get<scn::camera_component>(ent);
-				if (cam.color_targets.empty() || cam.color_targets[0] != s_editor_cam_tag) continue;
-				cam.m_viewport.size = edt::to_framebuffer_size({ size.x, size.y }, { fb_scale.x, fb_scale.y });
+				if (cam.color_targets.empty()) continue;
+				if (agent_view && cam.color_targets[0] == s_editor_cam_tag) {
+					cam.m_viewport.size = glm::ivec2{ 0 };
+					continue;
+				}
+				if (cam.color_targets[0] != (agent_view ? s_agent_cam_tag : s_editor_cam_tag)) continue;
+				if (!agent_view) cam.m_viewport.size = pixels;
 				cam.wireframe = m_wireframe;
 
 				if (reg->all_of<scn::local_transform>(ent))
@@ -156,7 +173,7 @@ namespace edt
 
 		// Display the editor camera render target texture
 		auto& textures = m_rnd.get_texture_manager();
-		if (const auto texture = textures.binding(textures.id_of(s_editor_cam_tag)).handle) {
+		if (const auto texture = textures.binding(textures.id_of(agent_view ? s_agent_cam_tag : s_editor_cam_tag)).handle) {
 			auto* backend = m_gui.get_backend_interface();
 			ImTextureID tex_id = backend->to_imgui(texture);
 			// UV (0,1)→(1,0) flips Y for OpenGL convention
@@ -191,7 +208,7 @@ namespace edt
 		// Input (and the camera focus derived from it) reaches the world only while the image is hovered and no gizmo handle
 		// is in the way; the editor camera reads it only then (the Game view shares the world and must not move it, #545).
 		std::optional<inp::input_target> target;
-		if (m_input_target)
+		if (m_input_target && !agent_view)
 			target = m_input_target();
 		const bool takes_input = bind_view_input(m_router, target, view, is_dragging_gizmo());
 		if (reg)
@@ -201,9 +218,10 @@ namespace edt
 		draw_box_selection();
 		reg = m_get_registry ? m_get_registry() : nullptr;
 		if (reg)
-			set_editor_camera_input(*reg, takes_input && (!m_click || m_click->camera_input()));
+			set_editor_camera_input(*reg, takes_input && !agent_view && (!m_click || m_click->camera_input()));
 
-		if (reg)
+		// Its axes are the person's camera's: not shown while the agent's camera is looked through.
+		if (reg && !agent_view)
 			render_orientation_gizmo(*reg);
 		render_fps_overlay();
 	}
@@ -318,6 +336,17 @@ namespace edt
 				if (active)
 					ImGui::PopStyleColor();
 			}
+		}
+
+		if (m_agent_camera) {
+			ImGui::SameLine();
+			ImGui::TextDisabled("|");
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(em(130.f));
+			const char* views[] = { "Scene camera", "Agent camera" };
+			int current = m_show_agent ? 1 : 0;
+			if (ImGui::Combo("##viewport_camera", &current, views, 2)) m_show_agent = current == 1;
+			probe_last_item(m_ui_probe.get(), "viewport_toolbar", "Camera view");
 		}
 
 		ImGui::SameLine();
