@@ -89,10 +89,12 @@ namespace
 			} else if (const json::object* object = item.if_object()) {
 				members(*object, pointer, owner_type, owner_pointer, depth);
 			} else if (const json::array* items = item.if_array()) {
-				// Numeric payloads (geometry) can be megabytes long and never hold a reference.
-				if (!items->empty() && items->front().is_number()) return;
+				// Numeric payloads (geometry) can be megabytes long: a number costs one look and no pointer. A list of
+				// the person's own JSON may mix numbers and tags (#1525), so every element is looked at.
 				for (std::size_t i = 0; i < items->size(); ++i) {
-					value((*items)[i], pointer + "/" + std::to_string(i), owner_type, owner_pointer, depth + 1);
+					const json::value& element = (*items)[i];
+					if (element.is_number() || element.is_bool() || element.is_null()) continue;
+					value(element, pointer + "/" + std::to_string(i), owner_type, owner_pointer, depth + 1);
 				}
 			}
 		}
@@ -164,6 +166,9 @@ namespace
 				}
 				const std::span<const std::string> rest = tokens.subspan(key_tokens.size());
 				if (rest.empty()) return is_tag_kind(field.kind);
+				// A string inside the person's own JSON is a tag where it names one (#1525): the collector keeps only
+				// those.
+				if (field.kind == desc::field_kind::custom && field.free_json) return true;
 				if (field.kind == desc::field_kind::array || field.kind == desc::field_kind::map) {
 					if (rest.size() == 1) return is_tag_kind(field.element);
 					if (field.element != desc::field_kind::structure) return false;

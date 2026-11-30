@@ -2,6 +2,7 @@
 #include <entt/entt.hpp>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_model.h>
 
 namespace scn {
 
@@ -17,6 +18,8 @@ namespace scn {
 			reg->on_update<scn::component_tracker>().disconnect(this);
 			reg->on_construct<scn::prefab_instance>().disconnect(this);
 			reg->on_update<scn::prefab_instance>().disconnect(this);
+			reg->on_construct<scn::material_desc_component>().disconnect(this);
+			reg->on_update<scn::material_desc_component>().disconnect(this);
 		}
 
 		for (const auto& entry : m_watch_refs) {
@@ -39,6 +42,9 @@ namespace scn {
 
 			reg.on_construct<scn::prefab_instance>().connect<&hot_reload_manager::on_prefab_changed>(this);
 			reg.on_update<scn::prefab_instance>().connect<&hot_reload_manager::on_prefab_changed>(this);
+
+			reg.on_construct<scn::material_desc_component>().connect<&hot_reload_manager::on_material_changed>(this);
+			reg.on_update<scn::material_desc_component>().connect<&hot_reload_manager::on_material_changed>(this);
 		}
 	}
 
@@ -49,6 +55,8 @@ namespace scn {
 			reg.on_update<scn::component_tracker>().disconnect(this);
 			reg.on_construct<scn::prefab_instance>().disconnect(this);
 			reg.on_update<scn::prefab_instance>().disconnect(this);
+			reg.on_construct<scn::material_desc_component>().disconnect(this);
+			reg.on_update<scn::material_desc_component>().disconnect(this);
 
 			if (auto node = m_registry_tags.extract(&reg)) {
 				for (const auto& tag : node.mapped()) {
@@ -124,6 +132,44 @@ namespace scn {
 		track_tag(reg, instance.source_prefab);
 	}
 
+	// A material is a field of a component, not its source desc: a handle never follows a reload (a reload makes another
+	// block), so a changed material file (or the base of an inline material, through its __parent edge) reaches the
+	// entity only here.
+	void hot_reload_manager::on_material_changed(entt::registry& reg, entt::entity e)
+	{
+		track_tag(reg, reg.get<scn::material_desc_component>(e).mlt_desc.get_tag());
+	}
+
+	// Only the handle and dirty change: an instance's override lives in the inline desc the tag names, so the fresh load
+	// carries it on top of the new base. One load per tag, made only when an entity draws with it.
+	void hot_reload_manager::reload_materials(const res::tag& tag)
+	{
+		res::res_handle<scn::material_desc> fresh;
+		bool loaded = false;
+		for (auto* reg_ptr : m_registries) {
+			// A registry that never tracked the tag holds no entity drawing with it: its view is not walked.
+			const auto tracked = m_registry_tags.find(reg_ptr);
+			if (tracked == m_registry_tags.end() || !tracked->second.contains(tag)) continue;
+			auto& reg = *reg_ptr;
+			const auto view = reg.view<scn::material_desc_component>();
+			for (const entt::entity e : view) {
+				if (view.get<scn::material_desc_component>(e).mlt_desc.get_tag() != tag) continue;
+				if (!loaded) {
+					loaded = true;
+					if (!m_res_sys.exists(tag)) return;
+					fresh = m_res_sys.require_sync<scn::material_desc>(tag);
+					if (!ENGINE_VERIFY(fresh.is_ready(), "hot reload: material '{}' failed to reload, keeping previous state", tag.view())) {
+						return;
+					}
+				}
+				reg.patch<scn::material_desc_component>(e, [&fresh](scn::material_desc_component& material) {
+					material.mlt_desc = fresh;
+					material.dirty = true;
+				});
+			}
+		}
+	}
+
 	void hot_reload_manager::tick()
 	{
 		std::vector<res::tag> tags_to_reload = std::move(m_reload_queue);
@@ -140,6 +186,7 @@ namespace scn {
 				// A copy: the callback may unwatch (and re-watch) its own tag, destroying the stored one.
 				const auto callback = ext->second;
 				callback(tag);
+				reload_materials(tag);
 				continue;
 			}
 
@@ -162,6 +209,7 @@ namespace scn {
 				m_assembler.trigger_hot_reload_for_component(*reg_ptr, changed_desc_handle);
 				scn::trigger_hot_reload(m_assembler, *reg_ptr, changed_desc_handle);
 			}
+			reload_materials(tag);
 		}
 	}
 }
