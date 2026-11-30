@@ -1367,11 +1367,35 @@ BOOST_AUTO_TEST_CASE(AMaterialOfALowerLayer_IsRefusedAsBefore)
 
 namespace {
 
-<<<<<<< HEAD
 edt::data_document::embedded_value embedded_speed(double speed = 3.0)
 {
 	return { json::object{ { "__type", "test.config" }, { "__version", 1 }, { "speed", speed } }, "Speed",
 		[](const json::object&, const json::object&) { return edt::save_result::ok(); } };
+}
+
+
+edt::data_document_panel& window_of(edt::editor_context& context, const edt::document& document)
+{
+	edt::panel_base* found = context.panels().find(edt::data_document_panel_id(document.id()));
+	auto* panel = dynamic_cast<edt::data_document_panel*>(found);
+	BOOST_REQUIRE(panel != nullptr);
+	return *panel;
+}
+
+void draw_frame(edt::panel_base& panel)
+{
+	ImGui::NewFrame();
+	panel.render();
+	ImGui::EndFrame();
+}
+
+void set_speed(edt::document& document, double speed)
+{
+	auto& data = static_cast<edt::data_document&>(document);
+	BOOST_REQUIRE(data.edit([speed](json::value& shown) {
+		shown.as_object()["speed"] = speed;
+		return true;
+	}));
 }
 
 }
@@ -1427,31 +1451,6 @@ BOOST_AUTO_TEST_CASE(OpenInstance_AParentThatIsNotOpen_AndAValueThatIsNoDocument
 	BOOST_TEST(!host->open_instance(std::move(broken), documents.scene().id(), "node:3/m", false, why).has_value());
 	BOOST_TEST(!why.empty());
 	BOOST_TEST(!documents.find_link(documents.scene().id(), "node:3/m").has_value());
-=======
-edt::data_document_panel& window_of(edt::editor_context& context, const edt::document& document)
-{
-	edt::panel_base* found = context.panels().find(edt::data_document_panel_id(document.id()));
-	auto* panel = dynamic_cast<edt::data_document_panel*>(found);
-	BOOST_REQUIRE(panel != nullptr);
-	return *panel;
-}
-
-void draw_frame(edt::panel_base& panel)
-{
-	ImGui::NewFrame();
-	panel.render();
-	ImGui::EndFrame();
-}
-
-void set_speed(edt::document& document, double speed)
-{
-	auto& data = static_cast<edt::data_document&>(document);
-	BOOST_REQUIRE(data.edit([speed](json::value& shown) {
-		shown.as_object()["speed"] = speed;
-		return true;
-	}));
-}
-
 }
 
 BOOST_AUTO_TEST_CASE(CtrlS_PressesTheActiveDataWindowsSave_OnlyWhileTheButtonIsOn)
@@ -1572,7 +1571,6 @@ BOOST_AUTO_TEST_CASE(Revert_OfADirtyDocument_AsksBeforeItReloads)
 	BOOST_TEST(config.is_dirty());
 	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 0 } }).ok);
 	BOOST_TEST(!config.is_dirty());
->>>>>>> origin/main
 }
 
 BOOST_AUTO_TEST_SUITE_END()
