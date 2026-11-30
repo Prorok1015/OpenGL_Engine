@@ -419,15 +419,7 @@ BOOST_AUTO_TEST_CASE(TheSink_WritesTheRecordAsTheLevelsSaveWritesIt_NoFileIsRead
 	BOOST_REQUIRE(opened.value.sink(opened.value.value, value).saved);
 
 	BOOST_REQUIRE(records() == 1u);
-	json::value level{ scn::level_desc::build_json("lvl", scene.world_descs, *descs, {}) };
-	edt::override_edit::write_record_references(*descs, *assembler, scene.world_descs, std::span<const res::tag>{}, level);
-	descs->write_references(level);
-	const json::value* written = nullptr;
-	for (const json::value& node : level.at("worlds").as_array().at(0).at("children").as_array()) {
-		if (node.at("__id").as_string() == "00000000000000c5") written = &node.at("overrides").as_array().at(0).at("value");
-	}
-	BOOST_REQUIRE(written != nullptr);
-	BOOST_TEST((*written == instance().overrides[0].value));
+	BOOST_TEST((written_record() == instance().overrides[0].value));
 }
 
 BOOST_AUTO_TEST_CASE(TheLimit_RefusesAnotherDifferentMaterial_ButNotTheSameOne_NorAReplaceOfTheOnlyUser)
@@ -750,5 +742,119 @@ BOOST_AUTO_TEST_CASE(AResetUnderAnUnsavedAsset_ShowsTheAssetsEdit_AndTheFilesVal
 	document->refresh_parents();
 	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
 }
+
+// M3.5 acceptance (EPIC-82, #1397): what a window opened from the context and one opened from the asset browser write.
+
+BOOST_AUTO_TEST_CASE(Acceptance_AWindowOpenedFromTheContext_SavesToTheInstance_TheMaterialFileKeepsItsBytes)
+{
+	const std::string file_before = base_file_text();
+	BOOST_REQUIRE(!file_before.empty());
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+
+	const edt::save_result saved = document->save();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].path == "/material");
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+	BOOST_TEST(base_file_text() == file_before);
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_AWindowOpenedFromTheAssetBrowser_SavesToTheFile_TheInstanceGetsNoRecord)
+{
+	auto asset = asset_window();
+	auto instance_window = window(edt::instance_material_of(scene, services, site()));
+	BOOST_TEST(asset->source().view() == std::string_view{ BASE_MATERIAL });
+	BOOST_TEST(instance_window->source().view().empty());
+	BOOST_REQUIRE(set_queue(*asset, "transparent"));
+	// The file has no __version: it opens migrated, and its first save asks to write the new version.
+	BOOST_TEST(asset->needs_version_confirmation());
+	asset->confirm_version_write();
+
+	const edt::save_result saved = asset->save();
+	rs->signal_changed(res::tag{ BASE_MATERIAL });
+	pump();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(json::parse(base_file_text()).at("queue").as_string() == "transparent");
+	BOOST_TEST(records() == 0u);
+	BOOST_REQUIRE(instance_window->inherited().contains("queue"));
+	BOOST_TEST(instance_window->inherited().at("queue").as_string() == "transparent");
+	BOOST_TEST(instance_window->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(!instance_window->own().contains("queue"));
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_TheBaseFileChangedOnDisk_TheInstanceWindowShowsItsNewValue_AndKeepsItsOwnEdits)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+
+	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary)
+		<< R"({ "__type": "material_desc", "render_mode": "TRIANGLE" })";
+	rs->signal_changed(res::tag{ BASE_MATERIAL });
+	pump();
+
+	BOOST_TEST(document->chain_problem().empty(), document->chain_problem());
+	BOOST_REQUIRE(document->inherited().contains("render_mode"));
+	BOOST_TEST(document->inherited().at("render_mode").as_string() == "TRIANGLE");
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_ARecordWithAParentThatIsGone_IsWrittenByTheLevelsSaveAsItWas)
+{
+	json::object value = canonical("transparent");
+	value["__parent"] = "res://instance_material_tests/gone.mat.desc";
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material",
+		json::value(value), descs->current_version("mesh_node_desc"));
+	const std::string before = json::serialize(instance().overrides[0].value);
+
+	const auto level = load<scn::level_desc>(put("gone.level.desc", json::serialize(written_level(scene.world_descs))));
+	BOOST_REQUIRE(level);
+	const auto world = level->get_worlds().at(0).get_sync();
+	BOOST_REQUIRE(world);
+	const auto& children = world->get_root().children;
+	const auto read = std::ranges::find(children, INST_ID, &prefab_node::node_id);
+	BOOST_REQUIRE(read != children.end());
+	BOOST_REQUIRE(read->overrides.size() == 1u);
+	BOOST_TEST(json::serialize(read->overrides[0].value) == before);
+	BOOST_TEST(json::serialize(instance().overrides[0].value) == before);
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTheSameBytesAndTheSameMaterial)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	pump();
+	const res::tag live_material = deep.get<scn::material_desc_component>(live_mesh()).mlt_desc.get_tag();
+	BOOST_TEST(live_material.view().starts_with("memory://"));
+	const std::string saved = json::serialize(written_level(scene.world_descs));
+	scene.level_tag = res::tag{ "res://instance_material_tests/saved.level.desc" };
+	BOOST_TEST(json::serialize(written_level(scene.world_descs)) == saved,
+		"the level's own tag does not change its bytes");
+	std::ofstream(base_folder() / "saved.level.desc", std::ios::binary) << saved;
+	const std::string on_disk = read_text(base_folder() / "saved.level.desc");
+	BOOST_REQUIRE(on_disk == saved);
+
+	const auto level = load<scn::level_desc>(res::tag{ "res://instance_material_tests/saved.level.desc" });
+	BOOST_REQUIRE(level);
+	BOOST_REQUIRE(level->get_worlds().size() == 1u);
+	const auto world = level->get_worlds()[0].get_sync();
+	BOOST_REQUIRE(world);
+	const std::vector<scn::world_desc> read_back{ *world };
+
+	BOOST_TEST(json::serialize(written_level(read_back)) == on_disk);
+	entt::registry again;
+	const entt::entity root = again.create();
+	scn::spawn_world(*assembler, again, root, read_back[0], "w0", res::tag{});
+	pump();
+	const entt::entity mesh = scn::node_index::get(again).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID });
+	BOOST_REQUIRE(again.valid(mesh));
+	BOOST_TEST(again.get<scn::material_desc_component>(mesh).mlt_desc.get_tag().view() == live_material.view());
+	again.clear();
+}
+
 
 BOOST_AUTO_TEST_SUITE_END()
