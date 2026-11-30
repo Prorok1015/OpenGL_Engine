@@ -321,6 +321,9 @@ namespace desc
 			field.reference_only = read_bool(object, "reference_only", where, false);
 			field.keyed = read_bool(object, "keyed", where, false);
 			field.free_json = read_bool(object, "free_json", where, false);
+			if (field.free_json && field.kind != field_kind::custom) {
+				fail(where, std::format("field '{}': free_json is only for a custom field", field.name));
+			}
 
 			if (const json::value* value = find_value(object, "default")) {
 				// In the default resource: the schema may come from JSON in a resource of the caller's that is gone before the

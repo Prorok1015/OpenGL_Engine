@@ -100,7 +100,8 @@ namespace desc
 		bool reference_only = false;
 		// custom only: the value is an object of named values, diffed and overridden by name (#1461). Appended last.
 		bool keyed = false;
-		// custom only: the value is free JSON; only its strings that name a scheme are tags (#1525). Appended last.
+		// custom only: the value is free JSON; only its strings that start with an engine scheme and "://" are tags
+		// (#1525). Appended last.
 		bool free_json = false;
 	};
 

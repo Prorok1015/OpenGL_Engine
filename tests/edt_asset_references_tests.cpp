@@ -186,8 +186,10 @@ BOOST_AUTO_TEST_CASE(AResTagInTheDataOfATimelineEvent_IsAFieldUsage_ItsOtherText
 
 	const std::vector<edt::raw_reference> found = edt::collect_raw_references(json::parse(R"({ "__type": "timeline_desc",
 		"duration": 1.0, "events": [ { "time": 0.5, "name": "hit",
-			"data": { "sound": "res://sfx/hit.wav", "name": "flip", "list": [ "plain", { "deep": "res://sfx/far.wav" } ] } } ] })"));
-	BOOST_REQUIRE_EQUAL(found.size(), 2u);
+			"data": { "sound": "res://sfx/hit.wav", "name": "flip",
+				"list": [ "plain", { "deep": "res://sfx/far.wav" } ],
+				"mixed": [ 1, "res://sfx/mixed.wav" ] } } ] })"));
+	BOOST_REQUIRE_EQUAL(found.size(), 3u);
 	for (const edt::raw_reference& reference : found) {
 		BOOST_TEST_CONTEXT(reference.json_pointer) {
 			BOOST_TEST((edt::classify_reference(reference, descs.get()) == edt::usage_kind::field));
@@ -195,6 +197,7 @@ BOOST_AUTO_TEST_CASE(AResTagInTheDataOfATimelineEvent_IsAFieldUsage_ItsOtherText
 	}
 	BOOST_TEST(found[0].json_pointer == "/events/0/data/sound");
 	BOOST_TEST(found[1].json_pointer == "/events/0/data/list/1/deep");
+	BOOST_TEST(found[2].json_pointer == "/events/0/data/mixed/1", "a list of mixed values is looked at whole");
 }
 
 BOOST_AUTO_TEST_CASE(TheParentOfAnEmbeddedMaterial_InTheRecordOfAnInstance_IsAUsageOfThatFile)

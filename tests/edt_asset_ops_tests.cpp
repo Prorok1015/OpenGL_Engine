@@ -450,24 +450,57 @@ BOOST_AUTO_TEST_CASE(ARename_KeepsEveryFormOfReference_AndTheReportListsWhatWasR
 	BOOST_TEST(report.broken_references.empty());
 }
 
-// #1525: the data of a timeline event is free JSON: its res:// string is a usage by its schema and a rename rewrites it, its
-// other text (a name, a path written without the scheme) stays as it was.
-BOOST_AUTO_TEST_CASE(ARename_RewritesTheTagInTheDataOfATimelineEvent_AndLeavesItsOtherTextAlone)
+// #1525: the data of a timeline event is free JSON: its res:// strings (also in a list of mixed values) and a
+// {guid, path} object in it are usages by its schema, a rename rewrites them, its other text (a name, a path written
+// without the scheme) stays as it was.
+BOOST_AUTO_TEST_CASE(ARename_RewritesTheTagsInTheDataOfATimelineEvent_AndLeavesItsOtherTextAlone)
 {
 	test_util::scene_env schemas;
 	usage_descs = schemas.descs.get();
-	write("anims/hit.anim.desc", canonical(R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": 0.5,
-		"name": "hit", "data": { "sound": "res://lonely.desc", "name": "flip", "note": "lonely.desc" } } ] })"));
+	write("anims/hit.anim.desc", canonical(std::format(R"({{ "__type": "timeline_desc", "duration": 1.0, "events": [ {{
+		"time": 0.5, "name": "hit", "data": {{ "sound": "res://lonely.desc", "name": "flip", "note": "lonely.desc",
+		"mixed": [ 1, "res://lonely.desc", true ], "kept": {{ "guid": "{}", "path": "res://lonely.desc" }} }} }} ] }})",
+		k_lonely_guid)));
 	open();
 	const edt::operation_report report = run(request(edt::asset_operation::rename, "lonely.desc", "alone.desc"));
 	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
 
-	const json::value anim = json::parse(text_of("anims/hit.anim.desc"));
-	const json::value& data = anim.at("events").as_array().at(0).at("data");
-	BOOST_TEST(std::string(data.at("sound").as_string().c_str()) == "res://alone.desc");
-	BOOST_TEST(std::string(data.at("name").as_string().c_str()) == "flip");
-	BOOST_TEST(std::string(data.at("note").as_string().c_str()) == "lonely.desc");
-	BOOST_TEST(std::string(anim.at("events").as_array().at(0).at("name").as_string().c_str()) == "hit");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/sound") == "res://alone.desc");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/mixed/1") == "res://alone.desc",
+		"a list of mixed values");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/kept/path") == "res://alone.desc");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/kept/guid") == std::string(k_lonely_guid));
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/name") == "flip");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/note") == "lonely.desc");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/name") == "hit");
+}
+
+BOOST_AUTO_TEST_CASE(AMoveOfAFolder_RewritesATagInTheDataOfATimelineEvent)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	make_kit();
+	write("anims/hit.anim.desc", canonical(R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": 0.5,
+		"name": "hit", "data": { "sound": "res://kit/a.desc" } } ] })"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::move, "kit", "env"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/sound") == "res://env/kit/a.desc");
+}
+
+BOOST_AUTO_TEST_CASE(ADelete_CountsATagInTheDataOfATimelineEvent_AsAReferrer)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	write("anims/hit.anim.desc", canonical(R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": 0.5,
+		"name": "hit", "data": { "sound": "res://lonely.desc" } } ] })"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::remove, "lonely.desc"));
+	BOOST_REQUIRE(report.refused.has_value());
+	BOOST_TEST((report.refused->code == edt::refusal_code::has_referrers));
+	BOOST_REQUIRE_EQUAL(report.refused->referrers.size(), 1u);
+	BOOST_TEST(report.refused->referrers.front().file == "res://anims/hit.anim.desc");
+	BOOST_TEST(has("lonely.desc"));
 }
 
 BOOST_AUTO_TEST_CASE(AMove_GoesToAnotherFolder_AndTheReferencesFollow)

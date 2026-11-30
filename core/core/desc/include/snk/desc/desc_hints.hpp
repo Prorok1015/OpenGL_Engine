@@ -85,9 +85,9 @@ namespace desc
 		// A custom field whose value is an object of named values (material_desc's "uniforms", #1461): compared, overridden and
 		// edited by name, as a map field is.
 		constexpr field_attr keyed() const { auto c = *this; c.m_data.keyed = true; return c; }
-		// A custom field that holds the person's own JSON (the data of a timeline event, #1525): a string in it is a
-		// tag only when it names a scheme (res://...), which is then checked and found by the usages; any other is free
-		// text.
+		// A custom field (only) that holds the person's own JSON (the data of a timeline event, #1525): a string in it
+		// that starts with an engine scheme and "://" is a tag (res:// checked and found by the usages, another
+		// refused); any other is free text, a web address or a res:// inside a sentence included.
 		constexpr field_attr free_json() const { auto c = *this; c.m_data.free_json = true; return c; }
 
 		constexpr const field_attr_data& data() const { return m_data; }

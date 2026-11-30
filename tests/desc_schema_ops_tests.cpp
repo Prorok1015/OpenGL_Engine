@@ -23,6 +23,8 @@
 #include <snk/desc/desc_json_schema.h>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/desc/desc_schema_ops.h>
+#include <format>
+#include <stdexcept>
 
 namespace json = boost::json;
 
@@ -1642,6 +1644,14 @@ BOOST_AUTO_TEST_CASE(AFreeJsonFlag_IsReadFromJson_AndComparedByTheSchemas)
 	BOOST_TEST(free.fields.front().free_json);
 	BOOST_TEST(!plain.fields.front().free_json);
 	BOOST_TEST(!(free.fields.front() == plain.fields.front()));
+	// Only a custom field may be free JSON: the readers of the flag never meet it on a list, a map or a string.
+	for (const char* kind : { R"("kind": "string")", R"("kind": "array", "element": "custom")" }) {
+		BOOST_TEST_CONTEXT(kind) {
+			const std::string text = std::format(R"({{ "name": "ops.free", "kind": "component", "fields": [
+				{{ "name": "data", "key": "/data", {}, "free_json": true }} ] }})", kind);
+			BOOST_CHECK_THROW(desc::parse_type_schema(parse(text)), std::runtime_error);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AnOverrideOnAMapKeyIsCheckedAgainstTheElement)

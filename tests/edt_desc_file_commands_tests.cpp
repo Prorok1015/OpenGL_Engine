@@ -1240,8 +1240,9 @@ BOOST_AUTO_TEST_CASE(ManyProblems_AreCappedWithoutLettingTheFilePass)
 	BOOST_TEST(!fs::exists(res_root / "levels" / "many.desc"));
 }
 
-// #1525: the data of a timeline event is free JSON: its plain text is no tag, a res:// string in it is checked as a tag and
-// another scheme is refused, each at its pointer.
+// #1525: the data of a timeline event is free JSON: only a string that starts with an engine scheme and "://" is a tag
+// (res:// checked strictly, another engine scheme refused, each at its pointer); any other text is free, a web address
+// or a res:// inside a sentence included. Outside it the loose rule stays.
 BOOST_AUTO_TEST_CASE(TheDataOfATimelineEvent_IsFreeText_ButItsTagsAreChecked)
 {
 	const auto errors_of = [&](const std::string& data) {
@@ -1255,6 +1256,20 @@ BOOST_AUTO_TEST_CASE(TheDataOfATimelineEvent_IsFreeText_ButItsTagsAreChecked)
 		return out;
 	};
 	BOOST_TEST(errors_of(R"({"name":"flip","mood":"calm","list":["a",{"b":"c"}],"sound":"res://sfx/hit.wav"})").empty());
+	for (const char* free : { "https://example.com", "see res://a", "user: hello", "code/run", "res: 5" }) {
+		BOOST_TEST_CONTEXT(free) {
+			BOOST_TEST(errors_of(json::serialize(json::object{ { "text", free } })).empty());
+		}
+	}
+	BOOST_TEST((errors_of(R"({"u":"engine://x"})") == std::vector<std::string>{ "/events/0/data/u" }));
+	// Outside the free JSON the loose rule stays: a web address as the event's name is refused.
+	const std::string named = R"({"__type":"timeline_desc","duration":1.0,"tracks":[{"target":[],
+		"component":"transform","path":"/position","type":"vec2","times":[0.0,1.0],"values":[0,0,1,1]}],
+		"events":[{"time":0.5,"name":"https://x"}]})";
+	const edt::desc_tree_check named_check =
+		edt::validate_desc_tree(*descs, json::parse(named), "res://anims/a.anim.desc");
+	BOOST_TEST(std::ranges::any_of(named_check.problems,
+		[](const res::diagnostic& item) { return item.json_path == "/events/0/name"; }));
 	BOOST_TEST((errors_of(R"({"name":"flip","sound":"res://../outside.wav"})") == std::vector<std::string>{ "/events/0/data/sound" }));
 	BOOST_TEST((errors_of(R"({"list":["a",{"u":"user://profile/x.desc"}]})")
 		== std::vector<std::string>{ "/events/0/data/list/1/u" }));
