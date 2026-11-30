@@ -198,9 +198,12 @@ struct preview_fixture : test_util::scene_env
 		return world().get<scn::animated_trs>(entity(id)).position.x;
 	}
 
+	// The frames run without pumping loads: the clip is held loaded here, as open_level holds flip.anim.desc.
 	void use_clip(std::uint64_t id, std::string_view clip)
 	{
-		world().patch<scn::timeline_player>(entity(id), [&](scn::timeline_player& player) { player.clip = res::tag::make(clip); });
+		other_clip = rs->require_sync<scn::timeline_desc>(res::tag::make(clip));
+		BOOST_REQUIRE(other_clip.is_ready());
+		world().patch<scn::timeline_player>(entity(id), [&](scn::timeline_player& player) { player.clip = other_clip.get_tag(); });
 	}
 
 	std::size_t end_finished() { return edt::end_finished_previews(mgr->level_set()); }
@@ -233,6 +236,7 @@ struct preview_fixture : test_util::scene_env
 	cmd::command_registry commands;
 	std::vector<edt::registration> registrations;
 	res::res_handle<scn::timeline_desc> clip;
+	res::res_handle<scn::timeline_desc> other_clip;
 };
 
 }
@@ -433,6 +437,7 @@ BOOST_AUTO_TEST_CASE(AHeldPreview_SendsNoMarkerEvent)
 			BOOST_TEST(out.events.empty(), "time " << time);
 			BOOST_TEST(out.finished.empty(), "time " << time);
 		}
+		BOOST_TEST(world().all_of<scn::animated_trs>(entity(k_card)), "time " << time);
 	}
 	BOOST_TEST(world().get<scn::timeline_player>(entity(k_card)).preview);
 }
