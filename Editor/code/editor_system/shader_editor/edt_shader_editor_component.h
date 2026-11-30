@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_desc_file_commands.h"
+#include "edt_nested_edit_commands.h"
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
@@ -46,6 +47,8 @@ namespace edt
 		// Opens the shader source `source` in the window, at `line` (1-based, 0: where it was). False when it cannot be opened: the reason
 		// is shown in a dialog, or only logged when `quiet`.
 		bool open(const res::tag& source, int line = 0, bool quiet = false);
+		// editor.open of an agent (#1499): opens the source without a window, a dialog or a new active document.
+		open_outcome open_quietly(const res::tag& source);
 		// The window shows this document and comes to the front.
 		void show(document_id id);
 		// Closes the shader source after Save / Discard / Cancel when it has unsaved edits (typing not handed over included).

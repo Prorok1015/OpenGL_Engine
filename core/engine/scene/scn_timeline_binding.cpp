@@ -12,6 +12,7 @@
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -1188,17 +1189,73 @@ namespace
 		});
 	}
 
+	// The material's defines and its shader's, as the material compiler joins them.
+	std::vector<std::string> material_defines(const scn::material_desc& material)
+	{
+		std::vector<std::string> defines = material.defines;
+		if (const auto shader = material.shader.get()) {
+			defines.insert(defines.end(), shader->defines.begin(), shader->defines.end());
+		}
+		return defines;
+	}
+
+	// A phong parameter as the material compiler packs it (pack_material_params, #1461). A shader that declares no
+	// parameters takes the material's value of the right type, else phong's default. One that declares some draws the
+	// material's value of the right type, else the declared default; a name it does not declare is the const fallback of
+	// phong_model_lib.frag, which is phong's default.
+	glm::vec4 material_param(const scn::material_desc& material, std::string_view name, glm::vec4 phong_default)
+	{
+		const bool scalar = name == "shininess" || name == "alpha_cutoff";
+		const auto with = [&](glm::vec4 value, const std::vector<float>& floats) {
+			for (std::size_t i = 0; i < std::min<std::size_t>(floats.size(), scalar ? 1 : 4); ++i) {
+				value[static_cast<glm::length_t>(i)] = floats[i];
+			}
+			return value;
+		};
+		std::optional<glm::vec4> own;
+		if (const std::optional<std::vector<float>> floats = material.uniform_floats(name); floats && (scalar ? floats->size() == 1 : floats->size() >= 4)) {
+			own = with(phong_default, *floats);
+		}
+		const auto shader = material.shader.get();
+		const bool declares = shader && std::ranges::any_of(shader->parameters, [](const rnd::shader_parameter& parameter) { return parameter.usable; });
+		if (!declares) {
+			return own.value_or(phong_default);
+		}
+		const auto declared = std::ranges::find_if(shader->parameters, [&](const rnd::shader_parameter& parameter) {
+			return parameter.usable && parameter.name == name;
+		});
+		if (declared == shader->parameters.end()) {
+			return phong_default;
+		}
+		return own ? *own : with(glm::vec4{ 0.0f }, declared->default_value);
+	}
+
+	// The cutoff that decides the ALPHA_TEST variant (rnd_material_compiler.cpp, alpha_cutoff_of): the material's number,
+	// else the declared default, else phong's.
+	float alpha_cutoff_of(const scn::material_desc& material)
+	{
+		if (const std::optional<std::vector<float>> floats = material.uniform_floats("alpha_cutoff"); floats && floats->size() == 1) {
+			return floats->front();
+		}
+		if (const auto shader = material.shader.get()) {
+			const auto declared = std::ranges::find_if(shader->parameters, [](const rnd::shader_parameter& parameter) {
+				return parameter.usable && parameter.name == "alpha_cutoff" && parameter.type == rnd::param_type::f32;
+			});
+			if (declared != shader->parameters.end() && !declared->default_value.empty()) {
+				return declared->default_value.front();
+			}
+		}
+		return rnd::material_params{}.alpha_cutoff;
+	}
+
 	// Why the material draws nothing different with this parameter of the object (a warning, the track stays on); empty
 	// when it does. The same conditions as rnd::build_compiled_material and the shaders.
 	std::string material_ignores(const scn::material_desc& material, std::uint8_t slot, const scn::timeline_track& track)
 	{
 		if (slot == 3) {
-			std::vector<std::string> defines = material.defines;
-			if (const auto shader = material.shader.get()) {
-				defines.insert(defines.end(), shader->defines.begin(), shader->defines.end());
-			}
+			const std::vector<std::string> defines = material_defines(material);
 			const bool split = names_define(defines, "ALPHA_SPLIT");
-			if (split || (material.alpha_cutoff <= 0.0f && !names_define(defines, "ALPHA_TEST"))) {
+			if (split || (alpha_cutoff_of(material) <= 0.0f && !names_define(defines, "ALPHA_TEST"))) {
 				return split ? "the material's shader splits by alpha itself: an object's alpha_cutoff changes nothing"
 							 : "the material has no alpha test (its alpha_cutoff is 0 or below): an object's alpha_cutoff changes nothing";
 			}
@@ -1228,11 +1285,13 @@ namespace
 				switch (slot) {
 				case 0:
 					// A diffuse map is the color: the object's albedo tints it (phong_model_lib.frag), so it starts at no tint.
-					value = names_define(material->defines, "USE_TXM_AS_DIFFUSE") ? glm::vec4{ 1.0f } : glm::vec4(material->albedo);
+					if (!names_define(material_defines(*material), "USE_TXM_AS_DIFFUSE")) {
+						value = material_param(*material, "albedo", value);
+					}
 					break;
-				case 1: value = material->emissive; break;
-				case 2: value.x = material->shininess; break;
-				default: value.x = material->alpha_cutoff; break;
+				case 1: value = material_param(*material, "emissive", value); break;
+				case 2: value = material_param(*material, "shininess", value); break;
+				default: value = material_param(*material, "alpha_cutoff", value); break;
 				}
 			}
 		}

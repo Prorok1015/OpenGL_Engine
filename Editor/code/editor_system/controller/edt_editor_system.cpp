@@ -15,8 +15,12 @@
 #include "edt_game_layer_component.h"
 #include <memory>
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <snk/editor/edt_editor_context.h>
+#include <snk/editor/edt_search_sources.h>
+#include "edt_asset_search.h"
+#include "edt_scene_search.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/text_escape.h>
@@ -92,6 +96,9 @@
 #include "edt_agent_component.h"
 #include "edt_agent_ui_component.h"
 #include "../settings/edt_theme_settings_component.h"
+#include "../search/edt_reveal_highlight.h"
+#include <snk/gui/gui_theme.h>
+#include "../search/edt_search_popup.h"
 #include "../settings/edt_editor_settings_panel.h"
 #include "../autosave/edt_autosave_component.h"
 #include "../autosave/edt_autosave_settings.h"
@@ -112,6 +119,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_system.h>
+#include <snk/game/gs_saves.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_start_level.h>
@@ -350,7 +358,29 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.unsaved_edits_holder = [this](const res::tag& tag) {
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
-		.project_open = [&data] { return data.has_value<prj::project_context>(); } });
+		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		// A copy: the export's job asks it off the main thread.
+		.guid_paths = [this]() -> paths_of_guid_fn {
+			if (!m_asset_component) return {};
+			const asset_database& database = m_asset_component->database();
+			// The first walk has no records yet: "nobody holds it" would be a guess.
+			if (database.scanning()) {
+				return [](const res::asset_id&) { return guid_holders{ {}, std::string(k_guid_index_pending) }; };
+			}
+			auto holders = std::make_shared<std::multimap<res::asset_id, res::tag>>();
+			for (const auto& [key, record] : database.records()) {
+				if (record.id) holders->emplace(*record.id, record.path);
+			}
+			for (const asset_orphan& orphan : database.orphans()) {
+				if (orphan.id) holders->emplace(*orphan.id, orphan.meta_path);
+			}
+			return [holders](const res::asset_id& guid) {
+				guid_holders out;
+				const auto [first, last] = holders->equal_range(guid);
+				for (auto it = first; it != last; ++it) out.paths.push_back(it->second);
+				return out;
+			};
+		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {
 		editor_layer->register_implicit(id, std::move(draw));
 	});
@@ -441,6 +471,15 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		*m_panels->hierarchy(), *m_panels->inspector(),
 		[this](ecs::entity ent) { m_panels->viewport()->set_selected_entity(ent); });
 	m_panels->viewport()->set_selected_resolver([this] { return m_context->selection().entity(); });
+	m_registrations.push_back(edt::add_schema_field_search_source(m_context->search(), [this] { return m_services.descs(); }));
+	m_registrations.push_back(edt::add_scene_search_source(m_context->search(), scene_search_ports{
+		.generation = [this] { return m_state.generation(); },
+		.visit = [this](const std::function<void(const scene_search_node&)>& visit) { visit_scene_nodes(m_state, visit); },
+		.unavailable = [this] { return m_play && m_play->active() ? std::string{ "scene search is off during Play" } : std::string{}; },
+		.reveal = [this](const scene_search_node& node) {
+			const std::string* world = m_state.active_world_name();
+			return world && *world == node.world && m_panels->hierarchy()->select_path(node.path, {});
+		} }));
 
 	// Prefab editor (EPIC-25, #1004): after wire_selection, whose Inspector hand-over its selection listener follows.
 	m_prefab = std::make_unique<prefab_editor_component>(prefab_editor_component::ports{
@@ -482,7 +521,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.refused_during_play = [this](std::string text) { return refused_during_play(m_play, m_context->dialogs(), std::move(text)); },
 		.write_blocker = [this] { return project_write_blocker(); },
 		.asset_index_wait = [this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
-		.asset_catalog = asset_catalog };
+		.asset_catalog = asset_catalog,
+		.agent_filter = agent_filter,
+		.open_prefab_quietly = [this](const res::tag& tag) { return m_prefab->open_quietly(tag); },
+		.open_mesh_quietly = [this](const res::tag& tag) { return m_modeller->open_quietly(tag); },
+		.open_shader_source_quietly = [this](const res::tag& tag) { return m_shader_editor->open_quietly(tag); } };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_shown_prefab([this] {
@@ -725,6 +768,12 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		};
 		m_asset_component = std::make_unique<asset_component>(std::move(asset_ports));
 		m_asset_component->install(m_registrations);
+		m_registrations.push_back(edt::add_asset_search_source(m_context->search(), m_asset_component->database(),
+			[this](const res::tag& tag) {
+				if (!m_asset_component->database().find(tag)) return false;
+				m_context->panels().set_open("asset_browser", true);
+				return m_panels->asset_browser()->reveal(tag);
+			}));
 		m_desc_binary_cache = std::make_shared<res::file_desc_binary_hash_cache>(project.root);
 		m_res.set_desc_binary_hash_cache(m_desc_binary_cache);
 		m_desc_binary_cache_written = std::chrono::steady_clock::now();
@@ -787,6 +836,19 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.layer = *editor_layer, .resources = m_res, .descs = desc_system,
 		.themes = data.has_value<::gui::theme_service>() ? &data.require<::gui::theme_service>() : nullptr });
 	m_theme_settings->install(m_registrations);
+	m_reveal_highlight = std::make_unique<reveal_highlight>();
+	m_theme_settings->settings_panel().set_highlight(m_reveal_highlight.get());
+	m_search_popup = std::make_unique<search_popup>(search_popup::ports{ .index = m_context->search(),
+		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
+		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
+	editor_layer->register_implicit("edt/search_popup", [this] {
+		m_search_popup->draw();
+		return true;
+	});
+	m_registrations.push_back(m_context->actions().add({ .id = "search.open", .label = "Search...", .menu_path = "Edit",
+		.shortcut = "Ctrl+K", .yields_to_text_input = true,
+		.execute = no_args([this] { m_search_popup->open(); }),
+		.expose_as_tool = false, .category = cmd::agent_category::not_for_agents }));
 
 	// #1186: the dirty documents into the project's cache://autosave/; the settings are a section of Editor Settings.
 	m_autosave = std::make_unique<autosave_component>(autosave_component::ports{ .documents = m_context->documents(),
@@ -819,6 +881,17 @@ void edt::editor_system::init(ds::app_data_storage& data)
 				: std::string{ "The settings could not be written: they apply until the editor closes." };
 		} });
 	install_autosave_recovery(headless);
+	if (m_asset_component) {
+		asset_component::startup_ports startup;
+		startup.register_frame = [this](std::string_view id, std::function<bool()> poll) { editor_layer->register_implicit(id, std::move(poll)); };
+		startup.settled = [this] { return !m_migration || m_migration->start_level_settled(); };
+		startup.choose = [this](std::string title, std::string text, std::vector<std::string> options, std::function<void(std::optional<std::size_t>)> answer) {
+			m_context->dialogs().choose(std::move(title), std::move(text), std::move(options), std::move(answer));
+		};
+		startup.message = [this](message_level level, std::string text) { m_context->dialogs().message(level, std::move(text)); };
+		startup.headless = headless;
+		m_asset_component->install_startup(std::move(startup));
+	}
 }
 
 void edt::editor_system::install_autosave_recovery(bool headless)
@@ -1014,7 +1087,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			return command ? agent_access_object()->policy().effective(*command).mode : cmd::policy_mode::deny;
 		},
 		.finish_user_writes = [&data] {
-			if (data.has_value<res::save_service>()) data.require<res::save_service>().flush();
+			edt::finish_user_saves(data.has_value<res::save_service>() ? &data.require<res::save_service>() : nullptr,
+				data.has_value<gs::saves>() ? &data.require<gs::saves>() : nullptr);
 		} });
 	m_play_component->install(m_registrations);
 	m_play = m_play_component->play();

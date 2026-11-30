@@ -457,4 +457,51 @@ BOOST_AUTO_TEST_CASE(ARegistryThatIsGoneFirst_LeavesTheManagerSafe)
 	BOOST_CHECK_EQUAL(prefab_counters.made, 1);
 }
 
+// An agent's open (#1499): the document is opened and announced, the active one stays, and it goes last in the order.
+BOOST_AUTO_TEST_CASE(AQuietOpen_KeepsTheActiveDocument_AndGoesLastInTheOrder)
+{
+	edt::asset_preview_desc multi = preview_kind("prefab", ".prefab.desc", prefab_counters);
+	multi.multiple = true;
+	auto prefab = kinds.add_preview(std::move(multi));
+	documents.set_preview_kinds(kinds, services, &problems);
+	std::vector<edt::document_id> activated;
+	std::vector<edt::document_id> opened;
+	const edt::connection on_activated = events.document_activated.subscribe([&activated](edt::document_id id) {
+		activated.push_back(id);
+	});
+	const edt::connection on_opened = events.document_opened.subscribe([&opened](edt::document_id id) {
+		opened.push_back(id);
+	});
+
+	edt::previewable_document* persons = documents.open_preview(res::tag::make("a.prefab.desc"));
+	BOOST_REQUIRE(persons != nullptr);
+	activated.clear();
+	edt::previewable_document* quiet = documents.open_preview_quietly("prefab", res::tag::make("b.prefab.desc"));
+	BOOST_REQUIRE(quiet != nullptr && quiet->is_open());
+	BOOST_CHECK(documents.active() == persons);
+	BOOST_CHECK(activated.empty());
+	BOOST_CHECK((opened == std::vector<edt::document_id>{ persons->id(), quiet->id() }));
+	BOOST_CHECK((documents.previews() == std::vector<edt::previewable_document*>{ persons, quiet }));
+
+	// Opening it again quietly finds it and still activates nothing.
+	BOOST_CHECK(documents.open_preview_quietly("prefab", res::tag::make("b.prefab.desc")) == quiet);
+	BOOST_CHECK(documents.active() == persons);
+	BOOST_CHECK(activated.empty());
+	BOOST_CHECK_EQUAL(prefab_counters.made, 2);
+}
+
+BOOST_AUTO_TEST_CASE(AQuietOpen_OfASingleKind_IsRefused_AndClosesNothing)
+{
+	auto model = kinds.add_preview(preview_kind("model", ".glb", model_counters));
+	documents.set_preview_kinds(kinds, services, &problems);
+	edt::previewable_document* persons = documents.open_preview(res::tag::make("a.glb"));
+	BOOST_REQUIRE(persons != nullptr && persons->is_open());
+
+	BOOST_CHECK(documents.open_preview_quietly("model", res::tag::make("b.glb")) == nullptr);
+	BOOST_CHECK(persons->is_open());
+	BOOST_CHECK(documents.active() == persons);
+	BOOST_CHECK_EQUAL(model_counters.closed, 0);
+	BOOST_CHECK(documents.open_preview_quietly("unknown", res::tag::make("c.glb")) == nullptr);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

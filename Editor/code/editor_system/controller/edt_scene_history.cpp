@@ -27,20 +27,61 @@ namespace {
 		return true;
 	}
 
-	// The field edit `change` is, or nothing when it is a structural one (see scene_node_edit).
-	std::optional<edt::scene_node_edit> field_edit_of(const edt::scene_node_change& change)
+	bool same_record(const scn::override_record& a, const scn::override_record& b)
 	{
-		if (change.positional || !change.before || !change.after || change.after->depth == 0) {
+		return a.target == b.target && a.component == b.component && a.path == b.path && a.op == b.op && a.value == b.value;
+	}
+
+	bool is_material_record(const scn::override_record& record)
+	{
+		return record.op == scn::override_op::set && !record.component.empty() && record.path == "/material";
+	}
+
+	// False when a record that is in one list and not in the other is anything but a `set` of `/material`; else the
+	// (target, component) of each such record, once.
+	bool differ_by_material_records(const std::vector<scn::override_record>& a, const std::vector<scn::override_record>& b,
+		std::vector<edt::material_target>& out)
+	{
+		const auto collect = [&](const std::vector<scn::override_record>& from, const std::vector<scn::override_record>& other) {
+			for (const auto& record : from) {
+				if (std::ranges::any_of(other, [&](const auto& candidate) { return same_record(record, candidate); })) {
+					continue;
+				}
+				if (!is_material_record(record)) {
+					return false;
+				}
+				const auto known = std::ranges::find_if(out, [&](const auto& target) {
+					return target.target == record.target && target.component == record.component;
+				});
+				if (known == out.end()) {
+					out.push_back({ record.target, record.component });
+				}
+			}
+			return true;
+		};
+		return collect(a, b) && collect(b, a);
+	}
+
+	// The field edit `change` is, or nothing when it is a structural one (see scene_node_edit); `undo`: the change taken
+	// backwards.
+	std::optional<edt::scene_node_edit> field_edit_of(const edt::scene_node_change& change, bool undo = false)
+	{
+		const auto& first = undo ? change.after : change.before;
+		const auto& second = undo ? change.before : change.after;
+		if (change.positional || !first || !second || second->depth == 0) {
 			return std::nullopt;
 		}
-		const edt::scene_node_state& before = *change.before;
-		const edt::scene_node_state& after = *change.after;
+		const edt::scene_node_state& before = *first;
+		const edt::scene_node_state& after = *second;
 		if (before.parent != after.parent || before.previous != after.previous) {
 			return std::nullopt;
 		}
 		const prefab_node& a = before.node;
 		const prefab_node& b = after.node;
-		if (a.node_id != b.node_id || !same_records(a.overrides, b.overrides) || a.components.size() != b.components.size()) {
+		std::vector<edt::material_target> material_targets;
+		const bool records_equal = same_records(a.overrides, b.overrides);
+		if (a.node_id != b.node_id || a.components.size() != b.components.size()
+			|| (!records_equal && !differ_by_material_records(a.overrides, b.overrides, material_targets))) {
 			return std::nullopt;
 		}
 		edt::scene_node_edit edit;
@@ -48,11 +89,12 @@ namespace {
 		edit.id = change.id;
 		edit.name = a.name != b.name;
 		edit.transform = a.position != b.position || a.rotation != b.rotation || a.scale != b.scale || a.has_transform != b.has_transform;
+		// An instance node has its prefab_desc component, which a material edit leaves as it is: any change of it ends up in edit.components below.
 		for (const auto& [key, component] : a.components) {
 			const auto other = b.components.find(key);
 			if (other == b.components.end() || component.type_name != other->second.type_name
 				|| !(component.parent_desc.get_tag() == other->second.parent_desc.get_tag())
-				|| component.type_name == "prefab_desc" || !component.edits.empty() || !other->second.edits.empty()) {
+				|| (component.type_name == "prefab_desc" && material_targets.empty()) || !component.edits.empty() || !other->second.edits.empty()) {
 				return std::nullopt;
 			}
 			if (component.overrides != other->second.overrides) {
@@ -60,6 +102,12 @@ namespace {
 			}
 		}
 		std::sort(edit.components.begin(), edit.components.end());
+		if (!material_targets.empty()) {
+			if (edit.transform || edit.name || !edit.components.empty()) {
+				return std::nullopt;
+			}
+			edit.material_targets = std::move(material_targets);
+		}
 		return edit;
 	}
 
@@ -206,11 +254,13 @@ namespace {
 		{
 			edt::apply_scene_changes(m_worlds, m_index, m_changes, true);
 			apply_world_changes(true);
+			m_index.note_applied(m_changes, !m_world_changes.empty(), true);
 		}
 		void redo() override
 		{
 			edt::apply_scene_changes(m_worlds, m_index, m_changes, false);
 			apply_world_changes(false);
+			m_index.note_applied(m_changes, !m_world_changes.empty(), false);
 		}
 		const std::vector<std::string>& keys() const override { return m_keys; }
 		const std::vector<std::string>& marks() const override { return m_marks; }
@@ -335,6 +385,10 @@ edt::scene_node_state edt::placement_of(const scene_node_state& state, std::uint
 
 bool edt::scene_history_index::rebuild(const std::vector<scn::world_desc>& worlds)
 {
+	m_last_edits.clear();
+	m_last_field_edits_only = false;
+	m_applying = false;
+	m_applied_material_only = false;
 	m_worlds.assign(worlds.size(), {});
 	m_systems.clear();
 	for (const auto& world : worlds) {
@@ -368,6 +422,42 @@ bool edt::scene_history_index::rebuild(const std::vector<scn::world_desc>& world
 	}
 	m_valid = true;
 	return true;
+}
+
+void edt::scene_history_index::begin_applied()
+{
+	m_last_edits.clear();
+	m_last_field_edits_only = false;
+	m_applying = true;
+	m_applied_material_only = true;
+}
+
+void edt::scene_history_index::note_applied(const std::vector<scene_node_change>& changes, bool has_world_changes, bool undo)
+{
+	if (!m_applying || !m_applied_material_only) {
+		return;
+	}
+	if (has_world_changes) {
+		m_applied_material_only = false;
+		return;
+	}
+	for (const auto& change : changes) {
+		auto edit = field_edit_of(change, undo);
+		if (!edit || edit->material_targets.empty()) {
+			m_applied_material_only = false;
+			return;
+		}
+		m_last_edits.push_back(std::move(*edit));
+	}
+}
+
+void edt::scene_history_index::end_applied()
+{
+	m_applying = false;
+	m_last_field_edits_only = m_applied_material_only && !m_last_edits.empty();
+	if (!m_last_field_edits_only) {
+		m_last_edits.clear();
+	}
 }
 
 edt::scene_history_index::diff_result edt::scene_history_index::diff(std::vector<scn::world_desc>& worlds,

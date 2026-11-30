@@ -627,6 +627,9 @@ void edt::asset_database::apply_scan(asset_scan scan)
 		index_id(record);
 		m_records.emplace(std::move(key), std::move(record));
 	}
+	if (first_walk || !std::ranges::equal(previous, m_records, [](const auto& a, const auto& b) { return a.first == b.first; })) {
+		++m_paths_revision;
+	}
 	const bool same_records = std::ranges::equal(previous, m_records,
 		[](const auto& a, const auto& b) { return a.first == b.first && a.second.same_as(b.second); });
 	// By merge key, as the walk pairs names: on Windows "A.png.resource" was the .resource of "a.png".
@@ -2015,6 +2018,7 @@ edt::asset_batch edt::asset_database::apply_changes(std::span<const res::file_ch
 			ids_changed = ids_changed || carries_id(old->second);
 			gone.push_back(std::move(old->second));
 			m_records.erase(old);
+			++m_paths_revision;
 			records_changed = true;
 		}
 		// What the file's content was, for linking an orphan back (S57-4): the record that went, else the orphan's own.
@@ -2066,6 +2070,9 @@ edt::asset_batch edt::asset_database::apply_changes(std::span<const res::file_ch
 		if (now->content_hash.empty() && std::ranges::find(m_in_flight, key) == m_in_flight.end()
 			&& std::ranges::find(m_unhashed, key) == m_unhashed.end()) {
 			m_unhashed.push_back(key);
+		}
+		if (!before) {
+			++m_paths_revision;
 		}
 		if (!before || !before->same_as(*now)) {
 			records_changed = true;

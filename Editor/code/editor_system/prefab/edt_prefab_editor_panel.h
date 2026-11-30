@@ -59,6 +59,8 @@ namespace edt
 		void set_input_router(inp::input_router* router) { m_router = router; }
 		// A shape picked in "Add shape" (the request names the parent node); called after the tree is drawn, so the edit may change the working copy.
 		void set_on_add_shape(std::function<void(const shape_request&)> cb) { m_on_add_shape = std::move(cb); }
+		// A prefab no window shows draws nothing into the render target the shown one draws into.
+		static void park_camera(prefab_document* ctx);
 
 	protected:
 		void on_before_begin() override;
@@ -74,7 +76,6 @@ namespace edt
 		void render_viewport();
 		void render_loading_banner();
 		void update_camera_viewport(float width, float height);
-		static void park_camera(prefab_document* ctx);
 
 		rnd::render_system& m_rnd;
 		gui::gui_system& m_gui;
