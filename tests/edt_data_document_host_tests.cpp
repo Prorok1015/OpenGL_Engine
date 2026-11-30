@@ -1798,6 +1798,7 @@ struct fake_asset_calls
 	std::optional<std::string> as_new_blocker;
 	std::function<res::tag(const std::string& folder, const std::string& name)> make_file;
 	edt::usage_answer users{ true, 1, { "res://levels/a.level.desc" }, true };
+	bool no_database = false;
 
 	void install(edt::data_document_host& host)
 	{
@@ -1817,7 +1818,9 @@ struct fake_asset_calls
 			.save_as_new_blocker = [this](edt::document_id) { return as_new_blocker; },
 			.asset_of = [](edt::document_id) { return std::optional<res::tag>(res::tag{ "res://face.mat.desc" }); },
 		});
-		host.set_usages([this](const res::tag&) { return std::optional<edt::usage_answer>(users); });
+		host.set_usages([this](const res::tag&) {
+			return no_database ? std::nullopt : std::optional<edt::usage_answer>(users);
+		});
 	}
 };
 
@@ -2011,6 +2014,84 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_OfAnOrphan_OpensTheNewFile_AndClosesTheOrphanWith
 	BOOST_TEST(!host->owns(opened.link));
 	BOOST_TEST(documents.find(opened.link) == nullptr);
 	BOOST_TEST(*opened.writes == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_PressedTwiceWhileItsQuestionIsOpen_AsksOnce_AndWritesOnce)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{ true, 3, { "res://a.desc", "res://b.desc", "res://c.desc" }, true };
+	const instance_window opened = open_instance_window(*host, *context, "node:30/m");
+	edt::data_document_panel& window = *opened.window;
+
+	window.press(edt::toolbar_button_id::save_to_asset);
+	window.press(edt::toolbar_button_id::save_to_asset);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	answer_choice(*context, 0);
+
+	BOOST_TEST(calls.to_asset.size() == 1u);
+	window.press(edt::toolbar_button_id::save_to_asset);
+	BOOST_TEST(context->dialogs().list().size() == 1u, "answered, the next press asks again");
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_AnsweredAfterItsWindowClosed_WritesNothing)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{ true, 3, { "res://a.desc", "res://b.desc", "res://c.desc" }, true };
+	const instance_window opened = open_instance_window(*host, *context, "node:31/m");
+	opened.window->press(edt::toolbar_button_id::save_to_asset);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	const edt::dialog_service::dialog_id question = context->dialogs().list().front().id;
+
+	host->close(opened.link);
+	const instance_window again = open_instance_window(*host, *context, "node:31/m");
+	BOOST_REQUIRE(context->dialogs().answer(question, json::object{ { "index", 0 } }).ok);
+
+	BOOST_TEST(calls.to_asset.empty());
+	again.window->press(edt::toolbar_button_id::save_to_asset);
+	BOOST_TEST(context->dialogs().pending() == 1u, "the new window asks its own question");
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_ACancelledPathQuestion_LetsTheNextPressAskAgain_ATwiceOpenOneAsksOnce)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	const instance_window opened = open_instance_window(*host, *context, "node:32/m");
+	edt::data_document_panel& window = *opened.window;
+
+	window.press(edt::toolbar_button_id::save_as_new);
+	window.press(edt::toolbar_button_id::save_as_new);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	const edt::dialog_service::dialog_id path = context->dialogs().list().front().id;
+	BOOST_REQUIRE(context->dialogs().answer(path, json::object{ { "cancel", true } }).ok);
+	BOOST_REQUIRE(context->dialogs().pending() == 0u);
+
+	window.press(edt::toolbar_button_id::save_as_new);
+	BOOST_TEST(context->dialogs().pending() == 1u);
+	BOOST_TEST(calls.as_new.empty());
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WaitingForACountThatCanNoLongerBeTaken_RunsTheCallForItsReason)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{};
+	calls.to_asset_refusal = "the value has no material file under it: use Save as new";
+	const instance_window opened = open_instance_window(*host, *context, "node:33/m");
+	opened.window->press(edt::toolbar_button_id::save_to_asset);
+	host->tick();
+	BOOST_REQUIRE(calls.to_asset.empty());
+
+	calls.no_database = true;
+	host->tick();
+
+	BOOST_TEST(calls.to_asset.size() == 1u);
+	BOOST_TEST(opened.window->error() == *calls.to_asset_refusal);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

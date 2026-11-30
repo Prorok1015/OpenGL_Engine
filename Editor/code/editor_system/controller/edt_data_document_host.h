@@ -4,6 +4,7 @@
 #include "edt_window_host.h"
 #include "edt_asset_usages.h"
 #include "edt_document_toolbar_model.h"
+#include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
@@ -178,6 +179,9 @@ namespace edt
 			registration registered;
 			// The document's generation follow_parents last looked at.
 			std::uint64_t seen_generation = 0;
+			// Tells this window from a later one of the same document id: an answer asked for in one never acts in
+			// the other.
+			std::uint64_t serial = 0;
 		};
 
 		void focus(document& open);
@@ -209,6 +213,13 @@ namespace edt
 		toolbar_usages usages_for(document_id id) const;
 		void confirm_save_to_asset(document_id id, const res::tag& asset, const usage_answer& users, bool counted);
 		void run_save_to_asset(document_id id);
+		std::uint64_t serial_of(document_id id) const;
+		// Whether `id` has a Save to asset / Save as new... question on screen or queued (a cancelled Save as path
+		// dialog says nothing: it is seen gone here).
+		bool asks(document_id id);
+		// Takes the question of `id` asked by window `serial` off the list; false when that window is gone or another
+		// one of the id asked since: the answer does nothing.
+		bool answered(document_id id, std::uint64_t serial);
 
 		// The root window that had the navigation focus at the last follow_focus (ImGuiID; 0: none).
 		unsigned int m_focused_window = 0;
@@ -234,6 +245,15 @@ namespace edt
 		std::function<std::optional<usage_answer>(const res::tag&)> m_usages;
 		// The Save to asset presses that wait for their count, with when they were pressed.
 		std::map<document_id, std::chrono::steady_clock::time_point> m_waiting_count;
+		// The Save to asset / Save as new... questions open now, by document, with the serial of the window that
+		// asked: one at a time per window, so two answers never write twice.
+		struct asset_question
+		{
+			std::uint64_t serial = 0;
+			dialog_service::dialog_id dialog = 0;
+		};
+		std::map<document_id, asset_question> m_asset_questions;
+		std::uint64_t m_window_serials = 0;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		connection m_closed;
 	};

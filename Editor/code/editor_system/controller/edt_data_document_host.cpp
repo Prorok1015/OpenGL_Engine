@@ -34,6 +34,8 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 		const auto found = m_windows.find(id);
 		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 		m_windows.erase(id);
+		m_asset_questions.erase(id);
+		m_waiting_count.erase(id);
 		// Its unsaved edits are no longer what the documents below it show: they read its file again.
 		if (!source.view().empty()) refresh_children_of({ source });
 	});
@@ -316,7 +318,9 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
-	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered), data.generation() });
+	m_windows.emplace(id,
+		window{ std::move(panel), &data, std::move(host), std::move(registered), data.generation(),
+			++m_window_serials });
 }
 
 std::uint64_t edt::data_document_host::title_revision(document_id id, const data_document& data)
@@ -455,7 +459,10 @@ edt::toolbar_usages edt::data_document_host::usages_for(document_id id) const
 
 void edt::data_document_host::request_save_to_asset(document_id id)
 {
-	if (!m_windows.contains(id) || !m_asset_ports.save_to_asset) return;
+	// A press while its question is open or its count is awaited asks nothing more.
+	if (!m_windows.contains(id) || !m_asset_ports.save_to_asset || asks(id) || m_waiting_count.contains(id)) {
+		return;
+	}
 	const std::optional<res::tag> asset = m_asset_ports.asset_of ? m_asset_ports.asset_of(id) : std::nullopt;
 	const std::optional<usage_answer> users = asset && m_usages ? m_usages(*asset) : std::nullopt;
 	// Nothing to count (no asset under the value, no database): the call says why or writes.
@@ -478,8 +485,10 @@ void edt::data_document_host::tick()
 		const document_id id = it->first;
 		const std::optional<res::tag> asset = m_asset_ports.asset_of ? m_asset_ports.asset_of(id) : std::nullopt;
 		const std::optional<usage_answer> users = asset && m_usages ? m_usages(*asset) : std::nullopt;
-		if (!m_windows.contains(id) || !users) {
+		if (!users) {
+			// Nothing to count any more: the call says why (or writes), as a press without a count does.
 			it = m_waiting_count.erase(it);
+			run_save_to_asset(id);
 			continue;
 		}
 		const bool late = now - it->second >= k_usages_wait;
@@ -507,11 +516,36 @@ void edt::data_document_host::confirm_save_to_asset(document_id id, const res::t
 		run_save_to_asset(id);
 		return;
 	}
-	m_context.dialogs().choose("Save to asset", std::move(*question), { "Save to asset", "Cancel" },
-		[this, id, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> answer) {
-			if (!alive.lock() || answer != std::size_t{ 0 }) return;
+	const std::uint64_t serial = serial_of(id);
+	const dialog_service::dialog_id asked = m_context.dialogs().choose("Save to asset", std::move(*question),
+		{ "Save to asset", "Cancel" },
+		[this, id, serial, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> answer) {
+			if (!alive.lock() || !answered(id, serial) || answer != std::size_t{ 0 }) return;
 			run_save_to_asset(id);
 		});
+	m_asset_questions[id] = asset_question{ serial, asked };
+}
+
+bool edt::data_document_host::asks(document_id id)
+{
+	const auto open = m_asset_questions.find(id);
+	if (open == m_asset_questions.end()) return false;
+	if (m_context.dialogs().is_pending(open->second.dialog)) return true;
+	m_asset_questions.erase(open);
+	return false;
+}
+
+std::uint64_t edt::data_document_host::serial_of(document_id id) const
+{
+	const auto found = m_windows.find(id);
+	return found != m_windows.end() ? found->second.serial : 0;
+}
+
+bool edt::data_document_host::answered(document_id id, std::uint64_t serial)
+{
+	const auto open = m_asset_questions.find(id);
+	if (open != m_asset_questions.end() && open->second.serial == serial) m_asset_questions.erase(open);
+	return serial != 0 && serial_of(id) == serial;
 }
 
 void edt::data_document_host::run_save_to_asset(document_id id)
@@ -554,10 +588,12 @@ namespace
 void edt::data_document_host::request_save_as_new(document_id id)
 {
 	const auto found = m_windows.find(id);
-	if (found == m_windows.end() || !m_asset_ports.save_as_new) return;
-	m_context.dialogs().save_as(new_material_path_of(found->second.data->parents()),
-		[this, id, alive = std::weak_ptr<int>(m_alive)](const std::string& answer) {
-			if (!alive.lock() || !m_windows.contains(id)) return;
+	if (found == m_windows.end() || !m_asset_ports.save_as_new || asks(id)) return;
+	const std::uint64_t serial = found->second.serial;
+	const dialog_service::dialog_id asked = m_context.dialogs().save_as(
+		new_material_path_of(found->second.data->parents()),
+		[this, id, serial, alive = std::weak_ptr<int>(m_alive)](const std::string& answer) {
+			if (!alive.lock() || !answered(id, serial)) return;
 			std::string_view path = answer;
 			if (path.starts_with("res://")) path.remove_prefix(6);
 			const std::size_t slash = path.rfind('/');
@@ -575,6 +611,7 @@ void edt::data_document_host::request_save_as_new(document_id id)
 			open(created, false);
 			discard_orphan(id);
 		});
+	m_asset_questions[id] = asset_question{ serial, asked };
 }
 
 void edt::data_document_host::show_error(document_id id, const std::string& text)
@@ -778,6 +815,8 @@ void edt::data_document_host::close(document_id id)
 	const auto found = m_windows.find(id);
 	const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 	m_windows.erase(id);
+	m_asset_questions.erase(id);
+	m_waiting_count.erase(id);
 	m_context.documents().close(id);
 	// The window is gone before the manager says so: the documents below it read its file again here.
 	if (!source.view().empty()) refresh_children_of({ source });
