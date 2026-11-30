@@ -9,7 +9,8 @@ namespace edt
 {
 	// What the timeline players cannot play (#1472 PR 3a, EPIC-83 section 12) as the problems of the source "anim": a clip
 	// that did not load and each track its binding switched off, as an error with the clip as its file and the pointer into
-	// the clip in the message. Main thread only.
+	// the clip in the message; the warning of a live tween (#1537) is a warning row with no file, its field's path in
+	// the message. Main thread only.
 	class anim_problem_publisher
 	{
 	public:

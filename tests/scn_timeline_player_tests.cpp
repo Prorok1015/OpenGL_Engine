@@ -1241,6 +1241,87 @@ BOOST_AUTO_TEST_CASE(ATweenOfAParameterItsMaterialDoesNotDrawWith_Starts_WithAWa
 	BOOST_TEST(reg.get<scn::material_params_override>(card).values[3].x == 0.25f, boost::test_tools::tolerance(1e-5f));
 }
 
+BOOST_AUTO_TEST_CASE(ATweensWarning_IsAProblemWhileItLives_AndGoesAtItsEnd)
+{
+	// #1537: no file, the field's path, the tween's component in the reason.
+	put("no_test.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	const entt::entity card = node(reg, { 1 });
+	auto& drawn = reg.emplace<scn::material_desc_component>(card);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("no_test.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	std::uint64_t before = problems;
+	std::string error;
+	const scn::tween_id id = scn::tween(reg, card, "material", "/uniforms/alpha_cutoff", 0.5f, 1.0f,
+		scn::tween_ease::linear, {}, &error);
+	BOOST_REQUIRE_MESSAGE(id, error);
+	BOOST_TEST(problems != before);
+	const auto found = scn::timeline_player_problems(reg);
+	BOOST_REQUIRE_EQUAL(found.size(), 1u);
+	BOOST_TEST((found[0].entity == card));
+	BOOST_TEST(!found[0].clip.is_valid());
+	BOOST_TEST(found[0].pointer == "/uniforms/alpha_cutoff");
+	BOOST_TEST(found[0].warning);
+	BOOST_TEST(found[0].reason.starts_with("tween of 'material': the material has no alpha test"));
+
+	before = problems;
+	step(0.5f);
+	BOOST_TEST(problems == before);
+	step(0.5f);
+	step(0.25f);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+	BOOST_TEST(problems != before);
+}
+
+BOOST_AUTO_TEST_CASE(ATweensWarning_GoesWithACancel_AndWhenTheMaterialStartsDrawingTheParameter)
+{
+	put("no_test.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	put("tested.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.5 } })");
+	const entt::entity first = node(reg, { 1 });
+	const entt::entity second = node(reg, { 2 });
+	for (const entt::entity card : { first, second }) {
+		reg.emplace<scn::material_desc_component>(card).mlt_desc =
+			require_loaded<scn::material_desc>(tag_of("no_test.mat.desc"));
+	}
+	const scn::tween_id one = scn::tween(reg, first, "material", "/uniforms/alpha_cutoff", 0.5f, 1.0f);
+	BOOST_REQUIRE(one);
+	BOOST_REQUIRE(scn::tween(reg, second, "material", "/uniforms/alpha_cutoff", 0.5f, 1.0f));
+	BOOST_REQUIRE_EQUAL(scn::timeline_player_problems(reg).size(), 2u);
+
+	std::uint64_t before = problems;
+	scn::cancel_tween(reg, first, one);
+	BOOST_TEST(problems != before);
+	BOOST_REQUIRE_EQUAL(scn::timeline_player_problems(reg).size(), 1u);
+
+	// The material the object draws with now tests alpha: the warning goes on the next frame of the tween.
+	reg.get<scn::material_desc_component>(second).mlt_desc =
+		require_loaded<scn::material_desc>(tag_of("tested.mat.desc"));
+	before = problems;
+	step(0.25f);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+	BOOST_TEST(problems != before);
+
+	reg.get<scn::material_desc_component>(second).mlt_desc =
+		require_loaded<scn::material_desc>(tag_of("no_test.mat.desc"));
+	step(0.25f);
+	BOOST_REQUIRE_EQUAL(scn::timeline_player_problems(reg).size(), 1u);
+	before = problems;
+	scn::cancel_tweens(reg, second);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+	BOOST_TEST(problems != before);
+}
+
+BOOST_AUTO_TEST_CASE(ATweenWithoutWarnings_MovesNoProblemsGeneration)
+{
+	const entt::entity card = node(reg, { 1 });
+	const std::uint64_t before = problems;
+	const scn::tween_id id = scn::tween(reg, card, "ptest.gauge", "/value", 10.0f, 1.0f);
+	BOOST_REQUIRE(id);
+	step(0.5f);
+	scn::cancel_tween(reg, card, id);
+	BOOST_TEST(problems == before);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+}
+
 BOOST_AUTO_TEST_CASE(ATweenThatCannotBind_SaysWhyAndStartsNothing)
 {
 	const entt::entity card = node(reg, { 1 });

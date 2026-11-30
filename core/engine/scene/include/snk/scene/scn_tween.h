@@ -37,7 +37,8 @@ namespace scn
 	// the call is refused ("tweens run in Play only") and adds nothing. Tweens do not move while the world is paused
 	// unless the player is unscaled, send no events, and are not kept in a copy of the player; destroying the entity or
 	// removing its player ends them. A duration of 0 writes `to` on the next frame. At its end the tween writes `to` and
-	// goes.
+	// goes. What its binding only warns about (a material parameter the object's material does not draw) is not
+	// refused: it shows in timeline_player_problems while the tween lives.
 	SNK_API tween_id tween(entt::registry& reg, entt::entity entity, std::string_view component, std::string_view path,
 		const tween_value& to, float duration, tween_ease ease = tween_ease::linear, std::optional<tween_value> from = {},
 		std::string* error = nullptr);
