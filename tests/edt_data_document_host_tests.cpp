@@ -6,6 +6,7 @@
 #include "edt_data_document.h"
 #include "edt_data_document_host.h"
 #include "edt_document_creator.h"
+#include "edt_instance_material.h"
 #include "edt_data_document_panel.h"
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
@@ -1453,6 +1454,153 @@ BOOST_AUTO_TEST_CASE(OpenInstance_AParentThatIsNotOpen_AndAValueThatIsNoDocument
 	BOOST_TEST(!documents.find_link(documents.scene().id(), "node:3/m").has_value());
 }
 
+namespace {
+
+struct instance_window
+{
+	edt::document_id link = 0;
+	edt::document* material = nullptr;
+	edt::data_document_panel* window = nullptr;
+	std::shared_ptr<int> writes = std::make_shared<int>(0);
+};
+
+instance_window open_instance_window(edt::data_document_host& host, edt::editor_context& context,
+	std::string_view anchor)
+{
+	instance_window out;
+	edt::data_document::embedded_value value = embedded_speed();
+	value.sink = [writes = out.writes](const json::object&, const json::object&) {
+		++*writes;
+		return edt::save_result::ok();
+	};
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host.open_instance(std::move(value), context.documents().scene().id(), anchor, false, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	out.link = *link;
+	out.material = context.documents().find(*link);
+	out.window = &window_of(context, *out.material);
+	draw_frame(*out.window);
+	set_speed(*out.material, 8.0);
+	return out;
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_SavesToInstanceByCtrlS_Once_AndUnderTheParentsBlockerTakesCtrlSWithTheReason)
+{
+	imgui_context imgui;
+	std::optional<std::string> parent_blocker = "Play is running: stop it first";
+	host->set_instance_write_blocker([&parent_blocker](edt::document_id) { return parent_blocker; });
+	const instance_window opened = open_instance_window(*host, *context, "node:1/m");
+	edt::data_document_panel& window = *opened.window;
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state blocked = window.toolbar();
+	BOOST_TEST((window.link_context() == edt::toolbar_context::instance));
+	BOOST_TEST(edt::find_button(blocked, save) == nullptr);
+	BOOST_TEST(edt::find_button(blocked, save_to_asset) == nullptr);
+	BOOST_TEST(edt::find_button(blocked, save_as_new) == nullptr);
+	const edt::toolbar_button* to_instance = edt::find_button(blocked, save_to_instance);
+	BOOST_REQUIRE(to_instance != nullptr);
+	BOOST_TEST(!to_instance->enabled);
+	BOOST_TEST(to_instance->hint.find("Play") != std::string::npos);
+	// Ctrl+S is the window's: the level is not saved instead, the window says why.
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 0);
+	BOOST_TEST(window.error().find("Play") != std::string::npos);
+	window.press(save_to_instance);
+	BOOST_TEST(*opened.writes == 0);
+
+	parent_blocker.reset();
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 1);
+	BOOST_TEST(!opened.material->is_dirty());
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 1);
+	BOOST_TEST(window.error() == "no unsaved changes");
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_RevertsThroughItsOwner_AndSaysWhyNot_AndNotInPlay)
+{
+	imgui_context imgui;
+	bool playing = true;
+	host->set_edits_locked([&playing] { return playing; });
+	std::vector<edt::document_id> reverted;
+	std::optional<std::string> refusal = "not a link of an instance value";
+	host->set_instance_revert([&reverted, &refusal](edt::document_id link) {
+		reverted.push_back(link);
+		return refusal;
+	});
+	const instance_window opened = open_instance_window(*host, *context, "node:5/m");
+	edt::data_document_panel& window = *opened.window;
+
+	window.press(edt::toolbar_button_id::revert);
+	BOOST_TEST(reverted.empty());
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(window.error().find("Play") != std::string::npos);
+
+	playing = false;
+	window.press(edt::toolbar_button_id::revert);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 0 } }).ok);
+	BOOST_TEST((reverted == std::vector<edt::document_id>{ opened.link }));
+	BOOST_TEST(window.error() == "not a link of an instance value");
+	BOOST_TEST(opened.material->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AnOrphanWindow_OffersDiscardOnly_WhichClosesItWithoutAQuestion)
+{
+	imgui_context imgui;
+	edt::document_manager& documents = context->documents();
+	const instance_window opened = open_instance_window(*host, *context, "node:4/m");
+	edt::data_document_panel& window = *opened.window;
+	// The instance node of the link is not in the level: following the level makes it an orphan, as a removal does.
+	edt::follow_instance_material(documents, scene, { "no such world", { 4 }, { 1 }, "mesh" }, opened.link);
+	BOOST_REQUIRE((documents.link_kind_of(opened.link) == edt::link_kind::orphan));
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state state = window.toolbar();
+	BOOST_TEST((window.link_context() == edt::toolbar_context::orphan));
+	BOOST_REQUIRE(state.buttons.size() == 1u);
+	BOOST_TEST((state.buttons.front().id == discard));
+	BOOST_TEST(state.buttons.front().enabled);
+	BOOST_TEST(state.buttons.front().hint == "Drops the edits and closes the window");
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(window.error().find("is gone") != std::string::npos);
+	window.press(save_to_instance);
+	window.press(revert);
+	host->request_save(opened.link);
+	BOOST_TEST(*opened.writes == 0);
+	BOOST_TEST(opened.material->is_dirty());
+
+	window.press(discard);
+	// The window goes through its own close at the next frame, drawn as the editor draws it (the registry keeps it
+	// while it draws).
+	ImGui::NewFrame();
+	context->panels().render_all();
+	ImGui::EndFrame();
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(!host->owns(opened.link));
+	BOOST_TEST(documents.find(opened.link) == nullptr);
+	BOOST_TEST(*opened.writes == 0);
+}
+
+BOOST_AUTO_TEST_CASE(ADirtyOrphan_ClosedWithSave_StaysOpenWithTheReason_AndIsNotSaved)
+{
+	imgui_context imgui;
+	edt::document_manager& documents = context->documents();
+	const instance_window opened = open_instance_window(*host, *context, "node:6/m");
+	BOOST_REQUIRE(documents.make_orphan(opened.link, edt::orphan_reason::parent_closed));
+
+	host->request_close(opened.link);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	answer_unsaved("save");
+	BOOST_TEST(host->owns(opened.link));
+	BOOST_TEST(*opened.writes == 0);
+	BOOST_TEST(opened.window->error().find("was closed") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(CtrlS_PressesTheActiveDataWindowsSave_OnlyWhileTheButtonIsOn)
 {
 	imgui_context imgui;
@@ -1571,6 +1719,72 @@ BOOST_AUTO_TEST_CASE(Revert_OfADirtyDocument_AsksBeforeItReloads)
 	BOOST_TEST(config.is_dirty());
 	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 0 } }).ok);
 	BOOST_TEST(!config.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AChildWindow_ShowsTheUnsavedEditsOfItsOpenParent_AndItsFileOnceTheParentIsClosedWithoutSaving)
+{
+	edt::document& parent = open_config();
+	const res::tag child_tag = put("child.desc", R"({"__type":"test.config","__parent":"res://config.desc"})");
+	host->open(child_tag, true);
+	auto* child = static_cast<edt::data_document*>(context->documents().find_by_source(child_tag));
+	BOOST_REQUIRE(child != nullptr);
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(parent);
+	host->follow_parents();
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
+	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://config.desc" });
+	BOOST_TEST(!child->is_dirty());
+	BOOST_TEST(child->inherited().at("speed").to_number<double>() == 2.0);
+
+	host->request_close(parent.id());
+	answer_unsaved("discard");
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+	BOOST_TEST(child->unsaved_parents().empty());
+	BOOST_TEST(read_text("config.desc").find("5") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_ShowsTheUnsavedEditsOfTheOpenFileUnderIt_ThroughTheHost)
+{
+	edt::document& parent = open_config();
+	edt::data_document::embedded_value value{
+		json::object{ { "__type", "test.config" }, { "__version", 1 }, { "__parent", "res://config.desc" } }, "Speed",
+		[](const json::object&, const json::object&) { return edt::save_result::ok(); } };
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host->open_instance(std::move(value), context->documents().scene().id(), "node:20/m", true, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	auto* instance = static_cast<edt::data_document*>(context->documents().find(*link));
+	BOOST_REQUIRE(instance != nullptr);
+	BOOST_TEST(instance->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(parent);
+	host->follow_parents();
+
+	BOOST_TEST(instance->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_TEST(instance->unsaved_parents().size() == 1u);
+	BOOST_TEST(!instance->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AWindowTwoFilesBelowAnOpenParent_ShowsItsUnsavedEdits_ThroughTheFileBetween)
+{
+	edt::document& grand = open_config("grand.desc");
+	put("mid.desc", R"({"__type":"test.config","__parent":"res://grand.desc"})");
+	const res::tag child_tag = put("child.desc", R"({"__type":"test.config","__parent":"res://mid.desc"})");
+	host->open(child_tag, true);
+	auto* child = static_cast<edt::data_document*>(context->documents().find_by_source(child_tag));
+	BOOST_REQUIRE(child != nullptr);
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(grand);
+	host->follow_parents();
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
+	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://grand.desc" });
 }
 
 BOOST_AUTO_TEST_SUITE_END()

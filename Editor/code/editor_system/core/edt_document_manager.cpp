@@ -1,6 +1,7 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_asset_kind_registry.h>
 #include <snk/editor/edt_editor_events.h>
+#include "edt_source_key.h"
 #include <snk/editor/edt_problem_list.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
@@ -45,6 +46,7 @@ struct link_record
 	edt::link_kind kind = edt::link_kind::asset;
 	edt::document_id parent = 0;
 	std::string anchor;
+	edt::orphan_reason reason = edt::orphan_reason::none;
 };
 
 struct host_record
@@ -134,31 +136,6 @@ void release_host_of(link_tables& tables, edt::document_id link, const std::func
 	erase_host(tables, host->id);
 }
 
-std::string source_key(const res::tag& source)
-{
-	std::string protocol{ source.protocol() };
-	std::string rest{ source.relative() };
-	std::vector<std::string> parts;
-	std::size_t start = 0;
-	while (start <= rest.size()) {
-		std::size_t end = rest.find('/', start);
-		if (end == std::string::npos) end = rest.size();
-		std::string part = rest.substr(start, end - start);
-		start = end + 1;
-		if (part.empty() || part == ".") continue;
-		if (part == "..") {
-			if (!parts.empty()) parts.pop_back();
-			continue;
-		}
-		parts.push_back(std::move(part));
-	}
-	std::string key = protocol + "://";
-	for (const std::string& part : parts) key += part + "/";
-#if defined(_WIN32) || defined(__APPLE__)
-	std::ranges::transform(key, key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-#endif
-	return key;
-}
 }
 
 edt::document_manager::document_manager(document& scene, editor_events& events)
@@ -275,9 +252,9 @@ edt::previewable_document* edt::document_manager::open_with(const asset_preview_
 	const bool multiple = kind_of(preview).multiple;
 	previewable_document* next = nullptr;
 	if (multiple) {
-		const std::string wanted = source_key(source);
+		const std::string wanted = edt::source_key(source);
 		for (const auto& candidate : kind_of(preview).instances) {
-			if (candidate->is_open() && source_key(candidate->source()) == wanted) {
+			if (candidate->is_open() && edt::source_key(candidate->source()) == wanted) {
 				const document_id id = candidate->id();
 				if (activate) set_active(id);
 				return preview_by_id(id);
@@ -408,11 +385,11 @@ edt::document_id edt::document_manager::link_asset(document_id id)
 	const link_tables& tables = links_view(this);
 	if (find_record(tables, id)) return id;
 	if (open->source().is_valid()) {
-		const std::string wanted = source_key(open->source());
+		const std::string wanted = edt::source_key(open->source());
 		for (const link_record& record : tables.links) {
 			if (record.kind != link_kind::asset) continue;
 			const document* other = find_open(record.id);
-			if (other && other->source().is_valid() && source_key(other->source()) == wanted) return record.id;
+			if (other && other->source().is_valid() && edt::source_key(other->source()) == wanted) return record.id;
 		}
 	}
 	register_asset_link(id);
@@ -440,6 +417,44 @@ std::string edt::document_manager::link_anchor(document_id id) const
 {
 	const link_record* record = find_record(links_view(this), id);
 	return record ? record->anchor : std::string{};
+}
+
+bool edt::document_manager::make_orphan(document_id id, orphan_reason reason)
+{
+	link_tables& tables = links_of(this);
+	const auto record = std::ranges::find(tables.links, id, &link_record::id);
+	if (record == tables.links.end() || record->kind != link_kind::instance || reason == orphan_reason::none) {
+		return false;
+	}
+	record->kind = link_kind::orphan;
+	record->parent = 0;
+	record->reason = reason;
+	++tables.revision;
+	return true;
+}
+
+bool edt::document_manager::return_orphan(document_id id, document_id parent)
+{
+	if (parent == id || !find_open(parent)) return false;
+	link_tables& tables = links_of(this);
+	const auto record = std::ranges::find(tables.links, id, &link_record::id);
+	if (record == tables.links.end() || record->kind != link_kind::orphan
+		|| record->reason != orphan_reason::anchor_gone) {
+		return false;
+	}
+	const std::vector<document_id> below = descendants_of(id);
+	if (find_link(parent, record->anchor) || std::ranges::find(below, parent) != below.end()) return false;
+	record->kind = link_kind::instance;
+	record->parent = parent;
+	record->reason = orphan_reason::none;
+	++tables.revision;
+	return true;
+}
+
+edt::orphan_reason edt::document_manager::orphan_reason_of(document_id id) const
+{
+	const link_record* record = find_record(links_view(this), id);
+	return record && record->kind == link_kind::orphan ? record->reason : orphan_reason::none;
 }
 
 std::vector<edt::document_id> edt::document_manager::chain_of(document_id id) const
@@ -571,10 +586,10 @@ std::uint64_t edt::document_manager::links_revision() const
 edt::document* edt::document_manager::find_by_source(const res::tag& source)
 {
 	if (!source.is_valid()) return nullptr;
-	const std::string wanted = source_key(source);
+	const std::string wanted = edt::source_key(source);
 	document* found = nullptr;
 	for_each([&](document& candidate) {
-		if (found || !candidate.source().is_valid() || source_key(candidate.source()) != wanted) return;
+		if (found || !candidate.source().is_valid() || edt::source_key(candidate.source()) != wanted) return;
 		// An instance's source() is its parent's tag: that file is not the instance's.
 		const link_record* link = find_record(links_view(this), candidate.id());
 		if (link && link->kind == link_kind::instance) return;
@@ -662,10 +677,13 @@ void edt::document_manager::close_or_release_descendants(document_id id)
 		const document_id parent = link_parent(*at);
 		if (open->is_dirty() && !kept.contains(parent)) {
 			kept.insert(*at);
-			// A root now: nothing is above it any more.
-			link_tables& tables = links_of(this);
-			std::erase_if(tables.links, [at](const link_record& r) { return r.id == *at; });
-			++tables.revision;
+			// A root now: nothing is above it any more. Its edits must not reach the parent's file or its asset
+			// (#1404).
+			if (!make_orphan(*at, orphan_reason::parent_closed)) {
+				link_tables& tables = links_of(this);
+				std::erase_if(tables.links, [at](const link_record& r) { return r.id == *at; });
+				++tables.revision;
+			}
 			const std::string message = "'" + open->title() + "' stayed open: its parent closed";
 			egLOG_WARN("Editor/Documents", "{}", message);
 			problem item;

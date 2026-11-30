@@ -29,6 +29,10 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 		if (!out.parents.empty()) out.parents += ", ";
 		out.parents += parent.view();
 	}
+	for (const res::tag& parent : document.unsaved_parents()) {
+		if (!out.unsaved_parents.empty()) out.unsaved_parents += ", ";
+		out.unsaved_parents += parent.view();
+	}
 	out.dirty = document.is_dirty();
 	out.migrated = document.migrated();
 	if (out.migrated) {

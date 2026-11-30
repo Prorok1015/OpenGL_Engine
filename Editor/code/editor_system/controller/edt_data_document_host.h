@@ -70,10 +70,23 @@ namespace edt
 		void request_reload(document_id id);
 		void request_overwrite(document_id id);
 		// Ctrl+S (#1404): presses the default toolbar button of the active document's window when it is ours and
-		// the button is on; true when it did. Otherwise nothing, and Ctrl+S does what it did before.
+		// the button is on; true when it did. The window of a link (instance, orphan) takes Ctrl+S also when it
+		// cannot save: the reason goes into the window, true, and the level is not saved. Otherwise nothing (false),
+		// and Ctrl+S does what it did before.
 		bool press_default_of_active();
 		// Whether Play runs: the windows' Save and Revert are off meanwhile (#1404). Null: never.
 		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
+		// Revert of an `instance` link's window (#1404): nullopt once the value is read from its owner again, else why
+		// not (shown in the window). Null: the document reads it itself (data_document::reload).
+		void set_instance_revert(std::function<std::optional<std::string>(document_id link)> revert)
+		{
+			m_instance_revert = std::move(revert);
+		}
+		// Why the Save to instance of an `instance` link's window cannot write now (#1404); null: nothing stops it.
+		void set_instance_write_blocker(std::function<std::optional<std::string>(document_id link)> blocker)
+		{
+			m_instance_write_blocker = std::move(blocker);
+		}
 		// A crumb was clicked: brings the window of the document to the front (the data window, or the level's / prefab's through `focus_other`).
 		void show_link(document_id id);
 		bool owns(document_id id) const { return m_windows.contains(id); }
@@ -101,6 +114,10 @@ namespace edt
 		// a `##` name) or none changes nothing, any other window (viewport, hierarchy, inspector...) gives the scene. Windows
 		// whose focus moved on record what they have not recorded yet. Called once per frame, with the frame's windows known.
 		void follow_focus();
+		// Once a frame (#1574): a document whose generation moved makes the documents that inherit from its file
+		// read their chain again, so a window below an open parent shows that parent's unsaved edits; a parent closed
+		// without saving takes them back at once.
+		void follow_parents();
 		// The mesh the modeller's window shows (0: none): the window has no document of its own here, so a focus on it activates that
 		// document, and Ctrl+S saves the mesh, not the level (EPIC-77, #1011).
 		void set_shown_mesh(std::function<document_id()> shown_mesh) { m_shown_mesh = std::move(shown_mesh); }
@@ -125,6 +142,8 @@ namespace edt
 			data_document* data = nullptr;
 			std::shared_ptr<window_host> host;
 			registration registered;
+			// The document's generation follow_parents last looked at.
+			std::uint64_t seen_generation = 0;
 		};
 
 		void focus(document& open);
@@ -132,6 +151,9 @@ namespace edt
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
 		void close_chain(document_id id);
+		// The toolbar's Discard of an orphan: its edits have nowhere to go, so its window closes without a question for
+		// them (#1404); what was opened from it still gets the chain's question.
+		void discard_orphan(document_id id);
 		void commit_pending_except(std::string_view focused_window);
 		bool reload_now(document_id id);
 		// Writes the document over a file that changed on disk; `done(true)` once it is written (after the version question
@@ -145,6 +167,9 @@ namespace edt
 		// disk. `done(true)` after it was written, `done(false)` after Cancel or a refusal (empty `done`: nothing follows).
 		void ask_version(document_id id, bool over, std::function<void(bool saved)> done);
 		void show_error(document_id id, const std::string& text);
+		// The unsaved `own` of the data document open for `file` (#1574); null when none is open or it is clean.
+		const boost::json::object* open_parent(const res::tag& file) const;
+		void refresh_children_of(const std::vector<res::tag>& parents);
 
 		// The root window that had the navigation focus at the last follow_focus (ImGuiID; 0: none).
 		unsigned int m_focused_window = 0;
@@ -157,11 +182,15 @@ namespace edt
 		std::function<document_id()> m_shown_prefab;
 		inp::input_router* m_input_router = nullptr;
 		std::function<bool()> m_edits_locked;
+		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
+		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;
 		// The documents whose Save question (changed on disk, a new version) is open.
 		std::set<document_id> m_save_questions;
+		// The orphans whose Discard was pressed: their window's close asks nothing about their own edits.
+		std::set<document_id> m_discarding;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		connection m_closed;
 	};

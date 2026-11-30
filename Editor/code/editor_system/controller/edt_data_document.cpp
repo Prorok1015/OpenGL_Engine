@@ -289,7 +289,8 @@ edt::open_result edt::data_document::load(const res::tag& file, loaded& out) con
 }
 
 edt::open_result edt::data_document::resolve_chain(const res::tag& file, const json::object& own, const std::string& type,
-	json::object& inherited, std::vector<res::tag>& parents, std::vector<json::object>& layers) const
+	json::object& inherited, std::vector<res::tag>& parents, std::vector<json::object>& layers,
+	std::vector<res::tag>* unsaved) const
 {
 	std::vector<json::object> chain;
 	parents.clear();
@@ -314,7 +315,10 @@ edt::open_result edt::data_document::resolve_chain(const res::tag& file, const j
 		parents.push_back(*parent);
 		json::object loaded_parent;
 		std::string ignored;
-		if (open_result read = read_file(*parent, loaded_parent, ignored); !read.opened) {
+		if (const json::object* open = unsaved && m_open_parents ? m_open_parents(*parent) : nullptr) {
+			loaded_parent = *open;
+			unsaved->push_back(*parent);
+		} else if (open_result read = read_file(*parent, loaded_parent, ignored); !read.opened) {
 			return open_result::failure(std::format("{} /__parent: {}", where(current_tag), read.error));
 		}
 		const json::value* parent_type = loaded_parent.if_contains("__type");
@@ -370,8 +374,57 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_parent_layers = std::move(state.layers);
 	m_chain_problem.clear();
 	m_disk.clear();
+	refresh_shown_chain(true);
 	++m_generation;
 	watch_files();
+}
+
+bool edt::data_document::refresh_shown_chain(bool files_changed)
+{
+	const auto is_open = [this](const res::tag& file) { return m_open_parents(file) != nullptr; };
+	const bool any_open = m_open_parents
+		&& (std::ranges::any_of(m_parents, is_open) || std::ranges::any_of(m_shown_parents, is_open));
+	// Nothing open and nothing shown from an open one: the shown chain already is the files' one (no copy a frame).
+	if (!any_open && !files_changed && m_unsaved_parents.empty()) return false;
+	json::object inherited;
+	std::vector<res::tag> parents;
+	std::vector<json::object> layers;
+	std::vector<res::tag> unsaved;
+	bool from_open = false;
+	if (any_open) {
+		const res::tag& origin = m_embedded ? m_embedded->origin : m_source;
+		// A chain the open parents break (a cycle through an edited __parent) shows the files' one.
+		from_open = resolve_chain(origin, m_own, m_type, inherited, parents, layers, &unsaved).opened
+			&& !unsaved.empty();
+	}
+	if (!from_open) {
+		inherited = m_inherited;
+		parents = m_parents;
+		layers = m_parent_layers;
+		unsaved.clear();
+	}
+	const bool changed = !(inherited == m_shown_inherited) || layers != m_shown_layers || parents != m_shown_parents
+		|| unsaved != m_unsaved_parents;
+	m_shown_inherited = std::move(inherited);
+	m_shown_parents = std::move(parents);
+	m_shown_layers = std::move(layers);
+	m_unsaved_parents = std::move(unsaved);
+	return changed;
+}
+
+void edt::data_document::refresh_parents()
+{
+	if (!m_open) return;
+	const auto is_open = [this](const res::tag& file) { return m_open_parents && m_open_parents(file) != nullptr; };
+	// A parent that was shown from its document and is not any more was saved or closed: its file is read now, not
+	// when its watch reports the write, so the window never shows the file as it was before the save.
+	if (!m_unsaved_parents.empty() && !std::ranges::any_of(m_unsaved_parents, is_open)) {
+		on_changed(res::tag{});
+		return;
+	}
+	if (!refresh_shown_chain(false)) return;
+	++m_generation;
+	announce();
 }
 
 edt::open_result edt::data_document::open(const res::tag& file)
@@ -682,11 +735,16 @@ void edt::data_document::on_changed(const res::tag& tag)
 	const bool recovered = !m_chain_problem.empty();
 	m_chain_problem.clear();
 	if (!recovered && inherited == m_inherited && parents == m_parents && layers == m_parent_layers) {
+		if (refresh_shown_chain(false)) {
+			++m_generation;
+			announce();
+		}
 		return;
 	}
 	m_inherited = std::move(inherited);
 	m_parents = std::move(parents);
 	m_parent_layers = std::move(layers);
+	refresh_shown_chain(true);
 	if (m_embedded) {
 		// What the owner holds means something else over other parents: "unchanged" is judged against that, not against the old base.
 		m_embedded->saved_canonical = embedded_canonical_of(m_saved_own);
@@ -705,10 +763,20 @@ json::value edt::data_document::shown() const
 	if (!type_schema || !descs) {
 		return json::object{};
 	}
-	return schema_ui::compose(*type_schema, descs->schemas(), { &m_inherited, &m_own });
+	return schema_ui::compose(*type_schema, descs->schemas(), { &m_shown_inherited, &m_own });
 }
 
 json::value edt::data_document::base() const
+{
+	const desc::type_schema* type_schema = schema();
+	const desc::desc_system* descs = m_services.descs();
+	if (!type_schema || !descs) {
+		return json::object{};
+	}
+	return schema_ui::compose(*type_schema, descs->schemas(), { &m_shown_inherited }, false);
+}
+
+json::value edt::data_document::file_base() const
 {
 	const desc::type_schema* type_schema = schema();
 	const desc::desc_system* descs = m_services.descs();
@@ -725,7 +793,8 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 	if (!m_open || !type_schema || !descs || embedded_unreadable()) {
 		return false;
 	}
-	if (!schema_ui::edit_component(*type_schema, descs->schemas(), &m_inherited, m_own, draw)) {
+	// Shown over the open parents, kept against the files: a value equal to a parent's unsaved edit stays own (#1574).
+	if (!schema_ui::edit_component(*type_schema, descs->schemas(), &m_shown_inherited, m_own, draw, &m_inherited)) {
 		return false;
 	}
 	++m_generation;
@@ -740,11 +809,19 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 		return false;
 	}
 	std::vector<schema_ui::parent_layer> layers;
-	layers.reserve(m_parent_layers.size());
-	for (std::size_t i = 0; i < m_parent_layers.size() && i < m_parents.size(); ++i) {
-		layers.push_back({ std::string{ m_parents[i].view() }, &m_parent_layers[i] });
+	layers.reserve(m_shown_layers.size());
+	for (std::size_t i = 0; i < m_shown_layers.size() && i < m_shown_parents.size(); ++i) {
+		layers.push_back({ std::string{ m_shown_parents[i].view() }, &m_shown_layers[i] });
 	}
-	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_inherited, m_own, std::string{}, layers, draw)) {
+	const auto draw_then_record_before_resets = [&](json::value& shown, const schema_ui::field_origin& origin) {
+		const bool drawn = draw(shown, origin);
+		// A Reset is its own record: an edit still pending (the own data is not touched by this call yet) is recorded first,
+		// so undoing the Reset keeps what was typed before it.
+		if (!origin.requests.resets.empty()) commit_pending();
+		return drawn;
+	};
+	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_shown_inherited, m_own, std::string{},
+			layers, draw_then_record_before_resets, &m_inherited)) {
 		return false;
 	}
 	++m_generation;

@@ -158,7 +158,7 @@ namespace desc
 	inline constexpr auto field_attrs<scn::timeline_marker> = attrs(
 		f("time").tooltip("When the event fires, in seconds within [0, duration]"),
 		f("name").tooltip("The name of the event"),
-		f("data").kind(field_kind::custom).tooltip("Optional JSON object handed with the event"));
+		f("data").kind(field_kind::custom).free_json().tooltip("Optional JSON object handed with the event"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::timeline_desc> = attrs(
