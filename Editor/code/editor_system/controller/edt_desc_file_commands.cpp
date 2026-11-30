@@ -23,6 +23,7 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <iterator>
@@ -737,8 +738,7 @@ namespace {
 
 	// The custom fields that hold names or numbers, not tags (#604: action names and key names; a geometry's attribute
 	// types and bounds). Only the strict tag rule is off for them; the walk over every string still refuses one that names
-	// another protocol. A list, not a flag of the schema: desc::field_schema is built by module code too, and a new member
-	// there would change the module API's layout.
+	// another protocol. A field of the person's own JSON is marked free_json in its schema instead (#1525).
 	bool holds_plain_text(std::string_view type, std::string_view field_key)
 	{
 		if (type == "geometry_desc") return field_key == "/layout" || field_key == "/bounds";
@@ -884,6 +884,21 @@ namespace {
 		}
 		return {};
 	}
+
+	// A string of a free JSON field (#1525) is the person's text: only one that starts with an engine scheme and "://"
+	// is a tag. A web address, "user: hello" or a res:// inside a sentence is free.
+	std::string free_json_text_problem(std::string_view text)
+	{
+		const std::size_t end = text.find("://");
+		if (end == std::string_view::npos) return {};
+		const std::string_view scheme = text.substr(0, end);
+		constexpr std::array<std::string_view, 7> engine_schemes{
+			"res", "memory", "engine", "cache", "code", "user", "edt" };
+		if (std::ranges::find(engine_schemes, scheme) == engine_schemes.end()) return {};
+		if (scheme == "res") return strict_tag_problem(text);
+		return std::format("'{}' is not a place a project file may refer to: only res://<path> tags are written",
+			scheme);
+	}
 }
 
 edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, const json::value& root, std::string_view resource,
@@ -964,6 +979,14 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 	// The fields `schema` says hold a tag: a path inside the project, whatever it looks like. A structure, alone or as the
 	// elements of a list or the values of a map, is checked by its own schema the same way: the walk over every string is
 	// only the loose side (#1445).
+	// Where a free JSON field (#1525) lies: the walk below checks the strings under it by free_json_text_problem.
+	std::unordered_set<std::string> free_json_at;
+	const auto in_free_json = [&](const std::string& pointer) {
+		return std::ranges::any_of(free_json_at, [&](const std::string& root) {
+			return pointer.starts_with(root) && (pointer.size() == root.size() || pointer[root.size()] == '/');
+		});
+	};
+
 	const auto check_tag_fields = [&](const auto& self_fields, const desc::type_schema& schema, std::string_view type, const json::object& object,
 		const std::string& pointer, int depth) -> void {
 		if (depth > 32) {
@@ -1021,6 +1044,12 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 					|| field.element == desc::field_kind::map));
 			const bool tag_field = field.kind == desc::field_kind::res_tag || field.kind == desc::field_kind::desc_ref || custom
 				|| (container && (field.element == desc::field_kind::res_tag || field.element == desc::field_kind::desc_ref));
+			// A free JSON field (#1525) is the person's own: the walk over every string checks only the strings that
+			// start with an engine scheme (a res:// one strictly, another refused) and leaves the rest alone.
+			if (field.free_json) {
+				free_json_at.insert(at);
+				return;
+			}
 			if (!tag_field || (custom && holds_plain_text(type, field.key))) return;
 			// Inline descs (desc_ref objects) are walked as descs; the values of any other object are all tags.
 			const bool inline_descs_allowed = field.kind == desc::field_kind::desc_ref || field.element == desc::field_kind::desc_ref;
@@ -1061,7 +1090,11 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 
 	const auto walk = [&](const auto& self, const json::value& value, const std::string& pointer) -> void {
 		if (value.is_string()) {
-			if (std::string problem = loose_tag_problem(view_of(value.as_string())); !problem.empty()) schema_error(pointer, std::move(problem));
+			const std::string_view text = view_of(value.as_string());
+			std::string problem = in_free_json(pointer) ? free_json_text_problem(text) : loose_tag_problem(text);
+			if (!problem.empty()) {
+				schema_error(pointer, std::move(problem));
+			}
 			return;
 		}
 		if (value.is_array()) {

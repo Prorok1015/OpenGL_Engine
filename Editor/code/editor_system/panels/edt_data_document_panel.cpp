@@ -20,8 +20,19 @@ edt::data_document_panel::data_document_panel(data_document& document, editor_se
 	if (quiet) m_flags |= ImGuiWindowFlags_NoFocusOnAppearing;
 }
 
+void edt::data_document_panel::refresh_title()
+{
+	if (!m_link_title || !m_title_revision) return;
+	const std::uint64_t revision = m_title_revision();
+	if (m_title_made && revision == m_title_made_at) return;
+	m_title_made = true;
+	m_title_made_at = revision;
+	m_title = data_document_window_title(m_link_title(), m_document.type(), m_id);
+}
+
 void edt::data_document_panel::on_before_begin()
 {
+	refresh_title();
 	ImGui::SetNextWindowSize(ImVec2(em(520.f), em(460.f)), ImGuiCond_FirstUseEver);
 	if (m_focus) {
 		ImGui::SetNextWindowFocus();
@@ -45,14 +56,40 @@ edt::toolbar_state edt::data_document_panel::toolbar() const
 	std::optional<std::string> blocker = m_write_blocker ? m_write_blocker() : std::nullopt;
 	std::optional<std::string> locked;
 	if (m_edits_locked && m_edits_locked()) locked = "Play is running: stop it first";
-	return toolbar_state_of(data_document_toolbar_inputs(status_of(m_document), std::move(blocker), std::move(locked)));
+	toolbar_inputs inputs = data_document_toolbar_inputs(status_of(m_document), std::move(blocker), std::move(locked));
+	inputs.context = link_context();
+	if (inputs.context == toolbar_context::instance && m_parent_write_blocker) {
+		inputs.parent_write_blocker = m_parent_write_blocker();
+	}
+	// Save to asset and Save as new... come with #1403 PR 4: nothing runs them yet.
+	inputs.offers_save_to_asset = false;
+	inputs.offers_save_as_new = false;
+	return toolbar_state_of(inputs);
+}
+
+edt::toolbar_context edt::data_document_panel::link_context() const
+{
+	return m_link_context ? m_link_context() : toolbar_context::asset;
 }
 
 void edt::data_document_panel::press(toolbar_button_id id)
 {
 	// A drag still held is one record of its own, before the save or the reload.
 	m_document.commit_pending();
-	if (id == toolbar_button_id::save) {
+	// Only a button the toolbar shows and has on: a press queued before it went off (Play started, the link became
+	// an orphan) does nothing but say why.
+	const toolbar_state state = toolbar();
+	const toolbar_button* button = find_button(state, id);
+	if (!button || !button->enabled) {
+		if (button) m_error = button->hint;
+		return;
+	}
+	// The buttons are the link's own: an orphan has no Save nor Revert, an instance no Save of a file.
+	if (id == toolbar_button_id::discard) {
+		if (m_on_discard) m_on_discard();
+		return;
+	}
+	if (id == toolbar_button_id::save || id == toolbar_button_id::save_to_instance) {
 		if (m_on_save) {
 			m_on_save();
 			return;
@@ -78,6 +115,16 @@ void edt::data_document_panel::on_render()
 	ImGui::TextDisabled("%s", status.path.c_str());
 	if (!status.parents.empty()) {
 		ImGui::TextDisabled("inherits: %s", status.parents.c_str());
+	}
+	if (!status.unsaved_parents.empty()) {
+		ImGui::TextColored(colors().info, "inherited from unsaved %s", status.unsaved_parents.c_str());
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("The values come from the unsaved edits of an open window; what is saved here is "
+				"kept against the file on disk.");
+		}
+	}
+	if (const std::string orphan = m_orphan_note ? m_orphan_note() : std::string{}; !orphan.empty()) {
+		ImGui::TextColored(colors().warning, "%s", orphan.c_str());
 	}
 	if (!status.chain_problem.empty()) {
 		ImGui::TextColored(colors().warning, "A parent could not be read, the last good values are shown: %s",

@@ -1422,13 +1422,16 @@ jobs:
       # editor with a window under Xvfb and drives it over MCP on stdio (scene_query until the level is there,
       # timeline_preview on the left card, viewport_capture of the Scene view until two shots agree). check_card_glow.sh:
       # the left card turns blue, the right one is the same in both shots (the shared material is untouched).
+      # #1472 PR 5: flip_cards.desc plays one clip that turns the card and makes it glow; the preview holds the moment a
+      # third of the turn in (timeline_preview {time}), so the shot is still: the card is narrower and still blue.
       - name: Capture run (card glow)
         run: |
-          for level in glow_cards_plain glow_cards; do
+          for level in glow_cards_plain glow_cards flip_cards; do
             out="$PWD/headless_out/card_glow/$level"
             mkdir -p "$out"
             preview=()
             [ "$level" = glow_cards ] && preview=(--preview "Glow card")
+            [ "$level" = flip_cards ] && preview=(--preview "Glow card" --preview-time 0.3333)
             rc=0
             LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 timeout 300 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
               python3 tools/headless/card_glow_mcp.py --editor "$EDITOR_BIN" --level "levels/$level.desc" \
@@ -1446,7 +1449,8 @@ jobs:
               echo "::error::the $level run logged a problem (above)"; exit 1
             fi
           done
-          tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png
+          tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
+            headless_out/card_glow/flip_cards/scene.png
 
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.

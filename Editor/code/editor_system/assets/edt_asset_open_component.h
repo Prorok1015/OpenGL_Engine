@@ -93,13 +93,19 @@ namespace edt
 		// The material an instance gives a node as an `instance` link of the level (EPIC-82 c, #1403): the record's value in a window of its
 		// own, a save is the one `set /material` record of the instance node (one history step of the level). The link that is open for that
 		// record is focused (`site.world` empty: the active world). Nullopt with `why` when the node is no instance, the mesh node or its material is not there, or the level is not open.
-		std::optional<document_id> open_instance_material(instance_material_site site, bool quiet, std::string& why);
+		std::optional<document_id> open_instance_material(instance_material_site site, bool quiet, std::string& why,
+			const res::tag* expected_parent = nullptr);
+		// What `editor.open` of an instance asks (EPIC-82 14, #1405): the material record `anchor` names in the active level, which must
+		// be a link of `parent`, the level, and have `source` as its `__parent` (an embedded material with none takes any).
+		std::optional<document_id> open_instance_for_agent(document_id parent, const std::string& anchor, const res::tag& source, std::string& why);
 		// The window of an `instance` link of the level, brought back to the record's value in the level (its edits are lost; a clean one is read
 		// again as well; the level's history is not touched). `instance_write_blocker`: why its save cannot write now (Play, a `__parent` it
 		// cannot read), nullopt when it can, "not a link of an instance value" for any other document.
 		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
 		std::optional<std::string> revert_instance(document_id link);
 		std::optional<std::string> instance_write_blocker(document_id link) const;
+		// What `editor.save` of the link reads first: the blocker above, then a record the link did not read.
+		std::optional<save_refusal> instance_save_refusal(document_id link) const;
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
 		desc_file_layout desc_layout();

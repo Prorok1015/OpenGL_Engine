@@ -1,4 +1,5 @@
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/rnd_bindings.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/resource/res_diagnostics.h>
@@ -371,6 +372,61 @@ namespace
 		return out;
 	}
 
+	constexpr std::string_view sampler_keys[] = { "slot", "name", "label" };
+
+	// One entry of "samplers"; `slots` and `names` hold those of the usable entries before it.
+	rnd::shader_sampler read_sampler(const json::value& in, const std::string& pointer, const std::vector<std::uint32_t>& slots,
+		const std::vector<std::string>& names)
+	{
+		rnd::shader_sampler out;
+		const auto warn = [&](std::string_view where, std::string message) {
+			res::report_load_warning(res::diagnostic_kind::schema, pointer + std::string{ where }, std::move(message));
+		};
+		const auto unusable = [&](std::string_view where, std::string message) {
+			warn(where, std::move(message));
+			out.usable = false;
+			out.written = in;
+			return out;
+		};
+		if (!in.is_object()) {
+			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\"}");
+		}
+		const json::object& object = in.as_object();
+		for (const auto& entry : object) {
+			const std::string_view key(entry.key().data(), entry.key().size());
+			if (std::ranges::find(sampler_keys, key) == std::end(sampler_keys)) {
+				warn("/" + res::json_pointer_token(key), std::format("unknown key '{}' of a sampler", key));
+			}
+		}
+		const json::value* slot = object.if_contains("slot");
+		const std::int64_t* number = slot ? slot->if_int64() : nullptr;
+		const std::uint64_t* unsigned_number = slot ? slot->if_uint64() : nullptr;
+		const std::int64_t value = number ? *number : unsigned_number && *unsigned_number <= rnd::bindings::material_texture_count ? static_cast<std::int64_t>(*unsigned_number) : -1;
+		if (value < 0 || value >= static_cast<std::int64_t>(rnd::bindings::material_texture_count)) {
+			return unusable("/slot", std::format("the slot of a sampler is a whole number from 0 to {}", rnd::bindings::material_texture_count - 1));
+		}
+		out.slot = static_cast<std::uint32_t>(value);
+		if (std::ranges::find(slots, out.slot) != slots.end()) {
+			return unusable("/slot", std::format("the slot {} is declared twice", out.slot));
+		}
+		const json::value* name = object.if_contains("name");
+		if (!name || !name->is_string() || !is_glsl_identifier(text_of(name->as_string()))) {
+			return unusable("/name", "the name of a sampler is an identifier: letters, digits and _, no gl_ prefix, no __");
+		}
+		out.name = std::string(text_of(name->as_string()));
+		if (std::ranges::find(names, out.name) != names.end()) {
+			return unusable("/name", std::format("the sampler '{}' is declared twice", out.name));
+		}
+		if (const json::value* label = object.if_contains("label")) {
+			if (label->is_string()) {
+				out.label = std::string(text_of(label->as_string()));
+			} else {
+				warn("/label", "a label is a string");
+			}
+		}
+		return out;
+	}
+
 	void check_stage(const res::tag& stage, const std::string& pointer, std::string_view key, std::string_view extension, bool required)
 	{
 		if (!stage.is_valid()) {
@@ -427,6 +483,66 @@ bool rnd::shader_parameters_from_json(std::vector<shader_parameter>& parameters,
 	}
 	parameters = std::move(read);
 	return true;
+}
+
+json::value rnd::shader_samplers_to_json(const std::vector<shader_sampler>& samplers)
+{
+	json::array array;
+	array.reserve(samplers.size());
+	for (const shader_sampler& sampler : samplers) {
+		if (!sampler.written.is_null()) {
+			array.push_back(sampler.written);
+			continue;
+		}
+		json::object object;
+		object["slot"] = static_cast<std::int64_t>(sampler.slot);
+		object["name"] = sampler.name;
+		if (!sampler.label.empty()) {
+			object["label"] = sampler.label;
+		}
+		array.push_back(json::value(std::move(object)));
+	}
+	return json::value(std::move(array));
+}
+
+bool rnd::shader_samplers_from_json(std::vector<shader_sampler>& samplers, const json::value& in, std::string_view pointer)
+{
+	if (!in.is_array()) {
+		return false;
+	}
+	std::vector<shader_sampler> read;
+	std::vector<std::uint32_t> slots;
+	std::vector<std::string> names;
+	read.reserve(in.as_array().size());
+	for (std::size_t index = 0; index < in.as_array().size(); ++index) {
+		shader_sampler sampler = read_sampler(in.as_array()[index], std::format("{}/{}", pointer, index), slots, names);
+		if (sampler.usable) {
+			slots.push_back(sampler.slot);
+			names.push_back(sampler.name);
+		}
+		read.push_back(std::move(sampler));
+	}
+	samplers = std::move(read);
+	return true;
+}
+
+std::string rnd::shader_desc::display_name() const
+{
+	if (!name.empty()) {
+		return name;
+	}
+	std::string file{ get_tag().name() };
+	constexpr std::string_view suffix = ".shader.desc";
+	if (file.ends_with(suffix)) {
+		file.resize(file.size() - suffix.size());
+	}
+	return file;
+}
+
+const rnd::shader_sampler* rnd::shader_desc::sampler(std::uint32_t slot) const
+{
+	const auto found = std::ranges::find_if(samplers, [&](const shader_sampler& s) { return s.usable && s.slot == slot; });
+	return found != samplers.end() ? &*found : nullptr;
 }
 
 rnd::material_block rnd::shader_desc::material() const

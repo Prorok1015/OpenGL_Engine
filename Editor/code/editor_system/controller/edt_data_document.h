@@ -168,17 +168,38 @@ namespace edt
 		// The files the document inherits from, the nearest first (empty without __parent).
 		const std::vector<res::tag>& parents() const { return m_parents; }
 		const boost::json::object& own() const { return m_own; }
-		// The values the file inherits, header keys left out (empty without __parent).
+		// The values the file inherits, header keys left out (empty without __parent). What its files on disk hold:
+		// a save, the canonical form of an embedded value and `is_dirty` are judged against this, and readers that
+		// report the document (an agent's) take it, not the unsaved edits of an open parent.
 		const boost::json::object& inherited() const { return m_inherited; }
+		// What the window shows as inherited (#1574): a parent open in a document of its own with unsaved edits
+		// gives those edits (`set_open_parents`), the others their files. The same as `inherited()` when no parent
+		// is open so.
+		const boost::json::object& shown_inherited() const { return m_shown_inherited; }
+		// The chain as shown, nearest first: `parents()` unless an open parent's unsaved `__parent` leads elsewhere.
+		const std::vector<res::tag>& shown_parents() const { return m_shown_parents; }
+		// The parents whose unsaved edits are shown, nearest first; empty: every inherited value is from disk.
+		const std::vector<res::tag>& unsaved_parents() const { return m_unsaved_parents; }
+		// The unsaved `own` of the document open for a parent file (null: read the file). The host sets it; after a
+		// change of such a document it calls refresh_parents.
+		void set_open_parents(std::function<const boost::json::object*(const res::tag& file)> parents)
+		{
+			m_open_parents = std::move(parents);
+		}
+		// Reads the chain of parents again (their files and the open documents).
+		void refresh_parents();
 		// What the document has: the schema defaults with the inherited values and `own` on top / without `own`.
 		boost::json::value shown() const;
 		boost::json::value base() const;
+		// base() over the files' chain (inherited()): what a value has to differ from to be written as own.
+		boost::json::value file_base() const;
 
 		// `draw` edits a copy of what is shown; what it changed goes into `own` as the pointers that differ from the base.
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
 		// The same with where each value comes from (S56-7): `draw` puts the origin in its schema_ui::context for the marks
-		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history).
+		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
+		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.
 		bool edit_marked(const std::function<bool(boost::json::value& shown, const schema_ui::field_origin& origin)>& draw);
 		// Puts a snapshot of `own` back (the history's undo and redo); the document is dirty when it differs from the saved
 		// one. False, and nothing changed, for a snapshot of another __type or __parent: what the document inherits would
@@ -223,8 +244,14 @@ namespace edt
 		};
 
 		open_result load(const res::tag& file, loaded& out) const;
+		// `unsaved` non-null: a parent open with unsaved edits is taken from its document and listed there.
 		open_result resolve_chain(const res::tag& file, const boost::json::object& own, const std::string& type,
-			boost::json::object& inherited, std::vector<res::tag>& parents, std::vector<boost::json::object>& layers) const;
+			boost::json::object& inherited, std::vector<res::tag>& parents, std::vector<boost::json::object>& layers,
+			std::vector<res::tag>* unsaved = nullptr) const;
+		// Brings the shown chain in step with the files' one and the open parents; true when what is shown changed.
+		// `files_changed`: the files' chain was just read again, so the shown one is taken from it even when no
+		// parent is open.
+		bool refresh_shown_chain(bool files_changed);
 		void apply(const res::tag& file, loaded&& state);
 		void watch_files();
 		void sync_watches(const std::vector<res::tag>& wanted);
@@ -268,6 +295,12 @@ namespace edt
 		bool m_version_confirmed = false;
 		// What each parent file sets (header keys out), nearest first, in step with m_parents: where an inherited value comes from.
 		std::vector<boost::json::object> m_parent_layers;
+		// The chain as shown (#1574): m_inherited, m_parents and m_parent_layers with open parents' unsaved edits.
+		boost::json::object m_shown_inherited;
+		std::vector<res::tag> m_shown_parents;
+		std::vector<boost::json::object> m_shown_layers;
+		std::vector<res::tag> m_unsaved_parents;
+		std::function<const boost::json::object*(const res::tag&)> m_open_parents;
 		editor_events* m_events = nullptr;
 		struct embedded_state
 		{

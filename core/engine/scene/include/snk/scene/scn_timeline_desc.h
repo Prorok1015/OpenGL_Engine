@@ -12,6 +12,7 @@
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/scn_timeline_limits.h>
 
 // A timeline of keyed values and events (.anim.desc, EPIC-83 section 5, #1472): tracks address a field of a component of a
 // node, keys are parallel arrays, times in seconds. timeline_problems checks it; a load refuses a value of the wrong shape, a
@@ -82,12 +83,6 @@ namespace scn
 
 	class timeline_desc;
 
-	// The limits of one file: past any of them the load is refused. Every list of a track (times, tags, enums, interp, target)
-	// holds at most k_timeline_max_keys entries, its values four numbers per key.
-	inline constexpr std::size_t k_timeline_max_keys = 65536;
-	inline constexpr std::size_t k_timeline_max_values = 4 * k_timeline_max_keys;
-	inline constexpr std::size_t k_timeline_max_tracks = 4096;
-	inline constexpr std::size_t k_timeline_max_events = 4096;
 
 	// Numbers per key: float and bool 1, vec2 2, vec3 3, vec4, color and quat 4; enum and tag keep no numbers (0).
 	constexpr std::size_t stride_of(timeline_value_type type) noexcept
@@ -163,7 +158,7 @@ namespace desc
 	inline constexpr auto field_attrs<scn::timeline_marker> = attrs(
 		f("time").tooltip("When the event fires, in seconds within [0, duration]"),
 		f("name").tooltip("The name of the event"),
-		f("data").kind(field_kind::custom).tooltip("Optional JSON object handed with the event"));
+		f("data").kind(field_kind::custom).free_json().tooltip("Optional JSON object handed with the event"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::timeline_desc> = attrs(

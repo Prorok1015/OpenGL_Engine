@@ -1,7 +1,9 @@
 #include "edt_data_document_host.h"
+#include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
 #include "edt_data_document_panel.h"
 #include "edt_link_close.h"
+#include "edt_source_key.h"
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
 #include <snk/common/logger/engine_log.h>
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <string>
 
 edt::data_document_host::data_document_host(editor_context& context, editor_services& services,
 	std::function<desc_file_layout()> layout, std::function<void(document&)> focus_other)
@@ -26,7 +29,50 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 	, m_layout(std::move(layout))
 	, m_focus_other(std::move(focus_other))
 {
-	m_closed = m_context.events().document_closed.subscribe([this](document_id id) { m_windows.erase(id); });
+	m_closed = m_context.events().document_closed.subscribe([this](document_id id) {
+		const auto found = m_windows.find(id);
+		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
+		m_windows.erase(id);
+		// Its unsaved edits are no longer what the documents below it show: they read its file again.
+		if (!source.view().empty()) refresh_children_of({ source });
+	});
+}
+
+void edt::data_document_host::follow_parents()
+{
+	std::vector<res::tag> changed;
+	for (auto& [id, open] : m_windows) {
+		// An edit moves the generation without an announcement: it is seen here, once a frame.
+		if (open.data->source().view().empty() || open.data->generation() == open.seen_generation) continue;
+		open.seen_generation = open.data->generation();
+		changed.push_back(open.data->source());
+	}
+	if (!changed.empty()) refresh_children_of(changed);
+}
+
+const boost::json::object* edt::data_document_host::open_parent(const res::tag& file) const
+{
+	const document* open = m_context.documents().find_by_source(file);
+	if (!open) return nullptr;
+	const auto found = m_windows.find(open->id());
+	if (found == m_windows.end() || !found->second.data->is_dirty()) return nullptr;
+	return &found->second.data->own();
+}
+
+void edt::data_document_host::refresh_children_of(const std::vector<res::tag>& parents)
+{
+	std::set<std::string> keys;
+	for (const res::tag& parent : parents) keys.insert(source_key(parent));
+	const auto names_one = [&keys](const std::vector<res::tag>& files) {
+		return std::ranges::any_of(files, [&keys](const res::tag& file) { return keys.contains(source_key(file)); });
+	};
+	std::vector<data_document*> children;
+	for (const auto& [id, open] : m_windows) {
+		if (names_one(open.data->parents()) || names_one(open.data->shown_parents())) children.push_back(open.data);
+	}
+	// A refresh announces a change, which may reach this again for the child's own children: the list is taken first,
+	// and each child is read once however many of its parents changed.
+	for (data_document* child : children) child->refresh_parents();
 }
 
 edt::data_document_host::~data_document_host()
@@ -92,7 +138,7 @@ void edt::data_document_host::follow_focus()
 	}
 	const std::vector<panel_info> panels = m_context.panels().panels();
 	// A window whose text changes keeps its ImGui id after "###" (the prefab editor shows its document and its [*] in the title).
-	const std::string_view stable_id = name.find("###") != std::string_view::npos ? name.substr(name.find("###") + 3) : std::string_view{};
+	const std::string_view stable_id = name.rfind("###") != std::string_view::npos ? name.substr(name.rfind("###") + 3) : std::string_view{};
 	const auto taken = std::find_if(panels.begin(), panels.end(),
 		[name, stable_id](const panel_info& panel) { return panel.title == name || (!stable_id.empty() && panel.id == stable_id); });
 	if (taken != panels.end() && taken->id == "prefab_editor") {
@@ -120,6 +166,19 @@ void edt::data_document_host::follow_focus()
 namespace {
 
 constexpr std::string_view k_texture_type = "texture_2d_desc";
+
+// Why an orphan's edits cannot be saved (#1404); empty for any other document.
+std::string orphan_note(edt::orphan_reason reason)
+{
+	switch (reason) {
+	case edt::orphan_reason::anchor_gone:
+		return "The instance this window edited is gone: its edits cannot be saved (Discard drops them).";
+	case edt::orphan_reason::parent_closed:
+		return "The document this window was opened from was closed: its edits cannot be saved (Discard drops them).";
+	case edt::orphan_reason::none: break;
+	}
+	return {};
+}
 
 bool has_window_of_its_own(std::string_view type)
 {
@@ -158,6 +217,7 @@ void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_
 		return;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
+	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	if (const open_result opened = created->open(tag); !opened.opened) {
 		if (quiet || opened.unsuitable) {
 			egLOG_INFO("editor", "'{}' is not opened as a data document: {}", tag.view(), opened.error);
@@ -183,6 +243,7 @@ std::optional<edt::document_id> edt::data_document_host::open_instance(data_docu
 		return existing;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
+	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	data_document& data = *created;
 	if (const open_result opened = created->open_embedded(std::move(value)); !opened.opened) {
 		why = opened.error;
@@ -224,10 +285,29 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	panel->set_on_revert([this, id] { request_reload(id); });
 	panel->set_write_blocker(m_layout().write_blocker);
 	panel->set_edits_locked([this] { return m_edits_locked && m_edits_locked(); });
+	panel->set_link_context([this, id] {
+		switch (m_context.documents().link_kind_of(id)) {
+		case link_kind::instance: return toolbar_context::instance;
+		case link_kind::orphan: return toolbar_context::orphan;
+		case link_kind::asset: break;
+		}
+		return toolbar_context::asset;
+	});
+	panel->set_parent_write_blocker([this, id]() -> std::optional<std::string> {
+		return m_instance_write_blocker ? m_instance_write_blocker(id) : std::nullopt;
+	});
+	panel->set_on_discard([this, id] { discard_orphan(id); });
+	panel->set_orphan_note([this, id] { return orphan_note(m_context.documents().orphan_reason_of(id)); });
+	panel->set_link_title([this, id] { return link_title(m_context.documents(), id); }, [this, id, &data] { return title_revision(id, data); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
-	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered) });
+	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered), data.generation() });
+}
+
+std::uint64_t edt::data_document_host::title_revision(document_id id, const data_document& data)
+{
+	return link_title_revision(m_context.documents(), id) ^ (data.generation() * 0x9e3779b97f4a7c15ull);
 }
 
 void edt::data_document_host::release_previews()
@@ -257,13 +337,14 @@ void edt::data_document_host::request_close(document_id id)
 	document* open = m_context.documents().find(id);
 	const auto found = m_windows.find(id);
 	if (!open || found == m_windows.end()) return;
+	const bool discarded = m_discarding.erase(id) > 0;
 	// What was opened from this document goes with it: one question for the chain.
 	if (!m_context.documents().descendants_of(id).empty()) {
 		found->second.panel->set_open(true);
 		close_chain(id);
 		return;
 	}
-	if (!open->is_dirty()) {
+	if (discarded || !open->is_dirty()) {
 		close(id);
 		return;
 	}
@@ -274,6 +355,10 @@ void edt::data_document_host::request_close(document_id id)
 		document* still_open = m_context.documents().find(id);
 		if (!still_open || choice == unsaved_choice::cancel) return;
 		if (choice == unsaved_choice::save) {
+			if (const std::string orphan = orphan_note(m_context.documents().orphan_reason_of(id)); !orphan.empty()) {
+				show_error(id, orphan);
+				return;
+			}
 			if (const save_result saved = still_open->save(); !saved.saved) {
 				if (in_conflict(id)) {
 					ask_conflict(id, [this, id](bool resolved) {
@@ -296,6 +381,16 @@ void edt::data_document_host::request_close(document_id id)
 	});
 }
 
+void edt::data_document_host::discard_orphan(document_id id)
+{
+	const auto found = m_windows.find(id);
+	if (m_context.documents().link_kind_of(id) != link_kind::orphan || found == m_windows.end()) return;
+	// The press runs inside the panel: the window goes through its own close, which finds the id here. What was
+	// opened from the orphan still gets the chain's question; the orphan itself is never saved by it.
+	m_discarding.insert(id);
+	found->second.panel->set_open(false);
+}
+
 void edt::data_document_host::close_chain(document_id id)
 {
 	// A second close click while the question is open asks nothing more.
@@ -316,6 +411,9 @@ void edt::data_document_host::close_chain(document_id id)
 	ports.save = [this](document_id member) -> std::string {
 		document* open = m_context.documents().find(member);
 		if (!open) return {};
+		if (const std::string orphan = orphan_note(m_context.documents().orphan_reason_of(member)); !orphan.empty()) {
+			return orphan;
+		}
 		if (in_conflict(member)) return "the file changed on disk: save it from its own window (Reload / Overwrite)";
 		if (const auto window = m_windows.find(member); window != m_windows.end() && window->second.data->needs_version_confirmation()) {
 			return "the file is in an older version: save it from its own window to confirm the new one";
@@ -348,6 +446,10 @@ void edt::data_document_host::request_save(document_id id)
 	const auto found = m_windows.find(id);
 	// A second Ctrl+S while the question of the first is open asks nothing more.
 	if (found == m_windows.end() || m_save_questions.contains(id)) return;
+	if (const std::string orphan = orphan_note(m_context.documents().orphan_reason_of(id)); !orphan.empty()) {
+		show_error(id, orphan);
+		return;
+	}
 	const save_result saved = found->second.data->save();
 	if (saved.saved) {
 		found->second.panel->set_error({});
@@ -434,6 +536,14 @@ bool edt::data_document_host::reload_now(document_id id)
 {
 	const auto found = m_windows.find(id);
 	if (found == m_windows.end()) return false;
+	if (m_context.documents().link_kind_of(id) == link_kind::instance && m_instance_revert) {
+		if (const std::optional<std::string> refused = m_instance_revert(id)) {
+			show_error(id, *refused);
+			return false;
+		}
+		found->second.panel->set_error({});
+		return true;
+	}
 	if (const open_result reloaded = found->second.data->reload(); !reloaded.opened) {
 		show_error(id, reloaded.error);
 		return false;
@@ -490,8 +600,14 @@ bool edt::data_document_host::press_default_of_active()
 	if (found == m_windows.end() || !found->second.panel->is_shown()) return false;
 	const toolbar_state state = found->second.panel->toolbar();
 	const toolbar_button* pressed = default_button(state);
-	if (!pressed || !pressed->enabled) return false;
-	found->second.panel->press(pressed->id);
+	if (pressed && pressed->enabled) {
+		found->second.panel->press(pressed->id);
+		return true;
+	}
+	// The window of a link takes Ctrl+S even when it cannot save: the level is not what the person is editing there.
+	if (m_context.documents().link_kind_of(active->id()) == link_kind::asset) return false;
+	const orphan_reason reason = m_context.documents().orphan_reason_of(active->id());
+	found->second.panel->set_error(pressed ? pressed->hint : orphan_note(reason));
 	return true;
 }
 
@@ -510,8 +626,13 @@ void edt::data_document_host::request_overwrite(document_id id)
 void edt::data_document_host::close(document_id id)
 {
 	m_save_questions.erase(id);
+	m_discarding.erase(id);
+	const auto found = m_windows.find(id);
+	const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 	m_windows.erase(id);
 	m_context.documents().close(id);
+	// The window is gone before the manager says so: the documents below it read its file again here.
+	if (!source.view().empty()) refresh_children_of({ source });
 }
 
 std::vector<edt::document_id> edt::data_document_host::dirty() const

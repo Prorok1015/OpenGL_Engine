@@ -8,6 +8,7 @@
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/command/cmd_base64.h>
 #include <snk/resource/res_image_format.h>
+#include <snk/resource/res_json_body.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
@@ -857,6 +858,99 @@ BOOST_AUTO_TEST_CASE(AnEmbeddedTexture_UnderANameTheImporterNeverGives_IsRefused
 		std::string problem;
 		BOOST_TEST(!accepted(embedded_answer({ { name, base64_bytes(k_png_1x1) } }), problem), name);
 	}
+}
+
+namespace {
+
+constexpr std::string_view k_clip_json = R"json({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[
+	{"target":["00000000000000e1"],"component":"transform","path":"/rotation","type":"quat","times":[0.0,1.0],
+	"values":[1,0,0,0,1,0,0,0],"interp":"slerp"}]})json";
+
+// The answer for the model <stem>.glb: its prefab, geometry and these clip timelines beside them (#1474), named as given.
+edt::decode_bundle clips_answer_of(const std::string& stem, const std::vector<std::string>& names)
+{
+	const std::string folder = "memory://" + stem + "/";
+	edt::import_intermediate imported;
+	imported.prefab_tag = res::tag(folder + stem + ".prefab.desc");
+	imported.geom_tag = res::tag(folder + stem + ".geom.desc");
+	std::vector<edt::bundle_blob> blobs = { blob_of(imported.prefab_tag, text_bytes("{}")), blob_of(imported.geom_tag, text_bytes("{}")) };
+	imported.created_tags = { imported.prefab_tag, imported.geom_tag };
+	for (const std::string& name : names) {
+		const res::tag clip(folder + name);
+		imported.created_tags.push_back(clip);
+		blobs.push_back(blob_of(clip, text_bytes(k_clip_json)));
+	}
+	imported.all_tags = imported.created_tags;
+	edt::decode_bundle bundle;
+	bundle.manifest["kind"] = "import";
+	bundle.manifest["import"] = edt::to_json(imported);
+	bundle.blobs = std::move(blobs);
+	return bundle;
+}
+
+edt::decode_bundle clip_answer(std::string_view name) { return clips_answer_of("m", { std::string(name) }); }
+
+bool accepted_for(const std::string& stem, const edt::decode_bundle& bundle, std::string& problem)
+{
+	return edt::accept_import_answer(bundle, request_in(k_models / (stem + ".glb")), problem).has_value();
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AClipTimeline_NamedAsTheImporterNamesIt_IsAccepted)
+{
+	for (const char* name : { "m.Browsing.anim.desc", "m.clip.anim.desc", "m.Walk_Cycle-2.anim.desc", "m.run_2.anim.desc" }) {
+		std::string problem;
+		BOOST_TEST(accepted(clip_answer(name), problem), name << ": " << problem);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AClipTimeline_UnderANameTheImporterNeverGives_IsRefused)
+{
+	for (const char* name : { "m.anim.desc", "m..anim.desc", "other.walk.anim.desc", "m.walk.anim.desc.desc", "m.wa lk.anim.desc",
+		"m.wa.lk.anim.desc", "sub/m.walk.anim.desc", "materials/m.walk.anim.desc", "m.walk.anim.fbx" }) {
+		std::string problem;
+		BOOST_TEST(!accepted(clip_answer(name), problem), name);
+	}
+}
+
+// A stem that ends like the suffix: the name must hold the stem, a dot, a clip and the suffix one after another.
+BOOST_AUTO_TEST_CASE(AClipTimeline_WhoseNameOverlapsTheStem_IsRefused)
+{
+	for (const std::string stem : { "m.anim", "m.a", "m.anim.desc" }) {
+		std::string problem;
+		BOOST_TEST(!accepted_for(stem, clips_answer_of(stem, { "m.anim.desc" }), problem), stem);
+		BOOST_TEST(!accepted_for(stem, clips_answer_of(stem, { stem + ".anim.desc" }), problem), stem);
+	}
+	std::string problem;
+	BOOST_TEST(accepted_for("m.anim", clips_answer_of("m.anim", { "m.anim.walk.anim.desc" }), problem), problem);
+}
+
+BOOST_AUTO_TEST_CASE(AClipTimeline_WithANameOverTheImportersLimit_IsRefused)
+{
+	const std::string fits = "m." + std::string(255 - std::string_view("m..anim.desc").size(), 'a') + ".anim.desc";
+	BOOST_REQUIRE(fits.size() == 255u);
+	std::string problem;
+	BOOST_TEST(accepted(clip_answer(fits), problem), problem);
+	BOOST_TEST(!accepted(clip_answer("m." + std::string(256 - std::string_view("m..anim.desc").size(), 'a') + ".anim.desc"), problem));
+}
+
+BOOST_AUTO_TEST_CASE(TwoClipTimelines_ThatDifferOnlyByCase_AreRefusedAsARepeat)
+{
+	std::string problem;
+	BOOST_TEST(!accepted(clips_answer_of("m", { "m.Walk.anim.desc", "m.walk.anim.desc" }), problem));
+	BOOST_TEST(problem.find("twice") != std::string::npos, problem);
+}
+
+BOOST_AUTO_TEST_CASE(AClipTimeline_OverTheLoadsLimitOfAJsonFile_IsRefused)
+{
+	auto bundle = clip_answer("m.walk.anim.desc");
+	auto request = request_in();
+	request.limits.max_file_bytes = res::max_json_bytes;
+	bundle.blobs.back().bytes.resize(res::max_json_bytes + 1, std::byte{ ' ' });
+	std::string problem;
+	BOOST_TEST(!edt::accept_import_answer(bundle, request, problem).has_value());
+	BOOST_TEST(problem.find("clip timeline") != std::string::npos, problem);
 }
 
 BOOST_AUTO_TEST_CASE(AnEmbeddedRawOrPicture_ThatIsNotWhatTheImporterWrites_IsRefused)

@@ -29,6 +29,10 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 		if (!out.parents.empty()) out.parents += ", ";
 		out.parents += parent.view();
 	}
+	for (const res::tag& parent : document.unsaved_parents()) {
+		if (!out.unsaved_parents.empty()) out.unsaved_parents += ", ";
+		out.unsaved_parents += parent.view();
+	}
 	out.dirty = document.is_dirty();
 	out.migrated = document.migrated();
 	if (out.migrated) {
@@ -71,4 +75,9 @@ std::string edt::data_document_panel_id(document_id id)
 std::string edt::data_document_window_title(const data_document& document, document_id id)
 {
 	return std::format("{}###{}", status_of(document).label, data_document_panel_id(id));
+}
+
+std::string edt::data_document_window_title(std::string_view text, std::string_view type, document_id id)
+{
+	return std::format("{} ({})###{}", text, type, data_document_panel_id(id));
 }

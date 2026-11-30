@@ -41,7 +41,8 @@ namespace edt
 		void on_hidden() override;
 		void draw_before_fields() override;
 		void draw_after_fields() override;
-		// alpha_cutoff is kept in [0, 1] (a cutoff above 1 discards every fragment), emissive is an HDR colour.
+		// What the shader declares about the value (#1461 PR 3): label, range, colour; emissive is an HDR colour; a value the
+		// shader does not declare gets a warning.
 		schema_ui::named_value_hint value_hint(std::string_view name) const override;
 
 	private:

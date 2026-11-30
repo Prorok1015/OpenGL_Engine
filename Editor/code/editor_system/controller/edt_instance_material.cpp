@@ -1,6 +1,8 @@
 #include "edt_instance_material.h"
 #include "edt_override_edit.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_scene_document.h"
+#include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
@@ -10,6 +12,7 @@
 #include <snk/scene/level/scn_world_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <functional>
 #include <map>
@@ -182,6 +185,29 @@ namespace {
 
 }
 
+void edt::follow_instance_material(document_manager& documents, scene_document& scene,
+	const instance_material_site& site, document_id link)
+{
+	const bool present = instance_node(scene, site) != nullptr;
+	const link_kind kind = documents.link_kind_of(link);
+	if (kind == link_kind::orphan) {
+		if (!present || !documents.return_orphan(link, scene.id())) return;
+	} else if (kind != link_kind::instance) {
+		return;
+	}
+	auto* window = dynamic_cast<data_document*>(documents.find(link));
+	if (!present) {
+		// Nothing would be lost: the window just goes. Edits (its own or of what was opened from it) stay in an orphan.
+		if (window && !window->is_dirty() && documents.descendants_of(link).empty()) {
+			documents.close(link);
+		} else {
+			documents.make_orphan(link, orphan_reason::anchor_gone);
+		}
+		return;
+	}
+	if (window && !window->is_dirty()) window->reload();
+}
+
 namespace {
 
 	bool path_to(const prefab_node& node, std::uint64_t id, std::vector<std::uint64_t>& path)
@@ -215,6 +241,111 @@ std::string edt::instance_material_anchor(const instance_material_site& site)
 		anchor += "/" + hex_path(site.target);
 	}
 	return anchor + "/" + escaped(site.component) + "/material";
+}
+
+namespace {
+
+	std::optional<std::string> unescaped(std::string_view text)
+	{
+		std::string out;
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			if (text[i] != '%') {
+				out += text[i];
+			} else if (text.substr(i, 3) == "%2F") {
+				out += '/';
+				i += 2;
+			} else if (text.substr(i, 3) == "%25") {
+				out += '%';
+				i += 2;
+			} else {
+				return std::nullopt;
+			}
+		}
+		return out;
+	}
+
+	std::optional<std::vector<std::uint64_t>> parse_hex_path(std::string_view text)
+	{
+		std::vector<std::uint64_t> ids;
+		while (true) {
+			const std::size_t dot = text.find('.');
+			const std::string_view part = text.substr(0, dot);
+			std::uint64_t id = 0;
+			const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), id, 16);
+			if (part.empty() || error != std::errc{} || end != part.data() + part.size()) {
+				return std::nullopt;
+			}
+			ids.push_back(id);
+			if (dot == std::string_view::npos) {
+				return ids;
+			}
+			text.remove_prefix(dot + 1);
+		}
+	}
+
+}
+
+std::optional<edt::instance_material_site> edt::parse_instance_material_anchor(std::string_view anchor)
+{
+	const std::string_view original = anchor;
+	std::vector<std::string_view> parts;
+	while (true) {
+		const std::size_t slash = anchor.find('/');
+		parts.push_back(anchor.substr(0, slash));
+		if (slash == std::string_view::npos) {
+			break;
+		}
+		anchor.remove_prefix(slash + 1);
+	}
+	const bool has_target = parts.size() == 5;
+	if ((!has_target && parts.size() != 4) || parts.back() != "material" || !parts[0].starts_with("world:") || !parts[1].starts_with("node:")) {
+		return std::nullopt;
+	}
+	instance_material_site site;
+	const auto world = unescaped(parts[0].substr(6));
+	const auto component = unescaped(parts[parts.size() - 2]);
+	const auto instance = parse_hex_path(parts[1].substr(5));
+	if (!world || !component || !instance || component->empty()) {
+		return std::nullopt;
+	}
+	if (world->empty()) {
+		return std::nullopt;
+	}
+	site.world = *world;
+	site.component = *component;
+	site.instance = *instance;
+	if (has_target) {
+		const auto target = parse_hex_path(parts[2]);
+		if (!target) {
+			return std::nullopt;
+		}
+		site.target = *target;
+	}
+	if (instance_material_anchor(site) != original) {
+		return std::nullopt;
+	}
+	return site;
+}
+
+res::tag edt::tag_of_text(std::string_view text)
+{
+	return text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
+}
+
+std::optional<std::string> edt::instance_parent_mismatch(const boost::json::object& value, const res::tag& expected)
+{
+	const boost::json::value* parent = value.if_contains("__parent");
+	if (!parent) {
+		return std::nullopt;
+	}
+	const boost::json::string* text = parent->if_string();
+	if (!text) {
+		return std::string{ "the material of that place has a `__parent` that is no path" };
+	}
+	if (text->empty() || tag_of_text(std::string_view(*text)) == expected) {
+		return std::nullopt;
+	}
+	return std::format("the material of that place is '{}', not the `source` given", std::string_view(*text));
 }
 
 edt::instance_material_value edt::instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
@@ -291,6 +422,21 @@ std::optional<std::string> edt::instance_write_blocker(const scene_document& sce
 	}
 	if (!window.chain_problem().empty()) {
 		return std::format("'{}': {}", window.title(), window.chain_problem());
+	}
+	return std::nullopt;
+}
+
+std::optional<edt::save_refusal> edt::instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link)
+{
+	const auto* window = dynamic_cast<const data_document*>(documents.find(link));
+	if (!window || !window->embedded() || documents.link_parent(link) != scene.id()) {
+		return save_refusal{ cmd::codes::invalid_args, "this link is not the material record of the open level: only that is saved with target \"instance\"" };
+	}
+	if (std::optional<std::string> blocker = instance_write_blocker(scene, *window)) {
+		return save_refusal{ "disabled", std::move(*blocker) };
+	}
+	if (window->embedded_stale()) {
+		return save_refusal{ cmd::codes::stale, "the record of the level changed since this link read it: open it again (editor.open) to read the record as it is now; its unsaved changes are lost" };
 	}
 	return std::nullopt;
 }
