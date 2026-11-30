@@ -208,7 +208,7 @@ struct instance_bench_fixture : test_util::null_engine_fixture
 		std::set<const void*> descs;
 		storage.require<scn::context_manager>().level_set().for_each([&descs](scn::world_context& w) {
 			for (auto [ent, mat] : w.state().view<scn::material_desc_component>().each()) {
-				if (const auto* desc = mat.mlt_desc.get()) descs.insert(desc);
+				if (const auto desc = mat.mlt_desc.get()) descs.insert(desc.get());
 			}
 		});
 		return descs.size();
