@@ -86,7 +86,8 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 			.log_filter = m_ports.agent_filter,
 			.open_instance = [this](document_id parent, const std::string& anchor, const res::tag& source, std::string& why) {
 				return open_instance_for_agent(parent, anchor, source, why);
-			} },
+			},
+			.instance_save_refusal = [this](document_id link) { return instance_save_refusal(link); } },
 		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.lock()) m_link_follower.tick();
@@ -195,6 +196,11 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		});
 	}
 	return link;
+}
+
+std::optional<edt::save_refusal> edt::asset_open_component::instance_save_refusal(document_id link) const
+{
+	return instance_save_refusal_of(m_ports.state, m_ports.context.documents(), link);
 }
 
 std::optional<edt::document_id> edt::asset_open_component::open_instance_for_agent(document_id parent, const std::string& anchor,
