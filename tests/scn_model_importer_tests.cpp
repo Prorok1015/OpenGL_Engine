@@ -9,6 +9,7 @@
 #include <snk/resource/res_desc_binary.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -409,11 +410,25 @@ BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
 	const auto timeline = require_loaded<scn::timeline_desc>(timelines[0]).get_sync();
 	BOOST_REQUIRE(timeline);
 	BOOST_TEST(scn::timeline_problems(*timeline).empty());
-	BOOST_REQUIRE_EQUAL(timeline->tracks.size(), 1u);
-	const scn::timeline_track& track = timeline->tracks[0];
-	BOOST_TEST(track.component == "transform");
-	BOOST_TEST(track.path == "/position");
-	BOOST_TEST(track.target.empty());
+	// The glTF animates only the translation; Assimp fills the channel's rotation and scale with one key each, the node's own
+	// (rest) value, so they are tracks too, and hold the rest pose.
+	BOOST_REQUIRE_EQUAL(timeline->tracks.size(), 3u);
+	const auto track_at = [&timeline](std::string_view path) -> const scn::timeline_track& {
+		const auto found = std::ranges::find_if(timeline->tracks, [path](const scn::timeline_track& t) { return t.path == path; });
+		BOOST_REQUIRE(found != timeline->tracks.end());
+		return *found;
+	};
+	for (const scn::timeline_track& any : timeline->tracks) {
+		BOOST_TEST(any.component == "transform");
+		BOOST_TEST(any.target.empty());
+	}
+	const scn::timeline_track& rotation = track_at("/rotation");
+	BOOST_REQUIRE_EQUAL(rotation.values.size(), 4u);
+	BOOST_TEST(std::abs(std::abs(rotation.values[0]) - 0.7071068f) < 1e-5f);
+	BOOST_TEST(std::abs(std::abs(rotation.values[2]) - 0.7071068f) < 1e-5f);
+	const scn::timeline_track& scale = track_at("/scale");
+	BOOST_TEST((scale.values == std::vector<float>{ 2.0f, 2.0f, 2.0f }), boost::test_tools::per_element());
+	const scn::timeline_track& track = track_at("/position");
 	BOOST_REQUIRE_EQUAL(track.times.size(), 2u);
 	BOOST_TEST(track.times[1] == timeline->duration);
 	BOOST_TEST(track.values[3] == 10.0f);
