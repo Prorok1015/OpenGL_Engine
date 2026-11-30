@@ -11,6 +11,7 @@
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -427,6 +428,27 @@ BOOST_AUTO_TEST_CASE(TwoPlayersOnOneField_TheLaterNodePathWins_WhateverTheOrderT
 	step(0.25f);
 	// [1] plays before [1, 2]: the child's own player writes last.
 	BOOST_TEST(reg.get<gauge>(child).value == 2.5f);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialTrackInAWorldOfAModulesCompiler_IsAProblemOnItsFirstFrame)
+{
+	// #1473: the world points at the render system's state from its creation, so the first bind already sees it.
+	rnd::material_params_state compiler;
+	compiler.phong = false;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ &compiler });
+	put("glow.anim.desc", R"({ "__type": "timeline_desc", "duration": 1.0,
+		"tracks": [ { "target": [], "component": "material", "path": "/uniforms/emissive", "type": "color", "times": [0.0], "values": [1.0, 1.0, 1.0, 1.0] } ] })");
+	held.push_back(require_loaded<scn::timeline_desc>(tag_of("glow.anim.desc")));
+	const entt::entity card = node(reg, { 1 });
+	reg.emplace<scn::material_desc_component>(card);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("glow.anim.desc")));
+
+	step(0.01f);
+	const auto problems = scn::timeline_player_problems(reg);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].pointer == "/tracks/0/component");
+	BOOST_TEST(!problems[0].warning);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(card));
 }
 
 BOOST_AUTO_TEST_CASE(AClipThatDoesNotLoad_AndATrackSwitchedOff_AreTheProblemsOfThePlayer)
@@ -1203,6 +1225,20 @@ BOOST_AUTO_TEST_CASE(ATweenFromTheCurrentValue_ReachesItsTarget_ThenLeavesTheFie
 	BOOST_TEST(reg.get<gauge>(card).value == 1.0f);
 	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
 	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ATweenOfAParameterItsMaterialDoesNotDrawWith_Starts_WithAWarning)
+{
+	put("no_test.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	const entt::entity card = node(reg, { 1 });
+	auto& drawn = reg.emplace<scn::material_desc_component>(card);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("no_test.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	std::string error;
+	const scn::tween_id id = scn::tween(reg, card, "material", "/uniforms/alpha_cutoff", 0.5f, 1.0f, scn::tween_ease::linear, {}, &error);
+	BOOST_REQUIRE_MESSAGE(id, error);
+	step(0.5f);
+	BOOST_TEST(reg.get<scn::material_params_override>(card).values[3].x == 0.25f, boost::test_tools::tolerance(1e-5f));
 }
 
 BOOST_AUTO_TEST_CASE(ATweenThatCannotBind_SaysWhyAndStartsNothing)
