@@ -20,6 +20,8 @@ namespace edt
 	class prefab_document;
 	class document_manager;
 	class scene_document;
+	class document_manager;
+	struct save_refusal;
 
 	// Where the record lives: the world (by name: the window keeps writing into the world it was opened for when another one is active
 	// later), the instance node (ids from the world's root), the mesh node below it (ids inside the prefab) and the key of its mesh_node_desc
@@ -116,6 +118,9 @@ namespace edt
 		std::string_view label);
 	std::string redirect_instance_material(const instance_material_owner& owner, editor_services& services, const instance_material_site& site,
 		const res::tag& file, std::string_view label);
+	// What keeps `editor.save` from saving the link `link` into `scene` (EPIC-82 14, #1405), in this order: it is no embedded record of that level
+	// (`invalid_args`), its blocker above (`disabled`), the record is not the one it read (`stale`). nullopt when the save may run.
+	std::optional<save_refusal> instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link);
 
 	// The Problems row (source `desc`) of an `instance` window: one error naming its `__parent` when the window cannot read it, none when it
 	// can; `level` is the file the row leads to (the record lives in the level). Dropping the scope is the publisher's answer to no rows.

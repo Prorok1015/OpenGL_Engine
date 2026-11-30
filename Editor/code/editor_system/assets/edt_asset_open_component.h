@@ -121,6 +121,8 @@ namespace edt
 		std::optional<res::tag> instance_asset_of(document_id link) const;
 		// Tests: see instance_material_save_ports::fail_step.
 		void set_instance_save_fail_step(std::function<std::string(std::string_view)> fail) { m_save_fail_step = std::move(fail); }
+		// What `editor.save` of the link reads first: the blocker above, then a record the link did not read.
+		std::optional<save_refusal> instance_save_refusal(document_id link) const;
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
 		desc_file_layout desc_layout() const;
