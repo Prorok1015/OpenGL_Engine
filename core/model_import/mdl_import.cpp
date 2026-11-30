@@ -13,12 +13,14 @@
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/model_codec/rnd_geometry_encode.h>
 #include <snk/resource/res_desc_binary.h>
+#include <snk/resource/res_json_body.h>
 #include <snk/resource/res_image_format.h>
 #include <snk/resource/res_image_header.h>
 #include <snk/resource/res_model_reference.h>
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/model_codec/res_tag_json.h>
 #include <snk/model_codec/scn_glm_json_convert.h>
+#include <snk/scene/scn_clip_timeline.h>
 #include <snk/scene/scn_import_vertex_layout.h>
 
 #include <glm/gtc/quaternion.hpp>
@@ -27,15 +29,19 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cstddef>
 #include <cstring>
 #include <format>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace json = boost::json;
 
@@ -265,8 +271,10 @@ public:
 			json::object channels;
 		};
 		std::unordered_map<std::string, clip_data> clip_map;
+		std::vector<std::string> clip_order;
 		for (unsigned int ai = 0; ai < m_scene->mNumAnimations; ++ai) {
 			auto* anim = m_scene->mAnimations[ai];
+			if (!clip_map.contains(anim->mName.C_Str())) clip_order.emplace_back(anim->mName.C_Str());
 			auto& clip = clip_map[anim->mName.C_Str()];
 			clip.duration = anim->mDuration;
 			clip.ticks_per_second = anim->mTicksPerSecond;
@@ -310,15 +318,21 @@ public:
 		checkpoint(m_options);
 
 		if (!clip_map.empty()) {
-			json::array clips_arr;
-			for (auto const& [anim_name, clip] : clip_map) {
+			const auto clip_json = [&](const std::string& anim_name, const clip_data& clip) {
 				json::object clip_obj;
 				clip_obj["__type"] = "animation_clip_desc";
 				clip_obj["name"] = anim_name;
 				clip_obj["duration"] = clip.duration;
 				clip_obj["ticks_per_second"] = clip.ticks_per_second;
 				clip_obj["channels"] = clip.channels;
-				clips_arr.push_back(std::move(clip_obj));
+				return clip_obj;
+			};
+			json::array clips_arr;
+			for (auto const& [anim_name, clip] : clip_map) {
+				clips_arr.push_back(clip_json(anim_name, clip));
+			}
+			for (const std::string& anim_name : clip_order) {
+				m_clips.emplace_back(anim_name, clip_json(anim_name, clip_map.at(anim_name)));
 			}
 			json::object collection_comp;
 			collection_comp["__type"] = "animation_collection_desc";
@@ -348,6 +362,10 @@ public:
 		// Last safe point: from here the geometry is stored.
 		checkpoint(m_options);
 		if (!store_geometry()) return;
+		// After the geometry: an import the geometry fails leaves no .anim.desc of it behind.
+		for (const auto& [anim_name, clip] : m_clips) {
+			store_clip_timeline(anim_name, clip);
+		}
 
 		m_out.prefab["__type"] = "prefab_desc";
 		for (auto& kv : prefab_root) {
@@ -375,6 +393,81 @@ private:
 	void store_desc(const res::tag& tag, const json::object& desc)
 	{
 		m_sink.store(tag, desc::pretty_json_bytes(desc));
+	}
+
+	// <prefab folder><prefab stem>.<clip>.anim.desc beside the prefab; "" without a prefab tag to put it beside. The clip's
+	// name keeps [A-Za-z0-9_-] (anything else is '_') and is cut so the file name stays within res::max_sanitized_part_length;
+	// a name already taken, in any case (Windows and macOS file systems), gets _2, _3...
+	std::string clip_timeline_path(std::string_view clip_name)
+	{
+		constexpr std::string_view suffix = ".anim.desc";
+		const std::string prefab{ m_options.prefab_tag.view() };
+		const std::size_t slash = prefab.rfind('/');
+		if (prefab.empty() || slash == std::string::npos) return {};
+		std::string stem = prefab.substr(slash + 1);
+		for (const std::string_view own : { std::string_view{ ".prefab.desc" }, std::string_view{ ".desc" } }) {
+			if (stem.size() > own.size() && stem.ends_with(own)) {
+				stem.resize(stem.size() - own.size());
+				break;
+			}
+		}
+		// Room for "_" and a number of up to 4 digits after the clip's name.
+		constexpr std::size_t numbering = 5;
+		const std::size_t used = stem.size() + 1 + suffix.size() + numbering;
+		if (used >= res::max_sanitized_part_length) return {};
+		std::string clip;
+		for (const char c : clip_name) {
+			if (clip.size() == res::max_sanitized_part_length - used) break;
+			const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+			clip += plain ? c : '_';
+		}
+		if (clip.empty()) clip = "clip";
+		const std::string folder = prefab.substr(0, slash + 1);
+		const auto lower = [](std::string text) {
+			std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return text;
+		};
+		std::string name = std::format("{}.{}{}", stem, clip, suffix);
+		for (int n = 2; m_clip_names.contains(lower(name)) && n < 10000; ++n) name = std::format("{}.{}_{}{}", stem, clip, n, suffix);
+		if (!m_clip_names.insert(lower(name)).second) return {};
+		return folder + name;
+	}
+
+	// EPIC-83 US-83-C (#1474): each clip also as a .anim.desc beside the prefab, tracks on the bones by node id. Written on
+	// every import, as the geometry is: it follows the model, and an older file of the same name is stale. A clip that is
+	// no timeline (past a limit of one file) is logged and left as the inline clip only.
+	void store_clip_timeline(const std::string& clip_name, const json::object& clip)
+	{
+		std::string error;
+		std::vector<std::string> skipped;
+		// res::json_byte_limit's limit for a .anim.desc; the decoder process links no resource system to ask it.
+		const std::vector<std::byte> file = scn::timeline_file_of_clip(clip, [this](std::string_view node) -> std::optional<std::vector<std::string>> {
+			const auto found = m_node_targets.find(std::string(node));
+			if (found == m_node_targets.end()) return std::nullopt;
+			return found->second;
+		}, res::max_json_bytes, error, skipped);
+		if (!error.empty()) {
+			egLOG_WARN(k_log, "model '{}': {}: no .anim.desc for it", logged(m_options.display_name), logged(error));
+			return;
+		}
+		if (!skipped.empty()) {
+			constexpr std::size_t k_listed = 5;
+			std::string listed;
+			for (std::size_t i = 0; i < std::min(skipped.size(), k_listed); ++i) {
+				listed += std::format("{}'{}'", i == 0 ? "" : ", ", logged(skipped[i]));
+			}
+			egLOG_WARN(k_log, "model '{}': clip '{}' animates {} node(s) the model does not have ({}{}): left out of its .anim.desc",
+				logged(m_options.display_name), logged(clip_name), skipped.size(), listed, skipped.size() > k_listed ? ", ..." : "");
+		}
+		const std::string path = clip_timeline_path(clip_name);
+		if (path.empty()) {
+			egLOG_WARN(k_log, "model '{}': clip '{}': no file name of it fits beside the prefab: no .anim.desc for it",
+				logged(m_options.display_name), logged(clip_name));
+			return;
+		}
+		const res::tag tag{ path };
+		m_sink.store(tag, file);
+		refer(tag);
 	}
 
 	// Once per name: a glTF material names one texture as diffuse and as base color. An embedded texture's name ("*3") says
@@ -743,12 +836,18 @@ private:
 		return candidate;
 	}
 
-	json::object build_node(const aiNode* node, const std::string& node_path, std::string_view node_key = {})
+	json::object build_node(const aiNode* node, const std::string& node_path, std::string_view node_key = {},
+		const std::vector<std::string>& parent_target = {})
 	{
 		json::object jsnode;
 		const std::string node_name = node->mName.C_Str();
 		// Hash of the name path: re-importing the same model yields the same ids.
-		jsnode["__id"] = desc::format_node_id(desc::derive_node_id(node_path));
+		const std::string node_id = desc::format_node_id(desc::derive_node_id(node_path));
+		jsnode["__id"] = node_id;
+		// A channel names its node, the first of that name: the track's target from the model's root (its player) down.
+		std::vector<std::string> target = parent_target;
+		if (!node_key.empty()) target.push_back(node_id);
+		m_node_targets.emplace(node_name, target);
 		// The root of the file has no name of its own; every other node is named by its (unique among siblings) key.
 		if (!node_key.empty())
 			jsnode["name"] = std::string{ node_key };
@@ -828,7 +927,7 @@ private:
 			const aiNode* child_node = node->mChildren[i];
 			// Same-named siblings (and a node named like a mesh child) must not collapse into one key.
 			const std::string child_key = unique_child_name(used_child_names, child_node->mName.C_Str());
-			children.push_back(build_node(child_node, node_path + "/" + child_key, child_key));
+			children.push_back(build_node(child_node, node_path + "/" + child_key, child_key, target));
 		}
 
 		if (!children.empty())
@@ -884,7 +983,10 @@ private:
 	unsigned int m_face_size = 3;
 	std::unordered_map<std::string, int> m_bone_index;
 	std::unordered_set<std::string> m_animated;
+	std::unordered_map<std::string, std::vector<std::string>> m_node_targets;
 	std::unordered_set<res::tag> m_referred;
+	std::unordered_set<std::string> m_clip_names;
+	std::vector<std::pair<std::string, json::object>> m_clips;
 	std::unordered_set<std::string> m_missing_seen;
 	const std::string m_texture_stem;
 	std::unordered_map<unsigned int, json::value> m_embedded;
