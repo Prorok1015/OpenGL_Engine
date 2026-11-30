@@ -6,6 +6,9 @@
 #include "edt_instance_material_save.h"
 #include "edt_override_edit.h"
 #include "edt_prefab_document.h"
+#include "edt_scene_document.h"
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <snk/scene/level/scn_context_manager.h>
@@ -232,6 +235,72 @@ BOOST_AUTO_TEST_CASE(TheViewCache_OverAPrefab_ListsTheNestedInstancesChildren_An
 	const auto after = cache.children(document->working()->get_root().children[0], {});
 	BOOST_TEST(after.get() != first.get());
 	BOOST_TEST(cache.base(document->working()->get_root().children[0], std::span<const std::uint64_t>(&MESH_ID, 1))->has_value());
+}
+
+BOOST_AUTO_TEST_CASE(TheFollower_OverAPrefabOwner_KeepsTheWindow_AndRereadsItWhenThePrefabsRecordChanges)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	auto opened = window(open_value());
+	const edt::document_id link = documents.open_instance(std::move(opened), level.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& data = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	BOOST_REQUIRE(data.save().saved);
+
+	edt::follow_instance_material(documents, edt::prefab_owner(*document), site(), link, level.id());
+
+	BOOST_TEST(documents.find(link) != nullptr);
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(!data.is_dirty());
+	BOOST_TEST(data.shown().at("queue").as_string() == "mix");
+
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children[0].overrides.clear();
+		return true;
+	}, "Remove the record"));
+	edt::follow_instance_material(documents, edt::prefab_owner(*document), site(), link, level.id());
+	BOOST_TEST(documents.find(link) != nullptr);
+	BOOST_TEST(data.shown().at("queue").as_string() != "mix");
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(AnOwnerOfAPrefabThatIsNotOpen_HasNoNode_IsLocked_AndRefusesAWrite_WithoutTouchingAnyDocument)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	const edt::instance_material_owner owner = edt::prefab_owner(documents, 4242);
+
+	BOOST_TEST(owner.node(site()) == nullptr);
+	BOOST_TEST(owner.locked());
+	BOOST_TEST(owner.roots().empty());
+	bool called = false;
+	const std::string why = owner.write(site(), "x", [&called](scn::prefab_desc::prefab_node&) { called = true; });
+	BOOST_TEST(!called);
+	BOOST_TEST(why == "the prefab is closed");
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(ARevertOfThePrefab_MakesTheWindowStale_AReloadReadsItAgain_AndASaveWritesTheRecord)
+{
+	auto data = window(open_value());
+	BOOST_REQUIRE(set_queue(*data, "mix"));
+	BOOST_REQUIRE(data->save().saved);
+	BOOST_REQUIRE(records() == 1u);
+
+	BOOST_REQUIRE(document->revert().empty());
+	BOOST_REQUIRE(records() == 0u);
+	BOOST_TEST(data->embedded_stale());
+	BOOST_TEST(!data->save().saved);
+
+	BOOST_REQUIRE(data->reload().opened);
+	BOOST_TEST(!data->embedded_stale());
+	BOOST_REQUIRE(set_queue(*data, "transparent"));
+	const edt::save_result saved = data->save();
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

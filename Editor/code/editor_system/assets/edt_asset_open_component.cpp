@@ -180,7 +180,7 @@ std::optional<edt::document_id> edt::asset_open_component::open_prefab_instance_
 	}
 	site.world.clear();
 	site.prefab = std::string(prefab->source_tag().view());
-	return open_instance_over(prefab_owner(*prefab), prefab_id, std::move(site), quiet, why);
+	return open_instance_over(prefab_owner(m_ports.context.documents(), prefab_id), prefab_id, std::move(site), quiet, why);
 }
 
 std::optional<edt::document_id> edt::asset_open_component::open_instance_over(instance_material_owner owner, document_id parent, instance_material_site site,
@@ -219,8 +219,9 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_over(in
 	if (link && !m_link_follower.following(*link)) {
 		// A clean window takes the record again when its parent changes it (a level undo, component.set, a prefab's undo); one with edits keeps them and its
 		// save is refused until the person reloads it (the record is not what the window read).
-		m_link_follower.follow(*link, [this, site](document_id id) {
-			follow_instance_material(m_ports.context.documents(), m_ports.state, site, id);
+		m_link_follower.follow(*link, [this, site, parent](document_id id) {
+			const instance_material_owner owner = parent == m_ports.state.id() ? level_owner(m_ports.state) : prefab_owner(m_ports.context.documents(), parent);
+			follow_instance_material(m_ports.context.documents(), owner, site, id, parent);
 		});
 	}
 	return link;
@@ -287,8 +288,8 @@ std::optional<edt::instance_material_owner> edt::asset_open_component::owner_of(
 	if (parent == m_ports.state.id()) {
 		return level_owner(m_ports.state);
 	}
-	if (auto* prefab = dynamic_cast<prefab_document*>(m_ports.context.documents().find(parent))) {
-		return prefab_owner(*prefab);
+	if (dynamic_cast<prefab_document*>(m_ports.context.documents().find(parent))) {
+		return prefab_owner(m_ports.context.documents(), parent);
 	}
 	return std::nullopt;
 }
