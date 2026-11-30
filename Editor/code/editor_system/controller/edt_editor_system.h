@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <snk/resource/resources/res_resource_handle.hpp>
+#include "edt_agent_camera.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -207,6 +208,8 @@ namespace edt {
 		std::unique_ptr<problems_component> m_problems;
 
 		// The editor's panels (#1004): made, wired to the controllers and registered by panels_component, in the View menu order.
+		// The agent's camera (#1513): editor state the panels (the viewport's camera list, the "agent" capture view) read; before m_panels, which points at it.
+		agent_camera m_agent_camera;
 		std::unique_ptr<panels_component> m_panels;
 
 		// The prefab editor (EPIC-25, #1004): its window, its Inspector hand-over, its close question. After the panels it

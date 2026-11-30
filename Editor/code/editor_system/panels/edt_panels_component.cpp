@@ -1,5 +1,6 @@
 #include "edt_viewport_pick_apply.h"
 #include "edt_panels_component.h"
+#include "edt_agent_camera.h"
 #include "edt_asset_browser_panel.h"
 #include "edt_blackboard_panel.h"
 #include "edt_build_settings_panel.h"
@@ -107,6 +108,7 @@ edt::panels_component::panels_component(ports from)
 	m_viewport = std::make_shared<viewport_panel>(m_ports.rnd, m_ports.gui);
 	m_viewport->set_ui_probe(m_ui_probe);
 	m_viewport->set_registry_getter([this]() -> entt::registry* { return view_registry(m_ports.services, m_ports.state); });
+	m_viewport->set_agent_camera(m_ports.agent);
 	m_viewport->set_input_router(m_ports.input_router, [this] { return active_input_target(m_ports.services, m_ports.state); });
 	m_viewport->set_on_asset_dropped([this](const std::string& res_rel_path) {
 		if (!m_ports.state.editor_tag.is_valid()) return;
@@ -310,6 +312,18 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 		out.push_back(capture.add_target("scene", [this] {
 			return m_ports.rnd.get_render_targets().current(viewport_panel::render_target_tag());
 		}));
+		// The agent's camera renders on demand: a capture of a sleeping one wakes it and finds no image yet (the next one does).
+		if (m_ports.agent != nullptr) {
+			out.push_back(capture.add_target("agent", [this] {
+				const double now = agent_camera::now_seconds();
+				if (!m_ports.agent->renders(now)) {
+					m_ports.agent->wake(now);
+					return rnd::driver::texture_handle{};
+				}
+				if (!m_ports.agent->pose_rendered()) return rnd::driver::texture_handle{};
+				return m_ports.rnd.get_render_targets().current(res::tag(res::tag::memory, "__agent_camera_rt"));
+			}));
+		}
 		out.push_back(capture.add_target("game", [this] {
 			const auto& target = m_game_view->render_target();
 			return target ? m_ports.rnd.get_render_targets().current(*target) : rnd::driver::texture_handle{};

@@ -305,6 +305,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	if (auto& catalog = m_services.ctx_manager.lock()->catalog(); !catalog.find("edt.editor_camera")) {
 		catalog.add_editor_only<edt::editor_camera_tag>("edt.editor_camera");
 		catalog.add_editor_only<edt::prefab_camera_tag>("edt.prefab_camera");
+		catalog.add_editor_only<edt::agent_camera_tag>("edt.agent_camera");
 	}
 	// The editor scene is authored, not played: only run_in_edit systems tick (transforms, camera, animation preview).
 	m_services.ctx_manager.lock()->level_set().set_mode(ecs::run_mode::edit);
@@ -454,7 +455,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.default_configuration = *cfg_build_configuration,
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },
 		.stop_live_build = [this] { stop_live_build(); },
-		.play_active = [this] { return m_play && m_play->active(); } });
+		.play_active = [this] { return m_play && m_play->active(); },
+		.agent = &m_agent_camera });
 	for (auto& renderer : register_desc_component_renderers(m_context->inspectors())) m_registrations.push_back(std::move(renderer));
 
 	// Wire all controller + panel callbacks
@@ -838,6 +840,10 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_search_popup = std::make_unique<search_popup>(search_popup::ports{ .index = m_context->search(),
 		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
 		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
+	editor_layer->register_implicit("edt/agent_camera", [this] {
+		m_agent_camera.tick(view_registry(m_services, m_state), agent_camera::now_seconds());
+		return true;
+	});
 	editor_layer->register_implicit("edt/search_popup", [this] {
 		m_search_popup->draw();
 		return true;
