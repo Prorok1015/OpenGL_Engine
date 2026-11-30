@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <format>
+#include <optional>
+#include <string>
+#include <vector>
 #include <string_view>
 
 void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
@@ -36,12 +40,147 @@ void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json:
 		}
 	}
 
+	// What the desc holds before the read is its parent's (copy_to), also when the file has no "uniforms" for the codec
+	// to read: a value is the material's own only when its file sets it.
+	for (material_uniform& uniform : uniforms) {
+		uniform.own = false;
+	}
 	desc::schema_desc<material_desc, desc::schema_kind::desc>::deserialize(desc_system, rest);
 
-	// The schema's range is the editor's: a cutoff over 1 read from a file would discard every fragment (#1439).
-	if (!(alpha_cutoff >= 0.0f && alpha_cutoff <= 1.0f)) {
-		const float read = alpha_cutoff;
-		alpha_cutoff = std::isnan(read) ? 1.0f : std::clamp(read, 0.0f, 1.0f);
-		egLOG_WARN("render/material", "alpha_cutoff {} is outside [0, 1]: {} is used", read, alpha_cutoff);
+	// A cutoff over 1 read from a file would discard every fragment (#1439).
+	if (const json::value* cutoff = uniform("alpha_cutoff"); cutoff && cutoff->is_number()) {
+		const double read = cutoff->to_number<double>();
+		if (!(read >= 0.0 && read <= 1.0)) {
+			const double used = std::clamp(read, 0.0, 1.0);
+			set_uniform("alpha_cutoff", json::value(used));
+			egLOG_WARN("render/material", "alpha_cutoff {} is outside [0, 1]: {} is used", read, used);
+		}
 	}
+}
+
+const json::value* rnd::material_desc::uniform(std::string_view name) const
+{
+	// A null is a parent's value taken away: no value.
+	const auto found = std::ranges::find(uniforms, name, &material_uniform::name);
+	return found == uniforms.end() || found->value.is_null() ? nullptr : &found->value;
+}
+
+std::optional<std::vector<float>> rnd::material_desc::uniform_floats(std::string_view name) const
+{
+	const json::value* value = uniform(name);
+	if (!value) {
+		return std::nullopt;
+	}
+	return uniform_numbers(*value);
+}
+
+void rnd::material_desc::set_uniform(std::string_view name, json::value value)
+{
+	const auto found = std::ranges::find(uniforms, name, &material_uniform::name);
+	if (value.is_null()) {
+		if (found != uniforms.end()) {
+			uniforms.erase(found);
+		}
+		return;
+	}
+	if (found != uniforms.end()) {
+		found->value = std::move(value);
+		found->own = true;
+	} else {
+		uniforms.push_back({ std::string{ name }, std::move(value), true });
+	}
+}
+
+std::optional<std::vector<float>> rnd::uniform_numbers(const json::value& value)
+{
+	if (value.is_number()) {
+		return std::vector<float>{ static_cast<float>(value.to_number<double>()) };
+	}
+	if (!value.is_array() || value.as_array().empty() || value.as_array().size() > 4) {
+		return std::nullopt;
+	}
+	std::vector<float> out;
+	out.reserve(value.as_array().size());
+	for (const json::value& item : value.as_array()) {
+		if (!item.is_number()) {
+			return std::nullopt;
+		}
+		out.push_back(static_cast<float>(item.to_number<double>()));
+	}
+	return out;
+}
+
+json::value rnd::material_uniforms_to_json(const std::vector<material_uniform>& uniforms)
+{
+	// Null, not {}: the field is written only when the material has values.
+	if (uniforms.empty()) {
+		return json::value();
+	}
+	json::object object;
+	object.reserve(uniforms.size());
+	for (const material_uniform& uniform : uniforms) {
+		object[uniform.name] = uniform.value;
+	}
+	return json::value(std::move(object));
+}
+
+namespace
+{
+	bool same_uniform_value(const boost::json::value& a, const boost::json::value& b)
+	{
+		const auto numbers_a = rnd::uniform_numbers(a);
+		const auto numbers_b = rnd::uniform_numbers(b);
+		return numbers_a && numbers_b ? *numbers_a == *numbers_b : a == b;
+	}
+}
+
+bool rnd::material_uniforms_from_json(std::vector<material_uniform>& uniforms, const json::value& in, std::string_view pointer)
+{
+	if (in.is_null()) {
+		uniforms.clear();
+		return true;
+	}
+	if (!in.is_object()) {
+		return false;
+	}
+	// What the desc has before the read is its parent's. The values the file does not name come first, then the file's own
+	// in its order, so a save over the parent writes them as the file has them; a null that takes a parent's value away stays
+	// at its place as a null value (no value to read, written back as it was).
+	const json::object& file = in.as_object();
+	std::vector<material_uniform> read;
+	read.reserve(uniforms.size() + file.size());
+	for (const material_uniform& uniform : uniforms) {
+		if (!file.contains(uniform.name)) {
+			read.push_back({ uniform.name, uniform.value, false });
+		}
+	}
+	for (const auto& member : file) {
+		const std::string_view name(member.key().data(), member.key().size());
+		if (name.empty()) {
+			return false;
+		}
+		const auto parent = std::ranges::find(uniforms, name, &material_uniform::name);
+		const bool inherited = parent != uniforms.end();
+		if (member.value().is_null()) {
+			if (inherited) {
+				read.push_back({ std::string{ name }, json::value(), true });
+			}
+			continue;
+		}
+		if (!uniform_numbers(member.value())) {
+			const bool parent_holds = inherited && uniform_numbers(parent->value);
+			res::report_load_warning(res::diagnostic_kind::schema, std::string{ pointer } + "/" + res::json_pointer_token(name),
+				parent_holds ? std::format("the value of '{}' is no number or array of 1 to 4 numbers: the parent's is kept", name)
+					: std::format("the value of '{}' is no number or array of 1 to 4 numbers: the shader's default is used", name));
+			if (parent_holds) {
+				read.push_back({ parent->name, parent->value, false });
+				continue;
+			}
+		}
+		// The parent's value given again stays the parent's: an instance is read from serialize(parent) with its records
+		// merged in (ecs_assembler), so only the names its records change are its own.
+		read.push_back({ std::string{ name }, member.value(), !(inherited && same_uniform_value(parent->value, member.value())) });
+	}
+	uniforms = std::move(read);
+	return true;
 }

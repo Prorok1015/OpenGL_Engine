@@ -98,7 +98,7 @@ BOOST_AUTO_TEST_CASE(AnEdit_RewritesTheMemoryMaterial_WhichTheShapeDrawsWith)
 	// The material as the engine resolves it: cached now, so the edit is seen only through signal_changed and a reload.
 	const auto resolved_before = rs->require_sync<scn::material_desc>(content->material_tag());
 	BOOST_REQUIRE(resolved_before.is_ready());
-	BOOST_TEST((resolved_before->albedo == ds::color(1.0f)));
+	BOOST_TEST(resolved_before->uniform("albedo") == nullptr);	// the file sets none: the shader's default is drawn
 
 	const json::array albedo{ 0.5, 0.25, 0.125, 1.0 };
 	BOOST_REQUIRE(document->edit([&](json::value& value) {
@@ -115,7 +115,8 @@ BOOST_AUTO_TEST_CASE(AnEdit_RewritesTheMemoryMaterial_WhichTheShapeDrawsWith)
 	BOOST_TEST((after->at("uniforms").as_object().at("albedo") == json::value(albedo)));
 	const auto resolved_after = rs->require_sync<scn::material_desc>(content->material_tag());
 	BOOST_REQUIRE(resolved_after.is_ready());
-	BOOST_TEST((resolved_after->albedo == ds::color(0.5f, 0.25f, 0.125f, 1.0f)));
+	BOOST_REQUIRE(resolved_after->uniform_floats("albedo").has_value());
+	BOOST_TEST((*resolved_after->uniform_floats("albedo") == std::vector<float>{ 0.5f, 0.25f, 0.125f, 1.0f }));
 	entt::registry& reg = *shown.registry();
 	const entt::entity shape = shape_entity(shown);
 	BOOST_REQUIRE(shape != entt::null);
@@ -151,7 +152,8 @@ BOOST_AUTO_TEST_CASE(ManyEdits_KeepOneMemoryMaterialForTheDocument)
 	BOOST_TEST(content->material_tag().view() == material.view());
 	const auto resolved = rs->require_sync<scn::material_desc>(material);
 	BOOST_REQUIRE(resolved.is_ready());
-	BOOST_TEST(resolved->shininess == 40.0f);
+	BOOST_REQUIRE(resolved->uniform_floats("shininess").has_value());
+	BOOST_TEST((*resolved->uniform_floats("shininess") == std::vector<float>{ 40.0f }));
 }
 
 BOOST_AUTO_TEST_CASE(TheShapeChoice_SwapsTheGeometry)
