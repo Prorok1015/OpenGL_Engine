@@ -147,6 +147,8 @@ namespace edt
 		};
 
 		void focus(document& open);
+		// Moves when the window title of link `id` may read otherwise (link_title).
+		std::uint64_t title_revision(document_id id, const data_document& data);
 		// The window of an adopted data document: the panel by its type, the header of its link, the callbacks; the link is recorded by the caller.
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
