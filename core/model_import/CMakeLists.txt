@@ -54,7 +54,10 @@ endif()
 # the engine: the codecs from snk_model_codec, assimp linked in. Nothing but the decoder links it, so no binary holds it next
 # to snk_engine. Compiled under core/ it gets SNK_ENGINE_BUILD in a shared build (cmake/SnkTarget.cmake), like the archives
 # it is linked with: SNK_API is the export side everywhere in the decoder, never dllimport of a DLL it does not load.
-add_library(snk_model_import_core STATIC mdl_assimp_io.cpp mdl_assimp_io.h mdl_import.cpp)
+# scn_clip_timeline.cpp (#1474): the skeletal clip as a .anim.desc is pure JSON over header-only declarations; the decoder
+# compiles it here, since it links no scene.
+add_library(snk_model_import_core STATIC mdl_assimp_io.cpp mdl_assimp_io.h mdl_import.cpp
+	"${ENGINE_CORE_PATH}/engine/scene/scn_clip_timeline.cpp")
 add_library(snk::model_import_core ALIAS snk_model_import_core)
 target_include_directories(snk_model_import_core PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
 	PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -64,6 +67,7 @@ target_include_directories(snk_model_import_core PUBLIC
 	"$<BUILD_INTERFACE:${ENGINE_CORE_PATH}/core/resource/include>"
 	"$<BUILD_INTERFACE:${ENGINE_CORE_PATH}/core/desc/include>"
 	"$<BUILD_INTERFACE:${ENGINE_CORE_PATH}/engine/render/render_system/include>"
-	"$<BUILD_INTERFACE:${ENGINE_CORE_PATH}/engine/scene/include>")
+	"$<BUILD_INTERFACE:${ENGINE_CORE_PATH}/engine/scene/include>"
+	"$<BUILD_INTERFACE:${ENGINE_CORE_PATH}/engine/scene/include_base>")
 target_link_libraries(snk_model_import_core PUBLIC snk::model_codec PUBLIC snk::common PRIVATE snk::engine_logger PRIVATE assimp
 	PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>)

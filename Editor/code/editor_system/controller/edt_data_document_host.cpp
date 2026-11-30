@@ -1,7 +1,9 @@
 #include "edt_data_document_host.h"
+#include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
 #include "edt_data_document_panel.h"
 #include "edt_link_close.h"
+#include "edt_source_key.h"
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
 #include <snk/common/logger/engine_log.h>
@@ -28,7 +30,50 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 	, m_layout(std::move(layout))
 	, m_focus_other(std::move(focus_other))
 {
-	m_closed = m_context.events().document_closed.subscribe([this](document_id id) { m_windows.erase(id); });
+	m_closed = m_context.events().document_closed.subscribe([this](document_id id) {
+		const auto found = m_windows.find(id);
+		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
+		m_windows.erase(id);
+		// Its unsaved edits are no longer what the documents below it show: they read its file again.
+		if (!source.view().empty()) refresh_children_of({ source });
+	});
+}
+
+void edt::data_document_host::follow_parents()
+{
+	std::vector<res::tag> changed;
+	for (auto& [id, open] : m_windows) {
+		// An edit moves the generation without an announcement: it is seen here, once a frame.
+		if (open.data->source().view().empty() || open.data->generation() == open.seen_generation) continue;
+		open.seen_generation = open.data->generation();
+		changed.push_back(open.data->source());
+	}
+	if (!changed.empty()) refresh_children_of(changed);
+}
+
+const boost::json::object* edt::data_document_host::open_parent(const res::tag& file) const
+{
+	const document* open = m_context.documents().find_by_source(file);
+	if (!open) return nullptr;
+	const auto found = m_windows.find(open->id());
+	if (found == m_windows.end() || !found->second.data->is_dirty()) return nullptr;
+	return &found->second.data->own();
+}
+
+void edt::data_document_host::refresh_children_of(const std::vector<res::tag>& parents)
+{
+	std::set<std::string> keys;
+	for (const res::tag& parent : parents) keys.insert(source_key(parent));
+	const auto names_one = [&keys](const std::vector<res::tag>& files) {
+		return std::ranges::any_of(files, [&keys](const res::tag& file) { return keys.contains(source_key(file)); });
+	};
+	std::vector<data_document*> children;
+	for (const auto& [id, open] : m_windows) {
+		if (names_one(open.data->parents()) || names_one(open.data->shown_parents())) children.push_back(open.data);
+	}
+	// A refresh announces a change, which may reach this again for the child's own children: the list is taken first,
+	// and each child is read once however many of its parents changed.
+	for (data_document* child : children) child->refresh_parents();
 }
 
 edt::data_document_host::~data_document_host()
@@ -94,7 +139,7 @@ void edt::data_document_host::follow_focus()
 	}
 	const std::vector<panel_info> panels = m_context.panels().panels();
 	// A window whose text changes keeps its ImGui id after "###" (the prefab editor shows its document and its [*] in the title).
-	const std::string_view stable_id = name.find("###") != std::string_view::npos ? name.substr(name.find("###") + 3) : std::string_view{};
+	const std::string_view stable_id = name.rfind("###") != std::string_view::npos ? name.substr(name.rfind("###") + 3) : std::string_view{};
 	const auto taken = std::find_if(panels.begin(), panels.end(),
 		[name, stable_id](const panel_info& panel) { return panel.title == name || (!stable_id.empty() && panel.id == stable_id); });
 	if (taken != panels.end() && taken->id == "prefab_editor") {
@@ -173,6 +218,7 @@ void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_
 		return;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
+	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	if (const open_result opened = created->open(tag); !opened.opened) {
 		if (quiet || opened.unsuitable) {
 			egLOG_INFO("editor", "'{}' is not opened as a data document: {}", tag.view(), opened.error);
@@ -198,6 +244,7 @@ std::optional<edt::document_id> edt::data_document_host::open_instance(data_docu
 		return existing;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
+	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	data_document& data = *created;
 	if (const open_result opened = created->open_embedded(std::move(value)); !opened.opened) {
 		why = opened.error;
@@ -265,10 +312,16 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	}
 	panel->set_asset_actions(std::move(actions));
 	panel->set_orphan_note([this, id] { return orphan_note(m_context.documents().orphan_reason_of(id)); });
+	panel->set_link_title([this, id] { return link_title(m_context.documents(), id); }, [this, id, &data] { return title_revision(id, data); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
-	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered) });
+	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered), data.generation() });
+}
+
+std::uint64_t edt::data_document_host::title_revision(document_id id, const data_document& data)
+{
+	return link_title_revision(m_context.documents(), id) ^ (data.generation() * 0x9e3779b97f4a7c15ull);
 }
 
 void edt::data_document_host::release_previews()
@@ -722,8 +775,12 @@ void edt::data_document_host::close(document_id id)
 {
 	m_save_questions.erase(id);
 	m_discarding.erase(id);
+	const auto found = m_windows.find(id);
+	const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 	m_windows.erase(id);
 	m_context.documents().close(id);
+	// The window is gone before the manager says so: the documents below it read its file again here.
+	if (!source.view().empty()) refresh_children_of({ source });
 }
 
 std::vector<edt::document_id> edt::data_document_host::dirty() const

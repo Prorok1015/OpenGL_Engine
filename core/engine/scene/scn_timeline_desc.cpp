@@ -237,15 +237,9 @@ namespace {
 		}
 		if (track.type == scn::timeline_value_type::quat) {
 			for (std::size_t i = 0; i + 4 <= track.values.size(); i += 4) {
-				const float* q = track.values.data() + i;
-				// Scaled by the largest component, so that keys near 1e20 neither overflow the square nor pass as length 0.
-				const float largest = (std::max)({ std::fabs(q[0]), std::fabs(q[1]), std::fabs(q[2]), std::fabs(q[3]) });
-				if (!(largest > 0.0f)) return problem(at(base, "values", i), "a quat key of length 0 is no rotation");
-				float squared = 0.0f;
-				for (std::size_t k = 0; k < 4; ++k) squared += (q[k] / largest) * (q[k] / largest);
-				const float length_squared = squared * largest * largest;
+				const float length_squared = scn::quat_key_length_squared(track.values.data() + i);
 				if (!std::isfinite(length_squared)) return problem(at(base, "values", i), "a quat key is too long to be a rotation");
-				if (length_squared < 1.0e-12f) return problem(at(base, "values", i), "a quat key of length 0 is no rotation");
+				if (length_squared < scn::k_timeline_min_quat_length_squared) return problem(at(base, "values", i), "a quat key of length 0 is no rotation");
 			}
 		}
 		if (track.type == scn::timeline_value_type::enum_) {

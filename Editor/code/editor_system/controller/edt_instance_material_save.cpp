@@ -1,6 +1,8 @@
 #include "edt_instance_material_save.h"
 #include "edt_document_creator.h"
 #include "edt_document_parts.h"
+#include "edt_data_document.h"
+#include "edt_schema_inspector.h"
 #include "edt_scene_document.h"
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_document.h>
@@ -77,6 +79,10 @@ std::optional<std::string> edt::save_to_asset_blocker(const instance_material_sa
 			return std::format("{} is open in its own window with unsaved changes: save or revert them first", asset->view());
 		}
 	}
+	data_document probe(ports.services, ports.files);
+	if (const open_result opened = probe.open(*asset); opened.opened && probe.needs_version_confirmation()) {
+		return std::format("{} is in an older format: open and save the material first", asset->view());
+	}
 	return std::nullopt;
 }
 
@@ -92,7 +98,19 @@ std::optional<std::string> edt::save_to_asset(const instance_material_save_ports
 	if (const open_result opened = asset.open(asset_tag); !opened.opened) {
 		return std::format("{} cannot be opened: {}", asset_tag.view(), opened.error);
 	}
-	const boost::json::value whole = window.shown();
+	const desc::type_schema* schema = asset.schema();
+	const desc::desc_system* descs = ports.services.descs();
+	if (!schema || !descs) {
+		return std::format("{} has no schema", asset_tag.view());
+	}
+	// Only the window's own values go over the file as it is now: its inherited layer may be older than the file.
+	boost::json::object own_values;
+	for (const auto& [key, value] : window.own()) {
+		if (!key.starts_with("__")) {
+			own_values[key] = value;
+		}
+	}
+	const boost::json::value whole = schema_ui::compose(*schema, descs->schemas(), { &asset.inherited(), &asset.own(), &own_values });
 	asset.edit([&whole](boost::json::value& shown) {
 		shown = whole;
 		return true;
@@ -153,6 +171,11 @@ std::optional<std::string> edt::save_as_new(const instance_material_save_ports& 
 	created = made.tag;
 	if (!site) {
 		return std::nullopt;
+	}
+	if (ports.fail_step) {
+		if (std::string why = ports.fail_step("after_new_file"); !why.empty()) {
+			return why;
+		}
 	}
 	if (std::string why = redirect_instance_material(ports.scene, ports.services, *site, made.tag, "Save instance material as new"); !why.empty()) {
 		return std::format("{} was made, but the node was not changed: {}", made.tag.view(), why);

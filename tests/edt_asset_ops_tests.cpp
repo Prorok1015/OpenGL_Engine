@@ -160,6 +160,9 @@ struct ops_fixture
 	{
 		edt::asset_ops_ports ports;
 		ports.assets = [this]() -> const edt::asset_database* { return db.get(); };
+		if (usage_descs) {
+			ports.descs = [this]() -> const desc::desc_system* { return usage_descs; };
+		}
 		ports.engine_base = engine.path();
 		ports.journal_root = journal_override.empty() ? journal.path() : journal_override;
 		if (!manifest_dir.empty()) {
@@ -315,6 +318,8 @@ struct ops_fixture
 	edt::job_service jobs{ tasks, &events };
 	std::unique_ptr<edt::asset_database> db;
 	std::set<std::string> open_files;
+	// The schemas usages classify references with (null: none, only a guid makes a usage).
+	const desc::desc_system* usage_descs = nullptr;
 	fs::path manifest_dir;
 	std::string fail_at;
 	std::string throw_at;
@@ -443,6 +448,59 @@ BOOST_AUTO_TEST_CASE(ARename_KeepsEveryFormOfReference_AndTheReportListsWhatWasR
 	BOOST_TEST((inherited->json_pointers == std::vector<std::string>{ "/__parent" }));
 	BOOST_TEST(report.could_not_rewrite.empty());
 	BOOST_TEST(report.broken_references.empty());
+}
+
+// #1525: the data of a timeline event is free JSON: its res:// strings (also in a list of mixed values) and a
+// {guid, path} object in it are usages by its schema, a rename rewrites them, its other text (a name, a path written
+// without the scheme) stays as it was.
+BOOST_AUTO_TEST_CASE(ARename_RewritesTheTagsInTheDataOfATimelineEvent_AndLeavesItsOtherTextAlone)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	write("anims/hit.anim.desc", canonical(std::format(R"({{ "__type": "timeline_desc", "duration": 1.0, "events": [ {{
+		"time": 0.5, "name": "hit", "data": {{ "sound": "res://lonely.desc", "name": "flip", "note": "lonely.desc",
+		"mixed": [ 1, "res://lonely.desc", true ], "kept": {{ "guid": "{}", "path": "res://lonely.desc" }} }} }} ] }})",
+		k_lonely_guid)));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::rename, "lonely.desc", "alone.desc"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/sound") == "res://alone.desc");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/mixed/1") == "res://alone.desc",
+		"a list of mixed values");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/kept/path") == "res://alone.desc");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/kept/guid") == std::string(k_lonely_guid));
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/name") == "flip");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/note") == "lonely.desc");
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/name") == "hit");
+}
+
+BOOST_AUTO_TEST_CASE(AMoveOfAFolder_RewritesATagInTheDataOfATimelineEvent)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	make_kit();
+	write("anims/hit.anim.desc", canonical(R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": 0.5,
+		"name": "hit", "data": { "sound": "res://kit/a.desc" } } ] })"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::move, "kit", "env"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/data/sound") == "res://env/kit/a.desc");
+}
+
+BOOST_AUTO_TEST_CASE(ADelete_CountsATagInTheDataOfATimelineEvent_AsAReferrer)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	write("anims/hit.anim.desc", canonical(R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": 0.5,
+		"name": "hit", "data": { "sound": "res://lonely.desc" } } ] })"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::remove, "lonely.desc"));
+	BOOST_REQUIRE(report.refused.has_value());
+	BOOST_TEST((report.refused->code == edt::refusal_code::has_referrers));
+	BOOST_REQUIRE_EQUAL(report.refused->referrers.size(), 1u);
+	BOOST_TEST(report.refused->referrers.front().file == "res://anims/hit.anim.desc");
+	BOOST_TEST(has("lonely.desc"));
 }
 
 BOOST_AUTO_TEST_CASE(AMove_GoesToAnotherFolder_AndTheReferencesFollow)
@@ -2420,6 +2478,45 @@ BOOST_AUTO_TEST_CASE(AnOperationWhoseJournalWouldBeTooBig_IsRefused)
 	BOOST_REQUIRE(planned.refused.has_value());
 	BOOST_TEST((planned.refused->code == edt::refusal_code::too_many_files));
 	BOOST_TEST(planned.refused->reason.find("journal") != std::string::npos, planned.refused->reason);
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_RenamingAMaterial_RewritesTheParentInsideAnInstancesMaterialRecord)
+{
+	write("levels/instance.desc", canonical(R"({
+		"__type": "level_desc",
+		"children": [ { "overrides": [ { "target": [], "component": "mesh_node_desc", "path": "/material",
+			"value": { "__type": "material_desc", "__version": 1, "__parent": "res://sky.desc",
+				"queue": "transparent" } } ] } ]
+	})"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::rename, "sky.desc", "clouds.desc"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+
+	const std::string record = "/children/0/overrides/0";
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/__parent") == "res://clouds.desc");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/queue") == "transparent");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/__type") == "material_desc");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/path") == "/material");
+	const edt::rewritten_file* instance = rewritten_in(report, "res://levels/instance.desc");
+	BOOST_REQUIRE(instance);
+	BOOST_TEST((instance->json_pointers == std::vector<std::string>{ record + "/value/__parent" }));
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_MovingAMaterial_RewritesTheParentInsideAnInstancesMaterialRecord)
+{
+	write("levels/instance.desc", canonical(R"({
+		"__type": "level_desc",
+		"children": [ { "overrides": [ { "target": [], "component": "mesh_node_desc", "path": "/material",
+			"value": { "__type": "material_desc", "__version": 1, "__parent": "res://sky.desc",
+				"queue": "transparent" } } ] } ]
+	})"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::move, "sky.desc", "env"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+
+	const std::string record = "/children/0/overrides/0";
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/__parent") == "res://env/sky.desc");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/queue") == "transparent");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

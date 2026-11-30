@@ -276,7 +276,7 @@ void edt::file_menu_component::attach_window_close(wnd::window_system& windows)
 
 edt::document_focus_ports edt::file_menu_component::focus_ports()
 {
-	return { [this](const res::tag& source) { m_ports.asset_open.data_documents().open(source, false); },
+	return { [this](document_id id) { m_ports.asset_open.data_documents().show_link(id); },
 		[this] { m_ports.prefab.show(); },
 		[this](document_id id) { if (m_ports.show_mesh) m_ports.show_mesh(id); },
 		[this](document_id id) { if (m_ports.show_shader_source) m_ports.show_shader_source(id); } };

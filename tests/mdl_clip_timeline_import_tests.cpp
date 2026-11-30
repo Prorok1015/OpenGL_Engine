@@ -1,0 +1,163 @@
+#include <boost/test/unit_test.hpp>
+#if SNK_HAS_ASSIMP
+#include "test_scene_env.hpp"
+#include <snk/model_import/mdl_import.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <format>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <boost/json.hpp>
+
+// EPIC-83 US-83-C (#1474): the model import writes each clip as a .anim.desc beside the prefab: on every import (it is
+// derived from the model, as the geometry is), under a file name that is safe and unique in any case, its tracks on the
+// nodes of the prefab by their node ids.
+namespace {
+
+namespace json = boost::json;
+
+// One triangle; "Parent" (the root) with the children "Child" and "Tilted"; the clip "Move" moves the root along x.
+constexpr std::string_view GLTF = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Parent","translation":[1,2,3],"rotation":[0,0.7071068,0,0.7071068],"scale":[2,2,2],"children":[1,2]},{"name":"Child","mesh":0,"translation":[0,5,0]},{"name":"Tilted","rotation":[0.23911761839433449,0.3696438106143861,-0.09904576054128762,0.8923991008325228]}],"meshes":[{"name":"TriMesh","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],"materials":[{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}],"animations":[{"name":"Move","samplers":[{"input":4,"output":5,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}],"buffers":[{"byteLength":136,"uri":"data:application/octet-stream;base64,AACAvwAAgL8AAAAAAACAPwAAgL8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAD8AAIA/AAABAAIAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAIEEAAAAAAAAAAA=="}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":6},{"buffer":0,"byteOffset":104,"byteLength":8},{"buffer":0,"byteOffset":112,"byteLength":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},{"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[2]},{"bufferView":5,"componentType":5126,"count":2,"type":"VEC3"}]})GLTF";
+
+class memory_files final : public mdl::file_source
+{
+public:
+	memory_files(std::string name, std::string_view text) : m_name(std::move(name))
+	{
+		m_bytes.resize(text.size());
+		std::memcpy(m_bytes.data(), text.data(), text.size());
+	}
+
+	mdl::opened_file open(std::string_view name) override
+	{
+		if (name != m_name) return {};
+		return { &m_bytes, {} };
+	}
+
+	bool exists(std::string_view name) override { return name == m_name; }
+
+private:
+	std::string m_name;
+	std::vector<std::byte> m_bytes;
+};
+
+// memory:// as it is: what was stored stays there, and a later import finds it.
+struct keeping_sink final : mdl::import_sink
+{
+	bool exists(const res::tag& tag) override { return files.contains(std::string(tag.view())); }
+	void store(const res::tag& tag, const std::vector<std::byte>& bytes) override
+	{
+		files[std::string(tag.view())] = std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+	}
+	std::map<std::string, std::string> files;
+};
+
+mdl::import_result import(std::string_view text, keeping_sink& sink, std::string_view stem = "m")
+{
+	memory_files files("m.gltf", text);
+	mdl::import_options options;
+	options.display_name = "m.gltf";
+	options.geometry_tag = res::tag{ std::format("memory://clips/{}.geom.desc", stem) };
+	options.prefab_tag = res::tag{ std::format("memory://clips/{}.prefab.desc", stem) };
+	return mdl::import_model("m.gltf", files, sink, options);
+}
+
+std::vector<std::string> timelines(const keeping_sink& sink)
+{
+	std::vector<std::string> out;
+	for (const auto& [tag, bytes] : sink.files) {
+		if (tag.ends_with(".anim.desc")) out.push_back(tag);
+	}
+	return out;
+}
+
+std::string with_animations(std::string_view animations)
+{
+	std::string text(GLTF);
+	const std::size_t begin = text.find("\"animations\":[");
+	const std::size_t end = text.find("],\"buffers\"", begin);
+	text.replace(begin, end + 1 - begin, std::string("\"animations\":[") + std::string(animations) + "]");
+	return text;
+}
+
+std::string animation(std::string_view name, int node = 0)
+{
+	return std::format(R"({{"name":"{}","samplers":[{{"input":4,"output":5,"interpolation":"LINEAR"}}],"channels":[{{"sampler":0,"target":{{"node":{},"path":"translation"}}}}]}})",
+		name, node);
+}
+
+std::string node_id_of(const json::object& prefab, std::string_view name)
+{
+	for (const json::value& child : prefab.at("children").as_array()) {
+		const json::object& node = child.as_object();
+		if (const json::value* own = node.if_contains("name"); own && own->as_string() == name) return std::string(node.at("__id").as_string());
+	}
+	return {};
+}
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(MdlClipTimelineImportTests, test_util::scene_env)
+
+// A model changed between two imports into the same place: the .anim.desc follows it (here the clip moves another node),
+// as the geometry does; and the node a track names is the prefab's node of that name, by its id.
+BOOST_AUTO_TEST_CASE(EveryImportWritesTheTimeline_OnTheNodesOfThePrefab)
+{
+	keeping_sink sink;
+	const mdl::import_result first = import(with_animations(animation("Move")), sink);
+	BOOST_REQUIRE_MESSAGE(first.error.empty(), first.error);
+	BOOST_REQUIRE_EQUAL(timelines(sink).size(), 1u);
+	const std::string tag = timelines(sink)[0];
+	BOOST_TEST(tag == "memory://clips/m.Move.anim.desc");
+	BOOST_TEST((std::find(first.tags.begin(), first.tags.end(), res::tag{ tag }) != first.tags.end()));
+	const json::value before = json::parse(sink.files.at(tag));
+	BOOST_TEST(before.as_object().at("tracks").as_array().at(0).as_object().at("target").as_array().empty());
+
+	const mdl::import_result second = import(with_animations(animation("Move", 2)), sink);
+	BOOST_REQUIRE_MESSAGE(second.error.empty(), second.error);
+	BOOST_REQUIRE_EQUAL(timelines(sink).size(), 1u);
+	const json::value after = json::parse(sink.files.at(tag));
+	const json::array& target = after.as_object().at("tracks").as_array().at(0).as_object().at("target").as_array();
+	BOOST_REQUIRE_EQUAL(target.size(), 1u);
+	const std::string tilted = node_id_of(second.prefab, "Tilted");
+	BOOST_REQUIRE(!tilted.empty());
+	BOOST_TEST(target[0].as_string() == tilted);
+
+	put("m.Move.anim.desc", sink.files.at(tag));
+	const auto loaded = load<scn::timeline_desc>(tag_of("m.Move.anim.desc"));
+	BOOST_REQUIRE(loaded);
+	BOOST_TEST(scn::timeline_problems(*loaded).empty());
+}
+
+// Names from the model file: anything but [A-Za-z0-9_-] is '_', no name is "clip", a name taken in any case gets _2, a
+// long one is cut so the file name stays within 255 bytes.
+BOOST_AUTO_TEST_CASE(ClipFileNames_AreSafe_Unique_AndShort)
+{
+	keeping_sink sink;
+	const std::string long_name(300, 'L');
+	const std::string animations = animation(R"(Walk/..\\x:y)") + "," + animation("") + "," + animation("Walk") + "," + animation("walk") + ","
+		+ animation(long_name);
+	const mdl::import_result out = import(with_animations(animations), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const std::vector<std::string> found = timelines(sink);
+	const auto has = [&](std::string_view tag) { return std::find(found.begin(), found.end(), tag) != found.end(); };
+	BOOST_TEST(has("memory://clips/m.Walk____x_y.anim.desc"));
+	BOOST_TEST(has("memory://clips/m.Walk.anim.desc"));
+	BOOST_TEST(has("memory://clips/m.walk_2.anim.desc"));
+	BOOST_TEST(found.size() == 5u);
+	for (const std::string& tag : found) {
+		const std::string_view name = std::string_view(tag).substr(std::string_view("memory://clips/").size());
+		BOOST_TEST(name.size() <= 255u, name);
+		BOOST_TEST(name.find('/') == std::string_view::npos, name);
+		BOOST_TEST(name.find('\\') == std::string_view::npos, name);
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+#endif

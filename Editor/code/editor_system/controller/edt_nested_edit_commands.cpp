@@ -1,6 +1,8 @@
 #include "edt_nested_edit_commands.h"
 #include "edt_agent_job_result.h"
 #include "edt_asset_kind_names.h"
+#include "edt_scene_document.h"
+#include "edt_instance_material.h"
 #include <snk/editor/edt_document.h>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
@@ -8,6 +10,7 @@
 #include <boost/json/value.hpp>
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -124,7 +127,7 @@ namespace {
 			return out;
 		}
 		const std::string_view text = view_of(source->as_string());
-		const res::tag tag = text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
+		const res::tag tag = edt::tag_of_text(text);
 		if (tag.protocol() != res::tag::default_protocol() || !stays_below_res(tag)) {
 			out.error = "`source` is a res:// path of a file below res://";
 			return out;
@@ -169,6 +172,11 @@ namespace {
 	std::string lock_text(const edt::nested_edit_ports& ports)
 	{
 		return ports.lock_reason ? ports.lock_reason() : std::string{};
+	}
+
+	std::string save_lock_text(const edt::nested_edit_ports& ports)
+	{
+		return lock_text(ports).empty() ? std::string{} : std::string{ "Play is running: the level's records cannot be changed until it stops" };
 	}
 
 	cmd::result open_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
@@ -229,7 +237,8 @@ namespace {
 	{
 		const edt::nested_edit_ports& ports = *shared;
 		edt::document_manager& documents = ports.documents;
-		edt::document_id id = documents.active()->id();
+		edt::document* active = documents.active();
+		edt::document_id id = active ? active->id() : 0;
 		if (const json::value* given = call.args.as_object().if_contains("document")) {
 			if (!given->is_int64() || given->as_int64() <= 0) {
 				return refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document");
@@ -237,7 +246,7 @@ namespace {
 			id = static_cast<edt::document_id>(given->as_int64());
 		}
 		if (!documents.find(id)) {
-			return refused(ports, call, cmd::codes::not_found, "`document` is not an open document");
+			return refused(ports, call, cmd::codes::not_found, id == 0 ? "no document is open: pass `document`" : "`document` is not an open document");
 		}
 		json::array links;
 		for (const edt::document_id link : documents.chain_of(id)) {
@@ -248,8 +257,57 @@ namespace {
 		return cmd::result::success(json::object{ { "links", std::move(links) } });
 	}
 
+	cmd::result save_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
+		edt::document_manager& documents = ports.documents;
+		edt::document* active = documents.active();
+		edt::document_id id = active ? active->id() : 0;
+		if (const json::value* given = call.args.as_object().if_contains("document")) {
+			if (!given->is_int64() || given->as_int64() <= 0) {
+				return refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document");
+			}
+			id = static_cast<edt::document_id>(given->as_int64());
+		}
+		edt::document* document = documents.find(id);
+		if (!document) {
+			return refused(ports, call, cmd::codes::not_found, id == 0 ? "no document is open: pass `document`" : "`document` is not an open document");
+		}
+		if (documents.link_kind_of(id) != edt::link_kind::instance) {
+			return refused(ports, call, cmd::codes::invalid_args,
+				"`target: \"instance\"` saves a document opened as an instance of another (editor.open with a `context`); this one is an asset: pass the `document` of the link");
+		}
+		if (const std::string reason = save_lock_text(ports); !reason.empty()) {
+			return refused(ports, call, "disabled", reason);
+		}
+		if (!document->is_dirty()) {
+			json::object clean = document_json(ports, call, *document);
+			clean["saved"] = false;
+			clean["note"] = "nothing to save: the link has no unsaved changes";
+			return cmd::result::success(std::move(clean));
+		}
+		if (ports.instance_save_refusal) {
+			if (std::optional<edt::save_refusal> refusal = ports.instance_save_refusal(id)) {
+				return refused(ports, call, std::move(refusal->code), refusal->why);
+			}
+		}
+		if (!document->can_save()) {
+			return refused(ports, call, cmd::codes::failed, "the link cannot be saved");
+		}
+		// The record the link writes is an edit of the level by whoever calls: an agent's marks the node "changed by agent".
+		auto* level = dynamic_cast<edt::scene_document*>(&documents.scene());
+		std::optional<edt::edit_origin_scope> origin;
+		if (level) origin.emplace(*level, call.from);
+		if (const edt::save_result saved = document->save(); !saved.saved) {
+			return refused(ports, call, cmd::codes::failed, saved.error.empty() ? std::string_view{ "the save failed" } : std::string_view{ saved.error });
+		}
+		json::object out = document_json(ports, call, *document);
+		out["saved"] = true;
+		return cmd::result::success(std::move(out));
+	}
+
 	constexpr const char* k_link_schema = R"({"type":"object","properties":{
-		"kind":{"type":"string","enum":["asset","instance"]},"parent":{"type":"integer"},"anchor":{"type":"string"}},
+		"kind":{"type":"string","enum":["asset","instance","orphan"]},"parent":{"type":"integer"},"anchor":{"type":"string"}},
 		"required":["kind"],"additionalProperties":false})";
 
 	std::string document_schema()
@@ -269,7 +327,7 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	open.id = "editor.open";
 	open.summary = "Open a file of the project as a document without making it the active one, or as an "
 		"\"instance\" link of an open document. Changes only which documents are open: nothing is written to disk. "
-		"A data file (a .desc such as a material or a texture desc) may show its window without focus; a prefab, "
+		"With a `context` of kind \"instance\" the link of that place is returned as it is when it is open (`source` is not compared with it again). A data file (a .desc such as a material or a texture desc) may show its window without focus; a prefab, "
 		"mesh or shader source opens with no window, as a tab the person can switch to. A prefab loads first: the "
 		"answer is {loading: true} until editor.open of the same source answers with the document. A picture, a "
 		"texture of a lower layer and a module's kind are not_openable";
@@ -294,7 +352,23 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	chain.category = cmd::agent_category::read;
 	chain.invoke = [shared](const cmd::call& call) { return chain_command(shared, call); };
 
-	for (cmd::command_desc* desc : { &open, &chain }) {
+	cmd::command_desc save;
+	save.id = "editor.save";
+	save.summary = "Save an open instance link (editor.open with `context`) into its parent: the record of the open level it was opened from, "
+		"as one undoable step of the level. Nothing is written to a file; the level's own save does that. `target` is \"instance\"; "
+		"a document opened as an asset is not saved this way";
+	save.args_schema = json::parse(R"({"type":"object","properties":{"target":{"type":"string","enum":["instance"]},"document":{"type":"integer"}},
+		"required":["target"],"additionalProperties":false})");
+	save.result_schema = json::parse(std::string(R"({"type":"object","properties":{"saved":{"type":"boolean"},"note":{"type":"string"},
+		"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
+		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"},"source":{"type":"string"}},"required":["saved"]})");
+	save.mutates = true;
+	save.category = cmd::agent_category::scene_edit;
+	save.enabled = [shared] { return save_lock_text(*shared).empty(); };
+	save.disabled_reason = [shared] { return save_lock_text(*shared); };
+	save.invoke = [shared](const cmd::call& call) { return save_command(shared, call); };
+
+	for (cmd::command_desc* desc : { &open, &chain, &save }) {
 		registration added = commands.add(std::move(*desc));
 		if (added.active()) out.push_back(std::move(added));
 	}

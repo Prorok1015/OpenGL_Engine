@@ -18,6 +18,8 @@ namespace edt
 	struct editor_services;
 	class document_manager;
 	class scene_document;
+	class document_manager;
+	struct save_refusal;
 
 	// Where the record lives: the world (by name: the window keeps writing into the world it was opened for when another one is active
 	// later), the instance node (ids from the world's root), the mesh node below it (ids inside the prefab) and the key of its mesh_node_desc
@@ -33,6 +35,15 @@ namespace edt
 	// `world:<name>/node:<instance ids>[/<target ids>]/<component>/material`, ids in hex joined by `.`, a `/` or `%` of a name written as `%2F`
 	// or `%25`: one link per record of one parent.
 	std::string instance_material_anchor(const instance_material_site& site);
+	// The tag a path given by an agent names: a path with a scheme (`res://a`) as it is, one without (`a`) below res://.
+	res::tag tag_of_text(std::string_view text);
+	// The site an anchor names: the inverse of instance_material_anchor; nullopt for any other text, a world with no name and an anchor that
+	// is not written the way instance_material_anchor writes it (upper-case or zero-led ids): a link is found by the text of its anchor.
+	std::optional<instance_material_site> parse_instance_material_anchor(std::string_view anchor);
+	// Why `value` (the value of a record) is not an instance of the material file `expected`: its `__parent` is another file. nullopt when
+	// it is `expected`, and for an embedded material with no `__parent` or an empty one (it is no file, any `expected` is taken). A `__parent`
+	// that is no string is a mismatch too.
+	std::optional<std::string> instance_parent_mismatch(const boost::json::object& value, const res::tag& expected);
 	// What the window of the `instance` link `link` (opened for `site`) does when the level changed (#1404): the
 	// instance node gone closes a clean window and makes one with edits an orphan (`anchor_gone`: its edits stay,
 	// nothing is written); the node back (an undo) makes such an orphan the instance link again. Then a clean window
@@ -75,6 +86,9 @@ namespace edt
 	// changed then.
 	std::string redirect_instance_material(scene_document& scene, editor_services& services, const instance_material_site& site, const res::tag& file,
 		std::string_view label);
+	// What keeps `editor.save` from saving the link `link` into `scene` (EPIC-82 14, #1405), in this order: it is no embedded record of that level
+	// (`invalid_args`), its blocker above (`disabled`), the record is not the one it read (`stale`). nullopt when the save may run.
+	std::optional<save_refusal> instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link);
 
 	// The Problems row (source `desc`) of an `instance` window: one error naming its `__parent` when the window cannot read it, none when it
 	// can; `level` is the file the row leads to (the record lives in the level). Dropping the scope is the publisher's answer to no rows.

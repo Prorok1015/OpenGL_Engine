@@ -148,6 +148,10 @@ namespace edt
 		// a `##` name) or none changes nothing, any other window (viewport, hierarchy, inspector...) gives the scene. Windows
 		// whose focus moved on record what they have not recorded yet. Called once per frame, with the frame's windows known.
 		void follow_focus();
+		// Once a frame (#1574): a document whose generation moved makes the documents that inherit from its file
+		// read their chain again, so a window below an open parent shows that parent's unsaved edits; a parent closed
+		// without saving takes them back at once.
+		void follow_parents();
 		// The mesh the modeller's window shows (0: none): the window has no document of its own here, so a focus on it activates that
 		// document, and Ctrl+S saves the mesh, not the level (EPIC-77, #1011).
 		void set_shown_mesh(std::function<document_id()> shown_mesh) { m_shown_mesh = std::move(shown_mesh); }
@@ -172,9 +176,13 @@ namespace edt
 			data_document* data = nullptr;
 			std::shared_ptr<window_host> host;
 			registration registered;
+			// The document's generation follow_parents last looked at.
+			std::uint64_t seen_generation = 0;
 		};
 
 		void focus(document& open);
+		// Moves when the window title of link `id` may read otherwise (link_title).
+		std::uint64_t title_revision(document_id id, const data_document& data);
 		// The window of an adopted data document: the panel by its type, the header of its link, the callbacks; the link is recorded by the caller.
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
@@ -195,6 +203,9 @@ namespace edt
 		// disk. `done(true)` after it was written, `done(false)` after Cancel or a refusal (empty `done`: nothing follows).
 		void ask_version(document_id id, bool over, std::function<void(bool saved)> done);
 		void show_error(document_id id, const std::string& text);
+		// The unsaved `own` of the data document open for `file` (#1574); null when none is open or it is clean.
+		const boost::json::object* open_parent(const res::tag& file) const;
+		void refresh_children_of(const std::vector<res::tag>& parents);
 		toolbar_usages usages_for(document_id id) const;
 		void confirm_save_to_asset(document_id id, const res::tag& asset, const usage_answer& users, bool counted);
 		void run_save_to_asset(document_id id);

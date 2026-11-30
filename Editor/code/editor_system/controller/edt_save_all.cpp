@@ -1,4 +1,5 @@
 #include "edt_save_all.h"
+#include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
 #include "edt_prefab_document.h"
 #include "edt_scene_document.h"
@@ -124,8 +125,8 @@ namespace {
 std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents)
 {
 	std::vector<unsaved_item> out;
-	documents.for_each([&out](document& open) {
-		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), open.title() });
+	documents.for_each([&out, &documents](document& open) {
+		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id()) });
 	});
 	return out;
 }

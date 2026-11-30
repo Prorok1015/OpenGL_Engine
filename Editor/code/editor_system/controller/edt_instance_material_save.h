@@ -43,8 +43,10 @@ namespace edt
 	//     canonical form of a data document), nothing when the file already holds it;
 	//  3. then the node: its record becomes the file (or goes, when the prefab gives that file), one step of the level's history; the level is dirty;
 	//  4. the window reads the record again (done by the caller).
-	// A failure between 2 and 3 loses nothing: the file holds the values and the node still has a record with the same values, so a repeat finds
-	// the file equal to the value and only takes the record out. Undo of the step takes the node back; the file stays written.
+	// Only the window's own (not `__`) values are written into the file, over the file as it is now, so a change made to the file meanwhile stays.
+	// A failure between 2 and 3 leaves the file with the new values and the node with its old record (which then differs from the file when the
+	// window had edits): the person repeats the save, which finds the file equal and takes the record out. Undo of the step takes the node back;
+	// the file stays written.
 	std::optional<std::string> save_to_asset(const instance_material_save_ports& ports, const data_document& window, const instance_material_site& site);
 
 	// Why "Save as new" cannot run now: Play, the project may not be written, the value does not validate; for a link whose node is there

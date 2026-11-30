@@ -1721,6 +1721,71 @@ BOOST_AUTO_TEST_CASE(Revert_OfADirtyDocument_AsksBeforeItReloads)
 	BOOST_TEST(!config.is_dirty());
 }
 
+BOOST_AUTO_TEST_CASE(AChildWindow_ShowsTheUnsavedEditsOfItsOpenParent_AndItsFileOnceTheParentIsClosedWithoutSaving)
+{
+	edt::document& parent = open_config();
+	const res::tag child_tag = put("child.desc", R"({"__type":"test.config","__parent":"res://config.desc"})");
+	host->open(child_tag, true);
+	auto* child = static_cast<edt::data_document*>(context->documents().find_by_source(child_tag));
+	BOOST_REQUIRE(child != nullptr);
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(parent);
+	host->follow_parents();
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
+	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://config.desc" });
+	BOOST_TEST(!child->is_dirty());
+	BOOST_TEST(child->inherited().at("speed").to_number<double>() == 2.0);
+
+	host->request_close(parent.id());
+	answer_unsaved("discard");
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+	BOOST_TEST(child->unsaved_parents().empty());
+	BOOST_TEST(read_text("config.desc").find("5") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_ShowsTheUnsavedEditsOfTheOpenFileUnderIt_ThroughTheHost)
+{
+	edt::document& parent = open_config();
+	edt::data_document::embedded_value value{
+		json::object{ { "__type", "test.config" }, { "__version", 1 }, { "__parent", "res://config.desc" } }, "Speed",
+		[](const json::object&, const json::object&) { return edt::save_result::ok(); } };
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host->open_instance(std::move(value), context->documents().scene().id(), "node:20/m", true, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	auto* instance = static_cast<edt::data_document*>(context->documents().find(*link));
+	BOOST_REQUIRE(instance != nullptr);
+	BOOST_TEST(instance->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(parent);
+	host->follow_parents();
+
+	BOOST_TEST(instance->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_TEST(instance->unsaved_parents().size() == 1u);
+	BOOST_TEST(!instance->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AWindowTwoFilesBelowAnOpenParent_ShowsItsUnsavedEdits_ThroughTheFileBetween)
+{
+	edt::document& grand = open_config("grand.desc");
+	put("mid.desc", R"({"__type":"test.config","__parent":"res://grand.desc"})");
+	const res::tag child_tag = put("child.desc", R"({"__type":"test.config","__parent":"res://mid.desc"})");
+	host->open(child_tag, true);
+	auto* child = static_cast<edt::data_document*>(context->documents().find_by_source(child_tag));
+	BOOST_REQUIRE(child != nullptr);
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(grand);
+	host->follow_parents();
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
+	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://grand.desc" });
+
 namespace {
 
 // The calls of asset_open_component a window's Save to asset and Save as new... run (#1403 PR 4), as a test sees them.
