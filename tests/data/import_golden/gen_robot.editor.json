@@ -11,6 +11,731 @@
 			"data": "memory://gen_robot/__embedded_txm/gen_robot.texture_0.pct"
 		}
 	},
+	"memory://gen_robot/gen_robot.Browsing.anim.desc": {
+		"json": {
+			"__type": "timeline_desc",
+			"__version": 1,
+			"duration": 6.666666507720947E0,
+			"wrap": "loop",
+			"tracks": [
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f623fcab3c3a029",
+						"3ed127d876388a44"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						4.405044817139878E-15,
+						5.149248242378235E-1,
+						5.439305894583413E-9,
+						4.405044817139878E-15,
+						5.149248242378235E-1,
+						5.439305894583413E-9
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f623fcab3c3a029",
+						"3ed127d876388a44"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						8.067151308059692E-1,
+						-5.90940535068512E-1,
+						-1.1550780953939466E-7,
+						1.6724253981692527E-8,
+						8.067151308059692E-1,
+						-5.90940535068512E-1,
+						-1.1550780953939466E-7,
+						1.6724253981692527E-8
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f623fcab3c3a029",
+						"3ed127d876388a44"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1.0000001192092896E0,
+						1E0,
+						9.999999403953552E-1,
+						1.0000001192092896E0,
+						1E0,
+						9.999999403953552E-1
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f623fcab3c3a029"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						0E0,
+						0E0,
+						0E0,
+						0E0,
+						0E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f623fcab3c3a029"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						4.2155662178993225E-1,
+						-5.677059292793274E-1,
+						4.215567111968994E-1,
+						5.677058100700378E-1,
+						4.2155662178993225E-1,
+						-5.677059292793274E-1,
+						4.215567111968994E-1,
+						5.677058100700378E-1
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f623fcab3c3a029"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1.7961442470550537E-1,
+						1E0,
+						9.999999403953552E-1,
+						1.7961442470550537E-1,
+						1E0,
+						9.999999403953552E-1
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f6239cab3c395f7",
+						"98589bee54d301d8"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						-4.405044817139878E-15,
+						5.149248242378235E-1,
+						5.439305894583413E-9,
+						-4.405044817139878E-15,
+						5.149248242378235E-1,
+						5.439305894583413E-9
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f6239cab3c395f7",
+						"98589bee54d301d8"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						8.067151308059692E-1,
+						-5.90940535068512E-1,
+						1.1550780953939466E-7,
+						-1.6724253981692527E-8,
+						8.067151308059692E-1,
+						-5.90940535068512E-1,
+						1.1550780953939466E-7,
+						-1.6724253981692527E-8
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f6239cab3c395f7",
+						"98589bee54d301d8"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1.0000001192092896E0,
+						1E0,
+						9.999999403953552E-1,
+						1.0000001192092896E0,
+						1E0,
+						9.999999403953552E-1
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f6239cab3c395f7"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						0E0,
+						0E0,
+						0E0,
+						0E0,
+						0E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f6239cab3c395f7"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						4.2155662178993225E-1,
+						-5.677059292793274E-1,
+						-4.215567111968994E-1,
+						-5.677058100700378E-1,
+						4.2155662178993225E-1,
+						-5.677059292793274E-1,
+						-4.215567111968994E-1,
+						-5.677058100700378E-1
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"9f6239cab3c395f7"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1.7961442470550537E-1,
+						1E0,
+						9.999999403953552E-1,
+						1.7961442470550537E-1,
+						1E0,
+						9.999999403953552E-1
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab5d66c90cb1b"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						0E0,
+						1E0,
+						0E0,
+						0E0,
+						1E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab5d66c90cb1b"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": {
+						"numbers": {
+							"count": 160,
+							"sum": 5.366666665114462E2,
+							"magnitude": 5.366666665114462E2,
+							"probe": 2.6048824050048744E1,
+							"probe_magnitude": 2.7218848380509775E2,
+							"min": 4.16666679084301E-2,
+							"max": 6.666666507720947E0
+						}
+					},
+					"values": {
+						"numbers": {
+							"count": 640,
+							"sum": 1.527638011713425E2,
+							"magnitude": 1.9605527759126562E2,
+							"probe": -1.1390081307210876E1,
+							"probe_magnitude": 1.0222621287494687E2,
+							"min": -4.4217535853385925E-1,
+							"max": 9.998756051063538E-1
+						}
+					},
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab5d66c90cb1b"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						9.999998807907104E-1,
+						1E0,
+						3.7102978229522705E0,
+						9.999998807907104E-1,
+						1E0,
+						3.7102978229522705E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab8d66c90d034",
+						"667cd289d580c571"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						6.191485368844951E-8,
+						6.681538224220276E-1,
+						3.1370360715837157E-15,
+						6.191485368844951E-8,
+						6.681538224220276E-1,
+						3.1370360715837157E-15
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab8d66c90d034",
+						"667cd289d580c571"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						9.286573529243468E-1,
+						6.222989412663081E-8,
+						-4.12217033840534E-8,
+						3.709386885166168E-1,
+						9.286573529243468E-1,
+						6.222989412663081E-8,
+						-4.12217033840534E-8,
+						3.709386885166168E-1
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab8d66c90d034",
+						"667cd289d580c571"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1.0000001192092896E0,
+						1.0000001192092896E0,
+						1E0,
+						1.0000001192092896E0,
+						1.0000001192092896E0,
+						1E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab8d66c90d034"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						0E0,
+						1E0,
+						0E0,
+						0E0,
+						1E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab8d66c90d034"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						6.6087806224823E-1,
+						5.506515421416225E-8,
+						-5.072612907497387E-8,
+						7.504932880401611E-1,
+						6.6087806224823E-1,
+						5.506515421416225E-8,
+						-5.072612907497387E-8,
+						7.504932880401611E-1
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eab8d66c90d034"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1E0,
+						1E0,
+						1E0,
+						1E0,
+						1E0,
+						1E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eabad66c90d39a",
+						"ce64dd0e057db6e1"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						-7.254417511148857E-8,
+						7.182243466377258E-1,
+						6.8675123198597396E-15,
+						-7.254417511148857E-8,
+						7.182243466377258E-1,
+						6.8675123198597396E-15
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eabad66c90d39a",
+						"ce64dd0e057db6e1"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						9.120489358901978E-1,
+						9.633517265319824E-2,
+						-7.706055790185928E-2,
+						-3.910857141017914E-1,
+						9.120489358901978E-1,
+						9.633517265319824E-2,
+						-7.706055790185928E-2,
+						-3.910857141017914E-1
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eabad66c90d39a",
+						"ce64dd0e057db6e1"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1.0818122625350952E0,
+						1.0323090553283691E0,
+						4.28706169128418E0,
+						1.0818122625350952E0,
+						1.0323090553283691E0,
+						4.28706169128418E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eabad66c90d39a"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						0E0,
+						1E0,
+						0E0,
+						0E0,
+						1E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eabad66c90d39a"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						6.62092924118042E-1,
+						5.155698090675287E-8,
+						4.773163198024122E-8,
+						-7.494217753410339E-1,
+						6.62092924118042E-1,
+						5.155698090675287E-8,
+						4.773163198024122E-8,
+						-7.494217753410339E-1
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144",
+						"20eabad66c90d39a"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						9.999999403953552E-1,
+						9.999999403953552E-1,
+						1E0,
+						9.999999403953552E-1,
+						9.999999403953552E-1,
+						1E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144"
+					],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						0E0,
+						0E0,
+						0E0,
+						0E0,
+						0E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144"
+					],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1E0,
+						0E0,
+						0E0,
+						0E0,
+						1E0,
+						0E0,
+						0E0,
+						0E0
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [
+						"f3f91064c1c0efb9",
+						"7c32c12b35a65144"
+					],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						4.16666679084301E-2,
+						6.666666507720947E0
+					],
+					"values": [
+						1E0,
+						1E0,
+						1.7961442470550537E-1,
+						1E0,
+						1E0,
+						1.7961442470550537E-1
+					],
+					"interp": "linear"
+				}
+			]
+		}
+	},
 	"memory://gen_robot/gen_robot.geom.bin": {
 		"binary": 2561216
 	},
@@ -3062,6 +3787,7 @@
 		"all_tags": [
 			"memory://gen_robot/__embedded_txm/gen_robot.texture_0.pct",
 			"memory://gen_robot/__embedded_txm/gen_robot.texture_0.txm.desc",
+			"memory://gen_robot/gen_robot.Browsing.anim.desc",
 			"memory://gen_robot/gen_robot.geom.desc",
 			"memory://gen_robot/gen_robot.prefab.desc",
 			"memory://gen_robot/materials/Material_0.mat.desc"
@@ -3069,6 +3795,7 @@
 		"created_tags": [
 			"memory://gen_robot/__embedded_txm/gen_robot.texture_0.pct",
 			"memory://gen_robot/__embedded_txm/gen_robot.texture_0.txm.desc",
+			"memory://gen_robot/gen_robot.Browsing.anim.desc",
 			"memory://gen_robot/gen_robot.geom.bin",
 			"memory://gen_robot/gen_robot.geom.desc",
 			"memory://gen_robot/gen_robot.prefab.desc",

@@ -1,4 +1,64 @@
 {
+	"memory://models/gltf_with_bin/tri.Move.anim.desc": {
+		"json": {
+			"__type": "timeline_desc",
+			"__version": 1,
+			"duration": 2E0,
+			"wrap": "loop",
+			"tracks": [
+				{
+					"target": [],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						0E0,
+						2E0
+					],
+					"values": [
+						0E0,
+						0E0,
+						0E0,
+						1E1,
+						0E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						0E0
+					],
+					"values": [
+						7.071068286895752E-1,
+						0E0,
+						7.071068286895752E-1,
+						0E0
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						0E0
+					],
+					"values": [
+						2E0,
+						2E0,
+						2E0
+					],
+					"interp": "linear"
+				}
+			]
+		}
+	},
 	"memory://models/gltf_with_bin/tri.desc": {
 		"json": {
 			"__type": "prefab_desc",
