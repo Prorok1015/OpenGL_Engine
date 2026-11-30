@@ -6,6 +6,7 @@
 #include "test_manual_tasks.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_agent_access.h"
+#include <snk/command/cmd_json_schema.h>
 #include <snk/command/cmd_registry.h>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
@@ -138,6 +139,20 @@ BOOST_AUTO_TEST_CASE(TheIndexFindsAResultByItsSourceAndId_AndNotAGoneOne)
 	BOOST_TEST(index.find("S", "2").has_value());
 	source.reset();
 	BOOST_TEST(!index.find("S", "1").has_value());
+}
+
+BOOST_FIXTURE_TEST_CASE(BothCommandsAreRegistered_AndEveryRegisteredSchemaIsInTheSupportedSubset, search_command_fixture)
+{
+	BOOST_TEST(registrations.size() == 2u);
+	for (const edt::registration& each : registrations) BOOST_TEST(each.active());
+	BOOST_TEST(registry.find("search.query") != nullptr);
+	BOOST_TEST(registry.find("search.reveal") != nullptr);
+	for (const cmd::command_desc* command : registry.list()) {
+		BOOST_TEST_CONTEXT(command->id) {
+			BOOST_TEST(!cmd::json_schema::check_schema(command->args_schema).has_value());
+			BOOST_TEST(!cmd::json_schema::check_schema(command->result_schema).has_value());
+		}
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(SearchQuery_IsReadOnly_ShowsTheKindsAndRedactsPathsForTheAgent, search_command_fixture)
