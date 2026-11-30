@@ -61,7 +61,7 @@ namespace {
 
 	std::string shown(const edt::nested_edit_ports& ports, std::string_view text, const cmd::call& call)
 	{
-		return edt::agent_shown(ports.log_filter, text, call.from);
+		return edt::agent_shown_text(ports.log_filter, text, call.from);
 	}
 
 	cmd::result refused(const edt::nested_edit_ports& ports, const cmd::call& call, std::string code, std::string_view message)
