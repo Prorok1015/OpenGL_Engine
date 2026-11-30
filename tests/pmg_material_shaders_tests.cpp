@@ -204,7 +204,7 @@ struct shaders_fixture : test_util::scene_env
 	{
 		write_text(engine.path / "base_material.desc", R"({
 			"__type": "material_desc",
-			"__version": 2,
+			"__version": 3,
 			"shader": "res://shaders/scene.shader.desc",
 			"queue": "opaque"
 		})");
@@ -246,9 +246,10 @@ const json::object* find_material(const json::value& value)
 	return nullptr;
 }
 
-void check_material_v2(const json::object& material, std::string_view shader)
+// Migrated to the current version of material_desc (3 since #1461).
+void check_material_migrated(const json::object& material, std::string_view shader)
 {
-	BOOST_TEST(material.at("__version").as_int64() == 2);
+	BOOST_TEST(material.at("__version").as_int64() == 3);
 	BOOST_TEST(material.at("shader").as_string() == shader);
 	for (const char* key : { "shader_vertex", "shader_fragment", "shader_geometry" }) {
 		BOOST_TEST(!material.contains(key));
@@ -276,7 +277,7 @@ BOOST_AUTO_TEST_CASE(AnUnknownPair_GetsAShaderDescBesideTheMaterial_AndTheMateri
 	BOOST_TEST(!shader.contains("geometry"));
 
 	const json::object material = read_json("res/materials/rock.desc");
-	check_material_v2(material, "res://materials/rock.shader.desc");
+	check_material_migrated(material, "res://materials/rock.shader.desc");
 	BOOST_TEST(material.at("defines").as_array().size() == 1u);
 
 	// Done once: a second plan does not need the step.
@@ -291,8 +292,8 @@ BOOST_AUTO_TEST_CASE(TwoMaterialsOfOnePair_ShareOneFile)
 	const pmg::migration_report report = migrate();
 	BOOST_TEST((created_shaders(report) == std::vector<std::string>{ "res/materials/a.shader.desc" }));
 	BOOST_TEST(any_note(report, "res/materials/a.shader.desc: created, referenced by res/materials/a.desc, res/materials/b.desc"));
-	check_material_v2(read_json("res/materials/a.desc"), "res://materials/a.shader.desc");
-	check_material_v2(read_json("res/materials/b.desc"), "res://materials/a.shader.desc");
+	check_material_migrated(read_json("res/materials/a.desc"), "res://materials/a.shader.desc");
+	check_material_migrated(read_json("res/materials/b.desc"), "res://materials/a.shader.desc");
 	BOOST_TEST(!fs::exists(at("res/materials/b.shader.desc")));
 }
 
@@ -312,7 +313,7 @@ BOOST_AUTO_TEST_CASE(AFragmentOverAProjectParent_TakesTheParentsVertex)
 	BOOST_TEST(shader.at("vertex").as_string() == "res://shaders/custom.vert");
 	BOOST_TEST(shader.at("fragment").as_string() == "res://shaders/glow.frag");
 	const json::object child = read_json("res/materials/child.desc");
-	check_material_v2(child, "res://materials/child.shader.desc");
+	check_material_migrated(child, "res://materials/child.shader.desc");
 	BOOST_TEST(child.at("__parent").as_string() == "res://materials/base.desc");
 }
 
@@ -341,8 +342,8 @@ BOOST_AUTO_TEST_CASE(AnEnginePairUnderAShadowingProjectBase_ReferencesTheEngines
 	BOOST_REQUIRE_MESSAGE(outcome.report.status == pmg::migration_status::ok, outcome.report.error);
 	BOOST_TEST(created_shaders(outcome.report).empty());
 	BOOST_TEST(any_note(outcome.report, "res://shaders/mix_opaque_trans_scene.shader.desc: the engine's shader, now referenced by res/materials/glass.desc"));
-	check_material_v2(read_json("res/materials/glass.desc"), "res://shaders/mix_opaque_trans_scene.shader.desc");
-	check_material_v2(read_json("res/base_material.desc"), "res://shaders/scene.shader.desc");
+	check_material_migrated(read_json("res/materials/glass.desc"), "res://shaders/mix_opaque_trans_scene.shader.desc");
+	check_material_migrated(read_json("res/base_material.desc"), "res://shaders/scene.shader.desc");
 }
 
 // The dry run: the step is planned before the type migrations, the material is planned (not invalid) and nothing is written.
@@ -374,7 +375,7 @@ BOOST_AUTO_TEST_CASE(ATakenName_GetsADashSuffix_AndTheFileThereStays)
 	const pmg::migration_report report = migrate();
 	BOOST_TEST((created_shaders(report) == std::vector<std::string>{ "res/materials/rock-2.shader.desc" }));
 	BOOST_TEST(read_text(at("res/materials/rock.shader.desc")) == k_foreign_shader);
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
 }
 
 // The name is unique by its res:// path: a file of another content root at that path would shadow the new file (or be
@@ -391,7 +392,7 @@ BOOST_AUTO_TEST_CASE(ANameTakenInAnotherContentRoot_GetsADashSuffix)
 	BOOST_TEST((created_shaders(report) == std::vector<std::string>{ "res/materials/rock-2.shader.desc" }));
 	BOOST_TEST(read_text(at("extra/materials/rock.shader.desc")) == k_foreign_shader);
 	BOOST_TEST(!fs::exists(at("res/materials/rock.shader.desc")));
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
 }
 
 // The same for a file of a read-only layer (the engine's): the project's file would hide it.
@@ -403,7 +404,7 @@ BOOST_AUTO_TEST_CASE(ANameTakenInAReadOnlyLayer_GetsADashSuffix)
 
 	const pmg::migration_report report = migrate();
 	BOOST_TEST((created_shaders(report) == std::vector<std::string>{ "res/materials/rock-2.shader.desc" }));
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
 }
 
 // Names compare with the letter case folded on every platform (#1279): a project made on Linux still loads on Windows.
@@ -415,7 +416,7 @@ BOOST_AUTO_TEST_CASE(ANameTakenInOtherLetterCase_GetsADashSuffix)
 	const pmg::migration_report report = migrate();
 	BOOST_TEST((created_shaders(report) == std::vector<std::string>{ "res/materials/rock-2.shader.desc" }));
 	BOOST_TEST(read_text(at("res/materials/Rock.shader.desc")) == k_foreign_shader);
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
 }
 
 // A .resource left at the name would give its deleted file's ID to the new one: the name is taken.
@@ -431,7 +432,7 @@ BOOST_AUTO_TEST_CASE(ALeftoverResourceAtTheName_GetsADashSuffix)
 	BOOST_TEST((created_shaders(report) == std::vector<std::string>{ "res/materials/rock-2.shader.desc" }));
 	BOOST_TEST(read_text(at("res/materials/rock.shader.desc.resource")) == left);
 	BOOST_TEST(!fs::exists(at("res/materials/rock.shader.desc")));
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock-2.shader.desc");
 }
 
 // Two pairs in one file both name a file after it: the second skips the name the first was given in this run.
@@ -511,7 +512,7 @@ BOOST_AUTO_TEST_CASE(AMaterialTheStepCannotConvert_IsInvalid_AndForceMigratesThe
 	const pmg::apply_outcome outcome = pmg::apply_migration(forced, context(copy.root()));
 	BOOST_REQUIRE_MESSAGE(outcome.refused.empty(), outcome.refused);
 	BOOST_TEST((outcome.report.status == pmg::migration_status::partial), outcome.report.error);
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock.shader.desc");
 	BOOST_TEST(read_text(at("res/materials/orphan.desc")) == orphan);
 }
 
@@ -545,7 +546,7 @@ BOOST_AUTO_TEST_CASE(AnImportedMaterialOverTheEnginesBase_IsConvertedByTheTypeSt
 	const int code = pmg::run_migrate(pmg::migrate_command{}, command);
 	BOOST_TEST(code == pmg::k_exit_done, printed);
 	BOOST_TEST(!rs->has_asset_index());
-	check_material_v2(read_json("res/materials/imported.desc"), "res://shaders/mix_opaque_trans_scene.shader.desc");
+	check_material_migrated(read_json("res/materials/imported.desc"), "res://shaders/mix_opaque_trans_scene.shader.desc");
 }
 
 // A material over the engine's base with a fragment of its own (no engine pair): the type step refuses its stages, so
@@ -604,7 +605,7 @@ BOOST_AUTO_TEST_CASE(AnInlineMaterialInAPrefab_GetsAShaderDescNamedAfterThePrefa
 	const json::value migrated = json::parse(read_text(at("res/prefabs/rock.prefab.desc")));
 	const json::object* found = find_material(migrated);
 	BOOST_REQUIRE(found);
-	check_material_v2(*found, "res://prefabs/rock.prefab.shader.desc");
+	check_material_migrated(*found, "res://prefabs/rock.prefab.shader.desc");
 }
 
 // A stage written as {guid, path} keeps its guid in the new .shader.desc.
@@ -726,7 +727,7 @@ BOOST_AUTO_TEST_CASE(AFileWithMaterialStagesWhoseOtherTypeFails_IsInvalid_AndFor
 	BOOST_TEST((created_shaders(outcome.report) == std::vector<std::string>{ "res/materials/rock.shader.desc" }));
 	BOOST_TEST(!fs::exists(at("res/materials/mixed.shader.desc")));
 	BOOST_TEST(read_text(at("res/materials/mixed.desc")) == k_with_other_type);
-	check_material_v2(read_json("res/materials/rock.desc"), "res://materials/rock.shader.desc");
+	check_material_migrated(read_json("res/materials/rock.desc"), "res://materials/rock.shader.desc");
 }
 
 // #1278: one checker serves the whole scan and answers as the one-shot check does, every time it is asked.

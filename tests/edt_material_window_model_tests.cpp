@@ -124,12 +124,51 @@ struct material_fixture : test_util::scene_env
 	std::optional<edt::data_document> document;
 };
 
-constexpr const char* k_plain_material = R"({"__type":"material_desc","__version":2,"queue":"opaque"})";
-constexpr const char* k_lit_material = R"({"__type":"material_desc","__version":2,"shader":"res://shaders/m.shader.desc"})";
+constexpr const char* k_plain_material = R"({"__type":"material_desc","__version":3,"queue":"opaque"})";
+constexpr const char* k_lit_material = R"({"__type":"material_desc","__version":3,"shader":"res://shaders/m.shader.desc"})";
 
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtMaterialWindowModelTests, material_fixture)
+
+// #1461 PR 2: the window shows the material's values by name (inherited ones too) and the defaults of the parameters it
+// does not set; an edit of albedo writes only albedo into the material, one record, and the file keeps the rest inherited.
+BOOST_AUTO_TEST_CASE(TheWindowEditsAlbedo_AndWritesOnlyItIntoTheMaterial)
+{
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"uniforms":{"albedo":[1,1,1,1],"emissive":[0,0,0,0]}})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})"));
+	edt::material_window_model model(data, services);
+	model.scan();
+
+	const std::vector<edt::uniform_row> rows = model.uniform_rows();
+	std::vector<std::string> names;
+	for (const edt::uniform_row& row : rows) names.push_back(row.name);
+	BOOST_TEST((names == std::vector<std::string>{ "albedo", "emissive", "shininess", "alpha_cutoff" }));
+	BOOST_TEST(rows[0].set);
+	BOOST_TEST((rows[0].value == std::vector<float>{ 1.f, 1.f, 1.f, 1.f }));
+	BOOST_TEST(!rows[2].set);
+	BOOST_TEST((rows[2].value == std::vector<float>{ 32.f }));
+
+	BOOST_REQUIRE(model.set_uniform("albedo", { 0.5f, 0.25f, 0.125f, 1.f }));
+	BOOST_TEST(!model.set_uniform("albedo", { 0.5f, 0.25f, 0.125f, 1.f }));
+	data.commit_pending();
+	BOOST_TEST(data.is_dirty());
+	BOOST_REQUIRE(data.own().contains("uniforms"));
+	BOOST_TEST((data.own().at("uniforms") == json::parse(R"({"albedo":[0.5,0.25,0.125,1.0]})")));
+	BOOST_TEST((model.uniform_rows()[0].value == std::vector<float>{ 0.5f, 0.25f, 0.125f, 1.f }));
+
+	// A value the parent's default stands for: shininess is set as the material's own.
+	BOOST_REQUIRE(model.set_uniform("shininess", { 8.f }));
+	data.commit_pending();
+	BOOST_TEST((data.own().at("uniforms").at("shininess") == json::value(8.0)));
+
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(!data.own().at("uniforms").as_object().contains("shininess"));
+
+	const edt::data_document::save_form form = data.save_bytes();
+	BOOST_REQUIRE_MESSAGE(form.error.empty(), form.error);
+	BOOST_TEST((form.content.at("uniforms") == json::parse(R"({"albedo":[0.5,0.25,0.125,1.0]})")));
+}
 
 BOOST_AUTO_TEST_CASE(Toggle_OnThenOff_WritesTheOwnDefines_AndTakesThemOutAgain)
 {
@@ -155,7 +194,7 @@ BOOST_AUTO_TEST_CASE(Toggle_OnThenOff_WritesTheOwnDefines_AndTakesThemOutAgain)
 
 BOOST_AUTO_TEST_CASE(EachToggle_IsOneRecord_UndoAndRedoPutTheDefinesBack)
 {
-	edt::data_document& data = open(put("plain.desc", R"({"__type":"material_desc","__version":2,"defines":["A_ONE"]})"));
+	edt::data_document& data = open(put("plain.desc", R"({"__type":"material_desc","__version":3,"defines":["A_ONE"]})"));
 	edt::material_window_model model(data, services);
 
 	BOOST_REQUIRE(model.toggle("B_TWO"));
@@ -175,8 +214,8 @@ BOOST_AUTO_TEST_CASE(EachToggle_IsOneRecord_UndoAndRedoPutTheDefinesBack)
 
 BOOST_AUTO_TEST_CASE(AnInheritedDefine_IsShownAsInherited_AndTurningItOffWritesAnOverride)
 {
-	write(lower, "parent.desc", R"({"__type":"material_desc","__version":2,"defines":["USE_SPECULAR_MAP"]})");
-	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":2,"__parent":"res://parent.desc"})"));
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"defines":["USE_SPECULAR_MAP"]})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})"));
 	edt::material_window_model model(data, services);
 
 	const std::vector<edt::define_row> before = model.rows();
@@ -206,7 +245,7 @@ BOOST_AUTO_TEST_CASE(TheDefinesTheShaderStagesTest_AreRows_WithoutTheCompilersOw
 	put("shaders/m.frag", "#ifdef USE_NORMAL_MAP\n#endif\n#ifndef OPAQUE\n#endif\n  #  ifdef LIGHTS_ENABLED // lit\n#endif\n// #ifdef COMMENTED_OUT\n");
 	put("shaders/m.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/m.vert","fragment":"res://shaders/m.frag"})");
 	edt::data_document& data = open(put("lit.desc",
-		R"({"__type":"material_desc","__version":2,"shader":"res://shaders/m.shader.desc","defines":["USE_NORMAL_MAP","OPAQUE"]})"));
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/m.shader.desc","defines":["USE_NORMAL_MAP","OPAQUE"]})"));
 	edt::material_window_model model(data, services);
 
 	const edt::material_shader& shader = model.shader();
@@ -273,8 +312,8 @@ BOOST_AUTO_TEST_CASE(Add_RefusesWhatIsNoIdentifier_AndTheCompilersDefines)
 
 BOOST_AUTO_TEST_CASE(Save_WritesTheDefines_AndAReloadReadsThemBack)
 {
-	write(lower, "parent.desc", R"({"__type":"material_desc","__version":2,"defines":["USE_SPECULAR_MAP"]})");
-	const res::tag tag = put("child.desc", R"({"__type":"material_desc","__version":2,"__parent":"res://parent.desc"})");
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"defines":["USE_SPECULAR_MAP"]})");
+	const res::tag tag = put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})");
 	{
 		edt::data_document& data = open(tag);
 		edt::material_window_model model(data, services);
@@ -330,8 +369,8 @@ BOOST_AUTO_TEST_CASE(TheShippedBaseAndDerivedMaterials_OpenAsDocuments_AndSaveUn
 
 BOOST_AUTO_TEST_CASE(InheritedDefines_OffThenOn_InAnyOrder_LeaveNoOwnField)
 {
-	write(lower, "parent.desc", R"({"__type":"material_desc","__version":2,"defines":["A_ONE","B_TWO"]})");
-	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":2,"__parent":"res://parent.desc"})"));
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"defines":["A_ONE","B_TWO"]})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})"));
 	edt::material_window_model model(data, services);
 
 	// B_TWO off and on: the list it would write is the parent's.
@@ -353,8 +392,8 @@ BOOST_AUTO_TEST_CASE(InheritedDefines_OffThenOn_InAnyOrder_LeaveNoOwnField)
 
 BOOST_AUTO_TEST_CASE(ResetToInherited_DropsTheOwnDefines_InOneRecord)
 {
-	write(lower, "parent.desc", R"({"__type":"material_desc","__version":2,"defines":["USE_SPECULAR_MAP"]})");
-	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":2,"__parent":"res://parent.desc"})"));
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"defines":["USE_SPECULAR_MAP"]})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})"));
 	edt::material_window_model model(data, services);
 	BOOST_TEST(!model.can_reset_to_inherited());
 	BOOST_TEST(!model.reset_to_inherited());
@@ -376,7 +415,7 @@ BOOST_AUTO_TEST_CASE(ResetToInherited_DropsTheOwnDefines_InOneRecord)
 
 BOOST_AUTO_TEST_CASE(ADefineWithAValue_OffThenOn_GetsItsValueBack)
 {
-	edt::data_document& data = open(put("plain.desc", R"({"__type":"material_desc","__version":2,"defines":["MAX_LIGHT_COUNT 4"]})"));
+	edt::data_document& data = open(put("plain.desc", R"({"__type":"material_desc","__version":3,"defines":["MAX_LIGHT_COUNT 4"]})"));
 	edt::material_window_model model(data, services);
 	BOOST_TEST((row_of(model.rows(), "MAX_LIGHT_COUNT")->state == edt::define_state::own_on));
 
@@ -468,9 +507,9 @@ BOOST_AUTO_TEST_CASE(ADefineOnAndOffAgain_SavesTheFileByteForByte)
 {
 	put("textures/spec.png", "not really a png");
 	const auto canonical = [this](std::string_view text) { return text_of(descs->serialize_to_bytes(json::parse(text))); };
-	const std::string known = canonical(R"({"__type":"material_desc","__version":2,"__guid":"5d3c1a0e-8f7b-4c2d-9e61-0a4b3c2d1e0f",)"
+	const std::string known = canonical(R"({"__type":"material_desc","__version":3,"__guid":"5d3c1a0e-8f7b-4c2d-9e61-0a4b3c2d1e0f",)"
 		R"("samplers":[null,"res://textures/spec.png"],"queue":"opaque"})");
-	const std::string unknown = canonical(R"({"__type":"material_desc","__version":2,"__guid":"5d3c1a0e-8f7b-4c2d-9e61-0a4b3c2d1e0f",)"
+	const std::string unknown = canonical(R"({"__type":"material_desc","__version":3,"__guid":"5d3c1a0e-8f7b-4c2d-9e61-0a4b3c2d1e0f",)"
 		R"("samplers":[null,"res://textures/spec.png"],"queue":"opaque","not_a_field":{"kept":true}})");
 
 	for (const std::string& original : { known, unknown }) {
@@ -498,7 +537,7 @@ BOOST_AUTO_TEST_CASE(ADefineOnAndOffAgain_SavesTheFileByteForByte)
 namespace {
 
 constexpr const char* k_defined_shader = R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/m.vert","fragment":"res://shaders/m.frag","defines":["SHADER_LEVEL 1"]})";
-constexpr const char* k_fog_material = R"({"__type":"material_desc","__version":2,"shader":"res://shaders/m.shader.desc","defines":["USE_FOG"]})";
+constexpr const char* k_fog_material = R"({"__type":"material_desc","__version":3,"shader":"res://shaders/m.shader.desc","defines":["USE_FOG"]})";
 
 rnd::shader_problem problem_at(std::string_view file, int line, std::string_view program, std::string_view code = "shader/compile")
 {
@@ -604,7 +643,7 @@ BOOST_AUTO_TEST_CASE(CompileRows_ASharedIncludesRowOfAnotherShadersProgram_IsOth
 	put("shaders/b.frag", "#version 450\n#include \"lib/lights.glsl\"\n");
 	put("shaders/a.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag"})");
 	put("shaders/b.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/b.vert","fragment":"res://shaders/b.frag"})");
-	edt::data_document& data = open(put("a.desc", R"({"__type":"material_desc","__version":2,"shader":"res://shaders/a.shader.desc"})"));
+	edt::data_document& data = open(put("a.desc", R"({"__type":"material_desc","__version":3,"shader":"res://shaders/a.shader.desc"})"));
 	edt::material_window_model model(data, services);
 	model.scan();
 
@@ -671,7 +710,7 @@ BOOST_AUTO_TEST_CASE(PreCheck_WarnsOfBadEntries_AndOfNamesTheEngineOrTheShaderDe
 		"#if !defined(PAREN_GUARDED)\n#define PAREN_GUARDED 2\n#endif\n#if !defined BARE_GUARDED\n#define BARE_GUARDED 3\n#endif\n");
 	put("shaders/m.shader.desc", k_defined_shader);
 	edt::data_document& data = open(put("lit.desc",
-		R"({"__type":"material_desc","__version":2,"shader":"res://shaders/m.shader.desc","defines":)"
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/m.shader.desc","defines":)"
 		R"(["BAD-NAME","LEVEL 1 2","MAX_LIGHT_COUNT 4","SNK_FRAGMENT_SHADER","SHADER_LEVEL 2","SOURCE_MACRO","FINE 3",)"
 		R"("EQUALS=1","SPLIT 1\n#error","GUARDED 4","PAREN_GUARDED","BARE_GUARDED 5"]})"));
 	edt::material_window_model model(data, services);
@@ -754,7 +793,7 @@ BOOST_AUTO_TEST_CASE(ASkyMaterial_GetsTheLastFrameNote)
 	put("shaders/sky.vert", "#version 450\n");
 	put("shaders/sky.frag", "#version 450\n");
 	put("shaders/sky.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/sky.vert","fragment":"res://shaders/sky.frag"})");
-	edt::data_document& data = open(put("sky.desc", R"({"__type":"material_desc","__version":2,"shader":"res://shaders/sky.shader.desc"})"));
+	edt::data_document& data = open(put("sky.desc", R"({"__type":"material_desc","__version":3,"shader":"res://shaders/sky.shader.desc"})"));
 	edt::material_window_model model(data, services);
 	model.scan();
 	const edt::compile_errors errors = model.compile_rows({ problem_at("res://shaders/sky.frag", 2, "sky.vert + sky.frag") }, res::tag{});

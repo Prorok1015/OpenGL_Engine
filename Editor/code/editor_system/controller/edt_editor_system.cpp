@@ -19,6 +19,9 @@
 #include <map>
 #include <chrono>
 #include <snk/editor/edt_editor_context.h>
+#include <snk/editor/edt_search_sources.h>
+#include "edt_asset_search.h"
+#include "edt_scene_search.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/text_escape.h>
@@ -41,6 +44,7 @@
 #include "edt_console_panel.h"
 #include "edt_panels_component.h"
 #include "edt_shape_parameters_component.h"
+#include "edt_timeline_preview_component.h"
 #include "edt_problems_component.h"
 #include "edt_project_links.h"
 #include "edt_problems_panel.h"
@@ -93,6 +97,10 @@
 #include "edt_agent_component.h"
 #include "edt_agent_ui_component.h"
 #include "../settings/edt_theme_settings_component.h"
+#include "../search/edt_reveal_highlight.h"
+#include <snk/gui/gui_theme.h>
+#include "../search/edt_search_commands.h"
+#include "../search/edt_search_popup.h"
 #include "../settings/edt_editor_settings_panel.h"
 #include "../autosave/edt_autosave_component.h"
 #include "../autosave/edt_autosave_settings.h"
@@ -281,6 +289,15 @@ edt::editor_system::~editor_system()
 	}
 }
 
+std::string edt::editor_system::show_search_offer(const search_offers::offer& offer)
+{
+	const std::optional<search_hit> hit = m_context->search().find(offer.source, offer.id);
+	if (!hit) return "It is gone: ask the agent to search again.";
+	if (result_title(hit->result) != offer.title || result_path(hit->result) != offer.path) return "The object changed since the agent found it.";
+	const bool shown = go_to_result(*hit, go_to_ports{ .run_command = {}, .focus_window = [this](const std::string& title) { m_search_popup->focus_window(title); } });
+	return shown ? std::string{} : std::string("The editor could not go there.");
+}
+
 void edt::editor_system::init(ds::app_data_storage& data)
 {
 	m_rnd.get_texture_manager().generate(res::tag(res::tag::memory, "__black"), {1,1}, rnd::driver::texture_header::TYPE::RGB8, {0, 0, 0});
@@ -465,6 +482,15 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		*m_panels->hierarchy(), *m_panels->inspector(),
 		[this](ecs::entity ent) { m_panels->viewport()->set_selected_entity(ent); });
 	m_panels->viewport()->set_selected_resolver([this] { return m_context->selection().entity(); });
+	m_registrations.push_back(edt::add_schema_field_search_source(m_context->search(), [this] { return m_services.descs(); }));
+	m_registrations.push_back(edt::add_scene_search_source(m_context->search(), scene_search_ports{
+		.generation = [this] { return m_state.generation(); },
+		.visit = [this](const std::function<void(const scene_search_node&)>& visit) { visit_scene_nodes(m_state, visit); },
+		.unavailable = [this] { return m_play && m_play->active() ? std::string{ "scene search is off during Play" } : std::string{}; },
+		.reveal = [this](const scene_search_node& node) {
+			const std::string* world = m_state.active_world_name();
+			return world && *world == node.world && m_panels->hierarchy()->select_path(node.path, {});
+		} }));
 
 	// Prefab editor (EPIC-25, #1004): after wire_selection, whose Inspector hand-over its selection listener follows.
 	m_prefab = std::make_unique<prefab_editor_component>(prefab_editor_component::ports{
@@ -534,6 +560,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_shape_parameters = std::make_unique<shape_parameters_component>(shape_parameters_component::ports{
 		*m_context, m_services, m_state, m_res, *m_panels->inspector(), [this] { return m_asset_open->desc_layout(); },
 		[this] { return m_prefab->shown_prefab(); } });
+	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
+		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.
 	if (image_importer* images = m_import->image_import()) {
@@ -761,6 +789,12 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		};
 		m_asset_component = std::make_unique<asset_component>(std::move(asset_ports));
 		m_asset_component->install(m_registrations);
+		m_registrations.push_back(edt::add_asset_search_source(m_context->search(), m_asset_component->database(),
+			[this](const res::tag& tag) {
+				if (!m_asset_component->database().find(tag)) return false;
+				m_context->panels().set_open("asset_browser", true);
+				return m_panels->asset_browser()->reveal(tag);
+			}));
 		m_desc_binary_cache = std::make_shared<res::file_desc_binary_hash_cache>(project.root);
 		m_res.set_desc_binary_hash_cache(m_desc_binary_cache);
 		m_desc_binary_cache_written = std::chrono::steady_clock::now();
@@ -815,7 +849,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_agent = std::make_unique<agent_component>(std::move(agent_ports));
 		m_agent->install(m_registrations);
 		m_agent_ui = std::make_unique<agent_ui_component>(agent_ui_component::ports{ .context = *m_context, .layer = *editor_layer,
-			.commands = data.require<cmd::command_registry>(), .agent = *m_agent, .headless = headless });
+			.commands = data.require<cmd::command_registry>(), .agent = *m_agent, .headless = headless,
+			.offers = &m_search_offers, .show_offer = [this](const search_offers::offer& offer) { return show_search_offer(offer); } });
 		m_agent_ui->install(m_registrations);
 	}
 	// After register_data_protocol: the person's choice and presets are in edt://.
@@ -823,6 +858,29 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.layer = *editor_layer, .resources = m_res, .descs = desc_system,
 		.themes = data.has_value<::gui::theme_service>() ? &data.require<::gui::theme_service>() : nullptr });
 	m_theme_settings->install(m_registrations);
+	m_reveal_highlight = std::make_unique<reveal_highlight>();
+	m_theme_settings->settings_panel().set_highlight(m_reveal_highlight.get());
+	m_search_popup = std::make_unique<search_popup>(search_popup::ports{ .index = m_context->search(),
+		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
+		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
+	register_search_commands(m_context->actions().commands(), search_command_ports{ .index = m_context->search(),
+		.log_filter = agent_filter,
+		.lock_reason = [this] {
+			if (m_play && m_play->active()) return std::string{ "Play is running: stop it to bring a window forward" };
+			if (m_context->dialogs().pending() > 0) return std::string{ "a question of the editor waits for the person" };
+			return std::string{};
+		},
+		.go_to = go_to_ports{ .run_command = {}, .focus_window = [this](const std::string& title) { m_search_popup->focus_window(title); } },
+		.offers = &m_search_offers }, m_registrations);
+	editor_layer->register_implicit("edt/search_popup", [this] {
+		m_search_popup->draw();
+		return true;
+	});
+	m_search_offers_closed = m_context->events().agent_session_closed.subscribe([this](const std::string& session) { m_search_offers.drop_session(session); });
+	m_registrations.push_back(m_context->actions().add({ .id = "search.open", .label = "Search...", .menu_path = "Edit",
+		.shortcut = "Ctrl+K", .yields_to_text_input = true,
+		.execute = no_args([this] { m_search_popup->open(); }),
+		.expose_as_tool = false, .category = cmd::agent_category::not_for_agents }));
 
 	// #1186: the dirty documents into the project's cache://autosave/; the settings are a section of Editor Settings.
 	m_autosave = std::make_unique<autosave_component>(autosave_component::ports{ .documents = m_context->documents(),
@@ -1084,6 +1142,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_asset_open) m_asset_open->data_documents().follow_focus();
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_timelines();
+		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
+		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
 		const auto& actions = data.require<gs::input_actions>();
 		m_problems->follow_input_actions(actions);

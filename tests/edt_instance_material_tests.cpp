@@ -58,15 +58,27 @@ std::string read_file(const std::filesystem::path& path)
 	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
 }
 
-struct instance_fixture : test_util::scene_env
+// A base class listed before scene_env, so the file goes after the resource system that read it.
+struct instance_files
+{
+	instance_files()
+	{
+		std::filesystem::create_directories(base_folder());
+		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	}
+
+	~instance_files() { std::filesystem::remove_all(base_folder()); }
+
+	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
+};
+
+struct instance_fixture : instance_files, test_util::scene_env
 {
 	instance_fixture()
 	{
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
 		services.base_assembler = assembler.get();
-		std::filesystem::create_directories(base_folder());
-		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
 		put("model.prefab.desc", MODEL);
 		auto loaded = load<scn::world_desc>(put("w0.desc", WORLD));
 		BOOST_REQUIRE(loaded);
@@ -92,9 +104,10 @@ struct instance_fixture : test_util::scene_env
 		pump();
 	}
 
-	~instance_fixture() { std::filesystem::remove_all(base_folder()); }
-
-	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
+	~instance_fixture()
+	{
+		deep.clear();
+	}
 
 	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
 

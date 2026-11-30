@@ -167,14 +167,12 @@ void edt::data_document_panel::on_render()
 				m_state_generation = m_document.generation();
 			}
 			schema_ui::context context{ descs->schemas(),
-				[](const std::string& label, boost::json::value& value) {
-					ImGui::TextDisabled("%s: %s", label.c_str(), boost::json::serialize(value).c_str());
-					return false;
-				},
+				[this](const std::string& label, boost::json::value& value) { return draw_custom_field(label, value); },
 				{} };
 			context.map_state = &m_map_state;
 			context.assets = m_asset_source ? m_asset_source() : nullptr;
 			context.colors = &colors();
+			context.named_hint = [this](std::string_view name) { return value_hint(name); };
 			m_document.edit_marked([&](boost::json::value& shown, const schema_ui::field_origin& origin) {
 				context.origin = &origin;
 				return schema_ui::draw_fields(*schema, shown, context);
@@ -188,4 +186,10 @@ void edt::data_document_panel::on_render()
 	if (!ImGui::IsAnyItemActive()) {
 		m_document.commit_pending();
 	}
+}
+
+bool edt::data_document_panel::draw_custom_field(const std::string& label, boost::json::value& value)
+{
+	ImGui::TextDisabled("%s: %s", label.c_str(), boost::json::serialize(value).c_str());
+	return false;
 }

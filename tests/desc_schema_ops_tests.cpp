@@ -1608,6 +1608,30 @@ BOOST_AUTO_TEST_CASE(DiffOfAnOptionalThatWasClearedIsANull)
 	BOOST_TEST(desc::diff(schema, json::parse("{}"), json::parse("{}")).empty());
 }
 
+// #1461: a keyed custom field (material_desc's "uniforms") is diffed by name: an edit of one value is one change at its
+// pointer, an integer and the double of it are one value, a removed name is a null, and a base without the field gives
+// changes by name too.
+BOOST_AUTO_TEST_CASE(DiffOfAKeyedCustomFieldIsByName)
+{
+	const desc::type_schema schema = desc::parse_type_schema(parse(R"({ "name": "ops.named", "kind": "component", "fields": [
+		{ "name": "uniforms", "key": "/uniforms", "kind": "custom", "keyed": true } ] })"));
+	BOOST_REQUIRE(schema.fields.front().keyed);
+
+	const json::value base = json::parse(R"({ "uniforms": { "albedo": [1, 1, 1, 1], "shininess": 8, "gone": 1 } })");
+	const auto changes = desc::diff(schema, base, json::parse(R"({ "uniforms": { "albedo": [1, 0, 0, 1], "shininess": 8.0 } })"));
+	BOOST_REQUIRE_EQUAL(changes.size(), 2u);
+	BOOST_TEST(changes[0].pointer == "/uniforms/albedo");
+	BOOST_TEST(changes[0].value.as_array().at(1).to_number<double>() == 0.0);
+	BOOST_TEST(changes[1].pointer == "/uniforms/gone");
+	BOOST_TEST(changes[1].value.is_null());
+
+	BOOST_TEST(desc::diff(schema, base, json::parse(R"({ "uniforms": { "albedo": [1.0, 1.0, 1.0, 1.0], "shininess": 8.0, "gone": 1 } })")).empty());
+
+	const auto from_none = desc::diff(schema, json::parse("{}"), json::parse(R"({ "uniforms": { "albedo": [1, 0, 0, 1] } })"));
+	BOOST_REQUIRE_EQUAL(from_none.size(), 1u);
+	BOOST_TEST(from_none[0].pointer == "/uniforms/albedo");
+}
+
 BOOST_AUTO_TEST_CASE(AnOverrideOnAMapKeyIsCheckedAgainstTheElement)
 {
 	const auto schema = desc::schema_generator<ops_test::keyed>::make("ops.keyed", 1, desc::schema_kind::component);

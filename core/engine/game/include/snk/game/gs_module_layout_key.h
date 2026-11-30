@@ -90,7 +90,10 @@
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_timeline_player_desc.h>
+#include <snk/scene/scn_tween.h>
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_system.h>
 
@@ -205,8 +208,8 @@ namespace gs
 			// A module may make or copy a shader_desc: its constructors are implicit and inline, and pin_resource<T> allocates it
 			// in the caller (#1203). stages_for returns the stages by value.
 			rnd::shader_desc, rnd::shader_stage_sources,
-			// The element of shader_desc::parameters (#1461).
-			rnd::shader_parameter,
+			// The element of shader_desc::parameters and of material_desc::uniforms (#1461).
+			rnd::shader_parameter, rnd::material_uniform,
 			// The engine's other public descs (#1449): copy_to_same copies them inline, schema_desc's schema_generator builds a
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.
@@ -214,7 +217,7 @@ namespace gs
 			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
-			scn::timeline_desc, desc::dynamic_desc, gui::theme_desc,
+			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
@@ -231,6 +234,15 @@ namespace gs
 			// The player's exports (#1472 PR 3a) take and return them by value or by reference.
 			scn::timeline_services, scn::timeline_crossing, scn::timeline_crossings, scn::timeline_frame,
 			scn::timeline_frame_output, scn::timeline_player_problem,
+			// A tween's value, id and ease are passed by value to and from scn::tween (#1472 PR 3b).
+			scn::tween_value, scn::tween_id, scn::tween_ease,
+			// material_param_of returns it by value; a draw's own material parameters and the ObjectData block they reach
+			// the shaders in (#1473). A module's render pass walks a packet's draws by value: the packet, its draws and the
+			// element types of its lists are frozen by size. render_system::material_params hands out its state by reference.
+			scn::material_param_slot, rnd::object_params, rnd::object_data, rnd::material_params_state,
+			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
+			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t,
+			rnd::bone_palette_t,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):

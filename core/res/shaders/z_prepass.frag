@@ -29,7 +29,7 @@ void main()
         discard;
     }
 #elif defined(ALPHA_TEST)
-    if (result.a < alpha_cutoff) {
+    if (result.a < matAlphaCutoff()) {
         discard;
     }
 #endif

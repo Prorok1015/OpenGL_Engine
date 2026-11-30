@@ -1,6 +1,6 @@
 {
     "__type" : "material_desc",
-    "__version" : 2,
+    "__version" : 3,
     "__parent" : "res://base_material.desc",
     "shader" : {
         "guid" : "ecb283a7-19cf-40bd-a394-675b63d0b67c",

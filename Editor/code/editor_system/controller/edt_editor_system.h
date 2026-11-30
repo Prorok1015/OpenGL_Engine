@@ -32,6 +32,7 @@
 #include <snk/scene/level/scn_start_level.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
+#include "../search/edt_search_offers.h"
 #include <vector>
 
 // Forward declarations — full types only needed in .cpp
@@ -56,6 +57,8 @@ namespace edt {
 	class agent_component;
 	class agent_ui_component;
 	class theme_settings_component;
+	class reveal_highlight;
+	class search_popup;
 	class autosave_component;
 	class autosave_recovery;
 	class file_menu_component;
@@ -87,6 +90,7 @@ namespace edt {
 	class modeller_component;
 	class shader_editor_component;
 	class shape_parameters_component;
+	class timeline_preview_component;
 	class play_session;
 	class editor_mode_controller;
 	class level_disk_banner;
@@ -223,6 +227,8 @@ namespace edt {
 		std::unique_ptr<asset_open_component> m_asset_open;
 		// Hangs on the Inspector: declared after m_asset_open (its layout) so it goes first.
 		std::unique_ptr<shape_parameters_component> m_shape_parameters;
+		// The Inspector's "Preview" toggle of a timeline player (#1539); hangs on the Inspector as the shape section does.
+		std::unique_ptr<timeline_preview_component> m_timeline_preview;
 
 		std::optional<std::string> migration_blocker() const;
 		// What refuses a write into the project: a migration that runs, else one that stopped half way and is not rolled back.
@@ -278,13 +284,20 @@ namespace edt {
 		// Play stopped: the level controller looks at a level file flagged meanwhile (#1188).
 		connection m_play_stopped;
 		// Panels and menus in the editor_context registries; removed first, before the panels they point at.
+		std::string show_search_offer(const search_offers::offer& offer);
 		std::vector<registration> m_registrations;
 
+		// What the agents' search.query found, offered to the person as Show rows (#1512); read by m_agent_ui, so it is declared before it.
+		search_offers m_search_offers;
+		connection m_search_offers_closed;
 		// What an agent can reach (the MCP server, the policy, the log filter, editor.quit). Declared before the agents window
 		// (m_agent_ui) below, which reads its access: that goes first, then this one (shutdown() already ran at the top of ~editor_system).
 		std::unique_ptr<agent_component> m_agent;
 		// The agents window, its status slot and notice (#449): reads the access of m_agent, so it is destroyed first.
 		std::unique_ptr<agent_ui_component> m_agent_ui;
+		// The search field (#1511) and the frame it puts round the field it went to; before m_theme_settings, whose window draws the frame.
+		std::unique_ptr<reveal_highlight> m_reveal_highlight;
+		std::unique_ptr<search_popup> m_search_popup;
 		// The editor's theme and the Editor Settings window (#1109).
 		std::unique_ptr<theme_settings_component> m_theme_settings;
 		// Autosave (#1186): reads the documents, the level controller and the job service; destroyed before them (its files

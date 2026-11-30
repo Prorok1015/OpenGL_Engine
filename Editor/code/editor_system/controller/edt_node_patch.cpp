@@ -3,6 +3,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
@@ -277,6 +278,8 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 		targets.push_back({ entity, &node, &edit });
 	}
 
+	end_timeline_previews(reg);
+
 	try {
 		for (const auto& patch : materials) {
 			if (patch.composed_from_records) {
@@ -316,4 +319,19 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 		return false;
 	}
 	return true;
+}
+
+void edt::end_timeline_previews(entt::registry& reg)
+{
+	std::vector<entt::entity> previewing;
+	for (auto [entity, player] : reg.view<scn::timeline_player>().each()) {
+		if (player.preview) previewing.push_back(entity);
+	}
+	// A player whose binding is let go is released by the world at once (its replace signal), else on its next frame.
+	for (const entt::entity entity : previewing) {
+		reg.patch<scn::timeline_player>(entity, [](scn::timeline_player& player) {
+			player.preview = false;
+			player.runtime.reset();
+		});
+	}
 }

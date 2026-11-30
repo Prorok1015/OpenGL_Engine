@@ -11,6 +11,7 @@
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_animated_node_desc.h>
+#include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/gui/gui_ui_font.h>
 #include <imgui.h>
@@ -30,6 +31,7 @@ namespace
 		if (type == scn::skybox_desc::__type) return gui::icon::skybox;
 		if (type == scn::bone_desc::__type) return gui::icon::bone;
 		if (type == scn::animated_node_desc::__type) return gui::icon::animation;
+		if (type == scn::timeline_player_desc::__type) return gui::icon::animation;
 		return nullptr;
 	}
 
@@ -316,10 +318,14 @@ namespace edt
 					}
 				}
 
-				if (m_component_section && !m_readonly && !effective_type.empty()) {
+				if (!m_component_sections.empty() && !m_readonly && !effective_type.empty()) {
 					// One set of inputs per node: the fields of a section must not move to another node's when the selection changes.
 					ImGui::PushID(static_cast<int>(node.node_id & 0x7fffffffu));
-					m_component_section(effective_type, comp, colors());
+					for (const auto& [id, section] : m_component_sections) {
+						ImGui::PushID(id);
+						section(effective_type, comp, colors());
+						ImGui::PopID();
+					}
 					ImGui::PopID();
 				}
 				ImGui::PopID();
@@ -609,6 +615,18 @@ namespace edt
 		} else if (val.is_null()) {
 			ImGui::TextDisabled("%s: null", key.c_str());
 		}
+	}
+
+	int inspector_panel::add_component_section(component_section section)
+	{
+		const int id = m_next_section++;
+		m_component_sections.emplace_back(id, std::move(section));
+		return id;
+	}
+
+	void inspector_panel::remove_component_section(int id)
+	{
+		std::erase_if(m_component_sections, [id](const auto& entry) { return entry.first == id; });
 	}
 
 	void inspector_panel::draw_add_component_popup()
