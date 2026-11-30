@@ -26,6 +26,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace json = boost::json;
+using prefab_node = scn::prefab_desc::prefab_node;
 
 constexpr std::uint64_t CARD_ID = 0xc5;
 constexpr std::uint64_t MESH_ID = 0xe1;
@@ -210,6 +211,27 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_UnderAPrefab_WritesTheFile_ThenTheRecordGoesAsO
 	BOOST_TEST(!why.has_value(), why.value_or(""));
 	BOOST_TEST(queue_of_file("cards/a.mat.desc") == "transparent");
 	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheViewCache_OverAPrefab_ListsTheNestedInstancesChildren_AndFollowsTheDocumentsEdits)
+{
+	edt::override_edit::view_cache cache(services, edt::override_edit::prefab_view_source(*document));
+	const prefab_node& card = document->working()->get_root().children[0];
+
+	const auto first = cache.children(card, {});
+	BOOST_REQUIRE(first);
+	BOOST_REQUIRE(first->size() == 1u);
+	BOOST_TEST((*first)[0].node.node_id == MESH_ID);
+	BOOST_TEST(cache.children(card, {}).get() == first.get());
+
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children[0].name = "Renamed";
+		return true;
+	}, "Rename the card"));
+
+	const auto after = cache.children(document->working()->get_root().children[0], {});
+	BOOST_TEST(after.get() != first.get());
+	BOOST_TEST(cache.base(document->working()->get_root().children[0], std::span<const std::uint64_t>(&MESH_ID, 1))->has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
