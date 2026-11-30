@@ -1,0 +1,64 @@
+#pragma once
+#include "edt_data_document.h"
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <snk/model_codec/res_tag.h>
+#include <snk/resource/res_diagnostics.h>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The material an instance gives a node of its prefab (EPIC-82 c, #1403): one `set /material` record of the instance node, shown as a
+// data document in the embedded value mode (edt_data_document.h). No ImGui; the window and the Inspector's entry come from the host.
+
+namespace edt
+{
+	struct editor_services;
+	class scene_document;
+
+	// Where the record lives: the world (by name: the window keeps writing into the world it was opened for when another one is active
+	// later), the instance node (ids from the world's root), the mesh node below it (ids inside the prefab) and the key of its mesh_node_desc
+	// component.
+	struct instance_material_site
+	{
+		std::string world;
+		std::vector<std::uint64_t> instance;
+		std::vector<std::uint64_t> target;
+		std::string component;
+	};
+
+	// `world:<name>/node:<instance ids>[/<target ids>]/<component>/material`, ids in hex joined by `.`, a `/` or `%` of a name written as `%2F`
+	// or `%25`: one link per record of one parent.
+	std::string instance_material_anchor(const instance_material_site& site);
+
+	struct instance_material_value
+	{
+		data_document::embedded_value value;
+		std::string error;
+	};
+
+	// What the window opens: the record's value, or a new one over the prefab's own material (`__parent` = its tag). The sink writes the
+	// canonical value into the node's records of the world `site` names as one history step (`scene.commit`: the live material is patched when
+	// the world is the active one and the edit allows it, else the world is rebuilt), and refuses when Play runs, when the node or the world is
+	// gone, or when the record is not what it was when the window read it (changed in another window, undone): the owner's `reread` reads it
+	// again, which `data_document::reload()` and a clean link following the level do. `scene` and `services` must outlive the document.
+	// The ids from the root of the active world down to the node `id` (the instance node of a site); empty when it is not in it.
+	std::vector<std::uint64_t> instance_path_of(const scene_document& scene, std::uint64_t id);
+
+	// `distinct_limit` (null or 0: none): how many different embedded materials the records of all the worlds of the level may hold; a save that
+	// would make one more is refused with the number (every different value is a material the renderer builds and caches, EPIC-82 12). Asked at
+	// every save, so a changed setting is taken. A save that replaces the only user of its old value does not count it twice.
+	instance_material_value instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
+		std::function<std::size_t()> distinct_limit = {});
+
+	// Why a save of `window` (the value of a record of the level) cannot write now, in the order a person meets them: Play, then a `__parent` the
+	// window cannot read; nullopt when it can. Whether the record is still the one the window read is the sink's own refusal at save time. The
+	// level file having changed on disk is not one: the save writes the level's working copy, the file is the level's own save to ask about.
+	std::optional<std::string> instance_write_blocker(const scene_document& scene, const data_document& window);
+
+	// The Problems row (source `desc`) of an `instance` window: one error naming its `__parent` when the window cannot read it, none when it
+	// can; `level` is the file the row leads to (the record lives in the level). Dropping the scope is the publisher's answer to no rows.
+	std::vector<res::diagnostic> instance_chain_rows(const data_document& window, const res::tag& level);
+}

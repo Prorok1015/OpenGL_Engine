@@ -57,6 +57,8 @@ struct scn::timeline_player_runtime
 		std::uint64_t started = 0;
 		// It wrote its last value: it goes on the next frame, once the transform phase built that pose.
 		bool done = false;
+		// What its binding warns about (fingerprint_of; 0: nothing), shown in Problems while it lives (#1537).
+		std::size_t errors_fingerprint = 0;
 	};
 
 	res::tag loaded_clip{};
@@ -127,9 +129,13 @@ struct scn::timeline_player_runtime
 	timeline_player_runtime() = default;
 	timeline_player_runtime(const timeline_player_runtime&) = delete;
 	timeline_player_runtime& operator=(const timeline_player_runtime&) = delete;
+	// The counter is the layer's: a world goes before its layer (context_manager::destroy_layer erases the layer's sets
+	// first and asserts none outlives it, ~context_manager clears the sets before the layers), so it is still there.
 	~timeline_player_runtime()
 	{
-		if ((!load_error.empty() || errors_seen > 0 || transition_error) && problems_generation) {
+		const bool tween_warns = std::ranges::any_of(tweens,
+			[](const tween_state& tween) { return tween.errors_fingerprint != 0; });
+		if ((!load_error.empty() || errors_seen > 0 || transition_error || tween_warns) && problems_generation) {
 			++*problems_generation;
 		}
 	}
@@ -277,7 +283,11 @@ namespace
 		std::size_t index)
 	{
 		const std::shared_ptr<scn::bound_timeline> bound = std::move(runtime.tweens[index].bound);
+		const bool warned = runtime.tweens[index].errors_fingerprint != 0;
 		runtime.tweens.erase(runtime.tweens.begin() + static_cast<std::ptrdiff_t>(index));
+		if (warned) {
+			problems_changed(runtime);
+		}
 		if (!bound) {
 			return;
 		}
@@ -361,6 +371,7 @@ namespace
 			mix(error.track);
 			mix(std::hash<std::string>{}(error.pointer));
 			mix(std::hash<std::string>{}(error.reason));
+			mix(error.warning ? 1 : 0);
 		}
 		return seed;
 	}
@@ -676,6 +687,12 @@ namespace
 			const double duration = tween.timeline->tracks.front().times.back();
 			tween.time = std::min(tween.time + static_cast<double>(dt), duration);
 			scn::apply_timeline(*tween.bound, tween_context(reg, world, entity, tween.timeline), static_cast<float>(tween.time));
+			// A material track warns or stops warning as the object's material changes (check_material).
+			const std::size_t fingerprint = fingerprint_of(scn::bind_errors(*tween.bound));
+			if (fingerprint != tween.errors_fingerprint) {
+				tween.errors_fingerprint = fingerprint;
+				problems_changed(runtime);
+			}
 			tween.done = tween.time >= duration;
 			++i;
 		}
@@ -1061,7 +1078,17 @@ std::vector<scn::timeline_player_problem> scn::timeline_player_problems(const en
 		}
 		if (runtime.bound) {
 			for (const timeline_bind_error& error : bind_errors(*runtime.bound)) {
-				out.push_back({ entity, player.clip, error.pointer, error.reason });
+				out.push_back({ entity, player.clip, error.pointer, error.reason, error.warning });
+			}
+		}
+		// No file: the row names the field the tween was given, its one track's pointer means nothing to a person.
+		for (const timeline_player_runtime::tween_state& tween : runtime.tweens) {
+			if (!tween.bound) {
+				continue;
+			}
+			for (const timeline_bind_error& error : bind_errors(*tween.bound)) {
+				out.push_back({ entity, {}, tween.path, std::format("tween of '{}': {}", tween.component, error.reason),
+					error.warning });
 			}
 		}
 	}
@@ -1163,8 +1190,9 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 
 	const timeline_bind_context ctx = tween_context(reg, *world, entity, timeline);
 	auto bound = bind_timeline(ctx);
-	if (const auto errors = bind_errors(*bound); !errors.empty()) {
-		return refuse(error, std::format("'{}' of '{}': {}", path, component, errors.front().reason));
+	const auto errors = bind_errors(*bound);
+	if (const auto refused = std::ranges::find_if(errors, [](const timeline_bind_error& one) { return !one.warning; }); refused != errors.end()) {
+		return refuse(error, std::format("'{}' of '{}': {}", path, component, refused->reason));
 	}
 	std::array<float, 4> now{};
 	const std::size_t stride = stride_of(timeline->tracks.front().type);
@@ -1184,9 +1212,14 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 
 	timeline_player& player = reg.get_or_emplace<timeline_player>(entity);
 	timeline_player_runtime& runtime = runtime_of(player);
+	runtime.problems_generation = world->services.problems_generation;
+	// A binding that bound refuses nothing (above): what it reports are warnings, shown in Problems while it lives.
+	const std::size_t warnings = fingerprint_of(errors);
+	bool problems_moved = warnings != 0;
 	if (const auto same = std::ranges::find_if(runtime.tweens, [&](const timeline_player_runtime::tween_state& other) {
 			return other.component == component && other.path == path;
 		}); same != runtime.tweens.end()) {
+		problems_moved = problems_moved || same->errors_fingerprint != 0;
 		// Its node is written by the new tween from the next frame: nothing comes off it.
 		runtime.tweens.erase(same);
 	}
@@ -1197,7 +1230,11 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 	state.timeline = std::move(timeline);
 	state.bound = std::move(bound);
 	state.started = ++runtime.starts;
+	state.errors_fingerprint = warnings;
 	runtime.tweens.push_back(std::move(state));
+	if (problems_moved) {
+		problems_changed(runtime);
+	}
 	world->bound[entity] = player.runtime;
 	return tween_id{ runtime.tweens.back().id };
 }

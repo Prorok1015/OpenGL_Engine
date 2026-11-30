@@ -1,3 +1,4 @@
+#include "edt_instance_material.h"
 #include "edt_editor_system.h"
 #include "edt_agent_log_filter.h"
 #include "edt_level_load_component.h"
@@ -45,6 +46,7 @@
 #include "edt_console_panel.h"
 #include "edt_panels_component.h"
 #include "edt_shape_parameters_component.h"
+#include "edt_timeline_preview_component.h"
 #include "edt_problems_component.h"
 #include "edt_project_links.h"
 #include "edt_problems_panel.h"
@@ -541,7 +543,17 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return error;
 		},
 		.instances_in_level = [this](const res::tag& tag) { return override_edit::count_instances(m_state.world_descs, tag); },
-		.can_apply = [this] { return !m_prefab->owns_inspector(); } });
+		.can_apply = [this] { return !m_prefab->owns_inspector(); },
+		.open_material = [this](std::uint64_t owner, const std::vector<std::uint64_t>& target, const std::string& key) {
+			instance_material_site site;
+			site.instance = instance_path_of(m_state, owner);
+			if (site.instance.empty()) return std::string{ "the instance node is not in the active world" };
+			site.target = target;
+			site.component = key;
+			std::string why;
+			m_asset_open->open_instance_material(std::move(site), false, why);
+			return why;
+		} });
 
 	asset_open_component::ports open_ports{ .context = *m_context, .services = m_services, .layer = *editor_layer, .resources = m_res,
 		.state = m_state, .scene = m_scene_editor, .level_ctrl = m_level_ctrl, .desc_problems = m_problems->desc(),
@@ -570,6 +582,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_shape_parameters = std::make_unique<shape_parameters_component>(shape_parameters_component::ports{
 		*m_context, m_services, m_state, m_res, *m_panels->inspector(), [this] { return m_asset_open->desc_layout(); },
 		[this] { return m_prefab->shown_prefab(); } });
+	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
+		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.
 	if (image_importer* images = m_import->image_import()) {
@@ -1165,6 +1179,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_asset_open) m_asset_open->data_documents().follow_focus();
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_timelines();
+		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
+		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
 		const auto& actions = data.require<gs::input_actions>();
 		m_problems->follow_input_actions(actions);

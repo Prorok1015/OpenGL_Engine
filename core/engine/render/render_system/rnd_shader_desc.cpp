@@ -150,8 +150,9 @@ namespace
 		"calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data",
 		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "fragColor", "fragWeight", "getMaterialColor",
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
-		"MaterialParams", "Matrices", "normalTxm", "ObjectData", "PiplineStruct", "PointLight", "pointLightCount",
-		"pointLights", "projection", "PS", "specularTxm", "time", "view", "world",
+		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "Matrices", "matShininess", "normalTxm", "ObjectData",
+		"objParams", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
+		"specularTxm", "time", "view", "world",
 	};
 
 	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are

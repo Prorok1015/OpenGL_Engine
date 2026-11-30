@@ -9,6 +9,10 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/render/rnd_render_service_init.h>
+#include <snk/render/rnd_shader_desc.h>
+#include <snk/scene/scn_material_desc.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_timeline_binding.h>
@@ -190,6 +194,12 @@ namespace
 		material_fixture()
 		{
 			scn::register_engine_components(catalog);
+			engine::render::register_render_descs(*descs);
+		}
+
+		~material_fixture()
+		{
+			engine::render::unregister_render_descs(*descs);
 		}
 
 		entt::registry reg;
@@ -1007,6 +1017,224 @@ BOOST_AUTO_TEST_CASE(AWeightedTransformRotation_SlerpsFromTheMatrix)
 	BOOST_TEST(std::fabs(glm::axis(turned).z) == 1.0f, boost::test_tools::tolerance(1e-4f));
 }
 
+BOOST_AUTO_TEST_CASE(AMaterialTrack_WritesTheObjectsOwnParameter_NotItsMaterial)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f, 1.0f });
+	emissive.values = { 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.5f, 0.0f, 1.0f };
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
+	shininess.values = { 8.0f };
+	timeline->tracks = { emissive, shininess };
+	auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	scn::apply_timeline(*bound, context(), 0.5f);
+	const auto& own = reg.get<scn::material_params_override>(root);
+	BOOST_TEST(own.mask == ((1u << 1) | (1u << 2)));
+	BOOST_TEST(own.values[1].x == 0.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(own.values[1].y == 0.25f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(own.values[2].x == 8.0f);
+	// The material is the one every object of it shares: a track never touches it.
+	BOOST_TEST(!reg.get<scn::material_desc_component>(root).mlt_desc.is_valid());
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialTrack_OfAParameterNotInTheFixedList_OrOfAnotherType_IsABindError)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
+	glow.values = { 1.0f };
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::color, { 0.0f });
+	shininess.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::vec4, { 0.0f });
+	albedo.values = { 1.0f, 0.0f, 0.0f, 1.0f };
+	timeline->tracks = { glow, shininess, albedo };
+	auto bound = scn::bind_timeline(context());
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 2u);
+	BOOST_TEST(errors[0].pointer == "/tracks/0/path");
+	BOOST_TEST(errors[0].reason.find("/uniforms/glow") != std::string::npos);
+	BOOST_TEST(errors[1].pointer == "/tracks/1/type");
+	// A color parameter takes vec4 keys too.
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialTrack_OnAnObjectWithoutAMaterial_IsParked_UntilItHasOne)
+{
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::parked_tracks(*bound) == 1u);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+
+	reg.emplace<scn::material_desc_component>(root);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::parked_tracks(*bound) == 0u);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 1));
+}
+
+BOOST_AUTO_TEST_CASE(AWorldWhoseMaterialsAModulesCompilerMakes_RefusesMaterialTracks_AnotherCompilerBindsAgain)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	rnd::material_params_state compiler;
+	compiler.phong = false;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ &compiler });
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].pointer == "/tracks/0/component");
+	BOOST_TEST(errors[0].reason.find("module's material compiler") != std::string::npos);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+
+	// The engine's compiler again (render_system::set_material_compiler): the next frame binds and writes.
+	compiler.phong = true;
+	++compiler.generation;
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 1));
+}
+
+BOOST_AUTO_TEST_CASE(TwoMaterialTracksOfOneParameter_AreABindError)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track first = track_of("material", "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.0f });
+	first.values = { 0.5f };
+	scn::timeline_track second = first;
+	timeline->tracks = { first, second };
+	auto bound = scn::bind_timeline(context());
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].pointer == "/tracks/1/path");
+}
+
+BOOST_AUTO_TEST_CASE(APreviewOfASlotTheGameSet_PutsTheGamesValueBack_UnlessItChangedSince)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::material_params_override set_before;
+	set_before.mask = 1u << 1;
+	set_before.values[1] = glm::vec4{ 0.25f };
+	reg.emplace<scn::material_params_override>(root, set_before);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].x == 1.0f);
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 1));
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].x == 0.25f);
+
+	// The game wrote the slot during the preview: its value stays.
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	reg.get<scn::material_params_override>(root).values[1] = glm::vec4{ 0.5f };
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].x == 0.5f);
+}
+
+BOOST_AUTO_TEST_CASE(APreviewThatMovesToAnotherWorld_PutsTheFirstWorldsSlotBackThere)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.all_of<scn::material_params_override>(root));
+
+	entt::registry other;
+	scn::node_index::get(other);
+	const entt::entity other_root = other.create();
+	other.emplace<scn::node_id_component>(other_root, scn::node_id_component{ { 1 } });
+	other.emplace<scn::material_desc_component>(other_root);
+	scn::timeline_bind_context moved = context();
+	moved.registry = &other;
+	moved.root = other_root;
+	scn::apply_timeline(*bound, moved, 0.0f);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+	BOOST_TEST(other.all_of<scn::material_params_override>(other_root));
+	scn::restore_originals(*bound, other);
+	BOOST_TEST(!other.all_of<scn::material_params_override>(other_root));
+}
+
+BOOST_AUTO_TEST_CASE(ARebindThatDropsAMaterialTrack_TakesItsSlotOffAtOnce)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
+	shininess.values = { 4.0f };
+	timeline->tracks = { emissive, shininess };
+	auto bound = scn::bind_timeline(context());
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == ((1u << 1) | (1u << 2)));
+
+	// A reloaded clip without the emissive track.
+	timeline = std::make_shared<scn::timeline_desc>();
+	timeline->duration = 1.0f;
+	timeline->tracks = { shininess };
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 2));
+}
+
+BOOST_AUTO_TEST_CASE(ARebindThatDropsAMaterialTrack_LeavesTheSlot_WhenSomeoneWroteItSince)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+	scn::apply_timeline(*bound, context(), 0.0f);
+	// A tween, or another player, writes the slot after this one.
+	reg.get<scn::material_params_override>(root).values[1] = glm::vec4{ 0.5f };
+
+	timeline = std::make_shared<scn::timeline_desc>();
+	timeline->duration = 1.0f;
+	scn::apply_timeline(*bound, context(), 0.0f);
+	const auto& own = reg.get<scn::material_params_override>(root);
+	BOOST_TEST(own.mask == (1u << 1));
+	BOOST_TEST(own.values[1].x == 0.5f);
+}
+
+BOOST_AUTO_TEST_CASE(APreviewsMaterialParameters_GoOnRestore_WhatTheGameSetStays)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	// Set by a game (Play) before the preview: not the preview's to take off.
+	scn::material_params_override set_before;
+	set_before.mask = 1u << 0;
+	set_before.values[0] = glm::vec4{ 0.25f };
+	reg.emplace<scn::material_params_override>(root, set_before);
+
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto bound = scn::bind_timeline(context());
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == ((1u << 0) | (1u << 1)));
+
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 0));
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[0].x == 0.25f);
+
+	// An object that had none of its own gets back to none: the component goes.
+	reg.remove<scn::material_params_override>(root);
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(reg.all_of<scn::material_params_override>(root));
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(ScnTimelineBindingDescTests, material_fixture)
@@ -1070,6 +1298,312 @@ BOOST_AUTO_TEST_CASE(ARefusedReference_SwitchesTheTrackOffAtItsKey_WithoutOnUpda
 	BOOST_TEST(updates.count == 0);
 	BOOST_TEST(scn::live_tracks(*bound) == 0u);
 	BOOST_TEST(!reg.get<scn::material_desc_component>(root).mlt_desc.is_valid());
+}
+
+BOOST_AUTO_TEST_CASE(AnObjectsOwnEmissive_GoesOverItsMaterials_AndBlendsFromIt)
+{
+	// Runtime over authored: the object's own value is drawn over its material's, an instance material (#1403) too; a
+	// weighted write starts from what the material gives while the object has no value of its own.
+	put("red.mat.desc", R"({ "__type": "material_desc", "uniforms": { "emissive": [1.0, 0.0, 0.0, 1.0] } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("red.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+
+	auto timeline = std::make_shared<scn::timeline_desc>();
+	timeline->duration = 1.0f;
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 0.0f, 1.0f, 0.0f, 1.0f };
+	timeline->tracks = { emissive };
+	scn::timeline_bind_context ctx;
+	ctx.registry = &reg;
+	ctx.root = root;
+	ctx.timeline = timeline;
+	ctx.catalog = &catalog;
+	auto bound = scn::bind_timeline(ctx);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	scn::apply_timeline(*bound, ctx, 0.0f, 0.5f, true);
+	const glm::vec4 halfway = reg.get<scn::material_params_override>(root).values[1];
+	BOOST_TEST(halfway.x == 0.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(halfway.y == 0.5f, boost::test_tools::tolerance(1e-5f));
+	// The material keeps its red.
+	BOOST_TEST(drawn.mlt_desc.get()->uniform_floats("emissive")->at(0) == 1.0f);
+	BOOST_TEST(drawn.mlt_desc.get()->uniform_floats("emissive")->at(1) == 0.0f);
+}
+
+namespace
+{
+	std::shared_ptr<scn::bound_timeline> bind_material_track(entt::registry& reg, const scn::component_catalog& catalog, entt::entity root,
+		scn::timeline_track track, scn::timeline_bind_context& ctx)
+	{
+		auto timeline = std::make_shared<scn::timeline_desc>();
+		timeline->duration = 1.0f;
+		timeline->tracks = { std::move(track) };
+		ctx.registry = &reg;
+		ctx.root = root;
+		ctx.timeline = timeline;
+		ctx.catalog = &catalog;
+		return scn::bind_timeline(ctx);
+	}
+}
+
+namespace
+{
+	// What a weight-0 blend of `track` writes: the value the object draws the parameter with before the clip.
+	glm::vec4 material_start(entt::registry& reg, const scn::component_catalog& catalog, entt::entity entity, scn::timeline_track track,
+		std::uint8_t slot)
+	{
+		scn::timeline_bind_context ctx;
+		auto bound = bind_material_track(reg, catalog, entity, std::move(track), ctx);
+		scn::apply_timeline(*bound, ctx, 0.0f, 0.0f, true);
+		const glm::vec4 start = reg.get<scn::material_params_override>(entity).values[slot];
+		reg.remove<scn::material_params_override>(entity);
+		return start;
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AnAlbedoOfATexturedMaterial_StartsAtNoTint_AnUnloadedOneAtTheDefault)
+{
+	// The map is the color and the object's albedo tints it: a blend starts from no tint, not from the material's albedo.
+	put("textured.mat.desc", R"({ "__type": "material_desc", "defines": ["USE_TXM_AS_DIFFUSE"], "uniforms": { "albedo": [1.0, 0.0, 0.0, 1.0] } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("textured.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.0f, 0.0f, 0.0f, 1.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, albedo, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f, 0.0f, true);
+	const glm::vec4 start = reg.get<scn::material_params_override>(root).values[0];
+	BOOST_TEST(start.x == 1.0f);
+	BOOST_TEST(start.y == 1.0f);
+
+	// No material loaded yet: material_desc's default albedo, white.
+	const entt::entity bare = reg.create();
+	reg.emplace<scn::material_desc_component>(bare);
+	scn::timeline_bind_context bare_ctx;
+	auto bare_bound = bind_material_track(reg, catalog, bare, albedo, bare_ctx);
+	scn::apply_timeline(*bare_bound, bare_ctx, 0.0f, 0.0f, true);
+	BOOST_TEST(reg.get<scn::material_params_override>(bare).values[0].y == 1.0f);
+}
+
+// #1461: a blend starts where the compiler packs the material (pack_material_params): a shader that declares parameters
+// gives its declared default to a value the material lacks, and the const fallback of phong_model_lib.frag to a name it
+// does not declare, whatever the material holds under that name.
+BOOST_AUTO_TEST_CASE(AMaterialParameter_StartsAtTheDeclaredDefault_OrAtTheFallbackOfAnUndeclaredName)
+{
+	put("declared.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "shininess", "type": "float", "default": 10.0 }, { "name": "emissive", "type": "color", "default": [0.0, 0.5, 0.0, 1.0] } ] })");
+	put("declared.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/declared.shader.desc",
+		"uniforms": { "albedo": [1.0, 0.0, 0.0, 1.0] } })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("declared.shader.desc")).get());
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("declared.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	BOOST_REQUIRE(drawn.mlt_desc.get()->shader.get());
+
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
+	shininess.values = { 50.0f };
+	BOOST_TEST(material_start(reg, catalog, root, shininess, 2).x == 10.0f);
+
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	const glm::vec4 glow = material_start(reg, catalog, root, emissive, 1);
+	BOOST_TEST(glow.x == 0.0f);
+	BOOST_TEST(glow.y == 0.5f);
+
+	// albedo is not declared: the shader draws its fallback, white, not the material's red.
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.0f, 0.0f, 0.0f, 1.0f };
+	const glm::vec4 white = material_start(reg, catalog, root, albedo, 0);
+	BOOST_TEST(white.y == 1.0f);
+	BOOST_TEST(white.z == 1.0f);
+}
+
+// A value whose count of numbers does not fit the parameter is not packed: the blend starts at the default instead.
+BOOST_AUTO_TEST_CASE(AMaterialValueOfAnotherSize_StartsAtTheDefault)
+{
+	put("odd.mat.desc", R"({ "__type": "material_desc", "uniforms": { "albedo": [0.0, 0.0, 0.0], "shininess": [5.0, 6.0] } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("odd.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.5f, 0.5f, 0.5f, 1.0f };
+	BOOST_TEST(material_start(reg, catalog, root, albedo, 0).x == 1.0f);
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
+	shininess.values = { 8.0f };
+	BOOST_TEST(material_start(reg, catalog, root, shininess, 2).x == 32.0f);
+}
+
+// The alpha test and the diffuse map are decided by the shader's declaration and defines as well as the material's.
+BOOST_AUTO_TEST_CASE(TheShadersDeclaredCutoffAndDefines_DecideTheWarningAndTheTint)
+{
+	put("cut.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "alpha_cutoff", "type": "float", "default": 0.5 } ] })");
+	put("uncut.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "alpha_cutoff", "type": "float", "default": 0.0 } ] })");
+	put("mapped.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"defines": ["USE_TXM_AS_DIFFUSE"] })");
+	put("cut.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/cut.shader.desc" })");
+	put("uncut.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/uncut.shader.desc" })");
+	put("mapped.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/mapped.shader.desc", "uniforms": { "albedo": [1.0, 0.0, 0.0, 1.0] } })");
+	for (const char* shader : { "cut.shader.desc", "uncut.shader.desc", "mapped.shader.desc" }) {
+		BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of(shader)).get());
+	}
+
+	scn::timeline_track cutoff = track_of("material", "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.0f });
+	cutoff.values = { 0.25f };
+	const auto warnings_of = [&](const char* material) {
+		const entt::entity entity = reg.create();
+		auto& drawn = reg.emplace<scn::material_desc_component>(entity);
+		drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of(material));
+		BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+		scn::timeline_bind_context ctx;
+		auto bound = bind_material_track(reg, catalog, entity, cutoff, ctx);
+		scn::apply_timeline(*bound, ctx, 0.0f);
+		return scn::bind_errors(*bound).size();
+	};
+	BOOST_TEST(warnings_of("cut.mat.desc") == 0u);
+	BOOST_TEST(warnings_of("uncut.mat.desc") == 1u);
+
+	const entt::entity mapped = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(mapped);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("mapped.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.0f, 0.0f, 0.0f, 1.0f };
+	BOOST_TEST(material_start(reg, catalog, mapped, albedo, 0).y == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceMaterial_IsWhereTheObjectsOwnValueStarts_ItsValueIsDrawnOverIt)
+{
+	// #1403: an instance material is a material of its own over its parent; the object's value lies over it in turn.
+	put("base.mat.desc", R"({ "__type": "material_desc", "uniforms": { "emissive": [1.0, 0.0, 0.0, 1.0] } })");
+	put("instance.mat.desc", R"({ "__type": "material_desc", "__parent": "memory://t/base.mat.desc", "uniforms": { "emissive": [0.0, 0.0, 1.0, 1.0] } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("instance.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	BOOST_REQUIRE(drawn.mlt_desc.get()->uniform_floats("emissive")->at(2) == 1.0f);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 0.0f, 1.0f, 0.0f, 1.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, emissive, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f, 0.5f, true);
+	const glm::vec4 own = reg.get<scn::material_params_override>(root).values[1];
+	BOOST_TEST(own.y == 0.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(own.z == 0.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(own.x == 0.0f);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].y == 1.0f);
+	BOOST_TEST(drawn.mlt_desc.get()->uniform_floats("emissive")->at(2) == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AParameterTheMaterialDoesNotDrawWith_IsAWarning_AndTheTrackStaysOn)
+{
+	put("opaque.mat.desc", R"({ "__type": "material_desc", "queue": "opaque", "uniforms": { "alpha_cutoff": 0.0 } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("opaque.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+
+	scn::timeline_track cutoff = track_of("material", "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.0f });
+	cutoff.values = { 0.5f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, cutoff, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].warning);
+	BOOST_TEST(errors[0].reason.find("no alpha test") != std::string::npos);
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[3].x == 0.5f);
+
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 1.0f, 1.0f, 1.0f, 0.5f };
+	scn::timeline_bind_context albedo_ctx;
+	auto see_through = bind_material_track(reg, catalog, root, albedo, albedo_ctx);
+	scn::apply_timeline(*see_through, albedo_ctx, 0.0f);
+	scn::apply_timeline(*see_through, albedo_ctx, 0.0f);
+	errors = scn::bind_errors(*see_through);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].warning);
+	BOOST_TEST(errors[0].reason == "alpha has no effect in the opaque queue");
+	BOOST_TEST(scn::live_tracks(*see_through) == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialsWarning_ComesAndGoes_WithTheMaterialTheObjectDraws)
+{
+	put("untested.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	put("tested.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.5 } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	const auto untested = require_loaded<scn::material_desc>(tag_of("untested.mat.desc"));
+	const auto tested = require_loaded<scn::material_desc>(tag_of("tested.mat.desc"));
+	BOOST_REQUIRE(untested.get() && tested.get());
+	drawn.mlt_desc = untested;
+
+	scn::timeline_track cutoff = track_of("material", "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.0f });
+	cutoff.values = { 0.25f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, cutoff, ctx);
+	// Already at the bind.
+	BOOST_REQUIRE_EQUAL(scn::bind_errors(*bound).size(), 1u);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).size() == 1u);
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = tested;
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = untested;
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].warning);
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(TwoPreviewsOfOneMaterialSlot_PutTheGamesValueBack_WhicheverStopsFirst)
+{
+	for (const bool first_stops_first : { true, false }) {
+		BOOST_TEST_CONTEXT("first stops first: " << first_stops_first)
+		{
+			const entt::entity root = reg.create();
+			reg.emplace<scn::material_desc_component>(root);
+			scn::material_params_override set_before;
+			set_before.mask = 1u << 1;
+			set_before.values[1] = glm::vec4{ 0.25f };
+			reg.emplace<scn::material_params_override>(root, set_before);
+
+			scn::timeline_track red = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+			red.values = { 1.0f, 0.0f, 0.0f, 1.0f };
+			scn::timeline_track green = red;
+			green.values = { 0.0f, 1.0f, 0.0f, 1.0f };
+			scn::timeline_bind_context first_ctx;
+			scn::timeline_bind_context second_ctx;
+			auto first = bind_material_track(reg, catalog, root, red, first_ctx);
+			auto second = bind_material_track(reg, catalog, root, green, second_ctx);
+			scn::keep_originals(*first, true);
+			scn::keep_originals(*second, true);
+			scn::apply_timeline(*first, first_ctx, 0.0f);
+			scn::apply_timeline(*second, second_ctx, 0.0f);
+			BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].y == 1.0f);
+
+			scn::restore_originals(first_stops_first ? *first : *second, reg);
+			BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].y == 1.0f);
+			scn::restore_originals(first_stops_first ? *second : *first, reg);
+			const auto& own = reg.get<scn::material_params_override>(root);
+			BOOST_TEST(own.mask == (1u << 1));
+			BOOST_TEST(own.values[1].x == 0.25f);
+			BOOST_TEST(own.values[1].y == 0.25f);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

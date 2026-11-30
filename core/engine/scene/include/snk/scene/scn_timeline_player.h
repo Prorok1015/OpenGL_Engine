@@ -25,7 +25,8 @@ namespace scn
 
 	// Plays `clip` on the entity it is on: an empty target of a track is that entity, any other the node ids below it.
 	// `time` is the time played so far in seconds, never wrapped (a loop at 2.5 s of a 1 s clip holds 2.5); what is sampled
-	// is timeline_local_time of it. Saved with the level: clip, playing, paused, speed, time, unscaled, preview.
+	// is timeline_local_time of it. A level holds it as a timeline_player_desc (clip, playing, paused, speed, unscaled);
+	// `time` and `preview` are kept only by a world's snapshot (Play, a module reload), never in a level file.
 	// - `paused`: a playing player that holds its time and pose (pause_timeline / resume_timeline).
 	// - `unscaled`: the player takes unscaled_delta_time, so it moves while the game is paused. In the world's Pause the
 	//   bus delivers nothing, so such a player sends no event there: what it crosses is dropped (as on a seek), and its
@@ -188,17 +189,22 @@ namespace scn
 	};
 	SNK_API void update_timeline_players(entt::registry& reg, const timeline_frame& frame, timeline_frame_output& out);
 
-	// What the players of a world cannot play (EPIC-83 section 12, the Problems source "anim"): a clip that did not load,
-	// and each track the binding switched off, at its pointer into the clip's file.
+	// What the players of a world cannot play (EPIC-83 section 12, the Problems source "anim"): a clip that did not
+	// load, and each track the binding switched off, at its pointer into the clip's file. Also what the binding of a
+	// live tween warns about (#1537): no clip, `pointer` = the field's path, `reason` = "tween of '<component>':
+	// <reason>"; the row goes with the tween (its end, cancel_tween[s], a tween of the same field, the player gone).
 	struct timeline_player_problem
 	{
 		entt::entity entity = entt::null;
 		res::tag clip{};
 		std::string pointer{};
 		std::string reason{};
+		// Appended (#1473): timeline_bind_error::warning.
+		bool warning = false;
 	};
 	// The counter that tells a reader when to ask again is the layer's (scene_layer::timeline_problems_generation): it grows
-	// whenever a player of the layer's worlds gets, loses or changes a problem, or changes its clip.
+	// whenever a player of the layer's worlds gets, loses or changes a problem (its tweens' warnings too), or changes
+	// its clip.
 	SNK_API std::vector<timeline_player_problem> timeline_player_problems(const entt::registry& reg);
 
 	// scn::timeline (phase update, run_in_edit) moves the players and writes their tracks; scn::timeline_trs right after it

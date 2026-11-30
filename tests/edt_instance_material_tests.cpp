@@ -1,0 +1,586 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+#include "edt_data_document.h"
+#include "edt_desc_file_commands.h"
+#include "edt_inspector_panel.h"
+#include "edt_instance_material.h"
+#include "edt_node_patch.h"
+#include "edt_override_edit.h"
+#include "edt_data_document_view.h"
+#include "edt_desc_problems.h"
+#include "edt_scene_document.h"
+#include <snk/editor/edt_problem_list.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/editor/edt_editor_services.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/level/scn_world_desc.h>
+#include <boost/json/parse.hpp>
+#include <cstdint>
+#include <entt/entt.hpp>
+#include <filesystem>
+#include <fstream>
+#include <format>
+#include <memory>
+#include <span>
+#include <string>
+
+// #1403 (EPIC-82 c, PR 3b): the material an instance gives a node, as the value of an embedded data document and the sink that writes it
+// back as the one `set /material` record of the instance node.
+
+namespace {
+
+using prefab_node = scn::prefab_desc::prefab_node;
+namespace json = boost::json;
+
+// A parent of a data document is a file of the project (res://), so the material of the prefab lives there.
+constexpr const char* BASE_MATERIAL = "res://instance_material_tests/a.mat.desc";
+
+constexpr std::uint64_t INST_ID = 0xc5;
+constexpr std::uint64_t MESH_ID = 0xe1;
+
+constexpr const char* WORLD = R"({
+	"__type": "world_desc", "__version": 5, "name": "w0", "systems": [],
+	"children": [ { "__id": "00000000000000c2", "name": "Box" } ]
+})";
+
+constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
+	{ "__id": "00000000000000e1", "name": "mesh", "components": {
+		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } } ] })";
+
+// A base class listed before scene_env, so the file goes after the resource system that read it.
+struct instance_files
+{
+	instance_files()
+	{
+		std::filesystem::create_directories(base_folder());
+		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	}
+
+	~instance_files() { std::filesystem::remove_all(base_folder()); }
+
+	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
+};
+
+struct instance_fixture : instance_files, test_util::scene_env
+{
+	instance_fixture()
+	{
+		services.base_descs = descs.get();
+		services.base_resources = rs.get();
+		services.base_assembler = assembler.get();
+		put("model.prefab.desc", MODEL);
+		auto loaded = load<scn::world_desc>(put("w0.desc", WORLD));
+		BOOST_REQUIRE(loaded);
+		scene.world_descs.push_back(*loaded);
+		scene.world_names.emplace_back("w0");
+		scene.active_world_idx = 0;
+		scene.set_pusher([] { return true; });
+		scene.set_world_reloader([](std::size_t) { return true; });
+		scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
+			++patches;
+			return edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, edits);
+		});
+
+		prefab_node instance;
+		instance.name = "Inst";
+		instance.node_id = INST_ID;
+		instance.components["inst"].type_name = "prefab_desc";
+		instance.components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of("model.prefab.desc"));
+		scene.world_descs[0].get_root().children.push_back(instance);
+		scene.commit("Add instance");
+		deep_root = deep.create();
+		scn::spawn_world(*assembler, deep, deep_root, scene.world_descs[0], "w0", res::tag{});
+		pump();
+	}
+
+	~instance_fixture()
+	{
+		deep.clear();
+	}
+
+	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
+
+	entt::entity live_mesh() { return scn::node_index::get(deep).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID }); }
+
+	scn::pass_queue live_queue()
+	{
+		const entt::entity mesh = live_mesh();
+		BOOST_REQUIRE(deep.valid(mesh));
+		const auto material = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+		BOOST_REQUIRE(material);
+		return material->queue;
+	}
+
+	std::unique_ptr<edt::data_document> window(edt::instance_material_value&& opened)
+	{
+		edt::desc_file_layout layout;
+		layout.top_layer = [] { return std::filesystem::absolute("./res"); };
+		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
+		layout.open_level_files = [] { return std::vector<std::string>{}; };
+		auto document = std::make_unique<edt::data_document>(services, layout);
+		const edt::open_result result = document->open_embedded(std::move(opened.value));
+		BOOST_REQUIRE_MESSAGE(result.opened, result.error);
+		return document;
+	}
+
+	static bool set_queue(edt::data_document& document, std::string_view queue)
+	{
+		return document.edit([queue](json::value& shown) {
+			shown.as_object()["queue"] = std::string(queue);
+			return true;
+		});
+	}
+
+	prefab_node& instance() { return scene.world_descs[0].get_root().children.back(); }
+
+	json::object canonical(std::string_view queue) const
+	{
+		return json::parse(std::format(R"({{ "__type": "material_desc", "__version": {}, "__parent": "{}", "queue": "{}" }})",
+			descs->current_version("material_desc"), BASE_MATERIAL, queue)).as_object();
+	}
+
+	std::size_t records() { return instance().overrides.size(); }
+
+	edt::editor_services services;
+	edt::scene_document scene;
+	entt::registry deep;
+	entt::entity deep_root = entt::null;
+	int patches = 0;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterial, instance_fixture)
+
+BOOST_AUTO_TEST_CASE(TheAnchor_NamesTheWorldTheInstanceTheMeshNodeAndTheField)
+{
+	BOOST_TEST(edt::instance_material_anchor(site()) == "world:w0/node:c5/e1/mesh/material");
+	BOOST_TEST(edt::instance_material_anchor({ "w0", { 0xc5, 0xab }, {}, "mesh" }) == "world:w0/node:c5.ab/mesh/material");
+}
+
+BOOST_AUTO_TEST_CASE(TwoSitesNeverShareAnAnchor_ASlashInANameIsWrittenOut)
+{
+	BOOST_TEST(edt::instance_material_anchor({ "w0", { 0xa }, {}, "b/material" }) != edt::instance_material_anchor({ "w0", { 0xa }, { 0xb }, "material" }));
+	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) != edt::instance_material_anchor({ "a", { 1 }, {}, "b/m" }));
+	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) == "world:a%2Fb/node:1/m/material");
+	BOOST_TEST(edt::instance_material_anchor({ "100%", { 1 }, {}, "m" }) == "world:100%25/node:1/m/material");
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
+{
+	const edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+
+	BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
+	BOOST_TEST(opened.value.value.at("__type").as_string() == "material_desc");
+	BOOST_TEST(opened.value.value.at("__parent").as_string() == BASE_MATERIAL);
+	BOOST_TEST(opened.value.label == "Material of Inst");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ARecord_IsTheValueTheWindowOpens)
+{
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("transparent")),
+		descs->current_version("mesh_node_desc"));
+	const edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+
+	BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
+	BOOST_TEST(opened.value.value.at("queue").as_string() == "transparent");
+}
+
+BOOST_AUTO_TEST_CASE(ANodeThatIsNoInstance_AndAMissingNode_AreRefusedWithAReason)
+{
+	edt::instance_material_site plain = site();
+	plain.instance = { 0xc2 };
+	BOOST_TEST(!edt::instance_material_of(scene, services, plain).error.empty());
+	plain.instance = { 0x99 };
+	BOOST_TEST(!edt::instance_material_of(scene, services, plain).error.empty());
+	edt::instance_material_site wrong = site();
+	wrong.component = "nothing";
+	BOOST_TEST(!edt::instance_material_of(scene, services, wrong).error.empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_WritesOneRecordAndOneStepOfTheHistory_ASecondSaveReplacesIt)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	scene.mark_clean();
+	const std::uint64_t generation = scene.generation();
+
+	const edt::save_result first = opened.value.sink(opened.value.value, canonical("transparent"));
+	BOOST_REQUIRE_MESSAGE(first.saved, first.error);
+	BOOST_TEST(scene.generation() == generation + 1);
+	BOOST_TEST(scene.is_dirty());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].path == "/material");
+	BOOST_TEST(instance().overrides[0].component == "mesh");
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+
+	const edt::save_result second = opened.value.sink(canonical("transparent"), canonical("mix"));
+	BOOST_REQUIRE_MESSAGE(second.saved, second.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_Undo_TakesTheRecordBack)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	BOOST_REQUIRE(opened.value.sink(opened.value.value, canonical("transparent")).saved);
+	BOOST_REQUIRE(records() == 1u);
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_RefusesARecordThatChangedElsewhere_AndWritesNothing)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("mix")),
+		descs->current_version("mesh_node_desc"));
+	const std::uint64_t generation = scene.generation();
+
+	const edt::save_result refused = opened.value.sink(opened.value.value, canonical("transparent"));
+
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(!refused.error.empty());
+	BOOST_TEST(scene.generation() == generation);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_RefusesWhenPlayRuns_AndWhenTheNodeIsGone)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+
+	scene.set_edits_locked(true);
+	BOOST_TEST(!opened.value.sink(opened.value.value, canonical("transparent")).saved);
+	scene.set_edits_locked(false);
+	BOOST_TEST(records() == 0u);
+
+	scene.world_descs[0].get_root().children.pop_back();
+	BOOST_TEST(!opened.value.sink(opened.value.value, canonical("transparent")).saved);
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_WritesIntoTheWorldTheWindowWasOpenedFor_NotTheActiveOne)
+{
+	scene.world_descs.push_back(scene.world_descs[0]);
+	scene.world_names.emplace_back("w1");
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+
+	scene.active_world_idx = 1;
+	const edt::save_result saved = opened.value.sink(opened.value.value, canonical("transparent"));
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(records() == 1u);
+	BOOST_TEST(scene.world_descs[1].get_root().children.back().overrides.size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AWorldThatIsGone_RefusesTheOpenAndTheSave)
+{
+	scene.world_descs.push_back(scene.world_descs[0]);
+	scene.world_names.emplace_back("w1");
+	edt::instance_material_site other = site();
+	other.world = "w1";
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, other);
+	BOOST_REQUIRE(opened.error.empty());
+
+	scene.world_names.pop_back();
+	scene.world_descs.pop_back();
+	BOOST_TEST(!opened.value.sink(opened.value.value, canonical("transparent")).saved);
+	other.world = "nowhere";
+	BOOST_TEST(!edt::instance_material_of(scene, services, other).error.empty());
+}
+
+BOOST_AUTO_TEST_CASE(NoGameLayer_IsRefusedWithAReason)
+{
+	edt::editor_services none;
+	BOOST_TEST(edt::instance_material_of(scene, none, site()).error == "no game layer");
+}
+
+BOOST_AUTO_TEST_CASE(ASave_PatchesTheLiveMaterial_AndUndoAndRedoPatchItBack)
+{
+	const scn::pass_queue before = live_queue();
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	BOOST_REQUIRE(opened.value.sink(opened.value.value, canonical("transparent")).saved);
+	pump();
+	BOOST_TEST(patches == 1);
+	BOOST_TEST((live_queue() == scn::pass_queue::TRANSPARENT));
+
+	BOOST_REQUIRE(scene.undo());
+	pump();
+	BOOST_TEST(patches == 2);
+	BOOST_TEST((live_queue() == before));
+
+	BOOST_REQUIRE(scene.redo());
+	pump();
+	BOOST_TEST(patches == 3);
+	BOOST_TEST((live_queue() == scn::pass_queue::TRANSPARENT));
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_EditSave_ThenALevelUndo_ARereadMakesTheNextSaveWork)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE_MESSAGE(document->save().saved, document->save().error);
+	BOOST_REQUIRE(records() == 1u);
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(records() == 0u);
+	BOOST_TEST(!document->is_dirty());
+	const edt::open_result reread = document->reload();
+	BOOST_REQUIRE_MESSAGE(reread.opened, reread.error);
+	BOOST_TEST(!document->is_dirty());
+
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	const edt::save_result again = document->save();
+	BOOST_REQUIRE_MESSAGE(again.saved, again.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_WithEdits_KeepsThemWhenTheLevelChanges_RefusesToSave_AndReloadDropsThem)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	BOOST_REQUIRE(scene.undo());
+
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	const edt::save_result refused = document->save();
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(refused.error.find("reload") != std::string::npos);
+	BOOST_TEST(records() == 0u);
+	BOOST_TEST(document->is_dirty());
+
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(!document->is_dirty());
+	BOOST_TEST((document->shown().at("queue") != "mix"));
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_TEST(document->save().saved);
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_AfterUndoAndRedo_RereadsTheRecord)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(scene.redo());
+
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_WhenTheNodeIsGone_ARereadSaysSo_AndTheDocumentKeepsItsValue)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	scene.world_descs[0].get_root().children.pop_back();
+
+	const edt::open_result reread = document->reload();
+
+	BOOST_TEST(!reread.opened);
+	BOOST_TEST(!reread.error.empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWriteBlocker_SaysNothingWhenItCanWrite_ThenPlay_ThenAParentItCannotRead)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_TEST(!edt::instance_write_blocker(scene, *document).has_value());
+
+	scene.set_edits_locked(true);
+	const std::optional<std::string> playing = edt::instance_write_blocker(scene, *document);
+	BOOST_REQUIRE(playing.has_value());
+	BOOST_TEST(playing->find("Play") != std::string::npos);
+	scene.set_edits_locked(false);
+
+	edt::instance_material_value broken = edt::instance_material_of(scene, services, site());
+	broken.value.value["__parent"] = "res://instance_material_tests/gone.mat.desc";
+	auto orphaned = window(std::move(broken));
+	const std::optional<std::string> unreadable = edt::instance_write_blocker(scene, *orphaned);
+	BOOST_REQUIRE(unreadable.has_value());
+	BOOST_TEST(unreadable->find("gone.mat.desc") != std::string::npos);
+}
+
+// The record as the level's save writes it: the steps of level_controller::level_file_json.
+BOOST_AUTO_TEST_CASE(TheSink_WritesTheRecordAsTheLevelsSaveWritesIt_NoFileIsRead)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	json::object value = canonical("transparent");
+	value["samplers"] = json::array{ nullptr, "res://instance_material_tests/tex.png" };
+	scene.level_tag = res::tag{ "res://instance_material_tests/never_written.level.desc" };
+
+	BOOST_REQUIRE(opened.value.sink(opened.value.value, value).saved);
+
+	BOOST_REQUIRE(records() == 1u);
+	json::value level{ scn::level_desc::build_json("lvl", scene.world_descs, *descs, {}) };
+	edt::override_edit::write_record_references(*descs, *assembler, scene.world_descs, std::span<const res::tag>{}, level);
+	descs->write_references(level);
+	const json::value* written = nullptr;
+	for (const json::value& node : level.at("worlds").as_array().at(0).at("children").as_array()) {
+		if (node.at("__id").as_string() == "00000000000000c5") written = &node.at("overrides").as_array().at(0).at("value");
+	}
+	BOOST_REQUIRE(written != nullptr);
+	BOOST_TEST((*written == instance().overrides[0].value));
+}
+
+BOOST_AUTO_TEST_CASE(TheLimit_RefusesAnotherDifferentMaterial_ButNotTheSameOne_NorAReplaceOfTheOnlyUser)
+{
+	const auto one = [] { return std::size_t{ 1 }; };
+	prefab_node copy = instance();
+	copy.node_id = 0xc6;
+	copy.name = "Inst2";
+	copy.overrides.clear();
+	scene.world_descs[0].get_root().children.push_back(copy);
+	edt::instance_material_site other = site();
+	other.instance = { 0xc6 };
+	edt::instance_material_value first = edt::instance_material_of(scene, services, site(), one);
+	edt::instance_material_value second = edt::instance_material_of(scene, services, other, one);
+	BOOST_REQUIRE(first.error.empty() && second.error.empty());
+
+	BOOST_REQUIRE(first.value.sink(first.value.value, canonical("transparent")).saved);
+	const edt::save_result replaced = first.value.sink(canonical("transparent"), canonical("mix"));
+	BOOST_TEST(replaced.saved, replaced.error);
+
+	const edt::save_result refused = second.value.sink(second.value.value, canonical("opaque"));
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(refused.error.find("editor/instance_material_limit") != std::string::npos);
+	BOOST_TEST(scene.world_descs[0].get_root().children.back().overrides.size() == 0u);
+
+	const edt::save_result same = second.value.sink(second.value.value, canonical("mix"));
+	BOOST_TEST(same.saved, same.error);
+}
+
+BOOST_AUTO_TEST_CASE(TheLimit_Zero_OrNotSet_MeansNone)
+{
+	const auto none = [] { return std::size_t{ 0 }; };
+	edt::instance_material_value first = edt::instance_material_of(scene, services, site(), none);
+	BOOST_REQUIRE(first.error.empty());
+	BOOST_TEST(first.value.sink(first.value.value, canonical("transparent")).saved);
+	BOOST_TEST(first.value.sink(canonical("transparent"), canonical("mix")).saved);
+}
+
+BOOST_AUTO_TEST_CASE(TheProblemsRow_AppearsForAnUnreadableParent_GoesWhenAReReadMakesItReadable_AndTheScopeIsDropped)
+{
+	edt::instance_material_value broken = edt::instance_material_of(scene, services, site());
+	broken.value.value["__parent"] = "res://instance_material_tests/later.mat.desc";
+	auto document = window(std::move(broken));
+	const res::tag level{ "res://instance_material_tests/w0.level.desc" };
+
+	const std::vector<res::diagnostic> rows = edt::instance_chain_rows(*document, level);
+	BOOST_REQUIRE(rows.size() == 1u);
+	BOOST_TEST(rows[0].resource == level.view());
+	BOOST_TEST(rows[0].reason.find("later.mat.desc") != std::string::npos);
+
+	edt::problem_list problems;
+	edt::desc_problem_publisher publisher;
+	publisher.report(problems, "instance node:c5", rows);
+	BOOST_TEST(problems.size() == 1u);
+
+	// A re-read takes the record of the level, whose parent is the prefab's material: readable.
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(edt::instance_chain_rows(*document, level).empty());
+	publisher.report(problems, "instance node:c5", edt::instance_chain_rows(*document, level));
+	BOOST_TEST(problems.size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheRevert_DropsOnlyTheWindowsEdits_TheLevelAndItsHistoryAreNotTouched)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	scene.mark_clean();
+	const std::uint64_t generation = scene.generation();
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->is_dirty());
+
+	BOOST_REQUIRE(document->reload().opened);
+
+	BOOST_TEST(!document->is_dirty());
+	BOOST_TEST(records() == 0u);
+	BOOST_TEST(scene.generation() == generation);
+	BOOST_TEST(!scene.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_KnowsTheLevelChangedItsRecord_UntilItIsReadAgain)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_TEST(!document->embedded_stale());
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	BOOST_TEST(!document->embedded_stale(), "its own save is not a change");
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(document->embedded_stale());
+	BOOST_TEST(edt::status_of(*document).record_changed);
+
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(!document->embedded_stale());
+	BOOST_TEST(!edt::status_of(*document).record_changed);
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowIsStale_WhenTheNodeIsGone_AndAFailedReloadKeepsItsEditsAndItsStaleness)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	scene.world_descs[0].get_root().children.pop_back();
+
+	BOOST_TEST(document->embedded_stale());
+	BOOST_TEST(!document->reload().opened);
+	BOOST_TEST(document->embedded_stale());
+	BOOST_TEST(document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowIsNotStale_WhenTheLevelChangesElsewhere_OrWithoutAStaleCheck)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	prefab_node other;
+	other.name = "Other";
+	other.node_id = 0x600;
+	scene.world_descs[0].get_root().children.push_back(other);
+	scene.commit("Add node");
+	BOOST_TEST(!document->embedded_stale());
+
+	edt::instance_material_value plain = edt::instance_material_of(scene, services, site());
+	plain.value.stale = {};
+	auto unchecked = window(std::move(plain));
+	scene.world_descs[0].get_root().children.erase(scene.world_descs[0].get_root().children.begin());
+	BOOST_TEST(!unchecked->embedded_stale());
+}
+
+BOOST_AUTO_TEST_CASE(InstancePathOf_GivesTheIdsFromTheWorldRoot_AndNothingForAnIdOutsideTheActiveWorld)
+{
+	prefab_node group;
+	group.name = "Group";
+	group.node_id = 0x700;
+	prefab_node nested;
+	nested.name = "Nested";
+	nested.node_id = 0x701;
+	group.children.push_back(nested);
+	scene.world_descs[0].get_root().children.push_back(group);
+
+	BOOST_TEST((edt::instance_path_of(scene, INST_ID) == std::vector<std::uint64_t>{ INST_ID }));
+	BOOST_TEST((edt::instance_path_of(scene, 0x701) == std::vector<std::uint64_t>{ 0x700, 0x701 }));
+	BOOST_TEST(edt::instance_path_of(scene, MESH_ID).empty());
+	BOOST_TEST(edt::instance_path_of(scene, 0x9999).empty());
+
+	edt::scene_document no_world;
+	BOOST_TEST(edt::instance_path_of(no_world, INST_ID).empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnInstanceThatMayBeEdited)
+{
+	BOOST_TEST(edt::offers_open_material("mesh_node_desc", true, true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("skinning_desc", true, true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", false, true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, false, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, true, "/geometry"));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

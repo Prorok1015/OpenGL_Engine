@@ -11,6 +11,7 @@
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_animated_node_desc.h>
+#include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/gui/gui_ui_font.h>
 #include <imgui.h>
@@ -30,6 +31,7 @@ namespace
 		if (type == scn::skybox_desc::__type) return gui::icon::skybox;
 		if (type == scn::bone_desc::__type) return gui::icon::bone;
 		if (type == scn::animated_node_desc::__type) return gui::icon::animation;
+		if (type == scn::timeline_player_desc::__type) return gui::icon::animation;
 		return nullptr;
 	}
 
@@ -75,6 +77,8 @@ namespace edt
 		m_map_state.clear();
 		m_readonly = readonly;
 		m_owner = nullptr;
+		m_open_material_error.clear();
+		m_open_material_error_key.clear();
 		m_target.clear();
 		m_ui_sources.clear();
 		invalidate_view();
@@ -85,6 +89,8 @@ namespace edt
 	{
 		m_owner = owner;
 		m_target = std::move(target);
+		m_open_material_error.clear();
+		m_open_material_error_key.clear();
 		invalidate_view();
 	}
 
@@ -156,15 +162,24 @@ namespace edt
 			});
 	}
 
-	bool inspector_panel::render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema)
+	bool inspector_panel::render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
+		const std::string& key)
 	{
 		const desc::schema_registry& registry = descs()->schemas();
 		const boost::json::value base = schema_ui::compose(schema, registry, { &base_json }, false);
 		const boost::json::value before = schema_ui::compose(schema, registry, { &scratch.overrides });
 		boost::json::value after = before;
-		const auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
+		auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
+		const bool may_apply = !m_instance_hooks.can_apply || m_instance_hooks.can_apply();
+		if (offers_open_material(schema.name, m_owner != nullptr, static_cast<bool>(m_instance_hooks.open_material), may_apply, "/material")) {
+			ctx.offers_open = [](std::string_view pointer) { return offers_open_material("mesh_node_desc", true, true, true, pointer); };
+			ctx.open_reference = [this, &key](std::string_view) {
+				m_open_material_error = m_instance_hooks.open_material(m_owner->node_id, m_target, key);
+				m_open_material_error_key = key;
+			};
+		}
 		if (!schema_ui::draw_fields(schema, after, ctx))
 			return false;
 		return schema_ui::apply_edit(scratch.overrides, schema, registry, base, before, after) > 0;
@@ -303,10 +318,14 @@ namespace edt
 					}
 				}
 
-				if (m_component_section && !m_readonly && !effective_type.empty()) {
+				if (!m_component_sections.empty() && !m_readonly && !effective_type.empty()) {
 					// One set of inputs per node: the fields of a section must not move to another node's when the selection changes.
 					ImGui::PushID(static_cast<int>(node.node_id & 0x7fffffffu));
-					m_component_section(effective_type, comp, colors());
+					for (const auto& [id, section] : m_component_sections) {
+						ImGui::PushID(id);
+						section(effective_type, comp, colors());
+						ImGui::PopID();
+					}
 					ImGui::PopID();
 				}
 				ImGui::PopID();
@@ -403,7 +422,8 @@ namespace edt
 			if (!handled && descs() && !effective_type.empty()) {
 				const desc::type_schema* schema = descs()->find_schema(effective_type);
 				if (schema && !schema->fields.empty()) {
-					edited = render_schema_override(scratch, base_json, *schema);
+					edited = render_schema_override(scratch, base_json, *schema, key);
+					if (!m_open_material_error.empty() && m_open_material_error_key == key) ImGui::TextColored(colors().error, "%s", m_open_material_error.c_str());
 					handled = true;
 					m_ui_sources[key] = component_ui::schema;
 				}
@@ -595,6 +615,18 @@ namespace edt
 		} else if (val.is_null()) {
 			ImGui::TextDisabled("%s: null", key.c_str());
 		}
+	}
+
+	int inspector_panel::add_component_section(component_section section)
+	{
+		const int id = m_next_section++;
+		m_component_sections.emplace_back(id, std::move(section));
+		return id;
+	}
+
+	void inspector_panel::remove_component_section(int id)
+	{
+		std::erase_if(m_component_sections, [id](const auto& entry) { return entry.first == id; });
 	}
 
 	void inspector_panel::draw_add_component_popup()
