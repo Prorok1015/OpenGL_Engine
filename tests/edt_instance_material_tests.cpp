@@ -4,11 +4,15 @@
 #include "edt_desc_file_commands.h"
 #include "edt_inspector_panel.h"
 #include "edt_instance_material.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_node_patch.h"
 #include "edt_override_edit.h"
 #include "edt_data_document_view.h"
 #include "edt_desc_problems.h"
 #include "edt_scene_document.h"
+#include <snk/command/cmd_registry.h>
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_problem_list.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/editor/edt_editor_services.h>
@@ -581,6 +585,97 @@ BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnIns
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, true, "/material"));
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, false, "/material"));
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, true, "/geometry"));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(EdtInstanceAgentSave)
+
+// editor.save of an instance link (EPIC-82 14, #1405) on the real link: the window of the record and its sink, the level's manager.
+struct agent_save_fixture : instance_fixture
+{
+	agent_save_fixture()
+	{
+		edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+		BOOST_REQUIRE(opened.error.empty());
+		link_window = window(std::move(opened));
+		edt::data_document* raw = link_window.get();
+		link = documents.open_instance(std::move(link_window), scene.id(), edt::instance_material_anchor(site()));
+		window_of_link = raw;
+		edt::nested_edit_ports ports{ .documents = documents };
+		ports.instance_save_refusal = [this](edt::document_id id) { return edt::instance_save_refusal_of(scene, documents, id); };
+		edt::register_nested_edit_commands(commands, std::move(ports), registrations);
+		scene.mark_clean();
+	}
+
+	cmd::result save(const cmd::origin& from = cmd::origin::agent("s1"))
+	{
+		return commands.invoke("editor.save", json::parse(R"({"target":"instance","document":)" + std::to_string(link) + "}"), from);
+	}
+
+	edt::editor_events events;
+	edt::document_manager documents{ scene, events };
+	cmd::command_registry commands;
+	std::vector<edt::registration> registrations;
+	std::unique_ptr<edt::data_document> link_window;
+	edt::data_document* window_of_link = nullptr;
+	edt::document_id link = 0;
+};
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_WritesTheRecordIntoTheNode_OneStepOfTheHistory_AndUndoTakesItBack, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	const cmd::result saved = save();
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(saved.value.at("saved").as_bool());
+	BOOST_TEST(!saved.value.at("dirty").as_bool());
+	BOOST_TEST(scene.is_dirty());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_OfAnAgent_MarksTheLevel_AndAnswersChangedByAgent, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = scene.history().begin_group("Agent session", agent);
+	const cmd::result saved = save(agent);
+	scene.history().end_group(group);
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(scene.has_agent_changes());
+	BOOST_TEST(saved.value.at("changed_by_agent").as_bool() == window_of_link->has_agent_changes());
+}
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_ARecordThatChangedInTheLevel_IsStale_AndWritesNothing, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("mix")),
+		descs->current_version("mesh_node_desc"));
+	const cmd::result refused = save();
+	BOOST_TEST(refused.code == cmd::codes::stale);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_WhileThePlayLocksTheLevel_IsDisabled, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	scene.set_edits_locked(true);
+	const std::optional<edt::save_refusal> refusal = edt::instance_save_refusal_of(scene, documents, link);
+	scene.set_edits_locked(false);
+	BOOST_REQUIRE(refusal.has_value());
+	BOOST_TEST(refusal->code == "disabled");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(TheRefusalOfASave_IsInvalidArgsForALinkThatIsNoRecordOfTheLevel, agent_save_fixture)
+{
+	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, 987654)->code == cmd::codes::invalid_args);
+	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, scene.id())->code == cmd::codes::invalid_args);
+	const edt::document_id other = documents.open_instance(window(edt::instance_material_of(scene, services, site())), link, "nested");
+	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, other)->code == cmd::codes::invalid_args);
+	BOOST_TEST(!edt::instance_save_refusal_of(scene, documents, link).has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

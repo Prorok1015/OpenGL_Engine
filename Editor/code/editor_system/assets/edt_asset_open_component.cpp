@@ -80,7 +80,8 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 		nested_edit_ports{ .documents = m_ports.context.documents(),
 			.open_asset = [this](const res::tag& tag) { return open_for_agent(tag); },
 			.lock_reason = [this] { return m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{}; },
-			.log_filter = m_ports.agent_filter },
+			.log_filter = m_ports.agent_filter,
+			.instance_save_refusal = [this](document_id link) { return instance_save_refusal(link); } },
 		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.lock()) m_link_follower.tick();
@@ -175,14 +176,7 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 
 std::optional<edt::save_refusal> edt::asset_open_component::instance_save_refusal(document_id link) const
 {
-	if (const std::optional<std::string> blocker = instance_write_blocker(link)) {
-		return save_refusal{ "disabled", *blocker };
-	}
-	const auto* window = dynamic_cast<const data_document*>(m_ports.context.documents().find(link));
-	if (window && window->embedded_stale()) {
-		return save_refusal{ cmd::codes::stale, "the record of the level changed since this link read it: open it again (editor.open) to read the record as it is now; its unsaved changes are lost" };
-	}
-	return std::nullopt;
+	return instance_save_refusal_of(m_ports.state, m_ports.context.documents(), link);
 }
 
 void edt::asset_open_component::report_chain(document_id link)

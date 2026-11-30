@@ -173,6 +173,11 @@ namespace {
 		return ports.lock_reason ? ports.lock_reason() : std::string{};
 	}
 
+	std::string save_lock_text(const edt::nested_edit_ports& ports)
+	{
+		return lock_text(ports).empty() ? std::string{} : std::string{ "Play is running: the level's records cannot be changed until it stops" };
+	}
+
 	cmd::result open_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
 	{
 		const edt::nested_edit_ports& ports = *shared;
@@ -231,7 +236,8 @@ namespace {
 	{
 		const edt::nested_edit_ports& ports = *shared;
 		edt::document_manager& documents = ports.documents;
-		edt::document_id id = documents.active()->id();
+		edt::document* active = documents.active();
+		edt::document_id id = active ? active->id() : 0;
 		if (const json::value* given = call.args.as_object().if_contains("document")) {
 			if (!given->is_int64() || given->as_int64() <= 0) {
 				return refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document");
@@ -239,7 +245,7 @@ namespace {
 			id = static_cast<edt::document_id>(given->as_int64());
 		}
 		if (!documents.find(id)) {
-			return refused(ports, call, cmd::codes::not_found, "`document` is not an open document");
+			return refused(ports, call, cmd::codes::not_found, id == 0 ? "no document is open: pass `document`" : "`document` is not an open document");
 		}
 		json::array links;
 		for (const edt::document_id link : documents.chain_of(id)) {
@@ -254,7 +260,8 @@ namespace {
 	{
 		const edt::nested_edit_ports& ports = *shared;
 		edt::document_manager& documents = ports.documents;
-		edt::document_id id = documents.active()->id();
+		edt::document* active = documents.active();
+		edt::document_id id = active ? active->id() : 0;
 		if (const json::value* given = call.args.as_object().if_contains("document")) {
 			if (!given->is_int64() || given->as_int64() <= 0) {
 				return refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document");
@@ -263,25 +270,25 @@ namespace {
 		}
 		edt::document* document = documents.find(id);
 		if (!document) {
-			return refused(ports, call, cmd::codes::not_found, "`document` is not an open document");
+			return refused(ports, call, cmd::codes::not_found, id == 0 ? "no document is open: pass `document`" : "`document` is not an open document");
 		}
 		if (documents.link_kind_of(id) != edt::link_kind::instance) {
 			return refused(ports, call, cmd::codes::invalid_args,
 				"`target: \"instance\"` saves a document opened as an instance of another (editor.open with a `context`); this one is an asset: pass the `document` of the link");
 		}
-		if (const std::string reason = lock_text(ports); !reason.empty()) {
+		if (const std::string reason = save_lock_text(ports); !reason.empty()) {
 			return refused(ports, call, "disabled", reason);
+		}
+		if (!document->is_dirty()) {
+			json::object clean = document_json(ports, call, *document);
+			clean["saved"] = false;
+			clean["note"] = "nothing to save: the link has no unsaved changes";
+			return cmd::result::success(std::move(clean));
 		}
 		if (ports.instance_save_refusal) {
 			if (std::optional<edt::save_refusal> refusal = ports.instance_save_refusal(id)) {
 				return refused(ports, call, std::move(refusal->code), refusal->why);
 			}
-		}
-		json::object out = document_json(ports, call, *document);
-		if (!document->is_dirty()) {
-			out["saved"] = false;
-			out["note"] = "nothing to save: the link has no unsaved changes";
-			return cmd::result::success(std::move(out));
 		}
 		if (!document->can_save()) {
 			return refused(ports, call, cmd::codes::failed, "the link cannot be saved");
@@ -293,7 +300,7 @@ namespace {
 		if (const edt::save_result saved = document->save(); !saved.saved) {
 			return refused(ports, call, cmd::codes::failed, saved.error.empty() ? std::string_view{ "the save failed" } : std::string_view{ saved.error });
 		}
-		out["dirty"] = document->is_dirty();
+		json::object out = document_json(ports, call, *document);
 		out["saved"] = true;
 		return cmd::result::success(std::move(out));
 	}
@@ -356,8 +363,8 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"},"source":{"type":"string"}},"required":["saved"]})");
 	save.mutates = true;
 	save.category = cmd::agent_category::scene_edit;
-	save.enabled = [shared] { return lock_text(*shared).empty(); };
-	save.disabled_reason = [shared] { return lock_text(*shared); };
+	save.enabled = [shared] { return save_lock_text(*shared).empty(); };
+	save.disabled_reason = [shared] { return save_lock_text(*shared); };
 	save.invoke = [shared](const cmd::call& call) { return save_command(shared, call); };
 
 	for (cmd::command_desc* desc : { &open, &chain, &save }) {

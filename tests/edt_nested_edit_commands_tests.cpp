@@ -294,7 +294,8 @@ BOOST_AUTO_TEST_CASE(EditorSave_WhilePlayRuns_IsDisabledBeforeThePolicy)
 	const cmd::command_desc* save = registry.find("editor.save");
 	BOOST_REQUIRE(save && save->enabled && save->disabled_reason);
 	BOOST_TEST(!save->enabled());
-	BOOST_TEST(save->disabled_reason() == "Play is running");
+	BOOST_TEST(save->disabled_reason().starts_with("Play is running"));
+	BOOST_TEST(save->disabled_reason().find("open documents") == std::string::npos);
 	BOOST_TEST(call("editor.save", save_args(link)).code == "disabled");
 	lock.clear();
 	BOOST_TEST(save->enabled());
