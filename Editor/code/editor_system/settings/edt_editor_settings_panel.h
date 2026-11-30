@@ -7,10 +7,12 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace edt
 {
+	class reveal_highlight;
 	class theme_settings_model;
 
 	// What the window's Autosave section reads and changes (#1186); without `get` and `set` the section is not shown.
@@ -33,7 +35,7 @@ namespace edt
 
 	// The fields of the Editor Settings window as the search index knows them (#1510); `reveal` opens the window. Keep it in step
 	// with what the window draws: a new field of the window is a new entry here.
-	std::vector<settings_search_entry> editor_settings_search_entries(std::function<bool()> reveal);
+	std::vector<settings_search_entry> editor_settings_search_entries(std::function<bool(const std::string& label)> reveal);
 
 	// "Editor Settings" (#1109): the theme, chosen from the shipped presets and the person's own, and the editor of a
 	// preset of edt://themes/ (colors, sizes, font), shown at once and written by Save. Only draws theme_settings_model.
@@ -46,6 +48,9 @@ namespace edt
 		explicit editor_settings_panel(theme_settings_model& model);
 
 		void focus() { m_focus = true; }
+		void set_highlight(reveal_highlight* highlight) { m_highlight = highlight; }
+		// Search (#1511): opens the sections and scrolls to the field of the search entry with this label and frames it for a moment.
+		void reveal_field(const std::string& label);
 		void set_autosave(autosave_settings_port port) { m_autosave = std::move(port); }
 		void set_modeller(modeller_settings_port port) { m_modeller = std::move(port); }
 
@@ -59,10 +64,16 @@ namespace edt
 		void draw_duplicate();
 		void draw_autosave();
 		void draw_modeller();
+		void mark(std::string_view label);
+		void open_if_revealed();
 
 		theme_settings_model& m_model;
 		std::array<char, 65> m_new_name{};
 		bool m_focus = false;
+		reveal_highlight* m_highlight = nullptr;
+		std::string m_target;
+		bool m_scroll_to_target = false;
+		bool m_open_sections = false;
 		autosave_settings_port m_autosave;
 		modeller_settings_port m_modeller;
 		std::string m_modeller_message;
