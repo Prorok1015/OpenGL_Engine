@@ -176,8 +176,10 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_RefusesWhenTheFileIsOpenWithUnsavedEdits_AndFor
 
 	edt::instance_material_save_ports lower = ports();
 	lower.files.top_layer = [] { return std::filesystem::absolute("./res/another_top_layer"); };
+	lower.files.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res"), std::filesystem::absolute("./res/another_top_layer") }; };
 	const std::optional<std::string> below = edt::save_to_asset(lower, *document, site());
 	BOOST_REQUIRE(below.has_value());
+	BOOST_TEST(below->find("lower layer") != std::string::npos, *below);
 	BOOST_TEST(queue_of_file("a.mat.desc").empty());
 }
 
