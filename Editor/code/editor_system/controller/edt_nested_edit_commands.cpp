@@ -250,7 +250,7 @@ namespace {
 	}
 
 	constexpr const char* k_link_schema = R"({"type":"object","properties":{
-		"kind":{"type":"string","enum":["asset","instance"]},"parent":{"type":"integer"},"anchor":{"type":"string"}},
+		"kind":{"type":"string","enum":["asset","instance","orphan"]},"parent":{"type":"integer"},"anchor":{"type":"string"}},
 		"required":["kind"],"additionalProperties":false})";
 
 	std::string document_schema()
