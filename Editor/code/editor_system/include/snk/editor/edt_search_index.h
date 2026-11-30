@@ -72,10 +72,13 @@ namespace edt
 		std::size_t source_count() const;
 
 		// Best first: the exact title, the start of a word, a part of the title, then the keywords, then the path; the same
-		// without case and with the Russian letters folded (U+0451 is U+0435). Ties: kind, then title. Empty query: nothing.
+		// without case and with the Russian letters folded (U+0410..U+042F to lower case, U+0401/U+0451 to U+0435; other
+		// scripts are compared as they are). Ties: kind, title, source, id. At most `limit` results; the notices of the sources that are off
+		// come after them and are not counted in it. Empty query: nothing. A source is not removed, added or queried again
+		// from inside its own callbacks (asserts); a registration dropped there takes effect when the query ends.
 		std::vector<search_hit> query(std::string_view text, std::size_t limit = k_default_limit);
 
-		// The text as the index compares it: lower case (Latin and Cyrillic), U+0451 as U+0435. Exposed for tests.
+		// The text as the index compares it (see query). Bytes that are not UTF-8 are kept as single characters. Exposed for tests.
 		static std::string fold(std::string_view text);
 
 	private:
