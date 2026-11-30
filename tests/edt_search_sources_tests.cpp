@@ -24,15 +24,6 @@ BOOST_TEST_DONT_PRINT_LOG_VALUE(edt::search_kind)
 
 namespace {
 
-using ids = std::vector<std::string>;
-
-ids ids_of(const std::vector<edt::search_hit>& hits)
-{
-	ids out;
-	for (const edt::search_hit& hit : hits) out.push_back(hit.result.id);
-	return out;
-}
-
 desc::field_schema field_of(std::string name, std::string key, desc::field_kind kind = desc::field_kind::f32)
 {
 	desc::field_schema field;
