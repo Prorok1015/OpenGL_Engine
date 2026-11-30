@@ -8,6 +8,7 @@
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/command/cmd_base64.h>
 #include <snk/resource/res_image_format.h>
+#include <snk/resource/res_json_body.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
