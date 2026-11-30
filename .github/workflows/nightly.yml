@@ -246,7 +246,7 @@ jobs:
   extract-bench:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    name: Extract benchmark (Linux, report-only)
+    name: Extract and skeleton benchmarks (Linux, report-only)
     runs-on: ubuntu-latest
 
     env:
@@ -299,6 +299,17 @@ jobs:
             --run_test=AppEngineNullBackendBench/ExtractRenderDataOnHundredMeshes --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_extract.log"
 
+      # The baseline of today's skeleton systems for US-83-C (EPIC-83 section 10); report-only too.
+      - name: Run skeleton benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_anim_skeleton.json" ./unit_tests \
+            --run_test=AnimSkeletonBench/SkeletonSystemsOnCopiesOfA64BoneModel --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_anim_skeleton.log"
+
       - name: Summary
         if: always()
         run: |
@@ -306,6 +317,11 @@ jobs:
             tools/ci/bench_extract_summary.sh "$BENCH_DIR/bench_extract.json" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "no bench_extract.json: the benchmark did not finish" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$BENCH_DIR/bench_anim_skeleton.json" ]; then
+            tools/ci/bench_anim_skeleton_summary.sh "$BENCH_DIR/bench_anim_skeleton.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no bench_anim_skeleton.json: the skeleton benchmark did not finish" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload benchmark report

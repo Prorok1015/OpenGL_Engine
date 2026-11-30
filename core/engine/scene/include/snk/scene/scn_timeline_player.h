@@ -137,6 +137,25 @@ namespace scn
 	// keeps its time, takes the new speed and is no longer paused, so a game may call it every frame. Adds the player when
 	// the entity has none. False, with a WARN "timeline": no such entity, an invalid tag, or a non-finite speed.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed = 1.0f);
+	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays and has
+	// been bound. Until the new clip is loaded the clip that plays goes on as it was (also when it reaches its end
+	// meanwhile); when it cannot load, the transition is given up (the reason shows in timeline_player_problems) and the
+	// old clip plays on. seek_timeline and set_timeline_speed called meanwhile are kept for the new clip, which starts at
+	// that time and speed; a pause stays, and the clip is handed over while paused only when a seek was asked. From the frame the new clip is
+	// bound, the player's `clip`, `time` and `speed` are the new clip's and the old one goes on at its own time and speed
+	// under it, sending no event and no timeline_finished (a "once" clip left that way never sends its end). Over the blend,
+	// counted on the player's clock (the world's, or the unscaled one) whether the new clip still plays or holds its end,
+	// the new clip's share of a field both write grows from 0 to 1 (float, vector and color lerp, a quat slerps; an enum,
+	// tag or bool switches at the middle); a field only the new clip writes goes the same way from what it held when the
+	// new clip first wrote it, so no value depends on how the frames are cut; a field only the old clip writes keeps what
+	// it wrote last (a preview puts it back). Then the old clip is let go. pause_timeline holds the transition with the
+	// pose; stop_timeline, or `playing` set false by hand, lets the old clip go at once. A blend asked while another is still going blends every field the
+	// new clip writes from the values the two clips left, which are let go (in a preview, an enum, tag or bool field
+	// the new clip has not written yet, before the middle, goes back to its kept value until it does). Another play while the new clip still loads
+	// gives the blend up first (the same blend asked again keeps it, with its own speed over one set_timeline_speed gave
+	// meanwhile). A seek of a paused player hands the loaded clip over at weight 0, so the old pose stays until resume. Blend 0, not a number, or no bound clip playing: the
+	// call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
+	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);
 	// Stops where it is (time kept); a preview ends. False: no player.
 	SNK_API bool stop_timeline(entt::registry& reg, entt::entity entity);
 	// Holds the time and the pose of a playing player. False: no player, or it does not play.
@@ -145,9 +164,11 @@ namespace scn
 	// or no clip.
 	SNK_API bool resume_timeline(entt::registry& reg, entt::entity entity);
 	// Sets the time played so far; sends no event, the next frame goes on from there. A player that does not move (stopped
-	// or paused) writes the pose of that time once on the next frame (a scrub). False: no player, a non-finite time.
+	// or paused) writes the pose of that time once on the next frame (a scrub). While a blend's clip loads the time is
+	// kept for it (play_timeline with a blend). False: no player, a non-finite time.
 	SNK_API bool seek_timeline(entt::registry& reg, entt::entity entity, double time);
-	// False: no player, a non-finite speed.
+	// While a blend's clip loads the speed is kept for it (play_timeline with a blend). False: no player, a non-finite
+	// speed.
 	SNK_API bool set_timeline_speed(entt::registry& reg, entt::entity entity, float speed);
 
 	// One frame of every player of a world, in the order of their node paths (entities without one after them, by id), so

@@ -15,6 +15,7 @@
 #include <snk/application/app_deterministic_time.h>
 #include <snk/application/app_frame_commands.h>
 #include <snk/application/app_frame_control.h>
+#include <snk/command/cmd_json_schema.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
@@ -67,6 +68,7 @@
 #include <map>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -613,6 +615,93 @@ BOOST_FIXTURE_TEST_CASE(OpeningTheAgentsWindow_WritesNoPolicyFile, agent_editor_
 
 	BOOST_TEST(changes_between(before, take_snapshot()) == std::string{});
 	expect_agent_files_absent();
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// The ERROR lines of command registration (#1554): a refused registration is only a line in the log, so a schema the
+// registry does not take silently leaves the command out. A base of the fixture below: it listens before the editor
+// is built.
+struct registration_errors
+{
+	struct line
+	{
+		std::string category;
+		std::string text;
+	};
+
+	std::vector<line> taken() const
+	{
+		const std::lock_guard lock(mutex);
+		return lines;
+	}
+
+	mutable std::mutex mutex;
+	std::vector<line> lines;
+	engine::log_sink_handle sink = engine::add_log_sink([this](std::string_view category, engine::log_level level,
+		std::string_view text) {
+		if (level != engine::log_level::error || (category != "command" && category != "Editor/Actions")) return;
+		const std::lock_guard lock(mutex);
+		lines.push_back({ std::string(category), std::string(text) });
+	});
+};
+
+struct builtin_commands_fixture : registration_errors, agent_editor_fixture
+{
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtBuiltinCommands, builtin_commands_fixture)
+
+BOOST_AUTO_TEST_CASE(NoBuiltinRegistrationIsRefused)
+{
+	// A fixture that registered nothing would pass the rest.
+	for (const std::string_view id : { "file.save", "edit.undo", "editor.open", "agent.settings.open" }) {
+		BOOST_TEST(registry().contains(id), id);
+	}
+	for (const line& refused : taken()) {
+		BOOST_ERROR(refused.category << ": " << refused.text);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(EveryCommandsSchemas_PassCheckSchema)
+{
+	for (const cmd::command_desc* command : registry().list()) {
+		BOOST_REQUIRE(command != nullptr);
+		if (const std::optional<std::string> problem = cmd::json_schema::check_schema(command->args_schema)) {
+			BOOST_ERROR(command->id << ": args_schema: " << *problem);
+		}
+		if (const std::optional<std::string> problem = cmd::json_schema::check_schema(command->result_schema)) {
+			BOOST_ERROR(command->id << ": result_schema: " << *problem);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ABrokenSchema_IsCaughtByBothChecks)
+{
+	const std::vector<const cmd::command_desc*> commands = registry().list();
+	BOOST_REQUIRE(!commands.empty());
+	// One schema spoilt here, not in the code: a key check_schema does not know (#1552 had `maxLength`; a made-up key
+	// stays unknown when the checker learns new ones).
+	cmd::command_desc broken = *commands.front();
+	broken.id = "test.broken_schema";
+	broken.args_schema = boost::json::parse(
+		R"({ "type": "object", "properties": { "name": { "type": "string", "noSuchKeyword": 3 } } })");
+	BOOST_TEST(cmd::json_schema::check_schema(broken.args_schema).has_value());
+
+	const std::size_t before = taken().size();
+	const cmd::registration registered = registry().add(broken);
+
+	BOOST_TEST(!registered.active());
+	BOOST_TEST(!registry().contains("test.broken_schema"));
+	const std::vector<line> after = taken();
+	BOOST_REQUIRE(after.size() == before + 1);
+	BOOST_TEST(after.back().category == "command");
+	BOOST_TEST(after.back().text.find("test.broken_schema") != std::string::npos);
+	BOOST_TEST(after.back().text.find("schema") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
