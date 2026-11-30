@@ -98,6 +98,32 @@ BOOST_AUTO_TEST_CASE(TwoLinksWithOneTitleUnderOneParent_SayTheirAnchor)
 	BOOST_TEST(rows[1].label == "Card (node:3)");
 }
 
+// #1580: what a window title, a tab and a row of Unsaved call a link.
+BOOST_AUTO_TEST_CASE(TheTitleOfALink_SaysWhereItWasOpenedFrom)
+{
+	edt::document& asset = documents.adopt(std::make_unique<crumb_document>("Face"));
+	documents.link_asset(asset.id());
+	const edt::document_id card3 = link("Card#3", level(), "node:3");
+	const edt::document_id material = link("Face", card3, "field:material");
+	const edt::document_id orphan = link("Back", card3, "field:back");
+	BOOST_REQUIRE(documents.make_orphan(orphan, edt::orphan_reason::parent_closed));
+
+	BOOST_TEST(edt::link_title(documents, level()) == documents.scene().title());
+	BOOST_TEST(edt::link_title(documents, asset.id()) == "Face");
+	BOOST_TEST(edt::link_title(documents, card3) == "Card#3 - " + documents.scene().title());
+	BOOST_TEST(edt::link_title(documents, material) == "Face - Card#3");
+	BOOST_TEST(edt::link_title(documents, orphan) == "Back - orphan (parent closed)");
+	BOOST_TEST(edt::link_title(documents, 0).empty());
+}
+
+BOOST_AUTO_TEST_CASE(TwoLinksOfOneTitleUnderOneParent_HaveTitlesThatDiffer_AsTheirCrumbsDo)
+{
+	const edt::document_id first = link("Face", level(), "node:3");
+	const edt::document_id second = link("Face", level(), "node:4");
+	BOOST_TEST(edt::link_title(documents, first) != edt::link_title(documents, second));
+	BOOST_TEST(edt::link_title(documents, first).starts_with(edt::breadcrumbs_of(documents, first).back().label));
+}
+
 BOOST_AUTO_TEST_CASE(LettingGoOnEmptySpace_MakesANewHost)
 {
 	const edt::document_id card3 = link("Card#3", level(), "node:3");

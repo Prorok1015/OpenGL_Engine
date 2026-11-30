@@ -1,4 +1,5 @@
 #include "edt_document_tabs.h"
+#include "edt_breadcrumbs.h"
 #include <snk/editor/edt_document_manager.h>
 #include <string_view>
 #include <utility>
@@ -18,7 +19,7 @@ std::vector<edt::document_tab> edt::tabs_of(document_manager& documents)
 	const document* active = documents.active();
 	const document_id active_id = active ? active->id() : scene_id;
 	documents.for_each([&](document& open) {
-		out.push_back({ open.id(), std::string(open.kind()), open.title(), open.is_dirty(), open.id() == active_id,
+		out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id()), open.is_dirty(), open.id() == active_id,
 			open.id() != scene_id && has_close_flow(open.kind()) });
 	});
 	return out;
@@ -29,7 +30,7 @@ void edt::focus_document(document_manager& documents, document_id id, const docu
 	const document* open = documents.find(id);
 	if (!open) return;
 	if (open->kind() == "data") {
-		if (ports.show_data) ports.show_data(open->source());
+		if (ports.show_data) ports.show_data(id);
 		return;
 	}
 	if (open->kind() == "prefab" && ports.show_prefab) ports.show_prefab();

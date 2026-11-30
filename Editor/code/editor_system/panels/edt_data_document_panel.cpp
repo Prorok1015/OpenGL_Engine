@@ -20,8 +20,19 @@ edt::data_document_panel::data_document_panel(data_document& document, editor_se
 	if (quiet) m_flags |= ImGuiWindowFlags_NoFocusOnAppearing;
 }
 
+void edt::data_document_panel::refresh_title()
+{
+	if (!m_link_title || !m_title_revision) return;
+	const std::uint64_t revision = m_title_revision();
+	if (m_title_made && revision == m_title_made_at) return;
+	m_title_made = true;
+	m_title_made_at = revision;
+	m_title = data_document_window_title(m_link_title(), m_document.type(), m_id);
+}
+
 void edt::data_document_panel::on_before_begin()
 {
+	refresh_title();
 	ImGui::SetNextWindowSize(ImVec2(em(520.f), em(460.f)), ImGuiCond_FirstUseEver);
 	if (m_focus) {
 		ImGui::SetNextWindowFocus();

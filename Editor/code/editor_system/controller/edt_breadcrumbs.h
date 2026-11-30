@@ -25,6 +25,11 @@ namespace edt
 	// The crumbs of the chain `link` ends. Two open links with one title under one parent say their anchor (`Card (node:3)`).
 	std::vector<breadcrumb> breadcrumbs_of(document_manager& documents, document_id link);
 
+	// What a window title, a tab and a row of the Unsaved list call document `id` (#1580): its title, and for a link where it was
+	// opened from: `Face - Level` for an instance (with its anchor when another link of that parent has the title too, as its
+	// crumb), `Face - orphan (parent closed)` for an orphan. A document that is no link, or an asset link, is its title.
+	std::string link_title(document_manager& documents, document_id id);
+
 	// Where a dragged crumb was let go.
 	enum class drop_kind { none, empty_space, breadcrumb_bar };
 

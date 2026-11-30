@@ -1,4 +1,5 @@
 #include "edt_data_document_host.h"
+#include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
 #include "edt_data_document_panel.h"
 #include "edt_link_close.h"
@@ -17,6 +18,7 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -251,10 +253,26 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	});
 	panel->set_on_discard([this, id] { discard_orphan(id); });
 	panel->set_orphan_note([this, id] { return orphan_note(m_context.documents().orphan_reason_of(id)); });
+	panel->set_link_title([this, id] { return link_title(m_context.documents(), id); }, [this, id, &data] { return title_revision(id, data); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
 	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered) });
+}
+
+std::uint64_t edt::data_document_host::title_revision(document_id id, const data_document& data)
+{
+	// What link_title reads: the links (kind, parent, siblings: links_revision), the document, the parent's title.
+	document_manager& documents = m_context.documents();
+	std::uint64_t revision = documents.links_revision();
+	const auto mix = [&revision](std::uint64_t value) { revision = (revision ^ value) * 0x100000001b3ull; };
+	mix(data.generation());
+	mix(static_cast<std::uint64_t>(documents.orphan_reason_of(id)));
+	if (const document* parent = documents.find(documents.link_parent(id))) {
+		mix(parent->id());
+		mix(std::hash<std::string>{}(parent->title()));
+	}
+	return revision;
 }
 
 void edt::data_document_host::release_previews()

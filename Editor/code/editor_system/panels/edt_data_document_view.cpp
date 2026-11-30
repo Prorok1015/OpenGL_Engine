@@ -72,3 +72,8 @@ std::string edt::data_document_window_title(const data_document& document, docum
 {
 	return std::format("{}###{}", status_of(document).label, data_document_panel_id(id));
 }
+
+std::string edt::data_document_window_title(std::string_view text, std::string_view type, document_id id)
+{
+	return std::format("{} ({})###{}", text, type, data_document_panel_id(id));
+}

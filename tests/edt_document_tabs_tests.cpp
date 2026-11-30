@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_document_tabs.h"
 #include "edt_document_tabs_bar.h"
+#include "edt_save_all.h"
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/gui/gui_theme.h>
@@ -55,7 +56,7 @@ struct tabs_fixture
 	edt::document_tab_ports ports()
 	{
 		edt::document_tab_ports out;
-		out.focus.show_data = [this](const res::tag& source) { shown_data.push_back(std::string(source.relative())); };
+		out.focus.show_data = [this](edt::document_id id) { shown_data.push_back(id); };
 		out.focus.show_prefab = [this] { ++shown_prefab; };
 		out.request_close_data = [this](edt::document_id id) { closed_data.push_back(id); };
 		out.request_close_prefab = [this](edt::document_id) { ++closed_prefab; };
@@ -70,7 +71,7 @@ struct tabs_fixture
 	fake_document* data_a = nullptr;
 	fake_document* data_b = nullptr;
 	fake_document* prefab = nullptr;
-	std::vector<std::string> shown_data;
+	std::vector<edt::document_id> shown_data;
 	int shown_prefab = 0;
 	std::vector<edt::document_id> closed_data;
 	int closed_prefab = 0;
@@ -145,7 +146,7 @@ BOOST_AUTO_TEST_CASE(ClickingATab_FocusesThatDocument_ADataWindowThroughItsHost_
 	edt::document_tabs tabs(documents, ports());
 
 	tabs.activate(data_a->id());
-	BOOST_TEST((shown_data == std::vector<std::string>{ "a.desc" }));
+	BOOST_TEST((shown_data == std::vector<edt::document_id>{ data_a->id() }));
 	BOOST_TEST(documents.active() == &scene);
 
 	tabs.activate(prefab->id());
@@ -263,9 +264,85 @@ BOOST_AUTO_TEST_CASE(TwoDocumentsWithOneTitle_AreTwoTabsWithTheirOwnIds)
 	BOOST_TEST(shown[1].id != shown[4].id);
 	edt::document_tabs tabs(documents, ports());
 	tabs.activate(twin->id());
-	BOOST_TEST((shown_data == std::vector<std::string>{ "a.desc" }));
+	BOOST_TEST((shown_data == std::vector<edt::document_id>{ twin->id() }));
 	BOOST_TEST(tabs.close(twin->id()));
 	BOOST_TEST((closed_data == std::vector<edt::document_id>{ twin->id() }));
+}
+
+// #1580: a link is found by the document, never by its file. An instance link has no file, and the asset window of the same
+// file must not be the one that comes to the front.
+BOOST_AUTO_TEST_CASE(ClickingTheTabOfAnInstanceLink_ShowsThatLink_NotTheAssetWindowOfItsFile)
+{
+	edt::document& asset = documents.adopt(std::make_unique<fake_document>("data", "Face"));
+	documents.link_asset(asset.id());
+	const edt::document_id first = documents.open_instance(std::make_unique<fake_document>("data", "Face"), scene.id(), "node:3");
+	const edt::document_id second = documents.open_instance(std::make_unique<fake_document>("data", "Face"), scene.id(), "node:4");
+	BOOST_REQUIRE(first != 0);
+	BOOST_REQUIRE(second != 0);
+	edt::document_tabs tabs(documents, ports());
+
+	tabs.activate(second);
+	tabs.activate(first);
+	tabs.activate(asset.id());
+
+	BOOST_TEST((shown_data == std::vector<edt::document_id>{ second, first, asset.id() }));
+}
+
+BOOST_AUTO_TEST_CASE(EveryLink_IsATab_AndLinksOfOneFileReadDifferently)
+{
+	edt::document& asset = documents.adopt(std::make_unique<fake_document>("data", "Face"));
+	documents.link_asset(asset.id());
+	const edt::document_id first = documents.open_instance(std::make_unique<fake_document>("data", "Face"), scene.id(), "node:3");
+	const edt::document_id second = documents.open_instance(std::make_unique<fake_document>("data", "Face"), scene.id(), "node:4");
+
+	const std::vector<edt::document_tab> shown = edt::tabs_of(documents);
+
+	std::vector<std::string> faces;
+	for (const edt::document_tab& tab : shown) {
+		if (tab.id == asset.id() || tab.id == first || tab.id == second) faces.push_back(tab.title);
+	}
+	BOOST_REQUIRE(faces.size() == 3u);
+	BOOST_TEST(faces[0] == "Face");
+	BOOST_TEST(faces[1] == "Face (node:3) - level");
+	BOOST_TEST(faces[2] == "Face (node:4) - level");
+}
+
+BOOST_AUTO_TEST_CASE(TheTabOfAnOrphan_SaysWhy)
+{
+	const edt::document_id link = documents.open_instance(std::make_unique<fake_document>("data", "Face"), scene.id(), "node:3");
+	BOOST_REQUIRE(documents.make_orphan(link, edt::orphan_reason::anchor_gone));
+	bool found = false;
+	for (const edt::document_tab& tab : edt::tabs_of(documents)) {
+		if (tab.id != link) continue;
+		found = true;
+		BOOST_TEST(tab.title == "Face - orphan (node gone)");
+	}
+	BOOST_TEST(found);
+}
+
+// The window title changes with the link (#1580): only the part before "###" is the text, so ImGui keeps the window (its id,
+// hence its dock and position).
+BOOST_AUTO_TEST_CASE(AWindowTitle_ThatChangesItsText_KeepsItsImGuiId)
+{
+	BOOST_TEST(ImHashStr("Face (material_desc)###data_document_7") == ImHashStr("Face - orphan (node gone) (material_desc)###data_document_7"));
+	BOOST_TEST(ImHashStr("Face (material_desc)###data_document_7") != ImHashStr("Face (material_desc)###data_document_8"));
+}
+
+BOOST_AUTO_TEST_CASE(TheUnsavedRowsOfTwoLinksOfOneFile_ReadDifferently_AndEachFocusesItsOwnLink)
+{
+	const edt::document_id first = documents.open_instance(std::make_unique<fake_document>("data", "Face", true), scene.id(), "node:3");
+	const edt::document_id second = documents.open_instance(std::make_unique<fake_document>("data", "Face", true), scene.id(), "node:4");
+	std::vector<const edt::unsaved_item*> faces;
+	const std::vector<edt::unsaved_item> rows = edt::list_unsaved(documents);
+	for (const edt::unsaved_item& row : rows) {
+		if (row.id == first || row.id == second) faces.push_back(&row);
+	}
+	BOOST_REQUIRE(faces.size() == 2u);
+	BOOST_TEST(faces[0]->title != faces[1]->title);
+
+	const edt::document_tab_ports tab_ports = ports();
+	edt::focus_document(documents, faces[1]->id, tab_ports.focus);
+	BOOST_TEST((shown_data == std::vector<edt::document_id>{ second }));
 }
 
 BOOST_AUTO_TEST_CASE(TheSceneTab_CannotBeClosed)
