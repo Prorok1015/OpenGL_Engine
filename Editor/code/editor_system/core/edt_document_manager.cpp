@@ -1,6 +1,7 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_asset_kind_registry.h>
 #include <snk/editor/edt_editor_events.h>
+#include "edt_source_key.h"
 #include <snk/editor/edt_problem_list.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
@@ -135,31 +136,6 @@ void release_host_of(link_tables& tables, edt::document_id link, const std::func
 	erase_host(tables, host->id);
 }
 
-std::string source_key(const res::tag& source)
-{
-	std::string protocol{ source.protocol() };
-	std::string rest{ source.relative() };
-	std::vector<std::string> parts;
-	std::size_t start = 0;
-	while (start <= rest.size()) {
-		std::size_t end = rest.find('/', start);
-		if (end == std::string::npos) end = rest.size();
-		std::string part = rest.substr(start, end - start);
-		start = end + 1;
-		if (part.empty() || part == ".") continue;
-		if (part == "..") {
-			if (!parts.empty()) parts.pop_back();
-			continue;
-		}
-		parts.push_back(std::move(part));
-	}
-	std::string key = protocol + "://";
-	for (const std::string& part : parts) key += part + "/";
-#if defined(_WIN32) || defined(__APPLE__)
-	std::ranges::transform(key, key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-#endif
-	return key;
-}
 }
 
 edt::document_manager::document_manager(document& scene, editor_events& events)
@@ -276,9 +252,9 @@ edt::previewable_document* edt::document_manager::open_with(const asset_preview_
 	const bool multiple = kind_of(preview).multiple;
 	previewable_document* next = nullptr;
 	if (multiple) {
-		const std::string wanted = source_key(source);
+		const std::string wanted = edt::source_key(source);
 		for (const auto& candidate : kind_of(preview).instances) {
-			if (candidate->is_open() && source_key(candidate->source()) == wanted) {
+			if (candidate->is_open() && edt::source_key(candidate->source()) == wanted) {
 				const document_id id = candidate->id();
 				if (activate) set_active(id);
 				return preview_by_id(id);
@@ -409,11 +385,11 @@ edt::document_id edt::document_manager::link_asset(document_id id)
 	const link_tables& tables = links_view(this);
 	if (find_record(tables, id)) return id;
 	if (open->source().is_valid()) {
-		const std::string wanted = source_key(open->source());
+		const std::string wanted = edt::source_key(open->source());
 		for (const link_record& record : tables.links) {
 			if (record.kind != link_kind::asset) continue;
 			const document* other = find_open(record.id);
-			if (other && other->source().is_valid() && source_key(other->source()) == wanted) return record.id;
+			if (other && other->source().is_valid() && edt::source_key(other->source()) == wanted) return record.id;
 		}
 	}
 	register_asset_link(id);
@@ -610,10 +586,10 @@ std::uint64_t edt::document_manager::links_revision() const
 edt::document* edt::document_manager::find_by_source(const res::tag& source)
 {
 	if (!source.is_valid()) return nullptr;
-	const std::string wanted = source_key(source);
+	const std::string wanted = edt::source_key(source);
 	document* found = nullptr;
 	for_each([&](document& candidate) {
-		if (found || !candidate.source().is_valid() || source_key(candidate.source()) != wanted) return;
+		if (found || !candidate.source().is_valid() || edt::source_key(candidate.source()) != wanted) return;
 		// An instance's source() is its parent's tag: that file is not the instance's.
 		const link_record* link = find_record(links_view(this), candidate.id());
 		if (link && link->kind == link_kind::instance) return;

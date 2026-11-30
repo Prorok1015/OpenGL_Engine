@@ -1,5 +1,6 @@
 #include "edt_mcp_bridge_host.h"
 #include "edt_agent_access.h"
+#include "edt_agent_capture_limits.h"
 #include "edt_agent_log_filter.h"
 
 #include <snk/command/cmd_json_schema.h>
@@ -31,15 +32,7 @@
 namespace json = boost::json;
 
 namespace {
-	// What an agent may ask of viewport.capture. A request for 8192 x 8192 is a quarter of a gigabyte of readback
-	// and copies; the answer is a PNG that has to be base64 encoded and sent.
-	constexpr std::int64_t agent_max_capture_side = 2048;
-	constexpr std::int64_t agent_max_capture_pixels = agent_max_capture_side * agent_max_capture_side;
-	// The view is read back whole before it is scaled down to that, on the main thread: a view of 8 Mpixels (4K UHD
-	// fits) is 32 MiB, plus the flipped copy. A bigger view is refused for an agent instead of read.
-	constexpr std::int64_t agent_max_source_pixels = 8LL * 1024 * 1024;
-	// Longest side of the picture when the agent names neither a size nor max_side (the design's 1280 pixels).
-	constexpr std::int64_t agent_default_capture_side = 1280;
+	constexpr std::int64_t agent_max_source_pixels = edt::agent_capture::max_source_pixels;
 	// Largest answer sent to an agent, in bytes of JSON or base64 text.
 	constexpr std::size_t agent_max_response_bytes = 16u * 1024u * 1024u;
 
@@ -53,48 +46,11 @@ namespace {
 		return command_id == "capture.compare";
 	}
 
-	// The agent may ask for less than a ceiling, never for more.
-	void ceiling(json::object& object, const char* key, std::int64_t limit)
-	{
-		std::int64_t value = limit;
-		if (const json::value* given = object.if_contains(key)) {
-			if (const std::optional<std::int64_t> number = cmd::json_schema::integer_of(*given)) {
-				value = std::min(*number, limit);
-			}
-		}
-		object[key] = value;
-	}
+	using edt::agent_capture::ceiling;
 
-	// Limits the size an agent asks of viewport.capture. A size that is not an integer is left for the schema check of
-	// the registry to refuse. Returns the reason when the request is too big.
-	// The side the agent does not name is derived by the command from the aspect of the view (a tall view and
-	// width=2048 would be 2048 x 8192), so the limits go into the request too (max_side, max_pixels): the command
-	// refuses a derived side or a pixel count over them before it reads the view back.
 	std::optional<std::string> limit_capture_args(json::value& args)
 	{
-		if (!args.is_object()) {
-			return std::nullopt;
-		}
-		json::object& object = args.as_object();
-		bool sized = false;
-		for (const char* side : { "width", "height" }) {
-			const json::value* value = object.if_contains(side);
-			if (value == nullptr) {
-				continue;
-			}
-			sized = true;
-			const std::optional<std::int64_t> number = cmd::json_schema::integer_of(*value);
-			if (number && *number > agent_max_capture_side) {
-				return std::string(side) + " is limited to " + std::to_string(agent_max_capture_side) + " pixels for an agent";
-			}
-		}
-		if (!sized && !object.contains("max_side")) {
-			object["max_side"] = agent_default_capture_side;
-		}
-		ceiling(object, "max_side", agent_max_capture_side);
-		ceiling(object, "max_pixels", agent_max_capture_pixels);
-		ceiling(object, "max_source_pixels", agent_max_source_pixels);
-		return std::nullopt;
+		return edt::agent_capture::limit_args(args);
 	}
 
 	// capture.compare reads the view back whole and cannot scale it (the comparison is at full size), so of the

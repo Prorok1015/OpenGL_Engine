@@ -347,6 +347,11 @@ namespace edt
 			int current = m_show_agent ? 1 : 0;
 			if (ImGui::Combo("##viewport_camera", &current, views, 2)) m_show_agent = current == 1;
 			probe_last_item(m_ui_probe.get(), "viewport_toolbar", "Camera view");
+			// What the agent just did with its camera (one short line, already redacted), so a moving view is never a surprise.
+			if (const std::string activity = m_agent_camera->activity(agent_camera::now_seconds()); !activity.empty()) {
+				ImGui::SameLine();
+				ImGui::TextColored(colors().agent, "Agent %s", activity.c_str());
+			}
 		}
 
 		ImGui::SameLine();
