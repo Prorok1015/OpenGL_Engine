@@ -9,6 +9,8 @@
 #include "edt_data_document_view.h"
 #include "edt_desc_problems.h"
 #include "edt_scene_document.h"
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_problem_list.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/editor/edt_editor_services.h>
@@ -22,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -48,6 +51,12 @@ constexpr const char* WORLD = R"({
 constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
 	{ "__id": "00000000000000e1", "name": "mesh", "components": {
 		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } } ] })";
+
+std::string read_file(const std::filesystem::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
 
 // A base class listed before scene_env, so the file goes after the resource system that read it.
 struct instance_files
@@ -387,6 +396,81 @@ BOOST_AUTO_TEST_CASE(TheWindow_WhenTheNodeIsGone_ARereadSaysSo_AndTheDocumentKee
 
 	BOOST_TEST(!reread.opened);
 	BOOST_TEST(!reread.error.empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfANodeThatIsGone_BecomesAnOrphan_KeepingItsEdits_AndWritingNothing)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const std::string material_file = read_file(base_folder() / "a.mat.desc");
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(material, "transparent"));
+
+	edt::follow_instance_material(documents, scene, site(), link);
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+
+	const prefab_node removed = instance();
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::orphan));
+	BOOST_TEST((documents.orphan_reason_of(link) == edt::orphan_reason::anchor_gone));
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(read_file(base_folder() / "a.mat.desc") == material_file);
+	BOOST_TEST(!material.save().saved);
+
+	// The node comes back (an undo of its removal): the window is the instance's link again and keeps its edits.
+	scene.world_descs[0].get_root().children.push_back(removed);
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(documents.link_parent(link) == scene.id());
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(material.save().saved);
+	BOOST_TEST(records() == 1u);
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_WhoseNodeIsGone_Closes)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST(documents.find(link) == nullptr);
+	BOOST_TEST(!documents.has_link(link));
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_ReadsTheRecordAgain_WhenTheLevelChangesIt)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	auto opened = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*opened, "transparent"));
+	BOOST_REQUIRE(opened->save().saved);
+	const edt::document_id link =
+		documents.open_instance(std::move(opened), scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	BOOST_REQUIRE(scene.undo());
+
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(!material.is_dirty());
+	BOOST_TEST((material.shown().at("queue") != "transparent"));
+	documents.shutdown();
 }
 
 BOOST_AUTO_TEST_CASE(TheWriteBlocker_SaysNothingWhenItCanWrite_ThenPlay_ThenAParentItCannotRead)
