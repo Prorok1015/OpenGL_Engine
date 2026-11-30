@@ -6,6 +6,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_model.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/common/logger/engine_log.h>
@@ -286,9 +287,11 @@ void edt::scene_editor::sync_ecs_transforms_to_desc()
 }
 
 // The pose of a node its animation player plays is rewritten every frame: it is not level data, the file keeps the node as authored.
-// The player of a node is the controller on the root of its hierarchy (as the animation system finds it).
+// The player of a node is the controller on the root of its hierarchy (as the animation system finds it). A node a timeline's
+// "transform" track writes carries animated_trs while it plays or previews (#1472 PR 3a, EPIC-83 section 9.1).
 static bool is_posed_by_player(const entt::registry& reg, entt::entity node)
 {
+	if (reg.all_of<scn::animated_trs>(node)) return true;
 	if (!reg.all_of<scn::animated_node_component>(node)) return false;
 	entt::entity root = node;
 	while (const auto* parent = reg.try_get<scn::parent_component>(root)) {

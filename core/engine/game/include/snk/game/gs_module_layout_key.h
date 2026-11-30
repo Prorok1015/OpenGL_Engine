@@ -33,6 +33,7 @@
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <snk/game/gs_input_stack_handle.h>
 #include <snk/game/gs_module_layout.h>
+#include <snk/game/gs_settings.h>
 #include <snk/game/gs_saves.h>
 #include <snk/gui/gui_theme_desc.h>
 #include <snk/input/inp_action_state.h>
@@ -87,6 +88,9 @@
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_time.h>
+#include <snk/scene/scn_timeline_binding.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_system.h>
 
@@ -157,7 +161,8 @@ namespace gs
 			scn::prefab_desc::comp_edit, scn::override_record,
 			// ctx resources a module's system takes by reference from registry.ctx() and reads or writes inline, with the
 			// elements of their lists. ctx().emplace<event<T>>() runs in module code; its members do not depend on T.
-			scn::delta_time, scn::fixed_time, scn::update_alpha, scn::world_time, ecs::rng, ecs::entity_changer,
+			scn::delta_time, scn::fixed_time, scn::update_alpha, scn::world_time, scn::unscaled_delta_time, scn::world_run_mode,
+			ecs::rng, ecs::entity_changer,
 			ecs::entity_spawner, inp::action_state, inp::fixed_action_state, inp::action_map_ref, inp::action_trace,
 			inp::action_trace::edge, inp::action_input, inp::action_reach, inp::action_injection, inp::injected_edge,
 			inp::input_capture, scn::node_index, ecs::event<int>,
@@ -165,7 +170,7 @@ namespace gs
 			// overlap_shape (#1328).
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,
 			// Engine events a module's event_reader<T> copies out of the bus.
-			inp::action_event, scn::animation_finished,
+			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
 			// The module constructs and moves it, so its size stays in the key; its logic is behind exports since #922 PR 3.
 			ds::app_data_storage,
 			// register_desc_spawner builds the pair and inserts it into the assembler's map in module code;
@@ -176,7 +181,7 @@ namespace gs
 			ecs::address, ecs::entity_ref, ecs::envelope<int>, ecs::outbox<int>, ecs::inbox<int>,
 			ecs::detail::channel_slot_impl<int>,
 			// Passed by value between a module and the engine's exports or callbacks.
-			desc::override_failure, desc::read_context, cmd::call, cmd::result, desc::enum_item, desc::enum_schema,
+			desc::override_failure, desc::read_context, cmd::call, cmd::result, desc::enum_item, desc::enum_schema, desc::resolved_field,
 			scn::blackboard_type,
 			// task_system::run makes the task's state in module code and then_main hands its callback the result.
 			// task_result<void> is an explicit specialization: <int> stands for the primary template.
@@ -185,6 +190,8 @@ namespace gs
 			ds::task_handle_base, ds::task_handle<void>,
 			// Module code copies them: gs::input_actions' exports return them by value or by reference.
 			inp::gamepad_config, inp::user_bindings,
+			// The handles and the meta of gs::game_settings (#1170): plain data a module builds, passes and reads inline.
+			gs::setting_meta, gs::setting_bool, gs::setting_int, gs::setting_float, gs::setting_text, gs::setting_info, gs::setting_changed,
 			// gs::saves (#1489): the module reads and builds these plain results; they hold no pointer, string or container.
 			gs::save_ticket, gs::save_outcome, gs::load_outcome,
 			// Returned by value from the exports of user_bindings; rng::save and rng::load are inline.
@@ -207,7 +214,7 @@ namespace gs
 			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
-			desc::dynamic_desc, gui::theme_desc,
+			scn::timeline_desc, desc::dynamic_desc, gui::theme_desc,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
@@ -215,6 +222,15 @@ namespace gs
 			// override_record, inp::gamepad_config, desc::dyn_blob, desc::schema_binding, glm::mat4, boost::json::value.
 			scn::animation_node, scn::animation_pos_key, scn::animation_rotate_key, scn::input_action_list,
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
+			// A material's sampler list (its json_codec's type); a timeline's tracks, events and the parts of their codecs.
+			rnd::material_texture_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
+			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
+			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
+			// hand out the errors.
+			scn::timeline_problem, scn::timeline_bind_context, scn::timeline_bind_error,
+			// The player's exports (#1472 PR 3a) take and return them by value or by reference.
+			scn::timeline_services, scn::timeline_crossing, scn::timeline_crossings, scn::timeline_frame,
+			scn::timeline_frame_output, scn::timeline_player_problem,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):

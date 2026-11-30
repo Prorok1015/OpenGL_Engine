@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <format>
 #include <string>
+#include <string_view>
 
 namespace {
 	const char* kind_name(ecs::diagnostic_kind kind)
@@ -76,6 +77,18 @@ std::vector<edt::world_problem_publisher::world_problem> edt::world_problem_publ
 					break;
 				}
 			}
+			out.push_back({ std::move(item), scene.world_names[world] });
+		}
+		// scn::timeline writes animated_trs; only scn::timeline_trs turns it into local_transform (#1472 PR 3a).
+		const auto timeline = std::ranges::find(listed, std::string_view{ "scn::timeline" });
+		if (timeline != listed.end() && std::ranges::find(listed, std::string_view{ "scn::timeline_trs" }) == listed.end()) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.file = file;
+			item.code = "missing_companion_system";
+			item.message = std::format("world '{}': 'scn::timeline' is listed without 'scn::timeline_trs': transform tracks "
+				"write animated_trs and nothing builds local_transform from it", scene.world_names[world]);
+			item.notes.push_back(std::format("/worlds/{}/systems/{}", world, timeline - listed.begin()));
 			out.push_back({ std::move(item), scene.world_names[world] });
 		}
 	}

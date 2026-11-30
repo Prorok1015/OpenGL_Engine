@@ -23,6 +23,7 @@
 #include <snk/scene/scn_camera_desc.h>
 #include <boost/describe.hpp>
 #include <boost/json.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -1237,6 +1238,87 @@ BOOST_AUTO_TEST_CASE(ManyProblems_AreCappedWithoutLettingTheFilePass)
 	const auto refused = call("desc.create", json::object{ { "path", "levels/many.desc" }, { "desc", json::parse(content) } });
 	BOOST_TEST(refused.code == cmd::codes::invalid_args);
 	BOOST_TEST(!fs::exists(res_root / "levels" / "many.desc"));
+}
+
+// #1472: a timeline is checked as its loader checks it, its interp names are no tags and the tags of its tracks are.
+BOOST_AUTO_TEST_CASE(ATimeline_IsRefusedWithThePointerOfEachProblem_ItsInterpNamesAreNoTags)
+{
+	const auto errors_of = [&](const std::string& text) {
+		std::vector<res::diagnostic> out;
+		for (const res::diagnostic& item : edt::validate_desc_tree(*descs, json::parse(text), "res://anims/a.anim.desc").problems) {
+			if (item.severity == res::diagnostic_severity::error) out.push_back(item);
+		}
+		return out;
+	};
+	const auto error_at = [](const std::vector<res::diagnostic>& items, std::string_view pointer) -> const res::diagnostic* {
+		const auto it = std::ranges::find_if(items, [&](const res::diagnostic& d) { return d.json_path == pointer; });
+		return it == items.end() ? nullptr : &*it;
+	};
+	const std::string good = R"({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[
+		{"target":[],"component":"transform","path":"/position","type":"vec2","times":[0.0,1.0],"values":[0,0,1,1],"interp":"ease_in"},
+		{"target":[],"component":"scn.material_desc","path":"/mlt_desc","type":"tag","times":[0.0,0.5],
+			"tags":["res://materials/a.mat.desc","res://materials/b.mat.desc"]},
+		{"target":[],"component":"camera","path":"/projection","type":"enum","times":[0.0],"enums":["perspective"]}],
+		"events":[{"time":0.5,"name":"half","data":{"volume":0.5,"loud":true}}]})";
+	BOOST_TEST(errors_of(good).empty());
+
+	const std::string bad = R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"component":"transform","path":"/x","type":"float","times":[0.0,0.5,0.5],"values":[0,1,2]},
+		{"component":"transform","path":"/y","type":"float","times":[0.0,1.0],"values":[0,1],"interp":"hermite"},
+		{"component":"transform","path":"/z","type":"bool","times":[0.0,1.0],"values":[0,1],"interp":["linear"]}],
+		"events":[{"time":0.5,"name":"e","data":[1]}]})";
+	const std::vector<res::diagnostic> found = errors_of(bad);
+	const res::diagnostic* order = error_at(found, "/tracks/0/times/2");
+	BOOST_REQUIRE_MESSAGE(order, "no error at /tracks/0/times/2");
+	BOOST_TEST(order->reason.find("strictly increasing") != std::string::npos);
+	const res::diagnostic* hermite = error_at(found, "/tracks/1/interp");
+	BOOST_REQUIRE_MESSAGE(hermite, "no error at /tracks/1/interp");
+	BOOST_TEST(hermite->reason == "hermite interpolation is not supported in v1");
+	BOOST_TEST(error_at(found, "/tracks/2/interp/0"));
+	BOOST_TEST(error_at(found, "/events/0/data"));
+
+	BOOST_TEST(!errors_of(R"({"__type":"timeline_desc","duration":1.0,"tracks":[{"component":"c","path":"/p","type":"tag",
+		"times":[0.0],"tags":["user://x.desc"]}]})").empty(), "a tag of a track is a tag: another protocol is refused");
+	BOOST_TEST(error_at(errors_of(R"({"__type":"timeline_desc","duration":1.0,"tracks":[{"component":"c","path":"/p","type":"tag",
+		"times":[0.0],"tags":["materials/a.mat.desc"]}]})"), "/tracks/0/tags/0"), "a tag of a track is written res://<path>");
+	const std::vector<res::diagnostic> unknown_type = errors_of(R"({"__type":"timeline_desc","duration":1.0,"tracks":[{"component":"c",
+		"path":"/p","type":"vec9","times":[0.0],"values":[0]}]})");
+	BOOST_TEST(std::ranges::any_of(unknown_type, [](const res::diagnostic& d) { return d.json_path.starts_with("/tracks"); }),
+		"an unknown type does not fit the enum of the schema");
+
+	fs::create_directories(res_root / "anims");
+	const auto created = call("desc.create", json::object{ { "path", "anims/good.anim.desc" }, { "desc", json::parse(good) } });
+	BOOST_TEST_MESSAGE(created.error);
+	BOOST_TEST(created.ok);
+	const auto refused = call("desc.create", json::object{ { "path", "anims/bad.anim.desc" }, { "desc", json::parse(bad) } });
+	BOOST_TEST(refused.code == cmd::codes::invalid_args);
+	bool pointed = false;
+	for (const json::value& error : refused.value.at("errors").as_array()) {
+		if (error.at("json_path").as_string() == "/tracks/1/interp") pointed = true;
+	}
+	BOOST_TEST(pointed);
+	BOOST_TEST(!fs::exists(res_root / "anims" / "bad.anim.desc"));
+
+	// Over a __parent the check reads what the load reads: the parent's tracks with the child's duration.
+	const std::string child = R"({"__type":"timeline_desc","__parent":"res://anims/good.anim.desc","duration":0.25})";
+	const std::vector<res::diagnostic> over_parent = [&] {
+		std::vector<res::diagnostic> out;
+		for (const res::diagnostic& item : edt::validate_desc_tree(*descs, json::parse(child), "res://anims/child.anim.desc", rs.get()).problems) {
+			if (item.severity == res::diagnostic_severity::error) out.push_back(item);
+		}
+		return out;
+	}();
+	const res::diagnostic* late = error_at(over_parent, "/tracks/0/times/1");
+	BOOST_REQUIRE_MESSAGE(late, "no error at /tracks/0/times/1 of the parent's track");
+	BOOST_TEST(late->reason.find("__parent chain") != std::string::npos);
+	BOOST_TEST(error_at(over_parent, "/events/0/time"));
+	const auto child_refused = call("desc.create", json::object{ { "path", "anims/child.anim.desc" }, { "desc", json::parse(child) } });
+	BOOST_TEST(child_refused.code == cmd::codes::invalid_args);
+	BOOST_TEST(!fs::exists(res_root / "anims" / "child.anim.desc"));
+	const auto child_made = call("desc.create", json::object{ { "path", "anims/child.anim.desc" },
+		{ "desc", json::parse(R"({"__type":"timeline_desc","__parent":"res://anims/good.anim.desc","wrap":"once"})") } });
+	BOOST_TEST_MESSAGE(child_made.error);
+	BOOST_TEST(child_made.ok);
 }
 
 BOOST_AUTO_TEST_CASE(TheActionNamesOfInputActions_AreNotTags_ButAnotherProtocolIsStillRefused)
