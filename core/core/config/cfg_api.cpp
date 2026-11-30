@@ -168,6 +168,7 @@ namespace cfg {
 			for (auto* var : vars->second) {
 				var->reset_to_default();
 				apply_layers(name, *var, named->second);
+				var->layers_applied();
 			}
 			replaying = false;
 		}

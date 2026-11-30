@@ -189,7 +189,7 @@ namespace gs
 			// Module code copies them: gs::input_actions' exports return them by value or by reference.
 			inp::gamepad_config, inp::user_bindings,
 			// The handles and the meta of gs::game_settings (#1170): plain data a module builds, passes and reads inline.
-			gs::setting_meta, gs::setting_bool, gs::setting_int, gs::setting_float, gs::setting_text,
+			gs::setting_meta, gs::setting_bool, gs::setting_int, gs::setting_float, gs::setting_text, gs::setting_info, gs::setting_changed,
 			// gs::saves (#1489): the module reads and builds these plain results; they hold no pointer, string or container.
 			gs::save_ticket, gs::save_outcome, gs::load_outcome,
 			// Returned by value from the exports of user_bindings; rng::save and rng::load are inline.
