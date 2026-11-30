@@ -859,6 +859,39 @@ BOOST_AUTO_TEST_CASE(AnEmbeddedTexture_UnderANameTheImporterNeverGives_IsRefused
 	}
 }
 
+namespace {
+
+// The answer with prefab, geometry and one clip timeline beside them (#1474), named as given.
+edt::decode_bundle clip_answer(std::string_view name)
+{
+	const res::tag clip("memory://m/" + std::string(name));
+	const std::vector<res::tag> tags = { k_prefab, k_geom, clip };
+	const std::vector<edt::bundle_blob> blobs = { blob_of(k_prefab, text_bytes("{}")), blob_of(k_geom, text_bytes("{}")),
+		blob_of(clip, text_bytes(R"json({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[
+			{"target":["00000000000000e1"],"component":"transform","path":"/rotation","type":"quat","times":[0.0,1.0],
+			"values":[1,0,0,0,1,0,0,0],"interp":"slerp"}]})json")) };
+	return answer_with(blobs, tags, tags);
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AClipTimeline_NamedAsTheImporterNamesIt_IsAccepted)
+{
+	for (const char* name : { "m.Browsing.anim.desc", "m.clip.anim.desc", "m.Walk_Cycle-2.anim.desc", "m.run_2.anim.desc" }) {
+		std::string problem;
+		BOOST_TEST(accepted(clip_answer(name), problem), name << ": " << problem);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AClipTimeline_UnderANameTheImporterNeverGives_IsRefused)
+{
+	for (const char* name : { "m.anim.desc", "m..anim.desc", "other.walk.anim.desc", "m.walk.anim.desc.desc", "m.wa lk.anim.desc",
+		"m.wa.lk.anim.desc", "sub/m.walk.anim.desc", "materials/m.walk.anim.desc", "m.walk.anim.fbx" }) {
+		std::string problem;
+		BOOST_TEST(!accepted(clip_answer(name), problem), name);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(AnEmbeddedRawOrPicture_ThatIsNotWhatTheImporterWrites_IsRefused)
 {
 	const std::vector<std::byte> gif = base64_bytes("R0lGODlhAQABAAAAADs=");

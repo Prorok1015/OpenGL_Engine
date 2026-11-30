@@ -286,10 +286,26 @@ std::optional<blob_kind> embedded_kind(std::string_view name, std::string_view s
 	return std::nullopt;
 }
 
+// The timeline of an animation clip (#1474) as mdl_import names it: "<stem>.<clip>.anim.desc" beside the prefab, the clip
+// part only of [A-Za-z0-9_-].
+bool is_clip_timeline_name(std::string_view relative, std::string_view stem)
+{
+	constexpr std::string_view suffix = ".anim.desc";
+	if (!relative.starts_with(stem) || !relative.ends_with(suffix)) return false;
+	relative.remove_prefix(stem.size());
+	relative.remove_suffix(suffix.size());
+	if (relative.size() < 2 || relative.front() != '.') return false;
+	relative.remove_prefix(1);
+	return std::ranges::all_of(relative, [](char c) {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+	});
+}
+
 std::optional<blob_kind> classify(std::string_view relative, std::string_view stem)
 {
 	if (relative == std::string(stem) + ".prefab.desc" || relative == std::string(stem) + ".geom.desc") return blob_kind::desc;
 	if (relative == std::string(stem) + ".geom.bin") return blob_kind::geom_bin;
+	if (is_clip_timeline_name(relative, stem)) return blob_kind::desc;
 	const auto in_folder = [&relative](std::string_view folder) { return relative.starts_with(folder) && relative.size() > folder.size(); };
 	if (in_folder("materials/")) {
 		return ends_with_text(relative, ".mat.desc") ? std::optional(blob_kind::desc) : std::nullopt;
