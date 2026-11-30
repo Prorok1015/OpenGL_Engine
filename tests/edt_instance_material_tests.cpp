@@ -966,4 +966,26 @@ BOOST_FIXTURE_TEST_CASE(TheBaseFileChangedOnDisk_IsSeenByTheLink_AndTheEditorSav
 	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
 }
 
+// EPIC-82 14 (#1405): what a save of the link writes is an edit of the level by whoever made it: an agent's is marked "changed by agent".
+BOOST_FIXTURE_TEST_CASE(TheSink_AnAgentsSaveIsMarkedChangedByAgent_ThePersonsIsNot, instance_fixture)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	const edt::save_result by_person = opened.value.sink(opened.value.value, canonical("transparent"));
+	BOOST_REQUIRE_MESSAGE(by_person.saved, by_person.error);
+	BOOST_TEST(!scene.has_agent_changes());
+
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = scene.history().begin_group("Agent session", agent);
+	{
+		edt::edit_origin_scope scope(scene, agent);
+		const edt::save_result by_agent = opened.value.sink(canonical("transparent"), canonical("mix"));
+		BOOST_REQUIRE_MESSAGE(by_agent.saved, by_agent.error);
+	}
+	scene.history().end_group(group);
+	BOOST_TEST(scene.has_agent_changes());
+	scene.accept_agent_changes();
+	BOOST_TEST(!scene.has_agent_changes());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
