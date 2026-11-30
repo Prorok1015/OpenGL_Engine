@@ -1,7 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include <snk/scene/scn_clip_timeline.h>
+#include <snk/resource/res_json_body.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <cstddef>
+#include <format>
+#include <limits>
+#include <utility>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,12 +32,31 @@ namespace
 		std::vector<std::string> skipped_channels;
 	};
 
-	conversion convert(const json::object& clip)
+	conversion convert(const json::object& clip, const scn::clip_target_resolver& target_of = bones)
 	{
 		conversion out;
-		out.timeline = scn::timeline_json_of_clip(clip, bones, out.error, out.skipped_channels);
+		out.timeline = scn::timeline_json_of_clip(clip, target_of, out.error, out.skipped_channels);
 		return out;
 	}
+
+	json::object key_of(json::array value, double time)
+	{
+		return json::object{ { "value", std::move(value) }, { "time", time } };
+	}
+
+	json::object one_list(std::string_view name, std::string_view list, json::array keys)
+	{
+		json::object clip = json::parse(std::format(R"({{"name":"{}","duration":1,"ticks_per_second":1}})", name)).as_object();
+		clip["channels"] = json::object{ { "Hips", json::object{ { list, std::move(keys) } } } };
+		return clip;
+	}
+
+	// Puts the real limits of res::json_byte_limit back when the test ends.
+	struct byte_limit
+	{
+		explicit byte_limit(std::size_t bytes) { res::detail::set_json_byte_limit_for_tests(bytes); }
+		~byte_limit() { res::detail::set_json_byte_limit_for_tests(0); }
+	};
 
 	json::object clip_of(std::string_view text)
 	{
@@ -156,6 +180,66 @@ BOOST_AUTO_TEST_CASE(AClipPastALimitOrWithoutLength_OrNotOfNumbers_IsNoTimeline_
 		"Hips":{"position":[{"value":["a","b","c"],"time":0}]}}})"));
 	BOOST_TEST(words.timeline.empty());
 	BOOST_TEST(words.error.find("clip 'Words'") != std::string::npos, words.error);
+}
+
+BOOST_AUTO_TEST_CASE(KeysOutOfOrder_AreTakenInTheOrderOfTheirTimes)
+{
+	const conversion out = convert(one_list("Shuffled", "position",
+		json::array{ key_of({ 1, 0, 0 }, 1.0), key_of({ 0, 0, 0 }, 0.0), key_of({ 5, 0, 0 }, 0.5) }));
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::object& position = track(out, 0);
+	const json::array& times = position.at("times").as_array();
+	BOOST_REQUIRE_EQUAL(times.size(), 3u);
+	BOOST_TEST(number(times[0]) == 0.0f);
+	BOOST_TEST(number(times[1]) == 0.5f);
+	BOOST_TEST(number(times[2]) == 1.0f);
+	BOOST_TEST(number(position.at("values").as_array()[3]) == 5.0f);
+	BOOST_TEST(number(position.at("values").as_array()[6]) == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ANegativeOrNonFiniteTimeOrValue_OrARotationOfLengthZero_IsNoTimeline)
+{
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	const double inf = std::numeric_limits<double>::infinity();
+	const std::vector<std::pair<std::string, json::object>> cases{
+		{ "time -1", one_list("Back", "position", json::array{ key_of({ 0, 0, 0 }, -1.0) }) },
+		{ "time inf", one_list("Far", "position", json::array{ key_of({ 0, 0, 0 }, inf) }) },
+		{ "value nan", one_list("Nan", "scale", json::array{ key_of({ 1, nan, 1 }, 0.0) }) },
+		{ "quat 0", one_list("Zero", "rotation", json::array{ key_of({ 0, 0, 0, 0 }, 0.0) }) },
+	};
+	for (const auto& [what, clip] : cases) {
+		const conversion out = convert(clip);
+		BOOST_TEST(out.timeline.empty(), what);
+		BOOST_TEST(out.error.find("clip '") != std::string::npos, what << ": " << out.error);
+		BOOST_TEST(out.error.find("'Hips'") != std::string::npos, what << ": " << out.error);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(MoreTracksThanOneFileHolds_IsNoTimeline)
+{
+	json::object channels;
+	const std::size_t nodes = scn::k_timeline_max_tracks / 3 + 1;
+	for (std::size_t i = 0; i < nodes; ++i) {
+		channels[std::format("n{}", i)] = json::object{ { "position", json::array{ key_of({ 0, 0, 0 }, 1.0) } },
+			{ "rotation", json::array{ key_of({ 1, 0, 0, 0 }, 1.0) } }, { "scale", json::array{ key_of({ 1, 1, 1 }, 1.0) } } };
+	}
+	json::object clip = clip_of(R"({"name":"Crowd","duration":1,"ticks_per_second":1})");
+	clip["channels"] = std::move(channels);
+	const conversion out = convert(clip, [](std::string_view) { return std::optional<std::vector<std::string>>{ std::vector<std::string>{} }; });
+	BOOST_TEST(out.timeline.empty());
+	BOOST_TEST(out.error.find(std::to_string(scn::k_timeline_max_tracks)) != std::string::npos, out.error);
+}
+
+// The limit is that of the bytes a writer stores (desc::pretty_json_bytes), as a load of the file applies it.
+BOOST_AUTO_TEST_CASE(AClipPastTheByteLimitOfOneFile_IsNoTimeline)
+{
+	const json::object clip = one_list("Big", "position", json::array{ key_of({ 0, 0, 0 }, 0.0), key_of({ 1, 0, 0 }, 1.0) });
+	BOOST_REQUIRE(convert(clip).error.empty());
+	const byte_limit small(64);
+	const conversion out = convert(clip);
+	BOOST_TEST(out.timeline.empty());
+	BOOST_TEST(out.error.find("bytes") != std::string::npos, out.error);
+	BOOST_TEST(out.error.find("clip 'Big'") != std::string::npos, out.error);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

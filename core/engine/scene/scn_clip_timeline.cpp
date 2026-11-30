@@ -1,4 +1,5 @@
 #include <snk/scene/scn_clip_timeline.h>
+#include <snk/desc/desc_pretty_json.h>
 #include <snk/resource/res_json_body.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <algorithm>
@@ -46,7 +47,9 @@ namespace
 		return found && found->is_number() ? found->to_number<double>() : fallback;
 	}
 
-	// One list of keys as a track; nullopt when the list is empty. Throws on a key that is not {value, time} of numbers.
+	// One list of keys as a track; nullopt when the list is empty. Keys are taken in the order of their times (a stable sort:
+	// a file may list them out of order), and keys whose times round to one f32 keep the later. Throws conversion_error on a
+	// key that cannot be one; anything else thrown is a key that is not {value, time} of numbers.
 	std::optional<json::object> track_of(const json::array& keys, const channel_kind& kind, const std::vector<std::string>& target,
 		double ticks_per_second, std::string_view clip, std::string_view node, float& last_time)
 	{
@@ -55,30 +58,56 @@ namespace
 			throw conversion_error(std::format("clip '{}': node '{}' has {} {} keys, more than the {} of one track", clip, node,
 				keys.size(), kind.list, scn::k_timeline_max_keys));
 		}
-		std::vector<float> times;
-		std::vector<float> values;
-		times.reserve(keys.size());
-		values.reserve(keys.size() * kind.stride);
-		for (const json::value& key : keys) {
-			const json::object& entry = key.as_object();
-			const float time = static_cast<float>(entry.at("time").to_number<double>() / ticks_per_second);
+		struct key
+		{
+			float time;
+			std::size_t at;
+		};
+		std::vector<key> order;
+		std::vector<float> read(keys.size() * kind.stride);
+		order.reserve(keys.size());
+		for (std::size_t i = 0; i < keys.size(); ++i) {
+			const json::object& entry = keys[i].as_object();
+			const double ticks = entry.at("time").to_number<double>();
+			const float time = static_cast<float>(ticks / ticks_per_second);
+			if (!std::isfinite(ticks) || !std::isfinite(time) || time < 0.0f) {
+				throw conversion_error(std::format("clip '{}': node '{}' has a {} key at a time that is no number of 0 or more", clip,
+					node, kind.list));
+			}
 			const json::array& value = entry.at("value").as_array();
 			if (value.size() != kind.stride) {
 				throw conversion_error(std::format("clip '{}': node '{}' has a {} key of {} numbers, not {}", clip, node, kind.list,
 					value.size(), kind.stride));
 			}
-			if (!std::isfinite(time) || time < 0.0f) {
-				throw conversion_error(std::format("clip '{}': node '{}' has a {} key at a time that is no number of 0 or more", clip,
-					node, kind.list));
+			float length = 0.0f;
+			for (std::size_t c = 0; c < kind.stride; ++c) {
+				const float component = static_cast<float>(value[c].to_number<double>());
+				if (!std::isfinite(component)) {
+					throw conversion_error(std::format("clip '{}': node '{}' has a {} key with a value that is no finite number", clip, node,
+						kind.list));
+				}
+				read[i * kind.stride + c] = component;
+				length += component * component;
 			}
-			// Times that round to one f32 keep the later key: the times of a track must grow.
-			if (!times.empty() && time <= times.back()) {
-				if (time < times.back()) continue;
+			if (kind.stride == 4 && !(length > 0.0f && std::isfinite(length))) {
+				throw conversion_error(std::format("clip '{}': node '{}' has a rotation key of length 0 or too long to normalize", clip,
+					node));
+			}
+			order.push_back({ time, i });
+		}
+		std::stable_sort(order.begin(), order.end(), [](const key& a, const key& b) { return a.time < b.time; });
+		std::vector<float> times;
+		std::vector<float> values;
+		times.reserve(order.size());
+		values.reserve(order.size() * kind.stride);
+		for (const key& next : order) {
+			if (!times.empty() && next.time == times.back()) {
 				values.resize(values.size() - kind.stride);
 				times.pop_back();
 			}
-			times.push_back(time);
-			for (const json::value& component : value) values.push_back(static_cast<float>(component.to_number<double>()));
+			times.push_back(next.time);
+			values.insert(values.end(), read.begin() + static_cast<std::ptrdiff_t>(next.at * kind.stride),
+				read.begin() + static_cast<std::ptrdiff_t>((next.at + 1) * kind.stride));
 		}
 		last_time = std::max(last_time, times.back());
 		json::array target_ids;
@@ -139,8 +168,10 @@ json::object scn::timeline_json_of_clip(const json::object& clip, const clip_tar
 	}
 	json::object timeline{ { "__type", "timeline_desc" }, { "__version", 1 }, { "duration", duration }, { "wrap", "loop" },
 		{ "tracks", std::move(tracks) } };
-	if (const std::size_t bytes = json::serialize(timeline).size(); bytes > res::max_json_bytes) {
-		error = std::format("clip '{}' would be a .anim.desc of {} bytes, more than the {} of one file", name, bytes, res::max_json_bytes);
+	// The bytes the writers store (desc::pretty_json_bytes), against the limit a load of a .anim.desc applies.
+	const std::size_t limit = res::json_byte_limit("clip.anim.desc");
+	if (const std::size_t bytes = desc::pretty_json_bytes(timeline).size(); bytes > limit) {
+		error = std::format("clip '{}' would be a .anim.desc of {} bytes, more than the {} of one file", name, bytes, limit);
 		return {};
 	}
 	return timeline;
