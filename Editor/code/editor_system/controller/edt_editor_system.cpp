@@ -18,6 +18,7 @@
 #include <map>
 #include <chrono>
 #include <snk/editor/edt_editor_context.h>
+#include <snk/editor/edt_search_sources.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/text_escape.h>
@@ -314,6 +315,10 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_context->adopt(register_state_commands(m_context->actions().commands(), state_command_sources{
 		m_context->documents(), m_context->selection(), m_services, m_context->asset_kinds(),
 		[&res = m_res] { return res.get_resource_layers(); } }));
+	std::vector<edt::registration> search_sources;
+	search_sources.push_back(edt::add_command_search_source(m_context->search(), m_context->actions()));
+	search_sources.push_back(edt::add_panel_search_source(m_context->search(), m_context->panels()));
+	m_context->adopt(std::move(search_sources));
 	m_context_alive = data.require_shared<edt::editor_context>();
 	editor_layer->set_context(*m_context);
 	// What an image import or re-import wrote, told to the asset database as made or as changed.
