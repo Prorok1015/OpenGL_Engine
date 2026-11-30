@@ -13,8 +13,6 @@
 #include <snk/scene/level/scn_world_desc.h>
 #include <boost/json/parse.hpp>
 #include <cstdint>
-#include <cstdio>
-#include <boost/test/unit_test.hpp>
 #include <entt/entt.hpp>
 #include <filesystem>
 #include <fstream>
@@ -64,13 +62,10 @@ struct instance_fixture : instance_files, test_util::scene_env
 {
 	instance_fixture()
 	{
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "ctor begin"); std::fflush(stdout);
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
 		services.base_assembler = assembler.get();
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "files done"); std::fflush(stdout);
 		put("model.prefab.desc", MODEL);
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "prefab put"); std::fflush(stdout);
 		auto loaded = load<scn::world_desc>(put("w0.desc", WORLD));
 		BOOST_REQUIRE(loaded);
 		scene.world_descs.push_back(*loaded);
@@ -89,21 +84,15 @@ struct instance_fixture : instance_files, test_util::scene_env
 		instance.components["inst"].type_name = "prefab_desc";
 		instance.components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of("model.prefab.desc"));
 		scene.world_descs[0].get_root().children.push_back(instance);
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "before commit"); std::fflush(stdout);
 		scene.commit("Add instance");
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "after commit"); std::fflush(stdout);
 		deep_root = deep.create();
 		scn::spawn_world(*assembler, deep, deep_root, scene.world_descs[0], "w0", res::tag{});
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "after spawn"); std::fflush(stdout);
 		pump();
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "ctor end"); std::fflush(stdout);
 	}
 
 	~instance_fixture()
 	{
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "dtor begin"); std::fflush(stdout);
 		deep.clear();
-		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "dtor registry cleared"); std::fflush(stdout);
 	}
 
 	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
