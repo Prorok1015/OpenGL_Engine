@@ -55,14 +55,15 @@ constexpr std::string_view k_prefab = R"({ "__type": "prefab_desc", "__version":
 			"geometry": "res://bench/bench_quad.desc", "vx_begin": 0, "vx_end": 4, "ind_begin": 0, "ind_end": 6,
 			"material": "res://base_material.desc" } } } ] })";
 
+// In memory://: a desc may refer to res://, engine://, memory:// or its own protocol, and the level is read through a memory:// copy.
 res::tag prefab_tag()
 {
-	return res::tag{ "bench", "instance_material/quad.prefab.desc" };
+	return res::tag{ "memory://instance_material_bench/quad.prefab.desc" };
 }
 
 res::tag level_tag(bool records)
 {
-	return res::tag{ "bench", records ? "instance_material/with_records.desc" : "instance_material/without_records.desc" };
+	return res::tag{ records ? "memory://instance_material_bench/with_records.desc" : "memory://instance_material_bench/without_records.desc" };
 }
 
 // The embedded material of value `k`: an albedo of its own, and every k_define_step-th one a define.
@@ -138,10 +139,9 @@ std::vector<std::byte> bytes_of(std::string_view text)
 
 void serve_levels(res::resource_system& rs)
 {
-	auto& ram = rs.registrate_resolver<test_util::ram_resolver>("bench");
-	ram.files[prefab_tag()] = bytes_of(k_prefab);
+	BOOST_REQUIRE(rs.store_sync(prefab_tag(), bytes_of(k_prefab)));
 	for (const bool records : { false, true }) {
-		ram.files[level_tag(records)] = bytes_of(level_text(records));
+		BOOST_REQUIRE(rs.store_sync(level_tag(records), bytes_of(level_text(records))));
 	}
 }
 
