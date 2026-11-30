@@ -4,6 +4,7 @@
 
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/rnd_frame_context.h>
+#include <snk/render/rnd_material_params_state.h>
 #include <snk/render/rnd_shader_problem.h>
 #include <snk/render/texture/rnd_render_targets.h>
 #include <snk/common/snk_api.h>
@@ -69,6 +70,9 @@ namespace rnd
 
 		SNK_API void set_material_compiler(std::shared_ptr<material_compiler_interface> mc);
 		SNK_API material_compiler_interface* get_material_compiler() const;
+		// What set_material_compiler last made of the materials' parameters (#1473): the worlds point at it, a timeline
+		// track of an object's own material parameter is bound against it.
+		SNK_API const material_params_state& material_params() const;
 
 		// The cache the draws' material ids refer to (valid between begin_frame and the next one).
 		SNK_API material_instance_cache& material_instances();
@@ -100,5 +104,6 @@ namespace rnd
 		std::unique_ptr<rnd::material_instance_cache> m_instances;
 
 		std::vector<std::shared_ptr<render_pass_interface>> render_passes;
+		material_params_state m_material_params;
 	};
 }

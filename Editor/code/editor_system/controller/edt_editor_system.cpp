@@ -96,6 +96,9 @@
 #include "edt_agent_component.h"
 #include "edt_agent_ui_component.h"
 #include "../settings/edt_theme_settings_component.h"
+#include "../search/edt_reveal_highlight.h"
+#include <snk/gui/gui_theme.h>
+#include "../search/edt_search_popup.h"
 #include "../settings/edt_editor_settings_panel.h"
 #include "../autosave/edt_autosave_component.h"
 #include "../autosave/edt_autosave_settings.h"
@@ -841,6 +844,19 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.layer = *editor_layer, .resources = m_res, .descs = desc_system,
 		.themes = data.has_value<::gui::theme_service>() ? &data.require<::gui::theme_service>() : nullptr });
 	m_theme_settings->install(m_registrations);
+	m_reveal_highlight = std::make_unique<reveal_highlight>();
+	m_theme_settings->settings_panel().set_highlight(m_reveal_highlight.get());
+	m_search_popup = std::make_unique<search_popup>(search_popup::ports{ .index = m_context->search(),
+		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
+		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
+	editor_layer->register_implicit("edt/search_popup", [this] {
+		m_search_popup->draw();
+		return true;
+	});
+	m_registrations.push_back(m_context->actions().add({ .id = "search.open", .label = "Search...", .menu_path = "Edit",
+		.shortcut = "Ctrl+K", .yields_to_text_input = true,
+		.execute = no_args([this] { m_search_popup->open(); }),
+		.expose_as_tool = false, .category = cmd::agent_category::not_for_agents }));
 
 	// #1186: the dirty documents into the project's cache://autosave/; the settings are a section of Editor Settings.
 	m_autosave = std::make_unique<autosave_component>(autosave_component::ports{ .documents = m_context->documents(),

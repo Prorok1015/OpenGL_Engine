@@ -10,7 +10,7 @@ std::vector<edt::problem> edt::anim_problem_publisher::to_problems(const std::ve
 	out.reserve(items.size());
 	for (const scn::timeline_player_problem& item : items) {
 		problem row;
-		row.severity = problem_severity::error;
+		row.severity = item.warning ? problem_severity::warning : problem_severity::error;
 		row.file = std::string(item.clip.view());
 		row.message = item.pointer.empty() ? item.reason : std::format("{}: {}", item.pointer, item.reason);
 		const bool known = std::ranges::any_of(out, [&row](const problem& other) {

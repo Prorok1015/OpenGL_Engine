@@ -11,6 +11,10 @@
 #include <snk/scene/level/scn_override_record.h>
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/render/rnd_shader_desc.h>
+#include <snk/render/shader/rnd_material_params.h>
+#include <snk/scene/scn_material_desc.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -55,6 +59,16 @@ struct scn::bound_timeline
 		const component_entry* entry = nullptr;
 		bool trs = false;
 		std::uint8_t trs_bit = 0;
+		// A track of the pseudo-component "material": its slot of material_params_override (#1473).
+		bool material = false;
+		std::uint8_t material_slot = 0;
+		// The material the check "does it draw with the parameter at all" was made against: made again when the object gets
+		// another (a reload, another mlt_desc) or its material is edited (material_desc_component::dirty).
+		// Weak: a track does not keep an unloaded material alive.
+		std::weak_ptr<const scn::material_desc> checked_material;
+		// What this track wrote last: a rebind without it takes the slot off only if no one wrote it since.
+		glm::vec4 material_last{ 0.0f };
+		bool material_wrote = false;
 		bool blob = false;
 		std::uint32_t offset = desc::k_not_animatable;
 		std::size_t target = 0;
@@ -113,6 +127,10 @@ struct scn::bound_timeline
 
 	std::shared_ptr<const timeline_desc> timeline;
 	std::uint64_t layer_generation = 0;
+	// The world's material_params_state::generation at the bind: another material compiler binds again (#1473).
+	std::uint64_t material_generation = 0;
+	// A track of the pseudo-component "material": only such a binding minds the generation above.
+	bool has_material = false;
 	const component_catalog* catalog = nullptr;
 	std::uint64_t catalog_version = 0;
 	entt::registry* registry = nullptr;
@@ -249,6 +267,10 @@ namespace
 		std::shared_ptr<const scn::timeline_desc> owner{};
 		// Numbers: the track that kept it, named to a preview whose bytes would overlap.
 		std::string writer{};
+		// A slot of material_params_override (#1473): `original` is its value when `had_bit`, else the slot was not set
+		// and putting back takes the bit off (the component with it when no bit is left).
+		bool material = false;
+		bool had_bit = false;
 	};
 
 	struct kept_hash
@@ -482,6 +504,22 @@ namespace
 			put_back_channel(reg, value, rest);
 			return;
 		}
+		if (value.material) {
+			auto* own = reg.try_get<scn::material_params_override>(entity);
+			const std::uint32_t slot = value.key.offset / sizeof(glm::vec4);
+			if (!own || (own->mask & (1u << slot)) == 0 || std::memcmp(&own->values[slot], value.last.data(), sizeof(glm::vec4)) != 0) {
+				return;
+			}
+			if (value.had_bit) {
+				std::memcpy(&own->values[slot], value.original.data(), sizeof(glm::vec4));
+				return;
+			}
+			own->mask &= ~(1u << slot);
+			if (own->mask == 0) {
+				reg.remove<scn::material_params_override>(entity);
+			}
+			return;
+		}
 		entt::sparse_set* pool = reg.storage(value.key.pool);
 		if (!pool || !pool->contains(entity)) {
 			return;
@@ -605,6 +643,12 @@ namespace
 		return it == store->values.end() ? nullptr : &it->second;
 	}
 
+	std::uint64_t material_generation_of(const entt::registry* reg)
+	{
+		const auto* layout = reg ? reg->ctx().find<scn::material_params_layout>() : nullptr;
+		return layout && layout->state ? layout->state->generation : 0;
+	}
+
 	std::atomic<std::uint64_t> entity_lookups{ 0 };
 
 	constexpr std::size_t k_no_key = std::numeric_limits<std::size_t>::max();
@@ -656,6 +700,14 @@ namespace
 		return bound.targets.size() - 1;
 	}
 
+	// Reported, the track stays on.
+	void warn(scn::bound_timeline& bound, std::size_t index, std::string_view field, std::string reason)
+	{
+		scn::timeline_bind_error warning{ index, std::format("/tracks/{}{}", index, field), std::move(reason), true };
+		egLOG_WARN("timeline", "track {} of a timeline: {} ({})", index, warning.reason, warning.pointer);
+		bound.errors.push_back(std::move(warning));
+	}
+
 	std::string not_animatable(const desc::resolved_field& field, const scn::timeline_track& track)
 	{
 		if (!field.addressable) {
@@ -701,6 +753,33 @@ namespace
 			} else {
 				fail(bound, index, "/path", std::format("a transform track is /position (vec3), /rotation (quat) or /scale (vec3), not {}", track.path));
 			}
+			return;
+		}
+		if (track.component == scn::material_pseudo_component) {
+			state.material = true;
+			const std::optional<scn::material_param_slot> param = scn::material_param_of(track.path);
+			if (!param) {
+				fail(bound, index, "/path", std::format("a material track is /uniforms/albedo or /uniforms/emissive (color), /uniforms/shininess or /uniforms/alpha_cutoff (float), not {}: a material's own parameters come with #1461", track.path));
+				return;
+			}
+			const bool color_slot = param->type == scn::timeline_value_type::color;
+			if (track.type != param->type && !(color_slot && track.type == scn::timeline_value_type::vec4)) {
+				fail(bound, index, "/type", std::format("'{}' of a material is a {}, the track's keys do not fit it", track.path, color_slot ? "color" : "float"));
+				return;
+			}
+			if (ctx.registry) {
+				if (const auto* layout = ctx.registry->ctx().find<scn::material_params_layout>(); layout && layout->state && !layout->state->phong) {
+					// Refused for now: the engine's compiler coming back (a new generation) must rebind it.
+					bound.has_material = true;
+					fail(bound, index, "/component", "the world's materials are made by a module's material compiler: in v1 an object's own material parameters are drawn only with the engine's phong_params (EPIC-83 section 7)");
+					return;
+				}
+			}
+			state.material_slot = static_cast<std::uint8_t>(param->slot);
+			// The derived component's entry: a preview keeps its slots in the world's store, watched like any component. Only a
+			// preview needs it.
+			state.entry = ctx.catalog ? ctx.catalog->find(scn::material_params_override_name) : nullptr;
+			bound.has_material = true;
 			return;
 		}
 
@@ -795,6 +874,10 @@ namespace
 	entt::sparse_set* pool_of(entt::registry& reg, const track_state& state)
 	{
 		// A component without a C++ type lives in a pool of desc::dyn_blob under its own id: the same lookup finds it.
+		if (state.material) {
+			// A material track writes an object that draws a material: without one it waits, parked.
+			return reg.storage(entt::type_hash<scn::material_desc_component>::value());
+		}
 		return reg.storage(state.trs ? entt::type_hash<scn::local_transform>::value() : state.entry->id);
 	}
 
@@ -843,11 +926,14 @@ namespace
 	// Two tracks writing the same bytes of a node would take turns: the later one is off.
 	bool overlaps(const track_state& a, const scn::timeline_track& first, const track_state& b, const scn::timeline_track& second)
 	{
-		if (a.target != b.target || a.trs != b.trs) {
+		if (a.target != b.target || a.trs != b.trs || a.material != b.material) {
 			return false;
 		}
 		if (a.trs) {
 			return a.trs_bit == b.trs_bit;
+		}
+		if (a.material) {
+			return a.material_slot == b.material_slot;
 		}
 		if (a.entry != b.entry) {
 			return false;
@@ -872,16 +958,36 @@ namespace
 		}
 	}
 
+	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track);
+
 	void bind_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
 	{
+		// What the material tracks of the old bind set in this world: a slot the new bind does not write goes off at once
+		// (a preview's went back already, through the store).
+		struct material_slot
+		{
+			entt::entity entity = entt::null;
+			std::uint8_t slot = 0;
+			glm::vec4 last{ 0.0f };
+		};
+		std::vector<material_slot> material_slots;
+		if (!bound.keep_originals && ctx.registry && bound.registry == ctx.registry) {
+			for (const track_state& state : bound.tracks) {
+				if (state.material && state.material_wrote && state.entity != entt::null) {
+					material_slots.push_back({ state.entity, state.material_slot, state.material_last });
+				}
+			}
+		}
 		bound.timeline = ctx.timeline;
 		bound.layer_generation = ctx.layer_generation;
+		bound.material_generation = material_generation_of(ctx.registry);
 		bound.catalog = ctx.catalog;
 		bound.catalog_version = ctx.catalog ? ctx.catalog->version() : 0;
 		bound.registry = ctx.registry;
 		bound.root = ctx.root;
 		bound.descs = ctx.descs;
 		bound.errors.clear();
+		bound.has_material = false;
 		bound.targets.clear();
 		bound.tracks.clear();
 		bound.shadow.clear();
@@ -897,9 +1003,28 @@ namespace
 			return;
 		}
 		const std::uint64_t spawn = scn::node_index::get(*ctx.registry).spawn_generation();
-		for (track_state& state : bound.tracks) {
-			if (!state.disabled) {
-				place(bound, ctx, spawn, state);
+		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+			track_state& state = bound.tracks[i];
+			if (!state.disabled && place(bound, ctx, spawn, state) && state.material) {
+				// At the bind already, so tween() and the first frame see the warning.
+				check_material(bound, *ctx.registry, i, state, ctx.timeline->tracks[i]);
+			}
+		}
+		for (const material_slot& dropped : material_slots) {
+			const auto [entity, slot, last] = dropped;
+			const bool written = std::ranges::any_of(bound.tracks, [entity, slot](const track_state& state) {
+				return state.material && !state.disabled && state.entity == entity && state.material_slot == slot;
+			});
+			auto* own = written || !ctx.registry->valid(entity) ? nullptr : ctx.registry->try_get<scn::material_params_override>(entity);
+			// Someone wrote the slot after this binding (a tween, another player): theirs stays.
+			if (own && own->values[slot] != last) {
+				own = nullptr;
+			}
+			if (own) {
+				own->mask &= ~(1u << slot);
+				if (own->mask == 0) {
+					ctx.registry->remove<scn::material_params_override>(entity);
+				}
 			}
 		}
 	}
@@ -914,7 +1039,7 @@ namespace
 	// The address of a numeric field; null for a blob of another layout (and for a transform track, which has none).
 	std::byte* number_address(const track_state& state)
 	{
-		if (state.trs) {
+		if (state.trs || state.material) {
 			return nullptr;
 		}
 		if (state.blob) {
@@ -946,7 +1071,7 @@ namespace
 	kept_value* keep_number(scn::bound_timeline& bound, entt::registry& reg, const track_state& state, std::size_t size, std::size_t index,
 		std::string& refused)
 	{
-		if (!bound.keep_originals) {
+		if (!bound.keep_originals || state.material) {
 			return nullptr;
 		}
 		if (state.trs) {
@@ -1056,12 +1181,98 @@ namespace
 		return out;
 	}
 
+	// `defines` has NAME or "NAME VALUE".
+	bool names_define(const std::vector<std::string>& defines, std::string_view name)
+	{
+		return std::ranges::any_of(defines, [name](const std::string& define) {
+			return define == name || (define.size() > name.size() && define.starts_with(name) && define[name.size()] == ' ');
+		});
+	}
+
+	// Why the material draws nothing different with this parameter of the object (a warning, the track stays on); empty
+	// when it does. The same conditions as rnd::build_compiled_material and the shaders.
+	// A phong parameter as the material draws it (#1461): its own value, else its shader's declared default, else `fallback`.
+	glm::vec4 material_param(const scn::material_desc& material, std::string_view name, glm::vec4 fallback)
+	{
+		std::optional<std::vector<float>> floats = material.uniform_floats(name);
+		if (!floats) {
+			if (const auto shader = material.shader.get()) {
+				const auto declared = std::ranges::find_if(shader->parameters, [&](const rnd::shader_parameter& parameter) {
+					return parameter.usable && parameter.name == name;
+				});
+				if (declared != shader->parameters.end() && !declared->default_value.empty()) {
+					floats = declared->default_value;
+				}
+			}
+		}
+		if (floats) {
+			for (std::size_t i = 0; i < std::min<std::size_t>(floats->size(), 4); ++i) {
+				fallback[static_cast<glm::length_t>(i)] = (*floats)[i];
+			}
+		}
+		return fallback;
+	}
+
+	std::string material_ignores(const scn::material_desc& material, std::uint8_t slot, const scn::timeline_track& track)
+	{
+		if (slot == 3) {
+			std::vector<std::string> defines = material.defines;
+			if (const auto shader = material.shader.get()) {
+				defines.insert(defines.end(), shader->defines.begin(), shader->defines.end());
+			}
+			const bool split = names_define(defines, "ALPHA_SPLIT");
+			if (split || (material_param(material, "alpha_cutoff", glm::vec4{ rnd::material_params{}.alpha_cutoff }).x <= 0.0f && !names_define(defines, "ALPHA_TEST"))) {
+				return split ? "the material's shader splits by alpha itself: an object's alpha_cutoff changes nothing"
+							 : "the material has no alpha test (its alpha_cutoff is 0 or below): an object's alpha_cutoff changes nothing";
+			}
+			return {};
+		}
+		if (slot == 0 && material.queue == scn::pass_queue::OPAQUE) {
+			for (std::size_t i = 3; i < track.values.size(); i += 4) {
+				if (track.values[i] < 1.0f) {
+					return "alpha has no effect in the opaque queue";
+				}
+			}
+		}
+		return {};
+	}
+
+	// What an object draws a material parameter with now: its own value where it set one, else its material's.
+	std::array<float, 4> material_now(entt::registry& reg, entt::entity entity, std::uint8_t slot)
+	{
+		if (const auto* own = reg.try_get<scn::material_params_override>(entity); own && (own->mask & (1u << slot)) != 0) {
+			const glm::vec4& value = own->values[slot];
+			return { value.x, value.y, value.z, value.w };
+		}
+		// material_desc's defaults while the material loads.
+		glm::vec4 value = slot == 0 ? glm::vec4{ 1.0f } : slot == 2 ? glm::vec4{ 32.0f, 0.0f, 0.0f, 0.0f } : slot == 3 ? glm::vec4{ 1.0f, 0.0f, 0.0f, 0.0f } : glm::vec4{ 0.0f };
+		if (const auto* drawn = reg.try_get<scn::material_desc_component>(entity)) {
+			if (const auto material = drawn->mlt_desc.get()) {
+				switch (slot) {
+				case 0:
+					// A diffuse map is the color: the object's albedo tints it (phong_model_lib.frag), so it starts at no tint.
+					if (!names_define(material->defines, "USE_TXM_AS_DIFFUSE")) {
+						value = material_param(*material, "albedo", value);
+					}
+					break;
+				case 1: value = material_param(*material, "emissive", value); break;
+				case 2: value = material_param(*material, "shininess", value); break;
+				default: value = material_param(*material, "alpha_cutoff", value); break;
+				}
+			}
+		}
+		return { value.x, value.y, value.z, value.w };
+	}
+
 	// What a number track's field holds now: x, y, z, w of a quat, else its floats.
 	std::array<float, 4> field_now(entt::registry& reg, const track_state& state, const scn::timeline_track& track, const std::byte* address)
 	{
 		std::array<float, 4> out{};
 		if (state.trs) {
 			return channel_now(reg, state.entity, state.trs_bit);
+		}
+		if (state.material) {
+			return material_now(reg, state.entity, state.material_slot);
 		}
 		if (track.type == scn::timeline_value_type::quat && !state.blob) {
 			glm::quat now;
@@ -1083,7 +1294,13 @@ namespace
 	{
 		for (std::size_t i = 0; i < against.tracks.size(); ++i) {
 			const track_state& other = against.tracks[i];
-			if (!writes_now(other) || other.entity != state.entity || other.trs != state.trs) {
+			if (!writes_now(other) || other.entity != state.entity || other.trs != state.trs || other.material != state.material) {
+				continue;
+			}
+			if (state.material) {
+				if (other.material_slot == state.material_slot) {
+					return i;
+				}
 				continue;
 			}
 			if (state.trs ? other.trs_bit == state.trs_bit
@@ -1120,11 +1337,81 @@ namespace
 		return state.from_base && bound.bases_on ? state.base : field_now(reg, state, track, address);
 	}
 
+	// Whether the object's material draws with the parameter at all, again when it is another material or was edited:
+	// the track's warning comes or goes with it.
+	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track)
+	{
+		const auto* drawn = reg.try_get<scn::material_desc_component>(state.entity);
+		const auto material = drawn ? drawn->mlt_desc.get() : nullptr;
+		if (!material || (material == state.checked_material.lock() && !drawn->dirty)) {
+			return;
+		}
+		state.checked_material = material;
+		std::string why = material_ignores(*material, state.material_slot, track);
+		const auto said = std::ranges::find_if(bound.errors, [index](const scn::timeline_bind_error& error) { return error.warning && error.track == index; });
+		// An edited material stays dirty until it is drawn: the same warning is not logged again every frame till then.
+		if (said != bound.errors.end() ? said->reason == why : why.empty()) {
+			return;
+		}
+		if (said != bound.errors.end()) {
+			bound.errors.erase(said);
+		}
+		if (!why.empty()) {
+			warn(bound, index, "/path", std::move(why));
+		}
+	}
+
+	// A material track: the object's own value of the parameter and its bit (material_params_override). A preview keeps
+	// the slot as it was in the world's store, as a number (kept_value::material).
+	void write_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state,
+		const scn::timeline_track& track, float t, float weight)
+	{
+		if (bound.keep_originals && !state.entry) {
+			fail(bound, index, "/component", std::format("a preview keeps the slot in the world: the catalog has no '{}'", scn::material_params_override_name));
+			return;
+		}
+		check_material(bound, reg, index, state, track);
+		std::array<float, 4> numbers{};
+		const std::size_t stride = scn::stride_of(track.type);
+		scn::sample(track, t, std::span<float>(numbers.data(), stride), state.hint);
+		if (weight < 1.0f) {
+			const std::array<float, 4> from = blend_from(bound, reg, state, track, nullptr);
+			for (std::size_t i = 0; i < stride; ++i) {
+				numbers[i] = from[i] + (numbers[i] - from[i]) * weight;
+			}
+		}
+		kept_value* kept = nullptr;
+		if (bound.keep_originals) {
+			const kept_key key{ state.entity, state.entry->id, 0, state.material_slot * static_cast<std::uint32_t>(sizeof(glm::vec4)),
+				static_cast<std::uint32_t>(sizeof(glm::vec4)), nullptr };
+			kept = acquire(bound, reg, key, state.entry, [&](kept_value& value, kept_store&) {
+				value.material = true;
+				if (const auto* own = reg.try_get<scn::material_params_override>(state.entity); own && (own->mask & (1u << state.material_slot)) != 0) {
+					value.had_bit = true;
+					std::memcpy(value.original.data(), &own->values[state.material_slot], sizeof(glm::vec4));
+				}
+				return true;
+			});
+		}
+		auto& own = reg.get_or_emplace<scn::material_params_override>(state.entity);
+		own.values[state.material_slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
+		own.mask |= 1u << state.material_slot;
+		state.material_last = own.values[state.material_slot];
+		state.material_wrote = true;
+		if (kept) {
+			note_written(*kept, bytes_at(reinterpret_cast<const std::byte*>(&own.values[state.material_slot]), sizeof(glm::vec4)));
+		}
+	}
+
 	// `weight` below 1: the value goes that far from where blend_from says towards the sample (a rotation slerps). A bool
 	// is a step: written only with `steps`.
 	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track,
 		float t, float weight, bool steps, std::string& refused)
 	{
+		if (state.material) {
+			write_material(bound, reg, index, state, track, t, weight);
+			return true;
+		}
 		std::byte* address = number_address(state);
 		if (!state.trs && !address) {
 			return false;
@@ -1341,7 +1628,7 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		return;
 	}
 	if (ctx.timeline != bound.timeline || ctx.layer_generation != bound.layer_generation || ctx.catalog != bound.catalog
-		|| (ctx.catalog && ctx.catalog->version() != bound.catalog_version)) {
+		|| (ctx.catalog && ctx.catalog->version() != bound.catalog_version) || (bound.has_material && material_generation_of(ctx.registry) != bound.material_generation)) {
 		// A reloaded desc, another game layer or a catalog entry that came or went: no slot of the old bind may be used,
 		// and a track that named a component unknown then may find it now. What a preview kept goes back first (the kept
 		// store does not depend on the tracks); the new binding keeps afresh on its first write.
@@ -1423,6 +1710,12 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 		} else {
 			std::copy_n(now.begin(), 3, out.begin());
 		}
+		return true;
+	}
+	if (state.material) {
+		// tween() reads `from` here: the object's own value, else its material's.
+		const std::array<float, 4> now = material_now(reg, state.entity, state.material_slot);
+		std::copy_n(now.begin(), stride, out.begin());
 		return true;
 	}
 	const std::byte* address = number_address(state);
