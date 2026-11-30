@@ -2,6 +2,7 @@
 #include "edt_asset_component.h"
 #include "edt_asset_open_component.h"
 #include "edt_asset_problems.h"
+#include "edt_document_cast.h"
 #include "edt_edit_menu.h"
 #include "edt_file_menu.h"
 #include "edt_import_component.h"
@@ -10,6 +11,7 @@
 #include "edt_level_load_component.h"
 #include "edt_main_menu.h"
 #include "edt_path_text.h"
+#include "edt_prefab_close.h"
 #include "edt_prefab_document.h"
 #include "edt_prefab_editor_component.h"
 #include "edt_problems_component.h"
@@ -124,6 +126,13 @@ edt::file_menu_component::file_menu_component(ports from)
 			|| (m_ports.shaders_dirty && m_ports.shaders_dirty());
 	};
 	hooks.save_other_documents = [this] {
+		// The windows of a prefab's instance materials write into its working copy: before the prefab is applied, or their edits miss the file.
+		for (prefab_document* prefab : prefabs_of(m_ports.context.documents())) {
+			if (const save_result windows = save_windows_under(m_ports.context.documents(), prefab->id()); !windows.saved) {
+				egLOG_WARN("editor", "{}", windows.error);
+				return false;
+			}
+		}
 		if (!m_ports.prefab.apply_dirty()) return false;
 		if (m_ports.save_meshes && !m_ports.save_meshes()) return false;
 		if (m_ports.save_shaders && !m_ports.save_shaders()) return false;

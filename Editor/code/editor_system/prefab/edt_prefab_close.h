@@ -39,6 +39,10 @@ namespace edt
 	// Closing asks when the document itself or one of the windows under it has unsaved edits.
 	inline bool close_asks(bool document_dirty, const std::vector<document_id>& dirty_windows) { return document_dirty || !dirty_windows.empty(); }
 
+	// Saves every dirty window under `parent` (into the working copy of a prefab, one step of its history each); the first refusal stops it and
+	// says which window. Nothing is applied here.
+	save_result save_windows_under(document_manager& documents, document_id parent);
+
 	// What "Save" of that question does: every dirty window under `parent` saves first (into the working copy: one step of its history each), then
 	// `apply_document` runs when the document is dirty by then. The first refusal stops it and says which window.
 	save_result save_windows_then_apply(document_manager& documents, document_id parent, const std::function<bool()>& document_dirty,

@@ -617,7 +617,7 @@ std::optional<edt::save_refusal> edt::instance_save_refusal_of(const scene_docum
 {
 	const auto* window = dynamic_cast<const data_document*>(documents.find(link));
 	if (window && window->embedded() && dynamic_cast<const prefab_document*>(documents.find(documents.link_parent(link)))) {
-		return save_refusal{ cmd::codes::invalid_args, "agents do not edit the material of an instance inside a prefab yet (#1588): only a record of the open level is saved with target \"instance\"" };
+		return save_refusal{ cmd::codes::invalid_args, k_agent_under_prefab_text };
 	}
 	if (!window || !window->embedded() || documents.link_parent(link) != scene.id()) {
 		return save_refusal{ cmd::codes::invalid_args, "this link is not the material record of the open level: only that is saved with target \"instance\"" };

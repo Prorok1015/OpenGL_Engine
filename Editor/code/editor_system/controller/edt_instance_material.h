@@ -54,6 +54,8 @@ namespace edt
 		// For the texts: "the world 'w0'", "the prefab 'x.prefab.desc'".
 		std::string name;
 	};
+	// What an agent is told for a link, or a parent, that is a prefab document: the three agent actions of nested editing work on the open level only (#1588).
+	inline constexpr const char* k_agent_under_prefab_text = "agents do not edit the material of an instance inside a prefab yet (#1588): only a record of the open level can be opened and saved";
 	instance_material_owner level_owner(scene_document& scene);
 	// The prefab document `id` of `documents`, looked up at every call: closed meanwhile, its node is gone, it is locked and a write is refused.
 	instance_material_owner prefab_owner(document_manager& documents, document_id id);

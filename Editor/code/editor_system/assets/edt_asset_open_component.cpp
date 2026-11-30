@@ -227,7 +227,8 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_for_age
 	const res::tag& source, std::string& why)
 {
 	if (parent != m_ports.state.id()) {
-		why = "only the document of the open level has an instance to open: `context.parent` is another document";
+		why = dynamic_cast<prefab_document*>(m_ports.context.documents().find(parent)) ? std::string{ k_agent_under_prefab_text }
+			: std::string{ "only the document of the open level has an instance to open: `context.parent` is another document" };
 		return std::nullopt;
 	}
 	std::optional<instance_material_site> site = parse_instance_material_anchor(anchor);
