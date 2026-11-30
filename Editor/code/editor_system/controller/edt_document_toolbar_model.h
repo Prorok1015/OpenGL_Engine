@@ -51,6 +51,10 @@ namespace edt
 		// Why no new file can be made in the project (a migration runs); Save as new... only.
 		std::optional<std::string> project_write_blocker{};
 		toolbar_usages usages{};
+		// Save to asset / Save as new... have something to run them (#1403 PR 4): without it they are not offered at
+		// all. An orphan without Save as new... has Discard only, and no button Ctrl+S presses.
+		bool offers_save_to_asset = true;
+		bool offers_save_as_new = true;
 	};
 
 	enum class toolbar_button_id

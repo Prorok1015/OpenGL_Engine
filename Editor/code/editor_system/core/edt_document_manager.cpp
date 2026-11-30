@@ -45,6 +45,7 @@ struct link_record
 	edt::link_kind kind = edt::link_kind::asset;
 	edt::document_id parent = 0;
 	std::string anchor;
+	edt::orphan_reason reason = edt::orphan_reason::none;
 };
 
 struct host_record
@@ -442,6 +443,26 @@ std::string edt::document_manager::link_anchor(document_id id) const
 	return record ? record->anchor : std::string{};
 }
 
+bool edt::document_manager::make_orphan(document_id id, orphan_reason reason)
+{
+	link_tables& tables = links_of(this);
+	const auto record = std::ranges::find(tables.links, id, &link_record::id);
+	if (record == tables.links.end() || record->kind != link_kind::instance || reason == orphan_reason::none) {
+		return false;
+	}
+	record->kind = link_kind::orphan;
+	record->parent = 0;
+	record->reason = reason;
+	++tables.revision;
+	return true;
+}
+
+edt::orphan_reason edt::document_manager::orphan_reason_of(document_id id) const
+{
+	const link_record* record = find_record(links_view(this), id);
+	return record && record->kind == link_kind::orphan ? record->reason : orphan_reason::none;
+}
+
 std::vector<edt::document_id> edt::document_manager::chain_of(document_id id) const
 {
 	std::vector<document_id> chain;
@@ -662,10 +683,13 @@ void edt::document_manager::close_or_release_descendants(document_id id)
 		const document_id parent = link_parent(*at);
 		if (open->is_dirty() && !kept.contains(parent)) {
 			kept.insert(*at);
-			// A root now: nothing is above it any more.
-			link_tables& tables = links_of(this);
-			std::erase_if(tables.links, [at](const link_record& r) { return r.id == *at; });
-			++tables.revision;
+			// A root now: nothing is above it any more. Its edits must not reach the parent's file or its asset
+			// (#1404).
+			if (!make_orphan(*at, orphan_reason::parent_closed)) {
+				link_tables& tables = links_of(this);
+				std::erase_if(tables.links, [at](const link_record& r) { return r.id == *at; });
+				++tables.revision;
+			}
 			const std::string message = "'" + open->title() + "' stayed open: its parent closed";
 			egLOG_WARN("Editor/Documents", "{}", message);
 			problem item;

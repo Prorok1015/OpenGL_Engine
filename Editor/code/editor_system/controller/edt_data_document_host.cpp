@@ -224,6 +224,18 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	panel->set_on_revert([this, id] { request_reload(id); });
 	panel->set_write_blocker(m_layout().write_blocker);
 	panel->set_edits_locked([this] { return m_edits_locked && m_edits_locked(); });
+	panel->set_link_context([this, id] {
+		switch (m_context.documents().link_kind_of(id)) {
+		case link_kind::instance: return toolbar_context::instance;
+		case link_kind::orphan: return toolbar_context::orphan;
+		case link_kind::asset: break;
+		}
+		return toolbar_context::asset;
+	});
+	panel->set_parent_write_blocker([this, id]() -> std::optional<std::string> {
+		return m_instance_write_blocker ? m_instance_write_blocker(id) : std::nullopt;
+	});
+	panel->set_on_discard([this, id] { discard_orphan(id); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
@@ -257,13 +269,14 @@ void edt::data_document_host::request_close(document_id id)
 	document* open = m_context.documents().find(id);
 	const auto found = m_windows.find(id);
 	if (!open || found == m_windows.end()) return;
+	const bool discarded = m_discarding.erase(id) > 0;
 	// What was opened from this document goes with it: one question for the chain.
 	if (!m_context.documents().descendants_of(id).empty()) {
 		found->second.panel->set_open(true);
 		close_chain(id);
 		return;
 	}
-	if (!open->is_dirty()) {
+	if (discarded || !open->is_dirty()) {
 		close(id);
 		return;
 	}
@@ -294,6 +307,15 @@ void edt::data_document_host::request_close(document_id id)
 		}
 		close(id);
 	});
+}
+
+void edt::data_document_host::discard_orphan(document_id id)
+{
+	const auto found = m_windows.find(id);
+	if (m_context.documents().link_kind_of(id) != link_kind::orphan || found == m_windows.end()) return;
+	// The press runs inside the panel: the window goes through its own close, which finds the id here.
+	m_discarding.insert(id);
+	found->second.panel->set_open(false);
 }
 
 void edt::data_document_host::close_chain(document_id id)
@@ -507,6 +529,7 @@ void edt::data_document_host::request_overwrite(document_id id)
 void edt::data_document_host::close(document_id id)
 {
 	m_save_questions.erase(id);
+	m_discarding.erase(id);
 	m_windows.erase(id);
 	m_context.documents().close(id);
 }

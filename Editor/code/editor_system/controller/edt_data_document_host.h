@@ -74,6 +74,11 @@ namespace edt
 		bool press_default_of_active();
 		// Whether Play runs: the windows' Save and Revert are off meanwhile (#1404). Null: never.
 		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
+		// Why the Save to instance of an `instance` link's window cannot write now (#1404); null: nothing stops it.
+		void set_instance_write_blocker(std::function<std::optional<std::string>(document_id link)> blocker)
+		{
+			m_instance_write_blocker = std::move(blocker);
+		}
 		// A crumb was clicked: brings the window of the document to the front (the data window, or the level's / prefab's through `focus_other`).
 		void show_link(document_id id);
 		bool owns(document_id id) const { return m_windows.contains(id); }
@@ -132,6 +137,9 @@ namespace edt
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
 		void close_chain(document_id id);
+		// The toolbar's Discard of an orphan: its edits have nowhere to go, so its window closes without a question for
+		// them (#1404); what was opened from it still gets the chain's question.
+		void discard_orphan(document_id id);
 		void commit_pending_except(std::string_view focused_window);
 		bool reload_now(document_id id);
 		// Writes the document over a file that changed on disk; `done(true)` once it is written (after the version question
@@ -157,11 +165,14 @@ namespace edt
 		std::function<document_id()> m_shown_prefab;
 		inp::input_router* m_input_router = nullptr;
 		std::function<bool()> m_edits_locked;
+		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;
 		// The documents whose Save question (changed on disk, a new version) is open.
 		std::set<document_id> m_save_questions;
+		// The orphans whose Discard was pressed: their window's close asks nothing about their own edits.
+		std::set<document_id> m_discarding;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		connection m_closed;
 	};

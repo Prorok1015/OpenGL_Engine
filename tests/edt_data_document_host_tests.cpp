@@ -1453,6 +1453,91 @@ BOOST_AUTO_TEST_CASE(OpenInstance_AParentThatIsNotOpen_AndAValueThatIsNoDocument
 	BOOST_TEST(!documents.find_link(documents.scene().id(), "node:3/m").has_value());
 }
 
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_SavesToInstanceByCtrlS_OnceAndNotUnderTheParentsBlocker)
+{
+	imgui_context imgui;
+	edt::document_manager& documents = context->documents();
+	auto writes = std::make_shared<int>(0);
+	edt::data_document::embedded_value value = embedded_speed();
+	value.sink = [writes](const json::object&, const json::object&) {
+		++*writes;
+		return edt::save_result::ok();
+	};
+	std::optional<std::string> parent_blocker = "Play is running: stop it first";
+	host->set_instance_write_blocker([&parent_blocker](edt::document_id) { return parent_blocker; });
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host->open_instance(std::move(value), documents.scene().id(), "node:1/m", false, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	edt::document& material = *documents.find(*link);
+	edt::data_document_panel& window = window_of(*context, material);
+	draw_frame(window);
+	set_speed(material, 8.0);
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state blocked = window.toolbar();
+	BOOST_TEST((window.link_context() == edt::toolbar_context::instance));
+	BOOST_TEST(edt::find_button(blocked, save) == nullptr);
+	BOOST_TEST(edt::find_button(blocked, save_to_asset) == nullptr);
+	BOOST_TEST(edt::find_button(blocked, save_as_new) == nullptr);
+	const edt::toolbar_button* to_instance = edt::find_button(blocked, save_to_instance);
+	BOOST_REQUIRE(to_instance != nullptr);
+	BOOST_TEST(!to_instance->enabled);
+	BOOST_TEST(to_instance->hint.find("Play") != std::string::npos);
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(*writes == 0);
+
+	parent_blocker.reset();
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*writes == 1);
+	BOOST_TEST(!material.is_dirty());
+	BOOST_TEST(!host->press_default_of_active());
+	BOOST_TEST(*writes == 1);
+}
+
+BOOST_AUTO_TEST_CASE(AnOrphanWindow_OffersDiscardOnly_WhichClosesItWithoutAQuestion)
+{
+	imgui_context imgui;
+	edt::document_manager& documents = context->documents();
+	auto writes = std::make_shared<int>(0);
+	edt::data_document::embedded_value value = embedded_speed();
+	value.sink = [writes](const json::object&, const json::object&) {
+		++*writes;
+		return edt::save_result::ok();
+	};
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host->open_instance(std::move(value), documents.scene().id(), "node:4/m", false, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	edt::document& material = *documents.find(*link);
+	edt::data_document_panel& window = window_of(*context, material);
+	draw_frame(window);
+	set_speed(material, 8.0);
+	BOOST_REQUIRE(documents.make_orphan(*link, edt::orphan_reason::anchor_gone));
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state state = window.toolbar();
+	BOOST_TEST((window.link_context() == edt::toolbar_context::orphan));
+	BOOST_REQUIRE(state.buttons.size() == 1u);
+	BOOST_TEST((state.buttons.front().id == discard));
+	BOOST_TEST(!host->press_default_of_active());
+	window.press(save_to_instance);
+	window.press(revert);
+	BOOST_TEST(*writes == 0);
+	BOOST_TEST(material.is_dirty());
+
+	window.press(discard);
+	// The window goes through its own close at the next frame, drawn as the editor draws it (the registry keeps it
+	// while it draws).
+	ImGui::NewFrame();
+	context->panels().render_all();
+	ImGui::EndFrame();
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(!host->owns(*link));
+	BOOST_TEST(documents.find(*link) == nullptr);
+	BOOST_TEST(*writes == 0);
+}
+
 BOOST_AUTO_TEST_CASE(CtrlS_PressesTheActiveDataWindowsSave_OnlyWhileTheButtonIsOn)
 {
 	imgui_context imgui;

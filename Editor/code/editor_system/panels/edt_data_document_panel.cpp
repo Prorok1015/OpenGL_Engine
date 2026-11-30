@@ -45,14 +45,37 @@ edt::toolbar_state edt::data_document_panel::toolbar() const
 	std::optional<std::string> blocker = m_write_blocker ? m_write_blocker() : std::nullopt;
 	std::optional<std::string> locked;
 	if (m_edits_locked && m_edits_locked()) locked = "Play is running: stop it first";
-	return toolbar_state_of(data_document_toolbar_inputs(status_of(m_document), std::move(blocker), std::move(locked)));
+	toolbar_inputs inputs = data_document_toolbar_inputs(status_of(m_document), std::move(blocker), std::move(locked));
+	inputs.context = link_context();
+	if (inputs.context == toolbar_context::instance && m_parent_write_blocker) {
+		inputs.parent_write_blocker = m_parent_write_blocker();
+	}
+	// Save to asset and Save as new... come with #1403 PR 4: nothing runs them yet.
+	inputs.offers_save_to_asset = false;
+	inputs.offers_save_as_new = false;
+	return toolbar_state_of(inputs);
+}
+
+edt::toolbar_context edt::data_document_panel::link_context() const
+{
+	return m_link_context ? m_link_context() : toolbar_context::asset;
 }
 
 void edt::data_document_panel::press(toolbar_button_id id)
 {
 	// A drag still held is one record of its own, before the save or the reload.
 	m_document.commit_pending();
-	if (id == toolbar_button_id::save) {
+	const toolbar_context context = link_context();
+	// A button of another context (a press queued before the link changed) does nothing: an orphan never saves into the
+	// parent it had, an instance never writes a file of its own.
+	const bool saves = (id == toolbar_button_id::save && context == toolbar_context::asset)
+		|| (id == toolbar_button_id::save_to_instance && context == toolbar_context::instance);
+	if (id == toolbar_button_id::discard) {
+		if (context == toolbar_context::orphan && m_on_discard) m_on_discard();
+		return;
+	}
+	if (id == toolbar_button_id::revert && context == toolbar_context::orphan) return;
+	if (saves) {
 		if (m_on_save) {
 			m_on_save();
 			return;

@@ -433,7 +433,13 @@ BOOST_FIXTURE_TEST_CASE(ASelfClosedPreview_KeepsADirtyDescendantAsARoot_AndClose
 	BOOST_TEST(documents.find(clean) == nullptr);
 	BOOST_REQUIRE(documents.find(dirty) != nullptr);
 	BOOST_TEST(documents.find(under_dirty) != nullptr);
-	BOOST_TEST(!documents.has_link(dirty));
+	// An orphan (#1404): no parent, its anchor kept; what hangs from it stays an instance of it.
+	BOOST_TEST(documents.has_link(dirty));
+	BOOST_TEST((documents.link_kind_of(dirty) == edt::link_kind::orphan));
+	BOOST_TEST((documents.orphan_reason_of(dirty) == edt::orphan_reason::parent_closed));
+	BOOST_TEST(documents.link_parent(dirty) == 0u);
+	BOOST_TEST(documents.link_anchor(dirty) == "field:a");
+	BOOST_TEST((documents.chain_of(dirty) == std::vector<edt::document_id>{ dirty }), boost::test_tools::per_element());
 	BOOST_TEST(documents.link_parent(under_dirty) == dirty);
 	BOOST_TEST(static_cast<stub_document*>(documents.find(dirty))->m_dirty);
 }
@@ -448,7 +454,28 @@ BOOST_FIXTURE_TEST_CASE(ARemovedPreview_KeepsADirtyDescendantToo, preview_fixtur
 	registered = edt::registration{};
 
 	BOOST_REQUIRE(documents.find(dirty) != nullptr);
-	BOOST_TEST(!documents.has_link(dirty));
+	BOOST_TEST((documents.link_kind_of(dirty) == edt::link_kind::orphan));
+	BOOST_TEST((documents.orphan_reason_of(dirty) == edt::orphan_reason::parent_closed));
+}
+
+BOOST_FIXTURE_TEST_CASE(MakeOrphan_TakesAnInstanceOnly_AndAnOrphanIsNotFoundByItsParentAndAnchor, links_fixture)
+{
+	const edt::document_id card = link("Card", level(), "node:3");
+	BOOST_TEST(!documents.make_orphan(level(), edt::orphan_reason::anchor_gone));
+	BOOST_TEST(!documents.make_orphan(card, edt::orphan_reason::none));
+	BOOST_TEST((documents.orphan_reason_of(card) == edt::orphan_reason::none));
+
+	const std::uint64_t revision = documents.links_revision();
+	BOOST_TEST(documents.make_orphan(card, edt::orphan_reason::anchor_gone));
+	BOOST_TEST(documents.links_revision() > revision);
+	BOOST_TEST((documents.link_kind_of(card) == edt::link_kind::orphan));
+	BOOST_TEST((documents.orphan_reason_of(card) == edt::orphan_reason::anchor_gone));
+	BOOST_TEST(!documents.find_link(level(), "node:3").has_value());
+	BOOST_TEST(documents.descendants_of(level()).empty());
+	BOOST_TEST(!documents.make_orphan(card, edt::orphan_reason::parent_closed));
+
+	documents.close(card);
+	BOOST_TEST(!documents.has_link(card));
 }
 
 BOOST_FIXTURE_TEST_CASE(TheSweep_AlsoRunsThroughClose, preview_fixture)

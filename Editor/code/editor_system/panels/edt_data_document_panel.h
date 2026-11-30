@@ -41,9 +41,19 @@ namespace edt
 		}
 		// Whether Play runs: Save and Revert are off with the reason. Unset: never.
 		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
+		// Where the document's edits go (#1404): its file (asset), the record of its parent (instance: Save to instance
+		// is the save, the parent's write blocker turns it off) or nowhere any more (orphan: Discard). Unset: asset.
+		void set_link_context(std::function<toolbar_context()> context) { m_link_context = std::move(context); }
+		void set_parent_write_blocker(std::function<std::optional<std::string>()> blocker)
+		{
+			m_parent_write_blocker = std::move(blocker);
+		}
+		// The toolbar's Discard of an orphan: the window goes without a question. Unset: nothing.
+		void set_on_discard(std::function<void()> on_discard) { m_on_discard = std::move(on_discard); }
 		// The toolbar as it is now (EPIC-82, #1404) and what pressing one of its buttons does; Ctrl+S presses the
 		// default one.
 		toolbar_state toolbar() const;
+		toolbar_context link_context() const;
 		// Open and drawn at the last frame (not collapsed, not behind another tab).
 		bool is_shown() const { return is_open() && m_shown; }
 		void press(toolbar_button_id id);
@@ -87,6 +97,9 @@ namespace edt
 		std::function<void()> m_on_revert;
 		std::function<std::optional<std::string>()> m_write_blocker;
 		std::function<bool()> m_edits_locked;
+		std::function<toolbar_context()> m_link_context;
+		std::function<std::optional<std::string>()> m_parent_write_blocker;
+		std::function<void()> m_on_discard;
 		bool m_shown = false;
 		// The outside change the person put off with Later (data_document::disk_change_serial); a newer one shows the banner again.
 		std::uint64_t m_dismissed_serial = 0;

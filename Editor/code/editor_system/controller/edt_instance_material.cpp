@@ -1,6 +1,7 @@
 #include "edt_instance_material.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
+#include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
@@ -179,6 +180,18 @@ namespace {
 		return out;
 	}
 
+}
+
+void edt::follow_instance_material(document_manager& documents, scene_document& scene,
+	const instance_material_site& site, document_id link)
+{
+	if (documents.link_kind_of(link) != link_kind::instance) return;
+	if (!instance_node(scene, site)) {
+		documents.make_orphan(link, orphan_reason::anchor_gone);
+		return;
+	}
+	auto* window = dynamic_cast<data_document*>(documents.find(link));
+	if (window && !window->is_dirty()) window->reload();
 }
 
 std::string edt::instance_material_anchor(const instance_material_site& site)
