@@ -12,6 +12,7 @@
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
 #include <imgui.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -87,9 +88,68 @@ void edt::material_window_panel::draw_before_fields()
 
 void edt::material_window_panel::draw_after_fields()
 {
+	draw_parameters();
 	draw_textures();
 	draw_defines();
 	draw_compile_errors();
+}
+
+edt::schema_ui::named_value_hint edt::material_window_panel::value_hint(std::string_view name) const
+{
+	schema_ui::named_value_hint hint;
+	if (name == "alpha_cutoff") {
+		hint.bounded = true;
+		hint.min = 0.0;
+		hint.max = 1.0;
+	} else if (name == "emissive") {
+		hint.hdr = true;
+	}
+	return hint;
+}
+
+// The parameters the shader declares that the material does not set (#1461 PR 2), at the shader's default: an edit writes the
+// material's own value. What the material sets is the Uniforms field above.
+void edt::material_window_panel::draw_parameters()
+{
+	m_model.scan();
+	const std::vector<uniform_row> rows = m_model.uniform_rows();
+	if (std::ranges::none_of(rows, [](const uniform_row& row) { return !row.set; })) {
+		return;
+	}
+	ImGui::Spacing();
+	ImGui::SeparatorText("Shader defaults");
+	for (const uniform_row& row : rows) {
+		if (row.set || row.value.empty()) {
+			continue;
+		}
+		ImGui::PushID(row.name.c_str());
+		std::vector<float> value = row.value;
+		const schema_ui::named_value_hint hint = value_hint(row.name);
+		const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
+		const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
+		bool changed = false;
+		switch (value.size()) {
+		case 1: changed = ImGui::DragFloat(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		case 2: changed = ImGui::DragFloat2(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		case 3: changed = ImGui::DragFloat3(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		default: {
+			ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
+			if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
+			changed = ImGui::ColorEdit4(row.name.c_str(), value.data(), flags);
+			break;
+		}
+		}
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("The shader's default: an edit sets the material's own value.");
+		}
+		if (changed) {
+			if (hint.bounded) {
+				for (float& number : value) number = std::clamp(number, low, high);
+			}
+			m_model.set_uniform(row.name, value);
+		}
+		ImGui::PopID();
+	}
 }
 
 void edt::material_window_panel::draw_textures()

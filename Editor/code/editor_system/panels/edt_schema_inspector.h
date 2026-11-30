@@ -37,6 +37,16 @@ namespace edt::schema_ui
 		map,      // map: a row per key (rename, remove), "+ Add" asks for the key
 		label,    // node_ref, entity, binary_ref: shown, not edited
 		json,     // custom, or a value the schema cannot draw: the generic JSON editor
+		named,    // a keyed custom field (material uniforms, #1461): a row per name, an editor by its count of numbers
+	};
+
+	// What a caller knows of one named value of a keyed field: a range for a number, HDR for a colour.
+	struct named_value_hint
+	{
+		bool bounded = false;
+		double min = 0.0;
+		double max = 0.0;
+		bool hdr = false;
 	};
 
 	struct widget_spec
@@ -245,11 +255,16 @@ namespace edt::schema_ui
 		// the field gets the "Edit..." button, `open_reference(pointer)` is its click. Null: no button.
 		std::function<bool(std::string_view pointer)> offers_open = nullptr;
 		std::function<void(std::string_view pointer)> open_reference = nullptr;
+		// The hint of a named value of a keyed field (#1461); null: none.
+		std::function<named_value_hint(std::string_view name)> named_hint = nullptr;
 	};
 
 	// Draws the visible fields of `schema` for `object` (the whole component, or a nested structure) and edits it in
 	// place. True when the user changed a value. Needs an ImGui frame.
 	bool draw_fields(const desc::type_schema& schema, boost::json::value& object, const context& ctx);
+
+	// A float as a file shows it: the double of its shortest text, so 0.1f is written 0.1, not 0.10000000149011612.
+	boost::json::value float_json(float value);
 
 	// Writes the difference between `before` and `after` (what one edit did) into `overrides`, one JSON pointer per
 	// changed field. A field the edit sets back to its `base` value loses its pointer (it is inherited again); pointers

@@ -106,7 +106,7 @@ struct slot_fixture : test_util::scene_env
 	std::optional<edt::data_document> document;
 };
 
-constexpr const char* k_plain_material = R"({"__type":"material_desc","__version":2,"queue":"opaque"})";
+constexpr const char* k_plain_material = R"({"__type":"material_desc","__version":3,"queue":"opaque"})";
 
 json::value list(std::initializer_list<json::value> items)
 {
@@ -180,7 +180,7 @@ BOOST_AUTO_TEST_CASE(APicture_IsTakenAsTheTextureDescThatNamesIt_ElseCreateTextu
 BOOST_AUTO_TEST_CASE(ADescOfAnotherTypeBesideThePicture_IsNotItsTexture)
 {
 	put("pictures/leaf.png", "not decoded here");
-	put("pictures/leaf.txm.desc", R"({"__type":"material_desc","__version":2,"data":"res://pictures/leaf.png"})");
+	put("pictures/leaf.txm.desc", R"({"__type":"material_desc","__version":3,"data":"res://pictures/leaf.png"})");
 	BOOST_TEST(!texture_of(res::tag{ "res://pictures/leaf.png" }).is_valid());
 }
 
@@ -267,8 +267,8 @@ BOOST_AUTO_TEST_CASE(AHoleStaysNull_TheEmptyEndIsTrimmed_AndClearingTheLastSlotL
 // An inherited list shows as inherited; a change writes the material's own list, also when it empties a slot.
 BOOST_AUTO_TEST_CASE(AParentsSlots_AreInherited_AndAClearWritesTheOwnList)
 {
-	write(lower, "parent.desc", R"({"__type":"material_desc","__version":2,"samplers":["res://p.txm.desc"]})");
-	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":2,"__parent":"res://parent.desc"})"));
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"samplers":["res://p.txm.desc"]})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})"));
 	edt::texture_slot_model slots(data);
 	const edt::texture_slot_state inherited = slots.state(slot(0));
 	BOOST_TEST(inherited.text == "res://p.txm.desc");

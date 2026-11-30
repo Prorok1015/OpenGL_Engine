@@ -45,6 +45,13 @@ namespace dll_game {
 		std::string clip;
 		bool started = false;
 	};
+	// Before the players: the module tweens the position of each request's entity to (to, 0, 0) in 0.4 s with scn::tween
+	// (#1472 PR 3b).
+	inline constexpr std::string_view tween_start_system_name = "dll::tween_start";
+	struct dll_tween_request {
+		float to = 0.0f;
+		bool started = false;
+	};
 	inline constexpr std::string_view component_name = "dll.component";
 	// A component without a C++ type (#606), registered from this schema through module_context::register_component.
 	inline constexpr std::string_view schema_component_name = "dll.schema_health";
