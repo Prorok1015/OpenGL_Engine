@@ -1310,6 +1310,50 @@ BOOST_AUTO_TEST_CASE(ATweensWarning_GoesWithACancel_AndWhenTheMaterialStartsDraw
 	BOOST_TEST(problems != before);
 }
 
+BOOST_AUTO_TEST_CASE(ATweensWarning_ComesMidTween_StaysWithAReplacement_AndGoesWithThePlayerOrTheEntity)
+{
+	put("no_test.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.0 } })");
+	put("tested.mat.desc", R"({ "__type": "material_desc", "uniforms": { "alpha_cutoff": 0.5 } })");
+	const entt::entity first = node(reg, { 1 });
+	const entt::entity second = node(reg, { 2 });
+	for (const entt::entity card : { first, second }) {
+		reg.emplace<scn::material_desc_component>(card).mlt_desc =
+			require_loaded<scn::material_desc>(tag_of("tested.mat.desc"));
+	}
+	std::uint64_t before = problems;
+	BOOST_REQUIRE(scn::tween(reg, first, "material", "/uniforms/alpha_cutoff", 0.25f, 1.0f));
+	BOOST_REQUIRE(scn::tween(reg, second, "material", "/uniforms/alpha_cutoff", 0.25f, 1.0f));
+	BOOST_TEST(problems == before);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+
+	// The material stops testing alpha while the tweens run: the warnings come on their next frame.
+	for (const entt::entity card : { first, second }) {
+		reg.get<scn::material_desc_component>(card).mlt_desc =
+			require_loaded<scn::material_desc>(tag_of("no_test.mat.desc"));
+	}
+	step(0.25f);
+	BOOST_TEST(problems != before);
+	BOOST_REQUIRE_EQUAL(scn::timeline_player_problems(reg).size(), 2u);
+
+	// A tween of the same field replaces the one that warned: one row for it still, and the readers are told.
+	before = problems;
+	BOOST_REQUIRE(scn::tween(reg, first, "material", "/uniforms/alpha_cutoff", 0.75f, 1.0f));
+	BOOST_TEST(problems != before);
+	BOOST_REQUIRE_EQUAL(scn::timeline_player_problems(reg).size(), 2u);
+
+	before = problems;
+	reg.remove<scn::timeline_player>(first);
+	BOOST_TEST(problems != before);
+	const auto left = scn::timeline_player_problems(reg);
+	BOOST_REQUIRE_EQUAL(left.size(), 1u);
+	BOOST_TEST((left[0].entity == second));
+
+	before = problems;
+	reg.destroy(second);
+	BOOST_TEST(problems != before);
+	BOOST_TEST(scn::timeline_player_problems(reg).empty());
+}
+
 BOOST_AUTO_TEST_CASE(ATweenWithoutWarnings_MovesNoProblemsGeneration)
 {
 	const entt::entity card = node(reg, { 1 });

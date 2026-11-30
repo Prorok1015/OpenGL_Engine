@@ -129,6 +129,8 @@ struct scn::timeline_player_runtime
 	timeline_player_runtime() = default;
 	timeline_player_runtime(const timeline_player_runtime&) = delete;
 	timeline_player_runtime& operator=(const timeline_player_runtime&) = delete;
+	// The counter is the layer's: a world goes before its layer (context_manager::destroy_layer erases the layer's sets
+	// first and asserts none outlives it, ~context_manager clears the sets before the layers), so it is still there.
 	~timeline_player_runtime()
 	{
 		const bool tween_warns = std::ranges::any_of(tweens,
