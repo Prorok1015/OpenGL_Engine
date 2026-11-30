@@ -1,5 +1,6 @@
 #include "edt_prefab_document.h"
 #include "edt_asset_open_component.h"
+#include "edt_instance_material_problems.h"
 #include "edt_asset_browser_panel.h"
 #include "edt_builtin_asset_kinds.h"
 #include "edt_desc_problems.h"
@@ -29,6 +30,13 @@ namespace {
 	// instance_material_of. A guard of the editor's own save of a record: a level that is loaded, a `component.set` or a paste of records is not held to it.
 	CFG_VAR_DEF_INT(cfg_instance_material_limit, "editor/instance_material_limit", 256);
 
+	std::size_t instance_material_limit()
+	{
+		const int limit = cfg_instance_material_limit;
+		if (limit < 0) egLOG_WARN("editor", "editor/instance_material_limit is {}: a negative value is no limit, use 0", limit);
+		return static_cast<std::size_t>(std::max(0, limit));
+	}
+
 }
 
 edt::asset_open_component::asset_open_component(ports from)
@@ -46,6 +54,8 @@ edt::asset_open_component::asset_open_component(ports from)
 		m_instance_scopes.erase(scope);
 		m_instance_sites.erase(id);
 	}));
+	m_material_problems = std::make_unique<instance_material_problem_source>(instance_material_problem_source::ports{
+		m_ports.services, m_ports.state, m_ports.context.documents(), m_ports.context.problems(), m_ports.desc_problems, instance_material_limit });
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
 	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
@@ -86,7 +96,10 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 			.log_filter = m_ports.agent_filter },
 		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
-		if (alive.lock()) m_link_follower.tick();
+		if (alive.lock()) {
+			m_link_follower.tick();
+			m_material_problems->tick();
+		}
 		return true;
 	});
 	m_ports.browser.set_document_creator(m_creator, [this](const res::tag& tag) { open(tag, false); });
@@ -169,11 +182,7 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_over(in
 	bool quiet, std::string& why)
 {
 	instance_material_value material = instance_material_of(std::move(owner), m_ports.services, site,
-		[] {
-			const int limit = cfg_instance_material_limit;
-			if (limit < 0) egLOG_WARN("editor", "editor/instance_material_limit is {}: a negative value is no limit, use 0", limit);
-			return static_cast<std::size_t>(std::max(0, limit));
-		});
+		instance_material_limit);
 	if (!material.error.empty()) {
 		why = std::move(material.error);
 		return std::nullopt;
