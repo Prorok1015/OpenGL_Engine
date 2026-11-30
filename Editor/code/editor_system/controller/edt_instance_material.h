@@ -77,6 +77,15 @@ namespace edt
 	// level file having changed on disk is not one: the save writes the level's working copy, the file is the level's own save to ask about.
 	std::optional<std::string> instance_write_blocker(const scene_document& scene, const data_document& window);
 
+	// Whether the instance node of `site` is still in its world (a link whose node is gone is an orphan: the record it edited has nowhere to go).
+	bool instance_node_exists(const scene_document& scene, const instance_material_site& site);
+
+	// The node side of "Save to asset" and "Save as new": the record of `site` becomes the file `file` (a string tag: `/material` of the node is that
+	// material file), or no record at all when the prefab already gives that file. One step of the level's history, named `label`; the live
+	// material is patched as for any record of `/material`. Empty when done, else why not (Play, the node or the game layer is gone); nothing is
+	// changed then.
+	std::string redirect_instance_material(scene_document& scene, editor_services& services, const instance_material_site& site, const res::tag& file,
+		std::string_view label);
 	// What keeps `editor.save` from saving the link `link` into `scene` (EPIC-82 14, #1405), in this order: it is no embedded record of that level
 	// (`invalid_args`), its blocker above (`disabled`), the record is not the one it read (`stale`). nullopt when the save may run.
 	std::optional<save_refusal> instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link);

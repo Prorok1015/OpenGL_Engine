@@ -3,6 +3,7 @@
 #include "edt_desc_file_commands.h"
 #include "edt_document_creator.h"
 #include "edt_instance_material.h"
+#include "edt_instance_material_save.h"
 #include "edt_link_follower.h"
 #include "edt_nested_edit_commands.h"
 #include "edt_texture_viewer_host.h"
@@ -104,11 +105,23 @@ namespace edt
 		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
 		std::optional<std::string> revert_instance(document_id link);
 		std::optional<std::string> instance_write_blocker(document_id link) const;
+		// "Save to asset" and "Save as new" of an `instance` link of the level (EPIC-82 8.2, 8.3; edt_instance_material_save.h). Nullopt when done, else
+		// why not for the window; after a save the window has read the record again (it is clean). `*_blocker`: why the button is off, nullopt when
+		// the call may run. `save_instance_as_new` names the folder under res:// and the name of the new material file (checked as Create Document
+		// checks them); `created` is the new file. A link whose node is gone (an orphan) can only "Save as new": the file is made, no record changes.
+		std::optional<std::string> save_instance_to_asset(document_id link);
+		std::optional<std::string> save_instance_as_new(document_id link, const std::string& folder, const std::string& name, res::tag& created);
+		std::optional<std::string> save_to_asset_blocker(document_id link) const;
+		std::optional<std::string> save_as_new_blocker(document_id link) const;
+		// The material file under the link's value (to count its users); nullopt for a document that is no instance value or has none.
+		std::optional<res::tag> instance_asset_of(document_id link) const;
+		// Tests: see instance_material_save_ports::fail_step.
+		void set_instance_save_fail_step(std::function<std::string(std::string_view)> fail) { m_save_fail_step = std::move(fail); }
 		// What `editor.save` of the link reads first: the blocker above, then a record the link did not read.
 		std::optional<save_refusal> instance_save_refusal(document_id link) const;
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
-		desc_file_layout desc_layout();
+		desc_file_layout desc_layout() const;
 		// Create Document's names (suffixes by asset kind, name checks), shared with desc.create (#1198).
 		std::shared_ptr<const document_creator> document_names() const { return m_creator; }
 		data_document_host& data_documents() { return *m_data_documents; }
@@ -131,6 +144,9 @@ namespace edt
 		// The Problems row (source `desc`) of an `instance` window whose `__parent` cannot be read: one scope per link, set when the link opens and
 		// whenever its document changes (the parent file came or went), dropped when it closes.
 		void report_chain(document_id link);
+		// The window of an `instance` link of this level; null for any other document.
+		data_document* instance_window(document_id link) const;
+		instance_material_save_ports save_ports() const;
 
 		void start_pending(const res::tag& tag, std::string key, std::string_view implicit_id);
 		// A texture desc: the texture window, or the read-only viewer when a lower layer holds it (#1205).
@@ -146,6 +162,8 @@ namespace edt
 		bool m_open_quiet = false;
 		link_follower m_link_follower;
 		std::map<document_id, std::string> m_instance_scopes;
+		std::map<document_id, instance_material_site> m_instance_sites;
+		std::function<std::string(std::string_view)> m_save_fail_step;
 		std::vector<connection> m_connections;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		res::res_handle<desc::desc_base> m_pending_handle;

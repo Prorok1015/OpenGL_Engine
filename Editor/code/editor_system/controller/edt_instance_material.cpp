@@ -50,6 +50,16 @@ namespace {
 		return found != scene.world_names.end() && index < scene.world_descs.size() ? &scene.world_descs[index] : nullptr;
 	}
 
+	const prefab_node* instance_node(const edt::scene_document& scene, const edt::instance_material_site& site)
+	{
+		const auto found = std::ranges::find(scene.world_names, site.world);
+		const std::size_t index = static_cast<std::size_t>(found - scene.world_names.begin());
+		if (found == scene.world_names.end() || index >= scene.world_descs.size()) {
+			return nullptr;
+		}
+		return walk(&std::as_const(scene.world_descs[index]).get_root(), site.instance);
+	}
+
 	prefab_node* instance_node(edt::scene_document& scene, const edt::instance_material_site& site)
 	{
 		scn::world_desc* world = world_of(scene, site.world);
@@ -413,6 +423,53 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		return save_result::ok();
 	};
 	return out;
+}
+
+bool edt::instance_node_exists(const scene_document& scene, const instance_material_site& site)
+{
+	return instance_node(scene, site) != nullptr;
+}
+
+std::string edt::redirect_instance_material(scene_document& scene, editor_services& services, const instance_material_site& site, const res::tag& file,
+	std::string_view label)
+{
+	if (scene.edits_locked()) {
+		return k_play_text;
+	}
+	prefab_node* node = instance_node(scene, site);
+	if (!node) {
+		return std::format("the instance node is gone from the world '{}'", site.world);
+	}
+	const desc::desc_system* descs = services.descs();
+	const scn::ecs_assembler* assembler = services.assembler();
+	if (!descs || !assembler) {
+		return "no game layer";
+	}
+	// What the prefab gives the node when it has no record of the material: when that already is `file`, the node needs none.
+	prefab_node bare = *node;
+	override_edit::remove_whole_value(bare, site.target, site.component, std::string(k_material_pointer));
+	bool prefab_gives_file = false;
+	prefab_node expanded;
+	res::tag source;
+	if (scn::expand_instance(*assembler, bare, expanded, source)) {
+		boost::json::object composed;
+		std::string ignored;
+		if (const boost::json::value* material = composed_material(expanded, site, *assembler, composed, ignored)) {
+			const boost::json::string* tag = material->if_string();
+			prefab_gives_file = tag && std::string_view{ *tag } == file.view();
+		}
+	}
+	if (prefab_gives_file && !record_of(*node, site)) {
+		return {};
+	}
+	if (prefab_gives_file) {
+		override_edit::remove_whole_value(*node, site.target, site.component, std::string(k_material_pointer));
+	} else {
+		override_edit::set_whole_value(*node, site.target, site.component, std::string(k_material_pointer), boost::json::value(std::string(file.view())),
+			descs->current_version("mesh_node_desc"));
+	}
+	scene.commit(std::string(label));
+	return {};
 }
 
 std::optional<std::string> edt::instance_write_blocker(const scene_document& scene, const data_document& window)
