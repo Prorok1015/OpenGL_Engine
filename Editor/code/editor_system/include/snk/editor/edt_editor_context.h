@@ -11,6 +11,7 @@
 #include "edt_panel_registry.h"
 #include "edt_problem_list.h"
 #include "edt_registration_scope.h"
+#include "edt_search_index.h"
 #include "edt_selection_service.h"
 #include <memory>
 #include <string>
@@ -73,6 +74,8 @@ namespace edt
 		action_registry& actions() { return m_actions; }
 		inspector_registry& inspectors() { return m_inspectors; }
 		asset_kind_registry& asset_kinds() { return m_asset_kinds; }
+		// The one search of the editor (#1510): what is found, from which source, in which order.
+		search_index& search() { return m_search; }
 
 		// The semantic colours of the theme applied last (#1136), the one copy every panel of panels() follows; code
 		// that is not a panel takes them from here. The defaults until a theme is applied, and headless.
@@ -107,6 +110,8 @@ namespace edt
 		action_registry m_actions;
 		inspector_registry m_inspectors;
 		asset_kind_registry m_asset_kinds;
+		// After every registry a source of it refers to, before the registrations that hold them (destroyed after those).
+		search_index m_search;
 		// After the services they call and the registry they live in: destroyed first.
 		std::vector<registration> m_service_commands;
 		std::vector<const registration_scope*> m_module_scopes;
