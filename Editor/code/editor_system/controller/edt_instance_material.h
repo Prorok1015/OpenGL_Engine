@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <snk/model_codec/res_tag.h>
+#include <snk/resource/res_diagnostics.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +50,9 @@ namespace edt
 	// the world is the active one and the edit allows it, else the world is rebuilt), and refuses when Play runs, when the node or the world is
 	// gone, or when the record is not what it was when the window read it (changed in another window, undone): the owner's `reread` reads it
 	// again, which `data_document::reload()` and a clean link following the level do. `scene` and `services` must outlive the document.
+	// The ids from the root of the active world down to the node `id` (the instance node of a site); empty when it is not in it.
+	std::vector<std::uint64_t> instance_path_of(const scene_document& scene, std::uint64_t id);
+
 	// `distinct_limit` (null or 0: none): how many different embedded materials the records of all the worlds of the level may hold; a save that
 	// would make one more is refused with the number (every different value is a material the renderer builds and caches, EPIC-82 12). Asked at
 	// every save, so a changed setting is taken. A save that replaces the only user of its old value does not count it twice.
@@ -58,4 +63,8 @@ namespace edt
 	// window cannot read; nullopt when it can. Whether the record is still the one the window read is the sink's own refusal at save time. The
 	// level file having changed on disk is not one: the save writes the level's working copy, the file is the level's own save to ask about.
 	std::optional<std::string> instance_write_blocker(const scene_document& scene, const data_document& window);
+
+	// The Problems row (source `desc`) of an `instance` window: one error naming its `__parent` when the window cannot read it, none when it
+	// can; `level` is the file the row leads to (the record lives in the level). Dropping the scope is the publisher's answer to no rows.
+	std::vector<res::diagnostic> instance_chain_rows(const data_document& window, const res::tag& level);
 }

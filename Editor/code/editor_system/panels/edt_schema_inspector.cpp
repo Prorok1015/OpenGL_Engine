@@ -663,6 +663,15 @@ namespace
 		if (!id.empty() && ImGui::IsItemHovered()) {
 			ImGui::SetTooltip("ID %s", id.c_str());
 		}
+		if (asset && ctx.offers_open && ctx.open_reference && ctx.offers_open(pointer)) {
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Edit...##open_reference")) {
+				ctx.open_reference(pointer);
+			}
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("Edit this material in a window of its own: what this instance gives the node, the file is not changed");
+			}
+		}
 		if (asset && ImGui::BeginDragDropTarget()) {
 			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_PATH")) {
 				// The browser sends the path below res:// with its terminating zero (the viewport turns it into a tag the same way).

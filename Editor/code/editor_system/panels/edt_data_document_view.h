@@ -22,6 +22,8 @@ namespace edt
 		bool can_save = false;
 		bool changed_on_disk = false;
 		std::string chain_problem;
+		// An embedded value whose record in its owner is no longer the one it read: its save is refused until it is read again.
+		bool record_changed = false;
 	};
 
 	// "Outdated file: v1 -> v2. Opened migrated in memory; the file is not changed until you save, and saving writes v2." With

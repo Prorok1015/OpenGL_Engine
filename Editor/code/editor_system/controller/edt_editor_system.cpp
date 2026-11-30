@@ -1,3 +1,4 @@
+#include "edt_instance_material.h"
 #include "edt_editor_system.h"
 #include "edt_agent_log_filter.h"
 #include "edt_level_load_component.h"
@@ -494,7 +495,17 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return error;
 		},
 		.instances_in_level = [this](const res::tag& tag) { return override_edit::count_instances(m_state.world_descs, tag); },
-		.can_apply = [this] { return !m_prefab->owns_inspector(); } });
+		.can_apply = [this] { return !m_prefab->owns_inspector(); },
+		.open_material = [this](std::uint64_t owner, const std::vector<std::uint64_t>& target, const std::string& key) {
+			instance_material_site site;
+			site.instance = instance_path_of(m_state, owner);
+			if (site.instance.empty()) return std::string{ "the instance node is not in the active world" };
+			site.target = target;
+			site.component = key;
+			std::string why;
+			m_asset_open->open_instance_material(std::move(site), false, why);
+			return why;
+		} });
 
 	asset_open_component::ports open_ports{ .context = *m_context, .services = m_services, .layer = *editor_layer, .resources = m_res,
 		.state = m_state, .scene = m_scene_editor, .level_ctrl = m_level_ctrl, .desc_problems = m_problems->desc(),

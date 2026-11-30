@@ -25,7 +25,8 @@
 
 namespace {
 
-	// How many different embedded materials the records of a level may hold (0: no limit); see instance_material_of.
+	// How many different embedded materials the records of a level may hold (0: none, a negative value is read as 0 with a warning); see
+	// instance_material_of. A guard of the editor's own save of a record: a level that is loaded, a `component.set` or a paste of records is not held to it.
 	CFG_VAR_DEF_INT(cfg_instance_material_limit, "editor/instance_material_limit", 256);
 
 }
@@ -147,7 +148,11 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		site.world = m_ports.state.world_names[static_cast<std::size_t>(m_ports.state.active_world_idx)];
 	}
 	instance_material_value material = instance_material_of(m_ports.state, m_ports.services, site,
-		[] { return static_cast<std::size_t>(std::max(0, static_cast<int>(cfg_instance_material_limit))); });
+		[] {
+			const int limit = cfg_instance_material_limit;
+			if (limit < 0) egLOG_WARN("editor", "editor/instance_material_limit is {}: a negative value is no limit, use 0", limit);
+			return static_cast<std::size_t>(std::max(0, limit));
+		});
 	if (!material.error.empty()) {
 		why = std::move(material.error);
 		return std::nullopt;
@@ -183,21 +188,21 @@ void edt::asset_open_component::report_chain(document_id link)
 	const auto scope = m_instance_scopes.find(link);
 	if (scope == m_instance_scopes.end()) return;
 	const auto* window = dynamic_cast<const data_document*>(m_ports.context.documents().find(link));
-	std::vector<res::diagnostic> rows;
-	if (window && !window->chain_problem().empty()) {
-		rows.push_back({ res::diagnostic_severity::error, "reference", std::string(m_ports.state.level_tag.view()), {},
-			std::format("{}: {}", window->title(), window->chain_problem()) });
-	}
-	m_ports.desc_problems.report(m_ports.context.problems(), scope->second, rows);
+	m_ports.desc_problems.report(m_ports.context.problems(), scope->second,
+		window ? instance_chain_rows(*window, m_ports.state.level_tag) : std::vector<res::diagnostic>{});
 }
 
-void edt::asset_open_component::revert_instance(document_id link)
+std::optional<std::string> edt::asset_open_component::revert_instance(document_id link)
 {
 	auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(link));
-	if (!window || !window->embedded()) return;
+	if (!window || !window->embedded() || m_ports.context.documents().link_parent(link) != m_ports.state.id()) {
+		return std::string{ "not a link of an instance value" };
+	}
 	if (const open_result reread = window->reload(); !reread.opened) {
 		egLOG_WARN("editor", "'{}' was not reverted: {}", window->title(), reread.error);
+		return reread.error;
 	}
+	return std::nullopt;
 }
 
 std::optional<std::string> edt::asset_open_component::instance_write_blocker(document_id link) const
