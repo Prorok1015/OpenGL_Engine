@@ -9,6 +9,7 @@
 #include <boost/json/value.hpp>
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -286,7 +287,9 @@ namespace {
 			return refused(ports, call, cmd::codes::failed, "the link cannot be saved");
 		}
 		// The record the link writes is an edit of the level by whoever calls: an agent's marks the node "changed by agent".
-		edt::edit_origin_scope origin(documents.scene(), call.from);
+		auto* level = dynamic_cast<edt::scene_document*>(&documents.scene());
+		std::optional<edt::edit_origin_scope> origin;
+		if (level) origin.emplace(*level, call.from);
 		if (const edt::save_result saved = document->save(); !saved.saved) {
 			return refused(ports, call, cmd::codes::failed, saved.error.empty() ? std::string_view{ "the save failed" } : std::string_view{ saved.error });
 		}
