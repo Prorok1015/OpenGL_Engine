@@ -2422,4 +2422,43 @@ BOOST_AUTO_TEST_CASE(AnOperationWhoseJournalWouldBeTooBig_IsRefused)
 	BOOST_TEST(planned.refused->reason.find("journal") != std::string::npos, planned.refused->reason);
 }
 
+BOOST_AUTO_TEST_CASE(Acceptance_RenamingAMaterial_RewritesTheParentInsideAnInstancesMaterialRecord)
+{
+	write("levels/instance.desc", canonical(R"({
+		"__type": "level_desc",
+		"children": [ { "overrides": [ { "target": [], "component": "mesh_node_desc", "path": "/material",
+			"value": { "__type": "material_desc", "__version": 1, "__parent": "res://sky.desc",
+				"queue": "transparent" } } ] } ]
+	})"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::rename, "sky.desc", "clouds.desc"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+
+	const std::string record = "/children/0/overrides/0";
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/__parent") == "res://clouds.desc");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/queue") == "transparent");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/__type") == "material_desc");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/path") == "/material");
+	const edt::rewritten_file* instance = rewritten_in(report, "res://levels/instance.desc");
+	BOOST_REQUIRE(instance);
+	BOOST_TEST((instance->json_pointers == std::vector<std::string>{ record + "/value/__parent" }));
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_MovingAMaterial_RewritesTheParentInsideAnInstancesMaterialRecord)
+{
+	write("levels/instance.desc", canonical(R"({
+		"__type": "level_desc",
+		"children": [ { "overrides": [ { "target": [], "component": "mesh_node_desc", "path": "/material",
+			"value": { "__type": "material_desc", "__version": 1, "__parent": "res://sky.desc",
+				"queue": "transparent" } } ] } ]
+	})"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::move, "sky.desc", "env"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+
+	const std::string record = "/children/0/overrides/0";
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/__parent") == "res://env/sky.desc");
+	BOOST_TEST(value_at("levels/instance.desc", record + "/value/queue") == "transparent");
+}
+
 BOOST_AUTO_TEST_SUITE_END()
