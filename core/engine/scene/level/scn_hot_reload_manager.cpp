@@ -141,18 +141,22 @@ namespace scn {
 	}
 
 	// Only the handle and dirty change: an instance's override lives in the inline desc the tag names, so the fresh load
-	// carries it on top of the new base.
+	// carries it on top of the new base. One load per tag, made only when an entity draws with it.
 	void hot_reload_manager::reload_materials(const res::tag& tag)
 	{
 		res::res_handle<scn::material_desc> fresh;
 		bool loaded = false;
 		for (auto* reg_ptr : m_registries) {
+			// A registry that never tracked the tag holds no entity drawing with it: its view is not walked.
+			const auto tracked = m_registry_tags.find(reg_ptr);
+			if (tracked == m_registry_tags.end() || !tracked->second.contains(tag)) continue;
 			auto& reg = *reg_ptr;
 			const auto view = reg.view<scn::material_desc_component>();
 			for (const entt::entity e : view) {
 				if (view.get<scn::material_desc_component>(e).mlt_desc.get_tag() != tag) continue;
 				if (!loaded) {
 					loaded = true;
+					if (!m_res_sys.exists(tag)) return;
 					fresh = m_res_sys.require_sync<scn::material_desc>(tag);
 					if (!ENGINE_VERIFY(fresh.is_ready(), "hot reload: material '{}' failed to reload, keeping previous state", tag.view())) {
 						return;
@@ -182,6 +186,7 @@ namespace scn {
 				// A copy: the callback may unwatch (and re-watch) its own tag, destroying the stored one.
 				const auto callback = ext->second;
 				callback(tag);
+				reload_materials(tag);
 				continue;
 			}
 

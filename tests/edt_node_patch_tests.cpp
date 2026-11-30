@@ -1160,4 +1160,112 @@ BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_DetachingTheRegistry_ReleasesTheMat
 	BOOST_TEST(hot.watched_count() == 0u);
 }
 
+
+// A file that does not load as a material: the entity keeps the material it had.
+void expect_material_kept_after(patch_fixture& f, std::string_view broken)
+{
+	scn::hot_reload_manager hot(*f.assembler, *f.rs);
+	hot.attach_registry(f.deep);
+	f.add_material_instance();
+	const entt::entity mesh = f.deep_mesh();
+	const auto before = f.deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
+	BOOST_REQUIRE(before);
+	f.deep.get<scn::material_desc_component>(mesh).dirty = false;
+
+	f.put("a.mat.desc", broken);
+	f.rs->signal_changed(f.tag_of("a.mat.desc"));
+	f.pump();
+	hot.tick();
+
+	BOOST_TEST((f.deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync() == before));
+	BOOST_TEST(!f.deep.get<scn::material_desc_component>(mesh).dirty);
+}
+
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileThatIsNoJson_KeepsTheMaterialOfTheEntity)
+{
+	expect_material_kept_after(*this, R"({ "__type": "material_desc", )");
+}
+
+// It loads as a desc, not as a material: the early return of the material's own load.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileOfAnotherType_KeepsTheMaterialOfTheEntity)
+{
+	expect_material_kept_after(*this, R"({ "__type": "camera_desc" })");
+}
+
+// Every attached registry is told, and the material is loaded once for all of them: every entity gets the same object.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_TwoRegistries_GetOneLoadOfTheChangedMaterial)
+{
+	// Declared before the manager, which disconnects from it when it goes.
+	entt::registry second;
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	hot.attach_registry(second);
+	add_material_instance();
+	add_instance_of(0xc7, "model.prefab.desc");
+	scn::spawn_world(*assembler, second, second.create(), scene.world_descs[0], "w0", res::tag{});
+	pump();
+	const auto mesh_of = [](entt::registry& from, std::uint64_t inst) {
+		return scn::node_index::get(from).find(std::vector<std::uint64_t>{ inst, MESH_ID });
+	};
+	const std::vector<std::pair<entt::registry*, entt::entity>> meshes = { { &deep, mesh_of(deep, INST_ID) },
+		{ &deep, mesh_of(deep, 0xc7) }, { &second, mesh_of(second, INST_ID) }, { &second, mesh_of(second, 0xc7) } };
+	for (const auto& [reg, mesh] : meshes) BOOST_REQUIRE(reg->valid(mesh));
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+
+	const auto first = deep.get<scn::material_desc_component>(meshes[0].second).mlt_desc.get_sync();
+	BOOST_REQUIRE(first);
+	BOOST_TEST(first->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+	for (const auto& [reg, mesh] : meshes) {
+		BOOST_TEST((reg->get<scn::material_desc_component>(mesh).mlt_desc.get_sync() == first));
+		BOOST_TEST(reg->get<scn::material_desc_component>(mesh).dirty);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AnEntityDestroyedBeforeTheTick_IsSkipped)
+{
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	add_material_instance();
+	add_instance_of(0xc7, "model.prefab.desc");
+	const entt::entity gone = deep_mesh();
+	const entt::entity kept = scn::node_index::get(deep).find(std::vector<std::uint64_t>{ 0xc7, MESH_ID });
+	BOOST_REQUIRE(deep.valid(kept));
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	deep.destroy(gone);
+	hot.tick();
+
+	BOOST_TEST(!deep.valid(gone));
+	const auto after = deep.get<scn::material_desc_component>(kept).mlt_desc.get_sync();
+	BOOST_REQUIRE(after);
+	BOOST_TEST(after->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+}
+
+// A material tag someone also watches through watch_resource: its callback runs and the entities still take the change.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialTagWithAnExternalWatch_StillReachesTheEntity)
+{
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	add_material_instance();
+	int calls = 0;
+	hot.watch_resource(tag_of("a.mat.desc"), [&calls](const res::tag&) { ++calls; });
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+
+	BOOST_TEST(calls == 1);
+	const auto after = deep.get<scn::material_desc_component>(deep_mesh()).mlt_desc.get_sync();
+	BOOST_REQUIRE(after);
+	BOOST_TEST(after->defines == std::vector<std::string>{ "FROM_BASE" }, boost::test_tools::per_element());
+	hot.unwatch_resource(tag_of("a.mat.desc"));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
