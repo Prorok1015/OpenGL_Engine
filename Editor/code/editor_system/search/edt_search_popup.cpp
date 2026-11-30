@@ -22,6 +22,13 @@ namespace
 		return text;
 	}
 
+	bool navigable(const edt::search_hit& hit)
+	{
+		return hit.result.kind != edt::search_kind::notice && (!hit.result.command.empty() || static_cast<bool>(hit.result.reveal));
+	}
+
+	constexpr double k_refresh_seconds = 0.25;
+
 	bool opens_a_window(edt::search_kind kind)
 	{
 		return kind == edt::search_kind::panel || kind == edt::search_kind::setting;
@@ -60,6 +67,7 @@ std::vector<edt::search_hit> edt::search_popup::group_by_kind(std::vector<search
 
 void edt::search_popup::open()
 {
+	if (m_open) return;
 	m_open_requested = true;
 }
 
@@ -68,16 +76,29 @@ void edt::search_popup::set_text(std::string_view text)
 	const std::size_t size = std::min(text.size(), m_text.size() - 1);
 	std::memcpy(m_text.data(), text.data(), size);
 	m_text[size] = '\0';
-	refresh();
+	refresh(false);
 }
 
-void edt::search_popup::refresh()
+void edt::search_popup::refresh(bool keep_selection)
 {
+	std::string kept_source, kept_id;
+	if (keep_selection && m_selected < m_hits.size()) {
+		kept_source = m_hits[m_selected].source;
+		kept_id = m_hits[m_selected].result.id;
+	}
 	m_hits = group_by_kind(m_ports.index.query(m_text.data()));
 	m_selected = 0;
-	while (m_selected < m_hits.size() && m_hits[m_selected].result.kind == search_kind::notice) ++m_selected;
+	bool found = false;
+	for (std::size_t i = 0; i < m_hits.size() && !kept_id.empty(); ++i) {
+		if (m_hits[i].source == kept_source && m_hits[i].result.id == kept_id) {
+			m_selected = i;
+			found = true;
+			break;
+		}
+	}
+	while (!found && m_selected < m_hits.size() && !navigable(m_hits[m_selected])) ++m_selected;
 	if (m_selected >= m_hits.size()) m_selected = 0;
-	m_message.clear();
+	if (!keep_selection) m_message.clear();
 }
 
 void edt::search_popup::move_selection(int step)
@@ -87,7 +108,7 @@ void edt::search_popup::move_selection(int step)
 	int next = static_cast<int>(m_selected);
 	for (int tries = 0; tries < count; ++tries) {
 		next = (next + step + count) % count;
-		if (m_hits[static_cast<std::size_t>(next)].result.kind != search_kind::notice) {
+		if (navigable(m_hits[static_cast<std::size_t>(next)])) {
 			m_selected = static_cast<std::size_t>(next);
 			m_scroll_to_selected = true;
 			return;
@@ -124,7 +145,8 @@ void edt::search_popup::draw()
 	if (m_open_requested) {
 		m_open_requested = false;
 		m_text.fill('\0');
-		refresh();
+		refresh(false);
+		m_next_refresh = ImGui::GetTime() + k_refresh_seconds;
 		m_focus_input = true;
 		ImGui::OpenPopup(k_popup_id);
 	}
@@ -134,6 +156,15 @@ void edt::search_popup::draw()
 	m_open = ImGui::BeginPopup(k_popup_id, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
 	if (!m_open) return;
 
+	if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+		ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+		return;
+	}
+	if (m_text[0] != '\0' && ImGui::GetTime() >= m_next_refresh) {
+		m_next_refresh = ImGui::GetTime() + k_refresh_seconds;
+		refresh(true);
+	}
 	const gui::theme_semantic_colors& colors = m_ports.colors();
 	if (m_focus_input) {
 		ImGui::SetKeyboardFocusHere();
@@ -141,13 +172,13 @@ void edt::search_popup::draw()
 	}
 	ImGui::SetNextItemWidth(-1.f);
 	if (ImGui::InputTextWithHint("##query", "Search commands, windows, settings, assets, objects", m_text.data(), m_text.size())) {
-		refresh();
+		refresh(false);
 	}
 	if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) move_selection(1);
 	if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move_selection(-1);
 	std::optional<std::size_t> picked;
 	if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && m_selected < m_hits.size()
-		&& m_hits[m_selected].result.kind != search_kind::notice) {
+		&& navigable(m_hits[m_selected])) {
 		picked = m_selected;
 	}
 
@@ -166,10 +197,13 @@ void edt::search_popup::draw()
 				ImGui::TextDisabled("%s", result.title.c_str());
 			} else {
 				const bool selected = i == m_selected;
-				if (ImGui::Selectable(result.title.c_str(), selected)) picked = i;
+				const bool can_go = navigable(m_hits[i]);
+				const float row_x = ImGui::GetCursorPosX();
+				if (ImGui::Selectable(result.title.c_str(), selected, can_go ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) picked = i;
+				if (!can_go && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Not navigable yet");
 				if (selected && m_scroll_to_selected) ImGui::SetScrollHereY();
 				if (const std::string path = path_text(result); !path.empty()) {
-					ImGui::SameLine();
+					ImGui::SameLine(row_x + ImGui::CalcTextSize(result.title.c_str()).x + em(12.f));
 					ImGui::TextColored(colors.text_secondary, "%s", path.c_str());
 				}
 			}

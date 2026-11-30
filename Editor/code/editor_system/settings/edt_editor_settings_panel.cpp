@@ -57,6 +57,8 @@ void edt::editor_settings_panel::on_render()
 	}
 	draw_autosave();
 	draw_modeller();
+	m_scroll_to_target = false;
+	m_open_sections = false;
 }
 
 void edt::editor_settings_panel::reveal_field(const std::string& label)
@@ -253,7 +255,6 @@ void edt::editor_settings_panel::draw_preset_editor()
 	if (changed) {
 		m_model.edited();
 	}
-	m_open_sections = false;
 
 	ImGui::Spacing();
 	ImGui::BeginDisabled(!m_model.dirty());

@@ -25,6 +25,7 @@ namespace edt
 
 		explicit search_popup(ports from);
 
+		// Ignored while the popup is open: a repeated key must not clear what was typed.
 		void open();
 		bool is_open() const { return m_open; }
 		void draw();
@@ -43,7 +44,7 @@ namespace edt
 		const std::string& message() const { return m_message; }
 
 	private:
-		void refresh();
+		void refresh(bool keep_selection);
 
 		ports m_ports;
 		bool m_open = false;
@@ -56,5 +57,6 @@ namespace edt
 		std::string m_message;
 		std::string m_focus_window;
 		int m_focus_frames = 0;
+		double m_next_refresh = 0.0;
 	};
 }

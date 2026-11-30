@@ -112,27 +112,35 @@ BOOST_AUTO_TEST_CASE(ChoosingAResult_CallsItsReveal_AndOneWithNothingToShowIsRef
 	BOOST_TEST(fixture.ran.empty());
 }
 
-BOOST_AUTO_TEST_CASE(TheSelection_SkipsNoticesAndWraps)
+BOOST_AUTO_TEST_CASE(TheSelection_SkipsNoticesAndResultsWithNothingToShow_AndWraps)
 {
 	popup_fixture fixture;
 	auto source = fixture.index.add_source({ .name = "Things", .revision = [] { return std::uint64_t{ 1 }; },
 		.collect = [](const edt::search_emit& emit) {
-			emit(result_of("1", "alpha one", edt::search_kind::asset));
-			emit(result_of("2", "alpha two", edt::search_kind::command));
+			edt::search_result asset = result_of("1", "alpha one", edt::search_kind::asset);
+			asset.reveal = [] { return true; };
+			edt::search_result command = result_of("2", "alpha two", edt::search_kind::command);
+			command.command = "alpha.two";
+			edt::search_result field = result_of("3", "alpha field", edt::search_kind::field);
+			emit(std::move(asset));
+			emit(std::move(command));
+			emit(std::move(field));
 		} });
 	auto off = fixture.index.add_source({ .name = "Off", .revision = [] { return std::uint64_t{ 1 }; },
 		.collect = [](const edt::search_emit&) {}, .unavailable = [] { return std::string("not ready"); } });
 	fixture.popup.set_text("alpha");
-	BOOST_TEST_REQUIRE(fixture.popup.hits().size() == 3u);
+	BOOST_TEST_REQUIRE(fixture.popup.hits().size() == 4u);
 	BOOST_TEST(fixture.popup.hits()[0].result.kind == edt::search_kind::command);
-	BOOST_TEST(fixture.popup.hits()[2].result.kind == edt::search_kind::notice);
+	BOOST_TEST(fixture.popup.hits()[1].result.kind == edt::search_kind::field);
+	BOOST_TEST(fixture.popup.hits()[2].result.kind == edt::search_kind::asset);
+	BOOST_TEST(fixture.popup.hits()[3].result.kind == edt::search_kind::notice);
 	BOOST_TEST(fixture.popup.selected() == 0u);
 	fixture.popup.move_selection(1);
-	BOOST_TEST(fixture.popup.selected() == 1u);
+	BOOST_TEST(fixture.popup.selected() == 2u);
 	fixture.popup.move_selection(1);
 	BOOST_TEST(fixture.popup.selected() == 0u);
 	fixture.popup.move_selection(-1);
-	BOOST_TEST(fixture.popup.selected() == 1u);
+	BOOST_TEST(fixture.popup.selected() == 2u);
 }
 
 BOOST_AUTO_TEST_CASE(OpeningThePopup_ShowsItAndPutsTheKeyboardInTheField)
@@ -146,32 +154,152 @@ BOOST_AUTO_TEST_CASE(OpeningThePopup_ShowsItAndPutsTheKeyboardInTheField)
 	BOOST_TEST(ImGui::GetIO().WantTextInput);
 }
 
-BOOST_AUTO_TEST_CASE(GoingToAWindow_FocusesItOnTheNextFrames)
+BOOST_AUTO_TEST_CASE(GoingToAWindow_FocusesItOnTheNextFrames_AndAMissingWindowIsLeftAlone)
 {
 	imgui_frames imgui;
 	popup_fixture fixture;
-	const auto windows = [&](bool draw_popup) {
+	const auto windows = [&](bool draw_popup, const char* focus_first = nullptr) {
 		imgui.frame([&] {
 			for (const char* name : { "First", "Second" }) {
 				ImGui::Begin(name);
 				ImGui::End();
 			}
+			if (focus_first) ImGui::SetWindowFocus(focus_first);
 			if (draw_popup) fixture.popup.draw();
 		});
 	};
+	const auto focused_window = [&] {
+		std::string name;
+		imgui.frame([&] {
+			for (const char* window : { "First", "Second" }) {
+				ImGui::Begin(window);
+				if (ImGui::IsWindowFocused()) name = window;
+				ImGui::End();
+			}
+		});
+		return name;
+	};
 	windows(false);
+	windows(false, "First");
+	BOOST_TEST_REQUIRE(focused_window() == "First");
+
 	edt::search_result panel = result_of("second", "Second", edt::search_kind::panel, { "View" });
 	panel.reveal = [] { return true; };
 	BOOST_TEST(fixture.popup.choose(hit_of(panel)));
 	windows(true);
 	windows(true);
-	bool focused = false;
-	imgui.frame([&] {
-		ImGui::Begin("Second");
-		focused = ImGui::IsWindowFocused();
-		ImGui::End();
-	});
-	BOOST_TEST(focused);
+	BOOST_TEST(focused_window() == "Second");
+
+	windows(false, "First");
+	BOOST_TEST_REQUIRE(focused_window() == "First");
+	edt::search_result missing = result_of("gone", "Not a window", edt::search_kind::panel, { "View" });
+	missing.reveal = [] { return true; };
+	BOOST_TEST(fixture.popup.choose(hit_of(missing)));
+	windows(true);
+	windows(true);
+	BOOST_TEST(focused_window() == "First");
+}
+
+BOOST_AUTO_TEST_CASE(TheKeys_MoveChooseAndCloseThroughDraw)
+{
+	imgui_frames imgui;
+	popup_fixture fixture;
+	int revealed_first = 0, revealed_second = 0;
+	auto source = fixture.index.add_source({ .name = "Things", .revision = [] { return std::uint64_t{ 1 }; },
+		.collect = [&](const edt::search_emit& emit) {
+			edt::search_result first = result_of("1", "alpha one", edt::search_kind::asset);
+			first.reveal = [&] { ++revealed_first; return true; };
+			edt::search_result second = result_of("2", "alpha two", edt::search_kind::asset);
+			second.reveal = [&] { ++revealed_second; return true; };
+			emit(std::move(first));
+			emit(std::move(second));
+		} });
+	const auto frame = [&] { imgui.frame([&] { fixture.popup.draw(); }); };
+	const auto press = [&](ImGuiKey key) {
+		ImGui::GetIO().AddKeyEvent(key, true);
+		frame();
+		ImGui::GetIO().AddKeyEvent(key, false);
+		frame();
+	};
+	const auto open_with_results = [&] {
+		fixture.popup.open();
+		for (int i = 0; i < 3; ++i) frame();
+		fixture.popup.set_text("alpha");
+		frame();
+	};
+
+	open_with_results();
+	BOOST_TEST_REQUIRE(fixture.popup.hits().size() == 2u);
+	BOOST_TEST(fixture.popup.selected() == 0u);
+	press(ImGuiKey_DownArrow);
+	BOOST_TEST(fixture.popup.selected() == 1u);
+	press(ImGuiKey_Enter);
+	BOOST_TEST(revealed_first == 0);
+	BOOST_TEST(revealed_second == 1);
+	frame();
+	BOOST_TEST(!fixture.popup.is_open());
+
+	open_with_results();
+	BOOST_TEST(fixture.popup.is_open());
+	press(ImGuiKey_Escape);
+	BOOST_TEST(!fixture.popup.is_open());
+}
+
+BOOST_AUTO_TEST_CASE(OpeningAnOpenPopup_KeepsWhatWasTyped)
+{
+	imgui_frames imgui;
+	popup_fixture fixture;
+	const auto frame = [&] { imgui.frame([&] { fixture.popup.draw(); }); };
+	fixture.popup.open();
+	for (int i = 0; i < 3; ++i) frame();
+	fixture.popup.set_text("keep");
+	frame();
+	fixture.popup.open();
+	for (int i = 0; i < 3; ++i) frame();
+	BOOST_TEST(fixture.popup.is_open());
+	imgui.frame([&] { fixture.popup.draw(); });
+	// The text is still in the field: the query ran for it, not for an empty one.
+	std::uint64_t revision = 0;
+	auto source = fixture.index.add_source({ .name = "S", .revision = [&revision] { return revision; },
+		.collect = [](const edt::search_emit& emit) { emit(result_of("k", "keep me", edt::search_kind::asset)); } });
+	imgui.frame([&] { fixture.popup.draw(); }, 0.5f);
+	BOOST_TEST(fixture.popup.hits().size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(TheResults_FollowASourceThatChangedWhileThePopupIsOpen_KeepingTheSelectedResult)
+{
+	imgui_frames imgui;
+	popup_fixture fixture;
+	std::uint64_t revision = 1;
+	bool with_extra = false;
+	auto source = fixture.index.add_source({ .name = "Things", .revision = [&revision] { return revision; },
+		.collect = [&with_extra](const edt::search_emit& emit) {
+			if (with_extra) {
+				edt::search_result extra = result_of("0", "alpha zero", edt::search_kind::asset);
+				extra.reveal = [] { return true; };
+				emit(std::move(extra));
+			}
+			edt::search_result one = result_of("1", "alpha one", edt::search_kind::asset);
+			one.reveal = [] { return true; };
+			emit(std::move(one));
+			edt::search_result two = result_of("2", "alpha two", edt::search_kind::asset);
+			two.reveal = [] { return true; };
+			emit(std::move(two));
+		} });
+	const auto frame = [&](float delta = 1.f / 60.f) { imgui.frame([&] { fixture.popup.draw(); }, delta); };
+	fixture.popup.open();
+	for (int i = 0; i < 3; ++i) frame();
+	fixture.popup.set_text("alpha");
+	frame();
+	BOOST_TEST_REQUIRE(fixture.popup.hits().size() == 2u);
+	fixture.popup.move_selection(1);
+	BOOST_TEST(fixture.popup.hits()[fixture.popup.selected()].result.id == "2");
+
+	with_extra = true;
+	++revision;
+	frame(0.5f);
+	BOOST_TEST_REQUIRE(fixture.popup.hits().size() == 3u);
+	BOOST_TEST(fixture.popup.hits()[fixture.popup.selected()].result.id == "2");
 }
 
 BOOST_AUTO_TEST_CASE(TheHighlight_FadesOverItsDuration_AndOnlyFramesItsTarget)
