@@ -16,6 +16,7 @@ namespace edt
 	{
 		document_id id = 0;
 		std::string kind;
+		// The document's title with the context of its link (link_title).
 		std::string title;
 		bool dirty = false;
 		bool active = false;
@@ -31,8 +32,9 @@ namespace edt
 	// What bringing a document to the front takes that the document manager does not know.
 	struct document_focus_ports
 	{
-		// The floating window of a data document (opening what is open moves the focus to its window).
-		std::function<void(const res::tag& source)> show_data;
+		// The window of data document `id`: by the document, never by its file (an instance link has none, and two links of one
+		// file are two windows, #1580).
+		std::function<void(document_id id)> show_data;
 		// The prefab editor's window.
 		std::function<void()> show_prefab;
 		// The mesh modeller's window, showing the mesh document `id` (EPIC-77, #1011).

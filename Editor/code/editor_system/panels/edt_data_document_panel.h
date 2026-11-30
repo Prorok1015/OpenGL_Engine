@@ -51,6 +51,16 @@ namespace edt
 		}
 		// Why the window is an orphan, the line it shows above its fields (empty: none). Unset: none.
 		void set_orphan_note(std::function<std::string()> note) { m_orphan_note = std::move(note); }
+		// What the window is called (link_title, #1580) and a revision of what it depends on: the text is made again only when the
+		// revision moves. Only the part before "###" changes, so the window keeps its place. Unset: the document's own label.
+		void set_link_title(std::function<std::string()> text, std::function<std::uint64_t()> revision)
+		{
+			m_link_title = std::move(text);
+			m_title_revision = std::move(revision);
+			m_title_made = false;
+		}
+		// Takes the link's title when its revision moved; called before every frame's Begin.
+		void refresh_title();
 		// The toolbar's Discard of an orphan: the window goes without a question. Unset: nothing.
 		void set_on_discard(std::function<void()> on_discard) { m_on_discard = std::move(on_discard); }
 		// The toolbar as it is now (EPIC-82, #1404) and what pressing one of its buttons does; Ctrl+S presses the
@@ -109,6 +119,10 @@ namespace edt
 		std::function<std::optional<std::string>()> m_parent_write_blocker;
 		std::function<void()> m_on_discard;
 		std::function<std::string()> m_orphan_note;
+		std::function<std::string()> m_link_title;
+		std::function<std::uint64_t()> m_title_revision;
+		std::uint64_t m_title_made_at = 0;
+		bool m_title_made = false;
 		bool m_shown = false;
 		// The outside change the person put off with Later (data_document::disk_change_serial); a newer one shows the banner again.
 		std::uint64_t m_dismissed_serial = 0;

@@ -26,6 +26,66 @@
 			"shader": "res://shaders/mix_opaque_trans_scene.shader.desc"
 		}
 	},
+	"memory://tri/tri.Move.anim.desc": {
+		"json": {
+			"__type": "timeline_desc",
+			"__version": 1,
+			"duration": 2E0,
+			"wrap": "loop",
+			"tracks": [
+				{
+					"target": [],
+					"component": "transform",
+					"path": "/position",
+					"type": "vec3",
+					"times": [
+						0E0,
+						2E0
+					],
+					"values": [
+						0E0,
+						0E0,
+						0E0,
+						1E1,
+						0E0,
+						0E0
+					],
+					"interp": "linear"
+				},
+				{
+					"target": [],
+					"component": "transform",
+					"path": "/rotation",
+					"type": "quat",
+					"times": [
+						0E0
+					],
+					"values": [
+						7.071068286895752E-1,
+						0E0,
+						7.071068286895752E-1,
+						0E0
+					],
+					"interp": "slerp"
+				},
+				{
+					"target": [],
+					"component": "transform",
+					"path": "/scale",
+					"type": "vec3",
+					"times": [
+						0E0
+					],
+					"values": [
+						2E0,
+						2E0,
+						2E0
+					],
+					"interp": "linear"
+				}
+			]
+		}
+	},
 	"memory://tri/tri.geom.bin": {
 		"binary": 204
 	},
@@ -270,11 +330,13 @@
 		"prefab_tag": "memory://tri/tri.prefab.desc",
 		"all_tags": [
 			"memory://tri/materials/Red.mat.desc",
+			"memory://tri/tri.Move.anim.desc",
 			"memory://tri/tri.geom.desc",
 			"memory://tri/tri.prefab.desc"
 		],
 		"created_tags": [
 			"memory://tri/materials/Red.mat.desc",
+			"memory://tri/tri.Move.anim.desc",
 			"memory://tri/tri.geom.bin",
 			"memory://tri/tri.geom.desc",
 			"memory://tri/tri.prefab.desc"
