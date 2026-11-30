@@ -1785,6 +1785,7 @@ BOOST_AUTO_TEST_CASE(AWindowTwoFilesBelowAnOpenParent_ShowsItsUnsavedEdits_Throu
 	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
 	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
 	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://grand.desc" });
+}
 
 namespace {
 
@@ -1888,7 +1889,8 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_WhileTheUsersAreCounted_WaitsWithoutBlocking_An
 	const instance_window opened = open_instance_window(*host, *context, "node:8/m");
 	edt::data_document_panel& window = *opened.window;
 
-	const edt::toolbar_button* counting = edt::find_button(window.toolbar(), edt::toolbar_button_id::save_to_asset);
+	const edt::toolbar_state waiting = window.toolbar();
+	const edt::toolbar_button* counting = edt::find_button(waiting, edt::toolbar_button_id::save_to_asset);
 	BOOST_REQUIRE(counting != nullptr);
 	BOOST_TEST(counting->label == "Save to asset (...)");
 	window.press(edt::toolbar_button_id::save_to_asset);
@@ -1913,7 +1915,8 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_ItsBlockerTurnsItOffWithTheReason_AndARefusalIs
 	const instance_window opened = open_instance_window(*host, *context, "node:9/m");
 	edt::data_document_panel& window = *opened.window;
 
-	const edt::toolbar_button* off = edt::find_button(window.toolbar(true), edt::toolbar_button_id::save_to_asset);
+	const edt::toolbar_state blocked = window.toolbar(true);
+	const edt::toolbar_button* off = edt::find_button(blocked, edt::toolbar_button_id::save_to_asset);
 	BOOST_REQUIRE(off != nullptr);
 	BOOST_TEST(!off->enabled);
 	BOOST_TEST(off->hint == *calls.to_asset_blocker);
@@ -1970,7 +1973,8 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_ARefusedName_IsShownInTheWindow_AndNothingOpens)
 	BOOST_TEST(open_documents() == before);
 
 	calls.as_new_blocker = "Play is running: stop it first";
-	const edt::toolbar_button* off = edt::find_button(window.toolbar(true), edt::toolbar_button_id::save_as_new);
+	const edt::toolbar_state blocked = window.toolbar(true);
+	const edt::toolbar_button* off = edt::find_button(blocked, edt::toolbar_button_id::save_as_new);
 	BOOST_REQUIRE(off != nullptr);
 	BOOST_TEST(!off->enabled);
 	window.press(edt::toolbar_button_id::save_as_new);
