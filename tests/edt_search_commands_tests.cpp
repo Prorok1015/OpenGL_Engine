@@ -61,7 +61,7 @@ struct search_command_fixture
 				closed.kind = edt::search_kind::command;
 				closed.command = "closed.command";
 				emit(std::move(closed));
-			} });
+			}, .unavailable = {} });
 		filter.visible = [](std::string_view, const cmd::origin&) { return true; };
 		filter.redact = [](std::string_view text, const cmd::origin& from) {
 			return from.kind == cmd::origin_kind::ui ? std::string(text) : std::string(text.find("C:\\") != std::string_view::npos ? "<path>" : std::string(text));
@@ -127,7 +127,7 @@ BOOST_AUTO_TEST_CASE(TheIndexFindsAResultByItsSourceAndId_AndNotAGoneOne)
 				second.title = "two";
 				emit(std::move(second));
 			}
-		} });
+		}, .unavailable = {} });
 	BOOST_TEST(index.find("S", "1").has_value());
 	BOOST_TEST(!index.find("S", "2").has_value());
 	BOOST_TEST(!index.find("Other", "1").has_value());
