@@ -1339,6 +1339,23 @@ BOOST_AUTO_TEST_CASE(AFileDeletedAfterTheCheck_IsWrittenAsANewFile)
 	BOOST_CHECK(!contains(read_project("assets/robot/robot.mat.desc"), "edited"));
 }
 
+BOOST_AUTO_TEST_CASE(ATargetThatAppearsAfterTheCheck_IsNotWrittenOver)
+{
+	dir.write("project/res/assets/robot/robot.prefab.desc", R"({"__type":"prefab_desc","mine":true})");
+	make_component();
+	edt::asset_export_dialog& dialog = opened_dialog();
+	BOOST_REQUIRE(dialog.checked().has_value());
+	dialog.set_overwrite_ticked(true);
+	// Not there when the check looked (#1505): the export creates it, so one made meanwhile refuses the export.
+	dir.write("project/res/assets/robot/robot.mat.desc", R"({"__type":"material_desc","meanwhile":true})");
+	export_now(dialog);
+	BOOST_CHECK(component->dialog_open());
+	BOOST_CHECK_MESSAGE(contains(dialog.export_error(), "'res://assets/robot/robot.mat.desc' appeared after the check"),
+		dialog.export_error());
+	BOOST_CHECK(contains(read_project("assets/robot/robot.mat.desc"), "meanwhile"));
+	BOOST_CHECK(contains(read_project("assets/robot/robot.prefab.desc"), "mine"));
+}
+
 BOOST_AUTO_TEST_CASE(AnImportIntoANewFolder_ChecksNothing_AndExportsAsBefore)
 {
 	make_component();

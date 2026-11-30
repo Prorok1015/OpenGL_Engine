@@ -1,5 +1,6 @@
 #include "edt_nested_edit_commands.h"
 #include "edt_agent_job_result.h"
+#include "edt_asset_kind_names.h"
 #include <snk/editor/edt_document.h>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
@@ -98,6 +99,13 @@ namespace {
 		return cmd::result::success(std::move(out));
 	}
 
+	cmd::result loading_result(const edt::nested_edit_ports& ports, const cmd::call& call, const res::tag& source)
+	{
+		return cmd::result::success(json::object{ { "opened", false }, { "loading", true },
+			{ "source", shown(ports, source.string(), call) },
+			{ "next", "it loads in the background: call editor.open with the same source again" } });
+	}
+
 	struct open_arguments
 	{
 		res::tag source;
@@ -184,12 +192,14 @@ namespace {
 			const edt::open_outcome outcome = ports.open_asset(args.source);
 			switch (outcome.result) {
 			case edt::open_outcome::code::opened: break;
+			case edt::open_outcome::code::loading: return loading_result(ports, call, args.source);
 			case edt::open_outcome::code::not_found: return refused(ports, call, cmd::codes::not_found, outcome.why);
 			case edt::open_outcome::code::not_openable: return refused(ports, call, "not_openable", outcome.why);
 			case edt::open_outcome::code::locked: return refused(ports, call, "locked", outcome.why);
 			case edt::open_outcome::code::failed: return refused(ports, call, cmd::codes::failed, outcome.why);
 			}
-			edt::document* opened = documents.find_by_source(args.source);
+			edt::document* opened = outcome.document != 0 ? documents.find(outcome.document)
+				: documents.find_by_source(args.source);
 			if (!opened) {
 				return refused(ports, call, cmd::codes::failed, "the file did not open as a document (see the log)");
 			}
@@ -257,13 +267,16 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 
 	cmd::command_desc open;
 	open.id = "editor.open";
-	open.summary = "Open a data file of the project (a .desc such as a material) as a document without making it the active one, or "
-		"as an \"instance\" link of an open document. Changes only which documents are open: nothing is written to disk. "
-		"A prefab, mesh, shader source, texture or picture opens a window of its own for a person, so it is refused as not_openable; "
-		"the window of the opened document may appear, and the file's __type picks which window it is";
+	open.summary = "Open a file of the project as a document without making it the active one, or as an "
+		"\"instance\" link of an open document. Changes only which documents are open: nothing is written to disk. "
+		"A data file (a .desc such as a material or a texture desc) may show its window without focus; a prefab, "
+		"mesh or shader source opens with no window, as a tab the person can switch to. A prefab loads first: the "
+		"answer is {loading: true} until editor.open of the same source answers with the document. A picture, a "
+		"texture of a lower layer and a module's kind are not_openable";
 	open.args_schema = json::parse(std::string(R"({"type":"object","properties":{"source":{"type":"string"},
 		"context":)") + k_link_schema + R"(},"required":["source"],"additionalProperties":false})");
 	open.result_schema = json::parse(std::string(R"({"type":"object","properties":{"opened":{"type":"boolean"},
+		"loading":{"type":"boolean"},"next":{"type":"string"},
 		"source":{"type":"string"},"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
 		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"}},"required":["opened"]})");
 	// Not `mutates`: the registry keeps `read` for commands that change no data, and opening a document edits nothing and writes nothing.
@@ -287,17 +300,32 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	}
 }
 
-edt::open_decision edt::decide_agent_open(const res::tag& source, std::string_view kind_id, bool exists, const std::string& lock_reason)
+edt::open_decision edt::decide_agent_open(const res::tag& source, std::string_view kind_id, bool exists,
+	const std::string& lock_reason, bool lower_layer)
 {
 	if (!exists) {
-		return { open_status::not_found, "there is no such file in the project" };
+		return { open_status::not_found, agent_open_route::data, "there is no such file in the project" };
 	}
 	if (!lock_reason.empty()) {
-		return { open_status::locked, lock_reason };
+		return { open_status::locked, agent_open_route::data, lock_reason };
 	}
-	const bool data_kind = kind_id.empty() || kind_id == "material_desc" || kind_id == "shader_desc";
-	if (!source.relative().ends_with(".desc") || !data_kind) {
-		return { open_status::not_openable, "this file opens in a window of its own for a person; an agent opens data (.desc) documents only" };
+	const auto opens_by = [](agent_open_route route) { return open_decision{ open_status::open_it, route, {} }; };
+	const auto refused = [](std::string why) {
+		return open_decision{ open_status::not_openable, agent_open_route::data, std::move(why) };
+	};
+	if (kind_id == "prefab") return opens_by(agent_open_route::prefab);
+	if (kind_id == "poly" || kind_id == "mesh") return opens_by(agent_open_route::mesh);
+	if (kind_id.starts_with(k_shader_source_kind_prefix)) return opens_by(agent_open_route::shader_source);
+	if (kind_id.starts_with("picture.") || (kind_id == "texture_2d_desc" && lower_layer)) {
+		return refused("only a viewer opens this file for a person: it is no document");
 	}
-	return {};
+	const bool data_kind = kind_id.empty() || kind_id == "material_desc" || kind_id == "shader_desc"
+		|| kind_id == "texture_2d_desc";
+	if (!data_kind) {
+		return refused("this kind of file opens in a module's window, and a module has no way to open it quietly");
+	}
+	if (!source.relative().ends_with(".desc")) {
+		return refused("the editor opens no document for this file");
+	}
+	return opens_by(agent_open_route::data);
 }

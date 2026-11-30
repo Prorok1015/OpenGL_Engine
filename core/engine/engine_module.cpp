@@ -18,6 +18,8 @@
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_saves.h>
 #include <snk/resource/res_save_service.h>
+#include <snk/game/gs_setting_delivery.h>
+#include <snk/game/gs_user_settings_file.h>
 #include <snk/game/gs_input_bindings_file.h>
 #include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/desc/desc_system.h>
@@ -53,6 +55,8 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	scn::scene_init(data);//engine
 	data.construct<gs::input_actions>(data.require<res::resource_system>()).set_desc_system(&data.require<desc::desc_system>());
 	data.construct<gs::saves>(data.require<res::save_service>());
+	data.construct<gs::user_settings>(&data.require<desc::desc_system>());
+	data.construct<gs::setting_delivery>();
 	// Game modules (layered()) get their layer from here (MODULE_LAYER.md).
 	data.construct<app::modules::module_layer_factory, gs::game_layer_factory>(data.require<scn::context_manager>(), &data.require<ds::task_system>());
 	auto& stages = data.require<app::frame_stage_registry>();
@@ -94,7 +98,7 @@ void engine::engine_module::initialize_services(ds::app_data_storage& data)
 	// EPIC-58 section 7.2: a format of the player's written at another version than its steps lead to would read back as
 	// newer (bindings never saved again) or go through a step it needs not.
 	const auto& descs = data.require<desc::desc_system>();
-	for (const std::string& problem : { gs::user_bindings_version_problem(descs), scn::world_snapshot_version_problem(descs) }) {
+	for (const std::string& problem : { gs::user_bindings_version_problem(descs), gs::user_settings_version_problem(descs), scn::world_snapshot_version_problem(descs) }) {
 		if (problem.empty()) continue;
 		egLOG_ERROR("desc/error", "{}", problem);
 		ASSERT_FAIL("{}", problem);
@@ -118,6 +122,8 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 	m_scene_types.reset();
 	data.destruct<app::modules::module_layer_factory>();
 	data.destruct<gs::saves>();
+	data.destruct<gs::setting_delivery>();
+	data.destruct<gs::user_settings>();
 	data.destruct<gs::input_actions>();
 	scn::scene_term(data);
 	gui::gui_term(data);

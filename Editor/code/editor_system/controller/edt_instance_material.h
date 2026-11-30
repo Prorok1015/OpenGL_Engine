@@ -11,7 +11,7 @@
 
 namespace edt
 {
-	class editor_services;
+	struct editor_services;
 	class scene_document;
 
 	// Where the record lives: the world (by name: the window keeps writing into the world it was opened for when another one is active

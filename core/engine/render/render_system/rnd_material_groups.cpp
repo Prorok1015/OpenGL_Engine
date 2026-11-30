@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace {
@@ -73,13 +74,17 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 
 rnd::material_groups::content_key rnd::material_groups::key_of(const compiled_material& material, texture_set& textures) const
 {
-	// The block is the size the shader declares; bytes a compiler did not give stay at the defaults.
-	const material_params defaults;
+	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
+	// empty and its size a multiple of 16, as std140 and the driver ask.
 	content_key key;
-	std::memcpy(key.block.data(), &defaults, sizeof(defaults));
 	const auto& bytes = material.runtime.material_params;
-	if (!bytes.empty()) {
-		std::memcpy(key.block.data(), bytes.data(), std::min(bytes.size(), key.block.size()));
+	if (bytes.empty()) {
+		const material_params defaults;
+		const auto default_bytes = std::as_bytes(std::span{ &defaults, 1 });
+		key.block.assign(default_bytes.begin(), default_bytes.end());
+	} else {
+		key.block.assign(bytes.begin(), bytes.end());
+		key.block.resize((key.block.size() + 15) / 16 * 16, std::byte{ 0 });
 	}
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
 		const texture_id id = slot < material.runtime.samplers.size() ? material.runtime.samplers[slot] : texture_id{};
@@ -107,21 +112,18 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 		egLOG_WARN("render/material", "a material has {} samplers, set 2 has {} texture slots: the extra ones are not bound",
 			material.runtime.samplers.size(), bindings::material_texture_count);
 	}
-	material_params block;
-	std::memcpy(&block, key.block.data(), sizeof(block));
-
 	driver::buffer_desc params_desc;
-	params_desc.size = sizeof(material_params);
+	params_desc.size = key.block.size();
 	params_desc.usage = driver::buffer_usage::uniform;
 	params_desc.update = driver::buffer_update::static_data;
 	params_desc.debug_name = "MaterialParams";
 	entry made;
 	made.params = m_drv.create_buffer(params_desc);
-	m_drv.update_buffer(made.params, 0, std::as_bytes(std::span{ &block, 1 }));
+	m_drv.update_buffer(made.params, 0, std::span<const std::byte>{ key.block });
 
 	driver::bind_group_desc desc;
 	desc.layout = m_layout;
-	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_params_slot, made.params, 0, sizeof(material_params), driver::texture_handle{} });
+	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_params_slot, made.params, 0, key.block.size(), driver::texture_handle{} });
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
 		desc.entries.push_back({ driver::binding_type::texture, slot, {}, 0, 0, textures[slot] });
 	}

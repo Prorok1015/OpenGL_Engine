@@ -6,6 +6,7 @@
 #include "edt_model_import_meta.h"
 #include <snk/common/ds/ds_task_system.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <filesystem>
 #include <atomic>
 #include <cstddef>
@@ -102,6 +103,9 @@ namespace edt {
 		// prefab's `.resource` is looked up, lowest first, the top layer last; one only a lower layer has is copied
 		// into the top layer with its guid, unless `paths_of_guid` (null: not asked; the person's export and the
 		// agent's job pass the asset database's) names another file with it or cannot tell yet.
+		// `create_only` (#1505; null: none): files that must be new, created without replacing (a geometry desc, or its
+		// `.bin`, makes the pair new: rnd::write_new_geometry_files); one that is there by then stops the export with
+		// "'<tag>' appeared after the check: nothing more was written".
 		bool export_to_project(
 			const import_result& result,
 			const std::unordered_map<res::tag, res::tag>& remap,
@@ -115,7 +119,8 @@ namespace edt {
 			const std::unordered_map<res::tag, std::string>* seen = nullptr,
 			bool finish_once_writing = false,
 			const std::vector<std::filesystem::path>& meta_layers = {},
-			const paths_of_guid_fn& paths_of_guid = {}) const;
+			const paths_of_guid_fn& paths_of_guid = {},
+			const std::unordered_set<res::tag>* create_only = nullptr) const;
 
 		// The bytes the export writes for `mem_tag` (a desc remapped and pretty-printed, else as it is); nullopt for a
 		// geometry desc (written with its binary file), and with `error` set when it cannot be read.
@@ -128,6 +133,10 @@ namespace edt {
 		reimport_scan scan_reimport(const std::unordered_map<res::tag, res::tag>& remap,
 			const std::filesystem::path& top, std::string_view target_folder, const std::optional<made_files>& made,
 			ds::task_context* ctx = nullptr) const;
+
+		// Every file the remap writes, a geometry desc's `.bin` too: the `create_only` of an export that writes over
+		// nothing (#1505).
+		static std::unordered_set<res::tag> files_of(const std::unordered_map<res::tag, res::tag>& remap);
 
 		// Empty when everything the remap would write is something an import of `asset_name` makes, below `target_folder`, with the
 		// extension it had (an agent's import: nothing it chose may turn a resource into a model file). Else why not.
@@ -167,7 +176,7 @@ namespace edt {
 		// `begin_write` is called right before a file is written.
 		std::string export_geometry(const res::tag& from, const res::tag& to, const boost::json::object& desc,
 			std::vector<res::tag>* written, bool& wrote, std::vector<res::tag>& files,
-			const std::function<void()>& begin_write) const;
+			const std::function<void()>& begin_write, bool must_be_new) const;
 
 		// The slots of the material file at `to` (an earlier export) that named an embedded texture other than `desc` names.
 		std::vector<std::string> replaced_embedded_textures(const res::tag& to, const boost::json::value& desc) const;

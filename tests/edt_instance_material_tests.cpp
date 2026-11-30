@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "edt_data_document.h"
+#include "edt_desc_file_commands.h"
 #include "edt_instance_material.h"
 #include "edt_node_patch.h"
 #include "edt_override_edit.h"
@@ -13,6 +14,8 @@
 #include <boost/json/parse.hpp>
 #include <cstdint>
 #include <entt/entt.hpp>
+#include <filesystem>
+#include <fstream>
 #include <format>
 #include <memory>
 #include <span>
@@ -26,6 +29,9 @@ namespace {
 using prefab_node = scn::prefab_desc::prefab_node;
 namespace json = boost::json;
 
+// A parent of a data document is a file of the project (res://), so the material of the prefab lives there.
+constexpr const char* BASE_MATERIAL = "res://instance_material_tests/a.mat.desc";
+
 constexpr std::uint64_t INST_ID = 0xc5;
 constexpr std::uint64_t MESH_ID = 0xe1;
 
@@ -36,7 +42,7 @@ constexpr const char* WORLD = R"({
 
 constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
 	{ "__id": "00000000000000e1", "name": "mesh", "components": {
-		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "memory://t/a.mat.desc" } } } ] })";
+		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } } ] })";
 
 struct instance_fixture : test_util::scene_env
 {
@@ -45,7 +51,8 @@ struct instance_fixture : test_util::scene_env
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
 		services.base_assembler = assembler.get();
-		put("a.mat.desc", R"({ "__type": "material_desc" })");
+		std::filesystem::create_directories(base_folder());
+		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
 		put("model.prefab.desc", MODEL);
 		auto loaded = load<scn::world_desc>(put("w0.desc", WORLD));
 		BOOST_REQUIRE(loaded);
@@ -71,6 +78,10 @@ struct instance_fixture : test_util::scene_env
 		pump();
 	}
 
+	~instance_fixture() { std::filesystem::remove_all(base_folder()); }
+
+	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
+
 	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
 
 	entt::entity live_mesh() { return scn::node_index::get(deep).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID }); }
@@ -86,7 +97,11 @@ struct instance_fixture : test_util::scene_env
 
 	std::unique_ptr<edt::data_document> window(edt::instance_material_value&& opened)
 	{
-		auto document = std::make_unique<edt::data_document>(services, edt::desc_file_layout{});
+		edt::desc_file_layout layout;
+		layout.top_layer = [] { return std::filesystem::absolute("./res"); };
+		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
+		layout.open_level_files = [] { return std::vector<std::string>{}; };
+		auto document = std::make_unique<edt::data_document>(services, layout);
 		const edt::open_result result = document->open_embedded(std::move(opened.value));
 		BOOST_REQUIRE_MESSAGE(result.opened, result.error);
 		return document;
@@ -104,8 +119,8 @@ struct instance_fixture : test_util::scene_env
 
 	json::object canonical(std::string_view queue) const
 	{
-		return json::parse(std::format(R"({{ "__type": "material_desc", "__version": {}, "__parent": "memory://t/a.mat.desc", "queue": "{}" }})",
-			descs->current_version("material_desc"), queue)).as_object();
+		return json::parse(std::format(R"({{ "__type": "material_desc", "__version": {}, "__parent": "{}", "queue": "{}" }})",
+			descs->current_version("material_desc"), BASE_MATERIAL, queue)).as_object();
 	}
 
 	std::size_t records() { return instance().overrides.size(); }
@@ -141,7 +156,7 @@ BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
 
 	BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
 	BOOST_TEST(opened.value.value.at("__type").as_string() == "material_desc");
-	BOOST_TEST(opened.value.value.at("__parent").as_string() == "memory://t/a.mat.desc");
+	BOOST_TEST(opened.value.value.at("__parent").as_string() == BASE_MATERIAL);
 	BOOST_TEST(opened.value.label == "Material of Inst");
 	BOOST_TEST(records() == 0u);
 }
