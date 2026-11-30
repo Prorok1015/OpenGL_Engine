@@ -14,6 +14,7 @@
 #include <boost/json/parse.hpp>
 #include <cstdint>
 #include <cstdio>
+#include <boost/test/unit_test.hpp>
 #include <entt/entt.hpp>
 #include <filesystem>
 #include <fstream>
@@ -45,68 +46,65 @@ constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "nam
 	{ "__id": "00000000000000e1", "name": "mesh", "components": {
 		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } } ] })";
 
-struct instance_fixture : test_util::scene_env
+// A base class listed before scene_env, so the file goes after the resource system that read it.
+struct instance_files
+{
+	instance_files()
+	{
+		std::filesystem::create_directories(base_folder());
+		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	}
+
+	~instance_files() { std::filesystem::remove_all(base_folder()); }
+
+	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
+};
+
+struct instance_fixture : instance_files, test_util::scene_env
 {
 	instance_fixture()
 	{
-		std::fprintf(stderr, "DIAG ctor begin\n");
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "ctor begin"); std::fflush(stdout);
 		services.base_descs = descs.get();
-		std::fprintf(stderr, "DIAG ctor step 1\n"); std::fflush(stderr);
 		services.base_resources = rs.get();
-		std::fprintf(stderr, "DIAG ctor step 2\n"); std::fflush(stderr);
 		services.base_assembler = assembler.get();
-		std::fprintf(stderr, "DIAG ctor step 3\n"); std::fflush(stderr);
-		std::filesystem::create_directories(base_folder());
-		std::fprintf(stderr, "DIAG ctor step 4\n"); std::fflush(stderr);
-		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
-		std::fprintf(stderr, "DIAG ctor step 5\n"); std::fflush(stderr);
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "files done"); std::fflush(stdout);
 		put("model.prefab.desc", MODEL);
-		std::fprintf(stderr, "DIAG ctor step 6\n"); std::fflush(stderr);
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "prefab put"); std::fflush(stdout);
 		auto loaded = load<scn::world_desc>(put("w0.desc", WORLD));
-		std::fprintf(stderr, "DIAG ctor step 7\n"); std::fflush(stderr);
 		BOOST_REQUIRE(loaded);
-		std::fprintf(stderr, "DIAG ctor step 8\n"); std::fflush(stderr);
 		scene.world_descs.push_back(*loaded);
-		std::fprintf(stderr, "DIAG ctor step 9\n"); std::fflush(stderr);
 		scene.world_names.emplace_back("w0");
-		std::fprintf(stderr, "DIAG ctor step 10\n"); std::fflush(stderr);
 		scene.active_world_idx = 0;
-		std::fprintf(stderr, "DIAG ctor step 11\n"); std::fflush(stderr);
 		scene.set_pusher([] { return true; });
-		std::fprintf(stderr, "DIAG ctor step 12\n"); std::fflush(stderr);
 		scene.set_world_reloader([](std::size_t) { return true; });
-		std::fprintf(stderr, "DIAG ctor step 13\n"); std::fflush(stderr);
 		scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
 			++patches;
 			return edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, edits);
 		});
-		std::fprintf(stderr, "DIAG ctor step 14\n"); std::fflush(stderr);
 
 		prefab_node instance;
-		std::fprintf(stderr, "DIAG ctor step 15\n"); std::fflush(stderr);
 		instance.name = "Inst";
-		std::fprintf(stderr, "DIAG ctor step 16\n"); std::fflush(stderr);
 		instance.node_id = INST_ID;
-		std::fprintf(stderr, "DIAG ctor step 17\n"); std::fflush(stderr);
 		instance.components["inst"].type_name = "prefab_desc";
-		std::fprintf(stderr, "DIAG ctor step 18\n"); std::fflush(stderr);
 		instance.components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of("model.prefab.desc"));
-		std::fprintf(stderr, "DIAG ctor step 19\n"); std::fflush(stderr);
 		scene.world_descs[0].get_root().children.push_back(instance);
-		std::fprintf(stderr, "DIAG ctor step 20\n"); std::fflush(stderr);
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "before commit"); std::fflush(stdout);
 		scene.commit("Add instance");
-		std::fprintf(stderr, "DIAG ctor step 21\n"); std::fflush(stderr);
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "after commit"); std::fflush(stdout);
 		deep_root = deep.create();
-		std::fprintf(stderr, "DIAG ctor step 22\n"); std::fflush(stderr);
 		scn::spawn_world(*assembler, deep, deep_root, scene.world_descs[0], "w0", res::tag{});
-		std::fprintf(stderr, "DIAG ctor step 23\n"); std::fflush(stderr);
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "after spawn"); std::fflush(stdout);
 		pump();
-		std::fprintf(stderr, "DIAG ctor step 24\n"); std::fflush(stderr);
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "ctor end"); std::fflush(stdout);
 	}
 
-	~instance_fixture() { std::fprintf(stderr, "DIAG dtor\n"); std::fflush(stderr); std::filesystem::remove_all(base_folder()); std::fprintf(stderr, "DIAG dtor done\n"); std::fflush(stderr); }
-
-	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
+	~instance_fixture()
+	{
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "dtor begin"); std::fflush(stdout);
+		deep.clear();
+		std::printf("DIAG %s %s\n", boost::unit_test::framework::current_test_case().p_name->c_str(), "dtor registry cleared"); std::fflush(stdout);
+	}
 
 	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
 
@@ -164,7 +162,6 @@ BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterial, instance_fixture)
 
 BOOST_AUTO_TEST_CASE(TheAnchor_NamesTheWorldTheInstanceTheMeshNodeAndTheField)
 {
-	std::fprintf(stderr, "DIAG test 1 body\n"); std::fflush(stderr);
 	BOOST_TEST(edt::instance_material_anchor(site()) == "world:w0/node:c5/e1/mesh/material");
 	BOOST_TEST(edt::instance_material_anchor({ "w0", { 0xc5, 0xab }, {}, "mesh" }) == "world:w0/node:c5.ab/mesh/material");
 }
