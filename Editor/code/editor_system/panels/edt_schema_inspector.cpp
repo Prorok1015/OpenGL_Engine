@@ -1571,7 +1571,7 @@ json::value edt::schema_ui::float_json(float value)
 }
 
 std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type_schema& schema, const desc::schema_registry& registry,
-	const json::value& base, const json::value& before, const json::value& after)
+	const json::value& base, const json::value& before, const json::value& after, const json::value* shown_base)
 {
 	// A map has no key without a name: the read would throw the whole map away, so nothing of this edit is written.
 	for (const auto& field : schema.fields) {
@@ -1588,15 +1588,17 @@ std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type
 	json::value holder(overrides); // a copy: `overrides` stays intact if anything below throws
 	for (const auto& change : changes) {
 		const json::value* inherited = desc::json_pointer_get(base, change.pointer);
+		const json::value* shown = shown_base ? desc::json_pointer_get(*shown_base, change.pointer) : inherited;
 		// A null is a removal: of a key the parent has (kept as the record), or of one that is only here (no record at all) -
 		// unless the null is a value of the field and it has a default of its own: without the record the read gives that,
 		// not the null. Where a null reads as the default anyway, a record of it would change nothing (#861).
 		const desc::field_schema* field = field_at(schema, registry, change.pointer);
 		const bool null_is_kept = field && field->nullable && !field->default_value.is_null();
-		const bool removes_own = change.value.is_null() && (!inherited || inherited->is_null()) && !null_is_kept;
+		const bool removes_own = change.value.is_null() && (!inherited || inherited->is_null())
+			&& (!shown || shown->is_null()) && !null_is_kept;
 		const bool null_reads_default = change.value.is_null() && field && field->optional && !field->nullable;
 		const json::value read = null_reads_default ? null_reads_as(*field, registry) : change.value;
-		if (removes_own || (inherited && same_value(*inherited, read))) {
+		if (removes_own || (inherited && same_value(*inherited, read) && shown && same_value(*shown, read))) {
 			if (desc::json_pointer_remove(holder, change.pointer)) {
 				prune_empty_parents(holder, change.pointer);
 			}
@@ -1625,11 +1627,13 @@ bool edt::schema_ui::edit_component(const desc::type_schema& schema, const desc:
 {
 	// base: what the component has without its own data; before/after: what the user sees before and after the edit.
 	const boost::json::value base = compose(schema, registry, { kept_against ? kept_against : parent }, false);
+	const boost::json::value shown_base =
+		kept_against ? compose(schema, registry, { parent }, false) : boost::json::value{};
 	const boost::json::value before = compose(schema, registry, { parent, &overrides });
 	boost::json::value after = before;
 	if (!draw(after))
 		return false;
-	return apply_edit(overrides, schema, registry, base, before, after) > 0;
+	return apply_edit(overrides, schema, registry, base, before, after, kept_against ? &shown_base : nullptr) > 0;
 }
 
 bool edt::schema_ui::edit_component_marked(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
@@ -1638,6 +1642,8 @@ bool edt::schema_ui::edit_component_marked(const desc::type_schema& schema, cons
 	const boost::json::object* kept_against)
 {
 	const boost::json::value base = compose(schema, registry, { kept_against ? kept_against : parent }, false);
+	const boost::json::value shown_base =
+		kept_against ? compose(schema, registry, { parent }, false) : boost::json::value{};
 	const boost::json::value before = compose(schema, registry, { parent, &overrides });
 	boost::json::value after = before;
 	field_origin origin;
@@ -1649,7 +1655,8 @@ bool edt::schema_ui::edit_component_marked(const desc::type_schema& schema, cons
 		origin.layers.push_back({ layer.name, layer.data ? boost::json::value(*layer.data) : boost::json::value() });
 	}
 	const bool drawn = draw(after, origin);
-	const std::size_t written = drawn ? apply_edit(overrides, schema, registry, base, before, after) : 0;
+	const std::size_t written =
+		drawn ? apply_edit(overrides, schema, registry, base, before, after, kept_against ? &shown_base : nullptr) : 0;
 	const std::size_t reset = apply_resets(overrides, schema, origin.requests.resets);
 	origin.requests.resets.clear();
 	return written > 0 || reset > 0;

@@ -169,7 +169,7 @@ namespace edt
 		void show_error(document_id id, const std::string& text);
 		// The unsaved `own` of the data document open for `file` (#1574); null when none is open or it is clean.
 		const boost::json::object* open_parent(const res::tag& file) const;
-		void refresh_children_of(const res::tag& parent);
+		void refresh_children_of(const std::vector<res::tag>& parents);
 
 		// The root window that had the navigation focus at the last follow_focus (ImGuiID; 0: none).
 		unsigned int m_focused_window = 0;

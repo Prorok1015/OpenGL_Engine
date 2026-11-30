@@ -2,6 +2,7 @@
 #include "edt_data_document.h"
 #include "edt_data_document_panel.h"
 #include "edt_link_close.h"
+#include "edt_source_key.h"
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
 #include <snk/common/logger/engine_log.h>
@@ -32,7 +33,7 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 		m_windows.erase(id);
 		// Its unsaved edits are no longer what the documents below it show: they read its file again.
-		if (!source.view().empty()) refresh_children_of(source);
+		if (!source.view().empty()) refresh_children_of({ source });
 	});
 }
 
@@ -45,7 +46,7 @@ void edt::data_document_host::follow_parents()
 		open.seen_generation = open.data->generation();
 		changed.push_back(open.data->source());
 	}
-	for (const res::tag& parent : changed) refresh_children_of(parent);
+	if (!changed.empty()) refresh_children_of(changed);
 }
 
 const boost::json::object* edt::data_document_host::open_parent(const res::tag& file) const
@@ -57,16 +58,19 @@ const boost::json::object* edt::data_document_host::open_parent(const res::tag& 
 	return &found->second.data->own();
 }
 
-void edt::data_document_host::refresh_children_of(const res::tag& parent)
+void edt::data_document_host::refresh_children_of(const std::vector<res::tag>& parents)
 {
+	std::set<std::string> keys;
+	for (const res::tag& parent : parents) keys.insert(source_key(parent));
+	const auto names_one = [&keys](const std::vector<res::tag>& files) {
+		return std::ranges::any_of(files, [&keys](const res::tag& file) { return keys.contains(source_key(file)); });
+	};
 	std::vector<data_document*> children;
 	for (const auto& [id, open] : m_windows) {
-		const auto names = [&parent](const std::vector<res::tag>& files) {
-			return std::ranges::find(files, parent) != files.end();
-		};
-		if (names(open.data->parents()) || names(open.data->unsaved_parents())) children.push_back(open.data);
+		if (names_one(open.data->parents()) || names_one(open.data->shown_parents())) children.push_back(open.data);
 	}
-	// A refresh announces a change, which may reach this again for the child's own children: the list is taken first.
+	// A refresh announces a change, which may reach this again for the child's own children: the list is taken first,
+	// and each child is read once however many of its parents changed.
 	for (data_document* child : children) child->refresh_parents();
 }
 

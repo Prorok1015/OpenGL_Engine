@@ -775,4 +775,65 @@ BOOST_AUTO_TEST_CASE(SaveToInstance_UnderAnUnsavedAsset_WritesNothingOfTheAssets
 	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
 }
 
+BOOST_AUTO_TEST_CASE(AValueSetBackToTheFilesOne_StaysOwn_WhileTheOpenAssetShowsAnother)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("queue").as_string() == "transparent");
+
+	BOOST_REQUIRE(set_queue(*document, from_disk));
+
+	BOOST_TEST(document->own().contains("queue"));
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+}
+
+BOOST_AUTO_TEST_CASE(TheAssetSaved_TheInstanceWindowShowsTheSavedValue_ReadFromTheFile)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	if (base.document->needs_version_confirmation()) base.document->confirm_version_write();
+
+	const edt::save_result saved = base.document->save();
+	document->refresh_parents();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(document->unsaved_parents().empty());
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(document->inherited().contains("queue"));
+	BOOST_TEST(document->inherited().at("queue").as_string() == "transparent");
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AResetUnderAnUnsavedAsset_ShowsTheAssetsEdit_AndTheFilesValueOnceTheAssetIsGone)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+
+	BOOST_REQUIRE(document->edit_marked([](json::value&, const edt::schema_ui::field_origin& origin) {
+		origin.requests.resets.push_back("/queue");
+		return false;
+	}));
+
+	BOOST_TEST(!document->own().contains("queue"));
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

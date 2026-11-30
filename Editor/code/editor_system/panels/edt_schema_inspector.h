@@ -288,8 +288,12 @@ namespace edt::schema_ui
 	// changed field. A field the edit sets back to its `base` value loses its pointer (it is inherited again); pointers
 	// the edit did not touch stay as they are (a revert also drops the field's legacy alias keys). Returns how many
 	// fields the edit changed.
+	// `shown_base` (null: `base`): what the window shows as inherited when that is not `base` (an open parent's unsaved
+	// edits, #1574); a field leaves `overrides` only when it equals both, so a value set back to the file's one stays
+	// while the window shows another.
 	std::size_t apply_edit(boost::json::object& overrides, const desc::type_schema& schema, const desc::schema_registry& registry,
-		const boost::json::value& base, const boost::json::value& before, const boost::json::value& after);
+		const boost::json::value& base, const boost::json::value& before, const boost::json::value& after,
+		const boost::json::value* shown_base = nullptr);
 
 	// One edit of a component in the Inspector: `draw` edits what is shown (the `parent` data with the component's own
 	// `overrides` on top) and returns true when it changed something; apply_edit then writes the difference against the

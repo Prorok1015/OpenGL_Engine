@@ -374,31 +374,34 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_parent_layers = std::move(state.layers);
 	m_chain_problem.clear();
 	m_disk.clear();
-	refresh_shown_chain();
+	refresh_shown_chain(true);
 	++m_generation;
 	watch_files();
 }
 
-bool edt::data_document::refresh_shown_chain()
+bool edt::data_document::refresh_shown_chain(bool files_changed)
 {
-	json::object inherited = m_inherited;
-	std::vector<res::tag> parents = m_parents;
-	std::vector<json::object> layers = m_parent_layers;
+	const auto is_open = [this](const res::tag& file) { return m_open_parents(file) != nullptr; };
+	const bool any_open = m_open_parents
+		&& (std::ranges::any_of(m_parents, is_open) || std::ranges::any_of(m_shown_parents, is_open));
+	// Nothing open and nothing shown from an open one: the shown chain already is the files' one (no copy a frame).
+	if (!any_open && !files_changed && m_unsaved_parents.empty()) return false;
+	json::object inherited;
+	std::vector<res::tag> parents;
+	std::vector<json::object> layers;
 	std::vector<res::tag> unsaved;
-	if (m_open_parents && !m_parents.empty()) {
-		json::object open_inherited;
-		std::vector<res::tag> open_parents;
-		std::vector<json::object> open_layers;
-		std::vector<res::tag> open_unsaved;
+	bool from_open = false;
+	if (any_open) {
 		const res::tag& origin = m_embedded ? m_embedded->origin : m_source;
 		// A chain the open parents break (a cycle through an edited __parent) shows the files' one.
-		if (resolve_chain(origin, m_own, m_type, open_inherited, open_parents, open_layers, &open_unsaved).opened
-			&& !open_unsaved.empty()) {
-			inherited = std::move(open_inherited);
-			parents = std::move(open_parents);
-			layers = std::move(open_layers);
-			unsaved = std::move(open_unsaved);
-		}
+		from_open = resolve_chain(origin, m_own, m_type, inherited, parents, layers, &unsaved).opened
+			&& !unsaved.empty();
+	}
+	if (!from_open) {
+		inherited = m_inherited;
+		parents = m_parents;
+		layers = m_parent_layers;
+		unsaved.clear();
 	}
 	const bool changed = !(inherited == m_shown_inherited) || layers != m_shown_layers || parents != m_shown_parents
 		|| unsaved != m_unsaved_parents;
@@ -412,7 +415,16 @@ bool edt::data_document::refresh_shown_chain()
 void edt::data_document::refresh_parents()
 {
 	if (!m_open) return;
-	on_changed(res::tag{});
+	const auto is_open = [this](const res::tag& file) { return m_open_parents && m_open_parents(file) != nullptr; };
+	// A parent that was shown from its document and is not any more was saved or closed: its file is read now, not
+	// when its watch reports the write, so the window never shows the file as it was before the save.
+	if (!m_unsaved_parents.empty() && !std::ranges::any_of(m_unsaved_parents, is_open)) {
+		on_changed(res::tag{});
+		return;
+	}
+	if (!refresh_shown_chain(false)) return;
+	++m_generation;
+	announce();
 }
 
 edt::open_result edt::data_document::open(const res::tag& file)
@@ -723,7 +735,7 @@ void edt::data_document::on_changed(const res::tag& tag)
 	const bool recovered = !m_chain_problem.empty();
 	m_chain_problem.clear();
 	if (!recovered && inherited == m_inherited && parents == m_parents && layers == m_parent_layers) {
-		if (refresh_shown_chain()) {
+		if (refresh_shown_chain(false)) {
 			++m_generation;
 			announce();
 		}
@@ -732,7 +744,7 @@ void edt::data_document::on_changed(const res::tag& tag)
 	m_inherited = std::move(inherited);
 	m_parents = std::move(parents);
 	m_parent_layers = std::move(layers);
-	refresh_shown_chain();
+	refresh_shown_chain(true);
 	if (m_embedded) {
 		// What the owner holds means something else over other parents: "unchanged" is judged against that, not against the old base.
 		m_embedded->saved_canonical = embedded_canonical_of(m_saved_own);
@@ -762,6 +774,16 @@ json::value edt::data_document::base() const
 		return json::object{};
 	}
 	return schema_ui::compose(*type_schema, descs->schemas(), { &m_shown_inherited }, false);
+}
+
+json::value edt::data_document::file_base() const
+{
+	const desc::type_schema* type_schema = schema();
+	const desc::desc_system* descs = m_services.descs();
+	if (!type_schema || !descs) {
+		return json::object{};
+	}
+	return schema_ui::compose(*type_schema, descs->schemas(), { &m_inherited }, false);
 }
 
 bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
