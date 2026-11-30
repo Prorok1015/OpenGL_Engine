@@ -214,7 +214,7 @@ BOOST_AUTO_TEST_CASE(TheParentOfTheOpenedValue_MustBeTheSource_AnEmbeddedMateria
 	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("res://" + relative)).has_value());
 	const auto other = edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("materials/other.mat.desc"));
 	BOOST_REQUIRE(other.has_value());
-	BOOST_TEST(other->contains("not the `source` given"));
+	BOOST_TEST(other->find("not the `source` given") != std::string::npos);
 
 	json::object embedded = opened.value.value;
 	embedded.erase("__parent");
