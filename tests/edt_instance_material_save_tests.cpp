@@ -2,6 +2,7 @@
 #include "test_instance_material_env.hpp"
 #include "edt_document_creator.h"
 #include "edt_instance_material_save.h"
+#include <format>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -20,6 +21,18 @@ struct save_fixture : instance_fixture
 		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
 		layout.open_level_files = [] { return std::vector<std::string>{}; };
 		return layout;
+	}
+
+	std::string material_file(std::string_view fields) const
+	{
+		return std::format(R"({{ "__type": "material_desc", "__version": {}{}{} }})", descs->current_version("material_desc"), fields.empty() ? "" : ", ", fields);
+	}
+
+	save_fixture()
+	{
+		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << material_file("");
+		rs->signal_changed(res::tag{ BASE_MATERIAL });
+		pump();
 	}
 
 	edt::instance_material_save_ports ports()
@@ -214,7 +227,7 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_RefusesATakenName_AndAnOrphanOnlyMakesTheFile)
 BOOST_AUTO_TEST_CASE(SaveToAsset_KeepsWhatTheFileGotMeanwhile_OnlyTheWindowsOwnValuesGoIn)
 {
 	auto document = window_with_record("mix");
-	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc", "defines": ["FROM_DISK"] })";
+	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << material_file(R"("defines": ["FROM_DISK"])");
 
 	const std::optional<std::string> why = edt::save_to_asset(ports(), *document, site());
 
@@ -227,9 +240,9 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_KeepsWhatTheFileGotMeanwhile_OnlyTheWindowsOwnV
 
 BOOST_AUTO_TEST_CASE(SaveToAsset_OfAFileWithItsOwnParent_KeepsItsHeader)
 {
-	std::ofstream(base_folder() / "c.mat.desc", std::ios::binary) << R"({ "__type": "material_desc", "defines": ["C"] })";
+	std::ofstream(base_folder() / "c.mat.desc", std::ios::binary) << material_file(R"("defines": ["C"])");
 	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary)
-		<< R"({ "__type": "material_desc", "__guid": "7c3e9a51-2b84-4d0f-9e6a-1f5b8d2c4a90", "__parent": "res://instance_material_tests/c.mat.desc" })";
+		<< material_file(R"("__guid": "7c3e9a51-2b84-4d0f-9e6a-1f5b8d2c4a90", "__parent": "res://instance_material_tests/c.mat.desc")");
 	auto document = window(edt::instance_material_of(scene, services, site()));
 	BOOST_REQUIRE(set_queue(*document, "mix"));
 	BOOST_REQUIRE(document->save().saved);
@@ -275,7 +288,7 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_OfALowerLayerBase_IsNoObstacle_AndAFailureAfterTh
 
 BOOST_AUTO_TEST_CASE(SaveToAsset_WhenThePrefabGivesAnotherMaterial_TheRecordBecomesTheTagOfTheFile)
 {
-	std::ofstream(base_folder() / "b.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	std::ofstream(base_folder() / "b.mat.desc", std::ios::binary) << material_file("");
 	json::object other = canonical("mix");
 	other["__parent"] = "res://instance_material_tests/b.mat.desc";
 	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(other),
@@ -330,6 +343,21 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_WhenTheProjectMayNotBeWritten_LeavesTheFileTheN
 	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
 	BOOST_TEST(document->is_dirty());
 	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_OfAFileInAnOlderFormat_SaysToOpenAndSaveItFirst_AndWritesNothing)
+{
+	auto document = window_with_record("mix");
+	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	const std::uint64_t generation = scene.generation();
+
+	const std::optional<std::string> why = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_REQUIRE(why.has_value());
+	BOOST_TEST(why->find("open and save the material first") != std::string::npos, *why);
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+	BOOST_TEST(scene.generation() == generation);
+	BOOST_REQUIRE(records() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(TheAssetOfTheValue_IsItsParentFile_AndABlockerNamesPlay)
