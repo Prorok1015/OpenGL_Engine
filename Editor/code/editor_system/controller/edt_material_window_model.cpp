@@ -12,6 +12,7 @@
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
 #include <snk/render/shader/rnd_shader_includes.h>
+#include <snk/resource/res_diagnostics.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
 #include <boost/json/array.hpp>
@@ -339,16 +340,75 @@ namespace
 	using edt::schema_ui::float_json;
 }
 
+namespace
+{
+	// What a shader without a declaration gets: the phong block (the compiler packs material_params), its defaults.
+	struct phong_entry
+	{
+		std::string_view name;
+		std::vector<float> value;
+		std::vector<float> range;
+		bool color;
+	};
+
+	std::vector<phong_entry> phong_entries()
+	{
+		const rnd::material_params phong;
+		return {
+			{ "albedo", { phong.diffuse_color.r, phong.diffuse_color.g, phong.diffuse_color.b, phong.diffuse_color.a }, {}, true },
+			{ "emissive", { phong.emissive_color.r, phong.emissive_color.g, phong.emissive_color.b, phong.emissive_color.a }, {}, true },
+			{ "shininess", { phong.shininess }, {}, false },
+			{ "alpha_cutoff", { phong.alpha_cutoff }, { 0.0f, 1.0f, 0.01f }, false },
+		};
+	}
+
+	bool declares_parameters(const std::shared_ptr<const rnd::shader_desc>& program)
+	{
+		return program && std::ranges::any_of(program->parameters, &rnd::shader_parameter::usable);
+	}
+}
+
+edt::uniform_row edt::material_window_model::describe_uniform(std::string_view name) const
+{
+	uniform_row row;
+	row.name = std::string{ name };
+	if (declares_parameters(m_program)) {
+		const auto found = std::ranges::find_if(m_program->parameters, [&](const rnd::shader_parameter& parameter) {
+			return parameter.usable && parameter.name == name;
+		});
+		if (found != m_program->parameters.end()) {
+			row.declared = true;
+			row.label = found->label;
+			row.range = found->range;
+			row.color = found->color;
+			row.value = found->default_value;
+		}
+		return row;
+	}
+	for (const phong_entry& entry : phong_entries()) {
+		if (entry.name == name) {
+			row.declared = true;
+			row.range = entry.range;
+			row.color = entry.color;
+			row.value = entry.value;
+		}
+	}
+	return row;
+}
+
 std::vector<edt::uniform_row> edt::material_window_model::uniform_rows() const
 {
 	std::vector<uniform_row> rows;
 	const json::value shown = m_document.shown();
 	const json::value* field = shown.is_object() ? shown.as_object().if_contains("uniforms") : nullptr;
-	if (const json::object* own = field ? field->if_object() : nullptr) {
-		for (const auto& member : *own) {
-			uniform_row row;
-			row.name = std::string{ member.key() };
+	const json::value* own_field = m_document.own().if_contains("uniforms");
+	const json::object* own_values = own_field ? own_field->if_object() : nullptr;
+	if (const json::object* values = field ? field->if_object() : nullptr) {
+		for (const auto& member : *values) {
+			uniform_row row = describe_uniform(std::string_view{ member.key() });
 			row.set = true;
+			row.own = own_values && own_values->contains(member.key());
+			row.value.clear();
 			if (const auto numbers = rnd::uniform_numbers(member.value())) {
 				row.value = *numbers;
 			} else {
@@ -358,25 +418,40 @@ std::vector<edt::uniform_row> edt::material_window_model::uniform_rows() const
 		}
 	}
 	const auto listed = [&](std::string_view name) { return std::ranges::any_of(rows, [&](const uniform_row& row) { return row.name == name; }); };
-	if (m_program && std::ranges::any_of(m_program->parameters, &rnd::shader_parameter::usable)) {
+	if (declares_parameters(m_program)) {
 		for (const rnd::shader_parameter& parameter : m_program->parameters) {
 			if (parameter.usable && !listed(parameter.name)) {
-				rows.push_back({ parameter.name, parameter.default_value, {}, false });
+				rows.push_back(describe_uniform(parameter.name));
 			}
 		}
 	} else {
-		const rnd::material_params phong;
-		const std::pair<std::string_view, std::vector<float>> defaults[] = {
-			{ "albedo", { phong.diffuse_color.r, phong.diffuse_color.g, phong.diffuse_color.b, phong.diffuse_color.a } },
-			{ "emissive", { phong.emissive_color.r, phong.emissive_color.g, phong.emissive_color.b, phong.emissive_color.a } },
-			{ "shininess", { phong.shininess } },
-			{ "alpha_cutoff", { phong.alpha_cutoff } },
-		};
-		for (const auto& [name, value] : defaults) {
-			if (!listed(name)) rows.push_back({ std::string{ name }, value, {}, false });
+		for (const phong_entry& entry : phong_entries()) {
+			if (!listed(entry.name)) rows.push_back(describe_uniform(entry.name));
 		}
 	}
 	return rows;
+}
+
+bool edt::material_window_model::reset_uniform(std::string_view name)
+{
+	// A drag still pending is the material's own value too.
+	m_document.commit_pending();
+	const json::value* field = m_document.own().if_contains("uniforms");
+	const json::object* values = field ? field->if_object() : nullptr;
+	if (!values || !values->contains(name)) return false;
+	// The generic inspector's Reset of the row: a request applied with the edit (apply_resets), one record.
+	const std::string pointer = "/uniforms/" + res::json_pointer_token(name);
+	const bool changed = m_document.edit_marked([&](json::value&, const schema_ui::field_origin& origin) {
+		origin.requests.resets.push_back(pointer);
+		return false;
+	});
+	m_document.commit_pending();
+	return changed;
+}
+
+std::string edt::material_window_model::shader_name() const
+{
+	return m_program ? m_program->display_name() : std::string{};
 }
 
 bool edt::material_window_model::set_uniform(std::string_view name, const std::vector<float>& value)

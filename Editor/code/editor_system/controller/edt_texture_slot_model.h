@@ -8,6 +8,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
+
+namespace rnd { class shader_desc; }
 
 namespace edt
 {
@@ -17,11 +20,17 @@ namespace edt
 	struct texture_slot
 	{
 		std::size_t index = 0;
-		std::string_view name;
+		std::string name;
+		// The material's shader declares the slot (#1461 PR 3); false: a texture of a slot the shader does not name.
+		bool declared = true;
 	};
 
 	// Diffuse, Specular, Normal: /samplers/0..2, the slots the scene shaders sample.
 	std::span<const texture_slot> material_texture_slots();
+	// The slots the window shows for a material of `shader` whose (merged) `/samplers` is `samplers` (#1461 PR 3), by index: the
+	// shader's usable "samplers" (label, else name) when it declares any, else Diffuse/Specular/Normal; a slot the shader does
+	// not declare but the material fills is a row "Slot N (not declared by the shader)", so its texture is never hidden.
+	std::vector<texture_slot> material_texture_slots(const rnd::shader_desc* shader, const boost::json::value& samplers);
 
 	// What a slot holds as the material has it (its parents merged).
 	struct texture_slot_state
@@ -64,6 +73,9 @@ namespace edt
 	public:
 		explicit texture_slot_model(data_document& document) : m_document(document) {}
 
+		// The slots the window shows for this material when its shader is `shader` (null: none read): material_texture_slots over
+		// the material's merged `/samplers`.
+		std::vector<texture_slot> slots(const rnd::shader_desc* shader) const;
 		texture_slot_state state(const texture_slot& slot) const;
 		// Writes `value` (picker::reference_value of the texture desc) into the slot. False when nothing changed.
 		bool set(const texture_slot& slot, boost::json::value value);

@@ -47,6 +47,14 @@ namespace edt::schema_ui
 		double min = 0.0;
 		double max = 0.0;
 		bool hdr = false;
+		// What the row says instead of the name (the shader's label, #1461 PR 3); empty: the name.
+		std::string label;
+		// The drag's step; 0: 0.01.
+		double step = 0.0;
+		// A value of 4 numbers is a colour; false: four numbers (a vec4 the shader does not call a colour).
+		bool color = true;
+		// Shown under the row in the warning colour (a value the shader does not declare); empty: none.
+		std::string warning;
 	};
 
 	struct widget_spec

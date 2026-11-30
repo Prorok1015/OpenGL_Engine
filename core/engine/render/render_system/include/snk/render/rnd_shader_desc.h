@@ -2,6 +2,7 @@
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/model_codec/res_tag.h>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <string>
@@ -61,6 +62,28 @@ namespace rnd
 	SNK_API json::value shader_parameters_to_json(const std::vector<shader_parameter>& parameters);
 	SNK_API bool shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer);
 
+	// One entry of "samplers" (#1461 PR 3): what a texture slot of the material is to this shader. Only a name and a label
+	// for the editor: the material's textures stay a list by slot.
+	struct shader_sampler
+	{
+		std::uint32_t slot = 0;
+		// An identifier, unique in the shader.
+		std::string name;
+		// What the material window shows; empty: the name.
+		std::string label;
+		// The entry as the file has it when it is not usable, written back unchanged (as for shader_parameter).
+		json::value written;
+		// False for an entry with no slot of the material's (0 .. material_texture_count - 1), a slot or name taken, or a name
+		// that is no identifier.
+		bool usable = true;
+
+		bool operator==(const shader_sampler&) const = default;
+	};
+
+	// The JSON of "samplers" both ways; a read keeps every entry and reports the problems at their pointer.
+	SNK_API json::value shader_samplers_to_json(const std::vector<shader_sampler>& samplers);
+	SNK_API bool shader_samplers_from_json(std::vector<shader_sampler>& samplers, const json::value& in, std::string_view pointer);
+
 	// The graphics backends a .shader.desc may name in "backends"; another name is kept with a load warning.
 	inline constexpr std::string_view k_shader_backends[] = { "opengl", "vulkan", "d3d12", "metal" };
 }
@@ -87,6 +110,24 @@ namespace desc
 	};
 
 	template<>
+	struct json_codec<std::vector<rnd::shader_sampler>> {
+		static json::value to_json(const std::vector<rnd::shader_sampler>& samplers)
+		{
+			return rnd::shader_samplers_to_json(samplers);
+		}
+
+		static bool from_json(std::vector<rnd::shader_sampler>& samplers, const json::value& in)
+		{
+			return rnd::shader_samplers_from_json(samplers, in, {});
+		}
+
+		static bool from_json(std::vector<rnd::shader_sampler>& samplers, const json::value& in, const read_context& ctx)
+		{
+			return rnd::shader_samplers_from_json(samplers, in, ctx.field_pointer);
+		}
+	};
+
+	template<>
 	inline constexpr auto field_attrs<rnd::shader_stage_sources> = attrs(
 		f("vertex").write_if_valid().tooltip("Vertex stage of this backend; empty: the shared one"),
 		f("fragment").write_if_valid().tooltip("Fragment stage of this backend; empty: the shared one"),
@@ -105,7 +146,10 @@ namespace desc
 			.tooltip("The program has a transparent path: without OPAQUE it writes the outputs of the transparent pass (#1440)"),
 		// Written only when the list has entries: a file without it keeps its bytes.
 		f("parameters").kind(field_kind::custom).write_if_valid()
-			.tooltip("The MaterialParams block: name, type (float, vec2, vec3, vec4, color), default, range, label"));
+			.tooltip("The MaterialParams block: name, type (float, vec2, vec3, vec4, color), default, range, label"),
+		f("name").write_if_valid().tooltip("What the editor calls the shader; empty: its file name"),
+		f("samplers").kind(field_kind::custom).write_if_valid()
+			.tooltip("What the material's texture slots are to this shader: slot, name, label"));
 }
 
 namespace rnd
@@ -134,6 +178,11 @@ namespace rnd
 		// The MaterialParams block of the usable `parameters`, at their std140 offsets; empty when the shader declares none.
 		material_block material() const;
 
+		// `name`, else the file name without ".shader.desc".
+		std::string display_name() const;
+		// The usable entry of `samplers` for `slot`; null when the shader declares none for it.
+		const shader_sampler* sampler(std::uint32_t slot) const;
+
 		res::tag vertex;
 		res::tag fragment;
 		res::tag geometry;
@@ -146,7 +195,10 @@ namespace rnd
 		bool transparent = false;
 		// The members of the MaterialParams block (#1461). Last: appended after the fields of #1440.
 		std::vector<shader_parameter> parameters;
+		// For the editor only (#1461 PR 3). Last: appended after the fields of #1461 PR 1.
+		std::string name;
+		std::vector<shader_sampler> samplers;
 
-		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters), (), ())
+		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters, name, samplers), (), ())
 	};
 }

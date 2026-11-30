@@ -170,6 +170,77 @@ BOOST_AUTO_TEST_CASE(TheWindowEditsAlbedo_AndWritesOnlyItIntoTheMaterial)
 	BOOST_TEST((form.content.at("uniforms") == json::parse(R"({"albedo":[0.5,0.25,0.125,1.0]})")));
 }
 
+// #1461 PR 3: the rows carry what the shader declares (label, range, colour), a value it does not declare is a row marked as
+// such, and the window calls the shader by its name.
+BOOST_AUTO_TEST_CASE(TheRows_CarryTheShadersDeclaration_AndTheShadersName)
+{
+	put("shaders/m.vert", "#version 450\n");
+	put("shaders/m.frag", "#version 450\n");
+	put("shaders/m.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/m.vert","fragment":"res://shaders/m.frag",
+		"parameters":[
+			{"name":"glow","type":"float","default":0.25,"range":[0,2,0.05],"label":"Glow"},
+			{"name":"tint","type":"color","default":[1,0.5,0,1]},
+			{"name":"offset","type":"vec4","default":[0,0,0,0]}
+		],
+		"name":"Glass"})");
+	edt::data_document& data = open(put("lit.desc", R"({"__type":"material_desc","__version":3,"shader":"res://shaders/m.shader.desc",
+		"uniforms":{"glow":1.5,"gloss":3}})"));
+	edt::material_window_model model(data, services);
+	model.scan();
+	BOOST_TEST(model.shader_name() == "Glass");
+
+	const std::vector<edt::uniform_row> rows = model.uniform_rows();
+	std::vector<std::string> names;
+	for (const edt::uniform_row& row : rows) names.push_back(row.name);
+	BOOST_TEST((names == std::vector<std::string>{ "glow", "gloss", "tint", "offset" }));
+	BOOST_TEST(rows[0].set);
+	BOOST_TEST(rows[0].own);
+	BOOST_TEST(rows[0].declared);
+	BOOST_TEST(rows[0].label == "Glow");
+	BOOST_TEST((rows[0].range == std::vector<float>{ 0.f, 2.f, 0.05f }));
+	BOOST_TEST((rows[0].value == std::vector<float>{ 1.5f }));
+	BOOST_TEST(rows[1].set);
+	BOOST_TEST(!rows[1].declared);
+	BOOST_TEST(!rows[2].set);
+	BOOST_TEST(rows[2].color);
+	BOOST_TEST(rows[2].label.empty());
+	BOOST_TEST((rows[2].value == std::vector<float>{ 1.f, 0.5f, 0.f, 1.f }));
+	BOOST_TEST(!rows[3].color);
+
+	BOOST_TEST(model.describe_uniform("glow").label == "Glow");
+	BOOST_TEST(!model.describe_uniform("gloss").declared);
+}
+
+// #1461 PR 3: Reset on a value takes the material's own value out as one record of the history: the parent's value comes back,
+// an undo puts the own value back; a value the material does not set itself has nothing to reset.
+BOOST_AUTO_TEST_CASE(ResetOfAValue_IsOneRecord_AndTheParentsValueComesBack)
+{
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"uniforms":{"albedo":[1,1,1,1],"shininess":16}})");
+	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc",
+		"uniforms":{"shininess":64}})"));
+	edt::material_window_model model(data, services);
+	model.scan();
+	BOOST_TEST(!model.reset_uniform("albedo"));
+	BOOST_TEST(!model.reset_uniform("emissive"));
+
+	BOOST_REQUIRE(model.reset_uniform("shininess"));
+	BOOST_TEST(!data.own().contains("uniforms"));
+	const std::vector<edt::uniform_row> rows = model.uniform_rows();
+	const auto shininess = std::ranges::find(rows, std::string{ "shininess" }, &edt::uniform_row::name);
+	BOOST_REQUIRE(shininess != rows.end());
+	BOOST_TEST((shininess->value == std::vector<float>{ 16.f }));
+	BOOST_TEST(!shininess->own);
+	BOOST_TEST(data.is_dirty());
+
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST((data.own().at("uniforms") == json::parse(R"({"shininess":64})")));
+	BOOST_TEST(!data.is_dirty());
+	BOOST_REQUIRE(data.redo());
+	BOOST_TEST(!data.own().contains("uniforms"));
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(!data.undo());
+}
+
 BOOST_AUTO_TEST_CASE(Toggle_OnThenOff_WritesTheOwnDefines_AndTakesThemOutAgain)
 {
 	edt::data_document& data = open(put("plain.desc", k_plain_material));
