@@ -7,10 +7,12 @@
 #include "edt_nested_edit_commands.h"
 #include "edt_texture_viewer_host.h"
 #include <snk/desc/desc_base.hpp>
+#include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -92,6 +94,12 @@ namespace edt
 		// own, a save is the one `set /material` record of the instance node (one history step of the level). The link that is open for that
 		// record is focused (`site.world` empty: the active world). Nullopt with `why` when the node is no instance, the mesh node or its material is not there, or the level is not open.
 		std::optional<document_id> open_instance_material(instance_material_site site, bool quiet, std::string& why);
+		// The window of an `instance` link of the level, brought back to the record's value in the level (its edits are lost; a clean one is read
+		// again as well; the level's history is not touched). `instance_write_blocker`: why its save cannot write now (Play, a `__parent` it
+		// cannot read), nullopt when it can, "not a link of an instance value" for any other document.
+		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
+		std::optional<std::string> revert_instance(document_id link);
+		std::optional<std::string> instance_write_blocker(document_id link) const;
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
 		desc_file_layout desc_layout();
@@ -114,6 +122,10 @@ namespace edt
 		bool adding_to_scene() const { return m_pending_handle.is_valid(); }
 
 	private:
+		// The Problems row (source `desc`) of an `instance` window whose `__parent` cannot be read: one scope per link, set when the link opens and
+		// whenever its document changes (the parent file came or went), dropped when it closes.
+		void report_chain(document_id link);
+
 		void start_pending(const res::tag& tag, std::string key, std::string_view implicit_id);
 		// A texture desc: the texture window, or the read-only viewer when a lower layer holds it (#1205).
 		void open_texture(const res::tag& tag);
@@ -127,6 +139,8 @@ namespace edt
 		// The `quiet` of the open() running now: a kind's open callback has no parameter for it.
 		bool m_open_quiet = false;
 		link_follower m_link_follower;
+		std::map<document_id, std::string> m_instance_scopes;
+		std::vector<connection> m_connections;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		res::res_handle<desc::desc_base> m_pending_handle;
 		res::tag m_pending_tag;

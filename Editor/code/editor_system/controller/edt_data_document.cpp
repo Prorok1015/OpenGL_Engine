@@ -441,6 +441,7 @@ edt::open_result edt::data_document::open_embedded(embedded_value from)
 	m_embedded = embedded_state{};
 	m_embedded->sink = std::move(from.sink);
 	m_embedded->reread = std::move(from.reread);
+	m_embedded->stale = std::move(from.stale);
 	m_embedded->origin = origin;
 	m_embedded->owner_value = owner_value;
 	apply(res::tag{}, std::move(state));
@@ -555,7 +556,7 @@ edt::open_result edt::data_document::reload()
 		if (!held) {
 			return open_result::failure(why.empty() ? std::format("'{}' is no longer in the document that holds it", m_title) : why);
 		}
-		embedded_value again{ std::move(*held), m_title, std::move(m_embedded->sink), std::move(m_embedded->reread) };
+		embedded_value again{ std::move(*held), m_title, std::move(m_embedded->sink), std::move(m_embedded->reread), std::move(m_embedded->stale) };
 		const open_result reopened = open_embedded(std::move(again));
 		if (reopened.opened) announce();
 		return reopened;

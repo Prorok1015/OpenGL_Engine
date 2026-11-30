@@ -251,6 +251,10 @@ namespace edt::schema_ui
 		const field_origin* origin = nullptr;
 		// The editor's semantic colours (panel_base::colors()); null: the defaults (tests).
 		const gui::theme_semantic_colors* colors = nullptr;
+		// A reference field that can be opened where it is used (EPIC-82: the material an instance gives a node): `offers_open(pointer)` says whether
+		// the field gets the "Edit..." button, `open_reference(pointer)` is its click. Null: no button.
+		std::function<bool(std::string_view pointer)> offers_open = nullptr;
+		std::function<void(std::string_view pointer)> open_reference = nullptr;
 		// The hint of a named value of a keyed field (#1461); null: none.
 		std::function<named_value_hint(std::string_view name)> named_hint = nullptr;
 	};
