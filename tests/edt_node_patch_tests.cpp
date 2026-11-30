@@ -12,6 +12,12 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_screen_anchor.h>
+#include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_timeline_binding.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <glm/glm.hpp>
 #include <boost/json/array.hpp>
 #include <cstddef>
 #include <format>
@@ -411,6 +417,100 @@ BOOST_AUTO_TEST_CASE(AScreenAnchorField_GivesWhatARebuildGives)
 	BOOST_TEST((patched.offset == fresh.offset));
 	BOOST_TEST((patched.offset == glm::vec3{ 1.f, 2.f, 3.f }));
 	BOOST_TEST((patched.target == fresh.target));
+}
+
+// A field edit of a timeline player is patched (it registers a patcher). A patch first ends every preview of the world
+// through the release of #1472 PR 3a, so the previewed node is back at its rest pose, without animated_trs; the player is
+// then spawned again, at time 0 with the preview off (#1539).
+BOOST_AUTO_TEST_CASE(ATimelinePlayerField_IsPatched_AfterThePreviewPutTheNodeBack)
+{
+	const res::tag clip = put("moves.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[
+		{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})");
+	const auto held = require_loaded<scn::timeline_desc>(clip);
+	BOOST_REQUIRE(held.is_ready());
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+
+	scn::prefab_desc::prefab_comp_node player;
+	player.type_name = "timeline_player_desc";
+	player.overrides["clip"] = clip.string();
+	node(BOX_ID).components["player"] = player;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	scn::attach_timeline_services(live_world, { &catalog, rs.get(), descs.get(), nullptr });
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::timeline_player>(box));
+	const glm::mat4 rest = live_world.get<scn::local_transform>(box).local;
+
+	live_world.get<scn::timeline_player>(box).preview = true;
+	scn::timeline_frame frame;
+	frame.dt = 0.25f;
+	frame.unscaled_dt = 0.25f;
+	frame.editing = true;
+	scn::timeline_frame_output out;
+	scn::update_timeline_players(live_world, frame, out);
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(live_world, updated);
+	BOOST_REQUIRE(live_world.all_of<scn::animated_trs>(box));
+	BOOST_REQUIRE((live_world.get<scn::local_transform>(box).local != rest));
+
+	node(BOX_ID).components["player"].overrides["speed"] = 2.0;
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "player" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_TEST(!live_world.all_of<scn::animated_trs>(box));
+	BOOST_TEST((live_world.get<scn::local_transform>(box).local == rest));
+	const auto& patched = live_world.get<scn::timeline_player>(box);
+	BOOST_TEST(patched.speed == 2.f);
+	BOOST_TEST(!patched.preview);
+	BOOST_TEST(patched.time == 0.0);
+	BOOST_TEST(patched.clip.string() == clip.string());
+	node(BOX_ID).components.erase("player");
+}
+
+// A transform edit of a node during a preview of its position: the preview ends first, so the edit stays in the ECS and
+// nothing of the preview writes over it on the next frame.
+BOOST_AUTO_TEST_CASE(ATransformEditDuringAPreview_EndsThePreview_AndTheEditStays)
+{
+	const res::tag clip = put("moves.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[
+		{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})");
+	const auto held = require_loaded<scn::timeline_desc>(clip);
+	BOOST_REQUIRE(held.is_ready());
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+
+	scn::prefab_desc::prefab_comp_node player;
+	player.type_name = "timeline_player_desc";
+	player.overrides["clip"] = clip.string();
+	node(BOX_ID).components["player"] = player;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	scn::attach_timeline_services(live_world, { &catalog, rs.get(), descs.get(), nullptr });
+	const entt::entity box = live(live_world, BOX_ID);
+	live_world.get<scn::timeline_player>(box).preview = true;
+	scn::timeline_frame frame;
+	frame.dt = 0.25f;
+	frame.unscaled_dt = 0.25f;
+	frame.editing = true;
+	scn::timeline_frame_output out;
+	ecs::event<scn::transform_updated> updated;
+	scn::update_timeline_players(live_world, frame, out);
+	scn::finish_transforms(live_world, updated);
+	BOOST_REQUIRE(live_world.all_of<scn::animated_trs>(box));
+
+	node(BOX_ID).position = { 0.f, 5.f, 0.f };
+	node(BOX_ID).has_transform = true;
+	const edt::scene_node_edit edit{ 0, BOX_ID, true, false, {} };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_TEST(!live_world.get<scn::timeline_player>(box).preview);
+	BOOST_TEST(!live_world.all_of<scn::animated_trs>(box));
+	scn::update_timeline_players(live_world, frame, out);
+	scn::finish_transforms(live_world, updated);
+	const glm::mat4& local = live_world.get<scn::local_transform>(box).local;
+	BOOST_TEST(local[3].y == 5.f);
+	BOOST_TEST(local[3].x == 0.f);
+	node(BOX_ID).components.erase("player");
 }
 
 BOOST_AUTO_TEST_CASE(ASkyboxAnObjectAndAnAnchor_GiveWhatARebuildGives)

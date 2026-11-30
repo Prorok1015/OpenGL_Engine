@@ -61,12 +61,12 @@ edt::shape_parameters_component::shape_parameters_component(ports from)
 	};
 	m_section = std::make_unique<shape_parameters_section>(std::move(section));
 
-	m_ports.inspector.set_component_section([this](const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors) {
+	m_section_id = m_ports.inspector.add_component_section([this](const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors) {
 		if (type == "mesh_node_desc") m_section->draw(comp, colors);
 	});
 }
 
 edt::shape_parameters_component::~shape_parameters_component()
 {
-	m_ports.inspector.set_component_section(nullptr);
+	m_ports.inspector.remove_component_section(m_section_id);
 }
