@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <boost/json.hpp>
@@ -139,7 +140,14 @@ std::vector<std::byte> scn::timeline_file_of_clip(const json::object& clip, cons
 	float last_time = 0.0f;
 	try {
 		if (const json::value* channels = clip.if_contains("channels"); channels && channels->is_object()) {
-			for (const auto& [node, keys] : channels->as_object()) {
+			// By node name: an importer's order of channels is not the file's (Assimp's glTF importer gathers them in an
+			// unordered_map), and the file must be the same bytes on every platform.
+			std::vector<std::pair<std::string_view, const json::value*>> ordered;
+			ordered.reserve(channels->as_object().size());
+			for (const auto& entry : channels->as_object()) ordered.emplace_back(std::string_view(entry.key()), &entry.value());
+			std::ranges::sort(ordered, {}, &std::pair<std::string_view, const json::value*>::first);
+			for (const auto& [node, keys_value] : ordered) {
+				const json::value& keys = *keys_value;
 				const std::optional<std::vector<std::string>> target = target_of(node);
 				if (!target) {
 					skipped_channels.emplace_back(node);

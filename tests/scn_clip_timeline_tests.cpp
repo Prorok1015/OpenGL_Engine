@@ -117,6 +117,21 @@ BOOST_AUTO_TEST_CASE(TicksBecomeSeconds_AndEveryListATrackOnItsBone)
 	BOOST_TEST(loaded->tracks.size() == 3u);
 }
 
+// The importer's order of channels is not the file's: Assimp's glTF importer gathers them in an unordered_map, so libstdc++
+// and MSVC list them differently. The tracks go by node name, and the file is the same bytes everywhere.
+BOOST_AUTO_TEST_CASE(TheTracks_GoByNodeName_WhateverOrderTheChannelsCameIn)
+{
+	const conversion spine_first = convert(clip_of(R"({"name":"Walk","duration":1,"ticks_per_second":1,"channels":{
+		"Spine":{"scale":[{"value":[2,2,2],"time":0}]},"Hips":{"position":[{"value":[0,1,0],"time":0}]}}})"));
+	const conversion hips_first = convert(clip_of(R"({"name":"Walk","duration":1,"ticks_per_second":1,"channels":{
+		"Hips":{"position":[{"value":[0,1,0],"time":0}]},"Spine":{"scale":[{"value":[2,2,2],"time":0}]}}})"));
+	BOOST_REQUIRE_MESSAGE(spine_first.error.empty(), spine_first.error);
+	BOOST_REQUIRE_EQUAL(spine_first.timeline.at("tracks").as_array().size(), 2u);
+	BOOST_TEST(track(spine_first, 0).at("path").as_string() == "/position");
+	BOOST_TEST(track(spine_first, 1).at("path").as_string() == "/scale");
+	BOOST_TEST((spine_first.bytes == hips_first.bytes));
+}
+
 BOOST_AUTO_TEST_CASE(NoRate_IsTwentyFiveTicksASecond_AndTheLastKeyLengthensAShortClip)
 {
 	const conversion out = convert(clip_of(R"({"name":"Idle","duration":10,"ticks_per_second":0,"channels":{
