@@ -1,0 +1,23 @@
+{
+    "__type": "material_desc",
+    "__version": 2,
+    "defines": [],
+    "samplers": [],
+    "shader": "res://shaders/scene.shader.desc",
+    "queue": "opaque",
+    "uniforms": {
+        "albedo": [
+            0.5,
+            0.5,
+            0.5,
+            1.0
+        ],
+        "emissive": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+        ]
+    },
+    "render_mode": "TRIANGLE"
+}
