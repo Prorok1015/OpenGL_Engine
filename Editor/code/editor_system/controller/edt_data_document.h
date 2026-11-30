@@ -80,6 +80,10 @@ namespace edt
 			boost::json::object value;
 			std::string label;
 			std::function<save_result(const boost::json::object& previous, const boost::json::object& canonical)> sink;
+			// The value the owner holds now (empty `why` when it is nullopt: it is gone): what `reload()` reads, a clean link reads it when the
+			// owner changed. It replaces the value, the history and the notion of "unchanged"; the sink's `previous` is the value it returns.
+			// Unset: the value is read once.
+			std::function<std::optional<boost::json::object>(std::string& why)> reread{};
 		};
 		// An unreadable `__parent` does not stop the open: the value stays as it was given (after the in-memory migration), `chain_problem()`
 		// says why, edits and saves are refused for as long as the parent cannot be read (also when it breaks while the document is open), and
@@ -263,6 +267,7 @@ namespace edt
 		struct embedded_state
 		{
 			std::function<save_result(const boost::json::object&, const boost::json::object&)> sink;
+			std::function<std::optional<boost::json::object>(std::string&)> reread;
 			// Stands for the file in what the chain reader names and avoids (a parent that is this very value).
 			res::tag origin;
 			// What the owner holds: the value as given at open, the canonical one handed over by the last save.
