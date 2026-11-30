@@ -1649,7 +1649,7 @@ BOOST_AUTO_TEST_CASE(AFreeJsonFlag_IsReadFromJson_AndComparedByTheSchemas)
 		BOOST_TEST_CONTEXT(kind) {
 			const std::string text = std::format(R"({{ "name": "ops.free", "kind": "component", "fields": [
 				{{ "name": "data", "key": "/data", {}, "free_json": true }} ] }})", kind);
-			BOOST_CHECK_THROW(desc::parse_type_schema(parse(text)), std::runtime_error);
+			BOOST_CHECK_THROW(desc::parse_type_schema(parse(text.c_str())), std::runtime_error);
 		}
 	}
 }
