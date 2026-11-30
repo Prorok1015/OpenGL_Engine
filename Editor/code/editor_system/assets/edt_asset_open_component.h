@@ -104,6 +104,8 @@ namespace edt
 		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
 		std::optional<std::string> revert_instance(document_id link);
 		std::optional<std::string> instance_write_blocker(document_id link) const;
+		// What `editor.save` of the link reads first: the blocker above, then a record the link did not read.
+		std::optional<save_refusal> instance_save_refusal(document_id link) const;
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
 		desc_file_layout desc_layout();
