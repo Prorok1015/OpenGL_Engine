@@ -313,6 +313,21 @@ BOOST_AUTO_TEST_CASE(PreviewOnAtATime_HoldsThePoseOfThatMoment)
 	BOOST_TEST(world().get<scn::timeline_player>(card).time > 0.0);
 }
 
+// A time past the clip's end holds its end (the clip is 1 s long, x goes 0 -> 4).
+BOOST_AUTO_TEST_CASE(ATimePastTheClip_HoldsItsEnd)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(k_card) + R"("]},"on":true,"time":5})";
+	BOOST_REQUIRE(commands.invoke("timeline.preview", json::parse(args), cmd::origin::agent("s1")).ok);
+	frame();
+	frame();
+	BOOST_TEST(world().get<scn::timeline_player>(card).time == 1.0);
+	BOOST_REQUIRE(world().all_of<scn::animated_trs>(card));
+	BOOST_TEST(world().get<scn::animated_trs>(card).position.x == 4.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(world().get<scn::timeline_player>(card).preview);
+}
+
 BOOST_AUTO_TEST_CASE(ATime_WithoutOnOrNotASecondCount_IsRefused)
 {
 	open_level();

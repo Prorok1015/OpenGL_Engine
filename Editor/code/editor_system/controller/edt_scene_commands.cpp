@@ -16,11 +16,13 @@
 #include <snk/desc/desc_system.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/resource/res_diagnostics.h>
+#include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <boost/json.hpp>
 #include <glm/vec3.hpp>
@@ -1234,6 +1236,16 @@ namespace {
 			return failure(cmd::codes::failed, std::format("world '{}' does not run scn::timeline: add it (and scn::timeline_trs) to the "
 				"world's systems, nothing would play", at.world_name));
 		}
+		if (at_time) {
+			const res::tag& clip = found.registry->get<scn::timeline_player>(found.entity).clip;
+			res::resource_system* resources = ctx.sources.services.resources();
+			const auto handle = resources && clip.is_valid() ? resources->require_sync<scn::timeline_desc>(clip) : res::res_handle<scn::timeline_desc>{};
+			const auto timeline = handle.get();
+			if (!timeline) {
+				return failure(cmd::codes::failed, std::format("the player's clip '{}' did not load: there is no time of it to hold", clip.view()));
+			}
+			at_time = std::min(*at_time, static_cast<double>(timeline->duration));
+		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The
 		// old binding is let go first (the world's replace signal), which puts back what it wrote.
 		found.registry->patch<scn::timeline_player>(found.entity, [on](scn::timeline_player& player) {
@@ -1333,7 +1345,7 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 			"(paused); off, or the end of a once clip, puts back every value it wrote. Nothing of it is saved or recorded for undo, and "
 			"any edit of the level ends it",
 		R"({"type":"object","properties":{"ref":@REF@,"on":{"type":"boolean","description":"true starts the preview, false ends it"},)"
-		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused"}},"required":["ref","on"],"additionalProperties":false})",
+		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused; past the clip's duration it is the end"}},"required":["ref","on"],"additionalProperties":false})",
 		R"({"type":"object","properties":{"preview":{"type":"boolean","description":"the player's preview now"}},"required":["preview"]})",
 		&timeline_preview);
 	add("transform.set", "Set position, rotation (Euler degrees) and/or scale of a node; inside a prefab instance as override records",
