@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
 #include "edt_data_document.h"
 #include "edt_desc_file_commands.h"
 #include "edt_inspector_panel.h"
@@ -67,7 +68,7 @@ struct instance_files
 		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
 	}
 
-	~instance_files() { std::filesystem::remove_all(base_folder()); }
+	~instance_files() { test_util::remove_tree_quietly(base_folder()); }
 
 	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
 };

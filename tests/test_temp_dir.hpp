@@ -4,8 +4,20 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <snk/common/logger/engine_log.h>
 
 namespace test_util {
+
+	// Removes a folder (or file) and never throws: for destructors. A throw out of one ends the process, and on MSVC Debug
+	// Boost.Test's CRT report hook throws again inside that terminate, until the stack overflows (#1559). On Windows a
+	// folder cannot be removed while the resource system reads a file from it (#484): that is a warning, not a crash.
+	inline bool remove_tree_quietly(const std::filesystem::path& path)
+	{
+		std::error_code ec;
+		std::filesystem::remove_all(path, ec);
+		if (ec) egLOG_WARN("tests", "could not remove '{}': {}", path.string(), ec.message());
+		return !ec;
+	}
 
 	// RAII scratch directory under the current working directory (the build dir when run via
 	// ctest/unit_tests). Created empty on construction and removed on destruction, so tests never
