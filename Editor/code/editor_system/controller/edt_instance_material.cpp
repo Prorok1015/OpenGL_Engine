@@ -1,6 +1,7 @@
 #include "edt_instance_material.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
+#include "edt_prefab_document.h"
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
@@ -122,11 +123,11 @@ namespace {
 		}
 	}
 
-	std::map<std::string, std::size_t> materials_of(const edt::scene_document& scene)
+	std::map<std::string, std::size_t> materials_of(const edt::instance_material_owner& owner)
 	{
 		std::map<std::string, std::size_t> counts;
-		for (const scn::world_desc& world : scene.world_descs) {
-			count_materials(world.get_root(), counts);
+		for (const prefab_node* root : owner.roots()) {
+			count_materials(*root, counts);
 		}
 		return counts;
 	}
@@ -139,7 +140,7 @@ namespace {
 		std::string error;
 	};
 
-	read_value read_material(edt::scene_document& scene, edt::editor_services& services, const edt::instance_material_site& site)
+	read_value read_material(const edt::instance_material_owner& owner, edt::editor_services& services, const edt::instance_material_site& site)
 	{
 		read_value out;
 		const scn::ecs_assembler* assembler = services.assembler();
@@ -148,9 +149,9 @@ namespace {
 			out.error = "no game layer";
 			return out;
 		}
-		const prefab_node* holder = instance_node(scene, site);
+		const prefab_node* holder = owner.node(site);
 		if (!holder) {
-			out.error = std::format("the instance node is not in the world '{}'", site.world);
+			out.error = std::format("the instance node is not in {}", owner.name);
 			return out;
 		}
 		prefab_node expanded;
@@ -208,9 +209,72 @@ std::vector<std::uint64_t> edt::instance_path_of(const scene_document& scene, st
 	return path;
 }
 
+edt::instance_material_owner edt::level_owner(scene_document& scene)
+{
+	instance_material_owner owner;
+	owner.name = "the level";
+	owner.node = [&scene](const instance_material_site& site) -> const prefab_node* { return instance_node(scene, site); };
+	owner.locked = [&scene] { return scene.edits_locked(); };
+	owner.write = [&scene](const instance_material_site& site, std::string_view label, const std::function<void(prefab_node&)>& change) {
+		prefab_node* node = instance_node(scene, site);
+		if (!node) {
+			return std::format("the instance node is gone from the world '{}'", site.world);
+		}
+		change(*node);
+		scene.commit(label);
+		return std::string{};
+	};
+	owner.roots = [&scene] {
+		std::vector<const prefab_node*> roots;
+		roots.reserve(scene.world_descs.size());
+		for (const scn::world_desc& world : scene.world_descs) {
+			roots.push_back(&world.get_root());
+		}
+		return roots;
+	};
+	return owner;
+}
+
+edt::instance_material_owner edt::prefab_owner(prefab_document& prefab)
+{
+	instance_material_owner owner;
+	owner.name = std::format("the prefab '{}'", prefab.source_tag().view());
+	owner.node = [&prefab](const instance_material_site& site) -> const prefab_node* {
+		const scn::prefab_desc* working = prefab.working();
+		return working ? walk(&working->get_root(), site.instance) : nullptr;
+	};
+	owner.locked = [&prefab] { return prefab.edits_locked(); };
+	owner.write = [&prefab](const instance_material_site& site, std::string_view label, const std::function<void(prefab_node&)>& change) {
+		bool found = false;
+		const bool done = prefab.edit([&](scn::prefab_desc& working) {
+			prefab_node* node = walk(&working.get_root(), site.instance);
+			if (!node) {
+				return false;
+			}
+			found = true;
+			change(*node);
+			return true;
+		}, std::string(label));
+		if (done) {
+			return std::string{};
+		}
+		return found ? std::string{ "the prefab has the same working copy as before" }
+			: std::format("the instance node is gone from the prefab '{}'", prefab.source_tag().view());
+	};
+	owner.roots = [&prefab] {
+		std::vector<const prefab_node*> roots;
+		if (const scn::prefab_desc* working = prefab.working()) {
+			roots.push_back(&working->get_root());
+		}
+		return roots;
+	};
+	return owner;
+}
+
 std::string edt::instance_material_anchor(const instance_material_site& site)
 {
-	std::string anchor = "world:" + escaped(site.world) + "/node:" + hex_path(site.instance);
+	std::string anchor = site.prefab.empty() ? "world:" + escaped(site.world) : "prefab:" + escaped(site.prefab);
+	anchor += "/node:" + hex_path(site.instance);
 	if (!site.target.empty()) {
 		anchor += "/" + hex_path(site.target);
 	}
@@ -220,8 +284,15 @@ std::string edt::instance_material_anchor(const instance_material_site& site)
 edt::instance_material_value edt::instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
 	std::function<std::size_t()> distinct_limit)
 {
+	return instance_material_of(level_owner(scene), services, site, std::move(distinct_limit));
+}
+
+edt::instance_material_value edt::instance_material_of(instance_material_owner owner_in, editor_services& services, const instance_material_site& site,
+	std::function<std::size_t()> distinct_limit)
+{
+	auto owner = std::make_shared<const instance_material_owner>(std::move(owner_in));
 	instance_material_value out;
-	read_value first = read_material(scene, services, site);
+	read_value first = read_material(*owner, services, site);
 	if (!first.error.empty()) {
 		out.error = std::move(first.error);
 		return out;
@@ -230,8 +301,8 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 	auto at_read = std::make_shared<std::optional<boost::json::value>>(std::move(first.record));
 	out.value.label = std::format("Material of {}", first.name);
 	out.value.value = std::move(first.value);
-	out.value.reread = [&scene, &services, site, at_read](std::string& why) -> std::optional<boost::json::object> {
-		read_value fresh = read_material(scene, services, site);
+	out.value.reread = [owner, &services, site, at_read](std::string& why) -> std::optional<boost::json::object> {
+		read_value fresh = read_material(*owner, services, site);
 		if (!fresh.error.empty()) {
 			why = std::move(fresh.error);
 			return std::nullopt;
@@ -239,20 +310,20 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		*at_read = std::move(fresh.record);
 		return std::move(fresh.value);
 	};
-	out.value.stale = [&scene, site, at_read] {
-		const prefab_node* node = instance_node(scene, site);
+	out.value.stale = [owner, site, at_read] {
+		const prefab_node* node = owner->node(site);
 		return !node || record_of(*node, site) != *at_read;
 	};
-	out.value.sink = [&scene, &services, site, at_read, distinct_limit = std::move(distinct_limit)](const boost::json::object&, const boost::json::object& canonical) {
-		if (scene.edits_locked()) {
+	out.value.sink = [owner, &services, site, at_read, distinct_limit = std::move(distinct_limit)](const boost::json::object&, const boost::json::object& canonical) {
+		if (owner->locked()) {
 			return save_result::failure(k_play_text);
 		}
-		prefab_node* node = instance_node(scene, site);
+		const prefab_node* node = owner->node(site);
 		if (!node) {
-			return save_result::failure(std::format("the instance node is gone from the world '{}'", site.world));
+			return save_result::failure(std::format("the instance node is gone from {}", owner->name));
 		}
 		if (record_of(*node, site) != *at_read) {
-			return save_result::failure("the record of the material changed in the level since this window read it: reload the window (its edits are lost)");
+			return save_result::failure("the record of the material changed since this window read it: reload the window (its edits are lost)");
 		}
 		const desc::desc_system* descs = services.descs();
 		if (!descs) {
@@ -263,7 +334,7 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		boost::json::value stored(canonical);
 		descs->write_references(stored);
 		if (const std::size_t limit = distinct_limit ? distinct_limit() : 0; limit != 0) {
-			std::map<std::string, std::size_t> counts = materials_of(scene);
+			std::map<std::string, std::size_t> counts = materials_of(*owner);
 			if (const std::optional<boost::json::value> old = record_of(*node, site); old && old->is_object()) {
 				if (const auto held = counts.find(boost::json::serialize(*old)); held != counts.end() && --held->second == 0) {
 					counts.erase(held);
@@ -271,14 +342,20 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 			}
 			counts.try_emplace(boost::json::serialize(stored), 0);
 			if (counts.size() > limit) {
-				return save_result::failure(std::format("the level would have {} different instance materials, more than the {} the editor allows (editor/instance_material_limit): "
-					"use one of the materials it has, or a material file", counts.size(), limit));
+				return save_result::failure(std::format("{} would have {} different instance materials, more than the {} the editor allows (editor/instance_material_limit): "
+					"use one of the materials it has, or a material file", owner->name, counts.size(), limit));
 			}
 		}
-		override_edit::set_whole_value(*node, site.target, site.component, std::string(k_material_pointer), std::move(stored),
-			descs->current_version("mesh_node_desc"));
-		*at_read = record_of(*node, site);
-		scene.commit("Edit instance material");
+		const std::string failed = owner->write(site, "Edit instance material", [&](prefab_node& target_node) {
+			override_edit::set_whole_value(target_node, site.target, site.component, std::string(k_material_pointer), std::move(stored),
+				descs->current_version("mesh_node_desc"));
+		});
+		if (!failed.empty()) {
+			return save_result::failure(failed);
+		}
+		if (const prefab_node* written = owner->node(site)) {
+			*at_read = record_of(*written, site);
+		}
 		return save_result::ok();
 	};
 	return out;
@@ -289,15 +366,26 @@ bool edt::instance_node_exists(const scene_document& scene, const instance_mater
 	return instance_node(const_cast<scene_document&>(scene), site) != nullptr;
 }
 
+bool edt::instance_node_exists(const instance_material_owner& owner, const instance_material_site& site)
+{
+	return owner.node(site) != nullptr;
+}
+
 std::string edt::redirect_instance_material(scene_document& scene, editor_services& services, const instance_material_site& site, const res::tag& file,
 	std::string_view label)
 {
-	if (scene.edits_locked()) {
+	return redirect_instance_material(level_owner(scene), services, site, file, label);
+}
+
+std::string edt::redirect_instance_material(const instance_material_owner& owner, editor_services& services, const instance_material_site& site,
+	const res::tag& file, std::string_view label)
+{
+	if (owner.locked()) {
 		return k_play_text;
 	}
-	prefab_node* node = instance_node(scene, site);
+	const prefab_node* node = owner.node(site);
 	if (!node) {
-		return std::format("the instance node is gone from the world '{}'", site.world);
+		return std::format("the instance node is gone from {}", owner.name);
 	}
 	const desc::desc_system* descs = services.descs();
 	const scn::ecs_assembler* assembler = services.assembler();
@@ -318,19 +406,24 @@ std::string edt::redirect_instance_material(scene_document& scene, editor_servic
 			prefab_gives_file = tag && std::string_view{ *tag } == file.view();
 		}
 	}
-	if (prefab_gives_file) {
-		override_edit::remove_whole_value(*node, site.target, site.component, std::string(k_material_pointer));
-	} else {
-		override_edit::set_whole_value(*node, site.target, site.component, std::string(k_material_pointer), boost::json::value(std::string(file.view())),
-			descs->current_version("mesh_node_desc"));
-	}
-	scene.commit(std::string(label));
-	return {};
+	return owner.write(site, label, [&](prefab_node& target_node) {
+		if (prefab_gives_file) {
+			override_edit::remove_whole_value(target_node, site.target, site.component, std::string(k_material_pointer));
+		} else {
+			override_edit::set_whole_value(target_node, site.target, site.component, std::string(k_material_pointer), boost::json::value(std::string(file.view())),
+				descs->current_version("mesh_node_desc"));
+		}
+	});
 }
 
 std::optional<std::string> edt::instance_write_blocker(const scene_document& scene, const data_document& window)
 {
-	if (scene.edits_locked()) {
+	return instance_write_blocker(scene.edits_locked(), window);
+}
+
+std::optional<std::string> edt::instance_write_blocker(bool locked, const data_document& window)
+{
+	if (locked) {
 		return std::string{ k_play_text };
 	}
 	if (!window.chain_problem().empty()) {
