@@ -1,6 +1,7 @@
 #include "edt_nested_edit_commands.h"
 #include "edt_agent_job_result.h"
 #include "edt_asset_kind_names.h"
+#include "edt_scene_document.h"
 #include <snk/editor/edt_document.h>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
@@ -284,6 +285,8 @@ namespace {
 		if (!document->can_save()) {
 			return refused(ports, call, cmd::codes::failed, "the link cannot be saved");
 		}
+		// The record the link writes is an edit of the level by whoever calls: an agent's marks the node "changed by agent".
+		edt::edit_origin_scope origin(documents.scene(), call.from);
 		if (const edt::save_result saved = document->save(); !saved.saved) {
 			return refused(ports, call, cmd::codes::failed, saved.error.empty() ? std::string_view{ "the save failed" } : std::string_view{ saved.error });
 		}
