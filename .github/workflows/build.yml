@@ -1466,6 +1466,72 @@ jobs:
 
   # The required check besides Plan (#830): a job skipped by `if` counts as passed for branch protection, so a failed
   # plan would otherwise leave nothing red. Skipped is accepted only where the plan decided to skip.
+  # TEMP (#1403): the instance material benchmark in an optimized build on this PR, for its numbers; removed before merge
+  # (the nightly step is the permanent one).
+  instance-material-bench-temp:
+    name: TEMP instance material benchmark (Linux Release)
+    needs: plan
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      BENCH_DIR: ${{ github.workspace }}/bench_out
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Release-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build unit_tests
+        run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+
+      - name: Run instance material benchmark
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_instance_material.json" \
+          SNK_BENCH_LIMIT_JSON="$BENCH_DIR/bench_instance_material_limit.json" ./unit_tests \
+            --run_test=InstanceMaterialBench --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_instance_material.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          tools/ci/bench_instance_material_summary.sh "$BENCH_DIR/bench_instance_material.json" \
+            "$BENCH_DIR/bench_instance_material_limit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instance-material-bench
+          path: bench_out
+          if-no-files-found: warn
+
   summary:
     name: CI summary
     needs: [plan, asset-ids, build, shared, no-assimp, sanitizers, coverage, editor-smoke]
