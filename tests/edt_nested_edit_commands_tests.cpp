@@ -95,14 +95,14 @@ struct nested_fixture
 				return std::nullopt;
 			};
 			ports.save_as_new = [this](edt::document_id, const std::string& folder, const std::string& name, res::tag& created) -> std::optional<std::string> {
-				if (new_partial) created = res::tag::make(folder + "/" + name + ".mat.desc");
+				if (new_partial) created = res::tag::make((folder.empty() ? std::string{} : folder + "/") + name + ".mat.desc");
 				if (!new_error.empty()) return new_error;
 				++new_saves;
-				created = res::tag::make(folder + "/" + name + ".mat.desc");
+				created = res::tag::make((folder.empty() ? std::string{} : folder + "/") + name + ".mat.desc");
 				return std::nullopt;
 			};
 			ports.new_name_problem = [this](const std::string&, const std::string&) { return name_problem; };
-			ports.new_file_of = [](const std::string& folder, const std::string& name) { return folder + "/" + name + ".mat.desc"; };
+			ports.new_file_of = [](const std::string& folder, const std::string& name) { return (folder.empty() ? std::string{} : folder + "/") + name + ".mat.desc"; };
 			ports.instance_fields = [](edt::document_id) { return std::vector<std::string>{ "queue", "defines" }; };
 			ports.instance_asset = [this](edt::document_id) { return asset; };
 			ports.asset_users = [this](const res::tag&) { return users; };
