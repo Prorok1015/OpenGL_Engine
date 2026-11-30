@@ -1,5 +1,6 @@
 #include "edt_instance_material.h"
 #include "edt_override_edit.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_scene_document.h"
 #include "edt_prefab_document.h"
 #include <snk/editor/edt_document_manager.h>
@@ -571,6 +572,21 @@ std::optional<std::string> edt::instance_write_blocker(bool locked, const data_d
 	}
 	if (!window.chain_problem().empty()) {
 		return std::format("'{}': {}", window.title(), window.chain_problem());
+	}
+	return std::nullopt;
+}
+
+std::optional<edt::save_refusal> edt::instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link)
+{
+	const auto* window = dynamic_cast<const data_document*>(documents.find(link));
+	if (!window || !window->embedded() || documents.link_parent(link) != scene.id()) {
+		return save_refusal{ cmd::codes::invalid_args, "this link is not the material record of the open level: only that is saved with target \"instance\"" };
+	}
+	if (std::optional<std::string> blocker = instance_write_blocker(scene, *window)) {
+		return save_refusal{ "disabled", std::move(*blocker) };
+	}
+	if (window->embedded_stale()) {
+		return save_refusal{ cmd::codes::stale, "the record of the level changed since this link read it: open it again (editor.open) to read the record as it is now; its unsaved changes are lost" };
 	}
 	return std::nullopt;
 }
