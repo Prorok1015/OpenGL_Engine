@@ -449,6 +449,19 @@ namespace edt
 		m_code_section = std::move(section);
 	}
 
+	bool asset_browser_panel::reveal(const res::tag& tag)
+	{
+		constexpr std::string_view scheme = "res://";
+		const std::string_view whole = tag.view();
+		if (!whole.starts_with(scheme) || whole.size() == scheme.size()) {
+			return false;
+		}
+		const std::filesystem::path relative{ std::string{ whole.substr(scheme.size()) } };
+		navigate_to(relative.parent_path());
+		m_selection.click(0, false, false, { relative.generic_string() });
+		return true;
+	}
+
 	void asset_browser_panel::navigate_to(const std::filesystem::path& rel_dir)
 	{
 		m_current_rel   = rel_dir;

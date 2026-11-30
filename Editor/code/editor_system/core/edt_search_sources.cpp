@@ -180,10 +180,21 @@ edt::registration edt::add_schema_field_search_source(search_index& index, std::
 	source.revision = [descs] {
 		const desc::desc_system* system = descs ? descs() : nullptr;
 		if (!system) return std::uint64_t{ 0 };
+		// What a hot reload can change in a schema without changing its name or the number of its fields: a field's name, key,
+		// kind, structure and whether the editor hides it. Hundreds of types of ten fields hash in microseconds.
 		std::uint64_t hash = 0xcbf29ce484222325ull;
 		for (const std::string& name : system->schemas().type_names()) {
 			hash = hash_of(hash, name);
-			if (const desc::type_schema* schema = system->schemas().find(name)) hash += schema->fields.size();
+			const desc::type_schema* schema = system->schemas().find(name);
+			if (!schema) continue;
+			hash = hash * 31 + static_cast<std::uint64_t>(schema->kind);
+			for (const desc::field_schema& field : schema->fields) {
+				hash = hash_of(hash, field.name);
+				hash = hash_of(hash, field.key);
+				hash = hash_of(hash, field.ref_type);
+				hash = hash_of(hash, field.tooltip);
+				hash = hash * 31 + static_cast<std::uint64_t>(field.kind) * 2 + (field.editor_hidden ? 1u : 0u);
+			}
 		}
 		return hash;
 	};

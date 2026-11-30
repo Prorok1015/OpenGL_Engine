@@ -472,7 +472,10 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.generation = [this] { return m_state.generation(); },
 		.visit = [this](const std::function<void(const scene_search_node&)>& visit) { visit_scene_nodes(m_state, visit); },
 		.unavailable = [this] { return m_play && m_play->active() ? std::string{ "scene search is off during Play" } : std::string{}; },
-		.reveal = [this](const scene_search_node& node) { return m_panels->hierarchy()->select_path(node.path, {}); } }));
+		.reveal = [this](const scene_search_node& node) {
+			const std::string* world = m_state.active_world_name();
+			return world && *world == node.world && m_panels->hierarchy()->select_path(node.path, {});
+		} }));
 
 	// Prefab editor (EPIC-25, #1004): after wire_selection, whose Inspector hand-over its selection listener follows.
 	m_prefab = std::make_unique<prefab_editor_component>(prefab_editor_component::ports{
@@ -760,7 +763,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_asset_component = std::make_unique<asset_component>(std::move(asset_ports));
 		m_asset_component->install(m_registrations);
 		m_registrations.push_back(edt::add_asset_search_source(m_context->search(), m_asset_component->database(),
-			[this](const res::tag&) { return m_context->panels().set_open("asset_browser", true); }));
+			[this](const res::tag& tag) {
+				if (!m_asset_component->database().find(tag)) return false;
+				m_context->panels().set_open("asset_browser", true);
+				return m_panels->asset_browser()->reveal(tag);
+			}));
 		m_desc_binary_cache = std::make_shared<res::file_desc_binary_hash_cache>(project.root);
 		m_res.set_desc_binary_hash_cache(m_desc_binary_cache);
 		m_desc_binary_cache_written = std::chrono::steady_clock::now();

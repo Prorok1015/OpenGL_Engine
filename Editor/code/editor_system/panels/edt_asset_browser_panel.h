@@ -66,6 +66,14 @@ namespace edt
 
 		~asset_browser_panel() override;
 
+		// Shows the file of `tag`: opens its folder and picks its row (the search goes here). False for a tag that is not below
+		// res:// or names no file.
+		bool reveal(const res::tag& tag);
+		// The folder shown now, relative to res://.
+		const std::filesystem::path& current_folder() const { return m_current_rel; }
+		// The rows picked in the list.
+		const asset_selection& selection() const { return m_selection; }
+
 		// "Used by" of the file picked by a click (#774, EPIC-57 section 6.3): its usages as saved on the disk. Without a
 		// source the section is not drawn.
 		void set_usages(usage_list::report_source report, std::function<usage_stamp()> stamp)

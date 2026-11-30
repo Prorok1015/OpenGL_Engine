@@ -56,7 +56,8 @@ namespace edt
 	};
 
 	// The source "Fields": the fields of every component and desc type of the current game's schemas (not the ones hidden from the
-	// editor), as "Inspector > Type > Field"; a structure field is walked into, to a depth of three. `descs` returns the current
+	// editor), as "Inspector > Type > Field"; a structure field is walked into one level ("Inspector > Type > Structure > Field"), arrays
+	// of structures are not walked. The revision hashes the names, keys and flags of the fields, so a hot reload that renames one shows. `descs` returns the current
 	// desc system (it changes with the game layer); null: no fields. Nothing to show for them, so no reveal.
 	[[nodiscard]] SNK_EDITOR_API registration add_schema_field_search_source(search_index& index, std::function<desc::desc_system*()> descs);
 

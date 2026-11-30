@@ -39,6 +39,7 @@ void edt::editor_settings_panel::on_before_begin()
 	}
 }
 
+// A field drawn here is also listed in editor_settings_search_entries (below, same labels): add it there too.
 void edt::editor_settings_panel::on_render()
 {
 	if (!m_model.available()) {
@@ -230,6 +231,7 @@ void edt::editor_settings_panel::draw_duplicate()
 	}
 }
 
+// The labels are the ones the window draws (on_render and the draw_* functions above): keep both in step.
 std::vector<edt::settings_search_entry> edt::editor_settings_search_entries(std::function<bool()> reveal)
 {
 	const auto field = [&reveal](std::string section, std::string label, std::vector<std::string> keywords) {

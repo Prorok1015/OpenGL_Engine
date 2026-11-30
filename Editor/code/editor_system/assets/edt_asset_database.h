@@ -347,6 +347,8 @@ namespace edt
 		const std::vector<asset_orphan>& orphans() const { return m_orphans; }
 		// Grows whenever anything the database holds changed.
 		std::uint64_t revision() const { return m_revision; }
+		// Grows only when the set of paths changed: a file came, went, was renamed or moved. Not for a hash, an ID, a stamp or an undo.
+		std::uint64_t paths_revision() const { return m_paths_revision; }
 		// Grows when what the asset index answers by may have changed: a record with an ID came or went, or its ID,
 		// path, layer or time changed (not a hash). Only a walk or a batch moves it, so set_on_batch hears of each step.
 		std::uint64_t id_revision() const { return m_id_revision; }
@@ -493,6 +495,7 @@ namespace edt
 		bool m_case_insensitive = platform_case_insensitive;
 		std::uint64_t m_scan_number = 0;
 		std::uint64_t m_revision = 0;
+		std::uint64_t m_paths_revision = 0;
 		std::uint64_t m_id_revision = 0;
 		asset_cache_location m_cache;
 		// Shared with a background write, so the lock is held until that write is done.
