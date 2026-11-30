@@ -3,6 +3,7 @@
 #include <snk/editor/edt_registration.h>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,6 +17,7 @@ namespace edt
 	class agents_panel;
 	class editor_context;
 	class editor_layer;
+	class search_offers;
 
 	// What a person sees of agents (#449): the agents window, `agent.settings.open`, the status bar slot, the notice of a project
 	// policy waiting for approval and the last actions an agent made. Nothing in it is a command an agent could call: the buttons
@@ -31,6 +33,10 @@ namespace edt
 			cmd::command_registry& commands;
 			agent_component& agent;
 			bool headless = false;
+			// What agents' search.query found, for the "Suggested by the agent" rows (#1512); null: none. Must outlive the component.
+			search_offers* offers = nullptr;
+			// The person's click on Show: goes to the result (source, id); false: it is gone or could not be shown.
+			std::function<bool(const std::string&, const std::string&)> show_offer{};
 		};
 
 		explicit agent_ui_component(ports from);

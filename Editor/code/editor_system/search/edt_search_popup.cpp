@@ -1,4 +1,5 @@
 #include "edt_search_popup.h"
+#include "edt_search_go_to.h"
 #include "edt_ui_metrics.h"
 
 #include <snk/gui/gui_theme.h>
@@ -22,22 +23,7 @@ namespace
 		return text;
 	}
 
-	bool navigable(const edt::search_hit& hit)
-	{
-		return hit.result.kind != edt::search_kind::notice && (!hit.result.command.empty() || static_cast<bool>(hit.result.reveal));
-	}
-
 	constexpr double k_refresh_seconds = 0.25;
-
-	bool opens_a_window(edt::search_kind kind)
-	{
-		return kind == edt::search_kind::panel || kind == edt::search_kind::setting;
-	}
-
-	const std::string& window_of(const edt::search_hit& hit)
-	{
-		return hit.result.kind == edt::search_kind::panel || hit.result.path.empty() ? hit.result.title : hit.result.path.front();
-	}
 }
 
 edt::search_popup::search_popup(ports from)
@@ -96,7 +82,7 @@ void edt::search_popup::refresh(bool keep_selection)
 			break;
 		}
 	}
-	while (!found && m_selected < m_hits.size() && !navigable(m_hits[m_selected])) ++m_selected;
+	while (!found && m_selected < m_hits.size() && !has_go_to(m_hits[m_selected])) ++m_selected;
 	if (m_selected >= m_hits.size()) m_selected = 0;
 	if (!keep_selection) m_message.clear();
 }
@@ -108,7 +94,7 @@ void edt::search_popup::move_selection(int step)
 	int next = static_cast<int>(m_selected);
 	for (int tries = 0; tries < count; ++tries) {
 		next = (next + step + count) % count;
-		if (navigable(m_hits[static_cast<std::size_t>(next)])) {
+		if (has_go_to(m_hits[static_cast<std::size_t>(next)])) {
 			m_selected = static_cast<std::size_t>(next);
 			m_scroll_to_selected = true;
 			return;
@@ -119,21 +105,18 @@ void edt::search_popup::move_selection(int step)
 bool edt::search_popup::choose(const search_hit& hit)
 {
 	m_message.clear();
-	bool done = false;
-	if (!hit.result.command.empty()) {
-		done = m_ports.run_command && m_ports.run_command(hit.result.command);
-	} else if (hit.result.reveal) {
-		done = hit.result.reveal();
-	}
-	if (!done) {
+	const go_to_ports ports{ .run_command = m_ports.run_command, .focus_window = [this](const std::string& title) { focus_window(title); } };
+	if (!go_to_result(hit, ports)) {
 		m_message = "Could not go to \"" + hit.result.title + "\"";
 		return false;
 	}
-	if (opens_a_window(hit.result.kind)) {
-		m_focus_window = window_of(hit);
-		m_focus_frames = 2;
-	}
 	return true;
+}
+
+void edt::search_popup::focus_window(const std::string& title)
+{
+	m_focus_window = title;
+	m_focus_frames = 2;
 }
 
 void edt::search_popup::draw()
@@ -178,7 +161,7 @@ void edt::search_popup::draw()
 	if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) move_selection(-1);
 	std::optional<std::size_t> picked;
 	if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && m_selected < m_hits.size()
-		&& navigable(m_hits[m_selected])) {
+		&& has_go_to(m_hits[m_selected])) {
 		picked = m_selected;
 	}
 
@@ -197,7 +180,7 @@ void edt::search_popup::draw()
 				ImGui::TextDisabled("%s", result.title.c_str());
 			} else {
 				const bool selected = i == m_selected;
-				const bool can_go = navigable(m_hits[i]);
+				const bool can_go = has_go_to(m_hits[i]);
 				const float row_x = ImGui::GetCursorPosX();
 				if (ImGui::Selectable(result.title.c_str(), selected, can_go ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) picked = i;
 				if (!can_go && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Not navigable yet");
