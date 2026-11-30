@@ -62,7 +62,7 @@ namespace edt
 
 	// What keeps `editor.save` from saving the link `link` into `scene` (EPIC-82 14, #1405), in this order: it is no embedded record of that level
 	// (`invalid_args`), its blocker above (`disabled`), the record is not the one it read (`stale`). nullopt when the save may run.
-	std::optional<save_refusal> instance_save_refusal_of(const scene_document& scene, const document_manager& documents, document_id link);
+	std::optional<save_refusal> instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link);
 
 	// The Problems row (source `desc`) of an `instance` window: one error naming its `__parent` when the window cannot read it, none when it
 	// can; `level` is the file the row leads to (the record lives in the level). Dropping the scope is the publisher's answer to no rows.

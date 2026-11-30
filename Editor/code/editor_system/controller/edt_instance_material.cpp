@@ -296,9 +296,9 @@ std::optional<std::string> edt::instance_write_blocker(const scene_document& sce
 	return std::nullopt;
 }
 
-std::optional<edt::save_refusal> edt::instance_save_refusal_of(const scene_document& scene, const document_manager& documents, document_id link)
+std::optional<edt::save_refusal> edt::instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link)
 {
-	const auto* window = dynamic_cast<const data_document*>(documents.find_open(link));
+	const auto* window = dynamic_cast<const data_document*>(documents.find(link));
 	if (!window || !window->embedded() || documents.link_parent(link) != scene.id()) {
 		return save_refusal{ cmd::codes::invalid_args, "this link is not the material record of the open level: only that is saved with target \"instance\"" };
 	}
