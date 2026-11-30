@@ -46,9 +46,10 @@ void edt::theme_settings_component::install(std::vector<registration>& out)
 			m_panel->focus();
 		}),
 		.expose_as_tool = false, .category = cmd::agent_category::not_for_agents }));
-	out.push_back(m_ports.context.settings_search().add(editor_settings_search_entries([this] {
+	out.push_back(m_ports.context.settings_search().add(editor_settings_search_entries([this](const std::string& label) {
 		m_ports.context.panels().set_open(m_panel->get_id(), true);
 		m_panel->focus();
+		m_panel->reveal_field(label);
 		return true;
 	})));
 }
