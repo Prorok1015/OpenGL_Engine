@@ -125,7 +125,7 @@ BOOST_AUTO_TEST_CASE(TheSelection_SkipsNoticesAndResultsWithNothingToShow_AndWra
 			emit(std::move(asset));
 			emit(std::move(command));
 			emit(std::move(field));
-		} });
+		}, .unavailable = {} });
 	auto off = fixture.index.add_source({ .name = "Off", .revision = [] { return std::uint64_t{ 1 }; },
 		.collect = [](const edt::search_emit&) {}, .unavailable = [] { return std::string("not ready"); } });
 	fixture.popup.set_text("alpha");
@@ -213,7 +213,7 @@ BOOST_AUTO_TEST_CASE(TheKeys_MoveChooseAndCloseThroughDraw)
 			second.reveal = [&] { ++revealed_second; return true; };
 			emit(std::move(first));
 			emit(std::move(second));
-		} });
+		}, .unavailable = {} });
 	const auto frame = [&] { imgui.frame([&] { fixture.popup.draw(); }); };
 	const auto press = [&](ImGuiKey key) {
 		ImGui::GetIO().AddKeyEvent(key, true);
@@ -261,7 +261,7 @@ BOOST_AUTO_TEST_CASE(OpeningAnOpenPopup_KeepsWhatWasTyped)
 	// The text is still in the field: the query ran for it, not for an empty one.
 	std::uint64_t revision = 0;
 	auto source = fixture.index.add_source({ .name = "S", .revision = [&revision] { return revision; },
-		.collect = [](const edt::search_emit& emit) { emit(result_of("k", "keep me", edt::search_kind::asset)); } });
+		.collect = [](const edt::search_emit& emit) { emit(result_of("k", "keep me", edt::search_kind::asset)); }, .unavailable = {} });
 	imgui.frame([&] { fixture.popup.draw(); }, 0.5f);
 	BOOST_TEST(fixture.popup.hits().size() == 1u);
 }
@@ -285,7 +285,7 @@ BOOST_AUTO_TEST_CASE(TheResults_FollowASourceThatChangedWhileThePopupIsOpen_Keep
 			edt::search_result two = result_of("2", "alpha two", edt::search_kind::asset);
 			two.reveal = [] { return true; };
 			emit(std::move(two));
-		} });
+		}, .unavailable = {} });
 	const auto frame = [&](float delta = 1.f / 60.f) { imgui.frame([&] { fixture.popup.draw(); }, delta); };
 	fixture.popup.open();
 	for (int i = 0; i < 3; ++i) frame();
