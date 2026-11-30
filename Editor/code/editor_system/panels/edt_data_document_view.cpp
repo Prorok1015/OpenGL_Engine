@@ -57,6 +57,8 @@ edt::toolbar_inputs edt::data_document_toolbar_inputs(const data_document_status
 		out.source_write_blocker = std::move(write_blocker);
 	} else if (!status.can_save) {
 		out.source_write_blocker = "the document is not open";
+	} else if (status.record_changed && status.dirty) {
+		out.source_write_blocker = "the level changed this value since it was read: reload the window first";
 	}
 	return out;
 }

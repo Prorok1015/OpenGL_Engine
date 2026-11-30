@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "edt_data_document.h"
 #include "edt_desc_file_commands.h"
+#include "edt_inspector_panel.h"
 #include "edt_instance_material.h"
 #include "edt_node_patch.h"
 #include "edt_override_edit.h"
@@ -508,6 +509,65 @@ BOOST_AUTO_TEST_CASE(TheWindow_KnowsTheLevelChangedItsRecord_UntilItIsReadAgain)
 	BOOST_REQUIRE(document->reload().opened);
 	BOOST_TEST(!document->embedded_stale());
 	BOOST_TEST(!edt::status_of(*document).record_changed);
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowIsStale_WhenTheNodeIsGone_AndAFailedReloadKeepsItsEditsAndItsStaleness)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	scene.world_descs[0].get_root().children.pop_back();
+
+	BOOST_TEST(document->embedded_stale());
+	BOOST_TEST(!document->reload().opened);
+	BOOST_TEST(document->embedded_stale());
+	BOOST_TEST(document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowIsNotStale_WhenTheLevelChangesElsewhere_OrWithoutAStaleCheck)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	prefab_node other;
+	other.name = "Other";
+	other.node_id = 0x600;
+	scene.world_descs[0].get_root().children.push_back(other);
+	scene.commit("Add node");
+	BOOST_TEST(!document->embedded_stale());
+
+	edt::instance_material_value plain = edt::instance_material_of(scene, services, site());
+	plain.value.stale = {};
+	auto unchecked = window(std::move(plain));
+	scene.world_descs[0].get_root().children.erase(scene.world_descs[0].get_root().children.begin());
+	BOOST_TEST(!unchecked->embedded_stale());
+}
+
+BOOST_AUTO_TEST_CASE(InstancePathOf_GivesTheIdsFromTheWorldRoot_AndNothingForAnIdOutsideTheActiveWorld)
+{
+	prefab_node group;
+	group.name = "Group";
+	group.node_id = 0x700;
+	prefab_node nested;
+	nested.name = "Nested";
+	nested.node_id = 0x701;
+	group.children.push_back(nested);
+	scene.world_descs[0].get_root().children.push_back(group);
+
+	BOOST_TEST((edt::instance_path_of(scene, INST_ID) == std::vector<std::uint64_t>{ INST_ID }));
+	BOOST_TEST((edt::instance_path_of(scene, 0x701) == std::vector<std::uint64_t>{ 0x700, 0x701 }));
+	BOOST_TEST(edt::instance_path_of(scene, MESH_ID).empty());
+	BOOST_TEST(edt::instance_path_of(scene, 0x9999).empty());
+
+	edt::scene_document no_world;
+	BOOST_TEST(edt::instance_path_of(no_world, INST_ID).empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnInstanceThatMayBeEdited)
+{
+	BOOST_TEST(edt::offers_open_material("mesh_node_desc", true, true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("skinning_desc", true, true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", false, true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, false, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, true, "/geometry"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

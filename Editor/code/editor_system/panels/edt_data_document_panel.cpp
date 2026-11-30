@@ -88,7 +88,7 @@ void edt::data_document_panel::on_render()
 			: "The level changed this value since it was read.");
 		if (m_on_reload) {
 			ImGui::SameLine();
-			if (ImGui::SmallButton("Reload")) m_on_reload();
+			if (ImGui::SmallButton("Reload##record")) m_on_reload();
 		}
 	}
 	if (status.migrated) {
@@ -103,7 +103,7 @@ void edt::data_document_panel::on_render()
 		ImGui::TextColored(colors().warning, "The file changed on disk since it was opened.");
 		if (m_on_reload && m_on_overwrite) {
 			ImGui::SameLine();
-			if (ImGui::SmallButton("Reload")) m_on_reload();
+			if (ImGui::SmallButton("Reload##record")) m_on_reload();
 			ImGui::SameLine();
 			if (ImGui::SmallButton("Overwrite")) m_on_overwrite();
 			ImGui::SameLine();

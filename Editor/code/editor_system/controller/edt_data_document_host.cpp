@@ -471,8 +471,11 @@ void edt::data_document_host::request_reload(document_id id)
 		reload_now(id);
 		return;
 	}
-	m_context.dialogs().choose("Reload from disk",
-		std::format("Drop your unsaved changes to '{}' and read the file again?", found->second.data->title()),
+	const bool embedded = found->second.data->embedded();
+	m_context.dialogs().choose(embedded ? "Reload from the level" : "Reload from disk",
+		embedded
+			? std::format("Drop your unsaved changes to '{}' and read the value from the level again?", found->second.data->title())
+			: std::format("Drop your unsaved changes to '{}' and read the file again?", found->second.data->title()),
 		{ "Reload (drop my changes)", "Cancel" },
 		[this, id, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> choice) {
 			if (alive.lock() && choice && *choice == 0) reload_now(id);
