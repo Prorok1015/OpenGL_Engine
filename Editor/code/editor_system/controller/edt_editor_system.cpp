@@ -31,6 +31,7 @@
 #include "edt_prefab_document.h"
 #include "edt_prefab_editor_component.h"
 #include "edt_prefab_file_edit.h"
+#include "edt_agent_camera_commands.h"
 #include "edt_editor_camera.h"
 #include <snk/common/mem_allocator.h>
 #include <snk/editor/edt_document_manager.h>
@@ -483,6 +484,23 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		*m_panels->hierarchy(), *m_panels->inspector(),
 		[this](ecs::entity ent) { m_panels->viewport()->set_selected_entity(ent); });
 	m_panels->viewport()->set_selected_resolver([this] { return m_context->selection().entity(); });
+	register_agent_camera_commands(m_context->actions().commands(), agent_camera_ports{ .camera = m_agent_camera, .documents = m_context->documents(),
+		.commands = m_context->actions().commands(),
+		.registry_of = [this](const std::string& world) -> entt::registry* {
+			scn::context_set* set = view_set(m_services);
+			scn::world_context* found = set ? set->find(world) : nullptr;
+			return found ? &found->state() : nullptr;
+		},
+		.select = [this](const std::string& world, const std::vector<std::uint64_t>& path, const std::vector<std::uint64_t>& target) {
+			const std::string* active = m_state.active_world_name();
+			return active != nullptr && *active == world && m_panels->hierarchy()->select_path(path, target);
+		},
+		.log_filter = agent_filter,
+		.select_lock = [this] {
+			if (m_play && m_play->active()) return std::string{ "Play is running: stop it to change the selection" };
+			if (m_context->dialogs().pending() > 0) return std::string{ "a question of the editor waits for the person" };
+			return std::string{};
+		} }, m_registrations);
 	m_registrations.push_back(edt::add_schema_field_search_source(m_context->search(), [this] { return m_services.descs(); }));
 	m_registrations.push_back(edt::add_scene_search_source(m_context->search(), scene_search_ports{
 		.generation = [this] { return m_state.generation(); },
