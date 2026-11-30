@@ -19,14 +19,15 @@ namespace edt
 			std::string session;
 			std::string source;
 			std::string id;
+			// As the person reads them (one line, capped): what Show compares with the result as it is by then.
 			std::string title;
 			std::string path;
 		};
 
 		// Replaces the offers of `session` with these (at most k_max, the ones that have something to go to).
 		void set(const std::string& session, const std::vector<offer>& offers);
-		// Drops the offers of every session that is not in `live`.
-		void keep_sessions(const std::vector<std::string>& live);
+		// Drops the offers of a session that ended.
+		void drop_session(const std::string& session);
 		const std::vector<offer>& all() const { return m_offers; }
 
 	private:

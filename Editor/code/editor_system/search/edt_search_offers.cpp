@@ -9,9 +9,7 @@ void edt::search_offers::set(const std::string& session, const std::vector<offer
 	m_offers.insert(m_offers.end(), offers.begin(), offers.begin() + static_cast<std::ptrdiff_t>(count));
 }
 
-void edt::search_offers::keep_sessions(const std::vector<std::string>& live)
+void edt::search_offers::drop_session(const std::string& session)
 {
-	std::erase_if(m_offers, [&live](const offer& each) {
-		return std::find(live.begin(), live.end(), each.session) == live.end();
-	});
+	std::erase_if(m_offers, [&session](const offer& each) { return each.session == session; });
 }

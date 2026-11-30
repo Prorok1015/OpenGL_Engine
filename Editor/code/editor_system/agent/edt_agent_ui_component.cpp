@@ -1,5 +1,5 @@
 #include "edt_agent_ui_component.h"
-#include "../search/edt_search_offers.h"
+#include "../search/edt_search_text.h"
 #include "edt_agent_access.h"
 #include "edt_agent_component.h"
 #include "edt_agent_policy_model.h"
@@ -132,10 +132,6 @@ void edt::agent_ui_component::draw_status()
 			ImGui::TextUnformatted(line.c_str());
 		}
 		if (m_ports.offers) {
-			std::vector<std::string> live;
-			for (const agent_session_info& session : sessions) live.push_back(session.id);
-			if (!m_ports.agent.server()->stdio_session().empty()) live.push_back(m_ports.agent.server()->stdio_session());
-			m_ports.offers->keep_sessions(live);
 			if (!m_ports.offers->all().empty()) {
 				ImGui::Separator();
 				ImGui::TextColored(colors.text_secondary, "Suggested by the agent");
@@ -145,11 +141,12 @@ void edt::agent_ui_component::draw_status()
 				ImGui::PushID(row++);
 				ImGui::TextUnformatted(offer.title.c_str());
 				ImGui::SameLine();
-				ImGui::TextColored(colors.text_secondary, "%s", offer.path.c_str());
+				ImGui::TextColored(colors.text_secondary, "%s  (agent %s)", offer.path.c_str(), one_line(offer.session, 12).c_str());
 				ImGui::SameLine();
-				if (ImGui::SmallButton("Show") && m_ports.show_offer) m_ports.show_offer(offer.source, offer.id);
+				if (ImGui::SmallButton("Show") && m_ports.show_offer) m_offer_message = m_ports.show_offer(offer);
 				ImGui::PopID();
 			}
+			if (!m_offer_message.empty()) ImGui::TextColored(colors.warning, "%s", m_offer_message.c_str());
 		}
 		ImGui::Separator();
 		for (const agent_session_info& session : sessions) {

@@ -281,11 +281,12 @@ namespace edt {
 		// Play stopped: the level controller looks at a level file flagged meanwhile (#1188).
 		connection m_play_stopped;
 		// Panels and menus in the editor_context registries; removed first, before the panels they point at.
-		bool show_search_offer(const std::string& source, const std::string& id);
+		std::string show_search_offer(const search_offers::offer& offer);
 		std::vector<registration> m_registrations;
 
 		// What the agents' search.query found, offered to the person as Show rows (#1512); read by m_agent_ui, so it is declared before it.
 		search_offers m_search_offers;
+		connection m_search_offers_closed;
 		// What an agent can reach (the MCP server, the policy, the log filter, editor.quit). Declared before the agents window
 		// (m_agent_ui) below, which reads its access: that goes first, then this one (shutdown() already ran at the top of ~editor_system).
 		std::unique_ptr<agent_component> m_agent;
