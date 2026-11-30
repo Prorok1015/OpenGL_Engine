@@ -620,8 +620,12 @@ void edt::data_document_host::close(document_id id)
 {
 	m_save_questions.erase(id);
 	m_discarding.erase(id);
+	const auto found = m_windows.find(id);
+	const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 	m_windows.erase(id);
 	m_context.documents().close(id);
+	// The window is gone before the manager says so: the documents below it read its file again here.
+	if (!source.view().empty()) refresh_children_of({ source });
 }
 
 std::vector<edt::document_id> edt::data_document_host::dirty() const
