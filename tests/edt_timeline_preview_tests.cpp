@@ -282,6 +282,44 @@ BOOST_AUTO_TEST_CASE(ANodeWithoutAPlayer_OrNoNode_IsRefused)
 	BOOST_TEST(!no_world.ok);
 }
 
+// `time` (PR 5 of #1472): the preview holds the pose of that moment, paused, frame after frame; a later plain start plays
+// from the beginning again.
+BOOST_AUTO_TEST_CASE(PreviewOnAtATime_HoldsThePoseOfThatMoment)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(k_card) + R"("]},"on":true,"time":0.5})";
+	const cmd::result on = commands.invoke("timeline.preview", json::parse(args), cmd::origin::agent("s1"));
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	for (int i = 0; i < 4; ++i) {
+		frame();
+		const auto& player = world().get<scn::timeline_player>(card);
+		BOOST_TEST(player.preview);
+		BOOST_TEST(player.paused);
+		BOOST_TEST(player.time == 0.5);
+		BOOST_REQUIRE(world().all_of<scn::animated_trs>(card));
+		BOOST_TEST(world().get<scn::animated_trs>(card).position.x == 2.0f, boost::test_tools::tolerance(1e-5f));
+	}
+	BOOST_TEST(end_finished() == 0u);
+
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	const auto& player = world().get<scn::timeline_player>(card);
+	BOOST_TEST(!player.paused);
+	BOOST_TEST(player.time == 0.0);
+}
+
+BOOST_AUTO_TEST_CASE(ATime_WithoutOnOrNotASecondCount_IsRefused)
+{
+	open_level();
+	const std::string ref = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(k_card) + R"("]},)";
+	for (const char* rest : { R"("on":false,"time":0.5})", R"("on":true,"time":-1})", R"("on":true,"time":"half"})" }) {
+		const cmd::result refused = commands.invoke("timeline.preview", json::parse(ref + rest), cmd::origin::agent("s1"));
+		BOOST_TEST(!refused.ok, rest);
+		BOOST_TEST((refused.code == cmd::codes::invalid_args), rest);
+	}
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+}
+
 // #1479: a once clip previewed to its end (its player stops in the live world) changes nothing of the level file.
 BOOST_AUTO_TEST_CASE(APreviewPlayedToItsEnd_SavesTheSameBytes_WithNoPreviewField)
 {

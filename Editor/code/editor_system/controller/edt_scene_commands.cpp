@@ -1222,6 +1222,14 @@ namespace {
 			return failure(cmd::codes::not_found, "the node has no timeline player in the live world (add a timeline_player_desc component)");
 		}
 		const bool on = args.at("on").as_bool();
+		std::optional<double> at_time;
+		if (const json::value* time = args.if_contains("time")) {
+			const double value = time->to_number<double>();
+			if (!on || !std::isfinite(value) || value < 0.0) {
+				return failure(cmd::codes::invalid_args, "`time` goes with on: true and is a finite number of seconds, 0 or more");
+			}
+			at_time = value;
+		}
 		if (on && !found.runs_timeline) {
 			return failure(cmd::codes::failed, std::format("world '{}' does not run scn::timeline: add it (and scn::timeline_trs) to the "
 				"world's systems, nothing would play", at.world_name));
@@ -1236,6 +1244,11 @@ namespace {
 				player.runtime.reset();
 			}
 		});
+		if (at_time) {
+			// A scrub: the paused player writes the pose of that time once and holds it, without events.
+			scn::pause_timeline(*found.registry, found.entity);
+			scn::seek_timeline(*found.registry, found.entity, *at_time);
+		}
 		return cmd::result::success(json::object{ { "preview", on } });
 	}
 
@@ -1315,9 +1328,11 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 		args_with(R"("ref":@REF@,"key":{"type":"string","minLength":1},"patch":{"type":"object"})", R"("ref","key","patch")"),
 		generation_result, &component_set);
 	add("timeline.preview", "Turn the editor's preview of the timeline player of a node on or off (Edit only, refused in Play and in a "
-			"world without scn::timeline). On plays the clip from its start in the editor; off, or the end of a once clip, puts back every "
-			"value it wrote. Nothing of it is saved or recorded for undo, and any edit of the level ends it",
-		R"({"type":"object","properties":{"ref":@REF@,"on":{"type":"boolean","description":"true starts the preview, false ends it"}},"required":["ref","on"],"additionalProperties":false})",
+			"world without scn::timeline). On plays the clip from its start in the editor, or with `time` holds the pose of that moment "
+			"(paused); off, or the end of a once clip, puts back every value it wrote. Nothing of it is saved or recorded for undo, and "
+			"any edit of the level ends it",
+		R"({"type":"object","properties":{"ref":@REF@,"on":{"type":"boolean","description":"true starts the preview, false ends it"},)"
+		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused"}},"required":["ref","on"],"additionalProperties":false})",
 		R"({"type":"object","properties":{"preview":{"type":"boolean","description":"the player's preview now"}},"required":["preview"]})",
 		&timeline_preview);
 	add("transform.set", "Set position, rotation (Euler degrees) and/or scale of a node; inside a prefab instance as override records",
