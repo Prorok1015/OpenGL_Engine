@@ -38,8 +38,9 @@ namespace edt
 	};
 
 	// The document that holds the records of an instance node: the level (a world of it) or a prefab document (its working copy). The save of a
-	// value and the checks around it know nothing else of where the record lives. The functions hold references to the document: it must outlive
-	// every value made over it (a host closes the windows of a document before the document).
+	// value and the checks around it know nothing else of where the record lives. The level's functions hold a reference to the scene (it outlives
+	// every window); a prefab's owner made by `prefab_owner(documents, id)` finds its document by id at every call, so a window whose prefab was
+	// closed (a dirty one stays as an orphan) reads "no node, locked" instead of a freed working copy.
 	struct instance_material_owner
 	{
 		// The instance node of `site`, or null when it is not there. Reads work while Play runs.
@@ -54,6 +55,9 @@ namespace edt
 		std::string name;
 	};
 	instance_material_owner level_owner(scene_document& scene);
+	// The prefab document `id` of `documents`, looked up at every call: closed meanwhile, its node is gone, it is locked and a write is refused.
+	instance_material_owner prefab_owner(document_manager& documents, document_id id);
+	// Over a document the caller keeps alive for as long as the owner is used (a test, a call that ends in the same frame). Never stored in a window.
 	instance_material_owner prefab_owner(prefab_document& prefab);
 
 	// `world:<name>/node:<instance ids>[/<target ids>]/<component>/material`, ids in hex joined by `.`, a `/` or `%` of a name written as `%2F`
@@ -76,6 +80,10 @@ namespace edt
 	// A `parent_closed` orphan and any other document are left alone.
 	void follow_instance_material(document_manager& documents, scene_document& scene,
 		const instance_material_site& site, document_id link);
+	// The same for the records of any owner: `parent` is the document the link was opened under (the level or a prefab document); an orphan
+	// whose node is back returns to it.
+	void follow_instance_material(document_manager& documents, const instance_material_owner& owner, const instance_material_site& site,
+		document_id link, document_id parent);
 
 	struct instance_material_value
 	{

@@ -199,10 +199,16 @@ namespace {
 void edt::follow_instance_material(document_manager& documents, scene_document& scene,
 	const instance_material_site& site, document_id link)
 {
-	const bool present = instance_node(scene, site) != nullptr;
+	follow_instance_material(documents, level_owner(scene), site, link, scene.id());
+}
+
+void edt::follow_instance_material(document_manager& documents, const instance_material_owner& owner, const instance_material_site& site,
+	document_id link, document_id parent)
+{
+	const bool present = owner.node(site) != nullptr;
 	const link_kind kind = documents.link_kind_of(link);
 	if (kind == link_kind::orphan) {
-		if (!present || !documents.return_orphan(link, scene.id())) return;
+		if (!present || !documents.return_orphan(link, parent)) return;
 	} else if (kind != link_kind::instance) {
 		return;
 	}
@@ -271,40 +277,71 @@ edt::instance_material_owner edt::level_owner(scene_document& scene)
 	return owner;
 }
 
+namespace {
+
+	// A prefab owner over whatever finds the document now: null = closed.
+	edt::instance_material_owner prefab_owner_over(std::function<edt::prefab_document*()> find, std::string name)
+	{
+		edt::instance_material_owner owner;
+		owner.name = std::move(name);
+		owner.node = [find](const edt::instance_material_site& site) -> const prefab_node* {
+			const edt::prefab_document* prefab = find();
+			const scn::prefab_desc* working = prefab ? prefab->working() : nullptr;
+			return working ? walk(&working->get_root(), site.instance) : nullptr;
+		};
+		owner.locked = [find] {
+			const edt::prefab_document* prefab = find();
+			return !prefab || prefab->edits_locked();
+		};
+		owner.write = [find](const edt::instance_material_site& site, std::string_view label, const std::function<void(prefab_node&)>& change) {
+			edt::prefab_document* prefab = find();
+			if (!prefab) {
+				return std::string{ "the prefab is closed" };
+			}
+			if (prefab->edits_locked()) {
+				return std::string{ k_play_text };
+			}
+			bool found = false;
+			const bool done = prefab->edit([&](scn::prefab_desc& working) {
+				prefab_node* node = walk(&working.get_root(), site.instance);
+				if (!node) {
+					return false;
+				}
+				found = true;
+				change(*node);
+				return true;
+			}, std::string(label));
+			if (done) {
+				return std::string{};
+			}
+			return found ? std::string{ "the prefab did not take the edit (the working copy ended as it began)" }
+				: std::format("the instance node is gone from the prefab '{}'", prefab->source_tag().view());
+		};
+		owner.roots = [find] {
+			std::vector<const prefab_node*> roots;
+			const edt::prefab_document* prefab = find();
+			if (const scn::prefab_desc* working = prefab ? prefab->working() : nullptr) {
+				roots.push_back(&working->get_root());
+			}
+			return roots;
+		};
+		return owner;
+	}
+
+}
+
+edt::instance_material_owner edt::prefab_owner(document_manager& documents, document_id id)
+{
+	std::string name = "the prefab";
+	if (const auto* prefab = dynamic_cast<const prefab_document*>(documents.find(id))) {
+		name = std::format("the prefab '{}'", prefab->source_tag().view());
+	}
+	return prefab_owner_over([&documents, id] { return dynamic_cast<prefab_document*>(documents.find(id)); }, std::move(name));
+}
+
 edt::instance_material_owner edt::prefab_owner(prefab_document& prefab)
 {
-	instance_material_owner owner;
-	owner.name = std::format("the prefab '{}'", prefab.source_tag().view());
-	owner.node = [&prefab](const instance_material_site& site) -> const prefab_node* {
-		const scn::prefab_desc* working = prefab.working();
-		return working ? walk(&working->get_root(), site.instance) : nullptr;
-	};
-	owner.locked = [&prefab] { return prefab.edits_locked(); };
-	owner.write = [&prefab](const instance_material_site& site, std::string_view label, const std::function<void(prefab_node&)>& change) {
-		bool found = false;
-		const bool done = prefab.edit([&](scn::prefab_desc& working) {
-			prefab_node* node = walk(&working.get_root(), site.instance);
-			if (!node) {
-				return false;
-			}
-			found = true;
-			change(*node);
-			return true;
-		}, std::string(label));
-		if (done) {
-			return std::string{};
-		}
-		return found ? std::string{ "the prefab has the same working copy as before" }
-			: std::format("the instance node is gone from the prefab '{}'", prefab.source_tag().view());
-	};
-	owner.roots = [&prefab] {
-		std::vector<const prefab_node*> roots;
-		if (const scn::prefab_desc* working = prefab.working()) {
-			roots.push_back(&working->get_root());
-		}
-		return roots;
-	};
-	return owner;
+	return prefab_owner_over([&prefab] { return &prefab; }, std::format("the prefab '{}'", prefab.source_tag().view()));
 }
 
 std::string edt::instance_material_anchor(const instance_material_site& site)
@@ -579,6 +616,9 @@ std::optional<std::string> edt::instance_write_blocker(bool locked, const data_d
 std::optional<edt::save_refusal> edt::instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link)
 {
 	const auto* window = dynamic_cast<const data_document*>(documents.find(link));
+	if (window && window->embedded() && dynamic_cast<const prefab_document*>(documents.find(documents.link_parent(link)))) {
+		return save_refusal{ cmd::codes::invalid_args, "agents do not edit the material of an instance inside a prefab yet (#1588): only a record of the open level is saved with target \"instance\"" };
+	}
 	if (!window || !window->embedded() || documents.link_parent(link) != scene.id()) {
 		return save_refusal{ cmd::codes::invalid_args, "this link is not the material record of the open level: only that is saved with target \"instance\"" };
 	}
