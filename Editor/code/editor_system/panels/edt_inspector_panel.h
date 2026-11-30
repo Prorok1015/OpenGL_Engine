@@ -81,7 +81,8 @@ namespace edt
 		// Schema UI over the component's own overrides: draws parent data + overrides, writes only the changed pointers back.
 		bool render_schema_component(const std::string& key, scn::prefab_desc::prefab_comp_node& comp, const desc::type_schema& schema);
 		// Schema UI over a full effective component of an instance node; the edit lands in `scratch.overrides`.
-		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema);
+		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
+			const std::string& key);
 
 		// The text of the map rows (new keys, refused renames) of the node shown; cleared with the selection.
 		schema_ui::map_edit_state      m_map_state;
@@ -102,6 +103,8 @@ namespace edt
 		std::function<bool()>          m_edits_locked;
 		instance_overrides_hooks m_instance_hooks;
 		instance_overrides_state m_instance_ui;
+		// Why the last "Edit..." of a material did not open anything; shown under the field.
+		std::string m_open_material_error;
 
 		// Cached serialized parent_desc data — built once on selection change for read-only display
 		std::unordered_map<std::string, boost::json::object> m_parent_cache;

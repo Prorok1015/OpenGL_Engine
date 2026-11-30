@@ -182,6 +182,32 @@ namespace {
 
 }
 
+namespace {
+
+	bool path_to(const prefab_node& node, std::uint64_t id, std::vector<std::uint64_t>& path)
+	{
+		for (const prefab_node& child : node.children) {
+			path.push_back(child.node_id);
+			if (child.node_id == id || path_to(child, id, path)) {
+				return true;
+			}
+			path.pop_back();
+		}
+		return false;
+	}
+
+}
+
+std::vector<std::uint64_t> edt::instance_path_of(const scene_document& scene, std::uint64_t id)
+{
+	std::vector<std::uint64_t> path;
+	const scn::world_desc* world = scene.active_world_desc();
+	if (!world || !path_to(world->get_root(), id, path)) {
+		path.clear();
+	}
+	return path;
+}
+
 std::string edt::instance_material_anchor(const instance_material_site& site)
 {
 	std::string anchor = "world:" + escaped(site.world) + "/node:" + hex_path(site.instance);
