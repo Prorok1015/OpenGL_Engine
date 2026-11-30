@@ -89,17 +89,17 @@ struct nested_fixture
 		if (with_asset_saves) {
 			ports.save_to_asset_blocker = [this](edt::document_id) { return asset_blocker; };
 			ports.save_as_new_blocker = [this](edt::document_id) { return new_blocker; };
-			ports.save_to_asset = [this](edt::document_id) -> std::optional<std::string> {
-				if (!asset_error.empty()) return asset_error;
+			ports.save_to_asset = [this](edt::document_id) -> edt::save_outcome {
+				if (!asset_error.empty()) return { asset_error, asset_file_written, asset_node_changed };
 				++asset_saves;
-				return std::nullopt;
+				return { {}, true, true };
 			};
-			ports.save_as_new = [this](edt::document_id, const std::string& folder, const std::string& name, res::tag& created) -> std::optional<std::string> {
+			ports.save_as_new = [this](edt::document_id, const std::string& folder, const std::string& name, res::tag& created) -> edt::save_outcome {
 				if (new_partial) created = res::tag::make((folder.empty() ? std::string{} : folder + "/") + name + ".mat.desc");
-				if (!new_error.empty()) return new_error;
+				if (!new_error.empty()) return { new_error, new_partial, false };
 				++new_saves;
 				created = res::tag::make((folder.empty() ? std::string{} : folder + "/") + name + ".mat.desc");
-				return std::nullopt;
+				return { {}, true, true };
 			};
 			ports.new_name_problem = [this](const std::string&, const std::string&) { return name_problem; };
 			ports.new_file_of = [](const std::string& folder, const std::string& name) { return (folder.empty() ? std::string{} : folder + "/") + name + ".mat.desc"; };
@@ -137,6 +137,8 @@ struct nested_fixture
 	std::string asset_error;
 	std::string new_error;
 	bool new_partial = false;
+	bool asset_file_written = false;
+	bool asset_node_changed = false;
 	std::string name_problem;
 	int asset_saves = 0;
 	int new_saves = 0;
@@ -581,15 +583,54 @@ BOOST_AUTO_TEST_CASE(APartialSave_AnswersWhatWasDone_NotABareFailure)
 	BOOST_TEST(as_new.code == cmd::codes::failed);
 	BOOST_REQUIRE(as_new.value.is_object());
 	BOOST_TEST(as_new.value.at("partial").as_bool());
+	BOOST_TEST(!as_new.value.at("saved").as_bool());
 	BOOST_TEST(as_new.value.at("created").as_string() == "res://materials/face2.mat.desc");
 
-	asset_error = std::string(edt::k_window_not_reread) + ": the record is gone";
+	asset_error = "res://materials/face.mat.desc was written, but the node was not changed: Play runs";
+	asset_file_written = true;
+	const cmd::result to_asset = call("editor.save_to_asset", asset_args(link));
+	BOOST_TEST(to_asset.code == cmd::codes::failed);
+	BOOST_REQUIRE(to_asset.value.is_object());
+	BOOST_TEST(to_asset.value.at("partial").as_bool());
+	BOOST_TEST(!to_asset.value.at("saved").as_bool());
+	BOOST_TEST(to_asset.value.at("asset").as_string() == "res://materials/face.mat.desc");
+}
+
+// The save went through and only the window could not read the record again: the node is changed, so `saved` is true.
+BOOST_AUTO_TEST_CASE(AWindowThatCouldNotReadAgain_IsPartialButSaved)
+{
+	const edt::document_id link = dirty_link();
+	asset_error = "saved, but the window could not read the record again: the record is gone";
+	asset_file_written = true;
+	asset_node_changed = true;
 	const cmd::result to_asset = call("editor.save_to_asset", asset_args(link));
 	BOOST_TEST(to_asset.code == cmd::codes::failed);
 	BOOST_REQUIRE(to_asset.value.is_object());
 	BOOST_TEST(to_asset.value.at("partial").as_bool());
 	BOOST_TEST(to_asset.value.at("saved").as_bool());
-	BOOST_TEST(to_asset.value.at("asset").as_string() == "res://materials/face.mat.desc");
+}
+
+BOOST_AUTO_TEST_CASE(AFailureBeforeAnyFile_IsABareFailure)
+{
+	const edt::document_id link = dirty_link();
+	asset_error = "the file cannot be opened";
+	const cmd::result to_asset = call("editor.save_to_asset", asset_args(link));
+	BOOST_TEST(to_asset.code == cmd::codes::failed);
+	BOOST_TEST(!to_asset.value.is_object() || !to_asset.value.as_object().contains("partial"));
+}
+
+// The number of users is part of what the person was shown: a count that changed since is another question.
+BOOST_AUTO_TEST_CASE(TheUsersCount_IsPartOfWhatWasShown)
+{
+	const edt::document_id link = dirty_link();
+	const cmd::command_desc* to_asset = registry.find("editor.save_to_asset");
+	users = 2;
+	BOOST_REQUIRE(to_asset->describe(agent_call(asset_args(link))).has_value());
+	users = 9;
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(link))).code == cmd::codes::stale);
+	users.reset();
+	BOOST_REQUIRE(to_asset->describe(agent_call(asset_args(link), "t2")).has_value());
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(link), "t2")).ok);
 }
 
 BOOST_AUTO_TEST_CASE(WithoutThePortsOfTheSaves_TheyAreNotOpenable)

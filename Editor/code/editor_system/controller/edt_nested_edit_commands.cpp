@@ -61,12 +61,7 @@ namespace {
 
 	std::string shown(const edt::nested_edit_ports& ports, std::string_view text, const cmd::call& call)
 	{
-		return edt::agent_shown_text(ports.log_filter, text, call.from);
-	}
-
-	std::string shown_text(const edt::nested_edit_ports& ports, std::string_view text, const cmd::call& call)
-	{
-		return shown(ports, text, call);
+		return edt::agent_shown(ports.log_filter, text, call.from);
 	}
 
 	cmd::result refused(const edt::nested_edit_ports& ports, const cmd::call& call, std::string code, std::string_view message)
@@ -350,12 +345,22 @@ namespace {
 			std::chrono::steady_clock::time_point at;
 		};
 
-		static constexpr std::size_t k_max_items = 32;
+		// As many as the registry has tickets, so an approved call never loses its record to newer questions.
+		static constexpr std::size_t k_max_items = 128;
 
 		static std::string key_of(const cmd::origin& from) { return std::format("{}|{}", static_cast<int>(from.kind), from.session); }
 
 		std::vector<item> m_items;
 	};
+
+	std::string users_text(const edt::nested_edit_ports& ports, const std::optional<res::tag>& asset)
+	{
+		if (!asset || !ports.asset_users) {
+			return "users: unknown";
+		}
+		const std::optional<std::size_t> users = ports.asset_users(*asset);
+		return users ? "users: " + std::to_string(*users) : std::string{ "users: unknown" };
+	}
 
 	// A folder below res://, '/' separated, empty = the root: no absolute path, drive, "." or ".." and no empty segment.
 	bool folder_below_res(std::string_view folder)
@@ -457,8 +462,8 @@ namespace {
 		if (!as_new && ports.instance_fields) {
 			plan.fields = ports.instance_fields(id);
 		}
-		plan.fingerprint = std::format("{}|{}|{}|{}|{}|{}", as_new ? "new" : "asset", id, plan.asset ? plan.asset->string() : std::string{},
-			document->generation(), plan.new_file, [&] {
+		plan.fingerprint = std::format("{}|{}|{}|{}|{}|{}|{}", as_new ? "new" : "asset", id, plan.asset ? plan.asset->string() : std::string{},
+			document->generation(), plan.new_file, as_new ? std::string{} : users_text(ports, plan.asset), [&] {
 				std::string joined;
 				for (const std::string& field : plan.fields) joined += field + ",";
 				return joined;
@@ -466,25 +471,16 @@ namespace {
 		return plan;
 	}
 
-	std::string users_text(const edt::nested_edit_ports& ports, const std::optional<res::tag>& asset)
-	{
-		if (!asset || !ports.asset_users) {
-			return "users: unknown";
-		}
-		const std::optional<std::size_t> users = ports.asset_users(*asset);
-		return users ? "users: " + std::to_string(*users) : std::string{ "users: unknown" };
-	}
-
 	// The refusal of a call the person was not asked about, or that is not what they were asked: the registry hands the ticket on only with
 	// what describe said, and a throw of describe refuses the call, so nobody answers a question that cannot be carried out.
-	cmd::result run_checked(const edt::nested_edit_ports& ports, shown_saves& shown, const cmd::call& call, const save_plan& plan,
+	cmd::result run_checked(const edt::nested_edit_ports& ports, shown_saves& asked_store, const cmd::call& call, const save_plan& plan,
 		const std::function<cmd::result()>& run)
 	{
 		if (!plan.refusal.empty()) {
 			return refused(ports, call, plan.code, plan.refusal);
 		}
 		if (call.from.kind == cmd::origin_kind::agent) {
-			const std::optional<std::string> asked = shown.take(call.from, call.confirmation);
+			const std::optional<std::string> asked = asked_store.take(call.from, call.confirmation);
 			if (!asked) {
 				return refused(ports, call, cmd::codes::denied, "the save was not shown to a person; ask again");
 			}
@@ -495,11 +491,6 @@ namespace {
 		return run();
 	}
 
-	bool is_partial_asset_failure(std::string_view why)
-	{
-		return why.starts_with(edt::k_window_not_reread);
-	}
-
 	cmd::result partial_result(const edt::nested_edit_ports& ports, const cmd::call& call, const std::string& why, json::object value)
 	{
 		cmd::result out = refused(ports, call, cmd::codes::failed, why);
@@ -508,53 +499,53 @@ namespace {
 		return out;
 	}
 
-	cmd::result save_to_asset_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& shown, const cmd::call& call)
+	cmd::result save_to_asset_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& asked_store, const cmd::call& call)
 	{
 		const edt::nested_edit_ports& ports = *shared;
 		const save_plan plan = plan_save(ports, call, false);
-		return run_checked(ports, *shown, call, plan, [&]() -> cmd::result {
+		return run_checked(ports, *asked_store, call, plan, [&]() -> cmd::result {
 			edt::document& document = *plan.document;
 			auto* level = dynamic_cast<edt::scene_document*>(&ports.documents.scene());
 			std::optional<edt::edit_origin_scope> origin;
 			if (level) origin.emplace(*level, call.from);
-			if (const std::optional<std::string> why = ports.save_to_asset(document.id())) {
-				if (is_partial_asset_failure(*why)) {
-					return partial_result(ports, call, *why, json::object{ { "saved", true }, { "asset", shown_text(ports, plan.asset->string(), call) } });
+			if (const edt::save_outcome done = ports.save_to_asset(document.id()); !done.why.empty()) {
+				if (done.file_written) {
+					return partial_result(ports, call, done.why, json::object{ { "saved", done.node_changed }, { "asset", shown(ports, plan.asset->string(), call) } });
 				}
-				return refused(ports, call, cmd::codes::failed, *why);
+				return refused(ports, call, cmd::codes::failed, done.why);
 			}
 			json::object out = document_json(ports, call, document);
 			out["saved"] = true;
-			out["asset"] = shown_text(ports, plan.asset->string(), call);
+			out["asset"] = shown(ports, plan.asset->string(), call);
 			return cmd::result::success(std::move(out));
 		});
 	}
 
-	cmd::result save_as_new_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& shown, const cmd::call& call)
+	cmd::result save_as_new_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& asked_store, const cmd::call& call)
 	{
 		const edt::nested_edit_ports& ports = *shared;
 		const save_plan plan = plan_save(ports, call, true);
-		return run_checked(ports, *shown, call, plan, [&]() -> cmd::result {
+		return run_checked(ports, *asked_store, call, plan, [&]() -> cmd::result {
 			edt::document& document = *plan.document;
 			auto* level = dynamic_cast<edt::scene_document*>(&ports.documents.scene());
 			std::optional<edt::edit_origin_scope> origin;
 			if (level) origin.emplace(*level, call.from);
 			res::tag created;
-			if (const std::optional<std::string> why = ports.save_as_new(document.id(), plan.folder, plan.name, created)) {
-				if (created.is_valid()) {
-					return partial_result(ports, call, *why, json::object{ { "saved", false }, { "created", shown_text(ports, created.string(), call) } });
+			if (const edt::save_outcome done = ports.save_as_new(document.id(), plan.folder, plan.name, created); !done.why.empty()) {
+				if (done.file_written) {
+					return partial_result(ports, call, done.why, json::object{ { "saved", done.node_changed }, { "created", shown(ports, created.string(), call) } });
 				}
-				return refused(ports, call, cmd::codes::failed, *why);
+				return refused(ports, call, cmd::codes::failed, done.why);
 			}
 			json::object out = document_json(ports, call, document);
 			out["saved"] = true;
-			out["created"] = shown_text(ports, created.string(), call);
+			out["created"] = shown(ports, created.string(), call);
 			return cmd::result::success(std::move(out));
 		});
 	}
 
 	// What a person is asked. A call that cannot be carried out is not a question: describe throws and the registry refuses the call.
-	std::optional<std::string> describe_save(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& shown,
+	std::optional<std::string> describe_save(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& asked_store,
 		const cmd::call& call, bool as_new)
 	{
 		const edt::nested_edit_ports& ports = *shared;
@@ -563,7 +554,7 @@ namespace {
 			throw std::runtime_error(plan.refusal);
 		}
 		if (call.from.kind == cmd::origin_kind::agent) {
-			shown->remember(call.from, call.confirmation, plan.fingerprint);
+			asked_store->remember(call.from, call.confirmation, plan.fingerprint);
 		}
 		const std::string title = plan.document->title();
 		const std::string based_on = plan.asset ? plan.asset->string() : std::string{ "no file" };

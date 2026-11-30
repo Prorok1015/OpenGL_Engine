@@ -401,9 +401,15 @@ struct agent_nested_fixture : save_fixture
 			const edt::data_document* window = data(id);
 			return window ? edt::save_as_new_blocker(ports(), creator, *window, &site_value) : std::optional<std::string>("no such link");
 		};
-		wired.save_to_asset = [this](edt::document_id id) { return edt::save_to_asset(ports(), *data(id), site_value); };
-		wired.save_as_new = [this](edt::document_id id, const std::string& folder, const std::string& name, res::tag& created) {
-			return edt::save_as_new(ports(), creator, *data(id), &site_value, folder, name, created);
+		wired.save_to_asset = [this](edt::document_id id) -> edt::save_outcome {
+			edt::save_progress progress;
+			std::optional<std::string> why = edt::save_to_asset(ports(), *data(id), site_value, &progress);
+			return { why.value_or(std::string{}), progress.file_written, progress.node_changed };
+		};
+		wired.save_as_new = [this](edt::document_id id, const std::string& folder, const std::string& name, res::tag& created) -> edt::save_outcome {
+			edt::save_progress progress;
+			std::optional<std::string> why = edt::save_as_new(ports(), creator, *data(id), &site_value, folder, name, created, &progress);
+			return { why.value_or(std::string{}), progress.file_written, progress.node_changed };
 		};
 		wired.new_name_problem = [this](const std::string& folder, const std::string& name) { return creator.check(folder, "material_desc", name); };
 		wired.new_file_of = [this](const std::string& folder, const std::string& name) {
@@ -490,6 +496,30 @@ BOOST_AUTO_TEST_CASE(TheValuesChangedAfterTheQuestion_AreNotWrittenByTheAnswer)
 	const cmd::result refused = to_asset->invoke(asked);
 	BOOST_TEST(refused.code == cmd::codes::stale);
 	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+}
+
+BOOST_AUTO_TEST_CASE(AFailureAfterTheSharedFileWasWritten_IsPartial_AndNamesTheFile)
+{
+	fail_step = [](std::string_view step) { return step == "after_asset_file" ? std::string("simulated") : std::string{}; };
+	const cmd::result partial = call("editor.save_to_asset", link_args());
+	BOOST_TEST(partial.code == cmd::codes::failed);
+	BOOST_REQUIRE(partial.value.is_object());
+	BOOST_TEST(partial.value.at("partial").as_bool());
+	BOOST_TEST(!partial.value.at("saved").as_bool());
+	BOOST_TEST(partial.value.at("asset").as_string() == BASE_MATERIAL);
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+	BOOST_TEST(records() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFailureAfterTheNewFile_IsPartial_AndNamesTheFile)
+{
+	fail_step = [](std::string_view step) { return step == "after_new_file" ? std::string("simulated") : std::string{}; };
+	const cmd::result partial = call("editor.save_as_new", new_args("", "face4"));
+	BOOST_TEST(partial.code == cmd::codes::failed);
+	BOOST_REQUIRE(partial.value.is_object());
+	BOOST_TEST(partial.value.at("partial").as_bool());
+	BOOST_TEST(partial.value.at("created").as_string() == "res://face4.mat.desc");
+	BOOST_TEST(queue_of_file("face4.mat.desc") == "mix");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

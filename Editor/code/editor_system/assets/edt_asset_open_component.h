@@ -108,12 +108,12 @@ namespace edt
 		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
 		std::optional<std::string> revert_instance(document_id link);
 		std::optional<std::string> instance_write_blocker(document_id link) const;
-		// "Save to asset" and "Save as new" of an `instance` link of the level (EPIC-82 8.2, 8.3; edt_instance_material_save.h). Nullopt when done, else
+		// "Save to asset" and "Save as new" of an `instance` link of the level (EPIC-82 8.2, 8.3; edt_instance_material_save.h). Their outcome says what was done: `why` is empty when it all went through, else
 		// why not for the window; after a save the window has read the record again (it is clean). `*_blocker`: why the button is off, nullopt when
 		// the call may run. `save_instance_as_new` names the folder under res:// and the name of the new material file (checked as Create Document
 		// checks them); `created` is the new file. A link whose node is gone (an orphan) can only "Save as new": the file is made, no record changes.
-		std::optional<std::string> save_instance_to_asset(document_id link);
-		std::optional<std::string> save_instance_as_new(document_id link, const std::string& folder, const std::string& name, res::tag& created);
+		save_outcome save_instance_to_asset(document_id link);
+		save_outcome save_instance_as_new(document_id link, const std::string& folder, const std::string& name, res::tag& created);
 		// The names of the window's own (not `__`) fields: what "Save to asset" writes into the file.
 		std::vector<std::string> instance_own_fields(document_id link) const;
 		std::optional<std::string> save_to_asset_blocker(document_id link) const;

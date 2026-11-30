@@ -317,41 +317,43 @@ std::optional<std::string> edt::asset_open_component::save_as_new_blocker(docume
 	return edt::save_as_new_blocker(save_ports(), *m_creator, *window, orphan ? nullptr : &site);
 }
 
-std::optional<std::string> edt::asset_open_component::save_instance_to_asset(document_id link)
+edt::save_outcome edt::asset_open_component::save_instance_to_asset(document_id link)
 {
 	data_document* window = instance_window(link);
 	if (!window) {
-		return std::string{ "not a link of an instance value" };
+		return { "not a link of an instance value" };
 	}
-	if (std::optional<std::string> why = edt::save_to_asset(save_ports(), *window, m_instance_sites.at(link))) {
-		return why;
+	save_progress progress;
+	if (std::optional<std::string> why = edt::save_to_asset(save_ports(), *window, m_instance_sites.at(link), &progress)) {
+		return { std::move(*why), progress.file_written, progress.node_changed };
 	}
 	if (const open_result reread = window->reload(); !reread.opened) {
-		return std::format("{}: {}", k_window_not_reread, reread.error);
+		return { std::format("saved, but the window could not read the record again: {}", reread.error), true, true };
 	}
 	report_chain(link);
-	return std::nullopt;
+	return { {}, true, true };
 }
 
-std::optional<std::string> edt::asset_open_component::save_instance_as_new(document_id link, const std::string& folder, const std::string& name,
+edt::save_outcome edt::asset_open_component::save_instance_as_new(document_id link, const std::string& folder, const std::string& name,
 	res::tag& created)
 {
 	data_document* window = instance_window(link);
 	if (!window) {
-		return std::string{ "not a link of an instance value" };
+		return { "not a link of an instance value" };
 	}
 	const instance_material_site& site = m_instance_sites.at(link);
 	const bool orphan = !instance_node_exists(m_ports.state, site);
-	if (std::optional<std::string> why = edt::save_as_new(save_ports(), *m_creator, *window, orphan ? nullptr : &site, folder, name, created)) {
-		return why;
+	save_progress progress;
+	if (std::optional<std::string> why = edt::save_as_new(save_ports(), *m_creator, *window, orphan ? nullptr : &site, folder, name, created, &progress)) {
+		return { std::move(*why), progress.file_written, progress.node_changed };
 	}
 	if (!orphan) {
 		if (const open_result reread = window->reload(); !reread.opened) {
-			return std::format("saved, but the window could not read the record again: {}", reread.error);
+			return { std::format("saved, but the window could not read the record again: {}", reread.error), true, true };
 		}
 		report_chain(link);
 	}
-	return std::nullopt;
+	return { {}, true, true };
 }
 
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)

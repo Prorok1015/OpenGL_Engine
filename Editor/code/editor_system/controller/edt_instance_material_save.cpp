@@ -86,7 +86,8 @@ std::optional<std::string> edt::save_to_asset_blocker(const instance_material_sa
 	return std::nullopt;
 }
 
-std::optional<std::string> edt::save_to_asset(const instance_material_save_ports& ports, const data_document& window, const instance_material_site& site)
+std::optional<std::string> edt::save_to_asset(const instance_material_save_ports& ports, const data_document& window, const instance_material_site& site,
+	save_progress* progress)
 {
 	if (std::optional<std::string> why = save_to_asset_blocker(ports, window)) {
 		return why;
@@ -120,6 +121,7 @@ std::optional<std::string> edt::save_to_asset(const instance_material_save_ports
 			return std::format("{} was not written: {}", asset_tag.view(), saved.error);
 		}
 	}
+	if (progress) progress->file_written = true;
 	if (ports.fail_step) {
 		if (std::string why = ports.fail_step("after_asset_file"); !why.empty()) {
 			return why;
@@ -130,6 +132,7 @@ std::optional<std::string> edt::save_to_asset(const instance_material_save_ports
 	if (std::string why = redirect_instance_material(ports.scene, ports.services, site, asset_tag, "Save instance material to asset"); !why.empty()) {
 		return std::format("{} was written, but the node was not changed: {}", asset_tag.view(), why);
 	}
+	if (progress) progress->node_changed = true;
 	return std::nullopt;
 }
 
@@ -155,7 +158,7 @@ std::optional<std::string> edt::save_as_new_blocker(const instance_material_save
 }
 
 std::optional<std::string> edt::save_as_new(const instance_material_save_ports& ports, const document_creator& names, const data_document& window,
-	const instance_material_site* site, std::string_view folder, std::string_view name, res::tag& created)
+	const instance_material_site* site, std::string_view folder, std::string_view name, res::tag& created, save_progress* progress)
 {
 	if (std::optional<std::string> why = save_as_new_blocker(ports, names, window, site)) {
 		return why;
@@ -169,7 +172,9 @@ std::optional<std::string> edt::save_as_new(const instance_material_save_ports& 
 		return made.error;
 	}
 	created = made.tag;
+	if (progress) progress->file_written = true;
 	if (!site) {
+		if (progress) progress->node_changed = true;
 		return std::nullopt;
 	}
 	if (ports.fail_step) {
@@ -180,5 +185,6 @@ std::optional<std::string> edt::save_as_new(const instance_material_save_ports& 
 	if (std::string why = redirect_instance_material(ports.scene, ports.services, *site, made.tag, "Save instance material as new"); !why.empty()) {
 		return std::format("{} was made, but the node was not changed: {}", made.tag.view(), why);
 	}
+	if (progress) progress->node_changed = true;
 	return std::nullopt;
 }

@@ -29,6 +29,15 @@ namespace edt
 		std::function<std::string(std::string_view step)> fail_step = {};
 	};
 
+	// How far a save got, for the caller that must say what is done when one fails halfway (`editor.save_to_asset`, `editor.save_as_new`).
+	struct save_progress
+	{
+		// The material file holds the window's values (written, or already equal) / the new file was made.
+		bool file_written = false;
+		// The node's record is the file now (or there is no node: an orphan only makes the file).
+		bool node_changed = false;
+	};
+
 	// The material file under the window's value (its `__parent`); nullopt when the value has none the editor can name.
 	std::optional<res::tag> instance_asset_of(const data_document& window);
 
@@ -47,7 +56,8 @@ namespace edt
 	// A failure between 2 and 3 leaves the file with the new values and the node with its old record (which then differs from the file when the
 	// window had edits): the person repeats the save, which finds the file equal and takes the record out. Undo of the step takes the node back;
 	// the file stays written.
-	std::optional<std::string> save_to_asset(const instance_material_save_ports& ports, const data_document& window, const instance_material_site& site);
+	std::optional<std::string> save_to_asset(const instance_material_save_ports& ports, const data_document& window, const instance_material_site& site,
+		save_progress* progress = nullptr);
 
 	// Why "Save as new" cannot run now: Play, the project may not be written, the value does not validate; for a link whose node is there
 	// (`site` not null) also a record that is not the one the window read. A lower-layer base is no obstacle: the new file is a new one.
@@ -58,5 +68,5 @@ namespace edt
 	// checked as Create Document checks it); then the node's record becomes that file. `site` null: the link is an orphan (its node is gone), only
 	// the file is made. `created` is the new file on success. The name is the panel's to ask for.
 	std::optional<std::string> save_as_new(const instance_material_save_ports& ports, const document_creator& names, const data_document& window,
-		const instance_material_site* site, std::string_view folder, std::string_view name, res::tag& created);
+		const instance_material_site* site, std::string_view folder, std::string_view name, res::tag& created, save_progress* progress = nullptr);
 }
