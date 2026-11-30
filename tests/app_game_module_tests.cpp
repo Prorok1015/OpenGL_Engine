@@ -1,18 +1,23 @@
 #include <boost/test/unit_test.hpp>
 #include "test_module_env.hpp"
+#include <snk/application/app_frame_stage.h>
 #include <snk/application/app_module_source.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/ecs/ecs_channel.hpp>
 #include <snk/ecs/ecs_component.h>
 #include <snk/ecs/ecs_system.h>
+#include <snk/game/gs_engine_frame_stages.h>
 #include <snk/game/gs_game_module.h>
+#include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_module_layout_key.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/scn_event_subscriptions.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -119,6 +124,7 @@ protected:
 };
 
 gs::setting_int g_module_volume;
+gs::game_settings* g_module_settings = nullptr;
 
 class settings_game_module final : public gs::game_module {
 public:
@@ -128,7 +134,8 @@ public:
 protected:
 	void register_content(scn::scene_layer&, ds::app_data_storage& data) override
 	{
-		g_module_volume = data.require<gs::game_settings>().declare_int("module_volume", 7);
+		g_module_settings = &data.require<gs::game_settings>();
+		g_module_volume = g_module_settings->declare_int("module_volume", 7);
 	}
 };
 
@@ -500,6 +507,37 @@ BOOST_AUTO_TEST_CASE(a_game_module_declares_settings_through_its_layer_and_they_
 	loader.load(std::make_unique<settings_game_module>(), root);
 	BOOST_REQUIRE(g_module_volume.valid());
 	BOOST_TEST(g_module_volume.get() == 3);
+	loader.unload("settings_game", root);
+	cfg::reset_layers_for_tests();
+}
+
+BOOST_AUTO_TEST_CASE(a_setting_change_reaches_the_worlds_of_the_module_layer_through_the_update_stage)
+{
+	cfg::reset_layers_for_tests();
+	root.construct<gs::setting_delivery>();
+	loader.load(std::make_unique<settings_game_module>(), root);
+	BOOST_REQUIRE(g_module_volume.valid());
+	scn::scene_layer* layer = contexts().game_layer();
+	BOOST_REQUIRE(layer != nullptr);
+	auto& set = contexts().create_set("settings_watch", layer);
+	set.add_systems(set.create_context("w", set.acquire_free_id()), {}, layer->systems());
+
+	std::vector<std::string> heard;
+	ecs::connection subscription = layer->subscriptions().subscribe<gs::setting_changed>({}, [&](ecs::bus_context&, const ecs::envelope<gs::setting_changed>& e) {
+		heard.push_back(e.payload.name);
+	});
+
+	app::frame_stage_registry registry;
+	gs::register_scene_frame_stages(registry);
+	app::stage_context frame{ root, std::chrono::duration<float>(0.001f) };
+
+	BOOST_TEST(g_module_settings->set(g_module_volume, 3));
+	registry.run(frame);
+	BOOST_TEST((heard == std::vector<std::string>{ "module_volume" }));
+	registry.run(frame);
+	BOOST_TEST(heard.size() == 1u);
+
+	subscription.disconnect();
 	loader.unload("settings_game", root);
 	cfg::reset_layers_for_tests();
 }

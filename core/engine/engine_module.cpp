@@ -18,6 +18,7 @@
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_saves.h>
 #include <snk/resource/res_save_service.h>
+#include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/game/gs_input_bindings_file.h>
 #include <snk/scene/level/scn_world_snapshot.h>
@@ -55,6 +56,7 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	data.construct<gs::input_actions>(data.require<res::resource_system>()).set_desc_system(&data.require<desc::desc_system>());
 	data.construct<gs::saves>(data.require<res::save_service>());
 	data.construct<gs::user_settings>(&data.require<desc::desc_system>());
+	data.construct<gs::setting_delivery>();
 	// Game modules (layered()) get their layer from here (MODULE_LAYER.md).
 	data.construct<app::modules::module_layer_factory, gs::game_layer_factory>(data.require<scn::context_manager>(), &data.require<ds::task_system>());
 	auto& stages = data.require<app::frame_stage_registry>();
@@ -120,6 +122,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 	m_scene_types.reset();
 	data.destruct<app::modules::module_layer_factory>();
 	data.destruct<gs::saves>();
+	data.destruct<gs::setting_delivery>();
 	data.destruct<gs::user_settings>();
 	data.destruct<gs::input_actions>();
 	scn::scene_term(data);

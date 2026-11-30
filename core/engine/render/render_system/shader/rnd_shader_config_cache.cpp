@@ -20,6 +20,7 @@ namespace
 	{
 		return a.program == b.program
 			&& a.constants == b.constants
+			&& a.material == b.material
 			&& std::is_permutation(a.defines.begin(), a.defines.end(), b.defines.begin(), b.defines.end());
 	}
 }
@@ -64,7 +65,7 @@ rnd::variant_id rnd::shader_config_cache::with_program(variant_id source, const 
 		const auto& hit = get(it->second);
 		const auto& from = get(source).resolved;
 		if (hit.passes == pass_define_none && hit.resolved.program == program
-			&& hit.resolved.defines == from.defines && hit.resolved.constants == from.constants) {
+			&& hit.resolved.defines == from.defines && hit.resolved.constants == from.constants && hit.resolved.material == from.material) {
 			return it->second;
 		}
 	}
