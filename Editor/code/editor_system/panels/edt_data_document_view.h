@@ -14,6 +14,8 @@ namespace edt
 		std::string label;     // "game (test.config)": the file's name and its type
 		std::string path;      // res://config/game.desc
 		std::string parents;   // the paths of what the file inherits from, nearest first, comma separated; empty: nothing
+		// The parents whose unsaved edits the window shows as inherited (#1574), comma separated; empty: none.
+		std::string unsaved_parents;
 		bool dirty = false;
 		// The file is of an older version and was migrated in memory (S56-6): saving writes the new one, after a question.
 		bool migrated = false;

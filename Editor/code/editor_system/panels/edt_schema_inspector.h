@@ -293,14 +293,17 @@ namespace edt::schema_ui
 
 	// One edit of a component in the Inspector: `draw` edits what is shown (the `parent` data with the component's own
 	// `overrides` on top) and returns true when it changed something; apply_edit then writes the difference against the
-	// parent into `overrides`. True when the overrides changed.
+	// parent into `overrides`. True when the overrides changed. `kept_against` (null: `parent`) is what a field must
+	// differ from to stay in `overrides`: a window that shows a parent's unsaved edits keeps a value against the file.
 	bool edit_component(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
-		boost::json::object& overrides, const std::function<bool(boost::json::value& shown)>& draw);
+		boost::json::object& overrides, const std::function<bool(boost::json::value& shown)>& draw,
+		const boost::json::object* kept_against = nullptr);
 
 	// The same with the origin of the values: `draw` puts `origin` in its context, gets the marks, and what the person asked
 	// for at them (a reset, an unset) is applied with the edit: one edit, one record of the history. `inherited_from`: the
 	// parent's name for the hint (empty: "inherited").
 	bool edit_component_marked(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
 		boost::json::object& overrides, std::string inherited_from, const std::vector<parent_layer>& layers,
-		const std::function<bool(boost::json::value& shown, const field_origin& origin)>& draw);
+		const std::function<bool(boost::json::value& shown, const field_origin& origin)>& draw,
+		const boost::json::object* kept_against = nullptr);
 }

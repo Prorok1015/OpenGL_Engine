@@ -1620,10 +1620,11 @@ std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type
 }
 
 bool edt::schema_ui::edit_component(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
-	boost::json::object& overrides, const std::function<bool(boost::json::value& shown)>& draw)
+	boost::json::object& overrides, const std::function<bool(boost::json::value& shown)>& draw,
+	const boost::json::object* kept_against)
 {
 	// base: what the component has without its own data; before/after: what the user sees before and after the edit.
-	const boost::json::value base = compose(schema, registry, { parent }, false);
+	const boost::json::value base = compose(schema, registry, { kept_against ? kept_against : parent }, false);
 	const boost::json::value before = compose(schema, registry, { parent, &overrides });
 	boost::json::value after = before;
 	if (!draw(after))
@@ -1633,9 +1634,10 @@ bool edt::schema_ui::edit_component(const desc::type_schema& schema, const desc:
 
 bool edt::schema_ui::edit_component_marked(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
 	boost::json::object& overrides, std::string inherited_from, const std::vector<parent_layer>& layers,
-	const std::function<bool(boost::json::value& shown, const field_origin& origin)>& draw)
+	const std::function<bool(boost::json::value& shown, const field_origin& origin)>& draw,
+	const boost::json::object* kept_against)
 {
-	const boost::json::value base = compose(schema, registry, { parent }, false);
+	const boost::json::value base = compose(schema, registry, { kept_against ? kept_against : parent }, false);
 	const boost::json::value before = compose(schema, registry, { parent, &overrides });
 	boost::json::value after = before;
 	field_origin origin;

@@ -27,7 +27,47 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 	, m_layout(std::move(layout))
 	, m_focus_other(std::move(focus_other))
 {
-	m_closed = m_context.events().document_closed.subscribe([this](document_id id) { m_windows.erase(id); });
+	m_closed = m_context.events().document_closed.subscribe([this](document_id id) {
+		const auto found = m_windows.find(id);
+		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
+		m_windows.erase(id);
+		// Its unsaved edits are no longer what the documents below it show: they read its file again.
+		if (!source.view().empty()) refresh_children_of(source);
+	});
+}
+
+void edt::data_document_host::follow_parents()
+{
+	std::vector<res::tag> changed;
+	for (auto& [id, open] : m_windows) {
+		// An edit moves the generation without an announcement: it is seen here, once a frame.
+		if (open.data->source().view().empty() || open.data->generation() == open.seen_generation) continue;
+		open.seen_generation = open.data->generation();
+		changed.push_back(open.data->source());
+	}
+	for (const res::tag& parent : changed) refresh_children_of(parent);
+}
+
+const boost::json::object* edt::data_document_host::open_parent(const res::tag& file) const
+{
+	const document* open = m_context.documents().find_by_source(file);
+	if (!open) return nullptr;
+	const auto found = m_windows.find(open->id());
+	if (found == m_windows.end() || !found->second.data->is_dirty()) return nullptr;
+	return &found->second.data->own();
+}
+
+void edt::data_document_host::refresh_children_of(const res::tag& parent)
+{
+	std::vector<data_document*> children;
+	for (const auto& [id, open] : m_windows) {
+		const auto names = [&parent](const std::vector<res::tag>& files) {
+			return std::ranges::find(files, parent) != files.end();
+		};
+		if (names(open.data->parents()) || names(open.data->unsaved_parents())) children.push_back(open.data);
+	}
+	// A refresh announces a change, which may reach this again for the child's own children: the list is taken first.
+	for (data_document* child : children) child->refresh_parents();
 }
 
 edt::data_document_host::~data_document_host()
@@ -172,6 +212,7 @@ void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_
 		return;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
+	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	if (const open_result opened = created->open(tag); !opened.opened) {
 		if (quiet || opened.unsuitable) {
 			egLOG_INFO("editor", "'{}' is not opened as a data document: {}", tag.view(), opened.error);
@@ -197,6 +238,7 @@ std::optional<edt::document_id> edt::data_document_host::open_instance(data_docu
 		return existing;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
+	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	data_document& data = *created;
 	if (const open_result opened = created->open_embedded(std::move(value)); !opened.opened) {
 		why = opened.error;
@@ -254,7 +296,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
-	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered) });
+	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered), data.generation() });
 }
 
 void edt::data_document_host::release_previews()

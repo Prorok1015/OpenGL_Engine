@@ -289,7 +289,8 @@ edt::open_result edt::data_document::load(const res::tag& file, loaded& out) con
 }
 
 edt::open_result edt::data_document::resolve_chain(const res::tag& file, const json::object& own, const std::string& type,
-	json::object& inherited, std::vector<res::tag>& parents, std::vector<json::object>& layers) const
+	json::object& inherited, std::vector<res::tag>& parents, std::vector<json::object>& layers,
+	std::vector<res::tag>* unsaved) const
 {
 	std::vector<json::object> chain;
 	parents.clear();
@@ -314,7 +315,10 @@ edt::open_result edt::data_document::resolve_chain(const res::tag& file, const j
 		parents.push_back(*parent);
 		json::object loaded_parent;
 		std::string ignored;
-		if (open_result read = read_file(*parent, loaded_parent, ignored); !read.opened) {
+		if (const json::object* open = unsaved && m_open_parents ? m_open_parents(*parent) : nullptr) {
+			loaded_parent = *open;
+			unsaved->push_back(*parent);
+		} else if (open_result read = read_file(*parent, loaded_parent, ignored); !read.opened) {
 			return open_result::failure(std::format("{} /__parent: {}", where(current_tag), read.error));
 		}
 		const json::value* parent_type = loaded_parent.if_contains("__type");
@@ -370,8 +374,45 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_parent_layers = std::move(state.layers);
 	m_chain_problem.clear();
 	m_disk.clear();
+	refresh_shown_chain();
 	++m_generation;
 	watch_files();
+}
+
+bool edt::data_document::refresh_shown_chain()
+{
+	json::object inherited = m_inherited;
+	std::vector<res::tag> parents = m_parents;
+	std::vector<json::object> layers = m_parent_layers;
+	std::vector<res::tag> unsaved;
+	if (m_open_parents && !m_parents.empty()) {
+		json::object open_inherited;
+		std::vector<res::tag> open_parents;
+		std::vector<json::object> open_layers;
+		std::vector<res::tag> open_unsaved;
+		const res::tag& origin = m_embedded ? m_embedded->origin : m_source;
+		// A chain the open parents break (a cycle through an edited __parent) shows the files' one.
+		if (resolve_chain(origin, m_own, m_type, open_inherited, open_parents, open_layers, &open_unsaved).opened
+			&& !open_unsaved.empty()) {
+			inherited = std::move(open_inherited);
+			parents = std::move(open_parents);
+			layers = std::move(open_layers);
+			unsaved = std::move(open_unsaved);
+		}
+	}
+	const bool changed = !(inherited == m_shown_inherited) || layers != m_shown_layers || parents != m_shown_parents
+		|| unsaved != m_unsaved_parents;
+	m_shown_inherited = std::move(inherited);
+	m_shown_parents = std::move(parents);
+	m_shown_layers = std::move(layers);
+	m_unsaved_parents = std::move(unsaved);
+	return changed;
+}
+
+void edt::data_document::refresh_parents()
+{
+	if (!m_open) return;
+	on_changed(res::tag{});
 }
 
 edt::open_result edt::data_document::open(const res::tag& file)
@@ -682,11 +723,16 @@ void edt::data_document::on_changed(const res::tag& tag)
 	const bool recovered = !m_chain_problem.empty();
 	m_chain_problem.clear();
 	if (!recovered && inherited == m_inherited && parents == m_parents && layers == m_parent_layers) {
+		if (refresh_shown_chain()) {
+			++m_generation;
+			announce();
+		}
 		return;
 	}
 	m_inherited = std::move(inherited);
 	m_parents = std::move(parents);
 	m_parent_layers = std::move(layers);
+	refresh_shown_chain();
 	if (m_embedded) {
 		// What the owner holds means something else over other parents: "unchanged" is judged against that, not against the old base.
 		m_embedded->saved_canonical = embedded_canonical_of(m_saved_own);
@@ -705,7 +751,7 @@ json::value edt::data_document::shown() const
 	if (!type_schema || !descs) {
 		return json::object{};
 	}
-	return schema_ui::compose(*type_schema, descs->schemas(), { &m_inherited, &m_own });
+	return schema_ui::compose(*type_schema, descs->schemas(), { &m_shown_inherited, &m_own });
 }
 
 json::value edt::data_document::base() const
@@ -715,7 +761,7 @@ json::value edt::data_document::base() const
 	if (!type_schema || !descs) {
 		return json::object{};
 	}
-	return schema_ui::compose(*type_schema, descs->schemas(), { &m_inherited }, false);
+	return schema_ui::compose(*type_schema, descs->schemas(), { &m_shown_inherited }, false);
 }
 
 bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
@@ -725,7 +771,8 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 	if (!m_open || !type_schema || !descs || embedded_unreadable()) {
 		return false;
 	}
-	if (!schema_ui::edit_component(*type_schema, descs->schemas(), &m_inherited, m_own, draw)) {
+	// Shown over the open parents, kept against the files: a value equal to a parent's unsaved edit stays own (#1574).
+	if (!schema_ui::edit_component(*type_schema, descs->schemas(), &m_shown_inherited, m_own, draw, &m_inherited)) {
 		return false;
 	}
 	++m_generation;
@@ -740,9 +787,9 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 		return false;
 	}
 	std::vector<schema_ui::parent_layer> layers;
-	layers.reserve(m_parent_layers.size());
-	for (std::size_t i = 0; i < m_parent_layers.size() && i < m_parents.size(); ++i) {
-		layers.push_back({ std::string{ m_parents[i].view() }, &m_parent_layers[i] });
+	layers.reserve(m_shown_layers.size());
+	for (std::size_t i = 0; i < m_shown_layers.size() && i < m_shown_parents.size(); ++i) {
+		layers.push_back({ std::string{ m_shown_parents[i].view() }, &m_shown_layers[i] });
 	}
 	const auto draw_then_record_before_resets = [&](json::value& shown, const schema_ui::field_origin& origin) {
 		const bool drawn = draw(shown, origin);
@@ -751,8 +798,8 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 		if (!origin.requests.resets.empty()) commit_pending();
 		return drawn;
 	};
-	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_inherited, m_own, std::string{}, layers,
-			draw_then_record_before_resets)) {
+	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_shown_inherited, m_own, std::string{},
+			layers, draw_then_record_before_resets, &m_inherited)) {
 		return false;
 	}
 	++m_generation;

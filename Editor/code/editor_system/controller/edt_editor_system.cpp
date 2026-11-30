@@ -1157,7 +1157,10 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 	// the panel is open.
 	editor_layer->set_frame_hook([this, &data] {
 		// Before the shortcuts of the frame: Ctrl+Z goes to the document of the window the person is in.
-		if (m_asset_open) m_asset_open->data_documents().follow_focus();
+		if (m_asset_open) {
+			m_asset_open->data_documents().follow_focus();
+			m_asset_open->data_documents().follow_parents();
+		}
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_timelines();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
