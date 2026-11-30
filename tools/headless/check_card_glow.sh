@@ -9,7 +9,20 @@
 # so the right card must look the same in both shots. The material has no specular map, so both cards of the plain shot
 # light alike (check d).
 #
-# Usage: check_card_glow.sh PLAIN_SHOT GLOW_SHOT
+# Usage: check_card_glow.sh PLAIN_SHOT GLOW_SHOT [FLIP_SHOT]
+#
+# FLIP_SHOT (#1472 PR 5): levels/flip_cards.desc, the left card plays res://anim/flip_card.anim.desc (a turn about its
+# vertical axis and the glow in one clip), previewed at a time (timeline_preview {time}) where it has turned 60 degrees
+# about +Y: its right edge draws back towards the middle, so the band of the image that edge covered unturned shows the
+# background. Checks (on the same mean colours):
+#   (e) the middle of the turned card is still blue: the glow is drawn while it turns (SNK_FLIP_CARD, default
+#       0.29,0.45,0.31,0.55, narrow: the turned card is narrower);
+#   (f) the band at the right edge of the unturned card differs from the same band in GLOW_SHOT by more than
+#       SNK_FLIP_MIN_DIFF (default 30): the turn is drawn (SNK_FLIP_EDGE, default 0.36,0.45,0.44,0.55);
+#   (g) the right card is the same as in PLAIN_SHOT, within SNK_GLOW_MAX_SAME;
+#   (h) the turn is about +Y: the card's left edge comes towards the camera and the band inside it stays blue
+#       (SNK_FLIP_LEFT, default 0.19,0.45,0.25,0.55). Turned the other way the card is seen almost edge-on (about
+#       0.29..0.32 of the width) and that band is background.
 #
 # The layout: the editor's Scene view camera at the origin looking down -Z, a card at x -2.5 (glow) and one at x +2.5
 # (plain), both at z -6, scaled 3. The regions are fractions of the image (x0,y0,x1,y1 in 0..1), overridable:
@@ -29,7 +42,8 @@ set -euo pipefail
 
 plain_shot="${1:?plain screenshot}"
 glow_shot="${2:?glow screenshot}"
-for shot in "$plain_shot" "$glow_shot"; do
+flip_shot="${3:-}"
+for shot in "$plain_shot" "$glow_shot" ${flip_shot:+"$flip_shot"}; do
 	[[ -s "$shot" ]] || { echo "::error::glow card check: no screenshot: $shot"; exit 1; }
 done
 
@@ -44,10 +58,12 @@ fail=0
 size_of() { identify -format '%w %h\n' "$1" 2>/dev/null | head -1 || true; }
 size=$(size_of "$glow_shot")
 [[ -n "$size" ]] || { echo "::error::glow card check: not a readable image: $glow_shot"; exit 1; }
-if [[ "$(size_of "$plain_shot")" != "$size" ]]; then
-	echo "::error::glow card check: the shots differ in size ($(size_of "$plain_shot") vs $size)"
-	exit 1
-fi
+for shot in "$plain_shot" ${flip_shot:+"$flip_shot"}; do
+	if [[ "$(size_of "$shot")" != "$size" ]]; then
+		echo "::error::glow card check: the shots differ in size ($(size_of "$shot") vs $size)"
+		exit 1
+	fi
+done
 read -r width height <<<"$size"
 echo "glow card check: ${width}x${height}"
 aspect=$(awk -v w="$width" -v h="$height" 'BEGIN { printf "%.3f", w / h }')
@@ -126,6 +142,49 @@ echo "(d) the two cards, plain shot: $d (max $max_pair)"
 if above "$d" "$max_pair"; then
 	echo "::error::glow card check (d): the two cards differ already without the preview (distance $d > $max_pair)"
 	fail=1
+fi
+
+if [[ -n "$flip_shot" ]]; then
+	flip_card_region="${SNK_FLIP_CARD:-0.29,0.45,0.31,0.55}"
+	flip_edge_region="${SNK_FLIP_EDGE:-0.36,0.45,0.44,0.55}"
+	flip_left_region="${SNK_FLIP_LEFT:-0.19,0.45,0.25,0.55}"
+	min_flip_diff="${SNK_FLIP_MIN_DIFF:-30}"
+	flip_middle=$(mean_rgb "$flip_shot" flip_card "$flip_card_region")
+	edge_glow=$(mean_rgb "$glow_shot" flip_edge "$flip_edge_region")
+	edge_flip=$(mean_rgb "$flip_shot" flip_edge "$flip_edge_region")
+	plain_flip=$(mean_rgb "$flip_shot" plain_card "$plain_region")
+	left_flip=$(mean_rgb "$flip_shot" flip_left "$flip_left_region")
+	echo "mean rgb, flip shot:  turned card middle=($flip_middle) edge band=($edge_flip) plain card=($plain_flip); edge band in glow shot=($edge_glow)"
+
+	# (e) the glow is drawn while the card turns.
+	echo "(e) turned card middle: rgb $flip_middle (blue margin $min_blue)"
+	if ! blue_dominant "$flip_middle"; then
+		echo "::error::glow card check (e): the turning card is not blue (rgb $flip_middle)"
+		fail=1
+	fi
+
+	# (f) the turn is drawn: the band its right edge covered unturned shows something else now.
+	d=$(distance "$edge_flip" "$edge_glow")
+	echo "(f) edge band, flip vs glow shot: $d (min $min_flip_diff)"
+	if ! above "$d" "$min_flip_diff"; then
+		echo "::error::glow card check (f): the band at the card's edge did not change (distance $d <= $min_flip_diff): the turn is not drawn"
+		fail=1
+	fi
+
+	# (g) the other card of the material is untouched by the turning one.
+	d=$(distance "$plain_flip" "$plain_before")
+	echo "(g) plain card, flip vs plain shot: $d (max $max_same)"
+	if above "$d" "$max_same"; then
+		echo "::error::glow card check (g): the other card changed (distance $d > $max_same)"
+		fail=1
+	fi
+
+	# (h) the direction of the turn.
+	echo "(h) band inside the left edge, flip shot: rgb $left_flip (blue margin $min_blue)"
+	if ! blue_dominant "$left_flip"; then
+		echo "::error::glow card check (h): the band inside the card's left edge is not blue (rgb $left_flip): the card turned the other way"
+		fail=1
+	fi
 fi
 
 exit "$fail"
