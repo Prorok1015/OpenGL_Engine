@@ -371,4 +371,80 @@ BOOST_AUTO_TEST_CASE(TheWindow_WhenTheNodeIsGone_ARereadSaysSo_AndTheDocumentKee
 	BOOST_TEST(!reread.error.empty());
 }
 
+BOOST_AUTO_TEST_CASE(TheWriteBlocker_SaysNothingWhenItCanWrite_ThenPlay_ThenAParentItCannotRead)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_TEST(!edt::instance_write_blocker(scene, *document).has_value());
+
+	scene.set_edits_locked(true);
+	const std::optional<std::string> playing = edt::instance_write_blocker(scene, *document);
+	BOOST_REQUIRE(playing.has_value());
+	BOOST_TEST(playing->find("Play") != std::string::npos);
+	scene.set_edits_locked(false);
+
+	edt::instance_material_value broken = edt::instance_material_of(scene, services, site());
+	broken.value.value["__parent"] = "res://instance_material_tests/gone.mat.desc";
+	auto orphaned = window(std::move(broken));
+	const std::optional<std::string> unreadable = edt::instance_write_blocker(scene, *orphaned);
+	BOOST_REQUIRE(unreadable.has_value());
+	BOOST_TEST(unreadable->find("gone.mat.desc") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_KeepsTheGuidTheLevelFileWroteForAPath_SoASaveOfTheLevelReadsTheRecordBackAsItIs)
+{
+	const char* texture = "res://instance_material_tests/tex.png";
+	const char* guid = "0b6c1d2e-3f40-4a51-8b62-7c83d94ea5f6";
+	std::ofstream(base_folder() / "w0.level.desc", std::ios::binary)
+		<< std::format(R"({{ "world": {{ "slot": {{ "guid": "{}", "path": "{}" }} }} }})", guid, texture);
+	scene.level_tag = res::tag{ "res://instance_material_tests/w0.level.desc" };
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	json::object value = canonical("transparent");
+	value["samplers"] = json::array{ nullptr, texture };
+
+	BOOST_REQUIRE(opened.value.sink(opened.value.value, value).saved);
+
+	BOOST_REQUIRE(records() == 1u);
+	const json::value& slot = instance().overrides[0].value.as_object().at("samplers").as_array().at(1);
+	BOOST_REQUIRE(slot.is_object());
+	BOOST_TEST(slot.as_object().at("guid").as_string() == guid);
+	BOOST_TEST(slot.as_object().at("path").as_string() == texture);
+}
+
+BOOST_AUTO_TEST_CASE(TheLimit_RefusesAnotherDifferentMaterial_ButNotTheSameOne_NorAReplaceOfTheOnlyUser)
+{
+	const auto one = [] { return std::size_t{ 1 }; };
+	prefab_node copy = instance();
+	copy.node_id = 0xc6;
+	copy.name = "Inst2";
+	copy.overrides.clear();
+	scene.world_descs[0].get_root().children.push_back(copy);
+	edt::instance_material_site other = site();
+	other.instance = { 0xc6 };
+	edt::instance_material_value first = edt::instance_material_of(scene, services, site(), one);
+	edt::instance_material_value second = edt::instance_material_of(scene, services, other, one);
+	BOOST_REQUIRE(first.error.empty() && second.error.empty());
+
+	BOOST_REQUIRE(first.value.sink(first.value.value, canonical("transparent")).saved);
+	const edt::save_result replaced = first.value.sink(canonical("transparent"), canonical("mix"));
+	BOOST_TEST(replaced.saved, replaced.error);
+
+	const edt::save_result refused = second.value.sink(second.value.value, canonical("opaque"));
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(refused.error.find("editor/instance_material_limit") != std::string::npos);
+	BOOST_TEST(scene.world_descs[0].get_root().children.back().overrides.size() == 0u);
+
+	const edt::save_result same = second.value.sink(second.value.value, canonical("mix"));
+	BOOST_TEST(same.saved, same.error);
+}
+
+BOOST_AUTO_TEST_CASE(TheLimit_Zero_OrNotSet_MeansNone)
+{
+	const auto none = [] { return std::size_t{ 0 }; };
+	edt::instance_material_value first = edt::instance_material_of(scene, services, site(), none);
+	BOOST_REQUIRE(first.error.empty());
+	BOOST_TEST(first.value.sink(first.value.value, canonical("transparent")).saved);
+	BOOST_TEST(first.value.sink(canonical("transparent"), canonical("mix")).saved);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

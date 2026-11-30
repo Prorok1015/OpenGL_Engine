@@ -74,7 +74,7 @@ namespace edt
 		// A limit of the references: a guid is kept for a path only from the owner's own value (`previous`), not from the scene the owner lives
 		// in. For an asset the index does not know, a save of the scene can still rewrite a path written as a string into `{guid, path}` (it
 		// replaces a file whose references had a guid), so the sink of a host that keeps its records in a scene file must run `write_references`
-		// over its record with that scene as the replaced one (3b).
+		// over its record with that scene as the replaced one (instance_material_of's sink does).
 		struct embedded_value
 		{
 			boost::json::object value;

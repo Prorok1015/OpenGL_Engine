@@ -1,6 +1,8 @@
 #pragma once
 #include "edt_data_document.h"
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -40,5 +42,14 @@ namespace edt
 	// the world is the active one and the edit allows it, else the world is rebuilt), and refuses when Play runs, when the node or the world is
 	// gone, or when the record is not what it was when the window read it (changed in another window, undone): the owner's `reread` reads it
 	// again, which `data_document::reload()` and a clean link following the level do. `scene` and `services` must outlive the document.
-	instance_material_value instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site);
+	// `distinct_limit` (null or 0: none): how many different embedded materials the records of all the worlds of the level may hold; a save that
+	// would make one more is refused with the number (every different value is a material the renderer builds and caches, EPIC-82 12). Asked at
+	// every save, so a changed setting is taken. A save that replaces the only user of its old value does not count it twice.
+	instance_material_value instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
+		std::function<std::size_t()> distinct_limit = {});
+
+	// Why a save of `window` (the value of a record of the level) cannot write now, in the order a person meets them: Play, then a `__parent` the
+	// window cannot read; nullopt when it can. Whether the record is still the one the window read is the sink's own refusal at save time. The
+	// level file having changed on disk is not one: the save writes the level's working copy, the file is the level's own save to ask about.
+	std::optional<std::string> instance_write_blocker(const scene_document& scene, const data_document& window);
 }

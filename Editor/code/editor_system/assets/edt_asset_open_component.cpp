@@ -11,6 +11,7 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include <snk/common/logger/engine_log.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/res_system.h>
@@ -22,6 +23,13 @@
 #include <utility>
 #include <vector>
 
+namespace {
+
+	// How many different embedded materials the records of a level may hold (0: no limit); see instance_material_of.
+	CFG_VAR_DEF_INT(cfg_instance_material_limit, "editor/instance_material_limit", 256);
+
+}
+
 edt::asset_open_component::asset_open_component(ports from)
 	: m_ports(std::move(from)), m_link_follower(m_ports.context.documents())
 {
@@ -29,6 +37,13 @@ edt::asset_open_component::asset_open_component(ports from)
 		[this](document& open) {
 			if (dynamic_cast<const prefab_document*>(&open)) m_ports.show_prefab();
 		});
+	m_connections.push_back(m_ports.context.events().document_changed.subscribe([this](document_id id, std::uint64_t) { report_chain(id); }));
+	m_connections.push_back(m_ports.context.events().document_closed.subscribe([this](document_id id) {
+		const auto scope = m_instance_scopes.find(id);
+		if (scope == m_instance_scopes.end()) return;
+		m_ports.desc_problems.clear(m_ports.context.problems(), scope->second);
+		m_instance_scopes.erase(scope);
+	}));
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
@@ -130,13 +145,18 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		}
 		site.world = m_ports.state.world_names[static_cast<std::size_t>(m_ports.state.active_world_idx)];
 	}
-	instance_material_value material = instance_material_of(m_ports.state, m_ports.services, site);
+	instance_material_value material = instance_material_of(m_ports.state, m_ports.services, site,
+		[] { return static_cast<std::size_t>(std::max(0, static_cast<int>(cfg_instance_material_limit))); });
 	if (!material.error.empty()) {
 		why = std::move(material.error);
 		return std::nullopt;
 	}
 	const std::optional<document_id> link = m_data_documents->open_instance(std::move(material.value), m_ports.state.id(),
 		instance_material_anchor(site), quiet, why);
+	if (link && !m_instance_scopes.contains(*link)) {
+		m_instance_scopes.emplace(*link, "instance " + instance_material_anchor(site));
+	}
+	if (link) report_chain(*link);
 	if (link && !m_link_follower.following(*link)) {
 		// A clean window takes the record again when the level changes it (a level undo, component.set); one with edits keeps them and its
 		// save is refused until the person reloads it (the record is not what the window read).
@@ -146,6 +166,37 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		});
 	}
 	return link;
+}
+
+void edt::asset_open_component::report_chain(document_id link)
+{
+	const auto scope = m_instance_scopes.find(link);
+	if (scope == m_instance_scopes.end()) return;
+	const auto* window = dynamic_cast<const data_document*>(m_ports.context.documents().find(link));
+	std::vector<res::diagnostic> rows;
+	if (window && !window->chain_problem().empty()) {
+		rows.push_back({ res::diagnostic_severity::error, "reference", std::string(m_ports.state.level_tag.view()), {},
+			std::format("{}: {}", window->title(), window->chain_problem()) });
+	}
+	m_ports.desc_problems.report(m_ports.context.problems(), scope->second, rows);
+}
+
+void edt::asset_open_component::revert_instance(document_id link)
+{
+	auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(link));
+	if (!window || !window->embedded()) return;
+	if (const open_result reread = window->reload(); !reread.opened) {
+		egLOG_WARN("editor", "'{}' was not reverted: {}", window->title(), reread.error);
+	}
+}
+
+std::optional<std::string> edt::asset_open_component::instance_write_blocker(document_id link) const
+{
+	const auto* window = dynamic_cast<const data_document*>(m_ports.context.documents().find(link));
+	if (!window || !window->embedded() || m_ports.context.documents().link_parent(link) != m_ports.state.id()) {
+		return std::string{ "not a link of an instance value" };
+	}
+	return edt::instance_write_blocker(m_ports.state, *window);
 }
 
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)

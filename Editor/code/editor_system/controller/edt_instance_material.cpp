@@ -10,6 +10,8 @@
 #include <boost/json.hpp>
 #include <algorithm>
 #include <format>
+#include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -22,6 +24,7 @@ namespace {
 
 	constexpr std::string_view k_material_pointer = "/material";
 	constexpr std::string_view k_material_type = "material_desc";
+	constexpr const char* k_play_text = "the level is running (Play): a record of it cannot be changed";
 
 	template<typename Node>
 	Node* walk(Node* node, std::span<const std::uint64_t> ids)
@@ -105,6 +108,28 @@ namespace {
 		return record ? std::optional<boost::json::value>(*record) : std::nullopt;
 	}
 
+	// How many records of the level hold each embedded value of `/material` (a value is told by its text: equal text, one memory:// desc).
+	void count_materials(const prefab_node& node, std::map<std::string, std::size_t>& out)
+	{
+		for (const auto& record : node.overrides) {
+			if (record.path == k_material_pointer && record.value.is_object()) {
+				++out[boost::json::serialize(record.value)];
+			}
+		}
+		for (const auto& child : node.children) {
+			count_materials(child, out);
+		}
+	}
+
+	std::map<std::string, std::size_t> materials_of(const edt::scene_document& scene)
+	{
+		std::map<std::string, std::size_t> counts;
+		for (const scn::world_desc& world : scene.world_descs) {
+			count_materials(world.get_root(), counts);
+		}
+		return counts;
+	}
+
 	struct read_value
 	{
 		boost::json::object value;
@@ -165,7 +190,8 @@ std::string edt::instance_material_anchor(const instance_material_site& site)
 	return anchor + "/" + escaped(site.component) + "/material";
 }
 
-edt::instance_material_value edt::instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site)
+edt::instance_material_value edt::instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
+	std::function<std::size_t()> distinct_limit)
 {
 	instance_material_value out;
 	read_value first = read_material(scene, services, site);
@@ -186,9 +212,9 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		*at_read = std::move(fresh.record);
 		return std::move(fresh.value);
 	};
-	out.value.sink = [&scene, &services, site, at_read](const boost::json::object&, const boost::json::object& canonical) {
+	out.value.sink = [&scene, &services, site, at_read, distinct_limit = std::move(distinct_limit)](const boost::json::object&, const boost::json::object& canonical) {
 		if (scene.edits_locked()) {
-			return save_result::failure("the level is running (Play): a record of it cannot be changed");
+			return save_result::failure(k_play_text);
 		}
 		prefab_node* node = instance_node(scene, site);
 		if (!node) {
@@ -201,11 +227,43 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		if (!descs) {
 			return save_result::failure("no game layer");
 		}
-		override_edit::set_whole_value(*node, site.target, site.component, std::string(k_material_pointer), boost::json::value(canonical),
+		// The level's save writes the references of its records over the level file as it is on disk (a path that file wrote with a guid keeps it
+		// where the asset index gives none). The record is written in that form now, so that a save and a load of the level read it back as it is.
+		boost::json::value stored(canonical);
+		if (scene.level_tag.is_valid()) {
+			descs->write_references_over(stored, scene.level_tag);
+		} else {
+			descs->write_references(stored);
+		}
+		if (const std::size_t limit = distinct_limit ? distinct_limit() : 0; limit != 0) {
+			std::map<std::string, std::size_t> counts = materials_of(scene);
+			if (const std::optional<boost::json::value> old = record_of(*node, site); old && old->is_object()) {
+				if (const auto held = counts.find(boost::json::serialize(*old)); held != counts.end() && --held->second == 0) {
+					counts.erase(held);
+				}
+			}
+			counts.try_emplace(boost::json::serialize(stored), 0);
+			if (counts.size() > limit) {
+				return save_result::failure(std::format("the level would have {} different instance materials, more than the {} the editor allows (editor/instance_material_limit): "
+					"use one of the materials it has, or a material file", counts.size(), limit));
+			}
+		}
+		override_edit::set_whole_value(*node, site.target, site.component, std::string(k_material_pointer), std::move(stored),
 			descs->current_version("mesh_node_desc"));
 		*at_read = record_of(*node, site);
 		scene.commit("Edit instance material");
 		return save_result::ok();
 	};
 	return out;
+}
+
+std::optional<std::string> edt::instance_write_blocker(const scene_document& scene, const data_document& window)
+{
+	if (scene.edits_locked()) {
+		return std::string{ k_play_text };
+	}
+	if (!window.chain_problem().empty()) {
+		return std::format("'{}': {}", window.title(), window.chain_problem());
+	}
+	return std::nullopt;
 }
