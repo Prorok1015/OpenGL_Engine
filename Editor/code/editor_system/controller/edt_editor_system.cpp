@@ -500,7 +500,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			if (m_play && m_play->active()) return std::string{ "Play is running: stop it to change the selection" };
 			if (m_context->dialogs().pending() > 0) return std::string{ "a question of the editor waits for the person" };
 			return std::string{};
-		} }, m_registrations);
+		},
+		.now = [] { return agent_camera::now_seconds(); } }, m_registrations);
 	m_registrations.push_back(edt::add_schema_field_search_source(m_context->search(), [this] { return m_services.descs(); }));
 	m_registrations.push_back(edt::add_scene_search_source(m_context->search(), scene_search_ports{
 		.generation = [this] { return m_state.generation(); },
