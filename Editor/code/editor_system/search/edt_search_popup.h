@@ -41,6 +41,8 @@ namespace edt
 		std::size_t selected() const { return m_selected; }
 		void set_text(std::string_view text);
 		void move_selection(int step);
+		// Puts the window with this title forward on the next frames (a window the go-to just opened exists by then).
+		void focus_window(const std::string& title);
 		const std::string& message() const { return m_message; }
 
 	private:

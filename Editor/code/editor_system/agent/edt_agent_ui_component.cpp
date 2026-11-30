@@ -1,4 +1,5 @@
 #include "edt_agent_ui_component.h"
+#include "../search/edt_search_text.h"
 #include "edt_agent_access.h"
 #include "edt_agent_component.h"
 #include "edt_agent_policy_model.h"
@@ -129,6 +130,23 @@ void edt::agent_ui_component::draw_status()
 			// Paths and ids of ours, but shown as plain text all the same.
 			const std::string line = it->command + "  " + it->target;
 			ImGui::TextUnformatted(line.c_str());
+		}
+		if (m_ports.offers) {
+			if (!m_ports.offers->all().empty()) {
+				ImGui::Separator();
+				ImGui::TextColored(colors.text_secondary, "Suggested by the agent");
+			}
+			int row = 0;
+			for (const search_offers::offer& offer : m_ports.offers->all()) {
+				ImGui::PushID(row++);
+				ImGui::TextUnformatted(offer.title.c_str());
+				ImGui::SameLine();
+				ImGui::TextColored(colors.text_secondary, "%s  (agent %s)", offer.path.c_str(), one_line(offer.session, 12).c_str());
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Show") && m_ports.show_offer) m_offer_message = m_ports.show_offer(offer);
+				ImGui::PopID();
+			}
+			if (!m_offer_message.empty()) ImGui::TextColored(colors.warning, "%s", m_offer_message.c_str());
 		}
 		ImGui::Separator();
 		for (const agent_session_info& session : sessions) {

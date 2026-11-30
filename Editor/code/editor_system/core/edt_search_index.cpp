@@ -379,3 +379,31 @@ std::vector<edt::search_hit> edt::search_index::query(std::string_view text, std
 	for (search_hit& notice : notices) hits.push_back(std::move(notice));
 	return hits;
 }
+
+std::optional<edt::search_hit> edt::search_index::find(std::string_view source, std::string_view id)
+{
+	if (m_impl->querying) {
+		egLOG_ERROR("Editor/Search", "find refused: it was called from inside a source");
+		return std::nullopt;
+	}
+	struct query_scope {
+		explicit query_scope(impl& state) : m_state(state) { m_state.querying = true; }
+		~query_scope()
+		{
+			m_state.querying = false;
+			m_state.erase_dead();
+		}
+		impl& m_state;
+	} scope{ *m_impl };
+	for (const auto& one : m_impl->sources) {
+		if (one->dead || one->desc.name != source) continue;
+		if (!m_impl->unavailable_reason(*one).empty()) return std::nullopt;
+		m_impl->refresh(*one);
+		if (one->dead) return std::nullopt;
+		for (const entry& candidate : one->entries) {
+			if (candidate.result.id == id) return search_hit{ one->desc.name, candidate.result, 0 };
+		}
+		return std::nullopt;
+	}
+	return std::nullopt;
+}
