@@ -52,6 +52,9 @@ namespace edt
 		// none), the pose and a viewport (empty while the camera does not render). `all` are the registries of every world: the camera in
 		// any other one (the world was left, Play started) gets an empty viewport, so only one agent camera renders. Null `shown`: nothing is made.
 		void tick(entt::registry* shown, std::span<entt::registry* const> all, double now);
+		// Called after every render pass of the frame loop (a frame stage). A pose and a viewport count as rendered only once a pass has run after
+		// they were set: a frame the renderer did not draw (a minimised window) is not a picture of them.
+		void note_frame_rendered() { ++m_frames; }
 		// True once after the camera fell asleep: its render targets can be given back (they are made again when it wakes).
 		bool take_slept();
 		// Seconds on a clock that only moves forward: what `now` is in production.
@@ -72,6 +75,9 @@ namespace edt
 		glm::ivec2 m_view_pixels{ 0 };
 		glm::ivec2 m_last_size{ 0 };
 		glm::ivec2 m_rendered_size{ 0 };
+		entt::registry* m_tracked = nullptr;
+		std::uint64_t m_frames = 0;
+		std::uint64_t m_set_at_frame = 0;
 		bool m_was_rendering = false;
 		bool m_slept = false;
 		std::string m_activity;

@@ -32,6 +32,7 @@
 #include "edt_prefab_editor_component.h"
 #include "edt_prefab_file_edit.h"
 #include "edt_editor_camera.h"
+#include <snk/common/mem_allocator.h>
 #include <snk/editor/edt_document_manager.h>
 
 #include "edt_editor_layer.h"
@@ -841,7 +842,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
 		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
 	editor_layer->register_implicit("edt/agent_camera", [this] {
-		std::vector<entt::registry*> registries;
+		// Frame-temporary: gone with the frame allocator at the next frame start.
+		std::pmr::vector<entt::registry*> registries(ds::frame_allocator());
+		registries.reserve(16);
 		if (const auto contexts = m_services.ctx_manager.lock()) {
 			contexts->for_each_set([&registries](scn::context_set& set) {
 				set.for_each([&registries](scn::world_context& world) { registries.push_back(&world.state()); });

@@ -18,8 +18,10 @@
 
 namespace {
 
+// One frame of the loop: the render pass of the frame, then the UI stage the camera ticks in.
 void run(edt::agent_camera& camera, entt::registry* shown, double now, std::vector<entt::registry*> all = {})
 {
+	camera.note_frame_rendered();
 	camera.tick(shown, all, now);
 }
 
@@ -174,7 +176,7 @@ BOOST_AUTO_TEST_CASE(AResizedViewport_IsNotACapturableFrameUntilItRenderedAtTheN
 	BOOST_TEST(camera.pose_rendered());
 }
 
-BOOST_AUTO_TEST_CASE(TheCameraIsNoNode_SoNoHierarchySearchOrSelectionSeesIt)
+BOOST_AUTO_TEST_CASE(TheCameraIsNotANodeOfTheScene_ItHasNoNodeId)
 {
 	entt::registry reg;
 	edt::agent_camera camera;
@@ -183,6 +185,48 @@ BOOST_AUTO_TEST_CASE(TheCameraIsNoNode_SoNoHierarchySearchOrSelectionSeesIt)
 	const entt::entity cam = edt::agent_camera::find(reg);
 	BOOST_TEST_REQUIRE(cam != entt::null);
 	BOOST_TEST(!reg.all_of<scn::node_id_component>(cam));
+}
+
+BOOST_AUTO_TEST_CASE(AFrameTheRendererDidNotDraw_IsNotAPictureOfThePose)
+{
+	entt::registry reg;
+	edt::agent_camera camera;
+	camera.set_pose({}, 10.0);
+	camera.tick(&reg, {}, 10.0);
+	camera.tick(&reg, {}, 10.02);
+	camera.tick(&reg, {}, 10.04);
+	BOOST_TEST(!camera.pose_rendered());
+	camera.note_frame_rendered();
+	camera.tick(&reg, {}, 10.06);
+	BOOST_TEST(camera.pose_rendered());
+}
+
+BOOST_AUTO_TEST_CASE(APoseSetWhileAnotherWorldWasShown_ReachesTheWorldComingBack)
+{
+	entt::registry edit_world, play_world;
+	edt::agent_camera camera;
+	edt::agent_camera_pose first;
+	first.target = { 1.f, 0.f, 0.f };
+	camera.set_pose(first, 10.0);
+	run(camera, &edit_world, 10.0, { &edit_world, &play_world });
+	run(camera, &edit_world, 10.02, { &edit_world, &play_world });
+	BOOST_TEST(camera.pose_rendered());
+
+	// Play: a new pose is set while the play registry is shown.
+	edt::agent_camera_pose second;
+	second.target = { 0.f, 5.f, 0.f };
+	run(camera, &play_world, 10.1, { &edit_world, &play_world });
+	camera.set_pose(second, 10.1);
+	run(camera, &play_world, 10.12, { &edit_world, &play_world });
+
+	// Stop: the edit registry gets the pose, and its first picture is still to come.
+	run(camera, &edit_world, 10.2, { &edit_world, &play_world });
+	const entt::entity cam = edt::agent_camera::find(edit_world);
+	BOOST_TEST_REQUIRE(cam != entt::null);
+	BOOST_TEST((edit_world.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(second)));
+	BOOST_TEST(!camera.pose_rendered());
+	run(camera, &edit_world, 10.22, { &edit_world, &play_world });
+	BOOST_TEST(camera.pose_rendered());
 }
 
 BOOST_AUTO_TEST_CASE(ACaptureNeedsAFrameRenderedWithThePose)

@@ -143,6 +143,8 @@ namespace edt {
 		void tick_desc_binary_cache();
 		// Autosave of the dirty documents (#1186): the `editor_autosave` frame stage.
 		void tick_autosave();
+		// After the render pass of a frame: the agent camera counts a picture only from a pass that ran after its pose and viewport were set.
+		void note_frame_rendered() { m_agent_camera.note_frame_rendered(); }
 		// A person is in the middle of an edit: an active ImGui item other than a text field that only has the
 		// keyboard, a value the inspector has not committed yet, a gizmo ring being dragged. An agent's edit waits.
 		bool person_is_editing() const;

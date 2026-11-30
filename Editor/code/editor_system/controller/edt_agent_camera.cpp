@@ -89,6 +89,15 @@ void edt::agent_camera::tick(entt::registry* shown_reg, std::span<entt::registry
 		}
 	}
 	if (!shown_reg) return;
+	// What is known of the camera is of the registry it was in: another registry has none of it (the pose is applied again, nothing
+	// rendered yet, the viewport is not what it was).
+	if (shown_reg != m_tracked) {
+		m_tracked = shown_reg;
+		m_applied_serial = 0;
+		m_rendered_serial = 0;
+		m_last_size = glm::ivec2{ 0 };
+		m_rendered_size = glm::ivec2{ 0 };
+	}
 	entt::registry& reg = *shown_reg;
 	entt::entity cam = find(reg);
 	if (cam == entt::null) {
@@ -109,10 +118,12 @@ void edt::agent_camera::tick(entt::registry* shown_reg, std::span<entt::registry
 		m_applied_serial = 0;
 		m_rendered_serial = 0;
 		m_last_size = glm::ivec2{ 0 };
+		m_rendered_size = glm::ivec2{ 0 };
 	}
 	auto& component = reg.get<scn::camera_component>(cam);
-	// It had the same viewport as the frame before while the pose on it was current: a frame has rendered that pose at that size.
-	if (component.m_viewport.size != glm::ivec2{ 0 } && component.m_viewport.size == m_last_size && m_applied_serial == m_serial) {
+	// A render pass ran after the pose and the viewport were set, and nothing changed since: that frame is a picture of them.
+	if (component.m_viewport.size != glm::ivec2{ 0 } && component.m_viewport.size == m_last_size && m_applied_serial == m_serial
+		&& m_frames > m_set_at_frame) {
 		m_rendered_serial = m_serial;
 		m_rendered_size = component.m_viewport.size;
 	}
@@ -125,7 +136,10 @@ void edt::agent_camera::tick(entt::registry* shown_reg, std::span<entt::registry
 		// No parent and no transform_updated for it: the world matrix is set here, or the render camera would stay at the origin.
 		reg.emplace_or_replace<scn::world_transform>(cam, scn::world_transform{ matrix });
 		m_applied_serial = m_serial;
+		m_set_at_frame = m_frames;
 	}
-	component.m_viewport.size = !wanted ? glm::ivec2{ 0 } : shown.x > 0 ? shown : k_capture_size;
-	m_last_size = component.m_viewport.size;
+	const glm::ivec2 size = !wanted ? glm::ivec2{ 0 } : shown.x > 0 ? shown : k_capture_size;
+	if (size != m_last_size) m_set_at_frame = m_frames;
+	component.m_viewport.size = size;
+	m_last_size = size;
 }
