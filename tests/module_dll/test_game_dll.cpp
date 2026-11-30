@@ -24,6 +24,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_schema_components.h>
+#include <snk/scene/scn_timeline_player.h>
 
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -193,6 +194,30 @@ void dll_back_to_idle(entt::registry& reg, const ecs::event_reader<scn::animatio
 	}
 }
 
+void dll_timeline_heard(entt::registry& reg, const ecs::event_reader<scn::timeline_event>& events,
+	const ecs::event_reader<scn::timeline_finished>& finished)
+{
+	if (events.events().empty() && finished.events().empty()) return;
+	auto heard = reg.view<dll_game::dll_timeline_heard>();
+	if (heard.empty()) reg.emplace<dll_game::dll_timeline_heard>(reg.create());
+	auto& heard_so_far = reg.get<dll_game::dll_timeline_heard>(reg.view<dll_game::dll_timeline_heard>().front());
+	for (const auto& e : events.events()) {
+		heard_so_far.order.push_back(e.payload.name);
+		if (const auto* data = e.payload.data.if_object(); data && data->contains("loud")) heard_so_far.data_seen = true;
+	}
+	for (std::size_t i = 0; i < finished.events().size(); ++i) {
+		heard_so_far.order.push_back("finished");
+	}
+}
+
+void dll_timeline_start(entt::registry& reg, entt::view<entt::get_t<dll_game::dll_timeline_request>> requests)
+{
+	for (auto&& [entity, request] : requests.each()) {
+		if (request.started) continue;
+		request.started = scn::play_timeline(reg, entity, res::tag{ request.clip });
+	}
+}
+
 // One call to spawn a segment, one to remove one: no hand-made entities, no cleanup of the systems' queues.
 struct dll_snake : ecs::system_interface
 {
@@ -299,6 +324,10 @@ private:
 		layer.systems().register_system<&dll_animate>(std::string{ dll_game::animate_system_name });
 		layer.systems().register_system<&dll_back_to_idle>(std::string{ dll_game::back_to_idle_system_name },
 			{ .phase = ecs::phase::post_update });
+		layer.systems().register_system<&dll_timeline_heard>(std::string{ dll_game::timeline_heard_system_name },
+			{ .phase = ecs::phase::post_update });
+		layer.systems().register_system<&dll_timeline_start>(std::string{ dll_game::timeline_start_system_name },
+			{ .phase = ecs::phase::pre_update });
 		layer.systems().register_system<&dll_keeper::run, dll_keeper>(std::string{ dll_game::keeper_system_name }, {});
 		layer.systems().register_system<&dll_snake::run, dll_snake>(std::string{ dll_game::snake_system_name }, {});
 		g_config_resources = &layer.resources();

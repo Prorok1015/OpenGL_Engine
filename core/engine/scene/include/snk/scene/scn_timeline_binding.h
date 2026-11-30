@@ -4,6 +4,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 #include <entt/entity/entity.hpp>
 #include <entt/entity/fwd.hpp>
 #include <snk/common/snk_api.h>
@@ -66,11 +67,31 @@ namespace scn
 	SNK_API std::size_t live_tracks(const bound_timeline& bound);
 	SNK_API std::size_t parked_tracks(const bound_timeline& bound);
 
+	// While `keep` (the editor's preview, #1472 PR 3a): before a track first writes a field or a channel of a node's
+	// transform, the value there is kept in the world, once per entity and field or channel however many previews write
+	// it, with what a preview last wrote there. keep_originals lets go of what this binding held (restore_originals).
+	SNK_API void keep_originals(bound_timeline& bound, bool keep);
+	// Lets go of the kept values this binding takes part in; the last binding to let go of one writes the original back,
+	// but only where the value is still what a preview last wrote (someone's edit since is kept): numbers by their bytes,
+	// enum and tag fields through component_entry::patch_field (that field alone), a transform channel into
+	// local_transform with a transform_updated when the world has that event: a position as the translation column alone,
+	// a rotation or scale with the other channels as they are now (the rotation of the node's rest pose where an axis is
+	// scaled to 0; a sheared matrix is left as it is, with a warning). The same happens when the binding rebinds (a
+	// reloaded clip, a catalog change), moves to another world or root and, for one node, when a track leaves it. A
+	// component removed meanwhile takes its kept value with it. The values are put back in the world they were kept in:
+	// `reg` is not read.
+	SNK_API void restore_originals(bound_timeline& bound, entt::registry& reg);
+
+	// The entities the "transform" tracks of the timeline write animated_trs on (#1472 PR 3a): what the player takes it off
+	// again when its binding goes, unless another player still animates the node.
+	SNK_API std::vector<entt::entity> animated_trs_targets(const bound_timeline& bound);
+
 	// Tests only: how many times a timeline looked up a node by its path in this process, to count the lookups of a frame.
 	SNK_API std::uint64_t timeline_entity_lookups_for_tests();
 
 	// Builds local_transform for every entity whose animated_trs has channels this frame, then clears them: a channel not
 	// animated keeps what local_transform holds (taken apart into translation, rotation and scale; a shear is lost, a
-	// mirror becomes a negative x scale). Emits one transform_updated per entity.
+	// mirror becomes a negative x scale; where an axis is scaled to 0 the rotation is animated_trs::held_rotation). A
+	// position alone replaces the translation column, the rest of the matrix stays. Emits one transform_updated per entity.
 	SNK_API void finish_transforms(entt::registry& reg, ecs::event<transform_updated>& updated);
 }
