@@ -44,6 +44,9 @@ namespace rnd
 	class SNK_API material_instance_cache
 	{
 	public:
+		// The code of the rows about a material's values (#1461).
+		static constexpr std::string_view material_params_code = "material/params";
+
 		// How long an unused instance is kept: a viewport that renders every few frames does not recompile its
 		// materials for every frame it draws.
 		static constexpr std::uint64_t grace_frames = 8;
@@ -72,7 +75,8 @@ namespace rnd
 		std::uint64_t compilations() const noexcept;
 
 		// The problems of materials, for the Problems panel: a shader that failed to load ("shader/load") and a transparent or
-		// mix material whose shader has no transparent path (k_no_transparent_path_code), each once per (shader, material).
+		// mix material whose shader has no transparent path (k_no_transparent_path_code), each once per (shader, material),
+		// and the values of a material its shader does not take ("material/params", material_param_problems, one per value).
 		// The generation grows whenever they change.
 		std::vector<shader_problem> problems() const;
 		std::uint64_t problems_generation() const noexcept;
@@ -117,8 +121,10 @@ namespace rnd
 		void set_shader(slot& s, res::res_handle<shader_desc> shader);
 		void on_shader_changed(const res::tag& shader);
 		void report_problem(const res::tag& shader, std::string_view material, const std::string& error, bool reload);
-		// Every problem of the pair, or the one of `code` only.
+		// Every problem of the pair, or the one of `code` only; never the "material/params" rows, which are the material's.
 		void clear_problem(const res::tag& shader, std::string_view material, std::string_view code = {});
+		// Replaces the "material/params" rows of `material` (filed under the material's `file`) with `lines`.
+		void set_param_problems(const res::tag& file, std::string_view material, std::vector<std::string> lines);
 		// A material of the transparent or mix queue whose shader has no transparent path: drawn as before, reported (#1440).
 		void check_transparent_path(const slot& s, const material_desc& desc, const material_shader_state& shader);
 		// Whether a live slot compiles `material` with `shader` (and, with reload_failed_only, its last reload failed).

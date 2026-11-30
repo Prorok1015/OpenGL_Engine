@@ -1,4 +1,5 @@
 #include <snk/editor/edt_editor_context.h>
+#include <snk/editor/edt_search_sources.h>
 #include "edt_service_commands.h"
 #include <snk/resource/res_system.h>
 #include <snk/gui/gui_theme.h>
@@ -33,6 +34,10 @@ edt::editor_context::editor_context(res::resource_system& resources, rnd::render
 	adopt(register_dialog_commands(m_actions.commands(), m_dialogs, agent_filter));
 	adopt(register_problem_commands(m_actions.commands(), m_problems, agent_filter));
 	m_job_failures = report_failed_jobs(m_events, m_jobs, m_dialogs);
+	std::vector<registration> search_sources;
+	search_sources.push_back(add_command_search_source(m_search, m_actions));
+	search_sources.push_back(add_panel_search_source(m_search, m_panels));
+	adopt(std::move(search_sources));
 }
 
 edt::editor_context::~editor_context()
