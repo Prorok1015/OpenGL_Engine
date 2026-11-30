@@ -40,12 +40,12 @@ BOOST_AUTO_TEST_CASE(NoEntityIsMade_UntilTheCameraIsNeeded)
 	entt::registry reg;
 	edt::agent_camera camera;
 	run(camera, &reg, 100.0);
-	BOOST_TEST(edt::agent_camera::find(reg) == entt::null);
+	BOOST_TEST((edt::agent_camera::find(reg) == entt::null));
 	run(camera, nullptr, 100.0);
 
 	camera.wake(100.0);
 	run(camera, &reg, 100.0);
-	BOOST_TEST(edt::agent_camera::find(reg) != entt::null);
+	BOOST_TEST((edt::agent_camera::find(reg) != entt::null));
 }
 
 BOOST_AUTO_TEST_CASE(TheCameraRendersOnlyWhileWarmOrShown_ThenItsViewportIsEmpty)
@@ -80,7 +80,7 @@ BOOST_AUTO_TEST_CASE(ThePoseIsOnTheEntity_AndAFollowingPoseReplacesIt)
 	camera.set_pose(pose, 10.0);
 	run(camera, &reg, 10.0);
 	const entt::entity cam = edt::agent_camera::find(reg);
-	BOOST_TEST_REQUIRE(cam != entt::null);
+	BOOST_TEST_REQUIRE((cam != entt::null));
 	BOOST_TEST((reg.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(pose)));
 	BOOST_TEST((reg.get<scn::local_transform>(cam).local == edt::agent_camera_matrix(pose)));
 	// The pivot is `distance` in front of the camera.
@@ -107,12 +107,12 @@ BOOST_AUTO_TEST_CASE(ARebuiltWorld_GetsTheCameraBackWithTheSamePose)
 	{
 		entt::registry first;
 		run(camera, &first, 10.0);
-		BOOST_TEST(edt::agent_camera::find(first) != entt::null);
+		BOOST_TEST((edt::agent_camera::find(first) != entt::null));
 	}
 	entt::registry second;
 	run(camera, &second, 10.5);
 	const entt::entity cam = edt::agent_camera::find(second);
-	BOOST_TEST_REQUIRE(cam != entt::null);
+	BOOST_TEST_REQUIRE((cam != entt::null));
 	BOOST_TEST((second.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(pose)));
 }
 
@@ -183,7 +183,7 @@ BOOST_AUTO_TEST_CASE(TheCameraIsNotANodeOfTheScene_ItHasNoNodeId)
 	camera.wake(1.0);
 	run(camera, &reg, 1.0);
 	const entt::entity cam = edt::agent_camera::find(reg);
-	BOOST_TEST_REQUIRE(cam != entt::null);
+	BOOST_TEST_REQUIRE((cam != entt::null));
 	BOOST_TEST(!reg.all_of<scn::node_id_component>(cam));
 }
 
@@ -222,7 +222,7 @@ BOOST_AUTO_TEST_CASE(APoseSetWhileAnotherWorldWasShown_ReachesTheWorldComingBack
 	// Stop: the edit registry gets the pose, and its first picture is still to come.
 	run(camera, &edit_world, 10.2, { &edit_world, &play_world });
 	const entt::entity cam = edt::agent_camera::find(edit_world);
-	BOOST_TEST_REQUIRE(cam != entt::null);
+	BOOST_TEST_REQUIRE((cam != entt::null));
 	BOOST_TEST((edit_world.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(second)));
 	BOOST_TEST(!camera.pose_rendered());
 	run(camera, &edit_world, 10.22, { &edit_world, &play_world });
@@ -296,7 +296,7 @@ BOOST_FIXTURE_TEST_CASE(TheCameraIsEditorOnly_ALevelSnapshotNeverWritesIt, test_
 	edt::agent_camera camera;
 	camera.wake(1.0);
 	run(camera, &reg, 1.0);
-	BOOST_TEST_REQUIRE(edt::agent_camera::find(reg) != entt::null);
+	BOOST_TEST_REQUIRE((edt::agent_camera::find(reg) != entt::null));
 
 	scn::snapshot_report report;
 	const boost::json::object snapshot = scn::capture_world(source, layer, *descs, report);
