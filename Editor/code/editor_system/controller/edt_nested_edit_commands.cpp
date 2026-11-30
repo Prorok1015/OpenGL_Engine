@@ -50,7 +50,7 @@ namespace {
 
 	const char* link_kind_name(edt::link_kind kind)
 	{
-		return kind == edt::link_kind::instance ? "instance" : "asset";
+		return kind == edt::link_kind::instance ? "instance" : kind == edt::link_kind::orphan ? "orphan" : "asset";
 	}
 
 	std::string shown(const edt::nested_edit_ports& ports, std::string_view text, const cmd::call& call)

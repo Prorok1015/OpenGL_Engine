@@ -75,7 +75,7 @@ namespace edt
 	};
 
 	// A value of the material's "uniforms" as the window shows it (#1461 PR 2): what the material holds, else the default of
-	// a parameter its shader declares (phong's for a shader without a declaration). Labels and ranges come with PR 3.
+	// a parameter its shader declares (phong's for a shader without a declaration).
 	struct uniform_row
 	{
 		std::string name;
@@ -84,6 +84,15 @@ namespace edt
 		std::string text;
 		// The material (or a parent) sets it; false: the shader's default is shown.
 		bool set = false;
+		// From the shader's declaration (#1461 PR 3): its label (empty: the name), {min, max} or {min, max, step}, and whether a
+		// vec4 is a colour.
+		std::string label{};
+		std::vector<float> range{};
+		bool color = false;
+		// The shader declares it (phong's names for a shader that declares none, as the compiler packs them).
+		bool declared = false;
+		// The material's own file sets it: the row's Reset (schema_ui's `/uniforms/<name>#reset`) takes it out.
+		bool own = false;
 	};
 
 	// The defines the material compiler sets on its own: a toggle of them would do nothing.
@@ -123,6 +132,13 @@ namespace edt
 		// Sets `name` to `value` (one number or 2 to 4), an edit of the document that stays pending until commit_pending, so a
 		// drag is one record. False when nothing changed or `value` has no number.
 		bool set_uniform(std::string_view name, const std::vector<float>& value);
+		// What the shader declares about `name`: label, range, colour and `declared` of uniform_rows, without the value. Uses the
+		// shader the last scan() read.
+		uniform_row describe_uniform(std::string_view name) const;
+		// The name of the material's shader as the window shows it (shader_desc::display_name); empty while none is read.
+		std::string shader_name() const;
+		// The shader the last scan() read; null while none is.
+		const std::shared_ptr<const rnd::shader_desc>& program() const { return m_program; }
 
 		// The material has a parent and an own `defines`: reset_to_inherited would drop it.
 		bool can_reset_to_inherited() const;

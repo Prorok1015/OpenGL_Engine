@@ -752,41 +752,55 @@ namespace
 			ImGui::PushID(name.c_str());
 			json::value& item = value.as_object()[name];
 			const named_value_hint hint = ctx.named_hint ? ctx.named_hint(name) : named_value_hint{};
+			const std::string& shown_name = hint.label.empty() ? name : hint.label;
 			const std::optional<std::vector<float>> numbers = named_numbers(item);
-			if (item.is_null()) {
-				ImGui::TextDisabled("%s: taken away here, the shader's default is used", name.c_str());
-				// Only a null of the own data is a record to take out (the parent's value comes back); a parent's null is the
-				// parent's to undo.
-				const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
-				if (ctx.origin && edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
-					ImGui::SameLine();
-					if (ImGui::SmallButton("Reset")) {
-						ctx.origin->requests.resets.push_back(item_pointer);
-					}
-					report_target(ctx, item_pointer + "#reset");
+			// Only a value of the own data is a record to take out (the parent's value or the shader's default comes back); a
+			// parent's is the parent's to undo.
+			const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
+			const auto draw_reset = [&] {
+				if (!ctx.origin || !edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
+					return;
 				}
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Reset")) {
+					ctx.origin->requests.resets.push_back(item_pointer);
+				}
+				if (ImGui::IsItemHovered()) {
+					ImGui::SetTooltip("Takes this value out: the parent's or the shader's default is used.");
+				}
+				report_target(ctx, item_pointer + "#reset");
+			};
+			if (item.is_null()) {
+				ImGui::TextDisabled("%s: taken away here, the shader's default is used", shown_name.c_str());
+				draw_reset();
 			} else if (!numbers) {
-				ImGui::TextDisabled("%s: %s", name.c_str(), json::serialize(item).c_str());
+				ImGui::TextDisabled("%s: %s", shown_name.c_str(), json::serialize(item).c_str());
+				draw_reset();
 			} else {
 				std::vector<float> edited = *numbers;
 				const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
 				const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
+				const float speed = hint.step > 0.0 ? static_cast<float>(hint.step) : 0.01f;
+				const std::string widget_label = shown_name + "##" + name;
 				bool row = false;
 				switch (edited.size()) {
-				case 1: row = ImGui::DragFloat(name.c_str(), edited.data(), 0.01f, low, high); break;
-				case 2: row = ImGui::DragFloat2(name.c_str(), edited.data(), 0.01f, low, high); break;
-				case 3: row = ImGui::DragFloat3(name.c_str(), edited.data(), 0.01f, low, high); break;
+				case 1: row = ImGui::DragFloat(widget_label.c_str(), edited.data(), speed, low, high); break;
+				case 2: row = ImGui::DragFloat2(widget_label.c_str(), edited.data(), speed, low, high); break;
+				case 3: row = ImGui::DragFloat3(widget_label.c_str(), edited.data(), speed, low, high); break;
 				default: {
+					if (!hint.color) {
+						row = ImGui::DragFloat4(widget_label.c_str(), edited.data(), speed, low, high);
+						break;
+					}
 					ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
 					if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
-					row = ImGui::ColorEdit4(name.c_str(), edited.data(), flags);
+					row = ImGui::ColorEdit4(widget_label.c_str(), edited.data(), flags);
 					break;
 				}
 				}
+				draw_reset();
 				if (row) {
-					if (hint.bounded) {
-						for (float& number : edited) number = std::clamp(number, low, high);
-					}
+					if (hint.bounded) edt::schema_ui::clamp_changed(edited, *numbers, low, high);
 					if (edited.size() == 1) {
 						item = edt::schema_ui::float_json(edited.front());
 					} else {
@@ -796,6 +810,11 @@ namespace
 					}
 					changed = true;
 				}
+			}
+			if (const std::string warning = edt::schema_ui::value_warning(hint, numbers ? numbers->size() : 0); !warning.empty()) {
+				ImGui::PushStyleColor(ImGuiCol_Text, colors_of(ctx).warning);
+				ImGui::TextWrapped("%s", warning.c_str());
+				ImGui::PopStyleColor();
 			}
 			ImGui::PopID();
 		}
@@ -1522,6 +1541,22 @@ std::size_t edt::schema_ui::apply_resets(json::object& own, const desc::type_sch
 		own = std::move(holder.as_object());
 	}
 	return removed;
+}
+
+std::string edt::schema_ui::value_warning(const named_value_hint& hint, std::size_t count)
+{
+	if (!hint.warning.empty()) return hint.warning;
+	if (hint.components == 0 || count == 0 || count == hint.components) return {};
+	return std::format("The shader declares {} number{}: it uses its default, not these {}.", hint.components,
+		hint.components == 1 ? "" : "s", count);
+}
+
+void edt::schema_ui::clamp_changed(std::vector<float>& edited, const std::vector<float>& before, float low, float high)
+{
+	for (std::size_t i = 0; i < edited.size(); ++i) {
+		if (i < before.size() && edited[i] == before[i]) continue;
+		edited[i] = std::clamp(edited[i], low, high);
+	}
 }
 
 json::value edt::schema_ui::float_json(float value)
