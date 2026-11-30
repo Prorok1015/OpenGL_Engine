@@ -183,8 +183,12 @@ namespace
 			const auto target = target_of(*ports, args, call, error);
 			if (!target) return error;
 			edt::agent_camera_pose pose = ports->camera.pose();
-			pose.target = target->point;
-			ports->camera.set_pose(pose, now);
+			// Aimed again only when the target moved: the call is made again while the camera renders (the confirmation layer retries a busy answer
+			// for a few seconds), and a new pose each time would never be a rendered one.
+			if (pose.target != target->point) {
+				pose.target = target->point;
+				ports->camera.set_pose(pose, now);
+			}
 			what += " of " + target->name;
 		}
 		ports->camera.wake(now);

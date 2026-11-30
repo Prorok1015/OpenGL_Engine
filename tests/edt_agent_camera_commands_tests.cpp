@@ -186,13 +186,14 @@ BOOST_AUTO_TEST_CASE(State_SaysWhereItLooksAndWhetherItRenders)
 
 BOOST_AUTO_TEST_CASE(Capture_WakesTheCamera_AnswersBusyUntilItRendered_ThenTakesThePictureOfTheAgentView)
 {
-	const cmd::result first = call("camera.capture", R"({"ref":)" + robot_ref() + R"(,"width":320})");
-	BOOST_TEST(first.code == cmd::codes::busy);
+	// The same call, made again as the confirmation layer does with a busy answer: it must not aim anew each time.
+	const std::string args = R"({"ref":)" + robot_ref() + R"(,"width":320})";
+	BOOST_TEST(call("camera.capture", args).code == cmd::codes::busy);
 	BOOST_TEST(captured.empty());
 	frame();
-	BOOST_TEST(call("camera.capture", "{}").code == cmd::codes::busy);
+	BOOST_TEST(call("camera.capture", args).code == cmd::codes::busy);
 	frame();
-	const cmd::result picture = call("camera.capture", R"({"width":320})");
+	const cmd::result picture = call("camera.capture", args);
 	BOOST_REQUIRE(picture.ok);
 	BOOST_TEST_REQUIRE(captured.size() == 1u);
 	BOOST_TEST(captured[0].find("\"agent\"") != std::string::npos);
