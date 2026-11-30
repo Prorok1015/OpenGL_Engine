@@ -50,6 +50,8 @@ void edt::material_window_panel::on_hidden()
 
 void edt::material_window_panel::draw_before_fields()
 {
+	// Before the fields: their value hints read the shader, so a shader changed last frame is not "not a parameter" for one.
+	m_model.scan();
 	m_stage.update();
 	if (m_content.sky_material()) {
 		ImGui::TextDisabled("Sky material: no preview.");
@@ -111,6 +113,8 @@ namespace
 		// An undeclared value of four numbers is still shown as a colour, as before the shader said what it is.
 		hint.color = !row.declared || row.color;
 		hint.hdr = row.name == "emissive";
+		// describe_uniform's value is the declared default: its count is the declared one.
+		if (row.declared) hint.components = row.value.size();
 		return hint;
 	}
 }
@@ -172,9 +176,7 @@ void edt::material_window_panel::draw_parameters()
 			ImGui::SetTooltip("The shader's default: an edit sets the material's own value.");
 		}
 		if (changed) {
-			if (hint.bounded) {
-				for (float& number : value) number = std::clamp(number, low, high);
-			}
+			if (hint.bounded) schema_ui::clamp_changed(value, row.value, low, high);
 			m_model.set_uniform(row.name, value);
 		}
 		ImGui::PopID();

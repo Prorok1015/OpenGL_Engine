@@ -1122,6 +1122,53 @@ BOOST_AUTO_TEST_CASE(ANamedValueTakenAwayHere_HasAReset_OneTakenAwayByTheParentH
 	BOOST_CHECK(driver.overrides.empty());
 }
 
+// #1461 PR 3 review: the material's own number and its own value that is no number both have a Reset; a click takes the own
+// value out, so the parent's comes back.
+BOOST_AUTO_TEST_CASE(ANamedOwnValue_NumberOrNot_HasAReset_ThatTakesItOut)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::material_desc::__type);
+	BOOST_REQUIRE(schema);
+	mark_driver driver(*schema, descs->schemas(), parse(R"({ "uniforms": { "shininess": 16, "mode": "soft" } })"),
+		parse(R"({ "uniforms": { "shininess": 64, "mode": "hard" } })"));
+	driver.frames(3);
+	BOOST_REQUIRE(driver.targets.contains("/uniforms/shininess#reset"));
+	BOOST_REQUIRE(driver.targets.contains("/uniforms/mode#reset"));
+	driver.click("/uniforms/shininess#reset");
+	BOOST_CHECK(driver.overrides == parse(R"({ "uniforms": { "mode": "hard" } })"));
+	driver.frames(2);
+	driver.click("/uniforms/mode#reset");
+	BOOST_CHECK(driver.overrides.empty());
+}
+
+// #1461 PR 3 review: a range clamps only the component the person changed; another one stored out of range stays as stored.
+BOOST_AUTO_TEST_CASE(ClampChanged_ClampsOnlyTheChangedComponents)
+{
+	const std::vector<float> stored{ 2.f, 0.5f, -1.f };
+	std::vector<float> edited{ 2.f, 1.5f, -1.f };
+	ui::clamp_changed(edited, stored, 0.f, 1.f);
+	BOOST_CHECK((edited == std::vector<float>{ 2.f, 1.f, -1.f }));
+
+	std::vector<float> longer{ 0.5f, 3.f };
+	ui::clamp_changed(longer, { 0.5f }, 0.f, 1.f);
+	BOOST_CHECK((longer == std::vector<float>{ 0.5f, 1.f }));
+}
+
+// #1461 PR 3 review: a value of another count of numbers than declared warns that the shader uses its default; a warning
+// the hint already has wins, and a hint that declares no count warns of nothing.
+BOOST_AUTO_TEST_CASE(AValueOfAnotherCountThanDeclared_Warns)
+{
+	ui::named_value_hint hint;
+	BOOST_CHECK(ui::value_warning(hint, 2).empty());
+	hint.components = 4;
+	BOOST_CHECK(ui::value_warning(hint, 4).empty());
+	BOOST_CHECK(ui::value_warning(hint, 0).empty());
+	BOOST_CHECK(ui::value_warning(hint, 2) == "The shader declares 4 numbers: it uses its default, not these 2.");
+	hint.components = 1;
+	BOOST_CHECK(ui::value_warning(hint, 3) == "The shader declares 1 number: it uses its default, not these 3.");
+	hint.warning = "Not a parameter";
+	BOOST_CHECK(ui::value_warning(hint, 3) == "Not a parameter");
+}
+
 BOOST_AUTO_TEST_CASE(TheMarksMenu_Unset_WritesANullOverAnInheritedValue)
 {
 	const desc::type_schema schema = weights_schema();

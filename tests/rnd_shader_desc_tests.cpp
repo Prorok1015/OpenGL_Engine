@@ -654,6 +654,11 @@ BOOST_AUTO_TEST_CASE(AParameterListSavesToTheBytesOfItsFile)
 	BOOST_TEST((shader->parameters[2].type == rnd::param_type::vec3));
 	BOOST_TEST(shader->parameters[2].label.empty());
 
+	// A file from before #1461 PR 3 (no "name", no "samplers") gets neither on save.
+	BOOST_TEST(shader->name.empty());
+	BOOST_TEST(shader->samplers.empty());
+	BOOST_TEST(shader->display_name() == "params");
+
 	const std::vector<std::byte> saved = adapter.serialize(tag, shader);
 	BOOST_CHECK_MESSAGE(saved == ram_res.files.at(tag), "the file with parameters did not save to its own bytes");
 
@@ -775,6 +780,40 @@ BOOST_AUTO_TEST_CASE(NameAndSamplers_AreReadAndWrittenBack_ASamplerWithAProblemI
 	BOOST_REQUIRE(unnamed);
 	BOOST_TEST(unnamed->display_name() == "plain_named");
 	BOOST_TEST(!unnamed->sampler(0));
+}
+
+// #1461 PR 3 review: a slot that is negative, fractional, a text, past the last texture slot or absent makes the sampler
+// unusable (a warning at the slot, the entry kept as written); the other samplers stay usable.
+BOOST_AUTO_TEST_CASE(ASlotThatIsNoSlotNumber_LeavesTheSamplerUnusable_AndKeptAsWritten)
+{
+	put("slots.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"samplers":[
+			{"slot":-1,"name":"negative"},
+			{"slot":1.5,"name":"fraction"},
+			{"slot":"2","name":"text"},
+			{"slot":99,"name":"far"},
+			{"name":"absent"},
+			{"slot":2,"name":"fine"}
+		]})");
+	const auto items = diagnostics_of(tag_of("slots.shader.desc"));
+	for (const char* pointer : { "/samplers/0/slot", "/samplers/1/slot", "/samplers/2/slot", "/samplers/3/slot", "/samplers/4/slot" }) {
+		BOOST_TEST_CONTEXT(pointer) {
+			const res::diagnostic* item = at(items, pointer);
+			BOOST_REQUIRE_MESSAGE(item, "no diagnostic");
+			BOOST_TEST((item->severity == res::diagnostic_severity::warning));
+		}
+	}
+	const auto shader = load<rnd::shader_desc>(tag_of("slots.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 6u);
+	for (std::size_t i = 0; i < 5; ++i) BOOST_TEST(!shader->samplers[i].usable);
+	BOOST_TEST(!shader->sampler(1));
+	BOOST_REQUIRE(shader->sampler(2));
+	BOOST_TEST(shader->sampler(2)->name == "fine");
+
+	const json::value written = ser(*shader).at("samplers");
+	BOOST_TEST(written == json::parse(R"([{"slot":-1,"name":"negative"},{"slot":1.5,"name":"fraction"},{"slot":"2","name":"text"},
+		{"slot":99,"name":"far"},{"name":"absent"},{"slot":2,"name":"fine"}])"));
 }
 
 // The phong library reads albedo, emissive, shininess and alpha_cutoff with their phong types, also in the z prepass of any

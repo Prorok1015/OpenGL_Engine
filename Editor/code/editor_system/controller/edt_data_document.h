@@ -169,7 +169,8 @@ namespace edt
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
 		// The same with where each value comes from (S56-7): `draw` puts the origin in its schema_ui::context for the marks
-		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history).
+		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
+		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.
 		bool edit_marked(const std::function<bool(boost::json::value& shown, const schema_ui::field_origin& origin)>& draw);
 		// Puts a snapshot of `own` back (the history's undo and redo); the document is dirty when it differs from the saved
 		// one. False, and nothing changed, for a snapshot of another __type or __parent: what the document inherits would

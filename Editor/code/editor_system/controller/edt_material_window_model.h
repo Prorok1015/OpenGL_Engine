@@ -91,7 +91,7 @@ namespace edt
 		bool color = false;
 		// The shader declares it (phong's names for a shader that declares none, as the compiler packs them).
 		bool declared = false;
-		// The material's own file sets it: reset_uniform takes it out.
+		// The material's own file sets it: the row's Reset (schema_ui's `/uniforms/<name>#reset`) takes it out.
 		bool own = false;
 	};
 
@@ -132,9 +132,6 @@ namespace edt
 		// Sets `name` to `value` (one number or 2 to 4), an edit of the document that stays pending until commit_pending, so a
 		// drag is one record. False when nothing changed or `value` has no number.
 		bool set_uniform(std::string_view name, const std::vector<float>& value);
-		// Takes the material's own value of `name` out (the field's Reset): the parent's value or the shader's default is used
-		// again. One record of the history. False when the material's own file does not set it.
-		bool reset_uniform(std::string_view name);
 		// What the shader declares about `name`: label, range, colour and `declared` of uniform_rows, without the value. Uses the
 		// shader the last scan() read.
 		uniform_row describe_uniform(std::string_view name) const;

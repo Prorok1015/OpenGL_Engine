@@ -3,6 +3,7 @@
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
 #include "edt_material_window_model.h"
+#include "edt_schema_inspector.h"
 #include <snk/desc/desc_system.h>
 #include <snk/driver/rnd_bind_group.h>
 #include <snk/editor/edt_editor_services.h>
@@ -211,33 +212,41 @@ BOOST_AUTO_TEST_CASE(TheRows_CarryTheShadersDeclaration_AndTheShadersName)
 	BOOST_TEST(!model.describe_uniform("gloss").declared);
 }
 
-// #1461 PR 3: Reset on a value takes the material's own value out as one record of the history: the parent's value comes back,
-// an undo puts the own value back; a value the material does not set itself has nothing to reset.
-BOOST_AUTO_TEST_CASE(ResetOfAValue_IsOneRecord_AndTheParentsValueComesBack)
+// #1461 PR 3: the Reset of a value row (the request schema_ui's `/uniforms/<name>#reset` pushes) takes the material's own value
+// out as one record of the history: the parent's value comes back, an undo puts the own value back. A value typed into another
+// row just before, still pending, is a record of its own, so undoing the Reset keeps it.
+BOOST_AUTO_TEST_CASE(ResetOfAValue_IsOneRecord_AndTheParentsValueComesBack_TypingBeforeItIsItsOwnRecord)
 {
 	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"uniforms":{"albedo":[1,1,1,1],"shininess":16}})");
 	edt::data_document& data = open(put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc",
 		"uniforms":{"shininess":64}})"));
 	edt::material_window_model model(data, services);
 	model.scan();
-	BOOST_TEST(!model.reset_uniform("albedo"));
-	BOOST_TEST(!model.reset_uniform("emissive"));
+	const auto reset = [&](std::string pointer) {
+		return data.edit_marked([&](json::value&, const edt::schema_ui::field_origin& origin) {
+			origin.requests.resets.push_back(pointer);
+			return false;
+		});
+	};
 
-	BOOST_REQUIRE(model.reset_uniform("shininess"));
-	BOOST_TEST(!data.own().contains("uniforms"));
+	BOOST_REQUIRE(model.set_uniform("albedo", { 0.5f, 0.5f, 0.5f, 1.f }));
+	BOOST_REQUIRE(reset("/uniforms/shininess"));
+	data.commit_pending();
+	BOOST_TEST((data.own().at("uniforms") == json::parse(R"({"albedo":[0.5,0.5,0.5,1.0]})")));
 	const std::vector<edt::uniform_row> rows = model.uniform_rows();
 	const auto shininess = std::ranges::find(rows, std::string{ "shininess" }, &edt::uniform_row::name);
 	BOOST_REQUIRE(shininess != rows.end());
 	BOOST_TEST((shininess->value == std::vector<float>{ 16.f }));
 	BOOST_TEST(!shininess->own);
-	BOOST_TEST(data.is_dirty());
 
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST((data.own().at("uniforms") == json::parse(R"({"albedo":[0.5,0.5,0.5,1.0],"shininess":64})")));
+	BOOST_REQUIRE(data.redo());
+	BOOST_TEST(!data.own().at("uniforms").as_object().contains("shininess"));
+	BOOST_REQUIRE(data.undo());
 	BOOST_REQUIRE(data.undo());
 	BOOST_TEST((data.own().at("uniforms") == json::parse(R"({"shininess":64})")));
 	BOOST_TEST(!data.is_dirty());
-	BOOST_REQUIRE(data.redo());
-	BOOST_TEST(!data.own().contains("uniforms"));
-	BOOST_REQUIRE(data.undo());
 	BOOST_TEST(!data.undo());
 }
 

@@ -432,23 +432,6 @@ std::vector<edt::uniform_row> edt::material_window_model::uniform_rows() const
 	return rows;
 }
 
-bool edt::material_window_model::reset_uniform(std::string_view name)
-{
-	// A drag still pending is the material's own value too.
-	m_document.commit_pending();
-	const json::value* field = m_document.own().if_contains("uniforms");
-	const json::object* values = field ? field->if_object() : nullptr;
-	if (!values || !values->contains(name)) return false;
-	// The generic inspector's Reset of the row: a request applied with the edit (apply_resets), one record.
-	const std::string pointer = "/uniforms/" + res::json_pointer_token(name);
-	const bool changed = m_document.edit_marked([&](json::value&, const schema_ui::field_origin& origin) {
-		origin.requests.resets.push_back(pointer);
-		return false;
-	});
-	m_document.commit_pending();
-	return changed;
-}
-
 std::string edt::material_window_model::shader_name() const
 {
 	return m_program ? m_program->display_name() : std::string{};

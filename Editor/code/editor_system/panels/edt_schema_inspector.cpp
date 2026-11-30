@@ -766,6 +766,7 @@ namespace
 				draw_reset();
 			} else if (!numbers) {
 				ImGui::TextDisabled("%s: %s", shown_name.c_str(), json::serialize(item).c_str());
+				draw_reset();
 			} else {
 				std::vector<float> edited = *numbers;
 				const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
@@ -790,9 +791,7 @@ namespace
 				}
 				draw_reset();
 				if (row) {
-					if (hint.bounded) {
-						for (float& number : edited) number = std::clamp(number, low, high);
-					}
+					if (hint.bounded) edt::schema_ui::clamp_changed(edited, *numbers, low, high);
 					if (edited.size() == 1) {
 						item = edt::schema_ui::float_json(edited.front());
 					} else {
@@ -803,9 +802,9 @@ namespace
 					changed = true;
 				}
 			}
-			if (!hint.warning.empty()) {
+			if (const std::string warning = edt::schema_ui::value_warning(hint, numbers ? numbers->size() : 0); !warning.empty()) {
 				ImGui::PushStyleColor(ImGuiCol_Text, colors_of(ctx).warning);
-				ImGui::TextWrapped("%s", hint.warning.c_str());
+				ImGui::TextWrapped("%s", warning.c_str());
 				ImGui::PopStyleColor();
 			}
 			ImGui::PopID();
@@ -1533,6 +1532,22 @@ std::size_t edt::schema_ui::apply_resets(json::object& own, const desc::type_sch
 		own = std::move(holder.as_object());
 	}
 	return removed;
+}
+
+std::string edt::schema_ui::value_warning(const named_value_hint& hint, std::size_t count)
+{
+	if (!hint.warning.empty()) return hint.warning;
+	if (hint.components == 0 || count == 0 || count == hint.components) return {};
+	return std::format("The shader declares {} number{}: it uses its default, not these {}.", hint.components,
+		hint.components == 1 ? "" : "s", count);
+}
+
+void edt::schema_ui::clamp_changed(std::vector<float>& edited, const std::vector<float>& before, float low, float high)
+{
+	for (std::size_t i = 0; i < edited.size(); ++i) {
+		if (i < before.size() && edited[i] == before[i]) continue;
+		edited[i] = std::clamp(edited[i], low, high);
+	}
 }
 
 json::value edt::schema_ui::float_json(float value)

@@ -29,7 +29,7 @@ namespace edt
 	std::span<const texture_slot> material_texture_slots();
 	// The slots the window shows for a material of `shader` whose (merged) `/samplers` is `samplers` (#1461 PR 3), by index: the
 	// shader's usable "samplers" (label, else name) when it declares any, else Diffuse/Specular/Normal; a slot the shader does
-	// not declare but the material fills is a row "Slot N (not declared by the shader)", so its texture is never hidden.
+	// not declare but the material fills is a row "Slot N" with `declared` false, so its texture is never hidden.
 	std::vector<texture_slot> material_texture_slots(const rnd::shader_desc* shader, const boost::json::value& samplers);
 
 	// What a slot holds as the material has it (its parents merged).

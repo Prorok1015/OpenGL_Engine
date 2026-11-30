@@ -154,7 +154,7 @@ BOOST_AUTO_TEST_CASE(TheShadersSamplers_NameTheSlots_AndAnUndeclaredFilledSlotSt
 	sky.samplers.push_back({ .slot = 0, .name = "sky", .label = "Sky cubemap" });
 	BOOST_TEST((names(edt::material_texture_slots(&sky, json::value{})) == std::vector<std::string>{ "0:Sky cubemap" }));
 	BOOST_TEST((names(edt::material_texture_slots(&sky, list({ "res://s.txm.desc", nullptr, "res://n.txm.desc" })))
-		== std::vector<std::string>{ "0:Sky cubemap", "2:Slot 2 (not declared by the shader)!" }));
+		== std::vector<std::string>{ "0:Sky cubemap", "2:Slot 2!" }));
 
 	rnd::shader_desc masked;
 	masked.samplers.push_back({ .slot = 2, .name = "mask" });
@@ -162,7 +162,7 @@ BOOST_AUTO_TEST_CASE(TheShadersSamplers_NameTheSlots_AndAnUndeclaredFilledSlotSt
 	unusable.usable = false;
 	masked.samplers.push_back(unusable);
 	BOOST_TEST((names(edt::material_texture_slots(&masked, list({ nullptr, "res://b.txm.desc" })))
-		== std::vector<std::string>{ "1:Slot 1 (not declared by the shader)!", "2:mask" }));
+		== std::vector<std::string>{ "1:Slot 1!", "2:mask" }));
 }
 
 BOOST_AUTO_TEST_CASE(WithSlot_FillsAGapWithNull_AndTrimsTheEmptySlotsAtTheEnd)

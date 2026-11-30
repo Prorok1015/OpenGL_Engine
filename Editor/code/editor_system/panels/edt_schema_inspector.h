@@ -55,7 +55,13 @@ namespace edt::schema_ui
 		bool color = true;
 		// Shown under the row in the warning colour (a value the shader does not declare); empty: none.
 		std::string warning;
+		// How many numbers the value is declared with; 0: any. A value of another count gets value_warning's text.
+		std::size_t components = 0;
 	};
+
+	// What the row warns of: `hint.warning`, else, for a value of `count` numbers where `hint.components` other ones are
+	// declared, that the value is not used. Empty: nothing.
+	std::string value_warning(const named_value_hint& hint, std::size_t count);
 
 	struct widget_spec
 	{
@@ -269,6 +275,10 @@ namespace edt::schema_ui
 
 	// A float as a file shows it: the double of its shortest text, so 0.1f is written 0.1, not 0.10000000149011612.
 	boost::json::value float_json(float value);
+
+	// Clamps to [low, high] only the components that differ from `before` (what the person changed): a stored value out
+	// of range in another component stays as it is. Components past the end of `before` count as changed.
+	void clamp_changed(std::vector<float>& edited, const std::vector<float>& before, float low, float high);
 
 	// Writes the difference between `before` and `after` (what one edit did) into `overrides`, one JSON pointer per
 	// changed field. A field the edit sets back to its `base` value loses its pointer (it is inherited again); pointers

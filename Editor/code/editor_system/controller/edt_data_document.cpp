@@ -731,7 +731,15 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 	for (std::size_t i = 0; i < m_parent_layers.size() && i < m_parents.size(); ++i) {
 		layers.push_back({ std::string{ m_parents[i].view() }, &m_parent_layers[i] });
 	}
-	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_inherited, m_own, std::string{}, layers, draw)) {
+	const auto draw_then_record_before_resets = [&](json::value& shown, const schema_ui::field_origin& origin) {
+		const bool drawn = draw(shown, origin);
+		// A Reset is its own record: an edit still pending (the own data is not touched by this call yet) is recorded first,
+		// so undoing the Reset keeps what was typed before it.
+		if (!origin.requests.resets.empty()) commit_pending();
+		return drawn;
+	};
+	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_inherited, m_own, std::string{}, layers,
+			draw_then_record_before_resets)) {
 		return false;
 	}
 	++m_generation;

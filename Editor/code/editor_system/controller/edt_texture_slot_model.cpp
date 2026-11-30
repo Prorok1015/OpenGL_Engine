@@ -43,13 +43,13 @@ std::vector<edt::texture_slot> edt::material_texture_slots(const rnd::shader_des
 		if (const rnd::shader_sampler* sampler = shader->sampler(slot)) {
 			out.push_back({ .index = slot, .name = sampler->label.empty() ? sampler->name : sampler->label, .declared = true });
 		} else if (filled && slot < filled->size() && !(*filled)[slot].is_null()) {
-			out.push_back({ .index = slot, .name = std::format("Slot {} (not declared by the shader)", slot), .declared = false });
+			out.push_back({ .index = slot, .name = std::format("Slot {}", slot), .declared = false });
 		}
 	}
 	// A list longer than the material's slots (the compiler reads only the first ones) still shows what it holds.
 	for (std::size_t slot = rnd::bindings::material_texture_count; filled && slot < filled->size(); ++slot) {
 		if (!(*filled)[slot].is_null()) {
-			out.push_back({ .index = slot, .name = std::format("Slot {} (not declared by the shader)", slot), .declared = false });
+			out.push_back({ .index = slot, .name = std::format("Slot {}", slot), .declared = false });
 		}
 	}
 	return out;
