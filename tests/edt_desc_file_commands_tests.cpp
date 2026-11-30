@@ -1240,6 +1240,26 @@ BOOST_AUTO_TEST_CASE(ManyProblems_AreCappedWithoutLettingTheFilePass)
 	BOOST_TEST(!fs::exists(res_root / "levels" / "many.desc"));
 }
 
+// #1525: the data of a timeline event is free JSON: its plain text is no tag, a res:// string in it is checked as a tag and
+// another scheme is refused, each at its pointer.
+BOOST_AUTO_TEST_CASE(TheDataOfATimelineEvent_IsFreeText_ButItsTagsAreChecked)
+{
+	const auto errors_of = [&](const std::string& data) {
+		std::vector<std::string> out;
+		const std::string text = R"({"__type":"timeline_desc","duration":1.0,"tracks":[{"target":[],"component":"transform",
+			"path":"/position","type":"vec2","times":[0.0,1.0],"values":[0,0,1,1]}],"events":[{"time":0.5,"name":"e","data":)"
+			+ data + "}]}";
+		for (const res::diagnostic& item : edt::validate_desc_tree(*descs, json::parse(text), "res://anims/a.anim.desc").problems) {
+			if (item.severity == res::diagnostic_severity::error) out.push_back(item.json_path);
+		}
+		return out;
+	};
+	BOOST_TEST(errors_of(R"({"name":"flip","mood":"calm","list":["a",{"b":"c"}],"sound":"res://sfx/hit.wav"})").empty());
+	BOOST_TEST((errors_of(R"({"name":"flip","sound":"res://../outside.wav"})") == std::vector<std::string>{ "/events/0/data/sound" }));
+	BOOST_TEST((errors_of(R"({"list":["a",{"u":"user://profile/x.desc"}]})")
+		== std::vector<std::string>{ "/events/0/data/list/1/u" }));
+}
+
 // #1472: a timeline is checked as its loader checks it, its interp names are no tags and the tags of its tracks are.
 BOOST_AUTO_TEST_CASE(ATimeline_IsRefusedWithThePointerOfEachProblem_ItsInterpNamesAreNoTags)
 {

@@ -160,6 +160,9 @@ struct ops_fixture
 	{
 		edt::asset_ops_ports ports;
 		ports.assets = [this]() -> const edt::asset_database* { return db.get(); };
+		if (usage_descs) {
+			ports.descs = [this]() -> const desc::desc_system* { return usage_descs; };
+		}
 		ports.engine_base = engine.path();
 		ports.journal_root = journal_override.empty() ? journal.path() : journal_override;
 		if (!manifest_dir.empty()) {
@@ -315,6 +318,8 @@ struct ops_fixture
 	edt::job_service jobs{ tasks, &events };
 	std::unique_ptr<edt::asset_database> db;
 	std::set<std::string> open_files;
+	// The schemas usages classify references with (null: none, only a guid makes a usage).
+	const desc::desc_system* usage_descs = nullptr;
 	fs::path manifest_dir;
 	std::string fail_at;
 	std::string throw_at;
@@ -443,6 +448,26 @@ BOOST_AUTO_TEST_CASE(ARename_KeepsEveryFormOfReference_AndTheReportListsWhatWasR
 	BOOST_TEST((inherited->json_pointers == std::vector<std::string>{ "/__parent" }));
 	BOOST_TEST(report.could_not_rewrite.empty());
 	BOOST_TEST(report.broken_references.empty());
+}
+
+// #1525: the data of a timeline event is free JSON: its res:// string is a usage by its schema and a rename rewrites it, its
+// other text (a name, a path written without the scheme) stays as it was.
+BOOST_AUTO_TEST_CASE(ARename_RewritesTheTagInTheDataOfATimelineEvent_AndLeavesItsOtherTextAlone)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	write("anims/hit.anim.desc", canonical(R"({ "__type": "timeline_desc", "duration": 1.0, "events": [ { "time": 0.5,
+		"name": "hit", "data": { "sound": "res://lonely.desc", "name": "flip", "note": "lonely.desc" } } ] })"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::rename, "lonely.desc", "alone.desc"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+
+	const json::value anim = json::parse(text_of("anims/hit.anim.desc"));
+	const json::value& data = anim.at("events").as_array().at(0).at("data");
+	BOOST_TEST(std::string(data.at("sound").as_string().c_str()) == "res://alone.desc");
+	BOOST_TEST(std::string(data.at("name").as_string().c_str()) == "flip");
+	BOOST_TEST(std::string(data.at("note").as_string().c_str()) == "lonely.desc");
+	BOOST_TEST(std::string(anim.at("events").as_array().at(0).at("name").as_string().c_str()) == "hit");
 }
 
 BOOST_AUTO_TEST_CASE(AMove_GoesToAnotherFolder_AndTheReferencesFollow)

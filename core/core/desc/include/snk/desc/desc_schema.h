@@ -100,6 +100,8 @@ namespace desc
 		bool reference_only = false;
 		// custom only: the value is an object of named values, diffed and overridden by name (#1461). Appended last.
 		bool keyed = false;
+		// custom only: the value is free JSON; only its strings that name a scheme are tags (#1525). Appended last.
+		bool free_json = false;
 	};
 
 	struct type_schema
@@ -132,7 +134,7 @@ namespace desc
 			&& a.write == b.write && a.read_aliases == b.read_aliases && a.optional == b.optional
 			&& a.editor_hidden == b.editor_hidden && a.read_only == b.read_only && a.color == b.color
 			&& a.degrees == b.degrees && a.nullable == b.nullable && a.tooltip == b.tooltip && a.filter == b.filter
-			&& a.reference_only == b.reference_only && a.keyed == b.keyed;
+			&& a.reference_only == b.reference_only && a.keyed == b.keyed && a.free_json == b.free_json;
 	}
 
 	inline bool operator==(const type_schema& a, const type_schema& b)

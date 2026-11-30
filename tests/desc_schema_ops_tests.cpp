@@ -1632,6 +1632,18 @@ BOOST_AUTO_TEST_CASE(DiffOfAKeyedCustomFieldIsByName)
 	BOOST_TEST(from_none[0].pointer == "/uniforms/albedo");
 }
 
+// #1525: "free_json" of a schema read from JSON is the flag of the field, and the flag tells two schemas apart.
+BOOST_AUTO_TEST_CASE(AFreeJsonFlag_IsReadFromJson_AndComparedByTheSchemas)
+{
+	const desc::type_schema free = desc::parse_type_schema(parse(R"({ "name": "ops.free", "kind": "component", "fields": [
+		{ "name": "data", "key": "/data", "kind": "custom", "free_json": true } ] })"));
+	const desc::type_schema plain = desc::parse_type_schema(parse(R"({ "name": "ops.free", "kind": "component", "fields": [
+		{ "name": "data", "key": "/data", "kind": "custom" } ] })"));
+	BOOST_TEST(free.fields.front().free_json);
+	BOOST_TEST(!plain.fields.front().free_json);
+	BOOST_TEST(!(free.fields.front() == plain.fields.front()));
+}
+
 BOOST_AUTO_TEST_CASE(AnOverrideOnAMapKeyIsCheckedAgainstTheElement)
 {
 	const auto schema = desc::schema_generator<ops_test::keyed>::make("ops.keyed", 1, desc::schema_kind::component);

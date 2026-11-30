@@ -1021,7 +1021,9 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 					|| field.element == desc::field_kind::map));
 			const bool tag_field = field.kind == desc::field_kind::res_tag || field.kind == desc::field_kind::desc_ref || custom
 				|| (container && (field.element == desc::field_kind::res_tag || field.element == desc::field_kind::desc_ref));
-			if (!tag_field || (custom && holds_plain_text(type, field.key))) return;
+			// A free JSON field (#1525) is the person's own: the walk over every string checks its tags (a res:// one
+			// strictly, another scheme refused) and leaves the rest of its text alone.
+			if (!tag_field || (custom && (field.free_json || holds_plain_text(type, field.key)))) return;
 			// Inline descs (desc_ref objects) are walked as descs; the values of any other object are all tags.
 			const bool inline_descs_allowed = field.kind == desc::field_kind::desc_ref || field.element == desc::field_kind::desc_ref;
 			// A custom field's codec reads its own objects (the samplers of a material): only a res_tag or a

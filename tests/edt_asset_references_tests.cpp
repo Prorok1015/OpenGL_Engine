@@ -174,6 +174,29 @@ BOOST_AUTO_TEST_CASE(TheSchemaOfTheOwner_SaysWhatEachReferenceIs)
 	BOOST_TEST((kind_at(k_node + "/components/mesh_node_desc/geometry") == kind::field), "the schema of the component's key");
 }
 
+// #1525: the data of a timeline event is the person's own JSON (free_json): a res:// string in it, at any depth, is a usage
+// of a field, so a rename rewrites it; its other text is no reference at all.
+BOOST_AUTO_TEST_CASE(AResTagInTheDataOfATimelineEvent_IsAFieldUsage_ItsOtherTextNoReference)
+{
+	const desc::type_schema* marker = descs->find_schema("timeline_marker");
+	BOOST_REQUIRE(marker);
+	const auto data = std::ranges::find(marker->fields, std::string("data"), &desc::field_schema::name);
+	BOOST_REQUIRE(data != marker->fields.end());
+	BOOST_TEST(data->free_json);
+
+	const std::vector<edt::raw_reference> found = edt::collect_raw_references(json::parse(R"({ "__type": "timeline_desc",
+		"duration": 1.0, "events": [ { "time": 0.5, "name": "hit",
+			"data": { "sound": "res://sfx/hit.wav", "name": "flip", "list": [ "plain", { "deep": "res://sfx/far.wav" } ] } } ] })"));
+	BOOST_REQUIRE_EQUAL(found.size(), 2u);
+	for (const edt::raw_reference& reference : found) {
+		BOOST_TEST_CONTEXT(reference.json_pointer) {
+			BOOST_TEST((edt::classify_reference(reference, descs.get()) == edt::usage_kind::field));
+		}
+	}
+	BOOST_TEST(found[0].json_pointer == "/events/0/data/sound");
+	BOOST_TEST(found[1].json_pointer == "/events/0/data/list/1/deep");
+}
+
 BOOST_AUTO_TEST_CASE(TheParentOfAnEmbeddedMaterial_InTheRecordOfAnInstance_IsAUsageOfThatFile)
 {
 	// EPIC-82 8.1 (#1403): `set /material` holds {__type, __version, __parent, ...}; rename and move must see the __parent.

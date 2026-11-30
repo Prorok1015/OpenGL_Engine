@@ -268,7 +268,8 @@ namespace desc
 			}
 			const json::object& object = raw.as_object();
 			check_keys(object, { "name", "key", "kind", "element", "ref_type", "default", "range", "write", "read_aliases",
-				"optional", "editor_hidden", "read_only", "color", "degrees", "tooltip", "filter", "reference_only", "keyed" }, path);
+				"optional", "editor_hidden", "read_only", "color", "degrees", "tooltip", "filter", "reference_only", "keyed",
+				"free_json" }, path);
 
 			field_schema field;
 			field.name = read_string(object, "name", path, true);
@@ -319,6 +320,7 @@ namespace desc
 			field.degrees = read_bool(object, "degrees", where, false);
 			field.reference_only = read_bool(object, "reference_only", where, false);
 			field.keyed = read_bool(object, "keyed", where, false);
+			field.free_json = read_bool(object, "free_json", where, false);
 
 			if (const json::value* value = find_value(object, "default")) {
 				// In the default resource: the schema may come from JSON in a resource of the caller's that is gone before the

@@ -164,6 +164,9 @@ namespace
 				}
 				const std::span<const std::string> rest = tokens.subspan(key_tokens.size());
 				if (rest.empty()) return is_tag_kind(field.kind);
+				// A string inside the person's own JSON is a tag where it names one (#1525): the collector keeps only
+				// those.
+				if (field.kind == desc::field_kind::custom && field.free_json) return true;
 				if (field.kind == desc::field_kind::array || field.kind == desc::field_kind::map) {
 					if (rest.size() == 1) return is_tag_kind(field.element);
 					if (field.element != desc::field_kind::structure) return false;
