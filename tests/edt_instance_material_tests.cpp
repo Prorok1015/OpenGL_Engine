@@ -30,6 +30,68 @@ BOOST_AUTO_TEST_CASE(TwoSitesNeverShareAnAnchor_ASlashInANameIsWrittenOut)
 	BOOST_TEST(edt::instance_material_anchor({ "100%", { 1 }, {}, "m" }) == "world:100%25/node:1/m/material");
 }
 
+BOOST_AUTO_TEST_CASE(TheAnchorParser_IsTheInverseOfTheAnchor)
+{
+	const std::vector<edt::instance_material_site> sites{ site(), { "w0", { 0xc5, 0xab }, {}, "mesh" }, { "a/b", { 1 }, { 0xf, 0x10 }, "m/n" }, { "100%", { 1 }, {}, "m" } };
+	for (const edt::instance_material_site& each : sites) {
+		const auto parsed = edt::parse_instance_material_anchor(edt::instance_material_anchor(each));
+		BOOST_REQUIRE(parsed.has_value());
+		BOOST_TEST(parsed->world == each.world);
+		BOOST_TEST(parsed->instance == each.instance);
+		BOOST_TEST(parsed->target == each.target);
+		BOOST_TEST(parsed->component == each.component);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesTextThatIsNoAnchor)
+{
+	for (const char* text : { "", "node:1", "world:w0/node:1/mesh", "world:w0/node:1/mesh/albedo", "world:w0/node:/mesh/material", "world:w0/node:zz/mesh/material",
+			"world:w0/node:1.//mesh/material", "world:w0/node:1/q/mesh/material", "world:w0/node:1/1/2/mesh/material", "world:w%/node:1/mesh/material",
+			"world:w0/node:1//material", "world:w0/node:1/xyz/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesAnAnchorThatIsNotWrittenAsTheWriterWritesIt)
+{
+	for (const char* text : { "world:w0/node:C5/mesh/material", "world:w0/node:0c5/mesh/material", "world:/node:c5/mesh/material", "world:w0/node:c5.01/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+	BOOST_TEST(edt::parse_instance_material_anchor("world:w0/node:c5/mesh/material").has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ASourceWithAScheme_IsTheSameTagAsOneBelowRes)
+{
+	BOOST_TEST((edt::tag_of_text("res://materials/face.mat.desc") == edt::tag_of_text("materials/face.mat.desc")));
+	BOOST_TEST(edt::tag_of_text("engine://m.mat.desc").protocol() == "engine");
+}
+
+BOOST_AUTO_TEST_CASE(TheParentOfTheOpenedValue_MustBeTheSource_AnEmbeddedMaterialTakesAny)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	const std::string parent(opened.value.value.at("__parent").as_string());
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text(parent)).has_value());
+	const std::string relative = parent.starts_with("res://") ? parent.substr(6) : parent;
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("res://" + relative)).has_value());
+	const auto other = edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("materials/other.mat.desc"));
+	BOOST_REQUIRE(other.has_value());
+	BOOST_TEST(other->find("not the `source` given") != std::string::npos);
+
+	json::object embedded = opened.value.value;
+	embedded.erase("__parent");
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+	embedded["__parent"] = "";
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(AParentThatIsNoString_IsAMismatch)
+{
+	for (const json::value& parent : { json::value(5), json::value(nullptr), json::value(json::object{}) }) {
+		BOOST_TEST(edt::instance_parent_mismatch(json::object{ { "__parent", parent } }, edt::tag_of_text("a.mat.desc")).has_value());
+	}
+}
+
 BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
 {
 	const edt::instance_material_value opened = edt::instance_material_of(scene, services, site());

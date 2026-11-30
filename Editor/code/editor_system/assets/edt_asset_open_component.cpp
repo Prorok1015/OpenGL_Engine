@@ -83,7 +83,10 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 		nested_edit_ports{ .documents = m_ports.context.documents(),
 			.open_asset = [this](const res::tag& tag) { return open_for_agent(tag); },
 			.lock_reason = [this] { return m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{}; },
-			.log_filter = m_ports.agent_filter },
+			.log_filter = m_ports.agent_filter,
+			.open_instance = [this](document_id parent, const std::string& anchor, const res::tag& source, std::string& why) {
+				return open_instance_for_agent(parent, anchor, source, why);
+			} },
 		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.lock()) m_link_follower.tick();
@@ -139,7 +142,8 @@ edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
 	return { open_outcome::code::opened, {} };
 }
 
-std::optional<edt::document_id> edt::asset_open_component::open_instance_material(instance_material_site site, bool quiet, std::string& why)
+std::optional<edt::document_id> edt::asset_open_component::open_instance_material(instance_material_site site, bool quiet, std::string& why,
+	const res::tag* expected_parent)
 {
 	if (site.world.empty()) {
 		const scn::world_desc* active = m_ports.state.active_world_desc();
@@ -158,6 +162,12 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 	if (!material.error.empty()) {
 		why = std::move(material.error);
 		return std::nullopt;
+	}
+	if (expected_parent) {
+		if (std::optional<std::string> mismatch = instance_parent_mismatch(material.value.value, *expected_parent)) {
+			why = std::move(*mismatch);
+			return std::nullopt;
+		}
 	}
 	// An orphan's edits have nowhere to go: whatever saves it (Save All, the close question) is refused by its sink.
 	// This guard is the instance material's own: another kind of instance link needs one in its sink.
@@ -185,6 +195,21 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		});
 	}
 	return link;
+}
+
+std::optional<edt::document_id> edt::asset_open_component::open_instance_for_agent(document_id parent, const std::string& anchor,
+	const res::tag& source, std::string& why)
+{
+	if (parent != m_ports.state.id()) {
+		why = "only the document of the open level has an instance to open: `context.parent` is another document";
+		return std::nullopt;
+	}
+	std::optional<instance_material_site> site = parse_instance_material_anchor(anchor);
+	if (!site) {
+		why = "`context.anchor` names no material of an instance; it reads `world:<name>/node:<ids>[/<target ids>]/<component>/material`";
+		return std::nullopt;
+	}
+	return open_instance_material(std::move(*site), true, why, &source);
 }
 
 void edt::asset_open_component::report_chain(document_id link)
