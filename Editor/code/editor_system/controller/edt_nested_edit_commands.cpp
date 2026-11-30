@@ -248,6 +248,50 @@ namespace {
 		return cmd::result::success(json::object{ { "links", std::move(links) } });
 	}
 
+	cmd::result save_command(const std::shared_ptr<edt::nested_edit_ports>& shared, const cmd::call& call)
+	{
+		const edt::nested_edit_ports& ports = *shared;
+		edt::document_manager& documents = ports.documents;
+		edt::document_id id = documents.active()->id();
+		if (const json::value* given = call.args.as_object().if_contains("document")) {
+			if (!given->is_int64() || given->as_int64() <= 0) {
+				return refused(ports, call, cmd::codes::invalid_args, "`document` is the id of an open document");
+			}
+			id = static_cast<edt::document_id>(given->as_int64());
+		}
+		edt::document* document = documents.find(id);
+		if (!document) {
+			return refused(ports, call, cmd::codes::not_found, "`document` is not an open document");
+		}
+		if (documents.link_kind_of(id) != edt::link_kind::instance) {
+			return refused(ports, call, cmd::codes::invalid_args,
+				"`target: \"instance\"` saves a document opened as an instance of another (editor.open with a `context`); this one is an asset: pass the `document` of the link");
+		}
+		if (const std::string reason = lock_text(ports); !reason.empty()) {
+			return refused(ports, call, "disabled", reason);
+		}
+		if (ports.instance_save_refusal) {
+			if (std::optional<edt::save_refusal> refusal = ports.instance_save_refusal(id)) {
+				return refused(ports, call, std::move(refusal->code), refusal->why);
+			}
+		}
+		json::object out = document_json(ports, call, *document);
+		if (!document->is_dirty()) {
+			out["saved"] = false;
+			out["note"] = "nothing to save: the link has no unsaved changes";
+			return cmd::result::success(std::move(out));
+		}
+		if (!document->can_save()) {
+			return refused(ports, call, cmd::codes::failed, "the link cannot be saved");
+		}
+		if (const edt::save_result saved = document->save(); !saved.saved) {
+			return refused(ports, call, cmd::codes::failed, saved.error.empty() ? std::string_view{ "the save failed" } : std::string_view{ saved.error });
+		}
+		out["dirty"] = document->is_dirty();
+		out["saved"] = true;
+		return cmd::result::success(std::move(out));
+	}
+
 	constexpr const char* k_link_schema = R"({"type":"object","properties":{
 		"kind":{"type":"string","enum":["asset","instance"]},"parent":{"type":"integer"},"anchor":{"type":"string"}},
 		"required":["kind"],"additionalProperties":false})";
@@ -294,7 +338,23 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	chain.category = cmd::agent_category::read;
 	chain.invoke = [shared](const cmd::call& call) { return chain_command(shared, call); };
 
-	for (cmd::command_desc* desc : { &open, &chain }) {
+	cmd::command_desc save;
+	save.id = "editor.save";
+	save.summary = "Save an open instance link (editor.open with `context`) into its parent: the record of the open level it was opened from, "
+		"as one undoable step of the level. Nothing is written to a file; the level's own save does that. `target` is \"instance\"; "
+		"a document opened as an asset is not saved this way";
+	save.args_schema = json::parse(R"({"type":"object","properties":{"target":{"type":"string","enum":["instance"]},"document":{"type":"integer"}},
+		"required":["target"],"additionalProperties":false})");
+	save.result_schema = json::parse(std::string(R"({"type":"object","properties":{"saved":{"type":"boolean"},"note":{"type":"string"},
+		"document":{"type":"integer"},"title":{"type":"string"},"kind":{"type":"string"},"link":)") + k_link_schema
+		+ R"(,"dirty":{"type":"boolean"},"changed_by_agent":{"type":"boolean"},"source":{"type":"string"}},"required":["saved"]})");
+	save.mutates = true;
+	save.category = cmd::agent_category::scene_edit;
+	save.enabled = [shared] { return lock_text(*shared).empty(); };
+	save.disabled_reason = [shared] { return lock_text(*shared); };
+	save.invoke = [shared](const cmd::call& call) { return save_command(shared, call); };
+
+	for (cmd::command_desc* desc : { &open, &chain, &save }) {
 		registration added = commands.add(std::move(*desc));
 		if (added.active()) out.push_back(std::move(added));
 	}

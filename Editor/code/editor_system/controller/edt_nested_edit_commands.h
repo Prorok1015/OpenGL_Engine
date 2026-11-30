@@ -12,8 +12,8 @@
 
 namespace edt
 {
-	// The agent's way into nested editing (EPIC-82 14, #1405): `editor.open` and `editor.chain`. `editor.save` comes with
-	// the saves of the instance link (#1403).
+	// The agent's way into nested editing (EPIC-82 14, #1405): `editor.open`, `editor.chain` and `editor.save` of an instance link.
+	// The saves into the asset and as a new file come with #1403.
 	// What `editor.open` of a file does: the decision, before anything opens.
 	enum class open_status { open_it, not_found, not_openable, locked };
 
@@ -45,6 +45,13 @@ namespace edt
 		document_id document = 0;
 	};
 
+	// Why a save of an instance link is refused now: a `cmd::codes` code (or "disabled") and the reason said to the agent.
+	struct save_refusal
+	{
+		std::string code;
+		std::string why;
+	};
+
 	struct nested_edit_ports
 	{
 		document_manager& documents;
@@ -57,6 +64,9 @@ namespace edt
 		// Opens `source` as an `instance` link of `parent` at `anchor`: the id of the link, or why not. Unset while no
 		// document kind can be opened that way.
 		std::function<std::optional<document_id>(document_id parent, const std::string& anchor, const res::tag& source, std::string& why)> open_instance{};
+		// What keeps the instance link `link` from saving into its parent now (the parent cannot take it, the record is not the one the link
+		// read): read by `editor.save` before the link's own save. Unset: nothing does.
+		std::function<std::optional<save_refusal>(document_id link)> instance_save_refusal{};
 	};
 
 	void register_nested_edit_commands(cmd::command_registry& commands, nested_edit_ports ports, std::vector<registration>& out);

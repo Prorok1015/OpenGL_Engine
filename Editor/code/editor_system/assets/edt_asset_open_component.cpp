@@ -173,6 +173,18 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 	return link;
 }
 
+std::optional<edt::save_refusal> edt::asset_open_component::instance_save_refusal(document_id link) const
+{
+	if (const std::optional<std::string> blocker = instance_write_blocker(link)) {
+		return save_refusal{ "disabled", *blocker };
+	}
+	const auto* window = dynamic_cast<const data_document*>(m_ports.context.documents().find(link));
+	if (window && window->embedded_stale()) {
+		return save_refusal{ cmd::codes::stale, "the record of the level changed since this link read it: open it again (editor.open) to read the record as it is now; its unsaved changes are lost" };
+	}
+	return std::nullopt;
+}
+
 void edt::asset_open_component::report_chain(document_id link)
 {
 	const auto scope = m_instance_scopes.find(link);

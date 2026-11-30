@@ -10,6 +10,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,17 @@ struct stub_document final : edt::document
 	bool is_dirty() const override { return m_dirty; }
 	std::uint64_t generation() const override { return m_generation; }
 	bool has_agent_changes() const override { return m_agent; }
+	bool can_save() const override { return true; }
+	edt::save_result save() override
+	{
+		if (!m_save_error.empty()) return edt::save_result::failure(m_save_error);
+		++m_saves;
+		m_dirty = false;
+		return edt::save_result::ok();
+	}
 
+	std::string m_save_error;
+	int m_saves = 0;
 	std::string m_title;
 	res::tag m_source;
 	bool m_dirty = false;
@@ -68,8 +79,18 @@ struct nested_fixture
 				return documents.open_instance(std::make_unique<stub_document>("Instance", source), parent, anchor);
 			};
 		}
+		ports.instance_save_refusal = [this](edt::document_id) { return refusal; };
 		edt::register_nested_edit_commands(registry, std::move(ports), registrations);
 	}
+
+	edt::document_id dirty_link(std::string anchor = "a")
+	{
+		const edt::document_id link = documents.open_instance(std::make_unique<stub_document>("Face", res::tag::make("m.mat.desc")), level(), anchor);
+		static_cast<stub_document&>(*documents.find(link)).m_dirty = true;
+		return link;
+	}
+
+	std::string save_args(edt::document_id link) { return R"({"target":"instance","document":)" + std::to_string(link) + "}"; }
 
 	cmd::result call(std::string_view id, std::string_view args)
 	{
@@ -82,6 +103,7 @@ struct nested_fixture
 	edt::open_outcome outcome{ edt::open_outcome::code::opened, {} };
 	std::string lock;
 	bool refuse_instance = false;
+	std::optional<edt::save_refusal> refusal;
 	int opened_by_asset = 0;
 	edt::scene_document scene;
 	edt::editor_events events;
@@ -199,6 +221,96 @@ BOOST_AUTO_TEST_CASE(TheChainSaysWhatAnAgentChanged_AndWhatIsDirty)
 	const auto& last = chain.value.at("links").as_array().back().as_object();
 	BOOST_TEST(last.at("changed_by_agent").as_bool());
 	BOOST_TEST(last.at("dirty").as_bool());
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_WritesTheLinkIntoItsParent_AndSaysItIsClean)
+{
+	const edt::document_id link = dirty_link();
+	const cmd::result saved = call("editor.save", save_args(link));
+	BOOST_REQUIRE(saved.ok);
+	BOOST_TEST(saved.value.at("saved").as_bool());
+	BOOST_TEST(!saved.value.at("dirty").as_bool());
+	BOOST_TEST(static_cast<stub_document&>(*documents.find(link)).m_saves == 1);
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_OfACleanLink_SavesNothing)
+{
+	const edt::document_id link = dirty_link();
+	static_cast<stub_document&>(*documents.find(link)).m_dirty = false;
+	const cmd::result saved = call("editor.save", save_args(link));
+	BOOST_REQUIRE(saved.ok);
+	BOOST_TEST(!saved.value.at("saved").as_bool());
+	BOOST_TEST(static_cast<stub_document&>(*documents.find(link)).m_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_RefusesWhatIsNoInstanceLink_AndWhatIsNotThere)
+{
+	BOOST_TEST(call("editor.save", R"({"target":"instance"})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save", R"({"target":"instance","document":0})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save", R"({"target":"instance","document":987654})").code == cmd::codes::not_found);
+	edt::document& asset = documents.adopt(std::make_unique<stub_document>("Asset", res::tag::make("a.desc")));
+	documents.link_asset(asset.id());
+	static_cast<stub_document&>(asset).m_dirty = true;
+	const cmd::result refused = call("editor.save", save_args(asset.id()));
+	BOOST_TEST(refused.code == cmd::codes::invalid_args);
+	BOOST_TEST(static_cast<stub_document&>(asset).m_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_TargetsOtherThanInstance_AreNotSavedYet)
+{
+	const edt::document_id link = dirty_link();
+	for (const char* target : { "asset", "new", "" }) {
+		const cmd::result refused = call("editor.save", std::string(R"({"target":")") + target + R"(","document":)" + std::to_string(link) + "}");
+		BOOST_TEST(!refused.ok, target);
+	}
+	BOOST_TEST(call("editor.save", R"({"document":1})").code == cmd::codes::invalid_args);
+	BOOST_TEST(static_cast<stub_document&>(*documents.find(link)).m_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_ARefusalOfThePort_IsItsCode_AndNothingIsWritten)
+{
+	const edt::document_id link = dirty_link();
+	refusal = edt::save_refusal{ cmd::codes::stale, "the record changed" };
+	const cmd::result stale = call("editor.save", save_args(link));
+	BOOST_TEST(stale.code == cmd::codes::stale);
+	refusal = edt::save_refusal{ "disabled", "the parent cannot be read" };
+	BOOST_TEST(call("editor.save", save_args(link)).code == "disabled");
+	BOOST_TEST(static_cast<stub_document&>(*documents.find(link)).m_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_AFailedSaveOfTheLink_IsFailedWithItsMessage)
+{
+	const edt::document_id link = dirty_link();
+	static_cast<stub_document&>(*documents.find(link)).m_save_error = "the node is gone";
+	const cmd::result failed = call("editor.save", save_args(link));
+	BOOST_TEST(failed.code == cmd::codes::failed);
+	BOOST_TEST(failed.error == "the node is gone");
+}
+
+BOOST_AUTO_TEST_CASE(EditorSave_WhilePlayRuns_IsDisabledBeforeThePolicy)
+{
+	const edt::document_id link = dirty_link();
+	lock = "Play is running";
+	const cmd::command_desc* save = registry.find("editor.save");
+	BOOST_REQUIRE(save && save->enabled && save->disabled_reason);
+	BOOST_TEST(!save->enabled());
+	BOOST_TEST(save->disabled_reason() == "Play is running");
+	BOOST_TEST(call("editor.save", save_args(link)).code == "disabled");
+	lock.clear();
+	BOOST_TEST(save->enabled());
+}
+
+// The policy rests on these: the save writes the open level's record, never a file, and is an undoable edit of the scene.
+BOOST_AUTO_TEST_CASE(EditorSave_IsAMutatingSceneEdit_WithoutAFileTarget)
+{
+	const cmd::command_desc* save = registry.find("editor.save");
+	BOOST_REQUIRE(save);
+	BOOST_TEST(save->mutates);
+	BOOST_TEST((save->category == cmd::agent_category::scene_edit));
+	BOOST_TEST((save->risk == cmd::danger::none));
+	BOOST_TEST(save->summary.find("Nothing is written to a file") != std::string::npos);
+	const json::object& target = save->args_schema.at("properties").at("target").as_object();
+	BOOST_TEST(target.at("enum").as_array().size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(WithoutADocumentKindThatOpensAsAnInstance_TheCallIsNotOpenable)
