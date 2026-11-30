@@ -1,3 +1,5 @@
+// Compiled into the engine's scene and into snk_model_import_core for the model decoder process, which links no engine:
+// only header-only declarations here (scn_timeline_limits.h, the JSON writer), never an include of engine-only code.
 #include <snk/scene/scn_clip_timeline.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/scene/scn_timeline_limits.h>
@@ -40,16 +42,11 @@ namespace
 		{ "scale", "/scale", "vec3", "linear", 3 },
 	};
 
-	// The check a load of the file makes (scn_timeline_desc.cpp): the length scaled by the largest component, so that a
-	// tiny but valid rotation does not pass as length 0 and a huge one does not overflow.
+	// The check a load of the file makes (scn_timeline_desc.cpp), so that every key written loads.
 	bool loadable_rotation(const float* q)
 	{
-		const float largest = (std::max)({ std::fabs(q[0]), std::fabs(q[1]), std::fabs(q[2]), std::fabs(q[3]) });
-		if (!(largest > 0.0f)) return false;
-		float squared = 0.0f;
-		for (std::size_t k = 0; k < 4; ++k) squared += (q[k] / largest) * (q[k] / largest);
-		const float length_squared = squared * largest * largest;
-		return std::isfinite(length_squared) && length_squared >= 1.0e-12f;
+		const float length_squared = scn::quat_key_length_squared(q);
+		return std::isfinite(length_squared) && length_squared >= scn::k_timeline_min_quat_length_squared;
 	}
 
 	double number_or(const json::object& object, std::string_view key, double fallback)

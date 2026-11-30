@@ -229,6 +229,14 @@ BOOST_AUTO_TEST_CASE(MoreTracksThanOneFileHolds_IsNoTimeline)
 	BOOST_TEST(out.error.find(std::to_string(scn::k_timeline_max_tracks)) != std::string::npos, out.error);
 }
 
+// The model import passes res::max_json_bytes as the limit (the decoder process has no resource system to ask): it must be
+// the limit a load of a .anim.desc applies.
+BOOST_AUTO_TEST_CASE(TheImportsByteLimit_IsTheLoadsLimitOfAnAnimDesc)
+{
+	BOOST_TEST(res::json_byte_limit("x.anim.desc") == res::max_json_bytes);
+	BOOST_TEST(res::json_byte_limit("memory://models/robot.Walk.anim.desc") == res::max_json_bytes);
+}
+
 // The limit is that of the bytes a writer stores (the result itself), as a load of the file applies it.
 BOOST_AUTO_TEST_CASE(AClipPastTheByteLimitOfOneFile_IsNoTimeline)
 {
