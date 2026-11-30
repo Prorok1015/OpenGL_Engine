@@ -74,7 +74,7 @@ namespace edt
 		// A limit of the references: a guid is kept for a path only from the owner's own value (`previous`), not from the scene the owner lives
 		// in. For an asset the index does not know, a save of the scene can still rewrite a path written as a string into `{guid, path}` (it
 		// replaces a file whose references had a guid), so the sink of a host that keeps its records in a scene file must run `write_references`
-		// over its record with that scene as the replaced one (3b).
+		// over its record with that scene as the replaced one (instance_material_of's sink does).
 		struct embedded_value
 		{
 			boost::json::object value;
@@ -84,6 +84,9 @@ namespace edt
 			// owner changed. It replaces the value, the history and the notion of "unchanged"; the sink's `previous` is the value it returns.
 			// Unset: the value is read once.
 			std::function<std::optional<boost::json::object>(std::string& why)> reread{};
+			// Whether the owner's record is no longer the one this document last read (an undo, another window, `component.set`): the window offers Reload
+			// then. Unset: never. Does not read the record again (`reread` does and takes it as read).
+			std::function<bool()> stale{};
 		};
 		// An unreadable `__parent` does not stop the open: the value stays as it was given (after the in-memory migration), `chain_problem()`
 		// says why, edits and saves are refused for as long as the parent cannot be read (also when it breaks while the document is open), and
@@ -91,6 +94,8 @@ namespace edt
 		// (pick another file, drop it) is #1404.
 		open_result open_embedded(embedded_value from);
 		bool embedded() const { return m_embedded.has_value(); }
+		// The owner's record changed since this document read it (see embedded_value::stale).
+		bool embedded_stale() const { return m_embedded && m_embedded->stale && m_embedded->stale(); }
 		// What a save would hand to the sink, or why not (the value fails validation).
 		struct embedded_form
 		{
@@ -173,7 +178,8 @@ namespace edt
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
 		// The same with where each value comes from (S56-7): `draw` puts the origin in its schema_ui::context for the marks
-		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history).
+		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
+		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.
 		bool edit_marked(const std::function<bool(boost::json::value& shown, const schema_ui::field_origin& origin)>& draw);
 		// Puts a snapshot of `own` back (the history's undo and redo); the document is dirty when it differs from the saved
 		// one. False, and nothing changed, for a snapshot of another __type or __parent: what the document inherits would
@@ -268,6 +274,7 @@ namespace edt
 		{
 			std::function<save_result(const boost::json::object&, const boost::json::object&)> sink;
 			std::function<std::optional<boost::json::object>(std::string&)> reread;
+			std::function<bool()> stale;
 			// Stands for the file in what the chain reader names and avoids (a parent that is this very value).
 			res::tag origin;
 			// What the owner holds: the value as given at open, the canonical one handed over by the last save.

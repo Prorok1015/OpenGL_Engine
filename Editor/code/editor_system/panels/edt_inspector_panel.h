@@ -7,8 +7,10 @@
 #include <memory>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
+#include <utility>
 #include <boost/json/object.hpp>
 
 namespace desc { class desc_system; struct type_schema; }
@@ -18,6 +20,11 @@ namespace edt::picker { class catalog; }
 
 namespace edt
 {
+	inline bool offers_open_material(std::string_view schema_name, bool has_owner, bool has_hook, bool may_apply, std::string_view pointer)
+	{
+		return schema_name == "mesh_node_desc" && has_owner && has_hook && may_apply && pointer == "/material";
+	}
+
 	// A custom renderer of a component without its own data draws on a copy of its parent's; only what it changed
 	// against the parent becomes the component's own data (`apply` false: drawn, nothing kept). True when it changed.
 	bool edit_against_parent(scn::prefab_desc::prefab_comp_node& comp, const boost::json::object* parent,
@@ -43,9 +50,11 @@ namespace edt
 		void set_desc_source(std::function<desc::desc_system*()> source);
 		// The files a reference field may point at, asked for at each use (null: no picker; the asset database exists only with a project).
 		void set_asset_source(std::function<const picker::catalog*()> source) { m_asset_source = std::move(source); }
-		// Drawn under a component of the given type in the node's own components (never inside an instance), after its fields; null: nothing.
+		// Drawn under each component in the node's own components (never inside an instance), after its fields, given its type;
+		// each section picks the types it draws for. The id takes it out again.
 		using component_section = std::function<void(const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors)>;
-		void set_component_section(component_section section) { m_component_section = std::move(section); }
+		int add_component_section(component_section section);
+		void remove_component_section(int id);
 		// Composed bases of instance nodes are kept here (shared with the hierarchy); null disables override editing.
 		void set_view_cache(std::shared_ptr<override_edit::view_cache> cache);
 		// The desc under the cache changed: the next frame composes again.
@@ -81,7 +90,8 @@ namespace edt
 		// Schema UI over the component's own overrides: draws parent data + overrides, writes only the changed pointers back.
 		bool render_schema_component(const std::string& key, scn::prefab_desc::prefab_comp_node& comp, const desc::type_schema& schema);
 		// Schema UI over a full effective component of an instance node; the edit lands in `scratch.overrides`.
-		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema);
+		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
+			const std::string& key);
 
 		// The text of the map rows (new keys, refused renames) of the node shown; cleared with the selection.
 		schema_ui::map_edit_state      m_map_state;
@@ -92,7 +102,8 @@ namespace edt
 		inspector_registry*            m_inspectors     = nullptr;
 		std::function<desc::desc_system*()> m_desc_source;
 		std::function<const picker::catalog*()> m_asset_source;
-		component_section m_component_section;
+		std::vector<std::pair<int, component_section>> m_component_sections;
+		int m_next_section = 1;
 		desc::desc_system* descs() const { return m_desc_source ? m_desc_source() : nullptr; }
 		std::shared_ptr<override_edit::view_cache> m_view_cache;
 		std::function<void()>          m_on_node_changed;
@@ -102,6 +113,9 @@ namespace edt
 		std::function<bool()>          m_edits_locked;
 		instance_overrides_hooks m_instance_hooks;
 		instance_overrides_state m_instance_ui;
+		// Why the last "Edit..." of a material did not open anything; shown under the field.
+		std::string m_open_material_error;
+		std::string m_open_material_error_key;
 
 		// Cached serialized parent_desc data — built once on selection change for read-only display
 		std::unordered_map<std::string, boost::json::object> m_parent_cache;

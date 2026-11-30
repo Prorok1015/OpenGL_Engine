@@ -9,6 +9,8 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/render/rnd_render_service_init.h>
+#include <snk/render/rnd_shader_desc.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -192,6 +194,12 @@ namespace
 		material_fixture()
 		{
 			scn::register_engine_components(catalog);
+			engine::render::register_render_descs(*descs);
+		}
+
+		~material_fixture()
+		{
+			engine::render::unregister_render_descs(*descs);
 		}
 
 		entt::registry reg;
@@ -1340,6 +1348,21 @@ namespace
 	}
 }
 
+namespace
+{
+	// What a weight-0 blend of `track` writes: the value the object draws the parameter with before the clip.
+	glm::vec4 material_start(entt::registry& reg, const scn::component_catalog& catalog, entt::entity entity, scn::timeline_track track,
+		std::uint8_t slot)
+	{
+		scn::timeline_bind_context ctx;
+		auto bound = bind_material_track(reg, catalog, entity, std::move(track), ctx);
+		scn::apply_timeline(*bound, ctx, 0.0f, 0.0f, true);
+		const glm::vec4 start = reg.get<scn::material_params_override>(entity).values[slot];
+		reg.remove<scn::material_params_override>(entity);
+		return start;
+	}
+}
+
 BOOST_AUTO_TEST_CASE(AnAlbedoOfATexturedMaterial_StartsAtNoTint_AnUnloadedOneAtTheDefault)
 {
 	// The map is the color and the object's albedo tints it: a blend starts from no tint, not from the material's albedo.
@@ -1364,6 +1387,97 @@ BOOST_AUTO_TEST_CASE(AnAlbedoOfATexturedMaterial_StartsAtNoTint_AnUnloadedOneAtT
 	auto bare_bound = bind_material_track(reg, catalog, bare, albedo, bare_ctx);
 	scn::apply_timeline(*bare_bound, bare_ctx, 0.0f, 0.0f, true);
 	BOOST_TEST(reg.get<scn::material_params_override>(bare).values[0].y == 1.0f);
+}
+
+// #1461: a blend starts where the compiler packs the material (pack_material_params): a shader that declares parameters
+// gives its declared default to a value the material lacks, and the const fallback of phong_model_lib.frag to a name it
+// does not declare, whatever the material holds under that name.
+BOOST_AUTO_TEST_CASE(AMaterialParameter_StartsAtTheDeclaredDefault_OrAtTheFallbackOfAnUndeclaredName)
+{
+	put("declared.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "shininess", "type": "float", "default": 10.0 }, { "name": "emissive", "type": "color", "default": [0.0, 0.5, 0.0, 1.0] } ] })");
+	put("declared.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/declared.shader.desc",
+		"uniforms": { "albedo": [1.0, 0.0, 0.0, 1.0] } })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("declared.shader.desc")).get());
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("declared.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	BOOST_REQUIRE(drawn.mlt_desc.get()->shader.get());
+
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
+	shininess.values = { 50.0f };
+	BOOST_TEST(material_start(reg, catalog, root, shininess, 2).x == 10.0f);
+
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	const glm::vec4 glow = material_start(reg, catalog, root, emissive, 1);
+	BOOST_TEST(glow.x == 0.0f);
+	BOOST_TEST(glow.y == 0.5f);
+
+	// albedo is not declared: the shader draws its fallback, white, not the material's red.
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.0f, 0.0f, 0.0f, 1.0f };
+	const glm::vec4 white = material_start(reg, catalog, root, albedo, 0);
+	BOOST_TEST(white.y == 1.0f);
+	BOOST_TEST(white.z == 1.0f);
+}
+
+// A value whose count of numbers does not fit the parameter is not packed: the blend starts at the default instead.
+BOOST_AUTO_TEST_CASE(AMaterialValueOfAnotherSize_StartsAtTheDefault)
+{
+	put("odd.mat.desc", R"({ "__type": "material_desc", "uniforms": { "albedo": [0.0, 0.0, 0.0], "shininess": [5.0, 6.0] } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("odd.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.5f, 0.5f, 0.5f, 1.0f };
+	BOOST_TEST(material_start(reg, catalog, root, albedo, 0).x == 1.0f);
+	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
+	shininess.values = { 8.0f };
+	BOOST_TEST(material_start(reg, catalog, root, shininess, 2).x == 32.0f);
+}
+
+// The alpha test and the diffuse map are decided by the shader's declaration and defines as well as the material's.
+BOOST_AUTO_TEST_CASE(TheShadersDeclaredCutoffAndDefines_DecideTheWarningAndTheTint)
+{
+	put("cut.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "alpha_cutoff", "type": "float", "default": 0.5 } ] })");
+	put("uncut.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "alpha_cutoff", "type": "float", "default": 0.0 } ] })");
+	put("mapped.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"defines": ["USE_TXM_AS_DIFFUSE"] })");
+	put("cut.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/cut.shader.desc" })");
+	put("uncut.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/uncut.shader.desc" })");
+	put("mapped.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/mapped.shader.desc", "uniforms": { "albedo": [1.0, 0.0, 0.0, 1.0] } })");
+	for (const char* shader : { "cut.shader.desc", "uncut.shader.desc", "mapped.shader.desc" }) {
+		BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of(shader)).get());
+	}
+
+	scn::timeline_track cutoff = track_of("material", "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.0f });
+	cutoff.values = { 0.25f };
+	const auto warnings_of = [&](const char* material) {
+		const entt::entity entity = reg.create();
+		auto& drawn = reg.emplace<scn::material_desc_component>(entity);
+		drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of(material));
+		BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+		scn::timeline_bind_context ctx;
+		auto bound = bind_material_track(reg, catalog, entity, cutoff, ctx);
+		scn::apply_timeline(*bound, ctx, 0.0f);
+		return scn::bind_errors(*bound).size();
+	};
+	BOOST_TEST(warnings_of("cut.mat.desc") == 0u);
+	BOOST_TEST(warnings_of("uncut.mat.desc") == 1u);
+
+	const entt::entity mapped = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(mapped);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("mapped.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.0f, 0.0f, 0.0f, 1.0f };
+	BOOST_TEST(material_start(reg, catalog, mapped, albedo, 0).y == 1.0f);
 }
 
 BOOST_AUTO_TEST_CASE(AnInstanceMaterial_IsWhereTheObjectsOwnValueStarts_ItsValueIsDrawnOverIt)

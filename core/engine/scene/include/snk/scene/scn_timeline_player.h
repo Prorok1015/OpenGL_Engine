@@ -25,7 +25,8 @@ namespace scn
 
 	// Plays `clip` on the entity it is on: an empty target of a track is that entity, any other the node ids below it.
 	// `time` is the time played so far in seconds, never wrapped (a loop at 2.5 s of a 1 s clip holds 2.5); what is sampled
-	// is timeline_local_time of it. Saved with the level: clip, playing, paused, speed, time, unscaled, preview.
+	// is timeline_local_time of it. A level holds it as a timeline_player_desc (clip, playing, paused, speed, unscaled);
+	// `time` and `preview` are kept only by a world's snapshot (Play, a module reload), never in a level file.
 	// - `paused`: a playing player that holds its time and pose (pause_timeline / resume_timeline).
 	// - `unscaled`: the player takes unscaled_delta_time, so it moves while the game is paused. In the world's Pause the
 	//   bus delivers nothing, so such a player sends no event there: what it crosses is dropped (as on a seek), and its

@@ -50,6 +50,8 @@ void edt::material_window_panel::on_hidden()
 
 void edt::material_window_panel::draw_before_fields()
 {
+	// Before the fields: their value hints read the shader, so a shader changed last frame is not "not a parameter" for one.
+	m_model.scan();
 	m_stage.update();
 	if (m_content.sky_material()) {
 		ImGui::TextDisabled("Sky material: no preview.");
@@ -94,15 +96,35 @@ void edt::material_window_panel::draw_after_fields()
 	draw_compile_errors();
 }
 
+namespace
+{
+	// What the shader declares about a value, as the widgets take it (#1461 PR 3): its label, range and step, a vec4 that is no
+	// colour, emissive as an HDR colour.
+	edt::schema_ui::named_value_hint hint_of(const edt::uniform_row& row)
+	{
+		edt::schema_ui::named_value_hint hint;
+		hint.label = row.label;
+		if (row.range.size() >= 2) {
+			hint.bounded = true;
+			hint.min = row.range[0];
+			hint.max = row.range[1];
+			if (row.range.size() == 3) hint.step = row.range[2];
+		}
+		// An undeclared value of four numbers is still shown as a colour, as before the shader said what it is.
+		hint.color = !row.declared || row.color;
+		hint.hdr = row.name == "emissive";
+		// describe_uniform's value is the declared default: its count is the declared one.
+		if (row.declared) hint.components = row.value.size();
+		return hint;
+	}
+}
+
 edt::schema_ui::named_value_hint edt::material_window_panel::value_hint(std::string_view name) const
 {
-	schema_ui::named_value_hint hint;
-	if (name == "alpha_cutoff") {
-		hint.bounded = true;
-		hint.min = 0.0;
-		hint.max = 1.0;
-	} else if (name == "emissive") {
-		hint.hdr = true;
+	const uniform_row row = m_model.describe_uniform(name);
+	schema_ui::named_value_hint hint = hint_of(row);
+	if (!row.declared) {
+		hint.warning = "Not a parameter of the shader: kept as written, the shader does not read it.";
 	}
 	return hint;
 }
@@ -112,6 +134,11 @@ edt::schema_ui::named_value_hint edt::material_window_panel::value_hint(std::str
 void edt::material_window_panel::draw_parameters()
 {
 	m_model.scan();
+	const std::string shader_name = m_model.shader_name();
+	if (!shader_name.empty()) {
+		ImGui::Spacing();
+		ImGui::SeparatorText(std::format("Shader: {}", shader_name).c_str());
+	}
 	const std::vector<uniform_row> rows = m_model.uniform_rows();
 	if (std::ranges::none_of(rows, [](const uniform_row& row) { return !row.set; })) {
 		return;
@@ -124,18 +151,24 @@ void edt::material_window_panel::draw_parameters()
 		}
 		ImGui::PushID(row.name.c_str());
 		std::vector<float> value = row.value;
-		const schema_ui::named_value_hint hint = value_hint(row.name);
+		const schema_ui::named_value_hint hint = hint_of(row);
 		const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
 		const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
+		const float speed = hint.step > 0.0 ? static_cast<float>(hint.step) : 0.01f;
+		const std::string label = (row.label.empty() ? row.name : row.label) + "##" + row.name;
 		bool changed = false;
 		switch (value.size()) {
-		case 1: changed = ImGui::DragFloat(row.name.c_str(), value.data(), 0.01f, low, high); break;
-		case 2: changed = ImGui::DragFloat2(row.name.c_str(), value.data(), 0.01f, low, high); break;
-		case 3: changed = ImGui::DragFloat3(row.name.c_str(), value.data(), 0.01f, low, high); break;
+		case 1: changed = ImGui::DragFloat(label.c_str(), value.data(), speed, low, high); break;
+		case 2: changed = ImGui::DragFloat2(label.c_str(), value.data(), speed, low, high); break;
+		case 3: changed = ImGui::DragFloat3(label.c_str(), value.data(), speed, low, high); break;
 		default: {
+			if (!hint.color) {
+				changed = ImGui::DragFloat4(label.c_str(), value.data(), speed, low, high);
+				break;
+			}
 			ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
 			if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
-			changed = ImGui::ColorEdit4(row.name.c_str(), value.data(), flags);
+			changed = ImGui::ColorEdit4(label.c_str(), value.data(), flags);
 			break;
 		}
 		}
@@ -143,9 +176,7 @@ void edt::material_window_panel::draw_parameters()
 			ImGui::SetTooltip("The shader's default: an edit sets the material's own value.");
 		}
 		if (changed) {
-			if (hint.bounded) {
-				for (float& number : value) number = std::clamp(number, low, high);
-			}
+			if (hint.bounded) schema_ui::clamp_changed(value, row.value, low, high);
 			m_model.set_uniform(row.name, value);
 		}
 		ImGui::PopID();
@@ -157,7 +188,7 @@ void edt::material_window_panel::draw_textures()
 	ImGui::Spacing();
 	ImGui::SeparatorText("Textures");
 	const picker::catalog* catalog = asset_catalog();
-	for (const texture_slot& slot : material_texture_slots()) {
+	for (const texture_slot& slot : m_slots.slots(m_model.program().get())) {
 		ImGui::PushID(static_cast<int>(slot.index));
 		draw_texture_slot(slot, catalog);
 		ImGui::PopID();
@@ -177,7 +208,14 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 		catalog ? catalog->revision() : 0);
 	ImGui::SameLine();
 	ImGui::BeginGroup();
-	ImGui::TextUnformatted(std::string(slot.name).c_str());
+	if (slot.declared) {
+		ImGui::TextUnformatted(slot.name.c_str());
+	} else {
+		ImGui::TextColored(colors().warning, "%s", slot.name.c_str());
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("The shader declares no sampler for this slot: the texture is kept, Clear takes it out.");
+		}
+	}
 	if (current.inherited) {
 		ImGui::SameLine();
 		ImGui::TextDisabled("(inherited)");

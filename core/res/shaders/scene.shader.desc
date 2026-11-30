@@ -32,5 +32,23 @@
             "range" : [0.0, 1.0, 0.01],
             "label" : "Alpha cutoff"
         }
+    ],
+    "name" : "Phong",
+    "samplers" : [
+        {
+            "slot" : 0,
+            "name" : "diffuse",
+            "label" : "Diffuse"
+        },
+        {
+            "slot" : 1,
+            "name" : "specular",
+            "label" : "Specular"
+        },
+        {
+            "slot" : 2,
+            "name" : "normal",
+            "label" : "Normal"
+        }
     ]
 }

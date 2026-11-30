@@ -1,0 +1,429 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
+#include "edt_level_controller.h"
+#include "edt_scene_commands.h"
+#include "edt_scene_document.h"
+#include "edt_scene_editor.h"
+#include "edt_world_controller.h"
+#include <snk/command/cmd_registry.h>
+#include <snk/desc/desc_node_id.h>
+#include <snk/desc/desc_system.h>
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
+#include <snk/editor/edt_editor_services.h>
+#include <snk/editor/edt_selection_service.h>
+#include <snk/ecs/ecs_event.hpp>
+#include <snk/resource/res_mount_table.h>
+#include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_binding.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_timeline_player_desc.h>
+#include <boost/json.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// timeline.preview (#1539): the editor's preview of a node's timeline player is a switch of the live world only. It is
+// refused in Play, makes no undo step, leaves the level clean, and the level file never holds it.
+namespace {
+
+namespace fs = std::filesystem;
+namespace json = boost::json;
+
+constexpr std::uint64_t k_card = 0xa3;
+constexpr std::uint64_t k_crate = 0xa2;
+
+// The node object with this "__id" anywhere in a level file, null when there is none.
+const json::object* node_in(const json::value& value, std::string_view id)
+{
+	if (const json::object* object = value.if_object()) {
+		if (const json::value* own = object->if_contains("__id"); own && own->is_string() && own->as_string() == id) return object;
+		for (const auto& entry : *object) {
+			if (const json::object* found = node_in(entry.value(), id)) return found;
+		}
+	} else if (const json::array* array = value.if_array()) {
+		for (const json::value& item : *array) {
+			if (const json::object* found = node_in(item, id)) return found;
+		}
+	}
+	return nullptr;
+}
+
+std::string read_file(const fs::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
+
+struct preview_fixture : test_util::scene_env
+{
+	preview_fixture()
+	{
+		fs::create_directories(content);
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ content },
+			res::mount_access::read_write, res::write_policy::allow_all());
+		std::ofstream(content / "flip.anim.desc", std::ios::binary) << R"({"__type":"timeline_desc","duration":1.0,"wrap":"once","tracks":[
+			{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})";
+
+		hot = std::make_shared<scn::hot_reload_manager>(*assembler, *rs);
+		mgr = std::make_shared<scn::context_manager>(*rs, *assembler, sf, hot);
+		services.ctx_manager = mgr;
+		services.base_descs = descs.get();
+		services.base_resources = rs.get();
+		services.base_assembler = assembler.get();
+		services.base_sfactory = &sf;
+		state.set_save_handlers([this] { return level_ctrl.quick_save_level(); }, [this](const res::tag& to) {
+			return level_ctrl.save_level_as(std::string(to.relative()));
+		});
+		registrations = edt::register_scene_commands(commands, { documents, selection, services, nullptr });
+		catalog.emplace();
+		scn::register_engine_components(*catalog);
+	}
+
+	~preview_fixture()
+	{
+		registrations.clear();
+		documents.shutdown();
+		rs->unregistrate_resolver(res::tag::default_protocol());
+	}
+
+	// A level with the card's player (the clip moves the card along x) and a crate without one, saved as levels/a.desc.
+	// The world runs scn::timeline unless `timeline` is false; `instance` adds a node instancing a prefab whose node has a
+	// player of its own. The systems are not registered here: the frames are run by hand.
+	void open_level(bool timeline = true, bool instance = false)
+	{
+		std::ofstream(content / "card.prefab.desc", std::ios::binary) << R"({"__type":"prefab_desc","__version":5,"children":[
+			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}]})";
+		std::string text = R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":SYSTEMS,"children":[
+				{"__id":"00000000000000a2","name":"Crate"},
+				{"__id":"00000000000000a3","name":"Card","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}INSTANCE]}]})";
+		const std::string systems = timeline ? R"(["scn::timeline","scn::timeline_trs"])" : "[]";
+		text.replace(text.find("SYSTEMS"), 7, systems);
+		const std::string inst = instance
+			? R"(,{"__id":"00000000000000a4","name":"Inst","components":{"inst":{"__type":"prefab_desc","__parent":"res://card.prefab.desc"}}})"
+			: "";
+		text.replace(text.find("INSTANCE"), 8, inst);
+		const res::tag tag = put("lv.desc", text);
+		state.editor_tag = tag;
+		auto handle = rs->require_sync<scn::level_desc>(tag);
+		BOOST_REQUIRE(level_ctrl.finish_level_load(handle));
+		BOOST_REQUIRE(state.has_active_world());
+		clip = rs->require_sync<scn::timeline_desc>(res::tag::make("flip.anim.desc"));
+		BOOST_REQUIRE(clip.is_ready());
+		state.commit("edit", edt::commit_mode::state_only);
+		BOOST_REQUIRE(level_ctrl.save_level_as("levels/a.desc"));
+		BOOST_REQUIRE(!state.is_dirty());
+		attach();
+	}
+
+	void attach()
+	{
+		scn::attach_timeline_services(world(), { &*catalog, rs.get(), descs.get(), nullptr });
+	}
+
+	entt::registry& world() { return mgr->level_set().get("w0").state(); }
+	entt::entity entity(std::uint64_t id) { return scn::node_index::get(world()).find(std::vector<std::uint64_t>{ id }); }
+
+	// One frame of the players in Edit.
+	void frame(float dt = 0.25f)
+	{
+		scn::timeline_frame step;
+		step.dt = dt;
+		step.unscaled_dt = dt;
+		step.editing = true;
+		scn::timeline_frame_output out;
+		scn::update_timeline_players(world(), step, out);
+		BOOST_TEST(out.events.empty());
+	}
+
+	cmd::result preview(std::uint64_t id, bool on, cmd::origin from = cmd::origin::agent("s1"))
+	{
+		return preview_path({ id }, on, from);
+	}
+
+	cmd::result preview_path(const std::vector<std::uint64_t>& path, bool on, cmd::origin from = cmd::origin::agent("s1"))
+	{
+		std::string ids;
+		for (const std::uint64_t id : path) ids += (ids.empty() ? "\"" : ",\"") + desc::format_node_id(id) + "\"";
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[)") + ids + R"(]},"on":)" + (on ? "true" : "false") + "}";
+		return commands.invoke("timeline.preview", json::parse(args), from);
+	}
+
+	std::size_t end_finished() { return edt::end_finished_previews(mgr->level_set()); }
+
+	std::string saved() const { return read_file(content / "levels" / "a.desc"); }
+
+	// What Save writes now, from a dirty document as a person's Save would.
+	std::string save_again()
+	{
+		state.commit("edit", edt::commit_mode::state_only);
+		BOOST_REQUIRE(state.save().saved);
+		return saved();
+	}
+
+	test_util::temp_dir dir{ "edt_timeline_preview" };
+	const fs::path content = dir.path() / "content";
+	// Before the worlds: a player that goes when its world does may put back what it wrote through the catalog.
+	std::optional<scn::component_catalog> catalog;
+	std::shared_ptr<scn::hot_reload_manager> hot;
+	ecs::system_factory sf;
+	std::shared_ptr<scn::context_manager> mgr;
+	edt::editor_services services;
+	edt::editor_events events;
+	edt::scene_document state;
+	edt::scene_editor scene_ed{ state, services };
+	edt::world_controller world_ctrl{ state, services };
+	edt::level_controller level_ctrl{ state, services, scene_ed, world_ctrl };
+	edt::document_manager documents{ state, events };
+	edt::selection_service selection{ events };
+	cmd::command_registry commands;
+	std::vector<edt::registration> registrations;
+	res::res_handle<scn::timeline_desc> clip;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtTimelinePreview, preview_fixture)
+
+BOOST_AUTO_TEST_CASE(ALevelOpens_WithItsPlayerSpawned_AndThePreviewOff)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	BOOST_REQUIRE(card != entt::null);
+	BOOST_REQUIRE(world().all_of<scn::timeline_player>(card));
+	const auto& player = world().get<scn::timeline_player>(card);
+	BOOST_TEST(player.clip.string() == "res://flip.anim.desc");
+	BOOST_TEST(player.playing);
+	BOOST_TEST(!player.preview);
+	frame();
+	BOOST_TEST(!world().all_of<scn::animated_trs>(card));
+	BOOST_TEST(saved().find("preview") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(PreviewOn_PlaysInEdit_AndOff_PutsTheNodeBack)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	world().get<scn::local_transform>(card).local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 7.f, 0.f });
+
+	const cmd::result on = preview(k_card, true);
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	BOOST_TEST(on.value.as_object().at("preview").as_bool());
+	BOOST_TEST(world().get<scn::timeline_player>(card).preview);
+	frame();
+	BOOST_TEST(world().all_of<scn::animated_trs>(card));
+
+	BOOST_REQUIRE(preview(k_card, false).ok);
+	BOOST_TEST(!world().get<scn::timeline_player>(card).preview);
+	frame();
+	BOOST_TEST(!world().all_of<scn::animated_trs>(card));
+	BOOST_TEST(world().get<scn::local_transform>(card).local[3].y == 7.f);
+}
+
+BOOST_AUTO_TEST_CASE(TheCommand_MakesNoUndoStep_AndLeavesTheLevelClean)
+{
+	open_level();
+	const std::size_t records = state.history().size();
+	const std::uint64_t generation = state.generation();
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	BOOST_TEST(!state.is_dirty());
+	BOOST_TEST(state.generation() == generation);
+	BOOST_TEST(state.history().size() == records);
+	BOOST_REQUIRE(preview(k_card, false, cmd::origin::ui()).ok);
+	BOOST_TEST(!state.is_dirty());
+	BOOST_TEST(state.generation() == generation);
+	BOOST_TEST(state.history().size() == records);
+}
+
+BOOST_AUTO_TEST_CASE(InPlay_TheCommandIsRefused)
+{
+	open_level();
+	state.set_edits_locked(true);
+	const cmd::result refused = preview(k_card, true);
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.code == cmd::codes::busy);
+	BOOST_TEST(refused.error.find("Edit only") != std::string::npos);
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+	state.set_edits_locked(false);
+}
+
+BOOST_AUTO_TEST_CASE(ANodeWithoutAPlayer_OrNoNode_IsRefused)
+{
+	open_level();
+	const cmd::result no_player = preview(k_crate, true);
+	BOOST_TEST(!no_player.ok);
+	BOOST_TEST(no_player.code == cmd::codes::not_found);
+	const cmd::result no_node = preview(0xbeef, true);
+	BOOST_TEST(!no_node.ok);
+	BOOST_TEST(no_node.code == cmd::codes::not_found);
+	const cmd::result no_world = commands.invoke("timeline.preview",
+		json::parse(R"({"ref":{"context":"nowhere","path":["00000000000000a3"]},"on":true})"), cmd::origin::agent("s1"));
+	BOOST_TEST(!no_world.ok);
+}
+
+// #1479: a once clip previewed to its end (its player stops in the live world) changes nothing of the level file.
+BOOST_AUTO_TEST_CASE(APreviewPlayedToItsEnd_SavesTheSameBytes_WithNoPreviewField)
+{
+	open_level();
+	const std::string before = saved();
+	const entt::entity card = entity(k_card);
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	frame();
+	BOOST_TEST(world().all_of<scn::animated_trs>(card));
+	BOOST_TEST(save_again() == before);
+	for (int i = 0; i < 6; ++i) frame();
+	BOOST_TEST(!world().get<scn::timeline_player>(card).playing);
+	BOOST_TEST(!world().all_of<scn::animated_trs>(card));
+	const std::string after = save_again();
+	BOOST_TEST(after == before);
+}
+
+// The Inspector's "+ Add Component": the type is offered, the component goes into the node and the edit is committed; the
+// player is in the live world, in the saved file and in the level opened again.
+BOOST_AUTO_TEST_CASE(APlayerAddedInEdit_IsSaved_AndThereWhenTheLevelOpensAgain)
+{
+	open_level();
+	const auto offered = descs->get_component_type_names();
+	BOOST_REQUIRE((std::find(offered.begin(), offered.end(), "timeline_player_desc") != offered.end()));
+
+	auto& crate = state.world_descs[0].get_root().children[0];
+	BOOST_REQUIRE(crate.node_id == k_crate);
+	scn::prefab_desc::prefab_comp_node added;
+	added.type_name = "timeline_player_desc";
+	crate.components["timeline_player_desc"] = std::move(added);
+	state.commit("Add component");
+	BOOST_TEST(state.is_dirty());
+	BOOST_REQUIRE(world().all_of<scn::timeline_player>(entity(k_crate)));
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_crate)).preview);
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(saved().find("\"timeline_player_desc\"") != std::string::npos);
+
+	auto reopened = rs->require_sync<scn::level_desc>(res::tag::make("levels/a.desc"));
+	BOOST_REQUIRE(reopened.is_ready());
+	state.editor_tag = reopened.get_tag();
+	BOOST_REQUIRE(level_ctrl.finish_level_load(reopened));
+	const auto& again = state.world_descs[0].get_root().children[0];
+	BOOST_REQUIRE(again.components.contains("timeline_player_desc"));
+	BOOST_TEST(again.components.at("timeline_player_desc").type_name == "timeline_player_desc");
+	BOOST_REQUIRE(world().all_of<scn::timeline_player>(entity(k_crate)));
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+}
+
+// A rebuild of the world (a structural edit) ends a preview: the new player starts with it off.
+BOOST_AUTO_TEST_CASE(ARebuildOfTheWorld_EndsThePreview)
+{
+	open_level();
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	BOOST_REQUIRE(scene_ed.reload_world(0));
+	attach();
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+}
+
+// A once clip previewed to its end turns the preview off; the next preview plays the clip again from its start.
+BOOST_AUTO_TEST_CASE(TwoPreviewsOfAOnceClipInARow_BothPlay_AndEachTurnsOffAtTheEnd)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	for (int run = 0; run < 2; ++run) {
+		BOOST_TEST_CONTEXT("preview " << run) {
+			BOOST_REQUIRE(preview(k_card, true).ok);
+			BOOST_TEST(world().get<scn::timeline_player>(card).time == 0.0);
+			BOOST_TEST(world().get<scn::timeline_player>(card).playing);
+			frame();
+			BOOST_TEST(world().all_of<scn::animated_trs>(card));
+			BOOST_TEST(end_finished() == 0u);
+			for (int i = 0; i < 6; ++i) frame();
+			BOOST_TEST(!world().get<scn::timeline_player>(card).playing);
+			BOOST_TEST(!world().all_of<scn::animated_trs>(card));
+			BOOST_TEST(end_finished() == 1u);
+			BOOST_TEST(!world().get<scn::timeline_player>(card).preview);
+		}
+	}
+	BOOST_TEST(!state.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AWorldWithoutTheTimelineSystem_RefusesThePreview_AndSaysWhy)
+{
+	open_level(false);
+	const cmd::result refused = preview(k_card, true);
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.code == cmd::codes::failed);
+	BOOST_TEST(refused.error.find("world 'w0' does not run scn::timeline") != std::string::npos);
+	BOOST_TEST(!world().get<scn::timeline_player>(entity(k_card)).preview);
+}
+
+// The node of a prefab instance is reached by the path through the instance, as node.get names it.
+BOOST_AUTO_TEST_CASE(ANodeInsideAPrefabInstance_IsPreviewed)
+{
+	open_level(true, true);
+	const entt::entity face = scn::node_index::get(world()).find(std::vector<std::uint64_t>{ 0xa4, 0xc1 });
+	BOOST_REQUIRE(face != entt::null);
+	BOOST_REQUIRE(world().all_of<scn::timeline_player>(face));
+	const cmd::result on = preview_path({ 0xa4, 0xc1 }, true);
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	BOOST_TEST(world().get<scn::timeline_player>(face).preview);
+	frame();
+	BOOST_TEST(world().all_of<scn::animated_trs>(face));
+	BOOST_REQUIRE(preview_path({ 0xa4, 0xc1 }, false).ok);
+	frame();
+	BOOST_TEST(!world().all_of<scn::animated_trs>(face));
+	BOOST_TEST(!state.is_dirty());
+}
+
+// An edit of the previewed node's transform (an agent's transform.set) ends the preview first: the new position stays in
+// the live world on the next frames and is what Save writes.
+BOOST_AUTO_TEST_CASE(ATransformSetDuringAPreview_KeepsTheNewPosition_InTheWorldAndInTheFile)
+{
+	open_level();
+	const entt::entity card = entity(k_card);
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	frame();
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(world(), updated);
+	BOOST_REQUIRE(world().all_of<scn::animated_trs>(card));
+
+	const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(k_card) + R"("]},"position":[0,5,0]})";
+	const cmd::result moved = commands.invoke("transform.set", json::parse(args), cmd::origin::agent("s1"));
+	BOOST_REQUIRE_MESSAGE(moved.ok, moved.error);
+	const entt::entity moved_card = entity(k_card);
+	BOOST_REQUIRE(moved_card != entt::null);
+	BOOST_TEST(!world().get<scn::timeline_player>(moved_card).preview);
+	for (int i = 0; i < 3; ++i) {
+		frame();
+		scn::finish_transforms(world(), updated);
+	}
+	BOOST_TEST(!world().all_of<scn::animated_trs>(moved_card));
+	BOOST_TEST(world().get<scn::local_transform>(moved_card).local[3].y == 5.f);
+	BOOST_TEST(world().get<scn::local_transform>(moved_card).local[3].x == 0.f);
+
+	BOOST_REQUIRE(state.save().saved);
+	const json::value file = json::parse(saved());
+	const json::object* node = node_in(file, "00000000000000a3");
+	BOOST_REQUIRE(node);
+	const auto& position = node->at("transform").at("position").as_array();
+	BOOST_TEST(position[0].to_number<double>() == 0.0);
+	BOOST_TEST(position[1].to_number<double>() == 5.0);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

@@ -14,4 +14,9 @@ namespace edt
 	// then the caller rebuilds the world, which drops whatever was applied (#1190).
 	[[nodiscard]] bool patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, const scn::ecs_assembler& assembler,
 		std::span<const scene_node_edit> edits);
+
+	// Ends every editor preview of a timeline player in `reg` now, through the release of #1472 PR 3a: what the previews wrote
+	// goes back where it is still theirs (#1539). patch_live_nodes calls it before it writes, so an edit lands on the rest pose
+	// and the next frame of a preview does not write over it; a rebuild ends them by replacing the players.
+	void end_timeline_previews(entt::registry& reg);
 }

@@ -18,6 +18,7 @@ namespace rnd { class render_system; class capture_service; }
 
 namespace edt
 {
+	class agent_camera;
 	class asset_browser_panel;
 	class thumbnail_disk_cache;
 	class thumbnail_service;
@@ -82,6 +83,8 @@ namespace edt
 			// A live build is stopped instead of waiting: its configure would clear the --fresh mark a define removal writes.
 			std::function<void()> stop_live_build;
 			std::function<bool()> play_active;
+			// The agent's camera (#1513): offered in the viewport's camera list and as the capture view "agent". Not owned; null: neither.
+			agent_camera* agent = nullptr;
 		};
 
 		explicit panels_component(ports from);
