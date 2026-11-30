@@ -1,4 +1,5 @@
 #include "edt_data_document_host.h"
+#include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
 #include "edt_data_document_panel.h"
 #include "edt_link_close.h"
@@ -137,7 +138,7 @@ void edt::data_document_host::follow_focus()
 	}
 	const std::vector<panel_info> panels = m_context.panels().panels();
 	// A window whose text changes keeps its ImGui id after "###" (the prefab editor shows its document and its [*] in the title).
-	const std::string_view stable_id = name.find("###") != std::string_view::npos ? name.substr(name.find("###") + 3) : std::string_view{};
+	const std::string_view stable_id = name.rfind("###") != std::string_view::npos ? name.substr(name.rfind("###") + 3) : std::string_view{};
 	const auto taken = std::find_if(panels.begin(), panels.end(),
 		[name, stable_id](const panel_info& panel) { return panel.title == name || (!stable_id.empty() && panel.id == stable_id); });
 	if (taken != panels.end() && taken->id == "prefab_editor") {
@@ -297,10 +298,16 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	});
 	panel->set_on_discard([this, id] { discard_orphan(id); });
 	panel->set_orphan_note([this, id] { return orphan_note(m_context.documents().orphan_reason_of(id)); });
+	panel->set_link_title([this, id] { return link_title(m_context.documents(), id); }, [this, id, &data] { return title_revision(id, data); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });
 	m_windows.emplace(id, window{ std::move(panel), &data, std::move(host), std::move(registered), data.generation() });
+}
+
+std::uint64_t edt::data_document_host::title_revision(document_id id, const data_document& data)
+{
+	return link_title_revision(m_context.documents(), id) ^ (data.generation() * 0x9e3779b97f4a7c15ull);
 }
 
 void edt::data_document_host::release_previews()

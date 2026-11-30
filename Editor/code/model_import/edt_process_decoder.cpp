@@ -12,6 +12,8 @@
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_image_format.h>
 #include <snk/resource/res_image_header.h>
+#include <snk/resource/res_json_body.h>
+#include <snk/resource/res_path_sanitize.h>
 #include <boost/json/parse_options.hpp>
 #include <boost/json/stream_parser.hpp>
 #include <algorithm>
@@ -286,10 +288,30 @@ std::optional<blob_kind> embedded_kind(std::string_view name, std::string_view s
 	return std::nullopt;
 }
 
+constexpr std::string_view k_clip_timeline_suffix = ".anim.desc";
+
+// The timeline of an animation clip (#1474) as mdl_import names it: "<stem>.<clip>.anim.desc" beside the prefab, the clip
+// part only of [A-Za-z0-9_-], the file name within the importer's limit.
+bool is_clip_timeline_name(std::string_view relative, std::string_view stem)
+{
+	constexpr std::string_view suffix = k_clip_timeline_suffix;
+	// Before the cuts: a stem that ends like the suffix ("m.anim") would make them overlap.
+	if (relative.size() < stem.size() + 2 + suffix.size() || relative.size() > res::max_sanitized_part_length) return false;
+	if (!relative.starts_with(stem) || !relative.ends_with(suffix)) return false;
+	relative.remove_prefix(stem.size());
+	relative.remove_suffix(suffix.size());
+	if (relative.size() < 2 || relative.front() != '.') return false;
+	relative.remove_prefix(1);
+	return std::ranges::all_of(relative, [](char c) {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+	});
+}
+
 std::optional<blob_kind> classify(std::string_view relative, std::string_view stem)
 {
 	if (relative == std::string(stem) + ".prefab.desc" || relative == std::string(stem) + ".geom.desc") return blob_kind::desc;
 	if (relative == std::string(stem) + ".geom.bin") return blob_kind::geom_bin;
+	if (is_clip_timeline_name(relative, stem)) return blob_kind::desc;
 	const auto in_folder = [&relative](std::string_view folder) { return relative.starts_with(folder) && relative.size() > folder.size(); };
 	if (in_folder("materials/")) {
 		return ends_with_text(relative, ".mat.desc") ? std::optional(blob_kind::desc) : std::nullopt;
@@ -712,6 +734,12 @@ std::optional<edt::import_intermediate> edt::accept_import_answer(const decode_b
 		// are __embedded_txm/*).
 		if (!request.on_disk && *what == blob_kind::image) {
 			problem = "the import of a model that is not a file on the disk carries the image file '" + cleaned(relative) + "'";
+			return std::nullopt;
+		}
+		// What a load of the .anim.desc reads at most: a bigger one would be written into the project and never load.
+		if (*what == blob_kind::desc && is_clip_timeline_name(relative, stem) && blob.bytes.size() > res::max_json_bytes) {
+			problem = std::format("the clip timeline '{}' exceeds {} ({})", cleaned(relative), limit_text(res::max_json_bytes),
+				k_step_decoder_answer);
 			return std::nullopt;
 		}
 		if (blob.bytes.size() > blob_limit) {
