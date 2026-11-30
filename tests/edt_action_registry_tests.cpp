@@ -112,6 +112,11 @@ struct file_menu_fixture
 			calls.push_back("window");
 			return true;
 		};
+		hooks.save_focused_document = [this] {
+			if (!shader_is_active) return false;
+			calls.push_back("shader");
+			return true;
+		};
 		menu = std::make_unique<edt::file_menu>(dialogs, actions, hooks);
 		menu->register_actions();
 	}
@@ -126,6 +131,8 @@ struct file_menu_fixture
 	bool save_ok = true;
 	// A focused data window whose Save is on (#1404).
 	bool window_takes_ctrl_s = false;
+	// The active document is a shader source (#1202).
+	bool shader_is_active = false;
 	std::string path = "levels/saved.desc";
 	std::vector<std::string> calls;
 };
@@ -638,6 +645,28 @@ BOOST_AUTO_TEST_CASE(FileMenu_CtrlSPressesTheFocusedWindow_TheSaveLevelItemAlway
 	f.window_takes_ctrl_s = false;
 	BOOST_CHECK(f.actions.dispatch(chord("Ctrl+S")));
 	BOOST_TEST((f.calls == std::vector<std::string>{ "quick_save" }));
+}
+
+// #1529: the menu item Save Level always saves the level; only Ctrl+S goes to the focused shader source.
+BOOST_AUTO_TEST_CASE(FileMenu_SaveLevelItemSavesTheLevel_WithAShaderSourceActive_CtrlSSavesTheShader)
+{
+	file_menu_fixture f;
+	f.shader_is_active = true;
+	BOOST_CHECK(f.actions.activate("file.save"));
+	BOOST_TEST((f.calls == std::vector<std::string>{ "quick_save" }));
+
+	f.calls.clear();
+	BOOST_CHECK(f.actions.dispatch(chord("Ctrl+S")));
+	BOOST_TEST((f.calls == std::vector<std::string>{ "shader" }));
+}
+
+BOOST_AUTO_TEST_CASE(FileMenu_CtrlS_AFocusedDataWindowWinsOverAnOpenShaderSource)
+{
+	file_menu_fixture f;
+	f.shader_is_active = true;
+	f.window_takes_ctrl_s = true;
+	BOOST_CHECK(f.actions.dispatch(chord("Ctrl+S")));
+	BOOST_TEST((f.calls == std::vector<std::string>{ "window" }));
 }
 
 BOOST_AUTO_TEST_CASE(FileMenu_SaveLevelItemAsksForAPath)
