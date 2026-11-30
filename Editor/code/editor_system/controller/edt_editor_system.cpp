@@ -97,6 +97,7 @@
 #include "../settings/edt_theme_settings_component.h"
 #include "../search/edt_reveal_highlight.h"
 #include <snk/gui/gui_theme.h>
+#include "../search/edt_search_commands.h"
 #include "../search/edt_search_popup.h"
 #include "../settings/edt_editor_settings_panel.h"
 #include "../autosave/edt_autosave_component.h"
@@ -284,6 +285,15 @@ edt::editor_system::~editor_system()
 		ctx_mgr->set_on_reload_result(nullptr);
 		ctx_mgr->set_on_level_switched(nullptr);
 	}
+}
+
+std::string edt::editor_system::show_search_offer(const search_offers::offer& offer)
+{
+	const std::optional<search_hit> hit = m_context->search().find(offer.source, offer.id);
+	if (!hit) return "It is gone: ask the agent to search again.";
+	if (result_title(hit->result) != offer.title || result_path(hit->result) != offer.path) return "The object changed since the agent found it.";
+	const bool shown = go_to_result(*hit, go_to_ports{ .run_command = {}, .focus_window = [this](const std::string& title) { m_search_popup->focus_window(title); } });
+	return shown ? std::string{} : std::string("The editor could not go there.");
 }
 
 void edt::editor_system::init(ds::app_data_storage& data)
@@ -825,7 +835,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_agent = std::make_unique<agent_component>(std::move(agent_ports));
 		m_agent->install(m_registrations);
 		m_agent_ui = std::make_unique<agent_ui_component>(agent_ui_component::ports{ .context = *m_context, .layer = *editor_layer,
-			.commands = data.require<cmd::command_registry>(), .agent = *m_agent, .headless = headless });
+			.commands = data.require<cmd::command_registry>(), .agent = *m_agent, .headless = headless,
+			.offers = &m_search_offers, .show_offer = [this](const search_offers::offer& offer) { return show_search_offer(offer); } });
 		m_agent_ui->install(m_registrations);
 	}
 	// After register_data_protocol: the person's choice and presets are in edt://.
@@ -838,10 +849,20 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_search_popup = std::make_unique<search_popup>(search_popup::ports{ .index = m_context->search(),
 		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
 		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
+	register_search_commands(m_context->actions().commands(), search_command_ports{ .index = m_context->search(),
+		.log_filter = agent_filter,
+		.lock_reason = [this] {
+			if (m_play && m_play->active()) return std::string{ "Play is running: stop it to bring a window forward" };
+			if (m_context->dialogs().pending() > 0) return std::string{ "a question of the editor waits for the person" };
+			return std::string{};
+		},
+		.go_to = go_to_ports{ .run_command = {}, .focus_window = [this](const std::string& title) { m_search_popup->focus_window(title); } },
+		.offers = &m_search_offers }, m_registrations);
 	editor_layer->register_implicit("edt/search_popup", [this] {
 		m_search_popup->draw();
 		return true;
 	});
+	m_search_offers_closed = m_context->events().agent_session_closed.subscribe([this](const std::string& session) { m_search_offers.drop_session(session); });
 	m_registrations.push_back(m_context->actions().add({ .id = "search.open", .label = "Search...", .menu_path = "Edit",
 		.shortcut = "Ctrl+K", .yields_to_text_input = true,
 		.execute = no_args([this] { m_search_popup->open(); }),
