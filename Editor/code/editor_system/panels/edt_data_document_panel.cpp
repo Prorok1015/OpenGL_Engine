@@ -83,6 +83,14 @@ void edt::data_document_panel::on_render()
 		ImGui::TextColored(colors().warning, "A parent could not be read, the last good values are shown: %s",
 			status.chain_problem.c_str());
 	}
+	if (status.record_changed) {
+		ImGui::TextColored(colors().warning, status.dirty ? "The level changed this value since it was read: your edits cannot be saved."
+			: "The level changed this value since it was read.");
+		if (m_on_reload) {
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Reload")) m_on_reload();
+		}
+	}
 	if (status.migrated) {
 		ImGui::TextColored(colors().warning, "%s", status.migration_note.c_str());
 		if (!status.migration_details.empty() && ImGui::IsItemHovered()) {

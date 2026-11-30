@@ -5,6 +5,7 @@
 #include "edt_instance_material.h"
 #include "edt_node_patch.h"
 #include "edt_override_edit.h"
+#include "edt_data_document_view.h"
 #include "edt_desc_problems.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_problem_list.h>
@@ -490,6 +491,23 @@ BOOST_AUTO_TEST_CASE(TheRevert_DropsOnlyTheWindowsEdits_TheLevelAndItsHistoryAre
 	BOOST_TEST(records() == 0u);
 	BOOST_TEST(scene.generation() == generation);
 	BOOST_TEST(!scene.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindow_KnowsTheLevelChangedItsRecord_UntilItIsReadAgain)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_TEST(!document->embedded_stale());
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	BOOST_TEST(!document->embedded_stale(), "its own save is not a change");
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(document->embedded_stale());
+	BOOST_TEST(edt::status_of(*document).record_changed);
+
+	BOOST_REQUIRE(document->reload().opened);
+	BOOST_TEST(!document->embedded_stale());
+	BOOST_TEST(!edt::status_of(*document).record_changed);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

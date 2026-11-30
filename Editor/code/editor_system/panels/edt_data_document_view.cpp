@@ -41,6 +41,7 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 	out.can_save = document.can_save();
 	out.changed_on_disk = document.changed_on_disk();
 	out.chain_problem = document.chain_problem();
+	out.record_changed = document.embedded_stale();
 	return out;
 }
 

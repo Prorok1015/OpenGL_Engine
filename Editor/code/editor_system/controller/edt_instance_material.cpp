@@ -213,6 +213,10 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		*at_read = std::move(fresh.record);
 		return std::move(fresh.value);
 	};
+	out.value.stale = [&scene, site, at_read] {
+		const prefab_node* node = instance_node(scene, site);
+		return !node || record_of(*node, site) != *at_read;
+	};
 	out.value.sink = [&scene, &services, site, at_read, distinct_limit = std::move(distinct_limit)](const boost::json::object&, const boost::json::object& canonical) {
 		if (scene.edits_locked()) {
 			return save_result::failure(k_play_text);
