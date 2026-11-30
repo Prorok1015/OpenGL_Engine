@@ -16,6 +16,7 @@
 namespace edt
 {
 	struct editor_services;
+	class document_manager;
 	class scene_document;
 	class document_manager;
 	struct save_refusal;
@@ -34,6 +35,22 @@ namespace edt
 	// `world:<name>/node:<instance ids>[/<target ids>]/<component>/material`, ids in hex joined by `.`, a `/` or `%` of a name written as `%2F`
 	// or `%25`: one link per record of one parent.
 	std::string instance_material_anchor(const instance_material_site& site);
+	// The tag a path given by an agent names: a path with a scheme (`res://a`) as it is, one without (`a`) below res://.
+	res::tag tag_of_text(std::string_view text);
+	// The site an anchor names: the inverse of instance_material_anchor; nullopt for any other text, a world with no name and an anchor that
+	// is not written the way instance_material_anchor writes it (upper-case or zero-led ids): a link is found by the text of its anchor.
+	std::optional<instance_material_site> parse_instance_material_anchor(std::string_view anchor);
+	// Why `value` (the value of a record) is not an instance of the material file `expected`: its `__parent` is another file. nullopt when
+	// it is `expected`, and for an embedded material with no `__parent` or an empty one (it is no file, any `expected` is taken). A `__parent`
+	// that is no string is a mismatch too.
+	std::optional<std::string> instance_parent_mismatch(const boost::json::object& value, const res::tag& expected);
+	// What the window of the `instance` link `link` (opened for `site`) does when the level changed (#1404): the
+	// instance node gone closes a clean window and makes one with edits an orphan (`anchor_gone`: its edits stay,
+	// nothing is written); the node back (an undo) makes such an orphan the instance link again. Then a clean window
+	// reads the record again and one with edits keeps them (its save is refused while the record is not what it read).
+	// A `parent_closed` orphan and any other document are left alone.
+	void follow_instance_material(document_manager& documents, scene_document& scene,
+		const instance_material_site& site, document_id link);
 
 	struct instance_material_value
 	{

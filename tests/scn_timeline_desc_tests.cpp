@@ -10,6 +10,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <format>
 #include <limits>
 #include <span>
@@ -210,6 +213,29 @@ BOOST_AUTO_TEST_CASE(TheTimelineIsADocumentType_ItsTagsAreAPlainListOfTags)
 	static_assert(desc::kind_of<std::vector<res::tag>> == desc::field_kind::array);
 	static_assert(desc::element_kind_of<std::vector<res::tag>>() == desc::field_kind::res_tag);
 	static_assert(!desc::has_json_codec<std::vector<res::tag>>);
+}
+
+// The clips of the CI's card project (tools/headless/card_glow, #1473 and PR 5 of #1472) load without a problem, and the
+// turn of flip_card.anim.desc is written as unit quaternions.
+BOOST_AUTO_TEST_CASE(TheCardProjectsClips_LoadWithoutProblems)
+{
+	for (const char* name : { "glow_card.anim.desc", "flip_card.anim.desc" }) {
+		const std::filesystem::path path = std::filesystem::path{ SNK_REPO_ROOT_DIR } / "tools/headless/card_glow/res/anim" / name;
+		std::ifstream in(path, std::ios::binary);
+		BOOST_REQUIRE_MESSAGE(in, path.string());
+		put(name, std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+		const auto timeline = load<scn::timeline_desc>(tag_of(name));
+		BOOST_REQUIRE_MESSAGE(timeline, name);
+		BOOST_TEST(timeline_problems(*timeline).empty(), name);
+		for (const scn::timeline_track& track : timeline->tracks) {
+			if (track.type != scn::timeline_value_type::quat) continue;
+			for (std::size_t i = 0; i + 3 < track.values.size(); i += 4) {
+				const float length = std::sqrt(track.values[i] * track.values[i] + track.values[i + 1] * track.values[i + 1]
+					+ track.values[i + 2] * track.values[i + 2] + track.values[i + 3] * track.values[i + 3]);
+				BOOST_TEST(length == 1.0f, boost::test_tools::tolerance(1e-5f));
+			}
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(TheExampleFile_SavesToItsOwnBytes)

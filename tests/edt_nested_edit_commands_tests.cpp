@@ -402,6 +402,15 @@ BOOST_AUTO_TEST_CASE(TheChainOfADocumentThatIsNotThere_OrClosed_IsNotFound_AndZe
 	BOOST_TEST(call("editor.chain", "{\"document\":" + std::to_string(gone) + "}").code == cmd::codes::not_found);
 }
 
+BOOST_AUTO_TEST_CASE(AnOrphanLink_IsInTheChainAsAnOrphan_AndTheAnswerPassesItsSchema)
+{
+	const edt::document_id link = documents.open_instance(std::make_unique<stub_document>("Face", res::tag::null), level(), "a");
+	BOOST_REQUIRE(documents.make_orphan(link, edt::orphan_reason::anchor_gone));
+	const cmd::result chain = call("editor.chain", "{\"document\":" + std::to_string(link) + "}");
+	BOOST_REQUIRE_MESSAGE(chain.ok, chain.error);
+	BOOST_TEST(chain.value.at("links").as_array().back().at("link").at("kind").as_string() == "orphan");
+}
+
 BOOST_AUTO_TEST_CASE(TheChainHasAsManyLinksAsThereAreLevels_RootFirst)
 {
 	const edt::document_id a = documents.open_instance(std::make_unique<stub_document>("A", res::tag::null), level(), "a");

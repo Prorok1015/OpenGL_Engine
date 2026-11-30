@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
 #include "edt_data_document.h"
 #include "edt_desc_file_commands.h"
 #include "edt_inspector_panel.h"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -53,6 +55,12 @@ constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "nam
 	{ "__id": "00000000000000e1", "name": "mesh", "components": {
 		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } } ] })";
 
+std::string read_file(const std::filesystem::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
+
 // A base class listed before scene_env, so the file goes after the resource system that read it.
 struct instance_files
 {
@@ -62,7 +70,7 @@ struct instance_files
 		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
 	}
 
-	~instance_files() { std::filesystem::remove_all(base_folder()); }
+	~instance_files() { test_util::remove_tree_quietly(base_folder()); }
 
 	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
 };
@@ -170,6 +178,68 @@ BOOST_AUTO_TEST_CASE(TwoSitesNeverShareAnAnchor_ASlashInANameIsWrittenOut)
 	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) != edt::instance_material_anchor({ "a", { 1 }, {}, "b/m" }));
 	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) == "world:a%2Fb/node:1/m/material");
 	BOOST_TEST(edt::instance_material_anchor({ "100%", { 1 }, {}, "m" }) == "world:100%25/node:1/m/material");
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_IsTheInverseOfTheAnchor)
+{
+	const std::vector<edt::instance_material_site> sites{ site(), { "w0", { 0xc5, 0xab }, {}, "mesh" }, { "a/b", { 1 }, { 0xf, 0x10 }, "m/n" }, { "100%", { 1 }, {}, "m" } };
+	for (const edt::instance_material_site& each : sites) {
+		const auto parsed = edt::parse_instance_material_anchor(edt::instance_material_anchor(each));
+		BOOST_REQUIRE(parsed.has_value());
+		BOOST_TEST(parsed->world == each.world);
+		BOOST_TEST(parsed->instance == each.instance);
+		BOOST_TEST(parsed->target == each.target);
+		BOOST_TEST(parsed->component == each.component);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesTextThatIsNoAnchor)
+{
+	for (const char* text : { "", "node:1", "world:w0/node:1/mesh", "world:w0/node:1/mesh/albedo", "world:w0/node:/mesh/material", "world:w0/node:zz/mesh/material",
+			"world:w0/node:1.//mesh/material", "world:w0/node:1/q/mesh/material", "world:w0/node:1/1/2/mesh/material", "world:w%/node:1/mesh/material",
+			"world:w0/node:1//material", "world:w0/node:1/xyz/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesAnAnchorThatIsNotWrittenAsTheWriterWritesIt)
+{
+	for (const char* text : { "world:w0/node:C5/mesh/material", "world:w0/node:0c5/mesh/material", "world:/node:c5/mesh/material", "world:w0/node:c5.01/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+	BOOST_TEST(edt::parse_instance_material_anchor("world:w0/node:c5/mesh/material").has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ASourceWithAScheme_IsTheSameTagAsOneBelowRes)
+{
+	BOOST_TEST((edt::tag_of_text("res://materials/face.mat.desc") == edt::tag_of_text("materials/face.mat.desc")));
+	BOOST_TEST(edt::tag_of_text("engine://m.mat.desc").protocol() == "engine");
+}
+
+BOOST_AUTO_TEST_CASE(TheParentOfTheOpenedValue_MustBeTheSource_AnEmbeddedMaterialTakesAny)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	const std::string parent(opened.value.value.at("__parent").as_string());
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text(parent)).has_value());
+	const std::string relative = parent.starts_with("res://") ? parent.substr(6) : parent;
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("res://" + relative)).has_value());
+	const auto other = edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("materials/other.mat.desc"));
+	BOOST_REQUIRE(other.has_value());
+	BOOST_TEST(other->find("not the `source` given") != std::string::npos);
+
+	json::object embedded = opened.value.value;
+	embedded.erase("__parent");
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+	embedded["__parent"] = "";
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(AParentThatIsNoString_IsAMismatch)
+{
+	for (const json::value& parent : { json::value(5), json::value(nullptr), json::value(json::object{}) }) {
+		BOOST_TEST(edt::instance_parent_mismatch(json::object{ { "__parent", parent } }, edt::tag_of_text("a.mat.desc")).has_value());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
@@ -393,6 +463,81 @@ BOOST_AUTO_TEST_CASE(TheWindow_WhenTheNodeIsGone_ARereadSaysSo_AndTheDocumentKee
 	BOOST_TEST(!reread.error.empty());
 }
 
+BOOST_AUTO_TEST_CASE(TheLink_OfANodeThatIsGone_BecomesAnOrphan_KeepingItsEdits_AndWritingNothing)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const std::string material_file = read_file(base_folder() / "a.mat.desc");
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(material, "transparent"));
+
+	edt::follow_instance_material(documents, scene, site(), link);
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+
+	const prefab_node removed = instance();
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::orphan));
+	BOOST_TEST((documents.orphan_reason_of(link) == edt::orphan_reason::anchor_gone));
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(read_file(base_folder() / "a.mat.desc") == material_file);
+	BOOST_TEST(!material.save().saved);
+
+	// The node comes back (an undo of its removal): the window is the instance's link again and keeps its edits.
+	scene.world_descs[0].get_root().children.push_back(removed);
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(documents.link_parent(link) == scene.id());
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(material.save().saved);
+	BOOST_TEST(records() == 1u);
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_WhoseNodeIsGone_Closes)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST(documents.find(link) == nullptr);
+	BOOST_TEST(!documents.has_link(link));
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_ReadsTheRecordAgain_WhenTheLevelChangesIt)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	auto opened = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*opened, "transparent"));
+	BOOST_REQUIRE(opened->save().saved);
+	const edt::document_id link =
+		documents.open_instance(std::move(opened), scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	BOOST_REQUIRE(scene.undo());
+
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(!material.is_dirty());
+	BOOST_TEST((material.shown().at("queue") != "transparent"));
+	documents.shutdown();
+}
+
 BOOST_AUTO_TEST_CASE(TheWriteBlocker_SaysNothingWhenItCanWrite_ThenPlay_ThenAParentItCannotRead)
 {
 	auto document = window(edt::instance_material_of(scene, services, site()));
@@ -585,6 +730,175 @@ BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnIns
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, true, "/material"));
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, false, "/material"));
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, true, "/geometry"));
+}
+
+namespace {
+
+// The material's window opened from the asset browser, and the instance window's view of it (#1574): the host's
+// open_parent, which gives the unsaved own values of an open, dirty document of the file.
+struct open_base
+{
+	explicit open_base(instance_fixture& fixture)
+	{
+		edt::desc_file_layout layout;
+		layout.top_layer = [] { return std::filesystem::absolute("./res"); };
+		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
+		layout.open_level_files = [] { return std::vector<std::string>{}; };
+		document = std::make_unique<edt::data_document>(fixture.services, layout);
+		const edt::open_result opened = document->open(res::tag{ BASE_MATERIAL });
+		BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	}
+
+	void show_in(edt::data_document& below)
+	{
+		below.set_open_parents([this](const res::tag& file) -> const json::object* {
+			if (file.view() != std::string_view{ BASE_MATERIAL } || !document || !document->is_dirty()) return nullptr;
+			return &document->own();
+		});
+		below.refresh_parents();
+	}
+
+	std::unique_ptr<edt::data_document> document;
+};
+
+bool set_field(edt::data_document& document, std::string_view key, std::string_view value)
+{
+	return document.edit([key, value](json::value& shown) {
+		shown.as_object()[key] = std::string(value);
+		return true;
+	});
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AnUnsavedEditOfTheAssetWindow_IsShownByTheInstanceWindowAsInherited_UntilItIsReverted)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_TEST(document->unsaved_parents().empty());
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(from_disk != "transparent");
+
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(document->unsaved_parents().size() == 1u);
+	BOOST_TEST(document->unsaved_parents()[0].view() == std::string_view{ BASE_MATERIAL });
+	BOOST_TEST(edt::status_of(*document).unsaved_parents == BASE_MATERIAL);
+	BOOST_TEST(!document->inherited().contains("queue"), "the files' chain is the disk's");
+	BOOST_TEST(!document->is_dirty());
+
+	BOOST_REQUIRE(base.document->reload().opened);
+	document->refresh_parents();
+
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	BOOST_TEST(document->unsaved_parents().empty());
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AnUnsavedEditOfTheAssetWindow_IsGoneFromTheInstanceWindow_WhenTheAssetIsClosedWithoutSaving)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("queue").as_string() == "transparent");
+
+	base.document.reset();
+	document->refresh_parents();
+
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	BOOST_TEST(document->unsaved_parents().empty());
+}
+
+BOOST_AUTO_TEST_CASE(SaveToInstance_UnderAnUnsavedAsset_WritesNothingOfTheAssetsEdits_AndKeepsAnOwnValueEqualToThem)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	BOOST_REQUIRE(set_field(*base.document, "render_mode", "LINE"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("render_mode").as_string() == "LINE");
+
+	// Set to what the open asset has now: it stays the instance's own, the file under it does not have it.
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	const edt::save_result saved = document->save();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	const json::object& record = instance().overrides[0].value.as_object();
+	BOOST_TEST(record.at("queue").as_string() == "transparent");
+	BOOST_TEST(!record.contains("render_mode"));
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+}
+
+BOOST_AUTO_TEST_CASE(AValueSetBackToTheFilesOne_StaysOwn_WhileTheOpenAssetShowsAnother)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("queue").as_string() == "transparent");
+
+	BOOST_REQUIRE(set_queue(*document, from_disk));
+
+	BOOST_TEST(document->own().contains("queue"));
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+}
+
+BOOST_AUTO_TEST_CASE(TheAssetSaved_TheInstanceWindowShowsTheSavedValue_ReadFromTheFile)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	if (base.document->needs_version_confirmation()) base.document->confirm_version_write();
+
+	const edt::save_result saved = base.document->save();
+	document->refresh_parents();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(document->unsaved_parents().empty());
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(document->inherited().contains("queue"));
+	BOOST_TEST(document->inherited().at("queue").as_string() == "transparent");
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AResetUnderAnUnsavedAsset_ShowsTheAssetsEdit_AndTheFilesValueOnceTheAssetIsGone)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+
+	BOOST_REQUIRE(document->edit_marked([](json::value&, const edt::schema_ui::field_origin& origin) {
+		origin.requests.resets.push_back("/queue");
+		return false;
+	}));
+
+	BOOST_TEST(!document->own().contains("queue"));
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

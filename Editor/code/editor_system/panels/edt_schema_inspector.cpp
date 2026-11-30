@@ -752,41 +752,55 @@ namespace
 			ImGui::PushID(name.c_str());
 			json::value& item = value.as_object()[name];
 			const named_value_hint hint = ctx.named_hint ? ctx.named_hint(name) : named_value_hint{};
+			const std::string& shown_name = hint.label.empty() ? name : hint.label;
 			const std::optional<std::vector<float>> numbers = named_numbers(item);
-			if (item.is_null()) {
-				ImGui::TextDisabled("%s: taken away here, the shader's default is used", name.c_str());
-				// Only a null of the own data is a record to take out (the parent's value comes back); a parent's null is the
-				// parent's to undo.
-				const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
-				if (ctx.origin && edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
-					ImGui::SameLine();
-					if (ImGui::SmallButton("Reset")) {
-						ctx.origin->requests.resets.push_back(item_pointer);
-					}
-					report_target(ctx, item_pointer + "#reset");
+			// Only a value of the own data is a record to take out (the parent's value or the shader's default comes back); a
+			// parent's is the parent's to undo.
+			const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
+			const auto draw_reset = [&] {
+				if (!ctx.origin || !edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
+					return;
 				}
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Reset")) {
+					ctx.origin->requests.resets.push_back(item_pointer);
+				}
+				if (ImGui::IsItemHovered()) {
+					ImGui::SetTooltip("Takes this value out: the parent's or the shader's default is used.");
+				}
+				report_target(ctx, item_pointer + "#reset");
+			};
+			if (item.is_null()) {
+				ImGui::TextDisabled("%s: taken away here, the shader's default is used", shown_name.c_str());
+				draw_reset();
 			} else if (!numbers) {
-				ImGui::TextDisabled("%s: %s", name.c_str(), json::serialize(item).c_str());
+				ImGui::TextDisabled("%s: %s", shown_name.c_str(), json::serialize(item).c_str());
+				draw_reset();
 			} else {
 				std::vector<float> edited = *numbers;
 				const float low = hint.bounded ? static_cast<float>(hint.min) : 0.0f;
 				const float high = hint.bounded ? static_cast<float>(hint.max) : 0.0f;
+				const float speed = hint.step > 0.0 ? static_cast<float>(hint.step) : 0.01f;
+				const std::string widget_label = shown_name + "##" + name;
 				bool row = false;
 				switch (edited.size()) {
-				case 1: row = ImGui::DragFloat(name.c_str(), edited.data(), 0.01f, low, high); break;
-				case 2: row = ImGui::DragFloat2(name.c_str(), edited.data(), 0.01f, low, high); break;
-				case 3: row = ImGui::DragFloat3(name.c_str(), edited.data(), 0.01f, low, high); break;
+				case 1: row = ImGui::DragFloat(widget_label.c_str(), edited.data(), speed, low, high); break;
+				case 2: row = ImGui::DragFloat2(widget_label.c_str(), edited.data(), speed, low, high); break;
+				case 3: row = ImGui::DragFloat3(widget_label.c_str(), edited.data(), speed, low, high); break;
 				default: {
+					if (!hint.color) {
+						row = ImGui::DragFloat4(widget_label.c_str(), edited.data(), speed, low, high);
+						break;
+					}
 					ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
 					if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
-					row = ImGui::ColorEdit4(name.c_str(), edited.data(), flags);
+					row = ImGui::ColorEdit4(widget_label.c_str(), edited.data(), flags);
 					break;
 				}
 				}
+				draw_reset();
 				if (row) {
-					if (hint.bounded) {
-						for (float& number : edited) number = std::clamp(number, low, high);
-					}
+					if (hint.bounded) edt::schema_ui::clamp_changed(edited, *numbers, low, high);
 					if (edited.size() == 1) {
 						item = edt::schema_ui::float_json(edited.front());
 					} else {
@@ -796,6 +810,11 @@ namespace
 					}
 					changed = true;
 				}
+			}
+			if (const std::string warning = edt::schema_ui::value_warning(hint, numbers ? numbers->size() : 0); !warning.empty()) {
+				ImGui::PushStyleColor(ImGuiCol_Text, colors_of(ctx).warning);
+				ImGui::TextWrapped("%s", warning.c_str());
+				ImGui::PopStyleColor();
 			}
 			ImGui::PopID();
 		}
@@ -1524,6 +1543,22 @@ std::size_t edt::schema_ui::apply_resets(json::object& own, const desc::type_sch
 	return removed;
 }
 
+std::string edt::schema_ui::value_warning(const named_value_hint& hint, std::size_t count)
+{
+	if (!hint.warning.empty()) return hint.warning;
+	if (hint.components == 0 || count == 0 || count == hint.components) return {};
+	return std::format("The shader declares {} number{}: it uses its default, not these {}.", hint.components,
+		hint.components == 1 ? "" : "s", count);
+}
+
+void edt::schema_ui::clamp_changed(std::vector<float>& edited, const std::vector<float>& before, float low, float high)
+{
+	for (std::size_t i = 0; i < edited.size(); ++i) {
+		if (i < before.size() && edited[i] == before[i]) continue;
+		edited[i] = std::clamp(edited[i], low, high);
+	}
+}
+
 json::value edt::schema_ui::float_json(float value)
 {
 	char text[64];
@@ -1536,7 +1571,7 @@ json::value edt::schema_ui::float_json(float value)
 }
 
 std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type_schema& schema, const desc::schema_registry& registry,
-	const json::value& base, const json::value& before, const json::value& after)
+	const json::value& base, const json::value& before, const json::value& after, const json::value* shown_base)
 {
 	// A map has no key without a name: the read would throw the whole map away, so nothing of this edit is written.
 	for (const auto& field : schema.fields) {
@@ -1553,15 +1588,17 @@ std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type
 	json::value holder(overrides); // a copy: `overrides` stays intact if anything below throws
 	for (const auto& change : changes) {
 		const json::value* inherited = desc::json_pointer_get(base, change.pointer);
+		const json::value* shown = shown_base ? desc::json_pointer_get(*shown_base, change.pointer) : inherited;
 		// A null is a removal: of a key the parent has (kept as the record), or of one that is only here (no record at all) -
 		// unless the null is a value of the field and it has a default of its own: without the record the read gives that,
 		// not the null. Where a null reads as the default anyway, a record of it would change nothing (#861).
 		const desc::field_schema* field = field_at(schema, registry, change.pointer);
 		const bool null_is_kept = field && field->nullable && !field->default_value.is_null();
-		const bool removes_own = change.value.is_null() && (!inherited || inherited->is_null()) && !null_is_kept;
+		const bool removes_own = change.value.is_null() && (!inherited || inherited->is_null())
+			&& (!shown || shown->is_null()) && !null_is_kept;
 		const bool null_reads_default = change.value.is_null() && field && field->optional && !field->nullable;
 		const json::value read = null_reads_default ? null_reads_as(*field, registry) : change.value;
-		if (removes_own || (inherited && same_value(*inherited, read))) {
+		if (removes_own || (inherited && same_value(*inherited, read) && shown && same_value(*shown, read))) {
 			if (desc::json_pointer_remove(holder, change.pointer)) {
 				prune_empty_parents(holder, change.pointer);
 			}
@@ -1585,22 +1622,28 @@ std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type
 }
 
 bool edt::schema_ui::edit_component(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
-	boost::json::object& overrides, const std::function<bool(boost::json::value& shown)>& draw)
+	boost::json::object& overrides, const std::function<bool(boost::json::value& shown)>& draw,
+	const boost::json::object* kept_against)
 {
 	// base: what the component has without its own data; before/after: what the user sees before and after the edit.
-	const boost::json::value base = compose(schema, registry, { parent }, false);
+	const boost::json::value base = compose(schema, registry, { kept_against ? kept_against : parent }, false);
+	const boost::json::value shown_base =
+		kept_against ? compose(schema, registry, { parent }, false) : boost::json::value{};
 	const boost::json::value before = compose(schema, registry, { parent, &overrides });
 	boost::json::value after = before;
 	if (!draw(after))
 		return false;
-	return apply_edit(overrides, schema, registry, base, before, after) > 0;
+	return apply_edit(overrides, schema, registry, base, before, after, kept_against ? &shown_base : nullptr) > 0;
 }
 
 bool edt::schema_ui::edit_component_marked(const desc::type_schema& schema, const desc::schema_registry& registry, const boost::json::object* parent,
 	boost::json::object& overrides, std::string inherited_from, const std::vector<parent_layer>& layers,
-	const std::function<bool(boost::json::value& shown, const field_origin& origin)>& draw)
+	const std::function<bool(boost::json::value& shown, const field_origin& origin)>& draw,
+	const boost::json::object* kept_against)
 {
-	const boost::json::value base = compose(schema, registry, { parent }, false);
+	const boost::json::value base = compose(schema, registry, { kept_against ? kept_against : parent }, false);
+	const boost::json::value shown_base =
+		kept_against ? compose(schema, registry, { parent }, false) : boost::json::value{};
 	const boost::json::value before = compose(schema, registry, { parent, &overrides });
 	boost::json::value after = before;
 	field_origin origin;
@@ -1612,7 +1655,8 @@ bool edt::schema_ui::edit_component_marked(const desc::type_schema& schema, cons
 		origin.layers.push_back({ layer.name, layer.data ? boost::json::value(*layer.data) : boost::json::value() });
 	}
 	const bool drawn = draw(after, origin);
-	const std::size_t written = drawn ? apply_edit(overrides, schema, registry, base, before, after) : 0;
+	const std::size_t written =
+		drawn ? apply_edit(overrides, schema, registry, base, before, after, kept_against ? &shown_base : nullptr) : 0;
 	const std::size_t reset = apply_resets(overrides, schema, origin.requests.resets);
 	origin.requests.resets.clear();
 	return written > 0 || reset > 0;

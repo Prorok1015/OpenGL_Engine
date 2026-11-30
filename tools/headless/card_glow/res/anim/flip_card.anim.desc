@@ -1,0 +1,96 @@
+{
+    "__type": "timeline_desc",
+    "__version": 1,
+    "duration": 2.0,
+    "wrap": "loop",
+    "tracks": [
+        {
+            "target": [],
+            "component": "transform",
+            "path": "/rotation",
+            "type": "quat",
+            "times": [
+                0.0,
+                0.5,
+                1.0,
+                1.5,
+                2.0
+            ],
+            "values": [
+                0.70710677,
+                0.70710677,
+                0.0,
+                0.0,
+                0.5,
+                0.5,
+                0.5,
+                -0.5,
+                0.0,
+                0.0,
+                0.70710677,
+                -0.70710677,
+                -0.5,
+                -0.5,
+                0.5,
+                -0.5,
+                -0.70710677,
+                -0.70710677,
+                0.0,
+                0.0
+            ],
+            "interp": "slerp"
+        },
+        {
+            "target": [],
+            "component": "material",
+            "path": "/uniforms/albedo",
+            "type": "color",
+            "times": [
+                0.0
+            ],
+            "values": [
+                0.0,
+                0.0,
+                1.0,
+                1.0
+            ],
+            "interp": "linear"
+        },
+        {
+            "target": [],
+            "component": "material",
+            "path": "/uniforms/emissive",
+            "type": "color",
+            "times": [
+                0.0,
+                0.5,
+                1.0,
+                1.5,
+                2.0
+            ],
+            "values": [
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.6,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.6,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "interp": "ease_in_out"
+        }
+    ]
+}
