@@ -249,7 +249,7 @@ BOOST_AUTO_TEST_CASE(Variable_FloatParses)
 	BOOST_TEST(static_cast<float>(v) == 2.5f);
 }
 
-BOOST_AUTO_TEST_CASE(Variable_BoolOnlyTrueAnd1AreTrue)
+BOOST_AUTO_TEST_CASE(Variable_BoolTakesTrueFalseInAnyCaseOneOrZero_AndRefusesAnyOtherText)
 {
 	cfg::variable<bool> v{ "cfgtest/bool", false };
 	v.update({}, "true");
@@ -260,10 +260,14 @@ BOOST_AUTO_TEST_CASE(Variable_BoolOnlyTrueAnd1AreTrue)
 	BOOST_TEST(static_cast<bool>(v));
 	v.update({}, "0");
 	BOOST_TEST(!static_cast<bool>(v));
-	// Pins current behavior: anything else (including "yes"/"True") is false.
-	v.update({}, "yes");
-	BOOST_TEST(!static_cast<bool>(v));
 	v.update({}, "True");
+	BOOST_TEST(static_cast<bool>(v));
+	// Any other text is refused (#1531): the value stays, it is not read as false.
+	v.update({}, "yes");
+	BOOST_TEST(static_cast<bool>(v));
+	v.update({}, "FALSE");
+	BOOST_TEST(!static_cast<bool>(v));
+	v.update({}, "on");
 	BOOST_TEST(!static_cast<bool>(v));
 }
 

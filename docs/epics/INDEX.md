@@ -43,6 +43,7 @@
 | [EPIC-62](editor/EPIC-62.md) | Import Settings: `.resource` importer/settings (#34: #1193) | in_progress |
 | [EPIC-77](editor/EPIC-77.md) | Mesh Modeller — полноценный моделлер в редакторе: полигональный меш, инструменты, сохранение в `*.geom.desc` (#1007) | design |
 | [EPIC-82](editor/EPIC-82.md) | Nested Editing — редактор из контекста правит экземпляр, из браузера ассетов — ассет; крошки, верхняя панель, override'ы материала (#1397) | design |
+| [EPIC-84](editor/EPIC-84.md) | Поиск по редактору и камера агента — один индекс поиска с источниками, поле поиска, команды агента, камера агента (#1509) | design |
 
 ### Desc-Driven Architecture
 

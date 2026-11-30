@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include <boost/json.hpp>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <filesystem>
 #include <fstream>
@@ -77,6 +78,8 @@ BOOST_FIXTURE_TEST_CASE(BaseShaderIncludesResolveInsideTheBaseLayer, base_layer_
 			const auto end = line.find('"', begin);
 			BOOST_REQUIRE(end != std::string::npos);
 			++includes;
+			// The engine writes this include itself from the program's declared parameters (#1461): no file holds it.
+			if (line.substr(begin, end - begin) == rnd::material_params_include) continue;
 			const auto tag = "res://shaders/" + line.substr(begin, end - begin);
 			BOOST_TEST(base_only.exists(res::tag{ tag }), entry.path().filename() << " includes missing " << tag);
 		}

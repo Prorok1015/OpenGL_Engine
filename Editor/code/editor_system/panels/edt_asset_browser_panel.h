@@ -3,6 +3,7 @@
 #include "edt_asset_filter.h"
 #include "edt_asset_layers.h"
 #include "edt_asset_operation_form.h"
+#include "edt_asset_selection.h"
 #include "edt_asset_usages.h"
 #include "edt_ui_probe.h"
 #include <filesystem>
@@ -72,9 +73,10 @@ namespace edt
 			m_usages.set_source(std::move(report), std::move(stamp));
 		}
 
-		// "Rename...", "Move..." and "Delete..." in the context menu of a file (#775, EPIC-57 section 6.4): a window with the preview of what
-		// the operation does and why it is refused, then the report of what it did with an Undo. They run what the asset commands run
-		// (`ports.run`), as a person's call. Without ports the menu has no such items.
+		// "Rename...", "Move..." and "Delete..." in the context menu of a file or a folder (#775, EPIC-57 section 6.4; folders and the
+		// picked rows together, #1209): a window with the preview of what the operation does and why it is refused, then the report of
+		// what it did with an Undo. They run what the asset commands run (`ports.run`), as a person's call. Without ports the menu has
+		// no such items.
 		void set_asset_operations(asset_operation_ports ports);
 
 		// Callback fired on double-click on a file entry; the argument is relative to res:// (layer independent).
@@ -109,7 +111,12 @@ namespace edt
 		// The "Used by" section of the picked file, under the list.
 		void draw_usages();
 		void draw_usage_rows();
-		void ask_operation(asset_operation what, const std::filesystem::path& relative);
+		// `relatives` are below res:// (generic form).
+		void ask_operation(asset_operation what, std::vector<std::string> relatives);
+		// Rename, Move and Delete of `row`, or of the picked rows when `row` is one of several picked (`in_grid`: a row of the list).
+		void draw_operation_items(const layer_entry& row, bool in_grid);
+		// The picked row that is a file, for "Used by"; empty: none.
+		std::filesystem::path selected_file() const;
 		void draw_operation_window();
 		void draw_operation_editing(asset_operation_form& form);
 		void draw_operation_force(asset_operation_form& form);
@@ -123,8 +130,12 @@ namespace edt
 		std::shared_ptr<code_section> m_code_section;
 		std::shared_ptr<ui_probe> m_ui_probe;
 		std::filesystem::path m_current_rel;
-		// The file picked by a click, relative to res://; empty: none.
-		std::filesystem::path m_selected_rel;
+		// The rows picked in the list (Ctrl and Shift add); cleared when another folder opens.
+		asset_selection m_selection;
+		// m_entries' paths below res:// (generic form), in their order: what a Shift click spans.
+		std::vector<std::string> m_rows;
+		// selected_file() as of this frame.
+		std::filesystem::path m_usage_file;
 		usage_list m_usages;
 		char m_search[128] = {};
 		asset_filter m_filter;

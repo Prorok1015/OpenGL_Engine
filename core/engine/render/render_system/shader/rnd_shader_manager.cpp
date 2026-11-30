@@ -6,6 +6,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/engine_assert.h>
 #include <algorithm>
+#include <iterator>
 
 
 rnd::ShaderManager::ShaderManager(driver::driver_interface* ptr, res::resource_system& res_sys)
@@ -55,6 +56,15 @@ void rnd::ShaderManager::begin_frame() const
 		drv->destroy_pipelines_of(program.get());
 	}
 	m_retired.clear();
+	++m_frame;
+	for (program_slot& slot : m_programs) {
+		if (!slot.hidden && slot.last_used + unused_frames < m_frame) {
+			slot.hidden = true;
+			if (!slot.problems.empty()) {
+				++m_problems_generation;
+			}
+		}
+	}
 }
 
 rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader_config::constant_data& cdata, bool quiet) const
@@ -68,6 +78,8 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 		driver::shader_build_log log;
 		out.program = drv->create_shader(source.headers, &log);
 		if (!out.program) {
+			// The load's problems are warnings here (it prepared the source); they stay next to the compiler's.
+			std::vector<shader_problem> warnings = std::move(out.problems);
 			out.problems = problems_of_build_log(log, source.headers, source.sources, source.program, cdata.constants.size());
 			if (out.problems.empty()) {
 				shader_problem unknown;
@@ -77,6 +89,7 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 				unknown.program = source.program;
 				out.problems.push_back(std::move(unknown));
 			}
+			out.problems.insert(out.problems.end(), std::make_move_iterator(warnings.begin()), std::make_move_iterator(warnings.end()));
 		}
 	}
 	return out;
@@ -114,6 +127,13 @@ rnd::driver::shader_interface* rnd::ShaderManager::require_program(variant_id va
 	}
 
 	auto& slot = m_programs[variant.value];
+	slot.last_used = m_frame;
+	if (slot.hidden) {
+		slot.hidden = false;
+		if (!slot.problems.empty()) {
+			++m_problems_generation;
+		}
+	}
 	if (slot.stale || (!slot.program && !slot.failed)) {
 		slot.stale = false;
 		built_program built = build_program(m_variants.resolve(variant), false);
@@ -155,7 +175,9 @@ std::vector<rnd::shader_problem> rnd::ShaderManager::problems() const
 {
 	std::vector<shader_problem> out;
 	for (const program_slot& slot : m_programs) {
-		out.insert(out.end(), slot.problems.begin(), slot.problems.end());
+		if (!slot.hidden) {
+			out.insert(out.end(), slot.problems.begin(), slot.problems.end());
+		}
 	}
 	return out;
 }

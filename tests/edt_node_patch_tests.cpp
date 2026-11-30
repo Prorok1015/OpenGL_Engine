@@ -14,6 +14,7 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <boost/json/array.hpp>
 #include <cstddef>
+#include <format>
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
@@ -30,6 +31,8 @@ using prefab_node = scn::prefab_desc::prefab_node;
 
 constexpr std::uint64_t CAM_ID = 0xc1;
 constexpr std::uint64_t BOX_ID = 0xc2;
+constexpr std::uint64_t INST_ID = 0xc5;
+constexpr std::uint64_t MESH_ID = 0xe1;
 
 constexpr const char* WORLD = R"({
 	"__type": "world_desc", "__version": 5, "name": "w0", "systems": [],
@@ -77,6 +80,126 @@ struct patch_fixture : test_util::scene_env
 		return scn::node_index::get(from).find(path);
 	}
 
+	// A node INST_ID of the world that instantiates a prefab with one mesh node MESH_ID (material a), live in `deep`.
+	static std::string prefab_with(std::string_view components)
+	{
+		return std::format(R"({{ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
+			{{ "__id": "00000000000000e1", "name": "mesh", "components": {} }} ] }})", components);
+	}
+
+	static std::string mesh_component(std::string_view material, int vx_end = 3)
+	{
+		return std::format(R"({{ "mesh": {{ "__type": "mesh_node_desc", "vx_end": {}, "ind_end": 3, "material": {} }} }})", vx_end, material);
+	}
+
+	void put_materials()
+	{
+		put("a.mat.desc", R"({ "__type": "material_desc" })");
+		put("b.mat.desc", R"({ "__type": "material_desc", "queue": "transparent" })");
+	}
+
+	void add_instance_of(std::uint64_t id, std::string_view prefab)
+	{
+		prefab_node instance;
+		instance.name = "Inst";
+		instance.node_id = id;
+		instance.components["inst"].type_name = "prefab_desc";
+		instance.components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of(prefab));
+		scene.world_descs[0].get_root().children.push_back(instance);
+		scene.commit("Add instance");
+		rebuild_deep();
+	}
+
+	void add_material_instance(std::string_view components = {})
+	{
+		put_materials();
+		put("model.prefab.desc", prefab_with(components.empty() ? mesh_component(R"("memory://t/a.mat.desc")") : std::string{ components }));
+		add_instance_of(INST_ID, "model.prefab.desc");
+	}
+
+	struct mesh_state
+	{
+		res::tag material;
+		bool dirty = false;
+		std::size_t vx_end = 0;
+		bool tracker = false;
+		std::vector<std::string> tracked;
+		std::size_t instance_records = 0;
+	};
+
+	mesh_state state_of(entt::registry& from, std::uint64_t inst = INST_ID)
+	{
+		mesh_state out;
+		const entt::entity mesh = scn::node_index::get(from).find(std::vector<std::uint64_t>{ inst, MESH_ID });
+		BOOST_REQUIRE(from.valid(mesh));
+		out.material = from.get<scn::material_desc_component>(mesh).mlt_desc.get_tag();
+		out.dirty = from.get<scn::material_desc_component>(mesh).dirty;
+		out.vx_end = from.get<scn::mesh_component>(mesh).mesh.vx_end;
+		if (const auto* tracker = from.try_get<scn::component_tracker>(mesh)) {
+			out.tracker = true;
+			for (const auto& [key, tracked] : tracker->tracked_components) out.tracked.push_back(key);
+			std::sort(out.tracked.begin(), out.tracked.end());
+		}
+		const entt::entity holder = scn::node_index::get(from).find(std::vector<std::uint64_t>{ inst });
+		if (const auto* instance = from.try_get<scn::prefab_instance>(holder)) {
+			out.instance_records = instance->local_overrides.overrides.size();
+		}
+		return out;
+	}
+
+	// What the live world holds of the mesh and of its instance node is what a fresh build of the same descs holds.
+	void expect_rebuild_parity(std::uint64_t inst = INST_ID)
+	{
+		entt::registry rebuilt;
+		const auto rebuilt_root = rebuilt.create();
+		scn::spawn_world(*assembler, rebuilt, rebuilt_root, scene.world_descs[0], "w0", res::tag{});
+		pump();
+		const mesh_state fresh = state_of(rebuilt, inst);
+		const mesh_state live_state = state_of(deep, inst);
+		BOOST_TEST((live_state.material == fresh.material));
+		BOOST_TEST(live_state.dirty == fresh.dirty);
+		BOOST_TEST(live_state.vx_end == fresh.vx_end);
+		BOOST_TEST(live_state.tracker == fresh.tracker);
+		BOOST_TEST(live_state.tracked == fresh.tracked, boost::test_tools::per_element());
+		BOOST_TEST(live_state.instance_records == fresh.instance_records);
+	}
+
+	void rebuild_deep()
+	{
+		deep.clear();
+		deep_root = deep.create();
+		scn::spawn_world(*assembler, deep, deep_root, scene.world_descs[0], "w0", res::tag{});
+		pump();
+	}
+
+	static boost::json::value json_of(std::string_view text) { return boost::json::parse(text); }
+
+	static scn::override_record material_record(std::string_view tag)
+	{
+		scn::override_record record;
+		record.target = { MESH_ID };
+		record.component = "mesh";
+		record.path = "/material";
+		record.value = std::string{ tag };
+		return record;
+	}
+
+	entt::entity deep_mesh() { return scn::node_index::get(deep).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID }); }
+
+	res::tag material_tag(entt::registry& from, entt::entity entity)
+	{
+		return from.get<scn::material_desc_component>(entity).mlt_desc.get_tag();
+	}
+
+	void patch_deep_through_the_scene()
+	{
+		scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
+			++patches;
+			last_edits.assign(edits.begin(), edits.end());
+			return edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, edits);
+		});
+	}
+
 	void edit_fov(float fov) { node(CAM_ID).components["camera_desc"].overrides["fov"] = fov; }
 
 	void install_patcher(bool result)
@@ -91,6 +214,8 @@ struct patch_fixture : test_util::scene_env
 	scn::world_desc world;
 	edt::scene_document scene;
 	entt::registry reg;
+	entt::registry deep;
+	entt::entity deep_root = entt::null;
 	entt::entity root = entt::null;
 	int pushes = 0;
 	int reloads = 0;
@@ -438,6 +563,387 @@ BOOST_AUTO_TEST_CASE(WhileEditsAreLocked_NothingIsPatched)
 	scene.commit("Edit node");
 	BOOST_TEST(patches == 0);
 	BOOST_TEST(pushes == 0);
+}
+
+// #1403: the material an instance gives one of the nodes of its prefab is patched on that node's entity.
+BOOST_AUTO_TEST_CASE(AMaterialRecordOfAnInstance_IsPatchedOnTheSameEntity_AndGivesWhatARebuildGives)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	const entt::entity mesh = deep_mesh();
+	BOOST_REQUIRE(deep.valid(mesh));
+	BOOST_TEST((material_tag(deep, mesh) == tag_of("a.mat.desc")));
+	const std::size_t entities = deep.storage<entt::entity>().size();
+	const int pushes_before = pushes;
+
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	pump();
+
+	BOOST_TEST(patches == 1);
+	BOOST_TEST(pushes == pushes_before);
+	BOOST_REQUIRE(last_edits.size() == 1);
+	BOOST_TEST(last_edits[0].material_targets.size() == 1);
+	BOOST_TEST((deep_mesh() == mesh));
+	BOOST_TEST(deep.storage<entt::entity>().size() == entities);
+	BOOST_TEST((material_tag(deep, mesh) == tag_of("b.mat.desc")));
+	expect_rebuild_parity();
+	BOOST_TEST(deep.get<scn::material_desc_component>(mesh).dirty);
+}
+
+BOOST_AUTO_TEST_CASE(UndoAndRedoOfAMaterialEdit_GoTheSameWay_AndGiveWhatARebuildGivesBothWays)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	const entt::entity mesh = deep_mesh();
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	pump();
+	const int pushes_before = pushes;
+	const int reloads_before = reloads;
+	BOOST_REQUIRE(patches == 1);
+
+	BOOST_REQUIRE(scene.undo());
+	pump();
+	BOOST_TEST(patches == 2);
+	BOOST_TEST((material_tag(deep, mesh) == tag_of("a.mat.desc")));
+	expect_rebuild_parity();
+
+	BOOST_REQUIRE(scene.redo());
+	pump();
+	BOOST_TEST(patches == 3);
+	BOOST_TEST((material_tag(deep, mesh) == tag_of("b.mat.desc")));
+	expect_rebuild_parity();
+	BOOST_TEST((deep_mesh() == mesh));
+	BOOST_TEST(pushes == pushes_before);
+	BOOST_TEST(reloads == reloads_before);
+}
+
+BOOST_AUTO_TEST_CASE(UndoOfAnEditThatIsNotAMaterialEdit_StillRebuilds)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	edit_fov(44.f);
+	scene.commit("Edit node");
+	BOOST_REQUIRE(patches == 1);
+	const int pushes_before = pushes;
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(patches == 1);
+	BOOST_TEST(pushes == pushes_before + 1);
+}
+
+BOOST_AUTO_TEST_CASE(RemovingTheMaterialRecord_PatchesTheMaterialOfThePrefabBack)
+{
+	add_material_instance();
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	rebuild_deep();
+	patch_deep_through_the_scene();
+	const entt::entity mesh = deep_mesh();
+	BOOST_REQUIRE((material_tag(deep, mesh) == tag_of("b.mat.desc")));
+
+	node(INST_ID).overrides.clear();
+	scene.commit("Clear material");
+	pump();
+	BOOST_TEST(patches == 1);
+	BOOST_TEST((material_tag(deep, mesh) == tag_of("a.mat.desc")));
+	expect_rebuild_parity();
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialPatchLeavesTheSkinningComponentOfTheEntity_TheExtractorReadsItEveryFrame)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	const entt::entity mesh = deep_mesh();
+	deep.emplace<scn::skinning_component>(mesh);
+
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	pump();
+
+	BOOST_TEST(patches == 1);
+	BOOST_TEST(deep.all_of<scn::skinning_component>(mesh));
+	BOOST_TEST((material_tag(deep, mesh) == tag_of("b.mat.desc")));
+}
+
+BOOST_AUTO_TEST_CASE(AnotherRecordOfTheInstance_IsNotAMaterialEdit_AndIsRebuilt)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	scn::override_record visible;
+	visible.target = { MESH_ID };
+	visible.component = "mesh";
+	visible.path = "/visible";
+	visible.value = false;
+	node(INST_ID).overrides.push_back(visible);
+	const int pushes_before = pushes;
+	scene.commit("Hide mesh");
+	BOOST_TEST(patches == 0);
+	BOOST_TEST(pushes == pushes_before + 1);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialRecordBesideAnotherOne_IsPatched_TheOtherStaysAsItWas)
+{
+	add_material_instance();
+	scn::override_record visible;
+	visible.target = { MESH_ID };
+	visible.component = "mesh";
+	visible.path = "/visible";
+	visible.value = true;
+	node(INST_ID).overrides.push_back(visible);
+	scene.commit("Add record");
+	rebuild_deep();
+	patch_deep_through_the_scene();
+
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	pump();
+	BOOST_TEST(patches == 1);
+	expect_rebuild_parity();
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialEditWithATransformEditOfTheInstance_IsRebuilt)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	node(INST_ID).position = { 1.f, 0.f, 0.f };
+	node(INST_ID).has_transform = true;
+	const int pushes_before = pushes;
+	scene.commit("Edit both");
+	BOOST_TEST(patches == 0);
+	BOOST_TEST(pushes == pushes_before + 1);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordOfAnAncestor_StopsTheMaterialPatch_AndAnEntityWithoutAMaterialIsRebuilt)
+{
+	add_material_instance();
+	const scn::override_record record = material_record("memory://t/b.mat.desc");
+	node(INST_ID).overrides.push_back(record);
+	const edt::scene_node_edit edit{ 0, INST_ID, false, false, {}, { { record.target, record.component } } };
+	BOOST_TEST(edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+
+	deep.remove<scn::material_desc_component>(deep_mesh());
+	BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+	rebuild_deep();
+
+	prefab_node holder;
+	holder.name = "Holder";
+	holder.node_id = 0xc6;
+	holder.overrides.push_back(material_record("memory://t/a.mat.desc"));
+	auto& children = scene.world_descs[0].get_root().children;
+	holder.children.push_back(node(INST_ID));
+	std::erase_if(children, [](const prefab_node& child) { return child.node_id == INST_ID; });
+	children.push_back(holder);
+	BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+}
+
+BOOST_AUTO_TEST_CASE(AGroupOfAgentEdits_IsPatchedOnlyWhenEveryChangeInItIsAMaterialEdit)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	const auto agent = cmd::origin::agent("s1");
+	const auto group = scene.history().begin_group("Agent session", agent);
+	{
+		edt::edit_origin_scope scope(scene, agent);
+		edit_fov(44.f);
+		scene.commit("Edit node");
+		node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+		scene.commit("Edit material");
+	}
+	scene.history().end_group(group);
+	const int patches_before = patches;
+	const int pushes_before = pushes;
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(patches == patches_before);
+	BOOST_TEST(pushes == pushes_before + 1);
+	BOOST_REQUIRE(scene.redo());
+	BOOST_TEST(patches == patches_before);
+	BOOST_TEST(pushes == pushes_before + 2);
+}
+
+BOOST_AUTO_TEST_CASE(AGroupOfTwoMaterialEdits_OnTwoInstances_IsPatchedTogether)
+{
+	add_material_instance();
+	add_instance_of(0xc6, "model.prefab.desc");
+	patch_deep_through_the_scene();
+	const auto agent = cmd::origin::agent("s1");
+	const auto group = scene.history().begin_group("Agent session", agent);
+	{
+		edt::edit_origin_scope scope(scene, agent);
+		node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+		scene.commit("Edit material");
+		node(0xc6).overrides.push_back(material_record("memory://t/b.mat.desc"));
+		scene.commit("Edit other material");
+	}
+	scene.history().end_group(group);
+	const int patches_before = patches;
+	const int pushes_before = pushes;
+
+	BOOST_REQUIRE(scene.undo());
+	pump();
+	BOOST_TEST(patches == patches_before + 1);
+	BOOST_TEST(last_edits.size() == 2u);
+	BOOST_TEST(pushes == pushes_before);
+	BOOST_TEST((state_of(deep).material == tag_of("a.mat.desc")));
+	BOOST_TEST((state_of(deep, 0xc6).material == tag_of("a.mat.desc")));
+	expect_rebuild_parity(INST_ID);
+	expect_rebuild_parity(0xc6);
+
+	BOOST_REQUIRE(scene.redo());
+	pump();
+	BOOST_TEST((state_of(deep).material == tag_of("b.mat.desc")));
+	BOOST_TEST((state_of(deep, 0xc6).material == tag_of("b.mat.desc")));
+	expect_rebuild_parity(0xc6);
+}
+
+BOOST_AUTO_TEST_CASE(AfterAMaterialPatch_AHotReloadOfThePrefab_KeepsTheMaterialOfTheInstance)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	pump();
+	BOOST_REQUIRE(patches == 1);
+
+	const res::tag prefab = tag_of("model.prefab.desc");
+	put("model.prefab.desc", prefab_with(R"({ "mesh": { "__type": "mesh_node_desc", "vx_end": 6, "ind_end": 3, "material": "memory://t/a.mat.desc" } })"));
+	rs->signal_changed(prefab);
+	pump();
+	scn::trigger_hot_reload(*assembler, deep, require_loaded<desc::desc_base>(prefab));
+	pump();
+
+	BOOST_TEST((state_of(deep).material == tag_of("b.mat.desc")));
+	BOOST_TEST(state_of(deep).vx_end == 6u);
+	expect_rebuild_parity();
+}
+
+BOOST_AUTO_TEST_CASE(AMeshComponentWithAParent_IsNoLongerTrackedAfterARecord_AsInARebuild_AndTrackedAgainWhenTheRecordGoes)
+{
+	put("mesh.desc", R"({ "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "memory://t/a.mat.desc" })");
+	add_material_instance(R"({ "mesh": { "__type": "mesh_node_desc", "__parent": "memory://t/mesh.desc" } })");
+	patch_deep_through_the_scene();
+	BOOST_REQUIRE(state_of(deep).tracker);
+
+	node(INST_ID).overrides.push_back(material_record("memory://t/b.mat.desc"));
+	scene.commit("Edit material");
+	pump();
+	BOOST_TEST(patches == 1);
+	BOOST_TEST(!state_of(deep).tracker);
+	expect_rebuild_parity();
+
+	node(INST_ID).overrides.clear();
+	scene.commit("Clear material");
+	pump();
+	BOOST_TEST(patches == 2);
+	BOOST_TEST(state_of(deep).tracker);
+	BOOST_TEST((state_of(deep).material == tag_of("a.mat.desc")));
+	expect_rebuild_parity();
+}
+
+BOOST_AUTO_TEST_CASE(AnInlineMaterial_OfThePrefabAndOfTheRecord_GivesTheMemoryTagOfARebuild_AddedAndRemoved)
+{
+	add_material_instance(mesh_component(R"({ "__type": "material_desc" })"));
+	patch_deep_through_the_scene();
+	scn::override_record record = material_record("");
+	record.value = json_of(R"({ "__type": "material_desc", "queue": "transparent" })");
+	node(INST_ID).overrides.push_back(record);
+	scene.commit("Edit material");
+	pump();
+	BOOST_TEST(patches == 1);
+	expect_rebuild_parity();
+
+	node(INST_ID).overrides.clear();
+	scene.commit("Clear material");
+	pump();
+	BOOST_TEST(patches == 2);
+	expect_rebuild_parity();
+}
+
+BOOST_AUTO_TEST_CASE(ARecordWhoseValueIsNoMaterial_OrWhoseTargetIsNotAPlainMesh_IsRebuilt)
+{
+	add_material_instance();
+	const auto refused = [this](const scn::override_record& record) {
+		node(INST_ID).overrides.assign(1, record);
+		const edt::scene_node_edit edit{ 0, INST_ID, false, false, {}, { { record.target, record.component } } };
+		const res::tag before = state_of(deep).material;
+		BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+		BOOST_TEST((state_of(deep).material == before));
+	};
+	scn::override_record number = material_record("");
+	number.value = 5;
+	refused(number);
+	scn::override_record array = material_record("");
+	array.value = json_of("[1]");
+	refused(array);
+	scn::override_record untyped = material_record("");
+	untyped.value = json_of(R"({ "queue": "transparent" })");
+	refused(untyped);
+	scn::override_record empty = material_record("");
+	refused(empty);
+	scn::override_record missing_component = material_record("memory://t/b.mat.desc");
+	missing_component.component = "nothing";
+	refused(missing_component);
+	scn::override_record missing_node = material_record("memory://t/b.mat.desc");
+	missing_node.target = { 0xdead };
+	refused(missing_node);
+}
+
+BOOST_AUTO_TEST_CASE(ATargetUnderANestedInstance_AMeshNodeWithTwoMeshComponents_AndANodeThatIsNoMesh_AreRebuilt)
+{
+	put_materials();
+	put("model.prefab.desc", prefab_with(mesh_component(R"("memory://t/a.mat.desc")")));
+	put("outer.prefab.desc", R"({ "__type": "prefab_desc", "__version": 5, "name": "outer", "children": [
+		{ "__id": "00000000000000e2", "name": "inner", "components": { "inst": { "__type": "prefab_desc", "__parent": "memory://t/model.prefab.desc" } } } ] })");
+	add_instance_of(INST_ID, "outer.prefab.desc");
+	scn::override_record nested = material_record("memory://t/b.mat.desc");
+	nested.target = { 0xe2, MESH_ID };
+	node(INST_ID).overrides.assign(1, nested);
+	edt::scene_node_edit edit{ 0, INST_ID, false, false, {}, { { nested.target, nested.component } } };
+	BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+
+	put("model.prefab.desc", prefab_with(R"({ "mesh": { "__type": "mesh_node_desc", "material": "memory://t/a.mat.desc" },
+		"mesh2": { "__type": "mesh_node_desc", "material": "memory://t/a.mat.desc" } })"));
+	rs->signal_changed(tag_of("model.prefab.desc"));
+	pump();
+	add_instance_of(0xc7, "model.prefab.desc");
+	scn::override_record two = material_record("memory://t/b.mat.desc");
+	node(0xc7).overrides.assign(1, two);
+	edit = edt::scene_node_edit{ 0, 0xc7, false, false, {}, { { two.target, two.component } } };
+	BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+
+	put("model.prefab.desc", prefab_with(R"({ "mesh": { "__type": "camera_desc", "fov": 40.0 } })"));
+	rs->signal_changed(tag_of("model.prefab.desc"));
+	pump();
+	rebuild_deep();
+	edit = edt::scene_node_edit{ 0, 0xc7, false, false, {}, { { two.target, two.component } } };
+	BOOST_TEST(!edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, std::span(&edit, 1)));
+}
+
+BOOST_AUTO_TEST_CASE(WhenTheBaseMaterialChangesOnDisk_TheOverrideOfTheRecordStays)
+{
+	add_material_instance();
+	patch_deep_through_the_scene();
+	scn::override_record record = material_record("");
+	record.value = json_of(R"({ "__type": "material_desc", "__parent": "memory://t/a.mat.desc", "queue": "transparent" })");
+	node(INST_ID).overrides.push_back(record);
+	scene.commit("Edit material");
+	pump();
+	BOOST_REQUIRE(patches == 1);
+	const entt::entity mesh = deep_mesh();
+	BOOST_REQUIRE(deep.get<scn::material_desc_component>(mesh).mlt_desc.is_valid());
+	BOOST_REQUIRE(deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync());
+	BOOST_TEST((deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync()->queue == scn::pass_queue::TRANSPARENT));
+
+	put("a.mat.desc", R"({ "__type": "material_desc", "defines": ["FROM_BASE"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	const auto& after = deep.get<scn::material_desc_component>(mesh);
+	BOOST_REQUIRE(after.mlt_desc.is_valid());
+	BOOST_REQUIRE(after.mlt_desc.get_sync());
+	BOOST_TEST((after.mlt_desc.get_sync()->queue == scn::pass_queue::TRANSPARENT));
+	expect_rebuild_parity();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

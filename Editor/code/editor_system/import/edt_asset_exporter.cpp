@@ -22,6 +22,12 @@ namespace json = boost::json;
 
 namespace {
 
+// A file that had to be new is there: something made it after the check, and it is left as it is.
+std::string appeared_text(const res::tag& tag)
+{
+	return std::format("'{}' appeared after the check: nothing more was written", tag.view());
+}
+
 // Every string of `value` that names a file of an embedded texture, by its JSON pointer.
 void embedded_texture_slots(const json::value& value, const std::string& pointer, std::map<std::string, std::string>& out, int depth = 0)
 {
@@ -226,7 +232,7 @@ std::string edt::asset_exporter::remap_problem(const std::unordered_map<res::tag
 
 std::string edt::asset_exporter::export_geometry(const res::tag& from, const res::tag& to, const json::object& desc,
 	std::vector<res::tag>* written, bool& wrote, std::vector<res::tag>& on_disk,
-	const std::function<void()>& begin_write) const
+	const std::function<void()>& begin_write, bool must_be_new) const
 {
 	wrote = false;
 	on_disk.clear();
@@ -237,12 +243,16 @@ std::string edt::asset_exporter::export_geometry(const res::tag& from, const res
 		const std::string text = json::serialize(desc);
 		std::vector<std::byte> bytes(text.size());
 		std::memcpy(bytes.data(), text.data(), text.size());
-		if (unchanged_on_disk(to, bytes)) {
+		if (!must_be_new && unchanged_on_disk(to, bytes)) {
 			on_disk.push_back(to);
 			return {};
 		}
 		begin_write();
-		if (!m_res.store_sync(to, bytes)) {
+		if (must_be_new) {
+			if (const res::file_operation created = m_res.create_in_top_sync(to, bytes); !created) {
+				return m_res.exists_in_top(to) ? appeared_text(to) : created.error;
+			}
+		} else if (!m_res.store_sync(to, bytes)) {
 			return std::format("'{}' could not be written (see the log)", to.view());
 		}
 		if (written) written->push_back(to);
@@ -265,17 +275,29 @@ std::string edt::asset_exporter::export_geometry(const res::tag& from, const res
 		return std::format("'{}' cannot be written: {}", to.view(), files.error);
 	}
 	const res::tag binary = *res::desc_binary::binary_tag(to);
-	if (unchanged_on_disk(to, files.desc) && unchanged_on_disk(binary, files.binary)) {
+	if (!must_be_new && unchanged_on_disk(to, files.desc) && unchanged_on_disk(binary, files.binary)) {
 		on_disk = { to, binary };
 		return {};
 	}
 
 	// An old project's mesh in JSON arrays is converted at this save (owner decision, #1068).
-	const bool had_arrays = mesh::file_holds_geometry_arrays(m_res, to);
+	const bool had_arrays = !must_be_new && mesh::file_holds_geometry_arrays(m_res, to);
 	// A failed write names what it left (the staged file, or the desc with it), so whoever takes the export back takes
 	// exactly that; a desc never goes without the staged file it needs.
 	begin_write();
-	if (std::string problem = rnd::write_geometry_files(m_res, to, geometry, options, written); !problem.empty()) {
+	if (must_be_new) {
+		std::vector<res::tag> left;
+		std::string problem = rnd::write_new_geometry_files(m_res, to, geometry, options, &left);
+		if (written) written->insert(written->end(), left.begin(), left.end());
+		if (!problem.empty()) {
+			// What is there and was not left by this write is what appeared.
+			for (const res::tag& taken : { binary, to }) {
+				if (m_res.exists_in_top(taken) && std::ranges::count(left, taken) == 0) return appeared_text(taken);
+			}
+			return problem;
+		}
+	} else if (std::string problem = rnd::write_geometry_files(m_res, to, geometry, options, written);
+		!problem.empty()) {
 		return problem;
 	}
 	if (had_arrays) {
@@ -288,6 +310,17 @@ std::string edt::asset_exporter::export_geometry(const res::tag& from, const res
 	on_disk = { to, binary };
 	wrote = true;
 	return {};
+}
+
+std::unordered_set<res::tag> edt::asset_exporter::files_of(const std::unordered_map<res::tag, res::tag>& remap)
+{
+	std::unordered_set<res::tag> out;
+	for (const auto& [from, to] : remap) {
+		out.insert(to);
+		if (!is_geometry_desc(to.relative())) continue;
+		if (const std::optional<res::tag> binary = res::desc_binary::binary_tag(to)) out.insert(*binary);
+	}
+	return out;
 }
 
 bool edt::asset_exporter::unchanged_on_disk(const res::tag& tag, const std::vector<std::byte>& bytes) const
@@ -461,7 +494,10 @@ bool edt::asset_exporter::export_to_project(
 	const std::filesystem::path& meta_top,
 	bool may_replace_meta,
 	const std::unordered_map<res::tag, std::string>* seen,
-	bool finish_once_writing) const
+	bool finish_once_writing,
+	const std::vector<std::filesystem::path>& meta_layers,
+	const paths_of_guid_fn& paths_of_guid,
+	const std::unordered_set<res::tag>* create_only) const
 {
 	// Process tags in order: leaves first (textures, geometry), then prefab (root) last.
 	// root_tag is already known from import_result — no filename guessing needed.
@@ -501,7 +537,10 @@ bool edt::asset_exporter::export_to_project(
 		}
 		const model_source_record source =
 			model_source_of(fs_paths::utf8_of(result.source_path.filename()), result.source_sha256);
-		meta = plan_model_meta(top, root->second, result.settings, source, may_replace_meta);
+		std::vector<std::filesystem::path> layers = !meta_layers.empty() ? meta_layers
+			: meta_top.empty() ? m_res.get_resource_layers() : std::vector<std::filesystem::path>{ meta_top };
+		if (layers.empty() || layers.back() != top) layers.push_back(top);
+		meta = plan_model_meta(layers, root->second, result.settings, source, may_replace_meta, paths_of_guid);
 		if (!meta->ok()) return fail(meta->error);
 		const std::string_view prefab = root->second.relative();
 		made_prefix = std::string(prefab.substr(0, prefab.rfind('/') + 1));
@@ -524,8 +563,12 @@ bool edt::asset_exporter::export_to_project(
 		const project_file_hash now = hash_project_file(top, tag);
 		if (now.status == project_file_hash::state::missing) return {};
 		if (now.status == project_file_hash::state::ok && now.sha256 == was->second) return {};
+		// Not there when the dialog looked: it was made since.
+		if (was->second.empty()) return appeared_text(tag);
 		return std::format("{} changed after the dialog looked at it: nothing more was written", tag.view());
 	};
+
+	const auto must_be_new = [create_only](const res::tag& tag) { return create_only && create_only->contains(tag); };
 
 	// Once a re-import writes, a stop would leave a half-new asset: it is heeded only before (finish_once_writing).
 	bool writing = false;
@@ -583,8 +626,10 @@ bool edt::asset_exporter::export_to_project(
 			}
 			bool wrote = false;
 			std::vector<res::tag> on_disk;
+			const std::optional<res::tag> binary = res::desc_binary::binary_tag(res_tag);
+			const bool new_pair = must_be_new(res_tag) || (binary && must_be_new(*binary));
 			if (std::string problem = export_geometry(mem_tag, res_tag, val.as_object(), written, wrote, on_disk,
-				begin_write);
+				begin_write, new_pair);
 				!problem.empty()) {
 				return fail(std::move(problem));
 			}
@@ -656,12 +701,17 @@ bool edt::asset_exporter::export_to_project(
 			return fail(std::move(why));
 		};
 
-		if (unchanged_on_disk(res_tag, output_bytes)) {
+		const bool new_file = must_be_new(res_tag);
+		if (!new_file && unchanged_on_disk(res_tag, output_bytes)) {
 			egLOG_INFO("edt/export", "Unchanged: {}", res_tag.view());
 		} else {
 			// Write via VFS — store() handles disk write + mark_written to suppress file_watcher.
 			begin_write();
-			if (wait_for_writes) {
+			if (new_file) {
+				if (const res::file_operation created = m_res.create_in_top_sync(res_tag, output_bytes); !created) {
+					return prefab_failed(m_res.exists_in_top(res_tag) ? appeared_text(res_tag) : created.error);
+				}
+			} else if (wait_for_writes) {
 				if (!m_res.store_sync(res_tag, output_bytes)) {
 					return prefab_failed(std::format("'{}' could not be written (see the log)", res_tag.view()));
 				}

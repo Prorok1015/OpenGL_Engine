@@ -123,6 +123,27 @@ BOOST_AUTO_TEST_CASE(TheLayoutHoldsTheParamsBlockAndThreeMaps)
 	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::normal_slot, binding_type::texture) == 6u);
 }
 
+// #1461: the block is as long as the shader declares it, not the phong 48 bytes; two blocks that differ only in a byte past
+// the phong size are two groups.
+BOOST_AUTO_TEST_CASE(TheGroupsBlockIsAsLongAsTheDeclaredOne)
+{
+	auto m = std::make_shared<rnd::compiled_material>();
+	m->runtime.material_params.assign(80, std::byte{ 7 });
+	const auto* info = driver.group_info(bind(*m));
+	BOOST_REQUIRE(info);
+	const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
+	BOOST_REQUIRE(bytes);
+	BOOST_REQUIRE(bytes->size() == 80u);
+	BOOST_TEST(info->entries[0].size == 80u);
+	BOOST_TEST(std::memcmp(bytes->data(), m->runtime.material_params.data(), 80) == 0);
+
+	auto other = std::make_shared<rnd::compiled_material>();
+	other->runtime.material_params = m->runtime.material_params;
+	other->runtime.material_params[64] = std::byte{ 9 };
+	BOOST_TEST((bind(*other) != bind(*m)));
+	BOOST_TEST(groups.cached() == 2u);
+}
+
 BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 {
 	auto diffuse = make_texture(driver, small_texture());

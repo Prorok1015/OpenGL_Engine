@@ -1,5 +1,6 @@
 #include <snk/application/app_module_source.h>
 #include <snk/common/fs_paths.h>
+#include <snk/config/cfg_variables.h>
 #include <bit>
 #include <cstddef>
 #include <format>
@@ -179,6 +180,9 @@ std::string app::modules::native_library_source::open()
 	if (std::string problem = checked_path(m_path, m_module_dir, real); !problem.empty()) {
 		return problem;
 	}
+	// The one place every library is opened by (a first load, a reload, a build's new copy): from here on the module's code
+	// runs, so the engine variables open to the player's file are settled (#1170).
+	cfg::seal_user_settings();
 	m_handle = open_library(real);
 	if (!m_handle) {
 		return std::format("cannot open '{}': {}", real.string(), last_error());
