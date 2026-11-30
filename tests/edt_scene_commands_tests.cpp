@@ -2,11 +2,11 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "edt_agent_policy.h"
+#include "edt_link_follower.h"
 #include "edt_override_edit.h"
 #include "edt_scene_commands.h"
 #include "edt_scene_document.h"
 #include "edt_document_cast.h"
-#include "edt_link_follower.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_describe_ops.h>
