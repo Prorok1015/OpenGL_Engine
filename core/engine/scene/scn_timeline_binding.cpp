@@ -1,4 +1,5 @@
 #include <snk/scene/scn_timeline_binding.h>
+#include "scn_timeline_binding_detail.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_base.hpp>
@@ -70,6 +71,14 @@ struct scn::bound_timeline
 		entt::sparse_set* pool = nullptr;
 
 		std::size_t hint = 0;
+		// A transition's start value (detail::begin_blend_bases): read on the track's first weighted write, x, y, z, w of a
+		// quat. `base_checked`: that write came, `from_base`: its field had a value to take.
+		bool base_checked = false;
+		bool from_base = false;
+		std::array<float, 4> base{};
+		// The track of the clip left that writes the field too (its index there): while it writes, the field blends from
+		// it; once it parks or goes off, the field takes its start value then.
+		std::size_t base_partner = std::numeric_limits<std::size_t>::max();
 		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
 		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
@@ -113,6 +122,10 @@ struct scn::bound_timeline
 	std::vector<timeline_bind_error> errors;
 	desc::desc_system* descs = nullptr;
 	bool keep_originals = false;
+	// A transition of the player (detail::begin_blend_bases): a weighted write blends from the field's start value, of
+	// every field, or of those `bases_against` (the clip it leaves) does not write.
+	bool bases_on = false;
+	std::shared_ptr<const bound_timeline> bases_against;
 	// The store of the world this binding keeps values in, and the values it takes part in (keep_originals). Null while
 	// it holds none; a store that goes with its world clears both.
 	kept_store* store = nullptr;
@@ -801,6 +814,9 @@ namespace
 			const entt::entity before = state.entity;
 			forget_place(state);
 			state.entity = entity;
+			// Another node: a transition's start value is taken again from it.
+			state.base_checked = false;
+			state.from_base = false;
 			// A preview's values on the node the track left go back now, once no other track of the timeline writes it.
 			const bool still_written = std::ranges::any_of(bound.tracks, [before](const track_state& other) { return other.entity == before; });
 			if (before != entt::null && !bound.held.empty() && !still_written) {
@@ -1008,13 +1024,115 @@ namespace
 
 	// `refused` set: the track may not write (it is not written). False: a blob laid out by another version of the
 	// component's schema, which the track's offset does not fit.
+	// What a channel of a node holds before a track of this frame writes it: what an earlier binding wrote this frame
+	// (animated_trs), else what local_transform shows.
+	std::array<float, 4> channel_now(entt::registry& reg, entt::entity entity, std::uint8_t channel)
+	{
+		if (const auto* trs = reg.try_get<scn::animated_trs>(entity); trs && (trs->mask & channel) != 0) {
+			if (channel == scn::k_trs_rotation) {
+				return { trs->rotation.x, trs->rotation.y, trs->rotation.z, trs->rotation.w };
+			}
+			const glm::vec3& value = channel == scn::k_trs_position ? trs->position : trs->scale;
+			return { value.x, value.y, value.z, 0.0f };
+		}
+		pose now;
+		if (const auto* local = reg.try_get<scn::local_transform>(entity)) {
+			if (read_pose(local->local, now) == pose_read::flat) {
+				if (const auto* trs = reg.try_get<scn::animated_trs>(entity)) {
+					now.rotation = trs->held_rotation;
+				}
+			}
+		}
+		return channel_floats(now, channel);
+	}
+
+	glm::quat quat_of(const std::array<float, 4>& xyzw)
+	{
+		glm::quat out;
+		out.x = xyzw[0];
+		out.y = xyzw[1];
+		out.z = xyzw[2];
+		out.w = xyzw[3];
+		return out;
+	}
+
+	// What a number track's field holds now: x, y, z, w of a quat, else its floats.
+	std::array<float, 4> field_now(entt::registry& reg, const track_state& state, const scn::timeline_track& track, const std::byte* address)
+	{
+		std::array<float, 4> out{};
+		if (state.trs) {
+			return channel_now(reg, state.entity, state.trs_bit);
+		}
+		if (track.type == scn::timeline_value_type::quat && !state.blob) {
+			glm::quat now;
+			std::memcpy(&now, address, sizeof(glm::quat));
+			return { now.x, now.y, now.z, now.w };
+		}
+		std::memcpy(out.data(), address, scn::stride_of(track.type) * sizeof(float));
+		return out;
+	}
+
+	bool writes_now(const track_state& other)
+	{
+		return !other.disabled && !other.parked && other.entity != entt::null;
+	}
+
+	// The track of `against` that writes what this track writes too (the same node and channel, or bytes of the same
+	// component), or max.
+	std::size_t written_by(const scn::bound_timeline& against, const track_state& state, const scn::timeline_track& track)
+	{
+		for (std::size_t i = 0; i < against.tracks.size(); ++i) {
+			const track_state& other = against.tracks[i];
+			if (!writes_now(other) || other.entity != state.entity || other.trs != state.trs) {
+				continue;
+			}
+			if (state.trs ? other.trs_bit == state.trs_bit
+					: other.entry && state.entry && other.entry->id == state.entry->id && !other.leaf && against.timeline
+						&& i < against.timeline->tracks.size() && other.offset < state.offset + field_bytes(track.type)
+						&& state.offset < other.offset + field_bytes(against.timeline->tracks[i].type)) {
+				return i;
+			}
+		}
+		return std::numeric_limits<std::size_t>::max();
+	}
+
+	// Where a weighted write starts: the field's value at the start of the transition when it has one (read now, on the
+	// track's first weighted write, unless the clip left writes the field too), else what it holds now.
+	std::array<float, 4> blend_from(scn::bound_timeline& bound, entt::registry& reg, track_state& state, const scn::timeline_track& track,
+		const std::byte* address)
+	{
+		if (bound.bases_on && !state.base_checked) {
+			state.base_checked = true;
+			state.base_partner = bound.bases_against ? written_by(*bound.bases_against, state, track) : std::numeric_limits<std::size_t>::max();
+			state.from_base = state.base_partner == std::numeric_limits<std::size_t>::max();
+			if (state.from_base) {
+				state.base = field_now(reg, state, track, address);
+			}
+		} else if (bound.bases_on && !state.from_base && bound.bases_against) {
+			// The clip left stopped writing the field (its track parked or went off): what it left there is the start.
+			const auto& partners = bound.bases_against->tracks;
+			if (state.base_partner >= partners.size() || !writes_now(partners[state.base_partner])
+				|| partners[state.base_partner].entity != state.entity) {
+				state.base = field_now(reg, state, track, address);
+				state.from_base = true;
+			}
+		}
+		return state.from_base && bound.bases_on ? state.base : field_now(reg, state, track, address);
+	}
+
+	// `weight` below 1: the value goes that far from where blend_from says towards the sample (a rotation slerps). A bool
+	// is a step: written only with `steps`.
 	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track,
-		float t, std::string& refused)
+		float t, float weight, bool steps, std::string& refused)
 	{
 		std::byte* address = number_address(state);
 		if (!state.trs && !address) {
 			return false;
 		}
+		if (track.type == scn::timeline_value_type::bool_ && !steps) {
+			return true;
+		}
+		const bool blend = weight < 1.0f;
 		const std::size_t size = field_bytes(track.type);
 		kept_value* kept = keep_number(bound, reg, state, size, index, refused);
 		if (!refused.empty()) {
@@ -1040,6 +1158,13 @@ namespace
 			rotation.x = numbers[1];
 			rotation.y = numbers[2];
 			rotation.z = numbers[3];
+			if (blend) {
+				const glm::quat from = quat_of(blend_from(bound, reg, state, track, address));
+				// A zero quat has no rotation to start from: the sample stands.
+				if (glm::dot(from, from) > 1e-12f && glm::dot(rotation, rotation) > 1e-12f) {
+					rotation = glm::slerp(glm::normalize(from), glm::normalize(rotation), weight);
+				}
+			}
 			if (state.trs) {
 				// The channel's last write is noted once the transform phase made it (finish_transforms).
 				auto& trs = trs_of(reg, state.entity);
@@ -1055,6 +1180,12 @@ namespace
 				note_written(*kept, bytes_at(address, size));
 			}
 			return true;
+		}
+		if (blend) {
+			const std::array<float, 4> from = blend_from(bound, reg, state, track, address);
+			for (std::size_t i = 0; i < stride; ++i) {
+				numbers[i] = from[i] + (numbers[i] - from[i]) * weight;
+			}
 		}
 		if (state.trs) {
 			auto& trs = trs_of(reg, state.entity);
@@ -1199,6 +1330,13 @@ std::shared_ptr<scn::bound_timeline> scn::bind_timeline(const timeline_bind_cont
 
 void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t)
 {
+	apply_timeline(bound, ctx, t, 1.0f, true);
+}
+
+void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx, float t, float weight, bool steps)
+{
+	// Not a number counts as the whole weight.
+	weight = weight >= 0.0f ? std::min(weight, 1.0f) : (weight < 0.0f ? 0.0f : 1.0f);
 	if (!ctx.registry || !ctx.timeline) {
 		return;
 	}
@@ -1233,11 +1371,14 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		const timeline_track& track = ctx.timeline->tracks[i];
 		if (!written_through_entry(track.type)) {
 			std::string refused;
-			if (!write_numbers(bound, reg, i, state, track, t, refused)) {
+			if (!write_numbers(bound, reg, i, state, track, t, weight, steps, refused)) {
 				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
 			} else if (!refused.empty()) {
 				fail(bound, i, "/path", std::move(refused));
 			}
+			continue;
+		}
+		if (!steps) {
 			continue;
 		}
 		switch (write_key(bound, ctx, i, state, track, t)) {
@@ -1253,6 +1394,85 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 			break;
 		}
 		}
+	}
+}
+
+bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, std::size_t track, std::span<float> out)
+{
+	if (!ctx.registry || !bound.timeline || track >= bound.tracks.size() || track >= bound.timeline->tracks.size()) {
+		return false;
+	}
+	track_state& state = bound.tracks[track];
+	entt::registry& reg = *ctx.registry;
+	const auto* index = reg.ctx().find<node_index>();
+	if (state.disabled || !place(bound, ctx, index ? index->spawn_generation() : 0, state)) {
+		return false;
+	}
+	const timeline_track& keys = bound.timeline->tracks[track];
+	const std::size_t stride = stride_of(keys.type);
+	if (written_through_entry(keys.type) || stride == 0 || out.size() < stride) {
+		return false;
+	}
+	if (state.trs) {
+		const std::array<float, 4> now = channel_now(reg, state.entity, state.trs_bit);
+		if (state.trs_bit == k_trs_rotation) {
+			out[0] = now[3];
+			out[1] = now[0];
+			out[2] = now[1];
+			out[3] = now[2];
+		} else {
+			std::copy_n(now.begin(), 3, out.begin());
+		}
+		return true;
+	}
+	const std::byte* address = number_address(state);
+	if (!address) {
+		return false;
+	}
+	if (keys.type == timeline_value_type::bool_) {
+		bool value = false;
+		std::memcpy(&value, address, sizeof(bool));
+		out[0] = value ? 1.0f : 0.0f;
+		return true;
+	}
+	if (keys.type == timeline_value_type::quat) {
+		glm::quat now;
+		if (state.blob) {
+			std::array<float, 4> stored{};
+			std::memcpy(stored.data(), address, sizeof(stored));
+			now = quat_of(stored);
+		} else {
+			std::memcpy(&now, address, sizeof(glm::quat));
+		}
+		out[0] = now.w;
+		out[1] = now.x;
+		out[2] = now.y;
+		out[3] = now.z;
+		return true;
+	}
+	std::memcpy(out.data(), address, stride * sizeof(float));
+	return true;
+}
+
+// A rebind (a reloaded clip, a catalog change) builds the tracks afresh: each takes its start value again from what its
+// field holds then, so a clip reloaded in the middle of a blend may jump once; accepted.
+void scn::detail::begin_blend_bases(bound_timeline& incoming, std::shared_ptr<const bound_timeline> against)
+{
+	incoming.bases_on = true;
+	incoming.bases_against = std::move(against);
+	for (track_state& state : incoming.tracks) {
+		state.base_checked = false;
+		state.from_base = false;
+	}
+}
+
+void scn::detail::end_blend_bases(bound_timeline& incoming)
+{
+	incoming.bases_on = false;
+	incoming.bases_against.reset();
+	for (track_state& state : incoming.tracks) {
+		state.base_checked = false;
+		state.from_base = false;
 	}
 }
 
