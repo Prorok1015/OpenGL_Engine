@@ -1960,6 +1960,23 @@ BOOST_AUTO_TEST_CASE(AnAllowOfALayer_ForAssetRenameOrMove_StaysAsk)
 	BOOST_TEST((edt::effective_mode(other, layer_with("desc.write", policy_mode::allow), {}).mode == policy_mode::allow));
 }
 
+// #1405: the saves of an instance link into a material file or a new one are held the same way.
+BOOST_AUTO_TEST_CASE(AnAllowOfALayer_ForTheNestedAssetSaves_StaysAsk)
+{
+	for (const char* id : { "editor.save_to_asset", "editor.save_as_new" }) {
+		const cmd::command_desc command = command_of(id, agent_category::scene_edit, cmd::danger::confirm);
+		const auto command_allow = layer_with(id, policy_mode::allow);
+		const auto category_allow = layer_with(agent_category::scene_edit, policy_mode::allow);
+		BOOST_TEST((edt::effective_mode(command, command_allow, {}).mode == policy_mode::ask), id);
+		BOOST_TEST((edt::effective_mode(command, category_allow, {}).mode == policy_mode::ask), id);
+		BOOST_TEST((edt::effective_mode(command, {}, command_allow).mode == policy_mode::ask), id);
+		BOOST_TEST((edt::effective_mode(command, layer_with(id, policy_mode::deny), {}).mode == policy_mode::deny), id);
+	}
+	// The save into the level's own record is an ordinary scene edit.
+	const cmd::command_desc plain = command_of("editor.save", agent_category::scene_edit);
+	BOOST_TEST((edt::effective_mode(plain, layer_with(agent_category::scene_edit, policy_mode::allow), {}).mode == policy_mode::allow));
+}
+
 // An allow of the category changes nothing, so it is no loosening that waits for a person's approval.
 BOOST_AUTO_TEST_CASE(AnAllowOfTheCategory_IsNoLoosening)
 {

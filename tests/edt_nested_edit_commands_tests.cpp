@@ -1,15 +1,21 @@
 #include <boost/test/unit_test.hpp>
+#include "edt_agent_access.h"
 #include "edt_agent_job_result.h"
 #include "edt_link_follower.h"
 #include "edt_nested_edit_commands.h"
 #include "edt_scene_document.h"
+#include "test_agent_confirmations.hpp"
+#include "test_manual_tasks.hpp"
+#include "test_temp_dir.hpp"
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
+#include <chrono>
 #include <memory>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <vector>
@@ -89,13 +95,16 @@ struct nested_fixture
 				return std::nullopt;
 			};
 			ports.save_as_new = [this](edt::document_id, const std::string& folder, const std::string& name, res::tag& created) -> std::optional<std::string> {
+				if (new_partial) created = res::tag::make(folder + "/" + name + ".mat.desc");
 				if (!new_error.empty()) return new_error;
 				++new_saves;
 				created = res::tag::make(folder + "/" + name + ".mat.desc");
 				return std::nullopt;
 			};
 			ports.new_name_problem = [this](const std::string&, const std::string&) { return name_problem; };
-			ports.instance_asset = [](edt::document_id) { return std::optional<res::tag>(res::tag::make("materials/face.mat.desc")); };
+			ports.new_file_of = [](const std::string& folder, const std::string& name) { return folder + "/" + name + ".mat.desc"; };
+			ports.instance_fields = [](edt::document_id) { return std::vector<std::string>{ "queue", "defines" }; };
+			ports.instance_asset = [this](edt::document_id) { return asset; };
 			ports.asset_users = [this](const res::tag&) { return users; };
 		}
 		edt::register_nested_edit_commands(registry, std::move(ports), registrations);
@@ -127,10 +136,12 @@ struct nested_fixture
 	std::optional<std::string> new_blocker;
 	std::string asset_error;
 	std::string new_error;
+	bool new_partial = false;
 	std::string name_problem;
 	int asset_saves = 0;
 	int new_saves = 0;
 	std::optional<std::size_t> users;
+	std::optional<res::tag> asset = res::tag::make("materials/face.mat.desc");
 	int opened_by_asset = 0;
 	edt::scene_document scene;
 	edt::editor_events events;
@@ -348,7 +359,7 @@ std::string new_args(edt::document_id link, std::string_view name = "face2")
 	return R"({"document":)" + std::to_string(link) + R"(,"folder":"materials","name":")" + std::string(name) + R"("})";
 }
 
-// The policy rests on these: both write a file other objects may use or a new one, so a person is asked, and no session grant lets an
+// What the policy rests on: both write a material file (one other objects may use), so a person is asked, and no session grant lets an
 // agent skip it.
 BOOST_AUTO_TEST_CASE(SaveToAsset_AndSaveAsNew_AreConfirmedSceneEdits)
 {
@@ -359,38 +370,124 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_AndSaveAsNew_AreConfirmedSceneEdits)
 		BOOST_TEST(command->mutates, id);
 		BOOST_TEST((command->category == cmd::agent_category::scene_edit), id);
 		BOOST_TEST(static_cast<bool>(command->describe), id);
+		BOOST_TEST(command->describe_before_allowed_invoke, id);
 		BOOST_TEST(static_cast<bool>(command->enabled), id);
 	}
+	BOOST_TEST(registry.find("editor.save_to_asset")->destructive);
 	BOOST_TEST((registry.find("editor.save")->risk == cmd::danger::none));
 }
 
-BOOST_AUTO_TEST_CASE(TheQuestionOfSaveToAsset_NamesTheFile_AndHowManyUseIt_OrSaysUnknown)
+cmd::call agent_call(std::string_view args, std::string ticket = "t1")
+{
+	cmd::call call;
+	call.args = json::parse(args);
+	call.from = cmd::origin::agent("s1");
+	call.confirmation = std::move(ticket);
+	return call;
+}
+
+BOOST_AUTO_TEST_CASE(TheQuestionOfSaveToAsset_NamesTheFile_TheUsers_AndTheFieldsWritten)
 {
 	const edt::document_id link = dirty_link();
-	cmd::call call;
-	call.args = json::parse(asset_args(link));
-	call.from = cmd::origin::agent("s1");
 	const cmd::command_desc* command = registry.find("editor.save_to_asset");
 	BOOST_REQUIRE(command && command->describe);
-	const std::optional<std::string> unknown = command->describe(call);
+	const std::optional<std::string> unknown = command->describe(agent_call(asset_args(link)));
 	BOOST_REQUIRE(unknown.has_value());
 	BOOST_TEST(unknown->find("materials/face.mat.desc") != std::string::npos);
 	BOOST_TEST(unknown->find("users: unknown") != std::string::npos);
+	BOOST_TEST(unknown->find("queue, defines") != std::string::npos);
 	users = 3;
-	const std::optional<std::string> counted = command->describe(call);
+	const std::optional<std::string> counted = command->describe(agent_call(asset_args(link), "t2"));
 	BOOST_REQUIRE(counted.has_value());
 	BOOST_TEST(counted->find("users: 3") != std::string::npos);
 }
 
-BOOST_AUTO_TEST_CASE(TheQuestionOfSaveAsNew_NamesTheNewFile)
+BOOST_AUTO_TEST_CASE(TheQuestionOfSaveAsNew_NamesTheFileAsItWillBeMade)
 {
 	const edt::document_id link = dirty_link();
-	cmd::call call;
-	call.args = json::parse(new_args(link));
-	call.from = cmd::origin::agent("s1");
-	const std::optional<std::string> question = registry.find("editor.save_as_new")->describe(call);
+	const std::optional<std::string> question = registry.find("editor.save_as_new")->describe(agent_call(new_args(link)));
 	BOOST_REQUIRE(question.has_value());
-	BOOST_TEST(question->find("materials/face2") != std::string::npos);
+	BOOST_TEST(question->find("res://materials/face2.mat.desc") != std::string::npos);
+	BOOST_TEST(question->find("based on") != std::string::npos);
+}
+
+// A call that cannot be carried out is no question: describe throws and the registry refuses it, so nobody answers a blank or a doomed one.
+BOOST_AUTO_TEST_CASE(NoQuestionIsAsked_ForACallThatCannotBeCarriedOut)
+{
+	const cmd::command_desc* to_asset = registry.find("editor.save_to_asset");
+	const cmd::command_desc* as_new = registry.find("editor.save_as_new");
+	const edt::document_id link = dirty_link();
+	BOOST_CHECK_THROW(to_asset->describe(agent_call(R"({"document":987654})")), std::runtime_error);
+	BOOST_CHECK_THROW(to_asset->describe(agent_call(R"({})")), std::runtime_error);
+	edt::document& asset_doc = documents.adopt(std::make_unique<stub_document>("Asset", res::tag::make("a.desc")));
+	documents.link_asset(asset_doc.id());
+	BOOST_CHECK_THROW(to_asset->describe(agent_call(asset_args(asset_doc.id()))), std::runtime_error);
+	asset_blocker = "the file is of a lower layer";
+	BOOST_CHECK_THROW(to_asset->describe(agent_call(asset_args(link))), std::runtime_error);
+	asset_blocker.reset();
+	asset.reset();
+	BOOST_CHECK_THROW(to_asset->describe(agent_call(asset_args(link))), std::runtime_error);
+	name_problem = "taken";
+	BOOST_CHECK_THROW(as_new->describe(agent_call(new_args(link))), std::runtime_error);
+	name_problem.clear();
+	new_blocker = "a migration runs";
+	BOOST_CHECK_THROW(as_new->describe(agent_call(new_args(link))), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_OfALinkWithoutAFile_IsAskedAboutAndMade)
+{
+	const edt::document_id link = dirty_link();
+	asset.reset();
+	const std::optional<std::string> question = registry.find("editor.save_as_new")->describe(agent_call(new_args(link)));
+	BOOST_REQUIRE(question.has_value());
+	BOOST_TEST(question->find("based on no file") != std::string::npos);
+}
+
+// The run is the one the person was asked about: the same link, the same file, the same values (asset.rename's rule).
+BOOST_AUTO_TEST_CASE(AnAgentsSave_RunsOnlyWhatWasShown_OnceAndAsItWas)
+{
+	const edt::document_id link = dirty_link();
+	const cmd::command_desc* to_asset = registry.find("editor.save_to_asset");
+	const cmd::origin agent = cmd::origin::agent("s1");
+
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(link))).code == cmd::codes::denied);
+	BOOST_REQUIRE(to_asset->describe(agent_call(asset_args(link))).has_value());
+	const cmd::result saved = to_asset->invoke(agent_call(asset_args(link)));
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(asset_saves == 1);
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(link))).code == cmd::codes::denied);
+	BOOST_TEST(asset_saves == 1);
+
+	BOOST_REQUIRE(to_asset->describe(agent_call(asset_args(link), "t2")).has_value());
+	static_cast<stub_document&>(*documents.find(link)).m_generation += 1;
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(link), "t2")).code == cmd::codes::stale);
+
+	BOOST_REQUIRE(to_asset->describe(agent_call(asset_args(link), "t3")).has_value());
+	asset = res::tag::make("materials/other.mat.desc");
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(link), "t3")).code == cmd::codes::stale);
+	BOOST_TEST(asset_saves == 1);
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsSave_CannotBeMovedToAnotherLink_ByTheTicketOfAnother)
+{
+	const edt::document_id first = dirty_link("a");
+	const edt::document_id second = dirty_link("b");
+	const cmd::command_desc* to_asset = registry.find("editor.save_to_asset");
+	BOOST_REQUIRE(to_asset->describe(agent_call(asset_args(first))).has_value());
+	BOOST_TEST(to_asset->invoke(agent_call(asset_args(second))).code == cmd::codes::stale);
+	BOOST_TEST(asset_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_OfAnAgent_IsHeldToTheShownFile)
+{
+	const edt::document_id link = dirty_link();
+	const cmd::command_desc* as_new = registry.find("editor.save_as_new");
+	BOOST_REQUIRE(as_new->describe(agent_call(new_args(link, "face2"))).has_value());
+	BOOST_TEST(as_new->invoke(agent_call(new_args(link, "face3"))).code == cmd::codes::stale);
+	BOOST_TEST(new_saves == 0);
+	BOOST_REQUIRE(as_new->describe(agent_call(new_args(link, "face2"))).has_value());
+	BOOST_TEST(as_new->invoke(agent_call(new_args(link, "face2"))).ok);
+	BOOST_TEST(new_saves == 1);
 }
 
 BOOST_AUTO_TEST_CASE(SaveToAsset_WritesTheFile_AndAnswersWhichOne)
@@ -418,9 +515,9 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_Refusals_AreCoded_AndWriteNothing)
 	const cmd::result failed = call("editor.save_to_asset", asset_args(link));
 	BOOST_TEST(failed.code == cmd::codes::failed);
 	BOOST_TEST(failed.error == "the file changed on disk");
-	edt::document& asset = documents.adopt(std::make_unique<stub_document>("Asset", res::tag::make("a.desc")));
-	documents.link_asset(asset.id());
-	BOOST_TEST(call("editor.save_to_asset", asset_args(asset.id())).code == cmd::codes::invalid_args);
+	edt::document& asset_doc = documents.adopt(std::make_unique<stub_document>("Asset", res::tag::make("a.desc")));
+	documents.link_asset(asset_doc.id());
+	BOOST_TEST(call("editor.save_to_asset", asset_args(asset_doc.id())).code == cmd::codes::invalid_args);
 	BOOST_TEST(call("editor.save_to_asset", R"({"document":987654})").code == cmd::codes::not_found);
 	BOOST_TEST(asset_saves == 0);
 }
@@ -438,7 +535,7 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_BadNames_BlockersAndFailures_AreCoded)
 {
 	const edt::document_id link = dirty_link();
 	BOOST_TEST(call("editor.save_as_new", R"({"document":)" + std::to_string(link) + R"(,"folder":"materials"})").code == cmd::codes::invalid_args);
-	BOOST_TEST(call("editor.save_as_new", new_args(link, "a\\b")).code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save_as_new", new_args(link, "a\\\\b")).code == cmd::codes::invalid_args);
 	BOOST_TEST(call("editor.save_as_new", new_args(link, "")).code == cmd::codes::invalid_args);
 	new_blocker = "a project migration runs";
 	BOOST_TEST(call("editor.save_as_new", new_args(link)).code == "disabled");
@@ -458,6 +555,41 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_ANameThatCannotBe_IsInvalidArgs_NotAFailedWrite_A
 	BOOST_TEST(refused.code == cmd::codes::invalid_args);
 	BOOST_TEST(refused.error == name_problem);
 	BOOST_TEST(new_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_APlaceOutsideRes_OrANameWithAFolder_IsInvalidArgs)
+{
+	const edt::document_id link = dirty_link();
+	for (const char* folder : { "..", "a/../b", "/abs", "C:/x", "a//b", "a/", "." }) {
+		const std::string args = R"({"document":)" + std::to_string(link) + R"(,"folder":")" + folder + R"(","name":"x"})";
+		BOOST_TEST(call("editor.save_as_new", args).code == cmd::codes::invalid_args, folder);
+	}
+	for (const char* name : { "a/b", "..", "." }) {
+		BOOST_TEST(call("editor.save_as_new", new_args(link, name)).code == cmd::codes::invalid_args, name);
+	}
+	BOOST_TEST(call("editor.save_as_new", R"({"document":)" + std::to_string(link) + R"(,"folder":"","name":"x"})").ok);
+	BOOST_TEST(new_saves == 1);
+}
+
+// A half-done save says what was done: the file is there, or the node still has its old record, and the agent is told which file.
+BOOST_AUTO_TEST_CASE(APartialSave_AnswersWhatWasDone_NotABareFailure)
+{
+	const edt::document_id link = dirty_link();
+	new_partial = true;
+	new_error = "res://materials/face2.mat.desc was made, but the node was not changed: Play runs";
+	const cmd::result as_new = call("editor.save_as_new", new_args(link));
+	BOOST_TEST(as_new.code == cmd::codes::failed);
+	BOOST_REQUIRE(as_new.value.is_object());
+	BOOST_TEST(as_new.value.at("partial").as_bool());
+	BOOST_TEST(as_new.value.at("created").as_string() == "res://materials/face2.mat.desc");
+
+	asset_error = std::string(edt::k_window_not_reread) + ": the record is gone";
+	const cmd::result to_asset = call("editor.save_to_asset", asset_args(link));
+	BOOST_TEST(to_asset.code == cmd::codes::failed);
+	BOOST_REQUIRE(to_asset.value.is_object());
+	BOOST_TEST(to_asset.value.at("partial").as_bool());
+	BOOST_TEST(to_asset.value.at("saved").as_bool());
+	BOOST_TEST(to_asset.value.at("asset").as_string() == "res://materials/face.mat.desc");
 }
 
 BOOST_AUTO_TEST_CASE(WithoutThePortsOfTheSaves_TheyAreNotOpenable)
@@ -724,6 +856,77 @@ BOOST_FIXTURE_TEST_CASE(AParentGenerationThatWentBackOrChangedByAReopen_IsSeenTo
 	const edt::document_id reopened = documents.adopt(std::make_unique<stub_document>("Parent", res::tag::make("p.desc"))).id();
 	BOOST_TEST(reopened != parent);
 	BOOST_TEST(follower.tick() == 0u);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+struct gated_nested_fixture : nested_fixture
+{
+	test_util::temp_dir dir{ "edt_nested_edit_commands" };
+	ds::task_system tasks{ test_util::manual_tasks() };
+	std::chrono::steady_clock::time_point current{};
+	std::unique_ptr<edt::agent_access> access;
+	std::vector<cmd::result> finished;
+
+	gated_nested_fixture()
+	{
+		access = std::make_unique<edt::agent_access>(registry, dir.path() / ".snk" / "agent_policy.json", dir.path() / "personal.json",
+			[this] { return current; });
+		access->set_questions_routed(true);
+		access->set_person_present(true);
+	}
+
+	~gated_nested_fixture() { access->confirmations().cancel_all("the test ends"); }
+
+	void ask(std::string_view id, std::string args)
+	{
+		cmd::call request;
+		request.args = json::parse(args);
+		request.from = cmd::origin::agent("s1");
+		access->confirmations().invoke(id, std::move(request), [this](cmd::result outcome) { finished.push_back(std::move(outcome)); });
+	}
+};
+
+}
+
+BOOST_AUTO_TEST_SUITE(EdtNestedEditSavesPolicy)
+
+BOOST_FIXTURE_TEST_CASE(ASaveIntoTheAsset_AsksThePerson_AndAllowForTheSessionIsNotOffered, gated_nested_fixture)
+{
+	const edt::document_id link = dirty_link();
+	ask("editor.save_to_asset", R"({"document":)" + std::to_string(link) + "}");
+	BOOST_TEST(finished.empty());
+	BOOST_REQUIRE(access->confirmations().pending().size() == 1u);
+	BOOST_TEST(!access->confirmations().pending().front().can_grant_session);
+	BOOST_TEST(asset_saves == 0);
+
+	test_util::show_confirmations_and_wait(access->confirmations(), current);
+	access->confirmations().answer(access->confirmations().pending().front().id, edt::confirmation_answer::allow_once);
+	access->confirmations().tick();
+	tasks.drain_main(std::chrono::hours(1));
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST(finished.front().ok);
+	BOOST_TEST(asset_saves == 1);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveAsNew_AsksThePerson_AndAllowForTheSessionIsNotOffered, gated_nested_fixture)
+{
+	const edt::document_id link = dirty_link();
+	ask("editor.save_as_new", new_args(link));
+	BOOST_REQUIRE(access->confirmations().pending().size() == 1u);
+	BOOST_TEST(!access->confirmations().pending().front().can_grant_session);
+	BOOST_TEST(new_saves == 0);
+}
+
+BOOST_FIXTURE_TEST_CASE(AQuestionAboutALinkThatIsNotThere_IsNeverAsked, gated_nested_fixture)
+{
+	ask("editor.save_to_asset", R"({"document":987654})");
+	BOOST_TEST(access->confirmations().pending().empty());
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST(!finished.front().ok);
+	BOOST_TEST(asset_saves == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

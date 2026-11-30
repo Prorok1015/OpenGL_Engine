@@ -95,6 +95,10 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 				return save_instance_as_new(link, folder, name, created);
 			},
 			.new_name_problem = [this](const std::string& folder, const std::string& name) { return m_creator->check(folder, "material_desc", name); },
+			.new_file_of = [this](const std::string& folder, const std::string& name) {
+				return (folder.empty() ? std::string{} : folder + "/") + m_creator->file_name_of("material_desc", name);
+			},
+			.instance_fields = [this](document_id link) { return instance_own_fields(link); },
 			.instance_asset = [this](document_id link) { return instance_asset_of(link); },
 			.asset_users = m_ports.asset_users },
 		out);
@@ -212,6 +216,18 @@ std::optional<edt::save_refusal> edt::asset_open_component::instance_save_refusa
 	return instance_save_refusal_of(m_ports.state, m_ports.context.documents(), link);
 }
 
+std::vector<std::string> edt::asset_open_component::instance_own_fields(document_id link) const
+{
+	std::vector<std::string> names;
+	if (const data_document* window = instance_window(link)) {
+		for (const auto& entry : window->own()) {
+			const std::string_view key(entry.key().data(), entry.key().size());
+			if (!key.starts_with("__")) names.emplace_back(key);
+		}
+	}
+	return names;
+}
+
 std::optional<edt::document_id> edt::asset_open_component::open_instance_for_agent(document_id parent, const std::string& anchor,
 	const res::tag& source, std::string& why)
 {
@@ -311,7 +327,7 @@ std::optional<std::string> edt::asset_open_component::save_instance_to_asset(doc
 		return why;
 	}
 	if (const open_result reread = window->reload(); !reread.opened) {
-		return std::format("saved, but the window could not read the record again: {}", reread.error);
+		return std::format("{}: {}", k_window_not_reread, reread.error);
 	}
 	report_chain(link);
 	return std::nullopt;

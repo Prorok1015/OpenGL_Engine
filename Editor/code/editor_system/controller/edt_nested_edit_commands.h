@@ -53,6 +53,9 @@ namespace edt
 		std::string why;
 	};
 
+	// The start of the answer of `save_to_asset` whose file was written but whose window could not read the record again.
+	inline constexpr std::string_view k_window_not_reread = "saved, but the window could not read the record again";
+
 	struct nested_edit_ports
 	{
 		document_manager& documents;
@@ -78,6 +81,11 @@ namespace edt
 		// Why `name` cannot be the name of a new material file in `folder` (as Create Document checks it); empty when it can. Read before the
 		// save: such a refusal is `invalid_args`, a wrong argument, not a failed write. Unset: the save itself checks.
 		std::function<std::string(const std::string& folder, const std::string& name)> new_name_problem{};
+		// The file `save_as_new` makes for a folder and a name, under res:// (`materials/face.mat.desc`): the name with its suffix as Create Document
+		// gives it. Null: folder/name as given.
+		std::function<std::string(const std::string& folder, const std::string& name)> new_file_of{};
+		// The names of the link's own fields that `save_to_asset` writes into the file (not the `__` ones).
+		std::function<std::vector<std::string>(document_id link)> instance_fields{};
 		// The material file under the link's value; nullopt when it has none the editor can name.
 		std::function<std::optional<res::tag>(document_id link)> instance_asset{};
 		// How many files use `asset` (asset.usages); nullopt while it is not counted: what a person is asked reads "users: unknown".

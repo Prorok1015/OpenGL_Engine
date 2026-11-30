@@ -114,6 +114,8 @@ namespace edt
 		// checks them); `created` is the new file. A link whose node is gone (an orphan) can only "Save as new": the file is made, no record changes.
 		std::optional<std::string> save_instance_to_asset(document_id link);
 		std::optional<std::string> save_instance_as_new(document_id link, const std::string& folder, const std::string& name, res::tag& created);
+		// The names of the window's own (not `__`) fields: what "Save to asset" writes into the file.
+		std::vector<std::string> instance_own_fields(document_id link) const;
 		std::optional<std::string> save_to_asset_blocker(document_id link) const;
 		std::optional<std::string> save_as_new_blocker(document_id link) const;
 		// The material file under the link's value (to count its users); nullopt for a document that is no instance value or has none.

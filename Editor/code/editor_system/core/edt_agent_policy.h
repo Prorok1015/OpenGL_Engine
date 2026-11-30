@@ -70,12 +70,19 @@ namespace edt
 		return command.id == "asset.rename" || command.id == "asset.move";
 	}
 
+	// editor.save_to_asset and editor.save_as_new (#1405): they write a material file other objects may use, or a new one, so the project's
+	// policy file does not answer for them either: only a person's answer, or headless the --agent-policy file, runs them.
+	inline bool is_nested_asset_save(const cmd::command_desc& command)
+	{
+		return command.id == "editor.save_to_asset" || command.id == "editor.save_as_new";
+	}
+
 	// A layer's `allow` for a call judged by `category` is held to `ask` (project_migrate, see default_mode; asset.rename and
-	// asset.move).
+	// asset.move; the saves of a link into a file).
 	inline bool needs_consent_each_call(const cmd::command_desc& command, cmd::agent_category category)
 	{
 		return command.category == cmd::agent_category::project_migrate || category == cmd::agent_category::project_migrate
-			|| is_asset_rename_or_move(command);
+			|| is_asset_rename_or_move(command) || is_nested_asset_save(command);
 	}
 
 	cmd::policy_mode default_mode(const cmd::command_desc& command);
