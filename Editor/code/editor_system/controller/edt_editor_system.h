@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <snk/resource/resources/res_resource_handle.hpp>
+#include "edt_agent_camera.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -144,6 +145,8 @@ namespace edt {
 		void tick_desc_binary_cache();
 		// Autosave of the dirty documents (#1186): the `editor_autosave` frame stage.
 		void tick_autosave();
+		// After the render pass of a frame: the agent camera counts a picture only from a pass that ran after its pose and viewport were set.
+		void note_frame_rendered() { m_agent_camera.note_frame_rendered(); }
 		// A person is in the middle of an edit: an active ImGui item other than a text field that only has the
 		// keyboard, a value the inspector has not committed yet, a gizmo ring being dragged. An agent's edit waits.
 		bool person_is_editing() const;
@@ -209,6 +212,8 @@ namespace edt {
 		std::unique_ptr<problems_component> m_problems;
 
 		// The editor's panels (#1004): made, wired to the controllers and registered by panels_component, in the View menu order.
+		// The agent's camera (#1513): editor state the panels (the viewport's camera list, the "agent" capture view) read; before m_panels, which points at it.
+		agent_camera m_agent_camera;
 		std::unique_ptr<panels_component> m_panels;
 
 		// The prefab editor (EPIC-25, #1004): its window, its Inspector hand-over, its close question. After the panels it

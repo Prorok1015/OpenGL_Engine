@@ -132,6 +132,9 @@ namespace edt::override_edit
 	void set_whole_value(prefab_node& owner, std::span<const uint64_t> target, const std::string& component, const std::string& pointer,
 		boost::json::value value, int version);
 
+	// Takes out the `set` records of (target, component) at `pointer` or below it (the node gives the base's value again there); the others stay.
+	void remove_whole_value(prefab_node& owner, std::span<const uint64_t> target, const std::string& component, const std::string& pointer);
+
 	// The value of the last `set` record of (target, component) at exactly `pointer`; null when there is none.
 	const boost::json::value* whole_value(const prefab_node& owner, std::span<const uint64_t> target, const std::string& component, const std::string& pointer);
 

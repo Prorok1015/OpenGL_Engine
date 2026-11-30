@@ -44,6 +44,7 @@ edt::asset_open_component::asset_open_component(ports from)
 		if (scope == m_instance_scopes.end()) return;
 		m_ports.desc_problems.clear(m_ports.context.problems(), scope->second);
 		m_instance_scopes.erase(scope);
+		m_instance_sites.erase(id);
 	}));
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
@@ -173,6 +174,7 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 	if (link && *opened_as == 0) *opened_as = *link;
 	if (link && !m_instance_scopes.contains(*link)) {
 		m_instance_scopes.emplace(*link, "instance " + instance_material_anchor(site));
+		m_instance_sites.emplace(*link, site);
 	}
 	if (link) report_chain(*link);
 	if (link && !m_link_follower.following(*link)) {
@@ -216,6 +218,86 @@ std::optional<std::string> edt::asset_open_component::instance_write_blocker(doc
 	return edt::instance_write_blocker(m_ports.state, *window);
 }
 
+edt::data_document* edt::asset_open_component::instance_window(document_id link) const
+{
+	auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(link));
+	if (!window || !window->embedded() || m_ports.context.documents().link_parent(link) != m_ports.state.id() || !m_instance_sites.contains(link)) {
+		return nullptr;
+	}
+	return window;
+}
+
+edt::instance_material_save_ports edt::asset_open_component::save_ports() const
+{
+	return instance_material_save_ports{ m_ports.state, m_ports.services,
+		desc_layout(),
+		[this](const res::tag& tag) -> const document* { return m_ports.context.documents().find_by_source(tag); },
+		m_save_fail_step };
+}
+
+std::optional<res::tag> edt::asset_open_component::instance_asset_of(document_id link) const
+{
+	const data_document* window = instance_window(link);
+	return window ? edt::instance_asset_of(*window) : std::nullopt;
+}
+
+std::optional<std::string> edt::asset_open_component::save_to_asset_blocker(document_id link) const
+{
+	const data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	return edt::save_to_asset_blocker(save_ports(), *window);
+}
+
+std::optional<std::string> edt::asset_open_component::save_as_new_blocker(document_id link) const
+{
+	const data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	const instance_material_site& site = m_instance_sites.at(link);
+	const bool orphan = !instance_node_exists(m_ports.state, site);
+	return edt::save_as_new_blocker(save_ports(), *m_creator, *window, orphan ? nullptr : &site);
+}
+
+std::optional<std::string> edt::asset_open_component::save_instance_to_asset(document_id link)
+{
+	data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	if (std::optional<std::string> why = edt::save_to_asset(save_ports(), *window, m_instance_sites.at(link))) {
+		return why;
+	}
+	if (const open_result reread = window->reload(); !reread.opened) {
+		return std::format("saved, but the window could not read the record again: {}", reread.error);
+	}
+	report_chain(link);
+	return std::nullopt;
+}
+
+std::optional<std::string> edt::asset_open_component::save_instance_as_new(document_id link, const std::string& folder, const std::string& name,
+	res::tag& created)
+{
+	data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	const instance_material_site& site = m_instance_sites.at(link);
+	const bool orphan = !instance_node_exists(m_ports.state, site);
+	if (std::optional<std::string> why = edt::save_as_new(save_ports(), *m_creator, *window, orphan ? nullptr : &site, folder, name, created)) {
+		return why;
+	}
+	if (!orphan) {
+		if (const open_result reread = window->reload(); !reread.opened) {
+			return std::format("saved, but the window could not read the record again: {}", reread.error);
+		}
+		report_chain(link);
+	}
+	return std::nullopt;
+}
+
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
 {
 	m_open_quiet = quiet;
@@ -255,7 +337,7 @@ void edt::asset_open_component::shutdown_windows()
 	m_data_documents->shutdown();
 }
 
-edt::desc_file_layout edt::asset_open_component::desc_layout()
+edt::desc_file_layout edt::asset_open_component::desc_layout() const
 {
 	desc_file_layout layout;
 	layout.top_layer = [this] { return m_ports.resources.get_resources_path(); };

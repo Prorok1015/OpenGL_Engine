@@ -7,6 +7,7 @@
 #include "edt_document_creator.h"
 #include "edt_texture_slot_model.h"
 #include "edt_texture_viewer_host.h"
+#include <snk/render/rnd_shader_desc.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -131,6 +132,37 @@ BOOST_AUTO_TEST_CASE(TheSlots_AreDiffuseSpecularNormal_AtTheirPlacesInSamplers)
 	BOOST_TEST(slot(1).name == "Specular");
 	BOOST_TEST(slot(2).name == "Normal");
 	for (std::size_t i = 0; i < 3; ++i) BOOST_TEST(slot(i).index == i);
+}
+
+// #1461 PR 3: a shader that declares "samplers" names the slots: only the declared ones are shown, by their label (else the
+// name); a texture of a slot it does not declare is a row of its own, not lost; without a declaration the slots are Diffuse,
+// Specular, Normal.
+BOOST_AUTO_TEST_CASE(TheShadersSamplers_NameTheSlots_AndAnUndeclaredFilledSlotStaysARow)
+{
+	const auto names = [](const std::vector<edt::texture_slot>& slots) {
+		std::vector<std::string> out;
+		for (const edt::texture_slot& s : slots) out.push_back(std::to_string(s.index) + ":" + s.name + (s.declared ? "" : "!"));
+		return out;
+	};
+	BOOST_TEST((names(edt::material_texture_slots(nullptr, json::value{})) == std::vector<std::string>{ "0:Diffuse", "1:Specular", "2:Normal" }));
+
+	rnd::shader_desc plain;
+	BOOST_TEST((names(edt::material_texture_slots(&plain, list({ "res://a.txm.desc" })))
+		== std::vector<std::string>{ "0:Diffuse", "1:Specular", "2:Normal" }));
+
+	rnd::shader_desc sky;
+	sky.samplers.push_back({ .slot = 0, .name = "sky", .label = "Sky cubemap" });
+	BOOST_TEST((names(edt::material_texture_slots(&sky, json::value{})) == std::vector<std::string>{ "0:Sky cubemap" }));
+	BOOST_TEST((names(edt::material_texture_slots(&sky, list({ "res://s.txm.desc", nullptr, "res://n.txm.desc" })))
+		== std::vector<std::string>{ "0:Sky cubemap", "2:Slot 2!" }));
+
+	rnd::shader_desc masked;
+	masked.samplers.push_back({ .slot = 2, .name = "mask" });
+	rnd::shader_sampler unusable{ .slot = 1, .name = "bad" };
+	unusable.usable = false;
+	masked.samplers.push_back(unusable);
+	BOOST_TEST((names(edt::material_texture_slots(&masked, list({ nullptr, "res://b.txm.desc" })))
+		== std::vector<std::string>{ "1:Slot 1!", "2:mask" }));
 }
 
 BOOST_AUTO_TEST_CASE(WithSlot_FillsAGapWithNull_AndTrimsTheEmptySlotsAtTheEnd)

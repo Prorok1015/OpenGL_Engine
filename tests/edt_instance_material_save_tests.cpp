@@ -1,0 +1,229 @@
+#include <boost/test/unit_test.hpp>
+#include "test_instance_material_env.hpp"
+#include "edt_document_creator.h"
+#include "edt_instance_material_save.h"
+#include <fstream>
+#include <sstream>
+#include <utility>
+#include <vector>
+
+// #1403 (EPIC-82 c, PR 4a): "Save to asset" and "Save as new" of the material an instance gives a node.
+
+namespace {
+
+struct save_fixture : instance_fixture
+{
+	edt::desc_file_layout files() const
+	{
+		edt::desc_file_layout layout;
+		layout.top_layer = [] { return std::filesystem::absolute("./res"); };
+		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
+		layout.open_level_files = [] { return std::vector<std::string>{}; };
+		return layout;
+	}
+
+	edt::instance_material_save_ports ports()
+	{
+		return { scene, services, files(), open_asset, fail_step };
+	}
+
+	edt::document_creator names()
+	{
+		return edt::document_creator{ edt::document_creator::ports{
+			[this] { return descs.get(); },
+			[this] { return rs.get(); },
+			[] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; },
+			{},
+			[] { return std::vector<std::pair<std::string, std::string>>{ { "material_desc", ".mat.desc" } }; },
+			{} } };
+	}
+
+	static json::object read_file(std::string_view relative)
+	{
+		std::ifstream in(base_folder() / std::string(relative), std::ios::binary);
+		std::stringstream text;
+		text << in.rdbuf();
+		return json::parse(text.str()).as_object();
+	}
+
+	std::string queue_of_file(std::string_view relative) const
+	{
+		const json::object file = read_file(relative);
+		const json::value* queue = file.if_contains("queue");
+		return queue && queue->is_string() ? std::string(queue->as_string()) : std::string{};
+	}
+
+	// A window whose value is the record "mix" (saved to the instance first), clean.
+	std::unique_ptr<edt::data_document> window_with_record(std::string_view queue)
+	{
+		auto document = window(edt::instance_material_of(scene, services, site()));
+		BOOST_REQUIRE(set_queue(*document, queue));
+		BOOST_REQUIRE_MESSAGE(document->save().saved, "saving to the instance");
+		return document;
+	}
+
+	const edt::instance_material_site site_value = site();
+	std::function<const edt::document*(const res::tag&)> open_asset = {};
+	std::function<std::string(std::string_view)> fail_step = {};
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterialSave, save_fixture)
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WritesTheFile_ThenTheRecordGoes_AndUndoBringsTheRecordBack)
+{
+	auto document = window_with_record("mix");
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+	const std::uint64_t generation = scene.generation();
+
+	const std::optional<std::string> why = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_TEST(!why.has_value(), why.value_or(""));
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+	BOOST_TEST(records() == 0u);
+	BOOST_TEST(scene.generation() > generation);
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_OfAnUnsavedValue_WritesTheWindowsValue)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->is_dirty());
+
+	const std::optional<std::string> why = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_TEST(!why.has_value(), why.value_or(""));
+	BOOST_TEST(queue_of_file("a.mat.desc") == "transparent");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_AFailureAfterTheFile_LosesNothing_AndARepeatTakesTheRecordOut)
+{
+	auto document = window_with_record("mix");
+	fail_step = [](std::string_view step) { return step == "after_asset_file" ? std::string{ "injected" } : std::string{}; };
+
+	const std::optional<std::string> failed = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_REQUIRE(failed.has_value());
+	BOOST_TEST(*failed == "injected");
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+
+	fail_step = {};
+	const std::optional<std::string> again = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_TEST(!again.has_value(), again.value_or(""));
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_Refusals_WriteNothing)
+{
+	auto document = window_with_record("mix");
+	const std::string before = queue_of_file("a.mat.desc");
+	const std::uint64_t generation = scene.generation();
+
+	scene.set_edits_locked(true);
+	const std::optional<std::string> in_play = edt::save_to_asset(ports(), *document, site());
+	BOOST_REQUIRE(in_play.has_value());
+	BOOST_TEST(in_play->find("Play") != std::string::npos);
+	scene.set_edits_locked(false);
+
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("other")),
+		descs->current_version("mesh_node_desc"));
+	const std::optional<std::string> stale = edt::save_to_asset(ports(), *document, site());
+	BOOST_REQUIRE(stale.has_value());
+	BOOST_TEST(stale->find("reload") != std::string::npos);
+
+	BOOST_TEST(queue_of_file("a.mat.desc") == before);
+	BOOST_TEST(scene.generation() == generation);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_RefusesWhenTheFileIsOpenWithUnsavedEdits_AndForAFileOutsideTheTopLayer)
+{
+	auto document = window_with_record("mix");
+
+	edt::data_document asset_window(services, files());
+	BOOST_REQUIRE(asset_window.open(res::tag{ BASE_MATERIAL }).opened);
+	BOOST_REQUIRE(set_queue(asset_window, "typed"));
+	open_asset = [&asset_window](const res::tag&) -> const edt::document* { return &asset_window; };
+	const std::optional<std::string> dirty = edt::save_to_asset(ports(), *document, site());
+	BOOST_REQUIRE(dirty.has_value());
+	BOOST_TEST(dirty->find("unsaved") != std::string::npos);
+	open_asset = {};
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+
+	edt::instance_material_save_ports lower = ports();
+	lower.files.top_layer = [] { return std::filesystem::absolute("./res/another_top_layer"); };
+	const std::optional<std::string> below = edt::save_to_asset(lower, *document, site());
+	BOOST_REQUIRE(below.has_value());
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_MakesTheFileWithTheOldBaseAsParent_AndTheRecordBecomesTheFile)
+{
+	auto document = window_with_record("mix");
+	const edt::document_creator creator = names();
+	res::tag created;
+	const std::uint64_t generation = scene.generation();
+
+	const std::optional<std::string> why = edt::save_as_new(ports(), creator, *document, &site_value, "instance_material_tests", "variant", created);
+
+	BOOST_TEST(!why.has_value(), why.value_or(""));
+	BOOST_TEST(created.view() == "res://instance_material_tests/variant.mat.desc");
+	const json::object file = read_file("variant.mat.desc");
+	BOOST_TEST(file.at("__parent").as_string() == BASE_MATERIAL);
+	BOOST_TEST(file.at("queue").as_string() == "mix");
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_string() == "res://instance_material_tests/variant.mat.desc");
+	BOOST_TEST(scene.generation() > generation);
+
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.is_object());
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_RefusesATakenName_AndAnOrphanOnlyMakesTheFile)
+{
+	auto document = window_with_record("mix");
+	const edt::document_creator creator = names();
+	res::tag created;
+
+	const std::optional<std::string> taken = edt::save_as_new(ports(), creator, *document, &site_value, "instance_material_tests", "a", created);
+	BOOST_REQUIRE(taken.has_value());
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.is_object());
+
+	const std::optional<std::string> orphan = edt::save_as_new(ports(), creator, *document, nullptr, "instance_material_tests", "variant", created);
+	BOOST_TEST(!orphan.has_value(), orphan.value_or(""));
+	BOOST_TEST(read_file("variant.mat.desc").at("queue").as_string() == "mix");
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.is_object());
+}
+
+BOOST_AUTO_TEST_CASE(TheAssetOfTheValue_IsItsParentFile_AndABlockerNamesPlay)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+
+	const std::optional<res::tag> asset = edt::instance_asset_of(*document);
+
+	BOOST_REQUIRE(asset.has_value());
+	BOOST_TEST(asset->view() == BASE_MATERIAL);
+	BOOST_TEST(!edt::save_to_asset_blocker(ports(), *document).has_value());
+
+	scene.set_edits_locked(true);
+	BOOST_TEST(edt::save_to_asset_blocker(ports(), *document).has_value());
+	BOOST_TEST(edt::save_as_new_blocker(ports(), names(), *document, &site_value).has_value());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
