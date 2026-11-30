@@ -20,6 +20,7 @@
 #include <snk/editor/edt_registration.h>
 #include <snk/editor/edt_registration_scope.h>
 #include <snk/editor/edt_search_index.h>
+#include <snk/editor/edt_search_sources.h>
 #include <snk/editor/edt_selection_service.h>
 #include <snk/game/gs_module_layout_key.h>
 
@@ -48,7 +49,7 @@ namespace edt
 			// What a module builds and hands to editor_module_context (by value or moved in).
 			panel_desc, action_desc, action_ui, shortcut, module_asset_kind_desc, module_asset_preview_desc, asset_preview_desc, problem,
 			// The search index: a source a module may register (std::function members), the results it gives and the hits of a query.
-			search_source_desc, search_result, search_hit,
+			search_source_desc, search_result, search_hit, settings_search_entry, scene_search_node, scene_search_ports,
 			// What it gets back or copies out: the selection, the problems, the jobs, a document's history and save.
 			selection, sourced_problem, job_progress, job_service::job_info, save_result, history_entry,
 			// Handles it keeps, and the signal machinery subscribe() instantiates in module code. The members of signal,
@@ -67,7 +68,7 @@ namespace edt
 			// registries' size()/generation()/running_count()/has_selection()); editor_context holds the rest by value.
 			editor_module_context, registration_scope, editor_context, editor_events, document_manager, selection_service,
 			dialog_service, job_service, problem_list, panel_registry, action_registry, inspector_registry,
-			asset_kind_registry, search_index,
+			asset_kind_registry, search_index, settings_search_source,
 			// ImGui's shared state a module's drawing code reads and writes inline.
 			ImGuiStyle, ImGuiIO,
 			editor_interface_abi_revisions, imgui_version>;

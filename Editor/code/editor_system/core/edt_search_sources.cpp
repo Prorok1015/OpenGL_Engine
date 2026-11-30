@@ -1,5 +1,8 @@
 #include <snk/editor/edt_search_sources.h>
 #include <snk/command/cmd_registry.h>
+#include <snk/desc/desc_schema.h>
+#include <snk/desc/desc_system.h>
+#include <algorithm>
 #include <string>
 #include <unordered_set>
 
@@ -78,6 +81,135 @@ edt::registration edt::add_panel_search_source(search_index& index, panel_regist
 			result.reveal = [&panels, id = panel.id] { return panels.set_open(id, true); };
 			emit(std::move(result));
 		}
+	};
+	return index.add_source(std::move(desc));
+}
+
+struct edt::settings_search_source::impl {
+	struct group {
+		std::uint64_t key = 0;
+		std::vector<settings_search_entry> entries;
+	};
+
+	std::vector<group> groups;
+	std::uint64_t next_key = 1;
+	std::uint64_t revision = 0;
+	std::shared_ptr<int> alive = std::make_shared<int>(0);
+	registration source;
+};
+
+edt::settings_search_source::settings_search_source(search_index& index) : m_impl(std::make_unique<impl>())
+{
+	impl* state = m_impl.get();
+	search_source_desc desc;
+	desc.name = "Settings";
+	desc.revision = [state] { return state->revision; };
+	desc.collect = [state](const search_emit& emit) {
+		for (const impl::group& group : state->groups) {
+			for (const settings_search_entry& entry : group.entries) {
+				search_result result;
+				result.id = entry.window + "/" + entry.section + "/" + entry.label;
+				result.title = entry.label;
+				result.path = { entry.window };
+				if (!entry.section.empty()) result.path.push_back(entry.section);
+				result.kind = search_kind::setting;
+				result.keywords = entry.keywords;
+				result.reveal = entry.reveal;
+				emit(std::move(result));
+			}
+		}
+	};
+	m_impl->source = index.add_source(std::move(desc));
+}
+
+edt::settings_search_source::~settings_search_source() = default;
+
+edt::registration edt::settings_search_source::add(std::vector<settings_search_entry> entries)
+{
+	impl* state = m_impl.get();
+	const std::uint64_t key = state->next_key++;
+	state->groups.push_back({ key, std::move(entries) });
+	++state->revision;
+	return registration(std::weak_ptr<void>(state->alive), [state, key] {
+		std::erase_if(state->groups, [key](const impl::group& group) { return group.key == key; });
+		++state->revision;
+	});
+}
+
+namespace {
+	constexpr std::size_t k_max_field_depth = 3;
+
+	void walk_fields(const desc::schema_registry& schemas, const desc::type_schema& type, const std::string& root,
+		std::vector<std::string> path, std::size_t depth, const edt::search_emit& emit)
+	{
+		for (const desc::field_schema& field : type.fields) {
+			if (field.editor_hidden) continue;
+			edt::search_result result;
+			result.id = root + "." + type.name + "." + field.key;
+			for (const std::string& segment : path) result.id += "/" + segment;
+			result.title = field.name;
+			result.path = path;
+			result.kind = edt::search_kind::field;
+			result.keywords.push_back(field.key);
+			if (!field.tooltip.empty()) result.keywords.push_back(field.tooltip);
+			emit(std::move(result));
+			if (field.kind == desc::field_kind::structure && !field.ref_type.empty() && depth + 1 < k_max_field_depth) {
+				if (const desc::type_schema* inner = schemas.find(field.ref_type)) {
+					std::vector<std::string> deeper = path;
+					deeper.push_back(field.name);
+					walk_fields(schemas, *inner, root, std::move(deeper), depth + 1, emit);
+				}
+			}
+		}
+	}
+}
+
+edt::registration edt::add_schema_field_search_source(search_index& index, std::function<desc::desc_system*()> descs)
+{
+	search_source_desc source;
+	source.name = "Fields";
+	source.revision = [descs] {
+		const desc::desc_system* system = descs ? descs() : nullptr;
+		if (!system) return std::uint64_t{ 0 };
+		std::uint64_t hash = 0xcbf29ce484222325ull;
+		for (const std::string& name : system->schemas().type_names()) {
+			hash = hash_of(hash, name);
+			if (const desc::type_schema* schema = system->schemas().find(name)) hash += schema->fields.size();
+		}
+		return hash;
+	};
+	source.collect = [descs](const search_emit& emit) {
+		const desc::desc_system* system = descs ? descs() : nullptr;
+		if (!system) return;
+		const desc::schema_registry& schemas = system->schemas();
+		for (const std::string& name : schemas.type_names()) {
+			const desc::type_schema* type = schemas.find(name);
+			if (!type || type->kind == desc::schema_kind::structure) continue;
+			walk_fields(schemas, *type, "schema", { "Inspector", type->name }, 1, emit);
+		}
+	};
+	return index.add_source(std::move(source));
+}
+
+edt::registration edt::add_scene_search_source(search_index& index, scene_search_ports ports)
+{
+	if (!ports.generation || !ports.visit) return {};
+	auto shared = std::make_shared<scene_search_ports>(std::move(ports));
+	search_source_desc desc;
+	desc.name = "Scene";
+	desc.revision = [shared] { return shared->generation(); };
+	desc.unavailable = [shared] { return shared->unavailable ? shared->unavailable() : std::string{}; };
+	desc.collect = [shared](const search_emit& emit) {
+		shared->visit([&](const scene_search_node& node) {
+			search_result result;
+			result.id = node.world + ":";
+			for (const std::uint64_t id : node.path) result.id += std::to_string(id) + "/";
+			result.title = node.name;
+			result.path = { "Scene", node.world };
+			result.kind = search_kind::object;
+			if (shared->reveal) result.reveal = [shared, node] { return shared->reveal(node); };
+			emit(std::move(result));
+		});
 	};
 	return index.add_source(std::move(desc));
 }

@@ -229,3 +229,39 @@ void edt::editor_settings_panel::draw_duplicate()
 		m_new_name.fill('\0');
 	}
 }
+
+std::vector<edt::settings_search_entry> edt::editor_settings_search_entries(std::function<bool()> reveal)
+{
+	const auto field = [&reveal](std::string section, std::string label, std::vector<std::string> keywords) {
+		settings_search_entry entry;
+		entry.window = editor_settings_panel::k_title;
+		entry.section = std::move(section);
+		entry.label = std::move(label);
+		entry.keywords = std::move(keywords);
+		entry.reveal = reveal;
+		return entry;
+	};
+	return {
+		field("Theme", "Theme", { "preset", "тема", "оформление" }),
+		field("Preset", "ImGui's own dark colors and sizes", { "classic", "классическая тема" }),
+		field("Preset", "Light", { "dark text on light panels", "светлая тема" }),
+		field("Preset", "Colors", { "colours", "цвета" }),
+		field("Preset", "Rounding", { "скругление" }),
+		field("Preset", "Scrollbar rounding", { "скругление полосы прокрутки" }),
+		field("Preset", "Window padding", { "отступ окна" }),
+		field("Preset", "Frame padding", { "отступ рамки" }),
+		field("Preset", "Item spacing", { "расстояние между элементами" }),
+		field("Preset", "Scrollbar size", { "размер полосы прокрутки" }),
+		field("Preset", "Border size", { "рамка", "граница" }),
+		field("Preset", "Tab line", { "линия вкладки" }),
+		field("Preset", "Font", { "шрифт" }),
+		field("Preset", "Font size", { "размер шрифта" }),
+		field("Preset", "Icons", { "иконки", "значки" }),
+		field("Preset", "Duplicate preset", { "copy", "копия", "дублировать" }),
+		field("Autosave", "Autosave unsaved documents", { "автосохранение", "recovery" }),
+		field("Autosave", "Interval (seconds)", { "интервал автосохранения" }),
+		field("Modeller", "Move step", { "snap", "привязка", "шаг перемещения" }),
+		field("Modeller", "Rotate step (degrees)", { "шаг поворота" }),
+		field("Modeller", "Scale step", { "шаг масштаба" }),
+	};
+}
