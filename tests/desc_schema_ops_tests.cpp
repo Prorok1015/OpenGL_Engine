@@ -23,6 +23,8 @@
 #include <snk/desc/desc_json_schema.h>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/desc/desc_schema_ops.h>
+#include <format>
+#include <stdexcept>
 
 namespace json = boost::json;
 
@@ -1630,6 +1632,26 @@ BOOST_AUTO_TEST_CASE(DiffOfAKeyedCustomFieldIsByName)
 	const auto from_none = desc::diff(schema, json::parse("{}"), json::parse(R"({ "uniforms": { "albedo": [1, 0, 0, 1] } })"));
 	BOOST_REQUIRE_EQUAL(from_none.size(), 1u);
 	BOOST_TEST(from_none[0].pointer == "/uniforms/albedo");
+}
+
+// #1525: "free_json" of a schema read from JSON is the flag of the field, and the flag tells two schemas apart.
+BOOST_AUTO_TEST_CASE(AFreeJsonFlag_IsReadFromJson_AndComparedByTheSchemas)
+{
+	const desc::type_schema free = desc::parse_type_schema(parse(R"({ "name": "ops.free", "kind": "component", "fields": [
+		{ "name": "data", "key": "/data", "kind": "custom", "free_json": true } ] })"));
+	const desc::type_schema plain = desc::parse_type_schema(parse(R"({ "name": "ops.free", "kind": "component", "fields": [
+		{ "name": "data", "key": "/data", "kind": "custom" } ] })"));
+	BOOST_TEST(free.fields.front().free_json);
+	BOOST_TEST(!plain.fields.front().free_json);
+	BOOST_TEST(!(free.fields.front() == plain.fields.front()));
+	// Only a custom field may be free JSON: the readers of the flag never meet it on a list, a map or a string.
+	for (const char* kind : { R"("kind": "string")", R"("kind": "array", "element": "custom")" }) {
+		BOOST_TEST_CONTEXT(kind) {
+			const std::string text = std::format(R"({{ "name": "ops.free", "kind": "component", "fields": [
+				{{ "name": "data", "key": "/data", {}, "free_json": true }} ] }})", kind);
+			BOOST_CHECK_THROW(desc::parse_type_schema(parse(text.c_str())), std::runtime_error);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AnOverrideOnAMapKeyIsCheckedAgainstTheElement)

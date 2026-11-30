@@ -321,6 +321,7 @@ bool edt::material_window_model::write_defines(const std::function<void(json::ar
 	// A toggle is a click, not a drag: it is a record of its own, apart from an edit of a field still pending.
 	m_document.commit_pending();
 	const json::array inherited = defines_of(m_document.base());
+	const json::array on_disk = defines_of(m_document.file_base());
 	const bool changed = m_document.edit([&](json::value& shown) {
 		if (!shown.is_object()) return false;
 		json::value& field = shown.as_object()["defines"];
@@ -328,7 +329,8 @@ bool edt::material_window_model::write_defines(const std::function<void(json::ar
 		const json::array before = field.as_array();
 		change(field.as_array());
 		// The parents' list as they have it: the edit drops the own field (apply_edit) and the material follows them again.
-		if (same_entries(field.as_array(), inherited)) field = inherited;
+		// Only when the files' list is that too: a list equal to an open parent's unsaved one stays own (#1574).
+		if (same_entries(field.as_array(), inherited) && same_entries(field.as_array(), on_disk)) field = inherited;
 		return !(before == field.as_array());
 	});
 	m_document.commit_pending();
