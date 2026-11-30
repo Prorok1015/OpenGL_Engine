@@ -47,6 +47,16 @@ namespace {
 		return found != scene.world_names.end() && index < scene.world_descs.size() ? &scene.world_descs[index] : nullptr;
 	}
 
+	const prefab_node* instance_node(const edt::scene_document& scene, const edt::instance_material_site& site)
+	{
+		const auto found = std::ranges::find(scene.world_names, site.world);
+		const std::size_t index = static_cast<std::size_t>(found - scene.world_names.begin());
+		if (found == scene.world_names.end() || index >= scene.world_descs.size()) {
+			return nullptr;
+		}
+		return walk(&std::as_const(scene.world_descs[index]).get_root(), site.instance);
+	}
+
 	prefab_node* instance_node(edt::scene_document& scene, const edt::instance_material_site& site)
 	{
 		scn::world_desc* world = world_of(scene, site.world);
@@ -286,7 +296,7 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 
 bool edt::instance_node_exists(const scene_document& scene, const instance_material_site& site)
 {
-	return instance_node(const_cast<scene_document&>(scene), site) != nullptr;
+	return instance_node(scene, site) != nullptr;
 }
 
 std::string edt::redirect_instance_material(scene_document& scene, editor_services& services, const instance_material_site& site, const res::tag& file,
@@ -317,6 +327,9 @@ std::string edt::redirect_instance_material(scene_document& scene, editor_servic
 			const boost::json::string* tag = material->if_string();
 			prefab_gives_file = tag && std::string_view{ *tag } == file.view();
 		}
+	}
+	if (prefab_gives_file && !record_of(*node, site)) {
+		return {};
 	}
 	if (prefab_gives_file) {
 		override_edit::remove_whole_value(*node, site.target, site.component, std::string(k_material_pointer));
