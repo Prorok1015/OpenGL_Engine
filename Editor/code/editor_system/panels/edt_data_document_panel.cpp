@@ -105,6 +105,13 @@ void edt::data_document_panel::on_render()
 	if (!status.parents.empty()) {
 		ImGui::TextDisabled("inherits: %s", status.parents.c_str());
 	}
+	if (!status.unsaved_parents.empty()) {
+		ImGui::TextColored(colors().info, "inherited from unsaved %s", status.unsaved_parents.c_str());
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("The values come from the unsaved edits of an open window; what is saved here is "
+				"kept against the file on disk.");
+		}
+	}
 	if (const std::string orphan = m_orphan_note ? m_orphan_note() : std::string{}; !orphan.empty()) {
 		ImGui::TextColored(colors().warning, "%s", orphan.c_str());
 	}
