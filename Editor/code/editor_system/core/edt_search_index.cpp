@@ -1,7 +1,9 @@
 #include <snk/editor/edt_search_index.h>
+#include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <exception>
+#include <string>
 #include <utility>
 
 namespace {
@@ -91,11 +93,11 @@ namespace {
 
 	enum class match : std::uint8_t { none, substring, word_prefix, exact };
 
-	match match_of(std::string_view haystack, std::string_view needle)
+	match match_of(std::string_view haystack, const std::vector<std::size_t>& starts, std::string_view needle)
 	{
 		if (needle.empty() || haystack.empty()) return match::none;
 		if (haystack == needle) return match::exact;
-		for (const std::size_t start : word_starts(haystack)) {
+		for (const std::size_t start : starts) {
 			if (haystack.compare(start, needle.size(), needle) == 0) return match::word_prefix;
 		}
 		return haystack.find(needle) != std::string_view::npos ? match::substring : match::none;
@@ -104,8 +106,11 @@ namespace {
 	struct entry {
 		search_result result;
 		std::string title;
+		std::vector<std::size_t> title_words;
 		std::vector<std::string> keywords;
+		std::vector<std::vector<std::size_t>> keyword_words;
 		std::string path;
+		std::vector<std::size_t> path_words;
 	};
 
 	std::uint32_t title_weight(match found, bool from_start)
@@ -135,11 +140,11 @@ namespace {
 
 	std::uint32_t token_score(const entry& candidate, std::string_view token)
 	{
-		std::uint32_t best = title_weight(match_of(candidate.title, token), candidate.title.starts_with(token));
-		for (const std::string& keyword : candidate.keywords) {
-			best = std::max(best, keyword_weight(match_of(keyword, token)));
+		std::uint32_t best = title_weight(match_of(candidate.title, candidate.title_words, token), candidate.title.starts_with(token));
+		for (std::size_t i = 0; i < candidate.keywords.size(); ++i) {
+			best = std::max(best, keyword_weight(match_of(candidate.keywords[i], candidate.keyword_words[i], token)));
 		}
-		return std::max(best, path_weight(match_of(candidate.path, token)));
+		return std::max(best, path_weight(match_of(candidate.path, candidate.path_words, token)));
 	}
 
 	std::vector<std::string_view> split_tokens(std::string_view folded)
@@ -188,11 +193,16 @@ namespace {
 	{
 		entry made;
 		made.title = edt::search_index::fold(result.title);
-		for (const std::string& keyword : result.keywords) made.keywords.push_back(edt::search_index::fold(keyword));
+		made.title_words = word_starts(made.title);
+		for (const std::string& keyword : result.keywords) {
+			made.keywords.push_back(edt::search_index::fold(keyword));
+			made.keyword_words.push_back(word_starts(made.keywords.back()));
+		}
 		for (std::size_t i = 0; i < result.path.size(); ++i) {
 			if (i > 0) made.path.push_back(' ');
 			made.path += edt::search_index::fold(result.path[i]);
 		}
+		made.path_words = word_starts(made.path);
 		made.result = std::move(result);
 		return made;
 	}
@@ -205,25 +215,48 @@ struct edt::search_index::impl {
 		std::vector<entry> entries;
 		std::uint64_t revision = 0;
 		bool built = false;
+		// Removed while a query was running: skipped, and dropped when the query ends.
+		bool dead = false;
 	};
 
+	// A source that throws counts as empty until its revision moves; it is logged once, not on every letter.
 	void refresh(source& one)
 	{
-		const std::uint64_t now = one.desc.revision();
-		if (one.built && now == one.revision) return;
-		one.entries.clear();
+		std::uint64_t now = 0;
 		try {
+			now = one.desc.revision();
+			if (one.built && now == one.revision) return;
+			one.entries.clear();
 			one.desc.collect([&one](search_result&& result) { one.entries.push_back(make_entry(std::move(result))); });
 		} catch (const std::exception& error) {
-			egLOG_WARN("editor", "search source '{}' failed: {}", one.desc.name, error.what());
+			egLOG_WARN("Editor/Search", "search source '{}' failed: {}", one.desc.name, error.what());
+			one.entries.clear();
+		} catch (...) {
+			egLOG_WARN("Editor/Search", "search source '{}' failed", one.desc.name);
 			one.entries.clear();
 		}
 		one.revision = now;
 		one.built = true;
 	}
 
+	std::string unavailable_reason(source& one)
+	{
+		try {
+			return one.desc.unavailable ? one.desc.unavailable() : std::string{};
+		} catch (...) {
+			egLOG_WARN("Editor/Search", "search source '{}': unavailable() failed", one.desc.name);
+			return {};
+		}
+	}
+
+	void erase_dead()
+	{
+		std::erase_if(sources, [](const auto& one) { return one->dead; });
+	}
+
 	std::vector<std::unique_ptr<source>> sources;
 	std::uint64_t next_key = 1;
+	bool querying = false;
 	std::shared_ptr<int> alive = std::make_shared<int>(0);
 };
 
@@ -241,13 +274,14 @@ std::string edt::search_index::fold(std::string_view text)
 
 edt::registration edt::search_index::add_source(search_source_desc desc)
 {
+	ASSERT_MSG(!m_impl->querying, "search_index::add_source called from inside a source");
 	if (desc.name.empty() || !desc.revision || !desc.collect) {
-		egLOG_ERROR("editor", "search source refused: it needs a name, a revision and a collect");
+		egLOG_ERROR("Editor/Search", "search source refused: it needs a name, a revision and a collect");
 		return {};
 	}
-	const bool taken = std::ranges::any_of(m_impl->sources, [&](const auto& one) { return one->desc.name == desc.name; });
+	const bool taken = std::ranges::any_of(m_impl->sources, [&](const auto& one) { return !one->dead && one->desc.name == desc.name; });
 	if (taken) {
-		egLOG_ERROR("editor", "search source '{}' refused: the name is taken", desc.name);
+		egLOG_ERROR("Editor/Search", "search source '{}' refused: the name is taken", desc.name);
 		return {};
 	}
 	auto added = std::make_unique<impl::source>();
@@ -257,21 +291,35 @@ edt::registration edt::search_index::add_source(search_source_desc desc)
 	m_impl->sources.push_back(std::move(added));
 	impl* state = m_impl.get();
 	return registration(std::weak_ptr<void>(m_impl->alive), [state, key] {
-		std::erase_if(state->sources, [key](const auto& one) { return one->key == key; });
+		for (const auto& one : state->sources) {
+			if (one->key == key) one->dead = true;
+		}
+		if (!state->querying) state->erase_dead();
 	});
 }
 
 std::size_t edt::search_index::source_count() const
 {
-	return m_impl->sources.size();
+	return static_cast<std::size_t>(std::ranges::count_if(m_impl->sources, [](const auto& one) { return !one->dead; }));
 }
 
 std::vector<edt::search_hit> edt::search_index::query(std::string_view text, std::size_t limit)
 {
+	ASSERT_MSG(!m_impl->querying, "search_index::query called from inside a source");
 	std::vector<search_hit> hits;
 	const std::string phrase = trimmed_fold(text);
 	if (phrase.empty() || limit == 0) return hits;
 	const std::vector<std::string_view> tokens = split_tokens(phrase);
+
+	struct query_scope {
+		explicit query_scope(impl& state) : m_state(state) { m_state.querying = true; }
+		~query_scope()
+		{
+			m_state.querying = false;
+			m_state.erase_dead();
+		}
+		impl& m_state;
+	} scope{ *m_impl };
 
 	struct ranked {
 		const entry* found;
@@ -281,7 +329,8 @@ std::vector<edt::search_hit> edt::search_index::query(std::string_view text, std
 	std::vector<ranked> matches;
 	std::vector<search_hit> notices;
 	for (const auto& one : m_impl->sources) {
-		const std::string reason = one->desc.unavailable ? one->desc.unavailable() : std::string{};
+		if (one->dead) continue;
+		const std::string reason = m_impl->unavailable_reason(*one);
 		if (!reason.empty()) {
 			search_hit notice;
 			notice.source = one->desc.name;
@@ -300,13 +349,16 @@ std::vector<edt::search_hit> edt::search_index::query(std::string_view text, std
 			}
 		}
 	}
-	std::ranges::sort(matches, [](const ranked& a, const ranked& b) {
+	const auto better = [](const ranked& a, const ranked& b) {
 		if (a.score != b.score) return a.score > b.score;
 		if (a.found->result.kind != b.found->result.kind) return a.found->result.kind < b.found->result.kind;
 		if (a.found->title != b.found->title) return a.found->title < b.found->title;
+		if (*a.source != *b.source) return *a.source < *b.source;
 		return a.found->result.id < b.found->result.id;
-	});
-	if (matches.size() > limit) matches.resize(limit);
+	};
+	const std::size_t top = std::min(limit, matches.size());
+	std::partial_sort(matches.begin(), matches.begin() + static_cast<std::ptrdiff_t>(top), matches.end(), better);
+	matches.resize(top);
 	hits.reserve(matches.size() + notices.size());
 	for (const ranked& one : matches) hits.push_back({ *one.source, one.found->result, one.score });
 	for (search_hit& notice : notices) hits.push_back(std::move(notice));
