@@ -273,6 +273,65 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_OfALowerLayerBase_IsNoObstacle_AndAFailureAfterTh
 	BOOST_TEST(instance().overrides[0].value.is_object());
 }
 
+BOOST_AUTO_TEST_CASE(SaveToAsset_WhenThePrefabGivesAnotherMaterial_TheRecordBecomesTheTagOfTheFile)
+{
+	std::ofstream(base_folder() / "b.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
+	json::object other = canonical("mix");
+	other["__parent"] = "res://instance_material_tests/b.mat.desc";
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(other),
+		descs->current_version("mesh_node_desc"));
+	auto document = window(edt::instance_material_of(scene, services, site()));
+
+	const std::optional<std::string> why = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_TEST(!why.has_value(), why.value_or(""));
+	BOOST_TEST(queue_of_file("b.mat.desc") == "mix");
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_string() == "res://instance_material_tests/b.mat.desc");
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_OfABrokenParent_RefusesAndTouchesNothing)
+{
+	json::object broken = canonical("mix");
+	broken["__parent"] = "res://instance_material_tests/missing.mat.desc";
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(broken),
+		descs->current_version("mesh_node_desc"));
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	const std::string before = queue_of_file("a.mat.desc");
+	const std::uint64_t generation = scene.generation();
+
+	const std::optional<std::string> why = edt::save_to_asset(ports(), *document, site());
+
+	BOOST_REQUIRE(why.has_value());
+	BOOST_TEST(queue_of_file("a.mat.desc") == before);
+	BOOST_TEST(!std::filesystem::exists(base_folder() / "missing.mat.desc"));
+	BOOST_TEST(scene.generation() == generation);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.is_object());
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WhenTheProjectMayNotBeWritten_LeavesTheFileTheNodeAndTheWindowAsTheyWere)
+{
+	auto document = window_with_record("mix");
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->is_dirty());
+	edt::instance_material_save_ports locked = ports();
+	locked.files.write_blocker = [] { return std::optional<std::string>{ "a migration is running" }; };
+	const std::uint64_t generation = scene.generation();
+
+	const std::optional<std::string> why = edt::save_to_asset(locked, *document, site());
+
+	BOOST_REQUIRE(why.has_value());
+	BOOST_TEST(why->find("migration") != std::string::npos);
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+	BOOST_TEST(scene.generation() == generation);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+	BOOST_TEST(document->is_dirty());
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+}
+
 BOOST_AUTO_TEST_CASE(TheAssetOfTheValue_IsItsParentFile_AndABlockerNamesPlay)
 {
 	auto document = window(edt::instance_material_of(scene, services, site()));
