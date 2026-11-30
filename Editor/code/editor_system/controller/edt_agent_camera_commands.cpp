@@ -29,11 +29,6 @@ namespace
 	constexpr float k_max_pitch = glm::radians(89.f);
 	constexpr double k_max_coordinate = 1.0e6;
 
-	std::string_view view_of(const json::string& text)
-	{
-		return { text.data(), text.size() };
-	}
-
 	double now_of(const edt::agent_camera_ports& ports)
 	{
 		return ports.now ? ports.now() : edt::agent_camera::now_seconds();
