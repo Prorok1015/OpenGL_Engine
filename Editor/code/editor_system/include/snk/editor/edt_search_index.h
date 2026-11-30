@@ -75,7 +75,8 @@ namespace edt
 		// without case and with the Russian letters folded (U+0410..U+042F to lower case, U+0401/U+0451 to U+0435; other
 		// scripts are compared as they are). Ties: kind, title, source, id. At most `limit` results; the notices of the sources that are off
 		// come after them and are not counted in it. Empty query: nothing. A source is not removed, added or queried again
-		// from inside its own callbacks (asserts); a registration dropped there takes effect when the query ends.
+		// from inside its own callbacks: the call is refused (logged; add_source gives an inactive registration, query nothing); a registration
+		// dropped there takes effect when the query ends, and the source gives no results to the query it was dropped in.
 		std::vector<search_hit> query(std::string_view text, std::size_t limit = k_default_limit);
 
 		// The text as the index compares it (see query). Bytes that are not UTF-8 are kept as single characters. Exposed for tests.

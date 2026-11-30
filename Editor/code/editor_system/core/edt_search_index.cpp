@@ -1,5 +1,4 @@
 #include <snk/editor/edt_search_index.h>
-#include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <exception>
@@ -217,6 +216,8 @@ struct edt::search_index::impl {
 		bool built = false;
 		// Removed while a query was running: skipped, and dropped when the query ends.
 		bool dead = false;
+		// The failure was logged; cleared by a refresh that worked, so a broken source is not logged on every letter.
+		bool failure_logged = false;
 	};
 
 	// A source that throws counts as empty until its revision moves; it is logged once, not on every letter.
@@ -229,12 +230,19 @@ struct edt::search_index::impl {
 			one.entries.clear();
 			one.desc.collect([&one](search_result&& result) { one.entries.push_back(make_entry(std::move(result))); });
 		} catch (const std::exception& error) {
-			egLOG_WARN("Editor/Search", "search source '{}' failed: {}", one.desc.name, error.what());
+			if (!std::exchange(one.failure_logged, true)) egLOG_WARN("Editor/Search", "search source '{}' failed: {}", one.desc.name, error.what());
 			one.entries.clear();
+			one.revision = now;
+			one.built = true;
+			return;
 		} catch (...) {
-			egLOG_WARN("Editor/Search", "search source '{}' failed", one.desc.name);
+			if (!std::exchange(one.failure_logged, true)) egLOG_WARN("Editor/Search", "search source '{}' failed", one.desc.name);
 			one.entries.clear();
+			one.revision = now;
+			one.built = true;
+			return;
 		}
+		one.failure_logged = false;
 		one.revision = now;
 		one.built = true;
 	}
@@ -274,7 +282,10 @@ std::string edt::search_index::fold(std::string_view text)
 
 edt::registration edt::search_index::add_source(search_source_desc desc)
 {
-	ASSERT_MSG(!m_impl->querying, "search_index::add_source called from inside a source");
+	if (m_impl->querying) {
+		egLOG_ERROR("Editor/Search", "search source '{}' refused: add_source was called from inside a source", desc.name);
+		return {};
+	}
 	if (desc.name.empty() || !desc.revision || !desc.collect) {
 		egLOG_ERROR("Editor/Search", "search source refused: it needs a name, a revision and a collect");
 		return {};
@@ -305,8 +316,11 @@ std::size_t edt::search_index::source_count() const
 
 std::vector<edt::search_hit> edt::search_index::query(std::string_view text, std::size_t limit)
 {
-	ASSERT_MSG(!m_impl->querying, "search_index::query called from inside a source");
 	std::vector<search_hit> hits;
+	if (m_impl->querying) {
+		egLOG_ERROR("Editor/Search", "query refused: it was called from inside a source");
+		return hits;
+	}
 	const std::string phrase = trimmed_fold(text);
 	if (phrase.empty() || limit == 0) return hits;
 	const std::vector<std::string_view> tokens = split_tokens(phrase);
@@ -343,6 +357,7 @@ std::vector<edt::search_hit> edt::search_index::query(std::string_view text, std
 			continue;
 		}
 		m_impl->refresh(*one);
+		if (one->dead) continue;
 		for (const entry& candidate : one->entries) {
 			if (const std::uint32_t score = score_of(candidate, phrase, tokens); score > 0) {
 				matches.push_back({ &candidate, &one->desc.name, score });

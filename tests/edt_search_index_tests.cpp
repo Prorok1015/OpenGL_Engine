@@ -386,9 +386,34 @@ BOOST_AUTO_TEST_CASE(ASourceRemovedFromInsideItsOwnCollect_GoesWhenTheQueryEnds)
 	};
 	registration = index.add_source(std::move(desc));
 
-	BOOST_TEST((ids_of(index.query("alpha")) == ids{ "a" }));
+	BOOST_TEST(index.query("alpha").empty());
 	BOOST_TEST(index.source_count() == 0u);
 	BOOST_TEST(index.query("alpha").empty());
+}
+
+BOOST_AUTO_TEST_CASE(ACallFromInsideASource_IsRefused_WithoutTheAssert)
+{
+	edt::search_index index;
+	edt::registration added;
+	std::vector<edt::search_hit> nested;
+	bool nested_add_active = true;
+	edt::search_source_desc desc;
+	desc.name = "Outer";
+	desc.revision = [] { return std::uint64_t{ 1 }; };
+	desc.collect = [&](const edt::search_emit& emit) {
+		fake_source other;
+		added = index.add_source(other.desc("Inner"));
+		nested_add_active = added.active();
+		nested = index.query("alpha");
+		emit(result_of("a", "Alpha"));
+	};
+	auto registration = index.add_source(std::move(desc));
+
+	BOOST_TEST((ids_of(index.query("alpha")) == ids{ "a" }));
+	BOOST_TEST(!nested_add_active);
+	BOOST_TEST(nested.empty());
+	BOOST_TEST(index.source_count() == 1u);
+	BOOST_TEST((ids_of(index.query("alpha")) == ids{ "a" }));
 }
 
 BOOST_AUTO_TEST_CASE(FoldKeepsTheBytesThatAreNotUtf8_WithoutFailing)
@@ -425,7 +450,9 @@ BOOST_AUTO_TEST_CASE(ACommandThatNeedsArguments_IsFoundButNotOfferedToRun)
 	with_args.args_schema = boost::json::parse(R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})");
 	auto needs = actions.add(std::move(with_args));
 
-	BOOST_TEST(index.query("plain action")[0].result.command == "t.plain");
+	const auto plain_hits = index.query("plain action");
+	BOOST_TEST_REQUIRE(plain_hits.size() == 1u);
+	BOOST_TEST(plain_hits[0].result.command == "t.plain");
 	const auto hits = index.query("action with args");
 	BOOST_TEST_REQUIRE(hits.size() == 1u);
 	BOOST_TEST(hits[0].result.command.empty());
