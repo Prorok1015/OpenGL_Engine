@@ -1,4 +1,5 @@
 #include "edt_agent_camera_commands.h"
+#include "edt_agent_capture_limits.h"
 #include "edt_agent_job_result.h"
 #include "edt_document_cast.h"
 #include "edt_scene_document.h"
@@ -15,6 +16,7 @@
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +34,15 @@ namespace
 	double now_of(const edt::agent_camera_ports& ports)
 	{
 		return ports.now ? ports.now() : edt::agent_camera::now_seconds();
+	}
+
+	// A JSON number that is finite; nullopt for anything else.
+	std::optional<double> number_of(const json::value& value)
+	{
+		if (!value.is_number()) return std::nullopt;
+		const double number = value.to_number<double>();
+		if (!std::isfinite(number)) return std::nullopt;
+		return number;
 	}
 
 	std::string shown(const edt::agent_camera_ports& ports, std::string_view text, const cmd::call& call)
@@ -58,12 +69,13 @@ namespace
 			aim_target out;
 			for (std::size_t i = 0; i < 3; ++i) {
 				const json::value& item = (*items)[i];
-				if (!item.is_number()) {
+				const std::optional<double> value_opt = number_of(item);
+				if (!value_opt) {
 					error = cmd::result::failure(cmd::codes::invalid_args, "point is three numbers");
 					return std::nullopt;
 				}
-				const double value = item.to_number<double>();
-				if (!std::isfinite(value) || std::abs(value) > k_max_coordinate) {
+				const double value = *value_opt;
+				if (std::abs(value) > k_max_coordinate) {
 					error = cmd::result::failure(cmd::codes::invalid_args, "a coordinate of point is out of range");
 					return std::nullopt;
 				}
@@ -113,7 +125,7 @@ namespace
 	{
 		const json::value* given = args.if_contains("distance");
 		if (!given) return std::nullopt;
-		const double value = given->is_number() ? given->to_number<double>() : -1.0;
+		const double value = number_of(*given).value_or(-1.0);
 		if (!(value >= 0.05 && value <= 10000.0)) {
 			error = cmd::result::failure(cmd::codes::invalid_args, "distance is from 0.05 to 10000");
 			return std::nullopt;
@@ -146,15 +158,17 @@ namespace
 		if (!error.ok) return error;
 		const auto degrees = [&args](const char* key) {
 			const json::value* given = args.if_contains(key);
-			return given ? given->to_number<double>() : 0.0;
+			return given ? number_of(*given).value_or(1.0e9) : 0.0;
 		};
 		const double yaw = degrees("yaw_degrees");
 		const double pitch = degrees("pitch_degrees");
-		if (!std::isfinite(yaw) || !std::isfinite(pitch) || std::abs(yaw) > 3600.0 || std::abs(pitch) > 360.0) {
+		if (std::abs(yaw) > 3600.0 || std::abs(pitch) > 360.0) {
 			return cmd::result::failure(cmd::codes::invalid_args, "yaw_degrees is within 3600 and pitch_degrees within 360");
 		}
 		edt::agent_camera_pose pose = ports->camera.pose();
-		pose.yaw += glm::radians(static_cast<float>(yaw));
+		// Kept within a half turn each way, so the angle never grows without end.
+		constexpr float pi = glm::pi<float>();
+		pose.yaw = std::remainder(pose.yaw + glm::radians(static_cast<float>(yaw)), 2.f * pi);
 		pose.pitch = std::clamp(pose.pitch + glm::radians(static_cast<float>(pitch)), -k_max_pitch, k_max_pitch);
 		if (distance) pose.distance = *distance;
 		const double now = now_of(*ports);
@@ -190,11 +204,27 @@ namespace
 		ports->camera.note_activity(what, now);
 		// The renderer draws the camera on its next frames: a picture of the pose waits for one, and the call is made again.
 		if (!ports->camera.pose_rendered()) {
+			const std::uint64_t pose = ports->camera.pose_serial();
+			if (ports->capture_wait_since < 0.0 || ports->capture_wait_pose != pose) {
+				ports->capture_wait_since = now;
+				ports->capture_wait_pose = pose;
+			}
+			if (now - ports->capture_wait_since > ports->capture_patience_seconds) {
+				ports->capture_wait_since = -1.0;
+				return cmd::result::failure(cmd::codes::failed, "the agent camera did not render a frame (is the editor window hidden?)");
+			}
 			return cmd::result::failure(cmd::codes::busy, "the agent camera is rendering: call camera.capture again in a moment");
 		}
-		json::object capture{ { "viewport", "agent" } };
+		ports->capture_wait_since = -1.0;
+		json::value capture = json::object{ { "viewport", "agent" } };
 		for (const char* key : { "width", "height" }) {
-			if (const json::value* value = args.if_contains(key)) capture[key] = *value;
+			if (const json::value* value = args.if_contains(key)) capture.as_object()[key] = *value;
+		}
+		// The limits an agent has for viewport.capture hold here too (the bridge applies them only to that command's own calls).
+		if (call.from.kind == cmd::origin_kind::agent) {
+			if (const std::optional<std::string> refusal = edt::agent_capture::limit_args(capture)) {
+				return cmd::result::failure(cmd::codes::invalid_args, *refusal);
+			}
 		}
 		return ports->commands.invoke("viewport.capture", std::move(capture), call.from);
 	}
@@ -210,6 +240,7 @@ namespace
 		edt::scene_ref::location<const edt::scene_ref::prefab_node> at;
 		cmd::result error;
 		if (!edt::scene_ref::locate(scene, call.args.as_object().at("ref"), at, error)) return "This node is gone: nothing will be selected.";
+		if (at.is_root || at.path.empty()) return "This is the root of a world: nothing will be selected.";
 		const std::string name = edt::one_line(shown(*ports, at.is_root ? at.world_name : at.owner->name, call), 40);
 		return "Select \"" + name + "\" in the scene (it replaces what you have selected)";
 	}
@@ -276,7 +307,8 @@ void edt::register_agent_camera_commands(cmd::command_registry& commands, agent_
 	capture.summary = "A picture through the agent's camera (as viewport.capture of the view \"agent\"), after aiming it at ref or point when given. The camera renders only "
 		"on demand: when it was asleep the answer is busy, and the call is made again a moment later";
 	capture.args_schema = json::parse("{\"type\":\"object\",\"properties\":{" + ref_property + "," + point_property
-		+ ",\"width\":{\"type\":\"integer\",\"minimum\":1},\"height\":{\"type\":\"integer\",\"minimum\":1}},\"additionalProperties\":false}");
+		+ ",\"width\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":2048,\"description\":\"The picture is this wide (the camera renders at 960 x 540 and the picture is scaled). Left out: 1280 at most on the longer side.\"},"
+		"\"height\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":2048,\"description\":\"The picture is this high; one of the two sizes is enough, the other follows the aspect.\"}},\"additionalProperties\":false}");
 	capture.result_schema = json::parse(R"({"type":"object","properties":{"viewport":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"},
 		"format":{"type":"string"},"png_base64":{"type":"string"}},"required":["viewport","width","height","format","png_base64"]})");
 	capture.mutates = false;

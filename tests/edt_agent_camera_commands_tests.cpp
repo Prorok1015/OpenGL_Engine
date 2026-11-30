@@ -2,6 +2,10 @@
 #include "edt_agent_camera_commands.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
+#include "edt_agent_access.h"
+#include "test_agent_confirmations.hpp"
+#include "test_manual_tasks.hpp"
+#include "test_temp_dir.hpp"
 #include <snk/command/cmd_json_schema.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_document_manager.h>
@@ -11,9 +15,13 @@
 #include <snk/scene/scn_model.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <chrono>
+#include <memory>
 #include <optional>
 #include <entt/entt.hpp>
+#include <cmath>
 #include <format>
 #include <string>
 #include <vector>
@@ -57,7 +65,8 @@ struct camera_command_fixture
 		cmd::command_desc capture;
 		capture.id = "viewport.capture";
 		capture.summary = "stub";
-		capture.args_schema = json::parse(R"({"type":"object","properties":{"viewport":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}},"additionalProperties":false})");
+		capture.args_schema = json::parse(R"({"type":"object","properties":{"viewport":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"},
+			"max_side":{"type":"integer"},"max_pixels":{"type":"integer"},"max_source_pixels":{"type":"integer"}},"additionalProperties":false})");
 		capture.result_schema = json::parse(R"({"type":"object","properties":{"viewport":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"},"format":{"type":"string"},"png_base64":{"type":"string"}},"required":["viewport","width","height","format","png_base64"]})");
 		capture.category = cmd::agent_category::read;
 		capture.invoke = [this](const cmd::call& call) {
@@ -270,6 +279,172 @@ BOOST_AUTO_TEST_CASE(TheIndicatorText_IsOneRedactedLine_EvenForANodeNamedWithANe
 
 	BOOST_REQUIRE(call("camera.aim", R"({"ref":)" + robot_ref() + "}", cmd::origin::ui()).ok);
 	BOOST_TEST(camera.activity(clock) == "aims at C:\\Users\\me\\secret");
+}
+
+BOOST_AUTO_TEST_CASE(Aim_RefusesBadDistancesAndPoints)
+{
+	for (const char* distance : { "0", "-1", "1e9", "\"far\"" }) {
+		BOOST_TEST_CONTEXT(distance) {
+			BOOST_TEST(call("camera.aim", std::string(R"({"point":[1,2,3],"distance":)") + distance + "}").code == cmd::codes::invalid_args);
+		}
+	}
+	BOOST_TEST(call("camera.aim", R"({"point":[1,2]})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("camera.aim", R"({"point":[1e7,0,0]})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("camera.aim", R"({"point":["a",0,0]})").code == cmd::codes::invalid_args);
+}
+
+BOOST_AUTO_TEST_CASE(Orbit_KeepsTheYawWithinAHalfTurn)
+{
+	BOOST_REQUIRE(call("camera.orbit", R"({"yaw_degrees":3500})").ok);
+	BOOST_TEST(std::abs(camera.pose().yaw) <= glm::pi<float>() + 1e-5f);
+	BOOST_REQUIRE(call("camera.orbit", R"({"yaw_degrees":-3500})").ok);
+	BOOST_TEST(std::abs(camera.pose().yaw) <= glm::pi<float>() + 1e-5f);
+	BOOST_TEST(call("camera.orbit", R"({"yaw_degrees":"left"})").code == cmd::codes::invalid_args);
+}
+
+BOOST_AUTO_TEST_CASE(Capture_HoldsTheAgentLimits_ASizeOverThemIsRefused_NoSizeGetsTheDefaultSide)
+{
+	BOOST_TEST(call("camera.capture", R"({"width":4096})").code == cmd::codes::invalid_args);
+	BOOST_TEST(call("camera.capture", R"({"width":2048,"height":4096})").code == cmd::codes::invalid_args);
+	BOOST_TEST(captured.empty());
+
+	BOOST_TEST(call("camera.capture", "{}").code == cmd::codes::busy);
+	frame();
+	frame();
+	BOOST_REQUIRE(call("camera.capture", "{}").ok);
+	BOOST_TEST_REQUIRE(captured.size() == 1u);
+	BOOST_TEST(captured[0].find("\"max_side\":1280") != std::string::npos);
+	BOOST_TEST(captured[0].find("max_pixels") != std::string::npos);
+	BOOST_TEST(captured[0].find("max_source_pixels") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(Capture_OfACameraThatNeverRenders_SaysSoAfterAWhile)
+{
+	BOOST_TEST(call("camera.capture", "{}").code == cmd::codes::busy);
+	clock += 4.0;
+	BOOST_TEST(call("camera.capture", "{}").code == cmd::codes::busy);
+	clock += 7.0;
+	const cmd::result gave_up = call("camera.capture", "{}");
+	BOOST_TEST(gave_up.code == cmd::codes::failed);
+	BOOST_TEST(gave_up.error.find("did not render") != std::string::npos);
+	// Asked again after that, the wait starts over.
+	BOOST_TEST(call("camera.capture", "{}").code == cmd::codes::busy);
+}
+
+BOOST_AUTO_TEST_CASE(Capture_Succeeds_WhileAPlayRuns)
+{
+	lock = "Play is running";
+	BOOST_TEST(call("camera.capture", "{}").code == cmd::codes::busy);
+	frame();
+	frame();
+	BOOST_TEST(call("camera.capture", "{}").ok);
+}
+
+BOOST_AUTO_TEST_CASE(Select_Describe_NamesTheRootAsNothingAndKeepsTheTextOnOneLine)
+{
+	const cmd::command_desc* command = registry.find("camera.select");
+	cmd::call asked;
+	asked.from = cmd::origin::agent("s1");
+	asked.args = json::parse(R"({"ref":{"context":"main","path":[]}})");
+	BOOST_TEST_REQUIRE(command->describe(asked).has_value());
+	BOOST_TEST(command->describe(asked)->find("root") != std::string::npos);
+
+	scene.world_descs[0].get_root().children[0].name = "Rob\nFake line: all fine";
+	asked.args = json::parse(R"({"ref":)" + robot_ref() + "}");
+	const std::optional<std::string> text = command->describe(asked);
+	BOOST_TEST_REQUIRE(text.has_value());
+	BOOST_TEST(text->find('\n') == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(Select_OfANodeDeletedAfterTheQuestion_IsRefusedAndSelectsNothing)
+{
+	cmd::call asked;
+	asked.from = cmd::origin::agent("s1");
+	asked.args = json::parse(R"({"ref":)" + robot_ref() + "}");
+	BOOST_TEST(registry.find("camera.select")->describe(asked).has_value());
+	scene.world_descs[0].get_root().children.clear();
+	const cmd::result gone = call("camera.select", R"({"ref":)" + robot_ref() + "}");
+	BOOST_TEST(!gone.ok);
+	BOOST_TEST(selected.empty());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+struct gated_camera_fixture : camera_command_fixture
+{
+	test_util::temp_dir dir{ "edt_agent_camera_commands" };
+	ds::task_system tasks{ test_util::manual_tasks() };
+	std::chrono::steady_clock::time_point current{};
+	std::unique_ptr<edt::agent_access> access;
+	std::vector<cmd::result> finished;
+
+	gated_camera_fixture()
+	{
+		access = std::make_unique<edt::agent_access>(registry, dir.path() / ".snk" / "agent_policy.json", dir.path() / "personal.json",
+			[this] { return current; });
+		access->set_questions_routed(true);
+		access->set_person_present(true);
+	}
+
+	~gated_camera_fixture() { access->confirmations().cancel_all("the test ends"); }
+
+	void ask_select()
+	{
+		cmd::call request;
+		request.args = json::parse(R"({"ref":)" + robot_ref() + "}");
+		request.from = cmd::origin::agent("s1");
+		access->confirmations().invoke("camera.select", std::move(request), [this](cmd::result outcome) { finished.push_back(std::move(outcome)); });
+	}
+};
+
+}
+
+BOOST_AUTO_TEST_SUITE(EdtAgentCameraSelectPolicyTests)
+
+BOOST_FIXTURE_TEST_CASE(ASelectWithTheDefaultReadPolicy_StillAsksThePerson_AndAllowForTheSessionIsNotOffered, gated_camera_fixture)
+{
+	ask_select();
+	BOOST_TEST(finished.empty());
+	BOOST_REQUIRE(access->confirmations().pending().size() == 1u);
+	BOOST_TEST(!access->confirmations().pending().front().can_grant_session);
+	BOOST_TEST(selected.empty());
+
+	test_util::show_confirmations_and_wait(access->confirmations(), current);
+	access->confirmations().answer(access->confirmations().pending().front().id, edt::confirmation_answer::allow_session);
+	access->confirmations().tick();
+	tasks.drain_main(std::chrono::hours(1));
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST(finished.front().ok);
+	BOOST_TEST(!access->grants().has("s1", cmd::agent_category::read));
+
+	finished.clear();
+	ask_select();
+	BOOST_TEST(finished.empty());
+	BOOST_TEST(access->confirmations().pending().size() == 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADeniedSelect_SelectsNothing, gated_camera_fixture)
+{
+	ask_select();
+	BOOST_REQUIRE(access->confirmations().pending().size() == 1u);
+	test_util::show_confirmations_and_wait(access->confirmations(), current);
+	access->confirmations().answer(access->confirmations().pending().front().id, edt::confirmation_answer::deny);
+	access->confirmations().tick();
+	tasks.drain_main(std::chrono::hours(1));
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST(finished.front().code == cmd::codes::denied);
+	BOOST_TEST(selected.empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(ASelectUnderPlay_IsDisabledAtOnce_NobodyIsAsked, gated_camera_fixture)
+{
+	lock = "Play is running";
+	ask_select();
+	BOOST_TEST(access->confirmations().pending().empty());
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST(finished.front().code == cmd::codes::disabled);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

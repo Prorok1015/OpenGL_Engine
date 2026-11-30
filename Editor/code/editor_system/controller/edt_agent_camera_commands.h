@@ -31,6 +31,11 @@ namespace edt
 		std::function<std::string()> select_lock;
 		// Seconds on the clock the camera uses; unset: agent_camera::now_seconds.
 		std::function<double()> now;
+		// How long camera.capture answers busy for a pose that was never drawn (a hidden window draws nothing) before it says so.
+		double capture_patience_seconds = 10.0;
+		// State of camera.capture: since when the pose it waits for has been waiting (negative: not waiting), and which pose.
+		double capture_wait_since = -1.0;
+		std::uint64_t capture_wait_pose = 0;
 	};
 
 	// The commands of the agent's camera (#1513): camera.state, camera.aim, camera.orbit, camera.capture (all `read`: they move only the agent's camera
