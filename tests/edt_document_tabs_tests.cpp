@@ -2,6 +2,7 @@
 #include "edt_document_tabs.h"
 #include "edt_document_tabs_bar.h"
 #include "edt_save_all.h"
+#include "edt_data_document_view.h"
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/gui/gui_theme.h>
@@ -324,8 +325,13 @@ BOOST_AUTO_TEST_CASE(TheTabOfAnOrphan_SaysWhy)
 // hence its dock and position).
 BOOST_AUTO_TEST_CASE(AWindowTitle_ThatChangesItsText_KeepsItsImGuiId)
 {
-	BOOST_TEST(ImHashStr("Face (material_desc)###data_document_7") == ImHashStr("Face - orphan (node gone) (material_desc)###data_document_7"));
-	BOOST_TEST(ImHashStr("Face (material_desc)###data_document_7") != ImHashStr("Face (material_desc)###data_document_8"));
+	const std::string before = edt::data_document_window_title("Face", "material_desc", 7);
+	const std::string after = edt::data_document_window_title("Face - orphan (node gone)", "material_desc", 7);
+	BOOST_TEST(before != after);
+	BOOST_TEST(before.substr(before.rfind("###")) == after.substr(after.rfind("###")));
+	BOOST_TEST(ImHashStr(before.c_str()) == ImHashStr(after.c_str()));
+	const std::string other = edt::data_document_window_title("Face", "material_desc", 8);
+	BOOST_TEST(ImHashStr(before.c_str()) != ImHashStr(other.c_str()));
 }
 
 BOOST_AUTO_TEST_CASE(TheUnsavedRowsOfTwoLinksOfOneFile_ReadDifferently_AndEachFocusesItsOwnLink)

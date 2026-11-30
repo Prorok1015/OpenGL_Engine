@@ -18,7 +18,6 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <format>
-#include <functional>
 #include <optional>
 #include <string>
 
@@ -95,7 +94,7 @@ void edt::data_document_host::follow_focus()
 	}
 	const std::vector<panel_info> panels = m_context.panels().panels();
 	// A window whose text changes keeps its ImGui id after "###" (the prefab editor shows its document and its [*] in the title).
-	const std::string_view stable_id = name.find("###") != std::string_view::npos ? name.substr(name.find("###") + 3) : std::string_view{};
+	const std::string_view stable_id = name.rfind("###") != std::string_view::npos ? name.substr(name.rfind("###") + 3) : std::string_view{};
 	const auto taken = std::find_if(panels.begin(), panels.end(),
 		[name, stable_id](const panel_info& panel) { return panel.title == name || (!stable_id.empty() && panel.id == stable_id); });
 	if (taken != panels.end() && taken->id == "prefab_editor") {
@@ -262,17 +261,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 
 std::uint64_t edt::data_document_host::title_revision(document_id id, const data_document& data)
 {
-	// What link_title reads: the links (kind, parent, siblings: links_revision), the document, the parent's title.
-	document_manager& documents = m_context.documents();
-	std::uint64_t revision = documents.links_revision();
-	const auto mix = [&revision](std::uint64_t value) { revision = (revision ^ value) * 0x100000001b3ull; };
-	mix(data.generation());
-	mix(static_cast<std::uint64_t>(documents.orphan_reason_of(id)));
-	if (const document* parent = documents.find(documents.link_parent(id))) {
-		mix(parent->id());
-		mix(std::hash<std::string>{}(parent->title()));
-	}
-	return revision;
+	return link_title_revision(m_context.documents(), id) ^ (data.generation() * 0x9e3779b97f4a7c15ull);
 }
 
 void edt::data_document_host::release_previews()

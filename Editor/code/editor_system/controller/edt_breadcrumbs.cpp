@@ -1,6 +1,7 @@
 #include "edt_breadcrumbs.h"
 #include <algorithm>
 #include <format>
+#include <functional>
 
 namespace
 {
@@ -49,6 +50,29 @@ namespace edt
 			break;
 		}
 		return open->title();
+	}
+
+	std::uint64_t link_title_revision(document_manager& documents, document_id id)
+	{
+		std::uint64_t revision = documents.links_revision();
+		const auto mix = [&revision](std::uint64_t value) { revision = (revision ^ value) * 0x100000001b3ull; };
+		const auto mix_title = [&mix](const document& open) {
+			mix(open.id());
+			mix(std::hash<std::string>{}(open.title()));
+		};
+		const document* open = documents.find(id);
+		if (!open) return revision;
+		mix_title(*open);
+		if (!documents.has_link(id)) return revision;
+		mix(static_cast<std::uint64_t>(documents.orphan_reason_of(id)));
+		const document_id parent_id = documents.link_parent(id);
+		if (const document* parent = documents.find(parent_id)) {
+			mix_title(*parent);
+			for (const document_id sibling : documents.descendants_of(parent_id)) {
+				if (const document* other = documents.find(sibling)) mix_title(*other);
+			}
+		}
+		return revision;
 	}
 
 	std::vector<breadcrumb> breadcrumbs_of(document_manager& documents, document_id link)

@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_document_manager.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,9 @@ namespace edt
 	// opened from: `Face - Level` for an instance (with its anchor when another link of that parent has the title too, as its
 	// crumb), `Face - orphan (parent closed)` for an orphan. A document that is no link, or an asset link, is its title.
 	std::string link_title(document_manager& documents, document_id id);
+	// Moves whenever link_title of `id` may read otherwise: the links (kind, parent, orphan reason), its title, the parent's
+	// title, and the titles of the other links of that parent (a sibling that takes its title adds the anchor). No string is made.
+	std::uint64_t link_title_revision(document_manager& documents, document_id id);
 
 	// Where a dragged crumb was let go.
 	enum class drop_kind { none, empty_space, breadcrumb_bar };
