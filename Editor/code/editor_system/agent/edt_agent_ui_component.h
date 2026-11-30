@@ -1,8 +1,10 @@
 #pragma once
+#include "../search/edt_search_offers.h"
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,6 +33,10 @@ namespace edt
 			cmd::command_registry& commands;
 			agent_component& agent;
 			bool headless = false;
+			// What agents' search.query found, for the "Suggested by the agent" rows (#1512); null: none. Must outlive the component.
+			search_offers* offers = nullptr;
+			// The person's click on Show: goes to the offered result. Empty: it was shown; else why not (gone, changed, could not).
+			std::function<std::string(const search_offers::offer&)> show_offer{};
 		};
 
 		explicit agent_ui_component(ports from);
@@ -60,6 +66,7 @@ namespace edt
 		std::unique_ptr<agent_policy_model> m_model;
 		std::shared_ptr<agents_panel> m_panel;
 		std::deque<recent_action> m_recent_actions;
+		std::string m_offer_message;
 		// The pending loosenings (as text) the person sent away with "Later"; empty = not dismissed. A different set shows the notice again.
 		std::string m_notice_dismissed_key;
 		std::chrono::steady_clock::time_point m_policy_refreshed{};
