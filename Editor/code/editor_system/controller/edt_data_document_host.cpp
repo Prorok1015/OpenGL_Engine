@@ -17,6 +17,7 @@
 #include <imgui_internal.h>
 #include <algorithm>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <string>
 
@@ -250,6 +251,19 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 		return m_instance_write_blocker ? m_instance_write_blocker(id) : std::nullopt;
 	});
 	panel->set_on_discard([this, id] { discard_orphan(id); });
+	data_document_panel::asset_actions actions;
+	if (m_asset_ports.save_to_asset) {
+		actions.save_to_asset = [this, id] { request_save_to_asset(id); };
+		actions.usages = [this, id] { return usages_for(id); };
+	}
+	if (m_asset_ports.save_as_new) actions.save_as_new = [this, id] { request_save_as_new(id); };
+	if (m_asset_ports.save_to_asset_blocker) {
+		actions.save_to_asset_blocker = [this, id] { return m_asset_ports.save_to_asset_blocker(id); };
+	}
+	if (m_asset_ports.save_as_new_blocker) {
+		actions.save_as_new_blocker = [this, id] { return m_asset_ports.save_as_new_blocker(id); };
+	}
+	panel->set_asset_actions(std::move(actions));
 	panel->set_orphan_note([this, id] { return orphan_note(m_context.documents().orphan_reason_of(id)); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
@@ -374,6 +388,140 @@ void edt::data_document_host::close_chain(document_id id)
 	});
 	// No question was asked (nothing unsaved, or nothing to close): nothing is pending.
 	if (!*asked) m_chain_questions.erase(id);
+}
+
+edt::toolbar_usages edt::data_document_host::usages_for(document_id id) const
+{
+	const std::optional<res::tag> asset = m_asset_ports.asset_of ? m_asset_ports.asset_of(id) : std::nullopt;
+	if (!asset || !m_usages) return {};
+	const std::optional<usage_answer> users = m_usages(*asset);
+	if (!users) return {};
+	if (!users->ready) return toolbar_usages{ usages_state::counting, 0, {} };
+	return toolbar_usages{ usages_state::ready, users->count, users->first_files };
+}
+
+void edt::data_document_host::request_save_to_asset(document_id id)
+{
+	if (!m_windows.contains(id) || !m_asset_ports.save_to_asset) return;
+	const std::optional<res::tag> asset = m_asset_ports.asset_of ? m_asset_ports.asset_of(id) : std::nullopt;
+	const std::optional<usage_answer> users = asset && m_usages ? m_usages(*asset) : std::nullopt;
+	// Nothing to count (no asset under the value, no database): the call says why or writes.
+	if (!users) {
+		run_save_to_asset(id);
+		return;
+	}
+	if (!users->ready) {
+		m_waiting_count.try_emplace(id, std::chrono::steady_clock::now());
+		return;
+	}
+	confirm_save_to_asset(id, *asset, *users, true);
+}
+
+void edt::data_document_host::tick()
+{
+	if (m_waiting_count.empty()) return;
+	const auto now = std::chrono::steady_clock::now();
+	for (auto it = m_waiting_count.begin(); it != m_waiting_count.end();) {
+		const document_id id = it->first;
+		const std::optional<res::tag> asset = m_asset_ports.asset_of ? m_asset_ports.asset_of(id) : std::nullopt;
+		const std::optional<usage_answer> users = asset && m_usages ? m_usages(*asset) : std::nullopt;
+		if (!m_windows.contains(id) || !users) {
+			it = m_waiting_count.erase(it);
+			continue;
+		}
+		const bool late = now - it->second >= k_usages_wait;
+		if (!users->ready && !late) {
+			++it;
+			continue;
+		}
+		it = m_waiting_count.erase(it);
+		confirm_save_to_asset(id, *asset, *users, users->ready);
+	}
+}
+
+void edt::data_document_host::confirm_save_to_asset(document_id id, const res::tag& asset, const usage_answer& users,
+	bool counted)
+{
+	std::optional<std::string> question;
+	if (!counted) {
+		question = std::format(
+			"Save the edit into '{}'? Its users could not be counted: it may change other files.\n\n{}",
+			asset.view(), k_save_to_asset_note);
+	} else {
+		question = save_to_asset_question(asset.view(), users.count, users.first_files);
+	}
+	if (!question) {
+		run_save_to_asset(id);
+		return;
+	}
+	m_context.dialogs().choose("Save to asset", std::move(*question), { "Save to asset", "Cancel" },
+		[this, id, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> answer) {
+			if (!alive.lock() || answer != std::size_t{ 0 }) return;
+			run_save_to_asset(id);
+		});
+}
+
+void edt::data_document_host::run_save_to_asset(document_id id)
+{
+	if (!m_windows.contains(id)) return;
+	const std::optional<std::string> refused = m_asset_ports.save_to_asset(id);
+	if (refused) {
+		show_error(id, *refused);
+		return;
+	}
+	if (const auto found = m_windows.find(id); found != m_windows.end()) found->second.panel->set_error({});
+}
+
+namespace
+{
+	// "<folder>/<name>_variant" of the value's first parent file, as the Save as path dialog takes it.
+	std::string new_material_path_of(const std::vector<res::tag>& parents)
+	{
+		std::string_view path = parents.empty() ? std::string_view{} : parents.front().view();
+		constexpr std::string_view scheme = "res://";
+		if (!path.starts_with(scheme)) return "material_variant";
+		path.remove_prefix(scheme.size());
+		const std::size_t slash = path.rfind('/');
+		const std::string_view folder = slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash);
+		std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+		for (const std::string_view suffix : { std::string_view{ ".mat.desc" }, std::string_view{ ".desc" } }) {
+			if (name.ends_with(suffix)) {
+				name.remove_suffix(suffix.size());
+				break;
+			}
+		}
+		std::string out{ folder };
+		if (!out.empty()) out += '/';
+		out += name.empty() ? std::string_view{ "material" } : name;
+		out += "_variant";
+		return out;
+	}
+}
+
+void edt::data_document_host::request_save_as_new(document_id id)
+{
+	const auto found = m_windows.find(id);
+	if (found == m_windows.end() || !m_asset_ports.save_as_new) return;
+	m_context.dialogs().save_as(new_material_path_of(found->second.data->parents()),
+		[this, id, alive = std::weak_ptr<int>(m_alive)](const std::string& answer) {
+			if (!alive.lock() || !m_windows.contains(id)) return;
+			std::string_view path = answer;
+			if (path.starts_with("res://")) path.remove_prefix(6);
+			const std::size_t slash = path.rfind('/');
+			const std::string folder{ slash == std::string_view::npos ? std::string_view{} : path.substr(0, slash) };
+			const std::string name{ slash == std::string_view::npos ? path : path.substr(slash + 1) };
+			// Asked before the call: the orphan's window is replaced by the new file's, an instance's stays.
+			const bool orphan = m_context.documents().link_kind_of(id) == link_kind::orphan;
+			res::tag created;
+			if (const std::optional<std::string> refused = m_asset_ports.save_as_new(id, folder, name, created)) {
+				show_error(id, *refused);
+				return;
+			}
+			if (const auto window = m_windows.find(id); window != m_windows.end()) window->second.panel->set_error({});
+			if (!orphan) return;
+			open(created, false);
+			discard_orphan(id);
+		});
 }
 
 void edt::data_document_host::show_error(document_id id, const std::string& text)

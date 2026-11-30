@@ -2,16 +2,20 @@
 #include "edt_data_document.h"
 #include "edt_desc_file_commands.h"
 #include "edt_window_host.h"
+#include "edt_asset_usages.h"
+#include "edt_document_toolbar_model.h"
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
 #include <snk/model_codec/res_tag.h>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <set>
+#include <map>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -87,6 +91,36 @@ namespace edt
 		{
 			m_instance_write_blocker = std::move(blocker);
 		}
+		// Save to asset and Save as new... of an `instance` or orphan link's window (#1403 PR 4, #1404): the
+		// asset_open_component calls of the same names; nullopt = done / may run, else the reason for the window.
+		// Without `save_to_asset` / `save_as_new` the button is not offered. For the windows opened after.
+		struct instance_asset_ports
+		{
+			std::function<std::optional<std::string>(document_id link)> save_to_asset;
+			using save_as_new_call = std::optional<std::string>(document_id link, const std::string& folder,
+				const std::string& name, res::tag& created);
+			std::function<save_as_new_call> save_as_new;
+			std::function<std::optional<std::string>(document_id link)> save_to_asset_blocker;
+			std::function<std::optional<std::string>(document_id link)> save_as_new_blocker;
+			std::function<std::optional<res::tag>(document_id link)> asset_of;
+		};
+		void set_instance_asset_ports(instance_asset_ports ports) { m_asset_ports = std::move(ports); }
+		// Who else uses an asset (asset_component::usages_of); null or nullopt (no project): Save to asset says no
+		// number and asks nothing.
+		void set_usages(std::function<std::optional<usage_answer>(const res::tag& asset)> usages)
+		{
+			m_usages = std::move(usages);
+		}
+		// The toolbar's Save to asset: waits for the count of the users without blocking the window (tick), asks
+		// first when the edit reaches more than one file, then writes; a refusal is said in the window.
+		void request_save_to_asset(document_id id);
+		// The toolbar's Save as new...: asks for the new file's path under res:// (the base's folder first), then makes
+		// it. An orphan's window is replaced by a window of the new file; an instance's window stays, on the new file.
+		void request_save_as_new(document_id id);
+		// Once a frame: a Save to asset whose users were still counted goes on once the count is there.
+		void tick();
+		// How long a Save to asset waits for a count that does not come before it asks without a number.
+		static constexpr std::chrono::seconds k_usages_wait{ 5 };
 		// A crumb was clicked: brings the window of the document to the front (the data window, or the level's / prefab's through `focus_other`).
 		void show_link(document_id id);
 		bool owns(document_id id) const { return m_windows.contains(id); }
@@ -161,6 +195,9 @@ namespace edt
 		// disk. `done(true)` after it was written, `done(false)` after Cancel or a refusal (empty `done`: nothing follows).
 		void ask_version(document_id id, bool over, std::function<void(bool saved)> done);
 		void show_error(document_id id, const std::string& text);
+		toolbar_usages usages_for(document_id id) const;
+		void confirm_save_to_asset(document_id id, const res::tag& asset, const usage_answer& users, bool counted);
+		void run_save_to_asset(document_id id);
 
 		// The root window that had the navigation focus at the last follow_focus (ImGuiID; 0: none).
 		unsigned int m_focused_window = 0;
@@ -182,6 +219,10 @@ namespace edt
 		std::set<document_id> m_save_questions;
 		// The orphans whose Discard was pressed: their window's close asks nothing about their own edits.
 		std::set<document_id> m_discarding;
+		instance_asset_ports m_asset_ports;
+		std::function<std::optional<usage_answer>(const res::tag&)> m_usages;
+		// The Save to asset presses that wait for their count, with when they were pressed.
+		std::map<document_id, std::chrono::steady_clock::time_point> m_waiting_count;
 		std::shared_ptr<int> m_alive = std::make_shared<int>(0);
 		connection m_closed;
 	};

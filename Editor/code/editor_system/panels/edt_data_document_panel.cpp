@@ -40,7 +40,19 @@ void edt::data_document_panel::on_hidden()
 	}
 }
 
-edt::toolbar_state edt::data_document_panel::toolbar() const
+const std::optional<std::string>& edt::data_document_panel::reason_of(
+	const std::function<std::optional<std::string>()>& source, cached_reason& cache, bool fresh)
+{
+	const auto now = std::chrono::steady_clock::now();
+	if (fresh || !cache.valid || now - cache.at >= k_reason_period) {
+		cache.value = source ? source() : std::nullopt;
+		cache.at = now;
+		cache.valid = true;
+	}
+	return cache.value;
+}
+
+edt::toolbar_state edt::data_document_panel::toolbar(bool fresh) const
 {
 	std::optional<std::string> blocker = m_write_blocker ? m_write_blocker() : std::nullopt;
 	std::optional<std::string> locked;
@@ -50,9 +62,15 @@ edt::toolbar_state edt::data_document_panel::toolbar() const
 	if (inputs.context == toolbar_context::instance && m_parent_write_blocker) {
 		inputs.parent_write_blocker = m_parent_write_blocker();
 	}
-	// Save to asset and Save as new... come with #1403 PR 4: nothing runs them yet.
-	inputs.offers_save_to_asset = false;
-	inputs.offers_save_as_new = false;
+	inputs.offers_save_to_asset = static_cast<bool>(m_asset_actions.save_to_asset);
+	inputs.offers_save_as_new = static_cast<bool>(m_asset_actions.save_as_new);
+	if (inputs.context == toolbar_context::instance && inputs.offers_save_to_asset) {
+		inputs.asset_write_blocker = reason_of(m_asset_actions.save_to_asset_blocker, m_to_asset_reason, fresh);
+		if (m_asset_actions.usages) inputs.usages = m_asset_actions.usages();
+	}
+	if (inputs.context != toolbar_context::asset && inputs.offers_save_as_new) {
+		inputs.new_file_blocker = reason_of(m_asset_actions.save_as_new_blocker, m_as_new_reason, fresh);
+	}
 	return toolbar_state_of(inputs);
 }
 
@@ -67,7 +85,7 @@ void edt::data_document_panel::press(toolbar_button_id id)
 	m_document.commit_pending();
 	// Only a button the toolbar shows and has on: a press queued before it went off (Play started, the link became
 	// an orphan) does nothing but say why.
-	const toolbar_state state = toolbar();
+	const toolbar_state state = toolbar(true);
 	const toolbar_button* button = find_button(state, id);
 	if (!button || !button->enabled) {
 		if (button) m_error = button->hint;
@@ -76,6 +94,14 @@ void edt::data_document_panel::press(toolbar_button_id id)
 	// The buttons are the link's own: an orphan has no Save nor Revert, an instance no Save of a file.
 	if (id == toolbar_button_id::discard) {
 		if (m_on_discard) m_on_discard();
+		return;
+	}
+	if (id == toolbar_button_id::save_to_asset) {
+		m_asset_actions.save_to_asset();
+		return;
+	}
+	if (id == toolbar_button_id::save_as_new) {
+		m_asset_actions.save_as_new();
 		return;
 	}
 	if (id == toolbar_button_id::save || id == toolbar_button_id::save_to_instance) {
