@@ -5,6 +5,7 @@
 #include "edt_instance_material.h"
 #include "edt_instance_material_save.h"
 #include "edt_override_edit.h"
+#include "edt_prefab_close.h"
 #include "edt_prefab_document.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_document_manager.h>
@@ -301,6 +302,61 @@ BOOST_AUTO_TEST_CASE(ARevertOfThePrefab_MakesTheWindowStale_AReloadReadsItAgain_
 	const edt::save_result saved = data->save();
 	BOOST_TEST(saved.saved, saved.error);
 	BOOST_REQUIRE(records() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ACleanPrefabWithADirtyMaterialWindow_AsksBeforeClosing_AndSaveWritesTheWindowBeforeTheApply)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	const edt::document_id link = documents.open_instance(window(open_value()), level.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& data = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(!document->is_dirty());
+	BOOST_TEST(!edt::close_asks(document->is_dirty(), edt::dirty_windows_under(documents, level.id())), "a clean window under a clean document: no question");
+
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	const std::vector<edt::document_id> dirty = edt::dirty_windows_under(documents, level.id());
+	BOOST_REQUIRE(dirty.size() == 1u);
+	BOOST_TEST(dirty[0] == link);
+	BOOST_TEST(edt::close_asks(document->is_dirty(), dirty));
+
+	bool prefab_was_dirty_at_apply = false;
+	int applies = 0;
+	const edt::save_result saved = edt::save_windows_then_apply(documents, level.id(), [this] { return document->is_dirty(); }, [&] {
+		++applies;
+		prefab_was_dirty_at_apply = document->is_dirty();
+		return document->save();
+	});
+
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_TEST(!data.is_dirty());
+	BOOST_TEST(applies == 1);
+	BOOST_TEST(prefab_was_dirty_at_apply, "the window was written into the working copy before the apply");
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialWindowThatCannotBeSaved_StopsTheApply_AndNamesTheWindow)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	const edt::document_id link = documents.open_instance(window(open_value()), level.id(), edt::instance_material_anchor(site()));
+	auto& data = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	document->set_lock_source([] { return true; });
+	int applies = 0;
+
+	const edt::save_result saved = edt::save_windows_then_apply(documents, level.id(), [this] { return document->is_dirty(); }, [&] {
+		++applies;
+		return document->save();
+	});
+
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(applies == 0);
+	BOOST_TEST(saved.error.find("was not saved") != std::string::npos, saved.error);
+	document->set_lock_source([] { return false; });
+	documents.shutdown();
 }
 
 BOOST_AUTO_TEST_SUITE_END()
