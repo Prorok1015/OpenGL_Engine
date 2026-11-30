@@ -190,14 +190,44 @@ BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesTextThatIsNoAnchor)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(AParentThatIsAnotherFile_IsAMismatch_AnEmbeddedMaterialAndTheSameFileAreNot)
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesAnAnchorThatIsNotWrittenAsTheWriterWritesIt)
 {
-	const res::tag face = res::tag::make("res://materials/face.mat.desc");
-	BOOST_TEST(!edt::instance_parent_mismatch(boost::json::object{ { "__parent", "res://materials/face.mat.desc" } }, face).has_value());
-	BOOST_TEST(!edt::instance_parent_mismatch(boost::json::object{ { "__type", "material_desc" } }, face).has_value());
-	const auto other = edt::instance_parent_mismatch(boost::json::object{ { "__parent", "res://materials/skin.mat.desc" } }, face);
+	for (const char* text : { "world:w0/node:C5/mesh/material", "world:w0/node:0c5/mesh/material", "world:/node:c5/mesh/material", "world:w0/node:c5.01/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+	BOOST_TEST(edt::parse_instance_material_anchor("world:w0/node:c5/mesh/material").has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ASourceWithAScheme_IsTheSameTagAsOneBelowRes)
+{
+	BOOST_TEST((edt::tag_of_text("res://materials/face.mat.desc") == edt::tag_of_text("materials/face.mat.desc")));
+	BOOST_TEST(edt::tag_of_text("engine://m.mat.desc").protocol() == "engine");
+}
+
+BOOST_AUTO_TEST_CASE(TheParentOfTheOpenedValue_MustBeTheSource_AnEmbeddedMaterialTakesAny)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	const std::string parent(opened.value.value.at("__parent").as_string());
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text(parent)).has_value());
+	const std::string relative = parent.starts_with("res://") ? parent.substr(6) : parent;
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("res://" + relative)).has_value());
+	const auto other = edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("materials/other.mat.desc"));
 	BOOST_REQUIRE(other.has_value());
-	BOOST_TEST(other->contains("skin.mat.desc"));
+	BOOST_TEST(other->contains("not the `source` given"));
+
+	json::object embedded = opened.value.value;
+	embedded.erase("__parent");
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+	embedded["__parent"] = "";
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(AParentThatIsNoString_IsAMismatch)
+{
+	for (const json::value& parent : { json::value(5), json::value(nullptr), json::value(json::object{}) }) {
+		BOOST_TEST(edt::instance_parent_mismatch(json::object{ { "__parent", parent } }, edt::tag_of_text("a.mat.desc")).has_value());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)

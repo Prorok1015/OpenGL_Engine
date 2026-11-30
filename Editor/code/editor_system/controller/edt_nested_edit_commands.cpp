@@ -1,6 +1,7 @@
 #include "edt_nested_edit_commands.h"
 #include "edt_agent_job_result.h"
 #include "edt_asset_kind_names.h"
+#include "edt_instance_material.h"
 #include <snk/editor/edt_document.h>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
@@ -124,7 +125,7 @@ namespace {
 			return out;
 		}
 		const std::string_view text = view_of(source->as_string());
-		const res::tag tag = text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
+		const res::tag tag = edt::tag_of_text(text);
 		if (tag.protocol() != res::tag::default_protocol() || !stays_below_res(tag)) {
 			out.error = "`source` is a res:// path of a file below res://";
 			return out;
@@ -269,7 +270,7 @@ void edt::register_nested_edit_commands(cmd::command_registry& commands, nested_
 	open.id = "editor.open";
 	open.summary = "Open a file of the project as a document without making it the active one, or as an "
 		"\"instance\" link of an open document. Changes only which documents are open: nothing is written to disk. "
-		"A data file (a .desc such as a material or a texture desc) may show its window without focus; a prefab, "
+		"With a `context` of kind \"instance\" the link of that place is returned as it is when it is open (`source` is not compared with it again). A data file (a .desc such as a material or a texture desc) may show its window without focus; a prefab, "
 		"mesh or shader source opens with no window, as a tab the person can switch to. A prefab loads first: the "
 		"answer is {loading: true} until editor.open of the same source answers with the document. A picture, a "
 		"texture of a lower layer and a module's kind are not_openable";

@@ -262,6 +262,7 @@ namespace {
 
 std::optional<edt::instance_material_site> edt::parse_instance_material_anchor(std::string_view anchor)
 {
+	const std::string_view original = anchor;
 	std::vector<std::string_view> parts;
 	while (true) {
 		const std::size_t slash = anchor.find('/');
@@ -282,6 +283,9 @@ std::optional<edt::instance_material_site> edt::parse_instance_material_anchor(s
 	if (!world || !component || !instance || component->empty()) {
 		return std::nullopt;
 	}
+	if (world->empty()) {
+		return std::nullopt;
+	}
 	site.world = *world;
 	site.component = *component;
 	site.instance = *instance;
@@ -292,14 +296,28 @@ std::optional<edt::instance_material_site> edt::parse_instance_material_anchor(s
 		}
 		site.target = *target;
 	}
+	if (instance_material_anchor(site) != original) {
+		return std::nullopt;
+	}
 	return site;
+}
+
+res::tag edt::tag_of_text(std::string_view text)
+{
+	return text.find("://") == std::string_view::npos ? res::tag::make(text) : res::tag{ std::string(text) };
 }
 
 std::optional<std::string> edt::instance_parent_mismatch(const boost::json::object& value, const res::tag& expected)
 {
 	const boost::json::value* parent = value.if_contains("__parent");
-	const boost::json::string* text = parent ? parent->if_string() : nullptr;
-	if (!text || res::tag::make(std::string(*text)) == expected) {
+	if (!parent) {
+		return std::nullopt;
+	}
+	const boost::json::string* text = parent->if_string();
+	if (!text) {
+		return std::string{ "the material of that place has a `__parent` that is no path" };
+	}
+	if (text->empty() || tag_of_text(std::string_view(*text)) == expected) {
 		return std::nullopt;
 	}
 	return std::format("the material of that place is '{}', not the `source` given", std::string_view(*text));
