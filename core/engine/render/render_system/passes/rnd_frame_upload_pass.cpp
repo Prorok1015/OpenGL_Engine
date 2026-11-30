@@ -5,6 +5,21 @@
 #include <snk/common/mem_allocator.h>
 #include "rnd_gpu_profiler.h"
 
+namespace {
+rnd::object_data object_of(const rnd::render_packet_t &packet, const rnd::draw_call_t &dc) {
+  rnd::object_data object;
+  object.world = dc.transform;
+  object.bone_offset = packet.bone_base + dc.bone_offset;
+  if (const rnd::object_params *params = packet.params_of(dc)) {
+    object.param_mask = params->mask;
+    for (std::uint32_t i = 0; i < rnd::object_param::count; ++i) {
+      object.params[i] = params->values[i];
+    }
+  }
+  return object;
+}
+} // namespace
+
 namespace rnd {
 void frame_upload_pass::execute(render_context &context,
                                 driver::driver_interface & /*drv*/) {
@@ -34,10 +49,10 @@ void frame_upload_pass::execute(render_context &context,
                  packet.bones.matrices.end());
 
     for (const auto &dc : packet.opaque_draws) {
-      objects.push_back({dc.transform, packet.bone_base + dc.bone_offset, {}});
+      objects.push_back(object_of(packet, dc));
     }
     for (const auto &dc : packet.transparent_draws) {
-      objects.push_back({dc.transform, packet.bone_base + dc.bone_offset, {}});
+      objects.push_back(object_of(packet, dc));
     }
   }
 

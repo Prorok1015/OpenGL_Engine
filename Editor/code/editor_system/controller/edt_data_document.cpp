@@ -440,6 +440,7 @@ edt::open_result edt::data_document::open_embedded(embedded_value from)
 	}
 	m_embedded = embedded_state{};
 	m_embedded->sink = std::move(from.sink);
+	m_embedded->reread = std::move(from.reread);
 	m_embedded->origin = origin;
 	m_embedded->owner_value = owner_value;
 	apply(res::tag{}, std::move(state));
@@ -546,7 +547,18 @@ edt::open_result edt::data_document::reload()
 		return open_result::failure("the document is not open");
 	}
 	if (m_embedded) {
-		return open_result::failure("the value belongs to the document that holds it: nothing to read again");
+		if (!m_embedded->reread) {
+			return open_result::failure("the value belongs to the document that holds it: nothing to read again");
+		}
+		std::string why;
+		std::optional<json::object> held = m_embedded->reread(why);
+		if (!held) {
+			return open_result::failure(why.empty() ? std::format("'{}' is no longer in the document that holds it", m_title) : why);
+		}
+		embedded_value again{ std::move(*held), m_title, std::move(m_embedded->sink), std::move(m_embedded->reread) };
+		const open_result reopened = open_embedded(std::move(again));
+		if (reopened.opened) announce();
+		return reopened;
 	}
 	loaded state;
 	if (open_result result = load(m_source, state); !result.opened) {

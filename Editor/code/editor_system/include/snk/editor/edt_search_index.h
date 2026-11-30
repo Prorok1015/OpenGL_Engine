@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -78,6 +79,10 @@ namespace edt
 		// from inside its own callbacks: the call is refused (logged; add_source gives an inactive registration, query nothing); a registration
 		// dropped there takes effect when the query ends, and the source gives no results to the query it was dropped in.
 		std::vector<search_hit> query(std::string_view text, std::size_t limit = k_default_limit);
+
+		// The result of `source` with this id as the source gives it now (its revision checked first), or nothing: it is gone, the source is off
+		// or removed. For the ones that kept a result by (source, id) and go to it later. Refused from inside a source like query.
+		std::optional<search_hit> find(std::string_view source, std::string_view id);
 
 		// The text as the index compares it (see query). Bytes that are not UTF-8 are kept as single characters. Exposed for tests.
 		static std::string fold(std::string_view text);
