@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <snk/model_codec/res_tag.h>
+#include <snk/resource/res_diagnostics.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,4 +54,8 @@ namespace edt
 	// window cannot read; nullopt when it can. Whether the record is still the one the window read is the sink's own refusal at save time. The
 	// level file having changed on disk is not one: the save writes the level's working copy, the file is the level's own save to ask about.
 	std::optional<std::string> instance_write_blocker(const scene_document& scene, const data_document& window);
+
+	// The Problems row (source `desc`) of an `instance` window: one error naming its `__parent` when the window cannot read it, none when it
+	// can; `level` is the file the row leads to (the record lives in the level). Dropping the scope is the publisher's answer to no rows.
+	std::vector<res::diagnostic> instance_chain_rows(const data_document& window, const res::tag& level);
 }

@@ -3,6 +3,7 @@
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
+#include <snk/resource/res_diagnostics.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -227,14 +228,10 @@ edt::instance_material_value edt::instance_material_of(scene_document& scene, ed
 		if (!descs) {
 			return save_result::failure("no game layer");
 		}
-		// The level's save writes the references of its records over the level file as it is on disk (a path that file wrote with a guid keeps it
-		// where the asset index gives none). The record is written in that form now, so that a save and a load of the level read it back as it is.
+		// Written as the level's save writes it (level_controller::level_file_json: `write_references` over the typed values of the file, no file
+		// read): a save and a load of the level read the record back as it is. No I/O here.
 		boost::json::value stored(canonical);
-		if (scene.level_tag.is_valid()) {
-			descs->write_references_over(stored, scene.level_tag);
-		} else {
-			descs->write_references(stored);
-		}
+		descs->write_references(stored);
 		if (const std::size_t limit = distinct_limit ? distinct_limit() : 0; limit != 0) {
 			std::map<std::string, std::size_t> counts = materials_of(scene);
 			if (const std::optional<boost::json::value> old = record_of(*node, site); old && old->is_object()) {
@@ -266,4 +263,14 @@ std::optional<std::string> edt::instance_write_blocker(const scene_document& sce
 		return std::format("'{}': {}", window.title(), window.chain_problem());
 	}
 	return std::nullopt;
+}
+
+std::vector<res::diagnostic> edt::instance_chain_rows(const data_document& window, const res::tag& level)
+{
+	std::vector<res::diagnostic> rows;
+	if (!window.chain_problem().empty()) {
+		rows.push_back({ res::diagnostic_severity::error, "reference", std::string(level.view()), {},
+			std::format("{}: {}", window.title(), window.chain_problem()) });
+	}
+	return rows;
 }

@@ -95,9 +95,10 @@ namespace edt
 		// record is focused (`site.world` empty: the active world). Nullopt with `why` when the node is no instance, the mesh node or its material is not there, or the level is not open.
 		std::optional<document_id> open_instance_material(instance_material_site site, bool quiet, std::string& why);
 		// The window of an `instance` link of the level, brought back to the record's value in the level (its edits are lost; a clean one is read
-		// again as well): `link` that is no such window does nothing. `instance_write_blocker`: why its save cannot write now (Play, a `__parent` it
+		// again as well; the level's history is not touched). `instance_write_blocker`: why its save cannot write now (Play, a `__parent` it
 		// cannot read), nullopt when it can, "not a link of an instance value" for any other document.
-		void revert_instance(document_id link);
+		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
+		std::optional<std::string> revert_instance(document_id link);
 		std::optional<std::string> instance_write_blocker(document_id link) const;
 		// True while an open() asked quietly (a link, an agent, a recovery) is running: what a kind's open callback may read.
 		bool open_is_quiet() const { return m_open_quiet; }
