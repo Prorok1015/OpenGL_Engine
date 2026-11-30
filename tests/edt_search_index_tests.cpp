@@ -448,6 +448,7 @@ BOOST_AUTO_TEST_CASE(ACommandThatNeedsArguments_IsFoundButNotOfferedToRun)
 	auto plain = actions.add(action_of("t.plain", "Plain Action", "Edit"));
 	edt::action_desc with_args = action_of("t.args", "Action With Args", "Edit");
 	with_args.args_schema = boost::json::parse(R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})");
+	with_args.activate = [] {};
 	auto needs = actions.add(std::move(with_args));
 
 	const auto plain_hits = index.query("plain action");
