@@ -3,6 +3,7 @@
 #include <entt/entity/fwd.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -30,7 +31,6 @@ namespace edt
 	class agent_camera
 	{
 	public:
-		static constexpr std::string_view RT_TAG = "memory://__agent_camera_rt";
 		static constexpr double k_warm_seconds = 5.0;
 		static constexpr double k_activity_seconds = 4.0;
 		static constexpr glm::ivec2 k_capture_size{ 960, 540 };
@@ -48,15 +48,20 @@ namespace edt
 		void note_activity(std::string text, double now);
 		std::string activity(double now) const;
 
-		// Once a frame, on the registry the viewport shows: makes the entity when it is needed and missing (a rebuilt world has none), puts the
-		// pose on it and sizes its viewport (empty while it does not render). Without a registry, nothing.
-		void tick(entt::registry* reg, double now);
+		// Once a frame. `shown` is the registry the viewport shows: it gets the entity when it is needed and missing (a rebuilt world has
+		// none), the pose and a viewport (empty while the camera does not render). `all` are the registries of every world: the camera in
+		// any other one (the world was left, Play started) gets an empty viewport, so only one agent camera renders. Null `shown`: nothing is made.
+		void tick(entt::registry* shown, std::span<entt::registry* const> all, double now);
+		// True once after the camera fell asleep: its render targets can be given back (they are made again when it wakes).
+		bool take_slept();
 		// Seconds on a clock that only moves forward: what `now` is in production.
 		static double now_seconds();
 		// The camera entity of `reg`, or null.
 		static entt::entity find(entt::registry& reg);
 		// A rendered frame of the pose since it last changed: a capture is not of an older pose.
-		bool pose_rendered() const { return m_rendered_serial == m_serial; }
+		bool pose_rendered() const { return m_rendered_serial == m_serial && m_rendered_size == m_last_size && m_last_size.x > 0; }
+		// The names of the textures it renders into.
+		static constexpr std::string_view k_target_names[] = { "__agent_camera_rt", "__agent_depth_rt", "__agent_tp_accum_rt", "__agent_tp_reveal_rt" };
 
 	private:
 		agent_camera_pose m_pose;
@@ -65,6 +70,10 @@ namespace edt
 		std::uint64_t m_rendered_serial = 0;
 		double m_awake_until = -1.0;
 		glm::ivec2 m_view_pixels{ 0 };
+		glm::ivec2 m_last_size{ 0 };
+		glm::ivec2 m_rendered_size{ 0 };
+		bool m_was_rendering = false;
+		bool m_slept = false;
 		std::string m_activity;
 		double m_activity_until = -1.0;
 	};

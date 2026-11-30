@@ -8,13 +8,20 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/scn_model.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <vector>
 
 // The agent's camera (#1513): rendered on demand, its pose is editor state, the person's camera is never touched.
 
 namespace {
+
+void run(edt::agent_camera& camera, entt::registry* shown, double now, std::vector<entt::registry*> all = {})
+{
+	camera.tick(shown, all, now);
+}
 
 glm::ivec2 viewport_of(entt::registry& reg)
 {
@@ -30,12 +37,12 @@ BOOST_AUTO_TEST_CASE(NoEntityIsMade_UntilTheCameraIsNeeded)
 {
 	entt::registry reg;
 	edt::agent_camera camera;
-	camera.tick(&reg, 100.0);
+	run(camera, &reg, 100.0);
 	BOOST_TEST(edt::agent_camera::find(reg) == entt::null);
-	camera.tick(nullptr, 100.0);
+	run(camera, nullptr, 100.0);
 
 	camera.wake(100.0);
-	camera.tick(&reg, 100.0);
+	run(camera, &reg, 100.0);
 	BOOST_TEST(edt::agent_camera::find(reg) != entt::null);
 }
 
@@ -44,18 +51,18 @@ BOOST_AUTO_TEST_CASE(TheCameraRendersOnlyWhileWarmOrShown_ThenItsViewportIsEmpty
 	entt::registry reg;
 	edt::agent_camera camera;
 	camera.wake(100.0);
-	camera.tick(&reg, 100.0);
+	run(camera, &reg, 100.0);
 	BOOST_TEST((viewport_of(reg) == edt::agent_camera::k_capture_size));
-	camera.tick(&reg, 100.0 + edt::agent_camera::k_warm_seconds - 0.1);
+	run(camera, &reg, 100.0 + edt::agent_camera::k_warm_seconds - 0.1);
 	BOOST_TEST((viewport_of(reg) == edt::agent_camera::k_capture_size));
 
-	camera.tick(&reg, 100.0 + edt::agent_camera::k_warm_seconds + 0.1);
+	run(camera, &reg, 100.0 + edt::agent_camera::k_warm_seconds + 0.1);
 	BOOST_TEST((viewport_of(reg) == glm::ivec2{ 0 }));
 
 	camera.request_view({ 400, 300 });
-	camera.tick(&reg, 200.0);
+	run(camera, &reg, 200.0);
 	BOOST_TEST((viewport_of(reg) == glm::ivec2{ 400, 300 }));
-	camera.tick(&reg, 200.0);
+	run(camera, &reg, 200.0);
 	BOOST_TEST((viewport_of(reg) == glm::ivec2{ 0 }));
 }
 
@@ -69,7 +76,7 @@ BOOST_AUTO_TEST_CASE(ThePoseIsOnTheEntity_AndAFollowingPoseReplacesIt)
 	pose.pitch = -0.3f;
 	pose.distance = 9.f;
 	camera.set_pose(pose, 10.0);
-	camera.tick(&reg, 10.0);
+	run(camera, &reg, 10.0);
 	const entt::entity cam = edt::agent_camera::find(reg);
 	BOOST_TEST_REQUIRE(cam != entt::null);
 	BOOST_TEST((reg.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(pose)));
@@ -85,7 +92,7 @@ BOOST_AUTO_TEST_CASE(ThePoseIsOnTheEntity_AndAFollowingPoseReplacesIt)
 
 	pose.yaw = 1.2f;
 	camera.set_pose(pose, 11.0);
-	camera.tick(&reg, 11.0);
+	run(camera, &reg, 11.0);
 	BOOST_TEST((reg.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(pose)));
 }
 
@@ -97,14 +104,85 @@ BOOST_AUTO_TEST_CASE(ARebuiltWorld_GetsTheCameraBackWithTheSamePose)
 	camera.set_pose(pose, 10.0);
 	{
 		entt::registry first;
-		camera.tick(&first, 10.0);
+		run(camera, &first, 10.0);
 		BOOST_TEST(edt::agent_camera::find(first) != entt::null);
 	}
 	entt::registry second;
-	camera.tick(&second, 10.5);
+	run(camera, &second, 10.5);
 	const entt::entity cam = edt::agent_camera::find(second);
 	BOOST_TEST_REQUIRE(cam != entt::null);
 	BOOST_TEST((second.get<scn::world_transform>(cam).world == edt::agent_camera_matrix(pose)));
+}
+
+BOOST_AUTO_TEST_CASE(OnlyTheShownWorldsCameraRenders_AfterAWorldSwitchOrPlay)
+{
+	entt::registry edit_world, play_world;
+	edt::agent_camera camera;
+	camera.wake(10.0);
+	run(camera, &edit_world, 10.0, { &edit_world, &play_world });
+	BOOST_TEST((viewport_of(edit_world) == edt::agent_camera::k_capture_size));
+
+	// Play starts: the viewport shows the play registry from now on.
+	run(camera, &play_world, 10.1, { &edit_world, &play_world });
+	BOOST_TEST((viewport_of(play_world) == edt::agent_camera::k_capture_size));
+	BOOST_TEST((viewport_of(edit_world) == glm::ivec2{ 0 }));
+
+	// Stop: back to the edit registry.
+	run(camera, &edit_world, 10.2, { &edit_world, &play_world });
+	BOOST_TEST((viewport_of(edit_world) == edt::agent_camera::k_capture_size));
+	BOOST_TEST((viewport_of(play_world) == glm::ivec2{ 0 }));
+}
+
+BOOST_AUTO_TEST_CASE(ACaptureAfterSleep_WaitsForAFrameRenderedAfterWaking)
+{
+	entt::registry reg;
+	edt::agent_camera camera;
+	camera.set_pose({}, 10.0);
+	run(camera, &reg, 10.0);
+	run(camera, &reg, 10.02);
+	BOOST_TEST(camera.pose_rendered());
+
+	run(camera, &reg, 10.0 + edt::agent_camera::k_warm_seconds + 1.0);
+	BOOST_TEST(camera.take_slept());
+	BOOST_TEST(!camera.take_slept());
+	BOOST_TEST(!camera.pose_rendered());
+
+	camera.wake(30.0);
+	BOOST_TEST(!camera.pose_rendered());
+	run(camera, &reg, 30.0);
+	BOOST_TEST(!camera.pose_rendered());
+	run(camera, &reg, 30.02);
+	BOOST_TEST(camera.pose_rendered());
+}
+
+BOOST_AUTO_TEST_CASE(AResizedViewport_IsNotACapturableFrameUntilItRenderedAtTheNewSize)
+{
+	entt::registry reg;
+	edt::agent_camera camera;
+	camera.set_pose({}, 10.0);
+	camera.request_view({ 800, 600 });
+	run(camera, &reg, 10.0);
+	camera.request_view({ 800, 600 });
+	run(camera, &reg, 10.02);
+	BOOST_TEST(camera.pose_rendered());
+
+	// The viewport stops showing it: the size falls back to the capture size, and the last frame was of the other size.
+	run(camera, &reg, 10.04);
+	BOOST_TEST((viewport_of(reg) == edt::agent_camera::k_capture_size));
+	BOOST_TEST(!camera.pose_rendered());
+	run(camera, &reg, 10.06);
+	BOOST_TEST(camera.pose_rendered());
+}
+
+BOOST_AUTO_TEST_CASE(TheCameraIsNoNode_SoNoHierarchySearchOrSelectionSeesIt)
+{
+	entt::registry reg;
+	edt::agent_camera camera;
+	camera.wake(1.0);
+	run(camera, &reg, 1.0);
+	const entt::entity cam = edt::agent_camera::find(reg);
+	BOOST_TEST_REQUIRE(cam != entt::null);
+	BOOST_TEST(!reg.all_of<scn::node_id_component>(cam));
 }
 
 BOOST_AUTO_TEST_CASE(ACaptureNeedsAFrameRenderedWithThePose)
@@ -113,9 +191,9 @@ BOOST_AUTO_TEST_CASE(ACaptureNeedsAFrameRenderedWithThePose)
 	edt::agent_camera camera;
 	camera.set_pose({}, 10.0);
 	BOOST_TEST(!camera.pose_rendered());
-	camera.tick(&reg, 10.0);
+	run(camera, &reg, 10.0);
 	BOOST_TEST(!camera.pose_rendered());
-	camera.tick(&reg, 10.02);
+	run(camera, &reg, 10.02);
 	BOOST_TEST(camera.pose_rendered());
 	edt::agent_camera_pose moved;
 	moved.yaw = 2.f;
@@ -140,7 +218,7 @@ BOOST_AUTO_TEST_CASE(TheAgentsCamera_NeverTouchesThePersonsCamera_OrTheSceneDocu
 	pose.target = { 10.f, 0.f, 0.f };
 	camera.set_pose(pose, 1.0);
 	camera.request_view({ 200, 100 });
-	camera.tick(&reg, 1.0);
+	run(camera, &reg, 1.0);
 	camera.note_activity("aim", 1.0);
 
 	edt::editor_camera_state after;
@@ -173,7 +251,7 @@ BOOST_FIXTURE_TEST_CASE(TheCameraIsEditorOnly_ALevelSnapshotNeverWritesIt, test_
 	entt::registry& reg = source.state();
 	edt::agent_camera camera;
 	camera.wake(1.0);
-	camera.tick(&reg, 1.0);
+	run(camera, &reg, 1.0);
 	BOOST_TEST_REQUIRE(edt::agent_camera::find(reg) != entt::null);
 
 	scn::snapshot_report report;

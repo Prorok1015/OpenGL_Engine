@@ -321,7 +321,7 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 					return rnd::driver::texture_handle{};
 				}
 				if (!m_ports.agent->pose_rendered()) return rnd::driver::texture_handle{};
-				return m_ports.rnd.get_render_targets().current(res::tag(res::tag::memory, "__agent_camera_rt"));
+				return m_ports.rnd.get_render_targets().current(res::tag(res::tag::memory, agent_camera::k_target_names[0]));
 			}));
 		}
 		out.push_back(capture.add_target("game", [this] {

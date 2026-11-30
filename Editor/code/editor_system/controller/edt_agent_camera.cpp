@@ -11,6 +11,7 @@
 #include <glm/gtx/quaternion.hpp>
 
 #include <chrono>
+#include <span>
 #include <utility>
 
 glm::mat4 edt::agent_camera_matrix(const agent_camera_pose& pose)
@@ -28,6 +29,8 @@ void edt::agent_camera::set_pose(const agent_camera_pose& pose, double now)
 
 void edt::agent_camera::wake(double now)
 {
+	// What it rendered before it slept is an older picture of the scene: a capture waits for a frame rendered after this.
+	if (!renders(now)) m_rendered_serial = 0;
 	m_awake_until = now + k_warm_seconds;
 }
 
@@ -63,42 +66,66 @@ entt::entity edt::agent_camera::find(entt::registry& reg)
 	return entt::null;
 }
 
-void edt::agent_camera::tick(entt::registry* reg, double now)
+bool edt::agent_camera::take_slept()
+{
+	return std::exchange(m_slept, false);
+}
+
+void edt::agent_camera::tick(entt::registry* shown_reg, std::span<entt::registry* const> all, double now)
 {
 	const glm::ivec2 shown = m_view_pixels;
 	m_view_pixels = glm::ivec2{ 0 };
-	if (!reg) return;
 	const bool wanted = shown.x > 0 || now < m_awake_until;
-	entt::entity cam = find(*reg);
+	if (m_was_rendering && !wanted) {
+		m_slept = true;
+		m_rendered_serial = 0;
+	}
+	m_was_rendering = wanted;
+
+	for (entt::registry* other : all) {
+		if (other == nullptr || other == shown_reg) continue;
+		if (const entt::entity cam = find(*other); cam != entt::null) {
+			other->get<scn::camera_component>(cam).m_viewport.size = glm::ivec2{ 0 };
+		}
+	}
+	if (!shown_reg) return;
+	entt::registry& reg = *shown_reg;
+	entt::entity cam = find(reg);
 	if (cam == entt::null) {
 		if (!wanted) return;
-		cam = reg->create();
-		reg->emplace<agent_camera_tag>(cam);
+		cam = reg.create();
+		reg.emplace<agent_camera_tag>(cam);
 		scn::camera_component component;
 		component.near_distance = m_pose.near_distance;
 		component.far_distance = m_pose.far_distance;
-		component.color_targets.push_back(res::tag{ RT_TAG });
-		component.depth_target = res::tag(res::tag::memory, "__agent_depth_rt");
-		component.tp_accum_target = res::tag(res::tag::memory, "__agent_tp_accum_rt");
-		component.tp_reveal_target = res::tag(res::tag::memory, "__agent_tp_reveal_rt");
+		component.color_targets.push_back(res::tag(res::tag::memory, k_target_names[0]));
+		component.depth_target = res::tag(res::tag::memory, k_target_names[1]);
+		component.tp_accum_target = res::tag(res::tag::memory, k_target_names[2]);
+		component.tp_reveal_target = res::tag(res::tag::memory, k_target_names[3]);
 		component.m_viewport.size = glm::ivec2{ 0 };
-		reg->emplace<scn::camera_component>(cam, component);
-		reg->emplace<scn::name_component>(cam, "Agent Camera");
-		reg->emplace<scn::depth_level>(cam);
+		reg.emplace<scn::camera_component>(cam, component);
+		reg.emplace<scn::name_component>(cam, "Agent Camera");
+		reg.emplace<scn::depth_level>(cam);
 		m_applied_serial = 0;
+		m_rendered_serial = 0;
+		m_last_size = glm::ivec2{ 0 };
 	}
-	auto& component = reg->get<scn::camera_component>(cam);
-	// It had a viewport while the pose on it was current: a frame has rendered that pose.
-	if (component.m_viewport.size != glm::ivec2{ 0 } && m_applied_serial == m_serial) m_rendered_serial = m_serial;
+	auto& component = reg.get<scn::camera_component>(cam);
+	// It had the same viewport as the frame before while the pose on it was current: a frame has rendered that pose at that size.
+	if (component.m_viewport.size != glm::ivec2{ 0 } && component.m_viewport.size == m_last_size && m_applied_serial == m_serial) {
+		m_rendered_serial = m_serial;
+		m_rendered_size = component.m_viewport.size;
+	}
 	if (m_applied_serial != m_serial) {
 		const glm::mat4 matrix = agent_camera_matrix(m_pose);
 		component.fov = m_pose.fov;
 		component.near_distance = m_pose.near_distance;
 		component.far_distance = m_pose.far_distance;
-		reg->emplace_or_replace<scn::local_transform>(cam, scn::local_transform{ matrix });
+		reg.emplace_or_replace<scn::local_transform>(cam, scn::local_transform{ matrix });
 		// No parent and no transform_updated for it: the world matrix is set here, or the render camera would stay at the origin.
-		reg->emplace_or_replace<scn::world_transform>(cam, scn::world_transform{ matrix });
+		reg.emplace_or_replace<scn::world_transform>(cam, scn::world_transform{ matrix });
 		m_applied_serial = m_serial;
 	}
 	component.m_viewport.size = !wanted ? glm::ivec2{ 0 } : shown.x > 0 ? shown : k_capture_size;
+	m_last_size = component.m_viewport.size;
 }

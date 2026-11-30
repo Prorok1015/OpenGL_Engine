@@ -841,7 +841,16 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.colors = [this]() -> const gui::theme_semantic_colors& { return m_context->colors(); },
 		.run_command = [this](const std::string& id) { return m_context->actions().activate(id); } });
 	editor_layer->register_implicit("edt/agent_camera", [this] {
-		m_agent_camera.tick(view_registry(m_services, m_state), agent_camera::now_seconds());
+		std::vector<entt::registry*> registries;
+		if (const auto contexts = m_services.ctx_manager.lock()) {
+			contexts->for_each_set([&registries](scn::context_set& set) {
+				set.for_each([&registries](scn::world_context& world) { registries.push_back(&world.state()); });
+			});
+		}
+		m_agent_camera.tick(view_registry(m_services, m_state), registries, agent_camera::now_seconds());
+		if (m_agent_camera.take_slept()) {
+			for (const std::string_view name : agent_camera::k_target_names) m_rnd.get_texture_manager().remove(res::tag(res::tag::memory, name));
+		}
 		return true;
 	});
 	editor_layer->register_implicit("edt/search_popup", [this] {

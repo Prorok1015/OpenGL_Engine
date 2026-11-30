@@ -208,7 +208,7 @@ namespace edt
 		// Input (and the camera focus derived from it) reaches the world only while the image is hovered and no gizmo handle
 		// is in the way; the editor camera reads it only then (the Game view shares the world and must not move it, #545).
 		std::optional<inp::input_target> target;
-		if (m_input_target)
+		if (m_input_target && !agent_view)
 			target = m_input_target();
 		const bool takes_input = bind_view_input(m_router, target, view, is_dragging_gizmo());
 		if (reg)
@@ -220,7 +220,8 @@ namespace edt
 		if (reg)
 			set_editor_camera_input(*reg, takes_input && !agent_view && (!m_click || m_click->camera_input()));
 
-		if (reg)
+		// Its axes are the person's camera's: not shown while the agent's camera is looked through.
+		if (reg && !agent_view)
 			render_orientation_gizmo(*reg);
 		render_fps_overlay();
 	}
