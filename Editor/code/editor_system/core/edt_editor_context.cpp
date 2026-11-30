@@ -1,4 +1,5 @@
 #include <snk/editor/edt_editor_context.h>
+#include <snk/editor/edt_search_sources.h>
 #include "edt_service_commands.h"
 #include <snk/resource/res_system.h>
 #include <snk/gui/gui_theme.h>
