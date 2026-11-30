@@ -37,12 +37,24 @@ desc::field_schema field_of(std::string name, std::string key, desc::field_kind 
 
 BOOST_AUTO_TEST_SUITE(EdtSearchSourcesTests)
 
+BOOST_AUTO_TEST_CASE(TheSettingsEntriesRevealWithTheirOwnLabel_SoTheWindowCanFrameTheField)
+{
+	std::vector<std::string> labels;
+	for (const edt::settings_search_entry& entry : edt::editor_settings_search_entries([&labels](const std::string& label) { labels.push_back(label); return true; })) {
+		BOOST_TEST_REQUIRE(static_cast<bool>(entry.reveal));
+		BOOST_TEST(entry.reveal());
+	}
+	BOOST_TEST_REQUIRE(!labels.empty());
+	BOOST_TEST(labels.front() == "Theme");
+	BOOST_TEST(labels.back() == "Scale step");
+}
+
 BOOST_AUTO_TEST_CASE(TheSettingsSourceFindsTheFieldsAWindowRegistered_AndTheirKeywords)
 {
 	edt::search_index index;
 	edt::settings_search_source settings(index);
 	int revealed = 0;
-	auto registration = settings.add(edt::editor_settings_search_entries([&revealed] { ++revealed; return true; }));
+	auto registration = settings.add(edt::editor_settings_search_entries([&revealed](const std::string&) { ++revealed; return true; }));
 
 	const auto by_label = index.query("autosave unsaved");
 	BOOST_TEST_REQUIRE(by_label.size() == 1u);
