@@ -43,6 +43,7 @@
 #include "edt_console_panel.h"
 #include "edt_panels_component.h"
 #include "edt_shape_parameters_component.h"
+#include "edt_timeline_preview_component.h"
 #include "edt_problems_component.h"
 #include "edt_project_links.h"
 #include "edt_problems_panel.h"
@@ -548,6 +549,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_shape_parameters = std::make_unique<shape_parameters_component>(shape_parameters_component::ports{
 		*m_context, m_services, m_state, m_res, *m_panels->inspector(), [this] { return m_asset_open->desc_layout(); },
 		[this] { return m_prefab->shown_prefab(); } });
+	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
+		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.
 	if (image_importer* images = m_import->image_import()) {
@@ -1128,6 +1131,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_asset_open) m_asset_open->data_documents().follow_focus();
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_timelines();
+		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
+		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
 		const auto& actions = data.require<gs::input_actions>();
 		m_problems->follow_input_actions(actions);
