@@ -457,6 +457,24 @@ bool edt::document_manager::make_orphan(document_id id, orphan_reason reason)
 	return true;
 }
 
+bool edt::document_manager::return_orphan(document_id id, document_id parent)
+{
+	if (parent == id || !find_open(parent)) return false;
+	link_tables& tables = links_of(this);
+	const auto record = std::ranges::find(tables.links, id, &link_record::id);
+	if (record == tables.links.end() || record->kind != link_kind::orphan
+		|| record->reason != orphan_reason::anchor_gone) {
+		return false;
+	}
+	const std::vector<document_id> below = descendants_of(id);
+	if (find_link(parent, record->anchor) || std::ranges::find(below, parent) != below.end()) return false;
+	record->kind = link_kind::instance;
+	record->parent = parent;
+	record->reason = orphan_reason::none;
+	++tables.revision;
+	return true;
+}
+
 edt::orphan_reason edt::document_manager::orphan_reason_of(document_id id) const
 {
 	const link_record* record = find_record(links_view(this), id);

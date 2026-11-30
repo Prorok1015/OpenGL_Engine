@@ -47,6 +47,7 @@ edt::asset_open_component::asset_open_component(ports from)
 	}));
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
+	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },
@@ -158,6 +159,7 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		return std::nullopt;
 	}
 	// An orphan's edits have nowhere to go: whatever saves it (Save All, the close question) is refused by its sink.
+	// This guard is the instance material's own: another kind of instance link needs one in its sink.
 	auto opened_as = std::make_shared<document_id>(0);
 	material.value.sink = [&documents = m_ports.context.documents(), opened_as, sink = std::move(material.value.sink)](
 		const boost::json::object& previous, const boost::json::object& canonical) {

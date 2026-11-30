@@ -72,7 +72,7 @@ namespace edt
 		toolbar_button_id id = toolbar_button_id::save;
 		std::string label{};
 		bool enabled = false;
-		// Why the button is off; empty while it is on.
+		// Why the button is off; for one that is on, empty or what it does (Discard).
 		std::string hint{};
 		bool is_default = false;
 	};

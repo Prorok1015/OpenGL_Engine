@@ -117,6 +117,10 @@ namespace edt
 		// anchor kept. False for any other link (nothing changes).
 		bool make_orphan(document_id id, orphan_reason reason);
 		orphan_reason orphan_reason_of(document_id id) const;
+		// An `anchor_gone` orphan is the `instance` link of `parent` at its anchor again (its anchor came back: an
+		// undo). False, nothing changed, for any other document, a parent that is not open, is `id` or one of its
+		// descendants, and an anchor that `parent` has another link at by now.
+		bool return_orphan(document_id id, document_id parent);
 		// The documents from the root down to `id`, `id` last. A document with no link: just itself. Empty for an unknown id.
 		std::vector<document_id> chain_of(document_id id) const;
 		// The `instance` link opened from `parent` at `anchor`.

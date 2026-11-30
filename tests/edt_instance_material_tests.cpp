@@ -399,6 +399,7 @@ BOOST_AUTO_TEST_CASE(TheLink_OfANodeThatIsGone_BecomesAnOrphan_KeepingItsEdits_A
 	edt::follow_instance_material(documents, scene, site(), link);
 	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
 
+	const prefab_node removed = instance();
 	scene.world_descs[0].get_root().children.pop_back();
 	edt::follow_instance_material(documents, scene, site(), link);
 
@@ -407,6 +408,34 @@ BOOST_AUTO_TEST_CASE(TheLink_OfANodeThatIsGone_BecomesAnOrphan_KeepingItsEdits_A
 	BOOST_TEST(material.is_dirty());
 	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
 	BOOST_TEST(read_file(base_folder() / "a.mat.desc") == material_file);
+	BOOST_TEST(!material.save().saved);
+
+	// The node comes back (an undo of its removal): the window is the instance's link again and keeps its edits.
+	scene.world_descs[0].get_root().children.push_back(removed);
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(documents.link_parent(link) == scene.id());
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(material.save().saved);
+	BOOST_TEST(records() == 1u);
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_WhoseNodeIsGone_Closes)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST(documents.find(link) == nullptr);
+	BOOST_TEST(!documents.has_link(link));
 	documents.shutdown();
 }
 

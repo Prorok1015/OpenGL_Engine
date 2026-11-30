@@ -70,7 +70,8 @@ edt::toolbar_state edt::toolbar_state_of(const toolbar_inputs& inputs)
 		if (inputs.offers_save_as_new) {
 			out.buttons.push_back(make_button(toolbar_button_id::save_as_new, "Save as new...", new_file_hint, true));
 		}
-		out.buttons.push_back(make_button(toolbar_button_id::discard, "Discard", {}, false));
+		out.buttons.push_back(toolbar_button{ toolbar_button_id::discard, "Discard", true,
+			"Drops the edits and closes the window", false });
 		break;
 	}
 	return out;

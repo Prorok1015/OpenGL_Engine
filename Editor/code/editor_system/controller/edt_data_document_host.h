@@ -70,10 +70,18 @@ namespace edt
 		void request_reload(document_id id);
 		void request_overwrite(document_id id);
 		// Ctrl+S (#1404): presses the default toolbar button of the active document's window when it is ours and
-		// the button is on; true when it did. Otherwise nothing, and Ctrl+S does what it did before.
+		// the button is on; true when it did. The window of a link (instance, orphan) takes Ctrl+S also when it
+		// cannot save: the reason goes into the window, true, and the level is not saved. Otherwise nothing (false),
+		// and Ctrl+S does what it did before.
 		bool press_default_of_active();
 		// Whether Play runs: the windows' Save and Revert are off meanwhile (#1404). Null: never.
 		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
+		// Revert of an `instance` link's window (#1404): nullopt once the value is read from its owner again, else why
+		// not (shown in the window). Null: the document reads it itself (data_document::reload).
+		void set_instance_revert(std::function<std::optional<std::string>(document_id link)> revert)
+		{
+			m_instance_revert = std::move(revert);
+		}
 		// Why the Save to instance of an `instance` link's window cannot write now (#1404); null: nothing stops it.
 		void set_instance_write_blocker(std::function<std::optional<std::string>(document_id link)> blocker)
 		{
@@ -166,6 +174,7 @@ namespace edt
 		inp::input_router* m_input_router = nullptr;
 		std::function<bool()> m_edits_locked;
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
+		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;

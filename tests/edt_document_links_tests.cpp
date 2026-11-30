@@ -478,6 +478,36 @@ BOOST_FIXTURE_TEST_CASE(MakeOrphan_TakesAnInstanceOnly_AndAnOrphanIsNotFoundByIt
 	BOOST_TEST(!documents.has_link(card));
 }
 
+BOOST_FIXTURE_TEST_CASE(ReturnOrphan_GivesAnAnchorGoneOrphanItsParentBack_ButNotAParentClosedOne, links_fixture)
+{
+	const edt::document_id card = link("Card", level(), "node:3");
+	const edt::document_id face = link("Face", card, "field:face");
+	BOOST_TEST(!documents.return_orphan(card, level()));
+	BOOST_REQUIRE(documents.make_orphan(card, edt::orphan_reason::anchor_gone));
+	BOOST_TEST(!documents.return_orphan(card, card));
+	BOOST_TEST(!documents.return_orphan(card, face));
+	BOOST_TEST(!documents.return_orphan(card, 99999));
+
+	const std::uint64_t revision = documents.links_revision();
+	BOOST_TEST(documents.return_orphan(card, level()));
+	BOOST_TEST(documents.links_revision() > revision);
+	BOOST_TEST((documents.link_kind_of(card) == edt::link_kind::instance));
+	BOOST_TEST((documents.orphan_reason_of(card) == edt::orphan_reason::none));
+	BOOST_TEST(documents.link_parent(card) == level());
+	BOOST_TEST(documents.find_link(level(), "node:3") == std::optional<edt::document_id>(card));
+	BOOST_TEST(documents.link_parent(face) == card);
+
+	BOOST_REQUIRE(documents.make_orphan(card, edt::orphan_reason::anchor_gone));
+	const edt::document_id other = link("Card again", level(), "node:3");
+	BOOST_REQUIRE(other != 0);
+	BOOST_TEST(!documents.return_orphan(card, level()));
+	BOOST_TEST((documents.link_kind_of(card) == edt::link_kind::orphan));
+
+	const edt::document_id lone = link("Lone", level(), "node:4");
+	BOOST_REQUIRE(documents.make_orphan(lone, edt::orphan_reason::parent_closed));
+	BOOST_TEST(!documents.return_orphan(lone, level()));
+}
+
 BOOST_FIXTURE_TEST_CASE(TheSweep_AlsoRunsThroughClose, preview_fixture)
 {
 	edt::previewable_document* preview = open("a.stub");

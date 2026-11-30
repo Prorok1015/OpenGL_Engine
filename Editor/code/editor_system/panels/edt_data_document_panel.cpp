@@ -65,17 +65,20 @@ void edt::data_document_panel::press(toolbar_button_id id)
 {
 	// A drag still held is one record of its own, before the save or the reload.
 	m_document.commit_pending();
-	const toolbar_context context = link_context();
-	// A button of another context (a press queued before the link changed) does nothing: an orphan never saves into the
-	// parent it had, an instance never writes a file of its own.
-	const bool saves = (id == toolbar_button_id::save && context == toolbar_context::asset)
-		|| (id == toolbar_button_id::save_to_instance && context == toolbar_context::instance);
-	if (id == toolbar_button_id::discard) {
-		if (context == toolbar_context::orphan && m_on_discard) m_on_discard();
+	// Only a button the toolbar shows and has on: a press queued before it went off (Play started, the link became
+	// an orphan) does nothing but say why.
+	const toolbar_state state = toolbar();
+	const toolbar_button* button = find_button(state, id);
+	if (!button || !button->enabled) {
+		if (button) m_error = button->hint;
 		return;
 	}
-	if (id == toolbar_button_id::revert && context == toolbar_context::orphan) return;
-	if (saves) {
+	// The buttons are the link's own: an orphan has no Save nor Revert, an instance no Save of a file.
+	if (id == toolbar_button_id::discard) {
+		if (m_on_discard) m_on_discard();
+		return;
+	}
+	if (id == toolbar_button_id::save || id == toolbar_button_id::save_to_instance) {
 		if (m_on_save) {
 			m_on_save();
 			return;
@@ -101,6 +104,9 @@ void edt::data_document_panel::on_render()
 	ImGui::TextDisabled("%s", status.path.c_str());
 	if (!status.parents.empty()) {
 		ImGui::TextDisabled("inherits: %s", status.parents.c_str());
+	}
+	if (const std::string orphan = m_orphan_note ? m_orphan_note() : std::string{}; !orphan.empty()) {
+		ImGui::TextColored(colors().warning, "%s", orphan.c_str());
 	}
 	if (!status.chain_problem.empty()) {
 		ImGui::TextColored(colors().warning, "A parent could not be read, the last good values are shown: %s",

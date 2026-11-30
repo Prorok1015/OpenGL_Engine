@@ -48,6 +48,8 @@ namespace edt
 		{
 			m_parent_write_blocker = std::move(blocker);
 		}
+		// Why the window is an orphan, the line it shows above its fields (empty: none). Unset: none.
+		void set_orphan_note(std::function<std::string()> note) { m_orphan_note = std::move(note); }
 		// The toolbar's Discard of an orphan: the window goes without a question. Unset: nothing.
 		void set_on_discard(std::function<void()> on_discard) { m_on_discard = std::move(on_discard); }
 		// The toolbar as it is now (EPIC-82, #1404) and what pressing one of its buttons does; Ctrl+S presses the
@@ -63,6 +65,7 @@ namespace edt
 		void set_asset_source(std::function<const picker::catalog*()> source) { m_asset_source = std::move(source); }
 		// The message under the Save button (what the last save said); empty clears it.
 		void set_error(std::string error) { m_error = std::move(error); }
+		const std::string& error() const { return m_error; }
 		// What the window draws above its content: the crumbs of the window host (EPIC-82, #1402). Unset: nothing.
 		void set_header(std::function<void(const gui::theme_semantic_colors&)> header) { m_header = std::move(header); }
 		// The window comes to the front at its next frame.
@@ -100,6 +103,7 @@ namespace edt
 		std::function<toolbar_context()> m_link_context;
 		std::function<std::optional<std::string>()> m_parent_write_blocker;
 		std::function<void()> m_on_discard;
+		std::function<std::string()> m_orphan_note;
 		bool m_shown = false;
 		// The outside change the person put off with Later (data_document::disk_change_serial); a newer one shows the banner again.
 		std::uint64_t m_dismissed_serial = 0;
