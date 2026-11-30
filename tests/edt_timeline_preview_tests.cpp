@@ -306,6 +306,11 @@ BOOST_AUTO_TEST_CASE(PreviewOnAtATime_HoldsThePoseOfThatMoment)
 	const auto& player = world().get<scn::timeline_player>(card);
 	BOOST_TEST(!player.paused);
 	BOOST_TEST(player.time == 0.0);
+	frame(0.1f);
+	frame(0.1f);
+	BOOST_REQUIRE(world().all_of<scn::animated_trs>(card));
+	BOOST_TEST(world().get<scn::animated_trs>(card).position.x < 1.0f);
+	BOOST_TEST(world().get<scn::timeline_player>(card).time > 0.0);
 }
 
 BOOST_AUTO_TEST_CASE(ATime_WithoutOnOrNotASecondCount_IsRefused)

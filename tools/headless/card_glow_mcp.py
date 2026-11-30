@@ -122,6 +122,8 @@ def main():
     parser.add_argument("--overall-timeout", type=float, default=280.0)
     parser.add_argument("editor_args", nargs=argparse.REMAINDER)
     arguments = parser.parse_args()
+    if arguments.preview_time is not None and not arguments.preview:
+        parser.error("--preview-time goes with --preview")
     editor_args = arguments.editor_args[1:] if arguments.editor_args[:1] == ["--"] else arguments.editor_args
 
     command = [arguments.editor, *editor_args, "--project", PROJECT, "--set", "editor/startup_level", arguments.level, "--mcp-stdio"]

@@ -1241,6 +1241,7 @@ namespace {
 			if (on) {
 				player.time = 0.0;
 				player.playing = true;
+				player.paused = false;
 				player.runtime.reset();
 			}
 		});
