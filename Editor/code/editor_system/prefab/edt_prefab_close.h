@@ -1,8 +1,10 @@
 #pragma once
 #include "edt_prefab_document.h"
 #include <snk/editor/edt_dialog_service.h>
+#include <snk/editor/edt_document_manager.h>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace edt
 {
@@ -30,4 +32,15 @@ namespace edt
 	// A clean document closes (proceed) at once. A dirty one asks: Cancel and a failed Save leave it open, Save (applied) and
 	// Discard proceed.
 	void close_prefab_with_question(bool dirty, const prefab_close_ports& ports, std::function<void()> proceed);
+
+	// The windows opened under the document `parent` (its instance materials, at any depth) that have unsaved edits: they go with it when it closes.
+	std::vector<document_id> dirty_windows_under(document_manager& documents, document_id parent);
+
+	// Closing asks when the document itself or one of the windows under it has unsaved edits.
+	inline bool close_asks(bool document_dirty, const std::vector<document_id>& dirty_windows) { return document_dirty || !dirty_windows.empty(); }
+
+	// What "Save" of that question does: every dirty window under `parent` saves first (into the working copy: one step of its history each), then
+	// `apply_document` runs when the document is dirty by then. The first refusal stops it and says which window.
+	save_result save_windows_then_apply(document_manager& documents, document_id parent, const std::function<bool()>& document_dirty,
+		const std::function<save_result()>& apply_document);
 }

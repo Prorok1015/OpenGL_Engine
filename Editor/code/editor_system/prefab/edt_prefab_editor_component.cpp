@@ -588,15 +588,7 @@ bool edt::prefab_editor_component::person_is_working_in_shown() const
 
 void edt::prefab_editor_component::confirm_close(prefab_document* prefab, std::function<void()> proceed)
 {
-	// The windows opened over this prefab (its instance materials) go with it: their unsaved edits are asked about as the prefab's own.
-	const auto dirty_windows_of = [this](document_id id) {
-		std::vector<document_id> dirty;
-		for (const document_id link : m_ports.context.documents().descendants_of(id)) {
-			if (const document* open = m_ports.context.documents().find(link); open && open->is_dirty()) dirty.push_back(link);
-		}
-		return dirty;
-	};
-	const bool dirty = prefab && (prefab->is_dirty() || !dirty_windows_of(prefab->id()).empty());
+	const bool dirty = prefab && close_asks(prefab->is_dirty(), dirty_windows_under(m_ports.context.documents(), prefab->id()));
 	if (dirty) {
 		// The window shows what is asked about and stays while the question is open (closing it asked, nothing was decided).
 		show_document(*prefab);
@@ -609,18 +601,10 @@ void edt::prefab_editor_component::confirm_close(prefab_document* prefab, std::f
 			if (alive.lock()) answer(choice);
 		});
 	};
-	close_ports.apply = [this, id, dirty_windows_of]() -> save_result {
+	close_ports.apply = [this, id]() -> save_result {
 		prefab_document* open = prefab_by_id(id);
 		if (!open) return save_result::failure("the prefab is not open any more");
-		// Each window saves into the working copy first (one step of the prefab's history each), then the prefab is applied.
-		for (const document_id link : dirty_windows_of(id)) {
-			document* window = m_ports.context.documents().find(link);
-			if (!window) continue;
-			if (const save_result saved = window->save(); !saved.saved) {
-				return save_result::failure(std::format("'{}' was not saved: {}", window->title(), saved.error));
-			}
-		}
-		return open->is_dirty() ? open->save() : save_result{ true, {} };
+		return save_windows_then_apply(m_ports.context.documents(), id, [open] { return open->is_dirty(); }, [open] { return open->save(); });
 	};
 	close_ports.report_failure = [this](const std::string& error) {
 		egLOG_WARN("editor", "{}", error);
