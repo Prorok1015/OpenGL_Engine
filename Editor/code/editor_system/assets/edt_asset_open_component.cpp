@@ -47,6 +47,8 @@ edt::asset_open_component::asset_open_component(ports from)
 		m_instance_sites.erase(id);
 	}));
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
+	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
+	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },
@@ -157,8 +159,19 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		why = std::move(material.error);
 		return std::nullopt;
 	}
+	// An orphan's edits have nowhere to go: whatever saves it (Save All, the close question) is refused by its sink.
+	// This guard is the instance material's own: another kind of instance link needs one in its sink.
+	auto opened_as = std::make_shared<document_id>(0);
+	material.value.sink = [&documents = m_ports.context.documents(), opened_as, sink = std::move(material.value.sink)](
+		const boost::json::object& previous, const boost::json::object& canonical) {
+		if (*opened_as != 0 && documents.link_kind_of(*opened_as) == link_kind::orphan) {
+			return save_result::failure("the instance this material belonged to is gone: Discard the window");
+		}
+		return sink(previous, canonical);
+	};
 	const std::optional<document_id> link = m_data_documents->open_instance(std::move(material.value), m_ports.state.id(),
 		instance_material_anchor(site), quiet, why);
+	if (link && *opened_as == 0) *opened_as = *link;
 	if (link && !m_instance_scopes.contains(*link)) {
 		m_instance_scopes.emplace(*link, "instance " + instance_material_anchor(site));
 		m_instance_sites.emplace(*link, site);
@@ -167,9 +180,8 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 	if (link && !m_link_follower.following(*link)) {
 		// A clean window takes the record again when the level changes it (a level undo, component.set); one with edits keeps them and its
 		// save is refused until the person reloads it (the record is not what the window read).
-		m_link_follower.follow(*link, [this](document_id id) {
-			auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(id));
-			if (window && !window->is_dirty()) window->reload();
+		m_link_follower.follow(*link, [this, site](document_id id) {
+			follow_instance_material(m_ports.context.documents(), m_ports.state, site, id);
 		});
 	}
 	return link;

@@ -20,7 +20,11 @@ namespace edt
 	// Where a document was opened from. `asset`: from the asset browser or a menu, the file is the identity. `instance`: from
 	// a place inside a parent document named by an anchor (a node and a field); the identity is the pair (parent, anchor), never the file.
 	// Only plain values cross the module boundary here: the context itself is the manager's private record.
-	enum class link_kind : std::uint8_t { asset, instance };
+	// `orphan` (#1404): it was an instance, and its parent closed or its anchor is gone; it has no parent any
+	// more, keeps its anchor, and its edits go nowhere but a new file.
+	enum class link_kind : std::uint8_t { asset, instance, orphan };
+	// Why a link is an orphan; `none` for any other.
+	enum class orphan_reason : std::uint8_t { none, parent_closed, anchor_gone };
 
 	class asset_kind_registry;
 	class editor_events;
@@ -106,9 +110,17 @@ namespace edt
 		bool has_link(document_id id) const;
 		// `asset` for a document with no link.
 		link_kind link_kind_of(document_id id) const;
-		// The document an instance was opened from; 0 for an asset and for a document with no link.
+		// The document an instance was opened from; 0 for an asset, an orphan and a document with no link.
 		document_id link_parent(document_id id) const;
 		std::string link_anchor(document_id id) const;
+		// An `instance` link becomes an orphan (its anchor is gone from the parent, #1404): no parent any more, the
+		// anchor kept. False for any other link (nothing changes).
+		bool make_orphan(document_id id, orphan_reason reason);
+		orphan_reason orphan_reason_of(document_id id) const;
+		// An `anchor_gone` orphan is the `instance` link of `parent` at its anchor again (its anchor came back: an
+		// undo). False, nothing changed, for any other document, a parent that is not open, is `id` or one of its
+		// descendants, and an anchor that `parent` has another link at by now.
+		bool return_orphan(document_id id, document_id parent);
 		// The documents from the root down to `id`, `id` last. A document with no link: just itself. Empty for an unknown id.
 		std::vector<document_id> chain_of(document_id id) const;
 		// The `instance` link opened from `parent` at `anchor`.
@@ -165,7 +177,7 @@ namespace edt
 		// The links of documents that closed without close() (a preview that closed itself) go, their descendants and hosts with them.
 		void forget_closed_links();
 		// What a closed parent leaves behind when nobody asked about it: clean descendants close, one with unsaved changes (and what is
-		// opened from it) stays open as a root, said in the log and in Problems.
+		// opened from it) stays open as an orphan (parent_closed), said in the log and in Problems.
 		void close_or_release_descendants(document_id id);
 		const document* find_open(document_id id) const;
 		document& adopt_quiet(std::unique_ptr<document> adopted);

@@ -113,6 +113,25 @@ BOOST_AUTO_TEST_CASE(AnOrphan_HasOnlySaveAsNewAndDiscard)
 	BOOST_TEST(button_of(state, discard).enabled);
 }
 
+BOOST_AUTO_TEST_CASE(ButtonsNotOffered_AreNotShown_AndAnOrphanWithoutSaveAsNew_HasDiscardAndNoDefault)
+{
+	using enum edt::toolbar_button_id;
+	edt::toolbar_inputs instance = dirty_inputs(edt::toolbar_context::instance);
+	instance.offers_save_to_asset = false;
+	instance.offers_save_as_new = false;
+	const edt::toolbar_state instance_state = edt::toolbar_state_of(instance);
+	BOOST_TEST((ids_of(instance_state) == std::vector<edt::toolbar_button_id>{ save_to_instance, revert }));
+	const edt::toolbar_button* instance_default = edt::default_button(instance_state);
+	BOOST_REQUIRE(instance_default != nullptr);
+	BOOST_TEST((instance_default->id == save_to_instance));
+
+	edt::toolbar_inputs orphan = dirty_inputs(edt::toolbar_context::orphan);
+	orphan.offers_save_as_new = false;
+	const edt::toolbar_state orphan_state = edt::toolbar_state_of(orphan);
+	BOOST_TEST((ids_of(orphan_state) == std::vector<edt::toolbar_button_id>{ discard }));
+	BOOST_TEST(edt::default_button(orphan_state) == nullptr);
+}
+
 BOOST_AUTO_TEST_CASE(EachReason_ShowsInTheHint_OfAButtonThatIsOff)
 {
 	using enum edt::toolbar_button_id;
