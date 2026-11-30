@@ -168,6 +168,38 @@ BOOST_AUTO_TEST_CASE(TwoSitesNeverShareAnAnchor_ASlashInANameIsWrittenOut)
 	BOOST_TEST(edt::instance_material_anchor({ "100%", { 1 }, {}, "m" }) == "world:100%25/node:1/m/material");
 }
 
+BOOST_AUTO_TEST_CASE(TheAnchorParser_IsTheInverseOfTheAnchor)
+{
+	const std::vector<edt::instance_material_site> sites{ site(), { "w0", { 0xc5, 0xab }, {}, "mesh" }, { "a/b", { 1 }, { 0xf, 0x10 }, "m/n" }, { "100%", { 1 }, {}, "m" } };
+	for (const edt::instance_material_site& each : sites) {
+		const auto parsed = edt::parse_instance_material_anchor(edt::instance_material_anchor(each));
+		BOOST_REQUIRE(parsed.has_value());
+		BOOST_TEST(parsed->world == each.world);
+		BOOST_TEST(parsed->instance == each.instance);
+		BOOST_TEST(parsed->target == each.target);
+		BOOST_TEST(parsed->component == each.component);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesTextThatIsNoAnchor)
+{
+	for (const char* text : { "", "node:1", "world:w0/node:1/mesh", "world:w0/node:1/mesh/albedo", "world:w0/node:/mesh/material", "world:w0/node:zz/mesh/material",
+			"world:w0/node:1.//mesh/material", "world:w0/node:1/q/mesh/material", "world:w0/node:1/1/2/mesh/material", "world:w%/node:1/mesh/material",
+			"world:w0/node:1//material", "world:w0/node:1/xyz/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AParentThatIsAnotherFile_IsAMismatch_AnEmbeddedMaterialAndTheSameFileAreNot)
+{
+	const res::tag face = res::tag::make("res://materials/face.mat.desc");
+	BOOST_TEST(!edt::instance_parent_mismatch(boost::json::object{ { "__parent", "res://materials/face.mat.desc" } }, face).has_value());
+	BOOST_TEST(!edt::instance_parent_mismatch(boost::json::object{ { "__type", "material_desc" } }, face).has_value());
+	const auto other = edt::instance_parent_mismatch(boost::json::object{ { "__parent", "res://materials/skin.mat.desc" } }, face);
+	BOOST_REQUIRE(other.has_value());
+	BOOST_TEST(other->contains("skin.mat.desc"));
+}
+
 BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
 {
 	const edt::instance_material_value opened = edt::instance_material_of(scene, services, site());

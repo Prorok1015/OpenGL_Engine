@@ -10,6 +10,7 @@
 #include <snk/scene/level/scn_world_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <functional>
 #include <map>
@@ -215,6 +216,93 @@ std::string edt::instance_material_anchor(const instance_material_site& site)
 		anchor += "/" + hex_path(site.target);
 	}
 	return anchor + "/" + escaped(site.component) + "/material";
+}
+
+namespace {
+
+	std::optional<std::string> unescaped(std::string_view text)
+	{
+		std::string out;
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			if (text[i] != '%') {
+				out += text[i];
+			} else if (text.substr(i, 3) == "%2F") {
+				out += '/';
+				i += 2;
+			} else if (text.substr(i, 3) == "%25") {
+				out += '%';
+				i += 2;
+			} else {
+				return std::nullopt;
+			}
+		}
+		return out;
+	}
+
+	std::optional<std::vector<std::uint64_t>> parse_hex_path(std::string_view text)
+	{
+		std::vector<std::uint64_t> ids;
+		while (true) {
+			const std::size_t dot = text.find('.');
+			const std::string_view part = text.substr(0, dot);
+			std::uint64_t id = 0;
+			const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), id, 16);
+			if (part.empty() || error != std::errc{} || end != part.data() + part.size()) {
+				return std::nullopt;
+			}
+			ids.push_back(id);
+			if (dot == std::string_view::npos) {
+				return ids;
+			}
+			text.remove_prefix(dot + 1);
+		}
+	}
+
+}
+
+std::optional<edt::instance_material_site> edt::parse_instance_material_anchor(std::string_view anchor)
+{
+	std::vector<std::string_view> parts;
+	while (true) {
+		const std::size_t slash = anchor.find('/');
+		parts.push_back(anchor.substr(0, slash));
+		if (slash == std::string_view::npos) {
+			break;
+		}
+		anchor.remove_prefix(slash + 1);
+	}
+	const bool has_target = parts.size() == 5;
+	if ((!has_target && parts.size() != 4) || parts.back() != "material" || !parts[0].starts_with("world:") || !parts[1].starts_with("node:")) {
+		return std::nullopt;
+	}
+	instance_material_site site;
+	const auto world = unescaped(parts[0].substr(6));
+	const auto component = unescaped(parts[parts.size() - 2]);
+	const auto instance = parse_hex_path(parts[1].substr(5));
+	if (!world || !component || !instance || component->empty()) {
+		return std::nullopt;
+	}
+	site.world = *world;
+	site.component = *component;
+	site.instance = *instance;
+	if (has_target) {
+		const auto target = parse_hex_path(parts[2]);
+		if (!target) {
+			return std::nullopt;
+		}
+		site.target = *target;
+	}
+	return site;
+}
+
+std::optional<std::string> edt::instance_parent_mismatch(const boost::json::object& value, const res::tag& expected)
+{
+	const boost::json::value* parent = value.if_contains("__parent");
+	const boost::json::string* text = parent ? parent->if_string() : nullptr;
+	if (!text || res::tag::make(std::string(*text)) == expected) {
+		return std::nullopt;
+	}
+	return std::format("the material of that place is '{}', not the `source` given", std::string_view(*text));
 }
 
 edt::instance_material_value edt::instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
