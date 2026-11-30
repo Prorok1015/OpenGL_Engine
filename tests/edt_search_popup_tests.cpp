@@ -224,8 +224,8 @@ BOOST_AUTO_TEST_CASE(TheKeys_MoveChooseAndCloseThroughDraw)
 	const auto open_with_results = [&] {
 		fixture.popup.open();
 		for (int i = 0; i < 3; ++i) frame();
-		fixture.popup.set_text("alpha");
-		frame();
+		ImGui::GetIO().AddInputCharactersUTF8("alpha");
+		for (int i = 0; i < 6; ++i) frame();
 	};
 
 	open_with_results();
@@ -252,8 +252,8 @@ BOOST_AUTO_TEST_CASE(OpeningAnOpenPopup_KeepsWhatWasTyped)
 	const auto frame = [&] { imgui.frame([&] { fixture.popup.draw(); }); };
 	fixture.popup.open();
 	for (int i = 0; i < 3; ++i) frame();
-	fixture.popup.set_text("keep");
-	frame();
+	ImGui::GetIO().AddInputCharactersUTF8("keep");
+	for (int i = 0; i < 6; ++i) frame();
 	fixture.popup.open();
 	for (int i = 0; i < 3; ++i) frame();
 	BOOST_TEST(fixture.popup.is_open());
@@ -289,8 +289,8 @@ BOOST_AUTO_TEST_CASE(TheResults_FollowASourceThatChangedWhileThePopupIsOpen_Keep
 	const auto frame = [&](float delta = 1.f / 60.f) { imgui.frame([&] { fixture.popup.draw(); }, delta); };
 	fixture.popup.open();
 	for (int i = 0; i < 3; ++i) frame();
-	fixture.popup.set_text("alpha");
-	frame();
+	ImGui::GetIO().AddInputCharactersUTF8("alpha");
+	for (int i = 0; i < 6; ++i) frame();
 	BOOST_TEST_REQUIRE(fixture.popup.hits().size() == 2u);
 	fixture.popup.move_selection(1);
 	BOOST_TEST(fixture.popup.hits()[fixture.popup.selected()].result.id == "2");

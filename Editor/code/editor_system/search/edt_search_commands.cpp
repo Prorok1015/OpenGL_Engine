@@ -90,12 +90,14 @@ namespace
 		json::array results;
 		json::array notices;
 		std::vector<edt::search_offers::offer> offers;
-		for (const edt::search_hit& hit : ports.index.query(text, limit)) {
+		// More than `limit`: what is closed to agents is left out of the answer after the index ranked it, and must not shorten it.
+		for (const edt::search_hit& hit : ports.index.query(text, limit * 4)) {
 			if (hit.result.kind == edt::search_kind::notice) {
 				notices.push_back(json::string(shown(ports, hit.result.title, call)));
 				continue;
 			}
 			if (from_agent && !open_to_agents(ports, hit)) continue;
+			if (results.size() >= limit) continue;
 			json::array path;
 			for (const std::string& part : hit.result.path) path.push_back(json::string(shown(ports, part, call)));
 			const bool navigable = static_cast<bool>(hit.result.reveal);
