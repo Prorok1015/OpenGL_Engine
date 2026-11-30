@@ -494,7 +494,7 @@ BOOST_FIXTURE_TEST_CASE(ReturnOrphan_GivesAnAnchorGoneOrphanItsParentBack_ButNot
 	BOOST_TEST((documents.link_kind_of(card) == edt::link_kind::instance));
 	BOOST_TEST((documents.orphan_reason_of(card) == edt::orphan_reason::none));
 	BOOST_TEST(documents.link_parent(card) == level());
-	BOOST_TEST(documents.find_link(level(), "node:3") == std::optional<edt::document_id>(card));
+	BOOST_TEST((documents.find_link(level(), "node:3") == std::optional<edt::document_id>(card)));
 	BOOST_TEST(documents.link_parent(face) == card);
 
 	BOOST_REQUIRE(documents.make_orphan(card, edt::orphan_reason::anchor_gone));
