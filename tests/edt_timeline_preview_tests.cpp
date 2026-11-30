@@ -84,6 +84,9 @@ struct preview_fixture : test_util::scene_env
 			res::mount_access::read_write, res::write_policy::allow_all());
 		std::ofstream(content / "flip.anim.desc", std::ios::binary) << R"({"__type":"timeline_desc","duration":1.0,"wrap":"once","tracks":[
 			{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})";
+		std::ofstream(content / "marked.anim.desc", std::ios::binary) << R"({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[
+			{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}],
+			"events":[{"time":0.0,"name":"start"},{"time":0.5,"name":"half"},{"time":1.0,"name":"end"}]})";
 
 		hot = std::make_shared<scn::hot_reload_manager>(*assembler, *rs);
 		mgr = std::make_shared<scn::context_manager>(*rs, *assembler, sf, hot);
@@ -168,6 +171,36 @@ struct preview_fixture : test_util::scene_env
 		for (const std::uint64_t id : path) ids += (ids.empty() ? "\"" : ",\"") + desc::format_node_id(id) + "\"";
 		const std::string args = std::string(R"({"ref":{"context":"w0","path":[)") + ids + R"(]},"on":)" + (on ? "true" : "false") + "}";
 		return commands.invoke("timeline.preview", json::parse(args), from);
+	}
+
+	// One frame in Edit, and what it sent: a held preview sends no event and no finish.
+	scn::timeline_frame_output frame_out(float dt = 0.25f)
+	{
+		scn::timeline_frame step;
+		step.dt = dt;
+		step.unscaled_dt = dt;
+		step.editing = true;
+		scn::timeline_frame_output out;
+		scn::update_timeline_players(world(), step, out);
+		return out;
+	}
+
+	cmd::result preview_at(std::uint64_t id, double time)
+	{
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(id) + R"("]},"on":true,"time":)"
+			+ std::to_string(time) + "}";
+		return commands.invoke("timeline.preview", json::parse(args), cmd::origin::agent("s1"));
+	}
+
+	float held_x(std::uint64_t id)
+	{
+		BOOST_REQUIRE(world().all_of<scn::animated_trs>(entity(id)));
+		return world().get<scn::animated_trs>(entity(id)).position.x;
+	}
+
+	void use_clip(std::uint64_t id, std::string_view clip)
+	{
+		world().patch<scn::timeline_player>(entity(id), [&](scn::timeline_player& player) { player.clip = res::tag::make(clip); });
 	}
 
 	std::size_t end_finished() { return edt::end_finished_previews(mgr->level_set()); }
@@ -326,6 +359,82 @@ BOOST_AUTO_TEST_CASE(ATimePastTheClip_HoldsItsEnd)
 	BOOST_REQUIRE(world().all_of<scn::animated_trs>(card));
 	BOOST_TEST(world().get<scn::animated_trs>(card).position.x == 4.0f, boost::test_tools::tolerance(1e-5f));
 	BOOST_TEST(world().get<scn::timeline_player>(card).preview);
+}
+
+// The held preview is a playing player on pause: the editor's end_finished_previews (it ends a preview whose player
+// stopped) leaves it, and it sends nothing.
+BOOST_AUTO_TEST_CASE(ATimeEqualToTheDurationOfAOnceClip_HoldsItsEnd_AndNeverFinishes)
+{
+	open_level();
+	BOOST_REQUIRE(preview_at(k_card, 1.0).ok);
+	for (int i = 0; i < 4; ++i) {
+		const scn::timeline_frame_output out = frame_out();
+		BOOST_TEST(out.events.empty());
+		BOOST_TEST(out.finished.empty());
+		BOOST_TEST(end_finished() == 0u);
+	}
+	const auto& player = world().get<scn::timeline_player>(entity(k_card));
+	BOOST_TEST((player.playing && player.paused && player.preview));
+	BOOST_TEST(player.time == 1.0);
+	BOOST_TEST(held_x(k_card) == 4.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+// A loop at its duration would be at its start again: past it the preview holds the end pose, not a wrapped one.
+BOOST_AUTO_TEST_CASE(ATimePastALoopClip_HoldsItsEndPose_NotAWrappedOne)
+{
+	open_level();
+	use_clip(k_card, "marked.anim.desc");
+	BOOST_REQUIRE(preview_at(k_card, 3.5).ok);
+	frame();
+	frame();
+	const auto& player = world().get<scn::timeline_player>(entity(k_card));
+	BOOST_TEST(player.time < 1.0);
+	BOOST_TEST(player.time > 0.999);
+	BOOST_TEST(held_x(k_card) == 4.0f, boost::test_tools::tolerance(1e-4f));
+}
+
+BOOST_AUTO_TEST_CASE(TimeZero_HoldsTheStartPose)
+{
+	open_level();
+	BOOST_REQUIRE(preview_at(k_card, 0.0).ok);
+	frame();
+	frame();
+	const auto& player = world().get<scn::timeline_player>(entity(k_card));
+	BOOST_TEST((player.playing && player.paused));
+	BOOST_TEST(player.time == 0.0);
+	BOOST_TEST(held_x(k_card) == 0.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+BOOST_AUTO_TEST_CASE(ASecondPreviewAtAnotherTime_HoldsTheNewPose)
+{
+	open_level();
+	BOOST_REQUIRE(preview_at(k_card, 0.25).ok);
+	frame();
+	frame();
+	BOOST_TEST(held_x(k_card) == 1.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_REQUIRE(preview_at(k_card, 0.75).ok);
+	frame();
+	frame();
+	const auto& player = world().get<scn::timeline_player>(entity(k_card));
+	BOOST_TEST((player.playing && player.paused && player.preview));
+	BOOST_TEST(player.time == 0.75);
+	BOOST_TEST(held_x(k_card) == 3.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+// A clip with markers at 0, 0.5 and 1: holding any of those times, or moving the held time across them, sends none.
+BOOST_AUTO_TEST_CASE(AHeldPreview_SendsNoMarkerEvent)
+{
+	open_level();
+	use_clip(k_card, "marked.anim.desc");
+	for (const double time : { 0.0, 0.5, 0.75, 0.25, 1.0 }) {
+		BOOST_REQUIRE(preview_at(k_card, time).ok);
+		for (int i = 0; i < 3; ++i) {
+			const scn::timeline_frame_output out = frame_out();
+			BOOST_TEST(out.events.empty(), "time " << time);
+			BOOST_TEST(out.finished.empty(), "time " << time);
+		}
+	}
+	BOOST_TEST(world().get<scn::timeline_player>(entity(k_card)).preview);
 }
 
 BOOST_AUTO_TEST_CASE(ATime_WithoutOnOrNotASecondCount_IsRefused)

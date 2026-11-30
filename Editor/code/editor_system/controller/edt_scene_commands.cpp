@@ -1244,7 +1244,11 @@ namespace {
 			if (!timeline) {
 				return failure(cmd::codes::failed, std::format("the player's clip '{}' did not load: there is no time of it to hold", clip.view()));
 			}
-			at_time = std::min(*at_time, static_cast<double>(timeline->duration));
+			const double duration = timeline->duration;
+			if (*at_time >= duration) {
+				// A loop at its duration is at its start again: the moment just before it shows the end pose.
+				at_time = timeline->wrap == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
+			}
 		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The
 		// old binding is let go first (the world's replace signal), which puts back what it wrote.
@@ -1345,7 +1349,7 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 			"(paused); off, or the end of a once clip, puts back every value it wrote. Nothing of it is saved or recorded for undo, and "
 			"any edit of the level ends it",
 		R"({"type":"object","properties":{"ref":@REF@,"on":{"type":"boolean","description":"true starts the preview, false ends it"},)"
-		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused; past the clip's duration it is the end"}},"required":["ref","on"],"additionalProperties":false})",
+		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused (the player stays playing, no events); at or past the clip's duration it holds the end pose. Without it, on: true plays from 0"}},"required":["ref","on"],"additionalProperties":false})",
 		R"({"type":"object","properties":{"preview":{"type":"boolean","description":"the player's preview now"}},"required":["preview"]})",
 		&timeline_preview);
 	add("transform.set", "Set position, rotation (Euler degrees) and/or scale of a node; inside a prefab instance as override records",
