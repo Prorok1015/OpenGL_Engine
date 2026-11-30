@@ -94,6 +94,7 @@ struct nested_fixture
 				created = res::tag::make(folder + "/" + name + ".mat.desc");
 				return std::nullopt;
 			};
+			ports.new_name_problem = [this](const std::string&, const std::string&) { return name_problem; };
 			ports.instance_asset = [](edt::document_id) { return std::optional<res::tag>(res::tag::make("materials/face.mat.desc")); };
 			ports.asset_users = [this](const res::tag&) { return users; };
 		}
@@ -126,6 +127,7 @@ struct nested_fixture
 	std::optional<std::string> new_blocker;
 	std::string asset_error;
 	std::string new_error;
+	std::string name_problem;
 	int asset_saves = 0;
 	int new_saves = 0;
 	std::optional<std::size_t> users;
@@ -445,6 +447,16 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_BadNames_BlockersAndFailures_AreCoded)
 	const cmd::result failed = call("editor.save_as_new", new_args(link));
 	BOOST_TEST(failed.code == cmd::codes::failed);
 	BOOST_TEST(failed.error == "there is a file of that name");
+	BOOST_TEST(new_saves == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_ANameThatCannotBe_IsInvalidArgs_NotAFailedWrite_AndNothingIsWritten)
+{
+	const edt::document_id link = dirty_link();
+	name_problem = "there is a file of that name in the engine's layer";
+	const cmd::result refused = call("editor.save_as_new", new_args(link));
+	BOOST_TEST(refused.code == cmd::codes::invalid_args);
+	BOOST_TEST(refused.error == name_problem);
 	BOOST_TEST(new_saves == 0);
 }
 

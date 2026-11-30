@@ -394,6 +394,11 @@ namespace {
 			return std::move(*chosen.refusal);
 		}
 		edt::document& document = *chosen.document;
+		if (ports.new_name_problem) {
+			if (const std::string problem = ports.new_name_problem(std::string(view_of(folder->as_string())), std::string(view_of(name->as_string()))); !problem.empty()) {
+				return refused(ports, call, cmd::codes::invalid_args, problem);
+			}
+		}
 		if (const std::string reason = save_lock_text(ports); !reason.empty()) {
 			return refused(ports, call, "disabled", reason);
 		}

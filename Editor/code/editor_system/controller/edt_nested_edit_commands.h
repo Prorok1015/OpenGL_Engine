@@ -75,6 +75,9 @@ namespace edt
 		std::function<std::optional<std::string>(document_id link)> save_as_new_blocker{};
 		std::function<std::optional<std::string>(document_id link)> save_to_asset{};
 		std::function<std::optional<std::string>(document_id link, const std::string& folder, const std::string& name, res::tag& created)> save_as_new{};
+		// Why `name` cannot be the name of a new material file in `folder` (as Create Document checks it); empty when it can. Read before the
+		// save: such a refusal is `invalid_args`, a wrong argument, not a failed write. Unset: the save itself checks.
+		std::function<std::string(const std::string& folder, const std::string& name)> new_name_problem{};
 		// The material file under the link's value; nullopt when it has none the editor can name.
 		std::function<std::optional<res::tag>(document_id link)> instance_asset{};
 		// How many files use `asset` (asset.usages); nullopt while it is not counted: what a person is asked reads "users: unknown".

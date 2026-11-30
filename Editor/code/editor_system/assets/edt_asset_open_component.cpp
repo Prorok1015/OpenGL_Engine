@@ -94,6 +94,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 			.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
 				return save_instance_as_new(link, folder, name, created);
 			},
+			.new_name_problem = [this](const std::string& folder, const std::string& name) { return m_creator->check(folder, "material_desc", name); },
 			.instance_asset = [this](document_id link) { return instance_asset_of(link); },
 			.asset_users = m_ports.asset_users },
 		out);
