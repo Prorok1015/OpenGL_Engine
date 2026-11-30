@@ -1,6 +1,7 @@
 #include "edt_instance_material.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
+#include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
@@ -180,6 +181,29 @@ namespace {
 		return out;
 	}
 
+}
+
+void edt::follow_instance_material(document_manager& documents, scene_document& scene,
+	const instance_material_site& site, document_id link)
+{
+	const bool present = instance_node(scene, site) != nullptr;
+	const link_kind kind = documents.link_kind_of(link);
+	if (kind == link_kind::orphan) {
+		if (!present || !documents.return_orphan(link, scene.id())) return;
+	} else if (kind != link_kind::instance) {
+		return;
+	}
+	auto* window = dynamic_cast<data_document*>(documents.find(link));
+	if (!present) {
+		// Nothing would be lost: the window just goes. Edits (its own or of what was opened from it) stay in an orphan.
+		if (window && !window->is_dirty() && documents.descendants_of(link).empty()) {
+			documents.close(link);
+		} else {
+			documents.make_orphan(link, orphan_reason::anchor_gone);
+		}
+		return;
+	}
+	if (window && !window->is_dirty()) window->reload();
 }
 
 namespace {

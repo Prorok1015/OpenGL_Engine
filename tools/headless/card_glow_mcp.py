@@ -3,12 +3,13 @@
 on stdin/stdout (--mcp-stdio without --headless), so the commands and the Scene view's picture come from one run.
 
     tools/headless/card_glow_mcp.py --editor <editor> --level levels/glow_cards.desc --out scene.png \
-        [--preview "Glow card"] --stderr editor.log -- --config Editor/config/editor.cfg
+        [--preview "Glow card" [--preview-time 0.333]] --stderr editor.log -- --config Editor/config/editor.cfg
 
 Steps, each with a timeout:
   1. scene_query until the level's node "Glow card" is there (the level loaded);
   2. with --preview NAME: timeline_preview {ref, on: true} on that node (EPIC-83 section 9.1: in Edit only a preview
-     writes); `not_found` (its player is not spawned yet) is asked again, any other error fails;
+     writes), with --preview-time also {time}: the preview holds the pose of that moment, so a moving clip still gives a
+     still picture; `not_found` (its player is not spawned yet) is asked again, any other error fails;
   3. viewport_capture of the Scene view until two shots a second apart are the same (the clip has loaded and the
      preview wrote, the materials are compiled), never before --min-wait seconds after step 2.
 Any MCP error reply fails the run. The editor is killed at the end: without --headless closing stdin does not end it.
@@ -63,11 +64,14 @@ def find_node(driver, name, timeout):
     raise SmokeFailure(f"the level did not show the node '{name}' within {timeout} s (last: {last})")
 
 
-def start_preview(driver, ref, timeout):
+def start_preview(driver, ref, timeout, at_time=None):
     deadline = time.monotonic() + timeout
     last = ""
+    args = {"ref": ref, "on": True}
+    if at_time is not None:
+        args["time"] = at_time
     while time.monotonic() < deadline:
-        error, structured, content = driver.call("timeline_preview", {"ref": ref, "on": True})
+        error, structured, content = driver.call("timeline_preview", args)
         if not error:
             print(f"timeline_preview: {structured}")
             return
@@ -107,6 +111,7 @@ def main():
     parser.add_argument("--level", required=True, help="the level of the card_glow project, e.g. levels/glow_cards.desc")
     parser.add_argument("--out", required=True, help="PNG of the Scene view")
     parser.add_argument("--preview", help="name of the node whose timeline player previews")
+    parser.add_argument("--preview-time", type=float, help="with --preview: the clip's time in seconds the preview holds")
     parser.add_argument("--node", default="Glow card", help="the node that says the level loaded")
     parser.add_argument("--stderr", help="file for the editor's log")
     parser.add_argument("--max-side", type=int, default=1600)
@@ -117,6 +122,8 @@ def main():
     parser.add_argument("--overall-timeout", type=float, default=280.0)
     parser.add_argument("editor_args", nargs=argparse.REMAINDER)
     arguments = parser.parse_args()
+    if arguments.preview_time is not None and not arguments.preview:
+        parser.error("--preview-time goes with --preview")
     editor_args = arguments.editor_args[1:] if arguments.editor_args[:1] == ["--"] else arguments.editor_args
 
     command = [arguments.editor, *editor_args, "--project", PROJECT, "--set", "editor/startup_level", arguments.level, "--mcp-stdio"]
@@ -136,7 +143,7 @@ def main():
         ref = find_node(driver, arguments.node, arguments.load_timeout)
         if arguments.preview:
             target = ref if arguments.preview == arguments.node else find_node(driver, arguments.preview, arguments.load_timeout)
-            start_preview(driver, target, arguments.load_timeout)
+            start_preview(driver, target, arguments.load_timeout, arguments.preview_time)
         time.sleep(arguments.min_wait)
         png = settled_capture(driver, arguments.max_side, arguments.settle_timeout)
         os.makedirs(os.path.dirname(os.path.abspath(arguments.out)), exist_ok=True)

@@ -56,15 +56,22 @@ edt::toolbar_state edt::toolbar_state_of(const toolbar_inputs& inputs)
 		out.buttons.push_back(make_button(toolbar_button_id::save_to_instance, "Save to instance",
 			first_reason({ &inputs.edits_locked, &inputs.parent_write_blocker, &nothing_to_save }), true));
 		// While the users are counted the button stays on: pressing it waits for the count, the window never blocks.
-		out.buttons.push_back(make_button(toolbar_button_id::save_to_asset, save_to_asset_label(inputs.usages),
-			first_reason({ &inputs.edits_locked, &inputs.source_write_blocker, &nothing_to_save }), false));
-		out.buttons.push_back(make_button(toolbar_button_id::save_as_new, "Save as new...", new_file_hint, false));
+		if (inputs.offers_save_to_asset) {
+			out.buttons.push_back(make_button(toolbar_button_id::save_to_asset, save_to_asset_label(inputs.usages),
+				first_reason({ &inputs.edits_locked, &inputs.source_write_blocker, &nothing_to_save }), false));
+		}
+		if (inputs.offers_save_as_new) {
+			out.buttons.push_back(make_button(toolbar_button_id::save_as_new, "Save as new...", new_file_hint, false));
+		}
 		out.buttons.push_back(make_button(toolbar_button_id::revert, "Revert", revert_hint, false));
 		break;
 	case toolbar_context::orphan:
 		// The link no longer knows whose file it was (EPIC-82 8.2): it never writes the asset's file.
-		out.buttons.push_back(make_button(toolbar_button_id::save_as_new, "Save as new...", new_file_hint, true));
-		out.buttons.push_back(make_button(toolbar_button_id::discard, "Discard", {}, false));
+		if (inputs.offers_save_as_new) {
+			out.buttons.push_back(make_button(toolbar_button_id::save_as_new, "Save as new...", new_file_hint, true));
+		}
+		out.buttons.push_back(toolbar_button{ toolbar_button_id::discard, "Discard", true,
+			"Drops the edits and closes the window", false });
 		break;
 	}
 	return out;

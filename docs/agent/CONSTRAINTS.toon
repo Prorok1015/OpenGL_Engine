@@ -247,3 +247,11 @@ rule: Binary data on disk has a fixed byte order (little-endian) and fixed-width
 why: the same file must load in a 32-bit wasm build and a 64-bit native one
 how_to_apply:
   - Explicit uint32_t/uint64_t/float fields, explicit endianness on read/write (EPIC-79 SNKB format does this)
+
+[CONSTRAINTS_TESTS]
+[CONSTRAINT_26]
+rule: A test fixture's destructor never throws: remove files with test_util::remove_tree_quietly (tests/test_temp_dir.hpp) or an error_code overload, never the throwing std::filesystem::remove/remove_all
+why: on Windows a folder cannot be removed while the resource system reads a file from it (platform::beneath holds the folders without FILE_SHARE_DELETE, #484); the throw out of a noexcept destructor calls terminate, and on MSVC Debug Boost.Test's CRT report hook throws again inside it until the stack overflows ("stack overflow" in a test that did nothing, #1559)
+how_to_apply:
+  - Destructor or scope guard in tests/: test_util::remove_tree_quietly(path) (logs a warning, returns whether the path is gone)
+  - A folder a scene reads from: remove it after the resource system (a base class listed before scene_env), or quietly
