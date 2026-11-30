@@ -5,10 +5,126 @@
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace
+{
+	// What the material holds for `name`: its four phong fields by name, until a material keeps its values by name (#1461).
+	std::optional<rnd::param_value> material_value(const rnd::material_desc& mat, std::string_view name)
+	{
+		if (name == "albedo") return rnd::param_value{ glm::vec4(mat.albedo) };
+		if (name == "emissive") return rnd::param_value{ glm::vec4(mat.emissive) };
+		if (name == "shininess") return rnd::param_value{ mat.shininess };
+		if (name == "alpha_cutoff") return rnd::param_value{ mat.alpha_cutoff };
+		return std::nullopt;
+	}
+
+	rnd::param_type type_of(const rnd::param_value& value)
+	{
+		return static_cast<rnd::param_type>(value.index());
+	}
+
+	rnd::param_value value_of(rnd::param_type type, const std::vector<float>& floats)
+	{
+		const auto at = [&](std::size_t index) { return index < floats.size() ? floats[index] : 0.0f; };
+		switch (type) {
+		case rnd::param_type::f32: return at(0);
+		case rnd::param_type::vec2: return glm::vec2(at(0), at(1));
+		case rnd::param_type::vec3: return glm::vec3(at(0), at(1), at(2));
+		case rnd::param_type::vec4: return glm::vec4(at(0), at(1), at(2), at(3));
+		}
+		return 0.0f;
+	}
+
+	// The declared default of `name`; zeros when the desc is not at hand.
+	rnd::param_value declared_default(const rnd::shader_desc* desc, const rnd::material_block_member& member)
+	{
+		if (desc) {
+			const auto found = std::ranges::find_if(desc->parameters, [&](const rnd::shader_parameter& parameter) {
+				return parameter.usable && parameter.name == member.name;
+			});
+			if (found != desc->parameters.end()) {
+				return value_of(member.type, found->default_value);
+			}
+		}
+		return value_of(member.type, {});
+	}
+
+	// The block filled with its defaults: the declared ones, phong's for a shader that declares none.
+	std::vector<std::byte> default_block(const rnd::material_block& block, const rnd::shader_desc* desc)
+	{
+		if (block.empty()) {
+			const rnd::material_params defaults;
+			const auto bytes = std::as_bytes(std::span{ &defaults, 1 });
+			return { bytes.begin(), bytes.end() };
+		}
+		std::vector<rnd::named_param> values;
+		values.reserve(block.members.size());
+		for (const rnd::material_block_member& member : block.members) {
+			values.push_back({ member.name, declared_default(desc, member) });
+		}
+		const std::vector<rnd::param_decl> decls = rnd::param_decls_of(block);
+		rnd::packed_params packed = rnd::pack_params(decls, block.size, values);
+		return packed.ok() ? std::move(packed.bytes) : std::vector<std::byte>(block.size, std::byte{ 0 });
+	}
+
+	// What a compiler gives (#1461): the bytes of the block of cdata.material (phong's when it is empty), or none for a shader
+	// that declares none. A compiler that gives fewer, a module's included, has the rest filled from the declared defaults.
+	void fill_material_params(std::vector<std::byte>& bytes, const rnd::material_block& block, const rnd::shader_desc* desc, std::string_view material)
+	{
+		if (bytes.empty() && block.empty()) {
+			return;
+		}
+		const std::vector<std::byte> defaults = default_block(block, desc);
+		if (bytes.size() >= defaults.size()) {
+			return;
+		}
+		egLOG_WARN("render/material", "'{}': the material compiler gave {} bytes of MaterialParams, the block is {}: the rest are the defaults",
+			material, bytes.size(), defaults.size());
+		bytes.insert(bytes.end(), defaults.begin() + static_cast<std::ptrdiff_t>(bytes.size()), defaults.end());
+	}
+
+	// The MaterialParams bytes of `mat` for the block its shader declares; a shader that declares none gets the phong
+	// block, which a hand-written MaterialParams still reads (#1507).
+	std::vector<std::byte> pack_material_params(const rnd::material_desc& mat, const rnd::material_block& block, const rnd::shader_desc* desc)
+	{
+		if (block.empty()) {
+			const rnd::named_param values[] = {
+				{ "albedo", glm::vec4(mat.albedo) },
+				{ "emissive", glm::vec4(mat.emissive) },
+				{ "shininess", mat.shininess },
+				{ "alpha_cutoff", mat.alpha_cutoff },
+			};
+			rnd::packed_params packed = rnd::pack_params(rnd::phong_params, sizeof(rnd::material_params), values);
+			ASSERT_MSG(packed.ok(), "the phong params schema does not match what the material compiler gives: {}", packed.error);
+			return std::move(packed.bytes);
+		}
+		std::vector<rnd::named_param> values;
+		values.reserve(block.members.size());
+		for (const rnd::material_block_member& member : block.members) {
+			std::optional<rnd::param_value> value = material_value(mat, member.name);
+			if (value && type_of(*value) != member.type) {
+				egLOG_WARN("render/material", "'{}': the shader declares '{}' as a {}, the material gives a {}: the default is used",
+					mat.get_tag().view(), member.name, rnd::param_type_name(member.type), rnd::param_type_name(type_of(*value)));
+				value.reset();
+			}
+			values.push_back({ member.name, value ? *value : declared_default(desc, member) });
+		}
+		const std::vector<rnd::param_decl> decls = rnd::param_decls_of(block);
+		rnd::packed_params packed = rnd::pack_params(decls, block.size, values);
+		if (!packed.ok()) {
+			egLOG_WARN("render/material", "'{}': the MaterialParams block could not be packed: {}", mat.get_tag().view(), packed.error);
+			return std::vector<std::byte>(block.size, std::byte{ 0 });
+		}
+		return std::move(packed.bytes);
+	}
+}
 
 rnd::material_shader_state rnd::read_material_shader(const material_desc& mat)
 {
@@ -34,16 +150,6 @@ rnd::shader_config rnd::default_material_compiler::compile(const material_desc& 
 		}
 	}
 
-	const named_param values[] = {
-		{ "diffuseColor", mat.albedo },
-		{ "emissiveColor", mat.emissive },
-		{ "shininess", mat.shininess },
-		{ "alphaCutoff", mat.alpha_cutoff },
-	};
-	packed_params packed = pack_params(phong_params, sizeof(material_params), values);
-	ASSERT_MSG(packed.ok(), "the phong params schema does not match what the material compiler gives: {}", packed.error);
-	rdata.material_params = std::move(packed.bytes);
-
 	// --- constant_data: the program and defines of the shader desc, with the material's defines ---
 	// An empty program is not drawn (no stage loads). build_compiled_material rebuilds while the shader is still loading.
 	rnd::shader_config::constant_data cdata;
@@ -57,6 +163,8 @@ rnd::shader_config rnd::default_material_compiler::compile(const material_desc& 
 			egLOG_WARN("render/material", "'{}' has no shader, it is not drawn", mat.get_tag().view());
 		}
 	}
+
+	rdata.material_params = pack_material_params(mat, cdata.material, shader.desc.get());
 
 	// --- former extractor mutations, now driven by the compile context ---
 	if (ctx.has_skinning) {
@@ -106,6 +214,7 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->texture_generation = textures.generation();
 
 	rnd::shader_config cfg = compiler.compile(*mat, material_compile_context{ &textures, skinned, shader });
+	fill_material_params(cfg.rdata.material_params, cfg.cdata.material, shader.desc.get(), mat->get_tag().view());
 	add_alpha_test(cfg.cdata, *mat);
 	out->base = variants.intern(cfg.cdata);
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);

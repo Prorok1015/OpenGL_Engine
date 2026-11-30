@@ -9,6 +9,7 @@
 #include <snk/editor/edt_job_service.h>
 #include <snk/command/cmd_types.h>
 #include <snk/resource/res_asset_meta.h>
+#include <snk/resource/res_vfs_test_hook.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 // The `.resource` of the prefab a model import writes (#1195): a new one with importer "model", the settings and a
@@ -303,11 +305,28 @@ struct export_fixture : test_util::scene_env
 	{
 		fs::create_directories(res_root);
 		rs->unregistrate_resolver(res::tag::default_protocol());
-		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ res_root },
-			res::mount_access::read_write, res::write_policy::allow_all());
+		resolver = &rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(),
+			std::vector<fs::path>{ res_root }, res::mount_access::read_write, res::write_policy::allow_all());
 	}
 
 	~export_fixture() { rs->unregistrate_resolver(res::tag::default_protocol()); }
+
+	// Right before the temp file of `leaf` (below res_root/assets/rock) is moved in, `leaf` appears there: only the
+	// no-replace move itself can keep it.
+	void plant_at_rename(std::string leaf)
+	{
+		const fs::path target = res_root / "assets" / "rock" / leaf;
+		res::detail::write_hook_access::set(*resolver, [target, leaf](res::detail::write_stage stage,
+			const fs::path& tmp) {
+			const std::string name = tmp.filename().string();
+			if (stage != res::detail::write_stage::before_rename || !name.starts_with("." + leaf + ".")
+				|| name.starts_with("." + leaf + ".new.") || fs::exists(target)) {
+				return;
+			}
+			std::ofstream out(target, std::ios::binary);
+			out << "planted";
+		});
+	}
 
 	edt::import_result imported(std::string sha256 = std::string(k_sha))
 	{
@@ -339,6 +358,7 @@ struct export_fixture : test_util::scene_env
 
 	test_util::temp_dir dir{ "model_import_export_meta" };
 	const fs::path res_root = dir.path() / "res";
+	res::vfs_resolver* resolver = nullptr;
 	edt::asset_exporter exporter{ *rs };
 };
 
@@ -621,6 +641,398 @@ BOOST_AUTO_TEST_CASE(AnEditedGeometryBinaryFile_IsChangedInTheReimportCheck)
 	}
 	BOOST_CHECK(seen);
 	BOOST_CHECK_EQUAL(scan.seen.at(res::tag::make("assets/rock/rock.geom.bin")), sha_of("edited by hand"));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// Two res:// layers (#1436): the prefab's `.resource` may be only in the lower one.
+struct layered_export_fixture : export_fixture
+{
+	layered_export_fixture()
+	{
+		fs::create_directories(lower_root);
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		// A mount, not a bare resolver: get_resource_layers() sees only a mount's roots.
+		BOOST_REQUIRE(rs->add_mount(res::mount{ res::tag::default_protocol(), { lower_root, res_root },
+			res::mount_access::read_write }));
+	}
+
+	std::vector<fs::path> layers() const { return { lower_root, res_root }; }
+	fs::path top_sidecar() const { return res_root / "assets" / "rock" / "rock.prefab.desc.resource"; }
+
+	// The lower layer's prefab and its `.resource` as an earlier import wrote them there.
+	res::asset_meta write_lower()
+	{
+		json::object settings = edt::model_settings_json({ edt::model_normals::smooth, true }, rock());
+		settings["a_newer_editors_key"] = 7;
+		// What the lower layer's import made: never the record of this export.
+		settings["made"] = json::object{ { "lower_only.png", std::string(k_sha) } };
+		res::asset_meta meta;
+		meta.guid = res::generate_asset_id();
+		meta.importer = "model";
+		meta.settings = settings;
+		meta.flags = { "keep" };
+		// Not the bytes the export writes: the top layer gets a prefab of its own.
+		dir.write("lower/assets/rock/rock.prefab.desc", R"({"__type":"prefab_desc","v":"lower"})");
+		dir.write("lower/assets/rock/rock.prefab.desc.resource", res::write_asset_meta(meta));
+		return meta;
+	}
+
+	const fs::path lower_root = dir.path() / "lower";
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtModelImportMetaLayers, layered_export_fixture)
+
+BOOST_AUTO_TEST_CASE(ASidecarOnlyALowerLayerHas_IsCopiedIntoTheTopLayer_WithItsGuidAndFlags)
+{
+	const res::asset_meta lower = write_lower();
+	const std::string lower_bytes = read_file(lower_root / "assets" / "rock" / "rock.prefab.desc.resource");
+	const edt::import_result result = imported();
+	std::vector<res::tag> written;
+	edt::export_progress progress;
+	BOOST_REQUIRE_MESSAGE(exporter.export_to_project(result, exporter.build_remap(result, "rock", "assets/rock"),
+		&progress, nullptr, &written, true), progress.error);
+
+	BOOST_REQUIRE(fs::exists(res_root / "assets" / "rock" / "rock.prefab.desc"));
+	const res::asset_meta_result read = res::read_asset_meta(read_file(top_sidecar()));
+	BOOST_REQUIRE_MESSAGE(read.meta.has_value(), read.error.message);
+	BOOST_CHECK(read.meta->guid == lower.guid);
+	BOOST_CHECK(read.meta->flags == std::vector<std::string>{ "keep" });
+	BOOST_CHECK_EQUAL(read.meta->importer, "model");
+	const edt::model_settings_parse settings =
+		edt::parse_model_settings(read.meta->settings, edt::unknown_settings_keys::ignore);
+	BOOST_REQUIRE_MESSAGE(settings.ok(), settings.error);
+	BOOST_CHECK(settings.settings.normals == edt::model_normals::flat);
+	BOOST_CHECK(read.meta->settings.contains("a_newer_editors_key"));
+	BOOST_REQUIRE(read.meta->settings.contains("made"));
+	BOOST_CHECK(!read.meta->settings.at("made").as_object().contains("lower_only.png"));
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "rock.prefab.desc.resource"), lower_bytes);
+
+	// One asset: the top layer's file wins and the lower one is shadowed, both with the guid.
+	ds::task_system tasks{ test_util::manual_tasks() };
+	edt::editor_events events;
+	edt::job_service jobs{ tasks };
+	edt::asset_database walked(jobs, &events, layers());
+	walked.rebuild();
+	test_util::pump(tasks);
+	const edt::asset_record* record = walked.find(prefab_tag());
+	BOOST_REQUIRE(record != nullptr);
+	BOOST_CHECK_EQUAL(record->layer, 1u);
+	BOOST_CHECK((record->shadowed_layers == std::vector<std::size_t>{ 0u }));
+	BOOST_REQUIRE(record->id.has_value());
+	BOOST_CHECK(*record->id == lower.guid);
+	BOOST_CHECK_EQUAL(walked.find(lower.guid).size(), 1u);
+	BOOST_CHECK(walked.duplicates().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ALowerLayersCopy_IsANewTopLayerFile_SoAnAgentMayMakeItToo)
+{
+	const res::asset_meta lower = write_lower();
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), false);
+	BOOST_REQUIRE_MESSAGE(plan.ok(), plan.error);
+	BOOST_CHECK(!plan.before.has_value());
+	BOOST_CHECK(plan.guid == lower.guid);
+	BOOST_CHECK(!res::read_asset_meta(plan.text).meta->settings.contains("made"));
+	BOOST_REQUIRE(edt::write_model_meta(res_root, plan).empty());
+	const res::asset_meta_result read = res::read_asset_meta(read_file(top_sidecar()));
+	BOOST_REQUIRE(read.meta.has_value());
+	BOOST_CHECK(read.meta->guid == lower.guid);
+}
+
+BOOST_AUTO_TEST_CASE(ABrokenLowerSidecar_RefusesTheExport_AndNothingIsWritten)
+{
+	write_lower();
+	dir.write("lower/assets/rock/rock.prefab.desc.resource", "by hand");
+	const edt::import_result result = imported();
+	edt::export_progress progress;
+	BOOST_CHECK(!exporter.export_to_project(result, exporter.build_remap(result, "rock", "assets/rock"), &progress,
+		nullptr, nullptr, true));
+	BOOST_CHECK_MESSAGE(progress.error.find("rock.prefab.desc.resource in the engine layer") != std::string::npos,
+		progress.error);
+	BOOST_CHECK_MESSAGE(progress.error.find(dir.path().generic_string()) == std::string::npos, progress.error);
+	BOOST_CHECK(!fs::exists(res_root / "assets"));
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "rock.prefab.desc.resource"), "by hand");
+}
+
+BOOST_AUTO_TEST_CASE(ALowerSidecarOfANewerEditor_IsRefused)
+{
+	const res::asset_meta lower = write_lower();
+	json::object newer = json::parse(res::write_asset_meta(lower)).as_object();
+	newer["__version"] = 99;
+	dir.write("lower/assets/rock/rock.prefab.desc.resource", json::serialize(newer));
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true);
+	BOOST_CHECK(!plan.ok());
+	BOOST_CHECK_MESSAGE(plan.error.find("newer editor") != std::string::npos, plan.error);
+}
+
+BOOST_AUTO_TEST_CASE(ALowerGuidHeldByAnotherPath_RefusesTheExport_TheSamePathDoesNot)
+{
+	const res::asset_meta lower = write_lower();
+	const res::tag other = res::tag::make("assets/other/other.prefab.desc");
+	const edt::paths_of_guid_fn elsewhere = [&](const res::asset_id& guid) {
+		return guid == lower.guid ? edt::guid_holders{ { prefab_tag(), other }, {} } : edt::guid_holders{};
+	};
+	const edt::import_result result = imported();
+	edt::export_progress progress;
+	BOOST_CHECK(!exporter.export_to_project(result, exporter.build_remap(result, "rock", "assets/rock"), &progress,
+		nullptr, nullptr, true, {}, {}, true, nullptr, false, {}, elsewhere));
+	BOOST_CHECK_MESSAGE(progress.error.find("res://assets/other/other.prefab.desc") != std::string::npos,
+		progress.error);
+	BOOST_CHECK(!fs::exists(res_root / "assets"));
+
+	const edt::paths_of_guid_fn here = [&](const res::asset_id&) { return edt::guid_holders{ { prefab_tag() }, {} }; };
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true, here);
+	BOOST_CHECK_MESSAGE(plan.ok(), plan.error);
+	BOOST_CHECK(plan.guid == lower.guid);
+}
+
+BOOST_AUTO_TEST_CASE(ALowerSidecarWithCrlf_IsCopiedInTheEditorsForm_WithItsGuid)
+{
+	const res::asset_meta lower = write_lower();
+	std::string crlf;
+	for (const char c : res::write_asset_meta(lower)) {
+		if (c == '\n') crlf += '\r';
+		crlf += c;
+	}
+	dir.write("lower/assets/rock/rock.prefab.desc.resource", crlf);
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true);
+	BOOST_REQUIRE_MESSAGE(plan.ok(), plan.error);
+	BOOST_CHECK(plan.guid == lower.guid);
+	BOOST_CHECK(!plan.before.has_value());
+	BOOST_CHECK(plan.text.find('\r') == std::string::npos);
+	BOOST_REQUIRE(edt::write_model_meta(res_root, plan).empty());
+	const std::string copied = read_file(top_sidecar());
+	const res::asset_meta_result read = res::read_asset_meta(copied);
+	BOOST_REQUIRE(read.meta.has_value());
+	BOOST_CHECK(read.meta->guid == lower.guid);
+	BOOST_CHECK_EQUAL(res::write_asset_meta(*read.meta), copied);
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "rock.prefab.desc.resource"), crlf);
+}
+
+BOOST_AUTO_TEST_CASE(ATopSidecarNotInTheEditorsForm_IsStillRefused)
+{
+	write_lower();
+	res::asset_meta top;
+	top.guid = res::generate_asset_id();
+	top.importer = "model";
+	top.settings = edt::model_settings_json({}, rock());
+	dir.write("res/assets/rock/rock.prefab.desc.resource", res::write_asset_meta(top) + "\n");
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true);
+	BOOST_CHECK(!plan.ok());
+	BOOST_CHECK_MESSAGE(plan.error.find("not in the form the editor writes") != std::string::npos, plan.error);
+}
+
+BOOST_AUTO_TEST_CASE(ASidecarInBothLayers_TheTopOneWins_NothingIsCopied)
+{
+	write_lower();
+	res::asset_meta top;
+	top.guid = res::generate_asset_id();
+	top.importer = "model";
+	top.settings = edt::model_settings_json({}, rock());
+	const std::string top_bytes = res::write_asset_meta(top);
+	dir.write("res/assets/rock/rock.prefab.desc.resource", top_bytes);
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true);
+	BOOST_REQUIRE_MESSAGE(plan.ok(), plan.error);
+	BOOST_CHECK(plan.guid == top.guid);
+	BOOST_REQUIRE(plan.before.has_value());
+	BOOST_CHECK_EQUAL(*plan.before, top_bytes);
+	// An agent never replaces it, a lower copy or not.
+	BOOST_CHECK(!edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), false).ok());
+}
+
+BOOST_AUTO_TEST_CASE(OfThreeLayers_TheNearestLowerOneThatHasIt_Decides)
+{
+	const fs::path middle = dir.path() / "middle";
+	const res::asset_meta lowest = write_lower();
+	// The lowest one is broken: never read, as the middle one decides.
+	dir.write("lower/assets/rock/rock.prefab.desc.resource", "by hand");
+	res::asset_meta nearer;
+	nearer.guid = res::generate_asset_id();
+	nearer.importer = "texture";
+	nearer.flags = { "middle" };
+	dir.write("middle/assets/rock/rock.prefab.desc.resource", res::write_asset_meta(nearer));
+	const std::vector<fs::path> three{ lower_root, middle, res_root };
+	const edt::model_meta_plan plan = edt::plan_model_meta(three, prefab_tag(), {}, rock(), true);
+	BOOST_REQUIRE_MESSAGE(plan.ok(), plan.error);
+	BOOST_CHECK(plan.guid == nearer.guid);
+	BOOST_CHECK(plan.guid != lowest.guid);
+	const res::asset_meta_result read = res::read_asset_meta(plan.text);
+	BOOST_REQUIRE(read.meta.has_value());
+	BOOST_CHECK(read.meta->flags == std::vector<std::string>{ "middle" });
+	// Another importer's settings are replaced by the model's.
+	BOOST_CHECK_EQUAL(read.meta->importer, "model");
+	BOOST_CHECK(edt::parse_model_settings(read.meta->settings, edt::unknown_settings_keys::ignore).ok());
+}
+
+BOOST_AUTO_TEST_CASE(ALowerSidecarThatIsNoPlainFileOrTooLarge_RefusesTheExport_NothingWritten)
+{
+	const edt::import_result result = imported();
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	fs::create_directories(lower_root / "assets" / "rock" / "rock.prefab.desc.resource");
+	edt::export_progress folder;
+	BOOST_CHECK(!exporter.export_to_project(result, remap, &folder, nullptr, nullptr, true));
+	BOOST_CHECK_MESSAGE(folder.error.find("in the engine layer is not a plain file") != std::string::npos,
+		folder.error);
+	BOOST_CHECK(!fs::exists(res_root / "assets"));
+
+	fs::remove(lower_root / "assets" / "rock" / "rock.prefab.desc.resource");
+	dir.write("lower/assets/rock/rock.prefab.desc.resource", std::string(65 * 1024, ' '));
+	edt::export_progress large;
+	BOOST_CHECK(!exporter.export_to_project(result, remap, &large, nullptr, nullptr, true));
+	BOOST_CHECK_MESSAGE(large.error.find("in the engine layer is larger than a .resource can be")
+		!= std::string::npos, large.error);
+	BOOST_CHECK(!fs::exists(res_root / "assets"));
+}
+
+BOOST_AUTO_TEST_CASE(ATopLayerSidecarOverAPrefabOnlyALowerLayerHas_IsTheOneReplaced)
+{
+	write_lower();
+	fs::remove(lower_root / "assets" / "rock" / "rock.prefab.desc.resource");
+	res::asset_meta top;
+	top.guid = res::generate_asset_id();
+	top.importer = "model";
+	top.settings = edt::model_settings_json({}, rock());
+	dir.write("res/assets/rock/rock.prefab.desc.resource", res::write_asset_meta(top));
+	// The database reads a path's .resource top layer first, so this one already is the prefab's ID: it is kept.
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true);
+	BOOST_REQUIRE_MESSAGE(plan.ok(), plan.error);
+	BOOST_CHECK(plan.guid == top.guid);
+	BOOST_CHECK(plan.before.has_value());
+}
+
+BOOST_AUTO_TEST_CASE(TargetsOnlyALowerLayerHas_AreCreatedInTheTopLayer)
+{
+	edt::import_result result = imported();
+	add_geometry(result);
+	dir.write("lower/assets/rock/textures/albedo.png", "lower png");
+	dir.write("lower/assets/rock/rock.geom.desc", R"({"__type":"geometry_desc"})");
+	dir.write("lower/assets/rock/rock.geom.bin", "lower bin");
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	edt::export_progress progress;
+	BOOST_REQUIRE_MESSAGE(exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, {}, {}, true,
+		nullptr, false, {}, {}, &create_only), progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "textures" / "albedo.png"), "png bytes");
+	BOOST_CHECK(fs::exists(res_root / "assets" / "rock" / "rock.geom.desc"));
+	BOOST_CHECK(fs::exists(res_root / "assets" / "rock" / "rock.geom.bin"));
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "rock.geom.bin"), "lower bin");
+	BOOST_CHECK_EQUAL(read_file(lower_root / "assets" / "rock" / "textures" / "albedo.png"), "lower png");
+}
+
+BOOST_AUTO_TEST_CASE(AnIndexStillBeingBuilt_RefusesTheCopy)
+{
+	write_lower();
+	const edt::paths_of_guid_fn pending = [](const res::asset_id&) {
+		return edt::guid_holders{ {}, "the asset index is still being built" };
+	};
+	const edt::model_meta_plan plan = edt::plan_model_meta(layers(), prefab_tag(), {}, rock(), true, pending);
+	BOOST_CHECK(!plan.ok());
+	BOOST_CHECK_MESSAGE(plan.error.find("the asset index is still being built") != std::string::npos, plan.error);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #1505: what an export must make new (the agent's whole remap) is created, never written over: a file that appears
+// after the check stops the export and is left as it is.
+BOOST_FIXTURE_TEST_SUITE(EdtExportCreateOnlyTests, export_fixture)
+
+BOOST_AUTO_TEST_CASE(APlainTargetThatAppears_StopsTheExport_AndIsLeftAsItIs)
+{
+	const edt::import_result result = imported();
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	// After the texture, before the prefab: somebody writes the prefab.
+	const auto on_file = [this](int done, int) {
+		if (done == 1) dir.write("res/assets/rock/rock.prefab.desc", "made meanwhile");
+	};
+	std::vector<res::tag> written;
+	edt::export_progress progress;
+	BOOST_CHECK(!exporter.export_to_project(result, remap, &progress, nullptr, &written, true, on_file, res_root,
+		false, nullptr, false, {}, {}, &create_only));
+	const std::string named = "'res://assets/rock/rock.prefab.desc' appeared after the check: nothing more was written";
+	BOOST_CHECK_MESSAGE(progress.error.find(named) != std::string::npos, progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "rock.prefab.desc"), "made meanwhile");
+	// The prefab's new `.resource` went in before it and is taken back.
+	BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.prefab.desc.resource"));
+	BOOST_CHECK(fs::exists(res_root / "assets" / "rock" / "textures" / "albedo.png"));
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryBinaryFileOrDescThatAppears_StopsTheExport_AndIsLeftAsItIs)
+{
+	for (const char* appearing : { "rock.geom.bin", "rock.geom.desc" }) {
+		BOOST_TEST_CONTEXT(appearing) {
+			fs::remove_all(res_root / "assets");
+			edt::import_result result = imported();
+			const res::tag geometry = add_geometry(result);
+			// The texture first, then the geometry: the file appears between them.
+			std::erase(result.all_tags, geometry);
+			result.all_tags.insert(result.all_tags.begin() + 1, geometry);
+			const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+			const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+			const std::string relative = std::string("res/assets/rock/") + appearing;
+			const auto on_file = [&](int done, int) {
+				if (done == 1) dir.write(relative, "made meanwhile");
+			};
+			edt::export_progress progress;
+			BOOST_CHECK(!exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, on_file,
+				res_root, false, nullptr, false, {}, {}, &create_only));
+			const std::string named = std::format("'res://assets/rock/{}' appeared after the check", appearing);
+			BOOST_CHECK_MESSAGE(progress.error.find(named) != std::string::npos, progress.error);
+			BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / appearing), "made meanwhile");
+			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.geom.bin.new"));
+			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.prefab.desc"));
+			const char* other = std::string_view(appearing) == "rock.geom.bin" ? "rock.geom.desc" : "rock.geom.bin";
+			BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / other));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(APlainTargetThatAppearsAtTheRename_IsNotReplaced)
+{
+	const edt::import_result result = imported();
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	plant_at_rename("rock.prefab.desc");
+	edt::export_progress progress;
+	const bool exported = exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, {}, res_root,
+		false, nullptr, false, {}, {}, &create_only);
+	res::detail::write_hook_access::set(*resolver, nullptr);
+	BOOST_CHECK(!exported);
+	const std::string named = "'res://assets/rock/rock.prefab.desc' appeared after the check";
+	BOOST_CHECK_MESSAGE(progress.error.find(named) != std::string::npos, progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "rock.prefab.desc"), "planted");
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryBinaryFileThatAppearsAtTheRename_IsNotReplaced_AndTheDescIsTakenBack)
+{
+	edt::import_result result = imported();
+	add_geometry(result);
+	const auto remap = exporter.build_remap(result, "rock", "assets/rock");
+	const std::unordered_set<res::tag> create_only = edt::asset_exporter::files_of(remap);
+	plant_at_rename("rock.geom.bin");
+	edt::export_progress progress;
+	const bool exported = exporter.export_to_project(result, remap, &progress, nullptr, nullptr, true, {}, res_root,
+		false, nullptr, false, {}, {}, &create_only);
+	res::detail::write_hook_access::set(*resolver, nullptr);
+	BOOST_CHECK(!exported);
+	BOOST_CHECK_MESSAGE(progress.error.find("'res://assets/rock/rock.geom.bin' appeared after the check")
+		!= std::string::npos, progress.error);
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "rock.geom.bin"), "planted");
+	BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.geom.desc"));
+	BOOST_CHECK(!fs::exists(res_root / "assets" / "rock" / "rock.geom.bin.new"));
+}
+
+BOOST_AUTO_TEST_CASE(WithoutTheSet_AnExportWritesOverAsBefore)
+{
+	dir.write("res/assets/rock/textures/albedo.png", "older bytes");
+	const edt::import_result result = imported();
+	BOOST_REQUIRE(exporter.export_to_project(result, exporter.build_remap(result, "rock", "assets/rock"), nullptr,
+		nullptr, nullptr, true, {}, res_root));
+	BOOST_CHECK_EQUAL(read_file(res_root / "assets" / "rock" / "textures" / "albedo.png"), "png bytes");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -77,9 +77,21 @@ namespace res
 		// returns the ranges for the desc. Throws std::logic_error for a lock of another desc or a tag outside limit_writes_to.
 		SNK_API desc_binary_written write_pending(resource_system& system, const save_lock& lock, const tag& desc,
 			std::span<const binary_chunk> chunks);
+		// write_pending for a pair that must be new (#1505): the staged file is created in the top layer without
+		// replacing, so one that is there refuses it. Throws like write_pending.
+		SNK_API desc_binary_written write_pending_new(resource_system& system, const save_lock& lock, const tag& desc,
+			std::span<const binary_chunk> chunks);
+		// Removes the staged file of `written` under its lock, only while it still holds `written.file`: a save that
+		// stopped before its desc. Throws like write_pending.
+		SNK_API file_operation drop_pending(resource_system& system, const save_lock& lock, const tag& desc,
+			const desc_binary_written& written);
 		// Step 3, under the lock of step 1: the binary file gets `written.file`, refused when the staged file no longer
 		// holds it. Throws like write_pending.
 		SNK_API file_operation commit_pending(resource_system& system, const save_lock& lock, const tag& desc,
+			const desc_binary_written& written);
+		// commit_pending for a binary file that must be new (#1505): the target is created without replacing (the
+		// resolver's create, a no-replace rename of its temp file), so one that is there refuses the commit.
+		SNK_API file_operation commit_pending_new(resource_system& system, const save_lock& lock, const tag& desc,
 			const desc_binary_written& written);
 
 		// The desc a save is about to replace, as read under that save's lock before the new one is written (#1093).

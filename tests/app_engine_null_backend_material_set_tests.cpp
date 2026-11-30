@@ -428,6 +428,148 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 	static_assert(std::is_same_v<decltype(config.rdata.material_params), std::vector<std::byte>>);
 }
 
+// #1461: a shader that declares its parameters gets them packed in its order at their std140 offsets: what the material
+// holds by name (the phong fields until PR 2), the declared default for the rest.
+BOOST_AUTO_TEST_CASE(TheCompilerPacksTheBlockTheShaderDeclares)
+{
+	auto& render = storage.require<rnd::render_system>();
+	rnd::material_compiler_interface* compiler = render.get_material_compiler();
+	BOOST_REQUIRE(compiler);
+
+	auto shader = std::make_shared<rnd::shader_desc>();
+	shader->vertex = res::tag::make("shaders/scene.vert");
+	shader->fragment = res::tag::make("shaders/scene.frag");
+	shader->parameters = {
+		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {}, {}, true },
+		{ "albedo", rnd::param_type::vec4, true, { 1.0f, 1.0f, 1.0f, 1.0f }, {}, {}, {}, true },
+		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {}, {}, true },
+	};
+	scn::material_desc material;
+	material.albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
+	material.shininess = 77.f;
+
+	const auto config = compiler->compile(material,
+		rnd::material_compile_context{ &render.get_texture_manager(), false, rnd::material_shader_state{ shader, false } });
+
+	BOOST_REQUIRE_EQUAL(config.cdata.material.members.size(), 3u);
+	// glow at 0, albedo at 16, the vec2 at 32; rounded up to 48.
+	BOOST_REQUIRE(config.rdata.material_params.size() == 48u);
+	float glow = 0.f;
+	glm::vec4 albedo{ 0.f };
+	glm::vec2 shininess{ 0.f };
+	std::memcpy(&glow, config.rdata.material_params.data(), sizeof(glow));
+	std::memcpy(&albedo, config.rdata.material_params.data() + 16, sizeof(albedo));
+	std::memcpy(&shininess, config.rdata.material_params.data() + 32, sizeof(shininess));
+	BOOST_TEST(glow == 0.75f);
+	BOOST_TEST((albedo == glm::vec4{ 0.25f, 0.5f, 0.75f, 1.f }));
+	// The material's shininess is a float, the shader declares a vec2: the declared default.
+	BOOST_TEST((shininess == glm::vec2{ 3.0f, 4.0f }));
+}
+
+// #1461: a compiler (a module's too) that gives fewer bytes than the declared block has the rest filled from the declared
+// defaults: the buffer is always as long as the block the program reads.
+BOOST_AUTO_TEST_CASE(BytesShortOfTheDeclaredBlock_AreFilledFromTheDeclaredDefaults)
+{
+	struct short_compiler : rnd::material_compiler_interface
+	{
+		rnd::material_compiler_interface* inner = nullptr;
+		rnd::shader_config compile(const rnd::material_desc& mat, const rnd::material_compile_context& ctx) override
+		{
+			rnd::shader_config config = inner->compile(mat, ctx);
+			config.rdata.material_params.resize(16);
+			return config;
+		}
+	};
+	auto& render = storage.require<rnd::render_system>();
+	short_compiler compiler;
+	compiler.inner = render.get_material_compiler();
+	BOOST_REQUIRE(compiler.inner);
+
+	auto shader = std::make_shared<rnd::shader_desc>();
+	shader->vertex = res::tag::make("shaders/scene.vert");
+	shader->fragment = res::tag::make("shaders/scene.frag");
+	shader->parameters = {
+		{ "glow", rnd::param_type::f32, false, { 0.75f }, {}, {}, {}, true },
+		{ "albedo", rnd::param_type::vec4, true, { 0.5f, 0.5f, 0.5f, 1.0f }, {}, {}, {}, true },
+		{ "shininess", rnd::param_type::vec2, false, { 3.0f, 4.0f }, {}, {}, {}, true },
+	};
+	auto material = std::make_shared<scn::material_desc>();
+	material->albedo = ds::color{ 0.25f, 0.5f, 0.75f, 1.f };
+
+	rnd::shader_config_cache variants;
+	const auto compiled = rnd::build_compiled_material(compiler, variants, render.get_texture_manager(), material, false,
+		rnd::material_shader_state{ shader, false });
+	const auto& bytes = compiled->runtime.material_params;
+	BOOST_REQUIRE_EQUAL(bytes.size(), 48u);
+	float glow = 0.f;
+	glm::vec4 albedo{ 0.f };
+	glm::vec2 shininess{ 0.f };
+	std::memcpy(&glow, bytes.data(), sizeof(glow));
+	std::memcpy(&albedo, bytes.data() + 16, sizeof(albedo));
+	std::memcpy(&shininess, bytes.data() + 32, sizeof(shininess));
+	BOOST_TEST(glow == 0.75f);
+	BOOST_TEST((albedo == glm::vec4{ 0.5f, 0.5f, 0.5f, 1.0f }));	// the declared default, not the material's: the compiler gave none
+	BOOST_TEST((shininess == glm::vec2{ 3.0f, 4.0f }));
+}
+
+// #1461 (review): the z prepass builds the engine's z_prepass.frag with the material's block. A program that declares no
+// parameters gets the phong block from the include; one that declares other members gets the phong library's stand-ins for
+// what it lacks, so the prepass builds for every material.
+BOOST_AUTO_TEST_CASE(ThePrepassOfAnyBlock_HasEveryNameThePhongLibraryReads)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const auto prepass = rnd::shader_config::shader_program_data::build()
+		.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
+		.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag"));
+	const char* const phong_names[] = { "albedo", "emissive", "shininess", "alpha_cutoff" };
+
+	struct expectation
+	{
+		rnd::material_block block;
+		std::vector<std::string> declared;
+	};
+	const expectation cases[] = {
+		{ rnd::material_block{}, { "albedo", "emissive", "shininess", "alpha_cutoff" } },
+		{ rnd::layout_material_block({ { "albedo", rnd::param_type::vec4, 0 }, { "glow", rnd::param_type::f32, 0 } }), { "albedo", "glow" } },
+	};
+	for (const expectation& expected : cases) {
+		BOOST_TEST_CONTEXT(expected.declared.size() << " declared") {
+			rnd::shader_config_cache variants;
+			rnd::shader_config::constant_data cdata;
+			cdata.program = rnd::shader_config::shader_program_data::build()
+				.set_vertex_shader(res::tag::make("shaders/scene.vert"))
+				.set_fragment_shader(res::tag::make("shaders/scene.frag"));
+			cdata.material = expected.block;
+			cdata.material.declared_in = res::tag::make("shaders/project.shader.desc");
+			const rnd::variant_id z = variants.with_program(variants.intern(cdata), prepass);
+			const rnd::shader_config::constant_data& resolved = variants.resolve(z);
+			BOOST_TEST((resolved.material == expected.block));
+
+			const auto loaded = rnd::shader_config::load(resolved, resources, driver()->bindings());
+			BOOST_REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+			BOOST_REQUIRE_EQUAL(loaded.headers.size(), 2u);
+			const std::string& fragment = loaded.headers[1].body;
+			BOOST_TEST(fragment.find("uniform MaterialParams") != std::string::npos);
+			for (const std::string& name : expected.declared) {
+				BOOST_TEST(fragment.find("#define SNK_PARAM_" + name + " 1") != std::string::npos, name);
+			}
+			// The warning of a desc that declares nothing names the desc, never the engine's phong library.
+			for (const rnd::shader_problem& problem : loaded.problems) {
+				BOOST_TEST(problem.file.view().find("phong_model_lib") == std::string_view::npos, problem.file.view());
+			}
+			const bool warned = std::ranges::any_of(loaded.problems, [&](const rnd::shader_problem& problem) {
+				return problem.code == "shader/params" && problem.file == cdata.material.declared_in && problem.line == 0;
+			});
+			BOOST_TEST(warned == expected.block.empty());
+			for (const char* name : phong_names) {
+				const bool declared = std::ranges::find(expected.declared, std::string{ name }) != expected.declared.end();
+				BOOST_TEST(fragment.find(std::string{ "#ifndef SNK_PARAM_" } + name) != std::string::npos, name);
+				BOOST_TEST((fragment.find(std::string{ "#define SNK_PARAM_" } + name + " 1") != std::string::npos) == declared, name);
+			}
+		}
+	}
+}
+
 // #1386: Check builds the program of a shader desc without a material, and leaves the renderer's problems and generation as they were.
 BOOST_AUTO_TEST_CASE(ACheckOfAShaderDescBuildsItWithoutChangingTheRenderersProblems)
 {

@@ -47,6 +47,11 @@ namespace res {
 		std::span<const std::byte> bytes;
 	};
 
+	// The first bytes of a file (at least the magic and the envelope version, 8 bytes): `ok` when they are those of a save
+	// this engine can read, else why not (too_short, bad_magic, unsupported_version, bad_version). The size and the hash
+	// are not looked at: for a file too big to be read whole, to tell a save of a newer build from damage.
+	[[nodiscard]] SNK_API envelope_status check_save_header(std::span<const std::byte> first_bytes);
+
 	// The file for `game_bytes`: the header and then the bytes.
 	[[nodiscard]] SNK_API std::vector<std::byte> seal_save(std::span<const std::byte> game_bytes, std::uint32_t format_version);
 	// Checks a whole file read from disk and gives the game's bytes inside (a view into `file`).

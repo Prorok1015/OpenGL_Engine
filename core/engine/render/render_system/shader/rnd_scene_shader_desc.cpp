@@ -86,6 +86,102 @@ static void add_macro_problems(std::string_view errors, const std::string& body,
 	}
 }
 
+static bool is_identifier_char(char c)
+{
+	return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+// Where `uniform MaterialParams` starts in a text without comments, however the two words are spaced or broken over lines.
+static std::size_t find_material_params_block(std::string_view text, std::size_t from = 0)
+{
+	constexpr std::string_view keyword = "uniform";
+	constexpr std::string_view block = "MaterialParams";
+	for (std::size_t at = text.find(keyword, from); at != std::string_view::npos; at = text.find(keyword, at + 1)) {
+		if (at > 0 && is_identifier_char(text[at - 1])) {
+			continue;
+		}
+		std::size_t name = at + keyword.size();
+		const std::size_t spaced = text.find_first_not_of(" \t\r\n\f\v", name);
+		if (spaced == name || spaced == std::string_view::npos) {
+			continue;
+		}
+		name = spaced;
+		const std::size_t end = name + block.size();
+		if (text.substr(name, block.size()) == block && (end == text.size() || !is_identifier_char(text[end]))) {
+			return at;
+		}
+	}
+	return std::string_view::npos;
+}
+
+// The issue that removes the packing of a hand-written MaterialParams block as the phong one.
+static constexpr std::string_view hand_written_block_issue = "#1507";
+
+// The warnings of the declared MaterialParams block (#1461), code "shader/params": none stop the program from building.
+static void add_material_block_problems(const std::vector<rnd::mapped_includes>& stages, const std::vector<std::string>& bodies,
+	const std::vector<res::tag>& tags, const rnd::shader_config::constant_data& cdata, std::vector<rnd::shader_problem>& out)
+{
+	constexpr std::string_view code = "shader/params";
+	bool included = false;
+	std::vector<std::pair<res::tag, int>> reported;
+	for (const rnd::mapped_includes& stage : stages) {
+		for (const res::tag& shadowed : stage.shadowed_material_files) {
+			out.push_back(make_problem(shadowed, 0, std::string{ code },
+				std::format("{} is the engine's name for the declared MaterialParams block: this file is never read", rnd::material_params_include)));
+		}
+		for (const rnd::include_problem& site : stage.material_includes) {
+			included = true;
+			if (!cdata.material.empty()) {
+				continue;
+			}
+			// The fix is in the .shader.desc that declares nothing, not in the file with the include (the engine's phong
+			// library, in the z prepass of any material): the warning goes to the desc, once, and names the include.
+			const bool to_desc = cdata.material.declared_in.is_valid();
+			const res::tag& file = to_desc ? cdata.material.declared_in : site.file;
+			const int line = to_desc ? 0 : site.line;
+			if (std::ranges::find(reported, std::pair{ file, line }) != reported.end()) {
+				continue;
+			}
+			reported.emplace_back(file, line);
+			const std::string where = to_desc ? std::format(" ({} line {})", site.file.view(), site.line) : std::string{};
+			out.push_back(make_problem(file, line, std::string{ code },
+				std::format("the program declares no \"parameters\", so {}{} gives the phong block (albedo, emissive, shininess, alpha_cutoff): "
+					"declare \"parameters\" in its .shader.desc", rnd::material_params_include, where)));
+		}
+	}
+	if (!cdata.material.empty() && !included) {
+		const res::tag& desc = cdata.material.declared_in.is_valid() ? cdata.material.declared_in : (tags.empty() ? res::tag::null : tags.front());
+		out.push_back(make_problem(desc, 0, std::string{ code },
+			std::format("the shader declares \"parameters\", but no stage includes \"{}\": the block is not in the program", rnd::material_params_include)));
+	}
+	if (!cdata.material.empty()) {
+		return;
+	}
+	for (std::size_t index = 0; index < bodies.size(); ++index) {
+		const std::string text = rnd::blank_comments(bodies[index]);
+		// The block the engine wrote for the include (the phong one, of a program without a declaration) is not by hand.
+		std::size_t at = find_material_params_block(text);
+		rnd::source_location where;
+		for (; at != std::string::npos; at = find_material_params_block(text, at + 1)) {
+			const std::size_t line = static_cast<std::size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n')) + 1;
+			where = rnd::locate_line(bodies[index], line);
+			const bool generated = where.source < stages[index].sources.size() && stages[index].sources[where.source] == rnd::material_params_source();
+			if (!generated) {
+				break;
+			}
+		}
+		if (at == std::string::npos) {
+			continue;
+		}
+		const res::tag& file = where.source < stages[index].sources.size() ? stages[index].sources[where.source] : tags[index];
+		out.push_back(make_problem(file, where.line, std::string{ code },
+			std::format("the MaterialParams block is written by hand: declare \"parameters\" in the .shader.desc and #include \"{}\" instead; "
+				"until then it is packed as the phong block (albedo, emissive, shininess, alpha_cutoff), which {} removes",
+				rnd::material_params_include, hand_written_block_issue)));
+		return;
+	}
+}
+
 // Fills result.error, result.problems and result.sources: what is wrong with the stages (nothing when they are fit
 // for the compiler) and the files each stage's #line directives number.
 static void preprocess_shader_code(const std::vector<res::tag>& tags, std::vector<rnd::driver::shader_header>& headers, const rnd::shader_config::constant_data& cdata, res::resource_system& res_sys, const rnd::driver::binding_table& bindings, rnd::shader_config::load_result& result)
@@ -94,16 +190,25 @@ static void preprocess_shader_code(const std::vector<res::tag>& tags, std::vecto
 
 	std::string& problems = result.error;
 	result.sources.reserve(headers.size());
+	// A program that declares nothing gets the phong block, so the engine's phong library builds with any material (#1461).
+	const std::string material_text = rnd::material_block_glsl(cdata.material.empty() ? rnd::phong_material_block() : cdata.material);
+	std::vector<rnd::mapped_includes> stages;
+	std::vector<std::string> bodies;
+	stages.reserve(headers.size());
+	bodies.reserve(headers.size());
 	for (std::size_t index = 0; index < headers.size(); ++index)
 	{
 		auto& header = headers[index];
-		rnd::mapped_includes expanded = rnd::expand_includes_with_lines(header.body, tags[index], res_sys, &result.files);
+		rnd::mapped_includes expanded = rnd::expand_includes_with_lines(header.body, tags[index], res_sys, &result.files, material_text);
 		for (rnd::include_problem& problem : expanded.problems) {
 			problems += std::format("'{}': '{}' line {}: {}\n", header.title, problem.file.view(), problem.line, problem.message);
 			result.problems.push_back(make_problem(std::move(problem.file), problem.line, "shader/include", std::move(problem.message)));
 		}
-		result.sources.push_back(std::move(expanded.sources));
+		result.sources.push_back(expanded.sources);
+		bodies.push_back(header.body);
+		stages.push_back(std::move(expanded));
 	}
+	add_material_block_problems(stages, bodies, tags, cdata, result.problems);
 
 	// One injected define per line: a line break would shift the kinds the build log names, or start a #line that
 	// closes the block early. Such entries are not injected and fail the load.
