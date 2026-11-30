@@ -20,6 +20,7 @@
 #include <snk/editor/edt_registration.h>
 #include <snk/editor/edt_registration_scope.h>
 #include <snk/editor/edt_search_index.h>
+#include <snk/editor/edt_search_sources.h>
 #include <snk/editor/edt_selection_service.h>
 #include <snk/game/gs_module_layout_key.h>
 
@@ -65,7 +66,7 @@ namespace edt
 			// registries' size()/generation()/running_count()/has_selection()); editor_context holds the rest by value.
 			editor_module_context, registration_scope, editor_context, editor_events, document_manager, selection_service,
 			dialog_service, job_service, problem_list, panel_registry, action_registry, inspector_registry,
-			asset_kind_registry, search_index,
+			asset_kind_registry, search_index, settings_search_source,
 			// ImGui's shared state a module's drawing code reads and writes inline.
 			ImGuiStyle, ImGuiIO,
 			editor_interface_abi_revisions, imgui_version>;

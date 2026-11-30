@@ -42,8 +42,8 @@
 | Commands | пункты меню (подпись, меню, горячая клавиша, id, summary), остальные команды реестра по summary/id | `commands().generation()` + число меню | US-84-A, PR 1 |
 | Windows | панели `panel_registry`; `reveal` открывает панель | хеш id и заголовков | US-84-A, PR 1 |
 | Settings | поля настроек редактора (регистрируют секции) | счётчик регистраций | US-84-A, PR 2 |
-| Fields | поля компонентов и desc по схемам (`schema_registry`, `component_catalog`); глубина обхода ограничена, `editor_hidden` скрыты | число типов схем | US-84-A, PR 2 |
-| Assets | ассеты `asset_database` | `revision()` базы (поллинг: `set_on_batch` однослотовый и занят `asset_index_link`) | US-84-A, PR 2 |
+| Fields | поля компонентов и desc по схемам (`schema_registry`, `component_catalog`); структуры обходятся на один уровень, массивы структур нет, `editor_hidden` скрыты | хеш имён, ключей и флагов полей | US-84-A, PR 2 |
+| Assets | ассеты `asset_database` | `paths_revision()` базы (меняется, когда файл появился, исчез, переименован или перемещён; не от хеша и undo; поллинг: `set_on_batch` однослотовый и занят `asset_index_link`) | US-84-A, PR 2 |
 | Scene | объекты открытой сцены; в Play отключён (п. 5 решений) | `document_changed.generation` | US-84-A, PR 2 |
 
 ## 5. Что не входит в US-84-A
