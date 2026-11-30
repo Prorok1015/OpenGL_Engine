@@ -18,6 +18,7 @@ namespace edt
 {
 	struct editor_services;
 	class prefab_document;
+	class document_manager;
 	class scene_document;
 
 	// Where the record lives: the world (by name: the window keeps writing into the world it was opened for when another one is active
@@ -57,6 +58,13 @@ namespace edt
 	// or `%25`: one link per record of one parent. For a prefab document the first part is `prefab:<its source tag, escaped the same way>`
 	// in place of `world:<name>`.
 	std::string instance_material_anchor(const instance_material_site& site);
+	// What the window of the `instance` link `link` (opened for `site`) does when the level changed (#1404): the
+	// instance node gone closes a clean window and makes one with edits an orphan (`anchor_gone`: its edits stay,
+	// nothing is written); the node back (an undo) makes such an orphan the instance link again. Then a clean window
+	// reads the record again and one with edits keeps them (its save is refused while the record is not what it read).
+	// A `parent_closed` orphan and any other document are left alone.
+	void follow_instance_material(document_manager& documents, scene_document& scene,
+		const instance_material_site& site, document_id link);
 
 	struct instance_material_value
 	{

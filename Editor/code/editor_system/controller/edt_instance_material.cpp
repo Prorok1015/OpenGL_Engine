@@ -2,6 +2,7 @@
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
 #include "edt_prefab_document.h"
+#include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
@@ -46,6 +47,16 @@ namespace {
 		const auto found = std::ranges::find(scene.world_names, name);
 		const std::size_t index = static_cast<std::size_t>(found - scene.world_names.begin());
 		return found != scene.world_names.end() && index < scene.world_descs.size() ? &scene.world_descs[index] : nullptr;
+	}
+
+	const prefab_node* instance_node(const edt::scene_document& scene, const edt::instance_material_site& site)
+	{
+		const auto found = std::ranges::find(scene.world_names, site.world);
+		const std::size_t index = static_cast<std::size_t>(found - scene.world_names.begin());
+		if (found == scene.world_names.end() || index >= scene.world_descs.size()) {
+			return nullptr;
+		}
+		return walk(&std::as_const(scene.world_descs[index]).get_root(), site.instance);
 	}
 
 	prefab_node* instance_node(edt::scene_document& scene, const edt::instance_material_site& site)
@@ -181,6 +192,29 @@ namespace {
 		return out;
 	}
 
+}
+
+void edt::follow_instance_material(document_manager& documents, scene_document& scene,
+	const instance_material_site& site, document_id link)
+{
+	const bool present = instance_node(scene, site) != nullptr;
+	const link_kind kind = documents.link_kind_of(link);
+	if (kind == link_kind::orphan) {
+		if (!present || !documents.return_orphan(link, scene.id())) return;
+	} else if (kind != link_kind::instance) {
+		return;
+	}
+	auto* window = dynamic_cast<data_document*>(documents.find(link));
+	if (!present) {
+		// Nothing would be lost: the window just goes. Edits (its own or of what was opened from it) stay in an orphan.
+		if (window && !window->is_dirty() && documents.descendants_of(link).empty()) {
+			documents.close(link);
+		} else {
+			documents.make_orphan(link, orphan_reason::anchor_gone);
+		}
+		return;
+	}
+	if (window && !window->is_dirty()) window->reload();
 }
 
 namespace {
@@ -363,7 +397,7 @@ edt::instance_material_value edt::instance_material_of(instance_material_owner o
 
 bool edt::instance_node_exists(const scene_document& scene, const instance_material_site& site)
 {
-	return instance_node(const_cast<scene_document&>(scene), site) != nullptr;
+	return instance_node(scene, site) != nullptr;
 }
 
 bool edt::instance_node_exists(const instance_material_owner& owner, const instance_material_site& site)
@@ -405,6 +439,9 @@ std::string edt::redirect_instance_material(const instance_material_owner& owner
 			const boost::json::string* tag = material->if_string();
 			prefab_gives_file = tag && std::string_view{ *tag } == file.view();
 		}
+	}
+	if (prefab_gives_file && !record_of(*node, site)) {
+		return {};
 	}
 	return owner.write(site, label, [&](prefab_node& target_node) {
 		if (prefab_gives_file) {
