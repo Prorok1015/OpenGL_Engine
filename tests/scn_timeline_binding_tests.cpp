@@ -11,6 +11,7 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -1438,6 +1439,48 @@ BOOST_AUTO_TEST_CASE(AMaterialValueOfAnotherSize_StartsAtTheDefault)
 	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
 	shininess.values = { 8.0f };
 	BOOST_TEST(material_start(reg, catalog, root, shininess, 2).x == 32.0f);
+}
+
+// #1556: a material whose shader does not read an object's value of the parameter warns; the track stays on. What the
+// shader reads is known once a program of it was built (remember_object_params, written by the shader's preprocessing).
+BOOST_AUTO_TEST_CASE(AParameterTheMaterialsShaderDoesNotRead_IsAWarning_UntilItReadsIt)
+{
+	const res::tag fragment{ "memory://t/no_object_params.frag" };
+	put("own.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "memory://t/no_object_params.frag" })");
+	put("own.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/own.shader.desc" })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("own.shader.desc")).get());
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("own.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 0.0f, 1.0f, 0.0f, 1.0f };
+
+	// Not built yet: nothing is known, nothing is said.
+	{
+		scn::timeline_bind_context ctx;
+		auto bound = bind_material_track(reg, catalog, root, emissive, ctx);
+		scn::apply_timeline(*bound, ctx, 0.0f);
+		BOOST_TEST(scn::bind_errors(*bound).empty());
+	}
+
+	// Built: it reads the object's albedo only.
+	rnd::remember_object_params(fragment, 0b0001);
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, emissive, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(errors[0].warning);
+	BOOST_TEST(errors[0].reason.find("does not read an object's emissive") != std::string::npos);
+	BOOST_TEST(errors[0].reason.find("matEmissive()") != std::string::npos);
+	BOOST_TEST(scn::live_tracks(*bound) == 1u);
+
+	// The shader was changed to read it and built again: the warning goes.
+	rnd::remember_object_params(fragment, 0b0011);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
 }
 
 // The alpha test and the diffuse map are decided by the shader's declaration and defines as well as the material's.
