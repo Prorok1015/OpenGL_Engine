@@ -449,9 +449,11 @@ BOOST_AUTO_TEST_CASE(AWrapperOfTheEnginesCompiler_DelegatesToTheOneItReplaced_An
 	};
 	auto& render = storage.require<rnd::render_system>();
 	const std::uint64_t generation = render.material_params().generation;
+	// The inner one first: set_material_compiler reads the wrapper's params_kind, which asks it.
 	auto wrapper = std::make_shared<define_wrapper>();
-	wrapper->inner = render.set_material_compiler(wrapper);
+	wrapper->inner = render.material_compiler();
 	BOOST_REQUIRE(wrapper->inner);
+	BOOST_TEST((render.set_material_compiler(wrapper) == wrapper->inner));
 	BOOST_TEST(render.get_material_compiler() == wrapper.get());
 	BOOST_TEST(render.material_params().phong);
 	BOOST_TEST(render.material_params().generation > generation);
