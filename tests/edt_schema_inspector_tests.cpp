@@ -4,6 +4,7 @@
 #include "edt_schema_inspector.h"
 #include "test_fake_asset_catalog.hpp"
 #include <snk/desc/desc_describe.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/editor/edt_inspector_registry.h>
@@ -646,9 +647,9 @@ BOOST_AUTO_TEST_CASE(CameraDefaultsComeFromTheSchema)
 	const json::value defaults = ui::defaults_json(*schema, descs->schemas());
 
 	const scn::camera_desc camera;
-	BOOST_TEST(number_at(defaults, "/fov") == static_cast<double>(camera.fov()));
-	BOOST_TEST(number_at(defaults, "/near_distance") == static_cast<double>(camera.near_distance()));
-	BOOST_TEST(number_at(defaults, "/far_distance") == static_cast<double>(camera.far_distance()));
+	BOOST_TEST(number_at(defaults, "/fov") == desc::float_json_number(camera.fov()));
+	BOOST_TEST(number_at(defaults, "/near_distance") == desc::float_json_number(camera.near_distance()));
+	BOOST_TEST(number_at(defaults, "/far_distance") == desc::float_json_number(camera.far_distance()));
 	// not the 60 / 0.01 the old camera renderer showed
 	BOOST_TEST(number_at(defaults, "/fov") == 90.0);
 	BOOST_TEST(number_at(defaults, "/near_distance") < 0.001);
