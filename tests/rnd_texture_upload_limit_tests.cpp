@@ -91,6 +91,20 @@ BOOST_AUTO_TEST_CASE(NoLimit_UploadsEveryTextureInOneFrame)
 	BOOST_TEST(textures.stats().deferred_this_frame == 0u);
 }
 
+BOOST_AUTO_TEST_CASE(WithoutRenderFrames_NoLimitHolds)
+{
+	// A tool, an import or a test that never starts a frame: every texture loads, nothing waits for a reset.
+	textures.set_upload_limits(1, 1);
+	for (int ask = 0; ask < 10; ++ask) {
+		for (const auto& tag : tags) {
+			textures.require(tag);
+		}
+		test_util::pump(tasks);
+	}
+	BOOST_TEST(ready() == 5u);
+	BOOST_TEST(textures.stats().deferred_this_frame == 0u);
+}
+
 BOOST_AUTO_TEST_CASE(GenerateIsNotCounted)
 {
 	textures.set_upload_limits(1, 0);

@@ -97,7 +97,8 @@ namespace rnd
 
 		// The uploads a frame may make from loaded descs (#1607): at most `count` textures and `bytes` bytes, 0 for no limit
 		// (render/texture_uploads_per_frame, render/texture_upload_mb_per_frame). The first upload of a frame always goes;
-		// one over the limit waits, its slot empty, for a later frame. generate() is not counted.
+		// one over the limit waits, its slot empty, for a later frame. generate() is not counted. The limit holds only from the
+		// first begin_upload_frame: code that runs no render frames (tools, imports, tests) uploads without one.
 		void set_upload_limits(std::uint32_t count, std::uint64_t bytes);
 		// Starts a frame's count (render_system::begin_frame); an upload of the registry of runtime images (#1610) asks
 		// right after it.
@@ -171,6 +172,8 @@ namespace rnd
 		std::uint32_t m_filled = 0;
 		std::uint32_t m_upload_count_limit = 0;
 		std::uint64_t m_upload_byte_limit = 0;
+		// The frames begin_upload_frame numbered; 0 until the first, when no limit holds.
+		std::uint64_t m_upload_frame = 0;
 		std::uint32_t m_uploads_this_frame = 0;
 		std::uint64_t m_upload_bytes_this_frame = 0;
 		std::uint32_t m_deferred_this_frame = 0;

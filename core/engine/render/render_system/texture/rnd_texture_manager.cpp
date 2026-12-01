@@ -383,6 +383,7 @@ void rnd::texture_manager::set_upload_limits(std::uint32_t count, std::uint64_t 
 void rnd::texture_manager::begin_upload_frame()
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::begin_upload_frame: main thread only");
+	++m_upload_frame;
 	m_uploads_this_frame = 0;
 	m_upload_bytes_this_frame = 0;
 	m_deferred_this_frame = 0;
@@ -390,7 +391,8 @@ void rnd::texture_manager::begin_upload_frame()
 
 bool rnd::texture_manager::upload_allowed(std::uint64_t bytes) const noexcept
 {
-	if (m_uploads_this_frame == 0) {
+	// No frame has started (tools, imports, desc_resave, a test without render frames): nothing would ever reset the count.
+	if (m_upload_frame == 0 || m_uploads_this_frame == 0) {
 		return true;
 	}
 	if (m_upload_count_limit != 0 && m_uploads_this_frame >= m_upload_count_limit) {
