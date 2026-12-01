@@ -386,4 +386,44 @@ BOOST_AUTO_TEST_CASE(UsageAnswers_KeepTheNewestAssetsOnly)
 	BOOST_TEST(rig.answers.size() == edt::usage_answers::k_max_entries);
 }
 
+BOOST_AUTO_TEST_CASE(SaveToAsset_IsOffByPlayThenItsOwnReason_AndOnWithoutAnEdit_SayingWhatUndoDoes)
+{
+	using enum edt::toolbar_button_id;
+	edt::toolbar_inputs inputs;
+	inputs.context = edt::toolbar_context::instance;
+	const edt::toolbar_button clean = button_of(edt::toolbar_state_of(inputs), save_to_asset);
+	BOOST_TEST(clean.enabled);
+	BOOST_TEST(clean.hint == edt::k_save_to_asset_note);
+
+	inputs.asset_write_blocker = "res://face.mat.desc belongs to a lower layer: use Save as new";
+	inputs.source_write_blocker = "not this one";
+	BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_to_asset).hint == *inputs.asset_write_blocker);
+	inputs.edits_locked = "Play is running";
+	BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_to_asset).hint == "Play is running");
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_IsOffByPlayThenItsOwnReasonThenTheProject_AndNeedsNoEdit)
+{
+	using enum edt::toolbar_button_id;
+	for (const edt::toolbar_context context : { edt::toolbar_context::instance, edt::toolbar_context::orphan }) {
+		edt::toolbar_inputs inputs;
+		inputs.context = context;
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).enabled);
+		inputs.project_write_blocker = "a migration runs";
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).hint == "a migration runs");
+		inputs.new_file_blocker = "the value does not validate";
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).hint == "the value does not validate");
+		inputs.edits_locked = "Play is running";
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).hint == "Play is running");
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheSaveToAssetQuestion_SaysWhatUndoDoes)
+{
+	const std::vector<std::string> files{ "res://a.desc", "res://b.desc" };
+	const std::optional<std::string> question = edt::save_to_asset_question("res://face.mat.desc", 2, files);
+	BOOST_REQUIRE(question.has_value());
+	BOOST_TEST(question->find(edt::k_save_to_asset_note) != std::string::npos);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
