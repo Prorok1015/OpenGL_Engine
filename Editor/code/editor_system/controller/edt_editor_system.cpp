@@ -227,6 +227,11 @@ edt::editor_system::editor_system(desc::desc_system& desc_system_, res::resource
 {
 }
 
+std::vector<edt::document_tab> edt::editor_system::document_tabs_now() const
+{
+	return m_file_menu->document_tabs_now();
+}
+
 edt::editor_system::~editor_system()
 {
 	// Stop is about to run below: a flagged level must not be reloaded while the editor goes.

@@ -3,6 +3,7 @@
 #include "edt_desc_problems.h"
 #include "edt_play_preflight.h"
 #include "edt_desc_file_commands.h"
+#include "edt_document_tabs.h"
 #include "edt_version_notice.h"
 #include "edt_project_trust_service.h"
 #include "../modeller/edt_modeller_settings.h"
@@ -111,7 +112,8 @@ namespace edt {
 		prefab_editor_component& prefab_editor() const { return *m_prefab; }
 		modeller_component& modeller() const { return *m_modeller; }
 		asset_open_component& asset_open() const { return *m_asset_open; }
-		file_menu_component& file_menu() const { return *m_file_menu; }
+		// What the strip of document tabs shows now (tests read the real file menu's wiring through it).
+		std::vector<document_tab> document_tabs_now() const;
 		shader_editor_component& shader_editor() const { return *m_shader_editor; }
 		play_session* play() const { return m_play; }
 

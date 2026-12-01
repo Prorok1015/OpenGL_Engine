@@ -52,7 +52,6 @@
 #include "edt_shader_source_document.h"
 #include "edt_shader_source_documents.h"
 #include "edt_document_tabs.h"
-#include "edt_file_menu_component.h"
 #include "edt_data_document_view.h"
 #include "edt_data_document_panel.h"
 #include "edt_asset_filter.h"
@@ -2865,7 +2864,7 @@ BOOST_FIXTURE_TEST_CASE(TheTitleOfAnInstanceMaterialLink_NamesItsNode_AndFollows
 	BOOST_TEST(window->get_title().starts_with(title + " - inst ("), window->get_title());
 	BOOST_TEST(window->get_title().ends_with(window_id), window->get_title());
 	const auto tab_text = [&] {
-		for (const edt::document_tab& tab : editor().file_menu().document_tabs_now()) {
+		for (const edt::document_tab& tab : editor().document_tabs_now()) {
 			if (tab.id == link) return tab.title;
 		}
 		return std::string{};
