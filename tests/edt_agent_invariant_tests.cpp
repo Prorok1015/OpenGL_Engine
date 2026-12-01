@@ -2827,5 +2827,39 @@ BOOST_FIXTURE_TEST_CASE(SaveAsNew_OfAnInstanceMaterial_MakesTheFileInItsFolder, 
 	BOOST_TEST(parent->path.view() == std::string_view{ "res://mats/base.mat.desc" });
 }
 
+// #1405 (EPIC-82 14): an agent's desc.write of the material an instance window inherits from reaches the open
+// window: it shows the new inherited value and keeps its own unsaved edit.
+BOOST_FIXTURE_TEST_CASE(AnAgentsDescWrite_OfTheBaseMaterial_IsSeenByTheOpenInstanceWindow,
+	instance_material_editor_fixture)
+{
+	auto* window = dynamic_cast<edt::data_document*>(editor().context()->documents().find(link));
+	BOOST_REQUIRE(window != nullptr);
+	BOOST_REQUIRE(window->edit([](boost::json::value& shown) {
+		shown.as_object()["queue"] = "transparent";
+		return true;
+	}));
+	BOOST_REQUIRE(!window->inherited().contains("render_mode"));
+	person_allows(true);
+
+	const cmd::result read = invoke_as_agent("desc.read", boost::json::object{ { "path", "mats/base.mat.desc" } });
+	BOOST_REQUIRE_MESSAGE(read.ok, read.error);
+	boost::json::object args = boost::json::parse(R"json({ "path": "mats/base.mat.desc",
+		"desc": { "__type": "material_desc", "render_mode": "TRIANGLE" } })json").as_object();
+	args["version"] = read.value.at("version");
+	const cmd::result written = invoke_as_agent("desc.write", args);
+	BOOST_REQUIRE_MESSAGE(written.ok, written.error);
+	for (int frame = 0; frame < 10; ++frame) {
+		gui().run_without_drawing([this] { editor().run_implicit_callbacks(); });
+		test_util::pump(tasks);
+	}
+
+	BOOST_TEST(window == editor().context()->documents().find(link));
+	BOOST_TEST(window->chain_problem().empty(), window->chain_problem());
+	BOOST_REQUIRE(window->inherited().contains("render_mode"));
+	BOOST_TEST(window->inherited().at("render_mode").as_string() == "TRIANGLE");
+	BOOST_TEST(window->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(window->is_dirty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
