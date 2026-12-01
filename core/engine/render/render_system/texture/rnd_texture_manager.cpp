@@ -8,6 +8,7 @@
 #include <snk/common/engine_assert.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -106,14 +107,79 @@ const rnd::texture_manager::slot* rnd::texture_manager::find_slot(texture_id id)
 
 void rnd::texture_manager::fill(slot& s, driver::texture_owner texture)
 {
+	m_bytes -= s.bytes;
 	s.owner = std::move(texture);
+	s.bytes = s.owner ? texture_bytes(drv->info(s.owner.handle())) : 0;
+	m_bytes += s.bytes;
 	++s.generation;
 }
 
 void rnd::texture_manager::empty(slot& s)
 {
+	m_bytes -= s.bytes;
+	s.bytes = 0;
 	s.owner.reset();
 	++s.generation;
+}
+
+rnd::texture_stats rnd::texture_manager::stats() const
+{
+	texture_stats result;
+	result.bytes = m_bytes;
+	result.slots = static_cast<std::uint32_t>(m_slots.size());
+	result.filled = static_cast<std::uint32_t>(std::ranges::count_if(m_slots, [](const slot& s) { return static_cast<bool>(s.owner); }));
+	return result;
+}
+
+std::vector<rnd::texture_memory_entry> rnd::texture_manager::largest(std::size_t count) const
+{
+	std::vector<texture_memory_entry> entries;
+	entries.reserve(m_slots.size());
+	for (const slot& s : m_slots) {
+		if (s.owner) {
+			const auto& extent = drv->info(s.owner.handle()).data.extent;
+			entries.push_back({ s.tag, s.bytes, extent.width, extent.height });
+		}
+	}
+	const auto keep = std::min(count, entries.size());
+	std::ranges::partial_sort(entries, entries.begin() + static_cast<std::ptrdiff_t>(keep),
+		[](const texture_memory_entry& a, const texture_memory_entry& b) { return a.bytes > b.bytes; });
+	entries.resize(keep);
+	return entries;
+}
+
+namespace
+{
+	std::uint64_t bytes_per_pixel(rnd::driver::texture_header::TYPE format)
+	{
+		using type = rnd::driver::texture_header::TYPE;
+		switch (format) {
+		case type::R8: case type::S1: case type::S4: case type::S8: return 1;
+		case type::D16: return 2;
+		case type::RGB8: return 3;
+		case type::RGBA12: return 6;
+		case type::RGBA16: case type::RGBA16F: case type::D32F_S8: return 8;
+		case type::RGBA32F: return 16;
+		default: return 4;
+		}
+	}
+}
+
+std::uint64_t rnd::texture_bytes(const driver::texture_header& header)
+{
+	using driver::TEXTURE_TYPE;
+	const auto& extent = header.data.extent;
+	const bool volume = header.type == TEXTURE_TYPE::TEXTURE_3D;
+	const bool cube = header.type == TEXTURE_TYPE::TEXTURE_CUBE_MAP || header.type == TEXTURE_TYPE::TEXTURE_CUBE_ARRAY;
+	const std::uint32_t levels = std::max(header.data.mip_levels, 1u);
+	std::uint64_t texels = 0;
+	for (std::uint32_t level = 0; level < levels; ++level) {
+		const std::uint64_t width = std::max(extent.width >> level, 1u);
+		const std::uint64_t height = std::max(extent.height >> level, 1u);
+		const std::uint64_t depth = volume ? std::max(extent.depth >> level, 1u) : std::max(extent.depth, 1u);
+		texels += width * height * depth;
+	}
+	return texels * bytes_per_pixel(header.data.format) * std::max(extent.layers, 1u) * (cube ? 6u : 1u);
 }
 
 rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
