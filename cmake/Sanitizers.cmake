@@ -33,6 +33,12 @@ if(SNK_SANITIZE AND NOT SNK_SANITIZE STREQUAL "none")
 		endif()
 		target_compile_options(snk_sanitizers INTERFACE ${_snk_san_flags} -fno-omit-frame-pointer -g)
 		target_link_options(snk_sanitizers INTERFACE ${_snk_san_flags})
+		if(SNK_SANITIZE STREQUAL "address")
+			# Code and data of the instrumented unit_tests outgrew the 2 GB of the small code model (#1600): the
+			# linker drops the functions and data nothing references.
+			target_compile_options(snk_sanitizers INTERFACE -ffunction-sections -fdata-sections)
+			target_link_options(snk_sanitizers INTERFACE -Wl,--gc-sections)
+		endif()
 	endif()
 	message(STATUS "Sanitizer build: ${SNK_SANITIZE}")
 	if(SNK_SANITIZE STREQUAL "thread")
