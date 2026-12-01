@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <boost/json.hpp>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -37,6 +38,11 @@ bool same_bits(float a, float b)
 	return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
 }
 
+float read_as_a_desc_reads(const std::string& text)
+{
+	return static_cast<float>(json::parse(text).to_number<double>());
+}
+
 }
 
 BOOST_AUTO_TEST_SUITE(DescFloatText)
@@ -58,12 +64,11 @@ BOOST_AUTO_TEST_CASE(AFloatIsWrittenAsItsShortestText)
 
 BOOST_AUTO_TEST_CASE(WhatIsWrittenReadsBackAsTheSameFloat_AtTheEdges)
 {
-	const float edges[] = { 0.6f, 0.42f, 0.1f, 0.35f, 1e-38f, 3.4e38f, 16777217.0f, -1.5f, 0.0f, -0.0f,
+	const float edges[] = { 0.6f, 0.42f, 0.1f, 0.35f, 1e-38f, 3.4e38f, 1e20f, 16777217.0f, -1.5f, 0.0f, -0.0f,
 		std::numeric_limits<float>::denorm_min(), -std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::min(),
 		std::numeric_limits<float>::max(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::epsilon() };
 	for (const float value : edges) {
-		const json::value parsed = json::parse(written(value));
-		BOOST_TEST(same_bits(static_cast<float>(parsed.to_number<double>()), value), written(value));
+		BOOST_TEST(same_bits(read_as_a_desc_reads(written(value)), value), written(value));
 	}
 	BOOST_TEST(std::signbit(desc::float_json_number(-0.0f)));
 }
@@ -74,11 +79,24 @@ BOOST_AUTO_TEST_CASE(WhatIsWrittenReadsBackAsTheSameFloat_OverTheRange)
 	for (std::uint64_t bits = 0; bits <= 0xFFFFFFFFull; bits += 65521) {
 		const float value = std::bit_cast<float>(static_cast<std::uint32_t>(bits));
 		if (!std::isfinite(value)) continue;
-		const double number = desc::float_json_number(value);
-		BOOST_TEST_REQUIRE(same_bits(static_cast<float>(number), value), bits);
+		BOOST_TEST_REQUIRE(same_bits(read_as_a_desc_reads(written(value)), value), bits);
 		++checked;
 	}
 	BOOST_TEST(checked > 60000u);
+}
+
+// The shortest text of 0x15AE43FD, 7.038531e-26, is the exact midpoint between two floats once read as a double: narrowing
+// ties to even and gives 0x15AE43FE. The only such float besides its negative; the sweep above steps over it.
+BOOST_AUTO_TEST_CASE(AShortestTextThatReadsBackAsAMidpoint_IsNotWritten)
+{
+	for (const std::uint32_t bits : { 0x15AE43FDu, 0x95AE43FDu }) {
+		const float value = std::bit_cast<float>(bits);
+		char shortest[32];
+		const auto end = std::to_chars(shortest, shortest + sizeof(shortest), value).ptr;
+		BOOST_TEST_REQUIRE(!same_bits(read_as_a_desc_reads(std::string(shortest, end)), value));
+		BOOST_TEST(same_bits(read_as_a_desc_reads(written(value)), value), written(value));
+	}
+	BOOST_TEST(written(std::bit_cast<float>(0x15AE43FDu)) == "7.0385307e-26");
 }
 
 BOOST_AUTO_TEST_CASE(ANonFiniteFloatIsKeptAsItsDouble)

@@ -1,6 +1,7 @@
 #include "edt_mesh_io.h"
 #include "edt_version_notice.h"
 #include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_desc_binary.h>
@@ -8,8 +9,6 @@
 #include <snk/resource/res_system.h>
 #include <boost/json.hpp>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <format>
 #include <limits>
 #include <string_view>
@@ -27,14 +26,7 @@ namespace edt::mesh
 
 		json::value float_value(float value)
 		{
-			char text[32];
-			for (int precision = 6; precision <= 9; ++precision) {
-				std::snprintf(text, sizeof(text), "%.*g", precision, static_cast<double>(value));
-				if (std::strtof(text, nullptr) == value) {
-					break;
-				}
-			}
-			return json::value(std::strtod(text, nullptr));
+			return json::value(desc::float_json_number(value));
 		}
 
 		json::value uint_value(std::uint32_t value)
