@@ -9,6 +9,7 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_engine_frame_stages.h>
 #include <snk/game/gs_game_module.h>
+#include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
 #include <snk/config/cfg_variables.h>
@@ -539,6 +540,23 @@ BOOST_AUTO_TEST_CASE(a_setting_change_reaches_the_worlds_of_the_module_layer_thr
 
 	subscription.disconnect();
 	loader.unload("settings_game", root);
+	cfg::reset_layers_for_tests();
+}
+
+BOOST_AUTO_TEST_CASE(the_settings_of_a_loaded_module_are_listed_in_the_registry_until_it_unloads)
+{
+	cfg::reset_layers_for_tests();
+	auto& registry = root.construct<gs::game_settings_registry>();
+	loader.load(std::make_unique<settings_game_module>(), root);
+	BOOST_REQUIRE(g_module_volume.valid());
+	BOOST_TEST(registry.find("settings_game") == g_module_settings);
+	BOOST_TEST(g_module_settings->count() >= 1u);
+	BOOST_TEST((registry.modules() == std::vector<std::string>{ "settings_game" }));
+
+	loader.unload("settings_game", root);
+	BOOST_TEST(registry.find("settings_game") == nullptr);
+	BOOST_TEST(registry.modules().empty());
+	root.destruct<gs::game_settings_registry>();
 	cfg::reset_layers_for_tests();
 }
 
