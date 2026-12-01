@@ -46,9 +46,8 @@ struct budget_shape
 	int visible = 0;
 	int step = 0;
 	int frames = 0;
-	// Waits for each desc read in the frame its texture enters the window and asks again, which makes the texture
-	// then: the CI checks do not depend on the runner's resource threads. Without it the two textures that leave the
-	// first window after one frame stay unloaded wherever the first ask does not find its desc read (Windows, #1667).
+	// Waits for the desc read when a texture enters the window and asks again: the manager makes a texture only at an
+	// ask that finds its desc read, and the two leaving the first window after one frame are not asked again (#1667).
 	bool wait_for_reads = false;
 };
 
