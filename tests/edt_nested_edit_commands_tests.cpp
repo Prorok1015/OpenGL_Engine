@@ -955,7 +955,7 @@ BOOST_FIXTURE_TEST_CASE(ASaveIntoTheAsset_AsksThePerson_AndAllowForTheSessionIsN
 BOOST_FIXTURE_TEST_CASE(ASaveAsNew_AsksThePerson_AndAllowForTheSessionIsNotOffered, gated_nested_fixture)
 {
 	const edt::document_id link = dirty_link();
-	ask("editor.save_as_new", new_args(link));
+	ask("editor.save_as_new", R"({"document":)" + std::to_string(link) + R"(,"folder":"materials","name":"face2"})");
 	BOOST_REQUIRE(access->confirmations().pending().size() == 1u);
 	BOOST_TEST(!access->confirmations().pending().front().can_grant_session);
 	BOOST_TEST(new_saves == 0);
