@@ -23,7 +23,8 @@ namespace edt
 		// False while the Inspector shows something else than the open level (a prefab of the prefab editor): no Apply buttons then.
 		std::function<bool()> can_apply = {};
 		// "Edit...": opens the `/material` of the mesh node `target` below the instance `owner` (component `key`) in a window of its own, returns why
-		// it could not (empty: opened). Empty function: no button.
+		// it could not (empty: opened). The owner is a node of the document the Inspector shows: the level, or the prefab of the prefab editor.
+		// Empty function: no button.
 		std::function<std::string(std::uint64_t owner, const std::vector<std::uint64_t>& target, const std::string& key)> open_material = {};
 	};
 

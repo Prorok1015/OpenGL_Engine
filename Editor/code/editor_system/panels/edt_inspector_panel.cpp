@@ -172,9 +172,8 @@ namespace edt
 		auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
-		const bool may_apply = !m_instance_hooks.can_apply || m_instance_hooks.can_apply();
-		if (offers_open_material(schema.name, m_owner != nullptr, static_cast<bool>(m_instance_hooks.open_material), may_apply, "/material")) {
-			ctx.offers_open = [](std::string_view pointer) { return offers_open_material("mesh_node_desc", true, true, true, pointer); };
+		if (offers_open_material(schema.name, m_owner != nullptr, static_cast<bool>(m_instance_hooks.open_material), "/material")) {
+			ctx.offers_open = [](std::string_view pointer) { return offers_open_material("mesh_node_desc", true, true, pointer); };
 			ctx.open_reference = [this, &key](std::string_view) {
 				m_open_material_error = m_instance_hooks.open_material(m_owner->node_id, m_target, key);
 				m_open_material_error_key = key;

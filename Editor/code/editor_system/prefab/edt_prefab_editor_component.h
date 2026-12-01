@@ -21,6 +21,7 @@
 namespace rnd { class render_system; }
 namespace gui { class gui_system; }
 namespace inp { class input_router; }
+namespace edt::override_edit { class view_cache; }
 
 namespace edt
 {
@@ -107,7 +108,9 @@ namespace edt
 		// The prefab the window shows, null when none (what the Inspector's shape section rebuilds into).
 		prefab_document* shown_prefab() const { return shown(); }
 		// The Inspector shows a node of a prefab.
-		bool owns_inspector() const { return m_inspector_target.is_prefab(); }
+		bool owns_inspector() const { return m_handover.shown().is_prefab(); }
+		// Whose node the Inspector shows (the prefab, the node, the ids below it when it is a node of a nested instance).
+		const inspector_target& inspector_shown() const { return m_handover.shown(); }
 		// The prefab Edit > Undo acts on instead of the level: the one the Inspector's node belongs to, kept after an undo that removed that node
 		// until a level selection takes the Inspector back or the prefab closes (null: none).
 		prefab_document* inspector_prefab() const { return m_history_prefab != 0 ? prefab_by_id(m_history_prefab) : nullptr; }
@@ -121,7 +124,9 @@ namespace edt
 		std::shared_ptr<prefab_editor_panel> m_panel;
 		// Weak copies of it keep the callbacks of dialogs from touching this component after it is gone.
 		std::shared_ptr<int> m_alive = std::make_shared<int>();
-		inspector_target m_inspector_target;
+		prefab_inspector_handover m_handover;
+		// Made with the shown prefab and dropped with it (it reads the document): the tree's listing and the Inspector's bases under the prefab.
+		std::shared_ptr<override_edit::view_cache> m_shown_view;
 		document_id m_history_prefab = 0;
 		// A prefab being opened: its own wait (several may load at once).
 		struct pending_open
@@ -173,6 +178,9 @@ namespace edt
 		void close_document(document_id id);
 		// `loaded`: the handle the wait held (it keeps the prefab cached while the document opens); empty: read it now.
 		void finish_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& loaded);
+		// A node of the prefab `owner` instantiates (`target` the ids below it) goes to the Inspector: its edits are records on `owner`.
+		void select_instance_node(const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target, const scn::prefab_desc::prefab_node& node);
+
 		// The shown prefab is being worked on (unapplied edits, a node picked in it, an item in use): a prefab that finished loading
 		// in the meantime opens as a tab and leaves the window as it is.
 		bool person_is_working_in_shown() const;

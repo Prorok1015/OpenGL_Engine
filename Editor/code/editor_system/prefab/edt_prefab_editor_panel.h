@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 namespace rnd { class render_system; }
+namespace edt::override_edit { class view_cache; }
 namespace gui { class gui_system; }
 
 namespace edt
@@ -38,10 +39,26 @@ namespace edt
 		void select_node(const std::vector<std::uint64_t>& path)
 		{
 			m_selected_path = path;
+			m_selected_target.clear();
 			m_has_selection = true;
 			if (m_on_node_selected) m_on_node_selected(path);
 		}
-		void clear_selection() { m_selected_path.clear(); m_has_selection = false; }
+		// A node of a nested instance picked in the tree: `owner` the ids of the instance node, `target` the ids below it, `node` a copy
+		// of the listed node (the listing is dropped at the next edit).
+		using instance_node_selected = std::function<void(const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target,
+			const scn::prefab_desc::prefab_node& node)>;
+		void set_on_instance_node_selected(instance_node_selected cb) { m_on_instance_node_selected = std::move(cb); }
+		void select_instance_node(const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target, const scn::prefab_desc::prefab_node& node)
+		{
+			m_selected_path = owner;
+			m_selected_target = target;
+			m_has_selection = true;
+			if (m_on_instance_node_selected) m_on_instance_node_selected(owner, target, node);
+		}
+		void clear_selection() { m_selected_path.clear(); m_selected_target.clear(); m_has_selection = false; }
+		// What the tree lists below a nested instance (the composed children, as the Hierarchy lists them); made for the prefab
+		// shown and set with it: it must not outlive that document. Null: the children of an instance are not listed.
+		void set_view_cache(std::shared_ptr<override_edit::view_cache> cache) { m_view_cache = std::move(cache); }
 		void set_on_close(std::function<void()> cb) { m_on_close = std::move(cb); }
 		// A prefab that loads in the background (#152): one row of the banner above the content, with a Cancel of its own.
 		struct loading_item
@@ -73,6 +90,8 @@ namespace edt
 		void render_disk_banner();
 		void render_tree();
 		void render_tree_node(const scn::prefab_desc::prefab_node& node, std::vector<std::uint64_t>& path);
+		void render_instance_children(const scn::prefab_desc::prefab_node& owner, const std::vector<std::uint64_t>& owner_path,
+			std::vector<std::uint64_t>& target);
 		void render_viewport();
 		void render_loading_banner();
 		void update_camera_viewport(float width, float height);
@@ -88,10 +107,13 @@ namespace edt
 		std::function<void()> m_on_revert;
 		inp::input_router* m_router = nullptr;
 		std::function<void(const std::vector<std::uint64_t>&)> m_on_node_selected;
+		instance_node_selected m_on_instance_node_selected;
+		std::shared_ptr<override_edit::view_cache> m_view_cache;
 		shape_menu m_shape_menu;
 		std::function<void(const shape_request&)> m_on_add_shape;
 		std::optional<shape_request> m_pending_shape;
 		std::vector<std::uint64_t> m_selected_path;
+		std::vector<std::uint64_t> m_selected_target;
 		bool m_has_selection = false;
 		bool m_banner_later = false;
 		std::string m_error;

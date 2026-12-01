@@ -2,6 +2,7 @@
 #include "edt_prefab_editor_panel.h"
 #include "edt_prefab_document.h"
 #include "edt_prefab_close.h"
+#include "edt_override_edit.h"
 #include "edt_ui_metrics.h"
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/texture/rnd_texture_manager.h>
@@ -11,6 +12,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/gui/gui_theme.h>
 #include <cfloat>
+#include <format>
 #include <imgui.h>
 #include <entt/entt.hpp>
 
@@ -95,7 +97,10 @@ namespace edt
 	{
 		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
 		if (node.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
-		if (m_has_selection && m_selected_path == path) flags |= ImGuiTreeNodeFlags_Selected;
+		const bool instance = m_view_cache && override_edit::referenced_prefab(node);
+		// Opened by a click only: each open instance composes its children again after every edit of the prefab.
+		if (instance) flags &= ~(ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_DefaultOpen);
+		if (m_has_selection && m_selected_target.empty() && m_selected_path == path) flags |= ImGuiTreeNodeFlags_Selected;
 		const std::string label = (node.name.empty() ? std::string{ "(unnamed)" } : node.name) + "##" + std::to_string(node.node_id);
 		const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
 		if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
@@ -111,7 +116,42 @@ namespace edt
 				render_tree_node(child, path);
 				path.pop_back();
 			}
+			if (instance) {
+				std::vector<std::uint64_t> target;
+				render_instance_children(node, path, target);
+			}
 			ImGui::TreePop();
+		}
+	}
+
+	void prefab_editor_panel::render_instance_children(const scn::prefab_desc::prefab_node& owner, const std::vector<std::uint64_t>& owner_path,
+		std::vector<std::uint64_t>& target)
+	{
+		constexpr std::size_t max_listed_depth = 16; // a prefab that instantiates itself must not unfold forever
+		if (!m_view_cache || target.size() >= max_listed_depth) return;
+		// Held for the loop: a click below hands the node to the Inspector, which may drop the cache's entries.
+		const auto kids = m_view_cache->children(owner, target);
+		for (const auto& kid : *kids) {
+			const auto& child = kid.node;
+			// The owner's own children are drawn by render_tree_node already.
+			if (target.empty() && std::ranges::any_of(owner.children, [&](const auto& own) { return own.node_id == child.node_id; })) continue;
+
+			target.push_back(child.node_id);
+			ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+			if (!kid.has_children) flags |= ImGuiTreeNodeFlags_Leaf;
+			if (m_has_selection && m_selected_path == owner_path && m_selected_target == target) flags |= ImGuiTreeNodeFlags_Selected;
+			ImGui::PushStyleColor(ImGuiCol_Text, colors().text_secondary);
+			const std::string label = std::format("{}###instance_{:x}", child.name.empty() ? std::string{ "(unnamed)" } : child.name, child.node_id);
+			const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
+			ImGui::PopStyleColor();
+			if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+				select_instance_node(owner_path, target, child);
+			}
+			if (open) {
+				render_instance_children(owner, owner_path, target);
+				ImGui::TreePop();
+			}
+			target.pop_back();
 		}
 	}
 
