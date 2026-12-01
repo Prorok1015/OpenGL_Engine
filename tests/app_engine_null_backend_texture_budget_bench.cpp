@@ -46,15 +46,16 @@ struct budget_shape
 	int visible = 0;
 	int step = 0;
 	int frames = 0;
-	// Waits for each desc read in the frame its texture enters the window: the CI checks then do not depend on how
-	// fast the runner's resource threads are (a slow one let textures leave the window unread, #1667).
+	// Waits for each desc read in the frame its texture enters the window and asks again, which makes the texture
+	// then: the CI checks do not depend on the runner's resource threads. Without it the two textures that leave the
+	// first window after one frame stay unloaded wherever the first ask does not find its desc read (Windows, #1667).
 	bool wait_for_reads = false;
 };
 
 constexpr budget_shape k_ci{ .textures = 64, .side = 64, .visible = 8, .step = 2, .frames = 64,
 	.wait_for_reads = true };
 constexpr budget_shape k_full{ .textures = 1000, .side = 512, .visible = 50, .step = 5, .frames = 400 };
-// The desc is read in the frame it is asked for and the texture made when it is asked for again: two frames, one spare.
+// Without the wait the desc is read in the frame it is asked for and the texture made at the next ask.
 constexpr int k_ci_frames_to_load = 3;
 
 struct frame_sample
@@ -180,6 +181,7 @@ struct texture_budget_fixture : test_util::null_engine_fixture
 				waiting.emplace(index, frame);
 				if (shape.wait_for_reads) {
 					resources.require<rnd::texture_desc>(tags[static_cast<std::size_t>(index)]).wait();
+					textures.require(tags[static_cast<std::size_t>(index)]);
 				}
 			}
 			for (auto it = waiting.begin(); it != waiting.end();) {
