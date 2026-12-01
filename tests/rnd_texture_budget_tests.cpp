@@ -67,6 +67,10 @@ struct texture_budget_fixture : test_util::null_engine_fixture
 		return count;
 	}
 
+	std::uint64_t bytes() const { return textures.stats().bytes; }
+
+	void draw(const res::tag& tag) { textures.binding_or_placeholder(textures.id_of(tag)); }
+
 	// Render frames in which only the textures of `drawn` are drawn.
 	void frames(int count, const std::vector<res::tag>& drawn = {})
 	{
@@ -162,14 +166,108 @@ BOOST_AUTO_TEST_CASE(AnUnloadedTexture_IsDrawnWithThePlaceholder_AndLoadsAgain)
 	BOOST_TEST(ask_all() == 5u);
 }
 
-BOOST_AUTO_TEST_CASE(ABudgetBelowTheWorkingSet_IsLoggedOnce)
+BOOST_AUTO_TEST_CASE(TheTexturesUsedLongestAgoGoFirst_OnlyAsManyAsTheGoalNeeds)
 {
 	BOOST_REQUIRE(ask_all() == 5u);
+	const std::uint64_t pinned = bytes() - 5 * 4;
+	// map0 used in frame F, map1 in F+1 ... map4 in F+4.
+	for (std::size_t i = 1; i < tags.size(); ++i) {
+		BOOST_REQUIRE(run_frames(1) == 1);
+		draw(tags[i]);
+	}
+	// At F+5, map3 and map4 are in their grace frames; map0..map2 may go, oldest first.
+	const std::uint64_t budget = pinned + 3 * 4;
+	textures.set_texture_budget(budget, 2);
+	BOOST_REQUIRE(run_frames(1) == 1);
+
+	const std::uint64_t below = budget - budget / 10;
+	const std::uint64_t goal = pinned + 2 * 4 <= below ? below : budget;
+	std::uint64_t total = pinned + 5 * 4;
+	std::uint32_t expected = 0;
+	while (total > goal && expected < 3) {
+		total -= 4;
+		++expected;
+	}
+	BOOST_TEST(textures.stats().evicted_this_frame == expected);
+	BOOST_TEST(bytes() == total);
+	for (std::size_t i = 0; i < tags.size(); ++i) {
+		BOOST_CHECK_MESSAGE(textures.is_ready(textures.id_of(tags[i])) == (i >= expected), "map" << i);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(GraceFramesOfZero_AreOne)
+{
+	BOOST_REQUIRE(ask_all() == 5u);
+	textures.set_texture_budget(1, 0);
+	frames(1);
+	BOOST_TEST(ready() == 5u);	// used in the frame before
+	frames(1);
+	BOOST_TEST(ready() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(UnloadedTextures_LoadAgainUnderTheBudgetAndTheUploadLimit)
+{
+	BOOST_REQUIRE(ask_all() == 5u);
+	const std::uint64_t pinned = bytes() - 5 * 4;
+	textures.set_texture_budget(1, 1);
+	frames(2);
+	BOOST_REQUIRE(ready() == 0u);
+	textures.set_texture_budget(pinned + 8, 1);
+	textures.set_upload_limits(1, 0);
+	for (std::size_t frame = 1; frame <= 2; ++frame) {
+		BOOST_REQUIRE(run_frames(1) == 1);
+		BOOST_TEST(ask_all() == frame);
+		for (const auto& tag : tags) {
+			draw(tag);
+		}
+	}
+	BOOST_TEST(bytes() <= pinned + 8);
+}
+
+BOOST_AUTO_TEST_CASE(ABudgetBelowTheWorkingSet_IsLoggedOnce_AndAgainAfterTheTotalFit)
+{
+	BOOST_REQUIRE(ask_all() == 5u);
+	const std::uint64_t pinned = bytes() - 5 * 4;
 	warning_count warnings("below the working set");
-	textures.set_texture_budget(1, 2);
-	frames(5, tags);
-	BOOST_TEST(ready() == 5u);
+	textures.set_texture_budget(pinned + 8, 2);
+	frames(2, tags);
+	BOOST_TEST(warnings.count == 0);	// over it no longer than the grace frames yet
+	frames(4, tags);
 	BOOST_TEST(warnings.count == 1);
+	// Nothing drawn: the textures go, the total fits for longer than the grace frames.
+	frames(6);
+	BOOST_REQUIRE(ready() < 5u);
+	BOOST_TEST(warnings.count == 1);
+	BOOST_REQUIRE(run_frames(1) == 1);
+	BOOST_REQUIRE(ask_all() == 5u);
+	frames(6, tags);
+	BOOST_TEST(warnings.count == 2);
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialInUseKeepsItsTextures_ThoughNothingDrawsIt)
+{
+	// A pass skips the draw of a mesh without geometry; its material is still asked for every frame.
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures);
+	auto* compiler = storage.require<rnd::render_system>().get_material_compiler();
+	auto desc = std::make_shared<scn::material_desc>();
+	desc->shader = resources().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+	desc->samplers_textures = { tags[0] };
+	for (int frame = 0; frame < 10; ++frame) {
+		cache.begin_frame(compiler);
+		cache.acquire(desc, false, false);
+		test_util::pump(tasks);
+	}
+	BOOST_REQUIRE(textures.is_ready(textures.id_of(tags[0])));
+	const std::uint64_t compilations = cache.compilations();
+	textures.set_texture_budget(1, 2);
+	for (int frame = 0; frame < 6; ++frame) {
+		BOOST_REQUIRE(run_frames(1) == 1);
+		cache.begin_frame(compiler);
+		cache.acquire(desc, false, false);
+	}
+	BOOST_TEST(textures.is_ready(textures.id_of(tags[0])));
+	BOOST_TEST(cache.compilations() == compilations);
 }
 
 BOOST_AUTO_TEST_CASE(UnloadingATexture_CompilesOnlyTheMaterialsThatSampleIt)

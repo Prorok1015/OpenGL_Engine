@@ -357,6 +357,17 @@ std::uint32_t rnd::texture_manager::generation_of(texture_id id) const noexcept
 	return found ? found->generation : 0u;
 }
 
+std::uint32_t rnd::texture_manager::use(texture_id id) const noexcept
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::use: main thread only");
+	const slot* found = find_slot(id);
+	if (!found) {
+		return 0u;
+	}
+	found->last_used = m_upload_frame;
+	return found->generation;
+}
+
 rnd::texture_binding rnd::texture_manager::binding(texture_id id) const
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::binding: main thread only");
@@ -406,6 +417,8 @@ void rnd::texture_manager::remove(const res::tag& tag)
 		return;
 	}
 	slot& target = m_slots[it->second.index - 1];
+	// A tag removed and asked for again may come from a desc this time: generate() sets it back.
+	target.origin = texture_origin::desc;
 	if (target.owner) {
 		empty(target);
 		++m_generation; // a render-target resize removes its texture too, which costs one material rebuild (perf only)
@@ -456,8 +469,11 @@ void rnd::texture_manager::set_texture_budget(std::uint64_t bytes, std::uint32_t
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::set_texture_budget: main thread only");
 	m_budget_bytes = bytes;
-	m_evict_grace_frames = grace_frames;
+	// 0 would unload what the frame before drew, every frame.
+	m_evict_grace_frames = std::max(grace_frames, 1u);
 	m_budget_warned = false;
+	m_frames_over_budget = 0;
+	m_frames_in_budget = 0;
 }
 
 bool rnd::texture_manager::evictable(const slot& s) const noexcept
@@ -469,36 +485,58 @@ bool rnd::texture_manager::evictable(const slot& s) const noexcept
 void rnd::texture_manager::evict_to_budget()
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::evict_to_budget: main thread only");
-	if (m_budget_bytes == 0 || m_upload_frame == 0 || m_bytes <= m_budget_bytes) {
-		m_budget_warned = false;
+	if (m_budget_bytes == 0 || m_upload_frame == 0) {
 		return;
 	}
-	// Hysteresis: a total just over the budget would otherwise unload one texture every frame.
-	const std::uint64_t target = m_budget_bytes - m_budget_bytes / 10;
-	std::vector<slot*> oldest;
-	oldest.reserve(m_filled);
-	for (slot& s : m_slots) {
-		if (evictable(s)) {
-			oldest.push_back(&s);
-		}
-	}
-	std::ranges::sort(oldest, {}, &slot::last_used);
-	for (slot* s : oldest) {
-		if (m_bytes <= target) {
-			break;
-		}
-		// The id stays; the generation grows, so the materials that sample it compile again and ask for it (#1608).
-		empty(*s);
-		++m_evicted_this_frame;
+	if (m_bytes > m_budget_bytes) {
+		unload_oldest();
 	}
 	if (m_bytes > m_budget_bytes) {
-		if (!m_budget_warned) {
+		m_frames_in_budget = 0;
+		++m_frames_over_budget;
+		if (!m_budget_warned && m_frames_over_budget > m_evict_grace_frames) {
 			egLOG_WARN("render/texture", "texture budget {} bytes is below the working set: {} bytes stay after unloading the textures "
-				"not drawn in the last {} frames", m_budget_bytes, m_bytes, m_evict_grace_frames);
+				"not used in the last {} frames", m_budget_bytes, m_bytes, m_evict_grace_frames);
 			m_budget_warned = true;
 		}
 	} else {
-		m_budget_warned = false;
+		m_frames_over_budget = 0;
+		if (++m_frames_in_budget > m_evict_grace_frames) {
+			m_budget_warned = false;
+		}
+	}
+}
+
+void rnd::texture_manager::unload_oldest()
+{
+	m_evict_candidates.clear();
+	std::uint64_t candidate_bytes = 0;
+	for (slot& s : m_slots) {
+		if (evictable(s)) {
+			m_evict_candidates.push_back(&s);
+			candidate_bytes += s.bytes;
+		}
+	}
+	if (m_evict_candidates.empty()) {
+		return;
+	}
+	// Hysteresis: a total just over the budget would otherwise unload one texture every frame. When what may not be
+	// unloaded (render targets, the textures in use) is over that already, the budget itself is the goal.
+	const std::uint64_t below = m_budget_bytes - m_budget_bytes / 10;
+	const std::uint64_t goal = m_bytes - candidate_bytes <= below ? below : m_budget_bytes;
+	// Used longest ago first; of those, the largest, then the oldest slot.
+	std::ranges::sort(m_evict_candidates, [](const slot* a, const slot* b) {
+		if (a->last_used != b->last_used) return a->last_used < b->last_used;
+		if (a->bytes != b->bytes) return a->bytes > b->bytes;
+		return a < b;
+	});
+	for (slot* s : m_evict_candidates) {
+		if (m_bytes <= goal) {
+			break;
+		}
+		// The id stays; the generation grows, so the material instances that sample it compile again and ask for it.
+		empty(*s);
+		++m_evicted_this_frame;
 	}
 }
 

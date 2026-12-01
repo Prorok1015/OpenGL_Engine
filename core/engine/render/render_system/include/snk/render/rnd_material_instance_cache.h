@@ -119,7 +119,8 @@ namespace rnd
 		};
 
 		void compile(slot& s, const std::shared_ptr<material_desc>& desc, bool skinned);
-		bool textures_changed(const slot& s) const noexcept;
+		// Marks the textures of `s` used this frame; true when one of them changed since it compiled.
+		bool use_textures(const slot& s) const noexcept;
 		// True when the changed shader has loaded and the slot must be compiled with it.
 		bool reload_shader(slot& s);
 		void set_shader(slot& s, res::res_handle<shader_desc> shader);

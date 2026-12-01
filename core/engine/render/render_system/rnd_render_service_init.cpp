@@ -269,7 +269,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
 	render_system.get_texture_manager().set_texture_budget(static_cast<std::uint64_t>(std::max(*cfg_texture_budget_mb, 0)) * 1024u * 1024u,
-		static_cast<std::uint32_t>(std::max(*cfg_texture_evict_grace_frames, 0)));
+		static_cast<std::uint32_t>(std::max(*cfg_texture_evict_grace_frames, 1)));
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));

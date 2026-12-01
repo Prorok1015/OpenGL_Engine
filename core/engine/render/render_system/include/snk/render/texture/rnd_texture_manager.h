@@ -79,6 +79,8 @@ namespace rnd
 		bool is_ready(texture_id id) const;
 		// The slot's generation: it grows when its texture is made, replaced, unloaded or removed. 0 for no slot.
 		std::uint32_t generation_of(texture_id id) const noexcept;
+		// generation_of, and the texture counts as used in this frame for the budget: a material instance in use samples it.
+		std::uint32_t use(texture_id id) const noexcept;
 
 		texture_binding binding(texture_id id) const override;
 		// The slot's texture, or a 1x1 placeholder of the manager while it has none (#1609): "loading" for a slot still
@@ -99,10 +101,11 @@ namespace rnd
 		// Starts a frame's count (render_system::begin_frame).
 		void begin_upload_frame();
 		// The video memory the textures may take (#1608), 0 for no budget (render/texture_budget_mb). Over it, the start of a
-		// frame unloads the textures drawn longest ago until the total is 10 % under the budget. Kept: textures of generate()
-		// (render targets, thumbnails), pinned ones, and those drawn in the last `grace_frames` frames
-		// (render/texture_evict_grace_frames). An unloaded texture keeps its id; it is drawn with the loading placeholder and
-		// loads again when its material asks. The budget holds only once render frames run, like the upload limit.
+		// frame unloads the textures used longest ago until the total is 10 % under the budget, or only under the budget when
+		// the textures it may not unload already take more than that. Kept: textures of generate() (render targets,
+		// thumbnails) and those used in the last `grace_frames` frames (render/texture_evict_grace_frames, at least 1). Used:
+		// sampled by a material instance asked for in the frame, or bound. An unloaded texture keeps its id; it is drawn with
+		// the loading placeholder and loads again when its material asks. The budget holds only once render frames run.
 		void set_texture_budget(std::uint64_t bytes, std::uint32_t grace_frames);
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
@@ -148,7 +151,7 @@ namespace rnd
 			// The upload frame this slot was last counted as deferred in.
 			std::uint64_t deferred_frame = 0;
 			texture_origin origin = texture_origin::desc;
-			// Never unloaded by the budget.
+			// Never unloaded by the budget; set by the runtime images of #1610.
 			bool pinned = false;
 			// The upload frame the slot was last asked for, drawn or filled in; binding() is const, so mutable.
 			mutable std::uint64_t last_used = 0;
@@ -190,8 +193,12 @@ namespace rnd
 		std::uint64_t m_budget_bytes = 0;
 		std::uint32_t m_evict_grace_frames = 2;
 		std::uint32_t m_evicted_this_frame = 0;
-		// "Budget below the working set" was logged; again only once the total fit the budget or the budget changed.
+		// Frames in a row the total stayed over the budget, and in it; the warning "budget below the working set" comes
+		// once the total stayed over it for more than the grace frames, and again only after it stayed in it that long.
+		std::uint32_t m_frames_over_budget = 0;
+		std::uint32_t m_frames_in_budget = 0;
 		bool m_budget_warned = false;
+		std::vector<slot*> m_evict_candidates;
 		std::array<std::uint8_t, 4> m_loading_color{ 128, 128, 128, 255 };
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;
@@ -202,6 +209,7 @@ namespace rnd
 		// Unloads the textures drawn longest ago while the total is over the budget; render_system::begin_frame calls it
 		// right after begin_upload_frame.
 		void evict_to_budget();
+		void unload_oldest();
 		bool evictable(const slot& s) const noexcept;
 		// Whether the frame may make another upload of `bytes` (estimated from the pictures before it is made).
 		bool upload_allowed(std::uint64_t bytes) const noexcept;

@@ -228,15 +228,16 @@ void rnd::material_instance_cache::clear_problem(const res::tag& shader, std::st
 	}
 }
 
-bool rnd::material_instance_cache::textures_changed(const slot& s) const noexcept
+bool rnd::material_instance_cache::use_textures(const slot& s) const noexcept
 {
+	// Every sampler, not up to the first change: the texture budget keeps what a live instance samples (#1608), drawn or
+	// not (a pass may skip the draw of a mesh without geometry; unloading it would reload it every few frames).
 	const auto& samplers = s.material->runtime.samplers;
+	bool changed = false;
 	for (std::size_t i = 0; i < samplers.size(); ++i) {
-		if (m_textures.generation_of(samplers[i]) != s.texture_generations[i]) {
-			return true;
-		}
+		changed = m_textures.use(samplers[i]) != s.texture_generations[i] || changed;
 	}
-	return false;
+	return changed;
 }
 
 rnd::material_instance_id rnd::material_instance_cache::acquire(const std::shared_ptr<material_desc>& desc, bool skinned, bool desc_changed)
@@ -262,7 +263,8 @@ rnd::material_instance_id rnd::material_instance_cache::acquire(const std::share
 		if (s.built_frame != m_frame) {
 			// While a changed shader loads, or after it failed, the instance stays as it is unless something else stales it.
 			const bool reloaded = s.shader_changed && reload_shader(s);
-			const bool stale = !s.material->is_current(desc.get(), skinned, m_textures.generation()) || textures_changed(s);
+			const bool textures_changed = use_textures(s);
+			const bool stale = !s.material->is_current(desc.get(), skinned, m_textures.generation()) || textures_changed;
 			if (reloaded || stale || desc_changed) {
 				compile(s, desc, skinned);
 			}
