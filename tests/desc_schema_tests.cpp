@@ -453,7 +453,8 @@ BOOST_AUTO_TEST_CASE(JsonDefaultsAreNormalizedToTheCppRepresentation)
 	BOOST_CHECK(schema.fields[1].default_value.is_uint64());
 	BOOST_CHECK(schema.fields[2].default_value.is_int64());
 	BOOST_CHECK(schema.fields[3].default_value.as_array()[0].is_double());
-	BOOST_CHECK(schema.fields[4].default_value == json::value(static_cast<double>(0.1f)));
+	// The f32 default as a file shows it: the double of the float's shortest text (#1524), 0.1 and not 0.10000000149011612.
+	BOOST_CHECK(schema.fields[4].default_value == json::value(0.1));
 	BOOST_CHECK(schema.fields[5].default_value == json::value({ 0.0, 0.0, 0.0, 0.0 }));
 	BOOST_CHECK(schema.fields[6].default_value.as_array()[1].is_double());
 	BOOST_TEST(schema.fields[0].key == "/a");

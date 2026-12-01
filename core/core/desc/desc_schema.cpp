@@ -1,4 +1,5 @@
 #include <snk/desc/desc_schema.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_migrations.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
@@ -108,7 +109,7 @@ namespace desc
 		json::value number_array(std::size_t count, double fill, bool float_precision)
 		{
 			json::array result;
-			result.resize(count, json::value(float_precision ? static_cast<double>(static_cast<float>(fill)) : fill));
+			result.resize(count, json::value(float_precision ? float_json_number(static_cast<float>(fill)) : fill));
 			return json::value(std::move(result));
 		}
 
@@ -199,7 +200,7 @@ namespace desc
 				if (!read_number(value, number)) {
 					fail(path, "default must be a number");
 				}
-				return json::value(kind == field_kind::f32 ? static_cast<double>(static_cast<float>(number)) : number);
+				return json::value(kind == field_kind::f32 ? float_json_number(static_cast<float>(number)) : number);
 			}
 			case field_kind::vec2:
 			case field_kind::vec3:
@@ -217,7 +218,7 @@ namespace desc
 					if (!read_number(component, number)) {
 						fail(path, "default must be an array of numbers");
 					}
-					result.push_back(json::value(static_cast<double>(static_cast<float>(number))));
+					result.push_back(json::value(float_json_number(static_cast<float>(number))));
 				}
 				return json::value(std::move(result));
 			}
