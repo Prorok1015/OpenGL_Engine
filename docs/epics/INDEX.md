@@ -93,6 +93,7 @@
 | ID | Title | Status |
 |---|---|---|
 | [EPIC-83](runtime/EPIC-83.md) | Универсальная анимационная система — таймлайн с дорожками «адрес поля + ключи + интерполяция» для любых полей, события, tween'ы; поглощает EPIC-74 (#1471) | design |
+| [EPIC-67](../roadmap/design/UI_SURFACES.md) | UI-поверхности — встраиваемые экземпляры UI в 3D-мире: свой мир, вид рендера в текстуру или на экран, ввод луч → UV, якоря, 9-slice, списки 1000 карт; ADR-09 ред. 2 (#42) | design |
 
 ### Render Migration
 
@@ -137,7 +138,7 @@ EPIC-12 + EPIC-13 (Prefab Model)
 EPIC-82 step (c) #1403 (instance materials)  ← related, not a dependency
 EPIC-33 / EPIC-48 (frozen)
   └── EPIC-83 (Universal Animation, #1471)  ← US-83-C moves the skeleton onto it
-        └── UI tweens wait for EPIC-67 (#42)
+        └── UI tweens come for free on EPIC-67 (#42) elements (prefabs)
 
 EPIC-22 (Asset Import Pipeline)
   └── EPIC-34 (Editor Model Importer — расширение и упрощение)
