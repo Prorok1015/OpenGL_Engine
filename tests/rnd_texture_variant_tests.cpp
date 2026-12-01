@@ -176,6 +176,39 @@ BOOST_AUTO_TEST_CASE(AFileChangeWhileTheWorkerIsQueuedMakesTheNewPixels)
 	BOOST_TEST(uploads.back() == std::vector<unsigned char>(4 * 4 * 4, 222));
 }
 
+BOOST_AUTO_TEST_CASE(AMissingPictureFailsTheVariant_ThePictureArrivingLoadsIt)
+{
+	const res::tag image{ "memory://variant/late.raw" };
+	const res::tag texture{ "memory://variant/late.desc" };
+	description(texture, image);
+	const auto variant_tag = rnd::texture_variant_tag(texture, 2);
+	const auto failed = settle(variant_tag);
+	BOOST_REQUIRE(textures.has_failed(failed));
+
+	picture(image, 8, 8, 99);
+	resources().signal_changed(image);
+	resources().signal_changed(texture);
+	const auto loaded = settle(variant_tag);
+	BOOST_REQUIRE(!textures.has_failed(loaded));
+	BOOST_TEST(textures.info(loaded).data.extent.width == 2u);
+	BOOST_REQUIRE(!uploads.empty());
+	BOOST_TEST(uploads.back() == std::vector<unsigned char>(2 * 2 * 4, 99));
+}
+
+BOOST_AUTO_TEST_CASE(InlinePixelsMakeAVariantToo)
+{
+	const res::tag texture{ "memory://variant/inline.desc" };
+	const json::object pixels{ { "width", 2 }, { "height", 2 }, { "format", "RGBA8" }, { "base64", "/////////////////////w==" } };
+	const json::object body{ { "__type", "texture_2d_desc" }, { "pixels", pixels } };
+	BOOST_REQUIRE(resources().store(texture, test_util::to_bytes(json::serialize(body))));
+	const auto id = settle(rnd::texture_variant_tag(texture, 1));
+	BOOST_REQUIRE(!textures.has_failed(id));
+	BOOST_TEST(textures.info(id).data.extent.width == 1u);
+	BOOST_TEST(textures.info(id).data.extent.height == 1u);
+	BOOST_REQUIRE(!uploads.empty());
+	BOOST_TEST(uploads.back() == std::vector<unsigned char>(4, 255));
+}
+
 BOOST_AUTO_TEST_CASE(ACubemapHasNoVariants)
 {
 	json::object faces;
