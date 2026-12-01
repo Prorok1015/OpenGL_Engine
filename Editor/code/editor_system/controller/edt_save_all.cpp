@@ -122,11 +122,11 @@ namespace {
 	}
 }
 
-std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents)
+std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents, const link_namer& namer)
 {
 	std::vector<unsaved_item> out;
-	documents.for_each([&out, &documents](document& open) {
-		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id()) });
+	documents.for_each([&out, &documents, &namer](document& open) {
+		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id(), namer) });
 	});
 	return out;
 }
@@ -193,11 +193,11 @@ std::string edt::unsaved_text(const std::vector<unsaved_item>& items)
 	return unsaved_groups_text(unsaved_groups(items), "Unsaved documents:");
 }
 
-edt::save_all_report edt::save_all_write(document_manager& documents, const save_all_scene_ports& scene)
+edt::save_all_report edt::save_all_write(document_manager& documents, const save_all_scene_ports& scene, const link_namer& namer)
 {
 	save_all_report report;
 	const document_id scene_id = documents.scene().id();
-	for (unsaved_item& item : list_unsaved(documents)) {
+	for (unsaved_item& item : list_unsaved(documents, namer)) {
 		document* open = documents.find(item.id);
 		if (!open) continue;
 		if (item.id == scene_id) {

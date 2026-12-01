@@ -19,6 +19,8 @@ namespace edt
 			std::function<void(document_id link)> show_link;
 			// The crumbs are drag sources: false while the window cannot show another link in place.
 			bool allow_move = false;
+			// Names the node of an instance link in its crumb when two links of one parent share a title (#1580). Unset: the anchor.
+			link_namer name = {};
 		};
 
 		window_host(document_manager& documents, document_id link, ports on);

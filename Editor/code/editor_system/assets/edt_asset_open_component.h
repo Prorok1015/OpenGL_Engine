@@ -14,6 +14,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -133,6 +134,9 @@ namespace edt
 		// Create Document's names (suffixes by asset kind, name checks), shared with desc.create (#1198).
 		std::shared_ptr<const document_creator> document_names() const { return m_creator; }
 		data_document_host& data_documents() { return *m_data_documents; }
+		// The name of the node the instance link `link` edits (`Card#3`), for its titles (#1580); nullopt for any other document, a node that is
+		// gone or unnamed, a parent that is closed.
+		std::optional<std::string> node_name_of(document_id link) const;
 		// The read-only texture viewers (#1205): pictures and the texture descs of lower layers.
 		texture_viewer_host& texture_viewers() { return *m_texture_viewers; }
 		// The game layer goes / came: the preview stages of the data windows and of the texture viewers.
@@ -157,6 +161,8 @@ namespace edt
 		instance_material_save_ports save_ports(document_id link) const;
 		// The document that holds the record of `link` (its parent: the level, or a prefab document); nullopt for a link of anything else.
 		std::optional<instance_material_owner> owner_of(document_id link) const;
+		// node_name_of's last answer per link and the revision it was read at.
+		mutable std::unordered_map<document_id, std::pair<std::uint64_t, std::optional<std::string>>> m_node_names;
 		std::optional<document_id> open_instance_over(instance_material_owner owner, document_id parent, instance_material_site site, bool quiet,
 			std::string& why, const res::tag* expected_parent = nullptr);
 
