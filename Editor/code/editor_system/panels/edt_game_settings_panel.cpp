@@ -4,7 +4,6 @@
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
 #include <cstdlib>
-#include <cstring>
 #include <limits>
 
 namespace edt
@@ -107,7 +106,7 @@ namespace edt
 			} else {
 				char buffer[k_text_capacity] = {};
 				const std::string& shown = editing_this ? m_edit_text : row.value;
-				std::strncpy(buffer, shown.c_str(), sizeof(buffer) - 1);
+				shown.copy(buffer, sizeof(buffer) - 1);
 				if (ImGui::InputText("##value", buffer, sizeof(buffer))) {
 					start_editing(part.module, row.id);
 					m_edit_text = buffer;
