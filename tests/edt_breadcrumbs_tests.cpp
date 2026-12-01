@@ -174,8 +174,22 @@ BOOST_AUTO_TEST_CASE(WithANamer_TheTitleNamesTheNode_AndTheAnchorIsKeptForTwoLin
 	BOOST_TEST(edt::link_title(documents, gone, namer)
 		== "Face (world:w0/node:c7/e1/mesh/material) - " + documents.scene().title());
 
-	BOOST_TEST(edt::breadcrumbs_of(documents, face, namer).back().label == "Face (Card#3)");
-	BOOST_TEST(edt::breadcrumbs_of(documents, back, namer).back().label == "Face (world:w0/node:c6/e1/mesh/material)");
+	// The node is a crumb of its own (a label) between the level and the link.
+	const std::vector<edt::breadcrumb> rows = edt::breadcrumbs_of(documents, face, namer);
+	BOOST_REQUIRE(rows.size() == 3u);
+	BOOST_TEST(rows[0].id == level());
+	BOOST_TEST(rows[1].id == 0u);
+	BOOST_TEST(rows[1].label == "Card#3");
+	BOOST_TEST(!rows[1].draggable);
+	BOOST_TEST(!rows[1].current);
+	BOOST_TEST(rows[2].id == face);
+	BOOST_TEST(rows[2].label == "Face");
+	BOOST_TEST(rows[2].current);
+	const std::vector<edt::breadcrumb> on_one_node = edt::breadcrumbs_of(documents, back, namer);
+	BOOST_REQUIRE(on_one_node.size() == 3u);
+	BOOST_TEST(on_one_node[1].label == "Card#4");
+	BOOST_TEST(on_one_node[2].label == "Face (world:w0/node:c6/e1/mesh/material)");
+	BOOST_TEST(edt::breadcrumbs_of(documents, gone, namer).size() == 2u);
 	BOOST_TEST(edt::breadcrumbs_of(documents, face).back().label == "Face (world:w0/node:c5/e1/mesh/material)");
 }
 

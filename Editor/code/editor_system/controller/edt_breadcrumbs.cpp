@@ -51,6 +51,15 @@ namespace
 		return apart.empty() ? label : std::format("{} ({})", label, apart);
 	}
 
+	// The title of an instance link shown under its node: the anchor only when another link of its parent has the title on the same node.
+	std::string on_node_label(edt::document_manager& documents, edt::document_id id, const edt::document& open, const edt::link_namer& namer,
+		const std::string& name)
+	{
+		const std::vector<edt::document_id> siblings = same_titled_siblings(documents, id, open.title());
+		const bool shared = std::ranges::any_of(siblings, [&](edt::document_id other) { return name_of(namer, other) == name; });
+		return shared ? std::format("{} ({})", open.title(), documents.link_anchor(id)) : open.title();
+	}
+
 	const char* orphan_text(edt::orphan_reason reason)
 	{
 		switch (reason) {
@@ -73,10 +82,7 @@ namespace edt
 		case link_kind::instance: {
 			if (const std::optional<std::string> name = name_of(namer, id)) {
 				// The node says where the value is; two links of one title on one node (two meshes of it) still need their anchor.
-				const std::vector<document_id> siblings = same_titled_siblings(documents, id, open->title());
-				const bool shared = std::ranges::any_of(siblings, [&](document_id other) { return name_of(namer, other) == name; });
-				return shared ? std::format("{} ({}) - {}", open->title(), documents.link_anchor(id), *name)
-							  : std::format("{} - {}", open->title(), *name);
+				return std::format("{} - {}", on_node_label(documents, id, *open, namer, *name), *name);
 			}
 			const document* parent = documents.find(documents.link_parent(id));
 			const std::string label = distinct_label(documents, id, *open, namer);
@@ -132,6 +138,14 @@ namespace edt
 			row.dirty = open->is_dirty();
 			row.label = distinct_label(documents, id, *open, namer);
 			row.draggable = documents.has_link(id);
+			// The node an instance link edits is a crumb of its own between the parent and the link (`Level > Card#3 > Face`, D2 of
+			// #1397): a label, not a document.
+			if (documents.has_link(id) && documents.link_kind_of(id) == link_kind::instance) {
+				if (const std::optional<std::string> name = name_of(namer, id)) {
+					rows.push_back({ 0, *name, false, false, false });
+					row.label = on_node_label(documents, id, *open, namer, *name);
+				}
+			}
 			rows.push_back(std::move(row));
 		}
 		if (!rows.empty()) rows.back().current = true;

@@ -29,7 +29,9 @@ namespace edt
 	// link's anchor leads (asset_open_component::node_name_of). Unset: the anchor tells links apart.
 	using link_namer = std::function<std::optional<std::string>(document_id link)>;
 
-	// The crumbs of the chain `link` ends. Two open links with one title under one parent say their anchor (`Card (node:3)`).
+	// The crumbs of the chain `link` ends. An instance link whose node the namer names has that node as a crumb of its own before it
+	// (`Level > Card#3 > Face`, a label: id 0, not draggable, #1580). Two open links with one title under one parent say their node's
+	// name, or their anchor when it is not known or the same (`Card (node:3)`).
 	std::vector<breadcrumb> breadcrumbs_of(document_manager& documents, document_id link, const link_namer& namer = {});
 
 	// What a window title, a tab and a row of the Unsaved list call document `id` (#1580): its title, and for a link where it was

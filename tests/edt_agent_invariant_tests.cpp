@@ -2845,6 +2845,14 @@ BOOST_FIXTURE_TEST_CASE(TheTitleOfAnInstanceMaterialLink_NamesItsNode_AndFollows
 		BOOST_TEST(tab.title == title + " - inst");
 	}
 	BOOST_TEST(tab_found);
+	// The real chain: the level, the node (a label), the link (D2 of #1397: `Level > Card#3 > Face`).
+	const std::vector<edt::breadcrumb> crumbs = edt::breadcrumbs_of(documents, link, namer);
+	BOOST_REQUIRE(crumbs.size() == 3u);
+	BOOST_TEST(crumbs[0].id == documents.scene().id());
+	BOOST_TEST(crumbs[1].id == 0u);
+	BOOST_TEST(crumbs[1].label == "inst");
+	BOOST_TEST(crumbs[2].id == link);
+	BOOST_TEST(crumbs[2].label == title);
 	const std::uint64_t before = edt::link_title_revision(documents, link);
 
 	level().world_descs[0].get_root().children[0].name = "card_3";
@@ -2853,6 +2861,38 @@ BOOST_FIXTURE_TEST_CASE(TheTitleOfAnInstanceMaterialLink_NamesItsNode_AndFollows
 	BOOST_TEST(assets.node_name_of(link).value_or("") == "card_3");
 	BOOST_TEST(edt::link_title(documents, link, namer) == title + " - card_3");
 	BOOST_TEST(edt::link_title_revision(documents, link) != before);
+}
+
+// #1580 with a prefab document as the parent (#1579): the node is the instance node inside the prefab's working copy.
+BOOST_FIXTURE_TEST_CASE(TheTitleAndCrumbsOfALinkOfAPrefab_NameItsNodeInThePrefab, instance_material_editor_fixture)
+{
+	constexpr std::string_view holder_text = R"json({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000d2","name":"card_7","components":{"p":{"__type":"prefab_desc",
+			"__parent":"res://prefabs/model.prefab.desc"}}}]})json";
+	const res::tag holder = res::tag::make("prefabs/holder.prefab.desc");
+	store(holder, holder_text);
+	project.write("res/prefabs/holder.prefab.desc", holder_text);
+	open_prefab(holder);
+	edt::document_manager& documents = editor().context()->documents();
+	edt::prefab_document* prefab = test_util::prefab_of(documents);
+	BOOST_REQUIRE(prefab != nullptr);
+	edt::asset_open_component& assets = editor().asset_open();
+	std::string why;
+	const std::optional<edt::document_id> opened =
+		assets.open_prefab_instance_material(prefab->id(), { "", { 0xd2 }, { 0xe1 }, "mesh" }, true, why);
+	BOOST_REQUIRE_MESSAGE(opened, why);
+	const edt::link_namer namer = [&assets](edt::document_id id) { return assets.node_name_of(id); };
+
+	BOOST_TEST(assets.node_name_of(*opened).value_or("") == "card_7");
+	const std::string title = documents.find(*opened)->title();
+	BOOST_TEST(edt::link_title(documents, *opened, namer) == title + " - card_7");
+	const std::vector<edt::breadcrumb> crumbs = edt::breadcrumbs_of(documents, *opened, namer);
+	BOOST_REQUIRE(crumbs.size() >= 3u);
+	BOOST_TEST(crumbs[crumbs.size() - 3].id == prefab->id());
+	BOOST_TEST(crumbs[crumbs.size() - 2].id == 0u);
+	BOOST_TEST(crumbs[crumbs.size() - 2].label == "card_7");
+	BOOST_TEST(crumbs.back().id == *opened);
+	BOOST_TEST(crumbs.back().label == title);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
