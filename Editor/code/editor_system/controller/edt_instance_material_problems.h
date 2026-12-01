@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_desc_file_commands.h"
 #include "edt_desc_location.h"
 #include "edt_instance_material.h"
 #include <snk/resource/res_diagnostics.h>
@@ -57,7 +58,7 @@ namespace edt
 
 	// `cache` null: every chain is read. `offers_save_as_new`: the limit row says to merge edits into a variant (not under a prefab: the window has no such way there yet).
 	instance_material_scan scan_instance_materials(editor_services& services, std::span<const instance_material_scan_root> roots, const res::tag& file,
-		const res::tag& level, std::size_t limit, instance_material_chain_cache* cache = nullptr, bool offers_save_as_new = true);
+		const res::tag& level, std::size_t limit, const desc_file_layout& files, instance_material_chain_cache* cache = nullptr, bool offers_save_as_new = true);
 
 	// Keeps the rows of scan_instance_materials in the Problems panel (source `desc`, scope "instance materials" for the level and
 	// "instance materials <prefab source>" for each open prefab): `tick()` once a frame looks at the generation of the level and of each prefab's
@@ -73,6 +74,8 @@ namespace edt
 			problem_list& problems;
 			desc_problem_publisher& publisher;
 			std::function<std::size_t()> limit;
+			// Where a chain's files are looked for (the layers of the project): a document that reads a `__parent` needs them.
+			std::function<desc_file_layout()> files;
 		};
 
 		explicit instance_material_problem_source(ports ports) : m_ports(std::move(ports)) {}

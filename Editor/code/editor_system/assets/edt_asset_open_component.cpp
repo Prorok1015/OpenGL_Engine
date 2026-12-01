@@ -65,7 +65,7 @@ edt::asset_open_component::asset_open_component(ports from)
 		m_instance_sites.erase(id);
 	}));
 	m_material_problems = std::make_unique<instance_material_problem_source>(instance_material_problem_source::ports{
-		m_ports.services, m_ports.state, m_ports.context.documents(), m_ports.context.problems(), m_ports.desc_problems, instance_material_limit });
+		m_ports.services, m_ports.state, m_ports.context.documents(), m_ports.context.problems(), m_ports.desc_problems, instance_material_limit, [this] { return desc_layout(); } });
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
 	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });

@@ -457,7 +457,9 @@ BOOST_AUTO_TEST_CASE(ADirtyWindow_StaysAsAnOrphan_WhenItsPrefabCloses_AndTouches
 	auto& data = data_of(link);
 	BOOST_REQUIRE(set_queue(data, "mix"));
 
-	documents.close(managed->id());
+	// A preview that closes itself is swept at the next close or open (what the editor's window does when the person closes the tab).
+	managed->close();
+	documents.close(0);
 
 	BOOST_REQUIRE(documents.find(link) != nullptr);
 	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::orphan));
@@ -530,7 +532,7 @@ BOOST_AUTO_TEST_CASE(TheLimitRowOfAPrefab_HasItsOwnScope_AndDoesNotOfferSaveAsNe
 	edt::desc_problem_publisher publisher;
 	std::size_t limit = 2;
 	edt::instance_material_problem_source source(edt::instance_material_problem_source::ports{
-		services, level, documents, problems, publisher, [&limit] { return limit; } });
+		services, level, documents, problems, publisher, [&limit] { return limit; }, [this] { return files(); } });
 	BOOST_REQUIRE(managed->edit([this](scn::prefab_desc& prefab) {
 		for (std::uint64_t i = 0; i < 3; ++i) {
 			scn::prefab_desc::prefab_node card = prefab.get_root().children[0];

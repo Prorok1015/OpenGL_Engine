@@ -22,6 +22,7 @@ namespace {
 	{
 		edt::instance_material_scan& out;
 		edt::editor_services& services;
+		const edt::desc_file_layout& files;
 		const res::tag& file;
 		const res::tag& level;
 		// One read of the chain per different value: what an earlier scan knew, and what this one met.
@@ -39,13 +40,13 @@ namespace {
 		return text;
 	}
 
-	edt::instance_material_chain read_chain(edt::editor_services& services, const boost::json::object& value)
+	edt::instance_material_chain read_chain(edt::editor_services& services, const edt::desc_file_layout& files, const boost::json::object& value)
 	{
 		std::set<std::string> parents;
 		if (const boost::json::value* parent = value.if_contains("__parent"); parent && parent->is_string()) {
 			parents.emplace(parent->as_string());
 		}
-		edt::data_document probe(services, {});
+		edt::data_document probe(services, files);
 		edt::data_document::embedded_value from;
 		from.value = value;
 		from.label = "instance material";
@@ -66,7 +67,7 @@ namespace {
 			auto chain = state.met.find(text);
 			if (chain == state.met.end()) {
 				const auto earlier = state.known.find(text);
-				chain = state.met.emplace(text, earlier != state.known.end() ? earlier->second : read_chain(state.services, record.value.as_object())).first;
+				chain = state.met.emplace(text, earlier != state.known.end() ? earlier->second : read_chain(state.services, state.files, record.value.as_object())).first;
 				state.out.parents.insert(chain->second.parents.begin(), chain->second.parents.end());
 			}
 			const std::string& problem = chain->second.problem;
@@ -104,11 +105,11 @@ namespace {
 }
 
 edt::instance_material_scan edt::scan_instance_materials(editor_services& services, std::span<const instance_material_scan_root> roots, const res::tag& file,
-	const res::tag& level, std::size_t limit, instance_material_chain_cache* cache, bool offers_save_as_new)
+	const res::tag& level, std::size_t limit, const desc_file_layout& files, instance_material_chain_cache* cache, bool offers_save_as_new)
 {
 	instance_material_scan out;
 	instance_material_chain_cache none;
-	walk_state state{ out, services, file, level, cache ? *cache : none, {}, {} };
+	walk_state state{ out, services, files, file, level, cache ? *cache : none, {}, {} };
 	std::unordered_map<std::string, std::size_t> values;
 	for (const instance_material_scan_root& root : roots) {
 		if (!root.root) {
@@ -152,6 +153,7 @@ void edt::instance_material_problem_source::publish(const std::string& scope, in
 void edt::instance_material_problem_source::scan_level()
 {
 	const std::size_t limit = m_ports.limit();
+	const desc_file_layout files = m_ports.files ? m_ports.files() : desc_file_layout{};
 	if (m_level_generation == m_ports.scene.desc_generation && m_level_tag == m_ports.scene.level_tag && limit == m_last_limit) {
 		return;
 	}
@@ -163,12 +165,13 @@ void edt::instance_material_problem_source::scan_level()
 		roots.push_back({ m_ports.scene.world_names[i], &m_ports.scene.world_descs[i].get_root() });
 	}
 	publish("instance materials", scan_instance_materials(m_ports.services, roots, m_ports.scene.level_tag, m_ports.scene.level_tag, limit,
-		&m_scopes["instance materials"].chains));
+		files, &m_scopes["instance materials"].chains));
 }
 
 void edt::instance_material_problem_source::scan_prefabs()
 {
 	const std::size_t limit = m_ports.limit();
+	const desc_file_layout files = m_ports.files ? m_ports.files() : desc_file_layout{};
 	std::map<document_id, std::string> open;
 	for (prefab_document* prefab : prefabs_of(m_ports.documents)) {
 		const document_id id = prefab->id();
@@ -186,7 +189,7 @@ void edt::instance_material_problem_source::scan_prefabs()
 			continue;
 		}
 		const instance_material_scan_root root{ {}, &working->get_root() };
-		publish(scope, scan_instance_materials(m_ports.services, { &root, 1 }, prefab->source(), m_ports.scene.level_tag, limit, &m_scopes[scope].chains, false));
+		publish(scope, scan_instance_materials(m_ports.services, { &root, 1 }, prefab->source(), m_ports.scene.level_tag, limit, files, &m_scopes[scope].chains, false));
 	}
 	m_last_limit = limit;
 	for (auto gone = m_prefab_scopes.begin(); gone != m_prefab_scopes.end();) {

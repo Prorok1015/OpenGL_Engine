@@ -19,7 +19,7 @@ struct problems_fixture : instance_fixture
 	problems_fixture()
 	{
 		source = std::make_unique<edt::instance_material_problem_source>(edt::instance_material_problem_source::ports{
-			services, scene, documents, problems, publisher, [this] { return limit; } });
+			services, scene, documents, problems, publisher, [this] { return limit; }, [] { return project_layout(); } });
 	}
 
 	~problems_fixture() { documents.shutdown(); }
@@ -216,11 +216,11 @@ BOOST_AUTO_TEST_CASE(AScanAfterAnEditThatTouchedNoParent_ReadsNoChainAgain)
 	BOOST_REQUIRE(rows().size() == 1u);
 	edt::instance_material_chain_cache cache;
 	const edt::instance_material_scan_root root{ "w0", &scene.world_descs[0].get_root() };
-	const edt::instance_material_scan first = edt::scan_instance_materials(services, { &root, 1 }, scene.level_tag, scene.level_tag, 0, &cache);
+	const edt::instance_material_scan first = edt::scan_instance_materials(services, { &root, 1 }, scene.level_tag, scene.level_tag, 0, project_layout(), &cache);
 	BOOST_REQUIRE(cache.size() == 1u);
 	cache.begin()->second.problem = "from the cache";
 
-	const edt::instance_material_scan second = edt::scan_instance_materials(services, { &root, 1 }, scene.level_tag, scene.level_tag, 0, &cache);
+	const edt::instance_material_scan second = edt::scan_instance_materials(services, { &root, 1 }, scene.level_tag, scene.level_tag, 0, project_layout(), &cache);
 
 	BOOST_REQUIRE(second.rows.size() == 1u);
 	BOOST_TEST(second.rows[0].reason.find("from the cache") != std::string::npos, "the chain was not read again");
