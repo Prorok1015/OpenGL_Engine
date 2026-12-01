@@ -616,7 +616,7 @@ BOOST_AUTO_TEST_CASE(AFailureBeforeAnyFile_IsABareFailure)
 	asset_error = "the file cannot be opened";
 	const cmd::result to_asset = call("editor.save_to_asset", asset_args(link));
 	BOOST_TEST(to_asset.code == cmd::codes::failed);
-	BOOST_TEST(!to_asset.value.is_object() || !to_asset.value.as_object().contains("partial"));
+	BOOST_TEST((!to_asset.value.is_object() || !to_asset.value.as_object().contains("partial")));
 }
 
 // The number of users is part of what the person was shown: a count that changed since is another question.
