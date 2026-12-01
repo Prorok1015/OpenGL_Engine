@@ -29,6 +29,7 @@
 #include "passes/rnd_composition_pass.h"
 #include "passes/rnd_skybox_pass.h"
 #include "passes/rnd_debug_pass.h"
+#include "rnd_texture_commands.h"
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <utility>
 
@@ -109,6 +110,7 @@ namespace {
 	{
 		cmd::registration capture;
 		cmd::registration compare;
+		cmd::registration textures;
 	};
 
 	std::size_t budget_of(int configured)
@@ -226,6 +228,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	if (data.has_value<cmd::command_registry>()) {
 		commands.capture = rnd::register_capture_commands(data.require<cmd::command_registry>(), capture);
 		commands.compare = rnd::register_capture_compare_command(data.require<cmd::command_registry>(), capture, res_sys);
+		commands.textures = rnd::register_texture_commands(data.require<cmd::command_registry>(), render_system.get_texture_manager());
 	}
 }
 
