@@ -10,7 +10,12 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/common/logger/engine_log.h>
 #include <array>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <system_error>
 #include <string>
 #include <string_view>
 #include <snk/desc/desc_describe.h>
@@ -104,6 +109,37 @@ namespace {
 	CFG_VAR_DEF_INT(cfg_validate_max_frame_buffers, "render/validate_max_frame_buffers", 0);
 	CFG_VAR_DEF_INT(cfg_validate_max_programs, "render/validate_max_programs", 0);
 	CFG_VAR_DEF_INT(cfg_validate_max_textures, "render/validate_max_textures", 0);
+
+	// The placeholders of a texture slot without a texture (#1609), "#RRGGBB" or "#RRGGBBAA".
+	CFG_VAR_DEF_STRING(cfg_texture_placeholder_loading, "render/texture_placeholder_loading", "#808080");
+	CFG_VAR_DEF_STRING(cfg_texture_placeholder_failed, "render/texture_placeholder_failed", "#FF00FF");
+
+	std::optional<std::array<std::uint8_t, 4>> parse_rgba(std::string_view text)
+	{
+		if (!text.starts_with('#') || (text.size() != 7 && text.size() != 9)) {
+			return std::nullopt;
+		}
+		std::array<std::uint8_t, 4> rgba{ 0, 0, 0, 255 };
+		for (std::size_t channel = 0; channel * 2 + 1 < text.size(); ++channel) {
+			unsigned value = 0;
+			const char* first = text.data() + 1 + channel * 2;
+			const auto [end, error] = std::from_chars(first, first + 2, value, 16);
+			if (error != std::errc{} || end != first + 2) {
+				return std::nullopt;
+			}
+			rgba[channel] = static_cast<std::uint8_t>(value);
+		}
+		return rgba;
+	}
+
+	std::array<std::uint8_t, 4> placeholder_color(const std::string& configured, const char* key, std::array<std::uint8_t, 4> fallback)
+	{
+		if (const auto rgba = parse_rgba(configured)) {
+			return *rgba;
+		}
+		egLOG_WARN("render", "{} '{}' is not #RRGGBB or #RRGGBBAA; the default is used", key, configured);
+		return fallback;
+	}
 
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
@@ -221,6 +257,9 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
 	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
 	render_system.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
+	render_system.get_texture_manager().set_placeholder_colors(
+		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
+		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
 	// Views are named by their owners (the editor registers "scene" and "game"); the command is there for the
 	// game without an editor too.
 	auto& capture = data.construct<rnd::capture_service>(*render_system.get_driver());
