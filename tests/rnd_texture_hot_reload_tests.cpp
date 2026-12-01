@@ -333,9 +333,11 @@ BOOST_AUTO_TEST_CASE(AFailedCubemapFaceCanBeRepairedByASourceSignal)
 	test_util::pump(tasks);
 	cache.begin_frame(render.get_material_compiler());
 	BOOST_CHECK(cache.acquire(desc, false, false) == instance);
-	BOOST_TEST(!cache.get(instance).complete);
 	const auto slot = textures.id_of(texture);
 	BOOST_TEST(!textures.is_ready(slot));
+	// A failed face fails the texture, final for the material until a file changes (#1609): it is not compiled every frame.
+	BOOST_TEST(textures.has_failed(slot));
+	BOOST_TEST(cache.get(instance).complete);
 
 	picture(late, 88);
 	resources().signal_changed(late);
