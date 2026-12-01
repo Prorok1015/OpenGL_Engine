@@ -7,6 +7,8 @@
 #include <snk/render/rnd_material_params_state.h>
 #include <snk/scene/scn_timeline_desc.h>
 
+namespace rnd { class shader_object_params; }
+
 namespace scn
 {
 	// What the timeline tracks of the pseudo-component "material" wrote for one object (#1473, EPIC-83 section 7): the
@@ -43,5 +45,8 @@ namespace scn
 	struct material_params_layout
 	{
 		const rnd::material_params_state* state = nullptr;
+		// What the built shader programs read of an object's parameters (#1556): a material whose shader reads none of a
+		// track's parameter warns. Null: nothing known, no warning.
+		const rnd::shader_object_params* object_reads = nullptr;
 	};
 }

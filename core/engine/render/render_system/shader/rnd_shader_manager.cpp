@@ -71,6 +71,7 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 {
 	built_program out;
 	auto source = shader_config::load(cdata, m_res_sys, drv->bindings(), shader_config::load_options{ quiet });
+	note_object_params(cdata, source);
 	out.files = source.files;
 	out.name = source.program;
 	out.problems = std::move(source.problems);
@@ -93,6 +94,33 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 		}
 	}
 	return out;
+}
+
+void rnd::ShaderManager::note_object_params(const shader_config::constant_data& cdata, const shader_config::load_result& source) const
+{
+	if (!source.ok()) {
+		for (const res::tag& stage : cdata.program.shader_tags) {
+			m_object_params.forget(stage);
+		}
+		return;
+	}
+	// The defines the engine put in front name no reader and take no parameters, so the prepared text is read as it is.
+	std::uint8_t reads = 0;
+	res::tag fragment;
+	for (std::size_t index = 0; index < source.headers.size(); ++index) {
+		const driver::shader_header& stage = source.headers[index];
+		if (stage.type == driver::shader_header::shader_type::FRAGMENT) {
+			reads |= object_params_read(stage.body);
+			if (index < source.sources.size() && !source.sources[index].empty()) {
+				fragment = source.sources[index].front();
+			}
+		} else if (uses_object_params(stage.body)) {
+			reads = 0x0f;
+		}
+	}
+	if (fragment.is_valid()) {
+		m_object_params.remember(fragment, reads);
+	}
 }
 
 std::vector<rnd::shader_problem> rnd::ShaderManager::check(const res::tag& desc_tag, std::vector<res::tag>* files, std::string* program) const

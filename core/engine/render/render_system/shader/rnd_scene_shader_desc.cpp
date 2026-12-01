@@ -1,5 +1,4 @@
 #include <snk/render/shader/rnd_scene_shader_desc.h>
-#include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/render/rnd_gpu_blocks.h>
@@ -207,10 +206,6 @@ static void preprocess_shader_code(const std::vector<res::tag>& tags, std::vecto
 		}
 		result.sources.push_back(expanded.sources);
 		bodies.push_back(header.body);
-		// Before the defines go in: whatever variant the program is, an object's track is checked against it (#1556).
-		if (header.type == rnd::driver::shader_header::shader_type::FRAGMENT) {
-			rnd::remember_object_params(tags[index], rnd::object_params_read(header.body));
-		}
 		stages.push_back(std::move(expanded));
 	}
 	add_material_block_problems(stages, bodies, tags, cdata, result.problems);

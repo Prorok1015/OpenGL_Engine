@@ -19,6 +19,8 @@
 #include <string_view>
 #include <vector>
 
+namespace rnd { class shader_object_params; }
+
 namespace scn
 {
 	// Owns every simulation context, grouped into named sets, and steps them each frame. Sets run
@@ -185,6 +187,8 @@ namespace scn
 		const scn::component_catalog& catalog() const { return m_catalog; }
 		// The render system's material parameters (#1473), handed to every set and its worlds, made now or later.
 		void set_material_params(const rnd::material_params_state* state);
+		// What the render system's shader programs read of an object's own parameters (#1556), handed on as set_material_params.
+		void set_shader_object_reads(const rnd::shader_object_params* reads);
 
 		// Empties the pool `id` in every world of every set of `layer` (a component without a C++ type of that layer
 		// goes, #606). Sets of other layers keep theirs: a sibling layer registers the name on its own.
@@ -282,5 +286,6 @@ namespace scn
 		std::shared_ptr<const bool> m_alive = std::make_shared<const bool>(true);
 		std::uint64_t m_game_layer_generation = 0;
 		const rnd::material_params_state* m_material_params = nullptr;
+		const rnd::shader_object_params* m_object_reads = nullptr;
 	};
 }

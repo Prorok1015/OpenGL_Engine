@@ -1442,9 +1442,11 @@ BOOST_AUTO_TEST_CASE(AMaterialValueOfAnotherSize_StartsAtTheDefault)
 }
 
 // #1556: a material whose shader does not read an object's value of the parameter warns; the track stays on. What the
-// shader reads is known once a program of it was built (remember_object_params, written by the shader's preprocessing).
+// shader reads is known once a program of it was built: the render system's table, in the world's ctx.
 BOOST_AUTO_TEST_CASE(AParameterTheMaterialsShaderDoesNotRead_IsAWarning_UntilItReadsIt)
 {
+	rnd::shader_object_params programs;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ nullptr, &programs });
 	const res::tag fragment{ "memory://t/no_object_params.frag" };
 	put("own.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "memory://t/no_object_params.frag" })");
 	put("own.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/own.shader.desc" })");
@@ -1466,7 +1468,7 @@ BOOST_AUTO_TEST_CASE(AParameterTheMaterialsShaderDoesNotRead_IsAWarning_UntilItR
 	}
 
 	// Built: it reads the object's albedo only.
-	rnd::remember_object_params(fragment, 0b0001);
+	programs.remember(fragment, 0b0001);
 	scn::timeline_bind_context ctx;
 	auto bound = bind_material_track(reg, catalog, root, emissive, ctx);
 	scn::apply_timeline(*bound, ctx, 0.0f);
@@ -1478,9 +1480,43 @@ BOOST_AUTO_TEST_CASE(AParameterTheMaterialsShaderDoesNotRead_IsAWarning_UntilItR
 	BOOST_TEST(scn::live_tracks(*bound) == 1u);
 
 	// The shader was changed to read it and built again: the warning goes.
-	rnd::remember_object_params(fragment, 0b0011);
+	programs.remember(fragment, 0b0011);
 	scn::apply_timeline(*bound, ctx, 0.0f);
 	BOOST_TEST(scn::bind_errors(*bound).empty());
+}
+
+// A shader without phong_model_lib.frag reads none of the four: every parameter's track warns.
+BOOST_AUTO_TEST_CASE(AShaderWithoutThePhongLibrary_WarnsOnEveryParameter)
+{
+	rnd::shader_object_params programs;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ nullptr, &programs });
+	put("plain.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "memory://t/plain.frag" })");
+	put("plain.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/plain.shader.desc" })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("plain.shader.desc")).get());
+	programs.remember(res::tag{ "memory://t/plain.frag" }, rnd::object_params_read("void main() {}\n"));
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("plain.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+
+	struct param { const char* path; scn::timeline_value_type type; std::vector<float> values; const char* name; };
+	const param params[] = {
+		{ "/uniforms/albedo", scn::timeline_value_type::color, { 1.0f, 0.0f, 0.0f, 1.0f }, "albedo" },
+		{ "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f, 1.0f, 0.0f, 1.0f }, "emissive" },
+		{ "/uniforms/shininess", scn::timeline_value_type::float_, { 8.0f }, "shininess" },
+		{ "/uniforms/alpha_cutoff", scn::timeline_value_type::float_, { 0.5f }, "alpha_cutoff" },
+	};
+	for (const param& each : params) {
+		scn::timeline_track track = track_of("material", each.path, each.type, { 0.0f });
+		track.values = each.values;
+		scn::timeline_bind_context ctx;
+		auto bound = bind_material_track(reg, catalog, root, track, ctx);
+		scn::apply_timeline(*bound, ctx, 0.0f);
+		const auto errors = scn::bind_errors(*bound);
+		BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+		BOOST_TEST(errors[0].warning);
+		BOOST_CHECK_MESSAGE(errors[0].reason.find(std::string{ "does not read an object's " } + each.name) != std::string::npos, each.path);
+	}
 }
 
 // The alpha test and the diffuse map are decided by the shader's declaration and defines as well as the material's.

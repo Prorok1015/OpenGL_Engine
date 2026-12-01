@@ -491,6 +491,11 @@ void rnd::render_system::refresh_material_params() const
 	++m_material_params.generation;
 }
 
+const rnd::shader_object_params& rnd::render_system::shader_object_reads() const
+{
+	return m_shaders->object_params();
+}
+
 const rnd::material_params_state& rnd::render_system::material_params() const
 {
 	refresh_material_params();

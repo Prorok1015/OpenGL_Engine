@@ -252,7 +252,7 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 			{ &m_layer->catalog(), &m_layer->resources(), &m_layer->descs(), m_layer->timeline_problems_counter() });
 	}
 	scn::spatial_world::attach(w.state());
-	w.state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params });
+	w.state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params, m_object_reads });
 	m_channel.attach(id, w.get_name(), w.state());
 	w.state().ctx().insert_or_assign(detail::level_switch_port{ this });
 	bind_events(w).set_mode(m_mode == ecs::run_mode::edit ? ecs::bus_mode::discard : ecs::bus_mode::queue);
@@ -416,6 +416,14 @@ void scn::context_set::set_material_params(const rnd::material_params_state* sta
 {
 	m_material_params = state;
 	for (auto& [id, context] : m_contexts) {
-		context->state().ctx().insert_or_assign(scn::material_params_layout{ state });
+		context->state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params, m_object_reads });
+	}
+}
+
+void scn::context_set::set_shader_object_reads(const rnd::shader_object_params* reads)
+{
+	m_object_reads = reads;
+	for (auto& [id, context] : m_contexts) {
+		context->state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params, m_object_reads });
 	}
 }
