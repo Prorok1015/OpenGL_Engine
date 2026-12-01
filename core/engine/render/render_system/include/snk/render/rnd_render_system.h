@@ -68,8 +68,12 @@ namespace rnd
 		SNK_API void set_skinning_manager(rnd::skinning_manager* sm);
 		SNK_API rnd::skinning_manager* get_skinning_manager() const;
 
-		// Returns the compiler it replaces: a module that wraps it keeps it alive and delegates to it (#1542).
+		// Returns the compiler it replaces: a module that wraps it keeps it alive and delegates to it (#1542). Between
+		// frames only. A module puts the returned one back before it unloads, and only while its own is the current one:
+		// wrapping is safe for one module, or strictly last in, first out. The module layer puts back the compiler it found
+		// at load if the module left another one set. Every material compiles again with the new compiler.
 		SNK_API std::shared_ptr<material_compiler_interface> set_material_compiler(std::shared_ptr<material_compiler_interface> mc);
+		SNK_API std::shared_ptr<material_compiler_interface> material_compiler() const;
 		SNK_API material_compiler_interface* get_material_compiler() const;
 		// What set_material_compiler last made of the materials' parameters (#1473): the worlds point at it, a timeline
 		// track of an object's own material parameter is bound against it.

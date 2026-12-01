@@ -18,9 +18,9 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <utility>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -394,11 +394,17 @@ rnd::skinning_manager* rnd::render_system::get_skinning_manager() const
 	return m_skinning_manager;
 }
 
+std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::material_compiler() const
+{
+	return m_material_compiler;
+}
+
 std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
 {
 	std::shared_ptr<material_compiler_interface> previous = std::exchange(m_material_compiler, std::move(mc));
 	m_material_params.phong = !m_material_compiler || m_material_compiler->params_kind() == material_params_kind::phong;
 	++m_material_params.generation;
+	m_instances->invalidate_compiled();
 	return previous;
 }
 
