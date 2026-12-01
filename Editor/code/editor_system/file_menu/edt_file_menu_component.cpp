@@ -2,6 +2,7 @@
 #include "edt_asset_component.h"
 #include "edt_asset_open_component.h"
 #include "edt_asset_problems.h"
+#include "edt_document_cast.h"
 #include "edt_edit_menu.h"
 #include "edt_file_menu.h"
 #include "edt_import_component.h"
@@ -10,6 +11,7 @@
 #include "edt_level_load_component.h"
 #include "edt_main_menu.h"
 #include "edt_path_text.h"
+#include "edt_prefab_close.h"
 #include "edt_prefab_document.h"
 #include "edt_prefab_editor_component.h"
 #include "edt_problems_component.h"
@@ -95,7 +97,8 @@ edt::file_menu_component::file_menu_component(ports from)
 		document_tab_ports{ focus_ports(), [this](document_id id) { m_ports.asset_open.data_documents().request_close(id); },
 			[this](document_id id) { m_ports.prefab.request_close(id); }, [this] { return m_menu && m_menu->save_all_running(); },
 			[this](document_id id) { if (m_ports.request_close_mesh) m_ports.request_close_mesh(id); },
-			[this](document_id id) { if (m_ports.request_close_shader_source) m_ports.request_close_shader_source(id); } });
+			[this](document_id id) { if (m_ports.request_close_shader_source) m_ports.request_close_shader_source(id); },
+			[this](document_id id) { return m_ports.asset_open.node_name_of(id); } });
 	file_menu_hooks hooks;
 	hooks.has_scene = [this] { return m_ports.state.editor_tag.is_valid(); };
 	hooks.is_dirty = [this] { return m_ports.state.is_dirty(); };
@@ -124,7 +127,15 @@ edt::file_menu_component::file_menu_component(ports from)
 			|| (m_ports.shaders_dirty && m_ports.shaders_dirty());
 	};
 	hooks.save_other_documents = [this] {
-		if (!m_ports.prefab.apply_dirty()) return false;
+		// The windows of a prefab's instance materials write into its working copy: before the prefabs are applied, or their edits miss the file.
+		const save_result prefabs = save_prefabs_with_their_windows(m_ports.context.documents(), [this] { return m_ports.prefab.apply_dirty(); });
+		if (!prefabs.saved) {
+			if (!prefabs.error.empty()) {
+				egLOG_WARN("editor", "{}", prefabs.error);
+				m_ports.context.dialogs().message(message_level::error, prefabs.error);
+			}
+			return false;
+		}
 		if (m_ports.save_meshes && !m_ports.save_meshes()) return false;
 		if (m_ports.save_shaders && !m_ports.save_shaders()) return false;
 		return m_ports.asset_open.data_documents().save_all();
@@ -170,7 +181,7 @@ edt::file_menu_component::file_menu_component(ports from)
 		scene.level_path = [this] { return m_ports.state.level_tag.is_valid() ? std::string(m_ports.state.level_tag.relative()) : std::string{}; };
 		scene.quick_save = [this] { return m_ports.state.save().saved; };
 		scene.disk_conflict = level_disk_conflict;
-		return save_all_write(m_ports.context.documents(), scene);
+		return save_all_write(m_ports.context.documents(), scene, node_namer());
 	};
 	hooks.ask_unsaved = [this](const save_all_ask& ask, std::function<void(bool resolved)> resolved) {
 		if (ask.item.kind == "data") {
@@ -282,9 +293,19 @@ edt::document_focus_ports edt::file_menu_component::focus_ports()
 		[this](document_id id) { if (m_ports.show_shader_source) m_ports.show_shader_source(id); } };
 }
 
+edt::link_namer edt::file_menu_component::node_namer()
+{
+	return [this](document_id id) { return m_ports.asset_open.node_name_of(id); };
+}
+
 void edt::file_menu_component::focus_unsaved(document_id id)
 {
 	focus_document(m_ports.context.documents(), id, focus_ports());
+}
+
+std::vector<edt::document_tab> edt::file_menu_component::document_tabs_now() const
+{
+	return m_tabs ? m_tabs->tabs() : std::vector<document_tab>{};
 }
 
 void edt::file_menu_component::draw_document_tabs()
@@ -318,11 +339,11 @@ void edt::file_menu_component::draw_unsaved_indicator()
 	ImGui::TextColored(m_ports.context.colors().warning, "Unsaved (%zu)", count);
 	if (ImGui::IsItemClicked()) ImGui::OpenPopup(popup_id);
 	if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen(popup_id)) {
-		const std::string text = unsaved_text(list_unsaved(documents)) + "\n\nClick for the list. File > Save All (" + std::string(k_save_all_shortcut) + ") writes them.";
+		const std::string text = unsaved_text(list_unsaved(documents, node_namer())) + "\n\nClick for the list. File > Save All (" + std::string(k_save_all_shortcut) + ") writes them.";
 		ImGui::SetTooltip("%s", text.c_str());
 	}
 	if (ImGui::BeginPopup(popup_id)) {
-		draw_unsaved_list(unsaved_groups(list_unsaved(documents)));
+		draw_unsaved_list(unsaved_groups(list_unsaved(documents, node_namer())));
 		ImGui::Separator();
 		if (ImGui::Button("Save All")) {
 			ImGui::CloseCurrentPopup();

@@ -2,6 +2,10 @@
 #include "test_instance_material_env.hpp"
 #include "edt_document_creator.h"
 #include "edt_instance_material_save.h"
+#include "edt_nested_edit_commands.h"
+#include <snk/command/cmd_registry.h>
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
 #include <format>
 #include <fstream>
 #include <sstream>
@@ -375,6 +379,147 @@ BOOST_AUTO_TEST_CASE(TheAssetOfTheValue_IsItsParentFile_AndABlockerNamesPlay)
 	scene.set_edits_locked(true);
 	BOOST_TEST(edt::save_to_asset_blocker(ports(), *document).has_value());
 	BOOST_TEST(edt::save_as_new_blocker(ports(), names(), *document, &site_value).has_value());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// editor.save_to_asset and editor.save_as_new of the agent on the real saves: the ports are the editor's own functions over the real files.
+struct agent_nested_fixture : save_fixture
+{
+	agent_nested_fixture()
+	{
+		auto document = window_with_record("mix");
+		link = documents.open_instance(std::move(document), scene.id(), edt::instance_material_anchor(site()));
+		edt::nested_edit_ports wired{ .documents = documents };
+		wired.save_to_asset_blocker = [this](edt::document_id id) {
+			const edt::data_document* window = data(id);
+			return window ? edt::save_to_asset_blocker(ports(), *window) : std::optional<std::string>("no such link");
+		};
+		wired.save_as_new_blocker = [this](edt::document_id id) {
+			const edt::data_document* window = data(id);
+			return window ? edt::save_as_new_blocker(ports(), creator, *window, &site_value) : std::optional<std::string>("no such link");
+		};
+		wired.save_to_asset = [this](edt::document_id id) -> edt::save_outcome {
+			edt::save_progress progress;
+			std::optional<std::string> why = edt::save_to_asset(ports(), *data(id), site_value, &progress);
+			return { why.value_or(std::string{}), progress.file_written, progress.node_changed };
+		};
+		wired.save_as_new = [this](edt::document_id id, const std::string& folder, const std::string& name, res::tag& created) -> edt::save_outcome {
+			edt::save_progress progress;
+			std::optional<std::string> why = edt::save_as_new(ports(), creator, *data(id), &site_value, folder, name, created, &progress);
+			return { why.value_or(std::string{}), progress.file_written, progress.node_changed };
+		};
+		wired.new_name_problem = [this](const std::string& folder, const std::string& name) { return creator.check(folder, "material_desc", name); };
+		wired.new_file_of = [this](const std::string& folder, const std::string& name) {
+			return (folder.empty() ? std::string{} : folder + "/") + creator.file_name_of("material_desc", name);
+		};
+		wired.instance_fields = [](edt::document_id) { return std::vector<std::string>{ "queue" }; };
+		wired.instance_asset = [this](edt::document_id id) { return edt::instance_asset_of(*data(id)); };
+		edt::register_nested_edit_commands(commands, std::move(wired), registrations);
+	}
+
+	edt::data_document* data(edt::document_id id) { return dynamic_cast<edt::data_document*>(documents.find(id)); }
+
+	cmd::result call(std::string_view id, std::string args, const cmd::origin& from = cmd::origin::ui())
+	{
+		return commands.invoke(id, json::parse(args), from);
+	}
+
+	std::string link_args() const { return R"({"document":)" + std::to_string(link) + "}"; }
+
+	std::string new_args(std::string_view folder, std::string_view name) const
+	{
+		return R"({"document":)" + std::to_string(link) + R"(,"folder":")" + std::string(folder) + R"(","name":")" + std::string(name) + R"("})";
+	}
+
+	edt::editor_events events;
+	edt::document_manager documents{ scene, events };
+	edt::document_creator creator{ names() };
+	cmd::command_registry commands;
+	std::vector<edt::registration> registrations;
+	edt::document_id link = 0;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterialAgentSaves, agent_nested_fixture)
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WritesTheRealFile_AndTheRecordGoes)
+{
+	const cmd::result saved = call("editor.save_to_asset", link_args());
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_MakesTheRealFile_AndTheRecordPointsAtIt)
+{
+	const cmd::result saved = call("editor.save_as_new", new_args("instance_material_tests", "face2"));
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(saved.value.at("created").as_string() == "res://instance_material_tests/face2.mat.desc");
+	BOOST_TEST(queue_of_file("face2.mat.desc") == "mix");
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.is_string());
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_RefusesAPlaceOutsideRes_AnAbsolutePath_AndAFileThatIsThere)
+{
+	for (const char* folder : { "..", "../outside", "/abs", "C:/x" }) {
+		BOOST_TEST(call("editor.save_as_new", new_args(folder, "x")).code == cmd::codes::invalid_args, folder);
+	}
+	BOOST_TEST(call("editor.save_as_new", new_args("instance_material_tests", "a")).code == cmd::codes::invalid_args);
+	BOOST_TEST(!std::filesystem::exists(base_folder().parent_path().parent_path() / "x.mat.desc"));
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+}
+
+BOOST_AUTO_TEST_CASE(ARecordThatChangedInTheLevel_StopsBothSaves_WithTheBlockersReason)
+{
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material",
+		json::value(canonical("transparent")), descs->current_version("mesh_node_desc"));
+	BOOST_TEST(call("editor.save_to_asset", link_args()).code == "disabled");
+	BOOST_TEST(call("editor.save_as_new", new_args("instance_material_tests", "face3")).code == "disabled");
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheValuesChangedAfterTheQuestion_AreNotWrittenByTheAnswer)
+{
+	const cmd::command_desc* to_asset = commands.find("editor.save_to_asset");
+	BOOST_REQUIRE(to_asset && to_asset->describe);
+	cmd::call asked;
+	asked.args = json::parse(link_args());
+	asked.from = cmd::origin::agent("s1");
+	asked.confirmation = "t1";
+	BOOST_REQUIRE(to_asset->describe(asked).has_value());
+	BOOST_REQUIRE(set_queue(*data(link), "transparent"));
+	const cmd::result refused = to_asset->invoke(asked);
+	BOOST_TEST(refused.code == cmd::codes::stale);
+	BOOST_TEST(queue_of_file("a.mat.desc").empty());
+}
+
+BOOST_AUTO_TEST_CASE(AFailureAfterTheSharedFileWasWritten_IsPartial_AndNamesTheFile)
+{
+	fail_step = [](std::string_view step) { return step == "after_asset_file" ? std::string("simulated") : std::string{}; };
+	const cmd::result partial = call("editor.save_to_asset", link_args());
+	BOOST_TEST(partial.code == cmd::codes::failed);
+	BOOST_REQUIRE(partial.value.is_object());
+	BOOST_TEST(partial.value.at("partial").as_bool());
+	BOOST_TEST(!partial.value.at("saved").as_bool());
+	BOOST_TEST(partial.value.at("asset").as_string() == BASE_MATERIAL);
+	BOOST_TEST(queue_of_file("a.mat.desc") == "mix");
+	BOOST_TEST(records() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFailureAfterTheNewFile_IsPartial_AndNamesTheFile)
+{
+	fail_step = [](std::string_view step) { return step == "after_new_file" ? std::string("simulated") : std::string{}; };
+	const cmd::result partial = call("editor.save_as_new", new_args("instance_material_tests", "face4"));
+	BOOST_TEST(partial.code == cmd::codes::failed);
+	BOOST_REQUIRE(partial.value.is_object());
+	BOOST_TEST(partial.value.at("partial").as_bool());
+	BOOST_TEST(partial.value.at("created").as_string() == "res://instance_material_tests/face4.mat.desc");
+	BOOST_TEST(queue_of_file("face4.mat.desc") == "mix");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

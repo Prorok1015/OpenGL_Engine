@@ -277,7 +277,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 		panel = std::make_shared<data_document_panel>(data, m_services, id, quiet);
 	}
 	// The window is a host of its link; its crumbs lead to the other windows, none is dragged out yet (a data window shows its own document only).
-	auto host = std::make_shared<window_host>(documents, id, window_host::ports{ [this](document_id link) { show_link(link); }, false });
+	auto host = std::make_shared<window_host>(documents, id, window_host::ports{ [this](document_id link) { show_link(link); }, false, m_link_namer });
 	panel->set_header([host](const gui::theme_semantic_colors& colors) { host->draw(colors); });
 	panel->set_on_close([this, id] { request_close(id); });
 	panel->set_on_save([this, id] { request_save(id); });
@@ -314,7 +314,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	}
 	panel->set_asset_actions(std::move(actions));
 	panel->set_orphan_note([this, id] { return orphan_note(m_context.documents().orphan_reason_of(id)); });
-	panel->set_link_title([this, id] { return link_title(m_context.documents(), id); }, [this, id, &data] { return title_revision(id, data); });
+	panel->set_link_title([this, id] { return link_title(m_context.documents(), id, m_link_namer); }, [this, id, &data] { return title_revision(id, data); });
 	registration registered = m_context.panels().add({
 		.id = panel->get_id(), .title = panel->get_title(), .slot = dock_slot::floating, .open_by_default = true,
 		.show_in_view_menu = false, .panel = panel });

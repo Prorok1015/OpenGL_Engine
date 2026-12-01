@@ -1,9 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "test_instance_material_env.hpp"
+#include "edt_material_preview_content.h"
+#include "edt_material_window_model.h"
 #include "edt_nested_edit_commands.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
+#include "edt_save_all.h"
 #include <iterator>
 
 namespace {
@@ -857,6 +860,85 @@ BOOST_AUTO_TEST_CASE(Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTh
 	again.clear();
 }
 
+// #1403 (EPIC-82 8.4): a drag of a value in an instance window is a run of edits. None reaches the level, the live
+// entity or the material file before Save to instance, the run is one step of the window's history, and the preview
+// draws every step.
+BOOST_AUTO_TEST_CASE(Acceptance_ADragInAnInstanceWindow_WritesTheNodeOnlyOnSave_AndThePreviewDrawsTheWorkingCopy)
+{
+	const std::string file_before = base_file_text();
+	const scn::pass_queue live_before = live_queue();
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	scene.mark_clean();
+	const std::uint64_t generation = scene.generation();
+	const json::value shown_before = document->shown();
+	edt::material_window_model model(*document, services);
+	edt::material_preview_content preview(*document, model, services);
+	BOOST_REQUIRE((preview.update() == edt::preview_content::state::changed));
+	const auto previewed_queue = [&] {
+		const auto copy = ram->files.find(preview.material_tag());
+		BOOST_REQUIRE(copy != ram->files.end());
+		const std::string text(reinterpret_cast<const char*>(copy->second.data()), copy->second.size());
+		const json::object material = json::parse(text).as_object();
+		return material.contains("queue") ? std::string(material.at("queue").as_string()) : std::string{};
+	};
+
+	for (const std::string_view step : { "transparent", "mix", "transparent" }) {
+		BOOST_REQUIRE(set_queue(*document, step));
+		BOOST_TEST((preview.update() == edt::preview_content::state::changed));
+		BOOST_TEST(previewed_queue() == step);
+		pump();
+		BOOST_TEST(records() == 0u);
+		BOOST_TEST(scene.generation() == generation);
+		BOOST_TEST(!scene.is_dirty());
+		BOOST_TEST(patches == 0);
+		BOOST_TEST((live_queue() == live_before));
+	}
+	BOOST_TEST(base_file_text() == file_before);
+
+	document->commit_pending();
+	BOOST_REQUIRE(document->next_undo_entry().has_value());
+	BOOST_REQUIRE(document->undo());
+	BOOST_TEST(json::serialize(document->shown()) == json::serialize(shown_before));
+	BOOST_TEST(!document->next_undo_entry().has_value());
+	BOOST_REQUIRE(document->redo());
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+
+	const edt::save_result saved = document->save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(scene.generation() == generation + 1);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+	pump();
+	BOOST_TEST(patches == 1);
+	BOOST_TEST((live_queue() == scn::pass_queue::TRANSPARENT));
+	BOOST_TEST(base_file_text() == file_before);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAll_WritesAWindowUnderTheLevelBeforeTheLevel_SoItsEditReachesTheFile)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	scene.level_tag = res::tag::make("levels/x.desc");
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())), scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(material, "transparent"));
+
+	bool window_clean_when_level_written = false;
+	edt::save_all_scene_ports ports;
+	ports.level_path = [] { return std::string{ "levels/x.desc" }; };
+	ports.quick_save = [&] {
+		window_clean_when_level_written = !material.is_dirty();
+		scene.mark_clean();
+		return true;
+	};
+	const edt::save_all_report report = edt::save_all_write(documents, ports);
+
+	BOOST_TEST(window_clean_when_level_written, "the window wrote into the level before the level was written");
+	BOOST_TEST(report.saved.size() == 2u);
+	BOOST_TEST(report.failed.empty());
+	documents.shutdown();
+}
 
 BOOST_AUTO_TEST_SUITE_END()
 
@@ -947,6 +1029,22 @@ BOOST_FIXTURE_TEST_CASE(TheRefusalOfASave_IsInvalidArgsForALinkThatIsNoRecordOfT
 	const edt::document_id other = documents.open_instance(window(edt::instance_material_of(scene, services, site())), link, "nested");
 	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, other)->code == cmd::codes::invalid_args);
 	BOOST_TEST(!edt::instance_save_refusal_of(scene, documents, link).has_value());
+}
+
+// EPIC-82 14 (#1405), the file under an open link changed by an edit of the file (desc.*, the person, git): the link reads the new inherited values
+// and its own edits and its save go on.
+BOOST_FIXTURE_TEST_CASE(TheBaseFileChangedOnDisk_IsSeenByTheLink_AndTheEditorSaveStillWorks, agent_save_fixture)
+{
+	std::ofstream(instance_files::base_folder() / "a.mat.desc", std::ios::binary | std::ios::trunc) << R"({ "__type": "material_desc", "queue": "transparent" })";
+	rs->signal_changed(res::tag::make("instance_material_tests/a.mat.desc"));
+	pump();
+	BOOST_TEST(window_of_link->base().at("queue").as_string() == "transparent");
+
+	BOOST_REQUIRE(set_queue(*window_of_link, "mix"));
+	const cmd::result saved = save();
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
 }
 
 // EPIC-82 14 (#1405): what a save of the link writes is an edit of the level by whoever made it: an agent's is marked "changed by agent".

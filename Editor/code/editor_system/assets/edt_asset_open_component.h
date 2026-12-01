@@ -14,6 +14,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,6 +25,7 @@ namespace cmd { struct log_read_filter; }
 
 namespace edt
 {
+	class instance_material_problem_source;
 	class asset_browser_panel;
 	class desc_problem_publisher;
 	class editor_context;
@@ -72,6 +74,9 @@ namespace edt
 			std::function<open_outcome(const res::tag&)> open_prefab_quietly{};
 			std::function<open_outcome(const res::tag&)> open_mesh_quietly{};
 			std::function<open_outcome(const res::tag&)> open_shader_source_quietly{};
+			// How many files use an asset (asset.usages); nullopt while it is not counted. Null: unknown. For what an agent is asked before
+			// `editor.save_to_asset`.
+			std::function<std::optional<std::size_t>(const res::tag&)> asset_users{};
 		};
 
 		explicit asset_open_component(ports from);
@@ -108,12 +113,14 @@ namespace edt
 		// Nullopt when the window was reverted, else why not (a document that is no instance value of this level, or a record that cannot be read now).
 		std::optional<std::string> revert_instance(document_id link);
 		std::optional<std::string> instance_write_blocker(document_id link) const;
-		// "Save to asset" and "Save as new" of an `instance` link of the level (EPIC-82 8.2, 8.3; edt_instance_material_save.h). Nullopt when done, else
+		// "Save to asset" and "Save as new" of an `instance` link of the level (EPIC-82 8.2, 8.3; edt_instance_material_save.h). Their outcome says what was done: `why` is empty when it all went through, else
 		// why not for the window; after a save the window has read the record again (it is clean). `*_blocker`: why the button is off, nullopt when
 		// the call may run. `save_instance_as_new` names the folder under res:// and the name of the new material file (checked as Create Document
 		// checks them); `created` is the new file. A link whose node is gone (an orphan) can only "Save as new": the file is made, no record changes.
-		std::optional<std::string> save_instance_to_asset(document_id link);
-		std::optional<std::string> save_instance_as_new(document_id link, const std::string& folder, const std::string& name, res::tag& created);
+		save_outcome save_instance_to_asset(document_id link);
+		save_outcome save_instance_as_new(document_id link, const std::string& folder, const std::string& name, res::tag& created);
+		// The names of the window's own (not `__`) fields: what "Save to asset" writes into the file.
+		std::vector<std::string> instance_own_fields(document_id link) const;
 		std::optional<std::string> save_to_asset_blocker(document_id link) const;
 		std::optional<std::string> save_as_new_blocker(document_id link) const;
 		// The material file under the link's value (to count its users); nullopt for a document that is no instance value or has none.
@@ -128,6 +135,9 @@ namespace edt
 		// Create Document's names (suffixes by asset kind, name checks), shared with desc.create (#1198).
 		std::shared_ptr<const document_creator> document_names() const { return m_creator; }
 		data_document_host& data_documents() { return *m_data_documents; }
+		// The name of the node the instance link `link` edits (`Card#3`), for its titles (#1580); nullopt for any other document, a node that is
+		// gone or unnamed, a parent that is closed.
+		std::optional<std::string> node_name_of(document_id link) const;
 		// The read-only texture viewers (#1205): pictures and the texture descs of lower layers.
 		texture_viewer_host& texture_viewers() { return *m_texture_viewers; }
 		// The game layer goes / came: the preview stages of the data windows and of the texture viewers.
@@ -152,6 +162,8 @@ namespace edt
 		instance_material_save_ports save_ports(document_id link) const;
 		// The document that holds the record of `link` (its parent: the level, or a prefab document); nullopt for a link of anything else.
 		std::optional<instance_material_owner> owner_of(document_id link) const;
+		// node_name_of's last answer per link and the revision it was read at.
+		mutable std::unordered_map<document_id, std::pair<std::uint64_t, std::optional<std::string>>> m_node_names;
 		std::optional<document_id> open_instance_over(instance_material_owner owner, document_id parent, instance_material_site site, bool quiet,
 			std::string& why, const res::tag* expected_parent = nullptr);
 
@@ -168,6 +180,8 @@ namespace edt
 		// The `quiet` of the open() running now: a kind's open callback has no parameter for it.
 		bool m_open_quiet = false;
 		link_follower m_link_follower;
+		// The rows of Problems about the embedded materials of the level and of each open prefab (EPIC-82 c).
+		std::unique_ptr<instance_material_problem_source> m_material_problems;
 		std::map<document_id, std::string> m_instance_scopes;
 		std::map<document_id, instance_material_site> m_instance_sites;
 		std::function<std::string(std::string_view)> m_save_fail_step;

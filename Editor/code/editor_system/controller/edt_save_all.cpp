@@ -122,11 +122,11 @@ namespace {
 	}
 }
 
-std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents)
+std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents, const link_namer& namer)
 {
 	std::vector<unsaved_item> out;
-	documents.for_each([&out, &documents](document& open) {
-		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id()) });
+	documents.for_each([&out, &documents, &namer](document& open) {
+		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id(), namer) });
 	});
 	return out;
 }
@@ -193,28 +193,44 @@ std::string edt::unsaved_text(const std::vector<unsaved_item>& items)
 	return unsaved_groups_text(unsaved_groups(items), "Unsaved documents:");
 }
 
-edt::save_all_report edt::save_all_write(document_manager& documents, const save_all_scene_ports& scene)
+edt::save_all_report edt::save_all_write(document_manager& documents, const save_all_scene_ports& scene, const link_namer& namer)
 {
 	save_all_report report;
 	const document_id scene_id = documents.scene().id();
-	for (unsaved_item& item : list_unsaved(documents)) {
-		document* open = documents.find(item.id);
-		if (!open) continue;
-		if (item.id == scene_id) {
-			write_scene(*open, std::move(item), scene, report);
-			continue;
+	// A window opened over another document (an instance's material over the level or a prefab) writes into it: it goes first, or its
+	// edits would leave that document dirty again after it was written.
+	const auto depth_of = [&documents](document_id id) {
+		int depth = 0;
+		for (document_id parent = documents.link_parent(id); parent != 0 && depth < 16; parent = documents.link_parent(parent)) ++depth;
+		return depth;
+	};
+	std::vector<document_id> handled;
+	// A second pass takes what the first made dirty (the level or the prefab a window saved into); three levels of nesting are more than there are.
+	for (int pass = 0; pass < 3; ++pass) {
+		std::vector<unsaved_item> items = list_unsaved(documents, namer);
+		std::erase_if(items, [&handled](const unsaved_item& item) { return std::ranges::find(handled, item.id) != handled.end(); });
+		if (items.empty()) break;
+		std::ranges::stable_sort(items, [&depth_of](const unsaved_item& a, const unsaved_item& b) { return depth_of(a.id) > depth_of(b.id); });
+		for (unsaved_item& item : items) {
+			handled.push_back(item.id);
+			document* open = documents.find(item.id);
+			if (!open) continue;
+			if (item.id == scene_id) {
+				write_scene(*open, std::move(item), scene, report);
+				continue;
+			}
+			const save_result saved = open->save();
+			if (saved.saved) {
+				report.saved.push_back(std::move(item));
+				continue;
+			}
+			if (const std::optional<save_all_question> question = save_all_question_of(*open)) {
+				report.asked.push_back({ std::move(item), *question });
+				continue;
+			}
+			egLOG_WARN("editor", "{}", saved.error);
+			report.failed.push_back({ std::move(item), saved.error });
 		}
-		const save_result saved = open->save();
-		if (saved.saved) {
-			report.saved.push_back(std::move(item));
-			continue;
-		}
-		if (const std::optional<save_all_question> question = save_all_question_of(*open)) {
-			report.asked.push_back({ std::move(item), *question });
-			continue;
-		}
-		egLOG_WARN("editor", "{}", saved.error);
-		report.failed.push_back({ std::move(item), saved.error });
 	}
 	return report;
 }

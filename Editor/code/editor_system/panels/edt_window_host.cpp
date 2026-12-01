@@ -14,7 +14,7 @@ edt::host_id edt::window_host::host()
 void edt::window_host::draw(const gui::theme_semantic_colors& colors)
 {
 	const host_id own = host();
-	const std::vector<breadcrumb> rows = breadcrumbs_of(m_documents, m_link);
+	const std::vector<breadcrumb> rows = breadcrumbs_of(m_documents, m_link, m_ports.name);
 	breadcrumbs_bar::actions on;
 	on.navigate = [this](document_id id) {
 		if (m_ports.show_link) m_ports.show_link(id);
