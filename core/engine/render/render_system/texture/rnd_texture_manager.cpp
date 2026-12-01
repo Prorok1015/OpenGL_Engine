@@ -115,6 +115,7 @@ void rnd::texture_manager::fill(slot& s, driver::texture_owner texture)
 	s.bytes = s.owner ? texture_bytes(drv->info(s.owner.handle())) : 0;
 	m_bytes += s.bytes;
 	m_filled += s.owner ? 1u : 0u;
+	s.last_used = m_upload_frame;
 	++s.generation;
 }
 
@@ -135,6 +136,7 @@ rnd::texture_stats rnd::texture_manager::stats() const
 	result.slots = static_cast<std::uint32_t>(m_slots.size());
 	result.filled = m_filled;
 	result.deferred_this_frame = m_deferred_this_frame;
+	result.evicted_this_frame = m_evicted_this_frame;
 	return result;
 }
 
@@ -258,6 +260,7 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	ASSERT_MSG(on_owner_thread(), "texture_manager::require: main thread only");
 	const texture_id id = slot_of(tag);
 	slot& target = m_slots[id.index - 1];
+	target.last_used = m_upload_frame;
 	// The tag comes from a material's samplers (#697): the rule of what data may load holds here too. The slot stays empty.
 	if (std::string why = res::reference_problem(tag); !why.empty()) {
 		if (m_refused.insert(tag).second) {
@@ -330,6 +333,7 @@ rnd::texture_id rnd::texture_manager::generate(const res::tag& tag, rnd::driver:
 	const texture_id id = slot_of(tag);
 	slot& target = m_slots[id.index - 1];
 	if (!target.owner) {
+		target.origin = texture_origin::generated;
 		fill(target, rnd::driver::make_texture(*drv, header));
 	}
 	return id;
@@ -347,6 +351,12 @@ bool rnd::texture_manager::is_ready(texture_id id) const
 	return found && found->owner;
 }
 
+std::uint32_t rnd::texture_manager::generation_of(texture_id id) const noexcept
+{
+	const slot* found = find_slot(id);
+	return found ? found->generation : 0u;
+}
+
 rnd::texture_binding rnd::texture_manager::binding(texture_id id) const
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::binding: main thread only");
@@ -354,6 +364,7 @@ rnd::texture_binding rnd::texture_manager::binding(texture_id id) const
 	if (!found) {
 		return {};
 	}
+	found->last_used = m_upload_frame;
 	return { found->owner.handle(), found->generation };
 }
 
@@ -420,6 +431,7 @@ void rnd::texture_manager::begin_upload_frame()
 	m_uploads_this_frame = 0;
 	m_upload_bytes_this_frame = 0;
 	m_deferred_this_frame = 0;
+	m_evicted_this_frame = 0;
 }
 
 bool rnd::texture_manager::upload_allowed(std::uint64_t bytes) const noexcept
@@ -440,6 +452,56 @@ void rnd::texture_manager::count_upload(std::uint64_t bytes) noexcept
 	m_upload_bytes_this_frame += bytes;
 }
 
+void rnd::texture_manager::set_texture_budget(std::uint64_t bytes, std::uint32_t grace_frames)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::set_texture_budget: main thread only");
+	m_budget_bytes = bytes;
+	m_evict_grace_frames = grace_frames;
+	m_budget_warned = false;
+}
+
+bool rnd::texture_manager::evictable(const slot& s) const noexcept
+{
+	return s.owner && !s.pinned && s.origin == texture_origin::desc
+		&& s.last_used + m_evict_grace_frames < m_upload_frame;
+}
+
+void rnd::texture_manager::evict_to_budget()
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::evict_to_budget: main thread only");
+	if (m_budget_bytes == 0 || m_upload_frame == 0 || m_bytes <= m_budget_bytes) {
+		m_budget_warned = false;
+		return;
+	}
+	// Hysteresis: a total just over the budget would otherwise unload one texture every frame.
+	const std::uint64_t target = m_budget_bytes - m_budget_bytes / 10;
+	std::vector<slot*> oldest;
+	oldest.reserve(m_filled);
+	for (slot& s : m_slots) {
+		if (evictable(s)) {
+			oldest.push_back(&s);
+		}
+	}
+	std::ranges::sort(oldest, {}, &slot::last_used);
+	for (slot* s : oldest) {
+		if (m_bytes <= target) {
+			break;
+		}
+		// The id stays; the generation grows, so the materials that sample it compile again and ask for it (#1608).
+		empty(*s);
+		++m_evicted_this_frame;
+	}
+	if (m_bytes > m_budget_bytes) {
+		if (!m_budget_warned) {
+			egLOG_WARN("render/texture", "texture budget {} bytes is below the working set: {} bytes stay after unloading the textures "
+				"not drawn in the last {} frames", m_budget_bytes, m_bytes, m_evict_grace_frames);
+			m_budget_warned = true;
+		}
+	} else {
+		m_budget_warned = false;
+	}
+}
+
 void rnd::texture_manager::mark_failed(slot& s)
 {
 	if (!s.owner && !s.failed) {
@@ -458,6 +520,9 @@ rnd::texture_binding rnd::texture_manager::binding_or_placeholder(texture_id id)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::binding_or_placeholder: main thread only");
 	const slot* found = find_slot(id);
+	if (found) {
+		found->last_used = m_upload_frame;
+	}
 	if (found && found->owner) {
 		return { found->owner.handle(), found->generation };
 	}

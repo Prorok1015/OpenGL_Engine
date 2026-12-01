@@ -113,9 +113,13 @@ namespace rnd
 			bool reload_failed = false;
 			// The desc's tag at the last compile: what its problem is filed under, also once the instance is dropped.
 			std::string material_tag;
+			// The generations of the sampled textures at the last compile: one unloaded by the budget (#1608) compiles only
+			// the instances that sample it again, not every instance as the manager's generation() would.
+			std::vector<std::uint32_t> texture_generations;
 		};
 
 		void compile(slot& s, const std::shared_ptr<material_desc>& desc, bool skinned);
+		bool textures_changed(const slot& s) const noexcept;
 		// True when the changed shader has loaded and the slot must be compiled with it.
 		bool reload_shader(slot& s);
 		void set_shader(slot& s, res::res_handle<shader_desc> shader);

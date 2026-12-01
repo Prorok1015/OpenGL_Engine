@@ -82,6 +82,10 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	const material_shader_state shader = read_shader(s.shader);
 	// The compiler resolves the maps (texture_manager::require, which gives the id): the only place a material asks for a texture.
 	s.material = build_compiled_material(*m_compiler, m_variants, m_textures, desc, skinned, shader);
+	s.texture_generations.clear();
+	for (const texture_id sampler : s.material->runtime.samplers) {
+		s.texture_generations.push_back(m_textures.generation_of(sampler));
+	}
 	s.built_frame = m_frame;
 	++m_compilations;
 	// Without its shader the block is not known yet: the values are checked once it has loaded.
@@ -224,6 +228,17 @@ void rnd::material_instance_cache::clear_problem(const res::tag& shader, std::st
 	}
 }
 
+bool rnd::material_instance_cache::textures_changed(const slot& s) const noexcept
+{
+	const auto& samplers = s.material->runtime.samplers;
+	for (std::size_t i = 0; i < samplers.size(); ++i) {
+		if (m_textures.generation_of(samplers[i]) != s.texture_generations[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 rnd::material_instance_id rnd::material_instance_cache::acquire(const std::shared_ptr<material_desc>& desc, bool skinned, bool desc_changed)
 {
 	ASSERT_MSG(desc, "a material instance needs a loaded material");
@@ -247,7 +262,7 @@ rnd::material_instance_id rnd::material_instance_cache::acquire(const std::share
 		if (s.built_frame != m_frame) {
 			// While a changed shader loads, or after it failed, the instance stays as it is unless something else stales it.
 			const bool reloaded = s.shader_changed && reload_shader(s);
-			const bool stale = !s.material->is_current(desc.get(), skinned, m_textures.generation());
+			const bool stale = !s.material->is_current(desc.get(), skinned, m_textures.generation()) || textures_changed(s);
 			if (reloaded || stale || desc_changed) {
 				compile(s, desc, skinned);
 			}
