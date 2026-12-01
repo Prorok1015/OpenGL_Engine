@@ -253,6 +253,7 @@ namespace gs
 			rnd::driver::texture_header,
 			// texture_manager::stats returns it by value (#1606); largest() and its entries are the engine's own.
 			rnd::texture_stats,
+			// The options of an upload (#1607), from the first day so a priority can be added without another key.
 			// material_compiler_interface::compile returns a shader_config by value; its constant_data holds the declared
 			// MaterialParams block (#1461).
 			rnd::shader_config, rnd::shader_config::constant_data, rnd::material_block, rnd::material_block_member,

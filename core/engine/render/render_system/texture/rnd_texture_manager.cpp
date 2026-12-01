@@ -134,6 +134,7 @@ rnd::texture_stats rnd::texture_manager::stats() const
 	result.bytes = m_bytes;
 	result.slots = static_cast<std::uint32_t>(m_slots.size());
 	result.filled = m_filled;
+	result.deferred_this_frame = m_deferred_this_frame;
 	return result;
 }
 
@@ -161,6 +162,9 @@ namespace
 	{
 		bool failed = false;
 		bool ready = true;
+		// The first loaded picture's size and channels, to estimate the texture before it is uploaded.
+		glm::ivec2 size{ 0, 0 };
+		int channels = 0;
 	};
 
 	// The pictures a texture desc is made of (none for inline pixels): whether one failed, whether all have loaded.
@@ -171,6 +175,10 @@ namespace
 			if (!picture.get_tag().is_valid()) return;
 			state.failed = state.failed || picture.has_error();
 			state.ready = state.ready && picture.is_ready();
+			if (state.channels == 0 && picture.is_ready()) {
+				state.size = picture->size();
+				state.channels = picture->channels();
+			}
 		};
 		if (const auto* image = dynamic_cast<const rnd::texture_2d_desc*>(description)) {
 			add(image->get_picture_handle());
@@ -223,6 +231,28 @@ std::uint64_t rnd::texture_bytes(const driver::texture_header& header)
 	return texels * bytes_per_pixel(header.data.format) * layers * (cube ? 6u : 1u);
 }
 
+namespace
+{
+	// The bytes the texture of `description` will take, from its pictures (or inline pixels) before it is uploaded.
+	std::uint64_t estimated_bytes(const rnd::texture_desc& description, const picture_state& pictures)
+	{
+		using type = rnd::driver::texture_header::TYPE;
+		rnd::driver::texture_header header = description.get_header();
+		const auto* image = dynamic_cast<const rnd::texture_2d_desc*>(&description);
+		if (image && image->get_inline_pixels()) {
+			const auto& pixels = *image->get_inline_pixels();
+			header.data.extent.width = pixels.width;
+			header.data.extent.height = pixels.height;
+			header.data.format = pixels.format;
+		} else if (pictures.channels > 0) {
+			header.data.extent.width = static_cast<std::uint32_t>(std::max(pictures.size.x, 1));
+			header.data.extent.height = static_cast<std::uint32_t>(std::max(pictures.size.y, 1));
+			header.data.format = pictures.channels == 1 ? type::R8 : pictures.channels == 3 ? type::RGB8 : type::RGBA8;
+		}
+		return rnd::texture_bytes(header);
+	}
+}
+
 rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::require: main thread only");
@@ -270,8 +300,18 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 		mark_failed(target);
 		return id;
 	}
+	const picture_state awaited = pictures_of(handle.get().get());
+	if (awaited.ready && !awaited.failed && !upload_allowed(estimated_bytes(*handle, awaited))) {
+		// Over the frame's limit: the slot stays empty (its placeholder) and the material asks again next frame.
+		if (target.deferred_frame != m_upload_frame) {
+			target.deferred_frame = m_upload_frame;
+			++m_deferred_this_frame;
+		}
+		return id;
+	}
 	if (auto texture = loader_it->second(drv, *handle)) {
 		fill(target, std::move(texture));
+		count_upload(target.bytes);
 		// The watch retains parent edges; decoded source pixels are no longer needed after upload.
 		m_descriptions.erase(tag);
 	} else if (const picture_state pictures = pictures_of(handle.get().get()); pictures.failed || pictures.ready) {
@@ -364,6 +404,40 @@ void rnd::texture_manager::remove(const res::tag& tag)
 		++target.generation;
 		++m_generation;
 	}
+}
+
+void rnd::texture_manager::set_upload_limits(std::uint32_t count, std::uint64_t bytes)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::set_upload_limits: main thread only");
+	m_upload_count_limit = count;
+	m_upload_byte_limit = bytes;
+}
+
+void rnd::texture_manager::begin_upload_frame()
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::begin_upload_frame: main thread only");
+	++m_upload_frame;
+	m_uploads_this_frame = 0;
+	m_upload_bytes_this_frame = 0;
+	m_deferred_this_frame = 0;
+}
+
+bool rnd::texture_manager::upload_allowed(std::uint64_t bytes) const noexcept
+{
+	// No frame has started (tools, imports, desc_resave, a test without render frames): nothing would ever reset the count.
+	if (m_upload_frame == 0 || m_uploads_this_frame == 0) {
+		return true;
+	}
+	if (m_upload_count_limit != 0 && m_uploads_this_frame >= m_upload_count_limit) {
+		return false;
+	}
+	return m_upload_byte_limit == 0 || m_upload_bytes_this_frame + bytes <= m_upload_byte_limit;
+}
+
+void rnd::texture_manager::count_upload(std::uint64_t bytes) noexcept
+{
+	++m_uploads_this_frame;
+	m_upload_bytes_this_frame += bytes;
 }
 
 void rnd::texture_manager::mark_failed(slot& s)
