@@ -113,12 +113,17 @@ struct prefab_host_fixture : test_util::scene_env
 		out << content;
 	}
 
-	std::string queue_of_file(std::string_view name) const
+	std::string text_of(std::string_view name) const
 	{
 		std::ifstream in(res_root / std::string(name), std::ios::binary);
 		std::stringstream text;
 		text << in.rdbuf();
-		const json::object file = json::parse(text.str()).as_object();
+		return text.str();
+	}
+
+	std::string queue_of_file(std::string_view name) const
+	{
+		const json::object file = json::parse(text_of(name)).as_object();
 		const json::value* queue = file.if_contains("queue");
 		return queue && queue->is_string() ? std::string(queue->as_string()) : std::string{};
 	}
@@ -168,6 +173,8 @@ BOOST_AUTO_TEST_CASE(TheAnchor_OfAPrefabRecord_NamesThePrefab_AndALevelRecordKee
 
 BOOST_AUTO_TEST_CASE(TheValue_IsOverThePrefabsMaterial_AndASaveWritesOneRecordAndOneStepOfThePrefabsHistory)
 {
+	const std::string material_file = text_of("cards/a.mat.desc");
+	BOOST_REQUIRE(!material_file.empty());
 	edt::instance_material_value opened = open_value();
 	BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
 	BOOST_TEST(opened.value.value.at("__parent").as_string() == "res://cards/a.mat.desc");
@@ -181,9 +188,11 @@ BOOST_AUTO_TEST_CASE(TheValue_IsOverThePrefabsMaterial_AndASaveWritesOneRecordAn
 	BOOST_REQUIRE(records() == 1u);
 	BOOST_TEST(document->working()->get_root().children[0].overrides[0].value.as_object().at("queue").as_string() == "mix");
 	BOOST_TEST(document->is_dirty());
+	BOOST_TEST(text_of("cards/a.mat.desc") == material_file, "the prefab's record changed, not the material file");
 
 	BOOST_REQUIRE(document->undo());
 	BOOST_TEST(records() == 0u);
+	BOOST_TEST(text_of("cards/a.mat.desc") == material_file);
 }
 
 BOOST_AUTO_TEST_CASE(TheSink_RefusesARecordChangedElsewhere_ANodeThatIsGone_AndPlay)
@@ -296,6 +305,8 @@ BOOST_AUTO_TEST_CASE(EditOfTheInspector_UnderAPrefab_IsRefusedForAPrefabsOwnNode
 // instance node of the working copy (as in the level: transform, components, Reset to base), never the listed copy.
 BOOST_AUTO_TEST_CASE(TheHandover_OfANestedInstancesNode_LendsThePrefabsCache_WritesRecordsIntoTheWorkingCopy_AndFollowsAnUndo)
 {
+	const std::string material_file = text_of("cards/a.mat.desc");
+	BOOST_REQUIRE(!material_file.empty());
 	edt::scene_document level;
 	edt::inspector_panel inspector;
 	const auto level_view = std::make_shared<edt::override_edit::view_cache>(services, level);
@@ -322,6 +333,7 @@ BOOST_AUTO_TEST_CASE(TheHandover_OfANestedInstancesNode_LendsThePrefabsCache_Wri
 
 	BOOST_TEST(records() == 1u);
 	BOOST_TEST(document->is_dirty());
+	BOOST_TEST(text_of("cards/a.mat.desc") == material_file);
 	BOOST_TEST(inspector.selected_node()->overrides.empty());
 	BOOST_TEST(inspector.selected_node()->components.size() == mesh.components.size());
 
