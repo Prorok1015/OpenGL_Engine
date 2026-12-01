@@ -15,6 +15,7 @@
 
 namespace {
 constexpr const char* k_preview_problem_source = "preview";
+constexpr const char* k_stayed_problem_source = "links";
 
 using adopted_list = std::vector<std::unique_ptr<edt::document>>;
 
@@ -62,6 +63,8 @@ struct link_tables
 	edt::host_id next_host = 1;
 	std::uint64_t revision = 0;
 	bool sweeping = false;
+	// Documents that stayed open when their parent closed: one Problems row each, until they close.
+	std::vector<edt::document_id> stayed;
 };
 
 using link_table = std::map<const edt::document_manager*, link_tables>;
@@ -84,6 +87,31 @@ const link_tables& links_view(const edt::document_manager* manager)
 	static const link_tables none;
 	const auto found = link_tables_of_all().find(manager);
 	return found != link_tables_of_all().end() ? found->second : none;
+}
+
+std::string stayed_message(const edt::document& open)
+{
+	return "'" + open.title() + "' stayed open: its parent closed";
+}
+
+// The rows of the source "links" as the documents that stayed are now (#1583): the list replaces a source as a whole.
+void publish_stayed(edt::document_manager& manager, edt::problem_list* problems)
+{
+	if (!problems) return;
+	const link_tables& tables = links_view(&manager);
+	std::vector<edt::problem> rows;
+	rows.reserve(tables.stayed.size());
+	for (const edt::document_id id : tables.stayed) {
+		const edt::document* open = manager.find(id);
+		if (!open) continue;
+		edt::problem item;
+		item.severity = edt::problem_severity::warning;
+		item.file = std::string(open->source().relative());
+		item.message = stayed_message(*open);
+		rows.push_back(std::move(item));
+	}
+	if (rows.empty()) problems->clear(k_stayed_problem_source);
+	else problems->set(k_stayed_problem_source, std::move(rows));
 }
 
 const link_record* find_record(const link_tables& tables, edt::document_id id)
@@ -669,7 +697,7 @@ void edt::document_manager::close_or_release_descendants(document_id id)
 {
 	const std::vector<document_id> below = descendants_of(id);
 	std::set<document_id> kept;
-	std::vector<problem> stayed;
+	bool stayed_now = false;
 	// Shallowest first: a document stays when it has unsaved changes or hangs from one that stays.
 	for (auto at = below.rbegin(); at != below.rend(); ++at) {
 		const document* open = find_open(*at);
@@ -684,13 +712,9 @@ void edt::document_manager::close_or_release_descendants(document_id id)
 				std::erase_if(tables.links, [at](const link_record& r) { return r.id == *at; });
 				++tables.revision;
 			}
-			const std::string message = "'" + open->title() + "' stayed open: its parent closed";
-			egLOG_WARN("Editor/Documents", "{}", message);
-			problem item;
-			item.severity = problem_severity::warning;
-			item.file = std::string(open->source().relative());
-			item.message = message;
-			stayed.push_back(std::move(item));
+			egLOG_WARN("Editor/Documents", "{}", stayed_message(*open));
+			links_of(this).stayed.push_back(*at);
+			stayed_now = true;
 		} else if (kept.contains(parent)) {
 			kept.insert(*at);
 		}
@@ -698,8 +722,7 @@ void edt::document_manager::close_or_release_descendants(document_id id)
 	for (const document_id member : below) {
 		if (!kept.contains(member)) close(member);
 	}
-	// Replaces the earlier rows of this source: the list has no way to add one.
-	if (m_problems && !stayed.empty()) m_problems->set("links", std::move(stayed));
+	if (stayed_now) publish_stayed(*this, m_problems);
 }
 
 void edt::document_manager::document_closed_link(document_id id)
@@ -708,6 +731,7 @@ void edt::document_manager::document_closed_link(document_id id)
 	release_host_of(tables, id, [this](document_id other) { return find(other) != nullptr; });
 	std::erase_if(tables.links, [id](const link_record& r) { return r.id == id; });
 	++tables.revision;
+	if (std::erase(tables.stayed, id) > 0) publish_stayed(*this, m_problems);
 }
 
 void edt::document_manager::close_document(document_id id)
