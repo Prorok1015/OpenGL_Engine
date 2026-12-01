@@ -7,7 +7,9 @@
 #include <cstddef>
 #include <format>
 #include <limits>
+#include <span>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -27,17 +29,20 @@ namespace {
 std::optional<edt::thumbnail_pixels> edt::downscale_to_thumbnail(const unsigned char* data, int width, int height, int channels,
 	bool bottom_up, int max_side)
 {
-	const std::optional<img::scaled_picture> scaled = img::downscale_box(data, width, height, channels,
-		bottom_up ? img::row_order::bottom_first : img::row_order::top_first, max_side);
-	if (!scaled) return std::nullopt;
-
+	if (!data || width <= 0 || height <= 0 || channels < 1 || channels > 4 || max_side <= 0) {
+		return std::nullopt;
+	}
+	const std::size_t source_bytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * static_cast<std::size_t>(channels);
+	std::vector<unsigned char> scaled;
 	thumbnail_pixels out;
-	out.width = scaled->width;
-	out.height = scaled->height;
-	out.rgba.resize(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) * 4);
+	if (!img::downscale_box(std::span<const unsigned char>(data, source_bytes), width, height, channels,
+		bottom_up ? img::row_order::bottom_first : img::row_order::top_first, max_side, img::row_order::top_first, scaled, out.width, out.height)) {
+		return std::nullopt;
+	}
 	const std::size_t pixels = static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height);
+	out.rgba.resize(pixels * 4);
 	for (std::size_t i = 0; i < pixels; ++i) {
-		rgba_at(scaled->bytes.data() + i * static_cast<std::size_t>(channels), channels, out.rgba.data() + i * 4);
+		rgba_at(scaled.data() + i * static_cast<std::size_t>(channels), channels, out.rgba.data() + i * 4);
 	}
 	return out;
 }
