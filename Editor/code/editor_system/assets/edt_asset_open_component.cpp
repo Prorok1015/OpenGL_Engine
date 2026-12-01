@@ -59,6 +59,15 @@ edt::asset_open_component::asset_open_component(ports from)
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
 	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
+	m_data_documents->set_instance_asset_ports({
+		.save_to_asset = [this](document_id link) { return save_instance_to_asset(link); },
+		.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
+			return save_instance_as_new(link, folder, name, created);
+		},
+		.save_to_asset_blocker = [this](document_id link) { return save_to_asset_blocker(link); },
+		.save_as_new_blocker = [this](document_id link) { return save_as_new_blocker(link); },
+		.asset_of = [this](document_id link) { return instance_asset_of(link); },
+	});
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },

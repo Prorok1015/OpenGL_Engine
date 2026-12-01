@@ -577,6 +577,10 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	});
 	m_asset_open->data_documents().set_shown_mesh([this] { return m_modeller ? m_modeller->shown_id() : document_id{}; });
 	m_asset_open->data_documents().set_input_router(m_input_router);
+	m_asset_open->data_documents().set_usages([this](const res::tag& asset) -> std::optional<usage_answer> {
+		if (!m_asset_component) return std::nullopt;
+		return m_asset_component->usages_of(asset);
+	});
 	m_asset_open->texture_viewers().set_input_router(m_input_router);
 	m_asset_open->data_documents().set_shown_shader_source([this] { return m_shader_editor ? m_shader_editor->shown_id() : document_id{}; });
 	m_shape_parameters = std::make_unique<shape_parameters_component>(shape_parameters_component::ports{
@@ -1179,6 +1183,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_asset_open) {
 			m_asset_open->data_documents().follow_focus();
 			m_asset_open->data_documents().follow_parents();
+			m_asset_open->data_documents().tick();
 		}
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_timelines();
