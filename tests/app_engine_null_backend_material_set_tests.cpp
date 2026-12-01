@@ -470,6 +470,27 @@ BOOST_AUTO_TEST_CASE(AWrapperOfTheEnginesCompiler_DelegatesToTheOneItReplaced_An
 	BOOST_TEST(render.material_params().phong);
 }
 
+// #1542: setting a compiler, even the same one again, compiles the cached instances again.
+BOOST_AUTO_TEST_CASE(SetMaterialCompiler_CompilesTheCachedInstancesAgain)
+{
+	auto& render = storage.require<rnd::render_system>();
+	auto& instances = render.material_instances();
+	auto desc = std::make_shared<scn::material_desc>();
+	desc->set_uniform("shininess", json::value(12.f));
+	desc->shader = storage.require<res::resource_system>().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+
+	instances.begin_frame(render.get_material_compiler());
+	const auto id = instances.acquire(desc, false, false);
+	instances.begin_frame(render.get_material_compiler());
+	BOOST_CHECK(instances.acquire(desc, false, false) == id);
+	const std::uint64_t compiled = instances.compilations();
+
+	render.set_material_compiler(render.material_compiler());
+	instances.begin_frame(render.get_material_compiler());
+	BOOST_CHECK(instances.acquire(desc, false, false) == id);
+	BOOST_TEST(instances.compilations() == compiled + 1u);
+}
+
 // #1461: a shader that declares its parameters gets them packed in its order at their std140 offsets: what the material
 // holds by name when its count of numbers fits the declared type, the declared default for the rest.
 BOOST_AUTO_TEST_CASE(TheCompilerPacksTheBlockTheShaderDeclares)

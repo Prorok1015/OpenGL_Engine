@@ -26,6 +26,7 @@
 #include <entt/entt.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -472,6 +473,8 @@ struct leftover_compiler final : rnd::material_compiler_interface
 	rnd::material_params_kind params_kind() const override { return inner->params_kind(); }
 };
 
+bool g_module_puts_back = false;
+
 class compiler_game_module final : public gs::game_module {
 public:
 	~compiler_game_module() override { g_compiler_module_destroyed = true; }
@@ -483,6 +486,29 @@ protected:
 	{
 		auto wrapper = std::make_shared<leftover_compiler>();
 		wrapper->inner = g_render->set_material_compiler(wrapper);
+		m_previous = wrapper->inner;
+		m_mine = wrapper;
+	}
+	// What a module should do: put back the one it replaced, while its own is the current one.
+	void shutdown_content(scn::scene_layer&, ds::app_data_storage&) override
+	{
+		if (g_module_puts_back && g_render->material_compiler() == m_mine.lock()) {
+			g_render->set_material_compiler(m_previous);
+		}
+	}
+
+private:
+	std::shared_ptr<rnd::material_compiler_interface> m_previous;
+	std::weak_ptr<rnd::material_compiler_interface> m_mine;
+};
+
+// Another wrapper set over the module's, as a game_editor module would.
+struct outer_compiler final : rnd::material_compiler_interface
+{
+	std::shared_ptr<rnd::material_compiler_interface> inner;
+	rnd::shader_config compile(const rnd::material_desc& mat, const rnd::material_compile_context& ctx) override
+	{
+		return inner->compile(mat, ctx);
 	}
 };
 
@@ -936,6 +962,7 @@ BOOST_AUTO_TEST_CASE(a_material_compiler_the_module_left_set_is_replaced_by_the_
 	g_render = &render;
 	g_wrapper_outlived_module = false;
 	g_compiler_module_destroyed = false;
+	g_module_puts_back = false;
 
 	loader.load(std::make_unique<compiler_game_module>(), root);
 	BOOST_REQUIRE(g_wrapper_alive);
@@ -945,6 +972,52 @@ BOOST_AUTO_TEST_CASE(a_material_compiler_the_module_left_set_is_replaced_by_the_
 	BOOST_TEST((render.material_compiler() == engine));
 	BOOST_TEST(!g_wrapper_alive);
 	BOOST_TEST(!g_wrapper_outlived_module);
+	g_render = nullptr;
+}
+
+BOOST_AUTO_TEST_CASE(a_wrapper_over_the_module_compiler_is_dropped_with_it_at_unload)
+{
+	auto& render = root.construct<rnd::render_system>(std::make_unique<rnd::driver::null::driver>(), *descs, *rs);
+	render.set_material_compiler(rnd::make_default_material_compiler());
+	const auto engine = render.material_compiler();
+	g_render = &render;
+	g_wrapper_outlived_module = false;
+	g_compiler_module_destroyed = false;
+	g_module_puts_back = false;
+
+	loader.load(std::make_unique<compiler_game_module>(), root);
+	{
+		auto outer = std::make_shared<outer_compiler>();
+		outer->inner = render.set_material_compiler(outer);
+	}
+	BOOST_REQUIRE(g_wrapper_alive);
+
+	// The module's code must not run after it is gone, even if the wrapper over it goes too.
+	loader.unload("compiler_game", root);
+	BOOST_TEST((render.material_compiler() == engine));
+	BOOST_TEST(!g_wrapper_alive);
+	BOOST_TEST(!g_wrapper_outlived_module);
+	g_render = nullptr;
+}
+
+BOOST_AUTO_TEST_CASE(a_module_that_puts_its_compiler_back_leaves_nothing_to_restore)
+{
+	auto& render = root.construct<rnd::render_system>(std::make_unique<rnd::driver::null::driver>(), *descs, *rs);
+	render.set_material_compiler(rnd::make_default_material_compiler());
+	const auto engine = render.material_compiler();
+	g_render = &render;
+	g_wrapper_outlived_module = false;
+	g_compiler_module_destroyed = false;
+	g_module_puts_back = true;
+
+	loader.load(std::make_unique<compiler_game_module>(), root);
+	const std::uint64_t loaded = render.material_params().generation;
+	loader.unload("compiler_game", root);
+	BOOST_TEST((render.material_compiler() == engine));
+	// Only the module's own set: the layer found nothing to put back.
+	BOOST_TEST(render.material_params().generation == loaded + 1u);
+	BOOST_TEST(!g_wrapper_alive);
+	g_module_puts_back = false;
 	g_render = nullptr;
 }
 

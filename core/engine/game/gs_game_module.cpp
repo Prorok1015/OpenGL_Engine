@@ -126,7 +126,8 @@ namespace {
 
 	private:
 		// A compiler the module left set would run its code after the module is unloaded (#1542): the one from before
-		// the load goes back, unless another one replaced the module's (wrapping is last in, first out only).
+		// the load goes back. Also over another one wrapped on top of the module's (wrapping is last in, first out only):
+		// losing that wrapper can be repaired, calling unloaded code cannot.
 		void restore_material_compiler()
 		{
 			if (!m_render) {
@@ -137,11 +138,11 @@ namespace {
 				return;
 			}
 			if (m_registered_compiler && current.get() != m_registered_compiler) {
-				egLOG_ERROR("app", "module '{}': its material compiler was wrapped by another and is not put back; wrap and "
+				egLOG_ERROR("app", "module '{}': its material compiler was wrapped by another, which is dropped too; wrap and "
 					"unwrap in last in, first out order", m_current);
-				return;
+			} else {
+				egLOG_WARN("app", "module '{}' left its material compiler set; the compiler from before its load is put back", m_current);
 			}
-			egLOG_WARN("app", "module '{}' left its material compiler set; the compiler from before its load is put back", m_current);
 			m_render->set_material_compiler(m_compiler_at_load);
 		}
 

@@ -71,7 +71,7 @@ namespace rnd
 		// Returns the compiler it replaces: a module that wraps it keeps it alive and delegates to it (#1542). Between
 		// frames only. A module puts the returned one back before it unloads, and only while its own is the current one:
 		// wrapping is safe for one module, or strictly last in, first out. The module layer puts back the compiler it found
-		// at load if the module left another one set. Every material compiles again with the new compiler.
+		// at load if the module left another one set, also over a wrapper set on top of the module's (that one is lost). Every material compiles again with the new compiler.
 		SNK_API std::shared_ptr<material_compiler_interface> set_material_compiler(std::shared_ptr<material_compiler_interface> mc);
 		SNK_API std::shared_ptr<material_compiler_interface> material_compiler() const;
 		SNK_API material_compiler_interface* get_material_compiler() const;
