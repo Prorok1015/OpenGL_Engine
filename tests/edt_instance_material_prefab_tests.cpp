@@ -20,6 +20,7 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <boost/json/parse.hpp>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -47,7 +48,6 @@ constexpr const char* PREVIEW_TEMPLATE = R"({
 	]
 })";
 
-constexpr const char* MATERIAL = R"({ "__type": "material_desc" })";
 
 constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
 	{ "__id": "00000000000000e1", "name": "mesh", "components": {
@@ -63,7 +63,7 @@ struct prefab_host_fixture : test_util::scene_env
 	{
 		fs::create_directories(res_root / "cards");
 		fs::create_directories(lower);
-		write("cards/a.mat.desc", MATERIAL);
+		write("cards/a.mat.desc", std::format(R"({{ "__type": "material_desc", "__version": {} }})", descs->current_version("material_desc")));
 		write("cards/model.prefab.desc", MODEL);
 		write("cards/outer.prefab.desc", OUTER);
 		rs->unregistrate_resolver(res::tag::default_protocol());
@@ -297,6 +297,7 @@ BOOST_AUTO_TEST_CASE(ARevertOfThePrefab_MakesTheWindowStale_AReloadReadsItAgain_
 	BOOST_REQUIRE(document->revert().empty());
 	BOOST_REQUIRE(records() == 0u);
 	BOOST_TEST(data->embedded_stale());
+	BOOST_REQUIRE(set_queue(*data, "other"));
 	BOOST_TEST(!data->save().saved);
 
 	BOOST_REQUIRE(data->reload().opened);
