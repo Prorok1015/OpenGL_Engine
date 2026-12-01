@@ -5,7 +5,6 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_problem_list.h>
-#include <chrono>
 #include <format>
 
 // #1403 (EPIC-82 c): what Problems says about the embedded materials of a level: a record whose `__parent` cannot be read, and a level with more
@@ -152,17 +151,80 @@ BOOST_AUTO_TEST_CASE(ALevelOfAThousandRecordsAndFiftyValues_IsScannedOncePerChan
 	scene.commit("Add instances");
 	limit = 25;
 
-	const auto start = std::chrono::steady_clock::now();
 	source->tick();
-	const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-	const auto again_start = std::chrono::steady_clock::now();
+	const std::size_t after_first = source->scans();
 	source->tick();
-	const double again = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - again_start).count();
-	BOOST_TEST_MESSAGE(std::format("scan of 1000 records / 50 values: {:.3f} ms, a frame without a change: {:.3f} ms", first, again));
+	source->tick();
 
-	const auto found = rows();
-	BOOST_TEST(found.size() == 501u);
-	BOOST_TEST(again < first);
+	BOOST_TEST(after_first == 1u);
+	BOOST_TEST(source->scans() == after_first, "a frame with nothing changed scans nothing");
+	BOOST_TEST(rows().size() == 501u);
+}
+
+BOOST_AUTO_TEST_CASE(OnlyAChangeOfTheLimit_GivesOrTakesTheRow_WithoutACommit)
+{
+	for (std::size_t i = 0; i < 4; ++i) add_instance(i, value(BASE_MATERIAL, i + 1));
+	scene.commit("Add instances");
+	limit = 0;
+	source->tick();
+	BOOST_REQUIRE(rows().empty());
+
+	limit = 2;
+	source->tick();
+	BOOST_TEST(rows().size() == 1u);
+
+	limit = 10;
+	source->tick();
+	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheLimitRow_GoesWhenARecordIsRemovedOrEdited_AndFollowsUndoAndRedo)
+{
+	for (std::size_t i = 0; i < 4; ++i) add_instance(i, value(BASE_MATERIAL, i + 1));
+	scene.commit("Add instances");
+	limit = 3;
+	source->tick();
+	BOOST_REQUIRE(rows().size() == 1u);
+
+	scene.world_descs[0].get_root().children.pop_back();
+	scene.commit("Remove an instance");
+	source->tick();
+	BOOST_TEST(rows().empty(), "3 different values are not more than 3");
+
+	BOOST_REQUIRE(scene.undo());
+	source->tick();
+	BOOST_TEST(rows().size() == 1u);
+
+	BOOST_REQUIRE(scene.redo());
+	source->tick();
+	BOOST_TEST(rows().empty());
+
+	BOOST_REQUIRE(scene.undo());
+	scene.world_descs[0].get_root().children.back().overrides.clear();
+	edt::override_edit::set_whole_value(scene.world_descs[0].get_root().children.back(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material",
+		json::value(value(BASE_MATERIAL, 1)), descs->current_version("mesh_node_desc"));
+	scene.commit("Make it equal to another");
+	source->tick();
+	BOOST_TEST(rows().empty(), "an edit that makes two records equal brings the count down");
+}
+
+BOOST_AUTO_TEST_CASE(AScanAfterAnEditThatTouchedNoParent_ReadsNoChainAgain)
+{
+	add_instance(0, value("res://instance_material_tests/missing.mat.desc", 1));
+	scene.commit("Add instance");
+	source->tick();
+	BOOST_REQUIRE(rows().size() == 1u);
+	edt::instance_material_chain_cache cache;
+	const edt::instance_material_scan_root root{ "w0", &scene.world_descs[0].get_root() };
+	const edt::instance_material_scan first = edt::scan_instance_materials(services, { &root, 1 }, scene.level_tag, scene.level_tag, 0, &cache);
+	BOOST_REQUIRE(cache.size() == 1u);
+	cache.begin()->second.problem = "from the cache";
+
+	const edt::instance_material_scan second = edt::scan_instance_materials(services, { &root, 1 }, scene.level_tag, scene.level_tag, 0, &cache);
+
+	BOOST_REQUIRE(second.rows.size() == 1u);
+	BOOST_TEST(second.rows[0].reason.find("from the cache") != std::string::npos, "the chain was not read again");
+	BOOST_TEST(first.rows.size() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

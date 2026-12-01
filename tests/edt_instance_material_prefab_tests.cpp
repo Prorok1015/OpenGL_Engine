@@ -2,7 +2,10 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_desc_problems.h"
 #include "edt_instance_material.h"
+#include "edt_instance_material_problems.h"
+#include "edt_save_all.h"
 #include "edt_instance_material_save.h"
 #include "edt_nested_edit_commands.h"
 #include "edt_override_edit.h"
@@ -400,6 +403,17 @@ struct managed_prefab_fixture : prefab_host_fixture
 		return link;
 	}
 
+	// What a fresh read of the prefab's file says for the record of `site()`: the `queue` of the embedded value, empty when there is none.
+	std::string recorded_queue_in_the_file()
+	{
+		edt::prefab_document reopened(services);
+		reopened.set_files(files());
+		reopened.open(outer);
+		const edt::instance_material_value value = edt::instance_material_of(edt::prefab_owner(reopened), services, site());
+		const json::value* queue = value.value.value.if_contains("queue");
+		return queue && queue->is_string() ? std::string(queue->as_string()) : std::string{};
+	}
+
 	edt::data_document& data_of(edt::document_id link) { return static_cast<edt::data_document&>(*documents.find(link)); }
 
 	edt::scene_document level;
@@ -463,20 +477,87 @@ BOOST_AUTO_TEST_CASE(AnAgentIsToldWhyALinkUnderAPrefabIsNotItsToSave)
 	BOOST_TEST(refusal->why == edt::k_agent_under_prefab_text);
 }
 
-BOOST_AUTO_TEST_CASE(TheWindowsUnderAPrefab_AreSavedIntoItsWorkingCopy_BeforeTheApply_ByTheExitPath)
+BOOST_AUTO_TEST_CASE(TheExitPath_SavesTheWindowsUnderAPrefabBeforeItAppliesIt_SoTheEditIsInTheFile)
 {
 	const edt::document_id link = open_link();
 	BOOST_REQUIRE(set_queue(data_of(link), "mix"));
 	BOOST_REQUIRE(!managed->is_dirty());
+	bool prefab_dirty_when_applied = false;
 
-	const edt::save_result windows = edt::save_windows_under(documents, managed->id());
+	const edt::save_result saved = edt::save_prefabs_with_their_windows(documents, [this, &prefab_dirty_when_applied] {
+		prefab_dirty_when_applied = managed->is_dirty();
+		return managed->save().saved;
+	});
 
-	BOOST_TEST(windows.saved, windows.error);
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_TEST(prefab_dirty_when_applied, "the window was written into the working copy before the apply, which is then not empty-handed");
+	BOOST_TEST(recorded_queue_in_the_file() == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(TheExitPath_StopsAtAWindowThatRefuses_AndNamesIt_WithoutApplying)
+{
+	const edt::document_id link = open_link();
+	BOOST_REQUIRE(set_queue(data_of(link), "mix"));
+	managed->set_lock_source([] { return true; });
+	bool applied = false;
+
+	const edt::save_result saved = edt::save_prefabs_with_their_windows(documents, [&applied] { applied = true; return true; });
+
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(!applied);
+	BOOST_TEST(saved.error.find("was not saved") != std::string::npos, saved.error);
+	managed->set_lock_source([] { return false; });
+}
+
+BOOST_AUTO_TEST_CASE(SaveAll_OfACleanPrefabWithADirtyWindow_WritesTheWindow_ThenAppliesThePrefabInASecondPass)
+{
+	const edt::document_id link = open_link();
+	BOOST_REQUIRE(set_queue(data_of(link), "mix"));
+	BOOST_REQUIRE(!managed->is_dirty());
+	edt::save_all_scene_ports ports;
+
+	const edt::save_all_report report = edt::save_all_write(documents, ports);
+
+	BOOST_TEST(report.failed.empty());
+	BOOST_TEST(report.saved.size() == 2u, "the window and the prefab");
 	BOOST_TEST(!data_of(link).is_dirty());
-	BOOST_TEST(managed->is_dirty());
-	const edt::save_result applied = managed->save();
-	BOOST_TEST(applied.saved, applied.error);
-	BOOST_TEST(queue_of_file("outer.prefab.desc").empty());
+	BOOST_TEST(!managed->is_dirty());
+	BOOST_TEST(recorded_queue_in_the_file() == "mix");
+}
+
+BOOST_AUTO_TEST_CASE(TheLimitRowOfAPrefab_HasItsOwnScope_AndDoesNotOfferSaveAsNew)
+{
+	edt::desc_problem_publisher publisher;
+	std::size_t limit = 2;
+	edt::instance_material_problem_source source(edt::instance_material_problem_source::ports{
+		services, level, documents, problems, publisher, [&limit] { return limit; } });
+	BOOST_REQUIRE(managed->edit([this](scn::prefab_desc& prefab) {
+		for (std::uint64_t i = 0; i < 3; ++i) {
+			scn::prefab_desc::prefab_node card = prefab.get_root().children[0];
+			card.node_id = 0x100 + i;
+			card.overrides.clear();
+			json::object value = json::parse(std::format(R"({{ "__type": "material_desc", "__version": {}, "__parent": "res://cards/a.mat.desc", "queue": "q{}" }})",
+				descs->current_version("material_desc"), i)).as_object();
+			edt::override_edit::set_whole_value(card, std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(value),
+				descs->current_version("mesh_node_desc"));
+			prefab.get_root().children.push_back(std::move(card));
+		}
+		return true;
+	}, "Add cards"));
+
+	source.tick();
+
+	std::vector<edt::sourced_problem> rows;
+	for (edt::sourced_problem& row : problems.list()) {
+		if (row.source == "desc") rows.push_back(std::move(row));
+	}
+	BOOST_REQUIRE(rows.size() == 1u);
+	BOOST_TEST(rows[0].item.message.find("3 different instance materials, more than the 2") != std::string::npos, rows[0].item.message);
+	BOOST_TEST(rows[0].item.message.find("Save as new") == std::string::npos, rows[0].item.message);
+
+	limit = 3;
+	source.tick();
+	BOOST_TEST(problems.size() == 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

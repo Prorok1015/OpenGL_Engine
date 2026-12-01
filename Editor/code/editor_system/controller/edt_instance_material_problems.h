@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <span>
+#include <unordered_map>
 #include <string>
 
 namespace res { class resource_system; }
@@ -44,8 +45,19 @@ namespace edt
 	// chain cannot be read, and one warning row when the different values are more than `limit` (0 = no limit). A value is read once however many
 	// records hold it (a value is told by its text), so the cost is one walk plus one read of the chain per different value. `file` is the file the
 	// records live in (the level's, the prefab's); `level` is the level file for the targets of its rows.
+	// What reading the chain of one value said: why it cannot be read (empty: it can) and the files the chain names.
+	struct instance_material_chain
+	{
+		std::string problem;
+		std::set<std::string> parents;
+	};
+	// The chains by the text of the value. A scan reads the ones it has not got and keeps only the ones it met (what no record holds goes), so a
+	// scan after an edit that touched no `__parent` reads no chain.
+	using instance_material_chain_cache = std::unordered_map<std::string, instance_material_chain>;
+
+	// `cache` null: every chain is read. `offers_save_as_new`: the limit row says to merge edits into a variant (not under a prefab: the window has no such way there yet).
 	instance_material_scan scan_instance_materials(editor_services& services, std::span<const instance_material_scan_root> roots, const res::tag& file,
-		const res::tag& level, std::size_t limit);
+		const res::tag& level, std::size_t limit, instance_material_chain_cache* cache = nullptr, bool offers_save_as_new = true);
 
 	// Keeps the rows of scan_instance_materials in the Problems panel (source `desc`, scope "instance materials" for the level and
 	// "instance materials <prefab source>" for each open prefab): `tick()` once a frame looks at the generation of the level and of each prefab's
@@ -68,19 +80,30 @@ namespace edt
 		instance_material_problem_source(const instance_material_problem_source&) = delete;
 		instance_material_problem_source& operator=(const instance_material_problem_source&) = delete;
 		void tick();
+		// How many scans ran (of the level or of a prefab): a frame with nothing changed adds none.
+		std::size_t scans() const { return m_scans; }
 
 	private:
+		struct scope_state
+		{
+			instance_material_chain_cache chains;
+			std::set<std::string> wanted;
+		};
 		void scan_level();
 		void scan_prefabs();
 		void publish(const std::string& scope, instance_material_scan scan);
-		void keep_watching(const std::set<std::string>& wanted);
+		void sync_watches();
 
 		ports m_ports;
 		std::uint64_t m_level_generation = 0;
 		res::tag m_level_tag;
 		std::map<document_id, std::uint64_t> m_prefab_generations;
 		std::map<document_id, std::string> m_prefab_scopes;
-		// The files a scanned value has as parents, watched so that a parent deleted or broken on disk is seen without a change of the level.
+		std::map<std::string, scope_state> m_scopes;
+		std::size_t m_last_limit = 0;
+		std::size_t m_scans = 0;
+		// The files a scanned value has as parents, watched so that a parent deleted or broken on disk is seen without a change of the level. The base
+		// resource system outlives the editor's components (as for a data document's watches).
 		res::resource_system* m_watching = nullptr;
 		std::set<std::string> m_watched;
 		std::atomic<bool> m_files_changed = false;

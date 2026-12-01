@@ -43,6 +43,10 @@ namespace edt
 	// says which window. Nothing is applied here.
 	save_result save_windows_under(document_manager& documents, document_id parent);
 
+	// The prefab part of Exit / New / Open -> Save: the windows under every open prefab are saved into the working copies first, then `apply_dirty`
+	// applies the dirty prefabs (it reports its own refusals: false with no text). A window that refuses stops it with its text, for the person to see.
+	save_result save_prefabs_with_their_windows(document_manager& documents, const std::function<bool()>& apply_dirty);
+
 	// What "Save" of that question does: every dirty window under `parent` saves first (into the working copy: one step of its history each), then
 	// `apply_document` runs when the document is dirty by then. The first refusal stops it and says which window.
 	save_result save_windows_then_apply(document_manager& documents, document_id parent, const std::function<bool()>& document_dirty,

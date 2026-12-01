@@ -126,14 +126,15 @@ edt::file_menu_component::file_menu_component(ports from)
 			|| (m_ports.shaders_dirty && m_ports.shaders_dirty());
 	};
 	hooks.save_other_documents = [this] {
-		// The windows of a prefab's instance materials write into its working copy: before the prefab is applied, or their edits miss the file.
-		for (prefab_document* prefab : prefabs_of(m_ports.context.documents())) {
-			if (const save_result windows = save_windows_under(m_ports.context.documents(), prefab->id()); !windows.saved) {
-				egLOG_WARN("editor", "{}", windows.error);
-				return false;
+		// The windows of a prefab's instance materials write into its working copy: before the prefabs are applied, or their edits miss the file.
+		const save_result prefabs = save_prefabs_with_their_windows(m_ports.context.documents(), [this] { return m_ports.prefab.apply_dirty(); });
+		if (!prefabs.saved) {
+			if (!prefabs.error.empty()) {
+				egLOG_WARN("editor", "{}", prefabs.error);
+				m_ports.context.dialogs().message(message_level::error, prefabs.error);
 			}
+			return false;
 		}
-		if (!m_ports.prefab.apply_dirty()) return false;
 		if (m_ports.save_meshes && !m_ports.save_meshes()) return false;
 		if (m_ports.save_shaders && !m_ports.save_shaders()) return false;
 		return m_ports.asset_open.data_documents().save_all();

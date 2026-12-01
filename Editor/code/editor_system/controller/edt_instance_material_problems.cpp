@@ -24,8 +24,9 @@ namespace {
 		edt::editor_services& services;
 		const res::tag& file;
 		const res::tag& level;
-		// The reason a value cannot be read, by its text: empty = readable. One read of the chain per different value.
-		std::unordered_map<std::string, std::string> problems;
+		// One read of the chain per different value: what an earlier scan knew, and what this one met.
+		edt::instance_material_chain_cache& known;
+		edt::instance_material_chain_cache met;
 		std::string world;
 	};
 
@@ -38,8 +39,9 @@ namespace {
 		return text;
 	}
 
-	std::string chain_problem_of(edt::editor_services& services, const boost::json::object& value, std::set<std::string>& parents)
+	edt::instance_material_chain read_chain(edt::editor_services& services, const boost::json::object& value)
 	{
+		std::set<std::string> parents;
 		if (const boost::json::value* parent = value.if_contains("__parent"); parent && parent->is_string()) {
 			parents.emplace(parent->as_string());
 		}
@@ -51,7 +53,7 @@ namespace {
 		for (const res::tag& parent : probe.parents()) {
 			parents.emplace(parent.view());
 		}
-		return probe.chain_problem();
+		return { probe.chain_problem(), std::move(parents) };
 	}
 
 	void walk(walk_state& state, const prefab_node& node, std::vector<std::uint64_t>& path)
@@ -61,9 +63,13 @@ namespace {
 				continue;
 			}
 			const std::string text = boost::json::serialize(record.value);
-			const auto known = state.problems.find(text);
-			const std::string& problem = known != state.problems.end() ? known->second
-				: state.problems.emplace(text, chain_problem_of(state.services, record.value.as_object(), state.out.parents)).first->second;
+			auto chain = state.met.find(text);
+			if (chain == state.met.end()) {
+				const auto earlier = state.known.find(text);
+				chain = state.met.emplace(text, earlier != state.known.end() ? earlier->second : read_chain(state.services, record.value.as_object())).first;
+				state.out.parents.insert(chain->second.parents.begin(), chain->second.parents.end());
+			}
+			const std::string& problem = chain->second.problem;
 			if (problem.empty()) {
 				continue;
 			}
@@ -98,10 +104,11 @@ namespace {
 }
 
 edt::instance_material_scan edt::scan_instance_materials(editor_services& services, std::span<const instance_material_scan_root> roots, const res::tag& file,
-	const res::tag& level, std::size_t limit)
+	const res::tag& level, std::size_t limit, instance_material_chain_cache* cache, bool offers_save_as_new)
 {
 	instance_material_scan out;
-	walk_state state{ out, services, file, level, {}, {} };
+	instance_material_chain_cache none;
+	walk_state state{ out, services, file, level, cache ? *cache : none, {}, {} };
 	std::unordered_map<std::string, std::size_t> values;
 	for (const instance_material_scan_root& root : roots) {
 		if (!root.root) {
@@ -117,17 +124,20 @@ edt::instance_material_scan edt::scan_instance_materials(editor_services& servic
 		count(*root.root, values);
 	}
 	out.distinct = values.size();
+	if (cache) *cache = std::move(state.met);
 	if (limit != 0 && out.distinct > limit) {
 		out.rows.push_back({ res::diagnostic_severity::warning, std::string(res::diagnostic_kind::reference), std::string(file.view()), {},
-			std::format("{} different instance materials, more than the {} the editor allows (editor/instance_material_limit): merge edits into a variant (Save as new...)",
-				out.distinct, limit) });
+			std::format("{} different instance materials, more than the {} the editor allows (editor/instance_material_limit): {}",
+				out.distinct, limit, offers_save_as_new ? "merge edits into a variant (Save as new...)" : "use fewer different materials here") });
 	}
 	return out;
 }
 
 void edt::instance_material_problem_source::publish(const std::string& scope, instance_material_scan scan)
 {
-	keep_watching(scan.parents);
+	++m_scans;
+	m_scopes[scope].wanted = std::move(scan.parents);
+	sync_watches();
 	const std::map<std::string, desc_target> targets = std::move(scan.targets);
 	m_ports.publisher.report(m_ports.problems, scope, scan.rows, {}, {}, [&targets](const res::diagnostic& item) {
 		if (const auto found = targets.find(item.json_path); found != targets.end()) {
@@ -141,7 +151,8 @@ void edt::instance_material_problem_source::publish(const std::string& scope, in
 
 void edt::instance_material_problem_source::scan_level()
 {
-	if (m_level_generation == m_ports.scene.desc_generation && m_level_tag == m_ports.scene.level_tag) {
+	const std::size_t limit = m_ports.limit();
+	if (m_level_generation == m_ports.scene.desc_generation && m_level_tag == m_ports.scene.level_tag && limit == m_last_limit) {
 		return;
 	}
 	m_level_generation = m_ports.scene.desc_generation;
@@ -151,11 +162,13 @@ void edt::instance_material_problem_source::scan_level()
 	for (std::size_t i = 0; i < m_ports.scene.world_descs.size() && i < m_ports.scene.world_names.size(); ++i) {
 		roots.push_back({ m_ports.scene.world_names[i], &m_ports.scene.world_descs[i].get_root() });
 	}
-	publish("instance materials", scan_instance_materials(m_ports.services, roots, m_ports.scene.level_tag, m_ports.scene.level_tag, m_ports.limit()));
+	publish("instance materials", scan_instance_materials(m_ports.services, roots, m_ports.scene.level_tag, m_ports.scene.level_tag, limit,
+		&m_scopes["instance materials"].chains));
 }
 
 void edt::instance_material_problem_source::scan_prefabs()
 {
+	const std::size_t limit = m_ports.limit();
 	std::map<document_id, std::string> open;
 	for (prefab_document* prefab : prefabs_of(m_ports.documents)) {
 		const document_id id = prefab->id();
@@ -163,7 +176,7 @@ void edt::instance_material_problem_source::scan_prefabs()
 		open.emplace(id, scope);
 		const std::uint64_t generation = prefab->generation() + prefab->working_replaced();
 		const auto seen = m_prefab_generations.find(id);
-		if (seen != m_prefab_generations.end() && seen->second == generation && m_prefab_scopes[id] == scope) {
+		if (seen != m_prefab_generations.end() && seen->second == generation && m_prefab_scopes[id] == scope && limit == m_last_limit) {
 			continue;
 		}
 		m_prefab_generations[id] = generation;
@@ -173,14 +186,17 @@ void edt::instance_material_problem_source::scan_prefabs()
 			continue;
 		}
 		const instance_material_scan_root root{ {}, &working->get_root() };
-		publish(scope, scan_instance_materials(m_ports.services, { &root, 1 }, prefab->source(), m_ports.scene.level_tag, m_ports.limit()));
+		publish(scope, scan_instance_materials(m_ports.services, { &root, 1 }, prefab->source(), m_ports.scene.level_tag, limit, &m_scopes[scope].chains, false));
 	}
+	m_last_limit = limit;
 	for (auto gone = m_prefab_scopes.begin(); gone != m_prefab_scopes.end();) {
 		if (open.contains(gone->first)) {
 			++gone;
 			continue;
 		}
 		m_ports.publisher.clear(m_ports.problems, gone->second);
+		m_scopes.erase(gone->second);
+		sync_watches();
 		m_prefab_generations.erase(gone->first);
 		gone = m_prefab_scopes.erase(gone);
 	}
@@ -195,7 +211,7 @@ edt::instance_material_problem_source::~instance_material_problem_source()
 	}
 }
 
-void edt::instance_material_problem_source::keep_watching(const std::set<std::string>& wanted)
+void edt::instance_material_problem_source::sync_watches()
 {
 	res::resource_system* resources = m_ports.services.writable_resources();
 	if (m_watching != resources) {
@@ -204,6 +220,16 @@ void edt::instance_material_problem_source::keep_watching(const std::set<std::st
 	}
 	if (!m_watching) {
 		return;
+	}
+	std::set<std::string> wanted;
+	for (const auto& [scope, state] : m_scopes) wanted.insert(state.wanted.begin(), state.wanted.end());
+	for (auto it = m_watched.begin(); it != m_watched.end();) {
+		if (wanted.contains(*it)) {
+			++it;
+			continue;
+		}
+		m_watching->unwatch(res::tag{ *it }, this);
+		it = m_watched.erase(it);
 	}
 	for (const std::string& tag : wanted) {
 		if (m_watched.insert(tag).second) {
@@ -218,6 +244,8 @@ void edt::instance_material_problem_source::tick()
 		m_files_changed = false;
 		m_level_generation = 0;
 		m_prefab_generations.clear();
+		// A file under a value changed: what was read of the chains is not to be trusted.
+		for (auto& [scope, state] : m_scopes) state.chains.clear();
 	}
 	scan_level();
 	scan_prefabs();

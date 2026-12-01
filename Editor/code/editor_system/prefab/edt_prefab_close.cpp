@@ -61,3 +61,15 @@ edt::save_result edt::save_windows_then_apply(document_manager& documents, docum
 	if (const save_result windows = save_windows_under(documents, parent); !windows.saved) return windows;
 	return document_dirty() ? apply_document() : save_result::ok();
 }
+
+edt::save_result edt::save_prefabs_with_their_windows(document_manager& documents, const std::function<bool()>& apply_dirty)
+{
+	std::vector<document_id> prefabs;
+	for (previewable_document* open : documents.previews()) {
+		if (dynamic_cast<prefab_document*>(open)) prefabs.push_back(open->id());
+	}
+	for (const document_id prefab : prefabs) {
+		if (const save_result windows = save_windows_under(documents, prefab); !windows.saved) return windows;
+	}
+	return apply_dirty() ? save_result::ok() : save_result::failure({});
+}
