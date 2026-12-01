@@ -305,7 +305,10 @@ std::optional<std::string> edt::asset_open_component::node_name_of(document_id l
 	if (const auto cached = m_node_names.find(link); cached != m_node_names.end() && cached->second.first == revision) {
 		return cached->second.second;
 	}
-	const std::optional<instance_material_site> site = parse_instance_material_anchor(documents.link_anchor(link));
+	// The site kept at open covers a prefab parent too; the parser reads `world:` anchors only.
+	const auto kept = m_instance_sites.find(link);
+	const std::optional<instance_material_site> site =
+		kept != m_instance_sites.end() ? std::optional{ kept->second } : parse_instance_material_anchor(documents.link_anchor(link));
 	const std::optional<instance_material_owner> owner = site ? owner_of(link) : std::nullopt;
 	const scn::prefab_desc::prefab_node* node = owner && owner->node ? owner->node(*site) : nullptr;
 	std::optional<std::string> name;
