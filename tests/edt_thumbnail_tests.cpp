@@ -32,6 +32,18 @@ const unsigned char* pixel_at(const edt::thumbnail_pixels& pixels, int x, int y)
 
 BOOST_AUTO_TEST_SUITE(EdtThumbnail)
 
+BOOST_AUTO_TEST_CASE(ARatioThatIsNotWhole_BlendsThePixelsOnABorder_ByArea)
+{
+	// Three grey pixels to two (#1611): 2/3 of the first and 1/3 of the second, then 1/3 of the second and 2/3 of the third.
+	const std::vector<unsigned char> grey = { 200, 100, 0 };
+	const auto out = edt::downscale_to_thumbnail(grey.data(), 3, 1, 1, false, 2);
+	BOOST_REQUIRE(out.has_value());
+	BOOST_REQUIRE(out->width == 2);
+	BOOST_TEST(pixel_at(*out, 0, 0)[0] == 167);
+	BOOST_TEST(pixel_at(*out, 1, 0)[0] == 33);
+	BOOST_TEST(pixel_at(*out, 1, 0)[3] == 255);
+}
+
 BOOST_AUTO_TEST_CASE(ASmallPicture_IsNotEnlarged_AndAnyChannelCountBecomesRgba)
 {
 	const std::vector<unsigned char> grey{ 10, 20, 30, 40 };

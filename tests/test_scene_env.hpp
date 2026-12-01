@@ -56,6 +56,10 @@ public:
 	async_raw_data resolve(const res::tag& tag) const override
 	{
 		auto block = std::make_shared<core::res::res_control_block<std::vector<std::byte>>>();
+		if (const auto still = held.find(tag); still != held.end()) {
+			still->second.push_back(block);
+			return block;
+		}
 		auto it = files.find(tag);
 		if (it == files.end()) {
 			block->set_error("no such ram file: " + tag.string());
@@ -74,9 +78,22 @@ public:
 
 	bool erase(const res::tag& tag) override { return files.erase(tag) != 0; }
 
-	bool exists(const res::tag& tag) const override { return files.contains(tag); }
+	bool exists(const res::tag& tag) const override { return files.contains(tag) || held.contains(tag); }
+
+	// A held tag stays loading until release(), which fails what was asked for meanwhile: what a slow load looks like.
+	void hold(const res::tag& tag) { held[tag]; }
+	void release(const res::tag& tag)
+	{
+		const auto still = held.find(tag);
+		if (still == held.end()) return;
+		for (const auto& block : still->second) {
+			block->set_error("released ram file: " + tag.string());
+		}
+		held.erase(still);
+	}
 
 	std::unordered_map<res::tag, std::vector<std::byte>> files;
+	mutable std::unordered_map<res::tag, std::vector<std::shared_ptr<core::res::res_control_block<std::vector<std::byte>>>>> held;
 };
 
 // resource_system with the memory protocol replaced by ram_resolver and a manual task_system.

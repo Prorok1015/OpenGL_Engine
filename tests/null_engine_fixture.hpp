@@ -149,7 +149,7 @@ struct null_engine_fixture
 		storage.construct<wnd::window_system, wnd::null_window_system>();
 		auto& rs = storage.construct<res::resource_system>(std::ref(tasks));
 		rs.unregistrate_resolver(res::tag::memory);
-		rs.registrate_resolver<test_util::ram_resolver>(res::tag::memory);
+		memory_files = &rs.registrate_resolver<test_util::ram_resolver>(res::tag::memory);
 		rs.unregistrate_resolver(res::tag::default_protocol());
 		{
 			const phase_timer mount("mount res:// and edt://");
@@ -267,6 +267,8 @@ struct null_engine_fixture
 	}
 
 	ds::task_system tasks{ test_util::manual_tasks() }; // outlives the services in `storage`
+	// The memory:// files of the resources in `storage`.
+	test_util::ram_resolver* memory_files = nullptr;
 	ds::app_data_storage storage;
 	std::optional<scn::registration_scope> scene_types;
 
