@@ -31,17 +31,20 @@ namespace edt::game_settings_view
 
 		edit_result refused(std::string message) { return { false, std::move(message) }; }
 
-		edit_result saved(gs::game_settings& settings, const row& setting)
+		edit_result held_by_command_line(const row& setting)
 		{
-			if (setting.pinned_by_command_line) {
-				return { true, std::format("{} is held by --set: the player's value is stored and shows when it is let go", setting.name) };
-			}
-			if (!settings.save()) return { true, "The change is in memory only: the player's file could not be written" };
+			return refused(std::format("{} is held by --set and cannot be changed here", setting.name));
+		}
+
+		edit_result saved(gs::game_settings& settings, const row& setting, bool user_file)
+		{
+			if (!user_file) return { true, {} };
+			if (!settings.save()) return { true, std::format("{}: the change is in memory only, the player's file could not be written", setting.name) };
 			return { true, {} };
 		}
 	}
 
-	std::string source_text(gs::setting_source source)
+	std::string_view source_text(gs::setting_source source)
 	{
 		switch (source) {
 		case gs::setting_source::default_value: return "default";
@@ -101,12 +104,14 @@ namespace edt::game_settings_view
 
 	edit_result check_bool(const row& setting)
 	{
+		if (setting.pinned_by_command_line) return held_by_command_line(setting);
 		if (setting.kind != gs::setting_kind::boolean) return refused(std::format("{} is not an on/off setting", setting.name));
 		return { true, {} };
 	}
 
 	edit_result check_int(const row& setting, long long value)
 	{
+		if (setting.pinned_by_command_line) return held_by_command_line(setting);
 		if (setting.kind != gs::setting_kind::integer) return refused(std::format("{} is not a whole-number setting", setting.name));
 		if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) {
 			return refused(std::format("{}: {} does not fit a whole number", setting.name, value));
@@ -119,6 +124,7 @@ namespace edt::game_settings_view
 
 	edit_result check_real(const row& setting, double value)
 	{
+		if (setting.pinned_by_command_line) return held_by_command_line(setting);
 		if (setting.kind != gs::setting_kind::real) return refused(std::format("{} is not a number setting", setting.name));
 		if (!std::isfinite(value)) return refused(std::format("{}: the value is not a finite number", setting.name));
 		if (std::fabs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
@@ -132,6 +138,7 @@ namespace edt::game_settings_view
 
 	edit_result check_text(const row& setting, std::string_view value)
 	{
+		if (setting.pinned_by_command_line) return held_by_command_line(setting);
 		if (setting.kind != gs::setting_kind::text) return refused(std::format("{} is not a text setting", setting.name));
 		if (!setting.options.empty() && std::ranges::find(setting.options, value) == setting.options.end()) {
 			return refused(std::format("{}: '{}' is not one of the choices", setting.name, value));
@@ -140,130 +147,179 @@ namespace edt::game_settings_view
 		return { true, {} };
 	}
 
-	edit_result set_bool(gs::game_settings& settings, const row& setting, bool value)
+	edit_result set_bool(gs::game_settings& settings, const row& setting, bool value, bool user_file)
 	{
 		if (edit_result checked = check_bool(setting); !checked.applied) return checked;
 		if (!settings.set(gs::setting_bool{ setting.id, nullptr }, value)) return refused(std::format("{} was not changed", setting.name));
-		return saved(settings, setting);
+		return saved(settings, setting, user_file);
 	}
 
-	edit_result set_int(gs::game_settings& settings, const row& setting, long long value)
+	edit_result set_int(gs::game_settings& settings, const row& setting, long long value, bool user_file)
 	{
 		if (edit_result checked = check_int(setting, value); !checked.applied) return checked;
 		if (!settings.set(gs::setting_int{ setting.id, nullptr }, static_cast<int>(value))) return refused(std::format("{} was not changed", setting.name));
-		return saved(settings, setting);
+		return saved(settings, setting, user_file);
 	}
 
-	edit_result set_real(gs::game_settings& settings, const row& setting, double value)
+	edit_result set_real(gs::game_settings& settings, const row& setting, double value, bool user_file)
 	{
 		if (edit_result checked = check_real(setting, value); !checked.applied) return checked;
 		if (!settings.set(gs::setting_float{ setting.id, nullptr }, static_cast<float>(value))) return refused(std::format("{} was not changed", setting.name));
-		return saved(settings, setting);
+		return saved(settings, setting, user_file);
 	}
 
-	edit_result set_text(gs::game_settings& settings, const row& setting, std::string_view value)
+	edit_result set_text(gs::game_settings& settings, const row& setting, std::string_view value, bool user_file)
 	{
 		if (edit_result checked = check_text(setting, value); !checked.applied) return checked;
 		if (!settings.set(gs::setting_text{ setting.id }, value)) return refused(std::format("{} was not changed", setting.name));
-		return saved(settings, setting);
+		return saved(settings, setting, user_file);
 	}
 
-	edit_result reset(gs::game_settings& settings, const row& setting)
+	edit_result reset(gs::game_settings& settings, const row& setting, bool user_file)
 	{
 		if (!settings.reset(setting.id)) return refused(std::format("{} could not be reset", setting.name));
-		return saved(settings, setting);
-	}
-
-	gs::game_settings* model::settings() const
-	{
-		return m_registry != nullptr && !m_module.empty() ? m_registry->find(m_module) : nullptr;
-	}
-
-	const row* model::find(std::uint32_t id) const
-	{
-		const auto found = std::ranges::find(m_rows, id, &row::id);
-		return found != m_rows.end() ? &*found : nullptr;
-	}
-
-	bool model::refresh(const gs::game_settings_registry* registry)
-	{
-		m_registry = registry;
-		gs::game_settings* current = nullptr;
-		std::string module;
-		if (registry != nullptr) {
-			if (const std::vector<std::string> modules = registry->modules(); !modules.empty()) {
-				module = modules.front();
-				current = registry->find(module);
-			}
+		edit_result result = saved(settings, setting, user_file);
+		if (result.applied && result.message.empty() && setting.pinned_by_command_line) {
+			result.message = std::format("{}: the player's value was taken away; --set still decides", setting.name);
 		}
-		if (current == nullptr) {
-			const bool had_rows = !m_rows.empty() || !m_module.empty();
-			m_rows.clear();
-			m_module.clear();
-			m_identity = nullptr;
+		return result;
+	}
+
+	bool model::empty() const
+	{
+		return std::ranges::all_of(m_sections, [](const section& part) { return part.rows.empty(); });
+	}
+
+	bool model::has_row(std::string_view module, std::uint32_t id) const
+	{
+		for (const section& part : m_sections) {
+			if (part.module == module && std::ranges::find(part.rows, id, &row::id) != part.rows.end()) return true;
+		}
+		return false;
+	}
+
+	void model::rebuild(section& part, const gs::game_settings& settings)
+	{
+		part.identity = &settings;
+		part.generation = settings.generation();
+		part.rows = build_rows(settings);
+		part.groups = make_groups(part.rows, m_filter);
+	}
+
+	model::target model::find(std::string_view module, std::uint32_t id) const
+	{
+		target result;
+		const section* part = nullptr;
+		for (const section& candidate : m_sections) {
+			if (candidate.module == module) part = &candidate;
+		}
+		gs::game_settings* current = m_registry != nullptr ? m_registry->find(module) : nullptr;
+		if (part == nullptr || current == nullptr) {
+			result.problem = "The settings are gone";
+			return result;
+		}
+		if (current != part->identity || current->generation() != part->generation) {
+			result.problem = "The settings changed: try again";
+			return result;
+		}
+		const auto entry = std::ranges::find(part->rows, id, &row::id);
+		if (entry == part->rows.end()) {
+			result.problem = "The setting is gone";
+			return result;
+		}
+		result.settings = current;
+		result.entry = &*entry;
+		return result;
+	}
+
+	bool model::refresh(const gs::game_settings_registry* registry, bool user_file)
+	{
+		m_user_file = user_file;
+		if (registry == nullptr) {
+			const bool had = !m_sections.empty();
+			m_sections.clear();
+			m_registry = nullptr;
 			m_registry_revision = ~std::uint64_t{ 0 };
-			m_generation = ~std::uint64_t{ 0 };
-			return had_rows;
+			return had;
 		}
 		const std::uint64_t revision = registry->revision();
-		const std::uint64_t generation = current->generation();
-		if (revision == m_registry_revision && generation == m_generation && current == m_identity && module == m_module) return false;
-		m_module = std::move(module);
-		m_identity = current;
-		m_registry_revision = revision;
-		m_generation = generation;
-		m_rows = build_rows(*current);
-		return true;
+		if (registry != m_registry || revision != m_registry_revision) {
+			m_registry = registry;
+			m_registry_revision = revision;
+			m_sections.clear();
+			for (const std::string& module : registry->modules()) {
+				gs::game_settings* current = registry->find(module);
+				if (current == nullptr) continue;
+				section part;
+				part.module = module;
+				rebuild(part, *current);
+				m_sections.push_back(std::move(part));
+			}
+			return true;
+		}
+		bool rebuilt = false;
+		for (section& part : m_sections) {
+			gs::game_settings* current = registry->find(part.module);
+			if (current != nullptr && current->generation() != part.generation) {
+				rebuild(part, *current);
+				rebuilt = true;
+			}
+		}
+		return rebuilt;
 	}
 
-	edit_result model::set_bool(std::uint32_t id, bool value)
+	void model::set_filter(std::string_view filter)
 	{
-		gs::game_settings* current = settings();
-		const row* entry = find(id);
-		if (!current || !entry) return refused("The settings are gone");
-		return game_settings_view::set_bool(*current, *entry, value);
+		if (filter == m_filter) return;
+		m_filter = std::string{ filter };
+		for (section& part : m_sections) part.groups = make_groups(part.rows, m_filter);
 	}
 
-	edit_result model::set_int(std::uint32_t id, long long value)
+	edit_result model::set_bool(std::string_view module, std::uint32_t id, bool value)
 	{
-		gs::game_settings* current = settings();
-		const row* entry = find(id);
-		if (!current || !entry) return refused("The settings are gone");
-		return game_settings_view::set_int(*current, *entry, value);
+		const target found = find(module, id);
+		return found.settings ? game_settings_view::set_bool(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
 	}
 
-	edit_result model::set_real(std::uint32_t id, double value)
+	edit_result model::set_int(std::string_view module, std::uint32_t id, long long value)
 	{
-		gs::game_settings* current = settings();
-		const row* entry = find(id);
-		if (!current || !entry) return refused("The settings are gone");
-		return game_settings_view::set_real(*current, *entry, value);
+		const target found = find(module, id);
+		return found.settings ? game_settings_view::set_int(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
 	}
 
-	edit_result model::set_text(std::uint32_t id, std::string_view value)
+	edit_result model::set_real(std::string_view module, std::uint32_t id, double value)
 	{
-		gs::game_settings* current = settings();
-		const row* entry = find(id);
-		if (!current || !entry) return refused("The settings are gone");
-		return game_settings_view::set_text(*current, *entry, value);
+		const target found = find(module, id);
+		return found.settings ? game_settings_view::set_real(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
 	}
 
-	edit_result model::reset(std::uint32_t id)
+	edit_result model::set_text(std::string_view module, std::uint32_t id, std::string_view value)
 	{
-		gs::game_settings* current = settings();
-		const row* entry = find(id);
-		if (!current || !entry) return refused("The settings are gone");
-		return game_settings_view::reset(*current, *entry);
+		const target found = find(module, id);
+		return found.settings ? game_settings_view::set_text(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
+	}
+
+	edit_result model::reset(std::string_view module, std::uint32_t id)
+	{
+		const target found = find(module, id);
+		return found.settings ? game_settings_view::reset(*found.settings, *found.entry, m_user_file) : refused(found.problem);
 	}
 
 	edit_result model::reset_all()
 	{
-		gs::game_settings* current = settings();
-		if (!current) return refused("The settings are gone");
-		for (const row& entry : m_rows) {
-			if (entry.resettable() && !current->reset(entry.id)) return refused(std::format("{} could not be reset", entry.name));
+		std::size_t failed = 0;
+		for (const section& part : m_sections) {
+			gs::game_settings* current = m_registry != nullptr ? m_registry->find(part.module) : nullptr;
+			if (current == nullptr || current != part.identity) {
+				++failed;
+				continue;
+			}
+			for (const row& entry : part.rows) {
+				if (entry.resettable() && !current->reset(entry.id)) ++failed;
+			}
+			if (m_user_file && !current->save()) return { true, "The change is in memory only: the player's file could not be written" };
 		}
-		if (!current->save()) return { true, "The change is in memory only: the player's file could not be written" };
+		if (failed > 0) return { true, std::format("{} setting(s) could not be reset", failed) };
 		return { true, {} };
 	}
 }

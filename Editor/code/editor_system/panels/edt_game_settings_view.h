@@ -38,7 +38,7 @@ namespace edt::game_settings_view
 		bool resettable() const { return source == gs::setting_source::user || source == gs::setting_source::command_line; }
 	};
 
-	std::string source_text(gs::setting_source source);
+	std::string_view source_text(gs::setting_source source);
 	std::vector<row> build_rows(const gs::game_settings& settings);
 
 	// The rows (indices into the vector) of one category, in the order the module declared them; an empty category is "General".
@@ -58,48 +58,74 @@ namespace edt::game_settings_view
 	};
 
 	// The checks come first: a value outside the range, a NaN, an infinity or a text that is not one of the options is refused
-	// here, never clamped (gs::game_settings::set clamps a number; the person typed it and should hear it was not taken).
+	// here, never clamped (gs::game_settings::set clamps a number; the person typed it and should hear it was not taken). A
+	// setting --set holds is refused too: an edit would go to the player's layer and never show.
 	edit_result check_bool(const row& setting);
 	edit_result check_int(const row& setting, long long value);
 	edit_result check_real(const row& setting, double value);
 	edit_result check_text(const row& setting, std::string_view value);
 
-	// Checks and then writes; the player's file is written right after (a failed save keeps the value in memory and says so).
-	edit_result set_bool(gs::game_settings& settings, const row& setting, bool value);
-	edit_result set_int(gs::game_settings& settings, const row& setting, long long value);
-	edit_result set_real(gs::game_settings& settings, const row& setting, double value);
-	edit_result set_text(gs::game_settings& settings, const row& setting, std::string_view value);
-	edit_result reset(gs::game_settings& settings, const row& setting);
+	// Checks and then writes; with `user_file` the player's file is written right after (a failed write keeps the value in memory
+	// and says so). Without a player's file nothing is saved and nothing is said per edit: the panel says it once.
+	edit_result set_bool(gs::game_settings& settings, const row& setting, bool value, bool user_file);
+	edit_result set_int(gs::game_settings& settings, const row& setting, long long value, bool user_file);
+	edit_result set_real(gs::game_settings& settings, const row& setting, double value, bool user_file);
+	edit_result set_text(gs::game_settings& settings, const row& setting, std::string_view value, bool user_file);
+	edit_result reset(gs::game_settings& settings, const row& setting, bool user_file);
 
-	// What the panel shows: the rows of the first loaded module's settings, rebuilt when the registry or the settings changed.
-	// The pointer to the settings is never kept: every call asks the registry again.
+	// The settings of one loaded module.
+	struct section
+	{
+		std::string module;
+		// The settings the rows were read from, compared and never dereferenced.
+		const void* identity = nullptr;
+		std::uint64_t generation = 0;
+		std::vector<row> rows;
+		// The rows by category for the filter the model has now.
+		std::vector<group> groups;
+	};
+
+	// What the panel shows: the settings of every loaded module with settings, rebuilt when the registry or a module's settings
+	// changed. The pointer to the settings is never kept: every edit asks the registry again and refuses when they are not the
+	// ones the rows were read from.
 	class model
 	{
 	public:
-		// Once a frame, before the rows are read. True when the rows were rebuilt.
-		bool refresh(const gs::game_settings_registry* registry);
+		// Once a frame, before the rows are read. True when rows were rebuilt. A frame where nothing moved allocates nothing.
+		bool refresh(const gs::game_settings_registry* registry, bool user_file);
+		// A part of a caption, a name or a category, without case; empty: everything. Groups are rebuilt only when it changes.
+		void set_filter(std::string_view filter);
 
-		const std::string& module() const { return m_module; }
-		const std::vector<row>& rows() const { return m_rows; }
-		// A refresh behind us that found no module, or a module with no setting.
-		bool empty() const { return m_rows.empty(); }
+		const std::vector<section>& sections() const { return m_sections; }
+		// No module, or modules with no setting.
+		bool empty() const;
+		// Whether the module's row `id` is still there.
+		bool has_row(std::string_view module, std::uint32_t id) const;
+		// False: there is no player's file, edits stay in memory.
+		bool user_file() const { return m_user_file; }
 
-		edit_result set_bool(std::uint32_t id, bool value);
-		edit_result set_int(std::uint32_t id, long long value);
-		edit_result set_real(std::uint32_t id, double value);
-		edit_result set_text(std::uint32_t id, std::string_view value);
-		edit_result reset(std::uint32_t id);
+		edit_result set_bool(std::string_view module, std::uint32_t id, bool value);
+		edit_result set_int(std::string_view module, std::uint32_t id, long long value);
+		edit_result set_real(std::string_view module, std::uint32_t id, double value);
+		edit_result set_text(std::string_view module, std::uint32_t id, std::string_view value);
+		edit_result reset(std::string_view module, std::uint32_t id);
+		// Takes every player's value away, also past a setting that cannot be reset.
 		edit_result reset_all();
 
 	private:
-		const row* find(std::uint32_t id) const;
-		gs::game_settings* settings() const;
+		struct target
+		{
+			gs::game_settings* settings = nullptr;
+			const row* entry = nullptr;
+			std::string problem;
+		};
+		target find(std::string_view module, std::uint32_t id) const;
+		void rebuild(section& part, const gs::game_settings& settings);
 
 		const gs::game_settings_registry* m_registry = nullptr;
-		std::string m_module;
 		std::uint64_t m_registry_revision = ~std::uint64_t{ 0 };
-		std::uint64_t m_generation = ~std::uint64_t{ 0 };
-		const void* m_identity = nullptr;
-		std::vector<row> m_rows;
+		bool m_user_file = true;
+		std::string m_filter;
+		std::vector<section> m_sections;
 	};
 }

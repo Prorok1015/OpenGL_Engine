@@ -124,6 +124,7 @@
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_system.h>
 #include <snk/game/gs_game_settings_registry.h>
+#include <snk/game/gs_user_settings_file.h>
 #include <snk/game/gs_saves.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
@@ -474,6 +475,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.game_settings = [&data]() -> const gs::game_settings_registry* {
 			return data.has_value<gs::game_settings_registry>() ? &data.require<gs::game_settings_registry>() : nullptr;
+		},
+		.game_settings_file = [&data] {
+			return data.has_value<gs::user_settings>() && !data.require<gs::user_settings>().file().empty();
 		},
 		.default_configuration = *cfg_build_configuration,
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },

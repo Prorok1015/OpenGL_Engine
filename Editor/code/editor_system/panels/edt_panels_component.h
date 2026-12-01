@@ -80,6 +80,8 @@ namespace edt
 			std::function<gs::input_actions*()> input_actions;
 			// The settings of the loaded game module (#1544); null without the engine's registry.
 			std::function<const gs::game_settings_registry*()> game_settings;
+			// Whether the player's settings have a file to be written to (the Game Settings panel says once when they have none).
+			std::function<bool()> game_settings_file;
 			// "debuggame" or "release": the Build Settings window's default.
 			std::string default_configuration;
 			std::function<bool()> manual_build_running;
