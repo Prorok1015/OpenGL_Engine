@@ -1,6 +1,7 @@
 #include <snk/game/gs_game_module.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
 #include <snk/game/gs_user_settings_file.h>
@@ -57,6 +58,16 @@ namespace {
 				m_delivery = &root.require<gs::setting_delivery>();
 				m_delivery->bind(m_storage.require<gs::game_settings>(), *m_layer, m_contexts);
 			}
+			if (root.has_value<gs::game_settings_registry>()) {
+				m_registry = &root.require<gs::game_settings_registry>();
+				try {
+					m_registry->add(module, m_storage.require<gs::game_settings>());
+				} catch (...) {
+					// The destructor does not run for a constructor that throws: the delivery must not keep the settings.
+					if (m_delivery) m_delivery->unbind(m_storage.require<gs::game_settings>());
+					throw;
+				}
+			}
 			if (root.has_value<rnd::render_system>()) {
 				m_render = &root.require<rnd::render_system>();
 				m_compiler_at_load = m_render->material_compiler();
@@ -70,12 +81,14 @@ namespace {
 			// then the module's services: none of them may run the module's code after the layer is gone.
 			// gs::game_module::shutdown_services already stopped the tasks and ran their continuations, before the module's
 			// shutdown_content (#579); this finds nothing left then, and covers a layer whose module never got that far.
+			if (m_registry) m_registry->remove(m_storage.require<gs::game_settings>());
 			if (m_delivery) m_delivery->unbind(m_storage.require<gs::game_settings>());
 			m_layer->stop_tasks();
 			// Stopping them queued the main-thread continuations of the module's tasks (then_main, with an owner or
 			// without): they run now, while the layer is there, so none of them holds the module's code past its unload
 			// (#406). Only those: the rest of the main queue waits for its frame.
 			ds::detail::run_pending_main(m_layer->tasks());
+			// Before destroy_layer like the registry's remove() above; the two do not depend on each other.
 			restore_material_compiler();
 			if (m_active) {
 				m_contexts.set_game_layer(&m_contexts.create_layer(m_tasks));
@@ -150,6 +163,7 @@ namespace {
 		ds::task_system* m_tasks = nullptr;
 		std::string& m_current;
 		gs::setting_delivery* m_delivery = nullptr;
+		gs::game_settings_registry* m_registry = nullptr;
 		scn::scene_layer* m_layer = nullptr;
 		bool m_active = false;
 		rnd::render_system* m_render = nullptr;

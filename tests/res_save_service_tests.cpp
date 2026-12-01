@@ -237,6 +237,29 @@ BOOST_FIXTURE_TEST_CASE(AWriteThatStopsBetweenItsTempFileAndTheRename_LeavesTheO
 	service.set_write_hook_for_tests({});
 }
 
+BOOST_FIXTURE_TEST_CASE(EachWriteOfASlot_HasATempFileOfItsOwn_AndLeavesNone, save_fixture)
+{
+	std::vector<std::string> temps;
+	service.set_write_hook_for_tests([&temps, this](platform::beneath::write_stage stage, const fs::path& tmp) {
+		if (stage != platform::beneath::write_stage::before_rename || tmp.filename().string().find(".bak.") != std::string::npos) return;
+		BOOST_TEST(fs::exists(saves() / tmp.filename()));
+		temps.push_back(tmp.filename().string());
+	});
+	BOOST_REQUIRE(write("slot", "v1").status == res::save_status::ok);
+	BOOST_REQUIRE(write("slot", "v2").status == res::save_status::ok);
+	service.set_write_hook_for_tests({});
+
+	BOOST_REQUIRE(temps.size() == 2u);
+	BOOST_TEST(temps[0] != temps[1]);
+	for (const std::string& name : temps) {
+		BOOST_TEST(name.starts_with(".slot.sav."), name);
+		BOOST_TEST(name.ends_with(".tmp"), name);
+		BOOST_TEST(name.size() == std::string_view(".slot.sav.").size() + 16 + std::string_view(".tmp").size(), name);
+	}
+	BOOST_TEST(read_file(saves() / "slot.sav") == "v2");
+	BOOST_TEST(names_in(saves()) == (names{ "slot.sav", "slot.sav.bak" }), boost::test_tools::per_element());
+}
+
 BOOST_FIXTURE_TEST_CASE(ABackupThatCannotBeMade_DoesNotUndoTheSave_AndIsToldAsAValue, save_fixture)
 {
 	BOOST_REQUIRE(write("slot", "v1").status == res::save_status::ok);
