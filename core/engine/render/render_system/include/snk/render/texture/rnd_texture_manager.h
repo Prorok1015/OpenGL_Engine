@@ -39,6 +39,13 @@ namespace rnd
 		std::uint64_t cpu_copy_bytes = 0;
 	};
 
+	// How an upload asks for its share of the frame's limit (#1607). v1 is first come, first served; the priority is there so
+	// an order can be added without changing the layout.
+	struct texture_upload_options
+	{
+		std::uint8_t priority = 0;
+	};
+
 	struct texture_memory_entry
 	{
 		res::tag tag;
@@ -87,6 +94,14 @@ namespace rnd
 		bool has_failed(texture_id id) const;
 		// RGBA8 colours of the two placeholders (render/texture_placeholder_loading and _failed in cfg).
 		void set_placeholder_colors(std::array<std::uint8_t, 4> loading, std::array<std::uint8_t, 4> failed);
+
+		// The uploads a frame may make from loaded descs (#1607): at most `count` textures and `bytes` bytes, 0 for no limit
+		// (render/texture_uploads_per_frame, render/texture_upload_mb_per_frame). The first upload of a frame always goes;
+		// one over the limit waits, its slot empty, for a later frame. generate() is not counted.
+		void set_upload_limits(std::uint32_t count, std::uint64_t bytes);
+		// Starts a frame's count (render_system::begin_frame); an upload of the registry of runtime images (#1610) asks
+		// right after it.
+		void begin_upload_frame();
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
 
@@ -131,6 +146,11 @@ namespace rnd
 		void empty(slot& s);
 		// A slot whose texture did not load: not asked for again until remove (its file changed).
 		void mark_failed(slot& s);
+		// Whether the frame may make another upload of `bytes` (0 when not known before it is made).
+		bool upload_allowed(std::uint64_t bytes) const noexcept;
+		void count_upload(std::uint64_t bytes) noexcept;
+		// upload_allowed and count_upload in one, for an upload whose size is known before it is made.
+		bool take_upload(std::uint64_t bytes, texture_upload_options options = {});
 		driver::texture_owner make_placeholder(const char* name, std::array<std::uint8_t, 4> texel) const;
 		void track_files(texture_id id, const texture_desc* description = nullptr);
 		void on_file_changed(const res::tag& file);
@@ -149,6 +169,11 @@ namespace rnd
 		std::uint64_t m_generation = 0;
 		std::uint64_t m_bytes = 0;
 		std::uint32_t m_filled = 0;
+		std::uint32_t m_upload_count_limit = 0;
+		std::uint64_t m_upload_byte_limit = 0;
+		std::uint32_t m_uploads_this_frame = 0;
+		std::uint64_t m_upload_bytes_this_frame = 0;
+		std::uint32_t m_deferred_this_frame = 0;
 		std::array<std::uint8_t, 4> m_loading_color{ 128, 128, 128, 255 };
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;

@@ -134,6 +134,7 @@ rnd::texture_stats rnd::texture_manager::stats() const
 	result.bytes = m_bytes;
 	result.slots = static_cast<std::uint32_t>(m_slots.size());
 	result.filled = m_filled;
+	result.deferred_this_frame = m_deferred_this_frame;
 	return result;
 }
 
@@ -270,8 +271,15 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 		mark_failed(target);
 		return id;
 	}
+	const picture_state awaited = pictures_of(handle.get().get());
+	if (awaited.ready && !awaited.failed && !upload_allowed(0)) {
+		// Over the frame's limit: the slot stays empty (its placeholder) and the material asks again next frame.
+		++m_deferred_this_frame;
+		return id;
+	}
 	if (auto texture = loader_it->second(drv, *handle)) {
 		fill(target, std::move(texture));
+		count_upload(target.bytes);
 		// The watch retains parent edges; decoded source pixels are no longer needed after upload.
 		m_descriptions.erase(tag);
 	} else if (const picture_state pictures = pictures_of(handle.get().get()); pictures.failed || pictures.ready) {
@@ -364,6 +372,50 @@ void rnd::texture_manager::remove(const res::tag& tag)
 		++target.generation;
 		++m_generation;
 	}
+}
+
+void rnd::texture_manager::set_upload_limits(std::uint32_t count, std::uint64_t bytes)
+{
+	m_upload_count_limit = count;
+	m_upload_byte_limit = bytes;
+}
+
+void rnd::texture_manager::begin_upload_frame()
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::begin_upload_frame: main thread only");
+	m_uploads_this_frame = 0;
+	m_upload_bytes_this_frame = 0;
+	m_deferred_this_frame = 0;
+}
+
+bool rnd::texture_manager::upload_allowed(std::uint64_t bytes) const noexcept
+{
+	if (m_uploads_this_frame == 0) {
+		return true;
+	}
+	if (m_upload_count_limit != 0 && m_uploads_this_frame >= m_upload_count_limit) {
+		return false;
+	}
+	if (m_upload_byte_limit == 0) {
+		return true;
+	}
+	return bytes == 0 ? m_upload_bytes_this_frame < m_upload_byte_limit : m_upload_bytes_this_frame + bytes <= m_upload_byte_limit;
+}
+
+void rnd::texture_manager::count_upload(std::uint64_t bytes) noexcept
+{
+	++m_uploads_this_frame;
+	m_upload_bytes_this_frame += bytes;
+}
+
+bool rnd::texture_manager::take_upload(std::uint64_t bytes, texture_upload_options)
+{
+	if (!upload_allowed(bytes)) {
+		++m_deferred_this_frame;
+		return false;
+	}
+	count_upload(bytes);
+	return true;
 }
 
 void rnd::texture_manager::mark_failed(slot& s)
