@@ -1,4 +1,5 @@
 #include "edt_prefab_close.h"
+#include <format>
 
 edt::prefab_toolbar_state edt::toolbar_state_of(const prefab_document& prefab)
 {
@@ -31,4 +32,26 @@ void edt::close_prefab_with_question(bool dirty, const prefab_close_ports& ports
 		}
 		proceed();
 	});
+}
+
+std::vector<edt::document_id> edt::dirty_windows_under(document_manager& documents, document_id parent)
+{
+	std::vector<document_id> dirty;
+	for (const document_id link : documents.descendants_of(parent)) {
+		if (const document* open = documents.find(link); open && open->is_dirty()) dirty.push_back(link);
+	}
+	return dirty;
+}
+
+edt::save_result edt::save_windows_then_apply(document_manager& documents, document_id parent, const std::function<bool()>& document_dirty,
+	const std::function<save_result()>& apply_document)
+{
+	for (const document_id link : dirty_windows_under(documents, parent)) {
+		document* window = documents.find(link);
+		if (!window) continue;
+		if (const save_result saved = window->save(); !saved.saved) {
+			return save_result::failure(std::format("'{}' was not saved: {}", window->title(), saved.error));
+		}
+	}
+	return document_dirty() ? apply_document() : save_result::ok();
 }

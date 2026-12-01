@@ -96,6 +96,9 @@ namespace edt
 		// record is focused (`site.world` empty: the active world). Nullopt with `why` when the node is no instance, the mesh node or its material is not there, or the level is not open.
 		std::optional<document_id> open_instance_material(instance_material_site site, bool quiet, std::string& why,
 			const res::tag* expected_parent = nullptr);
+		// The same for a node of an open prefab document `prefab` (the record lives in its working copy; a save is one step of the prefab's own
+		// history and the prefab is saved by its own Apply). Nullopt with `why` when the prefab is not open or the node is not there.
+		std::optional<document_id> open_prefab_instance_material(document_id prefab, instance_material_site site, bool quiet, std::string& why);
 		// What `editor.open` of an instance asks (EPIC-82 14, #1405): the material record `anchor` names in the active level, which must
 		// be a link of `parent`, the level, and have `source` as its `__parent` (an embedded material with none takes any).
 		std::optional<document_id> open_instance_for_agent(document_id parent, const std::string& anchor, const res::tag& source, std::string& why);
@@ -146,7 +149,11 @@ namespace edt
 		void report_chain(document_id link);
 		// The window of an `instance` link of this level; null for any other document.
 		data_document* instance_window(document_id link) const;
-		instance_material_save_ports save_ports() const;
+		instance_material_save_ports save_ports(document_id link) const;
+		// The document that holds the record of `link` (its parent: the level, or a prefab document); nullopt for a link of anything else.
+		std::optional<instance_material_owner> owner_of(document_id link) const;
+		std::optional<document_id> open_instance_over(instance_material_owner owner, document_id parent, instance_material_site site, bool quiet,
+			std::string& why, const res::tag* expected_parent = nullptr);
 
 		void start_pending(const res::tag& tag, std::string key, std::string_view implicit_id);
 		// A texture desc: the texture window, or the read-only viewer when a lower layer holds it (#1205).

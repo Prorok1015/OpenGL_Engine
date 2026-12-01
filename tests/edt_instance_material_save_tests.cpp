@@ -37,7 +37,7 @@ struct save_fixture : instance_fixture
 
 	edt::instance_material_save_ports ports()
 	{
-		return { scene, services, files(), open_asset, fail_step };
+		return { edt::level_owner(scene), services, files(), open_asset, fail_step };
 	}
 
 	edt::document_creator names()
