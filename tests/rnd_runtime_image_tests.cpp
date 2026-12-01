@@ -48,14 +48,14 @@ struct runtime_image_fixture : test_util::null_engine_fixture
 
 	std::uint32_t width_of(rnd::texture_id id) const { return textures.info(id).data.extent.width; }
 
-	// Textures of 1x1 RGBA8 loaded from descs: 4 bytes each, as in the upload limit tests.
-	void add_descs(std::size_t count)
+	// Textures of `side` x `side` RGBA8 loaded from descs: 4 bytes each at side 1, as in the upload limit tests.
+	void add_descs(std::size_t count, int side = 1)
 	{
 		for (std::size_t i = descs.size(); i < count; ++i) {
 			const res::tag image{ "memory://runtime_order/map" + std::to_string(i) + ".raw" };
 			const res::tag texture{ "memory://runtime_order/map" + std::to_string(i) + ".desc" };
-			res::raw_image_adapter::raw_image_header header{ { 1, 1 }, 4 };
-			std::vector<std::byte> bytes(sizeof(header) + 4, std::byte{ 9 });
+			res::raw_image_adapter::raw_image_header header{ { side, side }, 4 };
+			std::vector<std::byte> bytes(sizeof(header) + static_cast<std::size_t>(side) * static_cast<std::size_t>(side) * 4, std::byte{ 9 });
 			std::memcpy(bytes.data(), &header, sizeof(header));
 			BOOST_REQUIRE(storage.require<res::resource_system>().store(image, bytes));
 			const json::object body{ { "__type", "texture_2d_desc" }, { "data", std::string(image.view()) } };
@@ -266,6 +266,21 @@ BOOST_AUTO_TEST_CASE(ManyRuntimeImages_DoNotHoldADescTexture)
 	BOOST_TEST(descs_ready() == 2u);
 	frame();
 	BOOST_TEST(descs_ready() == 4u);
+}
+
+BOOST_AUTO_TEST_CASE(ALargeDescTexture_StillGoesAsTheFirstDescUploadOfTheFrame)
+{
+	// 16 bytes a frame: the runtime images take their 8 first; the 64-byte desc texture is over what is left, yet it goes.
+	textures.set_upload_limits(0, 16);
+	add_descs(1, 4);
+	textures.begin_upload_frame();
+	std::vector<rnd::texture_id> images;
+	for (int i = 0; i < 10; ++i) {
+		images.push_back(add_pixels("small" + std::to_string(i) + ".png", 1, 1));
+	}
+	frame();
+	BOOST_TEST(ready(images) == 2u);
+	BOOST_TEST(descs_ready() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(ALimitOfOne_NeitherSideWaitsForever)
