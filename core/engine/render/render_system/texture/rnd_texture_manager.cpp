@@ -342,6 +342,7 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	if (auto texture = loader_it->second(drv, *handle)) {
 		fill(target, std::move(texture));
 		count_upload(target.bytes);
+		m_desc_uploaded_this_frame = true;
 		// The watch retains parent edges; decoded source pixels are no longer needed after upload.
 		m_descriptions.erase(tag);
 	} else if (const picture_state pictures = pictures_of(handle.get().get()); pictures.failed || pictures.ready) {
@@ -450,10 +451,9 @@ void rnd::texture_manager::begin_upload_frame()
 	m_uploads_this_frame = 0;
 	m_upload_bytes_this_frame = 0;
 	m_deferred_this_frame = 0;
-	m_runtime_first_pass_uploads = 0;
+	m_desc_uploaded_this_frame = false;
 	collect_decodes();
 	upload_runtime_images(true);
-	m_runtime_first_pass_uploads = m_uploads_this_frame;
 }
 
 void rnd::texture_manager::end_upload_frame()
@@ -466,8 +466,8 @@ void rnd::texture_manager::end_upload_frame()
 bool rnd::texture_manager::upload_allowed(std::uint64_t bytes) const noexcept
 {
 	// No frame has started (tools, imports, desc_resave, a test without render frames): nothing would ever reset the count.
-	// The runtime images' share of the first pass does not take the first upload of the frame from the descs (EPIC-65 4.2).
-	if (m_upload_frame == 0 || m_uploads_this_frame == m_runtime_first_pass_uploads) {
+	// What the runtime images took does not take the first upload of the frame from the descs (EPIC-65 4.2).
+	if (m_upload_frame == 0 || !m_desc_uploaded_this_frame) {
 		return true;
 	}
 	return within_upload_limits(bytes);

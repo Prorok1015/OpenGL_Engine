@@ -271,8 +271,8 @@ namespace rnd
 		std::uint32_t m_runtime_max_wait = 30;
 		std::uint64_t m_runtime_copy_bytes = 0;
 		std::uint64_t m_runtime_requests = 0;
-		// What the runtime images took in the first pass of this frame: the descs keep their first upload past it.
-		std::uint32_t m_runtime_first_pass_uploads = 0;
+		// Whether a desc texture was uploaded this frame: the first one always goes, whatever the runtime images took.
+		bool m_desc_uploaded_this_frame = false;
 	};
 
 }
