@@ -2841,8 +2841,12 @@ BOOST_FIXTURE_TEST_CASE(AnAgentsDescWrite_OfTheBaseMaterial_IsSeenByTheOpenInsta
 	BOOST_REQUIRE(!window->inherited().contains("render_mode"));
 	person_allows(true);
 
-	const cmd::result written = invoke_as_agent("desc.write", boost::json::parse(R"json({ "path": "mats/base.mat.desc",
-		"desc": { "__type": "material_desc", "render_mode": "TRIANGLE" } })json"));
+	const cmd::result read = invoke_as_agent("desc.read", boost::json::object{ { "path", "mats/base.mat.desc" } });
+	BOOST_REQUIRE_MESSAGE(read.ok, read.error);
+	boost::json::object args = boost::json::parse(R"json({ "path": "mats/base.mat.desc",
+		"desc": { "__type": "material_desc", "render_mode": "TRIANGLE" } })json").as_object();
+	args["version"] = read.value.at("version");
+	const cmd::result written = invoke_as_agent("desc.write", args);
 	BOOST_REQUIRE_MESSAGE(written.ok, written.error);
 	for (int frame = 0; frame < 10; ++frame) {
 		gui().run_without_drawing([this] { editor().run_implicit_callbacks(); });
