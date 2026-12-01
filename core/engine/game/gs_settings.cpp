@@ -518,6 +518,12 @@ std::uint64_t gs::game_settings::generation() const
 	return m_impl->generation;
 }
 
+std::uint32_t gs::game_settings::count() const
+{
+	cfg::assert_main_thread();
+	return static_cast<std::uint32_t>(m_impl->entries.size());
+}
+
 bool gs::game_settings::describe(std::uint32_t id, setting_info& info) const
 {
 	const impl::entry* found = m_impl->find(id);

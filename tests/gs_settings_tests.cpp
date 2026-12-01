@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_settings.h>
 #include "test_temp_dir.hpp"
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <vector>
 
 // The settings of a game (#1170): variables under game/ that the engine owns, declared through gs::game_settings.
 
@@ -131,6 +133,47 @@ BOOST_AUTO_TEST_CASE(WhenTheSettingsGo_TheVariablesGo_AndTheNextOnesGetThePlayer
 	BOOST_TEST(gain.get() == 4.0f);
 	BOOST_TEST(reloaded.reset(gain.id));
 	BOOST_TEST(gain.get() == 2.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TheCountIsTheNumberOfDeclaredSettings_AndTheirIdsAreOneToCount)
+{
+	gs::game_settings settings;
+	BOOST_TEST(settings.count() == 0u);
+	const gs::setting_int first = settings.declare_int("first", 1);
+	const gs::setting_bool second = settings.declare_bool("second", true);
+	BOOST_TEST(settings.declare_int("first", 5).id == first.id);
+	BOOST_TEST(!settings.declare_int("bad name", 1).valid());
+	BOOST_TEST(settings.count() == 2u);
+	for (std::uint32_t id = 1; id <= settings.count(); ++id) {
+		gs::setting_info info;
+		BOOST_TEST(settings.describe(id, info));
+	}
+	BOOST_TEST(first.id == 1u);
+	BOOST_TEST(second.id == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(TheRegistryFindsTheSettingsOfAModuleByName_AndForgetsThemWhenRemoved)
+{
+	gs::game_settings_registry registry;
+	gs::game_settings one;
+	gs::game_settings other;
+	BOOST_TEST(registry.find("game") == nullptr);
+	registry.add("game", one);
+	registry.add("extra", other);
+	BOOST_TEST(registry.find("game") == &one);
+	BOOST_TEST((registry.modules() == std::vector<std::string>{ "game", "extra" }));
+
+	registry.add("game", other);
+	BOOST_TEST(registry.find("game") == &other);
+	BOOST_TEST(registry.modules().size() == 2u);
+
+	const std::uint64_t before = registry.revision();
+	registry.remove(other);
+	BOOST_TEST(registry.revision() > before);
+	BOOST_TEST(registry.find("game") == nullptr);
+	BOOST_TEST(registry.find("extra") == nullptr);
+	BOOST_TEST(registry.modules().empty());
+	registry.remove(one);
 }
 
 BOOST_AUTO_TEST_CASE(AHandleThatIsNotThere_ChangesNothing)
