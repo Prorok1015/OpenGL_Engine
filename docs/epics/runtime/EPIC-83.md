@@ -42,7 +42,7 @@
 - **Компоненты.** `component_catalog` (`scn_component_catalog.h:129-234`): стабильное имя (`scn.local_transform`…) → `entt::type_hash`, binding схемы, `read/write` через JSON. Desc-тип и рантайм-компонент — разные пространства имён; связь только внутри спавнера.
 - **Трансформ.** Живой `local_transform` — только `glm::mat4` (`scn_model.h:86-93`); position/rotation/scale есть лишь у `prefab_node` (desc). Грязность — событие `transform_updated`, мировые матрицы пересчитывает `update_transform_system`.
 - **Материал.** Параметры фиксированы: `albedo`, `emissive` (цвет), `shininess` (`/uniforms/*`, `rnd_material_desc.h:78-89,136-143`); свободной карты uniform'ов нет. Параметры упакованы в 48-байтный UBO на группу (`rnd_material_params.h:17-28`), группа создаётся один раз на набор байтов (`rnd_material_groups.cpp:99-130`). Пер-объектный блок — только `world` и `bone_offset` (`rnd_bindings.h:38-47`). Два объекта с одним материалом делят desc, компиляцию и bind group. **Пер-объектных значений материала нет**; #1403 (шаг (c) EPIC-82) — только дизайн: каждое изменение = свой inline-материал с `__parent`, общий по хешу содержимого, лимит 1024 разных.
-- **UI рантайма нет.** Есть ImGui и `screen_anchor` (смещение и цель; без поворота, масштаба и альфы, `scn_screen_anchor_desc.h:30-46`). EPIC-67 (#42) — без дизайна. Понятия «экран» нет; смена уровня (`scn::request_level`) уничтожает миры набора целиком.
+- **UI рантайма нет.** Есть ImGui и `screen_anchor` (смещение и цель; без поворота, масштаба и альфы, `scn_screen_anchor_desc.h:30-46`). EPIC-67 (#42) — миры и связки вывода в 3D-мире, дизайн [UI_SURFACES.md](../../roadmap/design/UI_SURFACES.md). Понятия «экран» нет; смена уровня (`scn::request_level`) уничтожает миры набора целиком.
 - **События игровому коду.** `ecs::event_writer<T>` из системы, доставка раз в кадр после фазы update, в Edit сбрасываются (`ecs_bus.hpp:23-147`); модуль слушает `module_context::subscribe<T>` (`gs_game_module.h:103-107`). Уничтожение — `module_context::observe<T>(…, observed::destroy, …)`.
 - **Ключ раскладки** (`gs_module_layout_key.h:122-222`, `layout_revision` 30): там все компоненты движка, `desc::field_ops` (:135), `scn::animation_finished`, четыре animation-desc и их элементы.
 
@@ -193,7 +193,7 @@ Override-путь сериализует desc, правит JSON и пересо
 
 ## 8. UI
 
-- **Отдельной работы нет** (решение владельца): анимируется любое поле desc (§6), поэтому элементы UI на desc получат анимацию и tween'ы сами, когда появятся (EPIC-67, #42). Сегодня это, например, `screen_anchor` offset и `transform`.
+- **Отдельной работы нет** (решение владельца): анимируется любое поле desc (§6), поэтому элементы UI — обычные префабы в мирах UI — получат анимацию и tween'ы сами, когда появятся (EPIC-67, #42, [UI_SURFACES.md](../../roadmap/design/UI_SURFACES.md) §7). Сегодня это, например, `screen_anchor` offset и `transform`.
 - **Остаётся критерий «отмена при смене экрана»:** смена экрана уничтожает объекты, проигрыватель и tween'ы как компоненты исчезают вместе с ними. Явный `cancel_tweens(entity)` — в API (§9.6).
 
 ## 9. Проигрыватель, время, события
