@@ -336,6 +336,18 @@ jobs:
             --run_test=InstanceMaterialBench --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_instance_material.log"
 
+      # The "1000 maps" texture budget (#1612, EPIC-65 section 4.7): 1000 textures of 512x512 scrolled by a window of 50
+      # through the texture manager on the null backend; peak bytes, uploads a frame, frames to load. Report-only.
+      - name: Run texture budget benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_texture_budget.json" ./unit_tests \
+            --run_test=TextureBudgetBench --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_texture_budget.log"
+
       - name: Summary
         if: always()
         run: |
@@ -356,6 +368,9 @@ jobs:
           tools/ci/bench_instance_material_summary.sh "$BENCH_DIR/bench_instance_material.json" \
             "$BENCH_DIR/bench_instance_material_limit.json" | tee -a "$GITHUB_STEP_SUMMARY" \
             || echo "::warning::the instance material benchmark report could not be read"
+          tools/ci/bench_texture_budget_summary.sh "$BENCH_DIR/bench_texture_budget.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::the texture budget benchmark report could not be read"
 
       - name: Upload benchmark report
         if: always()

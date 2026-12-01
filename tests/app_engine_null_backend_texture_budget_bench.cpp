@@ -1,0 +1,305 @@
+#include <boost/json.hpp>
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include <snk/common/logger/engine_log.h>
+#include <snk/driver/rnd_driver_interface.h>
+#include <snk/driver/rnd_texture_owner.h>
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/texture/rnd_texture_desc.h>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/resource/res_system.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <format>
+#include <fstream>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The "1000 maps" benchmark of the texture budget (#1612, EPIC-65 section 4.7) on the null backend: N textures of
+// side x side RGBA8, a window of V of them asked for (texture_manager::require) every frame, moved by S a frame round
+// the N, through the real engine frame. The textures come from memory:// texture descs and a loader of this fixture
+// that makes the driver texture from the size alone: the manager is measured, not the decoding of pictures.
+//   - TextureBudget/ScrollingWindow (every CI run): small numbers; a visible texture is loaded within
+//     k_ci_frames_to_load frames of entering the window, and the manager's bytes are its filled slots times the bytes
+//     of one texture.
+//   - TextureBudgetBench/ThousandMaps (disabled, by name in an optimized build): N = 1000 of 512 x 512, V = 50; report
+//     SNK_BENCH_JSON (default bench_texture_budget.json): frame time, peak bytes, peak uploads and upload bytes in a
+//     frame, frames from entering the window to loaded (p50/p95/max). Report-only.
+// The checks of the per-frame upload limit (US-65-B, #1607) and of the budget (US-65-C, #1608) join when those are in.
+
+namespace {
+
+namespace tt = boost::unit_test;
+namespace json = boost::json;
+using rnd::driver::texture_header;
+
+struct budget_shape
+{
+	int textures = 0;
+	std::uint32_t side = 0;
+	int visible = 0;
+	int step = 0;
+	int frames = 0;
+};
+
+constexpr budget_shape k_ci{ .textures = 64, .side = 64, .visible = 8, .step = 2, .frames = 64 };
+constexpr budget_shape k_full{ .textures = 1000, .side = 512, .visible = 50, .step = 5, .frames = 400 };
+// The desc is read in the frame it is asked for and the texture made when it is asked for again: two frames, one spare.
+constexpr int k_ci_frames_to_load = 3;
+
+struct frame_sample
+{
+	std::uint64_t bytes = 0;
+	std::uint32_t filled = 0;
+	std::uint32_t uploads = 0;
+	std::uint64_t upload_bytes = 0;
+	std::uint32_t deferred = 0;
+	std::uint32_t evicted = 0;
+	double ms = 0.0;
+};
+
+struct budget_run
+{
+	std::vector<frame_sample> frames;
+	// Frames from a texture entering the window to its slot being filled, one entry per entering.
+	std::vector<int> frames_to_load;
+	// Enterings whose texture left the window again before it was loaded.
+	int left_unloaded = 0;
+	std::uint64_t bytes_per_texture = 0;
+	// The engine's own textures (placeholders, targets) before the first frame of the run.
+	rnd::texture_stats before;
+};
+
+res::tag texture_tag(int index)
+{
+	return res::tag{ std::format("memory://bench/textures/t{}.txm.desc", index) };
+}
+
+std::string env_value(const char* name)
+{
+#ifdef _MSC_VER
+	char* buffer = nullptr;
+	std::size_t length = 0;
+	if (_dupenv_s(&buffer, &length, name) != 0 || buffer == nullptr) return {};
+	std::string value(buffer);
+	std::free(buffer);
+	return value;
+#else
+	const char* value = std::getenv(name);
+	return value ? std::string(value) : std::string();
+#endif
+}
+
+template<class T>
+double percentile(std::vector<T> values, double share)
+{
+	if (values.empty()) return 0.0;
+	std::ranges::sort(values);
+	const auto rank = static_cast<std::size_t>(std::ceil(share * static_cast<double>(values.size())));
+	return static_cast<double>(values[std::clamp<std::size_t>(rank, 1, values.size()) - 1]);
+}
+
+struct texture_budget_fixture : test_util::null_engine_fixture
+{
+	texture_budget_fixture()
+		: null_engine_fixture(false)
+		, textures(storage.require<rnd::render_system>().get_texture_manager())
+	{
+	}
+
+	// The loader is this fixture's, also when a run stopped at a failed check: the manager outlives this body.
+	~texture_budget_fixture() { textures.unregister_loader("texture_2d_desc"); }
+
+	budget_run run(const budget_shape& shape)
+	{
+		auto& resources = storage.require<res::resource_system>();
+		const std::string desc_text = R"({"__type":"texture_2d_desc"})";
+		const std::vector<std::byte> desc_bytes(reinterpret_cast<const std::byte*>(desc_text.data()),
+			reinterpret_cast<const std::byte*>(desc_text.data()) + desc_text.size());
+		std::vector<res::tag> tags;
+		tags.reserve(static_cast<std::size_t>(shape.textures));
+		for (int i = 0; i < shape.textures; ++i) {
+			tags.push_back(texture_tag(i));
+			BOOST_REQUIRE(resources.store_sync(tags.back(), desc_bytes));
+		}
+
+		std::uint32_t uploads = 0;
+		std::uint64_t upload_bytes = 0;
+		textures.register_loader("texture_2d_desc",
+			[&uploads, &upload_bytes, side = shape.side](rnd::driver::driver_interface* drv, const rnd::texture_desc&) {
+				texture_header header;
+				header.type = rnd::driver::TEXTURE_TYPE::TEXTURE_2D;
+				header.usage = rnd::driver::texture_usage::sampled;
+				header.data.extent = texture_header::texture_extent{ .width = side, .height = side };
+				header.data.format = texture_header::TYPE::RGBA8;
+				header.data.mip_levels = 1;
+				++uploads;
+				upload_bytes += rnd::texture_bytes(header);
+				return rnd::driver::make_texture(*drv, header);
+			});
+
+		budget_run out;
+		texture_header one;
+		one.type = rnd::driver::TEXTURE_TYPE::TEXTURE_2D;
+		one.data.extent = texture_header::texture_extent{ .width = shape.side, .height = shape.side };
+		one.data.format = texture_header::TYPE::RGBA8;
+		out.bytes_per_texture = rnd::texture_bytes(one);
+		out.before = textures.stats();
+		out.frames.reserve(static_cast<std::size_t>(shape.frames));
+
+		int frame = 0;
+		std::vector<bool> was_visible(tags.size(), false);
+		// Index of a texture in the window that is not loaded yet -> the frame it entered.
+		std::map<int, int> waiting;
+		auto started = std::chrono::steady_clock::now();
+		auto& stages = storage.require<app::frame_stage_registry>();
+		const auto at = app::stage_side::after;
+		stages.add_stage("bench_frame_start", app::builtin_stage::begin, at, [&](app::stage_context&) {
+			uploads = 0;
+			upload_bytes = 0;
+			started = std::chrono::steady_clock::now();
+		});
+		stages.add_stage("bench_scroll", app::builtin_stage::update, at, [&](app::stage_context&) {
+			const int first = (frame * shape.step) % shape.textures;
+			std::vector<bool> visible(tags.size(), false);
+			for (int k = 0; k < shape.visible; ++k) {
+				const int index = (first + k) % shape.textures;
+				visible[static_cast<std::size_t>(index)] = true;
+				textures.require(tags[static_cast<std::size_t>(index)]);
+				if (!was_visible[static_cast<std::size_t>(index)]) waiting.emplace(index, frame);
+			}
+			for (auto it = waiting.begin(); it != waiting.end();) {
+				if (!visible[static_cast<std::size_t>(it->first)]) {
+					++out.left_unloaded;
+					it = waiting.erase(it);
+				} else {
+					++it;
+				}
+			}
+			was_visible = std::move(visible);
+		});
+		stages.add_stage("bench_frame_end", app::builtin_stage::present, at, [&](app::stage_context&) {
+			for (auto it = waiting.begin(); it != waiting.end();) {
+				if (textures.is_ready(textures.id_of(tags[static_cast<std::size_t>(it->first)]))) {
+					out.frames_to_load.push_back(frame - it->second);
+					it = waiting.erase(it);
+				} else {
+					++it;
+				}
+			}
+			const rnd::texture_stats stats = textures.stats();
+			const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started);
+			out.frames.push_back(frame_sample{ stats.bytes, stats.filled, uploads, upload_bytes,
+				stats.deferred_this_frame, stats.evicted_this_frame, elapsed.count() });
+			++frame;
+		});
+		const int done = run_frames(shape.frames);
+		stages.remove_stage("bench_frame_start");
+		stages.remove_stage("bench_scroll");
+		stages.remove_stage("bench_frame_end");
+		// The loader holds this run's counters.
+		textures.unregister_loader("texture_2d_desc");
+		BOOST_TEST(done == shape.frames);
+		return out;
+	}
+
+	rnd::texture_manager& textures;
+};
+
+json::object json_of(const budget_run& run)
+{
+	std::vector<double> ms;
+	std::uint64_t peak_bytes = 0;
+	std::uint32_t peak_uploads = 0;
+	std::uint64_t peak_upload_bytes = 0;
+	std::uint64_t all_uploads = 0;
+	std::uint64_t evicted = 0;
+	std::uint64_t deferred = 0;
+	for (const frame_sample& sample : run.frames) {
+		ms.push_back(sample.ms);
+		peak_bytes = std::max(peak_bytes, sample.bytes);
+		peak_uploads = std::max(peak_uploads, sample.uploads);
+		peak_upload_bytes = std::max(peak_upload_bytes, sample.upload_bytes);
+		all_uploads += sample.uploads;
+		evicted += sample.evicted;
+		deferred += sample.deferred;
+	}
+	const double frames = run.frames.empty() ? 1.0 : static_cast<double>(run.frames.size());
+	const int load_max = run.frames_to_load.empty() ? 0 : std::ranges::max(run.frames_to_load);
+	return json::object{
+		{ "frame_ms_p50", percentile(ms, 0.5) },
+		{ "frame_ms_p95", percentile(ms, 0.95) },
+		{ "peak_bytes", peak_bytes },
+		{ "peak_uploads_per_frame", peak_uploads },
+		{ "peak_upload_bytes_per_frame", peak_upload_bytes },
+		{ "mean_uploads_per_frame", static_cast<double>(all_uploads) / frames },
+		{ "evicted", evicted },
+		{ "deferred", deferred },
+		{ "frames_to_load_p50", percentile(run.frames_to_load, 0.5) },
+		{ "frames_to_load_p95", percentile(run.frames_to_load, 0.95) },
+		{ "frames_to_load_max", load_max },
+		{ "left_unloaded", run.left_unloaded },
+	};
+}
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(TextureBudget, texture_budget_fixture)
+
+BOOST_AUTO_TEST_CASE(ScrollingWindow)
+{
+	const budget_run run = this->run(k_ci);
+
+	BOOST_REQUIRE(run.frames.size() == static_cast<std::size_t>(k_ci.frames));
+	BOOST_TEST(!run.frames_to_load.empty());
+	BOOST_TEST(run.left_unloaded == 0);
+	for (const int frames : run.frames_to_load) BOOST_TEST(frames <= k_ci_frames_to_load);
+	for (const frame_sample& sample : run.frames) {
+		BOOST_REQUIRE(sample.filled >= run.before.filled);
+		const std::uint64_t ours = std::uint64_t{ sample.filled - run.before.filled } * run.bytes_per_texture;
+		BOOST_TEST(sample.bytes == run.before.bytes + ours);
+	}
+	BOOST_TEST(run.frames.back().filled - run.before.filled == static_cast<std::uint32_t>(k_ci.textures));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(TextureBudgetBench, texture_budget_fixture)
+
+// Disabled like the other benchmarks: run by name in an optimized build.
+BOOST_AUTO_TEST_CASE(ThousandMaps, * tt::disabled())
+{
+	const budget_run run = this->run(k_full);
+	const json::object report = json_of(run);
+	egLOG_INFO("bench", "texture budget: {}", json::serialize(report));
+
+	const std::string path_env = env_value("SNK_BENCH_JSON");
+	const std::string path = path_env.empty() ? std::string{ "bench_texture_budget.json" } : path_env;
+	std::ofstream out(path, std::ios::binary | std::ios::trunc);
+	out << json::serialize(json::object{
+		{ "benchmark", "texture_budget" },
+#ifdef NDEBUG
+		{ "build", "optimized" },
+#else
+		{ "build", "unoptimized" },
+#endif
+		{ "textures", k_full.textures },
+		{ "side", k_full.side },
+		{ "visible", k_full.visible },
+		{ "step", k_full.step },
+		{ "frames", k_full.frames },
+		{ "bytes_per_texture", run.bytes_per_texture },
+		{ "budget_bytes", 0 },
+		{ "no_budget", report },
+	}) << '\n';
+	BOOST_TEST(out.good());
+	egLOG_INFO("bench", "report written to {}", path);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
