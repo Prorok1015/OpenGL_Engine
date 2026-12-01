@@ -10,6 +10,7 @@
 #include "shader/rnd_shader_manager.h"
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
+#include "texture/rnd_texture_variant.h"
 #include <snk/common/eng_profiler.h>
 #include <snk/image/img_downscale.h>
 #include "rnd_gpu_profiler.h"
@@ -147,6 +148,12 @@ namespace {
 		}
 	}
 
+	// What pixels_of tests, without the copy it makes for two channels: the worker of a variant makes that one.
+	bool has_pixels(const res::picture_resource& picture)
+	{
+		return picture.size().x > 0 && picture.size().y > 0 && picture.data() != nullptr && picture.channels() >= 1 && picture.channels() <= 4;
+	}
+
 	uint32_t full_mip_chain(uint32_t width, uint32_t height)
 	{
 		uint32_t levels = 1;
@@ -223,8 +230,9 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 		return upload_2d(*drv, desc.get_header(), *pixels);
 	});
 
-	texture_manager.register_variant_loader("texture_2d_desc",
-		[told](const rnd::texture_desc& desc, std::uint32_t max_side) -> rnd::variant_plan {
+	rnd::variant_access::register_loader(texture_manager, "texture_2d_desc",
+		[told](const res::res_handle<rnd::texture_desc>& handle, std::uint32_t max_side) -> rnd::variant_plan {
+			const rnd::texture_desc& desc = *handle;
 			const rnd::texture_2d_desc& tex_2d_desc = static_cast<const rnd::texture_2d_desc&>(desc);
 			rnd::variant_plan plan;
 			const auto shrink = [max_side](const upload_pixels& pixels, img::row_order input) -> std::optional<rnd::variant_image> {
@@ -242,9 +250,11 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 				out.height = static_cast<std::uint32_t>(height);
 				return out;
 			};
-			if (const auto& own = tex_2d_desc.get_inline_pixels()) {
+			if (tex_2d_desc.get_inline_pixels()) {
 				plan.what = rnd::variant_plan::state::work;
-				plan.work = [own, shrink]() {
+				// The handle keeps the desc, and its bytes, alive for the worker: nothing is copied.
+				plan.work = [handle, shrink]() {
+					const auto& own = static_cast<const rnd::texture_2d_desc&>(*handle).get_inline_pixels();
 					upload_pixels pixels;
 					pixels.format = own->format;
 					pixels.width = own->width;
@@ -260,7 +270,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 				return plan;
 			}
 			const auto picture = picture_handle.get();
-			if (!pixels_of(*picture)) {
+			if (!has_pixels(*picture)) {
 				warn_once(*told, desc.get_tag(), "its picture has no pixels the driver takes (1 to 4 channels, a size above zero)");
 				plan.what = rnd::variant_plan::state::failed;
 				return plan;

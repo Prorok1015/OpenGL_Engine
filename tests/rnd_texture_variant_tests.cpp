@@ -1,11 +1,15 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "texture/rnd_texture_variant.h"
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <boost/json.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -21,7 +25,7 @@ struct texture_variant_fixture : test_util::null_engine_fixture
 		, gpu(dynamic_cast<null::driver&>(*render.get_driver()))
 		, textures(render.get_texture_manager())
 	{
-		textures.set_task_system(&tasks);
+		rnd::variant_access::set_task_system(textures, &tasks);
 		gpu.observe_texture_uploads([this](texture_handle, const void* data, const texture_region& region) {
 			const auto* bytes = static_cast<const unsigned char*>(data);
 			uploads.emplace_back(bytes, bytes + static_cast<std::size_t>(region.width) * region.height * 4);
@@ -134,6 +138,91 @@ BOOST_AUTO_TEST_CASE(TheVariantFollowsItsSourceFile)
 	BOOST_TEST(textures.binding(again).generation != before);
 	BOOST_REQUIRE(!uploads.empty());
 	BOOST_TEST(uploads.back() == std::vector<unsigned char>(2 * 2 * 4, 200));
+}
+
+BOOST_AUTO_TEST_CASE(RemovingASlotWhoseWorkerIsQueuedDropsItsResult)
+{
+	const res::tag image{ "memory://variant/queued.raw" };
+	const res::tag texture{ "memory://variant/queued.desc" };
+	picture(image, 8, 8, 40);
+	description(texture, image);
+	settle(texture);
+	const auto variant_tag = rnd::texture_variant_tag(texture, 4);
+	textures.require(variant_tag); // the desc and the picture are cached: the worker is queued, nothing has run
+	const std::size_t before = uploads.size();
+	textures.remove(variant_tag);
+	test_util::pump(tasks);
+	BOOST_TEST(uploads.size() == before);
+	const auto id = settle(variant_tag);
+	BOOST_REQUIRE(!textures.has_failed(id));
+	BOOST_TEST(textures.info(id).data.extent.width == 4u);
+	BOOST_TEST(uploads.size() == before + 1);
+}
+
+BOOST_AUTO_TEST_CASE(AFileChangeWhileTheWorkerIsQueuedMakesTheNewPixels)
+{
+	const res::tag image{ "memory://variant/race.raw" };
+	const res::tag texture{ "memory://variant/race.desc" };
+	picture(image, 8, 8, 40);
+	description(texture, image);
+	settle(texture);
+	const auto variant_tag = rnd::texture_variant_tag(texture, 4);
+	textures.require(variant_tag);
+	picture(image, 8, 8, 222);
+	resources().signal_changed(image);
+	const auto id = settle(variant_tag);
+	BOOST_REQUIRE(!textures.has_failed(id));
+	BOOST_REQUIRE(!uploads.empty());
+	BOOST_TEST(uploads.back() == std::vector<unsigned char>(4 * 4 * 4, 222));
+}
+
+BOOST_AUTO_TEST_CASE(ACubemapHasNoVariants)
+{
+	json::object faces;
+	for (const char* name : { "right", "left", "bottom", "top", "front", "back" }) {
+		const std::string path = std::string("memory://variant/") + name + ".raw";
+		picture(res::tag{ path }, 2, 2, 5);
+		faces[name] = path;
+	}
+	const res::tag texture{ "memory://variant/sky.desc" };
+	const json::object body{ { "__type", "texture_cubemap_desc" }, { "data", faces } };
+	BOOST_REQUIRE(resources().store(texture, test_util::to_bytes(json::serialize(body))));
+	const auto id = settle(rnd::texture_variant_tag(texture, 1));
+	BOOST_TEST(textures.has_failed(id));
+}
+
+BOOST_AUTO_TEST_CASE(AWorkerThreadMakesTheVariant)
+{
+	const res::tag image{ "memory://variant/threads.raw" };
+	const res::tag texture{ "memory://variant/threads.desc" };
+	picture(image, 16, 8, 60);
+	description(texture, image);
+	settle(texture);
+
+	ds::task_system_config threaded;
+	threaded.compute_threads = 2;
+	ds::task_system pool{ threaded };
+	struct restore
+	{
+		texture_variant_fixture& fixture;
+		~restore() { rnd::variant_access::set_task_system(fixture.textures, &fixture.tasks); }
+	} guard{ *this };
+	rnd::variant_access::set_task_system(textures, &pool);
+
+	const auto variant_tag = rnd::texture_variant_tag(texture, 8);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	rnd::texture_id id;
+	do {
+		test_util::pump(tasks);
+		pool.drain_main(std::chrono::milliseconds(5));
+		gpu.begin_frame();
+		id = textures.require(variant_tag);
+		if (textures.has_failed(id) || textures.info(id).data.extent.width == 8u) break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	} while (std::chrono::steady_clock::now() < deadline);
+	BOOST_REQUIRE(!textures.has_failed(id));
+	BOOST_TEST(textures.info(id).data.extent.width == 8u);
+	BOOST_TEST(textures.info(id).data.extent.height == 4u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

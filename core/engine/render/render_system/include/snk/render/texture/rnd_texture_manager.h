@@ -10,10 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <atomic>
-#include <cstdint>
 #include <memory>
-#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
@@ -23,7 +20,6 @@
 #include <snk/common/snk_api.h>
 
 namespace res { class resource_system; }
-namespace ds { class task_system; }
 
 namespace rnd
 {
@@ -35,25 +31,6 @@ namespace rnd
 	// The tag of the downscaled variant of `base` whose longest side is at most `max_side` (1..16384): `<base>?max=N` (#1611). A tag
 	// of that form given to texture_manager::require is a slot of its own, made from the same desc and picture, shrunk on a worker.
 	SNK_API res::tag texture_variant_tag(const res::tag& base, std::uint32_t max_side);
-
-	// The pixels of a variant as a worker made them: rows bottom first, `format` of as many channels as the picture had.
-	struct variant_image
-	{
-		std::uint32_t width = 0;
-		std::uint32_t height = 0;
-		driver::texture_header::TYPE format = driver::texture_header::TYPE::RGBA8;
-		std::vector<unsigned char> bytes;
-	};
-	// What the loader of a texture type says when a variant is asked for: its picture is not there yet, it will never be, or the
-	// work to do on a worker (it must touch nothing the main thread owns: the picture it holds is its own).
-	struct variant_plan
-	{
-		enum class state : std::uint8_t { waiting, failed, work };
-		state what = state::waiting;
-		std::function<std::optional<variant_image>()> work;
-	};
-	using variant_begin_fn = std::function<variant_plan(const rnd::texture_desc& txm, std::uint32_t max_side)>;
-	using variant_finish_fn = std::function<driver::texture_owner(driver::driver_interface* drv, const rnd::texture_desc& txm, variant_image&& image)>;
 
 	struct texture_stats
 	{
@@ -138,29 +115,26 @@ namespace rnd
 		std::vector<texture_memory_entry> largest(std::size_t count) const;
 
 		void register_loader(const std::string& txm_type, loader_fn fn);
-		// How a texture type makes a downscaled variant (#1611): `begin` on the main thread when the desc is ready, the work it
-		// returns on a worker of `tasks` (on the main thread, at once, without one), `finish` on the main thread with the pixels.
-		void register_variant_loader(const std::string& txm_type, variant_begin_fn begin, variant_finish_fn finish);
-		void set_task_system(ds::task_system* tasks);
-
 		void unregister_loader(const std::string& txm_type);
 	protected:
 		struct variant_job;
+		struct variant_state;
+		friend struct variant_access;
 		struct slot
 		{
 			res::tag tag;
-			// The desc the texture is made from: `tag` itself, or `tag` without its ?max=N.
+			driver::texture_owner owner;
+			std::uint32_t generation = 1;
+			std::vector<res::tag> files;
+			std::uint64_t bytes = 0;
+			bool failed = false;
+			// The desc the texture is made from: `tag` itself, or `tag` without its ?max=N (#1611).
 			res::tag source;
 			std::uint32_t max_side = 0;
 			// Why the tag's query is not understood; the slot stays failed.
 			std::string tag_problem;
 			// The worker that is shrinking the picture; dropped (its result with it) when the slot is emptied or removed.
 			std::shared_ptr<variant_job> job;
-			driver::texture_owner owner;
-			std::uint32_t generation = 1;
-			std::vector<res::tag> files;
-			std::uint64_t bytes = 0;
-			bool failed = false;
 		};
 
 		texture_id slot_of(const res::tag& tag);
@@ -178,13 +152,6 @@ namespace rnd
 		void finish_variant(texture_id id, const res::res_handle<rnd::texture_desc>& handle);
 
 		mutable std::unordered_map<std::string, loader_fn> loaders;
-		struct variant_loader
-		{
-			variant_begin_fn begin;
-			variant_finish_fn finish;
-		};
-		std::unordered_map<std::string, variant_loader> m_variant_loaders;
-		ds::task_system* m_tasks = nullptr;
 		std::unordered_map<res::tag, texture_id> m_ids;
 		std::vector<slot> m_slots; // m_slots[id.index - 1]
 		// In-flight descriptions only; watches retain dependency edges after GPU upload.
@@ -202,6 +169,8 @@ namespace rnd
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;
 		mutable driver::texture_owner m_failed_placeholder;
+		// Declared last: destroyed first, cancels the workers that still shrink pictures (#1611).
+		std::unique_ptr<variant_state> m_variants;
 	};
 
 }

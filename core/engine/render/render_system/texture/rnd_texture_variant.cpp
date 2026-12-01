@@ -1,4 +1,5 @@
 #include "rnd_texture_variant.h"
+#include <snk/common/engine_assert.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <charconv>
 #include <format>
@@ -32,5 +33,7 @@ rnd::variant_split rnd::split_texture_variant(const res::tag& tag)
 
 res::tag rnd::texture_variant_tag(const res::tag& base, std::uint32_t max_side)
 {
+	ASSERT_MSG(base.view().find('?') == std::string_view::npos, "texture_variant_tag: the base tag has a query already");
+	ASSERT_MSG(max_side >= 1 && max_side <= k_max_variant_side, "texture_variant_tag: max_side must be from 1 to 16384");
 	return res::tag{ std::format("{}?max={}", base.view(), max_side) };
 }

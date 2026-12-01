@@ -14,14 +14,39 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
 
-// The pixels a worker made for a variant, handed to the main thread once `done` is set; the slot that asked drops its pointer to
-// forget a result it no longer wants, and the worker's own pointer keeps this alive until it ends.
+// Everything the variants of the manager need that a module has no use for. Its lifetime cancels the workers still shrinking
+// pictures when the manager goes (ADR-10): none of them pays for a result nobody takes.
+struct rnd::texture_manager::variant_state
+{
+	struct loader
+	{
+		variant_begin_fn begin;
+		variant_finish_fn finish;
+	};
+	std::unordered_map<std::string, loader> loaders;
+	ds::task_system* tasks = nullptr;
+	ds::lifetime lifetime{ ds::lifetime_option::cancel_on_destroy };
+};
+
+// What a worker made for a variant, delivered on the main thread; a slot that does not want it any more lets go of the job, which
+// cancels the worker.
 struct rnd::texture_manager::variant_job
 {
-	std::atomic<bool> done{ false };
+	bool delivered = false;
+	bool failed = false;
 	std::optional<variant_image> image;
+	std::function<void()> cancel;
+	~variant_job()
+	{
+		if (cancel) cancel();
+	}
 };
 
 rnd::texture_manager::~texture_manager()
@@ -246,11 +271,11 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	const texture_id id = slot_of(tag);
 	slot& target = m_slots[id.index - 1];
 	// The tag comes from a material's samplers (#697): the rule of what data may load holds here too. The slot stays empty.
-	std::string why = res::reference_problem(target.source);
-	if (why.empty()) why = target.tag_problem;
-	if (!why.empty()) {
+	const bool bad_query = !target.tag_problem.empty();
+	const std::string source_problem = bad_query ? std::string{} : res::reference_problem(target.source);
+	if (bad_query || !source_problem.empty()) {
 		if (m_refused.insert(tag).second) {
-			egLOG_WARN("render/texture", "{}", why);
+			egLOG_WARN("render/texture", "{}", bad_query ? target.tag_problem : source_problem);
 		}
 		mark_failed(target);
 		return id;
@@ -483,6 +508,7 @@ rnd::texture_manager::texture_manager(driver::driver_interface* driver, desc::de
 	: desc_system(d)
 	, m_res_sys(res_sys)
 	, drv(driver)
+	, m_variants(std::make_unique<variant_state>())
 {
 }
 
@@ -501,29 +527,31 @@ void rnd::texture_manager::register_loader(const std::string& txm_type, loader_f
 	loaders[txm_type] = std::move(fn);
 }
 
-void rnd::texture_manager::register_variant_loader(const std::string& txm_type, variant_begin_fn begin, variant_finish_fn finish)
+void rnd::variant_access::register_loader(texture_manager& textures, const std::string& txm_type, variant_begin_fn begin, variant_finish_fn finish)
 {
-	m_variant_loaders[txm_type] = variant_loader{ std::move(begin), std::move(finish) };
+	ASSERT_MSG(textures.on_owner_thread(), "texture_manager::register_variant_loader: main thread only");
+	textures.m_variants->loaders[txm_type] = texture_manager::variant_state::loader{ std::move(begin), std::move(finish) };
 }
 
-void rnd::texture_manager::set_task_system(ds::task_system* tasks)
+void rnd::variant_access::set_task_system(texture_manager& textures, ds::task_system* tasks)
 {
-	m_tasks = tasks;
+	ASSERT_MSG(textures.on_owner_thread(), "texture_manager::set_task_system: main thread only");
+	textures.m_variants->tasks = tasks;
 }
 
 void rnd::texture_manager::finish_variant(texture_id id, const res::res_handle<rnd::texture_desc>& handle)
 {
 	slot& target = m_slots[id.index - 1];
 	const res::tag tag = target.tag;
-	const auto loader = m_variant_loaders.find(std::string{ handle->get_type() });
-	if (loader == m_variant_loaders.end()) {
+	const auto loader = m_variants->loaders.find(std::string{ handle->get_type() });
+	if (loader == m_variants->loaders.end()) {
 		egLOG_ERROR("render/texture", "texture '{}': a variant (?max=N) is made of a 2D texture only, not of '{}'; asked again when its file changes", tag.view(), handle->get_type());
 		m_descriptions.erase(tag);
 		mark_failed(target);
 		return;
 	}
 	if (!target.job) {
-		variant_plan plan = loader->second.begin(*handle, target.max_side);
+		variant_plan plan = loader->second.begin(handle, target.max_side);
 		if (plan.what == variant_plan::state::waiting) return;
 		if (plan.what == variant_plan::state::failed || !plan.work) {
 			m_descriptions.erase(tag);
@@ -532,37 +560,50 @@ void rnd::texture_manager::finish_variant(texture_id id, const res::res_handle<r
 		}
 		auto job = std::make_shared<variant_job>();
 		target.job = job;
-		const auto run = [job, work = std::move(plan.work)]() {
-			try {
-				job->image = work();
-			} catch (const std::exception& error) {
-				egLOG_WARN("render/texture", "a texture variant could not be made: {}", error.what());
-			} catch (...) {
-				egLOG_WARN("render/texture", "a texture variant could not be made");
+		using made_t = std::optional<variant_image>;
+		const auto report = [job, name = std::string{ tag.view() }](ds::task_status status, const std::string& error, made_t* made) {
+			job->delivered = true;
+			if (status == ds::task_status::cancelled) return;
+			if (status == ds::task_status::ready && made != nullptr && *made) {
+				job->image = std::move(*made);
+				return;
 			}
-			job->done.store(true, std::memory_order_release);
+			job->failed = true;
+			egLOG_WARN("render/texture", "texture '{}': its ?max=N variant could not be made{}{}", name, error.empty() ? "" : ": ", error);
 		};
-		if (m_tasks != nullptr) {
-			m_tasks->run(ds::lane::compute, ds::task_desc{ .name = "texture variant", .visible = false }, [run](ds::task_context&) { run(); });
+		if (m_variants->tasks == nullptr) {
+			made_t made;
+			std::string error;
+			try {
+				made = plan.work();
+			} catch (const std::exception& failure) {
+				error = failure.what();
+			}
+			report(error.empty() ? ds::task_status::ready : ds::task_status::error, error, &made);
 		} else {
-			run();
+			auto task = m_variants->tasks->run(ds::lane::compute, ds::task_desc{ .name = "texture variant", .visible = false }, m_variants->lifetime,
+				[work = std::move(plan.work)](ds::task_context& context) {
+					context.throw_if_stopped();
+					return work();
+				});
+			job->cancel = [task] { task.cancel(); };
+			task.then_main(m_variants->lifetime, [report](ds::task_result<made_t>& result) { report(result.status, result.error, result.value); });
 		}
 	}
-	if (!target.job->done.load(std::memory_order_acquire)) return;
+	variant_job& job = *target.job;
+	if (!job.delivered) return;
 
-	std::optional<variant_image> image = std::move(target.job->image);
+	// TODO(#1607): count the variant's bytes against the upload limit of the frame before this, and keep the job for the next
+	// frame when it is spent; the limit lands with #1669.
+	std::optional<variant_image> image = std::move(job.image);
+	const bool failed = job.failed;
 	target.job.reset();
 	m_descriptions.erase(tag);
 	driver::texture_owner texture;
-	if (image && image->width > 0 && image->height > 0) texture = loader->second.finish(drv, *handle, std::move(*image));
+	if (!failed && image && image->width > 0 && image->height > 0) texture = loader->second.finish(drv, *handle, std::move(*image));
 	if (!texture) {
 		mark_failed(target);
 		return;
 	}
 	fill(target, std::move(texture));
-}
-
-void rnd::texture_manager::unregister_loader(const std::string& txm_type)
-{
-	loaders.erase(txm_type);
 }
