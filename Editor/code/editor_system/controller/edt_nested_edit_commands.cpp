@@ -435,7 +435,8 @@ namespace {
 		if (as_new) {
 			const json::value* folder = args.if_contains("folder");
 			const json::value* name = args.if_contains("name");
-			if (!folder || !folder->is_string() || !plain_text(view_of(folder->as_string())) || !name || !name->is_string() || !plain_text(view_of(name->as_string()))) {
+			if (!folder || !folder->is_string() || !(folder->as_string().empty() || plain_text(view_of(folder->as_string()))) || !name || !name->is_string()
+				|| !plain_text(view_of(name->as_string()))) {
 				return refused_plan(cmd::codes::invalid_args,
 					"`folder` is a folder below res:// and `name` the name of the new file (no extension): each at most 512 characters, no control characters or backslashes");
 			}
