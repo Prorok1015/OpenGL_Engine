@@ -110,6 +110,7 @@ void rnd::texture_manager::fill(slot& s, driver::texture_owner texture)
 {
 	m_bytes -= s.bytes;
 	m_filled -= s.owner ? 1u : 0u;
+	s.failed = false;
 	s.owner = std::move(texture);
 	s.bytes = s.owner ? texture_bytes(drv->info(s.owner.handle())) : 0;
 	m_bytes += s.bytes;
@@ -156,6 +157,36 @@ std::vector<rnd::texture_memory_entry> rnd::texture_manager::largest(std::size_t
 
 namespace
 {
+	struct picture_state
+	{
+		bool failed = false;
+		bool ready = true;
+	};
+
+	// The pictures a texture desc is made of (none for inline pixels): whether one failed, whether all have loaded.
+	picture_state pictures_of(const rnd::texture_desc* description)
+	{
+		picture_state state;
+		const auto add = [&state](const res::res_handle<res::picture_resource>& picture) {
+			if (!picture.get_tag().is_valid()) return;
+			state.failed = state.failed || picture.has_error();
+			state.ready = state.ready && picture.is_ready();
+		};
+		if (const auto* image = dynamic_cast<const rnd::texture_2d_desc*>(description)) {
+			add(image->get_picture_handle());
+		} else if (const auto* cube = dynamic_cast<const rnd::texture_cubemap_desc*>(description)) {
+			if (cube->get_source_type() == rnd::texture_cubemap_desc::SOURCE_TYPE::SINGLE_FILE) {
+				add(cube->get_single_image());
+			} else {
+				const auto& faces = cube->get_faces();
+				for (const auto* face : { &faces.right, &faces.left, &faces.bottom, &faces.top, &faces.front, &faces.back }) {
+					add(*face);
+				}
+			}
+		}
+		return state;
+	}
+
 	std::uint64_t bytes_per_pixel(rnd::driver::texture_header::TYPE format)
 	{
 		using type = rnd::driver::texture_header::TYPE;
@@ -196,15 +227,16 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::require: main thread only");
 	const texture_id id = slot_of(tag);
+	slot& target = m_slots[id.index - 1];
 	// The tag comes from a material's samplers (#697): the rule of what data may load holds here too. The slot stays empty.
 	if (std::string why = res::reference_problem(tag); !why.empty()) {
 		if (m_refused.insert(tag).second) {
 			egLOG_WARN("render/texture", "{}", why);
 		}
+		mark_failed(target);
 		return id;
 	}
-	slot& target = m_slots[id.index - 1];
-	if (target.owner) {
+	if (target.owner || target.failed) {
 		return id;
 	}
 	// Generated render targets return above and are never watched as resource-backed textures.
@@ -221,7 +253,9 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 
 	if (handle.has_error()) {
 		m_descriptions.erase(tag);
-		egLOG_ERROR("render/geometry", "Failed to load texture desc with name {0}", tag.view());
+		egLOG_ERROR("render/texture", "Failed to load texture desc with name {0}; asked again when its file changes", tag.view());
+		mark_failed(target);
+		return id;
 	}
 
 	if (!handle.is_ready()) {
@@ -230,12 +264,21 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 
 	track_files(id, handle.get().get());
 	auto loader_it = loaders.find(std::string{ handle->get_type() });
-	if (loaders.end() != loader_it) {
-		if (auto texture = loader_it->second(drv, *handle)) {
-			fill(target, std::move(texture));
-			// The watch retains parent edges; decoded source pixels are no longer needed after upload.
-			m_descriptions.erase(tag);
-		}
+	if (loaders.end() == loader_it) {
+		egLOG_ERROR("render/texture", "texture '{}': no loader for its type '{}'; asked again when its file changes", tag.view(), handle->get_type());
+		m_descriptions.erase(tag);
+		mark_failed(target);
+		return id;
+	}
+	if (auto texture = loader_it->second(drv, *handle)) {
+		fill(target, std::move(texture));
+		// The watch retains parent edges; decoded source pixels are no longer needed after upload.
+		m_descriptions.erase(tag);
+	} else if (const picture_state pictures = pictures_of(handle.get().get()); pictures.failed || pictures.ready) {
+		// A picture or a face failed, or all of them are there and the loader still made nothing (pixels it does not take,
+		// faces of another size): final until a file changes, the loader said why once.
+		m_descriptions.erase(tag);
+		mark_failed(target);
 	}
 
 	return id;
@@ -315,7 +358,68 @@ void rnd::texture_manager::remove(const res::tag& tag)
 	if (target.owner) {
 		empty(target);
 		++m_generation; // a render-target resize removes its texture too, which costs one material rebuild (perf only)
+	} else if (target.failed && !m_refused.contains(tag)) {
+		// Materials ask for a slot only when they compile: the counter makes them ask for it again.
+		target.failed = false;
+		++target.generation;
+		++m_generation;
 	}
+}
+
+void rnd::texture_manager::mark_failed(slot& s)
+{
+	if (!s.owner && !s.failed) {
+		s.failed = true;
+		++s.generation;
+	}
+}
+
+bool rnd::texture_manager::has_failed(texture_id id) const
+{
+	const slot* found = find_slot(id);
+	return found && found->failed;
+}
+
+rnd::texture_binding rnd::texture_manager::binding_or_placeholder(texture_id id) const
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::binding_or_placeholder: main thread only");
+	const slot* found = find_slot(id);
+	if (found && found->owner) {
+		return { found->owner.handle(), found->generation };
+	}
+	const bool failed = found && found->failed;
+	driver::texture_owner& placeholder = failed ? m_failed_placeholder : m_loading_placeholder;
+	if (!placeholder) {
+		placeholder = make_placeholder(failed ? "texture failed placeholder" : "texture loading placeholder", failed ? m_failed_color : m_loading_color);
+	}
+	return { placeholder.handle(), found ? found->generation : 0u };
+}
+
+void rnd::texture_manager::set_placeholder_colors(std::array<std::uint8_t, 4> loading, std::array<std::uint8_t, 4> failed)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::set_placeholder_colors: main thread only");
+	m_loading_color = loading;
+	m_failed_color = failed;
+	// Bound groups keep the handles: the texel changes in place.
+	if (m_loading_placeholder) {
+		drv->update_texture(m_loading_placeholder.handle(), m_loading_color.data(), driver::texture_region{});
+	}
+	if (m_failed_placeholder) {
+		drv->update_texture(m_failed_placeholder.handle(), m_failed_color.data(), driver::texture_region{});
+	}
+}
+
+rnd::driver::texture_owner rnd::texture_manager::make_placeholder(const char* name, std::array<std::uint8_t, 4> texel) const
+{
+	driver::texture_header header;
+	header.name = name;
+	header.data.extent.width = 1;
+	header.data.extent.height = 1;
+	header.data.format = driver::texture_header::TYPE::RGBA8;
+	header.data.initial_data = texel.data();
+	header.min = driver::texture_header::FILTERING::NEAREST;
+	header.mag = driver::texture_header::FILTERING::NEAREST;
+	return driver::make_texture(*drv, header);
 }
 
 void rnd::texture_manager::clear_cache()
@@ -323,8 +427,16 @@ void rnd::texture_manager::clear_cache()
 	ASSERT_MSG(on_owner_thread(), "texture_manager::clear_cache: main thread only");
 	bool removed = false;
 	for (auto& target : m_slots) {
-		if (target.owner && target.tag.protocol() != res::tag::memory) {
+		if (target.tag.protocol() == res::tag::memory) {
+			continue;
+		}
+		if (target.owner) {
 			empty(target);
+			removed = true;
+		} else if (target.failed && !m_refused.contains(target.tag)) {
+			// A file that appeared or was fixed since: asked for again.
+			target.failed = false;
+			++target.generation;
 			removed = true;
 		}
 	}

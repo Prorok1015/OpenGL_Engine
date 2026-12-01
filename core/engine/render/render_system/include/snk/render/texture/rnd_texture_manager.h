@@ -7,6 +7,7 @@
 #include <snk/driver/rnd_texture_owner.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/texture/rnd_texture_id.h>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -78,6 +79,14 @@ namespace rnd
 		bool is_ready(texture_id id) const;
 
 		texture_binding binding(texture_id id) const override;
+		// The slot's texture, or a 1x1 placeholder of the manager while it has none (#1609): "loading" for a slot still
+		// loading, "failed" for one whose desc or picture did not load. Not a texture_resolver function: its vtable stays.
+		texture_binding binding_or_placeholder(texture_id id) const;
+		// Whether the slot's texture did not load (its desc, a picture or a face, or the loader took none of it); it is asked
+		// for again only when one of its files changes, it is removed, or clear_cache runs.
+		bool has_failed(texture_id id) const;
+		// RGBA8 colours of the two placeholders (render/texture_placeholder_loading and _failed in cfg).
+		void set_placeholder_colors(std::array<std::uint8_t, 4> loading, std::array<std::uint8_t, 4> failed);
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
 
@@ -111,6 +120,7 @@ namespace rnd
 			std::uint32_t generation = 1;
 			std::vector<res::tag> files;
 			std::uint64_t bytes = 0;
+			bool failed = false;
 		};
 
 		texture_id slot_of(const res::tag& tag);
@@ -119,6 +129,9 @@ namespace rnd
 		void fill(slot& s, driver::texture_owner texture);
 		// Destroys the texture of a slot and keeps the slot.
 		void empty(slot& s);
+		// A slot whose texture did not load: not asked for again until remove (its file changed).
+		void mark_failed(slot& s);
+		driver::texture_owner make_placeholder(const char* name, std::array<std::uint8_t, 4> texel) const;
 		void track_files(texture_id id, const texture_desc* description = nullptr);
 		void on_file_changed(const res::tag& file);
 
@@ -136,6 +149,10 @@ namespace rnd
 		std::uint64_t m_generation = 0;
 		std::uint64_t m_bytes = 0;
 		std::uint32_t m_filled = 0;
+		std::array<std::uint8_t, 4> m_loading_color{ 128, 128, 128, 255 };
+		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
+		mutable driver::texture_owner m_loading_placeholder;
+		mutable driver::texture_owner m_failed_placeholder;
 	};
 
 }

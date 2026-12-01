@@ -191,6 +191,7 @@ BOOST_AUTO_TEST_CASE(DrawsOfAnEarlierCameraStayValidWhenALaterVisitCompilesAgain
 	std::vector<std::uint64_t> compilations;
 	std::size_t incomplete_draws = 0;
 	std::shared_ptr<scn::material_desc> broken;
+	const res::tag still_loading{ "memory://material_cache_tests/still_loading.desc" };
 
 	const auto check_draws = [&] {
 		// Every draw of every camera names an instance that is in the cache, and it is the same instance for every
@@ -227,13 +228,15 @@ BOOST_AUTO_TEST_CASE(DrawsOfAnEarlierCameraStayValidWhenALaterVisitCompilesAgain
 		{
 			nullptr,
 			[&] {
-				// A sampler texture desc that never loads (no such file) leaves the instances of the material incomplete, so each
-				// frame compiles them again: once per instance, whatever the number of meshes and cameras that use the desc.
+				// A sampler texture desc that is still loading leaves the instances of the material incomplete, so each frame
+				// compiles them again: once per instance, whatever the number of meshes and cameras that use the desc. (A
+				// texture that failed is final until its file changes, #1609.)
 				const mesh_ref mesh = first_mesh();
 				BOOST_REQUIRE(mesh.reg);
 				auto& source = mesh.reg->get<scn::material_desc_component>(mesh.ent);
 				broken = source.mlt_desc.get();
-				broken->samplers_textures.push_back(res::tag::make("textures/__missing_for_the_material_cache_test__.desc"));
+				memory_files->hold(still_loading);
+				broken->samplers_textures.push_back(still_loading);
 				source.dirty = true;
 			},
 			nullptr,
@@ -246,6 +249,7 @@ BOOST_AUTO_TEST_CASE(DrawsOfAnEarlierCameraStayValidWhenALaterVisitCompilesAgain
 			[&] { compilations.push_back(instances().compilations()); check_draws(); },
 		});
 
+	memory_files->release(still_loading);
 	BOOST_REQUIRE(compilations.size() == 4u);
 	BOOST_TEST(incomplete_draws > 0u);
 	// Frame 1 compiled the edited desc (static and skinned instance); frames 2 and 3 retry the incomplete ones only.

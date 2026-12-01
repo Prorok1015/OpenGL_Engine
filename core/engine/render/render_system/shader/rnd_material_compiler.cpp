@@ -261,7 +261,10 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 		out->complete = false;
 	}
 	for (std::size_t idx = 0; idx < mat->samplers_textures.size(); ++idx) {
-		if (mat->samplers_textures[idx].is_valid() && !textures.is_ready(out->runtime.samplers[idx])) {
+		// A failed texture is final until one of its files changes: the manager's generation brings the material back then
+		// (#1609). One still loading is asked for again by the next compile.
+		const texture_id sampler = out->runtime.samplers[idx];
+		if (mat->samplers_textures[idx].is_valid() && !textures.is_ready(sampler) && !textures.has_failed(sampler)) {
 			out->complete = false;
 		}
 	}
