@@ -31,6 +31,16 @@ namespace {
 
 }
 
+namespace {
+
+// The panel's buttons ask for a reason or nothing: a save that failed halfway is a reason there, whatever it did before.
+std::optional<std::string> failure_of(const edt::save_outcome& done)
+{
+	return done.why.empty() ? std::nullopt : std::optional<std::string>(done.why);
+}
+
+}
+
 edt::asset_open_component::asset_open_component(ports from)
 	: m_ports(std::move(from)), m_link_follower(m_ports.context.documents())
 {
@@ -50,9 +60,9 @@ edt::asset_open_component::asset_open_component(ports from)
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
 	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
 	m_data_documents->set_instance_asset_ports({
-		.save_to_asset = [this](document_id link) { return save_instance_to_asset(link); },
+		.save_to_asset = [this](document_id link) { return failure_of(save_instance_to_asset(link)); },
 		.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
-			return save_instance_as_new(link, folder, name, created);
+			return failure_of(save_instance_as_new(link, folder, name, created));
 		},
 		.save_to_asset_blocker = [this](document_id link) { return save_to_asset_blocker(link); },
 		.save_as_new_blocker = [this](document_id link) { return save_as_new_blocker(link); },
