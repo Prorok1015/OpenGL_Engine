@@ -33,17 +33,12 @@ if(SNK_SANITIZE AND NOT SNK_SANITIZE STREQUAL "none")
 		endif()
 		target_compile_options(snk_sanitizers INTERFACE ${_snk_san_flags} -fno-omit-frame-pointer -g)
 		target_link_options(snk_sanitizers INTERFACE ${_snk_san_flags})
-		if(SNK_SANITIZE STREQUAL "address")
-			# Code and data of the instrumented unit_tests outgrew the 2 GB of the small code model (#1600): the
-			# linker drops the functions and data nothing references. GNU ld ran out of the runner's memory on the
-			# sections that makes, so mold links it.
-			find_program(SNK_MOLD_LINKER ld.mold)
-			if(NOT SNK_MOLD_LINKER)
-				message(FATAL_ERROR "SNK_SANITIZE=address links with mold (-fuse-ld=mold), and ld.mold was not found: "
-					"install mold (apt install mold), #1600")
-			endif()
-			target_compile_options(snk_sanitizers INTERFACE -ffunction-sections -fdata-sections)
-			target_link_options(snk_sanitizers INTERFACE -fuse-ld=mold -Wl,--gc-sections)
+		if(SNK_SANITIZE STREQUAL "address" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+			# The data the sanitizers add to unit_tests (a record per UBSan check, a descriptor per ASan global) outgrew
+			# the 2 GB that 32-bit PC-relative references reach (#1600). The medium code model puts every data object
+			# in large sections, which GNU ld places after .bss and code reaches with 64-bit references. mold 2.30
+			# places them before .bss, inside that reach.
+			target_compile_options(snk_sanitizers INTERFACE -mcmodel=medium -mlarge-data-threshold=0)
 		endif()
 	endif()
 	message(STATUS "Sanitizer build: ${SNK_SANITIZE}")
