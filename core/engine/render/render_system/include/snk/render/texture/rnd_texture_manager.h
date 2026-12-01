@@ -92,6 +92,15 @@ namespace rnd
 		bool has_failed(texture_id id) const;
 		// RGBA8 colours of the two placeholders (render/texture_placeholder_loading and _failed in cfg).
 		void set_placeholder_colors(std::array<std::uint8_t, 4> loading, std::array<std::uint8_t, 4> failed);
+
+		// The uploads a frame may make from loaded descs (#1607): at most `count` textures and `bytes` bytes, 0 for no limit
+		// (render/texture_uploads_per_frame, render/texture_upload_mb_per_frame). The first upload of a frame always goes;
+		// one over the limit waits, its slot empty, for a later frame. generate() is not counted. The limit holds only from the
+		// first begin_upload_frame: code that runs no render frames (tools, imports, tests) uploads without one. Once frames
+		// run, require() calls outside them share the last frame's count: past the limit they wait for the next frame.
+		void set_upload_limits(std::uint32_t count, std::uint64_t bytes);
+		// Starts a frame's count (render_system::begin_frame).
+		void begin_upload_frame();
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
 
@@ -128,6 +137,8 @@ namespace rnd
 			std::vector<res::tag> files;
 			std::uint64_t bytes = 0;
 			bool failed = false;
+			// The upload frame this slot was last counted as deferred in.
+			std::uint64_t deferred_frame = 0;
 			// The desc the texture is made from: `tag` itself, or `tag` without its ?max=N (#1611).
 			res::tag source;
 			std::uint32_t max_side = 0;
@@ -165,12 +176,24 @@ namespace rnd
 		std::uint64_t m_generation = 0;
 		std::uint64_t m_bytes = 0;
 		std::uint32_t m_filled = 0;
+		std::uint32_t m_upload_count_limit = 0;
+		std::uint64_t m_upload_byte_limit = 0;
+		// The frames begin_upload_frame numbered; 0 until the first, when no limit holds.
+		std::uint64_t m_upload_frame = 0;
+		std::uint32_t m_uploads_this_frame = 0;
+		std::uint64_t m_upload_bytes_this_frame = 0;
+		std::uint32_t m_deferred_this_frame = 0;
 		std::array<std::uint8_t, 4> m_loading_color{ 128, 128, 128, 255 };
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;
 		mutable driver::texture_owner m_failed_placeholder;
 		// Declared last: destroyed first, cancels the workers that still shrink pictures (#1611).
 		std::unique_ptr<variant_state> m_variants;
+
+	private:
+		// Whether the frame may make another upload of `bytes` (estimated from the pictures before it is made).
+		bool upload_allowed(std::uint64_t bytes) const noexcept;
+		void count_upload(std::uint64_t bytes) noexcept;
 	};
 
 }

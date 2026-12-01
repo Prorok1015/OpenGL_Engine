@@ -9,6 +9,7 @@
 #include "edt_console_panel.h"
 #include "edt_game_view_panel.h"
 #include "edt_git_panel.h"
+#include "edt_game_settings_panel.h"
 #include "edt_input_actions_panel.h"
 #include "edt_input_target.h"
 #include "edt_inspector_panel.h"
@@ -340,6 +341,10 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 	m_input_actions = std::make_shared<input_actions_panel>();
 	m_input_actions->set_actions_getter(m_ports.input_actions);
 	add(out, m_input_actions, dock_slot::bottom_right, false);
+	m_game_settings = std::make_shared<game_settings_panel>();
+	m_game_settings->set_registry_getter(m_ports.game_settings);
+	m_game_settings->set_user_file_probe(m_ports.game_settings_file);
+	add(out, m_game_settings, dock_slot::bottom_right, false);
 	add(out, m_asset_browser, dock_slot::bottom_left, true);
 	after_assets();
 	m_build_settings = std::make_shared<build_settings_panel>(m_ports.project_root, m_ports.default_configuration, m_ports.manual_build_running);

@@ -209,6 +209,33 @@ BOOST_AUTO_TEST_CASE(InlinePixelsMakeAVariantToo)
 	BOOST_TEST(uploads.back() == std::vector<unsigned char>(4, 255));
 }
 
+BOOST_AUTO_TEST_CASE(VariantsShareTheUploadLimitOfTheFrame_TheRestComeLater)
+{
+	std::vector<res::tag> variants;
+	for (int i = 0; i < 3; ++i) {
+		const res::tag image{ "memory://variant/limit" + std::to_string(i) + ".raw" };
+		const res::tag texture{ "memory://variant/limit" + std::to_string(i) + ".desc" };
+		picture(image, 4, 4, 30);
+		description(texture, image);
+		variants.push_back(rnd::texture_variant_tag(texture, 2));
+	}
+	textures.set_upload_limits(1, 0);
+	const auto frame = [&] {
+		textures.begin_upload_frame();
+		std::size_t ready = 0;
+		for (int ask = 0; ask < 10; ++ask) {
+			for (const auto& tag : variants) textures.require(tag);
+			test_util::pump(tasks);
+		}
+		for (const auto& tag : variants) ready += textures.is_ready(textures.id_of(tag)) ? 1u : 0u;
+		return ready;
+	};
+	BOOST_TEST(frame() == 1u);
+	BOOST_TEST(textures.stats().deferred_this_frame == 2u);
+	BOOST_TEST(frame() == 2u);
+	BOOST_TEST(frame() == 3u);
+}
+
 BOOST_AUTO_TEST_CASE(ACubemapHasNoVariants)
 {
 	json::object faces;

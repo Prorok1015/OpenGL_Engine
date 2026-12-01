@@ -100,6 +100,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	context.textures = m_textures.get();
 	context.variants = &m_shaders->variants();
 	context.material_compiler = m_material_compiler.get();
+	m_textures->begin_upload_frame();
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 }
