@@ -38,8 +38,8 @@ namespace scn
 	// In a world's ctx from its creation (context_set): the render system's material_params_state, which
 	// set_material_compiler changes. An object's own parameters are drawn only over phong_params in v1, so a "material"
 	// track of a world whose materials a module's compiler makes is a bind error, and a change of the compiler binds the
-	// timelines again. Per compiler, not per shader: a module compiler that keeps the engine's shaders is refused too
-	// (a per-shader check comes with #1461). A world without it has the engine's compiler.
+	// timelines again. Per compiler (its params_kind, #1542), not per shader: a module's own compiler that keeps the engine's
+	// shaders is refused too unless it says phong (a per-shader check comes with #1556). A world without it has the engine's compiler.
 	struct material_params_layout
 	{
 		const rnd::material_params_state* state = nullptr;

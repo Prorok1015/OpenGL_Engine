@@ -153,6 +153,22 @@ rnd::material_shader_state rnd::read_material_shader(const material_desc& mat)
 	return state;
 }
 
+namespace rnd
+{
+	// Not exported: a module makes it through make_default_material_compiler (#1542).
+	class default_material_compiler final : public material_compiler_interface
+	{
+	public:
+		shader_config compile(const material_desc& mat, const material_compile_context& ctx) override;
+		material_params_kind params_kind() const override { return material_params_kind::phong; }
+	};
+}
+
+std::shared_ptr<rnd::material_compiler_interface> rnd::make_default_material_compiler()
+{
+	return std::make_shared<default_material_compiler>();
+}
+
 rnd::shader_config rnd::default_material_compiler::compile(const material_desc& mat, const material_compile_context& ctx)
 {
 	ASSERT_MSG(ctx.textures, "material_compile_context.textures must be set");

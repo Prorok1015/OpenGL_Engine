@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -98,6 +99,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	context.textures = m_textures.get();
 	context.variants = &m_shaders->variants();
 	context.material_compiler = m_material_compiler.get();
+	refresh_material_params();
 	m_textures->begin_upload_frame();
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
@@ -394,15 +396,33 @@ rnd::skinning_manager* rnd::render_system::get_skinning_manager() const
 	return m_skinning_manager;
 }
 
-void rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
+std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::material_compiler() const
 {
-	m_material_compiler = std::move(mc);
-	m_material_params.phong = !m_material_compiler || dynamic_cast<const default_material_compiler*>(m_material_compiler.get()) != nullptr;
+	return m_material_compiler;
+}
+
+std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
+{
+	std::shared_ptr<material_compiler_interface> previous = std::exchange(m_material_compiler, std::move(mc));
+	// Not asked here: a wrapper set with `inner = set_material_compiler(wrapper)` has no inner one yet (#1542).
+	m_params_kind_pending = true;
+	m_instances->invalidate_compiled();
+	return previous;
+}
+
+void rnd::render_system::refresh_material_params() const
+{
+	if (!m_params_kind_pending) {
+		return;
+	}
+	m_params_kind_pending = false;
+	m_material_params.phong = !m_material_compiler || m_material_compiler->params_kind() == material_params_kind::phong;
 	++m_material_params.generation;
 }
 
 const rnd::material_params_state& rnd::render_system::material_params() const
 {
+	refresh_material_params();
 	return m_material_params;
 }
 

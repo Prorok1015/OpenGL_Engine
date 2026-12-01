@@ -24,6 +24,7 @@
 #include <entt/entt.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>

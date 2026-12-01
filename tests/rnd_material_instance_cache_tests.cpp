@@ -99,6 +99,51 @@ struct error_count
 
 BOOST_FIXTURE_TEST_SUITE(RndMaterialInstanceCacheTests, instance_cache_fixture)
 
+// #1542: a wrapper set over the compiler reaches the instances compiled before it, and they lose its variants once it
+// goes, whether the frame names another compiler or the same one was set again.
+BOOST_AUTO_TEST_CASE(AnotherCompiler_CompilesEveryInstanceAgain)
+{
+	struct define_wrapper : rnd::material_compiler_interface
+	{
+		rnd::material_compiler_interface* inner = nullptr;
+		rnd::shader_config compile(const rnd::material_desc& mat, const rnd::material_compile_context& ctx) override
+		{
+			rnd::shader_config config = inner->compile(mat, ctx);
+			config.cdata.defines.push_back("WRAPPED_1542");
+			return config;
+		}
+	};
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	const auto desc = make_desc();
+	define_wrapper wrapper;
+	wrapper.inner = compiler();
+
+	next_frame(cache);
+	const auto id = cache.acquire(desc, false, false);
+	BOOST_TEST(!has_define(variants.resolve(cache.get(id).base), "WRAPPED_1542"));
+
+	cache.begin_frame(&wrapper);
+	BOOST_CHECK(cache.acquire(desc, false, false) == id);
+	BOOST_TEST(cache.compilations() == 2u);
+	BOOST_TEST(has_define(variants.resolve(cache.get(id).base), "WRAPPED_1542"));
+
+	cache.begin_frame(&wrapper);
+	cache.acquire(desc, false, false);
+	BOOST_TEST(cache.compilations() == 2u);
+
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_TEST(cache.compilations() == 3u);
+	BOOST_TEST(!has_define(variants.resolve(cache.get(id).base), "WRAPPED_1542"));
+
+	// The same compiler set again (render_system::set_material_compiler) compiles again too.
+	cache.invalidate_compiled();
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_TEST(cache.compilations() == 4u);
+}
+
 BOOST_AUTO_TEST_CASE(AnInstanceIsCompiledOnceAndReusedByEveryAskAndEveryFrame)
 {
 	rnd::shader_config_cache variants;
