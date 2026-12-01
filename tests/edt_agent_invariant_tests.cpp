@@ -16,6 +16,7 @@
 #include <snk/application/app_frame_commands.h>
 #include <snk/application/app_frame_control.h>
 #include <snk/command/cmd_json_schema.h>
+#include <snk/model_codec/res_reference.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
@@ -52,6 +53,10 @@
 #include "edt_shader_source_documents.h"
 #include "edt_document_tabs.h"
 #include "edt_asset_filter.h"
+#include "edt_asset_open_component.h"
+#include "edt_data_document.h"
+#include "edt_data_document_host.h"
+#include "edt_instance_material.h"
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/editor/edt_dialog_service.h>
@@ -2752,6 +2757,66 @@ BOOST_FIXTURE_TEST_CASE(AnAgentOpensATextureDescOfTheProject_AsADataDocument, mu
 	BOOST_REQUIRE(texture);
 	BOOST_TEST(document_in(answer) == texture->id());
 	BOOST_TEST(documents().active()->id() == active_before);
+}
+
+// #1404: Save to asset and Save as new... of a material window opened from an instance, through the editor's own
+// asset_open_component (the calls the toolbar's buttons run).
+struct instance_material_editor_fixture : desc_problems_fixture
+{
+	instance_material_editor_fixture()
+	{
+		store(res::tag::make("mats/base.mat.desc"), R"json({"__type":"material_desc"})json");
+		store(res::tag::make("prefabs/model.prefab.desc"), R"json({"__type":"prefab_desc","__version":5,"children":[
+			{"__id":"00000000000000e1","name":"mesh","components":{"mesh":{"__type":"mesh_node_desc",
+				"vx_end":3,"ind_end":3,"material":"res://mats/base.mat.desc"}}}]})json");
+		open_level(R"json({"__type":"level_desc","__version":2,"name":"desc_problems","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+				{"__id":"00000000000000d1","name":"inst","components":{"p":{"__type":"prefab_desc",
+					"__parent":"res://prefabs/model.prefab.desc"}}}]}]})json");
+		std::string why;
+		const std::optional<edt::document_id> opened =
+			editor().asset_open().open_instance_material({ "w0", { 0xd1 }, { 0xe1 }, "mesh" }, true, why);
+		BOOST_REQUIRE_MESSAGE(opened, why);
+		link = *opened;
+	}
+
+	edt::scene_document& level() { return static_cast<edt::scene_document&>(editor().context()->documents().scene()); }
+
+	edt::document_id link = 0;
+};
+
+BOOST_FIXTURE_TEST_CASE(InPlay_SaveToAssetAndSaveAsNew_OfAnInstanceMaterial_SayPlay, instance_material_editor_fixture)
+{
+	edt::asset_open_component& assets = editor().asset_open();
+	BOOST_REQUIRE((editor().context()->documents().link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(!assets.save_as_new_blocker(link).has_value());
+
+	level().set_edits_locked(true);
+	const std::optional<std::string> to_asset = assets.save_to_asset_blocker(link);
+	const std::optional<std::string> as_new = assets.save_as_new_blocker(link);
+	level().set_edits_locked(false);
+
+	BOOST_REQUIRE(to_asset.has_value());
+	BOOST_TEST(to_asset->find("Play") != std::string::npos, *to_asset);
+	BOOST_REQUIRE(as_new.has_value());
+	BOOST_TEST(as_new->find("Play") != std::string::npos, *as_new);
+}
+
+BOOST_FIXTURE_TEST_CASE(SaveAsNew_OfAnInstanceMaterial_MakesTheFileInItsFolder, instance_material_editor_fixture)
+{
+	edt::asset_open_component& assets = editor().asset_open();
+	res::tag created;
+	const std::optional<std::string> refused = assets.save_instance_as_new(link, "a", "b", created);
+
+	BOOST_REQUIRE_MESSAGE(!refused, refused.value_or(""));
+	BOOST_TEST(created.view() == std::string_view{ "res://a/b.mat.desc" });
+	assets.data_documents().open(created, true);
+	auto* file = dynamic_cast<edt::data_document*>(editor().context()->documents().find_by_source(created));
+	BOOST_REQUIRE(file != nullptr);
+	BOOST_REQUIRE(file->own().contains("__parent"));
+	const auto parent = res::reference_from_json(file->own().at("__parent"));
+	BOOST_REQUIRE(parent.has_value());
+	BOOST_TEST(parent->path.view() == std::string_view{ "res://mats/base.mat.desc" });
 }
 
 BOOST_AUTO_TEST_SUITE_END()
