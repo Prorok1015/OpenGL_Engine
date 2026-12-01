@@ -7,9 +7,28 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include "edt_save_all.h"
+#include <snk/model_codec/res_asset_id.h>
+#include <snk/model_codec/res_reference.h>
+#include <snk/resource/res_asset_index.h>
 #include <iterator>
 
 namespace {
+
+// The guid of one texture, as the project's asset index gives it.
+struct one_asset_index final : res::asset_index
+{
+	res::asset_id id;
+	res::tag path;
+
+	std::optional<res::asset_id> id_of(const res::tag& tag) const override
+	{
+		return tag == path ? std::optional{ id } : std::nullopt;
+	}
+	std::optional<res::tag> path_of(const res::asset_id& of) const override
+	{
+		return of == id ? std::optional{ path } : std::nullopt;
+	}
+};
 
 std::string read_file(const std::filesystem::path& path)
 {
@@ -850,6 +869,71 @@ BOOST_AUTO_TEST_CASE(Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTh
 	const std::vector<scn::world_desc> read_back{ *world };
 
 	BOOST_TEST(json::serialize(written_level(read_back)) == on_disk);
+	entt::registry again;
+	const entt::entity root = again.create();
+	scn::spawn_world(*assembler, again, root, read_back[0], "w0", res::tag{});
+	pump();
+	const entt::entity mesh = scn::node_index::get(again).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID });
+	BOOST_REQUIRE(again.valid(mesh));
+	BOOST_TEST(again.get<scn::material_desc_component>(mesh).mlt_desc.get_tag().view() == live_material.view());
+	again.clear();
+}
+
+// #1403 (EPIC-82 8.1): a reference of an instance material is saved as {guid, path}. The window's save writes the
+// record as the level's save writes it (asset_reference_normalizer), so the level read back gives the same bytes and
+// the same material. Without the normalizer the record would keep the path string, and the memory tag, made from the
+// value's bytes, would change when the level is read back.
+BOOST_AUTO_TEST_CASE(Acceptance_AReferenceOfAnInstanceMaterial_IsSavedAsGuidAndPath_AndReadsBackTheSame)
+{
+	const std::string texture = "res://instance_material_tests/t.png";
+	const std::optional<res::asset_id> guid = res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f");
+	BOOST_REQUIRE(guid.has_value());
+	std::ofstream(base_folder() / "t.png", std::ios::binary) << "x";
+	auto index = std::make_shared<one_asset_index>();
+	index->id = *guid;
+	index->path = res::tag{ texture };
+	rs->set_asset_index(index);
+	struct index_reset
+	{
+		res::resource_system& resources;
+		~index_reset() { resources.set_asset_index(nullptr); }
+	} reset{ *rs };
+
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(document->edit([&texture](json::value& shown) {
+		shown.as_object()["samplers"] = json::array{ json::value(texture) };
+		return true;
+	}));
+	const edt::save_result saved_window = document->save();
+	BOOST_REQUIRE_MESSAGE(saved_window.saved, saved_window.error);
+
+	BOOST_REQUIRE(records() == 1u);
+	const json::value& in_record = instance().overrides[0].value.as_object().at("samplers").as_array().at(0);
+	BOOST_REQUIRE_MESSAGE(in_record.is_object(), "the record holds " + json::serialize(in_record));
+	const std::optional<res::reference> recorded = res::reference_from_json(in_record);
+	BOOST_REQUIRE(recorded.has_value());
+	BOOST_TEST(recorded->path.view() == std::string_view{ texture });
+	BOOST_TEST((recorded->guid == *guid));
+	pump();
+	const res::tag live_material = deep.get<scn::material_desc_component>(live_mesh()).mlt_desc.get_tag();
+	BOOST_TEST(live_material.view().starts_with("memory://"));
+
+	const std::string saved = json::serialize(written_level(scene.world_descs));
+	std::ofstream(base_folder() / "saved_reference.level.desc", std::ios::binary) << saved;
+	const std::string on_disk = read_file(base_folder() / "saved_reference.level.desc");
+	BOOST_REQUIRE(on_disk == saved);
+	const json::value written = written_record().as_object().at("samplers").as_array().at(0);
+	BOOST_REQUIRE_MESSAGE(written.is_object(), "the file holds " + json::serialize(written));
+	BOOST_TEST(json::serialize(written) == json::serialize(in_record));
+
+	const auto level = load<scn::level_desc>(res::tag{ "res://instance_material_tests/saved_reference.level.desc" });
+	BOOST_REQUIRE(level);
+	BOOST_REQUIRE(level->get_worlds().size() == 1u);
+	const auto world = level->get_worlds()[0].get_sync();
+	BOOST_REQUIRE(world);
+	const std::vector<scn::world_desc> read_back{ *world };
+	BOOST_TEST(json::serialize(written_level(read_back)) == on_disk);
+
 	entt::registry again;
 	const entt::entity root = again.create();
 	scn::spawn_world(*assembler, again, root, read_back[0], "w0", res::tag{});
