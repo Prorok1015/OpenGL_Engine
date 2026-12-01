@@ -105,6 +105,8 @@ namespace edt
 		// The rows of the unsaved list, one place (the popup of the menu bar item): a row focuses its document.
 		void draw_unsaved_list(const std::vector<unsaved_group>& groups);
 		void focus_unsaved(document_id id);
+		// The node of an instance link in the texts of its tab and its Unsaved row (#1580).
+		link_namer node_namer();
 		// What bringing a data document's window or the prefab window to the front takes: shared by the Unsaved list and the tabs.
 		document_focus_ports focus_ports();
 		std::optional<std::string> migration_blocker() const;

@@ -49,6 +49,7 @@ edt::asset_open_component::asset_open_component(ports from)
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
 	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
+	m_data_documents->set_link_namer([this](document_id link) { return node_name_of(link); });
 	m_data_documents->set_instance_asset_ports({
 		.save_to_asset = [this](document_id link) { return save_instance_to_asset(link); },
 		.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
@@ -292,6 +293,17 @@ std::optional<edt::instance_material_owner> edt::asset_open_component::owner_of(
 		return prefab_owner(m_ports.context.documents(), parent);
 	}
 	return std::nullopt;
+}
+
+std::optional<std::string> edt::asset_open_component::node_name_of(document_id link) const
+{
+	document_manager& documents = m_ports.context.documents();
+	if (!documents.has_link(link) || documents.link_kind_of(link) != link_kind::instance) return std::nullopt;
+	const std::optional<instance_material_site> site = parse_instance_material_anchor(documents.link_anchor(link));
+	const std::optional<instance_material_owner> owner = site ? owner_of(link) : std::nullopt;
+	const scn::prefab_desc::prefab_node* node = owner && owner->node ? owner->node(*site) : nullptr;
+	if (!node || node->name.empty()) return std::nullopt;
+	return node->name;
 }
 
 edt::data_document* edt::asset_open_component::instance_window(document_id link) const

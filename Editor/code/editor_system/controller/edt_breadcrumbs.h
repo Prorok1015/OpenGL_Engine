@@ -2,6 +2,8 @@
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_document_manager.h>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,15 +25,21 @@ namespace edt
 
 	inline constexpr const char* k_asset_origin_label = "Asset";
 
+	// The name of the node an instance link edits (`Card#3`), nullopt when it is not known (#1580): given by whoever knows where the
+	// link's anchor leads (asset_open_component::node_name_of). Unset: the anchor tells links apart.
+	using link_namer = std::function<std::optional<std::string>(document_id link)>;
+
 	// The crumbs of the chain `link` ends. Two open links with one title under one parent say their anchor (`Card (node:3)`).
-	std::vector<breadcrumb> breadcrumbs_of(document_manager& documents, document_id link);
+	std::vector<breadcrumb> breadcrumbs_of(document_manager& documents, document_id link, const link_namer& namer = {});
 
 	// What a window title, a tab and a row of the Unsaved list call document `id` (#1580): its title, and for a link where it was
-	// opened from: `Face - Level` for an instance (with its anchor when another link of that parent has the title too, as its
-	// crumb), `Face - orphan (parent closed)` for an orphan. A document that is no link, or an asset link, is its title.
-	std::string link_title(document_manager& documents, document_id id);
+	// opened from: `Face - Card#3` for an instance whose node the namer names (its anchor too when another link of that parent has
+	// the title and the node), else `Face - Level` (its anchor when another link of that parent has the title, as its crumb);
+	// `Face - orphan (parent closed)` for an orphan. A document that is no link, or an asset link, is its title.
+	std::string link_title(document_manager& documents, document_id id, const link_namer& namer = {});
 	// Moves whenever link_title of `id` may read otherwise: the links (kind, parent, orphan reason), its title, the parent's
-	// title, and the titles of the other links of that parent (a sibling that takes its title adds the anchor). No string is made.
+	// title and generation (a node renamed), and the titles of the other links of that parent (a sibling that takes its title adds
+	// the anchor). No string is made.
 	std::uint64_t link_title_revision(document_manager& documents, document_id id);
 
 	// Where a dragged crumb was let go.

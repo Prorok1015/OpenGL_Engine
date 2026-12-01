@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_breadcrumbs.h"
 #include <snk/editor/edt_document.h>
 #include <boost/json/value.hpp>
 #include <cstddef>
@@ -29,7 +30,8 @@ namespace edt
 	};
 
 	// The documents with unsaved changes: the scene, then the prefab, then the data documents in the order they were opened.
-	std::vector<unsaved_item> list_unsaved(document_manager& documents);
+	// `namer`: the node of an instance link in its title (#1580).
+	std::vector<unsaved_item> list_unsaved(document_manager& documents, const link_namer& namer = {});
 	// How many there are, without building the list (the menu bar asks at every frame).
 	std::size_t count_unsaved(document_manager& documents);
 

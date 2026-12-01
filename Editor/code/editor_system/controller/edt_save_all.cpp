@@ -122,11 +122,11 @@ namespace {
 	}
 }
 
-std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents)
+std::vector<edt::unsaved_item> edt::list_unsaved(document_manager& documents, const link_namer& namer)
 {
 	std::vector<unsaved_item> out;
-	documents.for_each([&out, &documents](document& open) {
-		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id()) });
+	documents.for_each([&out, &documents, &namer](document& open) {
+		if (open.is_dirty()) out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id(), namer) });
 	});
 	return out;
 }

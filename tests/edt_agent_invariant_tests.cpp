@@ -2827,5 +2827,33 @@ BOOST_FIXTURE_TEST_CASE(SaveAsNew_OfAnInstanceMaterial_MakesTheFileInItsFolder, 
 	BOOST_TEST(parent->path.view() == std::string_view{ "res://mats/base.mat.desc" });
 }
 
+// #1580: the window title, tab and Unsaved row of an instance link name its node, not the hex anchor, and follow a rename.
+BOOST_FIXTURE_TEST_CASE(TheTitleOfAnInstanceMaterialLink_NamesItsNode_AndFollowsARename, instance_material_editor_fixture)
+{
+	edt::asset_open_component& assets = editor().asset_open();
+	edt::document_manager& documents = editor().context()->documents();
+	const edt::link_namer namer = [&assets](edt::document_id id) { return assets.node_name_of(id); };
+	BOOST_TEST(assets.node_name_of(link).value_or("") == "inst");
+	BOOST_TEST(!assets.node_name_of(documents.scene().id()).has_value());
+
+	const std::string title = documents.find(link)->title();
+	BOOST_TEST(edt::link_title(documents, link, namer) == title + " - inst");
+	bool tab_found = false;
+	for (const edt::document_tab& tab : edt::tabs_of(documents, namer)) {
+		if (tab.id != link) continue;
+		tab_found = true;
+		BOOST_TEST(tab.title == title + " - inst");
+	}
+	BOOST_TEST(tab_found);
+	const std::uint64_t before = edt::link_title_revision(documents, link);
+
+	level().world_descs[0].get_root().children[0].name = "card_3";
+	level().commit("Rename node");
+
+	BOOST_TEST(assets.node_name_of(link).value_or("") == "card_3");
+	BOOST_TEST(edt::link_title(documents, link, namer) == title + " - card_3");
+	BOOST_TEST(edt::link_title_revision(documents, link) != before);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 

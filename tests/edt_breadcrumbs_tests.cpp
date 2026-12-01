@@ -154,6 +154,38 @@ BOOST_AUTO_TEST_CASE(TheTitleRevision_MovesWithTheParentsTitleAndWhenTheLinkBeco
 	BOOST_TEST(edt::link_title_revision(documents, face) != renamed);
 }
 
+// #1580 PR 2: a namer gives the node an instance link edits; the title names it instead of the parent, and the crumbs tell two
+// links of one title apart by it. The anchor is left for two links of one title on one node.
+BOOST_AUTO_TEST_CASE(WithANamer_TheTitleNamesTheNode_AndTheAnchorIsKeptForTwoLinksOfOneNode)
+{
+	const edt::document_id face = link("Face", level(), "world:w0/node:c5/e1/mesh/material");
+	const edt::document_id back = link("Face", level(), "world:w0/node:c6/e1/mesh/material");
+	const edt::document_id twin = link("Face", level(), "world:w0/node:c6/e2/mesh/material");
+	const edt::document_id gone = link("Face", level(), "world:w0/node:c7/e1/mesh/material");
+	const edt::link_namer namer = [&](edt::document_id id) -> std::optional<std::string> {
+		if (id == face) return "Card#3";
+		if (id == back || id == twin) return "Card#4";
+		return std::nullopt;
+	};
+
+	BOOST_TEST(edt::link_title(documents, face, namer) == "Face - Card#3");
+	BOOST_TEST(edt::link_title(documents, back, namer) == "Face (world:w0/node:c6/e1/mesh/material) - Card#4");
+	BOOST_TEST(edt::link_title(documents, twin, namer) == "Face (world:w0/node:c6/e2/mesh/material) - Card#4");
+	BOOST_TEST(edt::link_title(documents, gone, namer)
+		== "Face (world:w0/node:c7/e1/mesh/material) - " + documents.scene().title());
+
+	BOOST_TEST(edt::breadcrumbs_of(documents, face, namer).back().label == "Face (Card#3)");
+	BOOST_TEST(edt::breadcrumbs_of(documents, back, namer).back().label == "Face (world:w0/node:c6/e1/mesh/material)");
+	BOOST_TEST(edt::breadcrumbs_of(documents, face).back().label == "Face (world:w0/node:c5/e1/mesh/material)");
+}
+
+BOOST_AUTO_TEST_CASE(AnEmptyName_IsNoName)
+{
+	const edt::document_id face = link("Face", level(), "node:3");
+	const edt::link_namer namer = [](edt::document_id) -> std::optional<std::string> { return std::string{}; };
+	BOOST_TEST(edt::link_title(documents, face, namer) == "Face - " + documents.scene().title());
+}
+
 BOOST_AUTO_TEST_CASE(LettingGoOnEmptySpace_MakesANewHost)
 {
 	const edt::document_id card3 = link("Card#3", level(), "node:3");
