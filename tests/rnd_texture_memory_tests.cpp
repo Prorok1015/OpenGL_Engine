@@ -42,7 +42,9 @@ BOOST_AUTO_TEST_SUITE(RndTextureBytesTests)
 BOOST_AUTO_TEST_CASE(A2dTexture_IsItsPixelsTimesTheBytesOfItsFormat)
 {
 	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 4, texture_header::TYPE::RGBA8)) == 64u);
-	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 2, texture_header::TYPE::RGB8)) == 24u);
+	// RGB8 as the driver stores it, in four bytes.
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 2, texture_header::TYPE::RGB8)) == 32u);
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 1, 1, texture_header::TYPE::RGBA12)) == 8u);
 	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 4, texture_header::TYPE::RGBA16F)) == 128u);
 	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 3, 3, texture_header::TYPE::D16)) == 18u);
 }
@@ -53,6 +55,24 @@ BOOST_AUTO_TEST_CASE(Mips_AddEveryLevelDownToOnePixel)
 	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 4, texture_header::TYPE::RGBA8, 3)) == 84u);
 	// 4x1 + 2x1 + 1x1: a side stops at one pixel
 	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 1, texture_header::TYPE::R8, 3)) == 7u);
+	// More levels than the chain has count as the full chain.
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 4, texture_header::TYPE::RGBA8, 40)) == 84u);
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::RENDERBUFFER, 4, 4, texture_header::TYPE::D32, 3)) == 64u);
+}
+
+BOOST_AUTO_TEST_CASE(DepthCountsOnlyForA3dTexture_LayersOnlyForAnArray)
+{
+	auto flat = header_of(TEXTURE_TYPE::TEXTURE_2D, 2, 2, texture_header::TYPE::RGBA8);
+	flat.data.extent.depth = 4;
+	flat.data.extent.layers = 3;
+	BOOST_TEST(rnd::texture_bytes(flat) == 16u);
+	auto volume = header_of(TEXTURE_TYPE::TEXTURE_3D, 2, 2, texture_header::TYPE::RGBA8, 2);
+	volume.data.extent.depth = 4;
+	// 2x2x4 + 1x1x2
+	BOOST_TEST(rnd::texture_bytes(volume) == 72u);
+	auto array = header_of(TEXTURE_TYPE::TEXTURE_2D_ARRAY, 2, 2, texture_header::TYPE::RGBA8);
+	array.data.extent.layers = 3;
+	BOOST_TEST(rnd::texture_bytes(array) == 48u);
 }
 
 BOOST_AUTO_TEST_CASE(ACubeMap_HasSixFaces)
@@ -97,6 +117,34 @@ BOOST_AUTO_TEST_CASE(TheManager_SumsItsFilledSlots_AndForgetsARemovedOne)
 	const auto smaller = header_of(TEXTURE_TYPE::TEXTURE_2D, 8, 8, texture_header::TYPE::RGBA8);
 	textures.generate(flat_tag, smaller);
 	BOOST_TEST(textures.stats().bytes == before.bytes + rnd::texture_bytes(cube) + rnd::texture_bytes(smaller));
+}
+
+BOOST_AUTO_TEST_CASE(TheSum_IsTheSumOfEveryFilledSlot_AfterAnyMixOfChanges)
+{
+	const auto check = [this] {
+		const rnd::texture_stats stats = textures.stats();
+		std::uint64_t sum = 0;
+		const auto all = textures.largest(stats.slots);
+		for (const auto& entry : all) {
+			sum += entry.bytes;
+		}
+		BOOST_TEST(sum == stats.bytes);
+		BOOST_TEST(all.size() == stats.filled);
+	};
+	check();
+	const res::tag memory{ "memory://memory_tests/kept" };
+	const res::tag file{ "res://memory_tests/dropped_by_clear_cache" };
+	textures.generate(memory, header_of(TEXTURE_TYPE::TEXTURE_2D, 16, 16, texture_header::TYPE::RGBA8, 5));
+	textures.generate(file, header_of(TEXTURE_TYPE::TEXTURE_CUBE_MAP, 8, 8, texture_header::TYPE::RGBA16F));
+	check();
+	textures.clear_cache();
+	BOOST_TEST(!textures.is_ready(textures.id_of(file)));
+	BOOST_TEST(textures.is_ready(textures.id_of(memory)));
+	check();
+	textures.remove(memory);
+	check();
+	textures.generate(file, header_of(TEXTURE_TYPE::TEXTURE_2D, 4, 4, texture_header::TYPE::R8));
+	check();
 }
 
 BOOST_AUTO_TEST_CASE(TheCommand_AnswersTheSumAndTheLargest)

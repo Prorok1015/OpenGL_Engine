@@ -8,6 +8,7 @@
 #include <snk/common/engine_assert.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -108,15 +109,18 @@ const rnd::texture_manager::slot* rnd::texture_manager::find_slot(texture_id id)
 void rnd::texture_manager::fill(slot& s, driver::texture_owner texture)
 {
 	m_bytes -= s.bytes;
+	m_filled -= s.owner ? 1u : 0u;
 	s.owner = std::move(texture);
 	s.bytes = s.owner ? texture_bytes(drv->info(s.owner.handle())) : 0;
 	m_bytes += s.bytes;
+	m_filled += s.owner ? 1u : 0u;
 	++s.generation;
 }
 
 void rnd::texture_manager::empty(slot& s)
 {
 	m_bytes -= s.bytes;
+	m_filled -= s.owner ? 1u : 0u;
 	s.bytes = 0;
 	s.owner.reset();
 	++s.generation;
@@ -124,17 +128,19 @@ void rnd::texture_manager::empty(slot& s)
 
 rnd::texture_stats rnd::texture_manager::stats() const
 {
+	ASSERT_MSG(on_owner_thread(), "texture_manager::stats: main thread only");
 	texture_stats result;
 	result.bytes = m_bytes;
 	result.slots = static_cast<std::uint32_t>(m_slots.size());
-	result.filled = static_cast<std::uint32_t>(std::ranges::count_if(m_slots, [](const slot& s) { return static_cast<bool>(s.owner); }));
+	result.filled = m_filled;
 	return result;
 }
 
 std::vector<rnd::texture_memory_entry> rnd::texture_manager::largest(std::size_t count) const
 {
+	ASSERT_MSG(on_owner_thread(), "texture_manager::largest: main thread only");
 	std::vector<texture_memory_entry> entries;
-	entries.reserve(m_slots.size());
+	entries.reserve(m_filled);
 	for (const slot& s : m_slots) {
 		if (s.owner) {
 			const auto& extent = drv->info(s.owner.handle()).data.extent;
@@ -156,9 +162,8 @@ namespace
 		switch (format) {
 		case type::R8: case type::S1: case type::S4: case type::S8: return 1;
 		case type::D16: return 2;
-		case type::RGB8: return 3;
-		case type::RGBA12: return 6;
-		case type::RGBA16: case type::RGBA16F: case type::D32F_S8: return 8;
+		// Stored as the driver keeps them: RGB8 padded to four bytes, RGBA12 in 16-bit channels.
+		case type::RGBA12: case type::RGBA16: case type::RGBA16F: case type::D32F_S8: return 8;
 		case type::RGBA32F: return 16;
 		default: return 4;
 		}
@@ -171,15 +176,20 @@ std::uint64_t rnd::texture_bytes(const driver::texture_header& header)
 	const auto& extent = header.data.extent;
 	const bool volume = header.type == TEXTURE_TYPE::TEXTURE_3D;
 	const bool cube = header.type == TEXTURE_TYPE::TEXTURE_CUBE_MAP || header.type == TEXTURE_TYPE::TEXTURE_CUBE_ARRAY;
-	const std::uint32_t levels = std::max(header.data.mip_levels, 1u);
+	const bool array = header.type == TEXTURE_TYPE::TEXTURE_1D_ARRAY || header.type == TEXTURE_TYPE::TEXTURE_2D_ARRAY
+		|| header.type == TEXTURE_TYPE::TEXTURE_CUBE_ARRAY;
+	const std::uint32_t width = std::max(extent.width, 1u);
+	const std::uint32_t height = std::max(extent.height, 1u);
+	const std::uint32_t depth = volume ? std::max(extent.depth, 1u) : 1u;
+	// A header may ask for more levels than the chain has (a shift by 32 or more would be undefined).
+	const std::uint32_t full_chain = static_cast<std::uint32_t>(std::bit_width(std::max({ width, height, depth })));
+	const std::uint32_t levels = header.type == TEXTURE_TYPE::RENDERBUFFER ? 1u : std::clamp(header.data.mip_levels, 1u, full_chain);
 	std::uint64_t texels = 0;
 	for (std::uint32_t level = 0; level < levels; ++level) {
-		const std::uint64_t width = std::max(extent.width >> level, 1u);
-		const std::uint64_t height = std::max(extent.height >> level, 1u);
-		const std::uint64_t depth = volume ? std::max(extent.depth >> level, 1u) : std::max(extent.depth, 1u);
-		texels += width * height * depth;
+		texels += std::uint64_t{ std::max(width >> level, 1u) } * std::max(height >> level, 1u) * std::max(depth >> level, 1u);
 	}
-	return texels * bytes_per_pixel(header.data.format) * std::max(extent.layers, 1u) * (cube ? 6u : 1u);
+	const std::uint64_t layers = array ? std::max(extent.layers, 1u) : 1u;
+	return texels * bytes_per_pixel(header.data.format) * layers * (cube ? 6u : 1u);
 }
 
 rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
