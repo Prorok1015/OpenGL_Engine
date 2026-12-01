@@ -2,6 +2,7 @@
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
 #include <snk/render/rnd_capture_service.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/window/wnd_window_system.h>
 #include <snk/driver_gl/rnd_gl_swapchain.h>
