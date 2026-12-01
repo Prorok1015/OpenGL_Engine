@@ -816,7 +816,7 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev mold
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
