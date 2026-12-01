@@ -1,6 +1,7 @@
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/rnd_bindings.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/resource/res_diagnostics.h>
 
@@ -223,16 +224,7 @@ namespace
 	// The value of a float as the file shows it: the double of its shortest text, so 0.01f is written 0.01.
 	json::value float_value(float value)
 	{
-		if (!std::isfinite(value)) {
-			return json::value(static_cast<double>(value));
-		}
-		char text[64];
-		const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
-		if (written.ec != std::errc{}) {
-			return json::value(static_cast<double>(value));
-		}
-		*written.ptr = '\0';
-		return json::value(std::strtod(text, nullptr));
+		return json::value(desc::float_json_number(value));
 	}
 
 	// A number that is a finite float: 1e39 is none, it would be infinite in the block.

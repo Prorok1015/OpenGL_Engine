@@ -11,6 +11,7 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
@@ -48,10 +49,10 @@ namespace {
 			return json::value(std::string_view{ interp.name });
 		}
 		if (interp.kind == interp_kind::bezier) {
-			// As every f32 of a desc is written (value_to_json): the double of the float.
+			// As every f32 of a desc is written (value_to_json): the double of the float's shortest text.
 			json::array points;
 			points.reserve(4);
-			for (const float point : interp.bezier) points.push_back(static_cast<double>(point));
+			for (const float point : interp.bezier) points.push_back(desc::float_json_number(point));
 			json::object entry;
 			entry.emplace("bezier", std::move(points));
 			return json::value(std::move(entry));

@@ -1,5 +1,6 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/resource/res_diagnostics.h>
@@ -264,7 +265,7 @@ namespace desc
 			json::array components;
 			components.reserve(count);
 			for (std::size_t i = 0; i < count; ++i) {
-				components.push_back(json::value(static_cast<double>(load<float>(address + i * sizeof(float)))));
+				components.push_back(json::value(float_json_number(load<float>(address + i * sizeof(float)))));
 			}
 			return json::value(std::move(components));
 		}
@@ -283,7 +284,7 @@ namespace desc
 				break;
 			}
 			case field_kind::u64: out = json::value(load<std::uint64_t>(address)); break;
-			case field_kind::f32: out = json::value(static_cast<double>(load<float>(address))); break;
+			case field_kind::f32: out = json::value(float_json_number(load<float>(address))); break;
 			case field_kind::f64: out = json::value(load<double>(address)); break;
 			case field_kind::vec2:
 			case field_kind::vec3:

@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/common/common.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema.h>
@@ -136,21 +137,23 @@ namespace desc
 				return json::value(static_cast<std::int64_t>(value));
 			} else if constexpr (kind == field_kind::u32 || kind == field_kind::u64) {
 				return json::value(static_cast<std::uint64_t>(value));
-			} else if constexpr (kind == field_kind::f32 || kind == field_kind::f64) {
+			} else if constexpr (kind == field_kind::f32) {
+				return json::value(float_json_number(static_cast<float>(value)));
+			} else if constexpr (kind == field_kind::f64) {
 				return json::value(static_cast<double>(value));
 			} else if constexpr (kind == field_kind::vec2 || kind == field_kind::vec3 || kind == field_kind::vec4) {
 				json::array components;
 				components.reserve(static_cast<std::size_t>(T::length()));
 				for (int i = 0; i < T::length(); ++i) {
-					components.push_back(static_cast<double>(value[i]));
+					components.push_back(float_json_number(static_cast<float>(value[i])));
 				}
 				return json::value(std::move(components));
 			} else if constexpr (kind == field_kind::quat) {
 				json::array components;
-				components.push_back(static_cast<double>(value.x));
-				components.push_back(static_cast<double>(value.y));
-				components.push_back(static_cast<double>(value.z));
-				components.push_back(static_cast<double>(value.w));
+				components.push_back(float_json_number(static_cast<float>(value.x)));
+				components.push_back(float_json_number(static_cast<float>(value.y)));
+				components.push_back(float_json_number(static_cast<float>(value.z)));
+				components.push_back(float_json_number(static_cast<float>(value.w)));
 				return json::value(std::move(components));
 			} else if constexpr (kind == field_kind::string) {
 				return json::value(std::string_view{ value });
