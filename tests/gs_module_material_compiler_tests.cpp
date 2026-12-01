@@ -49,8 +49,7 @@ protected:
 	void register_content(scn::scene_layer&, ds::app_data_storage&) override
 	{
 		auto wrapper = std::make_shared<leftover_compiler>();
-		wrapper->inner = g_render->material_compiler();
-		g_render->set_material_compiler(wrapper);
+		wrapper->inner = g_render->set_material_compiler(wrapper);
 		m_previous = wrapper->inner;
 		m_mine = wrapper;
 	}
@@ -126,9 +125,10 @@ BOOST_AUTO_TEST_CASE(AWrapperOverTheModuleCompiler_IsDroppedWithItAtUnload)
 {
 	loader.load(std::make_unique<compiler_game_module>(), storage);
 	{
+		// The other order works too: the inner one first, then the set.
 		auto outer = std::make_shared<outer_compiler>();
 		outer->inner = render.material_compiler();
-		render.set_material_compiler(outer);
+		BOOST_TEST((render.set_material_compiler(outer) == outer->inner));
 	}
 	BOOST_REQUIRE(g_wrapper_alive);
 

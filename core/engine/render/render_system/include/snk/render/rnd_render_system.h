@@ -68,8 +68,8 @@ namespace rnd
 		SNK_API void set_skinning_manager(rnd::skinning_manager* sm);
 		SNK_API rnd::skinning_manager* get_skinning_manager() const;
 
-		// Returns the compiler it replaces (#1542). A wrapper takes the inner one from material_compiler() before it is set:
-		// this reads the new compiler's params_kind, which a wrapper asks its inner one. Between
+		// Returns the compiler it replaces (#1542), so `wrapper->inner = set_material_compiler(wrapper)` works: the new
+		// compiler's params_kind is read later (the next begin_frame or material_params()), not here. Between
 		// frames only. A module puts the returned one back before it unloads, and only while its own is the current one:
 		// wrapping is safe for one module, or strictly last in, first out. The module layer puts back the compiler it found
 		// at load if the module left another one set, also over a wrapper set on top of the module's (that one is lost). Every material compiles again with the new compiler.
@@ -98,6 +98,7 @@ namespace rnd
 			std::string* program = nullptr) const;
 
 	private:
+		void refresh_material_params() const;
 		rnd::skinning_manager* m_skinning_manager = nullptr;
 		std::shared_ptr<material_compiler_interface> m_material_compiler;
 		std::unique_ptr<rnd::driver::driver_interface> drv = nullptr;
@@ -110,6 +111,8 @@ namespace rnd
 		std::unique_ptr<rnd::material_instance_cache> m_instances;
 
 		std::vector<std::shared_ptr<render_pass_interface>> render_passes;
-		material_params_state m_material_params;
+		// What set_material_compiler made of the parameters; read from the compiler when it is next needed.
+		mutable material_params_state m_material_params;
+		mutable bool m_params_kind_pending = false;
 	};
 }

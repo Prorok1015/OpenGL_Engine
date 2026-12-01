@@ -322,6 +322,8 @@ BOOST_AUTO_TEST_CASE(AWorld_SeesTheCompilerOfTheRenderSystem_ThroughItsMaterialP
 	load_bench_level();
 	auto& render = storage.require<rnd::render_system>();
 	const auto check = [&](bool phong) {
+		// What the next begin_frame does: the compiler's params_kind is read when it is needed, not by the set.
+		render.material_params();
 		std::size_t worlds = 0;
 		storage.require<scn::context_manager>().level_set().for_each([&](scn::world_context& w) {
 			const auto* layout = w.state().ctx().find<scn::material_params_layout>();
