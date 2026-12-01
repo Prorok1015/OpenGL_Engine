@@ -167,7 +167,9 @@ BOOST_AUTO_TEST_CASE(TheRegistryFindsTheSettingsOfAModuleByName_AndForgetsThemWh
 	BOOST_TEST(registry.find("game") == &other);
 	BOOST_TEST(registry.modules().size() == 2u);
 
+	const std::uint64_t before = registry.revision();
 	registry.remove(other);
+	BOOST_TEST(registry.revision() > before);
 	BOOST_TEST(registry.find("game") == nullptr);
 	BOOST_TEST(registry.find("extra") == nullptr);
 	BOOST_TEST(registry.modules().empty());

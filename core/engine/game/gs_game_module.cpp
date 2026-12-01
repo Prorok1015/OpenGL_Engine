@@ -56,7 +56,13 @@ namespace {
 			}
 			if (root.has_value<gs::game_settings_registry>()) {
 				m_registry = &root.require<gs::game_settings_registry>();
-				m_registry->add(module, m_storage.require<gs::game_settings>());
+				try {
+					m_registry->add(module, m_storage.require<gs::game_settings>());
+				} catch (...) {
+					// The destructor does not run for a constructor that throws: the delivery must not keep the settings.
+					if (m_delivery) m_delivery->unbind(m_storage.require<gs::game_settings>());
+					throw;
+				}
 			}
 			m_current = module;
 		}
