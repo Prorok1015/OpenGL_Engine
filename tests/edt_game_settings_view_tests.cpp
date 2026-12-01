@@ -240,8 +240,9 @@ BOOST_AUTO_TEST_CASE(AValueHeldByTheCommandLine_CannotBeEdited_ButCanBeResetWith
 	BOOST_TEST(volume.get() == 10);
 	BOOST_TEST(model.set_real("game", gain.id, 1.0).applied);
 
+	// The player's value is under --set's: nothing shows, so nothing is rebuilt.
 	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/audio/volume", "70"));
-	BOOST_TEST(model.refresh(&registry, false));
+	model.refresh(&registry, false);
 	const view::edit_result reset = model.reset("game", volume.id);
 	BOOST_TEST(reset.applied);
 	BOOST_TEST(reset.message.find("--set still decides") != std::string::npos);
@@ -372,6 +373,9 @@ BOOST_AUTO_TEST_CASE(ResetAllTakesEveryPlayersValueAway_AlsoPastASettingTheComma
 	view::model model;
 	BOOST_REQUIRE(model.refresh(&registry, false));
 	BOOST_TEST(model.set_int("game", volume.id, 1).applied);
+	// The settings moved: the rows are read again before the next edit, as the panel does every frame.
+	BOOST_TEST(!model.set_text("game", quality.id, "low").applied);
+	BOOST_TEST(model.refresh(&registry, false));
 	BOOST_TEST(model.set_text("game", quality.id, "low").applied);
 	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::cli, "game/audio/mute", "true"));
 	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/audio/mute", "false"));
