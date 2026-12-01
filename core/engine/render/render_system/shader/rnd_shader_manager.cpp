@@ -99,8 +99,8 @@ rnd::ShaderManager::built_program rnd::ShaderManager::build_program(const shader
 void rnd::ShaderManager::note_object_params(const shader_config::constant_data& cdata, const shader_config::load_result& source) const
 {
 	if (!source.ok()) {
-		for (const res::tag& stage : cdata.program.shader_tags) {
-			m_object_params.forget(stage);
+		if (const res::tag& fragment = cdata.program.get_fragment_shader(); fragment.is_valid()) {
+			m_object_params.forget(fragment);
 		}
 		return;
 	}
