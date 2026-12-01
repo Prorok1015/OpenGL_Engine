@@ -1,4 +1,5 @@
 #include "edt_thumbnail.h"
+#include <snk/image/img_downscale.h>
 #include <snk/image/img_image.h>
 #include <snk/platform/plt_beneath.h>
 #include <algorithm>
@@ -26,41 +27,17 @@ namespace {
 std::optional<edt::thumbnail_pixels> edt::downscale_to_thumbnail(const unsigned char* data, int width, int height, int channels,
 	bool bottom_up, int max_side)
 {
-	if (!data || width <= 0 || height <= 0 || channels < 1 || channels > 4 || max_side <= 0) {
-		return std::nullopt;
-	}
-	const int longest = (std::max)(width, height);
-	const int out_w = longest <= max_side ? width : (std::max)(1, static_cast<int>(static_cast<long long>(width) * max_side / longest));
-	const int out_h = longest <= max_side ? height : (std::max)(1, static_cast<int>(static_cast<long long>(height) * max_side / longest));
+	const std::optional<img::scaled_picture> scaled = img::downscale_box(data, width, height, channels,
+		bottom_up ? img::row_order::bottom_first : img::row_order::top_first, max_side);
+	if (!scaled) return std::nullopt;
 
 	thumbnail_pixels out;
-	out.width = out_w;
-	out.height = out_h;
-	out.rgba.assign(static_cast<std::size_t>(out_w) * static_cast<std::size_t>(out_h) * 4, 0);
-
-	for (int y = 0; y < out_h; ++y) {
-		// The rows of the picture this output row covers, counted from the top of the picture.
-		const int top_a = static_cast<int>(static_cast<long long>(y) * height / out_h);
-		const int top_b = (std::max)(top_a + 1, static_cast<int>(static_cast<long long>(y + 1) * height / out_h));
-		for (int x = 0; x < out_w; ++x) {
-			const int left_a = static_cast<int>(static_cast<long long>(x) * width / out_w);
-			const int left_b = (std::max)(left_a + 1, static_cast<int>(static_cast<long long>(x + 1) * width / out_w));
-			unsigned long long sum[4] = { 0, 0, 0, 0 };
-			unsigned long long count = 0;
-			for (int sy = top_a; sy < top_b && sy < height; ++sy) {
-				const int row = bottom_up ? height - 1 - sy : sy;
-				for (int sx = left_a; sx < left_b && sx < width; ++sx) {
-					unsigned char rgba[4];
-					rgba_at(data + (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(sx)) * static_cast<std::size_t>(channels), channels, rgba);
-					for (int k = 0; k < 4; ++k) sum[k] += rgba[k];
-					++count;
-				}
-			}
-			unsigned char* target = out.rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(out_w) + static_cast<std::size_t>(x)) * 4;
-			for (int k = 0; k < 4; ++k) {
-				target[k] = count ? static_cast<unsigned char>((sum[k] + count / 2) / count) : 0;
-			}
-		}
+	out.width = scaled->width;
+	out.height = scaled->height;
+	out.rgba.resize(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) * 4);
+	const std::size_t pixels = static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height);
+	for (std::size_t i = 0; i < pixels; ++i) {
+		rgba_at(scaled->bytes.data() + i * static_cast<std::size_t>(channels), channels, out.rgba.data() + i * 4);
 	}
 	return out;
 }
