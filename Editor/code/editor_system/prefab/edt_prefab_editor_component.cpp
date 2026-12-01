@@ -2,6 +2,7 @@
 #include "edt_desc_problems.h"
 #include "edt_document_cast.h"
 #include "edt_inspector_panel.h"
+#include "edt_override_edit.h"
 #include "edt_prefab_close.h"
 #include "edt_prefab_document.h"
 #include "edt_prefab_editor_panel.h"
@@ -46,6 +47,8 @@ edt::prefab_editor_component::prefab_editor_component(ports from)
 	m_panel->set_on_close([this] { request_close(); });
 	m_panel->set_on_cancel_loading([this](std::uint64_t id) { cancel_open(id); });
 	m_panel->set_on_node_selected([this](const std::vector<std::uint64_t>& path) { select_node(path); });
+	m_panel->set_on_instance_node_selected([this](const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target,
+		const scn::prefab_desc::prefab_node& node) { select_instance_node(owner, target, node); });
 	m_panel->set_on_apply([this] {
 		if (prefab_document* prefab = shown()) apply(*prefab);
 	});
@@ -101,9 +104,7 @@ void edt::prefab_editor_component::install(std::vector<registration>& out)
 			return;
 		}
 		if (!m_inspector_target.is_prefab()) return;
-		if (prefab_document* prefab = prefab_by_id(m_inspector_target.prefab())) {
-			m_ports.inspector.set_selected_node(prefab->working_node(m_inspector_target.path()));
-		}
+		if (prefab_document* prefab = prefab_by_id(m_inspector_target.prefab())) retarget_inspector(*prefab);
 	}));
 	// The working copy was replaced (Revert, a reload, another prefab): the node pointer the Inspector holds is stale.
 	m_connections.push_back(events.document_changed.subscribe([this](document_id id, std::uint64_t) {
@@ -112,12 +113,7 @@ void edt::prefab_editor_component::install(std::vector<registration>& out)
 		if (!prefab) return;
 		if (prefab->working_replaced() == m_inspector_target.replaced()) return;
 		m_inspector_target.set_replaced(prefab->working_replaced());
-		scn::prefab_desc::prefab_node* node = prefab->working_node(m_inspector_target.path());
-		if (!node) {
-			release_inspector(true);
-			return;
-		}
-		m_ports.inspector.set_selected_node(node);
+		if (!retarget_inspector(*prefab)) release_inspector(true);
 	}));
 	m_connections.push_back(events.document_closed.subscribe([this](document_id id) {
 		if (id == m_history_prefab) m_history_prefab = 0;
@@ -243,6 +239,8 @@ void edt::prefab_editor_component::close()
 	m_shown = document_id{};
 	m_quiet_failures.clear();
 	m_panel->set_context(nullptr);
+	m_panel->set_view_cache(nullptr);
+	m_shown_view.reset();
 	m_panel->set_open(false);
 }
 
@@ -299,6 +297,8 @@ void edt::prefab_editor_component::detach_document()
 {
 	m_shown = document_id{};
 	m_panel->set_context(nullptr);
+	m_panel->set_view_cache(nullptr);
+	m_shown_view.reset();
 }
 
 std::vector<edt::prefab_document*> edt::prefab_editor_component::prefabs() const
@@ -336,6 +336,8 @@ void edt::prefab_editor_component::show_document(prefab_document& prefab)
 	m_shown = prefab.id();
 	m_panel->clear_selection();
 	m_panel->set_context(&prefab);
+	m_shown_view = std::make_shared<override_edit::view_cache>(m_ports.services, override_edit::prefab_view_source(prefab));
+	m_panel->set_view_cache(m_shown_view);
 	publish_diagnostics();
 }
 
@@ -364,6 +366,8 @@ void edt::prefab_editor_component::leave_shown()
 	}
 	m_panel->clear_selection();
 	m_panel->set_context(nullptr);
+	m_panel->set_view_cache(nullptr);
+	m_shown_view.reset();
 	publish_diagnostics();
 }
 
@@ -645,7 +649,41 @@ void edt::prefab_editor_component::select_node(const std::vector<std::uint64_t>&
 	m_ports.context.selection().clear();
 	m_inspector_target.select_prefab(prefab->id(), path, prefab->working_replaced());
 	m_history_prefab = prefab->id();
+	lend_view_cache();
 	m_ports.inspector.set_selected_node(prefab->working_node(path));
+}
+
+void edt::prefab_editor_component::select_instance_node(const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target,
+	const scn::prefab_desc::prefab_node& node)
+{
+	prefab_document* prefab = shown();
+	if (!prefab) return;
+	m_ports.context.selection().clear();
+	m_inspector_target.select_prefab(prefab->id(), owner, prefab->working_replaced(), target);
+	m_history_prefab = prefab->id();
+	m_instance_node = node;
+	lend_view_cache();
+	if (!retarget_inspector(*prefab)) release_inspector(true);
+}
+
+bool edt::prefab_editor_component::retarget_inspector(prefab_document& prefab)
+{
+	scn::prefab_desc::prefab_node* node = prefab.working_node(m_inspector_target.path());
+	if (!node) return false;
+	if (m_inspector_target.target().empty()) {
+		m_ports.inspector.set_selected_node(node);
+		return true;
+	}
+	m_ports.inspector.set_selected_node(&m_instance_node, true);
+	m_ports.inspector.set_override_target(node, m_inspector_target.target());
+	return true;
+}
+
+void edt::prefab_editor_component::lend_view_cache()
+{
+	if (!m_shown_view || m_ports.inspector.view_cache() == m_shown_view) return;
+	m_level_view = m_ports.inspector.view_cache();
+	m_ports.inspector.set_view_cache(m_shown_view);
 }
 
 void edt::prefab_editor_component::release_inspector(bool blank_inspector)
@@ -655,5 +693,7 @@ void edt::prefab_editor_component::release_inspector(bool blank_inspector)
 	m_ports.inspector.flush_pending_commit();
 	m_inspector_target.reset();
 	if (blank_inspector) m_ports.inspector.set_selected_node(nullptr);
+	if (m_ports.inspector.view_cache() == m_shown_view && m_shown_view) m_ports.inspector.set_view_cache(std::move(m_level_view));
+	m_level_view.reset();
 	m_panel->clear_selection();
 }

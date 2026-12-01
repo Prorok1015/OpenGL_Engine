@@ -20,9 +20,10 @@ namespace edt::picker { class catalog; }
 
 namespace edt
 {
-	inline bool offers_open_material(std::string_view schema_name, bool has_owner, bool has_hook, bool may_apply, std::string_view pointer)
+	// Not tied to `can_apply`: a material is edited under a prefab document too, where nothing is applied to a prefab file (#1403 3c-2).
+	inline bool offers_open_material(std::string_view schema_name, bool has_owner, bool has_hook, std::string_view pointer)
 	{
-		return schema_name == "mesh_node_desc" && has_owner && has_hook && may_apply && pointer == "/material";
+		return schema_name == "mesh_node_desc" && has_owner && has_hook && pointer == "/material";
 	}
 
 	// A custom renderer of a component without its own data draws on a copy of its parent's; only what it changed
@@ -57,6 +58,7 @@ namespace edt
 		void remove_component_section(int id);
 		// Composed bases of instance nodes are kept here (shared with the hierarchy); null disables override editing.
 		void set_view_cache(std::shared_ptr<override_edit::view_cache> cache);
+		const std::shared_ptr<override_edit::view_cache>& view_cache() const { return m_view_cache; }
 		// The desc under the cache changed: the next frame composes again.
 		void invalidate_view();
 		// Nodes (by id) an agent changed since the last save or accept: the header says so.

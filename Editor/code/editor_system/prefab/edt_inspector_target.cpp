@@ -14,3 +14,22 @@ bool edt::route_node_changed(const inspector_target& target, prefab_document* op
 	level.commit("Edit node");
 	return true;
 }
+
+std::optional<edt::prefab_material_request> edt::prefab_material_request_of(const inspector_target& shown, std::vector<std::uint64_t> target,
+	std::string component, std::string& why)
+{
+	if (!shown.is_prefab() || shown.target().empty()) {
+		why = "the Inspector shows no node inside an instance of the prefab";
+		return std::nullopt;
+	}
+	if (target != shown.target()) {
+		why = "the Inspector's node changed: pick the node again";
+		return std::nullopt;
+	}
+	prefab_material_request request;
+	request.prefab = shown.prefab();
+	request.site.instance = shown.path();
+	request.site.target = std::move(target);
+	request.site.component = std::move(component);
+	return request;
+}

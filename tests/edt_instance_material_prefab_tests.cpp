@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_inspector_target.h"
 #include "edt_instance_material.h"
 #include "edt_instance_material_save.h"
 #include "edt_override_edit.h"
@@ -20,6 +21,7 @@
 #include <format>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -236,6 +238,51 @@ BOOST_AUTO_TEST_CASE(TheViewCache_OverAPrefab_ListsTheNestedInstancesChildren_An
 	const auto after = cache.children(document->working()->get_root().children[0], {});
 	BOOST_TEST(after.get() != first.get());
 	BOOST_TEST(cache.base(document->working()->get_root().children[0], std::span<const std::uint64_t>(&MESH_ID, 1))->has_value());
+}
+
+// #1403 PR 3c-2: the prefab editor's tree lists the children of a nested instance when the node instantiates a loaded prefab.
+BOOST_AUTO_TEST_CASE(TheNestedInstance_IsAPrefabTheTreeUnfolds)
+{
+	BOOST_TEST(edt::override_edit::referenced_prefab(document->working()->get_root().children[0]) != nullptr);
+	BOOST_TEST(edt::override_edit::referenced_prefab(document->working()->get_root()) == nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(EditOfTheInspector_UnderAPrefab_OpensTheRecordOnTheNearestInstance)
+{
+	edt::inspector_target shown;
+	shown.select_prefab(document->id(), { CARD_ID }, document->working_replaced(), { MESH_ID });
+	std::string why;
+
+	std::optional<edt::prefab_material_request> request = edt::prefab_material_request_of(shown, { MESH_ID }, "mesh", why);
+
+	BOOST_REQUIRE_MESSAGE(request, why);
+	BOOST_TEST(request->prefab == document->id());
+	request->site.prefab = std::string(outer.view());
+	BOOST_TEST(edt::instance_material_anchor(request->site) == edt::instance_material_anchor(site()));
+	const edt::instance_material_value opened = edt::instance_material_of(edt::prefab_owner(*document), services, request->site);
+	BOOST_TEST(opened.error.empty(), opened.error);
+	BOOST_TEST(opened.value.value.at("__parent").as_string() == "res://cards/a.mat.desc");
+}
+
+BOOST_AUTO_TEST_CASE(EditOfTheInspector_UnderAPrefab_IsRefusedForAPrefabsOwnNode_AnotherTarget_AndTheLevel)
+{
+	edt::inspector_target shown;
+	std::string why;
+	BOOST_TEST(!edt::prefab_material_request_of(shown, { MESH_ID }, "mesh", why));
+	BOOST_TEST(!why.empty());
+
+	shown.select_prefab(document->id(), { CARD_ID }, document->working_replaced());
+	why.clear();
+	BOOST_TEST(!edt::prefab_material_request_of(shown, { MESH_ID }, "mesh", why));
+	BOOST_TEST(!why.empty());
+
+	shown.select_prefab(document->id(), { CARD_ID }, document->working_replaced(), { MESH_ID });
+	why.clear();
+	BOOST_TEST(!edt::prefab_material_request_of(shown, { 0x77 }, "mesh", why));
+	BOOST_TEST(!why.empty());
+
+	shown.reset();
+	BOOST_TEST(shown.target().empty());
 }
 
 BOOST_AUTO_TEST_CASE(TheFollower_OverAPrefabOwner_KeepsTheWindow_AndRereadsItWhenThePrefabsRecordChanges)

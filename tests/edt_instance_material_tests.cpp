@@ -566,14 +566,13 @@ BOOST_AUTO_TEST_CASE(InstancePathOf_GivesTheIdsFromTheWorldRoot_AndNothingForAnI
 	BOOST_TEST(edt::instance_path_of(no_world, INST_ID).empty());
 }
 
-BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnInstanceThatMayBeEdited)
+BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnInstance)
 {
-	BOOST_TEST(edt::offers_open_material("mesh_node_desc", true, true, true, "/material"));
-	BOOST_TEST(!edt::offers_open_material("skinning_desc", true, true, true, "/material"));
-	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", false, true, true, "/material"));
-	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, true, "/material"));
-	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, false, "/material"));
-	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, true, "/geometry"));
+	BOOST_TEST(edt::offers_open_material("mesh_node_desc", true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("skinning_desc", true, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", false, true, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, "/material"));
+	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, "/geometry"));
 }
 
 namespace {

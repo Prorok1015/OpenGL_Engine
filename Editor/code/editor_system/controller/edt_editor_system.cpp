@@ -545,12 +545,18 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.instances_in_level = [this](const res::tag& tag) { return override_edit::count_instances(m_state.world_descs, tag); },
 		.can_apply = [this] { return !m_prefab->owns_inspector(); },
 		.open_material = [this](std::uint64_t owner, const std::vector<std::uint64_t>& target, const std::string& key) {
+			std::string why;
+			if (m_prefab->owns_inspector()) {
+				if (std::optional<prefab_material_request> request = prefab_material_request_of(m_prefab->inspector_shown(), target, key, why)) {
+					m_asset_open->open_prefab_instance_material(request->prefab, std::move(request->site), false, why);
+				}
+				return why;
+			}
 			instance_material_site site;
 			site.instance = instance_path_of(m_state, owner);
 			if (site.instance.empty()) return std::string{ "the instance node is not in the active world" };
 			site.target = target;
 			site.component = key;
-			std::string why;
 			m_asset_open->open_instance_material(std::move(site), false, why);
 			return why;
 		} });
