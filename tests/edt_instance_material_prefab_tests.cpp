@@ -4,11 +4,14 @@
 #include "edt_data_document.h"
 #include "edt_instance_material.h"
 #include "edt_instance_material_save.h"
+#include "edt_nested_edit_commands.h"
 #include "edt_override_edit.h"
 #include "edt_prefab_close.h"
 #include "edt_prefab_document.h"
 #include "edt_scene_document.h"
+#include <snk/editor/edt_asset_kind_registry.h>
 #include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_problem_list.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
@@ -358,6 +361,122 @@ BOOST_AUTO_TEST_CASE(AMaterialWindowThatCannotBeSaved_StopsTheApply_AndNamesTheW
 	BOOST_TEST(saved.error.find("was not saved") != std::string::npos, saved.error);
 	document->set_lock_source([] { return false; });
 	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// The prefab opened THROUGH the document manager (as the editor opens it), a clean level beside it: what links under a prefab meet in production.
+struct managed_prefab_fixture : prefab_host_fixture
+{
+	managed_prefab_fixture()
+	{
+		document.reset();
+		edt::asset_preview_desc preview;
+		preview.id = "prefab";
+		preview.suffix = ".prefab.desc";
+		preview.multiple = true;
+		preview.make_preview = [this](edt::editor_services&) -> std::unique_ptr<edt::previewable_document> {
+			auto made = std::make_unique<edt::prefab_document>(services);
+			made->set_files(files());
+			return made;
+		};
+		kind = kinds.add_preview(std::move(preview));
+		documents.set_preview_kinds(kinds, services, &problems);
+		managed = dynamic_cast<edt::prefab_document*>(documents.open_preview(outer));
+		BOOST_REQUIRE(managed != nullptr);
+		BOOST_REQUIRE(managed->is_open());
+	}
+
+	~managed_prefab_fixture() { documents.shutdown(); }
+
+	edt::instance_material_value managed_value() { return edt::instance_material_of(edt::prefab_owner(documents, managed->id()), services, site()); }
+
+	edt::document_id open_link()
+	{
+		const edt::document_id link = documents.open_instance(window(managed_value()), managed->id(), edt::instance_material_anchor(site()));
+		BOOST_REQUIRE(link != 0);
+		return link;
+	}
+
+	edt::data_document& data_of(edt::document_id link) { return static_cast<edt::data_document&>(*documents.find(link)); }
+
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::problem_list problems{ &events };
+	edt::document_manager documents{ level, events };
+	edt::asset_kind_registry kinds;
+	edt::registration kind;
+	edt::prefab_document* managed = nullptr;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterialManagedPrefab, managed_prefab_fixture)
+
+BOOST_AUTO_TEST_CASE(AnOrphanOfAPrefabsNode_ReturnsToThatPrefab_WhenTheNodeIsBack)
+{
+	const edt::document_id link = open_link();
+	auto& data = data_of(link);
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	const edt::instance_material_owner owner = edt::prefab_owner(documents, managed->id());
+	BOOST_REQUIRE(managed->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children.clear();
+		return true;
+	}, "Remove the card"));
+
+	edt::follow_instance_material(documents, owner, site(), link, managed->id());
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::orphan));
+
+	BOOST_REQUIRE(managed->undo());
+	edt::follow_instance_material(documents, owner, site(), link, managed->id());
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(documents.link_parent(link) == managed->id());
+	BOOST_TEST(data.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(ADirtyWindow_StaysAsAnOrphan_WhenItsPrefabCloses_AndTouchesNothingFreed)
+{
+	const edt::document_id link = open_link();
+	auto& data = data_of(link);
+	BOOST_REQUIRE(set_queue(data, "mix"));
+
+	documents.close(managed->id());
+
+	BOOST_REQUIRE(documents.find(link) != nullptr);
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::orphan));
+	BOOST_TEST(data.embedded_stale());
+	BOOST_TEST(!data.save().saved);
+	BOOST_TEST(!data.reload().opened);
+	BOOST_TEST(data.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentIsToldWhyALinkUnderAPrefabIsNotItsToSave)
+{
+	const edt::document_id link = open_link();
+
+	const std::optional<edt::save_refusal> refusal = edt::instance_save_refusal_of(level, documents, link);
+
+	BOOST_REQUIRE(refusal.has_value());
+	BOOST_TEST(refusal->why == edt::k_agent_under_prefab_text);
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowsUnderAPrefab_AreSavedIntoItsWorkingCopy_BeforeTheApply_ByTheExitPath)
+{
+	const edt::document_id link = open_link();
+	BOOST_REQUIRE(set_queue(data_of(link), "mix"));
+	BOOST_REQUIRE(!managed->is_dirty());
+
+	const edt::save_result windows = edt::save_windows_under(documents, managed->id());
+
+	BOOST_TEST(windows.saved, windows.error);
+	BOOST_TEST(!data_of(link).is_dirty());
+	BOOST_TEST(managed->is_dirty());
+	const edt::save_result applied = managed->save();
+	BOOST_TEST(applied.saved, applied.error);
+	BOOST_TEST(queue_of_file("outer.prefab.desc").empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

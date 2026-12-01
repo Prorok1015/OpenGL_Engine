@@ -4,6 +4,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
+#include "edt_save_all.h"
 #include <iterator>
 
 namespace {
@@ -858,6 +859,32 @@ BOOST_AUTO_TEST_CASE(Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTh
 	again.clear();
 }
 
+
+BOOST_AUTO_TEST_CASE(SaveAll_WritesAWindowUnderTheLevelBeforeTheLevel_SoItsEditReachesTheFile)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	scene.level_tag = res::tag::make("levels/x.desc");
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())), scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(material, "transparent"));
+
+	bool window_clean_when_level_written = false;
+	edt::save_all_scene_ports ports;
+	ports.level_path = [] { return std::string{ "levels/x.desc" }; };
+	ports.quick_save = [&] {
+		window_clean_when_level_written = !material.is_dirty();
+		scene.mark_clean();
+		return true;
+	};
+	const edt::save_all_report report = edt::save_all_write(documents, ports);
+
+	BOOST_TEST(window_clean_when_level_written, "the window wrote into the level before the level was written");
+	BOOST_TEST(report.saved.size() == 2u);
+	BOOST_TEST(report.failed.empty());
+	documents.shutdown();
+}
 
 BOOST_AUTO_TEST_SUITE_END()
 
