@@ -35,6 +35,8 @@ namespace rnd
 		// Counted from US-65-B (deferred uploads) and US-65-G (eviction); zero until then.
 		std::uint32_t evicted_this_frame = 0;
 		std::uint32_t deferred_this_frame = 0;
+		// CPU copies of runtime images; filled by US-65-E (#1610), zero until then.
+		std::uint64_t cpu_copy_bytes = 0;
 	};
 
 	struct texture_memory_entry
