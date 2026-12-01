@@ -19,13 +19,14 @@
 #include <string>
 #include <vector>
 
-// The editor's limit of different embedded materials in a level (#1403, cfg editor/instance_material_limit) on a level of N = 1000
-// instances holding K = 50 different values. The sink of instance_material_of counts the values of every record of the level at each
-// save (materials_of, O(N)); measured here from the outside, through the real sink, the code itself is not changed.
-//   - TheLimit_OnAThousandRecords_CountsTheirFiftyValues (every CI run): a value the level has is saved under a limit of K, the K+1-th
-//     is refused with the numbers.
-//   - InstanceMaterialBench/SaveWithTheLimitCheck (disabled, by name in an optimized build): the time of a save without the limit and
-//     with it; report SNK_BENCH_LIMIT_JSON (default bench_instance_material_limit.json), the difference held under k_check_limit_ms.
+// The editor's limit of different embedded materials in a level (#1403, cfg editor/instance_material_limit) on a level of instances
+// holding K = 50 different values. The sink of instance_material_of counts the values of every record of the level at each save
+// (materials_of, O(N)); measured here from the outside, through the real sink, the code itself is not changed.
+//   - TheLimit_CountsTheLevelsFiftyValues (every CI run, 100 instances: seeding 1000 records took 10 s under ASan): a value the level
+//     has is saved under a limit of K, the K+1-th is refused with the numbers.
+//   - InstanceMaterialBench/SaveWithTheLimitCheck (disabled, by name in an optimized build, N = 1000): the time of a save without the
+//     limit and with it, interleaved; report SNK_BENCH_LIMIT_JSON (default bench_instance_material_limit.json), the difference held
+//     under k_check_limit_ms.
 
 namespace {
 
@@ -37,6 +38,7 @@ constexpr const char* BASE_MATERIAL = "res://instance_material_limit_bench/a.mat
 constexpr std::uint64_t MESH_ID = 0xe1;
 constexpr std::uint64_t FIRST_INSTANCE = 0x1000;
 constexpr std::size_t k_instances = 1000;
+constexpr std::size_t k_ci_instances = 100;
 constexpr std::size_t k_values = 50;
 constexpr std::size_t k_editor_default_limit = 256;
 constexpr int warmup_saves = 20;
@@ -88,7 +90,8 @@ double median(std::vector<double> values)
 
 struct limit_fixture : limit_files, test_util::scene_env
 {
-	limit_fixture()
+	explicit limit_fixture(std::size_t count = k_ci_instances)
+		: instances(count)
 	{
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
@@ -103,7 +106,7 @@ struct limit_fixture : limit_files, test_util::scene_env
 		scene.set_world_reloader([](std::size_t) { return true; });
 
 		const auto model = require_loaded<desc::desc_base>(tag_of("instance_material_limit_bench/model.prefab.desc"));
-		for (std::size_t i = 0; i < k_instances; ++i) {
+		for (std::size_t i = 0; i < instances; ++i) {
 			prefab_node instance;
 			instance.name = std::format("inst_{}", i);
 			instance.node_id = FIRST_INSTANCE + i;
@@ -127,7 +130,7 @@ struct limit_fixture : limit_files, test_util::scene_env
 	// Instance i holds value i % K, written through the sink without a limit.
 	void give_every_instance_a_record()
 	{
-		for (std::size_t i = 0; i < k_instances; ++i) {
+		for (std::size_t i = 0; i < instances; ++i) {
 			edt::instance_material_value opened = edt::instance_material_of(scene, services, site(i));
 			BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
 			const edt::save_result saved = opened.value.sink(opened.value.value, value(i % k_values));
@@ -135,25 +138,38 @@ struct limit_fixture : limit_files, test_util::scene_env
 		}
 	}
 
-	// Saves of instance 0, switching between two values the level has, under `limit`; ms per save.
-	std::vector<double> time_saves(std::size_t limit)
+	struct timed_saves
 	{
-		edt::instance_material_value opened = edt::instance_material_of(scene, services, site(0), [limit] { return limit; });
+		std::vector<double> without;
+		std::vector<double> with_limit;
+	};
+
+	// Saves of instance 0, switching between two values the level has, every other one under `limit` (interleaved, so a drift of the
+	// machine weighs on both alike); ms per save.
+	timed_saves time_saves(std::size_t limit)
+	{
+		std::size_t current = 0;
+		edt::instance_material_value opened = edt::instance_material_of(scene, services, site(0), [&current] { return current; });
 		BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
-		std::vector<double> ms;
-		ms.reserve(static_cast<std::size_t>(measured_saves));
+		timed_saves out;
+		out.without.reserve(static_cast<std::size_t>(measured_saves));
+		out.with_limit.reserve(static_cast<std::size_t>(measured_saves));
 		json::object previous = opened.value.value;
-		for (int save = 0; save < warmup_saves + measured_saves; ++save) {
-			json::object next = value(1 + static_cast<std::size_t>(save % 2));
+		for (int save = 0; save < 2 * (warmup_saves + measured_saves); ++save) {
+			const bool limited = save % 2 == 1;
+			current = limited ? limit : 0;
+			json::object next = value(1 + static_cast<std::size_t>((save / 2) % 2));
 			const auto start = std::chrono::steady_clock::now();
 			const edt::save_result saved = opened.value.sink(previous, next);
 			const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 			BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
-			if (save >= warmup_saves) ms.push_back(took);
+			if (save >= 2 * warmup_saves) (limited ? out.with_limit : out.without).push_back(took);
 			previous = std::move(next);
 		}
-		return ms;
+		return out;
 	}
+
+	std::size_t instances;
 
 	edt::editor_services services;
 	edt::scene_document scene;
@@ -163,7 +179,7 @@ struct limit_fixture : limit_files, test_util::scene_env
 
 BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterialLimit, limit_fixture)
 
-BOOST_AUTO_TEST_CASE(TheLimit_OnAThousandRecords_CountsTheirFiftyValues)
+BOOST_AUTO_TEST_CASE(TheLimit_CountsTheLevelsFiftyValues)
 {
 	give_every_instance_a_record();
 
@@ -184,12 +200,20 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE(InstanceMaterialBench)
 
 // Disabled like the other benchmarks: run by name in an optimized build.
-BOOST_FIXTURE_TEST_CASE(SaveWithTheLimitCheck, limit_fixture, * tt::disabled())
+namespace {
+	struct bench_limit_fixture : limit_fixture
+	{
+		bench_limit_fixture() : limit_fixture(k_instances) {}
+	};
+}
+
+BOOST_FIXTURE_TEST_CASE(SaveWithTheLimitCheck, bench_limit_fixture, * tt::disabled())
 {
 	give_every_instance_a_record();
 
-	const std::vector<double> without = time_saves(0);
-	const std::vector<double> with_limit = time_saves(k_editor_default_limit);
+	const timed_saves timed = time_saves(k_editor_default_limit);
+	const std::vector<double>& without = timed.without;
+	const std::vector<double>& with_limit = timed.with_limit;
 	const double added = median(with_limit) - median(without);
 	egLOG_INFO("bench", "save of an instance material, ms p50: without the limit {:.4f}, with it {:.4f}, the count adds {:.4f}",
 		median(without), median(with_limit), added);
