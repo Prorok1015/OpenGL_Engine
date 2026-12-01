@@ -3,9 +3,12 @@
 
 report_section_span.py <binary> [<object dir or archive>...]
 
-With the binary: the span of its allocated sections (the start of the first one to the end of the last one) and the
-largest of them. Without it (the link failed): the allocated sections summed over the objects and archives given, before
---gc-sections drops anything, so an upper bound. Always exits 0: it reports, the build step decides.
+With the binary: the reach of its code (from the start of its first executable or near section to the end of its last
+near one: what 32-bit PC-relative references must span) against 2 GB, the address map, and the large (`l` flag)
+sections that 64-bit references reach instead. Dynamic-linking tables (.rela.dyn, .dynsym...) sit below the code and
+are not in the reach. With objects and archives: their sections summed, the objects with the most .data, and the kinds
+of .data sections. Without the binary (the link failed) only the objects. Always exits 0: it reports, the build step
+decides.
 """
 import collections
 import pathlib
@@ -16,9 +19,13 @@ import sys
 LIMIT = 2 << 30
 MIB = 1 << 20
 NOT_LOADED = (".debug", ".rela", ".comment", ".note", ".group", ".symtab", ".strtab", ".shstrtab", ".gnu.debuglto")
+LINKING_TABLES = (".interp", ".note", ".hash", ".gnu.hash", ".dynsym", ".dynstr", ".gnu.version", ".rela", ".rel.")
 # Longest first: the name of an input section starts with the output section it goes to.
-GROUPS = (".data.rel.ro", ".rodata", ".text", ".data", ".bss", ".eh_frame", ".gcc_except_table", ".tbss", ".tdata",
-	".init_array", ".fini_array")
+GROUPS = (".data.rel.ro", ".rodata", ".text", ".data", ".bss", ".ldata", ".lbss", ".lrodata", ".eh_frame",
+	".gcc_except_table", ".tbss", ".tdata", ".init_array", ".fini_array")
+DATA_KINDS = (".data.rel.ro.local", ".data.rel.ro", ".data.rel.local", ".data.rel", ".ldata.rel.local", ".ldata.rel",
+	".ldata", ".data")
+SECTION = re.compile(r"^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+(\S*)")
 
 
 def group_of(name):
@@ -28,55 +35,88 @@ def group_of(name):
 	return "other"
 
 
+def data_kind(name):
+	for prefix in DATA_KINDS:
+		if name == prefix:
+			return f"{prefix} (no symbol)"
+		if name.startswith(prefix + "."):
+			return f"{prefix}.{name[len(prefix) + 1:][:4]}*"
+	return None
+
+
 def run(args):
 	return subprocess.run(args, capture_output=True, text=True, check=False).stdout
 
 
+def percent(size):
+	return f"{size / MIB:.0f} MiB of {LIMIT / MIB:.0f} MiB ({100 * size / LIMIT:.1f}%, margin {100 - 100 * size / LIMIT:.1f}%)"
+
+
 def report_binary(binary):
 	sections = []
-	pattern = re.compile(r"^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+(\S*)")
 	for line in run(["readelf", "-SW", str(binary)]).splitlines():
-		found = pattern.match(line)
-		if not found or "A" not in found.group(4):
+		found = SECTION.match(line)
+		if not found or "A" not in found.group(4) or found.group(1) == ".tbss":
 			continue
-		name, address, size = found.group(1), int(found.group(2), 16), int(found.group(3), 16)
-		if name == ".tbss":
-			continue
-		sections.append((name, address, size))
+		sections.append((found.group(1), int(found.group(2), 16), int(found.group(3), 16), found.group(4)))
 	if not sections:
 		print(f"{binary}: no allocated sections read")
 		return
-	start = min(address for _, address, _ in sections)
-	end = max(address + size for _, address, size in sections)
-	span = end - start
-	print(f"{binary}: allocated span {span / MIB:.0f} MiB of {LIMIT / MIB:.0f} MiB ({100 * span / LIMIT:.1f}%)")
-	for name, _, size in sorted(sections, key=lambda s: -s[2])[:12]:
-		print(f"  {name:<24} {size / MIB:10.1f} MiB")
+	sections.sort(key=lambda s: s[1])
+	near = [s for s in sections if "l" not in s[3] and not s[0].startswith(LINKING_TABLES)]
+	large = [s for s in sections if "l" in s[3]]
+	reach = max(a + n for _, a, n, _ in near) - min(a for _, a, _, _ in near)
+	print(f"{binary}: code reach {percent(reach)}")
+	if large:
+		print(f"  large sections (64-bit references, outside the reach): {sum(n for _, _, n, _ in large) / MIB:.0f} MiB")
+	print("  address map (allocated sections of 1 MiB or more):")
+	for name, address, size, flags in sections:
+		if size >= MIB:
+			print(f"    {address:#014x} {size / MIB:10.1f} MiB  {flags:<4} {name}")
 
 
 def report_objects(paths):
 	totals = collections.Counter()
+	data_by_object = collections.Counter()
+	kinds = collections.Counter()
 	files = 0
 	for path in paths:
 		path = pathlib.Path(path)
 		members = sorted(path.rglob("*.o")) if path.is_dir() else [path] if path.exists() else []
 		for member in members:
 			files += 1
+			current = str(member)
 			for line in run(["size", "-A", str(member)]).splitlines():
 				parts = line.split()
+				if not parts:
+					continue
+				if line.rstrip().endswith(":"):
+					current = line.rstrip()[:-1].split("(ex ")[0].strip() or str(member)
+					continue
 				if len(parts) < 2 or not parts[0].startswith(".") or not parts[1].isdigit():
 					continue
 				if parts[0].startswith(NOT_LOADED):
 					continue
-				totals[group_of(parts[0])] += int(parts[1])
+				size = int(parts[1])
+				group = group_of(parts[0])
+				totals[group] += size
+				kind = data_kind(parts[0])
+				if kind:
+					kinds[kind] += size
+					data_by_object[current] += size
 	if not files:
 		print("no objects found")
 		return
 	whole = sum(totals.values())
-	print(f"{files} object files or archives: allocated sections {whole / MIB:.0f} MiB before --gc-sections "
-		f"({100 * whole / LIMIT:.1f}% of {LIMIT / MIB:.0f} MiB)")
+	print(f"{files} object files or archives: allocated sections {whole / MIB:.0f} MiB before --gc-sections")
 	for name, size in totals.most_common():
 		print(f"  {name:<24} {size / MIB:10.1f} MiB")
+	print("  objects with the most .data (with .ldata):")
+	for name, size in data_by_object.most_common(15):
+		print(f"    {size / MIB:10.1f} MiB  {name}")
+	print("  kinds of .data sections:")
+	for name, size in kinds.most_common(12):
+		print(f"    {size / MIB:10.1f} MiB  {name}")
 
 
 def main():
