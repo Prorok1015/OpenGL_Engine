@@ -2765,14 +2765,22 @@ struct instance_material_editor_fixture : desc_problems_fixture
 {
 	instance_material_editor_fixture()
 	{
-		store(res::tag::make("mats/base.mat.desc"), R"json({"__type":"material_desc"})json");
-		store(res::tag::make("prefabs/model.prefab.desc"), R"json({"__type":"prefab_desc","__version":5,"children":[
+		constexpr std::string_view material = R"json({"__type":"material_desc"})json";
+		constexpr std::string_view prefab = R"json({"__type":"prefab_desc","__version":5,"children":[
 			{"__id":"00000000000000e1","name":"mesh","components":{"mesh":{"__type":"mesh_node_desc",
-				"vx_end":3,"ind_end":3,"material":"res://mats/base.mat.desc"}}}]})json");
+				"vx_end":3,"ind_end":3,"material":"res://mats/base.mat.desc"}}}]})json";
+		store(res::tag::make("mats/base.mat.desc"), material);
+		store(res::tag::make("prefabs/model.prefab.desc"), prefab);
+		// Save to asset / Save as new check and write the files on disk, so the project's res:// holds them too.
+		project.write("res/mats/base.mat.desc", material);
+		project.write("res/prefabs/model.prefab.desc", prefab);
 		open_level(R"json({"__type":"level_desc","__version":2,"name":"desc_problems","worlds":[
 			{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
 				{"__id":"00000000000000d1","name":"inst","components":{"p":{"__type":"prefab_desc",
 					"__parent":"res://prefabs/model.prefab.desc"}}}]}]})json");
+		auto& rs = storage.require<res::resource_system>();
+		BOOST_REQUIRE_MESSAGE(rs.remount(res::tag::default_protocol(), { project.path() / "res" }),
+			"res:// is not mounted");
 		std::string why;
 		const std::optional<edt::document_id> opened =
 			editor().asset_open().open_instance_material({ "w0", { 0xd1 }, { 0xe1 }, "mesh" }, true, why);
