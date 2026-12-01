@@ -25,6 +25,7 @@ namespace cmd { struct log_read_filter; }
 
 namespace edt
 {
+	class instance_material_problem_source;
 	class asset_browser_panel;
 	class desc_problem_publisher;
 	class editor_context;
@@ -179,6 +180,8 @@ namespace edt
 		// The `quiet` of the open() running now: a kind's open callback has no parameter for it.
 		bool m_open_quiet = false;
 		link_follower m_link_follower;
+		// The rows of Problems about the embedded materials of the level and of each open prefab (EPIC-82 c).
+		std::unique_ptr<instance_material_problem_source> m_material_problems;
 		std::map<document_id, std::string> m_instance_scopes;
 		std::map<document_id, instance_material_site> m_instance_sites;
 		std::function<std::string(std::string_view)> m_save_fail_step;

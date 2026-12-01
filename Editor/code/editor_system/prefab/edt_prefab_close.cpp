@@ -43,8 +43,7 @@ std::vector<edt::document_id> edt::dirty_windows_under(document_manager& documen
 	return dirty;
 }
 
-edt::save_result edt::save_windows_then_apply(document_manager& documents, document_id parent, const std::function<bool()>& document_dirty,
-	const std::function<save_result()>& apply_document)
+edt::save_result edt::save_windows_under(document_manager& documents, document_id parent)
 {
 	for (const document_id link : dirty_windows_under(documents, parent)) {
 		document* window = documents.find(link);
@@ -53,5 +52,24 @@ edt::save_result edt::save_windows_then_apply(document_manager& documents, docum
 			return save_result::failure(std::format("'{}' was not saved: {}", window->title(), saved.error));
 		}
 	}
+	return save_result::ok();
+}
+
+edt::save_result edt::save_windows_then_apply(document_manager& documents, document_id parent, const std::function<bool()>& document_dirty,
+	const std::function<save_result()>& apply_document)
+{
+	if (const save_result windows = save_windows_under(documents, parent); !windows.saved) return windows;
 	return document_dirty() ? apply_document() : save_result::ok();
+}
+
+edt::save_result edt::save_prefabs_with_their_windows(document_manager& documents, const std::function<bool()>& apply_dirty)
+{
+	std::vector<document_id> prefabs;
+	for (previewable_document* open : documents.previews()) {
+		if (dynamic_cast<prefab_document*>(open)) prefabs.push_back(open->id());
+	}
+	for (const document_id prefab : prefabs) {
+		if (const save_result windows = save_windows_under(documents, prefab); !windows.saved) return windows;
+	}
+	return apply_dirty() ? save_result::ok() : save_result::failure({});
 }
