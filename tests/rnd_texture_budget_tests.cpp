@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "texture/rnd_texture_variant.h"
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/shader/rnd_material_compiler.h>
@@ -307,6 +308,42 @@ BOOST_AUTO_TEST_CASE(UnloadingATexture_CompilesOnlyTheMaterialsThatSampleIt)
 	// Only the material of the unloaded texture compiles again, and asks for it.
 	BOOST_TEST(cache.compilations() == compilations + 1);
 	BOOST_TEST(cache.get(kept_id).complete);
+}
+
+BOOST_AUTO_TEST_CASE(AnUnloadedVariant_ComesBackWithTheSameSize)
+{
+	rnd::variant_access::set_task_system(textures, &tasks);
+	const res::tag image{ "memory://texture_budget/wide.raw" };
+	const res::tag texture{ "memory://texture_budget/wide.desc" };
+	res::raw_image_adapter::raw_image_header header{ { 8, 4 }, 4 };
+	std::vector<std::byte> pixels(sizeof(header) + 8 * 4 * 4, std::byte{ 7 });
+	std::memcpy(pixels.data(), &header, sizeof(header));
+	BOOST_REQUIRE(resources().store(image, pixels));
+	const json::object body{ { "__type", "texture_2d_desc" }, { "data", std::string(image.view()) } };
+	BOOST_REQUIRE(resources().store(texture, test_util::to_bytes(json::serialize(body))));
+	const res::tag variant = rnd::texture_variant_tag(texture, 4);
+	const auto settle = [&] {
+		rnd::texture_id id;
+		for (int ask = 0; ask < 20 && !textures.is_ready(id); ++ask) {
+			test_util::pump(tasks);
+			id = textures.require(variant);
+		}
+		return id;
+	};
+
+	const rnd::texture_id id = settle();
+	BOOST_REQUIRE(textures.is_ready(id));
+	BOOST_REQUIRE(textures.info(id).data.extent.width == 4u);
+	textures.set_texture_budget(1, 1);
+	frames(3);
+	BOOST_REQUIRE(!textures.is_ready(id));
+	BOOST_TEST(!textures.has_failed(id));
+
+	textures.set_texture_budget(0, 1);
+	BOOST_TEST((settle() == id));
+	BOOST_REQUIRE(textures.is_ready(id));
+	BOOST_TEST(textures.info(id).data.extent.width == 4u);
+	BOOST_TEST(textures.info(id).data.extent.height == 2u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

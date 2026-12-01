@@ -59,7 +59,11 @@ namespace rnd
 
 		// Call once per frame before extraction: sets the compiler the frame compiles with and drops the instances
 		// that were not asked for during grace_frames frames. Ids of a finished frame are not valid after this.
+		// `compiler` is held until the next begin_frame: render_system::set_material_compiler runs between frames. Another
+		// compiler than the last frame's compiles every instance again when it is asked for (#1542).
 		void begin_frame(material_compiler_interface* compiler);
+		// Every instance compiles again when it is next asked for: the compiler changed, maybe at the same address.
+		void invalidate_compiled() noexcept;
 
 		// The instance of `desc` for a skinned or static mesh. `desc_changed` says the description was edited in
 		// place since the last call; a description replaced by another object needs no flag, it is another key.
@@ -104,6 +108,7 @@ namespace rnd
 			std::shared_ptr<compiled_material> material;
 			std::uint64_t last_used = 0;
 			std::uint64_t built_frame = 0;
+			std::uint64_t compiler_epoch = 0;
 			// What the instance compiles with, not desc->shader: after a reload the desc still holds the old block.
 			res::res_handle<shader_desc> shader;
 			// A fresh request of `shader` after its file changed; adopted once it has loaded.
@@ -148,5 +153,6 @@ namespace rnd
 		std::unordered_map<res::tag, std::size_t> m_shader_users;
 		std::vector<shader_problem> m_problems;
 		std::uint64_t m_problems_generation = 0;
+		std::uint64_t m_compiler_epoch = 0;
 	};
 }
