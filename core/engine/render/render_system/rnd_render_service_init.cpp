@@ -146,6 +146,8 @@ namespace {
 	// The texture uploads a frame may make (#1607); 0 is no limit.
 	CFG_VAR_DEF_INT(cfg_texture_uploads_per_frame, "render/texture_uploads_per_frame", 8);
 	CFG_VAR_DEF_INT(cfg_texture_upload_mb_per_frame, "render/texture_upload_mb_per_frame", 64);
+	// The frames a runtime image may wait before it goes first, over its half of the limit (#1610); 0 never.
+	CFG_VAR_DEF_INT(cfg_runtime_image_max_wait_frames, "render/runtime_image_max_wait_frames", 30);
 
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
@@ -265,6 +267,10 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
+	render_system.get_texture_manager().set_runtime_image_max_wait(static_cast<std::uint32_t>(std::max(*cfg_runtime_image_max_wait_frames, 0)));
+	if (data.has_value<ds::task_system>()) {
+		render_system.get_texture_manager().set_decode_tasks(&data.require<ds::task_system>());
+	}
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));

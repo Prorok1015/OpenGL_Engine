@@ -295,6 +295,8 @@ void rnd::render_system::render_frame(frame_context& context) const
 {
 	PROFILE_SCOPE("RenderFrame");
 	if (!drv) return;
+	// After build_frame: the materials have asked for their textures, the runtime images take what is left (EPIC-65 4.2).
+	m_textures->end_upload_frame();
 
 	drv->begin_frame();
 	m_shaders->begin_frame();

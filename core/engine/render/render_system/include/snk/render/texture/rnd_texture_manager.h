@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/common/common.h>
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/model_codec/res_tag.h>
 #include <snk/desc/desc_system.h>
 #include <snk/driver/rnd_driver_interface.h>
@@ -10,6 +11,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <memory>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
@@ -38,6 +42,19 @@ namespace rnd
 		// CPU copies of runtime images; filled by US-65-E (#1610), zero until then.
 		std::uint64_t cpu_copy_bytes = 0;
 	};
+
+	// How a runtime image is registered (#1610): passed by value to register_image / register_pixels, so it is in the module
+	// layout key, frozen by size. A new field takes bytes of `reserved` (the size stays 8): minor. Any other change: major.
+	struct runtime_image_options
+	{
+		// v1: first come, first served; there so an order can come without a change of layout.
+		std::uint8_t priority = 0;
+		// The texture only, no copy on the CPU: never evicted, and lost for good if its slot is emptied.
+		bool pin = false;
+		// Zero; read as the defaults of the fields added later.
+		std::uint8_t reserved[6] = {};
+	};
+	static_assert(sizeof(runtime_image_options) == 8 && alignof(runtime_image_options) == 1);
 
 	struct texture_memory_entry
 	{
@@ -94,8 +111,29 @@ namespace rnd
 		// first begin_upload_frame: code that runs no render frames (tools, imports, tests) uploads without one. Once frames
 		// run, require() calls outside them share the last frame's count: past the limit they wait for the next frame.
 		void set_upload_limits(std::uint32_t count, std::uint64_t bytes);
-		// Starts a frame's count (render_system::begin_frame).
+		// Starts a frame's count (render_system::begin_frame); runtime images waiting take their share first (EPIC-65 4.2).
 		void begin_upload_frame();
+		// Ends a frame's uploads (render_system::render_frame, after the materials asked for their textures): runtime images
+		// take what the descs left of the frame's limit.
+		void end_upload_frame();
+
+		// Runtime images (#1610, EPIC-65 4.5): pictures a game makes while it runs, under a memory://runtime/ tag, drawn by their
+		// texture_id like any texture. The same tag again replaces the picture in place: the id stays, the old picture shows
+		// until the new one is uploaded, then the slot's generation grows. Uploads share the frame's limit. No id, with a WARN
+		// "render/texture", for another tag or input it cannot take; the slot of a picture that does not decode fails.
+		// `encoded`: a PNG or JPEG file in memory, decoded on the decode tasks (set_decode_tasks), else on the calling thread.
+		texture_id register_image(const res::tag& tag, std::span<const std::byte> encoded, runtime_image_options options = {});
+		// `rgba`: size.x * size.y RGBA8 pixels, the top row first, as in a file.
+		texture_id register_pixels(const res::tag& tag, std::span<const std::uint8_t> rgba, glm::ivec2 size,
+			runtime_image_options options = {});
+		// Drops the runtime image of `tag`, its CPU copy and its texture. The slot stays and shows the failed placeholder until
+		// the tag is registered again. False for a tag with no runtime image.
+		bool release(const res::tag& tag);
+		// The workers that decode register_image's pictures (lane compute); null decodes them on the calling thread.
+		void set_decode_tasks(ds::task_system* tasks);
+		// The upload frames a runtime image may wait before it goes first in a frame, over its share
+		// (render/runtime_image_max_wait_frames); 0 never.
+		void set_runtime_image_max_wait(std::uint32_t frames);
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
 
@@ -175,7 +213,66 @@ namespace rnd
 	private:
 		// Whether the frame may make another upload of `bytes` (estimated from the pictures before it is made).
 		bool upload_allowed(std::uint64_t bytes) const noexcept;
+		// The same without "the first upload of a frame always goes".
+		bool within_upload_limits(std::uint64_t bytes) const noexcept;
 		void count_upload(std::uint64_t bytes) noexcept;
+
+		// RGBA8, the bottom row first, as the driver takes a picture.
+		struct runtime_pixels
+		{
+			std::vector<std::uint8_t> rgba;
+			glm::ivec2 size{ 0, 0 };
+			std::string error;
+		};
+
+		struct runtime_image
+		{
+			texture_id id;
+			runtime_image_options options;
+			// What the picture is made again from: the encoded file of register_image, the pixels of register_pixels.
+			// Shared with a decode in flight; null once a pinned picture is uploaded.
+			std::shared_ptr<const std::vector<std::uint8_t>> copy;
+			bool encoded = false;
+			glm::ivec2 copy_size{ 0, 0 };
+			// Grows with each registration of the tag: a decode of an older one is dropped.
+			std::uint64_t request = 0;
+			std::uint64_t decoding_request = 0;
+			ds::task_handle<std::shared_ptr<runtime_pixels>> decoding;
+			// Decoded pixels waiting for their upload (register_image); register_pixels waits with `copy`.
+			std::shared_ptr<runtime_pixels> decoded;
+			bool waiting = false;
+			std::uint64_t waiting_since = 0;
+			std::uint64_t deferred_frame = 0;
+		};
+
+		static bool is_runtime_tag(const res::tag& tag) noexcept;
+		// Any thread: what pct_adapter does for a picture file, to RGBA8; `error` says why when it did not decode.
+		static std::shared_ptr<runtime_pixels> decode_runtime(const std::vector<std::uint8_t>& file);
+		texture_id register_runtime(const res::tag& tag, std::shared_ptr<const std::vector<std::uint8_t>> copy, bool encoded,
+			glm::ivec2 size, runtime_image_options options);
+		// Makes the picture again from its copy: decodes it or puts it in the upload queue.
+		void reload_runtime(const res::tag& tag, runtime_image& image);
+		void start_decode(const res::tag& tag, runtime_image& image);
+		void take_decoded(const res::tag& tag, runtime_image& image, std::shared_ptr<runtime_pixels> pixels);
+		void queue_upload(const res::tag& tag, runtime_image& image);
+		void unqueue(const res::tag& tag, runtime_image& image);
+		void collect_decodes();
+		// One pass over the queue: the first of a frame (its share, the oldest past its wait first) or the second (the rest).
+		void upload_runtime_images(bool first_pass);
+		void upload_runtime(const res::tag& tag, runtime_image& image);
+		std::uint64_t runtime_upload_bytes(const runtime_image& image) const noexcept;
+		void set_copy(runtime_image& image, std::shared_ptr<const std::vector<std::uint8_t>> copy);
+
+		std::unordered_map<res::tag, runtime_image> m_runtime_images;
+		// The waiting runtime images, the longest waiting first.
+		std::deque<res::tag> m_runtime_queue;
+		std::vector<res::tag> m_runtime_decoding;
+		ds::task_system* m_decode_tasks = nullptr;
+		std::uint32_t m_runtime_max_wait = 30;
+		std::uint64_t m_runtime_copy_bytes = 0;
+		std::uint64_t m_runtime_requests = 0;
+		// What the runtime images took in the first pass of this frame: the descs keep their first upload past it.
+		std::uint32_t m_runtime_first_pass_uploads = 0;
 	};
 
 }
