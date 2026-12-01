@@ -5,6 +5,7 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_registration.h>
 #include <functional>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,8 +13,8 @@
 
 namespace edt
 {
-	// The agent's way into nested editing (EPIC-82 14, #1405): `editor.open`, `editor.chain` and `editor.save` of an instance link.
-	// The saves into the asset and as a new file come with #1403.
+	// The agent's way into nested editing (EPIC-82 14, #1405): `editor.open`, `editor.chain`, `editor.save` of an instance link and its saves
+	// into the material file and as a new one (`editor.save_to_asset`, `editor.save_as_new`).
 	// What `editor.open` of a file does: the decision, before anything opens.
 	enum class open_status { open_it, not_found, not_openable, locked };
 
@@ -52,6 +53,16 @@ namespace edt
 		std::string why;
 	};
 
+	// What a save into a file did, also when it failed halfway: `why` is empty when it all went through.
+	struct save_outcome
+	{
+		std::string why{};
+		// The material file holds the values (written, or already equal) / the new file was made, whatever failed after.
+		bool file_written = false;
+		// The node's record is the file now: the save did what was asked, even if the window could not read the record again.
+		bool node_changed = false;
+	};
+
 	struct nested_edit_ports
 	{
 		document_manager& documents;
@@ -67,6 +78,25 @@ namespace edt
 		// What keeps the instance link `link` from saving into its parent now (the parent cannot take it, the record is not the one the link
 		// read): read by `editor.save` before the link's own save. Unset: nothing does.
 		std::function<std::optional<save_refusal>(document_id link)> instance_save_refusal{};
+		// "Save to asset" and "Save as new" of an instance link's material (EPIC-82 8.2, 8.3, `editor.save_to_asset`, `editor.save_as_new`). The
+		// blockers say why the save cannot run now (nullopt: it can); the saves say what they did. Unset: the commands
+		// answer `not_openable`.
+		std::function<std::optional<std::string>(document_id link)> save_to_asset_blocker{};
+		std::function<std::optional<std::string>(document_id link)> save_as_new_blocker{};
+		std::function<save_outcome(document_id link)> save_to_asset{};
+		std::function<save_outcome(document_id link, const std::string& folder, const std::string& name, res::tag& created)> save_as_new{};
+		// Why `name` cannot be the name of a new material file in `folder` (as Create Document checks it); empty when it can. Read before the
+		// save: such a refusal is `invalid_args`, a wrong argument, not a failed write. Unset: the save itself checks.
+		std::function<std::string(const std::string& folder, const std::string& name)> new_name_problem{};
+		// The file `save_as_new` makes for a folder and a name, under res:// (`materials/face.mat.desc`): the name with its suffix as Create Document
+		// gives it. Null: folder/name as given.
+		std::function<std::string(const std::string& folder, const std::string& name)> new_file_of{};
+		// The names of the link's own fields that `save_to_asset` writes into the file (not the `__` ones).
+		std::function<std::vector<std::string>(document_id link)> instance_fields{};
+		// The material file under the link's value; nullopt when it has none the editor can name.
+		std::function<std::optional<res::tag>(document_id link)> instance_asset{};
+		// How many files use `asset` (asset.usages); nullopt while it is not counted: what a person is asked reads "users: unknown".
+		std::function<std::optional<std::size_t>(const res::tag& asset)> asset_users{};
 	};
 
 	void register_nested_edit_commands(cmd::command_registry& commands, nested_edit_ports ports, std::vector<registration>& out);
