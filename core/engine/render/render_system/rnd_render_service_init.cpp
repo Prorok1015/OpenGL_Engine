@@ -218,7 +218,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.add_render_pass(std::make_shared<rnd::transparent_pass>());
 	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
 	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
-	render_system.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
+	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	// Views are named by their owners (the editor registers "scene" and "game"); the command is there for the
 	// game without an editor too.
 	auto& capture = data.construct<rnd::capture_service>(*render_system.get_driver());

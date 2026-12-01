@@ -306,8 +306,8 @@ BOOST_AUTO_TEST_CASE(AMixMaterialsDraw_CarriesTheObjectsOwnParameters_InBothQueu
 }
 
 namespace {
-	// A module's compiler: the engine cannot tell whether its shaders read ObjectData. No frame runs while it is set, and
-	// default_material_compiler is not exported, so it compiles nothing.
+	// A module's own compiler: the engine cannot tell whether its shaders read ObjectData. No frame runs while it is set,
+	// so it compiles nothing.
 	struct module_compiler : rnd::material_compiler_interface
 	{
 		rnd::shader_config compile(const rnd::material_desc&, const rnd::material_compile_context&) override
@@ -334,10 +334,16 @@ BOOST_AUTO_TEST_CASE(AWorld_SeesTheCompilerOfTheRenderSystem_ThroughItsMaterialP
 	};
 	check(true);
 	const std::uint64_t before = render.material_params().generation;
-	render.set_material_compiler(std::make_shared<module_compiler>());
+	const auto engine = render.set_material_compiler(std::make_shared<module_compiler>());
 	check(false);
 	BOOST_TEST(render.material_params().generation > before);
-	// The engine's own compiler cannot be made outside it; no compiler at all counts as phong too.
+	BOOST_REQUIRE(engine);
+	BOOST_TEST((engine->params_kind() == rnd::material_params_kind::phong));
+	BOOST_TEST((rnd::make_default_material_compiler()->params_kind() == rnd::material_params_kind::phong));
+	// The engine's compiler back (#1542): the one set_material_compiler handed back.
+	render.set_material_compiler(engine);
+	check(true);
+	// No compiler at all counts as phong too.
 	render.set_material_compiler(nullptr);
 	check(true);
 }

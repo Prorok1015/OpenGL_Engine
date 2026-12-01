@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
@@ -393,11 +394,12 @@ rnd::skinning_manager* rnd::render_system::get_skinning_manager() const
 	return m_skinning_manager;
 }
 
-void rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
+std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
 {
-	m_material_compiler = std::move(mc);
-	m_material_params.phong = !m_material_compiler || dynamic_cast<const default_material_compiler*>(m_material_compiler.get()) != nullptr;
+	std::shared_ptr<material_compiler_interface> previous = std::exchange(m_material_compiler, std::move(mc));
+	m_material_params.phong = !m_material_compiler || m_material_compiler->params_kind() == material_params_kind::phong;
 	++m_material_params.generation;
+	return previous;
 }
 
 const rnd::material_params_state& rnd::render_system::material_params() const
