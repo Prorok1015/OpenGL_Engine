@@ -270,6 +270,26 @@ BOOST_AUTO_TEST_CASE(AChangeFromOutside_ShowsInTheRowsAtTheNextRefresh_AndAQuiet
 	BOOST_TEST(row_of(model.sections()[0], volume.id).source == gs::setting_source::command_line);
 }
 
+BOOST_AUTO_TEST_CASE(TwoEditsInOneFrame_BothApply_AForeignChangeBetweenThemRefusesTheSecond_TheRowsShowBothAfterRefresh)
+{
+	view::model model;
+	BOOST_REQUIRE(model.refresh(&registry, false));
+	BOOST_TEST(model.set_int("game", volume.id, 70).applied);
+	BOOST_TEST(model.set_bool("game", mute.id, true).applied);
+	BOOST_TEST(model.refresh(&registry, false));
+	BOOST_TEST(row_of(model.sections()[0], volume.id).value == "70");
+	BOOST_TEST(row_of(model.sections()[0], mute.id).value == "true");
+
+	BOOST_TEST(model.set_int("game", volume.id, 80).applied);
+	BOOST_TEST(cfg::set_layer_value(cfg::value_layer::user, "game/audio/gain", "1.5"));
+	const view::edit_result refused = model.set_bool("game", mute.id, false);
+	BOOST_TEST(!refused.applied);
+	BOOST_TEST(!refused.message.empty());
+	BOOST_TEST(model.refresh(&registry, false));
+	BOOST_TEST(row_of(model.sections()[0], volume.id).value == "80");
+	BOOST_TEST(model.set_bool("game", mute.id, false).applied);
+}
+
 BOOST_AUTO_TEST_CASE(TheFilterRebuildsTheGroupsOnlyWhenItChanges)
 {
 	view::model model;
