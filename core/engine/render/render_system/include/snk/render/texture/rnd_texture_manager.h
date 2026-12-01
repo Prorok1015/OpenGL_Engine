@@ -7,7 +7,10 @@
 #include <snk/driver/rnd_texture_owner.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/texture/rnd_texture_id.h>
+<<<<<<< HEAD
 #include <array>
+=======
+>>>>>>> origin/main
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -120,7 +123,10 @@ namespace rnd
 			std::uint32_t generation = 1;
 			std::vector<res::tag> files;
 			std::uint64_t bytes = 0;
+<<<<<<< HEAD
 			bool failed = false;
+=======
+>>>>>>> origin/main
 		};
 
 		texture_id slot_of(const res::tag& tag);
@@ -149,10 +155,13 @@ namespace rnd
 		std::uint64_t m_generation = 0;
 		std::uint64_t m_bytes = 0;
 		std::uint32_t m_filled = 0;
+<<<<<<< HEAD
 		std::array<std::uint8_t, 4> m_loading_color{ 128, 128, 128, 255 };
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;
 		mutable driver::texture_owner m_failed_placeholder;
+=======
+>>>>>>> origin/main
 	};
 
 }

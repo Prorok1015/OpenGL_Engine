@@ -153,6 +153,8 @@ namespace gs {
 		// Counts the changes of any value (a set(), a reset, a project file read again, never a value that stays what it was):
 		// poll it to learn that something changed, also in a world made after the change. Starts at 0.
 		std::uint64_t generation() const;
+		// How many settings are declared; their ids are 1..count() (#1544).
+		std::uint32_t count() const;
 		// Fills `info` for a setting (kind, source, meta; not the value, see copy_value); false (logged) for an id that is not here.
 		bool describe(std::uint32_t id, setting_info& info) const;
 		// The current value as text (true/false, a number, or the text itself), copied like copy_text: cut to `capacity - 1`
