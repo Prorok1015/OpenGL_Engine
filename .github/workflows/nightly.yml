@@ -323,6 +323,19 @@ jobs:
             --run_test=MaterialOverrideBench --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_material_override.log"
 
+      # The material an instance gives a node (#1403, EPIC-82 section 12): N = 1000 instances with K = 50 different
+      # `set /material` values through the extractor, and the editor's count of them at each save; report-only too.
+      - name: Run instance material benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_instance_material.json" \
+          SNK_BENCH_LIMIT_JSON="$BENCH_DIR/bench_instance_material_limit.json" ./unit_tests \
+            --run_test=InstanceMaterialBench --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_instance_material.log"
+
       - name: Summary
         if: always()
         run: |
@@ -340,6 +353,9 @@ jobs:
           tools/ci/bench_material_override_summary.sh "$BENCH_DIR/bench_material_override.json" \
             "$BENCH_DIR/bench_material_override_block.json" | tee -a "$GITHUB_STEP_SUMMARY" \
             || echo "::warning::the material override benchmark report could not be read"
+          tools/ci/bench_instance_material_summary.sh "$BENCH_DIR/bench_instance_material.json" \
+            "$BENCH_DIR/bench_instance_material_limit.json" | tee -a "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::the instance material benchmark report could not be read"
 
       - name: Upload benchmark report
         if: always()
