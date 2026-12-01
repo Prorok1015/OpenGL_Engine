@@ -1,4 +1,5 @@
 #include "edt_inspector_target.h"
+#include "edt_inspector_panel.h"
 #include "edt_prefab_document.h"
 #include "edt_scene_document.h"
 #include <format>
@@ -32,4 +33,54 @@ std::optional<edt::prefab_material_request> edt::prefab_material_request_of(cons
 	request.site.target = std::move(target);
 	request.site.component = std::move(component);
 	return request;
+}
+
+bool edt::prefab_inspector_handover::select(prefab_document& prefab, std::vector<std::uint64_t> path, std::vector<std::uint64_t> target,
+	const scn::prefab_desc::prefab_node* listed, std::shared_ptr<override_edit::view_cache> prefab_view)
+{
+	m_shown.select_prefab(prefab.id(), std::move(path), prefab.working_replaced(), std::move(target));
+	m_listed = listed ? *listed : scn::prefab_desc::prefab_node{};
+	if (prefab_view && m_inspector.view_cache() != prefab_view) {
+		if (!m_lent) m_level_view = m_inspector.view_cache();
+		m_lent = std::move(prefab_view);
+		m_inspector.set_view_cache(m_lent);
+	}
+	if (m_shown.target().empty()) {
+		m_inspector.set_selected_node(prefab.working_node(m_shown.path()));
+		return true;
+	}
+	return retarget(prefab);
+}
+
+bool edt::prefab_inspector_handover::retarget(prefab_document& prefab)
+{
+	scn::prefab_desc::prefab_node* node = prefab.working_node(m_shown.path());
+	if (!node) return false;
+	if (m_shown.target().empty()) {
+		m_inspector.set_selected_node(node);
+		return true;
+	}
+	m_inspector.set_selected_node(&m_listed, true);
+	m_inspector.set_override_target(node, m_shown.target());
+	return true;
+}
+
+bool edt::prefab_inspector_handover::follow(prefab_document& prefab)
+{
+	if (!m_shown.is_prefab() || prefab.id() != m_shown.prefab() || prefab.working_replaced() == m_shown.replaced()) return true;
+	m_shown.set_replaced(prefab.working_replaced());
+	return retarget(prefab);
+}
+
+void edt::prefab_inspector_handover::release(bool blank)
+{
+	if (!m_shown.is_prefab()) return;
+	// A drag or a typed value that has not committed yet belongs to the prefab: route it while the target still says so.
+	m_inspector.flush_pending_commit();
+	m_shown.reset();
+	if (blank) m_inspector.set_selected_node(nullptr);
+	if (m_lent && m_inspector.view_cache() == m_lent) m_inspector.set_view_cache(std::move(m_level_view));
+	m_lent.reset();
+	m_level_view.reset();
+	m_listed = scn::prefab_desc::prefab_node{};
 }

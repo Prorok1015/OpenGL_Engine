@@ -44,6 +44,9 @@ namespace edt
 		// The selected node is a node of the prefab that `owner` instantiates, `target` the ids from the instance to it.
 		// Edits then become override records on `owner`; null owner = the selected node is edited itself.
 		void set_override_target(scn::prefab_desc::prefab_node* owner, std::vector<uint64_t> target);
+		scn::prefab_desc::prefab_node* override_owner() const { return m_owner; }
+		const std::vector<uint64_t>& override_target() const { return m_target; }
+		bool is_readonly() const { return m_readonly; }
 		void set_on_node_changed(std::function<void()> cb);
 		void set_inspector_registry(inspector_registry* registry);
 		void set_desc_system(desc::desc_system* desc_system);

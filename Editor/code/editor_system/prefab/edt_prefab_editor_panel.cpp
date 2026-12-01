@@ -98,7 +98,8 @@ namespace edt
 		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
 		if (node.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
 		const bool instance = m_view_cache && override_edit::referenced_prefab(node);
-		if (instance) flags &= ~ImGuiTreeNodeFlags_Leaf;
+		// Opened by a click only: each open instance composes its children again after every edit of the prefab.
+		if (instance) flags &= ~(ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_DefaultOpen);
 		if (m_has_selection && m_selected_target.empty() && m_selected_path == path) flags |= ImGuiTreeNodeFlags_Selected;
 		const std::string label = (node.name.empty() ? std::string{ "(unnamed)" } : node.name) + "##" + std::to_string(node.node_id);
 		const bool open = ImGui::TreeNodeEx(label.c_str(), flags);

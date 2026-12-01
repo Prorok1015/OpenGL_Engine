@@ -9,7 +9,6 @@
 #include <snk/editor/edt_registration.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/model_codec/res_tag.h>
-#include <snk/scene/level/scn_prefab_desc.h>
 #include <cstdint>
 #include <functional>
 #include <chrono>
@@ -109,9 +108,9 @@ namespace edt
 		// The prefab the window shows, null when none (what the Inspector's shape section rebuilds into).
 		prefab_document* shown_prefab() const { return shown(); }
 		// The Inspector shows a node of a prefab.
-		bool owns_inspector() const { return m_inspector_target.is_prefab(); }
+		bool owns_inspector() const { return m_handover.shown().is_prefab(); }
 		// Whose node the Inspector shows (the prefab, the node, the ids below it when it is a node of a nested instance).
-		const inspector_target& inspector_shown() const { return m_inspector_target; }
+		const inspector_target& inspector_shown() const { return m_handover.shown(); }
 		// The prefab Edit > Undo acts on instead of the level: the one the Inspector's node belongs to, kept after an undo that removed that node
 		// until a level selection takes the Inspector back or the prefab closes (null: none).
 		prefab_document* inspector_prefab() const { return m_history_prefab != 0 ? prefab_by_id(m_history_prefab) : nullptr; }
@@ -125,13 +124,9 @@ namespace edt
 		std::shared_ptr<prefab_editor_panel> m_panel;
 		// Weak copies of it keep the callbacks of dialogs from touching this component after it is gone.
 		std::shared_ptr<int> m_alive = std::make_shared<int>();
-		inspector_target m_inspector_target;
-		// The node of a nested instance the Inspector shows (read-only: its edits go to the owner's records); a copy, the listing goes at the next edit.
-		scn::prefab_desc::prefab_node m_instance_node;
+		prefab_inspector_handover m_handover;
 		// Made with the shown prefab and dropped with it (it reads the document): the tree's listing and the Inspector's bases under the prefab.
 		std::shared_ptr<override_edit::view_cache> m_shown_view;
-		// The Inspector's own cache (the level's) while the prefab's is lent to it.
-		std::shared_ptr<override_edit::view_cache> m_level_view;
 		document_id m_history_prefab = 0;
 		// A prefab being opened: its own wait (several may load at once).
 		struct pending_open
@@ -185,10 +180,7 @@ namespace edt
 		void finish_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& loaded);
 		// A node of the prefab `owner` instantiates (`target` the ids below it) goes to the Inspector: its edits are records on `owner`.
 		void select_instance_node(const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target, const scn::prefab_desc::prefab_node& node);
-		// The node pointers the Inspector holds are taken again from the working copy; false when its node is gone.
-		bool retarget_inspector(prefab_document& prefab);
-		// The prefab's composed bases replace the level's in the Inspector while it shows a prefab node (they key and expire by the prefab).
-		void lend_view_cache();
+
 		// The shown prefab is being worked on (unapplied edits, a node picked in it, an item in use): a prefab that finished loading
 		// in the meantime opens as a tab and leaves the window as it is.
 		bool person_is_working_in_shown() const;

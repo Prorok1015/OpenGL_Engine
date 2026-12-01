@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_inspector_panel.h"
 #include "edt_inspector_target.h"
 #include "edt_instance_material.h"
 #include "edt_instance_material_save.h"
@@ -283,6 +284,73 @@ BOOST_AUTO_TEST_CASE(EditOfTheInspector_UnderAPrefab_IsRefusedForAPrefabsOwnNode
 
 	shown.reset();
 	BOOST_TEST(shown.target().empty());
+}
+
+// #1403 PR 3c-2: a node of the nested instance picked in the prefab editor's tree. The Inspector edits it through override records on the
+// instance node of the working copy (as in the level: transform, components, Reset to base), never the listed copy.
+BOOST_AUTO_TEST_CASE(TheHandover_OfANestedInstancesNode_LendsThePrefabsCache_WritesRecordsIntoTheWorkingCopy_AndFollowsAnUndo)
+{
+	edt::scene_document level;
+	edt::inspector_panel inspector;
+	const auto level_view = std::make_shared<edt::override_edit::view_cache>(services, level);
+	inspector.set_view_cache(level_view);
+	const auto prefab_view = std::make_shared<edt::override_edit::view_cache>(services, edt::override_edit::prefab_view_source(*document));
+	edt::prefab_inspector_handover handover(inspector);
+	const prefab_node& card = document->working()->get_root().children[0];
+	const auto listed = prefab_view->children(card, {});
+	BOOST_REQUIRE(listed && listed->size() == 1u);
+	const prefab_node mesh = (*listed)[0].node;
+
+	BOOST_REQUIRE(handover.select(*document, { CARD_ID }, { MESH_ID }, &mesh, prefab_view));
+
+	BOOST_TEST(inspector.view_cache() == prefab_view);
+	BOOST_TEST(inspector.is_readonly());
+	BOOST_TEST(inspector.override_owner() == document->working_node({ CARD_ID }));
+	BOOST_TEST(inspector.override_target() == std::vector<std::uint64_t>{ MESH_ID });
+	BOOST_REQUIRE(inspector.selected_node() != nullptr);
+	BOOST_TEST(inspector.selected_node()->node_id == MESH_ID);
+
+	edt::override_edit::set_whole_value(*inspector.override_owner(), inspector.override_target(), "mesh", "/material",
+		json::object{ { "__type", "material_desc" }, { "__parent", "res://cards/a.mat.desc" }, { "queue", "mix" } }, descs->current_version("material_desc"));
+	BOOST_REQUIRE(edt::route_node_changed(handover.shown(), document.get(), level));
+
+	BOOST_TEST(records() == 1u);
+	BOOST_TEST(document->is_dirty());
+	BOOST_TEST(inspector.selected_node()->overrides.empty());
+	BOOST_TEST(inspector.selected_node()->components.size() == mesh.components.size());
+
+	BOOST_REQUIRE(document->undo());
+	BOOST_TEST(records() == 0u);
+	BOOST_REQUIRE(handover.follow(*document));
+	BOOST_TEST(inspector.override_owner() == document->working_node({ CARD_ID }));
+	BOOST_TEST(inspector.override_target() == std::vector<std::uint64_t>{ MESH_ID });
+	BOOST_TEST(handover.shown().replaced() == document->working_replaced());
+
+	handover.release(true);
+	BOOST_TEST(!handover.shown().is_prefab());
+	BOOST_TEST(inspector.view_cache() == level_view);
+	BOOST_TEST(inspector.selected_node() == nullptr);
+	BOOST_TEST(inspector.override_owner() == nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(TheHandover_OfAPrefabsOwnNode_LendsThePrefabsCacheToo_AndAMissingInstanceNodeIsRefused)
+{
+	edt::scene_document level;
+	edt::inspector_panel inspector;
+	const auto level_view = std::make_shared<edt::override_edit::view_cache>(services, level);
+	inspector.set_view_cache(level_view);
+	const auto prefab_view = std::make_shared<edt::override_edit::view_cache>(services, edt::override_edit::prefab_view_source(*document));
+	edt::prefab_inspector_handover handover(inspector);
+
+	BOOST_REQUIRE(handover.select(*document, { CARD_ID }, {}, nullptr, prefab_view));
+	BOOST_TEST(inspector.view_cache() == prefab_view);
+	BOOST_TEST(inspector.selected_node() == document->working_node({ CARD_ID }));
+	BOOST_TEST(inspector.override_owner() == nullptr);
+
+	const prefab_node listed;
+	BOOST_TEST(!handover.select(*document, { 0x77 }, { MESH_ID }, &listed, prefab_view));
+	handover.release(true);
+	BOOST_TEST(inspector.view_cache() == level_view);
 }
 
 BOOST_AUTO_TEST_CASE(TheFollower_OverAPrefabOwner_KeepsTheWindow_AndRereadsItWhenThePrefabsRecordChanges)

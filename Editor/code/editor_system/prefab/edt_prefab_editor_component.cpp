@@ -42,6 +42,7 @@ namespace
 
 edt::prefab_editor_component::prefab_editor_component(ports from)
 	: m_ports(from)
+	, m_handover(m_ports.inspector)
 {
 	m_panel = std::make_shared<prefab_editor_panel>(m_ports.rnd, m_ports.gui);
 	m_panel->set_on_close([this] { request_close(); });
@@ -76,7 +77,7 @@ edt::prefab_editor_component::prefab_editor_component(ports from)
 	});
 	m_panel->set_input_router(m_ports.input_router);
 	m_ports.inspector.set_on_node_changed([this] {
-		route_node_changed(m_inspector_target, shown(), m_ports.level);
+		route_node_changed(m_handover.shown(), shown(), m_ports.level);
 	});
 }
 
@@ -103,22 +104,18 @@ void edt::prefab_editor_component::install(std::vector<registration>& out)
 			release_inspector(false);
 			return;
 		}
-		if (!m_inspector_target.is_prefab()) return;
-		if (prefab_document* prefab = prefab_by_id(m_inspector_target.prefab())) retarget_inspector(*prefab);
+		if (!owns_inspector()) return;
+		if (prefab_document* prefab = prefab_by_id(m_handover.shown().prefab())) m_handover.retarget(*prefab);
 	}));
 	// The working copy was replaced (Revert, a reload, another prefab): the node pointer the Inspector holds is stale.
 	m_connections.push_back(events.document_changed.subscribe([this](document_id id, std::uint64_t) {
-		if (!m_inspector_target.is_prefab() || id != m_inspector_target.prefab()) return;
 		prefab_document* prefab = prefab_by_id(id);
-		if (!prefab) return;
-		if (prefab->working_replaced() == m_inspector_target.replaced()) return;
-		m_inspector_target.set_replaced(prefab->working_replaced());
-		if (!retarget_inspector(*prefab)) release_inspector(true);
+		if (prefab && !m_handover.follow(*prefab)) release_inspector(true);
 	}));
 	m_connections.push_back(events.document_closed.subscribe([this](document_id id) {
 		if (id == m_history_prefab) m_history_prefab = 0;
 		m_quiet_documents.erase(id);
-		if (m_inspector_target.is_prefab() && id == m_inspector_target.prefab()) release_inspector(true);
+		if (owns_inspector() && id == m_handover.shown().prefab()) release_inspector(true);
 		if (id == m_shown) leave_shown();
 	}));
 	// A tab, the Unsaved list or a new document brought a prefab to the front: the window shows it.
@@ -246,7 +243,7 @@ void edt::prefab_editor_component::close()
 
 void edt::prefab_editor_component::close_document(document_id id)
 {
-	if (m_inspector_target.is_prefab() && m_inspector_target.prefab() == id) release_inspector(true);
+	if (owns_inspector() && m_handover.shown().prefab() == id) release_inspector(true);
 	m_ports.context.documents().close(id);
 	if (prefabs().empty() && !loading()) m_panel->set_open(false);
 }
@@ -295,6 +292,8 @@ void edt::prefab_editor_component::show()
 
 void edt::prefab_editor_component::detach_document()
 {
+	// The Inspector outlives this component: it must not keep the prefab's node, cache or copy.
+	release_inspector(true);
 	m_shown = document_id{};
 	m_panel->set_context(nullptr);
 	m_panel->set_view_cache(nullptr);
@@ -332,7 +331,7 @@ void edt::prefab_editor_component::show_document(prefab_document& prefab)
 {
 	if (m_shown == prefab.id()) return;
 	m_quiet_documents.erase(prefab.id());
-	if (m_inspector_target.is_prefab()) release_inspector(true);
+	if (owns_inspector()) release_inspector(true);
 	m_shown = prefab.id();
 	m_panel->clear_selection();
 	m_panel->set_context(&prefab);
@@ -354,7 +353,7 @@ void edt::prefab_editor_component::publish_diagnostics()
 void edt::prefab_editor_component::leave_shown()
 {
 	m_shown = document_id{};
-	if (m_inspector_target.is_prefab()) release_inspector(true);
+	if (owns_inspector()) release_inspector(true);
 	std::vector<prefab_document*> left = prefabs();
 	// One an agent opened stays a tab: the window goes to a prefab the person had in it.
 	std::erase_if(left, [this](const prefab_document* prefab) { return m_quiet_documents.contains(prefab->id()); });
@@ -587,7 +586,7 @@ bool edt::prefab_editor_component::person_is_working_in_shown() const
 {
 	const prefab_document* prefab = shown();
 	if (!prefab) return false;
-	return prefab->is_dirty() || m_inspector_target.is_prefab() || (m_ports.person_is_editing && m_ports.person_is_editing());
+	return prefab->is_dirty() || owns_inspector() || (m_ports.person_is_editing && m_ports.person_is_editing());
 }
 
 void edt::prefab_editor_component::confirm_close(prefab_document* prefab, std::function<void()> proceed)
@@ -647,10 +646,8 @@ void edt::prefab_editor_component::select_node(const std::vector<std::uint64_t>&
 	if (!prefab) return;
 	// The level's selection ends first (its event would otherwise hand the Inspector back to the level).
 	m_ports.context.selection().clear();
-	m_inspector_target.select_prefab(prefab->id(), path, prefab->working_replaced());
 	m_history_prefab = prefab->id();
-	lend_view_cache();
-	m_ports.inspector.set_selected_node(prefab->working_node(path));
+	m_handover.select(*prefab, path, {}, nullptr, m_shown_view);
 }
 
 void edt::prefab_editor_component::select_instance_node(const std::vector<std::uint64_t>& owner, const std::vector<std::uint64_t>& target,
@@ -659,41 +656,13 @@ void edt::prefab_editor_component::select_instance_node(const std::vector<std::u
 	prefab_document* prefab = shown();
 	if (!prefab) return;
 	m_ports.context.selection().clear();
-	m_inspector_target.select_prefab(prefab->id(), owner, prefab->working_replaced(), target);
 	m_history_prefab = prefab->id();
-	m_instance_node = node;
-	lend_view_cache();
-	if (!retarget_inspector(*prefab)) release_inspector(true);
-}
-
-bool edt::prefab_editor_component::retarget_inspector(prefab_document& prefab)
-{
-	scn::prefab_desc::prefab_node* node = prefab.working_node(m_inspector_target.path());
-	if (!node) return false;
-	if (m_inspector_target.target().empty()) {
-		m_ports.inspector.set_selected_node(node);
-		return true;
-	}
-	m_ports.inspector.set_selected_node(&m_instance_node, true);
-	m_ports.inspector.set_override_target(node, m_inspector_target.target());
-	return true;
-}
-
-void edt::prefab_editor_component::lend_view_cache()
-{
-	if (!m_shown_view || m_ports.inspector.view_cache() == m_shown_view) return;
-	m_level_view = m_ports.inspector.view_cache();
-	m_ports.inspector.set_view_cache(m_shown_view);
+	if (!m_handover.select(*prefab, owner, target, &node, m_shown_view)) release_inspector(true);
 }
 
 void edt::prefab_editor_component::release_inspector(bool blank_inspector)
 {
-	if (!m_inspector_target.is_prefab()) return;
-	// A drag or a typed value that has not committed yet belongs to the prefab: route it while the target still says so.
-	m_ports.inspector.flush_pending_commit();
-	m_inspector_target.reset();
-	if (blank_inspector) m_ports.inspector.set_selected_node(nullptr);
-	if (m_ports.inspector.view_cache() == m_shown_view && m_shown_view) m_ports.inspector.set_view_cache(std::move(m_level_view));
-	m_level_view.reset();
+	if (!owns_inspector()) return;
+	m_handover.release(blank_inspector);
 	m_panel->clear_selection();
 }
