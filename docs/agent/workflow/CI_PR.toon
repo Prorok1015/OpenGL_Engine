@@ -38,6 +38,7 @@ CI runs are free: push as often as needed, run many PRs in parallel.
 [WRITING_CODE_WITHOUT_A_LOCAL_COMPILER]
 Since CI is the first compiler, write code that survives every configuration on the first push:
 - Include what you use — do not rely on a precompiled header or transitive includes
+- Before a push run `tools/dev/syntax_check.sh [files]` (default: `.cpp`/`.h` changed against origin/main): GCC `-fsyntax-only -Wall -Wextra -Wpedantic -Werror` with exactly the include paths and defines of the file's CMake target (`tools/dev/syntax_check_targets.json`, taken from a real compile_commands.json; refresh: header of `tools/dev/syntax_check.py`), no CMake and no build directory at run time, Boost headers cached once outside the repo. A changed header is compiled alone, so a header that is not self-contained fails. It is not a build and MSVC errors are not caught: CI stays the evidence. Files that need assimp (`SNK_HAS_ASSIMP=1`) are outside the table
 - Keep string literals portable across compilers' source/execution charsets (spell non-ASCII bytes explicitly)
 - Keep line endings of each touched file as they are
 - Read the CI matrix once (workflow files) to know which compilers, sanitizers and modes run
