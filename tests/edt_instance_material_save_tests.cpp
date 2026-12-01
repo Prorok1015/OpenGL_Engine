@@ -456,9 +456,9 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_WritesTheRealFile_AndTheRecordGoes)
 
 BOOST_AUTO_TEST_CASE(SaveAsNew_MakesTheRealFile_AndTheRecordPointsAtIt)
 {
-	const cmd::result saved = call("editor.save_as_new", new_args("", "face2"));
+	const cmd::result saved = call("editor.save_as_new", new_args("instance_material_tests", "face2"));
 	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
-	BOOST_TEST(saved.value.at("created").as_string() == "res://face2.mat.desc");
+	BOOST_TEST(saved.value.at("created").as_string() == "res://instance_material_tests/face2.mat.desc");
 	BOOST_TEST(queue_of_file("face2.mat.desc") == "mix");
 	BOOST_REQUIRE(records() == 1u);
 	BOOST_TEST(instance().overrides[0].value.is_string());
@@ -469,7 +469,7 @@ BOOST_AUTO_TEST_CASE(SaveAsNew_RefusesAPlaceOutsideRes_AnAbsolutePath_AndAFileTh
 	for (const char* folder : { "..", "../outside", "/abs", "C:/x" }) {
 		BOOST_TEST(call("editor.save_as_new", new_args(folder, "x")).code == cmd::codes::invalid_args, folder);
 	}
-	BOOST_TEST(call("editor.save_as_new", new_args("", "a")).code == cmd::codes::invalid_args);
+	BOOST_TEST(call("editor.save_as_new", new_args("instance_material_tests", "a")).code == cmd::codes::invalid_args);
 	BOOST_TEST(!std::filesystem::exists(base_folder().parent_path().parent_path() / "x.mat.desc"));
 	BOOST_TEST(queue_of_file("a.mat.desc").empty());
 }
@@ -479,7 +479,7 @@ BOOST_AUTO_TEST_CASE(ARecordThatChangedInTheLevel_StopsBothSaves_WithTheBlockers
 	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material",
 		json::value(canonical("transparent")), descs->current_version("mesh_node_desc"));
 	BOOST_TEST(call("editor.save_to_asset", link_args()).code == "disabled");
-	BOOST_TEST(call("editor.save_as_new", new_args("", "face3")).code == "disabled");
+	BOOST_TEST(call("editor.save_as_new", new_args("instance_material_tests", "face3")).code == "disabled");
 	BOOST_TEST(queue_of_file("a.mat.desc").empty());
 }
 
@@ -514,11 +514,11 @@ BOOST_AUTO_TEST_CASE(AFailureAfterTheSharedFileWasWritten_IsPartial_AndNamesTheF
 BOOST_AUTO_TEST_CASE(AFailureAfterTheNewFile_IsPartial_AndNamesTheFile)
 {
 	fail_step = [](std::string_view step) { return step == "after_new_file" ? std::string("simulated") : std::string{}; };
-	const cmd::result partial = call("editor.save_as_new", new_args("", "face4"));
+	const cmd::result partial = call("editor.save_as_new", new_args("instance_material_tests", "face4"));
 	BOOST_TEST(partial.code == cmd::codes::failed);
 	BOOST_REQUIRE(partial.value.is_object());
 	BOOST_TEST(partial.value.at("partial").as_bool());
-	BOOST_TEST(partial.value.at("created").as_string() == "res://face4.mat.desc");
+	BOOST_TEST(partial.value.at("created").as_string() == "res://instance_material_tests/face4.mat.desc");
 	BOOST_TEST(queue_of_file("face4.mat.desc") == "mix");
 }
 
