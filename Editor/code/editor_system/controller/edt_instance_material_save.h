@@ -20,7 +20,8 @@ namespace edt
 
 	struct instance_material_save_ports
 	{
-		scene_document& scene;
+		// Where the records of the instance nodes live: the level or a prefab document (level_owner / prefab_owner).
+		instance_material_owner owner;
 		editor_services& services;
 		desc_file_layout files;
 		// The document that has `tag` as its file (a window of the asset), or null. A window with unsaved edits stops "Save to asset".

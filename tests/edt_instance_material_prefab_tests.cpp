@@ -1,0 +1,363 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
+#include "edt_data_document.h"
+#include "edt_instance_material.h"
+#include "edt_instance_material_save.h"
+#include "edt_override_edit.h"
+#include "edt_prefab_close.h"
+#include "edt_prefab_document.h"
+#include "edt_scene_document.h"
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
+#include <snk/editor/edt_editor_services.h>
+#include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_hot_reload_manager.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <boost/json/parse.hpp>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// #1403 (EPIC-82 c, PR 3c-1): the material of a node of a prefab instance that sits inside ANOTHER prefab: the record lives in the working copy of
+// that prefab document, a save is one step of its history.
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace json = boost::json;
+using prefab_node = scn::prefab_desc::prefab_node;
+
+constexpr std::uint64_t CARD_ID = 0xc5;
+constexpr std::uint64_t MESH_ID = 0xe1;
+
+constexpr const char* PREVIEW_TEMPLATE = R"({
+	"__type": "world_desc", "__version": 5, "name": "__prefab_preview", "systems": [],
+	"components": { "anchor": { "__type": "anchor_desc", "__version": 1 } },
+	"children": [
+		{ "__id": "09705f78a49797f0", "name": "PrefabLight",
+		  "components": { "directional_light_desc": { "__type": "directional_light_desc", "__version": 1 } } }
+	]
+})";
+
+
+constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
+	{ "__id": "00000000000000e1", "name": "mesh", "components": {
+		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://cards/a.mat.desc" } } } ] })";
+
+constexpr const char* OUTER = R"({ "__type": "prefab_desc", "__version": 5, "name": "outer", "children": [
+	{ "__id": "00000000000000c5", "name": "Card", "components": {
+		"inst": { "__type": "prefab_desc", "__version": 5, "__parent": "res://cards/model.prefab.desc" } } } ] })";
+
+struct prefab_host_fixture : test_util::scene_env
+{
+	prefab_host_fixture()
+	{
+		fs::create_directories(res_root / "cards");
+		fs::create_directories(lower);
+		write("cards/a.mat.desc", std::format(R"({{ "__type": "material_desc", "__version": {} }})", descs->current_version("material_desc")));
+		write("cards/model.prefab.desc", MODEL);
+		write("cards/outer.prefab.desc", OUTER);
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ lower, res_root },
+			res::mount_access::read_write, res::write_policy::allow_all());
+		auto& edt_ram = rs->registrate_resolver<test_util::ram_resolver>("edt");
+		edt_ram.store(res::tag("edt://templates/prefab_preview.desc"), test_util::to_bytes(PREVIEW_TEMPLATE));
+
+		hot = std::make_shared<scn::hot_reload_manager>(*assembler, *rs);
+		mgr = std::make_shared<scn::context_manager>(*rs, *assembler, sf, hot);
+		services.ctx_manager = mgr;
+		services.base_descs = descs.get();
+		services.base_resources = rs.get();
+		services.base_assembler = assembler.get();
+		services.base_sfactory = &sf;
+		document = std::make_unique<edt::prefab_document>(services);
+		document->assign_id(7);
+		document->set_files(files());
+		document->open(outer);
+		BOOST_REQUIRE(document->is_open());
+	}
+
+	~prefab_host_fixture()
+	{
+		document.reset();
+		rs->unregistrate_resolver(res::tag::default_protocol());
+	}
+
+	edt::desc_file_layout files() const
+	{
+		edt::desc_file_layout layout;
+		layout.top_layer = [this] { return res_root; };
+		layout.layers = [this] { return std::vector<fs::path>{ lower, res_root }; };
+		layout.open_level_files = [] { return std::vector<std::string>{}; };
+		return layout;
+	}
+
+	void write(std::string_view name, std::string_view content) const
+	{
+		std::ofstream out(res_root / std::string(name), std::ios::binary);
+		out << content;
+	}
+
+	std::string queue_of_file(std::string_view name) const
+	{
+		std::ifstream in(res_root / std::string(name), std::ios::binary);
+		std::stringstream text;
+		text << in.rdbuf();
+		const json::object file = json::parse(text.str()).as_object();
+		const json::value* queue = file.if_contains("queue");
+		return queue && queue->is_string() ? std::string(queue->as_string()) : std::string{};
+	}
+
+	edt::instance_material_site site() const { return { "", { CARD_ID }, { MESH_ID }, "mesh", std::string(outer.view()) }; }
+
+	edt::instance_material_value open_value() { return edt::instance_material_of(edt::prefab_owner(*document), services, site()); }
+
+	std::unique_ptr<edt::data_document> window(edt::instance_material_value&& opened)
+	{
+		auto data = std::make_unique<edt::data_document>(services, files());
+		const edt::open_result result = data->open_embedded(std::move(opened.value));
+		BOOST_REQUIRE_MESSAGE(result.opened, result.error);
+		return data;
+	}
+
+	static bool set_queue(edt::data_document& data, std::string_view queue)
+	{
+		return data.edit([queue](json::value& shown) {
+			shown.as_object()["queue"] = std::string(queue);
+			return true;
+		});
+	}
+
+	std::size_t records() const { return document->working()->get_root().children[0].overrides.size(); }
+
+	test_util::temp_dir dir{ "edt_instance_material_prefab" };
+	const fs::path res_root = dir.path() / "res";
+	const fs::path lower = dir.path() / "engine";
+	const res::tag outer = res::tag::make("cards/outer.prefab.desc");
+	std::shared_ptr<scn::hot_reload_manager> hot;
+	ecs::system_factory sf;
+	std::shared_ptr<scn::context_manager> mgr;
+	edt::editor_services services;
+	std::unique_ptr<edt::prefab_document> document;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtInstanceMaterialPrefab, prefab_host_fixture)
+
+BOOST_AUTO_TEST_CASE(TheAnchor_OfAPrefabRecord_NamesThePrefab_AndALevelRecordKeepsItsForm)
+{
+	BOOST_TEST(edt::instance_material_anchor(site()) == "prefab:res:%2F%2Fcards%2Fouter.prefab.desc/node:c5/e1/mesh/material");
+	BOOST_TEST(edt::instance_material_anchor({ "w0", { 0xc5 }, { 0xe1 }, "mesh" }) == "world:w0/node:c5/e1/mesh/material");
+}
+
+BOOST_AUTO_TEST_CASE(TheValue_IsOverThePrefabsMaterial_AndASaveWritesOneRecordAndOneStepOfThePrefabsHistory)
+{
+	edt::instance_material_value opened = open_value();
+	BOOST_REQUIRE_MESSAGE(opened.error.empty(), opened.error);
+	BOOST_TEST(opened.value.value.at("__parent").as_string() == "res://cards/a.mat.desc");
+	auto data = window(std::move(opened));
+	BOOST_REQUIRE(!document->is_dirty());
+	BOOST_REQUIRE(set_queue(*data, "mix"));
+
+	const edt::save_result saved = data->save();
+
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(document->working()->get_root().children[0].overrides[0].value.as_object().at("queue").as_string() == "mix");
+	BOOST_TEST(document->is_dirty());
+
+	BOOST_REQUIRE(document->undo());
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheSink_RefusesARecordChangedElsewhere_ANodeThatIsGone_AndPlay)
+{
+	edt::instance_material_value opened = open_value();
+	BOOST_REQUIRE(opened.error.empty());
+	auto data = window(std::move(opened));
+	BOOST_REQUIRE(set_queue(*data, "mix"));
+
+	document->set_lock_source([] { return true; });
+	BOOST_TEST(!data->save().saved);
+	document->set_lock_source([] { return false; });
+
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		edt::override_edit::set_whole_value(prefab.get_root().children[0], std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material",
+			json::value("res://cards/a.mat.desc"), 1);
+		return true;
+	}, "Set elsewhere"));
+	BOOST_TEST(data->embedded_stale());
+	BOOST_TEST(!data->save().saved);
+
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children.clear();
+		return true;
+	}, "Remove the card"));
+	BOOST_TEST(!data->save().saved);
+	BOOST_TEST(!edt::instance_node_exists(edt::prefab_owner(*document), site()));
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_UnderAPrefab_WritesTheFile_ThenTheRecordGoesAsOneStepOfThePrefab)
+{
+	auto data = window(open_value());
+	BOOST_REQUIRE(set_queue(*data, "transparent"));
+	const edt::instance_material_save_ports ports{ edt::prefab_owner(*document), services, files() };
+
+	const std::optional<std::string> why = edt::save_to_asset(ports, *data, site());
+
+	BOOST_TEST(!why.has_value(), why.value_or(""));
+	BOOST_TEST(queue_of_file("cards/a.mat.desc") == "transparent");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheViewCache_OverAPrefab_ListsTheNestedInstancesChildren_AndFollowsTheDocumentsEdits)
+{
+	edt::override_edit::view_cache cache(services, edt::override_edit::prefab_view_source(*document));
+	const prefab_node& card = document->working()->get_root().children[0];
+
+	const auto first = cache.children(card, {});
+	BOOST_REQUIRE(first);
+	BOOST_REQUIRE(first->size() == 1u);
+	BOOST_TEST((*first)[0].node.node_id == MESH_ID);
+	BOOST_TEST(cache.children(card, {}).get() == first.get());
+
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children[0].name = "Renamed";
+		return true;
+	}, "Rename the card"));
+
+	const auto after = cache.children(document->working()->get_root().children[0], {});
+	BOOST_TEST(after.get() != first.get());
+	BOOST_TEST(cache.base(document->working()->get_root().children[0], std::span<const std::uint64_t>(&MESH_ID, 1))->has_value());
+}
+
+BOOST_AUTO_TEST_CASE(TheFollower_OverAPrefabOwner_KeepsTheWindow_AndRereadsItWhenThePrefabsRecordChanges)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	auto opened = window(open_value());
+	const edt::document_id link = documents.open_instance(std::move(opened), level.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& data = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	BOOST_REQUIRE(data.save().saved);
+
+	edt::follow_instance_material(documents, edt::prefab_owner(*document), site(), link, level.id());
+
+	BOOST_TEST(documents.find(link) != nullptr);
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(!data.is_dirty());
+	BOOST_TEST(data.shown().at("queue").as_string() == "mix");
+
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children[0].overrides.clear();
+		return true;
+	}, "Remove the record"));
+	edt::follow_instance_material(documents, edt::prefab_owner(*document), site(), link, level.id());
+	BOOST_TEST(documents.find(link) != nullptr);
+	BOOST_TEST(data.shown().at("queue").as_string() != "mix");
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(AnOwnerOfAPrefabThatIsNotOpen_HasNoNode_IsLocked_AndRefusesAWrite_WithoutTouchingAnyDocument)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	const edt::instance_material_owner owner = edt::prefab_owner(documents, 4242);
+
+	BOOST_TEST(owner.node(site()) == nullptr);
+	BOOST_TEST(owner.locked());
+	BOOST_TEST(owner.roots().empty());
+	bool called = false;
+	const std::string why = owner.write(site(), "x", [&called](scn::prefab_desc::prefab_node&) { called = true; });
+	BOOST_TEST(!called);
+	BOOST_TEST(why == "the prefab is closed");
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(ARevertOfThePrefab_MakesTheWindowStale_AReloadReadsItAgain_AndASaveWritesTheRecord)
+{
+	auto data = window(open_value());
+	BOOST_REQUIRE(set_queue(*data, "mix"));
+	BOOST_REQUIRE(data->save().saved);
+	BOOST_REQUIRE(records() == 1u);
+
+	BOOST_REQUIRE(document->revert().empty());
+	BOOST_REQUIRE(records() == 0u);
+	BOOST_TEST(data->embedded_stale());
+	BOOST_REQUIRE(set_queue(*data, "other"));
+	BOOST_TEST(!data->save().saved);
+
+	BOOST_REQUIRE(data->reload().opened);
+	BOOST_TEST(!data->embedded_stale());
+	BOOST_REQUIRE(set_queue(*data, "transparent"));
+	const edt::save_result saved = data->save();
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ACleanPrefabWithADirtyMaterialWindow_AsksBeforeClosing_AndSaveWritesTheWindowBeforeTheApply)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	const edt::document_id link = documents.open_instance(window(open_value()), level.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& data = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(!document->is_dirty());
+	BOOST_TEST(!edt::close_asks(document->is_dirty(), edt::dirty_windows_under(documents, level.id())), "a clean window under a clean document: no question");
+
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	const std::vector<edt::document_id> dirty = edt::dirty_windows_under(documents, level.id());
+	BOOST_REQUIRE(dirty.size() == 1u);
+	BOOST_TEST(dirty[0] == link);
+	BOOST_TEST(edt::close_asks(document->is_dirty(), dirty));
+
+	bool prefab_was_dirty_at_apply = false;
+	int applies = 0;
+	const edt::save_result saved = edt::save_windows_then_apply(documents, level.id(), [this] { return document->is_dirty(); }, [&] {
+		++applies;
+		prefab_was_dirty_at_apply = document->is_dirty();
+		return document->save();
+	});
+
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_TEST(!data.is_dirty());
+	BOOST_TEST(applies == 1);
+	BOOST_TEST(prefab_was_dirty_at_apply, "the window was written into the working copy before the apply");
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialWindowThatCannotBeSaved_StopsTheApply_AndNamesTheWindow)
+{
+	edt::scene_document level;
+	edt::editor_events events;
+	edt::document_manager documents(level, events);
+	const edt::document_id link = documents.open_instance(window(open_value()), level.id(), edt::instance_material_anchor(site()));
+	auto& data = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(data, "mix"));
+	document->set_lock_source([] { return true; });
+	int applies = 0;
+
+	const edt::save_result saved = edt::save_windows_then_apply(documents, level.id(), [this] { return document->is_dirty(); }, [&] {
+		++applies;
+		return document->save();
+	});
+
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(applies == 0);
+	BOOST_TEST(saved.error.find("was not saved") != std::string::npos, saved.error);
+	document->set_lock_source([] { return false; });
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_SUITE_END()

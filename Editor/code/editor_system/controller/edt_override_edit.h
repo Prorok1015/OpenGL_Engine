@@ -3,6 +3,7 @@
 #include <boost/json.hpp>
 #include <glm/vec3.hpp>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -11,7 +12,7 @@
 
 // How the editor turns an edit inside a prefab instance into override records on the instance node.
 // `owner` is the node of the edited desc that instantiates the prefab, `target` the node-id path below it.
-namespace edt { class scene_document; struct editor_services; }
+namespace edt { class prefab_document; class scene_document; struct editor_services; }
 namespace scn { class world_desc; }
 namespace desc { class desc_system; class schema_registry; struct type_schema; }
 
@@ -56,11 +57,25 @@ namespace edt::override_edit
 	// edit instead of once per frame. Results are kept per (active world, owner node id, target) and dropped as a whole
 	// when scene_document::desc_generation moves, so correctness does not depend on anyone calling invalidate().
 	// Callers get shared ownership: what they hold stays valid whatever the cache does meanwhile.
+	// Where the owner nodes of a view_cache live: a document (the level, or a prefab's working copy) as the cache sees it. `key` tells
+	// the documents (and the level's worlds) apart in an entry, `generation` is what moves when any node may have changed, `file` is
+	// the file the owners belong to (the cycle check of #993).
+	struct view_source
+	{
+		std::function<int()> key;
+		std::function<uint64_t()> generation;
+		std::function<res::tag()> file;
+	};
+
+	view_source level_view_source(const scene_document& scene);
+	view_source prefab_view_source(const prefab_document& prefab);
+
 	class view_cache
 	{
 	public:
 		// The prefabs are expanded with the assembler of the game layer current at each lookup.
-		view_cache(const editor_services& services, const scene_document& state) : m_services(services), m_state(state) {}
+		view_cache(const editor_services& services, const scene_document& state) : m_services(services), m_source(level_view_source(state)) {}
+		view_cache(const editor_services& services, view_source source) : m_services(services), m_source(std::move(source)) {}
 
 		void invalidate();
 		std::shared_ptr<const std::optional<prefab_node>> base(const prefab_node& owner, std::span<const uint64_t> target);
@@ -95,7 +110,7 @@ namespace edt::override_edit
 		res::tag active_file() const;
 
 		const editor_services& m_services;
-		const scene_document& m_state;
+		view_source m_source;
 		uint64_t m_generation = 0;
 		std::vector<entry<std::optional<prefab_node>>> m_bases;
 		std::vector<entry<std::vector<listed_node>>> m_children;
