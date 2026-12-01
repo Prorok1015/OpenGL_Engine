@@ -3,7 +3,6 @@
 #include "edt_document_parts.h"
 #include "edt_data_document.h"
 #include "edt_schema_inspector.h"
-#include "edt_scene_document.h"
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_services.h>
@@ -49,7 +48,7 @@ std::optional<std::string> edt::save_to_asset_blocker(const instance_material_sa
 	if (std::optional<std::string> why = value_problem(window)) {
 		return why;
 	}
-	if (ports.scene.edits_locked()) {
+	if (ports.owner.locked()) {
 		return std::string{ k_play_text };
 	}
 	if (window.embedded_stale()) {
@@ -127,7 +126,7 @@ std::optional<std::string> edt::save_to_asset(const instance_material_save_ports
 	}
 
 	// 3. Then the node.
-	if (std::string why = redirect_instance_material(ports.scene, ports.services, site, asset_tag, "Save instance material to asset"); !why.empty()) {
+	if (std::string why = redirect_instance_material(ports.owner, ports.services, site, asset_tag, "Save instance material to asset"); !why.empty()) {
 		return std::format("{} was written, but the node was not changed: {}", asset_tag.view(), why);
 	}
 	return std::nullopt;
@@ -139,7 +138,7 @@ std::optional<std::string> edt::save_as_new_blocker(const instance_material_save
 	if (std::optional<std::string> why = value_problem(window)) {
 		return why;
 	}
-	if (ports.scene.edits_locked()) {
+	if (ports.owner.locked()) {
 		return std::string{ k_play_text };
 	}
 	if (site && window.embedded_stale()) {
@@ -177,7 +176,7 @@ std::optional<std::string> edt::save_as_new(const instance_material_save_ports& 
 			return why;
 		}
 	}
-	if (std::string why = redirect_instance_material(ports.scene, ports.services, *site, made.tag, "Save instance material as new"); !why.empty()) {
+	if (std::string why = redirect_instance_material(ports.owner, ports.services, *site, made.tag, "Save instance material as new"); !why.empty()) {
 		return std::format("{} was made, but the node was not changed: {}", made.tag.view(), why);
 	}
 	return std::nullopt;

@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_data_document.h"
+#include <snk/scene/level/scn_prefab_desc.h>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -16,6 +17,7 @@
 namespace edt
 {
 	struct editor_services;
+	class prefab_document;
 	class document_manager;
 	class scene_document;
 	class document_manager;
@@ -30,10 +32,37 @@ namespace edt
 		std::vector<std::uint64_t> instance;
 		std::vector<std::uint64_t> target;
 		std::string component;
+		// The prefab document the record lives in (its source tag), empty: the level's world `world`. The anchor of a level's record is the same
+		// text whether or not this field exists, so the form of an anchor is a contract (agents and `editor.open` read it).
+		std::string prefab{};
 	};
 
+	// The document that holds the records of an instance node: the level (a world of it) or a prefab document (its working copy). The save of a
+	// value and the checks around it know nothing else of where the record lives. The level's functions hold a reference to the scene (it outlives
+	// every window); a prefab's owner made by `prefab_owner(documents, id)` finds its document by id at every call, so a window whose prefab was
+	// closed (a dirty one stays as an orphan) reads "no node, locked" instead of a freed working copy.
+	struct instance_material_owner
+	{
+		// The instance node of `site`, or null when it is not there. Reads work while Play runs.
+		std::function<const scn::prefab_desc::prefab_node*(const instance_material_site&)> node;
+		std::function<bool()> locked;
+		// Gives `change` the instance node of `site` and ends the edit as the document does for one step of its history (the level: commit; the prefab
+		// document: edit). Empty when done, else why not (the node is gone, the document is closed or locked); `change` was not called then.
+		std::function<std::string(const instance_material_site&, std::string_view label, const std::function<void(scn::prefab_desc::prefab_node&)>& change)> write;
+		// The nodes whose records count for the limit of different embedded materials: every world of the level, or the one working copy.
+		std::function<std::vector<const scn::prefab_desc::prefab_node*>()> roots;
+		// For the texts: "the world 'w0'", "the prefab 'x.prefab.desc'".
+		std::string name;
+	};
+	instance_material_owner level_owner(scene_document& scene);
+	// The prefab document `id` of `documents`, looked up at every call: closed meanwhile, its node is gone, it is locked and a write is refused.
+	instance_material_owner prefab_owner(document_manager& documents, document_id id);
+	// Over a document the caller keeps alive for as long as the owner is used (a test, a call that ends in the same frame). Never stored in a window.
+	instance_material_owner prefab_owner(prefab_document& prefab);
+
 	// `world:<name>/node:<instance ids>[/<target ids>]/<component>/material`, ids in hex joined by `.`, a `/` or `%` of a name written as `%2F`
-	// or `%25`: one link per record of one parent.
+	// or `%25`: one link per record of one parent. For a prefab document the first part is `prefab:<its source tag, escaped the same way>`
+	// in place of `world:<name>`.
 	std::string instance_material_anchor(const instance_material_site& site);
 	// The tag a path given by an agent names: a path with a scheme (`res://a`) as it is, one without (`a`) below res://.
 	res::tag tag_of_text(std::string_view text);
@@ -51,6 +80,10 @@ namespace edt
 	// A `parent_closed` orphan and any other document are left alone.
 	void follow_instance_material(document_manager& documents, scene_document& scene,
 		const instance_material_site& site, document_id link);
+	// The same for the records of any owner: `parent` is the document the link was opened under (the level or a prefab document); an orphan
+	// whose node is back returns to it.
+	void follow_instance_material(document_manager& documents, const instance_material_owner& owner, const instance_material_site& site,
+		document_id link, document_id parent);
 
 	struct instance_material_value
 	{
@@ -71,14 +104,19 @@ namespace edt
 	// every save, so a changed setting is taken. A save that replaces the only user of its old value does not count it twice.
 	instance_material_value instance_material_of(scene_document& scene, editor_services& services, const instance_material_site& site,
 		std::function<std::size_t()> distinct_limit = {});
+	// The same over any owner of records (the level or a prefab document); the limit counts the owner's own records.
+	instance_material_value instance_material_of(instance_material_owner owner, editor_services& services, const instance_material_site& site,
+		std::function<std::size_t()> distinct_limit = {});
 
 	// Why a save of `window` (the value of a record of the level) cannot write now, in the order a person meets them: Play, then a `__parent` the
 	// window cannot read; nullopt when it can. Whether the record is still the one the window read is the sink's own refusal at save time. The
 	// level file having changed on disk is not one: the save writes the level's working copy, the file is the level's own save to ask about.
 	std::optional<std::string> instance_write_blocker(const scene_document& scene, const data_document& window);
+	std::optional<std::string> instance_write_blocker(bool locked, const data_document& window);
 
 	// Whether the instance node of `site` is still in its world (a link whose node is gone is an orphan: the record it edited has nowhere to go).
 	bool instance_node_exists(const scene_document& scene, const instance_material_site& site);
+	bool instance_node_exists(const instance_material_owner& owner, const instance_material_site& site);
 
 	// The node side of "Save to asset" and "Save as new": the record of `site` becomes the file `file` (a string tag: `/material` of the node is that
 	// material file), or no record at all when the prefab already gives that file. One step of the level's history, named `label`; the live
@@ -86,6 +124,8 @@ namespace edt
 	// changed then.
 	std::string redirect_instance_material(scene_document& scene, editor_services& services, const instance_material_site& site, const res::tag& file,
 		std::string_view label);
+	std::string redirect_instance_material(const instance_material_owner& owner, editor_services& services, const instance_material_site& site,
+		const res::tag& file, std::string_view label);
 	// What keeps `editor.save` from saving the link `link` into `scene` (EPIC-82 14, #1405), in this order: it is no embedded record of that level
 	// (`invalid_args`), its blocker above (`disabled`), the record is not the one it read (`stale`). nullopt when the save may run.
 	std::optional<save_refusal> instance_save_refusal_of(const scene_document& scene, document_manager& documents, document_id link);

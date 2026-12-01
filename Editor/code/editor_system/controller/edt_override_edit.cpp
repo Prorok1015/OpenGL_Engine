@@ -1,4 +1,5 @@
 #include "edt_override_edit.h"
+#include "edt_prefab_document.h"
 #include <snk/common/engine_assert.h>
 #include <format>
 #include <snk/desc/desc_schema_ops.h>
@@ -403,6 +404,17 @@ std::optional<edt::override_edit::prefab_node> edt::override_edit::find_base_nod
 	return base;
 }
 
+edt::override_edit::view_source edt::override_edit::level_view_source(const scene_document& scene)
+{
+	return { [&scene] { return scene.active_world_idx; }, [&scene] { return static_cast<uint64_t>(scene.desc_generation); }, [&scene] { return scene.active_world_tag(); } };
+}
+
+edt::override_edit::view_source edt::override_edit::prefab_view_source(const prefab_document& prefab)
+{
+	// Worlds are 0.., so a document's key is below them; its working copy is replaced by undo/revert (working_replaced) and edited in place (generation).
+	return { [&prefab] { return -1 - static_cast<int>(prefab.id()); }, [&prefab] { return prefab.generation() + prefab.working_replaced(); }, [&prefab] { return prefab.source(); } };
+}
+
 void edt::override_edit::view_cache::invalidate()
 {
 	m_bases.clear();
@@ -412,14 +424,15 @@ void edt::override_edit::view_cache::invalidate()
 
 res::tag edt::override_edit::view_cache::active_file() const
 {
-	return m_state.active_world_tag();
+	return m_source.file();
 }
 
 void edt::override_edit::view_cache::sync_generation()
 {
-	if (m_generation == m_state.desc_generation) return;
+	const uint64_t generation = m_source.generation();
+	if (m_generation == generation) return;
 	invalidate();
-	m_generation = m_state.desc_generation;
+	m_generation = generation;
 }
 
 std::shared_ptr<const void> edt::override_edit::view_cache::source_of(const prefab_node& owner) const
@@ -448,9 +461,9 @@ std::shared_ptr<const std::optional<edt::override_edit::prefab_node>> edt::overr
 {
 	sync_generation();
 	const std::weak_ptr<const void> source = source_of(owner);
-	if (const auto* found = find_entry(m_bases, m_state.active_world_idx, owner.node_id, target, source)) return found->value;
+	if (const auto* found = find_entry(m_bases, m_source.key(), owner.node_id, target, source)) return found->value;
 	auto value = std::make_shared<const std::optional<prefab_node>>(find_base_node(*m_services.assembler(), owner, target, active_file()));
-	m_bases.push_back({ m_state.active_world_idx, owner.node_id, std::vector<uint64_t>(target.begin(), target.end()), value, source });
+	m_bases.push_back({ m_source.key(), owner.node_id, std::vector<uint64_t>(target.begin(), target.end()), value, source });
 	return value;
 }
 
@@ -459,9 +472,9 @@ std::shared_ptr<const std::vector<edt::override_edit::listed_node>> edt::overrid
 {
 	sync_generation();
 	const std::weak_ptr<const void> source = source_of(owner);
-	if (const auto* found = find_entry(m_children, m_state.active_world_idx, owner.node_id, target, source)) return found->value;
+	if (const auto* found = find_entry(m_children, m_source.key(), owner.node_id, target, source)) return found->value;
 	auto value = std::make_shared<const std::vector<listed_node>>(list_children(*m_services.assembler(), owner, target, active_file()));
-	m_children.push_back({ m_state.active_world_idx, owner.node_id, std::vector<uint64_t>(target.begin(), target.end()), value, source });
+	m_children.push_back({ m_source.key(), owner.node_id, std::vector<uint64_t>(target.begin(), target.end()), value, source });
 	return value;
 }
 
@@ -511,11 +524,11 @@ std::shared_ptr<const std::vector<edt::override_edit::stale_record>> edt::overri
 {
 	sync_generation();
 	const std::weak_ptr<const void> source = source_of(owner);
-	if (const auto* found = find_entry(m_stale, m_state.active_world_idx, owner.node_id, {}, source)) return found->value;
+	if (const auto* found = find_entry(m_stale, m_source.key(), owner.node_id, {}, source)) return found->value;
 	std::vector<stale_record> found;
 	if (!referenced_prefab(owner)) {
 		auto none = std::make_shared<const std::vector<stale_record>>();
-		m_stale.push_back({ m_state.active_world_idx, owner.node_id, {}, none, source });
+		m_stale.push_back({ m_source.key(), owner.node_id, {}, none, source });
 		return none;
 	}
 	std::vector<bool> known(owner.overrides.size(), false);
@@ -555,7 +568,7 @@ std::shared_ptr<const std::vector<edt::override_edit::stale_record>> edt::overri
 	}
 	std::ranges::sort(found, {}, &stale_record::index);
 	auto value = std::make_shared<const std::vector<stale_record>>(std::move(found));
-	m_stale.push_back({ m_state.active_world_idx, owner.node_id, {}, value, source });
+	m_stale.push_back({ m_source.key(), owner.node_id, {}, value, source });
 	return value;
 }
 

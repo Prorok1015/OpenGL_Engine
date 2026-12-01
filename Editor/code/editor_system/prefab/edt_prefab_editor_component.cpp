@@ -588,7 +588,7 @@ bool edt::prefab_editor_component::person_is_working_in_shown() const
 
 void edt::prefab_editor_component::confirm_close(prefab_document* prefab, std::function<void()> proceed)
 {
-	const bool dirty = prefab && prefab->is_dirty();
+	const bool dirty = prefab && close_asks(prefab->is_dirty(), dirty_windows_under(m_ports.context.documents(), prefab->id()));
 	if (dirty) {
 		// The window shows what is asked about and stays while the question is open (closing it asked, nothing was decided).
 		show_document(*prefab);
@@ -603,7 +603,8 @@ void edt::prefab_editor_component::confirm_close(prefab_document* prefab, std::f
 	};
 	close_ports.apply = [this, id]() -> save_result {
 		prefab_document* open = prefab_by_id(id);
-		return open ? open->save() : save_result::failure("the prefab is not open any more");
+		if (!open) return save_result::failure("the prefab is not open any more");
+		return save_windows_then_apply(m_ports.context.documents(), id, [open] { return open->is_dirty(); }, [open] { return open->save(); });
 	};
 	close_ports.report_failure = [this](const std::string& error) {
 		egLOG_WARN("editor", "{}", error);
