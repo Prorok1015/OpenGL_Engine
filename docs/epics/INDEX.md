@@ -106,6 +106,7 @@
 | [EPIC-21](render-migration/EPIC-21.md) | Legacy Renderer Removal — удаление renderer_3d | done |
 | [EPIC-45](render-migration/EPIC-45.md) | Render Pipeline Optimization — оптимизация экстракции и рендер пассов (поглощён #15) | planned |
 | [EPIC-48](render-migration/EPIC-48.md) | Skeleton & Skinning Pipeline v2 — desc-driven скелет + GPU batching | frozen — низкий приоритет для «Химеры» (карточной игре skinning v2 не нужен) |
+| [EPIC-85](render-migration/EPIC-85.md) | Пайплайн рендера из данных проекта — `*.pipeline.desc`: проходы, цели, порядок, фильтр; виды {мир, камера, пайплайн, цель} для UI-поверхностей (#1615) | design |
 
 ---
 
