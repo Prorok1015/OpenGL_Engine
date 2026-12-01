@@ -49,7 +49,8 @@ def run(args):
 
 
 def percent(size):
-	return f"{size / MIB:.0f} MiB of {LIMIT / MIB:.0f} MiB ({100 * size / LIMIT:.1f}%, margin {100 - 100 * size / LIMIT:.1f}%)"
+	share = 100 * size / LIMIT
+	return f"{size / MIB:.0f} MiB of {LIMIT / MIB:.0f} MiB ({share:.1f}%, margin {100 - share:.1f}%)"
 
 
 def report_binary(binary):
@@ -68,7 +69,8 @@ def report_binary(binary):
 	reach = max(a + n for _, a, n, _ in near) - min(a for _, a, _, _ in near)
 	print(f"{binary}: code reach {percent(reach)}")
 	if large:
-		print(f"  large sections (64-bit references, outside the reach): {sum(n for _, _, n, _ in large) / MIB:.0f} MiB")
+		large_size = sum(n for _, _, n, _ in large)
+		print(f"  large sections (64-bit references, outside the reach): {large_size / MIB:.0f} MiB")
 	print("  address map (allocated sections of 1 MiB or more):")
 	for name, address, size, flags in sections:
 		if size >= MIB:
