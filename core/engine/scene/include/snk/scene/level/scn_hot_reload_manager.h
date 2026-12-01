@@ -34,6 +34,8 @@ namespace scn {
 	private:
 		void on_tracker_changed(entt::registry& reg, entt::entity e);
 		void on_prefab_changed(entt::registry& reg, entt::entity e);
+		void on_material_changed(entt::registry& reg, entt::entity e);
+		void reload_materials(const res::tag& tag);
 
 		void track_tag(entt::registry& reg, const res::tag& tag);
 		void retain(const res::tag& tag);

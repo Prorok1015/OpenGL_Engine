@@ -44,8 +44,20 @@ edt::asset_open_component::asset_open_component(ports from)
 		if (scope == m_instance_scopes.end()) return;
 		m_ports.desc_problems.clear(m_ports.context.problems(), scope->second);
 		m_instance_scopes.erase(scope);
+		m_instance_sites.erase(id);
 	}));
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
+	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
+	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
+	m_data_documents->set_instance_asset_ports({
+		.save_to_asset = [this](document_id link) { return save_instance_to_asset(link); },
+		.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
+			return save_instance_as_new(link, folder, name, created);
+		},
+		.save_to_asset_blocker = [this](document_id link) { return save_to_asset_blocker(link); },
+		.save_as_new_blocker = [this](document_id link) { return save_as_new_blocker(link); },
+		.asset_of = [this](document_id link) { return instance_asset_of(link); },
+	});
 	m_data_documents->set_asset_source(m_ports.asset_catalog);
 	m_creator = std::make_shared<document_creator>(document_creator::ports{
 		[this] { return m_ports.services.descs(); },
@@ -80,7 +92,11 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 		nested_edit_ports{ .documents = m_ports.context.documents(),
 			.open_asset = [this](const res::tag& tag) { return open_for_agent(tag); },
 			.lock_reason = [this] { return m_ports.play_active() ? std::string{ "Play is running: stop it to open documents" } : std::string{}; },
-			.log_filter = m_ports.agent_filter },
+			.log_filter = m_ports.agent_filter,
+			.open_instance = [this](document_id parent, const std::string& anchor, const res::tag& source, std::string& why) {
+				return open_instance_for_agent(parent, anchor, source, why);
+			},
+			.instance_save_refusal = [this](document_id link) { return instance_save_refusal(link); } },
 		out);
 	m_ports.layer.register_implicit("edt/link_follower", [this, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.lock()) m_link_follower.tick();
@@ -136,7 +152,8 @@ edt::open_outcome edt::asset_open_component::open_for_agent(const res::tag& tag)
 	return { open_outcome::code::opened, {} };
 }
 
-std::optional<edt::document_id> edt::asset_open_component::open_instance_material(instance_material_site site, bool quiet, std::string& why)
+std::optional<edt::document_id> edt::asset_open_component::open_instance_material(instance_material_site site, bool quiet, std::string& why,
+	const res::tag* expected_parent)
 {
 	if (site.world.empty()) {
 		const scn::world_desc* active = m_ports.state.active_world_desc();
@@ -156,21 +173,58 @@ std::optional<edt::document_id> edt::asset_open_component::open_instance_materia
 		why = std::move(material.error);
 		return std::nullopt;
 	}
+	if (expected_parent) {
+		if (std::optional<std::string> mismatch = instance_parent_mismatch(material.value.value, *expected_parent)) {
+			why = std::move(*mismatch);
+			return std::nullopt;
+		}
+	}
+	// An orphan's edits have nowhere to go: whatever saves it (Save All, the close question) is refused by its sink.
+	// This guard is the instance material's own: another kind of instance link needs one in its sink.
+	auto opened_as = std::make_shared<document_id>(0);
+	material.value.sink = [&documents = m_ports.context.documents(), opened_as, sink = std::move(material.value.sink)](
+		const boost::json::object& previous, const boost::json::object& canonical) {
+		if (*opened_as != 0 && documents.link_kind_of(*opened_as) == link_kind::orphan) {
+			return save_result::failure("the instance this material belonged to is gone: Discard the window");
+		}
+		return sink(previous, canonical);
+	};
 	const std::optional<document_id> link = m_data_documents->open_instance(std::move(material.value), m_ports.state.id(),
 		instance_material_anchor(site), quiet, why);
+	if (link && *opened_as == 0) *opened_as = *link;
 	if (link && !m_instance_scopes.contains(*link)) {
 		m_instance_scopes.emplace(*link, "instance " + instance_material_anchor(site));
+		m_instance_sites.emplace(*link, site);
 	}
 	if (link) report_chain(*link);
 	if (link && !m_link_follower.following(*link)) {
 		// A clean window takes the record again when the level changes it (a level undo, component.set); one with edits keeps them and its
 		// save is refused until the person reloads it (the record is not what the window read).
-		m_link_follower.follow(*link, [this](document_id id) {
-			auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(id));
-			if (window && !window->is_dirty()) window->reload();
+		m_link_follower.follow(*link, [this, site](document_id id) {
+			follow_instance_material(m_ports.context.documents(), m_ports.state, site, id);
 		});
 	}
 	return link;
+}
+
+std::optional<edt::save_refusal> edt::asset_open_component::instance_save_refusal(document_id link) const
+{
+	return instance_save_refusal_of(m_ports.state, m_ports.context.documents(), link);
+}
+
+std::optional<edt::document_id> edt::asset_open_component::open_instance_for_agent(document_id parent, const std::string& anchor,
+	const res::tag& source, std::string& why)
+{
+	if (parent != m_ports.state.id()) {
+		why = "only the document of the open level has an instance to open: `context.parent` is another document";
+		return std::nullopt;
+	}
+	std::optional<instance_material_site> site = parse_instance_material_anchor(anchor);
+	if (!site) {
+		why = "`context.anchor` names no material of an instance; it reads `world:<name>/node:<ids>[/<target ids>]/<component>/material`";
+		return std::nullopt;
+	}
+	return open_instance_material(std::move(*site), true, why, &source);
 }
 
 void edt::asset_open_component::report_chain(document_id link)
@@ -202,6 +256,86 @@ std::optional<std::string> edt::asset_open_component::instance_write_blocker(doc
 		return std::string{ "not a link of an instance value" };
 	}
 	return edt::instance_write_blocker(m_ports.state, *window);
+}
+
+edt::data_document* edt::asset_open_component::instance_window(document_id link) const
+{
+	auto* window = dynamic_cast<data_document*>(m_ports.context.documents().find(link));
+	if (!window || !window->embedded() || m_ports.context.documents().link_parent(link) != m_ports.state.id() || !m_instance_sites.contains(link)) {
+		return nullptr;
+	}
+	return window;
+}
+
+edt::instance_material_save_ports edt::asset_open_component::save_ports() const
+{
+	return instance_material_save_ports{ m_ports.state, m_ports.services,
+		desc_layout(),
+		[this](const res::tag& tag) -> const document* { return m_ports.context.documents().find_by_source(tag); },
+		m_save_fail_step };
+}
+
+std::optional<res::tag> edt::asset_open_component::instance_asset_of(document_id link) const
+{
+	const data_document* window = instance_window(link);
+	return window ? edt::instance_asset_of(*window) : std::nullopt;
+}
+
+std::optional<std::string> edt::asset_open_component::save_to_asset_blocker(document_id link) const
+{
+	const data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	return edt::save_to_asset_blocker(save_ports(), *window);
+}
+
+std::optional<std::string> edt::asset_open_component::save_as_new_blocker(document_id link) const
+{
+	const data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	const instance_material_site& site = m_instance_sites.at(link);
+	const bool orphan = !instance_node_exists(m_ports.state, site);
+	return edt::save_as_new_blocker(save_ports(), *m_creator, *window, orphan ? nullptr : &site);
+}
+
+std::optional<std::string> edt::asset_open_component::save_instance_to_asset(document_id link)
+{
+	data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	if (std::optional<std::string> why = edt::save_to_asset(save_ports(), *window, m_instance_sites.at(link))) {
+		return why;
+	}
+	if (const open_result reread = window->reload(); !reread.opened) {
+		return std::format("saved, but the window could not read the record again: {}", reread.error);
+	}
+	report_chain(link);
+	return std::nullopt;
+}
+
+std::optional<std::string> edt::asset_open_component::save_instance_as_new(document_id link, const std::string& folder, const std::string& name,
+	res::tag& created)
+{
+	data_document* window = instance_window(link);
+	if (!window) {
+		return std::string{ "not a link of an instance value" };
+	}
+	const instance_material_site& site = m_instance_sites.at(link);
+	const bool orphan = !instance_node_exists(m_ports.state, site);
+	if (std::optional<std::string> why = edt::save_as_new(save_ports(), *m_creator, *window, orphan ? nullptr : &site, folder, name, created)) {
+		return why;
+	}
+	if (!orphan) {
+		if (const open_result reread = window->reload(); !reread.opened) {
+			return std::format("saved, but the window could not read the record again: {}", reread.error);
+		}
+		report_chain(link);
+	}
+	return std::nullopt;
 }
 
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
@@ -243,7 +377,7 @@ void edt::asset_open_component::shutdown_windows()
 	m_data_documents->shutdown();
 }
 
-edt::desc_file_layout edt::asset_open_component::desc_layout()
+edt::desc_file_layout edt::asset_open_component::desc_layout() const
 {
 	desc_file_layout layout;
 	layout.top_layer = [this] { return m_ports.resources.get_resources_path(); };

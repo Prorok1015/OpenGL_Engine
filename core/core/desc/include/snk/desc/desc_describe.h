@@ -258,6 +258,9 @@ namespace desc
 					field.degrees = attr->degrees;
 					field.reference_only = attr->reference_only;
 					field.keyed = attr->keyed;
+					field.free_json = attr->free_json;
+					ASSERT_MSG(!field.free_json || field.kind == field_kind::custom,
+						"field '{}': free_json is only for a custom field", member);
 					field.tooltip = std::string{ attr->tooltip };
 					field.filter = std::string{ attr->filter };
 				}

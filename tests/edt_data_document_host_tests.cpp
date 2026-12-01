@@ -6,6 +6,7 @@
 #include "edt_data_document.h"
 #include "edt_data_document_host.h"
 #include "edt_document_creator.h"
+#include "edt_instance_material.h"
 #include "edt_data_document_panel.h"
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
@@ -1453,6 +1454,153 @@ BOOST_AUTO_TEST_CASE(OpenInstance_AParentThatIsNotOpen_AndAValueThatIsNoDocument
 	BOOST_TEST(!documents.find_link(documents.scene().id(), "node:3/m").has_value());
 }
 
+namespace {
+
+struct instance_window
+{
+	edt::document_id link = 0;
+	edt::document* material = nullptr;
+	edt::data_document_panel* window = nullptr;
+	std::shared_ptr<int> writes = std::make_shared<int>(0);
+};
+
+instance_window open_instance_window(edt::data_document_host& host, edt::editor_context& context,
+	std::string_view anchor)
+{
+	instance_window out;
+	edt::data_document::embedded_value value = embedded_speed();
+	value.sink = [writes = out.writes](const json::object&, const json::object&) {
+		++*writes;
+		return edt::save_result::ok();
+	};
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host.open_instance(std::move(value), context.documents().scene().id(), anchor, false, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	out.link = *link;
+	out.material = context.documents().find(*link);
+	out.window = &window_of(context, *out.material);
+	draw_frame(*out.window);
+	set_speed(*out.material, 8.0);
+	return out;
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_SavesToInstanceByCtrlS_Once_AndUnderTheParentsBlockerTakesCtrlSWithTheReason)
+{
+	imgui_context imgui;
+	std::optional<std::string> parent_blocker = "Play is running: stop it first";
+	host->set_instance_write_blocker([&parent_blocker](edt::document_id) { return parent_blocker; });
+	const instance_window opened = open_instance_window(*host, *context, "node:1/m");
+	edt::data_document_panel& window = *opened.window;
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state blocked = window.toolbar();
+	BOOST_TEST((window.link_context() == edt::toolbar_context::instance));
+	BOOST_TEST(edt::find_button(blocked, save) == nullptr);
+	BOOST_TEST(edt::find_button(blocked, save_to_asset) == nullptr);
+	BOOST_TEST(edt::find_button(blocked, save_as_new) == nullptr);
+	const edt::toolbar_button* to_instance = edt::find_button(blocked, save_to_instance);
+	BOOST_REQUIRE(to_instance != nullptr);
+	BOOST_TEST(!to_instance->enabled);
+	BOOST_TEST(to_instance->hint.find("Play") != std::string::npos);
+	// Ctrl+S is the window's: the level is not saved instead, the window says why.
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 0);
+	BOOST_TEST(window.error().find("Play") != std::string::npos);
+	window.press(save_to_instance);
+	BOOST_TEST(*opened.writes == 0);
+
+	parent_blocker.reset();
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 1);
+	BOOST_TEST(!opened.material->is_dirty());
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 1);
+	BOOST_TEST(window.error() == "no unsaved changes");
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_RevertsThroughItsOwner_AndSaysWhyNot_AndNotInPlay)
+{
+	imgui_context imgui;
+	bool playing = true;
+	host->set_edits_locked([&playing] { return playing; });
+	std::vector<edt::document_id> reverted;
+	std::optional<std::string> refusal = "not a link of an instance value";
+	host->set_instance_revert([&reverted, &refusal](edt::document_id link) {
+		reverted.push_back(link);
+		return refusal;
+	});
+	const instance_window opened = open_instance_window(*host, *context, "node:5/m");
+	edt::data_document_panel& window = *opened.window;
+
+	window.press(edt::toolbar_button_id::revert);
+	BOOST_TEST(reverted.empty());
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(window.error().find("Play") != std::string::npos);
+
+	playing = false;
+	window.press(edt::toolbar_button_id::revert);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 0 } }).ok);
+	BOOST_TEST((reverted == std::vector<edt::document_id>{ opened.link }));
+	BOOST_TEST(window.error() == "not a link of an instance value");
+	BOOST_TEST(opened.material->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AnOrphanWindow_OffersDiscardOnly_WhichClosesItWithoutAQuestion)
+{
+	imgui_context imgui;
+	edt::document_manager& documents = context->documents();
+	const instance_window opened = open_instance_window(*host, *context, "node:4/m");
+	edt::data_document_panel& window = *opened.window;
+	// The instance node of the link is not in the level: following the level makes it an orphan, as a removal does.
+	edt::follow_instance_material(documents, scene, { "no such world", { 4 }, { 1 }, "mesh" }, opened.link);
+	BOOST_REQUIRE((documents.link_kind_of(opened.link) == edt::link_kind::orphan));
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state state = window.toolbar();
+	BOOST_TEST((window.link_context() == edt::toolbar_context::orphan));
+	BOOST_REQUIRE(state.buttons.size() == 1u);
+	BOOST_TEST((state.buttons.front().id == discard));
+	BOOST_TEST(state.buttons.front().enabled);
+	BOOST_TEST(state.buttons.front().hint == "Drops the edits and closes the window");
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(window.error().find("is gone") != std::string::npos);
+	window.press(save_to_instance);
+	window.press(revert);
+	host->request_save(opened.link);
+	BOOST_TEST(*opened.writes == 0);
+	BOOST_TEST(opened.material->is_dirty());
+
+	window.press(discard);
+	// The window goes through its own close at the next frame, drawn as the editor draws it (the registry keeps it
+	// while it draws).
+	ImGui::NewFrame();
+	context->panels().render_all();
+	ImGui::EndFrame();
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(!host->owns(opened.link));
+	BOOST_TEST(documents.find(opened.link) == nullptr);
+	BOOST_TEST(*opened.writes == 0);
+}
+
+BOOST_AUTO_TEST_CASE(ADirtyOrphan_ClosedWithSave_StaysOpenWithTheReason_AndIsNotSaved)
+{
+	imgui_context imgui;
+	edt::document_manager& documents = context->documents();
+	const instance_window opened = open_instance_window(*host, *context, "node:6/m");
+	BOOST_REQUIRE(documents.make_orphan(opened.link, edt::orphan_reason::parent_closed));
+
+	host->request_close(opened.link);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	answer_unsaved("save");
+	BOOST_TEST(host->owns(opened.link));
+	BOOST_TEST(*opened.writes == 0);
+	BOOST_TEST(opened.window->error().find("was closed") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(CtrlS_PressesTheActiveDataWindowsSave_OnlyWhileTheButtonIsOn)
 {
 	imgui_context imgui;
@@ -1571,6 +1719,383 @@ BOOST_AUTO_TEST_CASE(Revert_OfADirtyDocument_AsksBeforeItReloads)
 	BOOST_TEST(config.is_dirty());
 	BOOST_REQUIRE(context->dialogs().answer(context->dialogs().list().front().id, json::object{ { "index", 0 } }).ok);
 	BOOST_TEST(!config.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AChildWindow_ShowsTheUnsavedEditsOfItsOpenParent_AndItsFileOnceTheParentIsClosedWithoutSaving)
+{
+	edt::document& parent = open_config();
+	const res::tag child_tag = put("child.desc", R"({"__type":"test.config","__parent":"res://config.desc"})");
+	host->open(child_tag, true);
+	auto* child = static_cast<edt::data_document*>(context->documents().find_by_source(child_tag));
+	BOOST_REQUIRE(child != nullptr);
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(parent);
+	host->follow_parents();
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
+	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://config.desc" });
+	BOOST_TEST(!child->is_dirty());
+	BOOST_TEST(child->inherited().at("speed").to_number<double>() == 2.0);
+
+	host->request_close(parent.id());
+	answer_unsaved("discard");
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+	BOOST_TEST(child->unsaved_parents().empty());
+	BOOST_TEST(read_text("config.desc").find("5") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceWindow_ShowsTheUnsavedEditsOfTheOpenFileUnderIt_ThroughTheHost)
+{
+	edt::document& parent = open_config();
+	edt::data_document::embedded_value value{
+		json::object{ { "__type", "test.config" }, { "__version", 1 }, { "__parent", "res://config.desc" } }, "Speed",
+		[](const json::object&, const json::object&) { return edt::save_result::ok(); } };
+	std::string why;
+	const std::optional<edt::document_id> link =
+		host->open_instance(std::move(value), context->documents().scene().id(), "node:20/m", true, why);
+	BOOST_REQUIRE_MESSAGE(link, why);
+	auto* instance = static_cast<edt::data_document*>(context->documents().find(*link));
+	BOOST_REQUIRE(instance != nullptr);
+	BOOST_TEST(instance->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(parent);
+	host->follow_parents();
+
+	BOOST_TEST(instance->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_TEST(instance->unsaved_parents().size() == 1u);
+	BOOST_TEST(!instance->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AWindowTwoFilesBelowAnOpenParent_ShowsItsUnsavedEdits_ThroughTheFileBetween)
+{
+	edt::document& grand = open_config("grand.desc");
+	put("mid.desc", R"({"__type":"test.config","__parent":"res://grand.desc"})");
+	const res::tag child_tag = put("child.desc", R"({"__type":"test.config","__parent":"res://mid.desc"})");
+	host->open(child_tag, true);
+	auto* child = static_cast<edt::data_document*>(context->documents().find_by_source(child_tag));
+	BOOST_REQUIRE(child != nullptr);
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 2.0);
+
+	make_dirty(grand);
+	host->follow_parents();
+
+	BOOST_TEST(child->shown().at("speed").to_number<double>() == 5.0);
+	BOOST_REQUIRE(child->unsaved_parents().size() == 1u);
+	BOOST_TEST(child->unsaved_parents()[0].view() == std::string_view{ "res://grand.desc" });
+}
+
+namespace {
+
+// The calls of asset_open_component a window's Save to asset and Save as new... run (#1403 PR 4), as a test sees them.
+struct fake_asset_calls
+{
+	std::vector<edt::document_id> to_asset;
+	std::vector<std::string> as_new;
+	std::optional<std::string> to_asset_refusal;
+	std::optional<std::string> to_asset_blocker;
+	std::optional<std::string> as_new_blocker;
+	std::function<res::tag(const std::string& folder, const std::string& name)> make_file;
+	edt::usage_answer users{ true, 1, { "res://levels/a.level.desc" }, true };
+	bool no_database = false;
+
+	void install(edt::data_document_host& host)
+	{
+		host.set_instance_asset_ports({
+			.save_to_asset = [this](edt::document_id link) {
+				to_asset.push_back(link);
+				return to_asset_refusal;
+			},
+			.save_as_new = [this](edt::document_id, const std::string& folder, const std::string& name,
+				res::tag& created) -> std::optional<std::string> {
+				as_new.push_back(folder + "|" + name);
+				if (!make_file) return std::string{ "nothing makes files here" };
+				created = make_file(folder, name);
+				return std::nullopt;
+			},
+			.save_to_asset_blocker = [this](edt::document_id) { return to_asset_blocker; },
+			.save_as_new_blocker = [this](edt::document_id) { return as_new_blocker; },
+			.asset_of = [](edt::document_id) { return std::optional<res::tag>(res::tag{ "res://face.mat.desc" }); },
+		});
+		host.set_usages([this](const res::tag&) {
+			return no_database ? std::nullopt : std::optional<edt::usage_answer>(users);
+		});
+	}
+};
+
+void answer_choice(edt::editor_context& context, std::size_t index)
+{
+	const auto pending = context.dialogs().list();
+	BOOST_REQUIRE(pending.size() == 1u);
+	BOOST_REQUIRE(pending.front().kind == "choice");
+	BOOST_REQUIRE(context.dialogs().answer(pending.front().id, json::object{ { "index", index } }).ok);
+}
+
+void answer_path(edt::editor_context& context, std::string_view path)
+{
+	const auto pending = context.dialogs().list();
+	BOOST_REQUIRE(pending.size() == 1u);
+	BOOST_REQUIRE(context.dialogs().answer(pending.front().id, json::object{ { "path", std::string(path) } }).ok);
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_OfOneUser_WritesAtOnce_OfThree_AsksFirst_AndCancelWritesNothing)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	const instance_window opened = open_instance_window(*host, *context, "node:7/m");
+	edt::data_document_panel& window = *opened.window;
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state state = window.toolbar();
+	const std::vector<edt::toolbar_button_id> expected{ save_to_instance, save_to_asset, save_as_new, revert };
+	std::vector<edt::toolbar_button_id> ids;
+	for (const edt::toolbar_button& button : state.buttons) ids.push_back(button.id);
+	BOOST_TEST((ids == expected));
+	const edt::toolbar_button* to_asset = edt::find_button(state, save_to_asset);
+	BOOST_REQUIRE(to_asset != nullptr);
+	BOOST_TEST(to_asset->label == "Save to asset (1 user)");
+	BOOST_TEST(to_asset->enabled);
+	BOOST_TEST(to_asset->hint == edt::k_save_to_asset_note);
+
+	window.press(save_to_asset);
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST((calls.to_asset == std::vector<edt::document_id>{ opened.link }));
+
+	calls.users = edt::usage_answer{ true, 3, { "res://a.desc", "res://b.desc", "res://c.desc" }, true };
+	window.press(save_to_asset);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	BOOST_TEST(context->dialogs().list().front().text.find("res://b.desc") != std::string::npos);
+	BOOST_TEST(context->dialogs().list().front().text.find("the material file stays written") != std::string::npos);
+	answer_choice(*context, 1);
+	BOOST_TEST(calls.to_asset.size() == 1u);
+
+	window.press(save_to_asset);
+	answer_choice(*context, 0);
+	BOOST_TEST(calls.to_asset.size() == 2u);
+	BOOST_TEST(*opened.writes == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WhileTheUsersAreCounted_WaitsWithoutBlocking_AndGoesOnOnceTheCountIsThere)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{};
+	const instance_window opened = open_instance_window(*host, *context, "node:8/m");
+	edt::data_document_panel& window = *opened.window;
+
+	const edt::toolbar_state waiting = window.toolbar();
+	const edt::toolbar_button* counting = edt::find_button(waiting, edt::toolbar_button_id::save_to_asset);
+	BOOST_REQUIRE(counting != nullptr);
+	BOOST_TEST(counting->label == "Save to asset (...)");
+	window.press(edt::toolbar_button_id::save_to_asset);
+	window.press(edt::toolbar_button_id::save_to_asset);
+	host->tick();
+	BOOST_TEST(calls.to_asset.empty());
+	BOOST_TEST(context->dialogs().pending() == 0u);
+
+	calls.users = edt::usage_answer{ true, 2, { "res://a.desc", "res://b.desc" }, true };
+	host->tick();
+	answer_choice(*context, 0);
+	host->tick();
+	BOOST_TEST((calls.to_asset == std::vector<edt::document_id>{ opened.link }));
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_ItsBlockerTurnsItOffWithTheReason_AndARefusalIsShownInTheWindow)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.to_asset_blocker = "res://face.mat.desc belongs to a lower layer: use Save as new";
+	const instance_window opened = open_instance_window(*host, *context, "node:9/m");
+	edt::data_document_panel& window = *opened.window;
+
+	const edt::toolbar_state blocked = window.toolbar(true);
+	const edt::toolbar_button* off = edt::find_button(blocked, edt::toolbar_button_id::save_to_asset);
+	BOOST_REQUIRE(off != nullptr);
+	BOOST_TEST(!off->enabled);
+	BOOST_TEST(off->hint == *calls.to_asset_blocker);
+	window.press(edt::toolbar_button_id::save_to_asset);
+	BOOST_TEST(calls.to_asset.empty());
+	BOOST_TEST(window.error() == *calls.to_asset_blocker);
+	// Ctrl+S never writes the asset: it is Save to instance's.
+	BOOST_TEST(host->press_default_of_active());
+	BOOST_TEST(*opened.writes == 1);
+
+	calls.to_asset_blocker.reset();
+	calls.to_asset_refusal = "res://face.mat.desc changed on disk";
+	window.press(edt::toolbar_button_id::save_to_asset);
+	BOOST_TEST(calls.to_asset.size() == 1u);
+	BOOST_TEST(window.error() == *calls.to_asset_refusal);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_OfAnInstance_AsksForThePath_MakesTheFile_AndKeepsTheWindow)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.make_file = [this](const std::string&, const std::string& name) {
+		return put(name + ".desc", R"({"__type":"test.config","speed":8.0})");
+	};
+	const instance_window opened = open_instance_window(*host, *context, "node:10/m");
+	edt::data_document_panel& window = *opened.window;
+	const std::size_t before = open_documents();
+
+	window.press(edt::toolbar_button_id::save_as_new);
+	answer_path(*context, "res://mats/face_variant");
+
+	BOOST_TEST((calls.as_new == std::vector<std::string>{ "mats|face_variant" }));
+	BOOST_TEST(host->owns(opened.link));
+	BOOST_TEST((context->documents().link_kind_of(opened.link) == edt::link_kind::instance));
+	BOOST_TEST(open_documents() == before);
+	BOOST_TEST(window.error().empty());
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_ARefusedName_IsShownInTheWindow_AndNothingOpens)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	const instance_window opened = open_instance_window(*host, *context, "node:11/m");
+	edt::data_document_panel& window = *opened.window;
+	const std::size_t before = open_documents();
+
+	window.press(edt::toolbar_button_id::save_as_new);
+	answer_path(*context, "face_variant");
+
+	BOOST_TEST((calls.as_new == std::vector<std::string>{ "|face_variant" }));
+	BOOST_TEST(window.error() == "nothing makes files here");
+	BOOST_TEST(open_documents() == before);
+
+	calls.as_new_blocker = "Play is running: stop it first";
+	const edt::toolbar_state blocked = window.toolbar(true);
+	const edt::toolbar_button* off = edt::find_button(blocked, edt::toolbar_button_id::save_as_new);
+	BOOST_REQUIRE(off != nullptr);
+	BOOST_TEST(!off->enabled);
+	window.press(edt::toolbar_button_id::save_as_new);
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(calls.as_new.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_OfAnOrphan_OpensTheNewFile_AndClosesTheOrphanWithoutAQuestion)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	res::tag made;
+	calls.make_file = [this, &made](const std::string&, const std::string& name) {
+		made = put(name + ".desc", R"({"__type":"test.config","speed":8.0})");
+		return made;
+	};
+	edt::document_manager& documents = context->documents();
+	const instance_window opened = open_instance_window(*host, *context, "node:12/m");
+	edt::data_document_panel& window = *opened.window;
+	edt::follow_instance_material(documents, scene, { "no such world", { 12 }, { 1 }, "mesh" }, opened.link);
+	BOOST_REQUIRE((documents.link_kind_of(opened.link) == edt::link_kind::orphan));
+
+	using enum edt::toolbar_button_id;
+	const edt::toolbar_state state = window.toolbar();
+	std::vector<edt::toolbar_button_id> ids;
+	for (const edt::toolbar_button& button : state.buttons) ids.push_back(button.id);
+	BOOST_TEST((ids == std::vector<edt::toolbar_button_id>{ save_as_new, discard }));
+	BOOST_TEST((edt::default_button(state)->id == save_as_new));
+
+	BOOST_TEST(host->press_default_of_active());
+	answer_path(*context, "orphan_kept");
+
+	edt::document* file = documents.find_by_source(made);
+	BOOST_REQUIRE(file != nullptr);
+	BOOST_TEST((documents.link_kind_of(file->id()) == edt::link_kind::asset));
+	ImGui::NewFrame();
+	context->panels().render_all();
+	ImGui::EndFrame();
+	BOOST_TEST(context->dialogs().pending() == 0u);
+	BOOST_TEST(!host->owns(opened.link));
+	BOOST_TEST(documents.find(opened.link) == nullptr);
+	BOOST_TEST(*opened.writes == 0);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_PressedTwiceWhileItsQuestionIsOpen_AsksOnce_AndWritesOnce)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{ true, 3, { "res://a.desc", "res://b.desc", "res://c.desc" }, true };
+	const instance_window opened = open_instance_window(*host, *context, "node:30/m");
+	edt::data_document_panel& window = *opened.window;
+
+	window.press(edt::toolbar_button_id::save_to_asset);
+	window.press(edt::toolbar_button_id::save_to_asset);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	answer_choice(*context, 0);
+
+	BOOST_TEST(calls.to_asset.size() == 1u);
+	window.press(edt::toolbar_button_id::save_to_asset);
+	BOOST_TEST(context->dialogs().list().size() == 1u, "answered, the next press asks again");
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_AnsweredAfterItsWindowClosed_WritesNothing)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{ true, 3, { "res://a.desc", "res://b.desc", "res://c.desc" }, true };
+	const instance_window opened = open_instance_window(*host, *context, "node:31/m");
+	opened.window->press(edt::toolbar_button_id::save_to_asset);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	const edt::dialog_service::dialog_id question = context->dialogs().list().front().id;
+
+	host->close(opened.link);
+	const instance_window again = open_instance_window(*host, *context, "node:31/m");
+	BOOST_REQUIRE(context->dialogs().answer(question, json::object{ { "index", 0 } }).ok);
+
+	BOOST_TEST(calls.to_asset.empty());
+	again.window->press(edt::toolbar_button_id::save_to_asset);
+	BOOST_TEST(context->dialogs().pending() == 1u, "the new window asks its own question");
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_ACancelledPathQuestion_LetsTheNextPressAskAgain_ATwiceOpenOneAsksOnce)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	const instance_window opened = open_instance_window(*host, *context, "node:32/m");
+	edt::data_document_panel& window = *opened.window;
+
+	window.press(edt::toolbar_button_id::save_as_new);
+	window.press(edt::toolbar_button_id::save_as_new);
+	BOOST_REQUIRE(context->dialogs().list().size() == 1u);
+	const edt::dialog_service::dialog_id path = context->dialogs().list().front().id;
+	BOOST_REQUIRE(context->dialogs().answer(path, json::object{ { "cancel", true } }).ok);
+	BOOST_REQUIRE(context->dialogs().pending() == 0u);
+
+	window.press(edt::toolbar_button_id::save_as_new);
+	BOOST_TEST(context->dialogs().pending() == 1u);
+	BOOST_TEST(calls.as_new.empty());
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_WaitingForACountThatCanNoLongerBeTaken_RunsTheCallForItsReason)
+{
+	imgui_context imgui;
+	fake_asset_calls calls;
+	calls.install(*host);
+	calls.users = edt::usage_answer{};
+	calls.to_asset_refusal = "the value has no material file under it: use Save as new";
+	const instance_window opened = open_instance_window(*host, *context, "node:33/m");
+	opened.window->press(edt::toolbar_button_id::save_to_asset);
+	host->tick();
+	BOOST_REQUIRE(calls.to_asset.empty());
+
+	calls.no_database = true;
+	host->tick();
+
+	BOOST_TEST(calls.to_asset.size() == 1u);
+	BOOST_TEST(opened.window->error() == *calls.to_asset_refusal);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

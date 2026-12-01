@@ -1,154 +1,18 @@
 #include <boost/test/unit_test.hpp>
-#include "test_scene_env.hpp"
-#include "edt_data_document.h"
-#include "edt_desc_file_commands.h"
-#include "edt_inspector_panel.h"
-#include "edt_instance_material.h"
-#include "edt_node_patch.h"
-#include "edt_override_edit.h"
-#include "edt_data_document_view.h"
-#include "edt_desc_problems.h"
-#include "edt_scene_document.h"
-#include <snk/editor/edt_problem_list.h>
-#include <snk/scene/level/scn_level_desc.h>
-#include <snk/editor/edt_editor_services.h>
-#include <snk/scene/level/scn_node_index.h>
-#include <snk/scene/level/scn_prefab_desc.h>
-#include <snk/scene/scn_model.h>
-#include <snk/scene/level/scn_world_desc.h>
-#include <boost/json/parse.hpp>
-#include <cstdint>
-#include <entt/entt.hpp>
-#include <filesystem>
-#include <fstream>
-#include <format>
-#include <memory>
-#include <span>
-#include <string>
-
-// #1403 (EPIC-82 c, PR 3b): the material an instance gives a node, as the value of an embedded data document and the sink that writes it
-// back as the one `set /material` record of the instance node.
+#include "test_instance_material_env.hpp"
+#include "edt_nested_edit_commands.h"
+#include <snk/command/cmd_registry.h>
+#include <snk/editor/edt_document_manager.h>
+#include <snk/editor/edt_editor_events.h>
+#include <iterator>
 
 namespace {
 
-using prefab_node = scn::prefab_desc::prefab_node;
-namespace json = boost::json;
-
-// A parent of a data document is a file of the project (res://), so the material of the prefab lives there.
-constexpr const char* BASE_MATERIAL = "res://instance_material_tests/a.mat.desc";
-
-constexpr std::uint64_t INST_ID = 0xc5;
-constexpr std::uint64_t MESH_ID = 0xe1;
-
-constexpr const char* WORLD = R"({
-	"__type": "world_desc", "__version": 5, "name": "w0", "systems": [],
-	"children": [ { "__id": "00000000000000c2", "name": "Box" } ]
-})";
-
-constexpr const char* MODEL = R"({ "__type": "prefab_desc", "__version": 5, "name": "model", "children": [
-	{ "__id": "00000000000000e1", "name": "mesh", "components": {
-		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } } ] })";
-
-// A base class listed before scene_env, so the file goes after the resource system that read it.
-struct instance_files
+std::string read_file(const std::filesystem::path& path)
 {
-	instance_files()
-	{
-		std::filesystem::create_directories(base_folder());
-		std::ofstream(base_folder() / "a.mat.desc", std::ios::binary) << R"({ "__type": "material_desc" })";
-	}
-
-	~instance_files() { std::filesystem::remove_all(base_folder()); }
-
-	static std::filesystem::path base_folder() { return std::filesystem::absolute("./res/instance_material_tests"); }
-};
-
-struct instance_fixture : instance_files, test_util::scene_env
-{
-	instance_fixture()
-	{
-		services.base_descs = descs.get();
-		services.base_resources = rs.get();
-		services.base_assembler = assembler.get();
-		put("model.prefab.desc", MODEL);
-		auto loaded = load<scn::world_desc>(put("w0.desc", WORLD));
-		BOOST_REQUIRE(loaded);
-		scene.world_descs.push_back(*loaded);
-		scene.world_names.emplace_back("w0");
-		scene.active_world_idx = 0;
-		scene.set_pusher([] { return true; });
-		scene.set_world_reloader([](std::size_t) { return true; });
-		scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
-			++patches;
-			return edt::patch_live_nodes(scene.world_descs[0], deep, *assembler, edits);
-		});
-
-		prefab_node instance;
-		instance.name = "Inst";
-		instance.node_id = INST_ID;
-		instance.components["inst"].type_name = "prefab_desc";
-		instance.components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of("model.prefab.desc"));
-		scene.world_descs[0].get_root().children.push_back(instance);
-		scene.commit("Add instance");
-		deep_root = deep.create();
-		scn::spawn_world(*assembler, deep, deep_root, scene.world_descs[0], "w0", res::tag{});
-		pump();
-	}
-
-	~instance_fixture()
-	{
-		deep.clear();
-	}
-
-	edt::instance_material_site site() const { return { "w0", { INST_ID }, { MESH_ID }, "mesh" }; }
-
-	entt::entity live_mesh() { return scn::node_index::get(deep).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID }); }
-
-	scn::pass_queue live_queue()
-	{
-		const entt::entity mesh = live_mesh();
-		BOOST_REQUIRE(deep.valid(mesh));
-		const auto material = deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync();
-		BOOST_REQUIRE(material);
-		return material->queue;
-	}
-
-	std::unique_ptr<edt::data_document> window(edt::instance_material_value&& opened)
-	{
-		edt::desc_file_layout layout;
-		layout.top_layer = [] { return std::filesystem::absolute("./res"); };
-		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
-		layout.open_level_files = [] { return std::vector<std::string>{}; };
-		auto document = std::make_unique<edt::data_document>(services, layout);
-		const edt::open_result result = document->open_embedded(std::move(opened.value));
-		BOOST_REQUIRE_MESSAGE(result.opened, result.error);
-		return document;
-	}
-
-	static bool set_queue(edt::data_document& document, std::string_view queue)
-	{
-		return document.edit([queue](json::value& shown) {
-			shown.as_object()["queue"] = std::string(queue);
-			return true;
-		});
-	}
-
-	prefab_node& instance() { return scene.world_descs[0].get_root().children.back(); }
-
-	json::object canonical(std::string_view queue) const
-	{
-		return json::parse(std::format(R"({{ "__type": "material_desc", "__version": {}, "__parent": "{}", "queue": "{}" }})",
-			descs->current_version("material_desc"), BASE_MATERIAL, queue)).as_object();
-	}
-
-	std::size_t records() { return instance().overrides.size(); }
-
-	edt::editor_services services;
-	edt::scene_document scene;
-	entt::registry deep;
-	entt::entity deep_root = entt::null;
-	int patches = 0;
-};
+	std::ifstream in(path, std::ios::binary);
+	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
 
 }
 
@@ -166,6 +30,68 @@ BOOST_AUTO_TEST_CASE(TwoSitesNeverShareAnAnchor_ASlashInANameIsWrittenOut)
 	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) != edt::instance_material_anchor({ "a", { 1 }, {}, "b/m" }));
 	BOOST_TEST(edt::instance_material_anchor({ "a/b", { 1 }, {}, "m" }) == "world:a%2Fb/node:1/m/material");
 	BOOST_TEST(edt::instance_material_anchor({ "100%", { 1 }, {}, "m" }) == "world:100%25/node:1/m/material");
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_IsTheInverseOfTheAnchor)
+{
+	const std::vector<edt::instance_material_site> sites{ site(), { "w0", { 0xc5, 0xab }, {}, "mesh" }, { "a/b", { 1 }, { 0xf, 0x10 }, "m/n" }, { "100%", { 1 }, {}, "m" } };
+	for (const edt::instance_material_site& each : sites) {
+		const auto parsed = edt::parse_instance_material_anchor(edt::instance_material_anchor(each));
+		BOOST_REQUIRE(parsed.has_value());
+		BOOST_TEST(parsed->world == each.world);
+		BOOST_TEST(parsed->instance == each.instance);
+		BOOST_TEST(parsed->target == each.target);
+		BOOST_TEST(parsed->component == each.component);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesTextThatIsNoAnchor)
+{
+	for (const char* text : { "", "node:1", "world:w0/node:1/mesh", "world:w0/node:1/mesh/albedo", "world:w0/node:/mesh/material", "world:w0/node:zz/mesh/material",
+			"world:w0/node:1.//mesh/material", "world:w0/node:1/q/mesh/material", "world:w0/node:1/1/2/mesh/material", "world:w%/node:1/mesh/material",
+			"world:w0/node:1//material", "world:w0/node:1/xyz/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheAnchorParser_RefusesAnAnchorThatIsNotWrittenAsTheWriterWritesIt)
+{
+	for (const char* text : { "world:w0/node:C5/mesh/material", "world:w0/node:0c5/mesh/material", "world:/node:c5/mesh/material", "world:w0/node:c5.01/mesh/material" }) {
+		BOOST_TEST(!edt::parse_instance_material_anchor(text).has_value(), text);
+	}
+	BOOST_TEST(edt::parse_instance_material_anchor("world:w0/node:c5/mesh/material").has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ASourceWithAScheme_IsTheSameTagAsOneBelowRes)
+{
+	BOOST_TEST((edt::tag_of_text("res://materials/face.mat.desc") == edt::tag_of_text("materials/face.mat.desc")));
+	BOOST_TEST(edt::tag_of_text("engine://m.mat.desc").protocol() == "engine");
+}
+
+BOOST_AUTO_TEST_CASE(TheParentOfTheOpenedValue_MustBeTheSource_AnEmbeddedMaterialTakesAny)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	const std::string parent(opened.value.value.at("__parent").as_string());
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text(parent)).has_value());
+	const std::string relative = parent.starts_with("res://") ? parent.substr(6) : parent;
+	BOOST_TEST(!edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("res://" + relative)).has_value());
+	const auto other = edt::instance_parent_mismatch(opened.value.value, edt::tag_of_text("materials/other.mat.desc"));
+	BOOST_REQUIRE(other.has_value());
+	BOOST_TEST(other->find("not the `source` given") != std::string::npos);
+
+	json::object embedded = opened.value.value;
+	embedded.erase("__parent");
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+	embedded["__parent"] = "";
+	BOOST_TEST(!edt::instance_parent_mismatch(embedded, edt::tag_of_text("materials/other.mat.desc")).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(AParentThatIsNoString_IsAMismatch)
+{
+	for (const json::value& parent : { json::value(5), json::value(nullptr), json::value(json::object{}) }) {
+		BOOST_TEST(edt::instance_parent_mismatch(json::object{ { "__parent", parent } }, edt::tag_of_text("a.mat.desc")).has_value());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
@@ -389,6 +315,81 @@ BOOST_AUTO_TEST_CASE(TheWindow_WhenTheNodeIsGone_ARereadSaysSo_AndTheDocumentKee
 	BOOST_TEST(!reread.error.empty());
 }
 
+BOOST_AUTO_TEST_CASE(TheLink_OfANodeThatIsGone_BecomesAnOrphan_KeepingItsEdits_AndWritingNothing)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const std::string material_file = read_file(base_folder() / "a.mat.desc");
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_REQUIRE(set_queue(material, "transparent"));
+
+	edt::follow_instance_material(documents, scene, site(), link);
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+
+	const prefab_node removed = instance();
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::orphan));
+	BOOST_TEST((documents.orphan_reason_of(link) == edt::orphan_reason::anchor_gone));
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(read_file(base_folder() / "a.mat.desc") == material_file);
+	BOOST_TEST(!material.save().saved);
+
+	// The node comes back (an undo of its removal): the window is the instance's link again and keeps its edits.
+	scene.world_descs[0].get_root().children.push_back(removed);
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(documents.link_parent(link) == scene.id());
+	BOOST_TEST(material.is_dirty());
+	BOOST_TEST(material.shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(material.save().saved);
+	BOOST_TEST(records() == 1u);
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_WhoseNodeIsGone_Closes)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	const edt::document_id link = documents.open_instance(window(edt::instance_material_of(scene, services, site())),
+		scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+
+	scene.world_descs[0].get_root().children.pop_back();
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	BOOST_TEST(documents.find(link) == nullptr);
+	BOOST_TEST(!documents.has_link(link));
+	documents.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheLink_OfACleanWindow_ReadsTheRecordAgain_WhenTheLevelChangesIt)
+{
+	edt::editor_events events;
+	edt::document_manager documents(scene, events);
+	auto opened = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*opened, "transparent"));
+	BOOST_REQUIRE(opened->save().saved);
+	const edt::document_id link =
+		documents.open_instance(std::move(opened), scene.id(), edt::instance_material_anchor(site()));
+	BOOST_REQUIRE(link != 0);
+	BOOST_REQUIRE(scene.undo());
+
+	edt::follow_instance_material(documents, scene, site(), link);
+
+	auto& material = static_cast<edt::data_document&>(*documents.find(link));
+	BOOST_TEST((documents.link_kind_of(link) == edt::link_kind::instance));
+	BOOST_TEST(!material.is_dirty());
+	BOOST_TEST((material.shown().at("queue") != "transparent"));
+	documents.shutdown();
+}
+
 BOOST_AUTO_TEST_CASE(TheWriteBlocker_SaysNothingWhenItCanWrite_ThenPlay_ThenAParentItCannotRead)
 {
 	auto document = window(edt::instance_material_of(scene, services, site()));
@@ -420,15 +421,7 @@ BOOST_AUTO_TEST_CASE(TheSink_WritesTheRecordAsTheLevelsSaveWritesIt_NoFileIsRead
 	BOOST_REQUIRE(opened.value.sink(opened.value.value, value).saved);
 
 	BOOST_REQUIRE(records() == 1u);
-	json::value level{ scn::level_desc::build_json("lvl", scene.world_descs, *descs, {}) };
-	edt::override_edit::write_record_references(*descs, *assembler, scene.world_descs, std::span<const res::tag>{}, level);
-	descs->write_references(level);
-	const json::value* written = nullptr;
-	for (const json::value& node : level.at("worlds").as_array().at(0).at("children").as_array()) {
-		if (node.at("__id").as_string() == "00000000000000c5") written = &node.at("overrides").as_array().at(0).at("value");
-	}
-	BOOST_REQUIRE(written != nullptr);
-	BOOST_TEST((*written == instance().overrides[0].value));
+	BOOST_TEST((written_record() == instance().overrides[0].value));
 }
 
 BOOST_AUTO_TEST_CASE(TheLimit_RefusesAnotherDifferentMaterial_ButNotTheSameOne_NorAReplaceOfTheOnlyUser)
@@ -581,6 +574,402 @@ BOOST_AUTO_TEST_CASE(TheInspectorOffersEdit_OnlyForTheMaterialOfAMeshNodeOfAnIns
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, false, true, "/material"));
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, false, "/material"));
 	BOOST_TEST(!edt::offers_open_material("mesh_node_desc", true, true, true, "/geometry"));
+}
+
+namespace {
+
+// The material's window opened from the asset browser, and the instance window's view of it (#1574): the host's
+// open_parent, which gives the unsaved own values of an open, dirty document of the file.
+struct open_base
+{
+	explicit open_base(instance_fixture& fixture)
+	{
+		edt::desc_file_layout layout;
+		layout.top_layer = [] { return std::filesystem::absolute("./res"); };
+		layout.layers = [] { return std::vector<std::filesystem::path>{ std::filesystem::absolute("./res") }; };
+		layout.open_level_files = [] { return std::vector<std::string>{}; };
+		document = std::make_unique<edt::data_document>(fixture.services, layout);
+		const edt::open_result opened = document->open(res::tag{ BASE_MATERIAL });
+		BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	}
+
+	void show_in(edt::data_document& below)
+	{
+		below.set_open_parents([this](const res::tag& file) -> const json::object* {
+			if (file.view() != std::string_view{ BASE_MATERIAL } || !document || !document->is_dirty()) return nullptr;
+			return &document->own();
+		});
+		below.refresh_parents();
+	}
+
+	std::unique_ptr<edt::data_document> document;
+};
+
+bool set_field(edt::data_document& document, std::string_view key, std::string_view value)
+{
+	return document.edit([key, value](json::value& shown) {
+		shown.as_object()[key] = std::string(value);
+		return true;
+	});
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AnUnsavedEditOfTheAssetWindow_IsShownByTheInstanceWindowAsInherited_UntilItIsReverted)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_TEST(document->unsaved_parents().empty());
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(from_disk != "transparent");
+
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(document->unsaved_parents().size() == 1u);
+	BOOST_TEST(document->unsaved_parents()[0].view() == std::string_view{ BASE_MATERIAL });
+	BOOST_TEST(edt::status_of(*document).unsaved_parents == BASE_MATERIAL);
+	BOOST_TEST(!document->inherited().contains("queue"), "the files' chain is the disk's");
+	BOOST_TEST(!document->is_dirty());
+
+	BOOST_REQUIRE(base.document->reload().opened);
+	document->refresh_parents();
+
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	BOOST_TEST(document->unsaved_parents().empty());
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AnUnsavedEditOfTheAssetWindow_IsGoneFromTheInstanceWindow_WhenTheAssetIsClosedWithoutSaving)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("queue").as_string() == "transparent");
+
+	base.document.reset();
+	document->refresh_parents();
+
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	BOOST_TEST(document->unsaved_parents().empty());
+}
+
+BOOST_AUTO_TEST_CASE(SaveToInstance_UnderAnUnsavedAsset_WritesNothingOfTheAssetsEdits_AndKeepsAnOwnValueEqualToThem)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	BOOST_REQUIRE(set_field(*base.document, "render_mode", "LINE"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("render_mode").as_string() == "LINE");
+
+	// Set to what the open asset has now: it stays the instance's own, the file under it does not have it.
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	const edt::save_result saved = document->save();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	const json::object& record = instance().overrides[0].value.as_object();
+	BOOST_TEST(record.at("queue").as_string() == "transparent");
+	BOOST_TEST(!record.contains("render_mode"));
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+}
+
+BOOST_AUTO_TEST_CASE(AValueSetBackToTheFilesOne_StaysOwn_WhileTheOpenAssetShowsAnother)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	BOOST_REQUIRE(document->shown().at("queue").as_string() == "transparent");
+
+	BOOST_REQUIRE(set_queue(*document, from_disk));
+
+	BOOST_TEST(document->own().contains("queue"));
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+}
+
+BOOST_AUTO_TEST_CASE(TheAssetSaved_TheInstanceWindowShowsTheSavedValue_ReadFromTheFile)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+	if (base.document->needs_version_confirmation()) base.document->confirm_version_write();
+
+	const edt::save_result saved = base.document->save();
+	document->refresh_parents();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(document->unsaved_parents().empty());
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(document->inherited().contains("queue"));
+	BOOST_TEST(document->inherited().at("queue").as_string() == "transparent");
+	BOOST_TEST(!document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AResetUnderAnUnsavedAsset_ShowsTheAssetsEdit_AndTheFilesValueOnceTheAssetIsGone)
+{
+	open_base base(*this);
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	base.show_in(*document);
+	const std::string from_disk{ document->shown().at("queue").as_string() };
+	BOOST_REQUIRE(set_queue(*document, "mix"));
+	BOOST_REQUIRE(set_queue(*base.document, "transparent"));
+	document->refresh_parents();
+
+	BOOST_REQUIRE(document->edit_marked([](json::value&, const edt::schema_ui::field_origin& origin) {
+		origin.requests.resets.push_back("/queue");
+		return false;
+	}));
+
+	BOOST_TEST(!document->own().contains("queue"));
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	base.document.reset();
+	document->refresh_parents();
+	BOOST_TEST(document->shown().at("queue").as_string() == from_disk);
+}
+
+// M3.5 acceptance (EPIC-82, #1397): what a window opened from the context and one opened from the asset browser write.
+
+BOOST_AUTO_TEST_CASE(Acceptance_AWindowOpenedFromTheContext_SavesToTheInstance_TheMaterialFileKeepsItsBytes)
+{
+	const std::string file_before = base_file_text();
+	BOOST_REQUIRE(!file_before.empty());
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+
+	const edt::save_result saved = document->save();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].path == "/material");
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+	BOOST_TEST(base_file_text() == file_before);
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_AWindowOpenedFromTheAssetBrowser_SavesToTheFile_TheInstanceGetsNoRecord)
+{
+	auto asset = asset_window();
+	auto instance_window = window(edt::instance_material_of(scene, services, site()));
+	BOOST_TEST(asset->source().view() == std::string_view{ BASE_MATERIAL });
+	BOOST_TEST(instance_window->source().view().empty());
+	BOOST_REQUIRE(set_queue(*asset, "transparent"));
+	// The file has no __version: it opens migrated, and its first save asks to write the new version.
+	BOOST_TEST(asset->needs_version_confirmation());
+	asset->confirm_version_write();
+
+	const edt::save_result saved = asset->save();
+	rs->signal_changed(res::tag{ BASE_MATERIAL });
+	pump();
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(json::parse(base_file_text()).at("queue").as_string() == "transparent");
+	BOOST_TEST(records() == 0u);
+	BOOST_REQUIRE(instance_window->inherited().contains("queue"));
+	BOOST_TEST(instance_window->inherited().at("queue").as_string() == "transparent");
+	BOOST_TEST(instance_window->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(!instance_window->own().contains("queue"));
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_TheBaseFileChangedOnDisk_TheInstanceWindowShowsItsNewValue_AndKeepsItsOwnEdits)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+
+	std::ofstream(base_folder() / "a.mat.desc", std::ios::binary)
+		<< R"({ "__type": "material_desc", "render_mode": "TRIANGLE" })";
+	rs->signal_changed(res::tag{ BASE_MATERIAL });
+	pump();
+
+	BOOST_TEST(document->chain_problem().empty(), document->chain_problem());
+	BOOST_REQUIRE(document->inherited().contains("render_mode"));
+	BOOST_TEST(document->inherited().at("render_mode").as_string() == "TRIANGLE");
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+	BOOST_TEST(document->is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_ARecordWithAParentThatIsGone_IsWrittenByTheLevelsSaveAsItWas)
+{
+	json::object value = canonical("transparent");
+	value["__parent"] = "res://instance_material_tests/gone.mat.desc";
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material",
+		json::value(value), descs->current_version("mesh_node_desc"));
+	const std::string before = json::serialize(instance().overrides[0].value);
+
+	const auto level = load<scn::level_desc>(put("gone.level.desc", json::serialize(written_level(scene.world_descs))));
+	BOOST_REQUIRE(level);
+	const auto world = level->get_worlds().at(0).get_sync();
+	BOOST_REQUIRE(world);
+	const auto& children = world->get_root().children;
+	const auto read = std::ranges::find(children, INST_ID, &prefab_node::node_id);
+	BOOST_REQUIRE(read != children.end());
+	BOOST_REQUIRE(read->overrides.size() == 1u);
+	BOOST_TEST(json::serialize(read->overrides[0].value) == before);
+	BOOST_TEST(json::serialize(instance().overrides[0].value) == before);
+}
+
+BOOST_AUTO_TEST_CASE(Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTheSameBytesAndTheSameMaterial)
+{
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	BOOST_REQUIRE(set_queue(*document, "transparent"));
+	BOOST_REQUIRE(document->save().saved);
+	pump();
+	const res::tag live_material = deep.get<scn::material_desc_component>(live_mesh()).mlt_desc.get_tag();
+	BOOST_TEST(live_material.view().starts_with("memory://"));
+	const std::string saved = json::serialize(written_level(scene.world_descs));
+	scene.level_tag = res::tag{ "res://instance_material_tests/saved.level.desc" };
+	BOOST_TEST(json::serialize(written_level(scene.world_descs)) == saved,
+		"the level's own tag does not change its bytes");
+	std::ofstream(base_folder() / "saved.level.desc", std::ios::binary) << saved;
+	const std::string on_disk = read_text(base_folder() / "saved.level.desc");
+	BOOST_REQUIRE(on_disk == saved);
+
+	const auto level = load<scn::level_desc>(res::tag{ "res://instance_material_tests/saved.level.desc" });
+	BOOST_REQUIRE(level);
+	BOOST_REQUIRE(level->get_worlds().size() == 1u);
+	const auto world = level->get_worlds()[0].get_sync();
+	BOOST_REQUIRE(world);
+	const std::vector<scn::world_desc> read_back{ *world };
+
+	BOOST_TEST(json::serialize(written_level(read_back)) == on_disk);
+	entt::registry again;
+	const entt::entity root = again.create();
+	scn::spawn_world(*assembler, again, root, read_back[0], "w0", res::tag{});
+	pump();
+	const entt::entity mesh = scn::node_index::get(again).find(std::vector<std::uint64_t>{ INST_ID, MESH_ID });
+	BOOST_REQUIRE(again.valid(mesh));
+	BOOST_TEST(again.get<scn::material_desc_component>(mesh).mlt_desc.get_tag().view() == live_material.view());
+	again.clear();
+}
+
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(EdtInstanceAgentSave)
+
+// editor.save of an instance link (EPIC-82 14, #1405) on the real link: the window of the record and its sink, the level's manager.
+struct agent_save_fixture : instance_fixture
+{
+	agent_save_fixture()
+	{
+		edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+		BOOST_REQUIRE(opened.error.empty());
+		link_window = window(std::move(opened));
+		edt::data_document* raw = link_window.get();
+		link = documents.open_instance(std::move(link_window), scene.id(), edt::instance_material_anchor(site()));
+		window_of_link = raw;
+		edt::nested_edit_ports ports{ .documents = documents };
+		ports.instance_save_refusal = [this](edt::document_id id) { return edt::instance_save_refusal_of(scene, documents, id); };
+		edt::register_nested_edit_commands(commands, std::move(ports), registrations);
+		scene.mark_clean();
+	}
+
+	cmd::result save(const cmd::origin& from = cmd::origin::agent("s1"))
+	{
+		return commands.invoke("editor.save", json::parse(R"({"target":"instance","document":)" + std::to_string(link) + "}"), from);
+	}
+
+	edt::editor_events events;
+	edt::document_manager documents{ scene, events };
+	cmd::command_registry commands;
+	std::vector<edt::registration> registrations;
+	std::unique_ptr<edt::data_document> link_window;
+	edt::data_document* window_of_link = nullptr;
+	edt::document_id link = 0;
+};
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_WritesTheRecordIntoTheNode_OneStepOfTheHistory_AndUndoTakesItBack, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	const cmd::result saved = save();
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(saved.value.at("saved").as_bool());
+	BOOST_TEST(!saved.value.at("dirty").as_bool());
+	BOOST_TEST(scene.is_dirty());
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_OfAnAgent_MarksTheLevel_AndAnswersChangedByAgent, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = scene.history().begin_group("Agent session", agent);
+	const cmd::result saved = save(agent);
+	scene.history().end_group(group);
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_TEST(scene.has_agent_changes());
+	BOOST_TEST(saved.value.at("changed_by_agent").as_bool() == window_of_link->has_agent_changes());
+}
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_ARecordThatChangedInTheLevel_IsStale_AndWritesNothing, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("mix")),
+		descs->current_version("mesh_node_desc"));
+	const cmd::result refused = save();
+	BOOST_TEST(refused.code == cmd::codes::stale);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "mix");
+}
+
+BOOST_FIXTURE_TEST_CASE(EditorSave_WhileThePlayLocksTheLevel_IsDisabled, agent_save_fixture)
+{
+	BOOST_REQUIRE(set_queue(*window_of_link, "transparent"));
+	scene.set_edits_locked(true);
+	const std::optional<edt::save_refusal> refusal = edt::instance_save_refusal_of(scene, documents, link);
+	scene.set_edits_locked(false);
+	BOOST_REQUIRE(refusal.has_value());
+	BOOST_TEST(refusal->code == "disabled");
+	BOOST_TEST(records() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(TheRefusalOfASave_IsInvalidArgsForALinkThatIsNoRecordOfTheLevel, agent_save_fixture)
+{
+	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, 987654)->code == cmd::codes::invalid_args);
+	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, scene.id())->code == cmd::codes::invalid_args);
+	const edt::document_id other = documents.open_instance(window(edt::instance_material_of(scene, services, site())), link, "nested");
+	BOOST_TEST(edt::instance_save_refusal_of(scene, documents, other)->code == cmd::codes::invalid_args);
+	BOOST_TEST(!edt::instance_save_refusal_of(scene, documents, link).has_value());
+}
+
+// EPIC-82 14 (#1405): what a save of the link writes is an edit of the level by whoever made it: an agent's is marked "changed by agent".
+BOOST_FIXTURE_TEST_CASE(TheSink_AnAgentsSaveIsMarkedChangedByAgent_ThePersonsIsNot, instance_fixture)
+{
+	edt::instance_material_value opened = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE(opened.error.empty());
+	const edt::save_result by_person = opened.value.sink(opened.value.value, canonical("transparent"));
+	BOOST_REQUIRE_MESSAGE(by_person.saved, by_person.error);
+	BOOST_TEST(!scene.has_agent_changes());
+
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = scene.history().begin_group("Agent session", agent);
+	{
+		edt::edit_origin_scope scope(scene, agent);
+		const edt::save_result by_agent = opened.value.sink(canonical("transparent"), canonical("mix"));
+		BOOST_REQUIRE_MESSAGE(by_agent.saved, by_agent.error);
+	}
+	scene.history().end_group(group);
+	BOOST_TEST(scene.has_agent_changes());
+	scene.accept_agent_changes();
+	BOOST_TEST(!scene.has_agent_changes());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

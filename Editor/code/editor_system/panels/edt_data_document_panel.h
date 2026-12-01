@@ -3,6 +3,7 @@
 #include <snk/editor/edt_panel_base.h>
 #include "edt_document_toolbar_model.h"
 #include "edt_schema_inspector.h"
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -42,9 +43,42 @@ namespace edt
 		}
 		// Whether Play runs: Save and Revert are off with the reason. Unset: never.
 		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
+		// Where the document's edits go (#1404): its file (asset), the record of its parent (instance: Save to instance
+		// is the save, the parent's write blocker turns it off) or nowhere any more (orphan: Discard). Unset: asset.
+		void set_link_context(std::function<toolbar_context()> context) { m_link_context = std::move(context); }
+		void set_parent_write_blocker(std::function<std::optional<std::string>()> blocker)
+		{
+			m_parent_write_blocker = std::move(blocker);
+		}
+		// Why the window is an orphan, the line it shows above its fields (empty: none). Unset: none.
+		void set_orphan_note(std::function<std::string()> note) { m_orphan_note = std::move(note); }
+		// What the window is called (link_title, #1580) and a revision of what it depends on: the text is made again only when the
+		// revision moves. Only the part before "###" changes, so the window keeps its place. Unset: the document's own label.
+		void set_link_title(std::function<std::string()> text, std::function<std::uint64_t()> revision)
+		{
+			m_link_title = std::move(text);
+			m_title_revision = std::move(revision);
+			m_title_made = false;
+		}
+		// Takes the link's title when its revision moved; called before every frame's Begin.
+		void refresh_title();
+		// The toolbar's Discard of an orphan: the window goes without a question. Unset: nothing.
+		void set_on_discard(std::function<void()> on_discard) { m_on_discard = std::move(on_discard); }
+		// Save to asset and Save as new... of an instance or orphan link's window (#1403 PR 4): what they do, why they
+		// are off and who else uses the asset. A null action: the button is not offered.
+		struct asset_actions
+		{
+			std::function<void()> save_to_asset;
+			std::function<void()> save_as_new;
+			std::function<std::optional<std::string>()> save_to_asset_blocker;
+			std::function<std::optional<std::string>()> save_as_new_blocker;
+			std::function<toolbar_usages()> usages;
+		};
+		void set_asset_actions(asset_actions actions) { m_asset_actions = std::move(actions); }
 		// The toolbar as it is now (EPIC-82, #1404) and what pressing one of its buttons does; Ctrl+S presses the
-		// default one.
-		toolbar_state toolbar() const;
+		// default one. `fresh`: the reasons a button is off are asked again now, not taken from the last half second.
+		toolbar_state toolbar(bool fresh = false) const;
+		toolbar_context link_context() const;
 		// Open and drawn at the last frame (not collapsed, not behind another tab).
 		bool is_shown() const { return is_open() && m_shown; }
 		void press(toolbar_button_id id);
@@ -54,6 +88,7 @@ namespace edt
 		void set_asset_source(std::function<const picker::catalog*()> source) { m_asset_source = std::move(source); }
 		// The message under the Save button (what the last save said); empty clears it.
 		void set_error(std::string error) { m_error = std::move(error); }
+		const std::string& error() const { return m_error; }
 		// What the window draws above its content: the crumbs of the window host (EPIC-82, #1402). Unset: nothing.
 		void set_header(std::function<void(const gui::theme_semantic_colors&)> header) { m_header = std::move(header); }
 		// The window comes to the front at its next frame.
@@ -92,6 +127,27 @@ namespace edt
 		std::function<void()> m_on_revert;
 		std::function<std::optional<std::string>()> m_write_blocker;
 		std::function<bool()> m_edits_locked;
+		std::function<toolbar_context()> m_link_context;
+		std::function<std::optional<std::string>()> m_parent_write_blocker;
+		std::function<void()> m_on_discard;
+		std::function<std::string()> m_orphan_note;
+		std::function<std::string()> m_link_title;
+		std::function<std::uint64_t()> m_title_revision;
+		std::uint64_t m_title_made_at = 0;
+		bool m_title_made = false;
+		asset_actions m_asset_actions;
+		// A reason that reads the disk is asked at most every k_reason_period while the window is drawn.
+		struct cached_reason
+		{
+			std::optional<std::string> value;
+			std::chrono::steady_clock::time_point at{};
+			bool valid = false;
+		};
+		static constexpr std::chrono::milliseconds k_reason_period{ 500 };
+		static const std::optional<std::string>& reason_of(const std::function<std::optional<std::string>()>& source,
+			cached_reason& cache, bool fresh);
+		mutable cached_reason m_to_asset_reason;
+		mutable cached_reason m_as_new_reason;
 		bool m_shown = false;
 		// The outside change the person put off with Later (data_document::disk_change_serial); a newer one shows the banner again.
 		std::uint64_t m_dismissed_serial = 0;

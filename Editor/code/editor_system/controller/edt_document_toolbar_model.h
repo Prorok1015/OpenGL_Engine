@@ -48,9 +48,18 @@ namespace edt
 		std::optional<std::string> source_write_blocker{};
 		// Why the parent cannot take the edit (instance only).
 		std::optional<std::string> parent_write_blocker{};
+		// Why the edit cannot go into the asset's file now (instance only;
+		// asset_open_component::save_to_asset_blocker).
+		std::optional<std::string> asset_write_blocker{};
+		// Why no new file can be made of the link's value (asset_open_component::save_as_new_blocker).
+		std::optional<std::string> new_file_blocker{};
 		// Why no new file can be made in the project (a migration runs); Save as new... only.
 		std::optional<std::string> project_write_blocker{};
 		toolbar_usages usages{};
+		// Save to asset / Save as new... have something to run them (#1403 PR 4): without it they are not offered at
+		// all. An orphan without Save as new... has Discard only, and no button Ctrl+S presses.
+		bool offers_save_to_asset = true;
+		bool offers_save_as_new = true;
 	};
 
 	enum class toolbar_button_id
@@ -68,7 +77,7 @@ namespace edt
 		toolbar_button_id id = toolbar_button_id::save;
 		std::string label{};
 		bool enabled = false;
-		// Why the button is off; empty while it is on.
+		// Why the button is off; for one that is on, empty or what it does (Discard).
 		std::string hint{};
 		bool is_default = false;
 	};
@@ -79,6 +88,9 @@ namespace edt
 	};
 
 	inline constexpr std::size_t k_confirmation_files = 5;
+	// What Save to asset does that a person may not expect (the owner's wording, #1404).
+	inline constexpr std::string_view k_save_to_asset_note =
+		"Undo of this step puts the node back; the material file stays written.";
 
 	toolbar_state toolbar_state_of(const toolbar_inputs& inputs);
 	// The button Ctrl+S presses; null when the toolbar has none.

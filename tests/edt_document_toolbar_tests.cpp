@@ -113,6 +113,25 @@ BOOST_AUTO_TEST_CASE(AnOrphan_HasOnlySaveAsNewAndDiscard)
 	BOOST_TEST(button_of(state, discard).enabled);
 }
 
+BOOST_AUTO_TEST_CASE(ButtonsNotOffered_AreNotShown_AndAnOrphanWithoutSaveAsNew_HasDiscardAndNoDefault)
+{
+	using enum edt::toolbar_button_id;
+	edt::toolbar_inputs instance = dirty_inputs(edt::toolbar_context::instance);
+	instance.offers_save_to_asset = false;
+	instance.offers_save_as_new = false;
+	const edt::toolbar_state instance_state = edt::toolbar_state_of(instance);
+	BOOST_TEST((ids_of(instance_state) == std::vector<edt::toolbar_button_id>{ save_to_instance, revert }));
+	const edt::toolbar_button* instance_default = edt::default_button(instance_state);
+	BOOST_REQUIRE(instance_default != nullptr);
+	BOOST_TEST((instance_default->id == save_to_instance));
+
+	edt::toolbar_inputs orphan = dirty_inputs(edt::toolbar_context::orphan);
+	orphan.offers_save_as_new = false;
+	const edt::toolbar_state orphan_state = edt::toolbar_state_of(orphan);
+	BOOST_TEST((ids_of(orphan_state) == std::vector<edt::toolbar_button_id>{ discard }));
+	BOOST_TEST(edt::default_button(orphan_state) == nullptr);
+}
+
 BOOST_AUTO_TEST_CASE(EachReason_ShowsInTheHint_OfAButtonThatIsOff)
 {
 	using enum edt::toolbar_button_id;
@@ -365,6 +384,46 @@ BOOST_AUTO_TEST_CASE(UsageAnswers_KeepTheNewestAssetsOnly)
 	static_cast<void>(rig.answers.get(res::tag{ "res://m0.desc" }, 1, true));
 	BOOST_TEST(rig.answers.started() == before + 1);
 	BOOST_TEST(rig.answers.size() == edt::usage_answers::k_max_entries);
+}
+
+BOOST_AUTO_TEST_CASE(SaveToAsset_IsOffByPlayThenItsOwnReason_AndOnWithoutAnEdit_SayingWhatUndoDoes)
+{
+	using enum edt::toolbar_button_id;
+	edt::toolbar_inputs inputs;
+	inputs.context = edt::toolbar_context::instance;
+	const edt::toolbar_button clean = button_of(edt::toolbar_state_of(inputs), save_to_asset);
+	BOOST_TEST(clean.enabled);
+	BOOST_TEST(clean.hint == edt::k_save_to_asset_note);
+
+	inputs.asset_write_blocker = "res://face.mat.desc belongs to a lower layer: use Save as new";
+	inputs.source_write_blocker = "not this one";
+	BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_to_asset).hint == *inputs.asset_write_blocker);
+	inputs.edits_locked = "Play is running";
+	BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_to_asset).hint == "Play is running");
+}
+
+BOOST_AUTO_TEST_CASE(SaveAsNew_IsOffByPlayThenItsOwnReasonThenTheProject_AndNeedsNoEdit)
+{
+	using enum edt::toolbar_button_id;
+	for (const edt::toolbar_context context : { edt::toolbar_context::instance, edt::toolbar_context::orphan }) {
+		edt::toolbar_inputs inputs;
+		inputs.context = context;
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).enabled);
+		inputs.project_write_blocker = "a migration runs";
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).hint == "a migration runs");
+		inputs.new_file_blocker = "the value does not validate";
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).hint == "the value does not validate");
+		inputs.edits_locked = "Play is running";
+		BOOST_TEST(button_of(edt::toolbar_state_of(inputs), save_as_new).hint == "Play is running");
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheSaveToAssetQuestion_SaysWhatUndoDoes)
+{
+	const std::vector<std::string> files{ "res://a.desc", "res://b.desc" };
+	const std::optional<std::string> question = edt::save_to_asset_question("res://face.mat.desc", 2, files);
+	BOOST_REQUIRE(question.has_value());
+	BOOST_TEST(question->find(edt::k_save_to_asset_note) != std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
