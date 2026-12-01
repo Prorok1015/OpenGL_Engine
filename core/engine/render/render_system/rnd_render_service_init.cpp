@@ -1,3 +1,4 @@
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
@@ -258,6 +259,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
 	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
 	render_system.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
+	if (data.has_value<ds::task_system>()) render_system.get_texture_manager().set_task_system(&data.require<ds::task_system>());
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
