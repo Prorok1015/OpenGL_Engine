@@ -5,6 +5,8 @@
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
+#include <snk/editor/edt_problem_list.h>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -456,6 +458,58 @@ BOOST_FIXTURE_TEST_CASE(ARemovedPreview_KeepsADirtyDescendantToo, preview_fixtur
 	BOOST_REQUIRE(documents.find(dirty) != nullptr);
 	BOOST_TEST((documents.link_kind_of(dirty) == edt::link_kind::orphan));
 	BOOST_TEST((documents.orphan_reason_of(dirty) == edt::orphan_reason::parent_closed));
+}
+
+// #1583: one Problems row for each document that stayed open when its parent closed, gone when that document closes.
+struct stayed_rows_fixture : preview_fixture
+{
+	stayed_rows_fixture() { documents.set_preview_kinds(kinds, services, &problems); }
+
+	// A dirty link under a preview that then closes itself, noticed when the next preview opens.
+	edt::document_id stays(const char* preview_name, std::string title, const char* next_name)
+	{
+		edt::previewable_document* preview = open(preview_name);
+		BOOST_REQUIRE(preview != nullptr);
+		const edt::document_id id = link(std::move(title), preview->id(), "field:a");
+		static_cast<stub_document*>(documents.find(id))->m_dirty = true;
+		preview->close();
+		BOOST_REQUIRE(open(next_name) != nullptr);
+		BOOST_REQUIRE(documents.find(id) != nullptr);
+		return id;
+	}
+
+	std::vector<std::string> rows() const
+	{
+		std::vector<std::string> out;
+		for (const edt::sourced_problem& entry : problems.list()) {
+			if (entry.source == "links") out.push_back(entry.item.message);
+		}
+		return out;
+	}
+
+	edt::problem_list problems;
+};
+
+BOOST_FIXTURE_TEST_CASE(EachDocumentThatStayed_HasItsOwnRow_AndClosingItTakesOnlyThatRow, stayed_rows_fixture)
+{
+	const edt::document_id first = stays("a.stub", "First", "b.stub");
+	const edt::document_id second = stays("c.stub", "Second", "d.stub");
+	const std::vector<std::string> both{ "'First' stayed open: its parent closed",
+		"'Second' stayed open: its parent closed" };
+	BOOST_TEST(rows() == both, boost::test_tools::per_element());
+
+	// Its parent is gone for good: it cannot return to another document, and its row stays.
+	BOOST_TEST(!documents.return_orphan(first, level()));
+	BOOST_TEST(rows() == both, boost::test_tools::per_element());
+
+	documents.close(first);
+	const std::vector<std::string> last{ "'Second' stayed open: its parent closed" };
+	BOOST_TEST(rows() == last, boost::test_tools::per_element());
+
+	documents.close(second);
+	BOOST_TEST(rows().empty());
+	const std::vector<std::string> sources = problems.sources();
+	BOOST_TEST((std::ranges::find(sources, std::string("links")) == sources.end()));
 }
 
 BOOST_FIXTURE_TEST_CASE(MakeOrphan_TakesAnInstanceOnly_AndAnOrphanIsNotFoundByItsParentAndAnchor, links_fixture)
