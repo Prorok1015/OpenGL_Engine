@@ -100,13 +100,15 @@ namespace edt
 		// The strip of document tabs under the main menu (#1184): the scene, the prefab and the data documents, dirty ones marked.
 		// A click activates, the close button goes through the document's own close question. One call in the dock host.
 		void draw_document_tabs();
+		// The tabs the strip shows now (their texts with the nodes of instance links, #1580); for tests.
+		std::vector<document_tab> document_tabs_now() const;
+		// The node of an instance link in the texts of its tab, its Unsaved row and Save All's report (#1580).
+		link_namer node_namer();
 
 	private:
 		// The rows of the unsaved list, one place (the popup of the menu bar item): a row focuses its document.
 		void draw_unsaved_list(const std::vector<unsaved_group>& groups);
 		void focus_unsaved(document_id id);
-		// The node of an instance link in the texts of its tab and its Unsaved row (#1580).
-		link_namer node_namer();
 		// What bringing a data document's window or the prefab window to the front takes: shared by the Unsaved list and the tabs.
 		document_focus_ports focus_ports();
 		std::optional<std::string> migration_blocker() const;

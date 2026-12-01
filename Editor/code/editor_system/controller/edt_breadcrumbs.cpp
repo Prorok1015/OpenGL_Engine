@@ -136,15 +136,17 @@ namespace edt
 			breadcrumb row;
 			row.id = id;
 			row.dirty = open->is_dirty();
-			row.label = distinct_label(documents, id, *open, namer);
 			row.draggable = documents.has_link(id);
 			// The node an instance link edits is a crumb of its own between the parent and the link (`Level > Card#3 > Face`, D2 of
 			// #1397): a label, not a document.
-			if (documents.has_link(id) && documents.link_kind_of(id) == link_kind::instance) {
-				if (const std::optional<std::string> name = name_of(namer, id)) {
-					rows.push_back({ 0, *name, false, false, false });
-					row.label = on_node_label(documents, id, *open, namer, *name);
-				}
+			const std::optional<std::string> name = documents.has_link(id) && documents.link_kind_of(id) == link_kind::instance
+				? name_of(namer, id)
+				: std::nullopt;
+			if (name) {
+				rows.push_back({ 0, *name, false, false, false });
+				row.label = on_node_label(documents, id, *open, namer, *name);
+			} else {
+				row.label = distinct_label(documents, id, *open, namer);
 			}
 			rows.push_back(std::move(row));
 		}

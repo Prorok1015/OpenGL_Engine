@@ -299,11 +299,25 @@ std::optional<std::string> edt::asset_open_component::node_name_of(document_id l
 {
 	document_manager& documents = m_ports.context.documents();
 	if (!documents.has_link(link) || documents.link_kind_of(link) != link_kind::instance) return std::nullopt;
+	// Asked every frame by the tabs and the crumbs: read again only when the links or the parent changed (a rename is a new generation).
+	const document* parent = documents.find(documents.link_parent(link));
+	const std::uint64_t revision = (documents.links_revision() * 0x100000001b3ull) ^ (parent ? parent->generation() + 1 : 0);
+	if (const auto cached = m_node_names.find(link); cached != m_node_names.end() && cached->second.first == revision) {
+		return cached->second.second;
+	}
 	const std::optional<instance_material_site> site = parse_instance_material_anchor(documents.link_anchor(link));
 	const std::optional<instance_material_owner> owner = site ? owner_of(link) : std::nullopt;
 	const scn::prefab_desc::prefab_node* node = owner && owner->node ? owner->node(*site) : nullptr;
-	if (!node || node->name.empty()) return std::nullopt;
-	return node->name;
+	std::optional<std::string> name;
+	if (node && !node->name.empty()) {
+		// ImGui ends a label's text at "##": a node named so would cut the window title and the tab.
+		std::string shown = node->name;
+		for (std::size_t at = shown.find("##"); at != std::string::npos; at = shown.find("##", at + 2)) shown.replace(at, 2, "# ");
+		name = std::move(shown);
+	}
+	if (m_node_names.size() > 256) m_node_names.clear();
+	m_node_names.insert_or_assign(link, std::pair{ revision, name });
+	return name;
 }
 
 edt::data_document* edt::asset_open_component::instance_window(document_id link) const

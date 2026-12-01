@@ -171,7 +171,7 @@ edt::file_menu_component::file_menu_component(ports from)
 		scene.level_path = [this] { return m_ports.state.level_tag.is_valid() ? std::string(m_ports.state.level_tag.relative()) : std::string{}; };
 		scene.quick_save = [this] { return m_ports.state.save().saved; };
 		scene.disk_conflict = level_disk_conflict;
-		return save_all_write(m_ports.context.documents(), scene);
+		return save_all_write(m_ports.context.documents(), scene, node_namer());
 	};
 	hooks.ask_unsaved = [this](const save_all_ask& ask, std::function<void(bool resolved)> resolved) {
 		if (ask.item.kind == "data") {
@@ -291,6 +291,11 @@ edt::link_namer edt::file_menu_component::node_namer()
 void edt::file_menu_component::focus_unsaved(document_id id)
 {
 	focus_document(m_ports.context.documents(), id, focus_ports());
+}
+
+std::vector<edt::document_tab> edt::file_menu_component::document_tabs_now() const
+{
+	return m_tabs ? m_tabs->tabs() : std::vector<document_tab>{};
 }
 
 void edt::file_menu_component::draw_document_tabs()

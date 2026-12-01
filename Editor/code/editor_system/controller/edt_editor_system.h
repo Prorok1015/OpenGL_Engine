@@ -111,6 +111,7 @@ namespace edt {
 		prefab_editor_component& prefab_editor() const { return *m_prefab; }
 		modeller_component& modeller() const { return *m_modeller; }
 		asset_open_component& asset_open() const { return *m_asset_open; }
+		file_menu_component& file_menu() const { return *m_file_menu; }
 		shader_editor_component& shader_editor() const { return *m_shader_editor; }
 		play_session* play() const { return m_play; }
 

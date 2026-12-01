@@ -52,6 +52,9 @@
 #include "edt_shader_source_document.h"
 #include "edt_shader_source_documents.h"
 #include "edt_document_tabs.h"
+#include "edt_file_menu_component.h"
+#include "edt_data_document_view.h"
+#include "edt_data_document_panel.h"
 #include "edt_asset_filter.h"
 #include "edt_asset_open_component.h"
 #include "edt_data_document.h"
@@ -2854,6 +2857,20 @@ BOOST_FIXTURE_TEST_CASE(TheTitleOfAnInstanceMaterialLink_NamesItsNode_AndFollows
 	BOOST_TEST(crumbs[2].id == link);
 	BOOST_TEST(crumbs[2].label == title);
 	const std::uint64_t before = edt::link_title_revision(documents, link);
+	// The wiring: the window's own title and the strip of tabs of the file menu (not only the functions they call).
+	auto* window = dynamic_cast<edt::data_document_panel*>(editor().context()->panels().find(edt::data_document_panel_id(link)));
+	BOOST_REQUIRE(window != nullptr);
+	const std::string window_id = "###" + edt::data_document_panel_id(link);
+	window->refresh_title();
+	BOOST_TEST(window->get_title().starts_with(title + " - inst ("), window->get_title());
+	BOOST_TEST(window->get_title().ends_with(window_id), window->get_title());
+	const auto tab_text = [&] {
+		for (const edt::document_tab& tab : editor().file_menu().document_tabs_now()) {
+			if (tab.id == link) return tab.title;
+		}
+		return std::string{};
+	};
+	BOOST_TEST(tab_text() == title + " - inst");
 
 	level().world_descs[0].get_root().children[0].name = "card_3";
 	level().commit("Rename node");
@@ -2861,6 +2878,15 @@ BOOST_FIXTURE_TEST_CASE(TheTitleOfAnInstanceMaterialLink_NamesItsNode_AndFollows
 	BOOST_TEST(assets.node_name_of(link).value_or("") == "card_3");
 	BOOST_TEST(edt::link_title(documents, link, namer) == title + " - card_3");
 	BOOST_TEST(edt::link_title_revision(documents, link) != before);
+	window->refresh_title();
+	BOOST_TEST(window->get_title().starts_with(title + " - card_3 ("), window->get_title());
+	BOOST_TEST(window->get_title().ends_with(window_id), window->get_title());
+	BOOST_TEST(tab_text() == title + " - card_3");
+
+	// A name with "##" would end the ImGui label there: it is shown without it.
+	level().world_descs[0].get_root().children[0].name = "card##hidden";
+	level().commit("Rename node");
+	BOOST_TEST(assets.node_name_of(link).value_or("") == "card# hidden");
 }
 
 // #1580 with a prefab document as the parent (#1579): the node is the instance node inside the prefab's working copy.

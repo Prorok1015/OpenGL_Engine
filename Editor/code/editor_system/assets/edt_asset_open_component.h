@@ -14,6 +14,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -155,6 +156,8 @@ namespace edt
 		instance_material_save_ports save_ports(document_id link) const;
 		// The document that holds the record of `link` (its parent: the level, or a prefab document); nullopt for a link of anything else.
 		std::optional<instance_material_owner> owner_of(document_id link) const;
+		// node_name_of's last answer per link and the revision it was read at.
+		mutable std::unordered_map<document_id, std::pair<std::uint64_t, std::optional<std::string>>> m_node_names;
 		std::optional<document_id> open_instance_over(instance_material_owner owner, document_id parent, instance_material_site site, bool quiet,
 			std::string& why, const res::tag* expected_parent = nullptr);
 
