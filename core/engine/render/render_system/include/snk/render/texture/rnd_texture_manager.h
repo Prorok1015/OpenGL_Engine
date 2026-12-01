@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
@@ -26,6 +27,10 @@ namespace rnd
 	// its format as the driver stores it, over its mip levels (at most the full chain), times the layers of an array, times 6 for
 	// a cube map. The driver may align and store it otherwise; GL has no exact query.
 	SNK_API std::uint64_t texture_bytes(const driver::texture_header& header);
+
+	// The tag of the downscaled variant of `base` whose longest side is at most `max_side` (1..16384): `<base>?max=N` (#1611). A tag
+	// of that form given to texture_manager::require is a slot of its own, made from the same desc and picture, shrunk on a worker.
+	SNK_API res::tag texture_variant_tag(const res::tag& base, std::uint32_t max_side);
 
 	struct texture_stats
 	{
@@ -119,9 +124,11 @@ namespace rnd
 		std::vector<texture_memory_entry> largest(std::size_t count) const;
 
 		void register_loader(const std::string& txm_type, loader_fn fn);
-
 		void unregister_loader(const std::string& txm_type);
 	protected:
+		struct variant_job;
+		struct variant_state;
+		friend struct variant_access;
 		struct slot
 		{
 			res::tag tag;
@@ -132,6 +139,13 @@ namespace rnd
 			bool failed = false;
 			// The upload frame this slot was last counted as deferred in.
 			std::uint64_t deferred_frame = 0;
+			// The desc the texture is made from: `tag` itself, or `tag` without its ?max=N (#1611).
+			res::tag source;
+			std::uint32_t max_side = 0;
+			// Why the tag's query is not understood; the slot stays failed.
+			std::string tag_problem;
+			// The worker that is shrinking the picture; dropped (its result with it) when the slot is emptied or removed.
+			std::shared_ptr<variant_job> job;
 		};
 
 		texture_id slot_of(const res::tag& tag);
@@ -145,6 +159,8 @@ namespace rnd
 		driver::texture_owner make_placeholder(const char* name, std::array<std::uint8_t, 4> texel) const;
 		void track_files(texture_id id, const texture_desc* description = nullptr);
 		void on_file_changed(const res::tag& file);
+		// The work of a slot that is a ?max=N variant: asks the loader for the work, starts it, takes its pixels and uploads them.
+		void finish_variant(texture_id id, const res::res_handle<rnd::texture_desc>& handle);
 
 		mutable std::unordered_map<std::string, loader_fn> loaders;
 		std::unordered_map<res::tag, texture_id> m_ids;
@@ -171,6 +187,8 @@ namespace rnd
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;
 		mutable driver::texture_owner m_failed_placeholder;
+		// Declared last: destroyed first, cancels the workers that still shrink pictures (#1611).
+		std::unique_ptr<variant_state> m_variants;
 
 	private:
 		// Whether the frame may make another upload of `bytes` (estimated from the pictures before it is made).

@@ -1,3 +1,4 @@
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
@@ -29,6 +30,7 @@
 #include <snk/render/rnd_shader_desc.h>
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
+#include "texture/rnd_texture_variant.h"
 #include "passes/rnd_frame_upload_pass.h"
 #include "passes/rnd_z_prepass.h"
 #include "passes/rnd_opaque_pass.h"
@@ -265,6 +267,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
+	if (data.has_value<ds::task_system>()) rnd::variant_access::set_task_system(render_system.get_texture_manager(), &data.require<ds::task_system>());
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
