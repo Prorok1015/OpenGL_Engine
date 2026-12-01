@@ -601,6 +601,11 @@ void rnd::texture_manager::register_loader(const std::string& txm_type, loader_f
 	loaders[txm_type] = std::move(fn);
 }
 
+void rnd::texture_manager::unregister_loader(const std::string& txm_type)
+{
+	loaders.erase(txm_type);
+}
+
 void rnd::variant_access::register_loader(texture_manager& textures, const std::string& txm_type, variant_begin_fn begin, variant_finish_fn finish)
 {
 	ASSERT_MSG(textures.on_owner_thread(), "texture_manager::register_variant_loader: main thread only");
