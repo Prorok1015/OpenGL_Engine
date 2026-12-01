@@ -2,7 +2,7 @@
 #include "edt_data_document.h"
 #include "edt_document_cast.h"
 #include "edt_scene_document.h"
-#include "edt_search_text.h"
+#include "../search/edt_search_text.h"
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/editor/edt_problem_list.h>
