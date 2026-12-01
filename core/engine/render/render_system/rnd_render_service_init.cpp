@@ -10,6 +10,7 @@
 #include <snk/driver_validation/rnd_validation_driver.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/common/logger/engine_log.h>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstddef>
@@ -142,6 +143,10 @@ namespace {
 		return fallback;
 	}
 
+	// The texture uploads a frame may make (#1607); 0 is no limit.
+	CFG_VAR_DEF_INT(cfg_texture_uploads_per_frame, "render/texture_uploads_per_frame", 8);
+	CFG_VAR_DEF_INT(cfg_texture_upload_mb_per_frame, "render/texture_upload_mb_per_frame", 64);
+
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
 	{
@@ -258,6 +263,8 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
 	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
+	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
+		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
