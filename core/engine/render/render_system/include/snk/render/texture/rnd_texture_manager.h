@@ -21,8 +21,9 @@ namespace res { class resource_system; }
 
 namespace rnd
 {
-	// An estimate of the video memory of a texture (EPIC-65 #1606): width x height x depth x bytes per pixel of its format, over
-	// its mip levels, times its layers, times 6 for a cube map. The driver may align and store it otherwise; GL has no exact query.
+	// An estimate of the video memory of a texture (EPIC-65 #1606): width x height (x depth of a 3D texture) x bytes per pixel of
+	// its format as the driver stores it, over its mip levels (at most the full chain), times the layers of an array, times 6 for
+	// a cube map. The driver may align and store it otherwise; GL has no exact query.
 	SNK_API std::uint64_t texture_bytes(const driver::texture_header& header);
 
 	struct texture_stats
@@ -93,7 +94,8 @@ namespace rnd
 		std::uint64_t generation() const noexcept;
 
 		texture_stats stats() const;
-		// The `count` filled slots of the most bytes, the largest first.
+		// The `count` filled slots of the most bytes, the largest first. For the engine's render.textures, not for modules;
+		// allocates, not a per-frame call.
 		std::vector<texture_memory_entry> largest(std::size_t count) const;
 
 		void register_loader(const std::string& txm_type, loader_fn fn);
@@ -131,6 +133,7 @@ namespace rnd
 		std::thread::id m_owner_thread = std::this_thread::get_id();
 		std::uint64_t m_generation = 0;
 		std::uint64_t m_bytes = 0;
+		std::uint32_t m_filled = 0;
 	};
 
 }

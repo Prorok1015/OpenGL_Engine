@@ -152,6 +152,11 @@ BOOST_AUTO_TEST_CASE(PictureSignalReloadsUploadedPixelsAndMaterialGroups)
 	BOOST_TEST(after.generation != before.generation);
 	expect_pixels(after.handle, 0, 91);
 	BOOST_TEST(textures.stats().bytes == bytes);
+	std::uint64_t listed = 0;
+	for (const auto& entry : textures.largest(textures.stats().slots)) {
+		listed += entry.bytes;
+	}
+	BOOST_TEST(listed == bytes);
 	const auto second_group = bind(again);
 	BOOST_CHECK(second_group != first_group);
 	BOOST_REQUIRE(gpu.group_info(second_group));

@@ -251,8 +251,8 @@ namespace gs
 			// a texture's header.
 			rnd::texture_id, rnd::texture_binding, rnd::material_instance_id, rnd::compiled_material, rnd::shader_problem,
 			rnd::driver::texture_header,
-			// texture_manager::stats and largest return them by value (#1606).
-			rnd::texture_stats, rnd::texture_memory_entry,
+			// texture_manager::stats returns it by value (#1606); largest() and its entries are the engine's own.
+			rnd::texture_stats,
 			// material_compiler_interface::compile returns a shader_config by value; its constant_data holds the declared
 			// MaterialParams block (#1461).
 			rnd::shader_config, rnd::shader_config::constant_data, rnd::material_block, rnd::material_block_member,
