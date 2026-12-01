@@ -123,6 +123,9 @@ std::vector<const cmd::command_desc*> cmd::command_registry::list() const
 	return out;
 }
 
+cmd::describe_refused::describe_refused(std::string code, const std::string& text) : std::runtime_error(text), m_code(std::move(code)) {}
+cmd::describe_refused::~describe_refused() = default;
+
 namespace
 {
 	cmd::call without_confirmation(const cmd::call& request)
@@ -130,6 +133,15 @@ namespace
 		cmd::call bare = request;
 		bare.confirmation.clear();
 		return bare;
+	}
+
+	// The refusal a command chose to tell: its code and text, unless the code would pass for success or for a question.
+	cmd::result told_refusal(const cmd::command_desc& command, const cmd::describe_refused& refusal)
+	{
+		if (refusal.code().empty() || refusal.code() == cmd::codes::ok || refusal.code() == cmd::codes::confirmation_required) {
+			return cmd::result::failure(cmd::codes::denied, std::format("'{}' was refused: what it would do could not be told", command.id));
+		}
+		return cmd::result::failure(refusal.code(), refusal.text());
 	}
 }
 
@@ -266,6 +278,8 @@ std::optional<cmd::result> cmd::command_registry::apply_policy(const command_des
 			&& !json_schema::validate(command.args_schema, request.args)) {
 			try {
 				static_cast<void>(command.describe(without_confirmation(request)));
+			} catch (const describe_refused& refusal) {
+				return told_refusal(command, refusal);
 			} catch (const std::exception& e) {
 				egLOG_WARN("command", "the description of a call of '{}' could not be made ({}): it is refused", command.id, e.what());
 				return denied("what it would do could not be told");
@@ -346,6 +360,8 @@ std::optional<cmd::result> cmd::command_registry::apply_policy(const command_des
 		if (command.describe_before_allowed_invoke) described.confirmation = ticket_id;
 		try {
 			if (auto text = command.describe(described)) detail = std::move(*text);
+		} catch (const describe_refused& refusal) {
+			return told_refusal(command, refusal);
 		} catch (const std::exception& e) {
 			egLOG_WARN("command", "the description of a call of '{}' could not be made ({}): it is refused", command.id, e.what());
 			return denied("what it would do could not be told to a person");

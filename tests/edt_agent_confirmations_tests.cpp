@@ -409,6 +409,32 @@ BOOST_AUTO_TEST_CASE(AGrant_LeavesWaiting_ABoundQuestion_AndOneItsRunRefuses)
 	BOOST_TEST(bound_runs == 1);
 }
 
+// #1592: a command that refuses in describe with its own code tells the agent that code and text; nobody is asked.
+BOOST_AUTO_TEST_CASE(ARefusalOfDescribe_ReachesTheAgentWithItsCode_AndNobodyIsAsked)
+{
+	cmd::command_desc desc;
+	desc.id = "forge.refusing_describe";
+	desc.category = agent_category::vcs_forge;
+	desc.summary = "does forge.refusing_describe";
+	desc.args_schema = boost::json::value{ { "type", "object" } };
+	desc.describe = [](const cmd::call&) -> std::optional<std::string> {
+		throw cmd::describe_refused(cmd::codes::invalid_args, "the name is not allowed");
+	};
+	desc.invoke = [this](const cmd::call&) {
+		++runs;
+		return cmd::result::success();
+	};
+	registrations.push_back(commands.add(std::move(desc)));
+
+	run("forge.refusing_describe", "s1");
+
+	BOOST_TEST(confirmations->pending().empty());
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST(finished[0].code == cmd::codes::invalid_args);
+	BOOST_TEST(finished[0].error == "the name is not allowed");
+	BOOST_TEST(runs == 0);
+}
+
 BOOST_AUTO_TEST_CASE(TheDescriptionOfACall_IsShownSanitized_AndBoundToTheQuestion)
 {
 	cmd::command_desc desc;

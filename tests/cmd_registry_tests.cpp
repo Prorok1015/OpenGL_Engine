@@ -519,6 +519,57 @@ BOOST_AUTO_TEST_CASE(DescribeBeforeAllowedInvoke_DescribesAnAllowedRiskyCall_Onc
 	BOOST_TEST(seen.runs == 1);
 }
 
+// #1592: a command that refuses in describe with describe_refused tells the caller its own code and text, asked or allowed.
+BOOST_AUTO_TEST_CASE(DescribeRefused_TheCallerGetsTheCodeAndTheText_WhetherAskedOrAllowed)
+{
+	for (const bool ask : { true, false }) {
+		cmd::command_registry commands;
+		describe_seen seen;
+		cmd::command_desc desc = described_echo(seen, cmd::danger::confirm, true);
+		desc.describe = [&seen](const cmd::call&) -> std::optional<std::string> {
+			++seen.described;
+			throw cmd::describe_refused(cmd::codes::invalid_args, "the name is not allowed");
+		};
+		auto reg = commands.add(std::move(desc));
+		auto gate = std::make_shared<fixed_gate>();
+		gate->mode = ask ? cmd::policy_mode::ask : cmd::policy_mode::allow;
+		commands.set_policy_gate(gate);
+		const cmd::result outcome = commands.invoke("test.echo", json_of(R"({"text":"a"})"), cmd::origin::agent("s1"));
+		BOOST_TEST(!outcome.ok, ask);
+		BOOST_TEST(outcome.code == cmd::codes::invalid_args, ask);
+		BOOST_TEST(outcome.error == "the name is not allowed", ask);
+		BOOST_TEST(seen.described == 1, ask);
+		BOOST_TEST(seen.runs == 0, ask);
+	}
+}
+
+// Any other exception of describe stays the generic denied, without its text; a code that would pass for success or for a
+// question is not told either.
+BOOST_AUTO_TEST_CASE(DescribeThrows_AnythingElse_IsTheGenericDenied_WithoutTheText)
+{
+	cmd::command_registry commands;
+	auto gate = std::make_shared<fixed_gate>();
+	gate->mode = cmd::policy_mode::ask;
+	commands.set_policy_gate(gate);
+	{
+		describe_seen seen;
+		seen.throws = true;
+		auto reg = commands.add(described_echo(seen, cmd::danger::confirm, true));
+		const cmd::result plain = commands.invoke("test.echo", json_of(R"({"text":"a"})"), cmd::origin::agent("s1"));
+		BOOST_TEST(plain.code == cmd::codes::denied);
+		BOOST_TEST(plain.error.find("broken") == std::string::npos);
+	}
+	for (const char* code : { cmd::codes::ok, cmd::codes::confirmation_required, "" }) {
+		describe_seen other;
+		cmd::command_desc desc = described_echo(other, cmd::danger::confirm, true);
+		desc.describe = [code](const cmd::call&) -> std::optional<std::string> { throw cmd::describe_refused(code, "text"); };
+		auto added = commands.add(std::move(desc));
+		const cmd::result told = commands.invoke("test.echo", json_of(R"({"text":"a"})"), cmd::origin::agent("s1"));
+		BOOST_TEST(told.code == cmd::codes::denied, code);
+		BOOST_TEST(other.runs == 0, code);
+	}
+}
+
 // Without the flag, without a risk, with invalid arguments and for a person's call nothing more is described; a call
 // naming a ticket it did not spend as an approved answer is described as one allowed in advance (#931).
 BOOST_AUTO_TEST_CASE(DescribeBeforeAllowedInvoke_OnlyForTheFlag_ARisk_ValidArgs_AnAgent_WithoutATicket)
