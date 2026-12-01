@@ -42,7 +42,7 @@
                     "__id" : "c8cec430f536d18e",
                     "name" : "Camera B",
                     "transform" : {
-                        "position" : [0.0, 6.517638206481934, 15.931851387023926],
+                        "position" : [0.0, 6.517638, 15.931851],
                         "rotation" : [-15.0, 0.0, 0.0]
                     },
                     "components" : {
