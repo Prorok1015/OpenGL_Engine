@@ -25,13 +25,16 @@
 // side x side RGBA8, a window of V of them asked for (texture_manager::require) every frame, moved by S a frame round
 // the N, through the real engine frame. The textures come from memory:// texture descs and a loader of this fixture
 // that makes the driver texture from the size alone: the manager is measured, not the decoding of pictures.
+// The window is asked for after the render frame begins (extract), as materials ask, so the per-frame upload limit
+// (US-65-B, #1607) counts it; each run sets that limit itself.
 //   - TextureBudget/ScrollingWindow (every CI run): small numbers; a visible texture is loaded within
-//     k_ci_frames_to_load frames of entering the window, and the manager's bytes are its filled slots times the bytes
-//     of one texture.
-//   - TextureBudgetBench/ThousandMaps (disabled, by name in an optimized build): N = 1000 of 512 x 512, V = 50; report
-//     SNK_BENCH_JSON (default bench_texture_budget.json): frame time, peak bytes, peak uploads and upload bytes in a
-//     frame, frames from entering the window to loaded (p50/p95/max). Report-only.
-// The checks of the per-frame upload limit (US-65-B, #1607) and of the budget (US-65-C, #1608) join when those are in.
+//     k_ci_frames_to_load frames of entering the window, the manager's bytes are its filled slots times the bytes of
+//     one texture, no frame uploads more than the limit, and the first window (wider than the limit) defers some.
+//   - TextureBudgetBench/ThousandMaps (disabled, by name in an optimized build): N = 1000 of 512 x 512, V = 50, the
+//     default limits; report SNK_BENCH_JSON (default bench_texture_budget.json): frame time, peak bytes, peak uploads
+//     and upload bytes in a frame, deferred uploads (all and peak in a frame), frames from entering the window to
+//     loaded (p50/p95/max). Report-only.
+// The checks of the budget (US-65-C, #1608) join when it is in.
 
 namespace {
 
@@ -49,11 +52,17 @@ struct budget_shape
 	// Waits for the desc read when a texture enters the window and asks again: the manager makes a texture only at an
 	// ask that finds its desc read, and the two leaving the first window after one frame are not asked again (#1667).
 	bool wait_for_reads = false;
+	// texture_manager::set_upload_limits for the run.
+	std::uint32_t uploads_per_frame = 0;
+	std::uint64_t upload_bytes_per_frame = 0;
 };
 
+// Half the first window: that frame defers, the later ones (2 entering) do not.
 constexpr budget_shape k_ci{ .textures = 64, .side = 64, .visible = 8, .step = 2, .frames = 64,
-	.wait_for_reads = true };
-constexpr budget_shape k_full{ .textures = 1000, .side = 512, .visible = 50, .step = 5, .frames = 400 };
+	.wait_for_reads = true, .uploads_per_frame = 4 };
+// render/texture_uploads_per_frame and render/texture_upload_mb_per_frame as shipped.
+constexpr budget_shape k_full{ .textures = 1000, .side = 512, .visible = 50, .step = 5, .frames = 400,
+	.uploads_per_frame = 8, .upload_bytes_per_frame = 64ull << 20 };
 // Without the wait the desc is read in the frame it is asked for and the texture made at the next ask.
 constexpr int k_ci_frames_to_load = 3;
 
@@ -148,6 +157,7 @@ struct texture_budget_fixture : test_util::null_engine_fixture
 				return rnd::driver::make_texture(*drv, header);
 			});
 
+		textures.set_upload_limits(shape.uploads_per_frame, shape.upload_bytes_per_frame);
 		budget_run out;
 		texture_header one;
 		one.type = rnd::driver::TEXTURE_TYPE::TEXTURE_2D;
@@ -169,7 +179,7 @@ struct texture_budget_fixture : test_util::null_engine_fixture
 			upload_bytes = 0;
 			started = std::chrono::steady_clock::now();
 		});
-		stages.add_stage("bench_scroll", app::builtin_stage::update, at, [&](app::stage_context&) {
+		stages.add_stage("bench_scroll", app::builtin_stage::extract, at, [&](app::stage_context&) {
 			const int first = (frame * shape.step) % shape.textures;
 			std::vector<bool> visible(tags.size(), false);
 			for (int k = 0; k < shape.visible; ++k) {
@@ -230,6 +240,7 @@ json::object json_of(const budget_run& run)
 	std::uint64_t all_uploads = 0;
 	std::uint64_t evicted = 0;
 	std::uint64_t deferred = 0;
+	std::uint32_t peak_deferred = 0;
 	for (const frame_sample& sample : run.frames) {
 		ms.push_back(sample.ms);
 		peak_bytes = std::max(peak_bytes, sample.bytes);
@@ -238,6 +249,7 @@ json::object json_of(const budget_run& run)
 		all_uploads += sample.uploads;
 		evicted += sample.evicted;
 		deferred += sample.deferred;
+		peak_deferred = std::max(peak_deferred, sample.deferred);
 	}
 	const double frames = run.frames.empty() ? 1.0 : static_cast<double>(run.frames.size());
 	const int load_max = run.frames_to_load.empty() ? 0 : std::ranges::max(run.frames_to_load);
@@ -250,6 +262,7 @@ json::object json_of(const budget_run& run)
 		{ "mean_uploads_per_frame", static_cast<double>(all_uploads) / frames },
 		{ "evicted", evicted },
 		{ "deferred", deferred },
+		{ "peak_deferred_per_frame", peak_deferred },
 		{ "frames_to_load_p50", percentile(run.frames_to_load, 0.5) },
 		{ "frames_to_load_p95", percentile(run.frames_to_load, 0.95) },
 		{ "frames_to_load_max", load_max },
@@ -275,6 +288,8 @@ BOOST_AUTO_TEST_CASE(ScrollingWindow)
 		BOOST_TEST(sample.bytes == run.before.bytes + ours);
 	}
 	BOOST_TEST(run.frames.back().filled - run.before.filled == static_cast<std::uint32_t>(k_ci.textures));
+	for (const frame_sample& sample : run.frames) BOOST_TEST(sample.uploads <= k_ci.uploads_per_frame);
+	BOOST_TEST(run.frames.front().deferred > 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -304,6 +319,8 @@ BOOST_AUTO_TEST_CASE(ThousandMaps, * tt::disabled())
 		{ "step", k_full.step },
 		{ "frames", k_full.frames },
 		{ "bytes_per_texture", run.bytes_per_texture },
+		{ "uploads_per_frame_limit", k_full.uploads_per_frame },
+		{ "upload_bytes_per_frame_limit", k_full.upload_bytes_per_frame },
 		{ "budget_bytes", 0 },
 		{ "no_budget", report },
 	}) << '\n';
