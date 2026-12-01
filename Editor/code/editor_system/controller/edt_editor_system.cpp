@@ -568,7 +568,12 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.agent_filter = agent_filter,
 		.open_prefab_quietly = [this](const res::tag& tag) { return m_prefab->open_quietly(tag); },
 		.open_mesh_quietly = [this](const res::tag& tag) { return m_modeller->open_quietly(tag); },
-		.open_shader_source_quietly = [this](const res::tag& tag) { return m_shader_editor->open_quietly(tag); } };
+		.open_shader_source_quietly = [this](const res::tag& tag) { return m_shader_editor->open_quietly(tag); },
+		.asset_users = [this](const res::tag& asset) -> std::optional<std::size_t> {
+			if (!m_asset_component) return std::nullopt;
+			const usage_answer answer = m_asset_component->usages_of(asset);
+			return answer.ready ? std::optional<std::size_t>(answer.count) : std::nullopt;
+		} };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_shown_prefab([this] {
