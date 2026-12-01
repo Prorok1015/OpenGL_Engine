@@ -48,6 +48,11 @@ namespace edt
 		std::optional<std::string> source_write_blocker{};
 		// Why the parent cannot take the edit (instance only).
 		std::optional<std::string> parent_write_blocker{};
+		// Why the edit cannot go into the asset's file now (instance only;
+		// asset_open_component::save_to_asset_blocker).
+		std::optional<std::string> asset_write_blocker{};
+		// Why no new file can be made of the link's value (asset_open_component::save_as_new_blocker).
+		std::optional<std::string> new_file_blocker{};
 		// Why no new file can be made in the project (a migration runs); Save as new... only.
 		std::optional<std::string> project_write_blocker{};
 		toolbar_usages usages{};
@@ -83,6 +88,9 @@ namespace edt
 	};
 
 	inline constexpr std::size_t k_confirmation_files = 5;
+	// What Save to asset does that a person may not expect (the owner's wording, #1404).
+	inline constexpr std::string_view k_save_to_asset_note =
+		"Undo of this step puts the node back; the material file stays written.";
 
 	toolbar_state toolbar_state_of(const toolbar_inputs& inputs);
 	// The button Ctrl+S presses; null when the toolbar has none.
