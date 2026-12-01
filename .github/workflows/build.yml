@@ -816,7 +816,7 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev mold
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
@@ -837,6 +837,14 @@ jobs:
 
       - name: Build unit_tests
         run: cmake --build build/${{ matrix.preset }} --target unit_tests --parallel
+
+      # unit_tests under ASan must fit the 2 GB of the small code model (#1600): its margin, also after a failed link.
+      - name: unit_tests section span
+        if: always()
+        working-directory: build/${{ matrix.preset }}
+        run: >-
+          python3 ${{ github.workspace }}/tools/ci/report_section_span.py unit_tests
+          CMakeFiles/unit_tests.dir Editor/code/editor_system/libeditor_systemd.a
 
       - name: Compiler cache statistics
         if: always()

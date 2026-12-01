@@ -12,14 +12,14 @@ namespace
 	}
 }
 
-std::vector<edt::document_tab> edt::tabs_of(document_manager& documents)
+std::vector<edt::document_tab> edt::tabs_of(document_manager& documents, const link_namer& namer)
 {
 	std::vector<document_tab> out;
 	const document_id scene_id = documents.scene().id();
 	const document* active = documents.active();
 	const document_id active_id = active ? active->id() : scene_id;
 	documents.for_each([&](document& open) {
-		out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id()), open.is_dirty(), open.id() == active_id,
+		out.push_back({ open.id(), std::string(open.kind()), link_title(documents, open.id(), namer), open.is_dirty(), open.id() == active_id,
 			open.id() != scene_id && has_close_flow(open.kind()) });
 	});
 	return out;
@@ -53,7 +53,7 @@ edt::document_tabs::document_tabs(document_manager& documents, document_tab_port
 
 std::vector<edt::document_tab> edt::document_tabs::tabs() const
 {
-	std::vector<document_tab> out = tabs_of(m_documents);
+	std::vector<document_tab> out = tabs_of(m_documents, m_ports.name);
 	if (closing_blocked()) {
 		for (document_tab& tab : out) tab.closable = false;
 	}

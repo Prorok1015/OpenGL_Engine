@@ -33,6 +33,18 @@ if(SNK_SANITIZE AND NOT SNK_SANITIZE STREQUAL "none")
 		endif()
 		target_compile_options(snk_sanitizers INTERFACE ${_snk_san_flags} -fno-omit-frame-pointer -g)
 		target_link_options(snk_sanitizers INTERFACE ${_snk_san_flags})
+		if(SNK_SANITIZE STREQUAL "address")
+			# Code and data of the instrumented unit_tests outgrew the 2 GB of the small code model (#1600): the
+			# linker drops the functions and data nothing references. GNU ld ran out of the runner's memory on the
+			# sections that makes, so mold links it.
+			find_program(SNK_MOLD_LINKER ld.mold)
+			if(NOT SNK_MOLD_LINKER)
+				message(FATAL_ERROR "SNK_SANITIZE=address links with mold (-fuse-ld=mold), and ld.mold was not found: "
+					"install mold (apt install mold), #1600")
+			endif()
+			target_compile_options(snk_sanitizers INTERFACE -ffunction-sections -fdata-sections)
+			target_link_options(snk_sanitizers INTERFACE -fuse-ld=mold -Wl,--gc-sections)
+		endif()
 	endif()
 	message(STATUS "Sanitizer build: ${SNK_SANITIZE}")
 	if(SNK_SANITIZE STREQUAL "thread")

@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_breadcrumbs.h"
 #include <snk/editor/edt_document.h>
 #include <snk/model_codec/res_tag.h>
 #include <functional>
@@ -27,7 +28,7 @@ namespace edt
 
 	// The open documents: the scene, then the prefab, then the data documents in the order they were opened (the order of
 	// list_unsaved).
-	std::vector<document_tab> tabs_of(document_manager& documents);
+	std::vector<document_tab> tabs_of(document_manager& documents, const link_namer& namer = {});
 
 	// What bringing a document to the front takes that the document manager does not know.
 	struct document_focus_ports
@@ -59,6 +60,8 @@ namespace edt
 		std::function<void(document_id id)> request_close_mesh = {};
 		// A shader source's own close flow (#1202).
 		std::function<void(document_id id)> request_close_shader_source = {};
+		// The node of an instance link in its tab's text (#1580). Unset: the anchor.
+		link_namer name = {};
 	};
 
 	class document_tabs

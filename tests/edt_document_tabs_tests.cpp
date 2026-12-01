@@ -8,7 +8,9 @@
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -349,6 +351,29 @@ BOOST_AUTO_TEST_CASE(TheUnsavedRowsOfTwoLinksOfOneFile_ReadDifferently_AndEachFo
 	const edt::document_tab_ports tab_ports = ports();
 	edt::focus_document(documents, faces[1]->id, tab_ports.focus);
 	BOOST_TEST((shown_data == std::vector<edt::document_id>{ second }));
+}
+
+// #1580: Save All's report names a link as its tab and its Unsaved row do.
+BOOST_AUTO_TEST_CASE(SaveAllsReport_NamesTheNodeOfAnInstanceLink)
+{
+	const edt::document_id first = documents.open_instance(std::make_unique<fake_document>("data", "Face", true), scene.id(), "node:3");
+	const edt::document_id second = documents.open_instance(std::make_unique<fake_document>("data", "Face", true), scene.id(), "node:4");
+	const edt::link_namer namer = [&](edt::document_id id) -> std::optional<std::string> {
+		if (id == first) return "Card#3";
+		if (id == second) return "Card#4";
+		return std::nullopt;
+	};
+
+	const edt::save_all_report report = edt::save_all_write(documents, edt::save_all_scene_ports{}, namer);
+
+	std::vector<std::string> titles;
+	const auto take = [&](const edt::unsaved_item& item) { if (item.id == first || item.id == second) titles.push_back(item.title); };
+	for (const edt::unsaved_item& item : report.saved) take(item);
+	for (const edt::save_all_note& note : report.failed) take(note.item);
+	for (const edt::save_all_note& note : report.skipped) take(note.item);
+	for (const edt::save_all_ask& ask : report.asked) take(ask.item);
+	std::ranges::sort(titles);
+	BOOST_TEST((titles == std::vector<std::string>{ "Face - Card#3", "Face - Card#4" }), boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(TheSceneTab_CannotBeClosed)

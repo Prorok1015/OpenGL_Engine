@@ -69,6 +69,7 @@ edt::asset_open_component::asset_open_component(ports from)
 	m_data_documents->set_edits_locked([this] { return m_ports.play_active && m_ports.play_active(); });
 	m_data_documents->set_instance_write_blocker([this](document_id link) { return instance_write_blocker(link); });
 	m_data_documents->set_instance_revert([this](document_id link) { return revert_instance(link); });
+	m_data_documents->set_link_namer([this](document_id link) { return node_name_of(link); });
 	m_data_documents->set_instance_asset_ports({
 		.save_to_asset = [this](document_id link) { return failure_of(save_instance_to_asset(link)); },
 		.save_as_new = [this](document_id link, const std::string& folder, const std::string& name, res::tag& created) {
@@ -337,6 +338,34 @@ std::optional<edt::instance_material_owner> edt::asset_open_component::owner_of(
 		return prefab_owner(m_ports.context.documents(), parent);
 	}
 	return std::nullopt;
+}
+
+std::optional<std::string> edt::asset_open_component::node_name_of(document_id link) const
+{
+	document_manager& documents = m_ports.context.documents();
+	if (!documents.has_link(link) || documents.link_kind_of(link) != link_kind::instance) return std::nullopt;
+	// Asked every frame by the tabs and the crumbs: read again only when the links or the parent changed (a rename is a new generation).
+	const document* parent = documents.find(documents.link_parent(link));
+	const std::uint64_t revision = (documents.links_revision() * 0x100000001b3ull) ^ (parent ? parent->generation() + 1 : 0);
+	if (const auto cached = m_node_names.find(link); cached != m_node_names.end() && cached->second.first == revision) {
+		return cached->second.second;
+	}
+	// The site kept at open covers a prefab parent too; the parser reads `world:` anchors only.
+	const auto kept = m_instance_sites.find(link);
+	const std::optional<instance_material_site> site =
+		kept != m_instance_sites.end() ? std::optional{ kept->second } : parse_instance_material_anchor(documents.link_anchor(link));
+	const std::optional<instance_material_owner> owner = site ? owner_of(link) : std::nullopt;
+	const scn::prefab_desc::prefab_node* node = owner && owner->node ? owner->node(*site) : nullptr;
+	std::optional<std::string> name;
+	if (node && !node->name.empty()) {
+		// ImGui ends a label's text at "##": a node named so would cut the window title and the tab.
+		std::string shown = node->name;
+		for (std::size_t at = shown.find("##"); at != std::string::npos; at = shown.find("##", at + 2)) shown.replace(at, 2, "# ");
+		name = std::move(shown);
+	}
+	if (m_node_names.size() > 256) m_node_names.clear();
+	m_node_names.insert_or_assign(link, std::pair{ revision, name });
+	return name;
 }
 
 edt::data_document* edt::asset_open_component::instance_window(document_id link) const

@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_instance_material_env.hpp"
+#include "edt_material_preview_content.h"
+#include "edt_material_window_model.h"
 #include "edt_nested_edit_commands.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_document_manager.h>
@@ -859,6 +861,59 @@ BOOST_AUTO_TEST_CASE(Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTh
 	again.clear();
 }
 
+// #1403 (EPIC-82 8.4): a drag of a value in an instance window is a run of edits. None reaches the level, the live
+// entity or the material file before Save to instance, the run is one step of the window's history, and the preview
+// draws every step.
+BOOST_AUTO_TEST_CASE(Acceptance_ADragInAnInstanceWindow_WritesTheNodeOnlyOnSave_AndThePreviewDrawsTheWorkingCopy)
+{
+	const std::string file_before = base_file_text();
+	const scn::pass_queue live_before = live_queue();
+	auto document = window(edt::instance_material_of(scene, services, site()));
+	scene.mark_clean();
+	const std::uint64_t generation = scene.generation();
+	const json::value shown_before = document->shown();
+	edt::material_window_model model(*document, services);
+	edt::material_preview_content preview(*document, model, services);
+	BOOST_REQUIRE((preview.update() == edt::preview_content::state::changed));
+	const auto previewed_queue = [&] {
+		const auto copy = ram->files.find(preview.material_tag());
+		BOOST_REQUIRE(copy != ram->files.end());
+		const std::string text(reinterpret_cast<const char*>(copy->second.data()), copy->second.size());
+		const json::object material = json::parse(text).as_object();
+		return material.contains("queue") ? std::string(material.at("queue").as_string()) : std::string{};
+	};
+
+	for (const std::string_view step : { "transparent", "mix", "transparent" }) {
+		BOOST_REQUIRE(set_queue(*document, step));
+		BOOST_TEST((preview.update() == edt::preview_content::state::changed));
+		BOOST_TEST(previewed_queue() == step);
+		pump();
+		BOOST_TEST(records() == 0u);
+		BOOST_TEST(scene.generation() == generation);
+		BOOST_TEST(!scene.is_dirty());
+		BOOST_TEST(patches == 0);
+		BOOST_TEST((live_queue() == live_before));
+	}
+	BOOST_TEST(base_file_text() == file_before);
+
+	document->commit_pending();
+	BOOST_REQUIRE(document->next_undo_entry().has_value());
+	BOOST_REQUIRE(document->undo());
+	BOOST_TEST(json::serialize(document->shown()) == json::serialize(shown_before));
+	BOOST_TEST(!document->next_undo_entry().has_value());
+	BOOST_REQUIRE(document->redo());
+	BOOST_TEST(document->shown().at("queue").as_string() == "transparent");
+
+	const edt::save_result saved = document->save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(scene.generation() == generation + 1);
+	BOOST_REQUIRE(records() == 1u);
+	BOOST_TEST(instance().overrides[0].value.as_object().at("queue").as_string() == "transparent");
+	pump();
+	BOOST_TEST(patches == 1);
+	BOOST_TEST((live_queue() == scn::pass_queue::TRANSPARENT));
+	BOOST_TEST(base_file_text() == file_before);
+}
 
 BOOST_AUTO_TEST_CASE(SaveAll_WritesAWindowUnderTheLevelBeforeTheLevel_SoItsEditReachesTheFile)
 {
