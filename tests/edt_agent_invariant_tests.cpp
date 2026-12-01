@@ -2816,9 +2816,9 @@ BOOST_FIXTURE_TEST_CASE(SaveAsNew_OfAnInstanceMaterial_MakesTheFileInItsFolder, 
 {
 	edt::asset_open_component& assets = editor().asset_open();
 	res::tag created;
-	const std::optional<std::string> refused = assets.save_instance_as_new(link, "a", "b", created);
+	const edt::save_outcome done = assets.save_instance_as_new(link, "a", "b", created);
 
-	BOOST_REQUIRE_MESSAGE(!refused, refused.value_or(""));
+	BOOST_REQUIRE_MESSAGE(done.why.empty(), done.why);
 	BOOST_TEST(created.view() == std::string_view{ "res://a/b.mat.desc" });
 	assets.data_documents().open(created, true);
 	auto* file = dynamic_cast<edt::data_document*>(editor().context()->documents().find_by_source(created));
