@@ -3,6 +3,8 @@
 #include "rnd_texture_cubemap_desc.h"
 #include "rnd_texture_variant.h"
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_image_format.h>
+#include <snk/image/img_image.h>
 #include <snk/resource/resources/res_resource_picture.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/common/logger/engine_log.h>
@@ -14,7 +16,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -52,6 +56,9 @@ struct rnd::texture_manager::variant_job
 rnd::texture_manager::~texture_manager()
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager destruction: main thread only");
+	for (auto& entry : m_runtime_images) {
+		entry.second.decoding.cancel();
+	}
 	for (const auto& user : m_file_users) {
 		m_res_sys.unwatch(user.first, this);
 	}
@@ -179,6 +186,7 @@ rnd::texture_stats rnd::texture_manager::stats() const
 	result.filled = m_filled;
 	result.deferred_this_frame = m_deferred_this_frame;
 	result.evicted_this_frame = m_evicted_this_frame;
+	result.cpu_copy_bytes = m_runtime_copy_bytes;
 	return result;
 }
 
@@ -316,6 +324,20 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	if (target.owner || target.failed) {
 		return id;
 	}
+	if (is_runtime_tag(tag)) {
+		const auto found = m_runtime_images.find(tag);
+		if (found == m_runtime_images.end()) {
+			egLOG_WARN("render/texture", "'{}' is not a registered runtime image", tag.view());
+			mark_failed(target);
+			return id;
+		}
+		bring_back_runtime(tag, found->second, target);
+		if (m_upload_frame == 0) {
+			collect_decodes();
+			upload_runtime_images(false);
+		}
+		return id;
+	}
 	// Generated render targets return above and are never watched as resource-backed textures.
 	if (target.files.empty()) track_files(id);
 
@@ -363,6 +385,7 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	if (auto texture = loader_it->second(drv, *handle)) {
 		fill(target, std::move(texture));
 		count_upload(target.bytes);
+		m_desc_uploaded_this_frame = true;
 		// The watch retains parent edges; decoded source pixels are no longer needed after upload.
 		m_descriptions.erase(tag);
 	} else if (const picture_state pictures = pictures_of(handle.get().get()); pictures.failed || pictures.ready) {
@@ -413,6 +436,7 @@ std::uint32_t rnd::texture_manager::use(texture_id id) const noexcept
 		return 0u;
 	}
 	found->last_used = m_upload_frame;
+	want_if_runtime(*found);
 	return found->generation;
 }
 
@@ -424,6 +448,7 @@ rnd::texture_binding rnd::texture_manager::binding(texture_id id) const
 		return {};
 	}
 	found->last_used = m_upload_frame;
+	want_if_runtime(*found);
 	return { found->owner.handle(), found->generation };
 }
 
@@ -499,14 +524,32 @@ void rnd::texture_manager::begin_upload_frame()
 	m_upload_bytes_this_frame = 0;
 	m_deferred_this_frame = 0;
 	m_evicted_this_frame = 0;
+	m_desc_uploaded_this_frame = false;
+	reload_wanted_runtime();
+	collect_decodes();
+	upload_runtime_images(true);
+}
+
+void rnd::texture_manager::end_upload_frame()
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::end_upload_frame: main thread only");
+	reload_wanted_runtime();
+	collect_decodes();
+	upload_runtime_images(false);
 }
 
 bool rnd::texture_manager::upload_allowed(std::uint64_t bytes) const noexcept
 {
 	// No frame has started (tools, imports, desc_resave, a test without render frames): nothing would ever reset the count.
-	if (m_upload_frame == 0 || m_uploads_this_frame == 0) {
+	// What the runtime images took does not take the first upload of the frame from the descs (EPIC-65 4.2).
+	if (m_upload_frame == 0 || !m_desc_uploaded_this_frame) {
 		return true;
 	}
+	return within_upload_limits(bytes);
+}
+
+bool rnd::texture_manager::within_upload_limits(std::uint64_t bytes) const noexcept
+{
 	if (m_upload_count_limit != 0 && m_uploads_this_frame >= m_upload_count_limit) {
 		return false;
 	}
@@ -532,7 +575,7 @@ void rnd::texture_manager::set_texture_budget(std::uint64_t bytes, std::uint32_t
 
 bool rnd::texture_manager::evictable(const slot& s) const noexcept
 {
-	return s.owner && !s.pinned && s.origin == texture_origin::desc
+	return s.owner && !s.pinned && (s.origin == texture_origin::desc || s.origin == texture_origin::runtime)
 		&& s.last_used + m_evict_grace_frames < m_upload_frame;
 }
 
@@ -614,6 +657,7 @@ rnd::texture_binding rnd::texture_manager::binding_or_placeholder(texture_id id)
 	const slot* found = find_slot(id);
 	if (found) {
 		found->last_used = m_upload_frame;
+		want_if_runtime(*found);
 	}
 	if (found && found->owner) {
 		return { found->owner.handle(), found->generation };
@@ -795,4 +839,421 @@ void rnd::texture_manager::finish_variant(texture_id id, const res::res_handle<r
 	}
 	fill(target, std::move(texture));
 	count_upload(target.bytes);
+	m_desc_uploaded_this_frame = true;
+}
+
+namespace
+{
+	// RGBA8, the bottom row first, from `height` rows of `channels` bytes a pixel, given the bottom row first or the top.
+	std::vector<std::uint8_t> to_rgba_bottom_first(const unsigned char* source, int width, int height, int channels, bool bottom_first)
+	{
+		const std::size_t w = static_cast<std::size_t>(width);
+		const std::size_t h = static_cast<std::size_t>(height);
+		const std::size_t c = static_cast<std::size_t>(channels);
+		std::vector<std::uint8_t> out(w * h * 4);
+		for (std::size_t row = 0; row < h; ++row) {
+			const unsigned char* in = source + (bottom_first ? row : h - 1 - row) * w * c;
+			std::uint8_t* to = out.data() + row * w * 4;
+			for (std::size_t x = 0; x < w; ++x, in += c, to += 4) {
+				switch (channels) {
+				case 1: to[0] = in[0]; to[1] = in[0]; to[2] = in[0]; to[3] = 255; break;
+				case 2: to[0] = in[0]; to[1] = in[0]; to[2] = in[0]; to[3] = in[1]; break;
+				case 3: to[0] = in[0]; to[1] = in[1]; to[2] = in[2]; to[3] = 255; break;
+				default: to[0] = in[0]; to[1] = in[1]; to[2] = in[2]; to[3] = in[3]; break;
+				}
+			}
+		}
+		return out;
+	}
+
+	// The limits of a picture file (pct_adapter): no side longer than a GPU takes, no more pixel bytes than it decodes.
+	bool fits_a_picture(int width, int height, int channels)
+	{
+		return width > 0 && height > 0 && channels > 0 && width <= res::image_format::max_picture_side
+			&& height <= res::image_format::max_picture_side
+			&& static_cast<std::size_t>(width) * static_cast<std::size_t>(height)
+				<= res::image_format::max_picture_decoded_bytes / static_cast<std::size_t>(channels);
+	}
+}
+
+bool rnd::texture_manager::is_runtime_tag(const res::tag& tag) noexcept
+{
+	return tag.protocol() == res::tag::memory && tag.relative().starts_with("runtime/");
+}
+
+std::shared_ptr<rnd::texture_manager::runtime_pixels> rnd::texture_manager::decode_runtime(const std::vector<std::uint8_t>& file)
+{
+	auto out = std::make_shared<runtime_pixels>();
+	if (file.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+		out->error = std::format("{} bytes is too large to decode", file.size());
+		return out;
+	}
+	const int length = static_cast<int>(file.size());
+	int width = 0;
+	int height = 0;
+	int channels = 0;
+	if (!img::image::info_from_memory(file.data(), length, width, height, channels)) {
+		out->error = "not a decodable image";
+		return out;
+	}
+	// The header first: a few bytes of file can say they are gigabytes of pixels (#928).
+	if (!fits_a_picture(width, height, channels)) {
+		out->error = std::format("{}x{} with {} channels is too large to decode", width, height, channels);
+		return out;
+	}
+	const img::image picture = img::image::read_from_memory(file.data(), length);
+	if (!picture.data()) {
+		out->error = "not a decodable image";
+		return out;
+	}
+	out->rgba = to_rgba_bottom_first(picture.data(), picture.width(), picture.height(), picture.channels(),
+		picture.flipped() == img::image_flip::vertical);
+	out->size = { picture.width(), picture.height() };
+	return out;
+}
+
+rnd::texture_id rnd::texture_manager::register_image(const res::tag& tag, std::span<const std::byte> encoded, runtime_image_options options)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::register_image: main thread only");
+	if (encoded.empty()) {
+		egLOG_WARN("render/texture", "runtime image '{}' is not registered: no bytes", tag.view());
+		return {};
+	}
+	const auto* first = reinterpret_cast<const std::uint8_t*>(encoded.data());
+	auto file = std::make_shared<std::vector<std::uint8_t>>(first, first + encoded.size());
+	return register_runtime(tag, std::move(file), true, { 0, 0 }, options);
+}
+
+rnd::texture_id rnd::texture_manager::register_pixels(const res::tag& tag, std::span<const std::uint8_t> rgba, glm::ivec2 size,
+	runtime_image_options options)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::register_pixels: main thread only");
+	const bool fits = fits_a_picture(size.x, size.y, 4);
+	const std::uint64_t needed = fits ? std::uint64_t{ static_cast<std::uint32_t>(size.x) } * static_cast<std::uint32_t>(size.y) * 4 : 0;
+	if (!fits || rgba.size() != needed) {
+		egLOG_WARN("render/texture", "runtime image '{}' is not registered: {}x{} needs {} bytes of RGBA8, got {}", tag.view(), size.x,
+			size.y, needed, rgba.size());
+		return {};
+	}
+	auto pixels = std::make_shared<std::vector<std::uint8_t>>(to_rgba_bottom_first(rgba.data(), size.x, size.y, 4, false));
+	return register_runtime(tag, std::move(pixels), false, size, options);
+}
+
+rnd::texture_id rnd::texture_manager::register_runtime(const res::tag& tag, std::shared_ptr<const std::vector<std::uint8_t>> copy,
+	bool encoded, glm::ivec2 size, runtime_image_options options)
+{
+	if (!is_runtime_tag(tag)) {
+		egLOG_WARN("render/texture", "runtime image '{}' is not registered: its tag must be memory://runtime/...", tag.view());
+		return {};
+	}
+	if (!m_reserved_warned && std::ranges::any_of(options.reserved, [](std::uint8_t byte) { return byte != 0; })) {
+		// Later engines give these bytes a meaning: a module that sets them now gets what it did not ask for then.
+		egLOG_WARN("render/texture", "runtime image '{}': runtime_image_options::reserved is not zero; it is ignored", tag.view());
+		m_reserved_warned = true;
+	}
+	const texture_id id = slot_of(tag);
+	slot& target = m_slots[id.index - 1];
+	runtime_image& image = m_runtime_images[tag];
+	image.id = id;
+	image.options = options;
+	unqueue(tag, image);
+	// The last registration wins: a decode in flight of an earlier one is dropped, its result unseen.
+	if (image.decoding.valid()) {
+		image.decoding.cancel();
+		image.decoding = {};
+		std::erase(m_runtime_decoding, tag);
+	}
+	image.decoding_file.reset();
+	image.decoded.reset();
+	image.request = ++m_runtime_requests;
+	if (encoded) {
+		image.pending_file = std::move(copy);
+	} else {
+		image.pending_file.reset();
+		image.encoded = false;
+		image.copy_size = size;
+		set_copy(image, std::move(copy));
+	}
+	if (target.failed && !target.owner) {
+		// A released tag or a picture that did not decode: the materials that gave up on the slot ask for it again.
+		target.failed = false;
+		++target.generation;
+		++m_generation;
+	}
+	reload_runtime(tag, image);
+	return id;
+}
+
+bool rnd::texture_manager::release(const res::tag& tag)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::release: main thread only");
+	const auto found = m_runtime_images.find(tag);
+	if (found == m_runtime_images.end()) {
+		return false;
+	}
+	runtime_image& image = found->second;
+	image.decoding.cancel();
+	unqueue(tag, image);
+	set_copy(image, nullptr);
+	std::erase(m_runtime_decoding, tag);
+	slot& target = m_slots[image.id.index - 1];
+	m_runtime_images.erase(found);
+	if (target.owner) {
+		empty(target);
+	}
+	target.runtime_wanted = false;
+	mark_failed(target);
+	++m_generation;
+	return true;
+}
+
+void rnd::texture_manager::set_decode_tasks(ds::task_system* tasks)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::set_decode_tasks: main thread only");
+	m_decode_tasks = tasks;
+}
+
+void rnd::texture_manager::set_runtime_image_max_wait(std::uint32_t frames)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::set_runtime_image_max_wait: main thread only");
+	m_runtime_max_wait = frames;
+}
+
+void rnd::texture_manager::set_copy(runtime_image& image, std::shared_ptr<const std::vector<std::uint8_t>> copy)
+{
+	m_runtime_copy_bytes -= image.copy ? image.copy->size() : 0;
+	image.copy = std::move(copy);
+	m_runtime_copy_bytes += image.copy ? image.copy->size() : 0;
+}
+
+void rnd::texture_manager::reload_runtime(const res::tag& tag, runtime_image& image)
+{
+	if (image.pending_file) {
+		start_decode(tag, image, image.pending_file);
+	} else if (!image.copy) {
+		return;
+	} else if (image.encoded) {
+		start_decode(tag, image, image.copy);
+	} else {
+		queue_upload(tag, image);
+	}
+}
+
+void rnd::texture_manager::bring_back_runtime(const res::tag& tag, runtime_image& image, slot& target)
+{
+	if (target.owner || target.failed || image.waiting || image.decoding.valid()) {
+		return;
+	}
+	if (!image.copy && !image.pending_file) {
+		egLOG_WARN("render/texture", "pinned runtime image '{}' lost its texture and has no copy: register it again", tag.view());
+		mark_failed(target);
+		return;
+	}
+	reload_runtime(tag, image);
+}
+
+void rnd::texture_manager::want_if_runtime(const slot& s) const noexcept
+{
+	if (s.origin == texture_origin::runtime && !s.owner && !s.failed) {
+		s.runtime_wanted = true;
+		m_runtime_wanted = true;
+	}
+}
+
+void rnd::texture_manager::reload_wanted_runtime()
+{
+	if (!m_runtime_wanted) {
+		return;
+	}
+	m_runtime_wanted = false;
+	for (auto& [tag, image] : m_runtime_images) {
+		slot& target = m_slots[image.id.index - 1];
+		if (target.runtime_wanted) {
+			target.runtime_wanted = false;
+			bring_back_runtime(tag, image, target);
+		}
+	}
+}
+
+void rnd::texture_manager::start_decode(const res::tag& tag, runtime_image& image, std::shared_ptr<const std::vector<std::uint8_t>> file)
+{
+	ASSERT_MSG(!image.decoding.valid(), "texture_manager::start_decode: a decode of this runtime image is in flight");
+	image.decoding_request = image.request;
+	image.decoding_file = file;
+	if (!m_decode_tasks) {
+		take_decoded(tag, image, decode_runtime(*file));
+		return;
+	}
+	image.decoding = m_decode_tasks->run(ds::lane::compute, ds::task_desc{ "decode runtime image", "render", false },
+		[file](ds::task_context&) { return decode_runtime(*file); });
+	m_runtime_decoding.push_back(tag);
+}
+
+void rnd::texture_manager::take_decoded(const res::tag& tag, runtime_image& image, std::shared_ptr<runtime_pixels> pixels)
+{
+	const auto file = std::exchange(image.decoding_file, nullptr);
+	// A file registered over the picture, not its own copy decoded again.
+	const bool replacement = file && file != image.copy;
+	if (replacement) {
+		image.pending_file.reset();
+	}
+	slot& target = m_slots[image.id.index - 1];
+	if (!pixels || !pixels->error.empty()) {
+		egLOG_WARN("render/texture", "runtime image '{}' did not decode: {}", tag.view(), pixels ? pixels->error : std::string{ "no result" });
+		if (replacement && image.copy && !target.owner) {
+			// The picture before it was unloaded meanwhile: it comes back from its copy.
+			reload_runtime(tag, image);
+			return;
+		}
+		// A replacement leaves the picture before it; only an empty slot fails.
+		mark_failed(target);
+		return;
+	}
+	if (replacement) {
+		set_copy(image, file);
+		image.encoded = true;
+		image.copy_size = { 0, 0 };
+	}
+	image.decoded = std::move(pixels);
+	queue_upload(tag, image);
+}
+
+void rnd::texture_manager::collect_decodes()
+{
+	std::vector<res::tag> finished;
+	std::erase_if(m_runtime_decoding, [this, &finished](const res::tag& tag) {
+		const auto found = m_runtime_images.find(tag);
+		if (found == m_runtime_images.end() || !found->second.decoding.valid()) {
+			return true;
+		}
+		if (!found->second.decoding.done()) {
+			return false;
+		}
+		finished.push_back(tag);
+		return true;
+	});
+	// Taken after the list is walked: a failed replacement may start a decode of the copy, which adds to it.
+	for (const res::tag& tag : finished) {
+		runtime_image& image = m_runtime_images.at(tag);
+		const ds::task_handle<std::shared_ptr<runtime_pixels>> done = std::exchange(image.decoding, {});
+		if (image.decoding_request != image.request) {
+			image.decoding_file.reset();
+			continue;
+		}
+		if (done.status() == ds::task_status::ready) {
+			take_decoded(tag, image, done.get());
+		} else if (done.status() == ds::task_status::error) {
+			egLOG_WARN("render/texture", "runtime image '{}' did not decode: {}", tag.view(), done.error());
+			take_decoded(tag, image, nullptr);
+		} else {
+			image.decoding_file.reset();
+		}
+	}
+}
+
+void rnd::texture_manager::queue_upload(const res::tag& tag, runtime_image& image)
+{
+	if (image.waiting) {
+		return;
+	}
+	image.waiting = true;
+	image.waiting_since = m_upload_frame;
+	m_runtime_queue.push_back(tag);
+	// No render frame has started (a tool, a test without frames): no limit holds and nothing would come back for it.
+	if (m_upload_frame == 0) {
+		upload_runtime_images(false);
+	}
+}
+
+void rnd::texture_manager::unqueue(const res::tag& tag, runtime_image& image)
+{
+	if (!image.waiting) {
+		return;
+	}
+	image.waiting = false;
+	std::erase(m_runtime_queue, tag);
+}
+
+std::uint64_t rnd::texture_manager::runtime_upload_bytes(const runtime_image& image) const noexcept
+{
+	const glm::ivec2 size = image.decoded ? image.decoded->size : image.copy_size;
+	return std::uint64_t{ static_cast<std::uint32_t>(size.x) } * static_cast<std::uint32_t>(size.y) * 4;
+}
+
+void rnd::texture_manager::upload_runtime_images(bool first_pass)
+{
+	const bool limited = m_upload_frame != 0;
+	const std::uint32_t count_share = m_upload_count_limit / 2;
+	const std::uint64_t byte_share = m_upload_byte_limit / 2;
+	std::uint32_t count = 0;
+	std::uint64_t bytes = 0;
+	// First in, first out: a head that does not fit holds the ones behind it, so it is not overtaken for ever.
+	while (!m_runtime_queue.empty()) {
+		const res::tag& tag = m_runtime_queue.front();
+		runtime_image& image = m_runtime_images.at(tag);
+		const std::uint64_t size = runtime_upload_bytes(image);
+		bool allowed = true;
+		if (limited && first_pass) {
+			// The first pass takes at most half the frame, so a game that registers many pictures does not starve the scene's
+			// textures; one that has waited `m_runtime_max_wait` frames goes first, over the share, as the first upload of the
+			// frame (EPIC-65 4.2).
+			const bool overdue = count == 0 && m_runtime_max_wait != 0 && m_upload_frame - image.waiting_since >= m_runtime_max_wait;
+			allowed = overdue
+				|| ((m_upload_count_limit == 0 || count < count_share) && (m_upload_byte_limit == 0 || bytes + size <= byte_share));
+		} else if (limited) {
+			allowed = m_uploads_this_frame == 0 || within_upload_limits(size);
+		}
+		if (!allowed) {
+			break;
+		}
+		upload_runtime(tag, image);
+		image.waiting = false;
+		m_runtime_queue.pop_front();
+		++count;
+		bytes += size;
+	}
+	if (limited && !first_pass) {
+		for (const res::tag& tag : m_runtime_queue) {
+			runtime_image& image = m_runtime_images.at(tag);
+			if (image.deferred_frame != m_upload_frame) {
+				image.deferred_frame = m_upload_frame;
+				++m_deferred_this_frame;
+			}
+		}
+	}
+}
+
+void rnd::texture_manager::upload_runtime(const res::tag& tag, runtime_image& image)
+{
+	const runtime_pixels* decoded = image.decoded.get();
+	// The copy of register_image is the file, not pixels: only its decoded pixels are uploaded.
+	const std::uint8_t* pixels = decoded ? decoded->rgba.data() : image.copy && !image.encoded ? image.copy->data() : nullptr;
+	if (!pixels) {
+		return;
+	}
+	const glm::ivec2 size = decoded ? decoded->size : image.copy_size;
+	driver::texture_header header;
+	header.name = std::string{ tag.view() };
+	header.data.extent.width = static_cast<std::uint32_t>(size.x);
+	header.data.extent.height = static_cast<std::uint32_t>(size.y);
+	header.data.format = driver::texture_header::TYPE::RGBA8;
+	header.data.initial_data = pixels;
+	header.data.mip_levels = 1;
+	slot& target = m_slots[image.id.index - 1];
+	driver::texture_owner made = driver::make_texture(*drv, header);
+	image.decoded.reset();
+	if (!made) {
+		// The picture before it and its copy stay; only an empty slot fails.
+		egLOG_WARN("render/texture", "runtime image '{}': the driver made no {}x{} texture", tag.view(), size.x, size.y);
+		mark_failed(target);
+		return;
+	}
+	fill(target, std::move(made));
+	count_upload(target.bytes);
+	target.origin = texture_origin::runtime;
+	// Without its copy a pinned picture could not come back: the budget never unloads it.
+	target.pinned = image.options.pin;
+	if (image.options.pin) {
+		set_copy(image, nullptr);
+	}
 }
