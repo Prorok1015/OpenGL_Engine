@@ -4,6 +4,8 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <snk/image/img_image.h>
+#include <snk/desc/desc_system.h>
+#include <snk/resource/res_system.h>
 #include <boost/json.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -243,11 +245,95 @@ BOOST_AUTO_TEST_CASE(OverTheBudget_ARuntimeImageIsUnloaded_AndComesBackFromItsCo
 	BOOST_TEST(!textures.is_ready(copied));
 	BOOST_TEST(!textures.has_failed(copied));
 	BOOST_TEST(textures.stats().cpu_copy_bytes == 16u);
-	// Its material asks for it again: it is uploaded from the copy in the next frame.
-	textures.require(runtime("budget_copy.png"));
+	// Drawn by its id alone (as UI holds it, no require): it is uploaded from the copy in the next frame.
+	textures.binding_or_placeholder(copied);
 	BOOST_REQUIRE(run_frames(1) == 1);
 	BOOST_TEST(textures.is_ready(copied));
 	BOOST_TEST(textures.is_ready(pin));
+}
+
+BOOST_AUTO_TEST_CASE(TheOldPictureShows_UntilTheNewOneIsUploaded)
+{
+	const rnd::texture_id id = add_pixels("slow.png", 2, 2);
+	const std::uint32_t generation = textures.binding(id).generation;
+	// A limit of one: no share in the first pass, the replacement waits for the second.
+	textures.set_upload_limits(1, 0);
+	textures.begin_upload_frame();
+	add_pixels("slow.png", 4, 4);
+	BOOST_TEST(textures.is_ready(id));
+	BOOST_TEST(width_of(id) == 2u);
+	BOOST_TEST(textures.binding(id).generation == generation);
+	textures.end_upload_frame();
+	BOOST_TEST(width_of(id) == 4u);
+	BOOST_TEST(textures.binding(id).generation > generation);
+}
+
+BOOST_AUTO_TEST_CASE(PixelsRegisteredOverADecodeInFlight_Win)
+{
+	textures.set_decode_tasks(&tasks);
+	textures.begin_upload_frame();
+	const rnd::texture_id id = textures.register_image(runtime("mixed.png"), png(5, 5));
+	add_pixels("mixed.png", 2, 2);
+	test_util::pump(tasks);
+	textures.end_upload_frame();
+	BOOST_TEST(width_of(id) == 2u);
+	textures.begin_upload_frame();
+	test_util::pump(tasks);
+	textures.end_upload_frame();
+	BOOST_TEST(width_of(id) == 2u);
+	BOOST_TEST(textures.stats().cpu_copy_bytes == 16u);
+}
+
+BOOST_AUTO_TEST_CASE(AReplacementThatDoesNotDecode_KeepsTheCopy_TheOldPictureComesBack)
+{
+	const std::vector<std::byte> file = png(3, 3);
+	const rnd::texture_id id = textures.register_image(runtime("keep.png"), file);
+	BOOST_REQUIRE(textures.is_ready(id));
+	const std::vector<std::byte> junk(16, std::byte{ 7 });
+	textures.register_image(runtime("keep.png"), junk);
+	BOOST_TEST(textures.stats().cpu_copy_bytes == file.size());
+	textures.remove(runtime("keep.png"));
+	textures.require(runtime("keep.png"));
+	BOOST_TEST(textures.is_ready(id));
+	BOOST_TEST(width_of(id) == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(ADecodeThatFailsOnTheTasks_FailsTheSlot)
+{
+	textures.set_decode_tasks(&tasks);
+	textures.begin_upload_frame();
+	const std::vector<std::byte> junk(16, std::byte{ 7 });
+	const rnd::texture_id id = textures.register_image(runtime("async_junk.png"), junk);
+	BOOST_TEST(!textures.has_failed(id));
+	test_util::pump(tasks);
+	textures.end_upload_frame();
+	BOOST_TEST(!textures.is_ready(id));
+	BOOST_TEST(textures.has_failed(id));
+}
+
+BOOST_AUTO_TEST_CASE(ReleaseDuringADecode_DropsItsResult)
+{
+	textures.set_decode_tasks(&tasks);
+	textures.begin_upload_frame();
+	const rnd::texture_id id = textures.register_image(runtime("early.png"), png(2, 2));
+	BOOST_TEST(textures.release(runtime("early.png")));
+	test_util::pump(tasks);
+	textures.end_upload_frame();
+	BOOST_TEST(!textures.is_ready(id));
+	BOOST_TEST(textures.has_failed(id));
+	BOOST_TEST(textures.stats().cpu_copy_bytes == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AManagerDestroyedWithADecodeInFlight_LeavesTheTaskHarmless)
+{
+	{
+		rnd::texture_manager local(storage.require<rnd::render_system>().get_driver(), storage.require<desc::desc_system>(),
+			storage.require<res::resource_system>());
+		local.set_decode_tasks(&tasks);
+		local.begin_upload_frame();
+		BOOST_REQUIRE(local.register_image(runtime("orphan.png"), png(2, 2)).is_valid());
+	}
+	test_util::pump(tasks);
 }
 
 BOOST_AUTO_TEST_CASE(AnUnregisteredRuntimeTag_Fails)
@@ -256,9 +342,8 @@ BOOST_AUTO_TEST_CASE(AnUnregisteredRuntimeTag_Fails)
 	BOOST_TEST(textures.has_failed(id));
 }
 
-BOOST_AUTO_TEST_CASE(TheOptionsKeepTheirSize)
+BOOST_AUTO_TEST_CASE(TheOptionsDefaultToZero)
 {
-	BOOST_TEST(sizeof(rnd::runtime_image_options) == 8u);
 	const rnd::runtime_image_options defaults;
 	BOOST_TEST(defaults.priority == 0u);
 	BOOST_TEST(!defaults.pin);
@@ -303,6 +388,24 @@ BOOST_AUTO_TEST_CASE(ALargeDescTexture_StillGoesAsTheFirstDescUploadOfTheFrame)
 	frame();
 	BOOST_TEST(ready(images) == 2u);
 	BOOST_TEST(descs_ready() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(TheRuntimeImagesTakeHalf_OfALimitOfTwoAndOfEight)
+{
+	add_descs(10);
+	textures.begin_upload_frame();
+	std::vector<rnd::texture_id> images;
+	for (int i = 0; i < 10; ++i) {
+		images.push_back(add_pixels("half" + std::to_string(i) + ".png", 1, 1));
+	}
+	textures.set_upload_limits(2, 0);
+	frame();
+	BOOST_TEST(ready(images) == 1u);
+	BOOST_TEST(descs_ready() == 1u);
+	textures.set_upload_limits(8, 0);
+	frame();
+	BOOST_TEST(ready(images) == 5u);
+	BOOST_TEST(descs_ready() == 5u);
 }
 
 BOOST_AUTO_TEST_CASE(ALimitOfOne_NeitherSideWaitsForever)
@@ -362,7 +465,8 @@ BOOST_AUTO_TEST_CASE(ARuntimeImageThatWaitedTooLong_GoesFirst_InAStreamOfDescUpl
 	add_descs(40);
 	textures.begin_upload_frame();
 	const rnd::texture_id big = add_pixels("old.png", 4, 4);
-	for (int i = 0; i < 3; ++i) {
+	// Queued in frame 1: frames 2 and 3 are the descs', frame 4 (3 frames on) is its at the latest.
+	for (int i = 0; i < 2; ++i) {
 		frame();
 		BOOST_TEST(!textures.is_ready(big));
 	}

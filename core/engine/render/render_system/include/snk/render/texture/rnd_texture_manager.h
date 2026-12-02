@@ -209,6 +209,8 @@ namespace rnd
 			bool pinned = false;
 			// The upload frame the slot was last asked for, drawn or filled in; binding() is const, so mutable.
 			mutable std::uint64_t last_used = 0;
+			// An unloaded runtime image drawn by its id (use, binding): made again from its copy at the next pass (#1610).
+			mutable bool runtime_wanted = false;
 		};
 
 		texture_id slot_of(const res::tag& tag);
@@ -292,6 +294,11 @@ namespace rnd
 			std::shared_ptr<const std::vector<std::uint8_t>> copy;
 			bool encoded = false;
 			glm::ivec2 copy_size{ 0, 0 };
+			// A file registered over the picture: it becomes the copy only once it decodes, so one that does not leaves the
+			// picture before it, and its copy, as they were.
+			std::shared_ptr<const std::vector<std::uint8_t>> pending_file;
+			// The file the decode in flight reads (the pending one or the copy).
+			std::shared_ptr<const std::vector<std::uint8_t>> decoding_file;
 			// Grows with each registration of the tag: a decode of an older one is dropped.
 			std::uint64_t request = 0;
 			std::uint64_t decoding_request = 0;
@@ -308,9 +315,15 @@ namespace rnd
 		static std::shared_ptr<runtime_pixels> decode_runtime(const std::vector<std::uint8_t>& file);
 		texture_id register_runtime(const res::tag& tag, std::shared_ptr<const std::vector<std::uint8_t>> copy, bool encoded,
 			glm::ivec2 size, runtime_image_options options);
-		// Makes the picture again from its copy: decodes it or puts it in the upload queue.
+		// Makes the picture again from its pending file or its copy: decodes it or puts it in the upload queue.
 		void reload_runtime(const res::tag& tag, runtime_image& image);
-		void start_decode(const res::tag& tag, runtime_image& image);
+		// An empty slot of a runtime image asked for (require) or drawn (use, binding): made again from its copy, or failed
+		// when a pinned one has none.
+		void bring_back_runtime(const res::tag& tag, runtime_image& image, slot& target);
+		void reload_wanted_runtime();
+		// A drawn slot of an unloaded runtime image asks to be made again (it is const: whoever draws holds only the id).
+		void want_if_runtime(const slot& s) const noexcept;
+		void start_decode(const res::tag& tag, runtime_image& image, std::shared_ptr<const std::vector<std::uint8_t>> file);
 		void take_decoded(const res::tag& tag, runtime_image& image, std::shared_ptr<runtime_pixels> pixels);
 		void queue_upload(const res::tag& tag, runtime_image& image);
 		void unqueue(const res::tag& tag, runtime_image& image);
@@ -329,6 +342,9 @@ namespace rnd
 		std::uint32_t m_runtime_max_wait = 30;
 		std::uint64_t m_runtime_copy_bytes = 0;
 		std::uint64_t m_runtime_requests = 0;
+		// A slot set runtime_wanted since the last pass.
+		mutable bool m_runtime_wanted = false;
+		bool m_reserved_warned = false;
 		// Whether a desc texture was uploaded this frame: the first one always goes, whatever the runtime images took.
 		bool m_desc_uploaded_this_frame = false;
 	};
