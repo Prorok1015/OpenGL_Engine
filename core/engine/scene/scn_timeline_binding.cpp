@@ -13,6 +13,7 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/shader/rnd_material_params.h>
+#include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -66,6 +67,9 @@ struct scn::bound_timeline
 		// another (a reload, another mlt_desc) or its material is edited (material_desc_component::dirty).
 		// Weak: a track does not keep an unloaded material alive.
 		std::weak_ptr<const scn::material_desc> checked_material;
+		// The generation of the world's shader_object_params at that check: a program built since may tell what the shader
+		// reads (#1556).
+		std::uint64_t checked_reads = 0;
 		// What this track wrote last: a rebind without it takes the slot off only if no one wrote it since.
 		glm::vec4 material_last{ 0.0f };
 		bool material_wrote = false;
@@ -1250,8 +1254,18 @@ namespace
 
 	// Why the material draws nothing different with this parameter of the object (a warning, the track stays on); empty
 	// when it does. The same conditions as rnd::build_compiled_material and the shaders.
-	std::string material_ignores(const scn::material_desc& material, std::uint8_t slot, const scn::timeline_track& track)
+	std::string material_ignores(const scn::material_desc& material, std::uint8_t slot, const scn::timeline_track& track,
+		const rnd::shader_object_params* programs)
 	{
+		// Known once a program of the shader was built; until then, as while the material loads, no warning.
+		if (const auto shader = programs ? material.shader.get() : nullptr) {
+			if (const std::optional<std::uint8_t> reads = programs->of(*shader); reads && (*reads & (1u << slot)) == 0) {
+				static constexpr std::array<std::string_view, 4> params{ "albedo", "emissive", "shininess", "alpha_cutoff" };
+				static constexpr std::array<std::string_view, 4> readers{ "matDiffuse", "matEmissive", "matShininess", "matAlphaCutoff" };
+				return std::format("the material's shader '{}' does not read an object's {} (its fragment program names no {}() of "
+					"phong_model_lib.frag, nor objParams): the track changes nothing", shader->display_name(), params[slot], readers[slot]);
+			}
+		}
 		if (slot == 3) {
 			const std::vector<std::string> defines = material_defines(material);
 			const bool split = names_define(defines, "ALPHA_SPLIT");
@@ -1377,11 +1391,15 @@ namespace
 	{
 		const auto* drawn = reg.try_get<scn::material_desc_component>(state.entity);
 		const auto material = drawn ? drawn->mlt_desc.get() : nullptr;
-		if (!material || (material == state.checked_material.lock() && !drawn->dirty)) {
+		const auto* layout = reg.ctx().find<scn::material_params_layout>();
+		const rnd::shader_object_params* programs = layout ? layout->object_reads : nullptr;
+		const std::uint64_t reads = programs ? programs->generation() : 0;
+		if (!material || (material == state.checked_material.lock() && !drawn->dirty && reads == state.checked_reads)) {
 			return;
 		}
 		state.checked_material = material;
-		std::string why = material_ignores(*material, state.material_slot, track);
+		state.checked_reads = reads;
+		std::string why = material_ignores(*material, state.material_slot, track, programs);
 		const auto said = std::ranges::find_if(bound.errors, [index](const scn::timeline_bind_error& error) { return error.warning && error.track == index; });
 		// An edited material stays dirty until it is drawn: the same warning is not logged again every frame till then.
 		if (said != bound.errors.end() ? said->reason == why : why.empty()) {

@@ -23,6 +23,7 @@ namespace rnd
 {
 	class texture_manager;
 	class ShaderManager;
+	class shader_object_params;
 	class geom_manager;
 	class per_draw_data;
 	class material_groups;
@@ -79,6 +80,9 @@ namespace rnd
 		// What set_material_compiler last made of the materials' parameters (#1473): the worlds point at it, a timeline
 		// track of an object's own material parameter is bound against it.
 		SNK_API const material_params_state& material_params() const;
+		// What the shader programs built so far read of an object's own material parameters (#1556), for the engine's timeline
+		// binding; its type is base-only (include_base/), not a module API.
+		SNK_API const shader_object_params& shader_object_reads() const;
 
 		// The cache the draws' material ids refer to (valid between begin_frame and the next one).
 		SNK_API material_instance_cache& material_instances();

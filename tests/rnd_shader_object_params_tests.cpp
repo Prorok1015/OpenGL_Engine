@@ -1,0 +1,128 @@
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/rnd_shader_desc.h>
+#include <snk/render/shader/rnd_shader_object_params.h>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+// #1556: which of an object's own material parameters a fragment program reads. The rule catches a shader without
+// phong_model_lib.frag; where a reader's name could be built or hidden, it says "reads".
+namespace {
+
+constexpr std::uint8_t albedo = 1, emissive = 2, shininess = 4, alpha_cutoff = 8, all = 15;
+
+constexpr const char* object_block = R"(
+layout(std140) uniform ObjectData {
+    mat4 world;
+    uint boneOffset;
+    uint paramMask;
+    vec4 objParams[4];
+};
+)";
+
+std::string read_file(const std::filesystem::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
+
+}
+
+BOOST_AUTO_TEST_SUITE(RndShaderObjectParamsTests)
+
+BOOST_AUTO_TEST_CASE(AShaderWithoutTheLibrary_ReadsNothing_TheDeclaredBlockIsNoRead)
+{
+	const std::string source = std::string{ object_block } + "out vec4 color;\nvoid main() { color = vec4(1.0); }\n";
+	BOOST_TEST(rnd::object_params_read(source) == 0u);
+	BOOST_TEST(!rnd::uses_object_params(source));
+}
+
+BOOST_AUTO_TEST_CASE(AReaderNamedInACommentIsNotARead)
+{
+	BOOST_TEST(rnd::object_params_read("void main() {\n\t// matDiffuse();\n\t/* matEmissive() */\n}\n") == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AReaderNamedAnywhere_IsARead)
+{
+	// At file scope, in a #define, in a function only a macro names, in a branch with braces.
+	BOOST_TEST(rnd::object_params_read("vec4 base = matDiffuse();\nvoid main() {}\n") == albedo);
+	BOOST_TEST(rnd::object_params_read("#define FN vec4 shade()\nFN { return matEmissive(); }\nvoid main() {}\n") == emissive);
+	BOOST_TEST(rnd::object_params_read("void main() {\n#if A\n{ float s = matShininess(); }\n#else\n}\n#endif\n") == shininess);
+	BOOST_TEST(rnd::object_params_read("#define CUT \\\n\tmatAlphaCutoff()\nvoid main() { float c = CUT; }\n") == alpha_cutoff);
+}
+
+BOOST_AUTO_TEST_CASE(AMacroThatCanBuildAName_OrTheBlockUsedItself_ReadsAll)
+{
+	BOOST_TEST(rnd::object_params_read("#define CALL(f) f()\nvoid main() { vec4 c = CALL(matDiffuse); }\n") == all);
+	BOOST_TEST(rnd::object_params_read("#define MAT(x) mat##x()\nvoid main() {}\n") == all);
+	BOOST_TEST(rnd::object_params_read(std::string{ object_block } + "void main() { vec4 c = objParams[0]; }\n") == all);
+	BOOST_TEST(rnd::object_params_read(std::string{ object_block } + "void main() { bool own = (paramMask & 1u) != 0u; }\n") == all);
+	BOOST_TEST(rnd::uses_object_params(std::string{ object_block } + "void main() { vec4 c = vec4(0.0) + objParams[1]; }\n"));
+}
+
+BOOST_AUTO_TEST_CASE(TheEnginesSceneShader_ReadsEveryParameter)
+{
+	const std::filesystem::path shaders = std::filesystem::path{ SNK_CORE_RES_DIR } / "shaders";
+	std::string scene = read_file(shaders / "scene.frag");
+	const std::string include = "#include \"phong_model_lib.frag\"";
+	const std::size_t at = scene.find(include);
+	BOOST_REQUIRE(at != std::string::npos);
+	scene.replace(at, include.size(), read_file(shaders / "phong_model_lib.frag"));
+	BOOST_TEST(rnd::object_params_read(scene) == all);
+}
+
+BOOST_AUTO_TEST_CASE(TheTable_KeepsAProgramByItsFragment_UntilItIsForgotten)
+{
+	rnd::shader_object_params table;
+	rnd::shader_desc shader;
+	shader.fragment = res::tag{ "memory://object_params/own.frag" };
+	shader.backends["gl"].fragment = res::tag{ "memory://object_params/own_gl.frag" };
+	BOOST_TEST(!table.of(shader).has_value());
+
+	const std::uint64_t before = table.generation();
+	table.remember(shader.fragment, albedo);
+	BOOST_TEST(table.generation() != before);
+	BOOST_TEST(table.of(shader).value() == albedo);
+	table.remember(shader.backends["gl"].fragment, emissive);
+	BOOST_TEST(table.of(shader).value() == (albedo | emissive));
+
+	const std::uint64_t remembered = table.generation();
+	table.forget(shader.fragment);
+	table.forget(shader.backends["gl"].fragment);
+	BOOST_TEST(table.generation() != remembered);
+	BOOST_TEST(!table.of(shader).has_value());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(RndShaderObjectParamsProgramTests, test_util::null_engine_fixture)
+
+// What the shader manager writes when it prepares a program's source (shader_config::load).
+BOOST_AUTO_TEST_CASE(AProgramsSource_TellsTheTableWhatItReads)
+{
+	auto& resources = storage.require<res::resource_system>();
+	auto& render = storage.require<rnd::render_system>();
+	const res::tag plain_fragment{ "memory://object_params/plain.frag" };
+	BOOST_REQUIRE(resources.store(plain_fragment, test_util::to_bytes("#version 450\nout vec4 color;\nvoid main() { color = vec4(1.0); }\n")));
+	const res::tag plain{ "memory://object_params/plain.shader.desc" };
+	BOOST_REQUIRE(resources.store(plain, test_util::to_bytes(
+		R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "memory://object_params/plain.frag" })")));
+	const res::tag scene{ "memory://object_params/scene.shader.desc" };
+	BOOST_REQUIRE(resources.store(scene, test_util::to_bytes(
+		R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag" })")));
+
+	render.check_shader_program(plain);
+	render.check_shader_program(scene);
+
+	const auto plain_desc = resources.require_sync<rnd::shader_desc>(plain).get_sync();
+	const auto scene_desc = resources.require_sync<rnd::shader_desc>(scene).get_sync();
+	BOOST_REQUIRE(plain_desc && scene_desc);
+	BOOST_TEST(render.shader_object_reads().of(*plain_desc).value_or(all) == 0u);
+	BOOST_TEST(render.shader_object_reads().of(*scene_desc).value_or(0) == all);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
