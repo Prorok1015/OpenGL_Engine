@@ -103,6 +103,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	context.material_compiler = m_material_compiler.get();
 	refresh_material_params();
 	m_textures->begin_upload_frame();
+	m_textures->evict_to_budget();
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 }

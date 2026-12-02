@@ -148,6 +148,9 @@ namespace {
 	// The texture uploads a frame may make (#1607); 0 is no limit.
 	CFG_VAR_DEF_INT(cfg_texture_uploads_per_frame, "render/texture_uploads_per_frame", 8);
 	CFG_VAR_DEF_INT(cfg_texture_upload_mb_per_frame, "render/texture_upload_mb_per_frame", 64);
+	// The video memory budget of the textures (#1608); 0 is no budget until the benchmark of US-65-G sets a default.
+	CFG_VAR_DEF_INT(cfg_texture_budget_mb, "render/texture_budget_mb", 0);
+	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
 
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
@@ -267,6 +270,8 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
+	render_system.get_texture_manager().set_texture_budget(static_cast<std::uint64_t>(std::max(*cfg_texture_budget_mb, 0)) * 1024u * 1024u,
+		static_cast<std::uint32_t>(std::max(*cfg_texture_evict_grace_frames, 1)));
 	if (data.has_value<ds::task_system>()) rnd::variant_access::set_task_system(render_system.get_texture_manager(), &data.require<ds::task_system>());
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
