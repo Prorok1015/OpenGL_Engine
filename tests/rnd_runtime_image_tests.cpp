@@ -228,6 +228,28 @@ BOOST_AUTO_TEST_CASE(AnEmptiedSlot_IsMadeAgainFromTheCopy_APinnedOneFails)
 	BOOST_TEST(textures.has_failed(pin));
 }
 
+BOOST_AUTO_TEST_CASE(OverTheBudget_ARuntimeImageIsUnloaded_AndComesBackFromItsCopy_APinnedOneStays)
+{
+	rnd::runtime_image_options pinned;
+	pinned.pin = true;
+	const rnd::texture_id pin = add_pixels("budget_pin.png", 2, 2, pinned);
+	const rnd::texture_id copied = add_pixels("budget_copy.png", 2, 2);
+	BOOST_REQUIRE(textures.is_ready(pin));
+	BOOST_REQUIRE(textures.is_ready(copied));
+	// The two take 32 bytes: past the grace frame the one with a copy is unloaded, the pinned one never.
+	textures.set_texture_budget(16, 1);
+	BOOST_REQUIRE(run_frames(3) == 3);
+	BOOST_TEST(textures.is_ready(pin));
+	BOOST_TEST(!textures.is_ready(copied));
+	BOOST_TEST(!textures.has_failed(copied));
+	BOOST_TEST(textures.stats().cpu_copy_bytes == 16u);
+	// Its material asks for it again: it is uploaded from the copy in the next frame.
+	textures.require(runtime("budget_copy.png"));
+	BOOST_REQUIRE(run_frames(1) == 1);
+	BOOST_TEST(textures.is_ready(copied));
+	BOOST_TEST(textures.is_ready(pin));
+}
+
 BOOST_AUTO_TEST_CASE(AnUnregisteredRuntimeTag_Fails)
 {
 	const rnd::texture_id id = textures.require(runtime("never.png"));

@@ -13,11 +13,13 @@
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_model.h>
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -428,6 +430,68 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 
 	// The block is bytes: nothing is left that the driver would set by name.
 	static_assert(std::is_same_v<decltype(config.rdata.material_params), std::vector<std::byte>>);
+}
+
+// #1542: a module wraps the engine's compiler. set_material_compiler hands back the one it replaces, which keeps compiling
+// behind the wrapper, and a wrapper that leaves the parameters alone keeps the materials phong.
+BOOST_AUTO_TEST_CASE(AWrapperOfTheEnginesCompiler_DelegatesToTheOneItReplaced_AndStaysPhong)
+{
+	struct define_wrapper : rnd::material_compiler_interface
+	{
+		std::shared_ptr<rnd::material_compiler_interface> inner;
+		rnd::shader_config compile(const rnd::material_desc& mat, const rnd::material_compile_context& ctx) override
+		{
+			rnd::shader_config config = inner->compile(mat, ctx);
+			config.cdata.defines.push_back("MODULE_WRAPPED");
+			return config;
+		}
+		rnd::material_params_kind params_kind() const override { return inner->params_kind(); }
+	};
+	auto& render = storage.require<rnd::render_system>();
+	const std::uint64_t generation = render.material_params().generation;
+	// The natural order: the wrapper gets its inner one from the set itself, which does not ask it anything.
+	auto wrapper = std::make_shared<define_wrapper>();
+	const auto before = render.material_compiler();
+	wrapper->inner = render.set_material_compiler(wrapper);
+	BOOST_REQUIRE(wrapper->inner);
+	BOOST_TEST((wrapper->inner == before));
+	BOOST_TEST(render.get_material_compiler() == wrapper.get());
+	BOOST_TEST(render.material_params().phong);
+	BOOST_TEST(render.material_params().generation > generation);
+
+	scn::material_desc desc;
+	desc.set_uniform("shininess", json::value(77.f));
+	desc.shader = storage.require<res::resource_system>().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+	const rnd::material_compile_context ctx{ &render.get_texture_manager(), false, std::nullopt };
+	const auto wrapped = render.get_material_compiler()->compile(desc, ctx);
+	const auto engine = wrapper->inner->compile(desc, ctx);
+	BOOST_TEST(wrapped.rdata.material_params == engine.rdata.material_params);
+	BOOST_TEST(std::ranges::count(wrapped.cdata.defines, std::string("MODULE_WRAPPED")) == 1);
+	BOOST_TEST(std::ranges::count(engine.cdata.defines, std::string("MODULE_WRAPPED")) == 0);
+
+	BOOST_TEST(render.set_material_compiler(wrapper->inner) == wrapper);
+	BOOST_TEST(render.material_params().phong);
+}
+
+// #1542: setting a compiler, even the same one again, compiles the cached instances again.
+BOOST_AUTO_TEST_CASE(SetMaterialCompiler_CompilesTheCachedInstancesAgain)
+{
+	auto& render = storage.require<rnd::render_system>();
+	auto& instances = render.material_instances();
+	auto desc = std::make_shared<scn::material_desc>();
+	desc->set_uniform("shininess", json::value(12.f));
+	desc->shader = storage.require<res::resource_system>().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+
+	instances.begin_frame(render.get_material_compiler());
+	const auto id = instances.acquire(desc, false, false);
+	instances.begin_frame(render.get_material_compiler());
+	BOOST_CHECK(instances.acquire(desc, false, false) == id);
+	const std::uint64_t compiled = instances.compilations();
+
+	render.set_material_compiler(render.material_compiler());
+	instances.begin_frame(render.get_material_compiler());
+	BOOST_CHECK(instances.acquire(desc, false, false) == id);
+	BOOST_TEST(instances.compilations() == compiled + 1u);
 }
 
 // #1461: a shader that declares its parameters gets them packed in its order at their std140 offsets: what the material

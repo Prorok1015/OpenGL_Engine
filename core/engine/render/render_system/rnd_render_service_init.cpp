@@ -1,3 +1,4 @@
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
@@ -29,6 +30,7 @@
 #include <snk/render/rnd_shader_desc.h>
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
+#include "texture/rnd_texture_variant.h"
 #include "passes/rnd_frame_upload_pass.h"
 #include "passes/rnd_z_prepass.h"
 #include "passes/rnd_opaque_pass.h"
@@ -148,6 +150,9 @@ namespace {
 	CFG_VAR_DEF_INT(cfg_texture_upload_mb_per_frame, "render/texture_upload_mb_per_frame", 64);
 	// The frames a runtime image may wait before it goes first, over its half of the limit (#1610); 0 never.
 	CFG_VAR_DEF_INT(cfg_runtime_image_max_wait_frames, "render/runtime_image_max_wait_frames", 30);
+	// The video memory budget of the textures (#1608); 0 is no budget until the benchmark of US-65-G sets a default.
+	CFG_VAR_DEF_INT(cfg_texture_budget_mb, "render/texture_budget_mb", 0);
+	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
 
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
@@ -264,13 +269,16 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.add_render_pass(std::make_shared<rnd::transparent_pass>());
 	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
 	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
-	render_system.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
+	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
 	render_system.get_texture_manager().set_runtime_image_max_wait(static_cast<std::uint32_t>(std::max(*cfg_runtime_image_max_wait_frames, 0)));
 	if (data.has_value<ds::task_system>()) {
 		render_system.get_texture_manager().set_decode_tasks(&data.require<ds::task_system>());
 	}
+	render_system.get_texture_manager().set_texture_budget(static_cast<std::uint64_t>(std::max(*cfg_texture_budget_mb, 0)) * 1024u * 1024u,
+		static_cast<std::uint32_t>(std::max(*cfg_texture_evict_grace_frames, 1)));
+	if (data.has_value<ds::task_system>()) rnd::variant_access::set_task_system(render_system.get_texture_manager(), &data.require<ds::task_system>());
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));

@@ -1,6 +1,7 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include "rnd_texture_2d_desc.h"
 #include "rnd_texture_cubemap_desc.h"
+#include "rnd_texture_variant.h"
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_image_format.h>
 #include <snk/image/img_image.h>
@@ -8,14 +9,49 @@
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/engine_assert.h>
+#include <snk/common/ds/ds_task_system.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <format>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
+
+// Everything the variants of the manager need that a module has no use for. Its lifetime cancels the workers still shrinking
+// pictures when the manager goes (ADR-10): none of them pays for a result nobody takes.
+struct rnd::texture_manager::variant_state
+{
+	struct loader
+	{
+		variant_begin_fn begin;
+		variant_finish_fn finish;
+	};
+	std::unordered_map<std::string, loader> loaders;
+	ds::task_system* tasks = nullptr;
+	ds::lifetime lifetime{ ds::lifetime_option::cancel_on_destroy };
+};
+
+// What a worker made for a variant, delivered on the main thread; a slot that does not want it any more lets go of the job, which
+// cancels the worker.
+struct rnd::texture_manager::variant_job
+{
+	bool delivered = false;
+	bool failed = false;
+	std::optional<variant_image> image;
+	std::function<void()> cancel;
+	~variant_job()
+	{
+		if (cancel) cancel();
+	}
+};
 
 rnd::texture_manager::~texture_manager()
 {
@@ -34,7 +70,7 @@ void rnd::texture_manager::track_files(texture_id id, const texture_desc* descri
 	slot& target = m_slots[id.index - 1];
 	std::vector<res::tag> files;
 	files.reserve(7);
-	files.push_back(target.tag);
+	files.push_back(target.source);
 	auto add_picture = [&](const res::res_handle<res::picture_resource>& picture) {
 		const auto& tag = picture.get_tag();
 		if (tag.is_valid() && std::ranges::find(files, tag) == files.end()) files.push_back(tag);
@@ -65,7 +101,7 @@ void rnd::texture_manager::track_files(texture_id id, const texture_desc* descri
 	for (const auto& file : files) {
 		auto [users, added] = m_file_users.try_emplace(file);
 		if (added) {
-			m_res_sys.watch(file, this, [this](const res::tag& changed) { on_file_changed(changed); }, file == target.tag);
+			m_res_sys.watch(file, this, [this](const res::tag& changed) { on_file_changed(changed); }, file == target.source);
 		}
 		if (std::ranges::find(users->second, id) == users->second.end()) users->second.push_back(id);
 	}
@@ -80,10 +116,11 @@ void rnd::texture_manager::on_file_changed(const res::tag& file)
 	const auto users = found->second;
 	for (const auto id : users) {
 		const auto& tag = m_slots[id.index - 1].tag;
-		if (file != tag) {
+		const auto& source = m_slots[id.index - 1].source;
+		if (file != source) {
 			// Picture fields are not graph dependencies. Evict the desc too, otherwise its handles still
 			// point at the old picture. Its watch will invalidate the GPU slot on the main-thread queue.
-			m_res_sys.signal_changed(tag);
+			m_res_sys.signal_changed(source);
 			continue;
 		}
 		m_descriptions.erase(tag);
@@ -99,6 +136,10 @@ rnd::texture_id rnd::texture_manager::slot_of(const res::tag& tag)
 	}
 	slot made;
 	made.tag = tag;
+	const variant_split split = split_texture_variant(tag);
+	made.source = split.source;
+	made.max_side = split.max_side;
+	made.tag_problem = split.problem;
 	m_slots.push_back(std::move(made));
 	const texture_id id{ static_cast<std::uint32_t>(m_slots.size()) };
 	m_ids.emplace(tag, id);
@@ -122,11 +163,13 @@ void rnd::texture_manager::fill(slot& s, driver::texture_owner texture)
 	s.bytes = s.owner ? texture_bytes(drv->info(s.owner.handle())) : 0;
 	m_bytes += s.bytes;
 	m_filled += s.owner ? 1u : 0u;
+	s.last_used = m_upload_frame;
 	++s.generation;
 }
 
 void rnd::texture_manager::empty(slot& s)
 {
+	s.job.reset();
 	m_bytes -= s.bytes;
 	m_filled -= s.owner ? 1u : 0u;
 	s.bytes = 0;
@@ -142,6 +185,7 @@ rnd::texture_stats rnd::texture_manager::stats() const
 	result.slots = static_cast<std::uint32_t>(m_slots.size());
 	result.filled = m_filled;
 	result.deferred_this_frame = m_deferred_this_frame;
+	result.evicted_this_frame = m_evicted_this_frame;
 	result.cpu_copy_bytes = m_runtime_copy_bytes;
 	return result;
 }
@@ -266,10 +310,13 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	ASSERT_MSG(on_owner_thread(), "texture_manager::require: main thread only");
 	const texture_id id = slot_of(tag);
 	slot& target = m_slots[id.index - 1];
+	target.last_used = m_upload_frame;
 	// The tag comes from a material's samplers (#697): the rule of what data may load holds here too. The slot stays empty.
-	if (std::string why = res::reference_problem(tag); !why.empty()) {
+	const bool bad_query = !target.tag_problem.empty();
+	const std::string source_problem = bad_query ? std::string{} : res::reference_problem(target.source);
+	if (bad_query || !source_problem.empty()) {
 		if (m_refused.insert(tag).second) {
-			egLOG_WARN("render/texture", "{}", why);
+			egLOG_WARN("render/texture", "{}", bad_query ? target.tag_problem : source_problem);
 		}
 		mark_failed(target);
 		return id;
@@ -305,7 +352,7 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	auto it = m_descriptions.find(tag);
 	res::res_handle<rnd::texture_desc> handle;
 	if (it == m_descriptions.end()) {
-		handle = m_res_sys.require<rnd::texture_desc>(tag);
+		handle = m_res_sys.require<rnd::texture_desc>(target.source);
 		m_descriptions[tag] = handle;
 	} else {
 		handle = it->second;
@@ -323,6 +370,10 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	}
 
 	track_files(id, handle.get().get());
+	if (target.max_side != 0) {
+		finish_variant(id, handle);
+		return id;
+	}
 	auto loader_it = loaders.find(std::string{ handle->get_type() });
 	if (loaders.end() == loader_it) {
 		egLOG_ERROR("render/texture", "texture '{}': no loader for its type '{}'; asked again when its file changes", tag.view(), handle->get_type());
@@ -361,6 +412,7 @@ rnd::texture_id rnd::texture_manager::generate(const res::tag& tag, rnd::driver:
 	const texture_id id = slot_of(tag);
 	slot& target = m_slots[id.index - 1];
 	if (!target.owner) {
+		target.origin = texture_origin::generated;
 		fill(target, rnd::driver::make_texture(*drv, header));
 	}
 	return id;
@@ -378,6 +430,23 @@ bool rnd::texture_manager::is_ready(texture_id id) const
 	return found && found->owner;
 }
 
+std::uint32_t rnd::texture_manager::generation_of(texture_id id) const noexcept
+{
+	const slot* found = find_slot(id);
+	return found ? found->generation : 0u;
+}
+
+std::uint32_t rnd::texture_manager::use(texture_id id) const noexcept
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::use: main thread only");
+	const slot* found = find_slot(id);
+	if (!found) {
+		return 0u;
+	}
+	found->last_used = m_upload_frame;
+	return found->generation;
+}
+
 rnd::texture_binding rnd::texture_manager::binding(texture_id id) const
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::binding: main thread only");
@@ -385,6 +454,7 @@ rnd::texture_binding rnd::texture_manager::binding(texture_id id) const
 	if (!found) {
 		return {};
 	}
+	found->last_used = m_upload_frame;
 	return { found->owner.handle(), found->generation };
 }
 
@@ -426,6 +496,14 @@ void rnd::texture_manager::remove(const res::tag& tag)
 		return;
 	}
 	slot& target = m_slots[it->second.index - 1];
+	// A tag removed and asked for again may come from a desc this time: generate() sets it back.
+	target.origin = texture_origin::desc;
+	if (target.job) {
+		// A worker is shrinking the old picture: its result is dropped and the next require starts it again.
+		target.job.reset();
+		m_descriptions.erase(tag);
+		++m_generation;
+	}
 	if (target.owner) {
 		empty(target);
 		++m_generation; // a render-target resize removes its texture too, which costs one material rebuild (perf only)
@@ -451,6 +529,7 @@ void rnd::texture_manager::begin_upload_frame()
 	m_uploads_this_frame = 0;
 	m_upload_bytes_this_frame = 0;
 	m_deferred_this_frame = 0;
+	m_evicted_this_frame = 0;
 	m_desc_uploaded_this_frame = false;
 	collect_decodes();
 	upload_runtime_images(true);
@@ -487,6 +566,81 @@ void rnd::texture_manager::count_upload(std::uint64_t bytes) noexcept
 	m_upload_bytes_this_frame += bytes;
 }
 
+void rnd::texture_manager::set_texture_budget(std::uint64_t bytes, std::uint32_t grace_frames)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::set_texture_budget: main thread only");
+	m_budget_bytes = bytes;
+	// 0 would unload what the frame before drew, every frame.
+	m_evict_grace_frames = std::max(grace_frames, 1u);
+	m_budget_warned = false;
+	m_frames_over_budget = 0;
+	m_frames_in_budget = 0;
+}
+
+bool rnd::texture_manager::evictable(const slot& s) const noexcept
+{
+	return s.owner && !s.pinned && (s.origin == texture_origin::desc || s.origin == texture_origin::runtime)
+		&& s.last_used + m_evict_grace_frames < m_upload_frame;
+}
+
+void rnd::texture_manager::evict_to_budget()
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::evict_to_budget: main thread only");
+	if (m_budget_bytes == 0 || m_upload_frame == 0) {
+		return;
+	}
+	if (m_bytes > m_budget_bytes) {
+		unload_oldest();
+	}
+	if (m_bytes > m_budget_bytes) {
+		m_frames_in_budget = 0;
+		++m_frames_over_budget;
+		if (!m_budget_warned && m_frames_over_budget > m_evict_grace_frames) {
+			egLOG_WARN("render/texture", "texture budget {} bytes is below the working set: {} bytes stay after unloading the textures "
+				"not used in the last {} frames", m_budget_bytes, m_bytes, m_evict_grace_frames);
+			m_budget_warned = true;
+		}
+	} else {
+		m_frames_over_budget = 0;
+		if (++m_frames_in_budget > m_evict_grace_frames) {
+			m_budget_warned = false;
+		}
+	}
+}
+
+void rnd::texture_manager::unload_oldest()
+{
+	m_evict_candidates.clear();
+	std::uint64_t candidate_bytes = 0;
+	for (slot& s : m_slots) {
+		if (evictable(s)) {
+			m_evict_candidates.push_back(&s);
+			candidate_bytes += s.bytes;
+		}
+	}
+	if (m_evict_candidates.empty()) {
+		return;
+	}
+	// Hysteresis: a total just over the budget would otherwise unload one texture every frame. When what may not be
+	// unloaded (render targets, the textures in use) is over that already, the budget itself is the goal.
+	const std::uint64_t below = m_budget_bytes - m_budget_bytes / 10;
+	const std::uint64_t goal = m_bytes - candidate_bytes <= below ? below : m_budget_bytes;
+	// Used longest ago first; of those, the largest, then the oldest slot.
+	std::ranges::sort(m_evict_candidates, [](const slot* a, const slot* b) {
+		if (a->last_used != b->last_used) return a->last_used < b->last_used;
+		if (a->bytes != b->bytes) return a->bytes > b->bytes;
+		return a < b;
+	});
+	for (slot* s : m_evict_candidates) {
+		if (m_bytes <= goal) {
+			break;
+		}
+		// The id stays; the generation grows, so the material instances that sample it compile again and ask for it.
+		empty(*s);
+		++m_evicted_this_frame;
+	}
+}
+
 void rnd::texture_manager::mark_failed(slot& s)
 {
 	if (!s.owner && !s.failed) {
@@ -505,6 +659,9 @@ rnd::texture_binding rnd::texture_manager::binding_or_placeholder(texture_id id)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::binding_or_placeholder: main thread only");
 	const slot* found = find_slot(id);
+	if (found) {
+		found->last_used = m_upload_frame;
+	}
 	if (found && found->owner) {
 		return { found->owner.handle(), found->generation };
 	}
@@ -551,6 +708,11 @@ void rnd::texture_manager::clear_cache()
 		if (target.tag.protocol() == res::tag::memory) {
 			continue;
 		}
+		if (target.job) {
+			target.job.reset();
+			m_descriptions.erase(target.tag);
+			removed = true;
+		}
 		if (target.owner) {
 			empty(target);
 			removed = true;
@@ -570,6 +732,7 @@ rnd::texture_manager::texture_manager(driver::driver_interface* driver, desc::de
 	: desc_system(d)
 	, m_res_sys(res_sys)
 	, drv(driver)
+	, m_variants(std::make_unique<variant_state>())
 {
 }
 
@@ -591,6 +754,95 @@ void rnd::texture_manager::register_loader(const std::string& txm_type, loader_f
 void rnd::texture_manager::unregister_loader(const std::string& txm_type)
 {
 	loaders.erase(txm_type);
+}
+
+void rnd::variant_access::register_loader(texture_manager& textures, const std::string& txm_type, variant_begin_fn begin, variant_finish_fn finish)
+{
+	ASSERT_MSG(textures.on_owner_thread(), "texture_manager::register_variant_loader: main thread only");
+	textures.m_variants->loaders[txm_type] = texture_manager::variant_state::loader{ std::move(begin), std::move(finish) };
+}
+
+void rnd::variant_access::set_task_system(texture_manager& textures, ds::task_system* tasks)
+{
+	ASSERT_MSG(textures.on_owner_thread(), "texture_manager::set_task_system: main thread only");
+	textures.m_variants->tasks = tasks;
+}
+
+void rnd::texture_manager::finish_variant(texture_id id, const res::res_handle<rnd::texture_desc>& handle)
+{
+	slot& target = m_slots[id.index - 1];
+	const res::tag tag = target.tag;
+	const auto loader = m_variants->loaders.find(std::string{ handle->get_type() });
+	if (loader == m_variants->loaders.end()) {
+		egLOG_ERROR("render/texture", "texture '{}': a variant (?max=N) is made of a 2D texture only, not of '{}'; asked again when its file changes", tag.view(), handle->get_type());
+		m_descriptions.erase(tag);
+		mark_failed(target);
+		return;
+	}
+	if (!target.job) {
+		variant_plan plan = loader->second.begin(handle, target.max_side);
+		if (plan.what == variant_plan::state::waiting) return;
+		if (plan.what == variant_plan::state::failed || !plan.work) {
+			m_descriptions.erase(tag);
+			mark_failed(target);
+			return;
+		}
+		auto job = std::make_shared<variant_job>();
+		target.job = job;
+		using made_t = std::optional<variant_image>;
+		const auto report = [job, name = std::string{ tag.view() }](ds::task_status status, const std::string& error, made_t* made) {
+			job->delivered = true;
+			if (status == ds::task_status::cancelled) return;
+			if (status == ds::task_status::ready && made != nullptr && *made) {
+				job->image = std::move(*made);
+				return;
+			}
+			job->failed = true;
+			egLOG_WARN("render/texture", "texture '{}': its ?max=N variant could not be made{}{}", name, error.empty() ? "" : ": ", error);
+		};
+		if (m_variants->tasks == nullptr) {
+			made_t made;
+			std::string error;
+			try {
+				made = plan.work();
+			} catch (const std::exception& failure) {
+				error = failure.what();
+			}
+			report(error.empty() ? ds::task_status::ready : ds::task_status::error, error, &made);
+		} else {
+			auto task = m_variants->tasks->run(ds::lane::compute, ds::task_desc{ .name = "texture variant", .visible = false }, m_variants->lifetime,
+				[work = std::move(plan.work)](ds::task_context& context) {
+					context.throw_if_stopped();
+					return work();
+				});
+			job->cancel = [task] { task.cancel(); };
+			task.then_main(m_variants->lifetime, [report](ds::task_result<made_t>& result) { report(result.status, result.error, result.value); });
+		}
+	}
+	variant_job& job = *target.job;
+	if (!job.delivered) return;
+
+	if (!job.failed && job.image && !upload_allowed(job.image->bytes.size())) {
+		// Over the frame's limit: the made pixels wait in the job and the slot asks again next frame.
+		if (target.deferred_frame != m_upload_frame) {
+			target.deferred_frame = m_upload_frame;
+			++m_deferred_this_frame;
+		}
+		return;
+	}
+	std::optional<variant_image> image = std::move(job.image);
+	const bool failed = job.failed;
+	target.job.reset();
+	m_descriptions.erase(tag);
+	driver::texture_owner texture;
+	if (!failed && image && image->width > 0 && image->height > 0) texture = loader->second.finish(drv, *handle, std::move(*image));
+	if (!texture) {
+		mark_failed(target);
+		return;
+	}
+	fill(target, std::move(texture));
+	count_upload(target.bytes);
+	m_desc_uploaded_this_frame = true;
 }
 
 namespace
@@ -917,6 +1169,9 @@ void rnd::texture_manager::upload_runtime(const res::tag& tag, runtime_image& im
 	slot& target = m_slots[image.id.index - 1];
 	fill(target, driver::make_texture(*drv, header));
 	count_upload(target.bytes);
+	target.origin = texture_origin::runtime;
+	// Without its copy a pinned picture could not come back: the budget never unloads it.
+	target.pinned = image.options.pin;
 	image.decoded.reset();
 	if (image.options.pin) {
 		set_copy(image, nullptr);

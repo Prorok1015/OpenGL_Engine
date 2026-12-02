@@ -10,7 +10,9 @@
 #include "shader/rnd_shader_manager.h"
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
+#include "texture/rnd_texture_variant.h"
 #include <snk/common/eng_profiler.h>
+#include <snk/image/img_downscale.h>
 #include "rnd_gpu_profiler.h"
 #include <algorithm>
 #include <format>
@@ -20,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -98,7 +101,9 @@ void rnd::render_system::begin_frame(frame_context& context)
 	context.textures = m_textures.get();
 	context.variants = &m_shaders->variants();
 	context.material_compiler = m_material_compiler.get();
+	refresh_material_params();
 	m_textures->begin_upload_frame();
+	m_textures->evict_to_budget();
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 }
@@ -145,6 +150,12 @@ namespace {
 		}
 		default: return std::nullopt;
 		}
+	}
+
+	// What pixels_of tests, without the copy it makes for two channels: the worker of a variant makes that one.
+	bool has_pixels(const res::picture_resource& picture)
+	{
+		return picture.size().x > 0 && picture.size().y > 0 && picture.data() != nullptr && picture.channels() >= 1 && picture.channels() <= 4;
 	}
 
 	uint32_t full_mip_chain(uint32_t width, uint32_t height)
@@ -222,6 +233,69 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 		}
 		return upload_2d(*drv, desc.get_header(), *pixels);
 	});
+
+	rnd::variant_access::register_loader(texture_manager, "texture_2d_desc",
+		[told](const res::res_handle<rnd::texture_desc>& handle, std::uint32_t max_side) -> rnd::variant_plan {
+			const rnd::texture_desc& desc = *handle;
+			const rnd::texture_2d_desc& tex_2d_desc = static_cast<const rnd::texture_2d_desc&>(desc);
+			rnd::variant_plan plan;
+			const auto shrink = [max_side](const upload_pixels& pixels, img::row_order input) -> std::optional<rnd::variant_image> {
+				const int channels = pixels.format == rnd::driver::texture_header::TYPE::R8 ? 1 : pixels.format == rnd::driver::texture_header::TYPE::RGB8 ? 3 : 4;
+				rnd::variant_image out;
+				out.format = pixels.format;
+				int width = 0;
+				int height = 0;
+				const std::size_t size = static_cast<std::size_t>(pixels.width) * pixels.height * channels;
+				if (!img::downscale_box(std::span<const unsigned char>(pixels.data, size), static_cast<int>(pixels.width), static_cast<int>(pixels.height),
+						channels, input, static_cast<int>(max_side), img::row_order::bottom_first, out.bytes, width, height)) {
+					return std::nullopt;
+				}
+				out.width = static_cast<std::uint32_t>(width);
+				out.height = static_cast<std::uint32_t>(height);
+				return out;
+			};
+			if (tex_2d_desc.get_inline_pixels()) {
+				plan.what = rnd::variant_plan::state::work;
+				// The handle keeps the desc, and its bytes, alive for the worker: nothing is copied.
+				plan.work = [handle, shrink]() {
+					const auto& own = static_cast<const rnd::texture_2d_desc&>(*handle).get_inline_pixels();
+					upload_pixels pixels;
+					pixels.format = own->format;
+					pixels.width = own->width;
+					pixels.height = own->height;
+					pixels.data = own->bytes.data();
+					return shrink(pixels, img::row_order::top_first);
+				};
+				return plan;
+			}
+			auto picture_handle = tex_2d_desc.get_picture_handle();
+			if (!picture_handle.is_ready()) {
+				plan.what = picture_handle.has_error() ? rnd::variant_plan::state::failed : rnd::variant_plan::state::waiting;
+				return plan;
+			}
+			const auto picture = picture_handle.get();
+			if (!has_pixels(*picture)) {
+				warn_once(*told, desc.get_tag(), "its picture has no pixels the driver takes (1 to 4 channels, a size above zero)");
+				plan.what = rnd::variant_plan::state::failed;
+				return plan;
+			}
+			plan.what = rnd::variant_plan::state::work;
+			plan.work = [picture, shrink]() {
+				const std::optional<upload_pixels> pixels = pixels_of(*picture);
+				if (!pixels) return std::optional<rnd::variant_image>{};
+				return shrink(*pixels, img::row_order::bottom_first);
+			};
+			return plan;
+		},
+		[](driver::driver_interface* drv, const rnd::texture_desc& desc, rnd::variant_image&& image) -> rnd::driver::texture_owner {
+			upload_pixels pixels;
+			pixels.format = image.format;
+			pixels.width = image.width;
+			pixels.height = image.height;
+			pixels.converted = std::move(image.bytes);
+			pixels.data = pixels.converted.data();
+			return upload_2d(*drv, desc.get_header(), pixels);
+		});
 
 	rnd::get_gpu_profiler().init(*drv.get());
 
@@ -396,15 +470,33 @@ rnd::skinning_manager* rnd::render_system::get_skinning_manager() const
 	return m_skinning_manager;
 }
 
-void rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
+std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::material_compiler() const
 {
-	m_material_compiler = std::move(mc);
-	m_material_params.phong = !m_material_compiler || dynamic_cast<const default_material_compiler*>(m_material_compiler.get()) != nullptr;
+	return m_material_compiler;
+}
+
+std::shared_ptr<rnd::material_compiler_interface> rnd::render_system::set_material_compiler(std::shared_ptr<material_compiler_interface> mc)
+{
+	std::shared_ptr<material_compiler_interface> previous = std::exchange(m_material_compiler, std::move(mc));
+	// Not asked here: a wrapper set with `inner = set_material_compiler(wrapper)` has no inner one yet (#1542).
+	m_params_kind_pending = true;
+	m_instances->invalidate_compiled();
+	return previous;
+}
+
+void rnd::render_system::refresh_material_params() const
+{
+	if (!m_params_kind_pending) {
+		return;
+	}
+	m_params_kind_pending = false;
+	m_material_params.phong = !m_material_compiler || m_material_compiler->params_kind() == material_params_kind::phong;
 	++m_material_params.generation;
 }
 
 const rnd::material_params_state& rnd::render_system::material_params() const
 {
+	refresh_material_params();
 	return m_material_params;
 }
 
