@@ -80,6 +80,9 @@ namespace edt::game_settings_view
 		// The settings the rows were read from, compared and never dereferenced.
 		const void* identity = nullptr;
 		std::uint64_t generation = 0;
+		// The generation the model's own last edit left: later edits of the same frame still match, the rows are read again at
+		// the next refresh.
+		std::uint64_t own_generation = 0;
 		std::vector<row> rows;
 		// The rows by category for the filter the model has now.
 		std::vector<group> groups;
@@ -120,6 +123,10 @@ namespace edt::game_settings_view
 			std::string problem;
 		};
 		target find(std::string_view module, std::uint32_t id) const;
+		// The edit `apply` makes on what find found; its write is not taken for a foreign change by the next edit.
+		template<class Apply>
+		edit_result edit(std::string_view module, std::uint32_t id, Apply apply);
+		void remember_own_edit(std::string_view module, const gs::game_settings& settings);
 		void rebuild(section& part, const gs::game_settings& settings);
 
 		const gs::game_settings_registry* m_registry = nullptr;

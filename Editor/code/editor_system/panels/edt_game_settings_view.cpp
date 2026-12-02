@@ -202,6 +202,7 @@ namespace edt::game_settings_view
 	{
 		part.identity = &settings;
 		part.generation = settings.generation();
+		part.own_generation = part.generation;
 		part.rows = build_rows(settings);
 		part.groups = make_groups(part.rows, m_filter);
 	}
@@ -218,7 +219,7 @@ namespace edt::game_settings_view
 			result.problem = "The settings are gone";
 			return result;
 		}
-		if (current != part->identity || current->generation() != part->generation) {
+		if (current != part->identity || (current->generation() != part->generation && current->generation() != part->own_generation)) {
 			result.problem = "The settings changed: try again";
 			return result;
 		}
@@ -229,6 +230,23 @@ namespace edt::game_settings_view
 		}
 		result.settings = current;
 		result.entry = &*entry;
+		return result;
+	}
+
+	void model::remember_own_edit(std::string_view module, const gs::game_settings& settings)
+	{
+		for (section& part : m_sections) {
+			if (part.module == module && part.identity == &settings) part.own_generation = settings.generation();
+		}
+	}
+
+	template<class Apply>
+	edit_result model::edit(std::string_view module, std::uint32_t id, Apply apply)
+	{
+		const target found = find(module, id);
+		if (!found.settings) return refused(found.problem);
+		edit_result result = apply(*found.settings, *found.entry);
+		remember_own_edit(module, *found.settings);
 		return result;
 	}
 
@@ -277,32 +295,27 @@ namespace edt::game_settings_view
 
 	edit_result model::set_bool(std::string_view module, std::uint32_t id, bool value)
 	{
-		const target found = find(module, id);
-		return found.settings ? game_settings_view::set_bool(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
+		return edit(module, id, [&](gs::game_settings& settings, const row& entry) { return game_settings_view::set_bool(settings, entry, value, m_user_file); });
 	}
 
 	edit_result model::set_int(std::string_view module, std::uint32_t id, long long value)
 	{
-		const target found = find(module, id);
-		return found.settings ? game_settings_view::set_int(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
+		return edit(module, id, [&](gs::game_settings& settings, const row& entry) { return game_settings_view::set_int(settings, entry, value, m_user_file); });
 	}
 
 	edit_result model::set_real(std::string_view module, std::uint32_t id, double value)
 	{
-		const target found = find(module, id);
-		return found.settings ? game_settings_view::set_real(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
+		return edit(module, id, [&](gs::game_settings& settings, const row& entry) { return game_settings_view::set_real(settings, entry, value, m_user_file); });
 	}
 
 	edit_result model::set_text(std::string_view module, std::uint32_t id, std::string_view value)
 	{
-		const target found = find(module, id);
-		return found.settings ? game_settings_view::set_text(*found.settings, *found.entry, value, m_user_file) : refused(found.problem);
+		return edit(module, id, [&](gs::game_settings& settings, const row& entry) { return game_settings_view::set_text(settings, entry, value, m_user_file); });
 	}
 
 	edit_result model::reset(std::string_view module, std::uint32_t id)
 	{
-		const target found = find(module, id);
-		return found.settings ? game_settings_view::reset(*found.settings, *found.entry, m_user_file) : refused(found.problem);
+		return edit(module, id, [&](gs::game_settings& settings, const row& entry) { return game_settings_view::reset(settings, entry, m_user_file); });
 	}
 
 	edit_result model::reset_all()
