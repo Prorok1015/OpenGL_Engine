@@ -185,7 +185,7 @@ namespace gs
 			ecs::address, ecs::entity_ref, ecs::envelope<int>, ecs::outbox<int>, ecs::inbox<int>,
 			ecs::detail::channel_slot_impl<int>,
 			// Passed by value between a module and the engine's exports or callbacks.
-			desc::override_failure, desc::read_context, cmd::call, cmd::result, desc::enum_item, desc::enum_schema, desc::resolved_field,
+			desc::override_failure, desc::read_context, cmd::call, cmd::result, cmd::describe_refused, desc::enum_item, desc::enum_schema, desc::resolved_field,
 			scn::blackboard_type,
 			// task_system::run makes the task's state in module code and then_main hands its callback the result.
 			// task_result<void> is an explicit specialization: <int> stands for the primary template.

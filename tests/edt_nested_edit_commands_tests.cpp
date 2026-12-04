@@ -436,6 +436,19 @@ BOOST_AUTO_TEST_CASE(NoQuestionIsAsked_ForACallThatCannotBeCarriedOut)
 	BOOST_CHECK_THROW(as_new->describe(agent_call(new_args(link))), std::runtime_error);
 }
 
+// #1592: the refusal of describe carries the code of the plan, so an agent that is asked about a bad call sees why and not a generic denied.
+BOOST_AUTO_TEST_CASE(TheRefusalOfDescribe_CarriesTheCodeOfTheReason)
+{
+	const cmd::command_desc* to_asset = registry.find("editor.save_to_asset");
+	const cmd::command_desc* as_new = registry.find("editor.save_as_new");
+	const edt::document_id link = dirty_link();
+	BOOST_CHECK_EXCEPTION(to_asset->describe(agent_call(R"({})")), cmd::describe_refused,
+		[](const cmd::describe_refused& refusal) { return refusal.code() == cmd::codes::invalid_args && !refusal.text().empty(); });
+	name_problem = "taken";
+	BOOST_CHECK_EXCEPTION(as_new->describe(agent_call(new_args(link))), cmd::describe_refused,
+		[](const cmd::describe_refused& refusal) { return refusal.code() == cmd::codes::invalid_args; });
+}
+
 BOOST_AUTO_TEST_CASE(SaveAsNew_OfALinkWithoutAFile_IsAskedAboutAndMade)
 {
 	const edt::document_id link = dirty_link();

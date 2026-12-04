@@ -545,14 +545,16 @@ namespace {
 		});
 	}
 
-	// What a person is asked. A call that cannot be carried out is not a question: describe throws and the registry refuses the call.
+	// What a person is asked. A call that cannot be carried out is not a question: describe throws describe_refused and the registry refuses the call
+	// with that code and text (#1592).
 	std::optional<std::string> describe_save(const std::shared_ptr<edt::nested_edit_ports>& shared, const std::shared_ptr<shown_saves>& asked_store,
 		const cmd::call& call, bool as_new)
 	{
 		const edt::nested_edit_ports& ports = *shared;
 		const save_plan plan = plan_save(ports, call, as_new);
 		if (!plan.refusal.empty()) {
-			throw std::runtime_error(plan.refusal);
+			const cmd::result told = refused(ports, call, plan.code, plan.refusal);
+			throw cmd::describe_refused(told.code, told.error);
 		}
 		if (call.from.kind == cmd::origin_kind::agent) {
 			asked_store->remember(call.from, call.confirmation, plan.fingerprint);
