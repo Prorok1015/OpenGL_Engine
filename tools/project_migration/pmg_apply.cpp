@@ -15,6 +15,7 @@
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_asset_walk.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <array>
@@ -759,6 +760,9 @@ namespace
 					}
 				} catch (const main_thread_refused&) {
 					throw;
+				} catch (const res::non_finite_number& e) {
+					// Written as JSON it is refused below too: the migration rolls back naming the field (#1650).
+					why_json = std::format("it cannot be written: {}", e.what());
 				} catch (const std::exception& e) {
 					why_json = std::format("the engine cannot load it: {}", e.what());
 				}

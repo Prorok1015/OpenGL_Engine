@@ -146,6 +146,10 @@ res::asset_meta_result res::read_asset_meta(std::string_view text)
 	const json::value* settings = root->if_contains("settings");
 	if (!settings) return fail("settings", "missing");
 	if (!settings->is_object()) return fail("settings", "expected an object");
+	// The parser reads an out-of-range number (1e99999) as infinity: such settings could not be written back (#1650).
+	if (const std::optional<std::string> pointer = first_non_finite(*settings)) {
+		return fail("settings" + *pointer, "not a finite number");
+	}
 	meta.settings = settings->get_object();
 
 	const json::value* flags = root->if_contains("flags");

@@ -353,6 +353,12 @@ namespace desc
 				return handle;
 			}
 
+			// Its memory:// copy is written as a desc file: NaN and +-Inf are refused like any other bad input (#1650).
+			if (const std::optional<std::string> pointer = res::first_non_finite(data)) {
+				std::string why = *pointer + ": not a finite number (NaN and infinity are never written to a desc)";
+				res::report_load_warning(res::diagnostic_kind::schema, std::string(json_path) + *pointer, why);
+				return m_res_system.refused<T>(res::tag{}, std::move(why));
+			}
 			res::tag mem_tag = make_mem_tag_deterministic(owner, std::string{ inline_type->get_string() }, data);
 
 			// Only store if not already in cache - avoids re-creating the same resource on every assembly.

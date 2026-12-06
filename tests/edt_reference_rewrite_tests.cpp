@@ -98,6 +98,22 @@ BOOST_AUTO_TEST_CASE(APointerThatLeadsNowhereOrToAnythingElse_FailsTheWholeFile)
 		== edt::rewrite_status::unreadable));
 }
 
+// #1650: the parser reads 1e99999 as infinity, and writing the file back would refuse it, so it is not touched.
+BOOST_AUTO_TEST_CASE(AFileWithANumberPastTheRangeOfDouble_IsUnreadable_NamingTheField)
+{
+	const std::string text = R"({ "sky": "res://sky.desc", "light": { "power": 1e99999 } })";
+	const edt::rewrite_outcome outcome = edt::rewrite_references(text, std::vector<std::string>{ "/sky" }, "res://sky.desc",
+		"res://b.desc", false);
+	BOOST_TEST((outcome.status == edt::rewrite_status::unreadable));
+	BOOST_TEST(outcome.reason == "/light/power: not a finite number (NaN and infinity are never written to a desc)");
+	BOOST_TEST(outcome.text.empty());
+	BOOST_TEST(outcome.pointers.empty());
+
+	std::string error;
+	BOOST_TEST(edt::canonical_json_text(text, error).empty());
+	BOOST_TEST(error == "/light/power: not a finite number");
+}
+
 BOOST_AUTO_TEST_CASE(ReferencesThatAlreadyHoldTheNewPath_NeedNoWrite)
 {
 	const std::string text = canonical(R"({ "sky": "res://b.desc" })");

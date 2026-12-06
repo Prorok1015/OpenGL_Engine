@@ -987,6 +987,10 @@ edt::image_reimport_plan edt::image_importer::resolve_reimport(const image_reimp
 		json::object& kept_header = header->as_object();
 		for (const std::string_view key : { "wrap", "mag", "min" }) kept_header[key] = made_header.at(key);
 		header_data->as_object()["mip_levels"] = made_header.at("data").as_object().at("mip_levels");
+		if (const std::optional<std::string> pointer = res::first_non_finite(desc)) {
+			return refuse(cmd::codes::invalid_args,
+				res::non_finite_message(texture_tag, *pointer) + ": nothing was re-imported");
+		}
 		std::vector<std::byte> patched = res::pretty_json_bytes(desc);
 		if (text_of(patched) != plan.texture_bytes) plan.texture_patch = std::move(patched);
 	}

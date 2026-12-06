@@ -66,7 +66,13 @@ std::string_view edt::rewrite_status_name(rewrite_status status)
 std::string edt::canonical_json_text(std::string_view text, std::string& error)
 {
 	const std::optional<json::value> parsed = parse(text, error);
-	return parsed ? text_of(*parsed) : std::string{};
+	if (!parsed) return {};
+	// The parser reads an out-of-range number (1e99999) as infinity, which no desc may hold (#1650).
+	if (const std::optional<std::string> pointer = res::first_non_finite(*parsed)) {
+		error = *pointer + ": not a finite number";
+		return {};
+	}
+	return text_of(*parsed);
 }
 
 edt::rewrite_outcome edt::rewrite_references(std::string_view text, std::span<const std::string> pointers, std::string_view old_path,
@@ -83,6 +89,10 @@ edt::rewrite_outcome edt::rewrite_references(std::string_view text, std::span<co
 	std::string error;
 	std::optional<json::value> document = parse(text, error);
 	if (!document) return fail(rewrite_status::unreadable, std::move(error));
+	if (const std::optional<std::string> pointer = res::first_non_finite(*document)) {
+		return fail(rewrite_status::unreadable,
+			*pointer + ": not a finite number (NaN and infinity are never written to a desc)");
+	}
 	if (text_of(*document) != text) {
 		return fail(rewrite_status::not_canonical, "the file is not laid out as the editor writes it, so saving it again would change more than the references");
 	}

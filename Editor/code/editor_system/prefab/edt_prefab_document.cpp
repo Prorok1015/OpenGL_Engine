@@ -394,16 +394,21 @@ edt::save_result edt::prefab_document::save_with(bool without_base)
 		return save_result::failure(allowed.error);
 	}
 	std::string why;
+	bool not_finite = false;
 	std::vector<std::byte> bytes;
 	if (without_base) {
 		scn::prefab_desc whole;
 		m_working->copy_to(whole);
 		whole.set_guid(m_working->get_guid());
-		bytes = prefab_file_bytes(m_services, whole, m_source_tag, &why);
+		bytes = prefab_file_bytes(m_services, whole, m_source_tag, &why, &not_finite);
 	} else {
-		bytes = prefab_file_bytes(m_services, *m_working, m_source_tag, &why);
+		bytes = prefab_file_bytes(m_services, *m_working, m_source_tag, &why, &not_finite);
 	}
-	m_layer_refused = !without_base && bytes.empty() && m_working->get_parent().is_valid();
+	// Saving without the base would refuse a NaN the same way: only a layer the base refuses offers it.
+	m_layer_refused = !without_base && bytes.empty() && !not_finite && m_working->get_parent().is_valid();
+	if (not_finite) {
+		return save_result::failure(std::format("{}. Nothing was written, the edits stay.", why));
+	}
 	if (bytes.empty()) {
 		return save_result::failure(std::format("{} cannot be written over its base: {}. Nothing was written, the edits stay.", m_source_tag.view(), why.empty() ? "no file form" : why));
 	}
