@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <limits>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_builtin_asset_kinds.h"
@@ -260,6 +261,26 @@ BOOST_AUTO_TEST_CASE(Save_OfAValueTheSchemaRefuses_WritesNothingAndNamesTheField
 	const edt::save_result saved = document.save();
 	BOOST_TEST(!saved.saved);
 	BOOST_TEST(saved.error.find("speed") != std::string::npos);
+	BOOST_TEST(text_of("config.desc") == before);
+	BOOST_TEST(document.is_dirty());
+}
+
+// #1650: NaN has no JSON number text; it used to be written as null, which does not read back as a number.
+BOOST_AUTO_TEST_CASE(Save_OfANaN_WritesNothingAndNamesTheField)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
+	const std::string before = text_of("config.desc");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+
+	BOOST_TEST(document.edit([](json::value& shown) {
+		shown.as_object()["speed"] = std::numeric_limits<double>::quiet_NaN();
+		return true;
+	}));
+	const edt::save_result saved = document.save();
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(saved.error.find("/speed") != std::string::npos);
+	BOOST_TEST(saved.error.find("not a finite number") != std::string::npos);
 	BOOST_TEST(text_of("config.desc") == before);
 	BOOST_TEST(document.is_dirty());
 }

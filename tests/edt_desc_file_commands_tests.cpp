@@ -291,6 +291,21 @@ BOOST_AUTO_TEST_CASE(AnAgentCreatesAMaterialAndChangesIt)
 	BOOST_TEST(on_disk.find("\"A\"") == std::string::npos);
 }
 
+// #1650: 1e99999 parses as infinity; a desc never holds one. The write is refused naming the field, the file stays.
+BOOST_AUTO_TEST_CASE(AnAgentsWriteOfAnInfiniteNumber_IsRefusedNamingTheField_TheFileStays)
+{
+	const auto made = call("desc.create", desc_args("materials/inf.mat.desc", k_material));
+	BOOST_REQUIRE_MESSAGE(made.ok, made.error);
+	const std::string before = read_file(res_root / "materials" / "inf.mat.desc");
+
+	const auto refused = call("desc.write", write_args("materials/inf.mat.desc", std::string(made.value.at("version").as_string()),
+		R"({"__type":"material_desc","queue":"opaque","uniforms":{"shininess":1e99999}})"));
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.error.find("/uniforms/shininess") != std::string::npos);
+	BOOST_TEST(refused.error.find("not a finite number") != std::string::npos);
+	BOOST_TEST(read_file(res_root / "materials" / "inf.mat.desc") == before);
+}
+
 BOOST_AUTO_TEST_CASE(AnAgentsMaterial_GetsTheMenusParent_UnlessItNamesOne)
 {
 	const std::string base = std::string(edt::material_fields().at("__parent").as_string());

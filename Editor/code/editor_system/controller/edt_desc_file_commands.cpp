@@ -20,6 +20,7 @@
 #include <snk/resource/res_json_body.h>
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_pretty_json.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -469,6 +470,11 @@ namespace {
 		if (!kept_guid.empty() && stamped.is_object()) stamped.as_object()["__guid"] = kept_guid;
 		descs.stamp_tree(stamped);
 		descs.write_references(stamped, replaced);
+		if (std::optional<std::string> pointer = res::first_non_finite(stamped)) {
+			out.problems.push_back(res::diagnostic{ res::diagnostic_severity::error, std::string{ res::diagnostic_kind::schema },
+				resource, std::move(*pointer), "not a finite number: NaN and infinity are never written to a desc" });
+			return out;
+		}
 		const std::vector<std::byte> bytes = descs.serialize_to_bytes(stamped);
 		if (bytes.size() > edt::k_desc_file_limit) {
 			out.error = std::format("the file would be {} bytes: at most {} go through desc.* in one call", bytes.size(), edt::k_desc_file_limit);

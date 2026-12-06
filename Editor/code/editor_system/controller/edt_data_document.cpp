@@ -14,6 +14,7 @@
 #include <snk/resource/res_diagnostics.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json/parse.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -999,6 +1000,10 @@ edt::data_document::save_form edt::data_document::save_bytes(const json::object&
 	// The document holds what the file had, but a value typed in again is a path: the guid the file had for it is kept.
 	const json::value replaced(on_disk);
 	descs->write_references(out.content, on_disk.empty() ? nullptr : &replaced);
+	if (const std::optional<std::string> pointer = res::first_non_finite(out.content)) {
+		out.error = std::format("{}: not a finite number (NaN and infinity are never written to a desc)", where(m_source, *pointer));
+		return out;
+	}
 	out.bytes = descs->serialize_to_bytes(out.content);
 	return out;
 }
