@@ -6,15 +6,20 @@
 #
 # kind: submodule (a path of .gitmodules), dir (a folder of lib3dparty/ or a file of the repository), fetch (a FetchContent
 #   tree: path is its name), contrib (code bundled inside another entry's source), exclude (path, then the reason: not shipped).
-# condition: always, assimp (SNK_WITH_ASSIMP), freetype (SNK_WITH_FREETYPE).
+# condition: always, assimp (SNK_WITH_ASSIMP), freetype (SNK_WITH_FREETYPE), boost (a fetched Boost: not ENGINE_BOOST_NO_LIB;
+#   a system Boost is not part of a package).
 # licence files: paths from the repository root, comma separated (@boost@ is the Boost source tree), installed as
 #   licenses/<id>/<file name>; or "embedded": the text is in the header at `path` and, word for word, in
 #   THIRD_PARTY_NOTICES.md under <!-- license:<id> -->; or "none": the files carry no licence text, the section says so.
+# Syntax: fields are split at `|` (none inside a field), ids are [a-z0-9-], licence files are split at `,` (no commas or spaces in a
+# path), a path of a submodule is checked only by jobs that have it (--sources), every folder of lib3dparty/assimp/contrib/ and
+# every FetchContent_Declare name must be an entry or an exclude.
 # Assimp builds the formats of SNK_ASSIMP_FORMATS (MINIMAL: glTF, OBJ, FBX; the release builds: ALL): both sets are listed, a
 # MINIMAL package carries a few texts more than it needs.
 entt | submodule | lib3dparty/entt | always | lib3dparty/entt/LICENSE
 glm | submodule | lib3dparty/glm | always | lib3dparty/glm/copying.txt
 imgui | submodule | lib3dparty/imgui | always | lib3dparty/imgui/LICENSE.txt
+imgui-stb | contrib | lib3dparty/imgui/imstb_truetype.h | always | embedded
 imguicolortextedit | submodule | lib3dparty/ImGuiColorTextEdit | always | lib3dparty/ImGuiColorTextEdit/LICENSE
 dtl | contrib | lib3dparty/ImGuiColorTextEdit/dtl.h | always | embedded
 spdlog | submodule | lib3dparty/spdlog | always | lib3dparty/spdlog/LICENSE
@@ -23,7 +28,7 @@ glfw | submodule | lib3dparty/glfw | always | lib3dparty/glfw/LICENSE.md
 glad | dir | lib3dparty/glad | always | none
 khronos-khrplatform | contrib | lib3dparty/glad/KHR/khrplatform.h | always | embedded
 stb-image | dir | lib3dparty/stb_image/stb_image.h | always | embedded
-boost | fetch | boost | always | @boost@/LICENSE_1_0.txt
+boost | fetch | boost | boost | @boost@/LICENSE_1_0.txt
 freetype | submodule | lib3dparty/freetype | freetype | lib3dparty/freetype/docs/FTL.TXT
 noto-sans | dir | core/res/fonts/OFL.txt | always | core/res/fonts/OFL.txt
 lucide | dir | core/res/fonts/lucide-LICENSE.txt | always | core/res/fonts/lucide-LICENSE.txt
@@ -42,3 +47,11 @@ assimp-stb | contrib | lib3dparty/assimp/contrib/stb/stb_image.h | assimp | embe
 exclude | lib3dparty/natvis | Visual Studio visualizers copied from Boost for developers; not installed
 exclude | lib3dparty/color_text_edit | the CMake target of ImGuiColorTextEdit, no third-party code of its own
 exclude | projects/sandbox/res/samples | sample assets (update = none): not part of a package (install(DIRECTORY projects/sandbox) takes the project's own folders)
+exclude | lib3dparty/imgui/imstb_rectpack.h | the same licence text as imstb_truetype.h (entry imgui-stb, compared)
+exclude | lib3dparty/imgui/imstb_textedit.h | the same licence text as imstb_truetype.h (entry imgui-stb, compared)
+exclude | lib3dparty/glfw/deps | the examples and tests of GLFW, except deps/wayland: the protocol xml files that wayland-scanner turns into C glue of the Linux Wayland build (MIT, the text is in each xml; the Windows package has none)
+exclude | lib3dparty/assimp/contrib/android-cmake | the Android toolchain file, not built
+exclude | lib3dparty/assimp/contrib/draco | ASSIMP_BUILD_DRACO is OFF by default and the project does not set it, not built
+exclude | lib3dparty/assimp/contrib/googletest | the tests of assimp, not built
+exclude | lib3dparty/assimp/contrib/meshlab | patches for the USD importer (ASSIMP_BUILD_USD_IMPORTER is OFF by default and the project does not set it), not built
+exclude | lib3dparty/assimp/contrib/tinyusdz | ASSIMP_BUILD_USD_IMPORTER is OFF by default and the project does not set it, not built
