@@ -150,8 +150,8 @@ namespace {
 	CFG_VAR_DEF_INT(cfg_texture_upload_mb_per_frame, "render/texture_upload_mb_per_frame", 64);
 	// The frames a runtime image may wait before it goes first, over its half of the limit (#1610); 0 never.
 	CFG_VAR_DEF_INT(cfg_runtime_image_max_wait_frames, "render/runtime_image_max_wait_frames", 30);
-	// The video memory budget of the textures (#1608); 0 is no budget until the benchmark of US-65-G sets a default.
-	CFG_VAR_DEF_INT(cfg_texture_budget_mb, "render/texture_budget_mb", 0);
+	// The video memory budget of the textures (#1608); 512 from the US-65-G benchmark (#1612), 0 is no budget.
+	CFG_VAR_DEF_INT(cfg_texture_budget_mb, "render/texture_budget_mb", 512);
 	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
 
 	// The commands the renderer offers; they leave the registry with this holder.
