@@ -33,7 +33,7 @@ namespace
 	// The problem of one entry, or nothing and its range.
 	std::optional<std::string> parse_entry(std::string_view entry, rnd::codepoint_range& range)
 	{
-		constexpr std::string_view form = "write \"U+XXXX\" or \"U+XXXX-YYYY\"";
+		constexpr std::string_view form = "write \"U+XXXX\" or \"U+XXXX-YYYY\": the prefix is an upper case U+, the hex digits are in any case";
 		if (!entry.starts_with("U+")) {
 			return reason_for(entry, form);
 		}
@@ -83,6 +83,8 @@ void rnd::font_desc::deserialize(desc::desc_system& desc_system, const json::obj
 
 std::vector<std::string> rnd::default_font_charset()
 {
+	// Part of the format (font_desc version 1): a file without a charset means this one, so changing it changes what every such file
+	// rasterizes and kerns. That is a version of the format and a migration that writes the old set into the files, not an edit here.
 	// EPIC-68 section 4.1: Basic Latin, Latin-1 (the guillemets and the soft hyphen are in it), Cyrillic, the ellipsis, the dashes,
 	// the numero sign, the double quotes, and what the layout uses: the non-breaking hyphen and narrow space, the replacement
 	// character and the Ukrainian apostrophe.
@@ -133,11 +135,12 @@ std::optional<rnd::font_desc_problem> rnd::check_font_desc(const font_desc& font
 	if (const std::string why = res::reference_problem(font.source, self.protocol()); !why.empty()) {
 		return font_desc_problem{ "/source", why };
 	}
-	if (font.face_index < 0) {
-		return font_desc_problem{ "/face_index", std::format("'face_index' is {}: it counts from 0", font.face_index) };
+	if (font.face_index < 0 || font.face_index > k_max_font_face_index) {
+		return font_desc_problem{ "/face_index", std::format("'face_index' is {}: it counts from 0 and at most {} (FreeType reads the bits above as a named instance)",
+			font.face_index, k_max_font_face_index) };
 	}
-	if (!std::isfinite(font.line_height) || !(font.line_height > 0.f)) {
-		return font_desc_problem{ "/line_height", std::format("'line_height' is {}: it is a multiplier above 0", font.line_height) };
+	if (!std::isfinite(font.line_height) || !(font.line_height > 0.f) || font.line_height > k_max_font_line_height) {
+		return font_desc_problem{ "/line_height", std::format("'line_height' is {}: it is a multiplier above 0 and at most {}", font.line_height, k_max_font_line_height) };
 	}
 	for (std::size_t i = 0; i < font.fallback.size(); ++i) {
 		const res::tag& next = font.fallback[i];

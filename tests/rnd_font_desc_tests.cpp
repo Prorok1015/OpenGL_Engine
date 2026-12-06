@@ -86,6 +86,7 @@ BOOST_AUTO_TEST_CASE(Charset_RefusesWhatItDoesNotUnderstand_WithThePathOfTheEntr
 		{ { "U+D800" }, "/charset/0" },
 		{ { "U+D000-E000" }, "/charset/0" },
 		{ { "U+0020-007E", " U+0041" }, "/charset/1" },
+		{ { "u+0041" }, "/charset/0" },
 	};
 	for (const auto& [entries, path] : bad) {
 		std::vector<rnd::codepoint_range> ranges;
@@ -94,6 +95,11 @@ BOOST_AUTO_TEST_CASE(Charset_RefusesWhatItDoesNotUnderstand_WithThePathOfTheEntr
 		BOOST_TEST(problem->json_path == path);
 		BOOST_TEST(!problem->message.empty());
 	}
+	// A prefix in lower case is the one thing a person may get wrong that the message must say.
+	std::vector<rnd::codepoint_range> ranges;
+	const auto problem = rnd::parse_font_charset(std::vector<std::string>{ "u+0041" }, ranges);
+	BOOST_REQUIRE(problem);
+	BOOST_TEST(problem->message.find("upper case U+") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(Charset_OfMoreCodepointsThanKerningCanAsk_IsRefused)
@@ -129,6 +135,19 @@ BOOST_AUTO_TEST_CASE(CheckFontDesc_NamesWhereEachFieldIsWrong)
 		font.line_height = bad;
 		BOOST_TEST(problem_of(font) == "/line_height");
 	}
+	for (const int bad : { 65536, 1 << 20 }) {
+		font = good_desc();
+		font.face_index = bad;
+		BOOST_TEST(problem_of(font) == "/face_index");
+	}
+	font = good_desc();
+	font.face_index = 65535;
+	BOOST_TEST(problem_of(font) == "none");
+	font = good_desc();
+	font.line_height = 17.f;
+	BOOST_TEST(problem_of(font) == "/line_height");
+	font.line_height = 16.f;
+	BOOST_TEST(problem_of(font) == "none");
 	font = good_desc();
 	font.charset = {};
 	BOOST_TEST(problem_of(font) == "/charset");

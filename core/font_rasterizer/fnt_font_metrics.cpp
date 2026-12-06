@@ -34,8 +34,9 @@ namespace
 			static_cast<Wide>(std::numeric_limits<Narrow>::max())));
 	}
 
-	// The glyph indices of the charset codepoints the font has, ascending and without repeats.
-	std::vector<std::uint32_t> charset_glyphs(const rnd::font_metrics_table& table, std::span<const rnd::codepoint_range> charset)
+	// The glyph indices of the charset codepoints the font has, ascending and without repeats; nothing for more codepoints than
+	// rnd::k_max_charset_codepoints (a font.desc is refused for that long before: this is the guard of a direct caller).
+	std::optional<std::vector<std::uint32_t>> charset_glyphs(const rnd::font_metrics_table& table, std::span<const rnd::codepoint_range> charset)
 	{
 		std::vector<char32_t> codepoints;
 		for (const rnd::codepoint_range& range : charset) {
@@ -49,7 +50,7 @@ namespace
 		std::ranges::sort(codepoints);
 		codepoints.erase(std::unique(codepoints.begin(), codepoints.end()), codepoints.end());
 		if (codepoints.size() > rnd::k_max_charset_codepoints) {
-			codepoints.resize(rnd::k_max_charset_codepoints);
+			return std::nullopt;
 		}
 		std::vector<std::uint32_t> glyphs;
 		glyphs.reserve(codepoints.size());
@@ -103,15 +104,19 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 		glyph.height = clamped<std::uint16_t, long>(metrics.height);
 	}
 
+	table.cmap.reserve(static_cast<std::size_t>(ft->num_glyphs));
 	FT_UInt glyph_index = 0;
 	for (FT_ULong codepoint = FT_Get_First_Char(ft, &glyph_index); glyph_index != 0; codepoint = FT_Get_Next_Char(ft, codepoint, &glyph_index)) {
 		table.cmap.push_back({ static_cast<char32_t>(codepoint), glyph_index });
 	}
 
 	if (FT_HAS_KERNING(ft)) {
-		const std::vector<std::uint32_t> glyphs = charset_glyphs(table, charset);
-		for (const std::uint32_t left : glyphs) {
-			for (const std::uint32_t right : glyphs) {
+		const auto glyphs = charset_glyphs(table, charset);
+		if (!glyphs) {
+			return std::nullopt;
+		}
+		for (const std::uint32_t left : *glyphs) {
+			for (const std::uint32_t right : *glyphs) {
 				FT_Vector delta{};
 				if (FT_Get_Kerning(ft, left, right, FT_KERNING_UNSCALED, &delta) == 0 && delta.x != 0) {
 					table.kerning.push_back({ left, right, clamped<std::int16_t, long>(delta.x) });

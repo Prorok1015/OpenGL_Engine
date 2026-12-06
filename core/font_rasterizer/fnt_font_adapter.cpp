@@ -22,10 +22,11 @@ namespace
 
 	std::atomic<std::uint64_t> g_generation{ 0 };
 
-	// The .ttf the desc names, nothing when it names none or one that cannot be a dependency (the load then fails with the reason).
-	std::optional<res::tag> source_of(res::resource_system& resources, const res::tag& tag, const json::object& body)
+	// The file a key of the desc's own body names (`source`, `__parent`), nothing when the body has no such key or it names one that
+	// cannot be a dependency (the load then fails with the reason, from the merged desc).
+	std::optional<res::tag> reference_of(res::resource_system& resources, const res::tag& tag, const json::object& body, std::string_view key)
 	{
-		const auto it = body.find("source");
+		const auto it = body.find(key);
 		if (it == body.end()) {
 			return std::nullopt;
 		}
@@ -66,10 +67,16 @@ std::vector<::res::res_dep> fnt::font_desc_adapter::collect_dependencies(const :
 	} catch (const std::exception&) {
 		return deps;
 	}
-	if (const auto source = source_of(m_resources, tag, body)) {
+	if (const auto source = reference_of(m_resources, tag, body, "source")) {
 		auto dep = ::res::make_dep<::res::binary_resource>(*source);
 		dep.failure_kind = ::res::diagnostic_kind::load;
 		dep.json_path = "/source";
+		deps.push_back(std::move(dep));
+	} else if (const auto parent = reference_of(m_resources, tag, body, "__parent")) {
+		// A desc that inherits its `source` shares the file of the font its parent loads: the parent's change of the .ttf reaches it too.
+		auto dep = ::res::make_dep<rnd::font_resource>(*parent);
+		dep.failure_kind = ::res::diagnostic_kind::missing_parent;
+		dep.json_path = "/__parent";
 		deps.push_back(std::move(dep));
 	}
 	return deps;
@@ -88,13 +95,6 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 	};
 
 	const json::object body = ::res::parse_json_body(tag.view(), raw_data);
-	for (const auto& member : body) {
-		const std::string key(member.key());
-		if (std::ranges::find(k_keys, std::string_view(key)) == std::end(k_keys)) {
-			fail(::res::diagnostic_kind::schema, std::format("/{}", key), std::format("unknown key '{}'", key));
-		}
-	}
-
 	const auto entry = m_descs.deserialize(tag, raw_data, deps);
 	const auto font = std::dynamic_pointer_cast<rnd::font_desc>(entry);
 	if (!font) {
@@ -102,12 +102,28 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 		const std::string type = loaded ? std::string(loaded->get_type()) : std::string("resource");
 		fail(::res::diagnostic_kind::unknown_type, "/__type", std::format("it is a '{}', not a font_desc", type));
 	}
+	// After the desc system migrated and read the file and the type is right: a newer or another file is refused by what it is, and
+	// a key this format does not have is named only in a file of this format.
+	for (const auto& member : body) {
+		const std::string key(member.key());
+		if (std::ranges::find(k_keys, std::string_view(key)) == std::end(k_keys)) {
+			fail(::res::diagnostic_kind::schema, std::format("/{}", key), std::format("unknown key '{}'", key));
+		}
+	}
 
 	std::vector<rnd::codepoint_range> charset;
 	if (const auto problem = rnd::check_font_desc(*font, tag, charset)) {
 		fail(::res::diagnostic_kind::schema, problem->json_path, problem->message);
 	}
-	const std::shared_ptr<::res::binary_resource> file = deps.get<::res::binary_resource>(font->source);
+	std::shared_ptr<const ::res::binary_resource> file;
+	if (reference_of(m_resources, tag, body, "source")) {
+		file = deps.get<::res::binary_resource>(font->source);
+	} else if (const auto parent = reference_of(m_resources, tag, body, "__parent")) {
+		// `source` came from the parent: its font has the file loaded.
+		if (const auto parent_font = deps.get<rnd::font_resource>(*parent)) {
+			file = parent_font->file();
+		}
+	}
 	if (!file) {
 		fail(::res::diagnostic_kind::load, "/source", std::format("'{}' could not be loaded", font->source.view()));
 	}

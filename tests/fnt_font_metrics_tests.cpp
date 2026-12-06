@@ -2,11 +2,15 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // #1652: the metrics table of the shipped Noto Sans, read by FreeType 2.13.3 with the GPOS kerning of snk_ftoption.h.
@@ -120,6 +124,75 @@ BOOST_AUTO_TEST_CASE(NoTable_ForNoBytes_ForWhatIsNotAFont_ForAFaceThatIsNotThere
 	const std::vector<std::byte> whole = read_font("NotoSans-Regular.ttf");
 	BOOST_TEST(!fnt::build_font_metrics(whole, 1, default_charset()).has_value());
 	BOOST_TEST(!fnt::build_font_metrics(whole, 0xFFFFFFFFu, default_charset()).has_value());
+}
+
+namespace
+{
+	std::uint32_t read_be32(const std::vector<std::byte>& bytes, std::size_t at)
+	{
+		return (std::to_integer<std::uint32_t>(bytes[at]) << 24) | (std::to_integer<std::uint32_t>(bytes[at + 1]) << 16)
+			| (std::to_integer<std::uint32_t>(bytes[at + 2]) << 8) | std::to_integer<std::uint32_t>(bytes[at + 3]);
+	}
+
+	// The offset and length of a table of the sfnt directory, found by its four-letter tag; 0, 0 when there is none.
+	std::pair<std::size_t, std::size_t> table_of(const std::vector<std::byte>& bytes, std::string_view tag)
+	{
+		const std::size_t count = (std::to_integer<std::size_t>(bytes[4]) << 8) | std::to_integer<std::size_t>(bytes[5]);
+		for (std::size_t i = 0; i < count; ++i) {
+			const std::size_t record = 12 + i * 16;
+			if (record + 16 > bytes.size()) break;
+			if (std::equal(tag.begin(), tag.end(), reinterpret_cast<const char*>(bytes.data()) + record)) {
+				return { read_be32(bytes, record + 8), read_be32(bytes, record + 12) };
+			}
+		}
+		return { 0, 0 };
+	}
+
+	// What a damaged file may give: nothing, or a table whose indices stay inside the font. Under ASan the call itself is the test.
+	void expect_safe(const std::vector<std::byte>& bytes, const char* what)
+	{
+		const auto table = fnt::build_font_metrics(bytes, 0, default_charset());
+		if (!table) return;
+		for (const rnd::kerning_pair& pair : table->kerning) {
+			BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
+		}
+		for (const rnd::cmap_entry& entry : table->cmap) {
+			BOOST_REQUIRE_MESSAGE(entry.glyph < table->glyphs.size(), what);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFont)
+{
+	const std::vector<std::byte> whole = read_font("NotoSans-Regular.ttf");
+
+	std::vector<std::byte> half = whole;
+	half.resize(whole.size() / 2);
+	expect_safe(half, "a file cut in half");
+
+	for (const char* const tag : { "GPOS", "kern", "cmap", "hmtx", "loca", "head", "hhea", "maxp" }) {
+		const auto [offset, length] = table_of(whole, tag);
+		if (length == 0) continue;
+		BOOST_REQUIRE(offset + length <= whole.size());
+		for (const std::byte fill : { std::byte{ 0xFF }, std::byte{ 0x00 }, std::byte{ 0x5A } }) {
+			std::vector<std::byte> damaged = whole;
+			std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), fill);
+			expect_safe(damaged, tag);
+		}
+		// Only the middle of the table: the header stays, the lookups behind it are wrong.
+		std::vector<std::byte> middle = whole;
+		for (std::size_t at = offset + std::min<std::size_t>(length / 2, 32); at < offset + length; ++at) {
+			middle[at] = static_cast<std::byte>((at * 131u) & 0xFFu);
+		}
+		expect_safe(middle, tag);
+	}
+	BOOST_TEST(table_of(whole, "GPOS").second > 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ACharsetOfMoreThanTheLimit_IsRefusedNotCut)
+{
+	const std::vector<rnd::codepoint_range> huge{ { 0x0000, 0xFFFF } };
+	BOOST_TEST(!fnt::build_font_metrics(read_font("NotoSans-Regular.ttf"), 0, huge).has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

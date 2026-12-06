@@ -57,6 +57,11 @@ namespace rnd
 		BOOST_DESCRIBE_CLASS(font_desc, (), (source, face_index, charset, fallback, line_height), (), ())
 	};
 
+	// The upper bounds of two fields. FreeType reads the bits of a face index above the lowest 16 as a named instance of a variable
+	// font; a line height above 16 lines is a mistake, not a style.
+	inline constexpr int k_max_font_face_index = 0xFFFF;
+	inline constexpr float k_max_font_line_height = 16.f;
+
 	// What is wrong with a desc: where (a JSON pointer) and why.
 	struct font_desc_problem
 	{
@@ -72,7 +77,7 @@ namespace rnd
 	// a charset of more than k_max_charset_codepoints codepoints.
 	SNK_API std::optional<font_desc_problem> parse_font_charset(std::span<const std::string> entries, std::vector<codepoint_range>& ranges);
 
-	// Everything the adapter checks of a desc read from `self`: source, face_index, line_height, charset, fallback (not empty, not
-	// the font itself). `ranges` gets the charset when it is good. Nothing when the desc is fine.
+	// Everything the adapter checks of a desc read from `self`: source, face_index (0 to k_max_font_face_index), line_height (above 0,
+	// at most k_max_font_line_height), charset, fallback (not empty, not the font itself). `ranges` gets the charset when it is good. Nothing when the desc is fine.
 	SNK_API std::optional<font_desc_problem> check_font_desc(const font_desc& font, const res::tag& self, std::vector<codepoint_range>& ranges);
 }
