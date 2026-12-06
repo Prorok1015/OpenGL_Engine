@@ -294,13 +294,16 @@ private:
 // close a cycle: each block owns its desc and each desc holds a handle to the next block, so nothing in a cycle would
 // ever be released. Fields load without being waited for, so the wait graph never sees such a cycle.
 //
-// Nodes are cache nodes (node_of): two spellings of one asset are one block, so they are one node. The load that runs
-// for a node owns its references; a reload starts over, an eviction (signal_changed) drops them at once, and those of a
-// block that is gone do not count and are swept once the graph has doubled.
+// One entry per loading or loaded block, under its cache node (node_of): two spellings of one asset are one node, and
+// blocks of one node under different types (the cache keys by node and type) each keep their own references. An
+// eviction (signal_changed) drops the entries of a node at once; those of a block that is gone, or failed, do not
+// count, and gone ones are swept once the graph has doubled.
 //
-// Lock order: m_mutex is a leaf. It is taken with or without m_cache_mutex held; under it nothing else is locked and no
-// adapter, resolver, callback or load runs, so it never waits for a thread that waits for it. A check and the record it
-// allows are one step under it: of two files that load at once and refer to each other, exactly one sees the cycle.
+// Lock order: m_mutex is a leaf. It is taken with or without m_cache_mutex held; under it nothing else is locked, no
+// adapter, resolver, callback or load runs and no block is owned (weak_ptr::lock() is never called for a comparison:
+// the last owner would run a resource's destructor under it), so it never waits for a thread that waits for it. A check
+// and the record it allows are one step under it: of two files that load at once and refer to each other, exactly one
+// sees the cycle.
 struct res::resource_system::reference_graph {
   using block = core::res::res_control_block_base;
 
@@ -317,38 +320,62 @@ struct res::resource_system::reference_graph {
     std::string parent_json_path;
   };
 
-  // A load of `node` starts in `owner`: what an earlier load of the node referred to goes.
+  // `owner` starts loading `node`.
   void begin_load(const res::tag &node, const res::tag &spelled, const std::shared_ptr<resource_handle> &owner) {
     std::lock_guard lock(m_mutex);
+    const block *key = owner.get();
     const auto hint = m_shown.find(node);
-    m_owners[node] = entry{owner, hint != m_shown.end() ? hint->second : std::string{spelled.view()}, {}};
-    m_loads[static_cast<const block *>(owner.get())] = load{owner, node};
-    ++m_entries;
-    if (m_entries >= m_sweep_at) {
+    m_blocks[key] = entry{owner, node, hint != m_shown.end() ? hint->second : std::string{spelled.view()}, {}, false};
+    auto &blocks = m_nodes[node];
+    if (std::ranges::find(blocks, key) == blocks.end()) {
+      blocks.push_back(key);
+    }
+    ++m_count;
+    if (m_count >= m_sweep_at) {
       sweep();
-      m_sweep_at = std::max(k_sweep_floor, 2 * m_entries);
+      m_sweep_at = std::max(k_sweep_floor, 2 * m_count);
     }
   }
 
-  // signal_changed evicted `node`: its references go now, not when the next load of it starts.
+  // signal_changed evicted `node`: the references of its blocks go now, not when it loads again.
   void forget(const res::tag &node) {
     std::lock_guard lock(m_mutex);
-    m_owners.erase(node);
+    const auto it = m_nodes.find(node);
+    if (it == m_nodes.end()) {
+      return;
+    }
+    for (const block *key : it->second) {
+      // The address may belong to a newer block of another node by now.
+      if (const auto known = m_blocks.find(key); known != m_blocks.end() && known->second.node == node) {
+        m_blocks.erase(known);
+      }
+    }
+    m_nodes.erase(it);
   }
 
-  // The cycle when `target` comes back to the resource `owner` is loading; otherwise the reference is recorded for the
-  // load that owns the node now and nothing is returned. `shown_as`: how `target` is named in a chain (an inline desc).
+  // `owner` failed: it holds nothing, so its references close no cycle.
+  void failed(const block *owner) {
+    std::lock_guard lock(m_mutex);
+    if (const auto it = m_blocks.find(owner); it != m_blocks.end()) {
+      it->second.failed = true;
+    }
+  }
+
+  // The cycle when `target` comes back to the resource `owner` is loading; otherwise the reference is recorded for
+  // `owner` and nothing is returned. `shown_as`: how `target` is named in a chain (an inline desc).
   std::optional<cycle> claim(const block *owner, const res::tag &target, const res::tag &spelled, bool field,
                              std::string_view json_path, std::string_view shown_as) {
     std::lock_guard lock(m_mutex);
     if (!shown_as.empty()) {
       m_shown.try_emplace(target, shown_as);
     }
-    const auto known = m_loads.find(owner);
-    if (known == m_loads.end() || known->second.self.lock().get() != owner) {
+    // The owner is alive (its load runs), so a live entry under its address is its own.
+    const auto known = m_blocks.find(owner);
+    if (known == m_blocks.end() || known->second.self.expired() || known->second.failed) {
       return std::nullopt;
     }
-    const res::tag from = known->second.node;
+    entry &mine = known->second;
+    const res::tag from = mine.node;
     std::vector<step> path;
     std::unordered_set<res::tag> seen;
     if (target == from || find_path(target, from, path, seen)) {
@@ -362,6 +389,7 @@ struct res::resource_system::reference_graph {
         const step &at = path[i];
         out.through_field = out.through_field || at.link->field;
         if (!at.link->field && !out.parent_owner) {
+          // Owned outside the lock: the cycle is returned by value and goes out of scope in the caller.
           out.parent_owner = at.owner->self.lock();
           out.parent_index = i + 1;
           out.parent_json_path = at.link->json_path;
@@ -372,12 +400,9 @@ struct res::resource_system::reference_graph {
       }
       return out;
     }
-    if (const auto it = m_owners.find(from); it != m_owners.end() && it->second.self.lock().get() == owner) {
-      auto &edges = it->second.refers_to;
-      if (std::ranges::none_of(edges, [&](const edge &e) { return e.target == target && e.field == field; })) {
-        edges.push_back(edge{target, field, std::string{json_path}});
-        ++m_entries;
-      }
+    if (std::ranges::none_of(mine.refers_to, [&](const edge &e) { return e.target == target && e.field == field; })) {
+      mine.refers_to.push_back(edge{target, field, std::string{json_path}});
+      ++m_count;
     }
     return std::nullopt;
   }
@@ -385,7 +410,7 @@ struct res::resource_system::reference_graph {
   std::size_t edges() const {
     std::lock_guard lock(m_mutex);
     std::size_t count = 0;
-    for (const auto &[node, owner] : m_owners) {
+    for (const auto &[key, owner] : m_blocks) {
       count += owner.refers_to.size();
     }
     return count;
@@ -399,21 +424,26 @@ private:
   };
   struct entry {
     std::weak_ptr<resource_handle> self;
+    res::tag node;
     std::string shown;
     std::vector<edge> refers_to;
-  };
-  struct load {
-    std::weak_ptr<resource_handle> self;
-    res::tag node;
+    bool failed = false;
   };
   struct step {
     const entry *owner;
     const edge *link;
   };
 
+  // Whether `e` is the live, unfailed entry of `node` (not a newer block's at a reused address).
+  static bool counts(const entry &e, const res::tag &node) { return e.node == node && !e.failed && !e.self.expired(); }
+
   std::string shown(const res::tag &node, const res::tag &spelled) const {
-    if (const auto it = m_owners.find(node); it != m_owners.end()) {
-      return it->second.shown;
+    if (const auto it = m_nodes.find(node); it != m_nodes.end()) {
+      for (const block *key : it->second) {
+        if (const auto known = m_blocks.find(key); known != m_blocks.end() && known->second.node == node) {
+          return known->second.shown;
+        }
+      }
     }
     if (const auto hint = m_shown.find(node); hint != m_shown.end()) {
       return hint->second;
@@ -421,42 +451,56 @@ private:
     return std::string{spelled.view()};
   }
 
-  // Depth first from `at` over the references of live loads; `path` ends at `goal`. Iterative: a chain of files may be
-  // longer than a thread's stack would take.
+  // Depth first from `at` over the references of the live blocks of each node; `path` ends at `goal`. Iterative: a
+  // chain of files may be longer than a thread's stack would take.
   bool find_path(const res::tag &at, const res::tag &goal, std::vector<step> &path,
                  std::unordered_set<res::tag> &seen) const {
     struct frame {
-      const entry *from;
-      std::size_t next = 0;
+      res::tag node;
+      const std::vector<const block *> *blocks;
+      std::size_t block_index = 0;
+      std::size_t edge_index = 0;
     };
     std::vector<frame> stack;
     const auto enter = [&](const res::tag &node) {
       if (!seen.insert(node).second) {
-        return;
+        return false;
       }
-      if (const auto it = m_owners.find(node); it != m_owners.end() && !it->second.self.expired()) {
-        stack.push_back(frame{&it->second});
+      const auto it = m_nodes.find(node);
+      if (it == m_nodes.end()) {
+        return false;
       }
+      stack.push_back(frame{node, &it->second});
+      return true;
     };
     enter(at);
     while (!stack.empty()) {
       frame &top = stack.back();
-      if (top.next == top.from->refers_to.size()) {
+      const entry *owner = nullptr;
+      const edge *next = nullptr;
+      while (top.block_index < top.blocks->size()) {
+        const auto known = m_blocks.find((*top.blocks)[top.block_index]);
+        if (known != m_blocks.end() && counts(known->second, top.node) &&
+            top.edge_index < known->second.refers_to.size()) {
+          owner = &known->second;
+          next = &owner->refers_to[top.edge_index++];
+          break;
+        }
+        ++top.block_index;
+        top.edge_index = 0;
+      }
+      if (!next) {
         stack.pop_back();
         if (!path.empty()) {
           path.pop_back();
         }
         continue;
       }
-      const entry *owner = top.from;
-      const edge &next = owner->refers_to[top.next++];
-      path.push_back(step{owner, &next});
-      if (next.target == goal) {
+      path.push_back(step{owner, next});
+      if (next->target == goal) {
         return true;
       }
-      const std::size_t depth = stack.size();
-      enter(next.target);
-      if (stack.size() == depth) {
+      if (!enter(next->target)) {
         path.pop_back();
       }
     }
@@ -464,13 +508,19 @@ private:
   }
 
   void sweep() {
-    std::erase_if(m_owners, [](const auto &it) { return it.second.self.expired(); });
-    std::erase_if(m_loads, [](const auto &it) { return it.second.self.expired(); });
+    std::erase_if(m_blocks, [](const auto &it) { return it.second.self.expired(); });
+    for (auto it = m_nodes.begin(); it != m_nodes.end();) {
+      std::erase_if(it->second, [&](const block *key) {
+        const auto known = m_blocks.find(key);
+        return known == m_blocks.end() || known->second.node != it->first;
+      });
+      it = it->second.empty() ? m_nodes.erase(it) : std::next(it);
+    }
     std::unordered_set<res::tag> named;
-    m_entries = m_loads.size();
-    for (const auto &[node, owner] : m_owners) {
-      named.insert(node);
-      m_entries += 1 + owner.refers_to.size();
+    m_count = 0;
+    for (const auto &[key, owner] : m_blocks) {
+      named.insert(owner.node);
+      m_count += 1 + owner.refers_to.size();
       for (const edge &e : owner.refers_to) {
         named.insert(e.target);
       }
@@ -480,11 +530,11 @@ private:
 
   static constexpr std::size_t k_sweep_floor = 256;
   mutable std::mutex m_mutex;
-  std::unordered_map<res::tag, entry> m_owners;
-  std::unordered_map<const block *, load> m_loads;
+  std::unordered_map<const block *, entry> m_blocks;
+  std::unordered_map<res::tag, std::vector<const block *>> m_nodes;
   std::unordered_map<res::tag, std::string> m_shown;
   // What the maps hold since the last sweep, edges included; a sweep runs when it reaches m_sweep_at.
-  std::size_t m_entries = 0;
+  std::size_t m_count = 0;
   std::size_t m_sweep_at = k_sweep_floor;
 };
 
@@ -1104,13 +1154,16 @@ void res::resource_system::collect_stage(const res::tag &tag,
                  },
                  std::move(roles));
   } catch (const res::load_error &e) {
+    references().failed(block.get());
     res::add_while_unsettled(*block, e.what_diagnostic());
     block->set_error(std::string{"Adapter error: "} + e.what());
     egLOG_ERROR("res/adapter", "Failed to collect dependencies of {0}: {1}", tag.view(), e.what());
   } catch (const std::exception &e) {
+    references().failed(block.get());
     block->set_error(std::string{"Adapter error: "} + e.what());
     egLOG_ERROR("res/adapter", "Failed to collect dependencies of {0}: {1}", tag.view(), e.what());
   } catch (...) {
+    references().failed(block.get());
     block->set_error("Adapter error: unknown exception");
     egLOG_ERROR("res/adapter", "Failed to collect dependencies of {}: unknown exception", tag.view());
   }
@@ -1127,13 +1180,16 @@ void res::resource_system::deserialize_stage(const res::tag &tag,
     const res::load_scope scope(block);
     block->set_ready(ad->deserialize(tag, raw->data, deps));
   } catch (const res::load_error &e) {
+    references().failed(block.get());
     res::add_while_unsettled(*block, e.what_diagnostic());
     block->set_error(std::string{"Adapter error: "} + e.what());
     egLOG_ERROR("res/adapter", "Failed to deserialize resource {0}: {1}", tag.view(), e.what());
   } catch (const std::exception &e) {
+    references().failed(block.get());
     block->set_error(std::string{"Adapter error: "} + e.what());
     egLOG_ERROR("res/adapter", "Failed to deserialize resource {0}: {1}", tag.view(), e.what());
   } catch (...) {
+    references().failed(block.get());
     block->set_error("Adapter error: unknown exception");
     egLOG_ERROR("res/adapter", "Failed to deserialize resource {}: unknown exception", tag.view());
   }
@@ -1357,25 +1413,33 @@ std::string res::resource_system::reference_cycle(const res::tag &target, std::s
     return {};
   }
   const res::tag resolved = resolve_alias(target);
-  const auto found = references().claim(scope->block().get(), node_of(resolved), resolved, true, {}, shown_as);
-  if (!found) {
-    return {};
-  }
-  // A '__parent' link on the cycle: its owner is still waiting for that parent, whichever file loaded first, so it
-  // fails as it would had its own link closed the cycle (collect_stage), and the field keeps its handle to the failed
-  // block, which holds nothing. Only if it settled meanwhile is the field refused instead.
-  if (const auto &owner = found->parent_owner) {
+  const res::tag node = node_of(resolved);
+  // Each pass either takes the field (recorded), refuses it, or fails a load on the cycle and looks again: the field
+  // may close another cycle too, which the failed block does not break.
+  while (true) {
+    const auto found = references().claim(scope->block().get(), node, resolved, true, {}, shown_as);
+    if (!found) {
+      return {};
+    }
+    // A '__parent' link on the cycle: its owner is still waiting for that parent when the files are two, whichever
+    // loaded first, so it fails as it would had its own link closed the cycle (collect_stage); a failed block holds
+    // nothing. If it settled meanwhile the field is refused instead.
+    const auto &owner = found->parent_owner;
+    if (!owner) {
+      return cycle_text(found->members, 0);
+    }
     const std::string text = cycle_text(found->members, found->parent_index);
     const res::diagnostic failure{res::diagnostic_severity::error, std::string{res::diagnostic_kind::cycle}, {},
                                   found->parent_json_path, text};
-    if (res::add_while_unsettled(*owner, failure)) {
-      owner->set_error(std::string{"Adapter error: "} + text);
-      if (owner->status.load(std::memory_order_acquire) == core::res::res_status::error) {
-        return {};
-      }
+    if (!res::add_while_unsettled(*owner, failure)) {
+      return cycle_text(found->members, 0);
     }
+    owner->set_error(std::string{"Adapter error: "} + text);
+    if (owner->status.load(std::memory_order_acquire) != core::res::res_status::error) {
+      return cycle_text(found->members, 0);
+    }
+    references().failed(owner.get());
   }
-  return cycle_text(found->members, 0);
 }
 
 res::res_handle<res::when_all_result> res::resource_system::when_all_blocks(

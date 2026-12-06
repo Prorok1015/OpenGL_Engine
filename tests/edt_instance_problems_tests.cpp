@@ -168,6 +168,22 @@ BOOST_AUTO_TEST_CASE(APrefabThatReferencesItsOwnFile_IsAnErrorWithoutAChain)
 	BOOST_TEST(rows[0].reason == "Prefab 'memory://t/self.prefab.desc' refers to itself");
 }
 
+// The reference names the file by an alias: refused as a reference to itself (#952), its target is not on the walk's
+// stack, and the row is still there (#958 review).
+BOOST_AUTO_TEST_CASE(APrefabThatReferencesItsOwnFileByAnotherName_IsAnErrorWithoutAChain)
+{
+	put("named.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000a1","name":"again","components":{"ref":"memory://t/nick.prefab.desc"}}]})");
+	rs->register_alias(tag_of("nick.prefab.desc"), tag_of("named.prefab.desc"));
+	const auto world = world_with(R"({"__id":"00000000000000d1","name":"N","components":{"ref":"memory://t/named.prefab.desc"}})");
+	BOOST_REQUIRE(world);
+
+	const auto rows = cycles_of(diagnostics_of(*world));
+
+	BOOST_REQUIRE(rows.size() == 1u);
+	BOOST_TEST(rows[0].reason == "Prefab 'memory://t/named.prefab.desc' refers to itself");
+}
+
 BOOST_AUTO_TEST_CASE(TheSameCycleInTwoWorlds_GivesARowAtTheNodeOfEach_AnInlineWorldGetsItsPointerInTheLevel)
 {
 	put_cycle();

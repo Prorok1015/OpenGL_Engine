@@ -64,13 +64,20 @@ namespace
 			m_found.push_back(std::format("Prefab '{}' refers to itself through '{}' ({}{})", target, m_stack.back(), chain, target));
 		}
 
+		// A refusal whose target is not on the stack: a cycle the walk did not go round (another file loaded first), or
+		// a reference to the prefab's own file by another spelling. Any other refusal is not a cycle and gives no row.
 		void found_refused_cycle(std::string_view reason)
 		{
 			const std::string_view chain = res::reference_cycle_chain(reason);
 			constexpr std::string_view arrow = " -> ";
 			const std::size_t first_arrow = chain.find(arrow);
 			const std::size_t last_arrow = chain.rfind(arrow);
-			if (first_arrow == std::string_view::npos || first_arrow == last_arrow) return;
+			const bool to_itself = chain.empty() ? reason.ends_with("' refers to itself") : first_arrow == last_arrow;
+			if (to_itself) {
+				m_found.push_back(std::format("Prefab '{}' refers to itself", m_stack.back()));
+				return;
+			}
+			if (first_arrow == std::string_view::npos) return;
 			const std::string_view owner = chain.substr(0, first_arrow);
 			const std::size_t before_last = chain.rfind(arrow, last_arrow - 1);
 			const std::size_t through_at = before_last == std::string_view::npos ? 0 : before_last + arrow.size();

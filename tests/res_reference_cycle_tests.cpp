@@ -221,6 +221,73 @@ BOOST_AUTO_TEST_CASE(ACycleThroughAParentLink_FailsTheFileWithTheLink_WhicheverL
 	}
 }
 
+// One field closes two cycles, and the first one found runs through a '__parent' link: failing that load leaves the
+// other cycle, which is looked for again and refused (#958 review). With more than two files which load fails may
+// depend on the order; nothing stays alive in any.
+BOOST_AUTO_TEST_CASE(AFieldThatClosesTwoCycles_OneThroughAParentLink_LeavesNothingAlive)
+{
+	for (const bool b_first : { true, false }) {
+		const std::string prefix = b_first ? "bf_" : "cf_";
+		const auto file = [&](std::string_view name) { return "memory://t/" + prefix + std::string(name) + ".link"; };
+		const std::string to_b = "field " + file("b") + "\n";
+		const std::string to_c = "field " + file("c") + "\n";
+		const auto a = put(prefix + "a.link", b_first ? to_b + to_c : to_c + to_b);
+		const auto b = put(prefix + "b.link", "parent " + file("c"));
+		const auto c = put(prefix + "c.link", "field " + file("a"));
+
+		std::vector<std::weak_ptr<linked_resource>> watched;
+		{
+			auto root = load(a);
+			auto middle = rs->require<linked_resource>(b);
+			auto closing = rs->require<linked_resource>(c);
+			pump();
+			BOOST_REQUIRE(root.is_ready());
+			BOOST_REQUIRE(closing.is_ready());
+			BOOST_TEST(refusals(closing) == 1u);
+			for (const auto* handle : { &root, &middle, &closing }) {
+				if (handle->is_ready()) watched.push_back(handle->get());
+			}
+		}
+		pump();
+		for (const auto& one : watched) {
+			BOOST_TEST(one.expired());
+		}
+	}
+}
+
+// The same with the field that closes the second cycle one file further: the reference that is taken after a load on
+// the first cycle failed is recorded, so the cycle it closes later is seen.
+BOOST_AUTO_TEST_CASE(AReferenceTakenAfterALoadOnACycleFailed_IsRecorded_AndTheNextCycleIsRefused)
+{
+	const auto a = put("d_a.link", "field memory://t/d_b.link\nfield memory://t/d_d.link");
+	put("d_b.link", "parent memory://t/d_c.link");
+	put("d_c.link", "field memory://t/d_a.link");
+	put("d_d.link", "field memory://t/d_c.link");
+
+	std::vector<std::weak_ptr<linked_resource>> watched;
+	{
+		auto root = load(a);
+		std::vector<res::res_handle<linked_resource>> rest;
+		for (const char* name : { "d_b.link", "d_c.link", "d_d.link" }) {
+			rest.push_back(rs->require<linked_resource>(tag_of(name)));
+		}
+		pump();
+		BOOST_REQUIRE(root.is_ready());
+		watched.push_back(root.get());
+		std::size_t refused = 0;
+		for (const auto& handle : rest) {
+			if (!handle.is_ready()) continue;
+			watched.push_back(handle.get());
+			refused += refusals(handle);
+		}
+		BOOST_TEST(refused >= 1u);
+	}
+	pump();
+	for (const auto& one : watched) {
+		BOOST_TEST(one.expired());
+	}
+}
+
 // The graph keeps the references of what is loaded and drops those of what is gone once it has doubled; reaching
 // the sweep with everything still held drops nothing.
 BOOST_AUTO_TEST_CASE(TheGraph_KeepsTheReferencesOfLiveLoadsPastASweep_AndDoesNotGrowWithReleasedOnes)
