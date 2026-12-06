@@ -79,7 +79,7 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	lib/cmake/snake_sdk/snake_sdk_sharedTargets-debug.cmake lib/cmake/snake_sdk/snake_sdk_staticTargets-release.cmake \
 	lib/cmake/snake_sdk/snake_sdk_staticTargets-debug.cmake lib/cmake/snake_sdk/SnkGameHost.cmake \
 	include/snk/game_host/game_host.h config/editor.cfg data/templates res_core \
-	projects/sandbox/project.snkproj README.txt THIRD_PARTY_NOTICES.md licenses/FTL.TXT include/snk; do
+	projects/sandbox/project.snkproj README.txt THIRD_PARTY_NOTICES.md licenses/FTL.TXT licenses/OFL.txt include/snk; do
 	if [[ ! -e "${root}/${f}" ]]; then echo "::error::the package has no ${f}"; status=1; fi
 done
 # #219: the package is built with toolset 14.44 (windows-package.yml), the oldest MSVC a game module may use: the config

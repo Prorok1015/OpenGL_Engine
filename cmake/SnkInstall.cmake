@@ -555,6 +555,7 @@ function(snk_install_sdk)
 		COMPONENT snake_sdk)
 	# The notices of the third-party libraries the package is built with (#1651; the other licences: #1390).
 	install(FILES "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" DESTINATION . COMPONENT snake_sdk)
+	install(FILES "${CMAKE_SOURCE_DIR}/core/res/fonts/OFL.txt" DESTINATION licenses COMPONENT snake_sdk)
 	if(SNK_WITH_FREETYPE)
 		install(FILES "${CMAKE_SOURCE_DIR}/lib3dparty/freetype/docs/FTL.TXT" DESTINATION licenses COMPONENT snake_sdk)
 	endif()
