@@ -64,6 +64,7 @@ namespace scn
 	};
 
 	// The element takes the pointer over its rect (inp::input_capture of its world); `keyboard` takes the keyboard too.
+	// Only an element with a ui_anchor has a rect: on a node without one, or on the ui_root itself, it is ignored.
 	struct ui_capture
 	{
 		bool keyboard = false;
@@ -158,7 +159,9 @@ namespace scn
 	SNK_API glm::vec2 ui_root_size_for(glm::ivec2 viewport_px, float scale);
 
 	// Registers "scn::ui_layout" (post_update, runs in Edit): lays out the world's ui_root through its first camera in
-	// node order, writes ui_rect, ui_layout_state, ui_layout_problems and the world's inp::input_capture, whose regions
-	// are pixels of that camera's viewport with its top-left corner as the origin.
+	// node order (only the node tree under the world root counts, for both), writes ui_rect, ui_layout_state and
+	// ui_layout_problems. Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
+	// rewrites it every frame; its regions are pixels of that camera's viewport with its top-left corner as the origin.
+	// In Edit the layout is a preview: the capture it wrote is cleared.
 	SNK_API void init_ui_layout_system(ecs::system_factory& factory);
 }

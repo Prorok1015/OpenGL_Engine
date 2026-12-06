@@ -21,6 +21,9 @@
 #include <imgui.h>
 #include <algorithm>
 #include <format>
+#include <cstdint>
+#include <functional>
+#include <string_view>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -161,16 +164,23 @@ void edt::problems_component::follow_embedded_worlds()
 void edt::problems_component::follow_ui_layout()
 {
 	const scn::context_set* level = m_ports.services.level_set();
-	// Each world's generation only grows, so their sum moves whenever one of them does.
-	std::uint64_t generation = 0;
+	// A reload can rebuild the worlds with the same generations: their names, registries and number are in the key too.
+	std::uint64_t key = 14695981039346656037ull;
+	const auto mix = [&key](std::uint64_t value) { key = (key ^ value) * 1099511628211ull; };
 	if (level) {
+		std::uint64_t worlds = 0;
 		level->for_each([&](const scn::world_context& world) {
-			if (const auto* layout = world.state().ctx().find<scn::ui_layout_problems>()) generation += layout->generation;
+			++worlds;
+			mix(std::hash<std::string_view>{}(world.get_name()));
+			mix(reinterpret_cast<std::uintptr_t>(&world.state()));
+			const auto* layout = world.state().ctx().find<scn::ui_layout_problems>();
+			mix(layout ? layout->generation : 0);
 		});
+		mix(worlds);
 	}
-	if (level == m_ui_layout_set && generation == m_ui_layout_generation) return;
+	if (level == m_ui_layout_set && key == m_ui_layout_key) return;
 	m_ui_layout_set = level;
-	m_ui_layout_generation = generation;
+	m_ui_layout_key = key;
 	refresh_world();
 }
 

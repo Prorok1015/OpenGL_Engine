@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <format>
 #include <string>
 #include <string_view>
@@ -147,7 +148,7 @@ BOOST_AUTO_TEST_CASE(anchors_hold_across_aspect_ratios_and_scales)
 	for (const glm::ivec2 vp : viewports) {
 		for (const float player : { 1.f, 1.5f }) {
 			BOOST_TEST_CONTEXT(vp.x << "x" << vp.y << " at " << player) {
-				const float s = scn::ui_scale(static_cast<float>(vp.y)) * player;
+				const float s = scn::ui_scale(static_cast<float>(vp.y), 1080.f, player);
 				viewport().size = vp;
 				root_size() = scn::ui_root_size_for(vp, s);
 				frames(1);
@@ -162,6 +163,127 @@ BOOST_AUTO_TEST_CASE(anchors_hold_across_aspect_ratios_and_scales)
 			}
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE(pixels_at_21_9_and_150_percent)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 2560, 1080 };
+	root_size() = scn::ui_root_size_for({ 2560, 1080 }, scn::ui_scale(1080.f, 1080.f, 1.5f));
+	frames(1);
+	check_px("hud", { 2260.f, 15.f }, { 2545.f, 90.f });
+	check_px("panel", { 30.f, 30.f }, { 2530.f, 1050.f });
+	check_px("inner", { 45.f, 45.f }, { 1265.f, 1035.f });
+	check_px("modal", { 830.f, 240.f }, { 1730.f, 840.f });
+}
+
+BOOST_AUTO_TEST_CASE(pixels_at_4_3_and_100_percent)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1440, 1080 };
+	root_size() = scn::ui_root_size_for({ 1440, 1080 }, scn::ui_scale(1080.f, 1080.f, 1.f));
+	frames(1);
+	check_px("hud", { 1240.f, 10.f }, { 1430.f, 60.f });
+	check_px("panel", { 20.f, 20.f }, { 1420.f, 1060.f });
+	check_px("inner", { 30.f, 30.f }, { 710.f, 1050.f });
+	check_px("modal", { 420.f, 340.f }, { 1020.f, 740.f });
+	const auto& regions = reg().ctx().get<inp::input_capture>().regions;
+	BOOST_REQUIRE_EQUAL(regions.size(), 2u);
+	BOOST_TEST((regions[0] == glm::ivec4{ 1240, 10, 1429, 59 }));
+	BOOST_TEST((regions[1] == glm::ivec4{ 420, 340, 1019, 739 }));
+}
+
+BOOST_AUTO_TEST_CASE(nested_four_levels_deep)
+{
+	const std::string inset = anchor("[0,0]", "[1,1]", "[10,10]", "[-10,-10]");
+	load_level(level_with(std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[1000,500]}}}},
+		"children":[{{"name":"l1","components":{{{}}},"children":[{{"name":"l2","components":{{{}}},"children":[
+		{{"name":"l3","components":{{{}}},"children":[{{"name":"l4","components":{{{}}}}}]}}]}}]}}]}})", k_camera, inset, inset,
+		inset, anchor("[0.5,0.5]", "[0.5,0.5]", "[-5,-5]", "[5,5]"))));
+	viewport().size = { 1000, 500 };
+	frames(1);
+	check_px("l1", { 10.f, 10.f }, { 990.f, 490.f });
+	check_px("l2", { 20.f, 20.f }, { 980.f, 480.f });
+	check_px("l3", { 30.f, 30.f }, { 970.f, 470.f });
+	check_px("l4", { 495.f, 245.f }, { 505.f, 255.f });
+}
+
+// The editor adds a parentless camera to the world it shows: it is not the world's camera.
+BOOST_AUTO_TEST_CASE(a_camera_outside_the_node_tree_is_not_used)
+{
+	load_level(level_with(ui_tree()));
+	scn::camera_component editor_camera;
+	editor_camera.m_viewport.size = { 800, 600 };
+	reg().emplace<scn::camera_component>(reg().create(), editor_camera);
+	frames(1);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("ui_root without a camera") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(the_tree_camera_wins_over_a_parentless_one)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	scn::camera_component editor_camera;
+	editor_camera.m_viewport.size = { 3840, 2160 };
+	reg().emplace<scn::camera_component>(reg().create(), editor_camera);
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_TEST(!problem_rows());
+	const auto& regions = reg().ctx().get<inp::input_capture>().regions;
+	BOOST_REQUIRE_EQUAL(regions.size(), 2u);
+	BOOST_TEST((regions[0] == glm::ivec4{ 1720, 10, 1909, 59 }));
+}
+
+BOOST_AUTO_TEST_CASE(a_root_size_not_positive_is_a_problem_and_stays_still)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_REQUIRE(!reg().view<scn::ui_rect>().empty());
+
+	root_size() = { 0.f, 0.f };
+	frames(1);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("size is not positive") != std::string::npos);
+	const std::uint64_t layout = generation();
+	const std::uint64_t rows = reg().ctx().get<scn::ui_layout_problems>().generation;
+	frames(3);
+	BOOST_TEST(generation() == layout);
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == rows);
+
+	root_size() = { std::nanf(""), 1080.f };
+	frames(3);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_TEST(generation() == layout);
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == rows);
+	BOOST_TEST(problem_rows()->size() == 1u);
+
+	root_size() = { 1920.f, 1080.f };
+	frames(1);
+	BOOST_TEST(generation() > layout);
+	BOOST_TEST(problem_rows()->empty());
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
+}
+
+BOOST_AUTO_TEST_CASE(a_non_finite_anchor_gets_no_rect)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_REQUIRE(reg().all_of<scn::ui_rect>(node("hud")));
+
+	reg().patch<scn::ui_anchor>(node("hud"), [](scn::ui_anchor& a) { a.offset_min.x = std::numeric_limits<float>::infinity(); });
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_rect>(node("hud")));
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("modal")));
+	const std::uint64_t last = generation();
+	frames(3);
+	BOOST_TEST(generation() == last);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(an_element_without_an_anchor_passes_its_parent_rect_through)
@@ -267,14 +389,27 @@ BOOST_AUTO_TEST_CASE(generation_moves_only_on_change)
 	BOOST_TEST(generation() == last);
 }
 
-BOOST_AUTO_TEST_CASE(layout_runs_in_edit_mode)
+// Edit previews the layout; only Play routes input to the world (UI_SURFACES 5.3).
+BOOST_AUTO_TEST_CASE(edit_lays_out_without_capture)
 {
 	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
 	set.set_mode(ecs::run_mode::edit);
 	viewport().size = { 1920, 1080 };
 	frames(1);
 	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
-	BOOST_TEST(reg().ctx().contains<inp::input_capture>());
+	const auto* capture = reg().ctx().find<inp::input_capture>();
+	BOOST_TEST((!capture || capture->regions.empty()));
+
+	set.set_mode(ecs::run_mode::play);
+	frames(1);
+	BOOST_REQUIRE(reg().ctx().contains<inp::input_capture>());
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 2u);
+
+	set.set_mode(ecs::run_mode::edit);
+	frames(1);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.empty());
+	BOOST_TEST(!reg().ctx().get<inp::input_capture>().keyboard);
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
 }
 
 BOOST_AUTO_TEST_CASE(a_second_root_is_a_problem_and_is_not_laid_out)
@@ -290,9 +425,11 @@ BOOST_AUTO_TEST_CASE(a_second_root_is_a_problem_and_is_not_laid_out)
 	BOOST_REQUIRE_EQUAL(rows->size(), 1u);
 	BOOST_TEST(rows->front().find("a second ui_root 'extra'") != std::string::npos);
 	const std::uint64_t seen = reg().ctx().get<scn::ui_layout_problems>().generation;
+	const std::uint64_t layout = generation();
 
-	frames(1);
+	frames(4);
 	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == seen);
+	BOOST_TEST(generation() == layout);
 
 	reg().remove<scn::ui_root>(node("extra"));
 	frames(1);
