@@ -310,17 +310,19 @@ namespace res
 		// Read-only: how many alias edges register_alias() holds. For tests and diagnostics.
 		std::size_t alias_edge_count() const;
 
-		// Read-only: how many references of live loads the reference graph holds (reference_cycle), after it drops those
-		// of released and reloaded ones. For tests and diagnostics.
+		// Read-only: how many references the reference graph holds (reference_cycle), those of released loads that the
+		// next sweep drops included. For tests and diagnostics.
 		std::size_t reference_edge_count() const;
 
 		// For a desc field of the resource deserialized on this thread that refers to `target` (#958): empty when the
 		// reference may hold `target`, and then it is recorded; otherwise why not, with the chain. A reference that comes
 		// back to the resource through what the resources it reaches refer to would keep them all alive for good (each
 		// block owns its desc, each desc a handle to the next block). Which reference of a cycle is refused depends on
-		// which of the files loaded first; the cycle is reported either way. Outside a load: empty, nothing recorded.
-		// Any thread; one root-wide lock, under which nothing else is locked and no other code runs.
-		std::string reference_cycle(const res::tag& target);
+		// which of the files loaded first; the cycle is reported either way. A cycle with a '__parent' link fails the
+		// load that link belongs to instead, in either order. `shown_as`: how `target` is named in a chain (an inline
+		// desc: its file and pointer). Outside a load: empty, nothing recorded. Any thread; one root-wide lock, under
+		// which nothing else is locked and no other code runs.
+		std::string reference_cycle(const res::tag& target, std::string_view shown_as = {});
 
 		// Read-only: how many sweeps of the hot reload graph have run. For tests and diagnostics.
 		std::size_t edge_sweep_count() const;

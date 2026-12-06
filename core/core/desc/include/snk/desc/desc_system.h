@@ -371,7 +371,8 @@ namespace desc
 				m_res_system.store(mem_tag, serialize_to_bytes(data));
 			}
 			// Recorded like a reference: an inline desc that refers to the file it is written in closes a cycle (#958).
-			if (std::string why = m_res_system.reference_cycle(mem_tag); !why.empty()) {
+			const std::string shown = std::format("{}#{}", owner.get_tag().view(), json_path);
+			if (std::string why = m_res_system.reference_cycle(mem_tag, shown); !why.empty()) {
 				res::report_load_warning(res::diagnostic_kind::cycle, json_path, why);
 				return m_res_system.refused<T>(mem_tag, std::move(why));
 			}

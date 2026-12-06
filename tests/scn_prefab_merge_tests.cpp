@@ -2129,34 +2129,19 @@ BOOST_AUTO_TEST_CASE(AnInlineDescThatRefersToTheFileItIsWrittenIn_IsACycle_AndGo
 		watched = handle.get();
 		const auto holder = std::dynamic_pointer_cast<scn::prefab_desc>(handle.get());
 		BOOST_REQUIRE(holder);
-		const auto& written = holder->get_root().children.at(0).components.at("ref").parent_desc;
-		BOOST_REQUIRE(written.is_ready());
-		const res::tag copy = written.get_tag();
+		BOOST_REQUIRE(holder->get_root().children.at(0).components.at("ref").parent_desc.is_ready());
 
+		// The inline desc is shown as the file and the pointer it is written at, not as its memory:// copy.
+		const std::string written = std::string(tag.view()) + "#/children/0/components/ref";
 		const auto cycles = cycles_of({ &handle });
 		BOOST_REQUIRE(cycles.size() == 1u);
-		BOOST_TEST(cycles[0].reason == res::reference_cycle_text(tag.view(), cycle_chain(copy, tag)));
+		BOOST_TEST(cycles[0].reason == res::reference_cycle_text(tag.view(),
+			written + " -> " + std::string(tag.view()) + " -> " + written));
+		BOOST_TEST(cycles[0].resource == tag.string());
 		BOOST_TEST(cycles[0].json_path.starts_with("/children/0/components/ref"));
 	}
 	pump();
 	BOOST_TEST(watched.expired());
-}
-
-BOOST_AUTO_TEST_CASE(TheReferencesOfReleasedPrefabs_LeaveTheGraph_SoItDoesNotGrow)
-{
-	const std::size_t before = rs->reference_edge_count();
-	const auto first_tag = put("kept_first.prefab.desc",
-		prefab_with_children(instance_child("to_second", "kept_second.prefab.desc")));
-	put("kept_second.prefab.desc", prefab_with_children(R"({"name":"tip"})"));
-	for (int round = 0; round < 3; ++round) {
-		{
-			auto handle = require_loaded<desc::desc_base>(first_tag);
-			BOOST_REQUIRE(handle.is_ready());
-			BOOST_TEST(rs->reference_edge_count() == before + 1);
-		}
-		pump();
-		BOOST_TEST(rs->reference_edge_count() == before);
-	}
 }
 
 BOOST_AUTO_TEST_CASE(OnceTheCycleIsTakenOutOfAFile_TheOtherOneLoadsItsReferenceAgain)
@@ -2181,6 +2166,32 @@ BOOST_AUTO_TEST_CASE(OnceTheCycleIsTakenOutOfAFile_TheOtherOneLoadsItsReferenceA
 
 	auto second = require_loaded<desc::desc_base>(second_tag);
 	BOOST_REQUIRE(second.is_ready());
+	BOOST_TEST(!reference_refused(second, 0));
+	BOOST_TEST(cycles_of({ &second }).empty());
+}
+
+// The same while the old blocks are still held: their references go with the eviction, not when the file loads again,
+// so the other file, reloaded first, is not refused for a cycle that is gone (#958 review).
+BOOST_AUTO_TEST_CASE(OnceTheCycleIsTakenOutOfAFile_TheOtherOneReloadedFirst_LoadsItsReference_WhileTheOldOnesLive)
+{
+	const auto first_tag = put("live_first.prefab.desc",
+		prefab_with_children(instance_child("to_second", "live_second.prefab.desc")));
+	const auto second_tag = put("live_second.prefab.desc",
+		prefab_with_children(instance_child("to_first", "live_first.prefab.desc")));
+	auto old_first = require_loaded<desc::desc_base>(first_tag);
+	auto old_second = require_loaded<desc::desc_base>(second_tag);
+	BOOST_REQUIRE(old_second.is_ready());
+	BOOST_TEST(reference_refused(old_second, 0));
+
+	put("live_first.prefab.desc", prefab_with_children(R"({"name":"plain"})"));
+	rs->signal_changed(first_tag);
+	rs->signal_changed(second_tag);
+	pump();
+
+	// Only the second file is asked for again: the first one loads through its reference.
+	auto second = require_loaded<desc::desc_base>(second_tag);
+	BOOST_REQUIRE(second.is_ready());
+	BOOST_TEST(second.get() != old_second.get());
 	BOOST_TEST(!reference_refused(second, 0));
 	BOOST_TEST(cycles_of({ &second }).empty());
 }
