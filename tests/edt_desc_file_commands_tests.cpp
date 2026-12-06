@@ -24,6 +24,7 @@
 #include <boost/describe.hpp>
 #include <boost/json.hpp>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -297,12 +298,14 @@ BOOST_AUTO_TEST_CASE(AnAgentsWriteOfAnInfiniteNumber_IsRefusedNamingTheField_The
 	const auto made = call("desc.create", desc_args("materials/inf.mat.desc", k_material));
 	BOOST_REQUIRE_MESSAGE(made.ok, made.error);
 	const std::string before = read_file(res_root / "materials" / "inf.mat.desc");
+	// Boost.JSON reads a number past the range of double as infinity: an agent's text can carry one.
+	BOOST_REQUIRE(std::isinf(json::parse("1e99999").as_double()));
 
 	const auto refused = call("desc.write", write_args("materials/inf.mat.desc", std::string(made.value.at("version").as_string()),
 		R"({"__type":"material_desc","queue":"opaque","uniforms":{"shininess":1e99999}})"));
 	BOOST_TEST(!refused.ok);
-	BOOST_TEST(refused.error.find("/uniforms/shininess") != std::string::npos);
-	BOOST_TEST(refused.error.find("not a finite number") != std::string::npos);
+	BOOST_TEST(refused.error == "the desc does not fit its schemas, nothing was written: "
+		"res://materials/inf.mat.desc/uniforms/shininess: not a finite number: NaN and infinity are never written to a desc");
 	BOOST_TEST(read_file(res_root / "materials" / "inf.mat.desc") == before);
 }
 

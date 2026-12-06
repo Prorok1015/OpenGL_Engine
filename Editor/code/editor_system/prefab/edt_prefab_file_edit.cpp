@@ -10,7 +10,7 @@
 #include <format>
 
 std::vector<std::byte> edt::prefab_file_bytes(editor_services& services, const scn::prefab_desc& prefab, const res::tag& tag,
-	std::string* why)
+	std::string* why, bool* not_finite)
 {
 	desc::desc_system* descs = services.descs();
 	res::resource_system* resources = services.resources();
@@ -20,6 +20,13 @@ std::vector<std::byte> edt::prefab_file_bytes(editor_services& services, const s
 	namespace json = boost::json;
 	json::object body;
 	prefab.serialize(body);
+	// Before the layer: its read-back compares JSON, and a NaN never equals itself, so it would be taken for a layer
+	// the base refuses.
+	if (const std::optional<std::string> pointer = res::first_non_finite(body)) {
+		if (why) *why = res::non_finite_message(tag.view(), *pointer);
+		if (not_finite) *not_finite = true;
+		return {};
+	}
 	if (prefab.get_parent().is_valid()) {
 		if (std::string reason = scn::write_prefab_layer(*descs, *resources, prefab, body); !reason.empty()) {
 			if (why) *why = std::move(reason);
@@ -34,10 +41,6 @@ std::vector<std::byte> edt::prefab_file_bytes(editor_services& services, const s
 	descs->stamp_tree(body);
 	json::value file{ std::move(body) };
 	descs->write_references_over(file, tag);
-	if (const std::optional<std::string> pointer = res::first_non_finite(file)) {
-		if (why) *why = res::non_finite_message(tag.view(), *pointer);
-		return {};
-	}
 	return descs->serialize_to_bytes(file);
 }
 

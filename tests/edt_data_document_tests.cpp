@@ -1,5 +1,4 @@
 #include <boost/test/unit_test.hpp>
-#include <limits>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_builtin_asset_kinds.h"
@@ -30,9 +29,11 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -279,8 +280,8 @@ BOOST_AUTO_TEST_CASE(Save_OfANaN_WritesNothingAndNamesTheField)
 	}));
 	const edt::save_result saved = document.save();
 	BOOST_TEST(!saved.saved);
-	BOOST_TEST(saved.error.find("/speed") != std::string::npos);
-	BOOST_TEST(saved.error.find("not a finite number") != std::string::npos);
+	BOOST_TEST(saved.error == std::format("'{}' /speed: not a finite number (NaN and infinity are never written to a desc)",
+		file.view()));
 	BOOST_TEST(text_of("config.desc") == before);
 	BOOST_TEST(document.is_dirty());
 }
@@ -1722,8 +1723,8 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_AFieldThatIsNotAFiniteNumber_CreatesNoFile)
 	const edt::document_creation made = creator.create("", "test.config", "infinite",
 		json::object{ { "speed", std::numeric_limits<double>::infinity() } });
 	BOOST_TEST(!made.tag.is_valid());
-	BOOST_TEST(made.error.find("/speed") != std::string::npos);
-	BOOST_TEST(made.error.find("not a finite number") != std::string::npos);
+	BOOST_TEST(made.error == std::format("'{}' /speed: not a finite number (NaN and infinity are never written to a desc)",
+		res::tag::make("infinite.desc").view()));
 	BOOST_TEST(!fs::exists(res_root / "infinite.desc"));
 	BOOST_TEST(!fs::exists(lower / "infinite.desc"));
 }

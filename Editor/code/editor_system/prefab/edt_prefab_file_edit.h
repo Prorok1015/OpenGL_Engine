@@ -14,9 +14,10 @@ namespace edt
 	class prefab_document;
 
 	// The bytes `prefab` is written to the file `tag` as (the adapter's form: header, references, only its own layer when it has a
-	// __parent, pretty JSON). Empty when the descriptions are not available.
+	// __parent, pretty JSON). Empty when the descriptions are not available, its layer cannot be written over its base, or a
+	// value is NaN or infinite (`not_finite` set: no other form of the file would take it either, #1650).
 	std::vector<std::byte> prefab_file_bytes(editor_services& services, const scn::prefab_desc& prefab, const res::tag& tag,
-		std::string* why = nullptr);
+		std::string* why = nullptr, bool* not_finite = nullptr);
 
 	// Changes the prefab file `tag` without opening it in the prefab editor: reads the file fresh, lets `change` edit a copy (it returns
 	// the reason it cannot, empty when it did), writes the result and tells the levels that use the prefab. Refuses, writing nothing,

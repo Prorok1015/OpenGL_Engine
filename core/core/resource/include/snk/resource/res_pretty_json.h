@@ -104,7 +104,8 @@ namespace res
 			+ ": not a finite number (NaN and infinity are never written to a desc)";
 	}
 
-	// Throws non_finite_number before writing anything when `jv` holds NaN or +-Inf.
+	// Throws non_finite_number before writing anything when `jv` holds NaN or +-Inf. The whole tree is checked only on the
+	// outer call (`indent` null); a caller passing its own `indent` gets the throw at the value, after what came before it.
 	inline void write_pretty_json(std::ostream& os, json::value const& jv, std::string* indent = nullptr)
 	{
 		std::string indent_;
