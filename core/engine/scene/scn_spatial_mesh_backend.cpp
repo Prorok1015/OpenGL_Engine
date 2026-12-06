@@ -650,7 +650,9 @@ namespace {
 				return std::nullopt;
 			}
 			const entry& mesh = m_entries[found->second];
-			const std::size_t first_index = std::size_t{ hit.triangle } * 3;
+			// test_mesh walks a range in steps of three from its ind_begin and reports first_index / 3: the remainder of ind_begin is
+			// the part that division lost.
+			const std::size_t first_index = std::size_t{ hit.triangle } * 3 + mesh.view.ind_begin % 3;
 			if (!mesh.tree || first_index < mesh.view.ind_begin || first_index + 3 > mesh.view.ind_end) {
 				return std::nullopt;
 			}

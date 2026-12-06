@@ -57,6 +57,15 @@ struct uv_island
 	float u0, v0, u1, v1;
 };
 
+std::string uv_geometry_json(const std::vector<float>& vertices, const std::vector<int>& indices, std::string_view uv_type = "vec2")
+{
+	std::string index_text = "[";
+	for (const int index : indices) index_text += std::to_string(index) + ",";
+	index_text.back() = ']';
+	return R"({"__type":"geometry_desc","layout":{"position":"vec3","uv":")" + std::string(uv_type) + R"("},"indices":)" + index_text
+		+ R"(,"vertices":)" + test_util::bytes_json(vertices) + "}";
+}
+
 std::string uv_quads_json(const std::vector<uv_island>& islands)
 {
 	std::vector<float> vertices;
@@ -68,11 +77,7 @@ std::string uv_quads_json(const std::vector<uv_island>& islands)
 		}
 		for (const int index : { 0, 1, 2, 0, 2, 3 }) indices.push_back(index);
 	}
-	std::string index_text = "[";
-	for (const int index : indices) index_text += std::to_string(index) + ",";
-	index_text.back() = ']';
-	return R"({"__type":"geometry_desc","layout":{"position":"vec3","uv":"vec2"},"indices":)" + index_text + R"(,"vertices":)"
-		+ test_util::bytes_json(vertices) + "}";
+	return uv_geometry_json(vertices, indices);
 }
 
 glm::mat4 at(glm::vec3 position) { return glm::translate(glm::mat4{ 1.f }, position); }
@@ -1653,6 +1658,76 @@ BOOST_AUTO_TEST_CASE(UvAt_OfAHitThatNoLongerFits_IsNothingAndReadsNothingOutside
 
 	entt::registry untouched;
 	BOOST_TEST(!scn::uv_at(untouched, *hit).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OfAViewWhoseIndexRangeStartsOffTheTriangleGrid_IsStillTheUvOfTheHitTriangle)
+{
+	// One padding index in front, then the two triangles of a square: the view starts at index 1, not at a multiple of 3.
+	const std::vector<float> vertices{ -0.5f, -0.5f, 0.f, 0.f, 0.f,  0.5f, -0.5f, 0.f, 1.f, 0.f,  0.5f, 0.5f, 0.f, 1.f, 1.f,  -0.5f, 0.5f, 0.f, 0.f, 1.f };
+	geometry = require_loaded<rnd::geometry_desc>(put("offgrid.geom.desc", uv_geometry_json(vertices, { 3, 0, 1, 2, 0, 2, 3 })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	add_quad(reg, at({ 0.f, 0.f, -3.f }), scn::mesh_view{ 0, 4, 1, 7 });
+	for (const glm::vec2 local : { glm::vec2{ 0.25f, -0.25f }, glm::vec2{ -0.2f, 0.3f } }) {
+		const auto hit = scn::raycast_closest(reg, toward_minus_z({ local.x, local.y, 2.f }));
+		BOOST_REQUIRE(hit);
+		const auto uv = scn::uv_at(reg, *hit);
+		BOOST_REQUIRE(uv);
+		BOOST_TEST(uv->x == local.x + 0.5f, boost::test_tools::tolerance(1e-4f));
+		BOOST_TEST(uv->y == local.y + 0.5f, boost::test_tools::tolerance(1e-4f));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OfATriangleOutsideTheIndexOrVertexArrays_OrOfABrokenHit_IsNothing)
+{
+	// The second triangle names a vertex that does not exist: ray queries skip it, a made-up hit on it must read nothing.
+	const std::vector<float> vertices{ -0.5f, -0.5f, 0.f, 0.f, 0.f,  0.5f, -0.5f, 0.f, 1.f, 0.f,  0.5f, 0.5f, 0.f, 1.f, 1.f,  -0.5f, 0.5f, 0.f, 0.f, 1.f };
+	geometry = require_loaded<rnd::geometry_desc>(put("broken.geom.desc", uv_geometry_json(vertices, { 0, 1, 2, 0, 2, 9 })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const auto entity = add_quad(reg, at({ 0.f, 0.f, -3.f }), scn::mesh_view{ 0, 4, 0, 6 });
+	const auto hit = scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit);
+	BOOST_REQUIRE(scn::uv_at(reg, *hit).has_value());
+
+	scn::ray_hit made_up = *hit;
+	made_up.triangle = 1;
+	BOOST_TEST(!scn::uv_at(reg, made_up).has_value());
+	made_up = *hit;
+	made_up.barycentric = { std::numeric_limits<float>::quiet_NaN(), 0.f };
+	BOOST_TEST(!scn::uv_at(reg, made_up).has_value());
+
+	// The mesh claims more indices than the geometry has: a triangle past the end of the array is not read.
+	reg.replace<scn::mesh_component>(entity, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 100 } });
+	made_up = *hit;
+	made_up.triangle = 5;
+	BOOST_TEST(!scn::uv_at(reg, made_up).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_AfterTheGeometryIsRetaggedToOneWithoutUv_OrWithAUvThatIsNotFloat2_IsNothing)
+{
+	geometry = require_loaded<rnd::geometry_desc>(put("retag_uv.geom.desc", uv_quads_json({ { 0.f, 0.f, 1.f, 1.f } })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const auto entity = add_quad(reg, at({ 0.f, 0.f, -3.f }));
+	const auto hit = scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit);
+	BOOST_REQUIRE(scn::uv_at(reg, *hit).has_value());
+
+	const auto plain = require_loaded<rnd::geometry_desc>(put("retag_plain.geom.desc", test_util::quad_geometry_json()));
+	BOOST_REQUIRE(plain.is_ready());
+	reg.replace<scn::geometry_component>(entity, scn::geometry_component{ .geom_tag = plain.get_tag() });
+	pump();
+	BOOST_REQUIRE(scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f })).has_value());
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
+
+	const std::vector<float> vertices{ -0.5f, -0.5f, 0.f, 0.f, 0.f, 0.f,  0.5f, -0.5f, 0.f, 1.f, 0.f, 0.f,  0.5f, 0.5f, 0.f, 1.f, 1.f, 0.f,  -0.5f, 0.5f, 0.f, 0.f, 1.f, 0.f };
+	const auto wide = require_loaded<rnd::geometry_desc>(put("retag_vec3.geom.desc", uv_geometry_json(vertices, { 0, 1, 2, 0, 2, 3 }, "vec3")));
+	BOOST_REQUIRE(wide.is_ready());
+	reg.replace<scn::geometry_component>(entity, scn::geometry_component{ .geom_tag = wide.get_tag() });
+	pump();
+	BOOST_REQUIRE(scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f })).has_value());
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

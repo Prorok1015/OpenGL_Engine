@@ -317,6 +317,8 @@ namespace scn {
 	// (and no error) when the geometry has no float2 "uv", when the hit has no triangle (a query with `ray_filter::triangles` off
 	// answers by the mesh's box), or when the hit no longer fits the world: the entity is gone, or its mesh or geometry changed so
 	// the triangle is outside its range. Ask about a hit in the frame it was made in: the answer is for the geometry as it is now.
+	// Barycentric coordinates outside the triangle extrapolate along its plane, on purpose (the UI capture of a pointer that left
+	// its mesh, UI_SURFACES 5.3, relies on it): nothing clamps them here.
 	SNK_API std::optional<glm::vec2> uv_at(entt::registry& world, const ray_hit& hit);
 	SNK_API shapecast_result shapecast(entt::registry& world, const shape& volume, const glm::vec3& direction, const ray_filter& filter = {});
 	// The view-projection of the part of an image inside a pixel rectangle: what `overlap_frustum` takes for a box on the screen.
