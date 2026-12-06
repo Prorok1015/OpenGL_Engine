@@ -105,6 +105,11 @@ namespace
 					std::format("unknown pass primitive '{}'", prim)));
 				continue;
 			}
+			// Layer masks come with step 4 (EPIC-85 section 3.3): until then any other value would be ignored, so it is refused.
+			if (pass.filter && pass.filter->layers && *pass.filter->layers != "all") {
+				problems.push_back(make_problem(scope, "pipeline/unsupported_layers", pass_ptr + "/filter/layers",
+					std::format("pass '{}': 'layers' is \"all\" until layer masks come (EPIC-85 step 4), not \"{}\"", name, *pass.filter->layers)));
+			}
 			if (!cpass.enabled) {
 				continue;
 			}
