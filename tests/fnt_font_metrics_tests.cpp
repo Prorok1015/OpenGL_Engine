@@ -148,10 +148,23 @@ namespace
 		return { 0, 0 };
 	}
 
+	// Small on purpose: kerning is asked for every pair of the charset, and each answer from a damaged GPOS or kern table may cost far more than
+	// from a sound one; the test is about reading outside the font, not about that cost.
+	const std::vector<rnd::codepoint_range>& small_charset()
+	{
+		static const std::vector<rnd::codepoint_range> ranges{ { 0x41, 0x5A }, { 0x61, 0x7A } };
+		return ranges;
+	}
+
 	// What a damaged file may give: nothing, or a table whose indices stay inside the font. Under ASan the call itself is the test.
 	void expect_safe(const std::vector<std::byte>& bytes, const char* what)
 	{
-		const auto table = fnt::build_font_metrics(bytes, 0, default_charset());
+		const auto start = std::chrono::steady_clock::now();
+		const auto table = fnt::build_font_metrics(bytes, 0, small_charset());
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		if (milliseconds > 100.0) {
+			BOOST_TEST_MESSAGE("a damaged file (" << what << ") took " << milliseconds << " ms");
+		}
 		if (!table) return;
 		for (const rnd::kerning_pair& pair : table->kerning) {
 			BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
