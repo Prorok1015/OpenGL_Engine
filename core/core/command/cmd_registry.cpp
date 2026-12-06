@@ -139,8 +139,10 @@ namespace
 	cmd::result told_refusal(const cmd::command_desc& command, const cmd::describe_refused& refusal)
 	{
 		if (refusal.code().empty() || refusal.code() == cmd::codes::ok || refusal.code() == cmd::codes::confirmation_required) {
+			egLOG_WARN("command", "the description of a call of '{}' was refused with the code '{}', which is no refusal: the call is denied", command.id, refusal.code());
 			return cmd::result::failure(cmd::codes::denied, std::format("'{}' was refused: what it would do could not be told", command.id));
 		}
+		egLOG_DEBUG("command", "the description of a call of '{}' refused it: {} ({})", command.id, refusal.code(), refusal.text());
 		return cmd::result::failure(refusal.code(), refusal.text());
 	}
 }
@@ -276,6 +278,10 @@ std::optional<cmd::result> cmd::command_registry::apply_policy(const command_des
 		// Invalid arguments are left to the schema check that follows.
 		if (command.describe_before_allowed_invoke && command.risk != danger::none && command.describe && !confirmed
 			&& !json_schema::validate(command.args_schema, request.args)) {
+			// What describe reads has passed the agent's argument check, as what invoke reads will: a describe that quotes its arguments is no oracle.
+			if (m_agent_argument_check) {
+				if (std::optional<result> refused = m_agent_argument_check(command, request)) return refused;
+			}
 			try {
 				static_cast<void>(command.describe(without_confirmation(request)));
 			} catch (const describe_refused& refusal) {
@@ -321,6 +327,10 @@ std::optional<cmd::result> cmd::command_registry::apply_policy(const command_des
 	// A call that cannot run is not worth a person's attention: it fails here, with nobody asked.
 	if (auto problem = json_schema::validate(command.args_schema, request.args)) {
 		return result::failure(codes::invalid_args, std::format("invalid arguments for '{}': {}", command.id, *problem));
+	}
+	// Before any describe, as in the allowed branch.
+	if (m_agent_argument_check) {
+		if (std::optional<result> refused = m_agent_argument_check(command, request)) return refused;
 	}
 	// The same question asked again is the question already waiting, not a second one.
 	const auto same = std::find_if(m_tickets.begin(), m_tickets.end(), [&](const confirmation_ticket& t) {

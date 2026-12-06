@@ -543,6 +543,27 @@ BOOST_AUTO_TEST_CASE(DescribeRefused_TheCallerGetsTheCodeAndTheText_WhetherAsked
 	}
 }
 
+// #1592: what describe reads has passed the agent's argument check, asked or allowed: a describe that quotes its arguments is no oracle.
+BOOST_AUTO_TEST_CASE(Describe_IsNotCalled_ForArgumentsTheAgentArgumentCheckRefuses)
+{
+	for (const bool ask : { true, false }) {
+		cmd::command_registry commands;
+		describe_seen seen;
+		auto reg = commands.add(described_echo(seen, cmd::danger::confirm, true));
+		commands.set_agent_argument_check([](const cmd::command_desc&, const cmd::call& request) -> std::optional<cmd::result> {
+			if (request.args.as_object().at("text").as_string() == "bad") return cmd::result::failure(cmd::codes::denied, "refused by the check");
+			return std::nullopt;
+		});
+		auto gate = std::make_shared<fixed_gate>();
+		gate->mode = ask ? cmd::policy_mode::ask : cmd::policy_mode::allow;
+		commands.set_policy_gate(gate);
+		const cmd::result refused = commands.invoke("test.echo", json_of(R"({"text":"bad"})"), cmd::origin::agent("s1"));
+		BOOST_TEST(refused.error == "refused by the check", ask);
+		BOOST_TEST(seen.described == 0, ask);
+		BOOST_TEST(seen.runs == 0, ask);
+	}
+}
+
 // Any other exception of describe stays the generic denied, without its text; a code that would pass for success or for a
 // question is not told either.
 BOOST_AUTO_TEST_CASE(DescribeThrows_AnythingElse_IsTheGenericDenied_WithoutTheText)
@@ -562,10 +583,12 @@ BOOST_AUTO_TEST_CASE(DescribeThrows_AnythingElse_IsTheGenericDenied_WithoutTheTe
 	for (const char* code : { cmd::codes::ok, cmd::codes::confirmation_required, "" }) {
 		describe_seen other;
 		cmd::command_desc desc = described_echo(other, cmd::danger::confirm, true);
-		desc.describe = [code](const cmd::call&) -> std::optional<std::string> { throw cmd::describe_refused(code, "text"); };
+		desc.describe = [code](const cmd::call&) -> std::optional<std::string> { throw cmd::describe_refused(code, "leaky-text"); };
 		auto added = commands.add(std::move(desc));
 		const cmd::result told = commands.invoke("test.echo", json_of(R"({"text":"a"})"), cmd::origin::agent("s1"));
+		BOOST_TEST(!told.ok, code);
 		BOOST_TEST(told.code == cmd::codes::denied, code);
+		BOOST_TEST(told.error.find("leaky-text") == std::string::npos, code);
 		BOOST_TEST(other.runs == 0, code);
 	}
 }

@@ -446,7 +446,28 @@ BOOST_AUTO_TEST_CASE(TheRefusalOfDescribe_CarriesTheCodeOfTheReason)
 		[](const cmd::describe_refused& refusal) { return refusal.code() == cmd::codes::invalid_args && !refusal.text().empty(); });
 	name_problem = "taken";
 	BOOST_CHECK_EXCEPTION(as_new->describe(agent_call(new_args(link))), cmd::describe_refused,
-		[](const cmd::describe_refused& refusal) { return refusal.code() == cmd::codes::invalid_args; });
+		[](const cmd::describe_refused& refusal) { return refusal.code() == cmd::codes::invalid_args && refusal.text() == "taken"; });
+}
+
+// What the refusal says goes through the same redaction as any other answer to an agent (#935): a path in it is hidden.
+BOOST_AUTO_TEST_CASE(TheRefusalOfDescribe_IsRedactedForTheAgent)
+{
+	cmd::log_read_filter filter;
+	filter.visible = [](std::string_view, const cmd::origin&) { return true; };
+	filter.redact = [](std::string_view text, const cmd::origin& from) {
+		return from.kind == cmd::origin_kind::ui ? std::string(text) : std::string("<path>");
+	};
+	cmd::command_registry filtered;
+	std::vector<edt::registration> kept;
+	edt::nested_edit_ports ports{ .documents = documents, .log_filter = &filter };
+	ports.save_as_new_blocker = [](edt::document_id) { return std::optional<std::string>{}; };
+	ports.save_as_new = [](edt::document_id, const std::string&, const std::string&, res::tag&) -> edt::save_outcome { return { {}, true, true }; };
+	ports.new_name_problem = [](const std::string&, const std::string&) { return std::string("C:\\Users\\me\\secret.desc is taken"); };
+	ports.new_file_of = [](const std::string& folder, const std::string& name) { return folder + "/" + name + ".mat.desc"; };
+	edt::register_nested_edit_commands(filtered, std::move(ports), kept);
+	const edt::document_id link = dirty_link();
+	BOOST_CHECK_EXCEPTION(filtered.find("editor.save_as_new")->describe(agent_call(new_args(link))), cmd::describe_refused,
+		[](const cmd::describe_refused& refusal) { return refusal.code() == cmd::codes::invalid_args && refusal.text() == "<path>"; });
 }
 
 BOOST_AUTO_TEST_CASE(SaveAsNew_OfALinkWithoutAFile_IsAskedAboutAndMade)
