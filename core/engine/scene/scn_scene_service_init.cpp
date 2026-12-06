@@ -14,6 +14,7 @@
 #include <snk/scene/scn_setting_changed.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_transform_system.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 
 
 #include <snk/scene/level/scn_render_data_extractor.h>
@@ -49,6 +50,7 @@ void scn::scene_init(ds::app_data_storage &store) {
   init_animation_system(sfactory);
   init_timeline_system(sfactory);
   init_transform_system(sfactory);
+  init_ui_layout_system(sfactory);
   init_mouse_controller_system(sfactory);
   store.construct<scn::hot_reload_manager>(store.require<scn::ecs_assembler>(),
                                            resource);

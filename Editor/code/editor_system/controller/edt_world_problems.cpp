@@ -3,6 +3,7 @@
 #include <snk/ecs/ecs_system_plan.hpp>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <algorithm>
 #include <format>
 #include <string>
@@ -102,6 +103,20 @@ std::vector<edt::world_problem_publisher::world_problem> edt::world_problem_publ
 			embedded.message);
 		out.push_back({ std::move(item), embedded.source_world });
 	}
+	// What the UI layout of a world could not do as written (#1635).
+	level->for_each([&](const scn::world_context& context) {
+		const auto* layout = context.state().ctx().find<scn::ui_layout_problems>();
+		if (!layout) return;
+		const std::string world(context.get_name());
+		for (const std::string& row : layout->rows) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.file = file;
+			item.code = "ui_layout";
+			item.message = std::format("world '{}': {}", world, row);
+			out.push_back({ std::move(item), world });
+		}
+	});
 	return out;
 }
 

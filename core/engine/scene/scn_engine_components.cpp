@@ -6,6 +6,7 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_embedded_world.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
 // to its registration, from outside the component: no member, base or virtual function is added to it. The render and
@@ -31,6 +32,9 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(screen_anchor_component, (), (target, offset))
 	BOOST_DESCRIBE_STRUCT(spatial_layers, (), (mask))
 	BOOST_DESCRIBE_STRUCT(embedded_world, (), (content, name, systems, input_layer, time))
+	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
+	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
+	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard))
 }
 
 namespace desc
@@ -72,11 +76,15 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<screen_anchor_component>(catalog, "scn.screen_anchor");
 	add_engine_component<spatial_layers>(catalog, "scn.spatial_layers");
 	add_engine_component<embedded_world>(catalog, "scn.embedded_world");
+	add_engine_component<ui_root>(catalog, "scn.ui_root");
+	add_engine_component<ui_anchor>(catalog, "scn.ui_anchor");
+	add_engine_component<ui_capture>(catalog, "scn.ui_capture");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
 	add_engine_derived<screen_anchor_result>(catalog, "scn.screen_anchor_result");
 	add_engine_derived<bone_matrices_component>(catalog, "scn.bone_matrices");
+	add_engine_derived<ui_rect>(catalog, "scn.ui_rect");
 
 	detail::register_render_components(catalog);
 	detail::register_animation_components(catalog);
