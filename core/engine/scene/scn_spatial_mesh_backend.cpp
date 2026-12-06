@@ -84,6 +84,16 @@ namespace {
 		return nullptr;
 	}
 
+	const rnd::driver::BufferElement* uv_element(const rnd::driver::BufferLayout& layout)
+	{
+		for (const auto& element : layout) {
+			if (element.Name == "uv" && element.Type == rnd::driver::SHADER_DATA_TYPE::VEC2_F) {
+				return &element;
+			}
+		}
+		return nullptr;
+	}
+
 	bool read_position(const triangle_tree& tree, std::uint32_t index, glm::vec3& out)
 	{
 		const rnd::geometry_desc& geometry = *tree.geometry;
@@ -94,6 +104,31 @@ namespace {
 		}
 		std::memcpy(&out, geometry.vertices.data() + at, sizeof(glm::vec3));
 		return true;
+	}
+
+	// The "uv" of the triangle whose first index is `first_index`, mixed by its barycentric coordinates; nothing when the geometry has
+	// no float2 "uv" or the triangle or one of its corners is not inside the geometry.
+	std::optional<glm::vec2> interpolate_uv(const triangle_tree& tree, std::size_t first_index, const glm::vec2& barycentric)
+	{
+		const rnd::geometry_desc& geometry = *tree.geometry;
+		const auto* element = uv_element(geometry.layout);
+		if (element == nullptr || tree.stride == 0 || element->Offset + sizeof(glm::vec2) > tree.stride
+			|| first_index + 3 > geometry.indices.size()) {
+			return std::nullopt;
+		}
+		glm::vec2 corner[3];
+		for (std::size_t k = 0; k < 3; ++k) {
+			const std::size_t at = (tree.vx_begin + geometry.indices[first_index + k]) * tree.stride + element->Offset;
+			if (at + sizeof(glm::vec2) > geometry.vertices.size()) {
+				return std::nullopt;
+			}
+			std::memcpy(&corner[k], geometry.vertices.data() + at, sizeof(glm::vec2));
+		}
+		const glm::vec2 uv = (1.f - barycentric.x - barycentric.y) * corner[0] + barycentric.x * corner[1] + barycentric.y * corner[2];
+		if (!std::isfinite(uv.x + uv.y)) {
+			return std::nullopt;
+		}
+		return uv;
 	}
 
 	// Null when the geometry has no float3 "position" or no usable range.
@@ -602,6 +637,26 @@ namespace {
 				return hit.distance;
 			});
 			return best;
+		}
+
+		std::optional<glm::vec2> uv_at(entt::registry& world, const scn::ray_hit& hit) override
+		{
+			if (hit.triangle == ~0u || !world.valid(hit.entity)) {
+				return std::nullopt;
+			}
+			ensure_current(world);
+			const auto found = m_index_of.find(hit.entity);
+			if (found == m_index_of.end()) {
+				return std::nullopt;
+			}
+			const entry& mesh = m_entries[found->second];
+			// test_mesh walks a range in steps of three from its ind_begin and reports first_index / 3: the remainder of ind_begin is
+			// the part that division lost.
+			const std::size_t first_index = std::size_t{ hit.triangle } * 3 + mesh.view.ind_begin % 3;
+			if (!mesh.tree || first_index < mesh.view.ind_begin || first_index + 3 > mesh.view.ind_end) {
+				return std::nullopt;
+			}
+			return interpolate_uv(*mesh.tree, first_index, hit.barycentric);
 		}
 
 		bool raycast_any(entt::registry& world, const scn::ray& line, const scn::ray_filter& filter) override
