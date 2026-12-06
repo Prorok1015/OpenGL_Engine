@@ -4,6 +4,7 @@
 #include <snk/render/text/rnd_text_shaper.h>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory_resource>
 #include <set>
@@ -57,7 +58,7 @@ public:
 	rnd::shape_status shape(std::string_view utf8, const rnd::shape_params&,
 		std::pmr::vector<rnd::shaped_glyph>& out) const override
 	{
-		if (!ready) {
+		if (!ready || pending.contains(std::string{ utf8 })) {
 			return rnd::shape_status::not_ready;
 		}
 		std::u32string call;
@@ -111,6 +112,8 @@ public:
 	}
 
 	bool ready = true;
+	// Strings this shaper is not ready for: a fallback font of the hyphen or the ellipsis still loading.
+	std::set<std::string> pending;
 	bool split_marks = false;
 	std::set<char32_t> fallback;
 	std::set<char32_t> missing;
@@ -468,6 +471,165 @@ BOOST_AUTO_TEST_CASE(BreakAtAnUnsafeGlyph_ShapesBothPartsAgain)
 		alone = alone || call == U"A";
 	}
 	BOOST_TEST(alone);
+}
+
+BOOST_AUTO_TEST_CASE(SizeNotPositive_OrNotFinite_IsAnEmptyRun)
+{
+	for (const float size : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(),
+			 std::numeric_limits<float>::infinity() }) {
+		auto with = params("abc");
+		with.size = size;
+		const rnd::glyph_run run = lay_out(with);
+		BOOST_TEST(static_cast<int>(run.status) == static_cast<int>(rnd::layout_status::ok));
+		BOOST_TEST(run.lines == 0u);
+		BOOST_TEST(run.quads.empty());
+	}
+}
+
+BOOST_AUTO_TEST_CASE(BoxNotPositive_OrNotFinite_IsNoLimit)
+{
+	constexpr float infinite = std::numeric_limits<float>::infinity();
+	constexpr float not_a_number = std::numeric_limits<float>::quiet_NaN();
+	for (const float width : { -5.0f, infinite, not_a_number }) {
+		const rnd::glyph_run run = lay_out(params("aaa bbb ccc", width));
+		BOOST_TEST(run.lines == 1u);
+		BOOST_TEST(!run.truncated);
+	}
+	for (const float height : { 1e30f, infinite, not_a_number }) {
+		auto with = params("a\nb\nc");
+		with.box.y = height;
+		with.overflow = rnd::text_overflow::ellipsis;
+		with.align_v = rnd::text_align_v::middle;
+		const rnd::glyph_run run = lay_out(with);
+		BOOST_TEST(run.lines == 3u);
+		BOOST_TEST(!run.truncated);
+		for (const rnd::glyph_quad& quad : run.quads) {
+			BOOST_TEST(std::isfinite(quad.position.y));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TrailingNewline_IsAnEmptyLine_DroppingItTruncatesNothing)
+{
+	BOOST_TEST(lay_out(params("a\n")).lines == 2u);
+	auto with = params("a\n");
+	with.max_lines = 1;
+	with.overflow = rnd::text_overflow::ellipsis;
+	const rnd::glyph_run run = lay_out(with);
+	BOOST_TEST(run.lines == 1u);
+	BOOST_TEST(!run.truncated);
+	BOOST_TEST((line_text(run, 0) == U"a"));
+}
+
+BOOST_AUTO_TEST_CASE(EllipsisCluster_IsTheFirstCharacterItStandsFor)
+{
+	auto lines = params("a\n\nb");
+	lines.max_lines = 2;
+	lines.overflow = rnd::text_overflow::ellipsis;
+	const rnd::glyph_run dropped = lay_out(lines);
+	BOOST_TEST(dropped.lines == 2u);
+	BOOST_TEST(dropped.truncated);
+	BOOST_TEST((line_text(dropped, 1) == U"\u2026"));
+	BOOST_REQUIRE(dropped.quads.size() == 2u);
+	BOOST_TEST(dropped.quads[1].cluster == 3u);	// 'b'
+
+	auto width = params("abcd efgh", 2.0f);
+	width.wrap = rnd::text_wrap::none;
+	width.overflow = rnd::text_overflow::ellipsis;
+	const rnd::glyph_run cut = lay_out(width);
+	BOOST_REQUIRE(cut.quads.size() == 4u);
+	BOOST_TEST(cut.quads[3].cluster == 3u);	// 'd', the first character cut
+}
+
+BOOST_AUTO_TEST_CASE(ReshapedLine_WiderThanTheBox_BreaksEarlier_TheRestKeepsItsKerning)
+{
+	shaper.kerning[{ U'A', U'V' }] = -0.1f;
+	auto with = params("XAV", 0.95f);
+	with.wrap = rnd::text_wrap::character;
+	const rnd::glyph_run run = lay_out(with);
+	BOOST_TEST(run.lines == 2u);
+	BOOST_TEST((line_text(run, 0) == U"X"));
+	BOOST_TEST((line_text(run, 1) == U"AV"));
+	BOOST_TEST(run.bounds.x <= 0.95f + 1e-4f);
+}
+
+BOOST_AUTO_TEST_CASE(HyphenOrEllipsisNotReady_TheRunIsNotReady)
+{
+	shaper.pending.insert("-");
+	const rnd::glyph_run hyphen = lay_out(params("abc\xC2\xAD" "def", 2.2f));
+	BOOST_TEST(static_cast<int>(hyphen.status) == static_cast<int>(rnd::layout_status::not_ready));
+	shaper.pending = { "\xE2\x80\xA6" };
+	auto with = params("abcdefgh", 1.6f);
+	with.wrap = rnd::text_wrap::none;
+	with.overflow = rnd::text_overflow::ellipsis;
+	const rnd::glyph_run ellipsis = lay_out(with);
+	BOOST_TEST(static_cast<int>(ellipsis.status) == static_cast<int>(rnd::layout_status::not_ready));
+}
+
+BOOST_AUTO_TEST_CASE(InvalidUtf8_MaximalSubparts)
+{
+	BOOST_TEST((line_text(lay_out(params("a\xE2\x82")), 0) == U"a\uFFFD"));			// cut off at the end
+	BOOST_TEST((line_text(lay_out(params("\xED\xA0\x80")), 0) == U"\uFFFD\uFFFD\uFFFD"));	// a surrogate
+	BOOST_TEST((line_text(lay_out(params("\xF4\x90\x80\x80")), 0) == U"\uFFFD\uFFFD\uFFFD\uFFFD"));	// > U+10FFFF
+	BOOST_TEST((line_text(lay_out(params("\xE0\x80\x80")), 0) == U"\uFFFD\uFFFD\uFFFD"));	// overlong
+	const rnd::glyph_run emoji = lay_out(params("a\xF0\x9F\x98\x80" "b"));
+	BOOST_TEST((line_text(emoji, 0) == U"a\U0001F600b"));
+	BOOST_REQUIRE(emoji.quads.size() == 3u);
+	BOOST_TEST(emoji.quads[1].cluster == 1u);
+	BOOST_TEST(emoji.quads[2].cluster == 5u);
+}
+
+BOOST_AUTO_TEST_CASE(LineSpacing_ScalesTheStepBetweenLines)
+{
+	auto with = params("a\nb");
+	with.line_spacing = 1.5f;
+	const rnd::glyph_run run = lay_out(with);
+	BOOST_REQUIRE(run.quads.size() == 2u);
+	BOOST_TEST(same(run.quads[1].position.y - run.quads[0].position.y, 1.5f * (k_ascent + k_descent)));
+	BOOST_TEST(same(run.bounds.y, 1.5f * (k_ascent + k_descent) + k_ascent + k_descent));
+}
+
+BOOST_AUTO_TEST_CASE(Tab_IsABreakLikeASpace_AndHangs)
+{
+	const rnd::glyph_run run = lay_out(params("aa\tbb", 1.6f));
+	BOOST_TEST(run.lines == 2u);
+	BOOST_TEST((line_text(run, 0) == U"aa"));
+	BOOST_TEST((line_text(run, 1) == U"bb"));
+	BOOST_REQUIRE(run.quads.size() == 4u);
+	BOOST_TEST(same(run.quads[2].position.x, 0.0f));
+	BOOST_TEST(same(run.bounds.x, 1.0f));
+}
+
+BOOST_AUTO_TEST_CASE(Ellipsis_OnALineEndingInASoftHyphenBreak_ReplacesTheHyphen)
+{
+	auto with = params("abc\xC2\xAD" "def ghi", 2.2f);
+	with.max_lines = 1;
+	with.overflow = rnd::text_overflow::ellipsis;
+	const rnd::glyph_run run = lay_out(with);
+	BOOST_TEST(run.lines == 1u);
+	BOOST_TEST((line_text(run, 0) == U"abc\u2026"));
+	BOOST_REQUIRE(run.quads.size() == 4u);
+	BOOST_TEST(run.quads[3].cluster == 5u);	// 'd'
+}
+
+BOOST_AUTO_TEST_CASE(SoftHyphen_InCharacterWrap_DrawsNoHyphen)
+{
+	auto with = params("abc\xC2\xAD" "def", 2.2f);
+	with.wrap = rnd::text_wrap::character;
+	const rnd::glyph_run run = lay_out(with);
+	BOOST_TEST(run.lines == 2u);
+	BOOST_TEST((line_text(run, 0) == U"abcd"));
+	BOOST_TEST((line_text(run, 1) == U"ef"));
+}
+
+BOOST_AUTO_TEST_CASE(AWideLine_StickOutOfTheBoxByItsAlignment)
+{
+	auto with = params("abcd", 1.0f);
+	with.wrap = rnd::text_wrap::none;
+	with.align_h = rnd::text_align_h::center;
+	BOOST_TEST(same(lay_out(with).quads[0].position.x, -0.5f));
+	with.align_h = rnd::text_align_h::right;
+	BOOST_TEST(same(lay_out(with).quads[0].position.x, -1.0f));
 }
 
 BOOST_AUTO_TEST_CASE(EmptyText_NoLines)

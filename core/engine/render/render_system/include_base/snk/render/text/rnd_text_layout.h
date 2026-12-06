@@ -38,15 +38,18 @@ namespace rnd
 	{
 		std::string_view text;
 		std::span<const res::tag> font_chain;
-		// Height of an em in the units of the entity's space.
+		// Height of an em in the units of the entity's space. Not > 0 or not finite (it comes from data): an empty run,
+		// status ok.
 		float size = 1.0f;
-		// 0 width: no wrapping and no width limit; 0 height: no height limit.
+		// A width that is not > 0 or not finite: no wrapping and no width limit; the same for the height.
 		glm::vec2 box{ 0.0f };
 		text_wrap wrap = text_wrap::word;
 		text_overflow overflow = text_overflow::visible;
 		// 0: no limit.
 		std::uint32_t max_lines = 0;
 		float line_spacing = 1.0f;
+		// A line wider than the box sticks out of it: on the right when left-aligned, equally on both sides when
+		// centered, on the left when right-aligned.
 		text_align_h align_h = text_align_h::left;
 		text_align_v align_v = text_align_v::top;
 	};
@@ -82,12 +85,14 @@ namespace rnd
 		bool truncated = false;
 	};
 
-	// Lays out text from the shaper's output (EPIC-68 section 4.4): UTF-8 with one U+FFFD per invalid sequence,
+	// Lays out text from the shaper's output (EPIC-68 section 4.4): UTF-8 with one U+FFFD per maximal invalid subpart
+	// (the Unicode recommendation: a cut-off sequence is one, every byte that cannot start or continue one is one),
 	// control characters other than \n and \t dropped, \t to the next multiple of four spaces, wrapping by word or
-	// character, no breaks at U+00A0, U+202F, U+2011, a soft hyphen U+00AD that shows only where the line breaks, an
-	// ellipsis, a line limit, alignment. Pure: no GL, no ECS, no font file, no atlas, so a glyph missing from the
-	// atlas moves nothing. Temporary buffers come from `scratch` (the frame allocator in a frame); the result owns its
-	// memory.
+	// character, no breaks at U+00A0, U+202F, U+2011, a soft hyphen U+00AD that shows a hyphen only where a word wrap
+	// breaks there (character wrapping cuts anywhere and draws none), an ellipsis, a line limit, alignment. A text
+	// ending in \n has an empty last line; lines dropped by the limit that draw nothing do not truncate the text.
+	// Pure: no GL, no ECS, no font file, no atlas, so a glyph missing from the atlas moves nothing. Temporary buffers
+	// come from `scratch` (the frame allocator in a frame); the result owns its memory.
 	SNK_API glyph_run layout_text(const text_layout_params& params, const text_shaper_interface& shaper,
 		std::pmr::memory_resource* scratch);
 }

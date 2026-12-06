@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory_resource>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +19,8 @@ namespace
 	constexpr std::size_t k_none = std::numeric_limits<std::size_t>::max();
 	constexpr float k_epsilon = 1e-4f;
 	constexpr float k_tab_spaces = 4.0f;
+	// Shaping again can move the break to another unsafe glyph and back; past this the line is placed as it is.
+	constexpr int k_reshapes_per_line = 4;
 
 	struct decoded
 	{
@@ -184,6 +187,10 @@ namespace
 		rnd::glyph_run run()
 		{
 			rnd::glyph_run result;
+			const float size = m_params.size;
+			if (!(size > 0.0f) || !std::isfinite(size)) {
+				return result;
+			}
 			clean();
 			if (m_cps.empty()) {
 				return result;
@@ -191,9 +198,19 @@ namespace
 			if (m_shaper.line_metrics(m_shape, m_metrics) != rnd::shape_status::ok) {
 				return not_ready();
 			}
-			m_max_width = m_params.box.x > 0.0f && m_params.size > 0.0f ? m_params.box.x / m_params.size : 0.0f;
+			if (std::ranges::any_of(m_soft_before, [](std::uint32_t soft) { return soft != k_no_soft_hyphen; })
+				&& !ensure_hyphen()) {
+				return not_ready();
+			}
+			const auto limit = [size](float extent) {
+				return std::isfinite(extent) && extent > 0.0f ? extent / size : 0.0f;
+			};
+			m_max_width = limit(m_params.box.x);
+			m_max_height = limit(m_params.box.y);
 			m_wrapping = m_params.wrap != rnd::text_wrap::none && m_max_width > 0.0f;
 
+			const auto newlines = static_cast<std::size_t>(std::ranges::count(m_cps, U'\n'));
+			m_lines.reserve(newlines + 1 + (m_wrapping ? m_cps.size() / 8 : 0));
 			std::size_t paragraph_start = 0;
 			for (std::size_t c = 0; c <= m_cps.size(); ++c) {
 				if (c == m_cps.size() || m_cps[c] == U'\n') {
@@ -379,6 +396,8 @@ namespace
 			std::pmr::vector<opportunity> opportunities(m_scratch);
 			opportunities.reserve(16);
 			std::size_t start = 0;
+			bool reshaped = false;
+			int reshapes = 0;
 			while (start < items.size()) {
 				opportunities.clear();
 				float x = 0.0f;
@@ -409,17 +428,26 @@ namespace
 					trailing = hangs(glyph) ? trailing + width : 0.0f;
 					x += width;
 				}
-				if (end < items.size() && items[end].unsafe) {
-					const std::optional<std::size_t> reshaped = reshape_at(items, end, first, last);
-					if (!reshaped) {
+				if (end < items.size() && items[end].unsafe && reshapes < k_reshapes_per_line) {
+					++reshapes;
+					if (!reshape_at(items, start, end, last)) {
 						return false;
 					}
-					end = *reshaped;
+					// The line shaped on its own can be wider (kerning with the next glyph is gone): lay it out again.
+					reshaped = true;
+					continue;
 				}
 				if (hyphen_source && !ensure_hyphen()) {
 					return false;
 				}
 				place(items, start, end, hyphen_source);
+				// After a reshape the line may have broken earlier, inside the part shaped with it: the next line's
+				// glyphs are shaped again on their own.
+				if (reshaped && end < items.size() && !reshape_rest(items, end, last)) {
+					return false;
+				}
+				reshaped = false;
+				reshapes = 0;
 				start = end;
 			}
 			return true;
@@ -457,20 +485,20 @@ namespace
 			return k_none;
 		}
 
-		// A break before a glyph that is unsafe to break at: both sides of its run (between tabs) are shaped again on
-		// their own. Returns the index of the first glyph after the break.
-		std::optional<std::size_t> reshape_at(std::pmr::vector<item>& items, std::size_t at,
-			std::uint32_t paragraph_first, std::uint32_t paragraph_last)
+		// A break before a glyph that is unsafe to break at: the line's part of its run (between tabs) and the rest
+		// of the run are shaped again on their own; the glyph after the break is then safe. Lines before `start` are
+		// placed already, so their glyphs keep their indices.
+		bool reshape_at(std::pmr::vector<item>& items, std::size_t start, std::size_t at, std::uint32_t paragraph_last)
 		{
 			std::size_t run_first = at;
-			while (run_first > 0 && !items[run_first - 1].tab) {
+			while (run_first > start && !items[run_first - 1].tab) {
 				--run_first;
 			}
 			std::size_t run_last = at;
 			while (run_last < items.size() && !items[run_last].tab) {
 				++run_last;
 			}
-			const std::uint32_t first_cp = run_first == 0 ? paragraph_first : items[run_first - 1].cp + 1;
+			const std::uint32_t first_cp = run_first == start ? items[start].cp : items[run_first - 1].cp + 1;
 			const std::uint32_t last_cp = run_last == items.size() ? paragraph_last : items[run_last].cp;
 			const std::uint32_t break_cp = items[at].cp;
 
@@ -478,18 +506,42 @@ namespace
 			reshaped.reserve(items.size() + 4);
 			reshaped.insert(reshaped.end(), items.begin(), items.begin() + static_cast<std::ptrdiff_t>(run_first));
 			if (!shape_range(first_cp, break_cp, reshaped)) {
-				return std::nullopt;
+				return false;
 			}
 			const std::size_t after_break = reshaped.size();
 			if (!shape_range(break_cp, last_cp, reshaped)) {
-				return std::nullopt;
+				return false;
 			}
 			if (after_break < reshaped.size()) {
 				reshaped[after_break].unsafe = false;
 			}
 			reshaped.insert(reshaped.end(), items.begin() + static_cast<std::ptrdiff_t>(run_last), items.end());
 			items = std::move(reshaped);
-			return after_break;
+			return true;
+		}
+
+		bool reshape_rest(std::pmr::vector<item>& items, std::size_t from, std::uint32_t paragraph_last)
+		{
+			if (items[from].tab) {
+				return true;
+			}
+			std::size_t run_last = from;
+			while (run_last < items.size() && !items[run_last].tab) {
+				++run_last;
+			}
+			const std::uint32_t last_cp = run_last == items.size() ? paragraph_last : items[run_last].cp;
+			std::pmr::vector<item> rest(m_scratch);
+			rest.reserve(items.size() - from + 4);
+			if (!shape_range(items[from].cp, last_cp, rest)) {
+				return false;
+			}
+			if (!rest.empty()) {
+				rest.front().unsafe = false;
+			}
+			rest.insert(rest.end(), items.begin() + static_cast<std::ptrdiff_t>(run_last), items.end());
+			items.erase(items.begin() + static_cast<std::ptrdiff_t>(from), items.end());
+			items.insert(items.end(), rest.begin(), rest.end());
+			return true;
 		}
 
 		void place(const std::pmr::vector<item>& items, std::size_t start, std::size_t end,
@@ -545,40 +597,59 @@ namespace
 		std::size_t lines_that_fit() const
 		{
 			std::size_t limit = m_params.max_lines;
-			if (m_params.box.y > 0.0f && m_params.size > 0.0f) {
-				const float height = m_params.box.y / m_params.size;
+			if (m_max_height > 0.0f) {
 				const float first = m_metrics.ascent + m_metrics.descent;
 				const float step = line_height();
 				std::size_t fit = 1;
-				if (step > 0.0f && height > first) {
-					fit += static_cast<std::size_t>(std::floor((height - first) / step + k_epsilon));
+				if (step > 0.0f && m_max_height > first) {
+					// Clamped before the cast: a huge box would not fit in a size_t.
+					const float more = std::floor((m_max_height - first) / step + k_epsilon);
+					fit += static_cast<std::size_t>(std::min(more, static_cast<float>(m_lines.size()) + 1.0f));
 				}
 				limit = limit == 0 ? fit : std::min(limit, fit);
 			}
 			return limit;
 		}
 
+		static std::optional<std::uint32_t> first_drawn(std::span<const line> lines)
+		{
+			for (const line& each : lines) {
+				for (const placed& glyph : each.glyphs) {
+					if (!glyph.blank) {
+						return glyph.source;
+					}
+				}
+			}
+			return std::nullopt;
+		}
+
 		bool limit_lines(bool& truncated)
 		{
 			const std::size_t limit = lines_that_fit();
 			const bool over = limit != 0 && m_lines.size() > limit;
+			bool ellipsized_last = false;
 			if (over && m_params.overflow != rnd::text_overflow::visible) {
+				// Lines past the limit that draw nothing (a trailing \n) are dropped without truncating anything.
+				const std::optional<std::uint32_t> dropped = first_drawn(std::span{ m_lines }.subspan(limit));
 				m_lines.erase(m_lines.begin() + static_cast<std::ptrdiff_t>(limit), m_lines.end());
-				truncated = true;
-				if (m_params.overflow == rnd::text_overflow::ellipsis) {
-					if (!ensure_ellipsis()) {
-						return false;
+				if (dropped) {
+					truncated = true;
+					if (m_params.overflow == rnd::text_overflow::ellipsis) {
+						if (!ensure_ellipsis()) {
+							return false;
+						}
+						ellipsize(m_lines.back(), *dropped);
+						ellipsized_last = true;
 					}
-					ellipsize(m_lines.back());
 				}
 			}
 			if (m_params.overflow == rnd::text_overflow::ellipsis && !m_wrapping && m_max_width > 0.0f) {
 				for (line& each : m_lines) {
-					if (each.width > m_max_width + k_epsilon && !(over && &each == &m_lines.back())) {
+					if (each.width > m_max_width + k_epsilon && !(ellipsized_last && &each == &m_lines.back())) {
 						if (!ensure_ellipsis()) {
 							return false;
 						}
-						ellipsize(each);
+						ellipsize(each, std::nullopt);
 						truncated = true;
 					}
 				}
@@ -587,18 +658,19 @@ namespace
 		}
 
 		// Ends the line with the ellipsis: the hyphen of a soft break and the spaces before the ellipsis go, then whole
-		// clusters from the end until it fits the box.
-		void ellipsize(line& of)
+		// clusters from the end until it fits the box. The ellipsis's cluster is the byte of the first character it
+		// stands for: the first one dropped from the line, else `dropped` (the first of the dropped lines).
+		void ellipsize(line& of, std::optional<std::uint32_t> dropped)
 		{
 			auto& glyphs = of.glyphs;
-			const auto text_end = static_cast<std::uint32_t>(m_params.text.size());
-			std::uint32_t source = glyphs.empty() ? text_end : glyphs.back().source;
+			std::uint32_t source = dropped.value_or(static_cast<std::uint32_t>(m_params.text.size()));
 			while (!glyphs.empty() && glyphs.back().hyphen) {
 				glyphs.pop_back();
 			}
 			const float ellipsis = advance_of(*m_ellipsis);
 			for (;;) {
 				while (!glyphs.empty() && glyphs.back().blank) {
+					source = glyphs.back().source;
 					glyphs.pop_back();
 				}
 				of.width = visible_width(of);
@@ -632,8 +704,8 @@ namespace
 			}
 			const float area_width = m_max_width > 0.0f ? m_max_width : widest;
 			float top = 0.0f;
-			if (m_params.box.y > 0.0f && size > 0.0f) {
-				const float spare = m_params.box.y / size - content_height;
+			if (m_max_height > 0.0f) {
+				const float spare = m_max_height - content_height;
 				top = m_params.align_v == rnd::text_align_v::middle ? spare * 0.5f
 					: m_params.align_v == rnd::text_align_v::bottom ? spare : 0.0f;
 			}
@@ -667,7 +739,9 @@ namespace
 		std::pmr::memory_resource* m_scratch;
 		rnd::shape_params m_shape;
 		rnd::font_line_metrics m_metrics;
+		// The box in em, 0 for no limit.
 		float m_max_width = 0.0f;
+		float m_max_height = 0.0f;
 		bool m_wrapping = false;
 		float m_tab_stop = -1.0f;
 		// The text after decoding, without dropped characters and soft hyphens; m_source[i] is the byte in the
