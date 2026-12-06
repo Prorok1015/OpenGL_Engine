@@ -1,0 +1,44 @@
+# The third-party code, fonts and texts that go into a package of the editor or the SDK, one line each (#1390).
+# Read by cmake/ThirdPartyNotices.cmake (installs the licence texts to licenses/<id>/ and stops the configure on a missing file)
+# and by tools/ci/check_third_party_notices.py (the table against .gitmodules, lib3dparty/ and THIRD_PARTY_NOTICES.md).
+#
+#   id | kind | path | condition | licence files
+#
+# kind: submodule (a path of .gitmodules), dir (a folder of lib3dparty/ or a file of the repository), fetch (a FetchContent
+#   tree: path is its name), contrib (code bundled inside another entry's source), exclude (path, then the reason: not shipped).
+# condition: always, assimp (SNK_WITH_ASSIMP), freetype (SNK_WITH_FREETYPE).
+# licence files: paths from the repository root, comma separated (@boost@ is the Boost source tree), installed as
+#   licenses/<id>/<file name>; or "embedded": the text is in the header at `path` and, word for word, in
+#   THIRD_PARTY_NOTICES.md under <!-- license:<id> -->; or "none": the files carry no licence text, the section says so.
+# Assimp builds the formats of SNK_ASSIMP_FORMATS (MINIMAL: glTF, OBJ, FBX; the release builds: ALL): both sets are listed, a
+# MINIMAL package carries a few texts more than it needs.
+entt | submodule | lib3dparty/entt | always | lib3dparty/entt/LICENSE
+glm | submodule | lib3dparty/glm | always | lib3dparty/glm/copying.txt
+imgui | submodule | lib3dparty/imgui | always | lib3dparty/imgui/LICENSE.txt
+imguicolortextedit | submodule | lib3dparty/ImGuiColorTextEdit | always | lib3dparty/ImGuiColorTextEdit/LICENSE
+dtl | contrib | lib3dparty/ImGuiColorTextEdit/dtl.h | always | embedded
+spdlog | submodule | lib3dparty/spdlog | always | lib3dparty/spdlog/LICENSE
+yaml-cpp | submodule | lib3dparty/yaml | always | lib3dparty/yaml/LICENSE
+glfw | submodule | lib3dparty/glfw | always | lib3dparty/glfw/LICENSE.md
+glad | dir | lib3dparty/glad | always | none
+khronos-khrplatform | contrib | lib3dparty/glad/KHR/khrplatform.h | always | embedded
+stb-image | dir | lib3dparty/stb_image/stb_image.h | always | embedded
+boost | fetch | boost | always | @boost@/LICENSE_1_0.txt
+freetype | submodule | lib3dparty/freetype | freetype | lib3dparty/freetype/docs/FTL.TXT
+noto-sans | dir | core/res/fonts/OFL.txt | always | core/res/fonts/OFL.txt
+lucide | dir | core/res/fonts/lucide-LICENSE.txt | always | core/res/fonts/lucide-LICENSE.txt
+assimp | submodule | lib3dparty/assimp | assimp | lib3dparty/assimp/LICENSE
+assimp-zlib | contrib | lib3dparty/assimp/contrib/zlib | assimp | lib3dparty/assimp/contrib/zlib/LICENSE
+assimp-poly2tri | contrib | lib3dparty/assimp/contrib/poly2tri | assimp | lib3dparty/assimp/contrib/poly2tri/LICENSE
+assimp-clipper | contrib | lib3dparty/assimp/contrib/clipper | assimp | lib3dparty/assimp/contrib/clipper/License.txt
+assimp-pugixml | contrib | lib3dparty/assimp/contrib/pugixml | assimp | lib3dparty/assimp/contrib/pugixml/readme.txt
+assimp-utf8cpp | contrib | lib3dparty/assimp/contrib/utf8cpp | assimp | lib3dparty/assimp/contrib/utf8cpp/doc/LICENSE
+assimp-rapidjson | contrib | lib3dparty/assimp/contrib/rapidjson | assimp | lib3dparty/assimp/contrib/rapidjson/license.txt
+assimp-openddlparser | contrib | lib3dparty/assimp/contrib/openddlparser | assimp | lib3dparty/assimp/contrib/openddlparser/LICENSE
+assimp-unzip | contrib | lib3dparty/assimp/contrib/unzip/unzip.h | assimp | embedded
+assimp-open3dgc | contrib | lib3dparty/assimp/contrib/Open3DGC/o3dgcCommon.h | assimp | embedded
+assimp-miniz | contrib | lib3dparty/assimp/contrib/zip/src/miniz.h | assimp | embedded
+assimp-stb | contrib | lib3dparty/assimp/contrib/stb/stb_image.h | assimp | embedded
+exclude | lib3dparty/natvis | Visual Studio visualizers copied from Boost for developers; not installed
+exclude | lib3dparty/color_text_edit | the CMake target of ImGuiColorTextEdit, no third-party code of its own
+exclude | projects/sandbox/res/samples | sample assets (update = none): not part of a package (install(DIRECTORY projects/sandbox) takes the project's own folders)

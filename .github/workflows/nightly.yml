@@ -225,6 +225,9 @@ jobs:
       - name: Install SDK
         run: cmake --install build/ci-linux-no-assimp --prefix "${SDK_PREFIX}" --component snake_sdk
 
+      - name: Check the SDK has the licence texts of what it carries
+        run: python3 tools/ci/check_third_party_notices.py --installed "${SDK_PREFIX}" --without assimp,freetype
+
       - name: Check the SDK has no assimp
         run: |
           if grep -rIil assimp "${SDK_PREFIX}/lib/cmake"; then
@@ -461,6 +464,10 @@ jobs:
       # Fails the job when an installed header is missing, misplaced or leaks internal paths; see the script.
       - name: Check the installed headers
         run: tools/ci/check_sdk_headers.sh "${SDK_PREFIX}"
+
+      # #1390: THIRD_PARTY_NOTICES.md and a licenses/<id>/ folder for everything this configuration builds.
+      - name: Check the SDK has the licence texts of what it carries
+        run: python3 tools/ci/check_third_party_notices.py --installed "${SDK_PREFIX}"
 
       # The MCP server module is for the editor only: nothing of it in the installed SDK.
       - name: Check the SDK has no MCP server module

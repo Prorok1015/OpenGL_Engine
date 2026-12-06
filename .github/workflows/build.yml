@@ -226,6 +226,13 @@ jobs:
           python3 tools/ci/check_syntax_table.py --self-test
           python3 tools/ci/check_syntax_table.py --repo .
 
+      # #1390: the table of what a package carries against .gitmodules, lib3dparty/ and the sections of THIRD_PARTY_NOTICES.md.
+      # No submodules here: their licence files are checked by the Coverage job and by every configure (ThirdPartyNotices.cmake).
+      - name: Check the third-party notices
+        run: |
+          python3 tools/ci/check_third_party_notices.py --self-test
+          python3 tools/ci/check_third_party_notices.py --repo .
+
   # Records in the run, by its name, the base the plan found: the next ready_for_review compares it with its own.
   base-marker:
     name: Base ${{ needs.plan.outputs.base }}
@@ -917,6 +924,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # #1390: with the submodules checked out, every licence file of the table exists and the embedded texts are the headers' own.
+      - name: Check the third-party licence files exist
+        run: python3 tools/ci/check_third_party_notices.py --repo . --sources
 
       # RHI R0: GL stays inside the GL driver plus the documented allow-list; runs first, it needs no build.
       - name: Check GL is used only inside the GL driver
