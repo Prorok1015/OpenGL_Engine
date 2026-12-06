@@ -66,7 +66,7 @@ BOOST_AUTO_TEST_CASE(NotoSans_HasTheMetricsOfItsFile)
 	BOOST_TEST(regular->glyph(36)->advance == 639u);
 	BOOST_TEST(bold->glyph(36)->advance == 692u);
 	BOOST_TEST(regular->glyph_of(U'ё') != 0u);
-	BOOST_TEST(regular->glyph_of(U'\u0000') == 0u);
+	BOOST_TEST(regular->glyph_of(U'\u4E2D') == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(Kerning_IsWhatFreeTypeAnswersForTheGposOfNotoSans)
