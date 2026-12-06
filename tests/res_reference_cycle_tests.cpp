@@ -83,6 +83,27 @@ struct linked_adapter : core::res::adapter_interface
 	}
 };
 
+// The same file read as another type: a second block of its cache node.
+struct shadow_resource : res::text_resource
+{
+	using res::text_resource::text_resource;
+};
+
+struct shadow_adapter : core::res::adapter_interface
+{
+	static inline auto INFO = res::adapter_info::make<shadow_resource>();
+
+	std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag, const std::vector<std::byte>& raw) const override
+	{
+		return std::make_shared<shadow_resource>(tag, raw);
+	}
+
+	std::vector<std::byte> serialize(const res::tag&, const std::shared_ptr<res::resource_entry>&) const override
+	{
+		return {};
+	}
+};
+
 class spelling_index : public res::asset_index
 {
 public:
@@ -124,6 +145,7 @@ struct linked_fixture : test_util::ram_res_env
 	linked_fixture()
 	{
 		rs->registrate_adapter<linked_adapter>(linked_adapter::INFO);
+		rs->registrate_adapter<shadow_adapter>(shadow_adapter::INFO);
 		linked_adapter::system = rs.get();
 	}
 
@@ -280,12 +302,44 @@ BOOST_AUTO_TEST_CASE(AReferenceTakenAfterALoadOnACycleFailed_IsRecorded_AndTheNe
 			watched.push_back(handle.get());
 			refused += refusals(handle);
 		}
-		BOOST_TEST(refused >= 1u);
+		BOOST_TEST(refused == 1u);
 	}
 	pump();
 	for (const auto& one : watched) {
 		BOOST_TEST(one.expired());
 	}
+}
+
+// A load that fails because a dependency did holds nothing: its '__parent' links must not make a later reference
+// look like a cycle (#958 review).
+BOOST_AUTO_TEST_CASE(TheParentLinksOfALoadThatFailedForADependency_DoNotCount)
+{
+	put("u_w.link", "");
+	put("u_u.link", "parent memory://t/u_missing.link\nparent memory://t/u_w.link");
+	const std::size_t before = rs->reference_edge_count();
+	auto root = load(put("u_a.link", "field memory://t/u_u.link"));
+	BOOST_REQUIRE(root.is_ready());
+	BOOST_REQUIRE(root.get()->fields.size() == 1u);
+	BOOST_TEST(root.get()->fields[0].has_error());
+	BOOST_TEST(rs->reference_edge_count() == before + 1);
+}
+
+// The cache keys by node and type: the file read as another type is a second block of its node, and its load does
+// not take the references of the first one away (#958 review).
+BOOST_AUTO_TEST_CASE(TheSameFileReadAsAnotherType_KeepsTheReferencesOfTheFirstBlock)
+{
+	const auto a = put("n4_a.link", "field memory://t/n4_b.link");
+	put("n4_b.link", "field memory://t/n4_a.link");
+	const std::size_t before = rs->reference_edge_count();
+	auto first = load(a);
+	auto second = load(tag_of("n4_b.link"));
+	BOOST_REQUIRE(first.is_ready());
+	BOOST_TEST(refusals(second) == 1u);
+	BOOST_TEST(rs->reference_edge_count() == before + 1);
+
+	auto shadow = require_loaded<shadow_resource>(a);
+	BOOST_REQUIRE(shadow.is_ready());
+	BOOST_TEST(rs->reference_edge_count() == before + 1);
 }
 
 // The graph keeps the references of what is loaded and drops those of what is gone once it has doubled; reaching

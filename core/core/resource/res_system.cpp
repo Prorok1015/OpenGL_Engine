@@ -411,7 +411,7 @@ struct res::resource_system::reference_graph {
     std::lock_guard lock(m_mutex);
     std::size_t count = 0;
     for (const auto &[key, owner] : m_blocks) {
-      count += owner.refers_to.size();
+      count += owner.failed ? 0 : owner.refers_to.size();
     }
     return count;
   }
@@ -1260,13 +1260,17 @@ void res::resource_system::await_blocks(
   if (stopping) {
     // Outside the lock: failing the owner runs its callbacks, which may take m_stop_mutex (run_on_compute).
     if (!is_finished(*owner)) {
+      references().failed(owner.get());
       owner->set_error("Load cancelled");
     }
     return;
   }
 
-  const auto fail_owner = [](const std::shared_ptr<resource_handle> &block, const std::string &message) {
+  // A failed block holds nothing: its '__parent' links close no cycle of references (#958).
+  const auto fail_owner = [](resource_system &system, const std::shared_ptr<resource_handle> &block,
+                             const std::string &message) {
     if (!is_finished(*block)) {
+      system.references().failed(block.get());
       block->set_error(message);
     }
   };
@@ -1306,7 +1310,7 @@ void res::resource_system::await_blocks(
       for (auto &item : carried) {
         res::add_while_unsettled(*s->owner, std::move(item));
       }
-      fail_owner(s->owner, failure);
+      fail_owner(self, s->owner, failure);
     }
   };
 
@@ -1353,7 +1357,7 @@ void res::resource_system::await_blocks(
                                                             std::string{res::diagnostic_kind::cycle}, resource,
                                                             role.json_path, message});
         }
-        fail_owner(member, message);
+        fail_owner(*this, member, message);
       }
       give_up(i);
       return;
@@ -1363,7 +1367,7 @@ void res::resource_system::await_blocks(
                                   std::to_string(k_max_dependency_depth);
       egLOG_ERROR("res/graph", "{}", message);
       describe(owner, res::diagnostic_kind::load, role_of(*state, i).json_path, message);
-      fail_owner(owner, message);
+      fail_owner(*this, owner, message);
       give_up(i);
       return;
     }
@@ -2885,11 +2889,13 @@ void res::resource_system::cancel_parked() {
   // Outside the lock: failing a block runs its callbacks.
   for (auto &[id, step] : steps) {
     if (step.block && !is_finished(*step.block)) {
+      references().failed(step.block.get());
       step.block->set_error("Load cancelled");
     }
   }
   for (auto &[id, wait] : waits) {
     if (!is_finished(*wait->owner)) {
+      references().failed(wait->owner.get());
       wait->owner->set_error("Load cancelled");
     }
   }

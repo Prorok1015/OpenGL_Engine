@@ -311,7 +311,7 @@ namespace res
 		std::size_t alias_edge_count() const;
 
 		// Read-only: how many references the reference graph holds (reference_cycle), those of released loads that the
-		// next sweep drops included. For tests and diagnostics.
+		// next sweep drops included, those of failed loads not. For tests and diagnostics.
 		std::size_t reference_edge_count() const;
 
 		// For a desc field of the resource deserialized on this thread that refers to `target` (#958): empty when the
