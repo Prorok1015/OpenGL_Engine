@@ -3,8 +3,10 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
+#include <snk/common/snk_api.h>
 
 namespace cmd
 {
@@ -125,6 +127,24 @@ namespace cmd
 
 		static result success(boost::json::value value = boost::json::object{}) { return { true, codes::ok, std::move(value), {} }; }
 		static result failure(std::string code, std::string message) { return { false, std::move(code), boost::json::object{}, std::move(message) }; }
+	};
+
+	// What a command's `describe` throws to refuse a call and say why: the registry answers with this code and text (no question
+	// is asked, #1592) instead of the generic `denied`. Any other exception from `describe` still gives that generic answer, so a
+	// command shows only what it chose to show. A runtime_error, as describe's throws were before. Its destructor is out of line (cmd_registry.cpp): one typeinfo,
+	// so the registry in the engine catches what a module or the editor throws. `code` is not ok and not confirmation_required.
+	// The text reaches the agent as it is: whoever throws makes it fit for an agent (no path or content the agent may not read).
+	// `m_code` is a std::string: copying the exception can throw, as for any exception that carries text.
+	class SNK_API describe_refused : public std::runtime_error
+	{
+	public:
+		describe_refused(std::string code, const std::string& text);
+		~describe_refused() override;
+		const std::string& code() const noexcept { return m_code; }
+		std::string text() const { return what(); }
+
+	private:
+		std::string m_code;
 	};
 
 	struct command_desc
