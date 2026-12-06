@@ -348,6 +348,11 @@ namespace desc
 					res::report_load_warning(res::diagnostic_kind::cycle, json_path, why);
 					return m_res_system.refused<T>(reference, std::move(why));
 				}
+				// The same through other files: A -> B -> A (#958).
+				if (std::string why = m_res_system.reference_cycle(reference); !why.empty()) {
+					res::report_load_warning(res::diagnostic_kind::cycle, json_path, why);
+					return m_res_system.refused<T>(reference, std::move(why));
+				}
 				auto handle = m_res_system.require<T>(reference);
 				res::note_field_load(handle.get_control_block(), json_path, false, &core::res::holds<T>, core::res::handle_type_name<T>());
 				return handle;
@@ -364,6 +369,12 @@ namespace desc
 			// Only store if not already in cache - avoids re-creating the same resource on every assembly.
 			if (!m_res_system.exists(mem_tag)) {
 				m_res_system.store(mem_tag, serialize_to_bytes(data));
+			}
+			// Recorded like a reference: an inline desc that refers to the file it is written in closes a cycle (#958).
+			const std::string shown = std::format("{}#{}", owner.get_tag().view(), json_path);
+			if (std::string why = m_res_system.reference_cycle(mem_tag, shown); !why.empty()) {
+				res::report_load_warning(res::diagnostic_kind::cycle, json_path, why);
+				return m_res_system.refused<T>(mem_tag, std::move(why));
 			}
 			auto handle = m_res_system.require<T>(mem_tag);
 			res::note_field_load(handle.get_control_block(), json_path, true, &core::res::holds<T>, core::res::handle_type_name<T>());
