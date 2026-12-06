@@ -74,8 +74,9 @@ namespace
 	}
 }
 
-void scn::detail::attach_embedded_hooks(entt::registry& world)
+void scn::detail::attach_embedded_hooks(entt::registry& world, std::uint64_t token)
 {
+	world.ctx().insert_or_assign(embedded_world_token{ token });
 	world.on_construct<embedded_world>().connect<&on_constructed>();
 	world.on_update<embedded_world>().connect<&on_updated>();
 	world.on_destroy<embedded_world>().connect<&on_destroyed>();
@@ -84,12 +85,14 @@ void scn::detail::attach_embedded_hooks(entt::registry& world)
 void scn::context_set::queue_embedded_world(entt::registry& world, entt::entity e, bool create)
 {
 	if (m_embedded->closing) return;
-	m_embedded->requests.emplace_back(detail::embedded_source{ &world, e }, create);
+	const auto* token = world.ctx().find<detail::embedded_world_token>();
+	if (!token) return;
+	m_embedded->requests.emplace_back(detail::embedded_source{ token->value, e }, create);
 }
 
 bool scn::context_set::is_embedded(std::string_view world) const
 {
-	return m_embedded->live.contains(std::string{ world });
+	return m_embedded->live.find(world) != m_embedded->live.end();
 }
 
 const std::vector<scn::embedded_world_problem>& scn::context_set::embedded_world_problems() const
@@ -109,17 +112,18 @@ void scn::context_set::set_base_services(ecs::system_factory& systems, scn::ecs_
 	m_embedded->base_resources = &resources;
 }
 
-scn::world_context* scn::context_set::context_of(const entt::registry* world) const
+scn::world_context* scn::context_set::context_of(std::uint64_t world) const
 {
 	for (const auto& [id, context] : m_contexts) {
-		if (&context->state() == world) return context.get();
+		const auto* token = context->state().ctx().find<detail::embedded_world_token>();
+		if (token && token->value == world) return context.get();
 	}
 	return nullptr;
 }
 
 void scn::context_set::set_embedded_problem(const detail::embedded_source& source, std::string world, std::string message)
 {
-	const world_context* owner = context_of(source.registry);
+	const world_context* owner = context_of(source.world);
 	embedded_world_problem row{
 		.world = std::move(world),
 		.source_world = owner ? std::string{ owner->get_name() } : std::string{},
@@ -138,17 +142,24 @@ void scn::context_set::set_embedded_problem(const detail::embedded_source& sourc
 void scn::context_set::apply_embedded()
 {
 	auto& state = *m_embedded;
-	if (state.requests.empty() && state.pending.empty() && state.live.empty()) return;
+	if (state.requests.empty() && state.pending.empty() && state.live.empty() && state.problems.empty()) return;
 
 	const auto alive = [this](const detail::embedded_source& source) {
-		const world_context* owner = context_of(source.registry);
+		const world_context* owner = context_of(source.world);
 		return owner && owner->state().valid(source.entity) && owner->state().all_of<embedded_world>(source.entity);
 	};
 	const auto forget_problem = [&state](const detail::embedded_source& source) {
 		if (state.problems.erase(source) > 0) ++state.generation;
 	};
 
-	const auto requests = std::exchange(state.requests, {});
+	// A world dropped or made again fires no on_destroy for its entities: their rows go here.
+	if (std::erase_if(state.problems, [&alive](const auto& entry) { return !alive(entry.first); }) > 0) ++state.generation;
+
+	auto requests = std::exchange(state.requests, {});
+	// The name a source waited for may be free now.
+	if (std::exchange(state.retry_problems, false)) {
+		for (const auto& [source, row] : state.problems) requests.emplace_back(source, true);
+	}
 	// A source that went (or whose world went) leaves its world until the creations below: one of them may take it back.
 	for (auto& [name, live] : state.live) {
 		if (!alive(live.source)) live.leaving = true;
@@ -175,16 +186,13 @@ void scn::context_set::apply_embedded()
 			forget_problem(pending.source);
 			continue;
 		}
-		const world_context& owner = *context_of(pending.source.registry);
+		const world_context& owner = *context_of(pending.source.world);
 		const embedded_world params = owner.state().get<embedded_world>(pending.source.entity);
 		const std::string name = !params.name.empty() ? params.name
 			: std::format("{}/{}", owner.get_name(), node_path_name(owner.state(), pending.source.entity));
 
 		if (!systems || !assembler || !resources) {
-			if (!state.no_services_said) {
-				egLOG_WARN("scene", "set '{}': no system factory, assembler or resources to build embedded worlds with", m_name);
-				state.no_services_said = true;
-			}
+			set_embedded_problem(pending.source, name, "the set has no system factory, assembler or resources to build it with");
 			continue;
 		}
 		if (!params.content.is_valid()) {
@@ -207,7 +215,7 @@ void scn::context_set::apply_embedded()
 		if (const auto taken = state.live.find(name); taken != state.live.end()) {
 			auto& live = taken->second;
 			if (!live.leaving && live.source != pending.source) {
-				const world_context* other = context_of(live.source.registry);
+				const world_context* other = context_of(live.source.world);
 				set_embedded_problem(pending.source, name, std::format("the name is taken by the embedded world of '{}' in '{}'",
 					other ? node_path_name(other->state(), live.source.entity) : std::string{ "?" },
 					other ? other->get_name() : std::string_view{ "?" }));
@@ -255,6 +263,8 @@ void scn::context_set::apply_embedded()
 		if (has(name)) destroy_context(name);
 	}
 
+	if (state.rows_generation == state.generation) return;
+	state.rows_generation = state.generation;
 	state.problem_rows.clear();
 	state.problem_rows.reserve(state.problems.size());
 	for (const auto& [source, row] : state.problems) state.problem_rows.push_back(row);

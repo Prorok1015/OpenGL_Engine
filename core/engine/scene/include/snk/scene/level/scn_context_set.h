@@ -289,8 +289,8 @@ namespace scn
 
 		// Embedded worlds (#1630, UI_SURFACES 4.1). An embedded_world on an entity of one of the set's worlds asks for a world
 		// of the set; it is made (or dropped, when the entity goes) at the start of the set's next update(), never while the
-		// contexts are walked. A world asked for again by the same node path in the frame it was dropped keeps living (a
-		// respawn takes it back). clear() and the set's end drop them at once.
+		// contexts are walked. A world asked for again under the same name and fields in the frame it was dropped keeps
+		// living (a respawn takes it back). clear() and the set's end drop them at once.
 		// Called by the hooks of embedded_world: `create` false when the component goes.
 		void queue_embedded_world(entt::registry& world, entt::entity e, bool create);
 		// Whether `world` is an embedded world of the set: a snapshot of the set skips it, its entity makes it again.
@@ -320,8 +320,8 @@ namespace scn
 		void apply_embedded();
 		void make_embedded(const std::string& name, const embedded_world& params, std::vector<res::tag> chain,
 			const prefab_desc& content, ecs::system_factory& systems, const scn::ecs_assembler& assembler);
-		// The context whose registry is `world`; null when none of the set's is.
-		world_context* context_of(const entt::registry* world) const;
+		// The context whose world token (detail::embedded_world_token) is `world`; null when none of the set's has it.
+		world_context* context_of(std::uint64_t world) const;
 		void set_embedded_problem(const detail::embedded_source& source, std::string world, std::string message);
 
 		std::string m_name;

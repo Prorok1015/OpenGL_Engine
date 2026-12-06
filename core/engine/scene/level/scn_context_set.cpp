@@ -238,7 +238,14 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 	}
 	ASSERT_MSG(!m_contexts.contains(id), "create_world: world id is already in use");
 
+	// An unscaled world's time ran on while the others' stood: a scaled one is where the set is.
 	const scn::world_context* lockstep_ref = m_contexts.empty() ? nullptr : m_contexts.begin()->second.get();
+	for (const auto& [other_id, other] : m_contexts) {
+		if (other->time_mode() == world_time_scale::scaled) {
+			lockstep_ref = other.get();
+			break;
+		}
+	}
 	auto& w = *(m_contexts[id] = std::make_unique<scn::world_context>(id, name));
 	m_context_ids[std::string{ name }] = id;
 	w.set_kind(kind);
@@ -256,7 +263,7 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 			{ &m_layer->catalog(), &m_layer->resources(), &m_layer->descs(), m_layer->timeline_problems_counter() });
 	}
 	scn::spatial_world::attach(w.state());
-	detail::attach_embedded_hooks(w.state());
+	detail::attach_embedded_hooks(w.state(), m_embedded->next_world_token++);
 	w.state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params, m_object_reads });
 	m_channel.attach(id, w.get_name(), w.state());
 	w.state().ctx().insert_or_assign(detail::level_switch_port{ this });
@@ -360,7 +367,9 @@ void scn::context_set::destroy_by_id(uint32_t id)
 	}
 	m_context_ids.erase(std::string{ it->second->get_name() });
 	// A world dropped by hand is no embedded world any more; its entity asks for it again only when it is spawned again.
-	m_embedded->live.erase(std::string{ it->second->get_name() });
+	if (const auto live = m_embedded->live.find(it->second->get_name()); live != m_embedded->live.end()) m_embedded->live.erase(live);
+	// Its name may be what a source waits for.
+	m_embedded->retry_problems = true;
 	m_contexts.erase(it);
 }
 

@@ -381,6 +381,7 @@ std::string edt::play_session::capture_for_reload()
 	play->for_each([&](scn::world_context& world) {
 		// Commands queued for after another world's next phase land now: they hold the module's code.
 		world.apply_commands();
+		if (play->is_embedded(world.get_name())) return;
 		const auto strays = scn::unregistered_storages(world.state(), layer->catalog());
 		if (!strays.empty() && refusal.empty()) {
 			refusal = std::format("the world '{}' holds {}, which no snapshot can save", world.get_name(), strays.front().type);
@@ -434,7 +435,12 @@ std::string edt::play_session::capture_for_reload()
 	snapshot.mode = m_waiting ? m_waiting->mode : play->mode();
 	snapshot.frames_run = m_waiting ? m_waiting->frames_run : play->frames_run();
 	snapshot.pending_steps = m_waiting ? m_waiting->pending_steps : play->pending_steps();
-	if (m_options.input) snapshot.input_stack = m_options.input->stack(k_play_set).snapshot();
+	if (m_options.input) {
+		snapshot.input_stack = m_options.input->stack(k_play_set).snapshot();
+		// An embedded world starts again with its world: what it had pushed has no world to go back to.
+		std::erase_if(snapshot.input_stack.layers, [play](const inp::stack_snapshot::layer& layer) { return play->is_embedded(layer.world); });
+		std::erase_if(snapshot.input_stack.off_worlds, [play](const std::string& world) { return play->is_embedded(world); });
+	}
 	m_reload = std::move(snapshot);
 	return {};
 }

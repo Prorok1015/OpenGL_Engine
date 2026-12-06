@@ -67,6 +67,7 @@
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/scn_component_catalog.h>
@@ -1182,6 +1183,53 @@ BOOST_AUTO_TEST_CASE(a_module_reload_keeps_the_seed_time_and_blackboard)
 	const play_marker* pending = set->channel().reader().find(ecs::bb_key<play_marker>{ "hud.pending" });
 	BOOST_REQUIRE(pending != nullptr);
 	BOOST_TEST(pending->value == 6);
+
+	play.stop();
+	loader.unload("play_game", root);
+}
+
+BOOST_AUTO_TEST_CASE(a_module_reload_makes_the_embedded_worlds_of_play_again_from_their_restored_entities)
+{
+	loader.load(build_of(v1_entry()), root);
+	put("screen.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"name":"panel"}]})");
+	open_level(R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":[],"components":{"gc":{"__type":"play_game_desc","speed":3}},
+		 "children":[{"__id":"00000000000000c1","name":"monitor",
+			"components":{"embed":{"__type":"embedded_world_desc","content":"memory://t/screen.prefab.desc"}}}]}]})");
+	BOOST_REQUIRE(play.start());
+	for (int i = 0; i < 3; ++i) {
+		contexts().update(std::chrono::duration<float>(0.016f));
+		pump();
+	}
+	BOOST_REQUIRE(play_set()->has("w0/monitor"));
+	BOOST_REQUIRE(play_set()->is_embedded("w0/monitor"));
+	entt::registry& inner = play_set()->get("w0/monitor").state();
+	inner.emplace<play_marker>(inner.create(), play_marker{ 9 });
+
+	const std::string restart = play.capture_for_reload();
+	BOOST_REQUIRE_MESSAGE(restart.empty(), restart);
+	host.reload("play_game", build_of(v2_entry()), [] { return build_of(v1_entry()); }, gate.hooks());
+	play.end_reload();
+	settle();
+	for (int i = 0; i < 3; ++i) {
+		contexts().update(std::chrono::duration<float>(0.016f));
+		pump();
+	}
+
+	scn::context_set* set = play_set();
+	BOOST_REQUIRE(set);
+	BOOST_REQUIRE(set->has("w0/monitor"));
+	BOOST_TEST(set->is_embedded("w0/monitor"));
+	BOOST_TEST(set->get("w0/monitor").state().view<play_marker>().empty());
+	BOOST_TEST(set->embedded_world_problems().empty());
+
+	// The source is the restored entity: removing it drops the world.
+	entt::registry& w0 = set->get("w0").state();
+	const auto sources = w0.view<scn::embedded_world>();
+	BOOST_REQUIRE(sources.size() == 1u);
+	w0.remove<scn::embedded_world>(sources.front());
+	contexts().update(std::chrono::duration<float>(0.016f));
+	BOOST_TEST(!set->has("w0/monitor"));
 
 	play.stop();
 	loader.unload("play_game", root);
