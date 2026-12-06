@@ -5,6 +5,7 @@
 #include "edt_ui_metrics.h"
 #include <snk/gui/gui_theme.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
@@ -1561,13 +1562,7 @@ void edt::schema_ui::clamp_changed(std::vector<float>& edited, const std::vector
 
 json::value edt::schema_ui::float_json(float value)
 {
-	char text[64];
-	const auto written = std::to_chars(text, text + sizeof(text) - 1, value);
-	if (!std::isfinite(value) || written.ec != std::errc{}) {
-		return json::value(static_cast<double>(value));
-	}
-	*written.ptr = '\0';
-	return json::value(std::strtod(text, nullptr));
+	return json::value(desc::float_json_number(value));
 }
 
 std::size_t edt::schema_ui::apply_edit(json::object& overrides, const desc::type_schema& schema, const desc::schema_registry& registry,

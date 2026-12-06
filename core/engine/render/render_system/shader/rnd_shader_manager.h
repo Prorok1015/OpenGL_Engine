@@ -12,6 +12,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 #include <snk/render/shader/rnd_shader_config_cache.h>
+#include <snk/render/shader/rnd_shader_object_params.h>
 
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_bindings.h>
@@ -59,6 +60,8 @@ namespace rnd
 		std::vector<shader_problem> problems() const;
 		// Changes whenever problems() does.
 		std::uint64_t problems_generation() const { return m_problems_generation; }
+		// What the fragment stages of the programs built so far read of an object's own material parameters (#1556).
+		const shader_object_params& object_params() const { return m_object_params; }
 
 		// Builds the program of the shader desc `desc` as its stages and defines say, the default variant, without a material and
 		// without touching the cache: no program is kept, no file is watched, problems() and problems_generation() stay as they were.
@@ -104,6 +107,8 @@ namespace rnd
 		void track_files(variant_id variant, const std::vector<res::tag>& files) const;
 		void on_file_changed(const res::tag& file) const;
 		void set_problems(program_slot& slot, std::vector<shader_problem> problems) const;
+		// Records what the prepared stages read of an object's parameters, or forgets the program's stages when not prepared.
+		void note_object_params(const shader_config::constant_data& cdata, const shader_config::load_result& source) const;
 
 		mutable shader_config_cache m_variants;
 		mutable std::vector<program_slot> m_programs;
@@ -113,5 +118,6 @@ namespace rnd
 		mutable std::uint64_t m_problems_generation = 0;
 		mutable std::uint64_t m_frame = 0;
 		const std::thread::id m_owner_thread = std::this_thread::get_id();
+		mutable shader_object_params m_object_params;
 	};
 }

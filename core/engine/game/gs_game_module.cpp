@@ -1,16 +1,21 @@
 #include <snk/game/gs_game_module.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/input/inp_input_router.h>
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
 #include <snk/scene/scn_schema_components.h>
+#include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <format>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -53,6 +58,20 @@ namespace {
 				m_delivery = &root.require<gs::setting_delivery>();
 				m_delivery->bind(m_storage.require<gs::game_settings>(), *m_layer, m_contexts);
 			}
+			if (root.has_value<gs::game_settings_registry>()) {
+				m_registry = &root.require<gs::game_settings_registry>();
+				try {
+					m_registry->add(module, m_storage.require<gs::game_settings>());
+				} catch (...) {
+					// The destructor does not run for a constructor that throws: the delivery must not keep the settings.
+					if (m_delivery) m_delivery->unbind(m_storage.require<gs::game_settings>());
+					throw;
+				}
+			}
+			if (root.has_value<rnd::render_system>()) {
+				m_render = &root.require<rnd::render_system>();
+				m_compiler_at_load = m_render->material_compiler();
+			}
 			m_current = module;
 		}
 
@@ -62,12 +81,15 @@ namespace {
 			// then the module's services: none of them may run the module's code after the layer is gone.
 			// gs::game_module::shutdown_services already stopped the tasks and ran their continuations, before the module's
 			// shutdown_content (#579); this finds nothing left then, and covers a layer whose module never got that far.
+			if (m_registry) m_registry->remove(m_storage.require<gs::game_settings>());
 			if (m_delivery) m_delivery->unbind(m_storage.require<gs::game_settings>());
 			m_layer->stop_tasks();
 			// Stopping them queued the main-thread continuations of the module's tasks (then_main, with an owner or
 			// without): they run now, while the layer is there, so none of them holds the module's code past its unload
 			// (#406). Only those: the rest of the main queue waits for its frame.
 			ds::detail::run_pending_main(m_layer->tasks());
+			// Before destroy_layer like the registry's remove() above; the two do not depend on each other.
+			restore_material_compiler();
 			if (m_active) {
 				m_contexts.set_game_layer(&m_contexts.create_layer(m_tasks));
 			}
@@ -99,6 +121,9 @@ namespace {
 			// Before the swap: a throwing layer-change callback leaves m_layer as the game layer, and the destructor
 			// must then put a fresh one in its place.
 			m_active = true;
+			if (m_render && m_render->material_compiler() != m_compiler_at_load) {
+				m_registered_compiler = m_render->material_compiler().get();
+			}
 			// The module has registered: a value of game/ that no setting claims is a typo or belongs to a module that is not loaded.
 			cfg::warn_unused_layers();
 			m_contexts.set_game_layer(m_layer);
@@ -113,12 +138,37 @@ namespace {
 		ds::app_data_storage& storage() override { return m_storage; }
 
 	private:
+		// A compiler the module left set would run its code after the module is unloaded (#1542): the one from before
+		// the load goes back. Also over another one wrapped on top of the module's (wrapping is last in, first out only):
+		// losing that wrapper can be repaired, calling unloaded code cannot.
+		void restore_material_compiler()
+		{
+			if (!m_render) {
+				return;
+			}
+			const auto current = m_render->material_compiler();
+			if (current == m_compiler_at_load) {
+				return;
+			}
+			if (m_registered_compiler && current.get() != m_registered_compiler) {
+				egLOG_ERROR("app", "module '{}': its material compiler was wrapped by another, which is dropped too; wrap and "
+					"unwrap in last in, first out order", m_current);
+			} else {
+				egLOG_WARN("app", "module '{}' left its material compiler set; the compiler from before its load is put back", m_current);
+			}
+			m_render->set_material_compiler(m_compiler_at_load);
+		}
+
 		scn::context_manager& m_contexts;
 		ds::task_system* m_tasks = nullptr;
 		std::string& m_current;
 		gs::setting_delivery* m_delivery = nullptr;
+		gs::game_settings_registry* m_registry = nullptr;
 		scn::scene_layer* m_layer = nullptr;
 		bool m_active = false;
+		rnd::render_system* m_render = nullptr;
+		std::shared_ptr<rnd::material_compiler_interface> m_compiler_at_load;
+		const rnd::material_compiler_interface* m_registered_compiler = nullptr;
 		ds::app_data_storage m_storage;
 	};
 

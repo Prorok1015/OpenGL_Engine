@@ -7,6 +7,8 @@
 #include <snk/render/rnd_material_params_state.h>
 #include <snk/scene/scn_timeline_desc.h>
 
+namespace rnd { class shader_object_params; }
+
 namespace scn
 {
 	// What the timeline tracks of the pseudo-component "material" wrote for one object (#1473, EPIC-83 section 7): the
@@ -38,10 +40,13 @@ namespace scn
 	// In a world's ctx from its creation (context_set): the render system's material_params_state, which
 	// set_material_compiler changes. An object's own parameters are drawn only over phong_params in v1, so a "material"
 	// track of a world whose materials a module's compiler makes is a bind error, and a change of the compiler binds the
-	// timelines again. Per compiler, not per shader: a module compiler that keeps the engine's shaders is refused too
-	// (a per-shader check comes with #1461). A world without it has the engine's compiler.
+	// timelines again. Per compiler (its params_kind, #1542), not per shader: a module's own compiler that keeps the engine's
+	// shaders is refused too unless it says phong; a material whose shader does not read the value warns (#1556). A world without it has the engine's compiler.
 	struct material_params_layout
 	{
 		const rnd::material_params_state* state = nullptr;
+		// What the built shader programs read of an object's parameters (#1556): a material whose shader reads none of a
+		// track's parameter warns. Null: nothing known, no warning.
+		const rnd::shader_object_params* object_reads = nullptr;
 	};
 }

@@ -138,13 +138,13 @@ BOOST_AUTO_TEST_CASE(DirectionalLight_MalformedVectorsKeepDefaultsInsteadOfZero)
 	BOOST_TEST((l.direction == def.direction));
 }
 
-// #131: the bytes of the light as the hand-written serializer wrote them (compact json::serialize, captured from CI on that code).
-// The generic serializer must keep them.
+// #131: the bytes of the light as the generic serializer writes them (compact json::serialize); since #1524 an f32 is the double of
+// its shortest text, not of the float.
 BOOST_AUTO_TEST_CASE(DirectionalLight_SerializedBytesMatchReference)
 {
 	BOOST_TEST(json::serialize(ser(scn::directional_light_desc{}))
-		== R"({"direction":[-2.0000000298023224E-1,-1E0,-3.0000001192092896E-1,0E0],)"
-		R"("diffuse":[5E-1,5E-1,5E-1,1E0],"ambient":[2.0000000298023224E-1,2.0000000298023224E-1,2.0000000298023224E-1,1E0],)"
+		== R"({"direction":[-2E-1,-1E0,-3E-1,0E0],)"
+		R"("diffuse":[5E-1,5E-1,5E-1,1E0],"ambient":[2E-1,2E-1,2E-1,1E0],)"
 		R"("specular":[1E0,1E0,1E0,1E0]})");
 
 	// The light of projects/sandbox/res/levels/test_level.desc.
@@ -153,7 +153,7 @@ BOOST_AUTO_TEST_CASE(DirectionalLight_SerializedBytesMatchReference)
 		R"("direction":[0.3860273063182831,-0.8251869082450867,-0.41237056255340576,0.0],)"
 		R"("diffuse":[1.0,1.0,1.0,1.0],"ambient":[0.0,0.0,0.0,1.0],"specular":[0.0,0.0,0.0,1.0]})"));
 	BOOST_TEST(json::serialize(ser(l))
-		== R"({"direction":[3.860273063182831E-1,-8.251869082450867E-1,-4.1237056255340576E-1,0E0],)"
+		== R"({"direction":[3.860273E-1,-8.251869E-1,-4.1237056E-1,0E0],)"
 		R"("diffuse":[1E0,1E0,1E0,1E0],"ambient":[0E0,0E0,0E0,1E0],"specular":[0E0,0E0,0E0,1E0]})");
 
 	auto created = descs->create_instance("directional_light_desc", res::tag{});
@@ -171,16 +171,17 @@ BOOST_AUTO_TEST_CASE(DirectionalLight_OnDiskTextMatchesReference)
 
 	const json::object defaults = ser(scn::directional_light_desc{});
 	BOOST_TEST(defaults.size() == 4u);
-	BOOST_TEST(on_disk(defaults.at("direction")) == "[-0.20000000298023224, -1.0, -0.30000001192092896, 0.0]\n");
+	BOOST_TEST(on_disk(defaults.at("direction")) == "[-0.2, -1.0, -0.3, 0.0]\n");
 	BOOST_TEST(on_disk(defaults.at("diffuse")) == "[0.5, 0.5, 0.5, 1.0]\n");
-	BOOST_TEST(on_disk(defaults.at("ambient")) == "[0.20000000298023224, 0.20000000298023224, 0.20000000298023224, 1.0]\n");
+	BOOST_TEST(on_disk(defaults.at("ambient")) == "[0.2, 0.2, 0.2, 1.0]\n");
 	BOOST_TEST(on_disk(defaults.at("specular")) == "[1.0, 1.0, 1.0, 1.0]\n");
 	BOOST_TEST((std::vector<std::string>{ defaults.begin()->key(), (defaults.begin() + 1)->key(), (defaults.begin() + 2)->key(), (defaults.begin() + 3)->key() }
 		== std::vector<std::string>{ "direction", "diffuse", "ambient", "specular" }));
 
 	scn::directional_light_desc l;
 	l.deserialize(*descs, parse(R"({"direction":[0.3860273063182831,-0.8251869082450867,-0.41237056255340576,0.0]})"));
-	BOOST_TEST(on_disk(ser(l).at("direction")) == "[0.3860273063182831, -0.8251869082450867, -0.41237056255340576, 0.0]\n");
+	// The long text of an older save comes back as the float's shortest text (#1524): the same float, fewer digits.
+	BOOST_TEST(on_disk(ser(l).at("direction")) == "[0.3860273, -0.8251869, -0.41237056, 0.0]\n");
 }
 
 // #131: every form the hand-written deserialize accepted.
@@ -543,11 +544,11 @@ BOOST_AUTO_TEST_CASE(CameraDesc_UnknownLayerWordsKeepTheCurrentValues)
 	BOOST_TEST((c.projection() == scn::camera_projection::ortho));
 }
 
-// #131-b: the bytes of the camera as the hand-written serializer wrote them (compact json::serialize, captured from CI on that
-// code). The generic serializer must keep them.
+// #131-b: the bytes of the camera as the generic serializer writes them (compact json::serialize); an f32 is the double of its
+// shortest text since #1524.
 BOOST_AUTO_TEST_CASE(CameraDesc_SerializedBytesMatchReference)
 {
-	BOOST_TEST(json::serialize(ser(scn::camera_desc{})) == R"({"fov":9E1,"near_distance":9.999999747378752E-5,"far_distance":1E3})");
+	BOOST_TEST(json::serialize(ser(scn::camera_desc{})) == R"({"fov":9E1,"near_distance":1E-4,"far_distance":1E3})");
 
 	// Every field set, the keys of the W4 render settings written because they are not the defaults.
 	scn::camera_desc full;
@@ -555,7 +556,7 @@ BOOST_AUTO_TEST_CASE(CameraDesc_SerializedBytesMatchReference)
 		"color_targets":["memory://rt/a.tex","memory://rt/b.tex"],
 		"depth_target":"memory://rt/d.tex","tp_accum_target":"memory://rt/acc.tex","tp_reveal_target":"memory://rt/rev.tex",
 		"layer":-2,"clear":"none","projection":"ortho","ortho_size":4.5})"));
-	BOOST_TEST(json::serialize(ser(full)) == R"({"fov":3.729999923706055E1,"near_distance":5.000000074505806E-2,"far_distance":2.505E2,)"
+	BOOST_TEST(json::serialize(ser(full)) == R"({"fov":3.73E1,"near_distance":5E-2,"far_distance":2.505E2,)"
 		R"("color_targets":["memory://rt/a.tex","memory://rt/b.tex"],"depth_target":"memory://rt/d.tex",)"
 		R"("tp_accum_target":"memory://rt/acc.tex","tp_reveal_target":"memory://rt/rev.tex",)"
 		R"("layer":-2,"clear":"none","projection":"ortho","ortho_size":4.5E0})");
@@ -563,12 +564,12 @@ BOOST_AUTO_TEST_CASE(CameraDesc_SerializedBytesMatchReference)
 	// A camera of the shipped files: no targets, no W4 keys.
 	scn::camera_desc plain;
 	plain.deserialize(*descs, parse(R"({"fov":60.0})"));
-	BOOST_TEST(json::serialize(ser(plain)) == R"({"fov":6E1,"near_distance":9.999999747378752E-5,"far_distance":1E3})");
+	BOOST_TEST(json::serialize(ser(plain)) == R"({"fov":6E1,"near_distance":1E-4,"far_distance":1E3})");
 
 	// Only some of the W4 keys: "clear":"depth" alone, and layer alone.
 	scn::camera_desc overlay;
 	overlay.deserialize(*descs, parse(R"({"color_targets":["memory://rt/a.tex"],"layer":1,"clear":"depth"})"));
-	BOOST_TEST(json::serialize(ser(overlay)) == R"({"fov":9E1,"near_distance":9.999999747378752E-5,"far_distance":1E3,)"
+	BOOST_TEST(json::serialize(ser(overlay)) == R"({"fov":9E1,"near_distance":1E-4,"far_distance":1E3,)"
 		R"("color_targets":["memory://rt/a.tex"],"layer":1,"clear":"depth"})");
 
 	auto created = descs->create_instance("camera_desc", res::tag{});
@@ -589,8 +590,8 @@ BOOST_AUTO_TEST_CASE(CameraDesc_OnDiskTextMatchesReference)
 		"color_targets":["memory://rt/a.tex","memory://rt/b.tex"],"depth_target":"memory://rt/d.tex",
 		"layer":-2,"clear":"none","projection":"ortho","ortho_size":4.5})"));
 	BOOST_TEST(on_disk(ser(full)) == "{\n"
-		"    \"fov\" : 37.29999923706055,\n"
-		"    \"near_distance\" : 0.05000000074505806,\n"
+		"    \"fov\" : 37.3,\n"
+		"    \"near_distance\" : 0.05,\n"
 		"    \"far_distance\" : 250.5,\n"
 		"    \"color_targets\" : [\"memory://rt/a.tex\", \"memory://rt/b.tex\"],\n"
 		"    \"depth_target\" : \"memory://rt/d.tex\",\n"
@@ -601,7 +602,7 @@ BOOST_AUTO_TEST_CASE(CameraDesc_OnDiskTextMatchesReference)
 		"}\n");
 	BOOST_TEST(on_disk(ser(scn::camera_desc{})) == "{\n"
 		"    \"fov\" : 90.0,\n"
-		"    \"near_distance\" : 9.999999747378752e-05,\n"
+		"    \"near_distance\" : 1e-04,\n"
 		"    \"far_distance\" : 1000.0\n"
 		"}\n");
 

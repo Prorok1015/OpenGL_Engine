@@ -23,6 +23,7 @@ namespace rnd
 {
 	class texture_manager;
 	class ShaderManager;
+	class shader_object_params;
 	class geom_manager;
 	class per_draw_data;
 	class material_groups;
@@ -68,11 +69,20 @@ namespace rnd
 		SNK_API void set_skinning_manager(rnd::skinning_manager* sm);
 		SNK_API rnd::skinning_manager* get_skinning_manager() const;
 
-		SNK_API void set_material_compiler(std::shared_ptr<material_compiler_interface> mc);
+		// Returns the compiler it replaces (#1542), so `wrapper->inner = set_material_compiler(wrapper)` works: the new
+		// compiler's params_kind is read later (the next begin_frame or material_params()), not here. Between
+		// frames only. A module puts the returned one back before it unloads, and only while its own is the current one:
+		// wrapping is safe for one module, or strictly last in, first out. The module layer puts back the compiler it found
+		// at load if the module left another one set, also over a wrapper set on top of the module's (that one is lost). Every material compiles again with the new compiler.
+		SNK_API std::shared_ptr<material_compiler_interface> set_material_compiler(std::shared_ptr<material_compiler_interface> mc);
+		SNK_API std::shared_ptr<material_compiler_interface> material_compiler() const;
 		SNK_API material_compiler_interface* get_material_compiler() const;
 		// What set_material_compiler last made of the materials' parameters (#1473): the worlds point at it, a timeline
 		// track of an object's own material parameter is bound against it.
 		SNK_API const material_params_state& material_params() const;
+		// What the shader programs built so far read of an object's own material parameters (#1556), for the engine's timeline
+		// binding; its type is base-only (include_base/), not a module API.
+		SNK_API const shader_object_params& shader_object_reads() const;
 
 		// The cache the draws' material ids refer to (valid between begin_frame and the next one).
 		SNK_API material_instance_cache& material_instances();
@@ -92,6 +102,7 @@ namespace rnd
 			std::string* program = nullptr) const;
 
 	private:
+		void refresh_material_params() const;
 		rnd::skinning_manager* m_skinning_manager = nullptr;
 		std::shared_ptr<material_compiler_interface> m_material_compiler;
 		std::unique_ptr<rnd::driver::driver_interface> drv = nullptr;
@@ -104,6 +115,8 @@ namespace rnd
 		std::unique_ptr<rnd::material_instance_cache> m_instances;
 
 		std::vector<std::shared_ptr<render_pass_interface>> render_passes;
-		material_params_state m_material_params;
+		// What set_material_compiler made of the parameters; read from the compiler when it is next needed.
+		mutable material_params_state m_material_params;
+		mutable bool m_params_kind_pending = false;
 	};
 }

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace gs { class input_actions; }
+namespace gs { class game_settings_registry; class input_actions; }
 namespace gui { class gui_system; }
 namespace inp { class input_router; }
 namespace res { class resource_system; }
@@ -28,6 +28,7 @@ namespace edt
 	class editor_context;
 	class game_view_panel;
 	class git_panel;
+	class game_settings_panel;
 	class input_actions_panel;
 	class inspector_panel;
 	class level_controller;
@@ -77,6 +78,10 @@ namespace edt
 			std::function<std::optional<std::filesystem::path>()> project_cache_dir;
 			std::function<bool()> project_trusted;
 			std::function<gs::input_actions*()> input_actions;
+			// The settings of the loaded game module (#1544); null without the engine's registry.
+			std::function<const gs::game_settings_registry*()> game_settings;
+			// Whether the player's settings have a file to be written to (the Game Settings panel says once when they have none).
+			std::function<bool()> game_settings_file;
 			// "debuggame" or "release": the Build Settings window's default.
 			std::string default_configuration;
 			std::function<bool()> manual_build_running;
@@ -108,6 +113,7 @@ namespace edt
 		std::shared_ptr<problems_panel>& problems() { return m_problems_panel; }
 		std::shared_ptr<blackboard_panel>& blackboard() { return m_blackboard; }
 		std::shared_ptr<input_actions_panel>& input_actions() { return m_input_actions; }
+		std::shared_ptr<game_settings_panel>& game_settings() { return m_game_settings; }
 		std::shared_ptr<build_settings_panel>& build_settings() { return m_build_settings; }
 		std::shared_ptr<git_panel>& git() { return m_git; }
 		std::shared_ptr<world_systems_panel>& world_systems() { return m_world_systems; }
@@ -133,6 +139,7 @@ namespace edt
 		std::shared_ptr<problems_panel> m_problems_panel;
 		std::shared_ptr<blackboard_panel> m_blackboard;
 		std::shared_ptr<input_actions_panel> m_input_actions;
+		std::shared_ptr<game_settings_panel> m_game_settings;
 		std::shared_ptr<build_settings_panel> m_build_settings;
 		std::shared_ptr<git_panel> m_git;
 		std::shared_ptr<world_systems_panel> m_world_systems;

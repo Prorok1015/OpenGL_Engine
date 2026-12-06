@@ -1,7 +1,9 @@
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
 #include <snk/render/rnd_capture_service.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/window/wnd_window_system.h>
 #include <snk/driver_gl/rnd_gl_swapchain.h>
@@ -9,8 +11,14 @@
 #include <snk/driver_validation/rnd_validation_driver.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/common/logger/engine_log.h>
+#include <algorithm>
 #include <array>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <system_error>
 #include <string>
 #include <string_view>
 #include <snk/desc/desc_describe.h>
@@ -22,6 +30,7 @@
 #include <snk/render/rnd_shader_desc.h>
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
+#include "texture/rnd_texture_variant.h"
 #include "passes/rnd_frame_upload_pass.h"
 #include "passes/rnd_z_prepass.h"
 #include "passes/rnd_opaque_pass.h"
@@ -29,6 +38,7 @@
 #include "passes/rnd_composition_pass.h"
 #include "passes/rnd_skybox_pass.h"
 #include "passes/rnd_debug_pass.h"
+#include "rnd_texture_commands.h"
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <utility>
 
@@ -104,11 +114,52 @@ namespace {
 	CFG_VAR_DEF_INT(cfg_validate_max_programs, "render/validate_max_programs", 0);
 	CFG_VAR_DEF_INT(cfg_validate_max_textures, "render/validate_max_textures", 0);
 
+	// The placeholders of a texture slot without a texture (#1609), "#RRGGBB" or "#RRGGBBAA".
+	CFG_VAR_DEF_STRING(cfg_texture_placeholder_loading, "render/texture_placeholder_loading", "#808080");
+	CFG_VAR_DEF_STRING(cfg_texture_placeholder_failed, "render/texture_placeholder_failed", "#FF00FF");
+
+	std::optional<std::array<std::uint8_t, 4>> parse_rgba(std::string_view text)
+	{
+		if (!text.starts_with('#') || (text.size() != 7 && text.size() != 9)) {
+			return std::nullopt;
+		}
+		std::array<std::uint8_t, 4> rgba{ 0, 0, 0, 255 };
+		for (std::size_t channel = 0; channel * 2 + 1 < text.size(); ++channel) {
+			unsigned value = 0;
+			const char* first = text.data() + 1 + channel * 2;
+			const auto [end, error] = std::from_chars(first, first + 2, value, 16);
+			if (error != std::errc{} || end != first + 2) {
+				return std::nullopt;
+			}
+			rgba[channel] = static_cast<std::uint8_t>(value);
+		}
+		return rgba;
+	}
+
+	std::array<std::uint8_t, 4> placeholder_color(const std::string& configured, const char* key, std::array<std::uint8_t, 4> fallback)
+	{
+		if (const auto rgba = parse_rgba(configured)) {
+			return *rgba;
+		}
+		egLOG_WARN("render", "{} '{}' is not #RRGGBB or #RRGGBBAA; the default is used", key, configured);
+		return fallback;
+	}
+
+	// The texture uploads a frame may make (#1607); 0 is no limit.
+	CFG_VAR_DEF_INT(cfg_texture_uploads_per_frame, "render/texture_uploads_per_frame", 8);
+	CFG_VAR_DEF_INT(cfg_texture_upload_mb_per_frame, "render/texture_upload_mb_per_frame", 64);
+	// The frames a runtime image may wait before it goes first, over its half of the limit (#1610); 0 never.
+	CFG_VAR_DEF_INT(cfg_runtime_image_max_wait_frames, "render/runtime_image_max_wait_frames", 30);
+	// The video memory budget of the textures (#1608); 0 is no budget until the benchmark of US-65-G sets a default.
+	CFG_VAR_DEF_INT(cfg_texture_budget_mb, "render/texture_budget_mb", 0);
+	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
+
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
 	{
 		cmd::registration capture;
 		cmd::registration compare;
+		cmd::registration textures;
 	};
 
 	std::size_t budget_of(int configured)
@@ -218,7 +269,19 @@ void engine::render::render_init(ds::app_data_storage& data)
 	render_system.add_render_pass(std::make_shared<rnd::transparent_pass>());
 	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
 	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
-	render_system.set_material_compiler(std::make_shared<rnd::default_material_compiler>());
+	render_system.set_material_compiler(rnd::make_default_material_compiler());
+	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
+		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
+	render_system.get_texture_manager().set_runtime_image_max_wait(static_cast<std::uint32_t>(std::max(*cfg_runtime_image_max_wait_frames, 0)));
+	if (data.has_value<ds::task_system>()) {
+		render_system.get_texture_manager().set_decode_tasks(&data.require<ds::task_system>());
+	}
+	render_system.get_texture_manager().set_texture_budget(static_cast<std::uint64_t>(std::max(*cfg_texture_budget_mb, 0)) * 1024u * 1024u,
+		static_cast<std::uint32_t>(std::max(*cfg_texture_evict_grace_frames, 1)));
+	if (data.has_value<ds::task_system>()) rnd::variant_access::set_task_system(render_system.get_texture_manager(), &data.require<ds::task_system>());
+	render_system.get_texture_manager().set_placeholder_colors(
+		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
+		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
 	// Views are named by their owners (the editor registers "scene" and "game"); the command is there for the
 	// game without an editor too.
 	auto& capture = data.construct<rnd::capture_service>(*render_system.get_driver());
@@ -226,6 +289,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	if (data.has_value<cmd::command_registry>()) {
 		commands.capture = rnd::register_capture_commands(data.require<cmd::command_registry>(), capture);
 		commands.compare = rnd::register_capture_compare_command(data.require<cmd::command_registry>(), capture, res_sys);
+		commands.textures = rnd::register_texture_commands(data.require<cmd::command_registry>(), render_system.get_texture_manager());
 	}
 }
 

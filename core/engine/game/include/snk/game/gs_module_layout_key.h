@@ -54,6 +54,7 @@
 #include <snk/render/shader/rnd_shader_config_cache.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/texture/rnd_texture_id.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/adapters/res_dependencies.hpp>
 #include <snk/resource/resolvers/res_control_block.hpp>
@@ -250,6 +251,10 @@ namespace gs
 			// a texture's header.
 			rnd::texture_id, rnd::texture_binding, rnd::material_instance_id, rnd::compiled_material, rnd::shader_problem,
 			rnd::driver::texture_header,
+			// texture_manager::stats returns it by value (#1606); largest() and its entries are the engine's own.
+			rnd::texture_stats,
+			// register_image / register_pixels take it by value (#1610): 8 bytes, a new field takes bytes of its `reserved`.
+			rnd::runtime_image_options,
 			// material_compiler_interface::compile returns a shader_config by value; its constant_data holds the declared
 			// MaterialParams block (#1461).
 			rnd::shader_config, rnd::shader_config::constant_data, rnd::material_block, rnd::material_block_member,

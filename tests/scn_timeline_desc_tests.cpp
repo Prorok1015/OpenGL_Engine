@@ -34,8 +34,7 @@ std::string canonical(std::string_view text)
 	return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
 
-// The example of EPIC-83 section 5 with numbers a float keeps exactly (a save writes every f32 as the double of its float,
-// #1524), the event's data without a tag (#1472 PR 1).
+// The example of EPIC-83 section 5 with numbers a float keeps exactly, the event's data without a tag (#1472 PR 1).
 constexpr const char* k_example = R"({
 	"__type": "timeline_desc", "__version": 1,
 	"duration": 0.5, "wrap": "once",
@@ -259,6 +258,37 @@ BOOST_AUTO_TEST_CASE(TheExampleFile_SavesToItsOwnBytes)
 
 	const std::vector<std::byte> saved = adapter.serialize(tag, timeline);
 	BOOST_CHECK_MESSAGE(saved == ram_res.files.at(tag), "the timeline did not save to its own bytes");
+}
+
+// The numbers of EPIC-83 section 5 as written there (0.6, 0.42...), each f32 as its shortest text: a save gives the same bytes
+// (#1524; it wrote 0.6000000238418579 before).
+BOOST_AUTO_TEST_CASE(TheExampleOfTheDesign_WithItsOwnNumbers_SavesToItsOwnBytes)
+{
+	rs->unregistrate_resolver(res::tag::default_protocol());
+	auto& ram_res = rs->registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
+	const std::string text = canonical(R"({
+		"__type": "timeline_desc", "__version": 1,
+		"duration": 0.6, "wrap": "once",
+		"tracks": [
+			{ "target": ["9f1c2a7b3d4e5f60"], "component": "transform", "path": "/rotation", "type": "quat",
+				"times": [0.0, 0.6], "values": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], "interp": ["slerp"] },
+			{ "target": [], "component": "material", "path": "/uniforms/emissive", "type": "color",
+				"times": [0.0, 0.3, 0.6], "values": [0.0, 0.0, 0.0, 1.0, 1.0, 0.8, 0.2, 1.0, 0.0, 0.0, 0.0, 1.0],
+				"interp": [{ "bezier": [0.42, 0.0, 0.58, 1.0] }, "ease_out"] },
+			{ "target": [], "component": "scn.material_desc", "path": "/mlt_desc", "type": "tag",
+				"times": [0.0, 0.3], "tags": ["res://materials/card_front.mat.desc", "res://materials/card_back.mat.desc"] }
+		],
+		"events": [ { "time": 0.3, "name": "card_flip", "data": { "volume": 0.8 } } ]
+	})");
+	const res::tag tag = res::tag::make("anims/flip_design.anim.desc");
+	ram_res.files[tag] = test_util::to_bytes(text);
+
+	const auto timeline = load<scn::timeline_desc>(tag);
+	BOOST_REQUIRE(timeline);
+	BOOST_TEST(timeline_problems(*timeline).empty());
+	const std::vector<std::byte> saved = adapter.serialize(tag, timeline);
+	const std::string saved_text(reinterpret_cast<const char*>(saved.data()), saved.size());
+	BOOST_TEST(saved_text == text);
 }
 
 BOOST_AUTO_TEST_CASE(OneInterpStringForEverySegment_IsWrittenBackAsOneString_AndNoDataIsNotWritten)
@@ -531,10 +561,10 @@ BOOST_AUTO_TEST_CASE(TheBezierPoints_AreWrittenAsEveryFloatOfADesc)
 	const json::array& points = saved.at("tracks").as_array()[0].as_object().at("interp").as_array()[0]
 		.as_object().at("bezier").as_array();
 	BOOST_REQUIRE_EQUAL(points.size(), 4u);
-	BOOST_TEST(points[0].as_double() == static_cast<double>(0.42f));
+	BOOST_TEST(points[0].as_double() == 0.42);
 	BOOST_TEST(points[1].is_double());
 	BOOST_TEST(points[1].as_double() == 0.0);
-	BOOST_TEST(points[2].as_double() == static_cast<double>(0.58f));
+	BOOST_TEST(points[2].as_double() == 0.58);
 	BOOST_TEST(points[3].as_double() == 1.0);
 	// The same writer as the values of the track.
 	const json::value& value = saved.at("tracks").as_array()[0].as_object().at("values").as_array()[1];

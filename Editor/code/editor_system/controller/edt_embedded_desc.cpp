@@ -1,4 +1,5 @@
 #include "edt_embedded_desc.h"
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/resource/res_diagnostics.h>
@@ -37,16 +38,11 @@ namespace
 		return kind == desc::field_kind::res_tag || kind == desc::field_kind::desc_ref;
 	}
 
-	// 0.1f widened to double is 0.10000000149011612: the shortest text that reads back as the same float is the value.
+	// A double that is no float (1e39) stays as it is; any other is the number a desc file shows for the float.
 	double shortest_float(double value)
 	{
 		const float narrow = static_cast<float>(value);
-		if (!std::isfinite(narrow)) return value;
-		char text[64];
-		const auto done = std::to_chars(text, text + sizeof(text) - 1, narrow);
-		if (done.ec != std::errc{}) return value;
-		*done.ptr = '\0';
-		return std::strtod(text, nullptr);
+		return std::isfinite(narrow) ? desc::float_json_number(narrow) : value;
 	}
 
 	// 2^53: below it a double holds every integer, so an integral double is the integer it says.
