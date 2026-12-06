@@ -5,6 +5,7 @@
 #include <snk/scene/level/scn_prefab_layer.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json.hpp>
 #include <format>
 
@@ -33,6 +34,10 @@ std::vector<std::byte> edt::prefab_file_bytes(editor_services& services, const s
 	descs->stamp_tree(body);
 	json::value file{ std::move(body) };
 	descs->write_references_over(file, tag);
+	if (const std::optional<std::string> pointer = res::first_non_finite(file)) {
+		if (why) *why = res::non_finite_message(tag.view(), *pointer);
+		return {};
+	}
 	return descs->serialize_to_bytes(file);
 }
 

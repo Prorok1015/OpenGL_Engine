@@ -8,6 +8,7 @@
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_desc_binary.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <cstddef>
@@ -407,6 +408,9 @@ std::optional<std::vector<std::byte>> edt::asset_exporter::planned_bytes(const r
 		json::value val = json::parse(text, {}, opts);
 		remap_json_strings(val, remap);
 		return desc::pretty_json_bytes(val);
+	} catch (const res::non_finite_number& e) {
+		error = std::format("'{}' cannot be exported: {}", mem_tag.view(), e.what());
+		return std::nullopt;
 	} catch (const std::exception& e) {
 		// Written as they are, its memory:// references would point at nothing once the editor closes.
 		error = std::format("'{}' is not valid JSON: {}", mem_tag.view(), e.what());

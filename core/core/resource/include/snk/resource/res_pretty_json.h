@@ -97,6 +97,13 @@ namespace res
 		return std::nullopt;
 	}
 
+	// The refusal a save reports for such a value, naming the file and the field.
+	inline std::string non_finite_message(std::string_view file, std::string_view pointer)
+	{
+		return "'" + std::string(file) + "' " + (pointer.empty() ? std::string("/") : std::string(pointer))
+			+ ": not a finite number (NaN and infinity are never written to a desc)";
+	}
+
 	// Throws non_finite_number before writing anything when `jv` holds NaN or ±Inf.
 	inline void write_pretty_json(std::ostream& os, json::value const& jv, std::string* indent = nullptr)
 	{

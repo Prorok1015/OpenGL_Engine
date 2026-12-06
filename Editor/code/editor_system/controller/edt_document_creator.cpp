@@ -8,6 +8,7 @@
 #include <snk/resource/res_free_name.h>
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_pretty_json.h>
 #include <algorithm>
 #include <cctype>
 #include <boost/json.hpp>
@@ -168,7 +169,11 @@ edt::document_creation edt::document_creator::create(std::string_view folder, st
 		if (field.key() != "__type" && field.key() != "__version") content[field.key()] = field.value();
 	}
 	const res::tag tag = res::tag::make(relative);
-	if (const res::file_operation made = resources->create_sync(tag, desc::pretty_json_bytes(json::value(std::move(content)))); !made.ok) {
+	const json::value document(std::move(content));
+	if (const std::optional<std::string> pointer = res::first_non_finite(document)) {
+		return { {}, res::non_finite_message(tag.view(), *pointer) };
+	}
+	if (const res::file_operation made = resources->create_sync(tag, desc::pretty_json_bytes(document)); !made.ok) {
 		return { {}, made.error };
 	}
 	return { tag, {} };

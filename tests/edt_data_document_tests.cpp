@@ -1714,6 +1714,20 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_Types_AreTheDocumentTypesOnly)
 	BOOST_TEST((creator.types() == std::vector<std::string>{ "material_desc", "test.config", "test.linked", "test.tagged", "timeline_desc" }));
 }
 
+// #1650: a field given to a new document that is not a finite number refuses the file instead of writing null.
+BOOST_AUTO_TEST_CASE(DocumentCreator_AFieldThatIsNotAFiniteNumber_CreatesNoFile)
+{
+	const edt::document_creator creator{ { [this] { return descs.get(); }, [this] { return rs.get(); },
+		[this] { return std::vector<fs::path>{ lower, res_root }; } } };
+	const edt::document_creation made = creator.create("", "test.config", "infinite",
+		json::object{ { "speed", std::numeric_limits<double>::infinity() } });
+	BOOST_TEST(!made.tag.is_valid());
+	BOOST_TEST(made.error.find("/speed") != std::string::npos);
+	BOOST_TEST(made.error.find("not a finite number") != std::string::npos);
+	BOOST_TEST(!fs::exists(res_root / "infinite.desc"));
+	BOOST_TEST(!fs::exists(lower / "infinite.desc"));
+}
+
 BOOST_AUTO_TEST_CASE(DocumentCreator_FileName_MakesTheExtensionDotDesc)
 {
 	BOOST_TEST(edt::document_creator::file_name("a") == "a.desc");
