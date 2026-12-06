@@ -310,6 +310,18 @@ namespace res
 		// Read-only: how many alias edges register_alias() holds. For tests and diagnostics.
 		std::size_t alias_edge_count() const;
 
+		// Read-only: how many references of live loads the reference graph holds (reference_cycle), after it drops those
+		// of released and reloaded ones. For tests and diagnostics.
+		std::size_t reference_edge_count() const;
+
+		// For a desc field of the resource deserialized on this thread that refers to `target` (#958): empty when the
+		// reference may hold `target`, and then it is recorded; otherwise why not, with the chain. A reference that comes
+		// back to the resource through what the resources it reaches refer to would keep them all alive for good (each
+		// block owns its desc, each desc a handle to the next block). Which reference of a cycle is refused depends on
+		// which of the files loaded first; the cycle is reported either way. Outside a load: empty, nothing recorded.
+		// Any thread; one root-wide lock, under which nothing else is locked and no other code runs.
+		std::string reference_cycle(const res::tag& target);
+
 		// Read-only: how many sweeps of the hot reload graph have run. For tests and diagnostics.
 		std::size_t edge_sweep_count() const;
 
@@ -640,6 +652,8 @@ namespace res
 		std::pair<std::shared_ptr<resource_handle>, bool> find_or_insert_cache(const res::tag& tag, ds::type_id type);
 
 		struct wait_graph;
+		struct reference_graph;
+		reference_graph& references() const;
 
 		// The pipeline: resolve -> collect_dependencies (compute) -> require each dependency, no waiting ->
 		// deserialize (compute) once all are ready. A block with no dependencies is one compute task.
@@ -905,6 +919,8 @@ namespace res
 		mutable std::mutex m_desc_binary_cache_mutex;
 		std::shared_ptr<desc_binary_hash_cache> m_desc_binary_cache;
 		std::atomic<bool> m_verify_desc_binary_hash{ true };
+		// Root only (reference_cycle). After m_held for the same reason.
+		std::unique_ptr<reference_graph> m_references;
 	};
 
 	// The tag a handle with the tag `own` and `block` was asked for: for a handle of resource_system::refused, whose own

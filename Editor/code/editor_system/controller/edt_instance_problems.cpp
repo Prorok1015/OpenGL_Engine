@@ -2,6 +2,7 @@
 #include "edt_instance_overrides_view.h"
 #include "edt_override_edit.h"
 #include <snk/desc/desc_node_id.h>
+#include <snk/resource/res_reference_cycle.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
 #include <format>
@@ -63,6 +64,20 @@ namespace
 			m_found.push_back(std::format("Prefab '{}' refers to itself through '{}' ({}{})", target, m_stack.back(), chain, target));
 		}
 
+		void found_refused_cycle(std::string_view reason)
+		{
+			const std::string_view chain = res::reference_cycle_chain(reason);
+			constexpr std::string_view arrow = " -> ";
+			const std::size_t first_arrow = chain.find(arrow);
+			const std::size_t last_arrow = chain.rfind(arrow);
+			if (first_arrow == std::string_view::npos || first_arrow == last_arrow) return;
+			const std::string_view owner = chain.substr(0, first_arrow);
+			const std::size_t before_last = chain.rfind(arrow, last_arrow - 1);
+			const std::size_t through_at = before_last == std::string_view::npos ? 0 : before_last + arrow.size();
+			const std::string_view through = chain.substr(through_at, last_arrow - through_at);
+			m_found.push_back(std::format("Prefab '{}' refers to itself through '{}' ({})", owner, through, chain));
+		}
+
 		void visit(const prefab_node& node)
 		{
 			if (const scn::prefab_desc* nested = edt::override_edit::referenced_prefab(node)) {
@@ -70,11 +85,17 @@ namespace
 				if (std::ranges::find(m_stack, key) != m_stack.end()) found_cycle(key);
 				else if (!m_done.contains(key)) enter(*nested);
 			}
-			// A reference to the prefab's own file is refused when it loads (#952): the handle holds the error and the tag it named.
+			// A reference that closes a cycle is refused when it loads (#952, #958): the handle holds the error and the tag it
+			// named. Which file of a cycle that is depends on which loaded first, so the walk may not have the target on its
+			// stack; the refusal then carries the chain.
 			for (const auto& entry : node.components) {
 				const auto& handle = entry.second.parent_desc;
 				if (!handle.is_valid() || !handle.has_error()) continue;
-				if (const res::tag named = res::refused_tag(handle); named.is_valid()) found_cycle(std::string{ named.view() });
+				const res::tag named = res::refused_tag(handle);
+				if (!named.is_valid()) continue;
+				const std::string target{ named.view() };
+				if (std::ranges::find(m_stack, target) != m_stack.end()) found_cycle(target);
+				else found_refused_cycle(handle.error_text());
 			}
 			for (const prefab_node& child : node.children) visit(child);
 		}

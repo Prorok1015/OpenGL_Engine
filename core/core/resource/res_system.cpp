@@ -7,6 +7,7 @@
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <snk/model_codec/res_asset_id.h>
 #include <snk/resource/res_desc_binary_hash_cache.h>
+#include <snk/resource/res_reference_cycle.h>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -15,6 +16,7 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <string>
@@ -288,6 +290,139 @@ private:
   node_map m_nodes;
 };
 
+// Which resource refers to which through a desc field or a '__parent' link (#958), to refuse the reference that would
+// close a cycle: each block owns its desc and each desc holds a handle to the next block, so nothing in a cycle would
+// ever be released. Fields load without being waited for, so the wait graph never sees such a cycle. The load that runs
+// for a tag owns its references (a reload starts over); those of a block that is gone do not count and are dropped by
+// the next sweep. Lock order: m_mutex is a leaf. Nothing else is locked and no adapter, resolver, callback or load runs
+// under it, so it never waits for a thread that waits for it; a check and the record it allows are one step under it,
+// so of two files that load at once and refer to each other exactly one sees the cycle.
+struct res::resource_system::reference_graph {
+  using block = core::res::res_control_block_base;
+
+  // A load of `tag` starts deserializing in `owner`: what an earlier load of the tag referred to goes.
+  void begin_load(const res::tag &tag, const std::shared_ptr<block> &owner) {
+    std::lock_guard lock(m_mutex);
+    m_owners[tag] = node{owner, {}};
+    m_loads[owner.get()] = load{owner, tag};
+    if (m_owners.size() + m_loads.size() >= m_sweep_at) {
+      sweep();
+      m_sweep_at = std::max(k_sweep_floor, 2 * (m_owners.size() + m_loads.size()));
+    }
+  }
+
+  struct cycle {
+    // "owner -> target -> ... -> owner".
+    std::string chain;
+    // A desc field is on it (the new reference or one before), not only '__parent' links.
+    bool through_field = false;
+  };
+
+  // The cycle when `target` comes back to the resource `owner` is loading; otherwise the reference (a desc field, or a
+  // '__parent' link when not `field`) is recorded for the load that owns the tag now and nothing is returned.
+  std::optional<cycle> claim(const std::shared_ptr<block> &owner, const res::tag &target, bool field) {
+    std::lock_guard lock(m_mutex);
+    const auto known = m_loads.find(owner.get());
+    if (known == m_loads.end() || known->second.self.lock() != owner) {
+      return std::nullopt;
+    }
+    const res::tag from = known->second.tag;
+    std::vector<const edge *> path;
+    std::unordered_set<res::tag> seen;
+    if (target == from || find_path(target, from, path, seen)) {
+      cycle out{std::string{from.view()} + " -> " + std::string{target.view()}, field};
+      for (const edge *next : path) {
+        out.chain += " -> " + std::string{next->target.view()};
+        out.through_field = out.through_field || next->field;
+      }
+      return out;
+    }
+    if (const auto it = m_owners.find(from); it != m_owners.end() && it->second.self.lock() == owner) {
+      auto &edges = it->second.refers_to;
+      if (std::ranges::none_of(edges, [&](const edge &e) { return e.target == target && e.field == field; })) {
+        edges.push_back(edge{target, field});
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::size_t live_edges() {
+    std::lock_guard lock(m_mutex);
+    sweep();
+    std::size_t count = 0;
+    for (const auto &[tag, owner] : m_owners) {
+      count += owner.refers_to.size();
+    }
+    return count;
+  }
+
+private:
+  struct edge {
+    res::tag target;
+    bool field = true;
+  };
+  struct node {
+    std::weak_ptr<block> self;
+    std::vector<edge> refers_to;
+  };
+  struct load {
+    std::weak_ptr<block> self;
+    res::tag tag;
+  };
+
+  // Depth first from `at` over the references of live loads; `path` ends at `goal`. Iterative: a chain of files may be
+  // longer than a thread's stack would take.
+  bool find_path(const res::tag &at, const res::tag &goal, std::vector<const edge *> &path,
+                 std::unordered_set<res::tag> &seen) const {
+    struct frame {
+      const node *from;
+      std::size_t next = 0;
+    };
+    std::vector<frame> stack;
+    const auto enter = [&](const res::tag &tag) {
+      if (!seen.insert(tag).second) {
+        return;
+      }
+      if (const auto it = m_owners.find(tag); it != m_owners.end() && !it->second.self.expired()) {
+        stack.push_back(frame{&it->second});
+      }
+    };
+    enter(at);
+    while (!stack.empty()) {
+      frame &top = stack.back();
+      if (top.next == top.from->refers_to.size()) {
+        stack.pop_back();
+        if (!path.empty()) {
+          path.pop_back();
+        }
+        continue;
+      }
+      const edge &next = top.from->refers_to[top.next++];
+      path.push_back(&next);
+      if (next.target == goal) {
+        return true;
+      }
+      const std::size_t depth = stack.size();
+      enter(next.target);
+      if (stack.size() == depth) {
+        path.pop_back();
+      }
+    }
+    return false;
+  }
+
+  void sweep() {
+    std::erase_if(m_owners, [](const auto &entry) { return entry.second.self.expired(); });
+    std::erase_if(m_loads, [](const auto &entry) { return entry.second.self.expired(); });
+  }
+
+  static constexpr std::size_t k_sweep_floor = 256;
+  std::mutex m_mutex;
+  std::unordered_map<res::tag, node> m_owners;
+  std::unordered_map<const block *, load> m_loads;
+  std::size_t m_sweep_at = k_sweep_floor;
+};
+
 struct res::resource_system::held_changes {
   struct protocol_batch {
     std::string protocol;
@@ -328,7 +463,8 @@ res::resource_system::resource_system(ds::task_system &tasks)
 
 res::resource_system::resource_system(ds::task_system &tasks, mount_table mounts)
     : m_graph(std::make_unique<wait_graph>()), m_tasks(tasks),
-      m_mounts(std::move(mounts)), m_held(std::make_unique<held_changes>()) {
+      m_mounts(std::move(mounts)), m_held(std::make_unique<held_changes>()),
+      m_references(std::make_unique<reference_graph>()) {
   m_gate->self = this;
   for (const auto &mount : m_mounts) {
     register_mount(mount);
@@ -847,6 +983,7 @@ void res::resource_system::collect_stage(const res::tag &tag,
     if (!begin_processing(*block)) {
       return;
     }
+    references().begin_load(tag, block);
 
     auto declared = ad->collect_dependencies(tag, raw->data);
     // Before the requests: a change of a dependency that lands after them must still find this resource.
@@ -863,6 +1000,13 @@ void res::resource_system::collect_stage(const res::tag &tag,
     for (const auto &dep : declared) {
       if (!dep.request) {
         throw std::runtime_error("dependency '" + std::string{dep.target.view()} + "' was not made with make_dep");
+      }
+      // A cycle of '__parent' links alone is the wait graph's to report (await_blocks); one that passes through a desc
+      // field would not be waited for, and keep its files loaded for good (#958).
+      const auto found = references().claim(block, resolve_alias(dep.target), false);
+      if (found && found->through_field) {
+        throw res::load_error(res::diagnostic_kind::cycle, dep.json_path,
+                              res::reference_cycle_text(dep.target.view(), found->chain));
       }
       blocks.emplace_back(dep.request(*this, dep.target), dep.target);
       block->diagnostics.add_child(blocks.back().first);
@@ -1117,6 +1261,27 @@ void res::resource_system::await_blocks(
 
 std::size_t res::resource_system::wait_graph_nodes() const {
   return m_graph->size();
+}
+
+res::resource_system::reference_graph &res::resource_system::references() const {
+  const resource_system *root = this;
+  while (root->m_parent) {
+    root = root->m_parent;
+  }
+  return *root->m_references;
+}
+
+std::size_t res::resource_system::reference_edge_count() const {
+  return references().live_edges();
+}
+
+std::string res::resource_system::reference_cycle(const res::tag &target) {
+  const res::load_scope *scope = res::load_scope::current();
+  if (!scope || !scope->block() || !target.is_valid()) {
+    return {};
+  }
+  const auto found = references().claim(scope->block(), resolve_alias(target), true);
+  return found ? res::reference_cycle_text(target.view(), found->chain) : std::string{};
 }
 
 res::res_handle<res::when_all_result> res::resource_system::when_all_blocks(

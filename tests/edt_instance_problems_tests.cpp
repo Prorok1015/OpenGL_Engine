@@ -39,22 +39,6 @@ struct instance_problems_fixture : test_util::scene_env
 			{"__id":"00000000000000b1","name":"y","components":{"ref":"memory://t/first.prefab.desc"}}]})");
 	}
 
-	// Two files that refer to each other give descs that hold handles to one another: taken apart when the test is done, or the
-	// leak check of the sanitizer run reports the cycle (as scn_prefab_merge_tests does, #958).
-	void take_apart(const char* name)
-	{
-		const auto prefab = load<scn::prefab_desc>(tag_of(name));
-		if (!prefab) return;
-		prefab->get_root().children.clear();
-		prefab->get_root().components.clear();
-	}
-
-	void take_cycle_apart()
-	{
-		take_apart("first.prefab.desc");
-		take_apart("second.prefab.desc");
-	}
-
 	static std::vector<res::diagnostic> diagnostics_of(const scn::world_desc& world, std::string file = "memory://t/w.desc", std::string prefix = {})
 	{
 		const std::vector<edt::instance_world> worlds{ { &world, std::move(file), std::move(prefix) } };
@@ -147,7 +131,6 @@ BOOST_AUTO_TEST_CASE(APrefabThatInstantiatesItselfThroughAnother_IsOneErrorWithT
 	BOOST_REQUIRE(world);
 
 	const auto rows = diagnostics_of(*world);
-	take_cycle_apart();
 
 	BOOST_REQUIRE(rows.size() == 1u);
 	BOOST_TEST((rows[0].severity == res::diagnostic_severity::error));
@@ -164,7 +147,6 @@ BOOST_AUTO_TEST_CASE(TheTextOfACycle_IsSaidFromThePrefabOfTheNode_WhateverNodeCa
 	BOOST_REQUIRE(world);
 
 	const auto rows = diagnostics_of(*world);
-	take_cycle_apart();
 
 	BOOST_REQUIRE(rows.size() == 2u);
 	BOOST_TEST(rows[0].json_path == "/children/0");
@@ -198,7 +180,6 @@ BOOST_AUTO_TEST_CASE(TheSameCycleInTwoWorlds_GivesARowAtTheNodeOfEach_AnInlineWo
 		{ second_world.get(), "memory://t/level.desc", "/worlds/1" } };
 
 	const auto rows = edt::instance_diagnostics(worlds);
-	take_cycle_apart();
 
 	BOOST_REQUIRE(rows.size() == 2u);
 	BOOST_TEST(rows[0].resource == "memory://t/w0.desc");
