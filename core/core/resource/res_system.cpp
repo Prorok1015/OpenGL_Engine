@@ -321,9 +321,21 @@ struct res::resource_system::reference_graph {
     std::string parent_json_path;
   };
 
-  // `owner` starts loading `node`.
-  void begin_load(const res::tag &node, const res::tag &spelled, const std::shared_ptr<resource_handle> &owner) {
+  // Raised by every rekey. A caller reads it before it asks node_of for the nodes it passes in: the cache lock that
+  // node_of takes is let go before this mutex is taken, so a rebind can land in between, and the nodes are stale then.
+  std::uint64_t generation() const {
     std::lock_guard lock(m_mutex);
+    return m_generation;
+  }
+
+  // `owner` starts loading `node`. False, nothing recorded, when a rekey ran since `expected` (nullopt: unchecked):
+  // the caller asks node_of again.
+  bool begin_load(const res::tag &node, const res::tag &spelled, const std::shared_ptr<resource_handle> &owner,
+                  std::optional<std::uint64_t> expected) {
+    std::lock_guard lock(m_mutex);
+    if (expected && *expected != m_generation) {
+      return false;
+    }
     const block *key = owner.get();
     const auto hint = m_shown.find(node);
     m_blocks[key] = entry{owner, node, hint != m_shown.end() ? hint->second : std::string{spelled.view()}, {}, false};
@@ -336,6 +348,7 @@ struct res::resource_system::reference_graph {
       sweep();
       m_sweep_at = std::max(k_sweep_floor, 2 * m_count);
     }
+    return true;
   }
 
   // signal_changed evicted `node`: the references of its blocks go now, not when it loads again.
@@ -358,15 +371,16 @@ struct res::resource_system::reference_graph {
   // cycle through a moved file is looked for under a node nothing is cached under any more (#1696).
   void rekey(const std::unordered_map<res::tag, res::tag> &remap) {
     std::lock_guard lock(m_mutex);
+    ++m_generation;
     for (const auto &[old_node, new_node] : remap) {
       if (auto moved = m_nodes.extract(old_node)) {
-        auto &into = m_nodes[new_node];
         for (const block *key : moved.mapped()) {
           const auto known = m_blocks.find(key);
           if (known == m_blocks.end() || known->second.node != old_node) {
             continue;
           }
           known->second.node = new_node;
+          auto &into = m_nodes[new_node];
           if (std::ranges::find(into, key) == into.end()) {
             into.push_back(key);
           }
@@ -394,10 +408,16 @@ struct res::resource_system::reference_graph {
   }
 
   // The cycle when `target` comes back to the resource `owner` is loading; otherwise the reference is recorded for
-  // `owner` and nothing is returned. `shown_as`: how `target` is named in a chain (an inline desc).
+  // `owner` and nothing is returned. `shown_as`: how `target` is named in a chain (an inline desc). `stale` is set,
+  // nothing is looked at or recorded, when a rekey ran since `expected` (nullopt: unchecked).
   std::optional<cycle> claim(const block *owner, const res::tag &target, const res::tag &spelled, bool field,
-                             std::string_view json_path, std::string_view shown_as) {
+                             std::string_view json_path, std::string_view shown_as,
+                             std::optional<std::uint64_t> expected, bool &stale) {
     std::lock_guard lock(m_mutex);
+    stale = expected && *expected != m_generation;
+    if (stale) {
+      return std::nullopt;
+    }
     if (!shown_as.empty()) {
       m_shown.try_emplace(target, shown_as);
     }
@@ -568,7 +588,18 @@ private:
   // What the maps hold since the last sweep, edges included; a sweep runs when it reaches m_sweep_at.
   std::size_t m_count = 0;
   std::size_t m_sweep_at = k_sweep_floor;
+  std::uint64_t m_generation = 0;
 };
+
+namespace {
+// Rebinds are rare (a batch of the asset index): a node asked for again almost always holds. Past this many passes
+// the last answer is taken unchecked rather than wait on a burst of rebinds.
+constexpr int k_rekey_passes = 8;
+
+std::optional<std::uint64_t> expected_generation(int pass, std::uint64_t generation) {
+  return pass < k_rekey_passes ? std::optional{generation} : std::nullopt;
+}
+} // namespace
 
 namespace {
 // The refusal of the reference `members[first]` makes to the next member, with the chain from `first` round.
@@ -1141,7 +1172,12 @@ void res::resource_system::collect_stage(const res::tag &tag,
     if (!begin_processing(*block)) {
       return;
     }
-    references().begin_load(node_of(tag), tag, block);
+    for (int pass = 0;; ++pass) {
+      const std::uint64_t generation = references().generation();
+      if (references().begin_load(node_of(tag), tag, block, expected_generation(pass, generation))) {
+        break;
+      }
+    }
 
     auto declared = ad->collect_dependencies(tag, raw->data);
     // Before the requests: a change of a dependency that lands after them must still find this resource.
@@ -1162,7 +1198,16 @@ void res::resource_system::collect_stage(const res::tag &tag,
       // A cycle of '__parent' links alone is the wait graph's to report (await_blocks); one that passes through a desc
       // field would not be waited for, and keep its files loaded for good (#958).
       const res::tag parent = resolve_alias(dep.target);
-      const auto found = references().claim(block.get(), node_of(parent), parent, false, dep.json_path, {});
+      std::optional<reference_graph::cycle> found;
+      for (int pass = 0;; ++pass) {
+        const std::uint64_t generation = references().generation();
+        bool stale = false;
+        found = references().claim(block.get(), node_of(parent), parent, false, dep.json_path, {},
+                                   expected_generation(pass, generation), stale);
+        if (!stale) {
+          break;
+        }
+      }
       if (found && found->through_field) {
         throw res::load_error(res::diagnostic_kind::cycle, dep.json_path, cycle_text(found->members, 0));
       }
@@ -1449,11 +1494,16 @@ std::string res::resource_system::reference_cycle(const res::tag &target, std::s
     return {};
   }
   const res::tag resolved = resolve_alias(target);
-  const res::tag node = node_of(resolved);
   // Each pass either takes the field (recorded), refuses it, or fails a load on the cycle and looks again: the field
-  // may close another cycle too, which the failed block does not break.
-  while (true) {
-    const auto found = references().claim(scope->block().get(), node, resolved, true, {}, shown_as);
+  // may close another cycle too, which the failed block does not break. A pass that a rekey overtook asks again.
+  for (int pass = 0;; ++pass) {
+    const std::uint64_t generation = references().generation();
+    bool stale = false;
+    const auto found = references().claim(scope->block().get(), node_of(resolved), resolved, true, {}, shown_as,
+                                          expected_generation(pass, generation), stale);
+    if (stale) {
+      continue;
+    }
     if (!found) {
       return {};
     }
@@ -2253,6 +2303,8 @@ void res::resource_system::rekey_locked(const std::unordered_map<res::tag, res::
       }
     }
   }
+  // Every system (the root and its layers) rekeys the one root graph: the second pass finds nothing left under the old
+  // keys, and a layer's load begun under an old node is moved by its own pass.
   references().rekey(remap);
   // Once per moved key, however many signals of the old one wait: one reload brings them up to date.
   // Counted like a signal, so that a second rebind before the queue runs (ID1 -> ID2) carries it on too.

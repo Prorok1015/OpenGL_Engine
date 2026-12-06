@@ -224,6 +224,7 @@ BOOST_AUTO_TEST_CASE(AFileRebound_BetweenTheTwoLoadsOfACycle_IsStillTheSameCycle
 
 		std::weak_ptr<linked_resource> watched_a;
 		std::weak_ptr<linked_resource> watched_b;
+		const std::size_t before = rs->reference_edge_count();
 		{
 			// Only as far as the first file: it has loaded and asked for the second, which has not started.
 			auto first = rs->require<linked_resource>(a);
@@ -233,6 +234,8 @@ BOOST_AUTO_TEST_CASE(AFileRebound_BetweenTheTwoLoadsOfACycle_IsStillTheSameCycle
 				}
 			}
 			BOOST_REQUIRE(first.is_ready());
+			// Only the first file's reference: the second has not loaded, so the rebind lands between the two.
+			BOOST_REQUIRE(rs->reference_edge_count() == before + 1);
 
 			index->put(rebind_owner ? a : b, id);
 			rs->apply_asset_batch(rs->delivering_batch(), {});
