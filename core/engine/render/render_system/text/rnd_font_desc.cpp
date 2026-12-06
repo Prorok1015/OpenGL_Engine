@@ -93,7 +93,7 @@ std::vector<std::string> rnd::default_font_charset()
 std::optional<rnd::font_desc_problem> rnd::parse_font_charset(std::span<const std::string> entries, std::vector<codepoint_range>& ranges)
 {
 	if (entries.empty()) {
-		return font_desc_problem{ "/charset", "the charset is empty: leave it out for the default one" };
+		return font_desc_problem{ "/charset", "'charset' is empty: leave it out for the default one, or list at least one range" };
 	}
 	std::vector<codepoint_range> parsed;
 	parsed.reserve(entries.size());
@@ -118,7 +118,7 @@ std::optional<rnd::font_desc_problem> rnd::parse_font_charset(std::span<const st
 		count += static_cast<std::size_t>(range.last - range.first) + 1;
 	}
 	if (count > k_max_charset_codepoints) {
-		return font_desc_problem{ "/charset", std::format("the charset names {} codepoints, at most {} (a kerning pair is asked for every two of them)",
+		return font_desc_problem{ "/charset", std::format("'charset' names {} codepoints, at most {} are allowed (kerning is asked for every pair of them): name fewer ranges",
 			count, k_max_charset_codepoints) };
 	}
 	ranges = std::move(merged);
