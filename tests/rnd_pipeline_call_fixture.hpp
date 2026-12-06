@@ -1,0 +1,617 @@
+#pragma once
+// Null-backend driver call sequence recorder for EPIC-85 (#1620): captures the frame-by-frame render pass sequence,
+// target attachments, load/clear ops, render_area, fixed-function pipeline states, bound shader programs and draw calls,
+// while ignoring the relative order of set-calls (uniform buffer updates, light uploads, bind group bindings).
+
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include "rnd_null_driver.h"
+#include "rnd_null_objects.h"
+#include <snk/driver_null/rnd_null_swapchain.h>
+#include <snk/driver_validation/rnd_validation_driver.h>
+#include <snk/driver/rnd_driver_interface.h>
+#include <snk/driver/rnd_swapchain_interface.h>
+#include <snk/driver/rnd_texture_backend.h>
+#include <snk/render/rnd_material_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_primitives.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace test_util
+{
+	struct recorded_color_attachment
+	{
+		res::tag target;
+		rnd::driver::texture_format format = rnd::driver::backbuffer_color_format;
+		glm::ivec2 size{ 0 };
+		rnd::driver::load_op load = rnd::driver::load_op::load;
+		glm::vec4 clear_color{ 0.f };
+
+		bool operator==(const recorded_color_attachment&) const = default;
+	};
+
+	struct recorded_depth_attachment
+	{
+		res::tag target;
+		rnd::driver::texture_format format = rnd::driver::backbuffer_depth_format;
+		glm::ivec2 size{ 0 };
+		rnd::driver::load_op load = rnd::driver::load_op::load;
+		float clear_depth = 1.f;
+
+		bool operator==(const recorded_depth_attachment&) const = default;
+	};
+
+	struct recorded_shader_program
+	{
+		std::string vertex_title;
+		std::string fragment_title;
+		std::string geometry_title;
+		// Preprocessor #define lines before the first #line directive, sorted without stage-specific macros.
+		std::vector<std::string> defines;
+
+		bool operator==(const recorded_shader_program&) const = default;
+	};
+
+	struct recorded_pipeline_state
+	{
+		rnd::driver::RENDER_MODE topology = rnd::driver::RENDER_MODE::TRIANGLE;
+		rnd::driver::polygon_mode polygon = rnd::driver::polygon_mode::FILL;
+		rnd::driver::depth_state depth;
+		rnd::driver::face_culling_state cull;
+		std::vector<rnd::driver::blend_state> blend;
+		std::vector<std::optional<rnd::driver::texture_format>> color_formats;
+		std::optional<rnd::driver::texture_format> depth_format;
+		recorded_shader_program shader;
+
+		bool operator==(const recorded_pipeline_state&) const = default;
+	};
+
+	struct recorded_geometry
+	{
+		std::uint32_t stride = 0;
+		std::vector<rnd::driver::SHADER_DATA_TYPE> attributes;
+		std::size_t vertex_bytes = 0;
+		std::size_t index_bytes = 0;
+
+		bool operator==(const recorded_geometry&) const = default;
+	};
+
+	struct recorded_draw
+	{
+		glm::ivec4 viewport{ 0 };
+		recorded_pipeline_state pipeline;
+		recorded_geometry geometry;
+		unsigned int index_count = 0;
+		unsigned int base_vertex = 0;
+		unsigned int base_index = 0;
+
+		bool operator==(const recorded_draw&) const = default;
+	};
+
+	struct recorded_pass
+	{
+		bool backbuffer = false;
+		glm::ivec4 render_area{ 0 };
+		std::vector<recorded_color_attachment> colors;
+		std::optional<recorded_depth_attachment> depth;
+		std::vector<recorded_pipeline_state> bound_pipelines;
+		std::vector<recorded_draw> draws;
+		bool ended = false;
+
+		bool operator==(const recorded_pass&) const = default;
+	};
+
+	struct recorded_frame
+	{
+		std::vector<recorded_pass> passes;
+
+		bool operator==(const recorded_frame&) const = default;
+	};
+
+	namespace detail
+	{
+		inline recorded_shader_program extract_shader_program(const rnd::driver::shader_ref& ref)
+		{
+			recorded_shader_program out;
+			const auto* sh = dynamic_cast<const rnd::driver::null::shader*>(ref.object);
+			if (!sh) {
+				return out;
+			}
+			for (const rnd::driver::shader_header& hdr : sh->headers()) {
+				switch (hdr.type) {
+				case rnd::driver::shader_header::shader_type::VERTEX:
+					out.vertex_title = hdr.title;
+					break;
+				case rnd::driver::shader_header::shader_type::FRAGMENT:
+					out.fragment_title = hdr.title;
+					break;
+				case rnd::driver::shader_header::shader_type::GEOMETRY:
+					out.geometry_title = hdr.title;
+					break;
+				}
+
+				std::size_t pos = 0;
+				while (pos < hdr.body.size()) {
+					const std::size_t nl = hdr.body.find('\n', pos);
+					std::string_view line(hdr.body.data() + pos,
+						nl == std::string::npos ? hdr.body.size() - pos : nl - pos);
+					if (!line.empty() && line.back() == '\r') {
+						line.remove_suffix(1);
+					}
+					pos = nl == std::string::npos ? hdr.body.size() : nl + 1;
+					if (line.starts_with("#line ")) {
+						break;
+					}
+					constexpr std::string_view prefix = "#define ";
+					if (line.starts_with(prefix)) {
+						const std::string_view rest = line.substr(prefix.size());
+						if (rest.starts_with("SNK_STAGE_") || rest.starts_with("MAX_LIGHT_COUNT")) {
+							continue;
+						}
+						out.defines.emplace_back(rest);
+					}
+				}
+			}
+			std::ranges::sort(out.defines);
+			const auto dup = std::ranges::unique(out.defines);
+			out.defines.erase(dup.begin(), dup.end());
+			return out;
+		}
+
+		inline recorded_geometry extract_geometry(const rnd::driver::vertex_array_interface* va)
+		{
+			recorded_geometry out;
+			const auto* null_va = dynamic_cast<const rnd::driver::null::vertex_array*>(va);
+			if (!null_va) {
+				return out;
+			}
+			for (const auto& vb : null_va->vertex_buffers()) {
+				if (!vb) {
+					continue;
+				}
+				const auto& layout = vb->get_layout();
+				out.stride += layout.get_stride();
+				for (const auto& elem : layout) {
+					out.attributes.push_back(elem.Type);
+				}
+				if (const auto* null_vb = dynamic_cast<const rnd::driver::null::buffer*>(vb.get())) {
+					out.vertex_bytes += null_vb->size();
+				}
+			}
+			if (const auto* null_ib = dynamic_cast<const rnd::driver::null::buffer*>(null_va->index_buffer().get())) {
+				out.index_bytes = null_ib->size();
+			}
+			return out;
+		}
+	}
+
+	// Decorator around rnd::driver::null::driver that records pass/pipeline/draw calls while forwarding all work.
+	class call_recording_driver final : public rnd::driver::driver_interface, public rnd::driver::texture_object_access
+	{
+	public:
+		using tag_resolver = std::function<res::tag(rnd::driver::texture_handle)>;
+
+		explicit call_recording_driver(std::unique_ptr<rnd::driver::null::driver> inner)
+			: m_inner(std::move(inner))
+		{
+		}
+
+		void set_recording(bool enabled) { m_recording = enabled; }
+		bool is_recording() const { return m_recording; }
+
+		void set_tag_resolver(tag_resolver resolver) { m_resolve_tag = std::move(resolver); }
+
+		void clear_frames()
+		{
+			m_frames.clear();
+			m_bound_state.reset();
+		}
+
+		const std::vector<recorded_frame>& frames() const { return m_frames; }
+		rnd::driver::null::driver& inner() { return *m_inner; }
+		const rnd::driver::null::driver& inner() const { return *m_inner; }
+
+		void begin_frame() override
+		{
+			m_bound_state.reset();
+			if (m_recording) {
+				m_frames.emplace_back();
+			}
+			m_inner->begin_frame();
+		}
+
+		void begin_render_pass(const rnd::driver::render_pass_desc& desc) override
+		{
+			m_bound_state.reset();
+			if (m_recording) {
+				if (m_frames.empty()) {
+					m_frames.emplace_back();
+				}
+				recorded_pass pass;
+				pass.backbuffer = desc.backbuffer;
+				pass.render_area = desc.render_area;
+				if (desc.backbuffer) {
+					recorded_color_attachment color;
+					color.format = rnd::driver::backbuffer_color_format;
+					if (!desc.colors.empty()) {
+						color.load = desc.colors[0].load;
+						color.clear_color = desc.colors[0].clear_color;
+					}
+					pass.colors.push_back(std::move(color));
+
+					recorded_depth_attachment depth;
+					depth.format = rnd::driver::backbuffer_depth_format;
+					if (desc.depth_stencil) {
+						depth.load = desc.depth_stencil->load;
+						depth.clear_depth = desc.depth_stencil->clear_depth;
+					}
+					pass.depth = std::move(depth);
+				} else {
+					for (const rnd::driver::attachment_desc& att : desc.colors) {
+						recorded_color_attachment color;
+						if (m_resolve_tag && att.texture) {
+							color.target = m_resolve_tag(att.texture);
+						}
+						if (m_inner->is_alive(att.texture)) {
+							const auto& hdr = m_inner->info(att.texture);
+							color.format = hdr.data.format;
+							color.size = { static_cast<int>(hdr.data.extent.width), static_cast<int>(hdr.data.extent.height) };
+						}
+						color.load = att.load;
+						color.clear_color = att.clear_color;
+						pass.colors.push_back(std::move(color));
+					}
+					if (desc.depth_stencil) {
+						recorded_depth_attachment depth;
+						const auto& att = *desc.depth_stencil;
+						if (m_resolve_tag && att.texture) {
+							depth.target = m_resolve_tag(att.texture);
+						}
+						if (m_inner->is_alive(att.texture)) {
+							const auto& hdr = m_inner->info(att.texture);
+							depth.format = hdr.data.format;
+							depth.size = { static_cast<int>(hdr.data.extent.width), static_cast<int>(hdr.data.extent.height) };
+						}
+						depth.load = att.load;
+						depth.clear_depth = att.clear_depth;
+						pass.depth = std::move(depth);
+					}
+				}
+				m_frames.back().passes.push_back(std::move(pass));
+			}
+			m_inner->begin_render_pass(desc);
+		}
+
+		void end_render_pass() override
+		{
+			m_bound_state.reset();
+			if (m_recording && !m_frames.empty() && !m_frames.back().passes.empty()) {
+				m_frames.back().passes.back().ended = true;
+			}
+			m_inner->end_render_pass();
+		}
+
+		void set_viewport(glm::ivec4 rect) override
+		{
+			m_viewport = rect;
+			m_inner->set_viewport(rect);
+		}
+
+		void set_line_size(float size) override { m_inner->set_line_size(size); }
+
+		void draw_indices(const std::unique_ptr<rnd::driver::vertex_array_interface>& vertices, unsigned int count, unsigned int offset = 0) override
+		{
+			record_draw(vertices.get(), count, 0u, offset);
+			m_inner->draw_indices(vertices, count, offset);
+		}
+
+		void draw_indices(const rnd::driver::vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index) override
+		{
+			record_draw(va, count, base_vertex, base_index);
+			m_inner->draw_indices(va, count, base_vertex, base_index);
+		}
+
+		std::unique_ptr<rnd::driver::shader_interface> create_shader(const std::vector<rnd::driver::shader_header>& headers,
+			rnd::driver::shader_build_log* log = nullptr) override
+		{
+			return m_inner->create_shader(headers, log);
+		}
+
+		std::unique_ptr<rnd::driver::vertex_array_interface> create_vertex_array() override { return m_inner->create_vertex_array(); }
+		std::unique_ptr<rnd::driver::buffer_interface> create_buffer() override { return m_inner->create_buffer(); }
+
+		const rnd::driver::binding_table& bindings() const override { return m_inner->bindings(); }
+		std::size_t uniform_offset_alignment() const override { return m_inner->uniform_offset_alignment(); }
+		std::size_t storage_offset_alignment() const override { return m_inner->storage_offset_alignment(); }
+
+		rnd::driver::buffer_handle create_buffer(const rnd::driver::buffer_desc& desc) override { return m_inner->create_buffer(desc); }
+		void destroy_buffer(rnd::driver::buffer_handle buffer) override { m_inner->destroy_buffer(buffer); }
+		void update_buffer(rnd::driver::buffer_handle buffer, std::size_t offset, std::span<const std::byte> data) override
+		{
+			m_inner->update_buffer(buffer, offset, data);
+		}
+
+		rnd::driver::bind_group_layout_handle create_bind_group_layout(const rnd::driver::bind_group_layout_desc& desc) override
+		{
+			return m_inner->create_bind_group_layout(desc);
+		}
+
+		rnd::driver::bind_group_handle create_bind_group(const rnd::driver::bind_group_desc& desc,
+			rnd::driver::lifetime life = rnd::driver::lifetime::persistent) override
+		{
+			return m_inner->create_bind_group(desc, life);
+		}
+
+		void destroy_bind_group(rnd::driver::bind_group_handle group) override { m_inner->destroy_bind_group(group); }
+
+		void set_bind_group(std::uint32_t set, rnd::driver::bind_group_handle group,
+			std::span<const std::uint32_t> dynamic_offsets = {}) override
+		{
+			m_inner->set_bind_group(set, group, dynamic_offsets);
+		}
+
+		rnd::driver::pipeline_handle create_pipeline(const rnd::driver::pipeline_desc& desc) override { return m_inner->create_pipeline(desc); }
+		void destroy_pipelines_of(const rnd::driver::shader_ref& shader) override { m_inner->destroy_pipelines_of(shader); }
+
+		void bind_pipeline(rnd::driver::pipeline_handle pipeline) override
+		{
+			const rnd::driver::pipeline_desc& info = m_inner->pipeline_info(pipeline);
+			recorded_pipeline_state state;
+			state.topology = info.topology;
+			state.polygon = info.polygon;
+			state.depth = info.depth;
+			state.cull = info.cull;
+			state.blend.assign(info.blend.begin(), info.blend.end());
+			state.color_formats.assign(info.color_formats.begin(), info.color_formats.end());
+			state.depth_format = info.depth_format;
+			state.shader = detail::extract_shader_program(info.shader);
+			m_bound_state = state;
+			if (m_recording && !m_frames.empty() && !m_frames.back().passes.empty()) {
+				m_frames.back().passes.back().bound_pipelines.push_back(std::move(state));
+			}
+			m_inner->bind_pipeline(pipeline);
+		}
+
+		const rnd::driver::pipeline_desc& pipeline_info(rnd::driver::pipeline_handle pipeline) const override
+		{
+			return m_inner->pipeline_info(pipeline);
+		}
+
+		void invalidate_state_cache() override { m_inner->invalidate_state_cache(); }
+		std::vector<std::byte> read_texture(rnd::driver::texture_handle texture, glm::ivec4 rect) override
+		{
+			return m_inner->read_texture(texture, rect);
+		}
+
+		rnd::driver::texture_handle create_texture(const rnd::driver::texture_header& header) override { return m_inner->create_texture(header); }
+		void destroy(rnd::driver::texture_handle texture) override { m_inner->destroy(texture); }
+		void update_texture(rnd::driver::texture_handle texture, const void* data, const rnd::driver::texture_region& region) override
+		{
+			m_inner->update_texture(texture, data, region);
+		}
+
+		std::uint64_t native_texture_name(rnd::driver::texture_handle texture) const override { return m_inner->native_texture_name(texture); }
+		rnd::driver::texture_interface* texture_object(rnd::driver::texture_handle texture) const override { return m_inner->texture_object(texture); }
+		const rnd::driver::texture_header& info(rnd::driver::texture_handle texture) const override { return m_inner->info(texture); }
+		bool is_alive(rnd::driver::texture_handle texture) const override { return m_inner->is_alive(texture); }
+
+	private:
+		void record_draw(const rnd::driver::vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index)
+		{
+			if (!m_recording || m_frames.empty() || m_frames.back().passes.empty()) {
+				return;
+			}
+			recorded_draw draw;
+			draw.viewport = m_viewport;
+			if (m_bound_state) {
+				draw.pipeline = *m_bound_state;
+			}
+			draw.geometry = detail::extract_geometry(va);
+			draw.index_count = count;
+			draw.base_vertex = base_vertex;
+			draw.base_index = base_index;
+			m_frames.back().passes.back().draws.push_back(std::move(draw));
+		}
+
+		std::unique_ptr<rnd::driver::null::driver> m_inner;
+		bool m_recording = false;
+		tag_resolver m_resolve_tag;
+		glm::ivec4 m_viewport{ 0 };
+		std::optional<recorded_pipeline_state> m_bound_state;
+		std::vector<recorded_frame> m_frames;
+	};
+
+	class call_recording_swapchain final : public rnd::driver::swapchain_interface
+	{
+	public:
+		explicit call_recording_swapchain(call_recording_driver** out_driver)
+			: m_out_driver(out_driver)
+		{
+		}
+
+		std::unique_ptr<rnd::driver::driver_interface> create_driver() override
+		{
+			auto inner = std::unique_ptr<rnd::driver::null::driver>(
+				static_cast<rnd::driver::null::driver*>(m_null_swapchain.create_driver().release()));
+			auto rec = std::make_unique<call_recording_driver>(std::move(inner));
+			if (m_out_driver) {
+				*m_out_driver = rec.get();
+			}
+			return rec;
+		}
+
+		void present() override { m_null_swapchain.present(); }
+		void set_vsync(bool enabled) override { m_null_swapchain.set_vsync(enabled); }
+
+	private:
+		rnd::driver::null::swapchain m_null_swapchain;
+		call_recording_driver** m_out_driver = nullptr;
+	};
+
+	namespace detail
+	{
+		struct recorder_holder
+		{
+			call_recording_driver* recorder = nullptr;
+		};
+	}
+
+	// Engine frame fixture with RHI validation enabled and call_recording_driver capturing every pass, pipeline and draw.
+	struct pipeline_call_fixture : private detail::recorder_holder, public null_engine_fixture
+	{
+		explicit pipeline_call_fixture(const std::function<void(res::resource_system&)>& before_render = {})
+			: null_engine_fixture(true, before_render, [this](ds::app_data_storage& data) {
+				auto inner = std::make_unique<call_recording_swapchain>(&this->recorder);
+				data.construct<rnd::driver::swapchain_interface, rnd::driver::validation::swapchain>(
+					std::move(inner), rnd::driver::validation::limits{});
+			})
+		{
+			BOOST_REQUIRE(recorder != nullptr);
+			recorder->set_tag_resolver([this](rnd::driver::texture_handle inner_handle) -> res::tag {
+				auto* vd = validating_driver();
+				if (!vd) {
+					return {};
+				}
+				const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+				const std::size_t filled = textures.stats().filled;
+				for (const rnd::texture_memory_entry& entry : textures.largest(filled + 8)) {
+					const rnd::texture_id id = textures.id_of(entry.tag);
+					const rnd::driver::texture_handle outer = textures.binding(id).handle;
+					if (outer && vd->inner_handle(outer) == inner_handle) {
+						return entry.tag;
+					}
+				}
+				return {};
+			});
+		}
+
+		call_recording_driver& call_recorder() { return *recorder; }
+		const call_recording_driver& call_recorder() const { return *recorder; }
+
+		rnd::driver::null::driver& null_driver() { return recorder->inner(); }
+
+		// Runs `warmup` frames without recording (so async geometry/material/skybox loads settle), then records 1 frame.
+		recorded_frame capture_frame(int warmup = 2)
+		{
+			recorder->set_recording(false);
+			recorder->clear_frames();
+			test_util::pump(tasks);
+			if (warmup > 0) {
+				BOOST_REQUIRE_EQUAL(run_frames(warmup), warmup);
+			}
+			recorder->clear_frames();
+			recorder->set_recording(true);
+			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+			recorder->set_recording(false);
+			BOOST_REQUIRE_EQUAL(validating_driver()->state().total(), 0u);
+			BOOST_REQUIRE_EQUAL(recorder->frames().size(), 1u);
+			return recorder->frames().front();
+		}
+
+		scn::world_context& add_world(std::string_view name)
+		{
+			return storage.require<scn::context_manager>().create_context("level", name, scn::context_kind::level);
+		}
+
+		static scn::camera_component& add_camera(scn::world_context& world, int layer, glm::ivec4 viewport,
+			const res::tag& color_target = {}, scn::camera_clear clear = scn::camera_clear::all)
+		{
+			auto& reg = world.state();
+			const entt::entity e = reg.create();
+			reg.emplace<scn::local_transform>(e);
+			reg.emplace<scn::world_transform>(e);
+			auto& cam = reg.emplace<scn::camera_component>(e);
+			cam.layer = layer;
+			cam.clear = clear;
+			cam.m_viewport = scn::viewport{ viewport };
+			if (color_target.is_valid()) {
+				cam.color_targets.push_back(color_target);
+			}
+			return cam;
+		}
+
+		res::res_handle<scn::material_desc> make_material(std::string_view name, scn::pass_queue queue, std::string_view shader_path)
+		{
+			auto& rs = storage.require<res::resource_system>();
+			const res::tag tag{ res::tag::memory, std::string{ "fixture_materials/" } + std::string{ name } + ".desc" };
+			scn::material_desc mat;
+			mat.queue = queue;
+			mat.shader = rs.require<rnd::shader_desc>(res::tag::make(shader_path));
+			rs.pin_resource(tag, std::move(mat));
+			return rs.require<scn::material_desc>(tag);
+		}
+
+		static entt::entity add_mesh(scn::world_context& world, std::string_view name, const res::tag& geom_tag,
+			std::size_t vx_count, std::size_t ind_count, res::res_handle<scn::material_desc> material,
+			const glm::vec3& pos = { 0.f, 0.f, -5.f }, std::size_t vx_begin = 0, std::size_t ind_begin = 0)
+		{
+			auto& reg = world.state();
+			const entt::entity e = reg.create();
+			glm::mat4 tr{ 1.0f };
+			tr[3] = glm::vec4(pos, 1.0f);
+			reg.emplace<scn::name_component>(e, scn::name_component{ std::string{ name } });
+			reg.emplace<scn::local_transform>(e, scn::local_transform{ tr });
+			reg.emplace<scn::world_transform>(e, scn::world_transform{ tr });
+			reg.emplace<scn::renderable>(e);
+			reg.emplace<scn::geometry_component>(e, scn::geometry_component{ geom_tag });
+			reg.emplace<scn::mesh_component>(e, scn::mesh_component{
+				scn::mesh_view{ vx_begin, vx_begin + vx_count, ind_begin, ind_begin + ind_count } });
+			reg.emplace<scn::material_desc_component>(e, scn::material_desc_component{ std::move(material), true });
+			return e;
+		}
+
+		entt::entity add_skybox(scn::world_context& world)
+		{
+			auto& rs = storage.require<res::resource_system>();
+			auto& reg = world.state();
+			const entt::entity e = reg.create();
+			reg.emplace<scn::local_transform>(e);
+			reg.emplace<scn::world_transform>(e);
+			reg.emplace<scn::renderable>(e);
+			reg.emplace<scn::sky_component>(e);
+			reg.emplace<scn::material_desc_component>(e,
+				scn::material_desc_component{ rs.require<scn::material_desc>(res::tag::make("skybox/sky_material.desc")), true });
+			return e;
+		}
+
+		static void add_skeleton_debug_line(scn::world_context& world, const glm::vec3& from, const glm::vec3& to)
+		{
+			auto& reg = world.state();
+			const entt::entity skel = reg.create();
+			scn::skeleton_component skel_comp;
+			skel_comp.bone_count = 1;
+			skel_comp.show_skeleton = true;
+			reg.emplace<scn::skeleton_component>(skel, skel_comp);
+
+			const entt::entity root = reg.create();
+			glm::mat4 root_tr{ 1.0f };
+			root_tr[3] = glm::vec4(from, 1.0f);
+			reg.emplace<scn::local_transform>(root, scn::local_transform{ root_tr });
+			reg.emplace<scn::world_transform>(root, scn::world_transform{ root_tr });
+
+			const entt::entity bone = reg.create();
+			glm::mat4 bone_tr{ 1.0f };
+			bone_tr[3] = glm::vec4(to, 1.0f);
+			reg.emplace<scn::local_transform>(bone, scn::local_transform{ bone_tr });
+			reg.emplace<scn::world_transform>(bone, scn::world_transform{ bone_tr });
+			reg.emplace<scn::parent_component>(bone, scn::parent_component{ root });
+			reg.emplace<scn::bone_component>(bone, scn::bone_component{ glm::mat4{ 1.0f }, 0 });
+		}
+	};
+}

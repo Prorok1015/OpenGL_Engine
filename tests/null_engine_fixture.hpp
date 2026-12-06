@@ -5,6 +5,7 @@
 // The backend runs under the validation decorator (render/validate) unless the fixture is built without it,
 // so every frame is also checked against the rules of docs/roadmap/design/RHI.md section 3.
 
+#include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "rnd_null_driver.h"
 #include <snk/driver_null/rnd_null_swapchain.h>
@@ -139,8 +140,11 @@ inline void mount_repo_res(test_util::ram_resolver& ram)
 
 struct null_engine_fixture
 {
+	using swapchain_installer = std::function<void(ds::app_data_storage&)>;
+
 	// `before_render` runs once res:// and edt:// are mounted, before render_init makes the passes.
-	explicit null_engine_fixture(bool validate = true, const std::function<void(res::resource_system&)>& before_render = {})
+	explicit null_engine_fixture(bool validate = true, const std::function<void(res::resource_system&)>& before_render = {},
+		const swapchain_installer& install_swapchain = {})
 	{
 		const phase_timer whole("fixture setup");
 		fs::create_directories("./res"); // resource_system's vfs root
@@ -183,6 +187,9 @@ struct null_engine_fixture
 		// The process-wide registry core_module makes: render_init registers viewport.capture into it.
 		storage.construct<cmd::command_registry>();
 		set_render_validate(validate);
+		if (install_swapchain) {
+			install_swapchain(storage);
+		}
 		{
 			const phase_timer init("render_init + scene_init");
 			engine::render::render_init(storage);

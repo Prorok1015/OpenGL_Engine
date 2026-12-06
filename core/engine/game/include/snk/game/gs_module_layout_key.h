@@ -45,6 +45,8 @@
 #include <snk/model_codec/rnd_geometry_encode.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/render/rnd_material_desc.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_context.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_pass_interface.h>
@@ -209,12 +211,12 @@ namespace gs
 			// A module may make or copy a shader_desc: its constructors are implicit and inline, and pin_resource<T> allocates it
 			// in the caller (#1203). stages_for returns the stages by value.
 			rnd::shader_desc, rnd::shader_stage_sources,
-			// The elements of shader_desc::parameters and samplers and of material_desc::uniforms (#1461).
-			rnd::shader_parameter, rnd::shader_sampler, rnd::material_uniform,
+			// The elements of shader_desc::parameters, samplers and passes, and of material_desc::uniforms (#1461, #1620).
+			rnd::shader_parameter, rnd::shader_sampler, rnd::shader_pass_entry, rnd::material_uniform,
 			// The engine's other public descs (#1449): copy_to_same copies them inline, schema_desc's schema_generator builds a
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.
-			rnd::material_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
+			rnd::material_desc, rnd::pass_desc, rnd::pipeline_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
 			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
@@ -226,8 +228,14 @@ namespace gs
 			// override_record, inp::gamepad_config, desc::dyn_blob, desc::schema_binding, glm::mat4, boost::json::value.
 			scn::animation_node, scn::animation_pos_key, scn::animation_rotate_key, scn::input_action_list,
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
-			// A material's sampler list (its json_codec's type); a timeline's tracks, events and the parts of their codecs.
-			rnd::material_texture_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
+			// A material's sampler list (its json_codec's type); a render pass and pipeline's nested structs (#1620);
+			// a timeline's tracks, events and the parts of their codecs.
+			rnd::material_texture_list, rnd::pass_filter_desc, rnd::pass_shader_desc, rnd::pass_input_desc,
+			rnd::pass_blend_desc, rnd::pass_depth_desc, rnd::pass_state_desc, rnd::pass_color_target_desc,
+			rnd::pass_depth_target_desc, rnd::pass_targets_desc, rnd::pipeline_sampler_desc, rnd::pipeline_target_desc,
+			rnd::pass_view_condition_desc, rnd::pass_when_desc, rnd::pipeline_pass_link, rnd::resolved_pipeline_pass,
+			rnd::pipeline_problem,
+			scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
 			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
 			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
 			// hand out the errors.

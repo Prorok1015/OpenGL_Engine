@@ -1,0 +1,360 @@
+#include <boost/test/unit_test.hpp>
+#include "rnd_pipeline_call_fixture.hpp"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+// Records and asserts the exact driver call sequence of the current 7-pass render_frame (EPIC-85 section 7, #1620):
+// frame_upload (set-calls only), z_prepass, opaque, skybox, transparent (WBOIT), debug, composition.
+// PR 2 reuses test_util::pipeline_call_fixture to verify 1-to-1 parity after switching render_frame to default.pipeline.desc.
+
+namespace
+{
+	using namespace test_util;
+	namespace drv = rnd::driver;
+
+	constexpr glm::ivec4 k_vp{ 8, 12, 320, 200 };
+	constexpr glm::ivec2 k_vp_size{ 320, 200 };
+
+	const res::tag k_box_geom = res::tag::make("shapes/box.geom.desc");
+	constexpr std::size_t k_box_vertices = 24;
+	constexpr std::size_t k_box_indices = 36;
+
+	// Populates `world` with opaque, transparent, MIX, skybox and skeleton debug lines.
+	void populate_full_scene(pipeline_call_fixture& fx, scn::world_context& world, bool include_transparent_and_mix = true)
+	{
+		auto opaque_mat = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+		fx.add_mesh(world, "opaque_box", k_box_geom, k_box_vertices, k_box_indices, opaque_mat, { 0.f, 0.f, -6.f }, 0, 0);
+
+		if (include_transparent_and_mix) {
+			auto trans_mat = fx.make_material("trans", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc");
+			auto mix_mat = fx.make_material("mix", scn::pass_queue::MIX, "shaders/mix_opaque_trans_scene.shader.desc");
+			// Sub-range offsets on mix_box verify base_vertex / base_index forwarding too.
+			fx.add_mesh(world, "trans_box", k_box_geom, k_box_vertices, 18, trans_mat, { 1.f, 0.f, -8.f }, 0, 6);
+			fx.add_mesh(world, "mix_box", k_box_geom, k_box_vertices, 12, mix_mat, { -1.f, 0.f, -4.f }, 0, 12);
+		}
+
+		fx.add_skybox(world);
+		fx.add_skeleton_debug_line(world, { 0.f, 0.f, -5.f }, { 0.f, 2.f, -5.f });
+	}
+
+	bool has_define(const recorded_shader_program& prog, std::string_view def)
+	{
+		return std::ranges::find(prog.defines, def) != prog.defines.end();
+	}
+}
+
+BOOST_AUTO_TEST_SUITE(RndPipelineCallFixtureTests)
+
+BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("main");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world, true);
+
+	const recorded_frame frame = fx.capture_frame();
+	// frame_upload does no render pass; the 6 GPU render passes are:
+	// 0: z_prepass, 1: opaque, 2: skybox, 3: transparent, 4: debug (before composition!), 5: composition.
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 6u);
+	for (const recorded_pass& pass : frame.passes) {
+		BOOST_TEST(pass.ended);
+	}
+
+	const res::tag default_depth(res::tag::memory, "__z_prepass_rt");
+	const res::tag default_accum(res::tag::memory, "__color_rt_transparent_rt");
+	const res::tag default_reveal(res::tag::memory, "__waight_rt_transparent_rt");
+
+	// Pass 0: z_prepass -> D32 depth target cleared, opaque + mix (2 draws), z_prepass program, LESS + write.
+	{
+		const recorded_pass& p = frame.passes[0];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_TEST((p.render_area == glm::ivec4{ 0, 0, 0, 0 }));
+		BOOST_TEST(p.colors.empty());
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->target == default_depth));
+		BOOST_TEST((p.depth->format == drv::texture_format::D32));
+		BOOST_TEST((p.depth->size == k_vp_size));
+		BOOST_TEST((p.depth->load == drv::load_op::clear));
+
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 2u);
+		for (const recorded_draw& d : p.draws) {
+			BOOST_TEST((d.viewport == k_vp));
+			BOOST_TEST((d.pipeline.depth == drv::depth_state{ true, true, drv::depth_state::func::LESS }));
+			BOOST_TEST((d.pipeline.polygon == drv::polygon_mode::FILL));
+			BOOST_TEST(!d.pipeline.cull.enabled);
+			BOOST_TEST(d.pipeline.blend.empty());
+			BOOST_TEST((d.pipeline.shader.vertex_title == "res://shaders/z_prepass.vert"));
+			BOOST_TEST((d.pipeline.shader.fragment_title == "res://shaders/z_prepass.frag"));
+			BOOST_TEST(has_define(d.pipeline.shader, "OPAQUE"));
+		}
+	}
+
+	// Pass 1: opaque (screen) -> backbuffer cleared in viewport render_area, depth LEQUAL + write=true, 2 draws (opaque + mix).
+	{
+		const recorded_pass& p = frame.passes[1];
+		BOOST_TEST(p.backbuffer);
+		BOOST_TEST((p.render_area == k_vp));
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].load == drv::load_op::clear));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->load == drv::load_op::clear));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 2u);
+		for (const recorded_draw& d : p.draws) {
+			BOOST_TEST((d.viewport == k_vp));
+			BOOST_TEST((d.pipeline.depth == drv::depth_state{ true, true, drv::depth_state::func::LEQUAL }));
+			BOOST_TEST(has_define(d.pipeline.shader, "OPAQUE"));
+		}
+		const bool saw_mix_opaque = std::ranges::any_of(p.draws, [](const recorded_draw& d) {
+			return d.pipeline.shader.fragment_title == "res://shaders/mix_opaque_trans_scene.frag"
+				&& has_define(d.pipeline.shader, "ALPHA_SPLIT") && has_define(d.pipeline.shader, "OPAQUE")
+				&& d.index_count == 12u && d.base_index == 12u;
+		});
+		BOOST_TEST(saw_mix_opaque);
+	}
+
+	// Pass 2: skybox (screen) -> backbuffer loaded, depth LEQUAL + write=false, 36 indices on cube VAO.
+	{
+		const recorded_pass& p = frame.passes[2];
+		BOOST_TEST(p.backbuffer);
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].load == drv::load_op::load));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->load == drv::load_op::load));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
+		BOOST_TEST(p.draws[0].index_count == 36u);
+		BOOST_TEST((p.draws[0].pipeline.depth == drv::depth_state{ true, false, drv::depth_state::func::LEQUAL }));
+		BOOST_TEST((p.draws[0].pipeline.shader.vertex_title == "res://shaders/sky.vert"));
+		BOOST_TEST((p.draws[0].pipeline.shader.fragment_title == "res://shaders/sky.frag"));
+	}
+
+	// Pass 3: transparent (WBOIT) -> MRT accum (RGBA16F clear 0, ONE/ONE) + reveal (R8 clear 1, ZERO/ONE_MINUS_SRC_COLOR) + depth D32 load, 2 draws (trans + mix).
+	{
+		const recorded_pass& p = frame.passes[3];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 2u);
+		BOOST_TEST((p.colors[0].target == default_accum));
+		BOOST_TEST((p.colors[0].format == drv::texture_format::RGBA16F));
+		BOOST_TEST((p.colors[0].load == drv::load_op::clear));
+		BOOST_TEST((p.colors[0].clear_color == glm::vec4{ 0.f }));
+		BOOST_TEST((p.colors[1].target == default_reveal));
+		BOOST_TEST((p.colors[1].format == drv::texture_format::R8));
+		BOOST_TEST((p.colors[1].load == drv::load_op::clear));
+		BOOST_TEST((p.colors[1].clear_color == glm::vec4{ 1.f }));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->target == default_depth));
+		BOOST_TEST((p.depth->load == drv::load_op::load));
+
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 2u);
+		for (const recorded_draw& d : p.draws) {
+			BOOST_TEST((d.pipeline.depth == drv::depth_state{ true, false, drv::depth_state::func::LEQUAL }));
+			BOOST_REQUIRE_EQUAL(d.pipeline.blend.size(), 2u);
+			BOOST_TEST((d.pipeline.blend[0] == drv::blend_state{ true, drv::blend_state::factor::ONE, drv::blend_state::factor::ONE }));
+			BOOST_TEST((d.pipeline.blend[1] == drv::blend_state{ true, drv::blend_state::factor::ZERO, drv::blend_state::factor::ONE_MINUS_SRC_COLOR }));
+			BOOST_TEST(!has_define(d.pipeline.shader, "OPAQUE"));
+		}
+		// Farther transparent draw (z = -8, index_count 18, base_index 6) sorts before nearer mix draw (z = -4, index_count 12, base_index 12).
+		BOOST_TEST(p.draws[0].index_count == 18u);
+		BOOST_TEST(p.draws[0].base_index == 6u);
+		BOOST_TEST(p.draws[1].index_count == 12u);
+		BOOST_TEST(p.draws[1].base_index == 12u);
+	}
+
+	// Pass 4: debug (skeleton lines) runs BEFORE composition! LINE topology, depth disabled, 2 indices for 1 line.
+	{
+		const recorded_pass& p = frame.passes[4];
+		BOOST_TEST(p.backbuffer);
+		BOOST_TEST((p.colors[0].load == drv::load_op::load));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
+		BOOST_TEST((p.draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+		BOOST_TEST(!p.draws[0].pipeline.depth.enabled);
+		BOOST_TEST(!p.draws[0].pipeline.depth.write_mask);
+		BOOST_TEST(p.draws[0].index_count == 2u);
+		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title.ends_with("shaders/debug_line.vert"));
+		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title.ends_with("shaders/debug_line.frag"));
+	}
+
+	// Pass 5: composition -> backbuffer loaded, ALWAYS depth without write, SRC_ALPHA / ONE_MINUS_SRC_ALPHA, 6 indices fullscreen quad.
+	{
+		const recorded_pass& p = frame.passes[5];
+		BOOST_TEST(p.backbuffer);
+		BOOST_TEST((p.colors[0].load == drv::load_op::load));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
+		BOOST_TEST(p.draws[0].index_count == 6u);
+		BOOST_TEST((p.draws[0].pipeline.depth == drv::depth_state{ true, false, drv::depth_state::func::ALWAYS }));
+		BOOST_REQUIRE_EQUAL(p.draws[0].pipeline.blend.size(), 1u);
+		BOOST_TEST((p.draws[0].pipeline.blend[0]
+			== drv::blend_state{ true, drv::blend_state::factor::SRC_ALPHA, drv::blend_state::factor::ONE_MINUS_SRC_ALPHA }));
+		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title.ends_with("shaders/composition.vert"));
+		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title.ends_with("shaders/composition.frag"));
+	}
+
+	// Consecutive steady-state frames produce identical recorded_frame values (operator== check for PR 2).
+	const recorded_frame second = fx.capture_frame(0);
+	BOOST_TEST((frame == second));
+}
+
+BOOST_AUTO_TEST_CASE(FullScene_SingleTextureTargetCamera_UsesPrepassDepthWithoutWriteInOpaque)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("offscreen");
+	const res::tag color_rt(res::tag::memory, "__offscreen_color_rt");
+	auto& cam = fx.add_camera(world, 0, k_vp, color_rt);
+	cam.wireframe = true; // also exercises scene_polygon(camera) = LINE vs FILL on sky/composition
+	populate_full_scene(fx, world, true);
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 6u);
+
+	const res::tag default_depth(res::tag::memory, "__z_prepass_rt");
+
+	// Pass 0: z_prepass -> wireframe polygon = LINE.
+	BOOST_TEST(!frame.passes[0].backbuffer);
+	BOOST_TEST((frame.passes[0].draws[0].pipeline.polygon == drv::polygon_mode::LINE));
+
+	// Pass 1: opaque_texture -> color_rt (RGBA8) cleared,render_area = {0,0,0,0} today, depth = __z_prepass_rt loaded with write_mask = false!
+	{
+		const recorded_pass& p = frame.passes[1];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_TEST((p.render_area == glm::ivec4{ 0, 0, 0, 0 }));
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].target == color_rt));
+		BOOST_TEST((p.colors[0].format == drv::texture_format::RGBA8));
+		BOOST_TEST((p.colors[0].size == k_vp_size));
+		BOOST_TEST((p.colors[0].load == drv::load_op::clear));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->target == default_depth));
+		BOOST_TEST((p.depth->format == drv::texture_format::D32));
+		BOOST_TEST((p.depth->load == drv::load_op::load));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 2u);
+		BOOST_TEST((p.draws[0].pipeline.depth == drv::depth_state{ true, false, drv::depth_state::func::LEQUAL }));
+		BOOST_TEST((p.draws[0].pipeline.polygon == drv::polygon_mode::LINE));
+	}
+
+	// Pass 2: sky_texture -> color_rt + __z_prepass_rt, polygon = FILL even when camera.wireframe is true!
+	{
+		const recorded_pass& p = frame.passes[2];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].target == color_rt));
+		BOOST_TEST((p.colors[0].load == drv::load_op::load));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->target == default_depth));
+		BOOST_TEST((p.depth->load == drv::load_op::load));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
+		BOOST_TEST((p.draws[0].pipeline.polygon == drv::polygon_mode::FILL));
+	}
+
+	// Pass 4: debug_texture -> color_rt + __z_prepass_rt attached, depth test disabled.
+	{
+		const recorded_pass& p = frame.passes[4];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].target == color_rt));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST((p.depth->target == default_depth));
+	}
+
+	// Pass 5: composition -> color_rt only (no depth_stencil attached for offscreen composition!), polygon = FILL.
+	{
+		const recorded_pass& p = frame.passes[5];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].target == color_rt));
+		BOOST_TEST((p.colors[0].load == drv::load_op::load));
+		BOOST_TEST(!p.depth.has_value());
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
+		BOOST_TEST((p.draws[0].pipeline.polygon == drv::polygon_mode::FILL));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhenTargetsNeverCreated)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("opaque_only");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world, false);
+
+	const recorded_frame frame = fx.capture_frame();
+	// Only 4 passes run: z_prepass, opaque, skybox, debug. Both transparent and composition are skipped!
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 4u);
+	BOOST_TEST(frame.passes[0].colors.empty()); // z_prepass
+	BOOST_TEST(frame.passes[1].backbuffer);     // opaque
+	BOOST_TEST((frame.passes[1].colors[0].load == drv::load_op::clear));
+	BOOST_TEST(frame.passes[2].draws[0].pipeline.shader.fragment_title.ends_with("shaders/sky.frag"));
+	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+}
+
+BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFallbackTargets)
+{
+	pipeline_call_fixture fx;
+	auto& w0 = fx.add_world("w0");
+	auto& w1 = fx.add_world("w1");
+
+	const glm::ivec4 vp0{ 0, 0, 256, 256 };
+	const glm::ivec4 vp1{ 256, 0, 256, 256 };
+	const res::tag rt1(res::tag::memory, "__cam1_rt");
+
+	// Same camera.layer (priority 0): cam0 renders to screen (with transparent draws), cam1 renders to rt1 (without transparent draws!).
+	fx.add_camera(w0, 0, vp0);
+	fx.add_camera(w1, 0, vp1, rt1);
+	populate_full_scene(fx, w0, true);
+	populate_full_scene(fx, w1, false);
+
+	const recorded_frame frame = fx.capture_frame();
+
+	const res::tag shared_depth(res::tag::memory, "__z_prepass_rt");
+	const res::tag shared_accum(res::tag::memory, "__color_rt_transparent_rt");
+	const res::tag shared_reveal(res::tag::memory, "__waight_rt_transparent_rt");
+
+	// Pass-by-pass execution across the priority group:
+	// 0,1: z_prepass(cam0), z_prepass(cam1) — both write shared_depth!
+	// 2,3: opaque(cam0 -> backbuffer), opaque(cam1 -> rt1 + shared_depth)
+	// 4,5: skybox(cam0 -> backbuffer), skybox(cam1 -> rt1 + shared_depth)
+	// 6:   transparent(cam0 -> shared_accum + shared_reveal + shared_depth); cam1 has no transparent draws -> skipped!
+	// 7,8: debug(cam0 -> backbuffer), debug(cam1 -> rt1 + shared_depth)
+	// 9,10: composition(cam0 -> backbuffer), composition(cam1 -> rt1, runs because cam0 created shared_accum/reveal!)
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 11u);
+
+	// 0, 1: z_prepass on shared_depth for vp0 then vp1
+	BOOST_TEST((frame.passes[0].depth->target == shared_depth));
+	BOOST_TEST((frame.passes[0].draws[0].viewport == vp0));
+	BOOST_TEST((frame.passes[1].depth->target == shared_depth));
+	BOOST_TEST((frame.passes[1].draws[0].viewport == vp1));
+
+	// 2, 3: opaque(cam0) then opaque(cam1)
+	BOOST_TEST(frame.passes[2].backbuffer);
+	BOOST_TEST((frame.passes[2].render_area == vp0));
+	BOOST_TEST(!frame.passes[3].backbuffer);
+	BOOST_TEST((frame.passes[3].colors[0].target == rt1));
+	BOOST_TEST((frame.passes[3].depth->target == shared_depth));
+
+	// 4, 5: skybox(cam0) then skybox(cam1)
+	BOOST_TEST(frame.passes[4].backbuffer);
+	BOOST_TEST((frame.passes[4].draws[0].viewport == vp0));
+	BOOST_TEST(!frame.passes[5].backbuffer);
+	BOOST_TEST((frame.passes[5].colors[0].target == rt1));
+	BOOST_TEST((frame.passes[5].draws[0].viewport == vp1));
+
+	// 6: transparent runs ONLY for cam0
+	BOOST_TEST((frame.passes[6].colors[0].target == shared_accum));
+	BOOST_TEST((frame.passes[6].colors[1].target == shared_reveal));
+	BOOST_TEST((frame.passes[6].draws[0].viewport == vp0));
+
+	// 7, 8: debug(cam0) then debug(cam1)
+	BOOST_TEST(frame.passes[7].backbuffer);
+	BOOST_TEST((frame.passes[7].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+	BOOST_TEST(!frame.passes[8].backbuffer);
+	BOOST_TEST((frame.passes[8].colors[0].target == rt1));
+	BOOST_TEST((frame.passes[8].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+
+	// 9, 10: composition(cam0) AND composition(cam1) (shared fallback OIT targets exist!)
+	BOOST_TEST(frame.passes[9].backbuffer);
+	BOOST_TEST((frame.passes[9].draws[0].viewport == vp0));
+	BOOST_TEST(!frame.passes[10].backbuffer);
+	BOOST_TEST((frame.passes[10].colors[0].target == rt1));
+	BOOST_TEST((frame.passes[10].draws[0].viewport == vp1));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
