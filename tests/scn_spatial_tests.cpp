@@ -49,6 +49,37 @@ struct spatial_env : test_util::scene_env
 	res::res_handle<rnd::geometry_desc> geometry;
 };
 
+// A geometry with "position" and "uv": `quads` unit squares in the XY plane (x from -0.5 to 0.5), each its own four vertices and the
+// indices 0,1,2,0,2,3 (relative to its first vertex, so a mesh_view with vx_begin = 4 * n picks the nth). The nth square shows the
+// part [u0,u1] x [v0,v1] of the picture: its corner (x, y) has the uv (u0 + (x + 0.5) * (u1 - u0), v0 + (y + 0.5) * (v1 - v0)).
+struct uv_island
+{
+	float u0, v0, u1, v1;
+};
+
+std::string uv_geometry_json(const std::vector<float>& vertices, const std::vector<int>& indices, std::string_view uv_type = "vec2")
+{
+	std::string index_text = "[";
+	for (const int index : indices) index_text += std::to_string(index) + ",";
+	index_text.back() = ']';
+	return R"({"__type":"geometry_desc","layout":{"position":"vec3","uv":")" + std::string(uv_type) + R"("},"indices":)" + index_text
+		+ R"(,"vertices":)" + test_util::bytes_json(vertices) + "}";
+}
+
+std::string uv_quads_json(const std::vector<uv_island>& islands)
+{
+	std::vector<float> vertices;
+	std::vector<int> indices;
+	for (const uv_island& island : islands) {
+		for (const glm::vec2 corner : { glm::vec2{ -0.5f, -0.5f }, glm::vec2{ 0.5f, -0.5f }, glm::vec2{ 0.5f, 0.5f }, glm::vec2{ -0.5f, 0.5f } }) {
+			vertices.insert(vertices.end(), { corner.x, corner.y, 0.f,
+				island.u0 + (corner.x + 0.5f) * (island.u1 - island.u0), island.v0 + (corner.y + 0.5f) * (island.v1 - island.v0) });
+		}
+		for (const int index : { 0, 1, 2, 0, 2, 3 }) indices.push_back(index);
+	}
+	return uv_geometry_json(vertices, indices);
+}
+
 glm::mat4 at(glm::vec3 position) { return glm::translate(glm::mat4{ 1.f }, position); }
 
 std::optional<scn::shape_hit> cast_hit(entt::registry& reg, const scn::shape& volume, const glm::vec3& direction, const scn::ray_filter& filter = {})
@@ -1526,6 +1557,177 @@ BOOST_AUTO_TEST_CASE(ASphereCast_AnswersAsAMarchedSampledQuadDoes_ForRandomQuads
 		}
 	}
 	BOOST_TEST(hits > 5);
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OnAPlane_IsTheUvOfThePointWhateverTheMatrix)
+{
+	geometry = require_loaded<rnd::geometry_desc>(put("plane_uv.geom.desc", uv_quads_json({ { 0.f, 0.f, 1.f, 1.f } })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const glm::mat4 placed = at({ 4.f, 1.f, -3.f }) * glm::rotate(glm::mat4{ 1.f }, 0.4f, glm::vec3{ 0.f, 0.f, 1.f })
+		* glm::scale(glm::mat4{ 1.f }, glm::vec3{ 3.f, 2.f, 1.f });
+	add_quad(reg, placed);
+	for (const glm::vec2 local : { glm::vec2{ 0.f, 0.f }, glm::vec2{ 0.25f, -0.25f }, glm::vec2{ -0.4f, 0.45f }, glm::vec2{ 0.49f, 0.49f } }) {
+		const glm::vec3 where = glm::vec3(placed * glm::vec4{ local, 0.f, 1.f });
+		const auto hit = scn::raycast_closest(reg, toward_minus_z(where + glm::vec3{ 0.f, 0.f, 5.f }));
+		BOOST_REQUIRE(hit);
+		const auto uv = scn::uv_at(reg, *hit);
+		BOOST_REQUIRE(uv);
+		BOOST_TEST(uv->x == local.x + 0.5f, boost::test_tools::tolerance(1e-3f));
+		BOOST_TEST(uv->y == local.y + 0.5f, boost::test_tools::tolerance(1e-3f));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OnAMeshWithSeveralUvIslands_IsTheUvOfTheIslandThatWasHit)
+{
+	geometry = require_loaded<rnd::geometry_desc>(put("islands.geom.desc", uv_quads_json({ { 0.f, 0.f, 0.5f, 0.5f }, { 0.5f, 0.5f, 1.f, 1.f } })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const auto first = add_quad(reg, at({ 0.f, 0.f, -3.f }), scn::mesh_view{ 0, 4, 0, 6 });
+	const auto second = add_quad(reg, at({ 2.f, 0.f, -3.f }), scn::mesh_view{ 4, 8, 6, 12 });
+	const auto hit_first = scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit_first);
+	BOOST_REQUIRE((hit_first->entity == first));
+	const auto uv_first = scn::uv_at(reg, *hit_first);
+	BOOST_REQUIRE(uv_first);
+	BOOST_TEST(uv_first->x == 0.375f, boost::test_tools::tolerance(1e-4f));
+	BOOST_TEST(uv_first->y == 0.125f, boost::test_tools::tolerance(1e-4f));
+	const auto hit_second = scn::raycast_closest(reg, toward_minus_z({ 2.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit_second);
+	BOOST_REQUIRE((hit_second->entity == second));
+	const auto uv_second = scn::uv_at(reg, *hit_second);
+	BOOST_REQUIRE(uv_second);
+	BOOST_TEST(uv_second->x == 0.875f, boost::test_tools::tolerance(1e-4f));
+	BOOST_TEST(uv_second->y == 0.625f, boost::test_tools::tolerance(1e-4f));
+	// The other triangle of the same square.
+	const auto upper = scn::raycast_closest(reg, toward_minus_z({ 2.2f, 0.3f, 2.f }));
+	BOOST_REQUIRE(upper);
+	BOOST_REQUIRE(scn::uv_at(reg, *upper));
+	BOOST_TEST(scn::uv_at(reg, *upper)->x == 0.5f + 0.5f * 0.7f, boost::test_tools::tolerance(1e-4f));
+	BOOST_TEST(scn::uv_at(reg, *upper)->y == 0.5f + 0.5f * 0.8f, boost::test_tools::tolerance(1e-4f));
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_WithoutAUvElement_OrWithoutATriangle_IsNothing)
+{
+	put_quad("no_uv.geom.desc");
+	entt::registry reg;
+	add_quad(reg, at({ 0.f, 0.f, -3.f }));
+	const auto hit = scn::raycast_closest(reg, toward_minus_z({ 0.1f, 0.1f, 2.f }));
+	BOOST_REQUIRE(hit);
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
+
+	geometry = require_loaded<rnd::geometry_desc>(put("with_uv.geom.desc", uv_quads_json({ { 0.f, 0.f, 1.f, 1.f } })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry other;
+	add_quad(other, at({ 0.f, 0.f, -3.f }));
+	scn::ray_filter by_box;
+	by_box.triangles = false;
+	const auto box_hit = scn::raycast_closest(other, toward_minus_z({ 0.1f, 0.1f, 2.f }), by_box);
+	BOOST_REQUIRE(box_hit);
+	BOOST_TEST(!scn::uv_at(other, *box_hit).has_value());
+	const auto triangle_hit = scn::raycast_closest(other, toward_minus_z({ 0.1f, 0.1f, 2.f }));
+	BOOST_REQUIRE(triangle_hit);
+	BOOST_TEST(scn::uv_at(other, *triangle_hit).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OfAHitThatNoLongerFits_IsNothingAndReadsNothingOutside)
+{
+	geometry = require_loaded<rnd::geometry_desc>(put("stale.geom.desc", uv_quads_json({ { 0.f, 0.f, 0.5f, 0.5f }, { 0.5f, 0.5f, 1.f, 1.f } })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const auto entity = add_quad(reg, at({ 0.f, 0.f, -3.f }), scn::mesh_view{ 4, 8, 6, 12 });
+	const auto hit = scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit);
+	BOOST_REQUIRE(scn::uv_at(reg, *hit).has_value());
+
+	// The mesh now draws the first square only: the triangle of the hit is outside its range.
+	reg.replace<scn::mesh_component>(entity, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
+
+	scn::ray_hit unknown = *hit;
+	unknown.triangle = 1'000'000u;
+	BOOST_TEST(!scn::uv_at(reg, unknown).has_value());
+	unknown = *hit;
+	unknown.entity = entt::null;
+	BOOST_TEST(!scn::uv_at(reg, unknown).has_value());
+
+	reg.replace<scn::mesh_component>(entity, scn::mesh_component{ scn::mesh_view{ 4, 8, 6, 12 } });
+	BOOST_REQUIRE(scn::uv_at(reg, *hit).has_value());
+	reg.destroy(entity);
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
+
+	entt::registry untouched;
+	BOOST_TEST(!scn::uv_at(untouched, *hit).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OfAViewWhoseIndexRangeStartsOffTheTriangleGrid_IsStillTheUvOfTheHitTriangle)
+{
+	// One padding index in front, then the two triangles of a square: the view starts at index 1, not at a multiple of 3.
+	const std::vector<float> vertices{ -0.5f, -0.5f, 0.f, 0.f, 0.f,  0.5f, -0.5f, 0.f, 1.f, 0.f,  0.5f, 0.5f, 0.f, 1.f, 1.f,  -0.5f, 0.5f, 0.f, 0.f, 1.f };
+	geometry = require_loaded<rnd::geometry_desc>(put("offgrid.geom.desc", uv_geometry_json(vertices, { 3, 0, 1, 2, 0, 2, 3 })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	add_quad(reg, at({ 0.f, 0.f, -3.f }), scn::mesh_view{ 0, 4, 1, 7 });
+	for (const glm::vec2 local : { glm::vec2{ 0.25f, -0.25f }, glm::vec2{ -0.2f, 0.3f } }) {
+		const auto hit = scn::raycast_closest(reg, toward_minus_z({ local.x, local.y, 2.f }));
+		BOOST_REQUIRE(hit);
+		const auto uv = scn::uv_at(reg, *hit);
+		BOOST_REQUIRE(uv);
+		BOOST_TEST(uv->x == local.x + 0.5f, boost::test_tools::tolerance(1e-4f));
+		BOOST_TEST(uv->y == local.y + 0.5f, boost::test_tools::tolerance(1e-4f));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_OfATriangleOutsideTheIndexOrVertexArrays_OrOfABrokenHit_IsNothing)
+{
+	// The second triangle names a vertex that does not exist: ray queries skip it, a made-up hit on it must read nothing.
+	const std::vector<float> vertices{ -0.5f, -0.5f, 0.f, 0.f, 0.f,  0.5f, -0.5f, 0.f, 1.f, 0.f,  0.5f, 0.5f, 0.f, 1.f, 1.f,  -0.5f, 0.5f, 0.f, 0.f, 1.f };
+	geometry = require_loaded<rnd::geometry_desc>(put("broken.geom.desc", uv_geometry_json(vertices, { 0, 1, 2, 0, 2, 9 })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const auto entity = add_quad(reg, at({ 0.f, 0.f, -3.f }), scn::mesh_view{ 0, 4, 0, 6 });
+	const auto hit = scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit);
+	BOOST_REQUIRE(scn::uv_at(reg, *hit).has_value());
+
+	scn::ray_hit made_up = *hit;
+	made_up.triangle = 1;
+	BOOST_TEST(!scn::uv_at(reg, made_up).has_value());
+	made_up = *hit;
+	made_up.barycentric = { std::numeric_limits<float>::quiet_NaN(), 0.f };
+	BOOST_TEST(!scn::uv_at(reg, made_up).has_value());
+
+	// The mesh claims more indices than the geometry has: a triangle past the end of the array is not read.
+	reg.replace<scn::mesh_component>(entity, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 100 } });
+	made_up = *hit;
+	made_up.triangle = 5;
+	BOOST_TEST(!scn::uv_at(reg, made_up).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(UvAt_AfterTheGeometryIsRetaggedToOneWithoutUv_OrWithAUvThatIsNotFloat2_IsNothing)
+{
+	geometry = require_loaded<rnd::geometry_desc>(put("retag_uv.geom.desc", uv_quads_json({ { 0.f, 0.f, 1.f, 1.f } })));
+	BOOST_REQUIRE(geometry.is_ready());
+	entt::registry reg;
+	const auto entity = add_quad(reg, at({ 0.f, 0.f, -3.f }));
+	const auto hit = scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f }));
+	BOOST_REQUIRE(hit);
+	BOOST_REQUIRE(scn::uv_at(reg, *hit).has_value());
+
+	const auto plain = require_loaded<rnd::geometry_desc>(put("retag_plain.geom.desc", test_util::quad_geometry_json()));
+	BOOST_REQUIRE(plain.is_ready());
+	reg.replace<scn::geometry_component>(entity, scn::geometry_component{ .geom_tag = plain.get_tag() });
+	pump();
+	BOOST_REQUIRE(scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f })).has_value());
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
+
+	const std::vector<float> vertices{ -0.5f, -0.5f, 0.f, 0.f, 0.f, 0.f,  0.5f, -0.5f, 0.f, 1.f, 0.f, 0.f,  0.5f, 0.5f, 0.f, 1.f, 1.f, 0.f,  -0.5f, 0.5f, 0.f, 0.f, 1.f, 0.f };
+	const auto wide = require_loaded<rnd::geometry_desc>(put("retag_vec3.geom.desc", uv_geometry_json(vertices, { 0, 1, 2, 0, 2, 3 }, "vec3")));
+	BOOST_REQUIRE(wide.is_ready());
+	reg.replace<scn::geometry_component>(entity, scn::geometry_component{ .geom_tag = wide.get_tag() });
+	pump();
+	BOOST_REQUIRE(scn::raycast_closest(reg, toward_minus_z({ 0.25f, -0.25f, 2.f })).has_value());
+	BOOST_TEST(!scn::uv_at(reg, *hit).has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
