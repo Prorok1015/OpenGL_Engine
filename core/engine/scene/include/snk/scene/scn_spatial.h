@@ -278,6 +278,8 @@ namespace scn {
 		// nothing (a max_distance of 0 or less answers nothing). Equal distances: the lower entity. The rest of the filter as for
 		// overlap_shape.
 		std::optional<point_hit> closest_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter);
+		// See scn::uv_at.
+		std::optional<glm::vec2> uv_at(entt::registry& world, const ray_hit& hit);
 		// The first entity `volume` touches moving along `direction` (any length: only its direction counts), within
 		// `filter.max_distance` (the length of the cast in world units; unbounded by default; 0 or less: only what the shape already
 		// touches). A sphere and a capsule are cast exactly against the triangles (a capsule through its two end caps and through its
@@ -310,6 +312,12 @@ namespace scn {
 	SNK_API void overlap_shape(entt::registry& world, const shape& volume, const ray_filter& filter, std::vector<entt::entity>& out);
 	SNK_API void overlap_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter, std::vector<entt::entity>& out);
 	SNK_API std::optional<point_hit> closest_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter = {});
+	// The texture coordinates of the point a ray hit (#1633): the mesh geometry float2 "uv" element at the hit triangle's three
+	// corners, mixed by `hit.barycentric`. Raw, as the geometry stores it: which way v runs is the target's convention. Nothing
+	// (and no error) when the geometry has no float2 "uv", when the hit has no triangle (a query with `ray_filter::triangles` off
+	// answers by the mesh's box), or when the hit no longer fits the world: the entity is gone, or its mesh or geometry changed so
+	// the triangle is outside its range. Ask about a hit in the frame it was made in: the answer is for the geometry as it is now.
+	SNK_API std::optional<glm::vec2> uv_at(entt::registry& world, const ray_hit& hit);
 	SNK_API shapecast_result shapecast(entt::registry& world, const shape& volume, const glm::vec3& direction, const ray_filter& filter = {});
 	// The view-projection of the part of an image inside a pixel rectangle: what `overlap_frustum` takes for a box on the screen.
 	// `view` and `projection` are the camera's, `corner_a` and `corner_b` two opposite corners in pixels (origin top left, y down, any
