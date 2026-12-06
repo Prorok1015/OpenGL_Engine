@@ -295,9 +295,10 @@ private:
 // ever be released. Fields load without being waited for, so the wait graph never sees such a cycle.
 //
 // One entry per loading or loaded block, under its cache node (node_of): two spellings of one asset are one node, and
-// blocks of one node under different types (the cache keys by node and type) each keep their own references. An
-// eviction (signal_changed) drops the entries of a node at once; those of a block that is gone, or failed, do not
-// count, and gone ones are swept once the graph has doubled.
+// blocks of one node under different types (the cache keys by node and type) each keep their own references. A rebind
+// of the asset index moves entries and references with the cache (rekey). An eviction (signal_changed) drops the
+// entries of a node at once; those of a block that is gone, or failed, do not count, and gone ones are swept once the
+// graph has doubled.
 //
 // Lock order: m_mutex is a leaf. It is taken with or without m_cache_mutex held; under it nothing else is locked, no
 // adapter, resolver, callback or load runs and no block is owned (weak_ptr::lock() is never called for a comparison:
@@ -351,6 +352,37 @@ struct res::resource_system::reference_graph {
       }
     }
     m_nodes.erase(it);
+  }
+
+  // The asset index rebound `remap`'s keys (rekey_locked): the blocks and the references move with the cache, or a
+  // cycle through a moved file is looked for under a node nothing is cached under any more (#1696).
+  void rekey(const std::unordered_map<res::tag, res::tag> &remap) {
+    std::lock_guard lock(m_mutex);
+    for (const auto &[old_node, new_node] : remap) {
+      if (auto moved = m_nodes.extract(old_node)) {
+        auto &into = m_nodes[new_node];
+        for (const block *key : moved.mapped()) {
+          const auto known = m_blocks.find(key);
+          if (known == m_blocks.end() || known->second.node != old_node) {
+            continue;
+          }
+          known->second.node = new_node;
+          if (std::ranges::find(into, key) == into.end()) {
+            into.push_back(key);
+          }
+        }
+      }
+      if (auto hint = m_shown.extract(old_node)) {
+        m_shown.try_emplace(new_node, std::move(hint.mapped()));
+      }
+    }
+    for (auto &[key, owner] : m_blocks) {
+      for (edge &link : owner.refers_to) {
+        if (const auto it = remap.find(link.target); it != remap.end()) {
+          link.target = it->second;
+        }
+      }
+    }
   }
 
   // `owner` failed: it holds nothing, so its references close no cycle.
@@ -2221,6 +2253,7 @@ void res::resource_system::rekey_locked(const std::unordered_map<res::tag, res::
       }
     }
   }
+  references().rekey(remap);
   // Once per moved key, however many signals of the old one wait: one reload brings them up to date.
   // Counted like a signal, so that a second rebind before the queue runs (ID1 -> ID2) carries it on too.
   for (auto &moved : redeliver) {
