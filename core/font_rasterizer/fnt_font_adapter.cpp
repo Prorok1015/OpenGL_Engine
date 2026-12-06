@@ -22,23 +22,25 @@ namespace
 
 	std::atomic<std::uint64_t> g_generation{ 0 };
 
-	// The file a key of the desc's own body names (`source`, `__parent`), nothing when the body has no such key or it names one that
-	// cannot be a dependency (the load then fails with the reason, from the merged desc).
-	std::optional<res::tag> reference_of(res::resource_system& resources, const res::tag& tag, const json::object& body, std::string_view key)
+	// The tag a key of the desc's own body names (`source`, `__parent`), read as the desc system reads it: a {guid, path} reference is
+	// its path, so this adapter and the desc adapter see the same file even when the guid would say it moved. Nothing when the body
+	// has no such key or it names one that cannot be a dependency (the load then fails with the reason, from the merged desc).
+	std::optional<res::tag> reference_of(const res::tag& tag, const json::object& body, std::string_view key)
 	{
-		const auto it = body.find(key);
-		if (it == body.end()) {
+		const auto* field = body.if_contains(key);
+		if (!field) {
 			return std::nullopt;
 		}
-		const std::optional<res::reference> reference = res::reference_from_json(it->value());
-		if (!reference) {
+		res::tag named;
+		try {
+			named = json::value_to<res::tag>(*field);
+		} catch (const std::exception&) {
 			return std::nullopt;
 		}
-		const res::tag source = resources.resolve_reference(*reference);
-		if (!source.is_valid() || !res::reference_problem(source, tag.protocol()).empty()) {
+		if (!named.is_valid() || !res::reference_problem(named, tag.protocol()).empty()) {
 			return std::nullopt;
 		}
-		return source;
+		return named;
 	}
 }
 
@@ -53,8 +55,7 @@ void fnt::unregister_font_support(res::resource_system& resources)
 }
 
 fnt::font_desc_adapter::font_desc_adapter(::res::resource_system& resources, ::desc::desc_system& descs)
-	: m_resources(resources)
-	, m_descs(resources, descs)
+	: m_descs(resources, descs)
 {
 }
 
@@ -67,13 +68,15 @@ std::vector<::res::res_dep> fnt::font_desc_adapter::collect_dependencies(const :
 	} catch (const std::exception&) {
 		return deps;
 	}
-	if (const auto source = reference_of(m_resources, tag, body, "source")) {
+	if (const auto source = reference_of(tag, body, "source")) {
 		auto dep = ::res::make_dep<::res::binary_resource>(*source);
 		dep.failure_kind = ::res::diagnostic_kind::load;
 		dep.json_path = "/source";
 		deps.push_back(std::move(dep));
-	} else if (const auto parent = reference_of(m_resources, tag, body, "__parent")) {
+	} else if (const auto parent = reference_of(tag, body, "__parent")) {
 		// A desc that inherits its `source` shares the file of the font its parent loads: the parent's change of the .ttf reaches it too.
+		// It costs the parent's whole font_resource, metrics included, only for the bytes of the file; and a parent whose charset or
+		// face_index is refused fails this desc as a missing parent.
 		auto dep = ::res::make_dep<rnd::font_resource>(*parent);
 		dep.failure_kind = ::res::diagnostic_kind::missing_parent;
 		dep.json_path = "/__parent";
@@ -116,9 +119,9 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 		fail(::res::diagnostic_kind::schema, problem->json_path, problem->message);
 	}
 	std::shared_ptr<const ::res::binary_resource> file;
-	if (reference_of(m_resources, tag, body, "source")) {
+	if (reference_of(tag, body, "source")) {
 		file = deps.get<::res::binary_resource>(font->source);
-	} else if (const auto parent = reference_of(m_resources, tag, body, "__parent")) {
+	} else if (const auto parent = reference_of(tag, body, "__parent")) {
 		// `source` came from the parent: its font has the file loaded.
 		if (const auto parent_font = deps.get<rnd::font_resource>(*parent)) {
 			file = parent_font->file();

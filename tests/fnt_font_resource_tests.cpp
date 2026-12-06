@@ -21,6 +21,16 @@
 
 namespace
 {
+	struct not_a_font_desc : desc::schema_desc<not_a_font_desc, desc::schema_kind::desc>
+	{
+		static constexpr std::string_view __type = "not_a_font_desc";
+		using base_type = desc::desc_base;
+
+		int albedo = 0;
+
+		BOOST_DESCRIBE_CLASS(not_a_font_desc, (), (albedo), (), ())
+	};
+
 	std::vector<std::byte> read_font(const char* file)
 	{
 		const std::filesystem::path path = std::filesystem::path(SNK_CORE_RES_DIR) / "fonts" / file;
@@ -40,6 +50,7 @@ namespace
 		{
 			descs = std::make_unique<desc::desc_system>(*rs);
 			descs->register_document<rnd::font_desc>("font_desc");
+			descs->register_document<not_a_font_desc>("not_a_font_desc");
 			fnt::register_font_support(*rs, *descs);
 			regular = read_font("NotoSans-Regular.ttf");
 			bold = read_font("NotoSans-Bold.ttf");
@@ -49,6 +60,7 @@ namespace
 		~font_env()
 		{
 			fnt::unregister_font_support(*rs);
+			descs->unregister_desc("not_a_font_desc");
 			descs->unregister_desc("font_desc");
 			descs.reset();
 			rs.reset();
@@ -253,8 +265,8 @@ BOOST_AUTO_TEST_CASE(AWrongDesc_FailsTheLoad_WithTheKindAndThePathOfWhatIsWrong)
 
 BOOST_AUTO_TEST_CASE(AFileThatIsAnotherTypeOrANewerVersion_IsRefusedByWhatItIs_NotByItsKeys)
 {
-	// A material_desc has keys a font_desc has not: the refusal is the type, at /__type.
-	auto handle = require_loaded<rnd::font_resource>(put("a_shader.font.desc", R"({"__type":"shader_desc","__version":1,"albedo":1})"));
+	// A desc of another registered type has keys a font_desc has not: the refusal is the type, at /__type.
+	auto handle = require_loaded<rnd::font_resource>(put("a_shader.font.desc", R"({"__type":"not_a_font_desc","__version":1,"albedo":1})"));
 	BOOST_REQUIRE(handle.has_error());
 	const auto wrong_type = diagnostics_of(handle);
 	BOOST_TEST(says(wrong_type, "unknown_type", "/__type"));
@@ -264,7 +276,22 @@ BOOST_AUTO_TEST_CASE(AFileThatIsAnotherTypeOrANewerVersion_IsRefusedByWhatItIs_N
 	handle = require_loaded<rnd::font_resource>(put("newer.font.desc",
 		R"({"__type":"font_desc","__version":99,"source":"memory://t/noto.ttf","a_key_of_version_99":true})"));
 	BOOST_REQUIRE(handle.has_error());
-	BOOST_TEST(!says(diagnostics_of(handle), "schema", "/a_key_of_version_99"));
+	const auto newer = diagnostics_of(handle);
+	BOOST_TEST(says(newer, "load", ""));
+	BOOST_TEST(!says(newer, "schema", "/a_key_of_version_99"));
+}
+
+BOOST_AUTO_TEST_CASE(AParentWrittenAsGuidAndPath_IsTheFileOfItsPath_ForTheDescAndTheFontAlike)
+{
+	const res::tag parent = simple("parent.font.desc", R"("line_height":1.5)");
+	const res::tag child = put("moved.font.desc",
+		R"({"__type":"font_desc","__version":1,"__parent":{"guid":"00000000-0000-4000-8000-00000000f001","path":"memory://t/parent.font.desc"}})");
+	const auto base = font(parent);
+	const auto moved = font(child);
+	BOOST_REQUIRE(base);
+	BOOST_REQUIRE(moved);
+	BOOST_TEST(moved->line_height() == 1.5f);
+	BOOST_CHECK(moved->file().get() == base->file().get());
 }
 
 BOOST_AUTO_TEST_CASE(ADescThatInheritsItsSource_LoadsTheFileOfItsParent)

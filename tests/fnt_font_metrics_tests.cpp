@@ -172,7 +172,10 @@ BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFo
 
 	for (const char* const tag : { "GPOS", "kern", "cmap", "hmtx", "loca", "head", "hhea", "maxp" }) {
 		const auto [offset, length] = table_of(whole, tag);
-		if (length == 0) continue;
+		if (length == 0) {
+			BOOST_REQUIRE_MESSAGE(std::string_view(tag) == "kern", tag);
+			continue;
+		}
 		BOOST_REQUIRE(offset + length <= whole.size());
 		for (const std::byte fill : { std::byte{ 0xFF }, std::byte{ 0x00 }, std::byte{ 0x5A } }) {
 			std::vector<std::byte> damaged = whole;
