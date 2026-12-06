@@ -2118,9 +2118,9 @@ BOOST_AUTO_TEST_CASE(PrefabsThatReferToEachOther_ReportOneCycle_AndGoWithTheirLa
 // in passes the check of a file against itself (#952), and holds its owner all the same.
 BOOST_AUTO_TEST_CASE(AnInlineDescThatRefersToTheFileItIsWrittenIn_IsACycle_AndGoesWithItsLastHandle)
 {
-	const auto tag = put("holder.prefab.desc", prefab_with_children(
-		R"({"name":"inline","components":{"ref":{"__type":"prefab_desc","children":[)"
-		+ instance_child("back", "holder.prefab.desc") + "]}}}"));
+	// A component's '__parent' written inline is the field that loads an inline desc (its memory:// copy).
+	const auto tag = put("holder.prefab.desc", prefab_with_children(parent_child("inline",
+		prefab_with_children(instance_child("back", "holder.prefab.desc")))));
 
 	std::weak_ptr<desc::desc_base> watched;
 	{
@@ -2132,13 +2132,13 @@ BOOST_AUTO_TEST_CASE(AnInlineDescThatRefersToTheFileItIsWrittenIn_IsACycle_AndGo
 		BOOST_REQUIRE(holder->get_root().children.at(0).components.at("ref").parent_desc.is_ready());
 
 		// The inline desc is shown as the file and the pointer it is written at, not as its memory:// copy.
-		const std::string written = std::string(tag.view()) + "#/children/0/components/ref";
+		const std::string written = std::string(tag.view()) + "#/children/0/components/ref/__parent";
 		const auto cycles = cycles_of({ &handle });
 		BOOST_REQUIRE(cycles.size() == 1u);
 		BOOST_TEST(cycles[0].reason == res::reference_cycle_text(tag.view(),
 			written + " -> " + std::string(tag.view()) + " -> " + written));
 		BOOST_TEST(cycles[0].resource == tag.string());
-		BOOST_TEST(cycles[0].json_path.starts_with("/children/0/components/ref"));
+		BOOST_TEST(cycles[0].json_path.starts_with("/children/0/components/ref/__parent"));
 	}
 	pump();
 	BOOST_TEST(watched.expired());
