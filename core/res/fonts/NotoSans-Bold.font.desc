@@ -1,0 +1,6 @@
+{
+    "__type" : "font_desc",
+    "__version" : 1,
+    "source" : "res://fonts/NotoSans-Bold.ttf",
+    "fallback" : [ "res://fonts/NotoSans-Regular.font.desc" ]
+}

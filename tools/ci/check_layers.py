@@ -89,7 +89,7 @@ def cmake_problems(path, text, targets):
 LINK_KEYWORDS = ('PUBLIC', 'PRIVATE', 'INTERFACE')
 PUBLIC_INCLUDE = re.compile(r'^\s*#\s*include\s*<snk/([A-Za-z0-9_]+)/([^>]*)>', re.M)
 # Targets whose headers come from an aggregate on purpose (their CMake links snk::engine_api / is the aggregate).
-AGGREGATE_USERS = {'snk::engine', 'snk::model_import_assimp'}
+AGGREGATE_USERS = {'snk::engine', 'snk::model_import_assimp', 'snk::font_rasterizer_freetype'}
 # (target, component it includes) left hidden, with the reason.
 HIDDEN_EXCEPTIONS = {}
 

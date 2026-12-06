@@ -48,8 +48,8 @@ namespace
 		}
 		std::ranges::sort(codepoints);
 		codepoints.erase(std::unique(codepoints.begin(), codepoints.end()), codepoints.end());
-		if (codepoints.size() > fnt::k_max_kerning_codepoints) {
-			codepoints.resize(fnt::k_max_kerning_codepoints);
+		if (codepoints.size() > rnd::k_max_charset_codepoints) {
+			codepoints.resize(rnd::k_max_charset_codepoints);
 		}
 		std::vector<std::uint32_t> glyphs;
 		glyphs.reserve(codepoints.size());

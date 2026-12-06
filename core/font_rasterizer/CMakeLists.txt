@@ -23,19 +23,23 @@ if(SNK_ENGINE_SHARED)
 else()
 	set(_fnt_type STATIC)
 endif()
-add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp)
+add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp fnt_font_metrics.cpp fnt_font_adapter.cpp fnt_font_adapter.h)
 add_library(snk::font_rasterizer_freetype ALIAS snk_font_rasterizer_freetype)
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_rasterizer_freetype)
-# Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake). It includes no engine header.
+# Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake), SNK_API imports (#1652: the font adapter
+# uses the engine's resource and desc systems).
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY SNK_OUTSIDE_ENGINE TRUE)
 snk_component_headers(snk_font_rasterizer_freetype)
 
-target_link_libraries(snk_font_rasterizer_freetype PRIVATE freetype PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>
+# Like snk_model_import_assimp: the engine's headers publicly (the library's headers name its types), its code from snk_engine.
+target_link_libraries(snk_font_rasterizer_freetype PUBLIC snk::engine_api PRIVATE snk::engine PRIVATE freetype PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>
 	PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)
 if(SNK_ENGINE_SHARED)
 	# SNK_FONT_RASTERIZER_SHARED reaches every consumer, SNK_FONT_RASTERIZER_BUILD only the library itself (fnt_api.h).
 	target_compile_definitions(snk_font_rasterizer_freetype PUBLIC SNK_FONT_RASTERIZER_SHARED PRIVATE SNK_FONT_RASTERIZER_BUILD)
 	if(MSVC)
+		# snk_engine.dll exports only SNK_API: Boost.JSON is linked in as its own static copy (as model_import does).
+		target_link_libraries(snk_font_rasterizer_freetype PRIVATE Boost::json)
 		target_compile_options(snk_font_rasterizer_freetype INTERFACE $<$<COMPILE_LANGUAGE:CXX>:/wd4251> $<$<COMPILE_LANGUAGE:CXX>:/wd4275>)
 	endif()
 endif()
