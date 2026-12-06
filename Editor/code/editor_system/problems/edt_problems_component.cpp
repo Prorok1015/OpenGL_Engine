@@ -17,6 +17,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_scene_layer.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <imgui.h>
 #include <algorithm>
 #include <format>
@@ -154,6 +155,22 @@ void edt::problems_component::follow_embedded_worlds()
 	if (level == m_embedded_set && generation == m_embedded_generation) return;
 	m_embedded_set = level;
 	m_embedded_generation = generation;
+	refresh_world();
+}
+
+void edt::problems_component::follow_ui_layout()
+{
+	const scn::context_set* level = m_ports.services.level_set();
+	// Each world's generation only grows, so their sum moves whenever one of them does.
+	std::uint64_t generation = 0;
+	if (level) {
+		level->for_each([&](const scn::world_context& world) {
+			if (const auto* layout = world.state().ctx().find<scn::ui_layout_problems>()) generation += layout->generation;
+		});
+	}
+	if (level == m_ui_layout_set && generation == m_ui_layout_generation) return;
+	m_ui_layout_set = level;
+	m_ui_layout_generation = generation;
 	refresh_world();
 }
 
