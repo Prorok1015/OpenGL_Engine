@@ -8,6 +8,7 @@
 #include "scn_level_switch_slot.h"
 #include "scn_prefab_spawning.h"
 #include <snk/resource/res_system.h>
+#include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <entt/entt.hpp>
 #include <algorithm>
@@ -86,6 +87,7 @@ void scn::context_set::queue_embedded_world(entt::registry& world, entt::entity 
 {
 	if (m_embedded->closing) return;
 	const auto* token = world.ctx().find<detail::embedded_world_token>();
+	ASSERT_MSG(token, "set '{}': an embedded_world hook in a world the set did not make", m_name);
 	if (!token) return;
 	m_embedded->requests.emplace_back(detail::embedded_source{ token->value, e }, create);
 }
