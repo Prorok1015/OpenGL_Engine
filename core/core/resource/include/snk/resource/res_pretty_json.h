@@ -22,7 +22,7 @@ namespace json = boost::json;
 // of the document. Lives in resource because the .resource sidecar (#755) is written here and resource cannot use desc.
 namespace res
 {
-	// NaN and ±Inf have no JSON number text (#1650): a desc never holds one. The writer refuses the document and names
+	// NaN and +-Inf have no JSON number text (#1650): a desc never holds one. The writer refuses the document and names
 	// the field by its JSON Pointer (RFC 6901, "/fields/speed", "/items/3"; "" is the whole document).
 	class non_finite_number : public std::invalid_argument
 	{
@@ -87,7 +87,7 @@ namespace res
 		}
 	}
 
-	// The JSON Pointer of the first NaN or ±Inf in `jv`, or nothing when every number is finite.
+	// The JSON Pointer of the first NaN or +-Inf in `jv`, or nothing when every number is finite.
 	inline std::optional<std::string> first_non_finite(json::value const& jv)
 	{
 		std::string pointer;
@@ -104,7 +104,7 @@ namespace res
 			+ ": not a finite number (NaN and infinity are never written to a desc)";
 	}
 
-	// Throws non_finite_number before writing anything when `jv` holds NaN or ±Inf.
+	// Throws non_finite_number before writing anything when `jv` holds NaN or +-Inf.
 	inline void write_pretty_json(std::ostream& os, json::value const& jv, std::string* indent = nullptr)
 	{
 		std::string indent_;
