@@ -202,6 +202,10 @@ jobs:
             echo "::error::assimp was configured although SNK_WITH_ASSIMP=OFF"
             exit 1
           fi
+          if grep -q '^FT_DISABLE_' build/ci-linux-no-assimp/CMakeCache.txt; then
+            echo "::error::FreeType was configured although SNK_WITH_FREETYPE=OFF"
+            exit 1
+          fi
 
       - name: Build editor and unit_tests
         run: cmake --build build/ci-linux-no-assimp --target editor unit_tests --parallel

@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 project(font_rasterizer_freetype)
 
 # snk_font_rasterizer_freetype (EPIC-68, #1651): the one library that reads a font file (FreeType), and the only owner of
-# FreeType. The engine never links it: the editor, a game host and the tests link it next to the engine. Added only
+# FreeType. The engine never links it: the editor and a game host will link it next to the engine (US-68-C and D: the adapter,
+# the install rule, INSTALL_RPATH, the PDB and the DLL in check_windows_package.sh); today only unit_tests does. Added only
 # when SNK_WITH_FREETYPE is ON (core/CMakeLists.txt). Shared next to snk_engine when the engine is shared (one FreeType per
 # process), static otherwise; same shape as the model import library (core/model_import, #1108).
 
@@ -11,9 +12,11 @@ project(font_rasterizer_freetype)
 set(SKIP_INSTALL_ALL ON)
 add_subdirectory(${THIRD_PARTY_PATH}/freetype freetype)
 # snk_ftoption.h includes FreeType's own ftoption.h and then turns GPOS pair kerning on and zlib off (the fonts are never gzip-packed).
-# Defined for FreeType and for everything that includes it, so every translation unit sees the same options.
+# snk_ftmodule.h is the list of the drivers and renderers linked: TrueType and the SDF renderers only, not the BDF/PCF
+# code (MIT licences we do not ship) or the other drivers. Defined for FreeType and for everything that includes it, so
+# every translation unit sees the same options.
 target_include_directories(freetype PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ftconfig")
-target_compile_definitions(freetype PUBLIC FT_CONFIG_OPTIONS_H="snk_ftoption.h")
+target_compile_definitions(freetype PUBLIC FT_CONFIG_OPTIONS_H="snk_ftoption.h" FT_CONFIG_MODULES_H="snk_ftmodule.h")
 
 if(SNK_ENGINE_SHARED)
 	set(_fnt_type SHARED)
@@ -36,6 +39,7 @@ if(SNK_ENGINE_SHARED)
 		target_compile_options(snk_font_rasterizer_freetype INTERFACE $<$<COMPILE_LANGUAGE:CXX>:/wd4251> $<$<COMPILE_LANGUAGE:CXX>:/wd4275>)
 	endif()
 endif()
+# Not on macOS, on purpose: ld64 has no --exclude-libs and macOS has no system libfreetype that GTK would load into the editor.
 if(NOT MSVC AND NOT APPLE AND SNK_ENGINE_SHARED)
 	# FreeType's symbols stay inside this library: the editor on Linux loads the system libfreetype through GTK and the
 	# graphics stack, and a second copy exported from here would be resolved against the wrong one.

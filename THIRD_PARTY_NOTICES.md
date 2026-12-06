@@ -10,7 +10,7 @@ Portions of this software are copyright © 1996-2024 The FreeType Project (www.f
 
 FreeType is used under the FreeType License (FTL), one of its two licences (the other is the GNU GPL v2, which is not used). The text is
 `lib3dparty/freetype/docs/FTL.TXT` in the source tree and `licenses/FTL.TXT` in a package.
-It is built without zlib, bzip2, libpng, HarfBuzz and Brotli.
+It is built without zlib, bzip2, libpng, HarfBuzz and Brotli, and with the TrueType driver and the SDF renderers only (`core/font_rasterizer/ftconfig/snk_ftmodule.h`): the BDF and PCF code, which has its own MIT licence, is not linked.
 
 ## Noto Sans (the font of the editor and the default font of the text)
 

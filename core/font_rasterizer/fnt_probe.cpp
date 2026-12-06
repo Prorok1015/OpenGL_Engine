@@ -4,6 +4,19 @@
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
 
+#include <limits>
+
+// What snk_ftoption.h and snk_ftmodule.h (ftconfig/) promise, checked where FreeType is used: a FreeType that took its own
+// ftoption.h or another version would have no GPOS kerning, or a zlib the licence notice does not name.
+#ifndef TT_CONFIG_OPTION_GPOS_KERNING
+#error "snk_ftoption.h was not used: TT_CONFIG_OPTION_GPOS_KERNING is off"
+#endif
+#ifdef FT_CONFIG_OPTION_USE_ZLIB
+#error "snk_ftoption.h was not used: FreeType is built with zlib"
+#endif
+static_assert(FREETYPE_MAJOR == 2 && FREETYPE_MINOR == 13 && FREETYPE_PATCH == 3,
+	"FreeType was updated: check ftconfig/snk_ftoption.h and snk_ftmodule.h against its ftoption.h and ftmodule.h, and THIRD_PARTY_NOTICES.md");
+
 namespace
 {
 	struct library_guard
@@ -33,7 +46,7 @@ namespace
 
 std::optional<fnt::font_probe> fnt::probe_font(std::span<const std::byte> bytes)
 {
-	if (bytes.empty()) {
+	if (bytes.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<FT_Long>::max())) {
 		return std::nullopt;
 	}
 	library_guard library;

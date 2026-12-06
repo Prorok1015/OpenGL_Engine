@@ -27,7 +27,7 @@ shared_ok=0
 while IFS= read -r f; do
 	[[ -z "$f" ]] && continue
 	case "$f" in
-		include/*|lib/cmake/snake_sdk/snake_sdkConfig.cmake|lib/cmake/snake_sdk/snake_sdkConfigVersion.cmake|lib/cmake/snake_sdk/SnkMsvcCheck.cmake)
+		include/*|THIRD_PARTY_NOTICES.md|licenses/*|lib/cmake/snake_sdk/snake_sdkConfig.cmake|lib/cmake/snake_sdk/snake_sdkConfigVersion.cmake|lib/cmake/snake_sdk/SnkMsvcCheck.cmake)
 			if ! cmp -s "$a/$f" "$b/$f"; then
 				echo "::error::$f differs between the two installs"
 				status=1
@@ -41,5 +41,5 @@ while IFS= read -r f; do
 	esac
 done <<< "$common"
 
-echo "files written by both installs: ${shared_ok} (headers and package config, identical)"
+echo "files written by both installs: ${shared_ok} (headers, package config and licence texts, identical)"
 exit $status
