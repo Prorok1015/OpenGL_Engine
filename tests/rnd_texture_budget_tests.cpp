@@ -108,7 +108,7 @@ BOOST_FIXTURE_TEST_SUITE(RndTextureBudgetTests, texture_budget_fixture)
 
 BOOST_AUTO_TEST_CASE(NoBudget_NothingIsUnloaded)
 {
-	// render/texture_budget_mb is 0 by default.
+	textures.set_texture_budget(0, 2);
 	BOOST_REQUIRE(ask_all() == 5u);
 	frames(5);
 	BOOST_TEST(ready() == 5u);
