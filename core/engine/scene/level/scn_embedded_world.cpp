@@ -36,6 +36,26 @@ namespace
 		}
 	}
 
+	void watch_failed_load(scn::detail::embedded_worlds& state, const scn::detail::embedded_source& source, const res::tag& content,
+		res::resource_system& resources)
+	{
+		state.failed_content.insert_or_assign(source, content);
+		if (state.load_watches.contains(content)) return;
+		resources.watch(content, &state, [&state](const res::tag&) { state.retry_problems = true; });
+		state.load_watches.emplace(content, &resources);
+	}
+
+	// Watches no content that no row waits for any more.
+	void prune_load_watches(scn::detail::embedded_worlds& state)
+	{
+		std::erase_if(state.failed_content, [&state](const auto& entry) { return !state.problems.contains(entry.first); });
+		std::erase_if(state.load_watches, [&state](const auto& entry) {
+			const bool waited_for = std::ranges::any_of(state.failed_content, [&entry](const auto& failed) { return failed.second == entry.first; });
+			if (!waited_for) entry.second->unwatch(entry.first, &state);
+			return !waited_for;
+		});
+	}
+
 	void on_constructed(entt::registry& world, entt::entity e) { ask(world, e, true); }
 	void on_destroyed(entt::registry& world, entt::entity e) { ask(world, e, false); }
 
@@ -73,6 +93,13 @@ namespace
 		const auto* id = world.valid(e) ? world.try_get<scn::node_id_component>(e) : nullptr;
 		return id ? id->path : std::vector<std::uint64_t>{};
 	}
+}
+
+void scn::detail::drop_load_watches(embedded_worlds& state)
+{
+	for (const auto& [content, resources] : state.load_watches) resources->unwatch(content, &state);
+	state.load_watches.clear();
+	state.failed_content.clear();
 }
 
 void scn::detail::attach_embedded_hooks(entt::registry& world, std::uint64_t token)
@@ -240,6 +267,7 @@ void scn::context_set::apply_embedded()
 		if (!pending.content.is_valid()) pending.content = resources->require<prefab_desc>(params.content);
 		if (pending.content.has_error()) {
 			set_embedded_problem(pending.source, name, std::format("'{}' did not load", params.content.view()));
+			watch_failed_load(state, pending.source, params.content, *resources);
 			continue;
 		}
 		if (!pending.content.is_ready()) {
@@ -249,6 +277,7 @@ void scn::context_set::apply_embedded()
 		const auto content = pending.content.get_sync();
 		if (!content) {
 			set_embedded_problem(pending.source, name, std::format("'{}' did not load", params.content.view()));
+			watch_failed_load(state, pending.source, params.content, *resources);
 			continue;
 		}
 		make_embedded(name, params, std::move(chain), *content, *systems, *assembler);
@@ -264,6 +293,8 @@ void scn::context_set::apply_embedded()
 		state.live.erase(name);
 		if (has(name)) destroy_context(name);
 	}
+
+	prune_load_watches(state);
 
 	if (state.rows_generation == state.generation) return;
 	state.rows_generation = state.generation;
