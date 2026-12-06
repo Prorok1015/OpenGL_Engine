@@ -50,9 +50,10 @@
       "name": "no-assimp",
       "inherits": "dev-debug",
       "displayName": "Dev Debug (no Assimp importer)",
-      "description": "Debug build without the Assimp importer (SNK_WITH_ASSIMP=OFF): assimp is not configured, the model importer and the editor model import are not compiled",
+      "description": "Debug build without the Assimp importer and the FreeType rasterizer (SNK_WITH_ASSIMP=OFF, SNK_WITH_FREETYPE=OFF): neither is configured, the model importer, the editor model import and the font rasterizer are not compiled",
       "cacheVariables": {
-        "SNK_WITH_ASSIMP": "OFF"
+        "SNK_WITH_ASSIMP": "OFF",
+        "SNK_WITH_FREETYPE": "OFF"
       }
     },
 
@@ -112,8 +113,8 @@
       "name": "ci-linux-no-assimp",
       "inherits": "ci-linux",
       "displayName": "CI Linux GCC without Assimp",
-      "description": "SNK_WITH_ASSIMP=OFF: the model importer and the editor model import are not compiled",
-      "cacheVariables": { "SNK_WITH_ASSIMP": "OFF" }
+      "description": "SNK_WITH_ASSIMP=OFF and SNK_WITH_FREETYPE=OFF: the model importer, the editor model import and the font rasterizer are not compiled",
+      "cacheVariables": { "SNK_WITH_ASSIMP": "OFF", "SNK_WITH_FREETYPE": "OFF" }
     },
     {
       "name": "ci-linux-asan",

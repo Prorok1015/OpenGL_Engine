@@ -10,4 +10,8 @@ add_subdirectory("engine")
 if(SNK_WITH_ASSIMP)
 	add_subdirectory("model_import")
 endif()
+# The font rasterizer library (EPIC-68, #1651), the only owner of FreeType; the engine does not link it.
+if(SNK_WITH_FREETYPE)
+	add_subdirectory("font_rasterizer")
+endif()
 

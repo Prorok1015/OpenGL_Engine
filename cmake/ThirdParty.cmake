@@ -67,6 +67,19 @@ if(SNK_WITH_ASSIMP)
 	endif()
 endif()
 
+# --- FreeType (core/font_rasterizer, EPIC-68, #1651) ---
+# OFF: FreeType is not configured and the font rasterizer library is not built (SNK_HAS_FREETYPE=0): there is no adapter for
+# a *.font.desc and no text. Only core/font_rasterizer links FreeType, never the engine. The optional libraries of FreeType
+# (bzip2, libpng, HarfBuzz, Brotli) are off; zlib is left out by snk_ftoption.h (no gzip-packed fonts, so no zlib licence).
+option(SNK_WITH_FREETYPE "Build the FreeType font rasterizer (text, EPIC-68)" ON)
+if(SNK_WITH_FREETYPE)
+	set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+	set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+	set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+	set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+	set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+endif()
+
 # --- spdlog (engine_logger) ---
 # Use std::format (C++20) instead of bundled fmtlib.
 set(SPDLOG_USE_STD_FORMAT ON CACHE BOOL "" FORCE)

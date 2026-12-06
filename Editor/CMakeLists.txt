@@ -62,5 +62,9 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/core/res/" DESTINATION res_core COMPONENT
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/projects/sandbox/" DESTINATION projects/sandbox COMPONENT editor
 	PATTERN ".cache" EXCLUDE
 	PATTERN ".snk" EXCLUDE)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/package/README.txt" "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT editor)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/package/README.txt" "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" DESTINATION . COMPONENT editor)
+if(SNK_WITH_FREETYPE)
+	# The FreeType licence names this text and asks for the acknowledgement of THIRD_PARTY_NOTICES.md in a package (#1651).
+	install(FILES "${CMAKE_SOURCE_DIR}/lib3dparty/freetype/docs/FTL.TXT" DESTINATION licenses COMPONENT editor)
+endif()
 

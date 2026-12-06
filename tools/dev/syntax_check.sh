@@ -14,7 +14,7 @@ BOOST_DIR="$CACHE/boost_${BOOST_VERSION//./_}"
 
 ensure_submodules() {
 	local missing=() dir
-	for dir in entt glm imgui spdlog yaml glfw ImGuiColorTextEdit; do
+	for dir in entt glm imgui spdlog yaml glfw ImGuiColorTextEdit freetype; do
 		[[ -n "$(ls -A "$ROOT/lib3dparty/$dir" 2>/dev/null)" ]] || missing+=("lib3dparty/$dir")
 	done
 	((${#missing[@]} == 0)) || git -C "$ROOT" submodule update --init --depth 1 "${missing[@]}"
