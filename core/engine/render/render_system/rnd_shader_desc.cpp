@@ -71,6 +71,27 @@ namespace
 		}
 	}
 
+	void check_pass_entry_keys(const json::object& data)
+	{
+		const json::value* passes = data.if_contains("passes");
+		if (!passes || !passes->is_object()) {
+			return;
+		}
+		static const std::vector<std::string> known = desc::known_keys(
+			*desc::bind_described<rnd::shader_pass_entry>("shader_pass_entry", 1, desc::schema_kind::structure));
+		for (const auto& entry : passes->as_object()) {
+			if (!entry.value().is_object()) {
+				continue;
+			}
+			const std::string_view mode(entry.key().data(), entry.key().size());
+			for (const std::string& key : desc::unknown_keys(known, entry.value().as_object())) {
+				res::report_load_warning(res::diagnostic_kind::schema,
+					"/passes/" + res::json_pointer_token(mode) + "/" + res::json_pointer_token(key),
+					std::format("unknown field '{}' in shader pass '{}'", key, mode));
+			}
+		}
+	}
+
 	struct parameter_type_name
 	{
 		std::string_view word;
@@ -589,6 +610,7 @@ void rnd::shader_desc::deserialize(desc::desc_system& desc_system, const json::o
 	check_stage(fragment, "/fragment", "fragment", "frag", true);
 	check_stage(geometry, "/geometry", "geometry", "geom", false);
 	check_override_keys(data);
+	check_pass_entry_keys(data);
 	for (const auto& [name, stages] : backends) {
 		const std::string pointer = "/backends/" + res::json_pointer_token(name);
 		if (std::ranges::find(k_shader_backends, std::string_view{ name }) == std::end(k_shader_backends)) {
@@ -622,4 +644,10 @@ rnd::shader_stage_sources rnd::shader_desc::stages_for(std::string_view backend)
 		out.geometry = over.geometry;
 	}
 	return out;
+}
+
+const rnd::shader_pass_entry* rnd::shader_desc::pass(std::string_view mode) const
+{
+	const auto found = passes.find(mode);
+	return found == passes.end() ? nullptr : &found->second;
 }

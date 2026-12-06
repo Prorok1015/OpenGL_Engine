@@ -1,5 +1,6 @@
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/rnd_render_service_init.h>
+#include <snk/render/rnd_render_init_backend.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
 #include <snk/render/rnd_capture_service.h>
@@ -28,6 +29,9 @@
 #include "geom/rnd_geometry_desc_adapter.h"
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
+#include "pipeline/rnd_pipeline_desc_adapter.h"
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 #include "texture/rnd_texture_variant.h"
@@ -206,12 +210,48 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	// A document: every field is on the schema, so the editor opens a .shader.desc as data. The structure of "backends"
 	// (#1203) comes first: a document's nested schemas must be known when it is marked.
 	desc_sys.register_schema(desc::schema_generator<rnd::shader_stage_sources>::make("shader_stage_sources", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::shader_pass_entry>::make("shader_pass_entry", 1, desc::schema_kind::structure));
 	desc_sys.register_document<rnd::shader_desc>("shader_desc");
+
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_filter_desc>::make("pass_filter_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_shader_desc>::make("pass_shader_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_input_desc>::make("pass_input_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_blend_desc>::make("pass_blend_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_depth_desc>::make("pass_depth_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_state_desc>::make("pass_state_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_color_target_desc>::make("pass_color_target_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_depth_target_desc>::make("pass_depth_target_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_targets_desc>::make("pass_targets_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_desc<rnd::pass_desc>("pass_desc");
+
+	desc_sys.register_schema(desc::schema_generator<rnd::pipeline_sampler_desc>::make("pipeline_sampler_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pipeline_target_desc>::make("pipeline_target_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_view_condition_desc>::make("pass_view_condition_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::pass_when_desc>::make("pass_when_desc", 1, desc::schema_kind::structure));
+	desc_sys.register_desc<rnd::pipeline_desc>("pipeline_desc");
 }
 
 void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 {
+	desc_sys.unregister_desc("pipeline_desc");
+	desc_sys.unregister_desc("pass_when_desc");
+	desc_sys.unregister_desc("pass_view_condition_desc");
+	desc_sys.unregister_desc("pipeline_target_desc");
+	desc_sys.unregister_desc("pipeline_sampler_desc");
+
+	desc_sys.unregister_desc("pass_desc");
+	desc_sys.unregister_desc("pass_targets_desc");
+	desc_sys.unregister_desc("pass_depth_target_desc");
+	desc_sys.unregister_desc("pass_color_target_desc");
+	desc_sys.unregister_desc("pass_state_desc");
+	desc_sys.unregister_desc("pass_depth_desc");
+	desc_sys.unregister_desc("pass_blend_desc");
+	desc_sys.unregister_desc("pass_input_desc");
+	desc_sys.unregister_desc("pass_shader_desc");
+	desc_sys.unregister_desc("pass_filter_desc");
+
 	desc_sys.unregister_desc("shader_desc");
+	desc_sys.unregister_desc("shader_pass_entry");
 	desc_sys.unregister_desc("shader_stage_sources");
 	desc_sys.unregister_desc("texture_cubemap_desc");
 	desc_sys.unregister_desc("texture_2d_desc");
@@ -220,19 +260,19 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	desc_sys.unregister_desc("geometry_desc");
 }
 
+namespace {
+	void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend, bool null_backend);
+}
+
 void engine::render::render_init(ds::app_data_storage& data)
 {
 	auto& window_system = data.require<wnd::window_system>();
-	auto& desc_sys = data.require<desc::desc_system>();
-	auto& res_sys = data.require<res::resource_system>();
 	const auto window = window_system.get_active_window();
 	rnd::driver::gl_surface* surface = window ? window->gl_surface_ptr() : nullptr;
 	const std::string& backend = *cfg_render_backend;
 	if (backend != "gl" && backend != "null") {
 		egLOG_WARN("render", "Unknown render/backend '{}', expected 'gl' or 'null'", backend);
 	}
-	// Destroyed in render_term after the render system, before the window (core shutdown).
-	rnd::driver::swapchain_interface* swapchain_ptr = nullptr;
 	const bool use_null = backend == "null" || !surface;
 	if (use_null) {
 		if (backend == "null") {
@@ -241,19 +281,33 @@ void engine::render::render_init(ds::app_data_storage& data)
 			egLOG_WARN("render", "render/backend is gl but the window has no GL surface; falling back to the null backend");
 		}
 	}
-	if (validation_wanted(use_null)) {
-		egLOG_INFO("render", "Render validation is on (render/validate)");
-		std::unique_ptr<rnd::driver::swapchain_interface> inner;
-		if (use_null) {
-			inner = std::make_unique<rnd::driver::null::swapchain>();
-		} else {
-			inner = std::make_unique<rnd::driver::gl::swapchain>(*surface);
-		}
-		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::validation::swapchain>(std::move(inner), validation_budget());
-	} else if (use_null) {
-		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::null::swapchain>();
+	std::unique_ptr<rnd::driver::swapchain_interface> chosen;
+	if (use_null) {
+		chosen = std::make_unique<rnd::driver::null::swapchain>();
 	} else {
-		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::gl::swapchain>(*surface);
+		chosen = std::make_unique<rnd::driver::gl::swapchain>(*surface);
+	}
+	init_render(data, std::move(chosen), use_null);
+}
+
+void engine::render::render_init(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend)
+{
+	ASSERT_MSG(backend, "render_init: a backend swapchain is required");
+	init_render(data, std::move(backend), true);
+}
+
+namespace {
+void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend, bool null_backend)
+{
+	auto& desc_sys = data.require<desc::desc_system>();
+	auto& res_sys = data.require<res::resource_system>();
+	// Destroyed in render_term after the render system, before the window (core shutdown).
+	rnd::driver::swapchain_interface* swapchain_ptr = nullptr;
+	if (validation_wanted(null_backend)) {
+		egLOG_INFO("render", "Render validation is on (render/validate)");
+		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::validation::swapchain>(std::move(backend), validation_budget());
+	} else {
+		swapchain_ptr = &data.attach<rnd::driver::swapchain_interface>(std::shared_ptr<rnd::driver::swapchain_interface>(std::move(backend)));
 	}
 	auto& swapchain = *swapchain_ptr;
 	auto& render_system = data.construct<rnd::render_system>(swapchain.create_driver(), desc_sys, res_sys);
@@ -261,6 +315,10 @@ void engine::render::render_init(ds::app_data_storage& data)
 	data.construct<rnd::frame_context>();
 	register_render_descs(desc_sys);
 	res_sys.registrate_adapter<rnd::geometry_desc_adapter>(rnd::geometry_desc_adapter::INFO, std::ref(res_sys),
+		std::ref(desc_sys));
+	res_sys.registrate_adapter<rnd::pass_desc_adapter>(rnd::pass_desc_adapter::INFO, std::ref(res_sys),
+		std::ref(desc_sys));
+	res_sys.registrate_adapter<rnd::pipeline_desc_adapter>(rnd::pipeline_desc_adapter::INFO, std::ref(res_sys),
 		std::ref(desc_sys));
 	render_system.add_render_pass(std::make_shared<rnd::frame_upload_pass>());
 	render_system.add_render_pass(std::make_shared<rnd::z_prepass>(res_sys.engine_file("shaders/z_prepass.vert"), res_sys.engine_file("shaders/z_prepass.frag")));
@@ -292,11 +350,15 @@ void engine::render::render_init(ds::app_data_storage& data)
 		commands.textures = rnd::register_texture_commands(data.require<cmd::command_registry>(), render_system.get_texture_manager());
 	}
 }
+}
 
 void engine::render::render_term(ds::app_data_storage& data)
 {
 	auto& desc_sys = data.require<desc::desc_system>();
-	data.require<res::resource_system>().unregistrate_adapter(rnd::geometry_desc_adapter::INFO);
+	auto& res_sys = data.require<res::resource_system>();
+	res_sys.unregistrate_adapter(rnd::pipeline_desc_adapter::INFO);
+	res_sys.unregistrate_adapter(rnd::pass_desc_adapter::INFO);
+	res_sys.unregistrate_adapter(rnd::geometry_desc_adapter::INFO);
 	unregister_render_descs(desc_sys);
 
 	data.destruct<render_commands>();
