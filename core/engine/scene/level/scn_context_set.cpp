@@ -434,6 +434,7 @@ void scn::context_set::clear()
 	m_embedded->requests.clear();
 	m_embedded->live.clear();
 	m_embedded->pending.clear();
+	detail::drop_load_watches(*m_embedded);
 	if (!m_embedded->problems.empty()) {
 		m_embedded->problems.clear();
 		m_embedded->problem_rows.clear();

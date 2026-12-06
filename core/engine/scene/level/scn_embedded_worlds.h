@@ -73,8 +73,12 @@ namespace scn
 			std::uint64_t generation = 0;
 			std::uint64_t rows_generation = 0;
 			std::uint64_t next_world_token = 1;
-			// A world went: the sources it held back (a taken name) are asked for again at the next boundary.
+			// A world went, or a content that did not load changed: the sources with a row are asked for again at the next
+			// boundary.
 			bool retry_problems = false;
+			// The content each source failed to load, and the watch on it (#1687): a fixed or added file asks them again.
+			std::map<embedded_source, res::tag> failed_content;
+			std::unordered_map<res::tag, res::resource_system*> load_watches;
 			// The set clears its worlds: the hooks of the registries going ask for nothing.
 			bool closing = false;
 			// The base's services, for a set without a layer (context_manager::make_set).
@@ -82,6 +86,9 @@ namespace scn
 			ecs_assembler* base_assembler = nullptr;
 			res::resource_system* base_resources = nullptr;
 		};
+
+		// Ends every watch on a content that did not load.
+		void drop_load_watches(embedded_worlds& state);
 
 		// Connects the hooks of embedded_world in a world of the set and gives the world its token.
 		void attach_embedded_hooks(entt::registry& world, std::uint64_t token);

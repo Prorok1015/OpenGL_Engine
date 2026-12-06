@@ -261,6 +261,48 @@ BOOST_AUTO_TEST_CASE(no_content_and_a_missing_file_are_problem_rows)
 	BOOST_TEST(has_problem("w/b", "did not load"));
 }
 
+BOOST_AUTO_TEST_CASE(a_content_that_did_not_load_is_made_once_its_file_appears)
+{
+	load_level(level_with(std::format(R"({{"name":"a",{}}})", embed("late.prefab.desc"))));
+	const std::size_t watched = rs->watched_tag_count();
+	frames(3);
+	BOOST_REQUIRE(has_problem("w/a", "did not load"));
+	BOOST_TEST(rs->watched_tag_count() == watched + 1);
+
+	// The row stays while the file is still missing, without a new generation each frame.
+	const auto generation = set.embedded_world_generation();
+	frames(3);
+	BOOST_TEST(set.embedded_world_generation() == generation);
+
+	rs->signal_changed(put("late.prefab.desc", SCREEN));
+	pump();
+	frames(4);
+	BOOST_TEST(set.has("w/a"));
+	BOOST_TEST(set.embedded_world_problems().empty());
+	BOOST_TEST(rs->watched_tag_count() == watched);
+}
+
+BOOST_AUTO_TEST_CASE(the_watch_on_a_content_that_did_not_load_goes_with_its_source)
+{
+	load_level(level_with(std::format(R"({{"name":"a",{}}})", embed("missing.prefab.desc"))));
+	const std::size_t watched = rs->watched_tag_count();
+	frames(3);
+	BOOST_REQUIRE(has_problem("w/a", "did not load"));
+	BOOST_REQUIRE(rs->watched_tag_count() == watched + 1);
+
+	host().remove<scn::embedded_world>(node("a"));
+	frames(1);
+	BOOST_TEST(set.embedded_world_problems().empty());
+	BOOST_TEST(rs->watched_tag_count() == watched);
+
+	set.clear();
+	load_level(level_with(std::format(R"({{"name":"b",{}}})", embed("missing.prefab.desc"))));
+	frames(3);
+	BOOST_REQUIRE(rs->watched_tag_count() == watched + 1);
+	set.clear();
+	BOOST_TEST(rs->watched_tag_count() == watched);
+}
+
 BOOST_AUTO_TEST_CASE(a_cycle_is_a_problem_row)
 {
 	put("ping.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{{"name":"to_pong",{}}}]}})",
