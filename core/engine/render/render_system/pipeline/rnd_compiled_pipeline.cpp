@@ -1,0 +1,380 @@
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/desc/desc_system.h>
+#include <snk/driver/rnd_render_pass.h>
+#include <snk/model_codec/res_reference.h>
+#include <snk/resource/res_diagnostics.h>
+#include <snk/resource/res_system.h>
+#include "rnd_pipeline_desc_adapter.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace
+{
+	constexpr std::uint32_t k_combo_screen_view = 1u << 0;  // target_is_texture == false
+	constexpr std::uint32_t k_combo_texture_view = 1u << 1; // target_is_texture == true
+	constexpr std::uint32_t k_all_view_combos = k_combo_screen_view | k_combo_texture_view;
+
+	std::uint32_t active_view_combos(const std::optional<rnd::pass_when_desc>& when) noexcept
+	{
+		if (!when || !when->view || !when->view->target_is_texture.has_value()) {
+			return k_all_view_combos;
+		}
+		return *when->view->target_is_texture ? k_combo_texture_view : k_combo_screen_view;
+	}
+
+	rnd::pipeline_problem make_problem(const res::tag& scope, std::string_view code, std::string json_pointer, std::string message)
+	{
+		rnd::pipeline_problem out;
+		out.source = std::string{ rnd::pipeline_problem::source_name };
+		out.scope = scope;
+		out.code = std::string{ code };
+		out.json_pointer = std::move(json_pointer);
+		out.message = std::move(message);
+		return out;
+	}
+
+	std::uint32_t written_in(const std::map<std::string, std::uint32_t, std::less<>>& written, std::string_view name)
+	{
+		const auto it = written.find(name);
+		return it == written.end() ? 0u : it->second;
+	}
+
+	// `resolved[i]` is false for a link whose parent did not resolve: its problem is already reported.
+	void validate(const rnd::pipeline_desc& pipeline, const std::vector<rnd::compiled_pipeline_pass>& passes,
+		const std::vector<bool>& resolved, std::span<const std::string_view> known_primitives,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		const res::tag& scope = pipeline.get_tag();
+
+		for (const auto& [tname, tdesc] : pipeline.targets) {
+			const std::string tptr = "/targets/" + res::json_pointer_token(tname);
+			if (tname.empty() || tname.starts_with("view.")) {
+				problems.push_back(make_problem(scope, "pipeline/invalid_target_name", tptr,
+					std::format("pipeline target name '{}' is reserved", tname)));
+			}
+			if (tdesc.camera.has_value()) {
+				const bool wants_depth = *tdesc.camera == rnd::pipeline_camera_target_slot::depth_target;
+				if (wants_depth && !rnd::is_depth_target_format(tdesc.format)) {
+					problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/format",
+						std::format("target '{}' bound to camera 'depth_target' must use a depth format", tname)));
+				} else if (!wants_depth && !rnd::is_color_target_format(tdesc.format)) {
+					problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/format",
+						std::format("target '{}' bound to camera color slot must use a color format", tname)));
+				}
+			}
+		}
+
+		std::set<std::string, std::less<>> seen_names;
+		std::map<std::string, std::uint32_t, std::less<>> written_combos;
+
+		for (std::size_t i = 0; i < passes.size(); ++i) {
+			const std::string pass_ptr = std::format("/passes/{}", i);
+			const rnd::compiled_pipeline_pass& cpass = passes[i];
+			const std::string& name = cpass.name;
+
+			if (name.empty()) {
+				problems.push_back(make_problem(scope, "pipeline/empty_pass_name", pass_ptr + "/name",
+					"pass must have a non-empty 'name'"));
+			} else if (!seen_names.insert(name).second) {
+				problems.push_back(make_problem(scope, "pipeline/duplicate_pass_name", pass_ptr + "/name",
+					std::format("duplicate pass name '{}'", name)));
+			}
+
+			if (!resolved[i]) {
+				continue;
+			}
+			const rnd::pass_desc& pass = cpass.pass;
+
+			if (!pass.primitive || pass.primitive->empty()) {
+				problems.push_back(make_problem(scope, "pipeline/missing_primitive", pass_ptr + "/primitive",
+					std::format("pass '{}' has no 'primitive'", name)));
+				continue;
+			}
+			const std::string_view prim = *pass.primitive;
+			if (std::ranges::find(known_primitives, prim) == known_primitives.end()) {
+				problems.push_back(make_problem(scope, "pipeline/unknown_primitive", pass_ptr + "/primitive",
+					std::format("unknown pass primitive '{}'", prim)));
+				continue;
+			}
+			if (!cpass.enabled) {
+				continue;
+			}
+
+			const std::uint32_t combos = active_view_combos(cpass.when);
+
+			if (prim == "fullscreen") {
+				const bool has_stages = pass.shader.has_value()
+					&& pass.shader->vertex.has_value() && pass.shader->vertex->is_valid()
+					&& pass.shader->fragment.has_value() && pass.shader->fragment->is_valid();
+				if (!has_stages) {
+					problems.push_back(make_problem(scope, "pipeline/missing_shader", pass_ptr + "/shader",
+						std::format("fullscreen pass '{}' must declare both 'vertex' and 'fragment' shader stages", name)));
+				}
+			} else if (prim == "draw" && pass.shader && pass.shader->source == rnd::pass_shader_source::shader_pass) {
+				if (!pass.shader->shader_pass || pass.shader->shader_pass->empty()) {
+					problems.push_back(make_problem(scope, "pipeline/missing_shader_pass", pass_ptr + "/shader/shader_pass",
+						std::format("draw pass '{}' with source 'shader_pass' must name 'shader_pass'", name)));
+				}
+			}
+
+			// A target read under a view where none of its writers ran would hold another view's (or no) data.
+			const auto check_written = [&](std::string_view target, const std::string& ptr, std::string_view what) {
+				const std::uint32_t written = written_in(written_combos, target);
+				if (written == 0u) {
+					problems.push_back(make_problem(scope, "pipeline/unwritten_target", ptr,
+						std::format("pass '{}' {} '{}' before any earlier pass writes it", name, what, target)));
+				} else if ((combos & ~written) != 0u) {
+					problems.push_back(make_problem(scope, "pipeline/reader_condition", ptr,
+						std::format("pass '{}' {} '{}' under broader 'when.view' conditions than its writers", name, what, target)));
+				}
+			};
+
+			std::set<std::string, std::less<>> sampled_in_pass;
+			if (pass.inputs) {
+				for (std::size_t m = 0; m < pass.inputs->size(); ++m) {
+					const rnd::pass_input_desc& input = (*pass.inputs)[m];
+					const std::string iptr = std::format("{}/inputs/{}/name", pass_ptr, m);
+					if (!pipeline.targets.contains(input.name)) {
+						problems.push_back(make_problem(scope, "pipeline/unknown_target", iptr,
+							std::format("pass '{}' reads '{}', which is no pipeline target", name, input.name)));
+						continue;
+					}
+					sampled_in_pass.insert(input.name);
+					check_written(input.name, iptr, "reads target");
+				}
+			}
+
+			std::vector<std::string> color_writes;
+			std::optional<std::string> depth_write;
+
+			if (pass.targets && pass.targets->color) {
+				const auto& colors = *pass.targets->color;
+				if (colors.size() > rnd::driver::render_pass_desc::max_colors) {
+					problems.push_back(make_problem(scope, "pipeline/too_many_targets", pass_ptr + "/targets/color",
+						std::format("pass '{}' attaches {} color targets (at most {})", name, colors.size(),
+							rnd::driver::render_pass_desc::max_colors)));
+				}
+				std::set<std::string, std::less<>> seen_colors;
+				for (std::size_t m = 0; m < colors.size(); ++m) {
+					const rnd::pass_color_target_desc& ct = colors[m];
+					const std::string cptr = std::format("{}/targets/color/{}/name", pass_ptr, m);
+					if (ct.name.empty()) {
+						problems.push_back(make_problem(scope, "pipeline/unknown_target", cptr, "color target 'name' is empty"));
+						continue;
+					}
+					if (!seen_colors.insert(ct.name).second) {
+						problems.push_back(make_problem(scope, "pipeline/duplicate_target", cptr,
+							std::format("pass '{}' attaches color target '{}' more than once", name, ct.name)));
+						continue;
+					}
+					if (ct.name == "view.depth") {
+						problems.push_back(make_problem(scope, "pipeline/target_format", cptr,
+							"'view.depth' cannot be used as a color target"));
+						continue;
+					}
+					if (ct.name == "view.color") {
+						continue;
+					}
+					const auto t_it = pipeline.targets.find(ct.name);
+					if (t_it == pipeline.targets.end()) {
+						problems.push_back(make_problem(scope, "pipeline/unknown_target", cptr,
+							std::format("pass '{}' writes unknown color target '{}'", name, ct.name)));
+						continue;
+					}
+					if (!rnd::is_color_target_format(t_it->second.format)) {
+						problems.push_back(make_problem(scope, "pipeline/target_format", cptr,
+							std::format("depth target '{}' cannot be attached as a color target", ct.name)));
+						continue;
+					}
+					if (sampled_in_pass.contains(ct.name)) {
+						problems.push_back(make_problem(scope, "pipeline/read_write_hazard", cptr,
+							std::format("pass '{}' both samples and writes target '{}'", name, ct.name)));
+						continue;
+					}
+					if (ct.load == rnd::pass_load_op::load) {
+						check_written(ct.name, cptr, "loads color target");
+					}
+					color_writes.push_back(ct.name);
+				}
+			}
+
+			if (pass.targets && pass.targets->depth) {
+				const rnd::pass_depth_target_desc& dt = *pass.targets->depth;
+				const std::string dptr = pass_ptr + "/targets/depth/name";
+				if (!dt.name || dt.name->empty()) {
+					problems.push_back(make_problem(scope, "pipeline/unknown_target", dptr, "depth target 'name' is empty"));
+				} else if (*dt.name == "view.color") {
+					problems.push_back(make_problem(scope, "pipeline/target_format", dptr,
+						"'view.color' cannot be used as a depth target"));
+				} else if (*dt.name == "view.depth") {
+					if ((combos & k_combo_texture_view) != 0u) {
+						problems.push_back(make_problem(scope, "pipeline/view_depth_on_texture", dptr,
+							std::format("pass '{}' uses 'view.depth' without 'when.view.target_is_texture: false' (a texture target has no view depth)", name)));
+					}
+				} else {
+					const std::string& dname = *dt.name;
+					const auto t_it = pipeline.targets.find(dname);
+					if (t_it == pipeline.targets.end()) {
+						problems.push_back(make_problem(scope, "pipeline/unknown_target", dptr,
+							std::format("pass '{}' uses unknown depth target '{}'", name, dname)));
+					} else if (!rnd::is_depth_target_format(t_it->second.format)) {
+						problems.push_back(make_problem(scope, "pipeline/target_format", dptr,
+							std::format("color target '{}' cannot be attached as a depth target", dname)));
+					} else {
+						const rnd::pass_load_op dload = dt.load.value_or(rnd::pass_load_op::load);
+						const bool writes_depth = dload == rnd::pass_load_op::clear || dload == rnd::pass_load_op::camera
+							|| (pass.state && pass.state->depth
+								&& pass.state->depth->test.value_or(false)
+								&& pass.state->depth->write.value_or(false));
+						if (sampled_in_pass.contains(dname) && writes_depth) {
+							problems.push_back(make_problem(scope, "pipeline/read_write_hazard", dptr,
+								std::format("pass '{}' both samples and writes depth target '{}'", name, dname)));
+						}
+						if (dload == rnd::pass_load_op::load) {
+							check_written(dname, dptr, "loads depth target");
+						}
+						if (writes_depth) {
+							depth_write = dname;
+						}
+					}
+				}
+			}
+
+			if (prim == "fullscreen" && (!pass.targets || ((!pass.targets->color || pass.targets->color->empty()) && !pass.targets->depth))) {
+				problems.push_back(make_problem(scope, "pipeline/missing_target", pass_ptr + "/targets",
+					std::format("fullscreen pass '{}' attaches no output targets", name)));
+			}
+
+			for (const std::string& cw : color_writes) {
+				written_combos[cw] |= combos;
+			}
+			if (depth_write) {
+				written_combos[*depth_write] |= combos;
+			}
+		}
+	}
+}
+
+rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
+	const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives)
+{
+	compiled_pipeline out;
+	out.source = pipeline.get_tag();
+	out.passes.reserve(pipeline.passes.size());
+	std::vector<bool> resolved(pipeline.passes.size(), true);
+
+	const res::tag& scope = out.source;
+	for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
+		const pipeline_pass_link& link = pipeline.passes[i];
+		compiled_pipeline_pass& pass = out.passes.emplace_back();
+		pass.name = link.name;
+		pass.enabled = link.enabled;
+		pass.when = link.when;
+
+		if (link.has_parent_key) {
+			const std::string parent_ptr = std::format("/passes/{}/__parent", i);
+			const auto refuse = [&](std::string_view code, std::string message) {
+				out.problems.push_back(make_problem(scope, code, parent_ptr, std::move(message)));
+				resolved[i] = false;
+			};
+			if (!link.parent.is_valid()) {
+				refuse("pipeline/missing_parent", "pass '__parent' is empty");
+				continue;
+			}
+			if (link.parent.protocol().empty()) {
+				refuse("pipeline/invalid_reference", res::no_protocol_reason(link.parent));
+				continue;
+			}
+			if (std::string why = res::reference_problem(link.parent, scope.protocol()); !why.empty()) {
+				refuse("pipeline/invalid_reference", std::move(why));
+				continue;
+			}
+			if (scope.is_valid() && link.parent == scope) {
+				const res::tag chain[] = { scope, scope };
+				refuse("pipeline/cycle", std::format("'__parent' cycle: {}", format_parent_chain(chain)));
+				continue;
+			}
+			std::string failure;
+			const pass_desc* parent = find_pass ? find_pass(link.parent, failure) : nullptr;
+			if (!parent) {
+				refuse("pipeline/missing_parent",
+					failure.empty() ? std::format("failed to load '__parent' '{}'", link.parent.view()) : std::move(failure));
+				continue;
+			}
+			parent->copy_to(pass.pass);
+		}
+
+		if (!link.overrides.empty()) {
+			pass.pass.deserialize(desc_system, link.overrides);
+		}
+	}
+
+	validate(pipeline, out.passes, resolved, known_primitives, out.problems);
+	return out;
+}
+
+rnd::compiled_pipeline rnd::compile_pipeline(res::resource_system& resources, desc::desc_system& desc_system,
+	const res::res_handle<pipeline_desc>& pipeline)
+{
+	const std::shared_ptr<pipeline_desc> loaded = pipeline.is_ready() && !pipeline.has_error() ? pipeline.get() : nullptr;
+	if (!loaded) {
+		compiled_pipeline out;
+		out.source = res::refused_tag(pipeline);
+		out.problems = pipeline_problems_of(pipeline);
+		return out;
+	}
+	// Keeps every parent alive until the merge has copied it.
+	std::vector<std::shared_ptr<pass_desc>> held;
+	held.reserve(loaded->passes.size());
+	return compile_pipeline(desc_system, *loaded, [&](const res::tag& parent, std::string& failure) -> const pass_desc* {
+		auto handle = resources.require_sync<pass_desc>(resolve_pass_tag(resources, parent));
+		std::shared_ptr<pass_desc> found = handle.is_ready() && !handle.has_error() ? handle.get() : nullptr;
+		if (!found) {
+			failure = std::format("failed to load '__parent' '{}': {}", parent.view(), handle.error_text());
+			return nullptr;
+		}
+		held.push_back(std::move(found));
+		return held.back().get();
+	});
+}
+
+std::vector<res::tag> rnd::find_parent_cycle(const res::tag& first,
+	const std::function<std::optional<res::tag>(const res::tag&)>& parent_of)
+{
+	// Deeper chains than this are refused as a cycle would be: a guard against a resolver that never repeats a tag.
+	constexpr std::size_t k_max_depth = 64;
+	std::vector<res::tag> chain{ first };
+	while (chain.size() <= k_max_depth) {
+		const std::optional<res::tag> parent = parent_of(chain.back());
+		if (!parent) {
+			return {};
+		}
+		const bool seen = std::ranges::find(chain, *parent) != chain.end();
+		chain.push_back(*parent);
+		if (seen) {
+			return chain;
+		}
+	}
+	return chain;
+}
+
+std::string rnd::format_parent_chain(std::span<const res::tag> chain)
+{
+	std::string out;
+	for (const res::tag& tag : chain) {
+		if (!out.empty()) {
+			out += " -> ";
+		}
+		out += tag.view();
+	}
+	return out;
+}

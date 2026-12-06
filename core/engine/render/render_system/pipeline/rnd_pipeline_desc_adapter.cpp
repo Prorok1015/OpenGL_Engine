@@ -1,16 +1,20 @@
 #include "rnd_pipeline_desc_adapter.h"
 #include <snk/desc/desc_base.hpp>
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/desc/desc_system.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/resource/res_json_body.h>
 
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <boost/json/parse.hpp>
 
 namespace
 {
@@ -33,16 +37,6 @@ namespace
 			begin = end + 1;
 		}
 		return true;
-	}
-
-	// Resolves `engine://<rel>` through `engine_file` (`res://<rel>` when `engine://` is not mounted).
-	res::tag resolve_engine_tag(const res::resource_system& resources, const res::tag& tag)
-	{
-		if (tag.protocol() == res::tag::engine && !resources.serves(res::tag::engine)
-			&& is_safe_engine_relative(tag.relative())) {
-			return resources.engine_file(tag.relative());
-		}
-		return tag;
 	}
 
 	std::optional<res::tag> read_parent_at(const res::tag& owner_tag, const json::object& obj, std::string_view json_path)
@@ -80,6 +74,62 @@ namespace
 		}
 		return parent_tag;
 	}
+
+	// The `__parent` a pass file names now, read past the cache: its pass_desc may never load (a cycle).
+	std::optional<res::tag> pass_file_parent(const res::resource_system& resources, const res::tag& tag)
+	{
+		constexpr std::uint64_t k_max_pass_bytes = 4u << 20;
+		std::vector<std::byte> bytes;
+		const auto read = resources.read_now(rnd::resolve_pass_tag(resources, tag), k_max_pass_bytes, bytes);
+		if (read.status != platform::beneath::read_status::ok) {
+			return std::nullopt;
+		}
+		boost::system::error_code ec;
+		const json::value body = json::parse(std::string_view{ reinterpret_cast<const char*>(bytes.data()), bytes.size() }, ec);
+		if (ec || !body.is_object()) {
+			return std::nullopt;
+		}
+		const json::value* field = body.as_object().if_contains("__parent");
+		if (!field) {
+			return std::nullopt;
+		}
+		res::tag parent;
+		if (field->is_string() && !field->as_string().empty()) {
+			parent = res::tag{ std::string_view{ field->as_string() } };
+		} else if (const auto ref = res::reference_from_json(*field); ref && ref->path.is_valid()) {
+			parent = ref->path;
+		}
+		if (!parent.is_valid() || parent.protocol().empty()) {
+			return std::nullopt;
+		}
+		return parent;
+	}
+
+	[[noreturn]] void fail_with(const res::tag& tag, const std::vector<rnd::pipeline_problem>& problems)
+	{
+		if (auto* current_scope = ::res::load_scope::current(); current_scope && current_scope->block()) {
+			for (std::size_t i = 1; i < problems.size(); ++i) {
+				::res::add_while_unsettled(*current_scope->block(), ::res::diagnostic{
+					::res::diagnostic_severity::error,
+					problems[i].code,
+					{},
+					problems[i].json_pointer,
+					problems[i].message,
+				});
+			}
+		}
+		throw ::res::load_error(problems.front().code, problems.front().json_pointer,
+			std::format("pipeline '{}': {}", tag.view(), problems.front().message));
+	}
+}
+
+::res::tag rnd::resolve_pass_tag(const ::res::resource_system& resources, const ::res::tag& tag)
+{
+	if (tag.protocol() == ::res::tag::engine && !resources.serves(::res::tag::engine)
+		&& is_safe_engine_relative(tag.relative())) {
+		return resources.engine_file(tag.relative());
+	}
+	return tag;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,7 +153,7 @@ std::vector<::res::res_dep> rnd::pass_desc_adapter::collect_dependencies(const :
 	}
 	const json::object body = ::res::parse_json_body(tag.view(), raw_data);
 	if (const auto parent = read_parent_at(tag, body, "/__parent")) {
-		auto dep = ::res::make_dep<rnd::pass_desc>(resolve_engine_tag(m_resources, *parent));
+		auto dep = ::res::make_dep<rnd::pass_desc>(resolve_pass_tag(m_resources, *parent));
 		dep.failure_kind = ::res::diagnostic_kind::missing_parent;
 		dep.json_path = "/__parent";
 		return { std::move(dep) };
@@ -138,9 +188,8 @@ std::shared_ptr<::res::resource_entry> rnd::pass_desc_adapter::deserialize(const
 			std::format("desc '{}' is a '{}', not a pass_desc", tag.view(), type_id));
 	}
 
-	if (const auto field_err = check_pass_json_fields(json_body, false)) {
-		throw ::res::load_error(::res::diagnostic_kind::schema, field_err->first,
-			std::format("desc '{}': {}", tag.view(), field_err->second));
+	if (const auto bad = check_pass_fields(m_desc_system, normalize_pass_json(json_body))) {
+		throw ::res::load_error(::res::diagnostic_kind::schema, bad->first, std::format("desc '{}': {}", tag.view(), bad->second));
 	}
 
 	auto instance = std::dynamic_pointer_cast<rnd::pass_desc>(
@@ -151,7 +200,7 @@ std::shared_ptr<::res::resource_entry> rnd::pass_desc_adapter::deserialize(const
 	}
 
 	if (const auto parent = read_parent_at(tag, json_body, "/__parent")) {
-		const ::res::tag resolved_parent = resolve_engine_tag(m_resources, *parent);
+		const ::res::tag resolved_parent = resolve_pass_tag(m_resources, *parent);
 		const auto parent_desc = deps.get<rnd::pass_desc>(resolved_parent);
 		if (!parent_desc) {
 			throw ::res::load_error(::res::diagnostic_kind::missing_parent, "/__parent",
@@ -197,28 +246,31 @@ std::vector<::res::res_dep> rnd::pipeline_desc_adapter::collect_dependencies(con
 
 	const json::object body = ::res::parse_json_body(tag.view(), raw_data);
 	std::vector<::res::res_dep> deps;
-
-	if (const auto root_parent = read_parent_at(tag, body, "/__parent")) {
-		auto dep = ::res::make_dep<rnd::pipeline_desc>(resolve_engine_tag(m_resources, *root_parent));
-		dep.failure_kind = ::res::diagnostic_kind::missing_parent;
-		dep.json_path = "/__parent";
-		deps.push_back(std::move(dep));
+	const json::value* passes_val = body.if_contains("passes");
+	if (!passes_val || !passes_val->is_array()) {
+		return deps;
 	}
-
-	if (const json::value* passes_val = body.if_contains("passes"); passes_val && passes_val->is_array()) {
-		const json::array& arr = passes_val->as_array();
-		for (std::size_t i = 0; i < arr.size(); ++i) {
-			if (!arr[i].is_object()) {
-				continue;
-			}
-			const std::string ptr = std::format("/passes/{}/__parent", i);
-			if (const auto pass_parent = read_parent_at(tag, arr[i].as_object(), ptr)) {
-				auto dep = ::res::make_dep<rnd::pass_desc>(resolve_engine_tag(m_resources, *pass_parent));
-				dep.failure_kind = ::res::diagnostic_kind::missing_parent;
-				dep.json_path = ptr;
-				deps.push_back(std::move(dep));
-			}
+	const json::array& arr = passes_val->as_array();
+	for (std::size_t i = 0; i < arr.size(); ++i) {
+		if (!arr[i].is_object()) {
+			continue;
 		}
+		const std::string ptr = std::format("/passes/{}/__parent", i);
+		const auto pass_parent = read_parent_at(tag, arr[i].as_object(), ptr);
+		if (!pass_parent) {
+			continue;
+		}
+		// A cyclic chain never loads, so this pipeline would only see a failed parent: name the cycle at its link.
+		const std::vector<::res::tag> cycle = find_parent_cycle(*pass_parent,
+			[this](const ::res::tag& pass) { return pass_file_parent(m_resources, pass); });
+		if (!cycle.empty()) {
+			throw ::res::load_error(::res::diagnostic_kind::cycle, ptr,
+				std::format("pipeline '{}': '__parent' cycle: {}", tag.view(), format_parent_chain(cycle)));
+		}
+		auto dep = ::res::make_dep<rnd::pass_desc>(resolve_pass_tag(m_resources, *pass_parent));
+		dep.failure_kind = ::res::diagnostic_kind::missing_parent;
+		dep.json_path = ptr;
+		deps.push_back(std::move(dep));
 	}
 
 	return deps;
@@ -251,62 +303,31 @@ std::shared_ptr<::res::resource_entry> rnd::pipeline_desc_adapter::deserialize(c
 			std::format("desc '{}' is a '{}', not a pipeline_desc", tag.view(), type_id));
 	}
 
+	if (const std::vector<pipeline_problem> problems = check_pipeline_json(m_desc_system, tag, json_body); !problems.empty()) {
+		fail_with(tag, problems);
+	}
+
 	auto pipeline = std::dynamic_pointer_cast<rnd::pipeline_desc>(
 		m_desc_system.create_instance(rnd::pipeline_desc::__type, tag));
 	if (!pipeline) {
 		throw ::res::load_error(::res::diagnostic_kind::unknown_type, "/__type",
 			std::format("desc '{}': 'pipeline_desc' is not registered", tag.view()));
 	}
-
-	if (const auto root_parent = read_parent_at(tag, json_body, "/__parent")) {
-		const ::res::tag resolved_parent = resolve_engine_tag(m_resources, *root_parent);
-		const auto parent_pipeline = deps.get<rnd::pipeline_desc>(resolved_parent);
-		if (!parent_pipeline) {
-			throw ::res::load_error(::res::diagnostic_kind::missing_parent, "/__parent",
-				std::format("desc '{}': failed to load '__parent' '{}'", tag.view(), root_parent->view()));
-		}
-		parent_pipeline->copy_to(*pipeline);
-		pipeline->set_parent(*root_parent);
-	}
-
 	pipeline->deserialize(m_desc_system, json_body);
-
 	if (auto guid_it = json_body.find("__guid"); guid_it != json_body.end() && guid_it->value().is_string()) {
 		pipeline->set_guid(json::value_to<std::string>(guid_it->value()));
 	}
 
-	auto resolve_problems = resolve_pipeline_passes(m_desc_system, *pipeline,
-		[this, &deps](const ::res::tag& parent_tag, std::string* failure_code, std::string* failure_reason) -> const rnd::pass_desc* {
-			const ::res::tag resolved = resolve_engine_tag(m_resources, parent_tag);
-			const auto found = deps.get<rnd::pass_desc>(resolved);
+	const compiled_pipeline compiled = compile_pipeline(m_desc_system, *pipeline,
+		[this, &deps](const ::res::tag& parent_tag, std::string& failure) -> const rnd::pass_desc* {
+			const auto found = deps.get<rnd::pass_desc>(resolve_pass_tag(m_resources, parent_tag));
 			if (!found) {
-				if (failure_code) {
-					*failure_code = "pipeline/missing_parent";
-				}
-				if (failure_reason) {
-					*failure_reason = std::format("failed to load '__parent' '{}'", parent_tag.view());
-				}
-				return nullptr;
+				failure = std::format("failed to load '__parent' '{}'", parent_tag.view());
 			}
 			return found.get();
 		});
-
-	pipeline->parse_problems.insert(pipeline->parse_problems.end(), resolve_problems.begin(), resolve_problems.end());
-	const std::vector<pipeline_problem> problems = validate_pipeline(*pipeline);
-	if (!problems.empty()) {
-		if (auto* current_scope = ::res::load_scope::current(); current_scope && current_scope->block()) {
-			for (std::size_t i = 1; i < problems.size(); ++i) {
-				::res::add_while_unsettled(*current_scope->block(), ::res::diagnostic{
-					::res::diagnostic_severity::error,
-					problems[i].code,
-					{},
-					problems[i].json_pointer,
-					problems[i].message,
-				});
-			}
-		}
-		throw ::res::load_error(problems.front().code, problems.front().json_pointer,
-			std::format("pipeline '{}': {}", tag.view(), problems.front().message));
+	if (!compiled.ok()) {
+		fail_with(tag, compiled.problems);
 	}
 
 	return pipeline;

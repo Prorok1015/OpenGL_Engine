@@ -13,10 +13,8 @@
 #include <boost/json/value.hpp>
 
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -176,8 +174,8 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_when_desc, (), (view))
 
-	// One element of pipeline_desc::passes: a pass_desc node with a unique `name`, optional `__parent` tag,
-	// `enabled` toggle, `when` condition and raw `overrides` (merged onto the parent pass_desc).
+	// One element of pipeline_desc::passes as the file says it: a pass_desc node with a unique `name`, an optional
+	// `__parent` tag, `enabled`, `when` and the raw pass fields in `overrides` (merged onto the parent by compile_pipeline).
 	struct pipeline_pass_link
 	{
 		std::string name;
@@ -197,23 +195,6 @@ namespace rnd
 				&& enabled == other.enabled
 				&& when == other.when
 				&& overrides == other.overrides;
-		}
-	};
-
-	// The pass link after merging its `__parent` chain and applying `overrides`.
-	struct resolved_pipeline_pass
-	{
-		std::string name;
-		bool enabled = true;
-		std::optional<pass_when_desc> when;
-		pass_desc pass;
-
-		bool operator==(const resolved_pipeline_pass& other) const
-		{
-			return name == other.name
-				&& enabled == other.enabled
-				&& when == other.when
-				&& pass.same_data(other.pass);
 		}
 	};
 
@@ -343,35 +324,19 @@ namespace rnd
 			copy_to_same(*this, other);
 		}
 
-		void deserialize(desc::desc_system& desc_system, const json::object& data) override;
-
-		const resolved_pipeline_pass* find_resolved_pass(std::string_view pass_name) const;
-
 		std::map<std::string, pipeline_target_desc, std::less<>> targets;
 		std::vector<pipeline_pass_link> passes;
-
-		// Populated when resolved against parent pass_descs (pipeline_desc_adapter or resolve_pipeline_passes).
-		std::vector<resolved_pipeline_pass> resolved_passes;
-		// Syntax / schema errors collected while parsing `targets` and `passes`.
-		std::vector<pipeline_problem> parse_problems;
 
 		BOOST_DESCRIBE_CLASS(pipeline_desc, (), (targets, passes), (), ())
 	};
 
-	using pass_lookup_fn = std::function<const pass_desc*(const res::tag& parent_tag, std::string* failure_code, std::string* failure_reason)>;
+	// Problems of the raw file that the parsed pipeline_desc no longer shows (#1620): a root "__parent" (a pipeline has
+	// none), keys and values the pipeline_desc / pass_desc / pass_when_desc schemas refuse, a target without "format",
+	// and pass links that are no object or carry a bad "__type", "name", "__parent" or "enabled".
+	SNK_API std::vector<pipeline_problem> check_pipeline_json(const desc::desc_system& desc_system, const res::tag& scope,
+		const json::object& data);
 
-	// Merges every pass link in `pipeline.passes` over its `__parent` (resolved via `find_pass`) into `pipeline.resolved_passes`.
-	// Returns any missing-parent, cycle or override-merge problems with `/passes/N/...` JSON pointers.
-	SNK_API std::vector<pipeline_problem> resolve_pipeline_passes(desc::desc_system& desc_sys, pipeline_desc& pipeline,
-		const pass_lookup_fn& find_pass);
-
-	// Validates `pipeline` (unique pass names, known primitives, target existence & format compatibility,
-	// `view.depth` rejected unless `when.view.target_is_texture == false`, and reader/writer `when.view` coverage).
-	SNK_API std::vector<pipeline_problem> validate_pipeline(const pipeline_desc& pipeline,
-		std::span<const std::string_view> known_primitives = k_default_pipeline_primitives);
-
-	// Extracts structured render pipeline Problems (`source == "render"`, `scope == handle tag`, `/passes/N/...` JSON pointers)
-	// from either a failed load handle (missing parent, cycle, validation error) or a loaded pipeline handle.
-	SNK_API std::vector<pipeline_problem> pipeline_problems_of(const res::res_handle<pipeline_desc>& handle,
-		std::span<const std::string_view> known_primitives = k_default_pipeline_primitives);
+	// The Problems of a pipeline handle that failed to load (missing parent, cycle, a refused field or pass), each with
+	// `scope` = its tag and the `/passes/N/...` pointer the load recorded; empty for a loaded one.
+	SNK_API std::vector<pipeline_problem> pipeline_problems_of(const res::res_handle<pipeline_desc>& handle);
 }

@@ -45,9 +45,8 @@ namespace rnd
 	{
 		material,
 		shader_pass,
-		shader_override,
 	};
-	BOOST_DESCRIBE_ENUM(pass_shader_source, material, shader_pass, shader_override)
+	BOOST_DESCRIBE_ENUM(pass_shader_source, material, shader_pass)
 
 	enum class pass_blend_factor : std::uint8_t
 	{
@@ -362,7 +361,7 @@ namespace desc
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_shader_desc> = attrs(
-		f("source").tooltip("Shader source for draw passes: material, shader_pass or shader_override"),
+		f("source").tooltip("Shader source for draw passes: material or shader_pass"),
 		f("shader_pass").tooltip("Named shader pass mode declared in .shader.desc passes"),
 		f("vertex").tooltip("Vertex shader stage for fullscreen passes"),
 		f("fragment").tooltip("Fragment shader stage for fullscreen passes"));
@@ -463,7 +462,12 @@ namespace rnd
 		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty), (), ())
 	};
 
-	// Checks raw JSON override/pass fields against the pass_desc schema and returns empty on valid input, or
-	// `{relative_json_pointer, reason}` on the first invalid type/enum/key.
-	SNK_API std::optional<std::pair<std::string, std::string>> check_pass_json_fields(const json::object& data, bool allow_link_keys = false);
+	// Expands the shorthands the schema has no form for: "inputs": ["accum"] (and "target" for "name"), "blend": "none"
+	// or a single blend object, a scalar color clear_value.
+	SNK_API json::object normalize_pass_json(const json::object& data);
+
+	// Checks the pass fields of normalized `data` ("__" keys skipped) against the registered pass_desc schema: an unknown
+	// key or a value that does not fit is `{json_pointer, reason}`; empty when every field fits.
+	SNK_API std::optional<std::pair<std::string, std::string>> check_pass_fields(const desc::desc_system& desc_system,
+		const json::object& data);
 }

@@ -10,8 +10,11 @@ namespace desc { class desc_system; }
 
 namespace rnd
 {
-	// Loads *.pass.desc resources with root `__parent` dependency resolution (falling back from `engine://` to `res://`
-	// when `engine://` is not mounted) and validates field types/enums before deserializing.
+	// The tag a pass `__parent` loads: `engine://<rel>` is served as `res://<rel>` when engine:// is not mounted.
+	::res::tag resolve_pass_tag(const ::res::resource_system& resources, const ::res::tag& tag);
+
+	// Loads *.pass.desc resources with root `__parent` dependency resolution and refuses a field the pass_desc schema
+	// does not have or a value that does not fit it.
 	class pass_desc_adapter final : public core::res::adapter_interface
 	{
 	public:
@@ -35,8 +38,9 @@ namespace rnd
 		core::desc::desc_adapter_t m_descs;
 	};
 
-	// Loads *.pipeline.desc resources, collecting every `/passes/N/__parent` as a resource dependency (so editing any
-	// referenced *.pass.desc in the chain hot-reloads the pipeline), merges overrides and runs validate_pipeline().
+	// Loads *.pipeline.desc resources. Every `/passes/N/__parent` is a dependency (a pass file loads its own parent, so an
+	// edit anywhere in the chain reloads the pipeline); a chain that comes back to itself fails at that link. The load
+	// checks the file (check_pipeline_json), then compiles it once (compile_pipeline) and fails on any problem.
 	class pipeline_desc_adapter final : public core::res::adapter_interface
 	{
 	public:
