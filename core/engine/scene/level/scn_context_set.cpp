@@ -2,6 +2,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/scn_material_params_override.h>
 #include "scn_level_switch_slot.h"
+#include "scn_embedded_worlds.h"
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/scene/scn_timeline_player.h>
@@ -33,6 +34,7 @@ scn::context_set::context_set(std::string name, std::shared_ptr<scn::hot_reload_
 	, m_channel(m_name, std::move(channel_types))
 	, m_event_types(event_types ? std::move(event_types) : std::make_shared<ecs::bus_registry>())
 	, m_level_switch(std::make_unique<detail::level_switch_slot>())
+	, m_embedded(std::make_unique<detail::embedded_worlds>())
 {
 }
 
@@ -71,6 +73,8 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	PROFILE_SCOPE("LevelUpdate");
 	const current_scope as_current(*this);
 	ASSERT_MSG(!m_updating, "set '{}': update re-entered", m_name);
+	// The frame boundary: no context is walked yet, so worlds may come and go.
+	apply_embedded();
 	m_updating = true;
 	struct updating_reset
 	{
@@ -252,6 +256,7 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 			{ &m_layer->catalog(), &m_layer->resources(), &m_layer->descs(), m_layer->timeline_problems_counter() });
 	}
 	scn::spatial_world::attach(w.state());
+	detail::attach_embedded_hooks(w.state());
 	w.state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params, m_object_reads });
 	m_channel.attach(id, w.get_name(), w.state());
 	w.state().ctx().insert_or_assign(detail::level_switch_port{ this });
@@ -285,6 +290,7 @@ void scn::context_set::load_from_desc(const level_desc& desc, ecs::system_factor
 	for (const auto& world_desc : desc.get_worlds()) {
 		m_desc_world_names.emplace_back(world_desc->get_name());
 		auto& world = create_context(world_desc->get_name(), acquire_free_id(), kind);
+		world.set_time_mode(world_desc->get_time());
 		world.set_input_layer(world_desc->get_input_layer());
 		world.set_input_stack(world_desc->get_input_stack());
 		add_systems(world, world_desc->get_systems(), sfactory);
@@ -330,6 +336,7 @@ void scn::context_set::reload_context(
 
 	auto& w = create_context(name, old_id, kind);
 	w.state().ctx().get<scn::world_time>() = time;
+	w.set_time_mode(desc.get_time());
 	w.set_input_layer(desc.get_input_layer());
 	w.set_input_stack(desc.get_input_stack());
 	w.set_desc_index(desc_index);
@@ -352,6 +359,8 @@ void scn::context_set::destroy_by_id(uint32_t id)
 		m_hot_reload_manager->detach_registry(it->second->state());
 	}
 	m_context_ids.erase(std::string{ it->second->get_name() });
+	// A world dropped by hand is no embedded world any more; its entity asks for it again only when it is spawned again.
+	m_embedded->live.erase(std::string{ it->second->get_name() });
 	m_contexts.erase(it);
 }
 
@@ -407,9 +416,20 @@ void scn::context_set::clear()
 		}
 	}
 
+	// The embedded worlds go with the others, now: nothing is left asked for.
+	m_embedded->closing = true;
 	m_contexts.clear();
 	m_context_ids.clear();
 	m_channel.clear();
+	m_embedded->closing = false;
+	m_embedded->requests.clear();
+	m_embedded->live.clear();
+	m_embedded->pending.clear();
+	if (!m_embedded->problems.empty()) {
+		m_embedded->problems.clear();
+		m_embedded->problem_rows.clear();
+		++m_embedded->generation;
+	}
 }
 
 void scn::context_set::set_material_params(const rnd::material_params_state* state)

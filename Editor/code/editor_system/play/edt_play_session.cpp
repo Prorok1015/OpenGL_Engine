@@ -192,6 +192,7 @@ bool edt::play_session::start(play_reason reason)
 			const std::string name = i < names.size() ? names[i] : std::string{ copy.get_name() };
 			scn::world_context& world = contexts->create_context(k_play_set, name, scn::context_kind::play,
 				i < systems.size() ? systems[i] : copy.get_systems());
+			world.set_time_mode(copy.get_time());
 			world.set_input_layer(copy.get_input_layer());
 			world.set_input_stack(copy.get_input_stack());
 			keep_bus_journal(world);
@@ -389,6 +390,8 @@ std::string edt::play_session::capture_for_reload()
 
 	reload_snapshot snapshot;
 	play->for_each([&](scn::world_context& world) {
+		// An embedded world is not saved (#1630): its entity, restored, asks for it again and the set makes it anew.
+		if (play->is_embedded(world.get_name())) return;
 		saved_world saved;
 		saved.name = std::string{ world.get_name() };
 		saved.systems = world.systems().value_or(std::vector<std::string>{});
@@ -408,6 +411,7 @@ std::string edt::play_session::capture_for_reload()
 		}
 		saved.input_layer = world.input_layer();
 		saved.input_stack = world.input_stack();
+		saved.time = world.time_mode();
 		if (const auto* bus = world.state().ctx().find<ecs::world_bus>()) snapshot.bus_events += bus->queued();
 		scn::snapshot_report report;
 		saved.state = scn::capture_world(world, layer->catalog(), layer->descs(), report);
@@ -502,6 +506,7 @@ bool edt::play_session::restore_after_swap(scn::snapshot_report& report, std::st
 				m_dropped_systems.push_back(std::format("{}: {}", world_saved.name, name));
 			}
 			scn::world_context& world = contexts->create_context(k_play_set, world_saved.name, scn::context_kind::play, systems);
+			world.set_time_mode(world_saved.time);
 			world.set_input_layer(world_saved.input_layer);
 			world.set_input_stack(world_saved.input_stack);
 			keep_bus_journal(world);

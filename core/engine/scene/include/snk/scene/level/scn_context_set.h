@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/scene/level/scn_world.h>
+#include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
@@ -31,7 +32,12 @@ namespace rnd { class shader_object_params; }
 namespace scn
 {
 	class scene_layer;
-	namespace detail { struct level_switch_slot; }
+	namespace detail
+	{
+		struct level_switch_slot;
+		struct embedded_worlds;
+		struct embedded_source;
+	}
 
 	// How the context_manager builds a set.
 	struct set_options
@@ -281,6 +287,21 @@ namespace scn
 		detail::level_switch_slot& level_switch() { return *m_level_switch; }
 		const detail::level_switch_slot& level_switch() const { return *m_level_switch; }
 
+		// Embedded worlds (#1630, UI_SURFACES 4.1). An embedded_world on an entity of one of the set's worlds asks for a world
+		// of the set; it is made (or dropped, when the entity goes) at the start of the set's next update(), never while the
+		// contexts are walked. A world asked for again by the same node path in the frame it was dropped keeps living (a
+		// respawn takes it back). clear() and the set's end drop them at once.
+		// Called by the hooks of embedded_world: `create` false when the component goes.
+		void queue_embedded_world(entt::registry& world, entt::entity e, bool create);
+		// Whether `world` is an embedded world of the set: a snapshot of the set skips it, its entity makes it again.
+		bool is_embedded(std::string_view world) const;
+		// Why worlds asked for were not made, one row per source; the generation grows when the rows change.
+		const std::vector<embedded_world_problem>& embedded_world_problems() const;
+		std::uint64_t embedded_world_generation() const;
+		// What a set without a layer builds embedded worlds with: the base's (set by the context_manager). A set with a layer
+		// takes its layer's.
+		void set_base_services(ecs::system_factory& systems, scn::ecs_assembler& assembler, res::resource_system& resources);
+
 	private:
 		void rebuild_context_plan(uint32_t id, ecs::system_factory& sf);
 		// Takes the phase order from sf and re-resolves every context's phases against it.
@@ -295,6 +316,13 @@ namespace scn
 		// Contexts keep their own mode; the set only mirrors its mode into them.
 		void sync_context_mode();
 		ecs::runtime_context create_runtime_context(size_t own_id);
+		// The frame boundary of the embedded worlds: drops, takes back and makes what the hooks asked for.
+		void apply_embedded();
+		void make_embedded(const std::string& name, const embedded_world& params, std::vector<res::tag> chain,
+			const prefab_desc& content, ecs::system_factory& systems, const scn::ecs_assembler& assembler);
+		// The context whose registry is `world`; null when none of the set's is.
+		world_context* context_of(const entt::registry* world) const;
+		void set_embedded_problem(const detail::embedded_source& source, std::string world, std::string message);
 
 		std::string m_name;
 		res::tag m_tag;
@@ -331,5 +359,6 @@ namespace scn
 		std::unique_ptr<detail::level_switch_slot> m_level_switch;
 		const rnd::material_params_state* m_material_params = nullptr;
 		const rnd::shader_object_params* m_object_reads = nullptr;
+		std::unique_ptr<detail::embedded_worlds> m_embedded;
 	};
 }

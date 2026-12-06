@@ -84,6 +84,7 @@
 #include <snk/scene/scn_mesh_nodes.hpp>
 #include <snk/scene/scn_object_desc.h>
 #include <snk/scene/scn_screen_anchor_desc.h>
+#include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
@@ -219,6 +220,8 @@ namespace gs
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
+			// #1630: the desc of an embedded world; context_set::embedded_world_problems hands out its rows by reference.
+			scn::embedded_world_desc, scn::embedded_world_problem, scn::world_time_scale,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
