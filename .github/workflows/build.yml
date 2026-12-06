@@ -593,6 +593,22 @@ jobs:
       - name: Build editor and unit_tests
         run: cmake --build build/ci-linux-gcc-debug --target editor unit_tests --parallel
 
+      # #1651: FreeType stays inside the font rasterizer library (--exclude-libs): the editor on Linux loads the system
+      # libfreetype through GTK, and a second copy exported from here would be resolved against the wrong one.
+      - name: Check the font rasterizer library exports no FreeType symbol
+        run: |
+          lib="$(ls build/ci-linux-gcc-debug/core/font_rasterizer/libsnk_font_rasterizer_freetype*.so | head -n 1)"
+          test -n "${lib}" || { echo "::error::libsnk_font_rasterizer_freetype is not built"; exit 1; }
+          symbols="$(nm -D --defined-only "${lib}" | awk '{print $NF}')"
+          if grep -E '^(FT_|TT_|ft_)' <<<"${symbols}"; then
+            echo "::error::${lib} exports FreeType symbols (listed above)"
+            exit 1
+          fi
+          if ! grep -q 'probe_font' <<<"${symbols}"; then
+            echo "::error::${lib} does not export fnt::probe_font"
+            exit 1
+          fi
+
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
@@ -782,6 +798,13 @@ jobs:
         run: |
           if grep -q '^ASSIMP_' build/ci-linux-no-assimp/CMakeCache.txt; then
             echo "::error::assimp was configured although SNK_WITH_ASSIMP=OFF"
+            exit 1
+          fi
+
+      - name: Check FreeType is not part of the build
+        run: |
+          if grep -q '^FT_DISABLE_' build/ci-linux-no-assimp/CMakeCache.txt; then
+            echo "::error::FreeType was configured although SNK_WITH_FREETYPE=OFF"
             exit 1
           fi
 
