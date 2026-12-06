@@ -20,6 +20,7 @@
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_model.h>
 #include <snk/common/eng_transform_3d.hpp>
+#include <snk/resource/res_pretty_json.h>
 #include <glm/gtx/quaternion.hpp>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -168,9 +169,14 @@ void edt::mesh_document::check_geometry_match()
 	m_geometry_mismatch = true;
 }
 
-std::string edt::mesh_document::working_text() const
+std::string edt::mesh_document::working_text(std::string* why) const
 {
-	return mesh::poly_file_text(m_working);
+	try {
+		return mesh::poly_file_text(m_working);
+	} catch (const res::non_finite_number& refused) {
+		if (why) *why = res::non_finite_message(m_poly_tag.view(), refused.pointer());
+		return {};
+	}
 }
 
 edt::autosave_snapshot edt::mesh_document::autosave_capture() const
@@ -180,7 +186,13 @@ edt::autosave_snapshot edt::mesh_document::autosave_capture() const
 		out.error = "the mesh is not open";
 		return out;
 	}
-	out.bytes = bytes_of(working_text());
+	std::string why;
+	const std::string text = working_text(&why);
+	if (!why.empty()) {
+		out.error = std::move(why);
+		return out;
+	}
+	out.bytes = bytes_of(text);
 	return out;
 }
 
@@ -460,12 +472,17 @@ edt::save_result edt::mesh_document::save_impl(bool replace_foreign_geometry)
 		if (!allowed.error.empty()) {
 			return save_result::failure(allowed.error);
 		}
-		const std::vector<std::byte> bytes = bytes_of(working_text());
+		std::string why;
+		const std::string text = working_text(&why);
+		if (!why.empty()) {
+			return save_result::failure(why);
+		}
+		const std::vector<std::byte> bytes = bytes_of(text);
 		if (!writer->store_sync(m_poly_tag, bytes)) {
 			return save_result::failure(std::format("{} could not be written", m_poly_tag.view()));
 		}
 		writer->signal_changed(m_poly_tag);
-		m_saved_text = working_text();
+		m_saved_text = text;
 		m_disk_version = code_version_of(bytes);
 		m_dirty = false;
 		m_disk.set_changed(false);

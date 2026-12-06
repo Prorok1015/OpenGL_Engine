@@ -17,9 +17,13 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_scene_layer.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <imgui.h>
 #include <algorithm>
 #include <format>
+#include <cstdint>
+#include <functional>
+#include <string_view>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -154,6 +158,29 @@ void edt::problems_component::follow_embedded_worlds()
 	if (level == m_embedded_set && generation == m_embedded_generation) return;
 	m_embedded_set = level;
 	m_embedded_generation = generation;
+	refresh_world();
+}
+
+void edt::problems_component::follow_ui_layout()
+{
+	const scn::context_set* level = m_ports.services.level_set();
+	// A reload can rebuild the worlds with the same generations: their names, registries and number are in the key too.
+	std::uint64_t key = 14695981039346656037ull;
+	const auto mix = [&key](std::uint64_t value) { key = (key ^ value) * 1099511628211ull; };
+	if (level) {
+		std::uint64_t worlds = 0;
+		level->for_each([&](const scn::world_context& world) {
+			++worlds;
+			mix(std::hash<std::string_view>{}(world.get_name()));
+			mix(reinterpret_cast<std::uintptr_t>(&world.state()));
+			const auto* layout = world.state().ctx().find<scn::ui_layout_problems>();
+			mix(layout ? layout->generation : 0);
+		});
+		mix(worlds);
+	}
+	if (level == m_ui_layout_set && key == m_ui_layout_key) return;
+	m_ui_layout_set = level;
+	m_ui_layout_key = key;
 	refresh_world();
 }
 

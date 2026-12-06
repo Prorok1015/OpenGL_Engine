@@ -290,8 +290,9 @@ std::optional<std::string> edt::theme_settings_model::write_preset(const res::ta
 	preset.serialize(body);
 	body["__type"] = gui::theme_desc::__type;
 	m_ports.descs.stamp_tree(body);
-	const std::vector<std::byte> bytes = desc::pretty_json_bytes(json::value{ std::move(body) });
 	try {
+		// Inside the try: a NaN or infinite size refuses the write (res::non_finite_number is a logic_error, #1650).
+		const std::vector<std::byte> bytes = desc::pretty_json_bytes(json::value{ std::move(body) });
 		if (!m_ports.resources.store_sync(tag, bytes)) {
 			return std::format("{} cannot be written", tag.view());
 		}

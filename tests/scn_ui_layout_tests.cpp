@@ -1,0 +1,513 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+#include <snk/ecs/ecs_system.h>
+#include <snk/input/inp_events.hpp>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <boost/json.hpp>
+#include <entt/entt.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <format>
+#include <string>
+#include <string_view>
+
+// #1635 US-67-G PR 1: anchors and offsets of a world's UI layout, the scale of its root and the input_capture it writes.
+
+namespace {
+
+constexpr auto one_frame = std::chrono::duration<float>(0.016f);
+
+constexpr const char* k_camera = R"({"name":"cam","components":{"camera":{"__type":"camera_desc","__version":2}}})";
+
+std::string anchor(std::string_view min, std::string_view max, std::string_view offset_min, std::string_view offset_max)
+{
+	return std::format(R"("a":{{"__type":"ui_anchor_desc","min":{},"max":{},"offset_min":{},"offset_max":{}}})", min, max,
+		offset_min, offset_max);
+}
+
+// A HUD corner, a stretched panel with a child anchored inside it, and a centred modal under one root.
+std::string ui_tree(std::string_view root_name = "layout")
+{
+	return std::format(R"({{"name":"{}","components":{{"root":{{"__type":"ui_root_desc"}}}},"children":[
+		{{"name":"hud","components":{{{},"cap":{{"__type":"ui_capture_desc"}}}}}},
+		{{"name":"panel","components":{{{}}},"children":[
+			{{"name":"inner","components":{{{}}}}}]}},
+		{{"name":"modal","components":{{{},"cap":{{"__type":"ui_capture_desc","keyboard":true}}}}}}]}})",
+		root_name, anchor("[1,0]", "[1,0]", "[-200,10]", "[-10,60]"), anchor("[0,0]", "[1,1]", "[20,20]", "[-20,-20]"),
+		anchor("[0,0]", "[0.5,1]", "[10,10]", "[-10,-10]"), anchor("[0.5,0.5]", "[0.5,0.5]", "[-300,-200]", "[300,200]"));
+}
+
+std::string level_with(std::string_view nodes)
+{
+	return std::format(R"({{"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{{"__type":"world_desc","__version":5,"name":"ui","systems":["scn::ui_layout"],"children":[{}]}}]}})", nodes);
+}
+
+bool near(float a, float b)
+{
+	return std::abs(a - b) < 0.05f;
+}
+
+struct layout_fixture : test_util::scene_env
+{
+	layout_fixture() : set("level", nullptr)
+	{
+		scn::init_ui_layout_system(sf);
+		set.set_base_services(sf, *assembler, *rs);
+	}
+
+	void load_level(const std::string& text)
+	{
+		level = load<scn::level_desc>(put("lv.desc", text));
+		set.load_from_desc(*level, sf, *assembler);
+	}
+
+	void frames(int count)
+	{
+		for (int i = 0; i < count; ++i) {
+			set.update(one_frame);
+			pump();
+		}
+	}
+
+	entt::registry& reg() { return set.get("ui").state(); }
+
+	entt::entity node(std::string_view name)
+	{
+		for (auto&& [e, named] : reg().view<scn::name_component>().each()) {
+			if (named.name == name) return e;
+		}
+		BOOST_FAIL(std::format("no node '{}'", name));
+		return entt::null;
+	}
+
+	scn::viewport& viewport() { return reg().get<scn::camera_component>(node("cam")).m_viewport; }
+
+	glm::vec2& root_size() { return reg().get<scn::ui_root>(node("layout")).size; }
+
+	std::uint64_t generation() { return reg().ctx().get<scn::ui_layout_state>().generation; }
+
+	// The element's rect in pixels of the camera's viewport.
+	scn::ui_rect pixels(std::string_view name)
+	{
+		const scn::ui_rect& rect = reg().get<scn::ui_rect>(node(name));
+		const glm::vec2 to_px = glm::vec2{ viewport().size } / root_size();
+		return { rect.min * to_px, rect.max * to_px };
+	}
+
+	void check_px(std::string_view name, glm::vec2 min, glm::vec2 max)
+	{
+		const scn::ui_rect px = pixels(name);
+		BOOST_TEST_CONTEXT(name << " " << px.min.x << "," << px.min.y << " .. " << px.max.x << "," << px.max.y) {
+			BOOST_TEST(near(px.min.x, min.x));
+			BOOST_TEST(near(px.min.y, min.y));
+			BOOST_TEST(near(px.max.x, max.x));
+			BOOST_TEST(near(px.max.y, max.y));
+		}
+	}
+
+	const std::vector<std::string>* problem_rows()
+	{
+		const auto* problems = reg().ctx().find<scn::ui_layout_problems>();
+		return problems ? &problems->rows : nullptr;
+	}
+
+	ecs::system_factory sf;
+	scn::context_set set;
+	std::shared_ptr<scn::level_desc> level;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(UiLayoutTests, layout_fixture)
+
+BOOST_AUTO_TEST_CASE(scale_and_root_size)
+{
+	BOOST_TEST(scn::ui_scale(1080.f) == 1.f);
+	BOOST_TEST(near(scn::ui_scale(1440.f), 1440.f / 1080.f));
+	BOOST_TEST(near(scn::ui_scale(1080.f, 1080.f, 1.5f), 1.5f));
+	BOOST_TEST(near(scn::ui_scale(720.f, 720.f, 2.f), 2.f));
+	const glm::vec2 size = scn::ui_root_size_for({ 1920, 1080 }, 1.5f);
+	BOOST_TEST(near(size.x, 1280.f));
+	BOOST_TEST(near(size.y, 720.f));
+	BOOST_TEST((scn::ui_root_size_for({ 2560, 1080 }, 1.f) == glm::vec2{ 2560.f, 1080.f }));
+}
+
+// The aspect ratios of AC04 at 100 % and 150 %: story D sets ui_root.size = viewport / scale, emulated here.
+BOOST_AUTO_TEST_CASE(anchors_hold_across_aspect_ratios_and_scales)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	const glm::ivec2 viewports[] = { { 1920, 1080 }, { 1920, 1200 }, { 2560, 1080 }, { 1440, 1080 } };
+	for (const glm::ivec2 vp : viewports) {
+		for (const float player : { 1.f, 1.5f }) {
+			BOOST_TEST_CONTEXT(vp.x << "x" << vp.y << " at " << player) {
+				const float s = scn::ui_scale(static_cast<float>(vp.y), 1080.f, player);
+				viewport().size = vp;
+				root_size() = scn::ui_root_size_for(vp, s);
+				frames(1);
+				const glm::vec2 v{ vp };
+				check_px("hud", { v.x - 200.f * s, 10.f * s }, { v.x - 10.f * s, 60.f * s });
+				check_px("panel", glm::vec2{ 20.f * s }, v - 20.f * s);
+				check_px("modal", v * 0.5f - glm::vec2{ 300.f, 200.f } * s, v * 0.5f + glm::vec2{ 300.f, 200.f } * s);
+				const glm::vec2 panel_min{ 20.f * s };
+				const glm::vec2 panel_max = v - 20.f * s;
+				check_px("inner", panel_min + 10.f * s,
+					{ panel_min.x + (panel_max.x - panel_min.x) * 0.5f - 10.f * s, panel_max.y - 10.f * s });
+			}
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(pixels_at_21_9_and_150_percent)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 2560, 1080 };
+	root_size() = scn::ui_root_size_for({ 2560, 1080 }, scn::ui_scale(1080.f, 1080.f, 1.5f));
+	frames(1);
+	check_px("hud", { 2260.f, 15.f }, { 2545.f, 90.f });
+	check_px("panel", { 30.f, 30.f }, { 2530.f, 1050.f });
+	check_px("inner", { 45.f, 45.f }, { 1265.f, 1035.f });
+	check_px("modal", { 830.f, 240.f }, { 1730.f, 840.f });
+}
+
+BOOST_AUTO_TEST_CASE(pixels_at_4_3_and_100_percent)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1440, 1080 };
+	root_size() = scn::ui_root_size_for({ 1440, 1080 }, scn::ui_scale(1080.f, 1080.f, 1.f));
+	frames(1);
+	check_px("hud", { 1240.f, 10.f }, { 1430.f, 60.f });
+	check_px("panel", { 20.f, 20.f }, { 1420.f, 1060.f });
+	check_px("inner", { 30.f, 30.f }, { 710.f, 1050.f });
+	check_px("modal", { 420.f, 340.f }, { 1020.f, 740.f });
+	const auto& regions = reg().ctx().get<inp::input_capture>().regions;
+	BOOST_REQUIRE_EQUAL(regions.size(), 2u);
+	BOOST_TEST((regions[0] == glm::ivec4{ 1240, 10, 1429, 59 }));
+	BOOST_TEST((regions[1] == glm::ivec4{ 420, 340, 1019, 739 }));
+}
+
+BOOST_AUTO_TEST_CASE(nested_four_levels_deep)
+{
+	const std::string inset = anchor("[0,0]", "[1,1]", "[10,10]", "[-10,-10]");
+	load_level(level_with(std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[1000,500]}}}},
+		"children":[{{"name":"l1","components":{{{}}},"children":[{{"name":"l2","components":{{{}}},"children":[
+		{{"name":"l3","components":{{{}}},"children":[{{"name":"l4","components":{{{}}}}}]}}]}}]}}]}})", k_camera, inset, inset,
+		inset, anchor("[0.5,0.5]", "[0.5,0.5]", "[-5,-5]", "[5,5]"))));
+	viewport().size = { 1000, 500 };
+	frames(1);
+	check_px("l1", { 10.f, 10.f }, { 990.f, 490.f });
+	check_px("l2", { 20.f, 20.f }, { 980.f, 480.f });
+	check_px("l3", { 30.f, 30.f }, { 970.f, 470.f });
+	check_px("l4", { 495.f, 245.f }, { 505.f, 255.f });
+}
+
+// The editor adds a parentless camera to the world it shows: it is not the world's camera.
+BOOST_AUTO_TEST_CASE(a_camera_outside_the_node_tree_is_not_used)
+{
+	load_level(level_with(ui_tree()));
+	scn::camera_component editor_camera;
+	editor_camera.m_viewport.size = { 800, 600 };
+	reg().emplace<scn::camera_component>(reg().create(), editor_camera);
+	frames(1);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("ui_root without a camera") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(the_tree_camera_wins_over_a_parentless_one)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	scn::camera_component editor_camera;
+	editor_camera.m_viewport.size = { 3840, 2160 };
+	reg().emplace<scn::camera_component>(reg().create(), editor_camera);
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_TEST(!problem_rows());
+	const auto& regions = reg().ctx().get<inp::input_capture>().regions;
+	BOOST_REQUIRE_EQUAL(regions.size(), 2u);
+	BOOST_TEST((regions[0] == glm::ivec4{ 1720, 10, 1909, 59 }));
+}
+
+BOOST_AUTO_TEST_CASE(a_root_size_not_positive_is_a_problem_and_stays_still)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_REQUIRE(!reg().view<scn::ui_rect>().empty());
+
+	root_size() = { 0.f, 0.f };
+	frames(1);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("size is not positive") != std::string::npos);
+	const std::uint64_t layout = generation();
+	const std::uint64_t rows = reg().ctx().get<scn::ui_layout_problems>().generation;
+	frames(3);
+	BOOST_TEST(generation() == layout);
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == rows);
+
+	root_size() = { std::nanf(""), 1080.f };
+	frames(3);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_TEST(generation() == layout);
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == rows);
+	BOOST_TEST(problem_rows()->size() == 1u);
+
+	root_size() = { 1920.f, 1080.f };
+	frames(1);
+	BOOST_TEST(generation() > layout);
+	BOOST_TEST(problem_rows()->empty());
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
+}
+
+BOOST_AUTO_TEST_CASE(a_non_finite_anchor_gets_no_rect)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_REQUIRE(reg().all_of<scn::ui_rect>(node("hud")));
+
+	reg().patch<scn::ui_anchor>(node("hud"), [](scn::ui_anchor& a) { a.offset_min.x = std::numeric_limits<float>::infinity(); });
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_rect>(node("hud")));
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("modal")));
+	const std::uint64_t last = generation();
+	frames(3);
+	BOOST_TEST(generation() == last);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(an_element_without_an_anchor_passes_its_parent_rect_through)
+{
+	load_level(level_with(std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[1000,500]}}}},
+		"children":[{{"name":"plain","children":[{{"name":"leaf","components":{{{}}}}}]}}]}})", k_camera,
+		anchor("[0,0]", "[1,1]", "[1,2]", "[-3,-4]"))));
+	viewport().size = { 1000, 500 };
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_rect>(node("plain")));
+	BOOST_TEST(!reg().all_of<scn::ui_rect>(node("layout")));
+	check_px("leaf", { 1.f, 2.f }, { 997.f, 496.f });
+}
+
+BOOST_AUTO_TEST_CASE(input_capture_is_written_for_the_next_routing)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	BOOST_TEST(!reg().ctx().contains<inp::input_capture>());
+
+	frames(1);
+	const auto* capture = reg().ctx().find<inp::input_capture>();
+	BOOST_REQUIRE(capture);
+	// Bounds included: the HUD covers x 1720..1909, y 10..59; the modal is 600x400 in the centre.
+	BOOST_REQUIRE_EQUAL(capture->regions.size(), 2u);
+	BOOST_TEST((capture->regions[0] == glm::ivec4{ 1720, 10, 1909, 59 }));
+	BOOST_TEST((capture->regions[1] == glm::ivec4{ 660, 340, 1259, 739 }));
+	BOOST_TEST(capture->keyboard);
+
+	// Regions stay in the viewport's own pixels while it is offset: story F adds the offset where the display routes.
+	viewport().lefttop = { 100, 50 };
+	frames(1);
+	BOOST_TEST((reg().ctx().get<inp::input_capture>().regions[0] == glm::ivec4{ 1720, 10, 1909, 59 }));
+
+	// At twice the pixels per unit a region doubles.
+	viewport().size = { 3840, 2160 };
+	frames(1);
+	BOOST_TEST((reg().ctx().get<inp::input_capture>().regions[0] == glm::ivec4{ 3440, 20, 3819, 119 }));
+
+	// A zero viewport captures nothing; the keyboard still follows ui_capture.
+	viewport().size = { 0, 0 };
+	frames(1);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.empty());
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().keyboard);
+}
+
+BOOST_AUTO_TEST_CASE(without_ui_capture_no_capture_is_written)
+{
+	load_level(level_with(std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc"}}}},
+		"children":[{{"name":"panel","components":{{{}}}}}]}})", k_camera, anchor("[0,0]", "[1,1]", "[0,0]", "[0,0]"))));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("panel")));
+	BOOST_TEST(!reg().ctx().contains<inp::input_capture>());
+}
+
+BOOST_AUTO_TEST_CASE(capture_is_cleared_when_the_root_goes)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_REQUIRE(!reg().ctx().get<inp::input_capture>().regions.empty());
+
+	reg().remove<scn::ui_root>(node("layout"));
+	frames(1);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.empty());
+	BOOST_TEST(!reg().ctx().get<inp::input_capture>().keyboard);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+}
+
+BOOST_AUTO_TEST_CASE(generation_moves_only_on_change)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	std::uint64_t last = generation();
+	BOOST_TEST(last > 0u);
+
+	frames(2);
+	BOOST_TEST(generation() == last);
+
+	viewport().size = { 2560, 1080 };
+	frames(1);
+	BOOST_TEST(generation() > last);
+	last = generation();
+
+	root_size() = { 2560.f, 1080.f };
+	frames(1);
+	BOOST_TEST(generation() > last);
+	last = generation();
+
+	reg().patch<scn::ui_anchor>(node("modal"), [](scn::ui_anchor& a) { a.offset_max.x += 10.f; });
+	frames(1);
+	BOOST_TEST(generation() > last);
+	last = generation();
+
+	reg().destroy(node("hud"));
+	frames(1);
+	BOOST_TEST(generation() > last);
+	last = generation();
+
+	frames(1);
+	BOOST_TEST(generation() == last);
+}
+
+// Edit previews the layout; only Play routes input to the world (UI_SURFACES 5.3).
+BOOST_AUTO_TEST_CASE(edit_lays_out_without_capture)
+{
+	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
+	set.set_mode(ecs::run_mode::edit);
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
+	const auto* capture = reg().ctx().find<inp::input_capture>();
+	BOOST_TEST((!capture || capture->regions.empty()));
+
+	set.set_mode(ecs::run_mode::play);
+	frames(1);
+	BOOST_REQUIRE(reg().ctx().contains<inp::input_capture>());
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 2u);
+
+	set.set_mode(ecs::run_mode::edit);
+	frames(1);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.empty());
+	BOOST_TEST(!reg().ctx().get<inp::input_capture>().keyboard);
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
+}
+
+BOOST_AUTO_TEST_CASE(a_second_root_is_a_problem_and_is_not_laid_out)
+{
+	load_level(level_with(std::format(R"({},{},{{"name":"extra","components":{{"root":{{"__type":"ui_root_desc"}}}},
+		"children":[{{"name":"other","components":{{{}}}}}]}})", k_camera, ui_tree(), anchor("[0,0]", "[1,1]", "[0,0]", "[0,0]"))));
+	viewport().size = { 1920, 1080 };
+	frames(1);
+	BOOST_TEST(reg().all_of<scn::ui_rect>(node("hud")));
+	BOOST_TEST(!reg().all_of<scn::ui_rect>(node("other")));
+	const auto* rows = problem_rows();
+	BOOST_REQUIRE(rows);
+	BOOST_REQUIRE_EQUAL(rows->size(), 1u);
+	BOOST_TEST(rows->front().find("a second ui_root 'extra'") != std::string::npos);
+	const std::uint64_t seen = reg().ctx().get<scn::ui_layout_problems>().generation;
+	const std::uint64_t layout = generation();
+
+	frames(4);
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == seen);
+	BOOST_TEST(generation() == layout);
+
+	reg().remove<scn::ui_root>(node("extra"));
+	frames(1);
+	BOOST_TEST(problem_rows()->empty());
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation > seen);
+}
+
+BOOST_AUTO_TEST_CASE(a_root_without_a_camera_is_a_problem_and_nothing_is_laid_out)
+{
+	load_level(level_with(ui_tree()));
+	frames(1);
+	BOOST_TEST(reg().view<scn::ui_rect>().empty());
+	BOOST_TEST(!reg().ctx().contains<inp::input_capture>());
+	const auto* rows = problem_rows();
+	BOOST_REQUIRE(rows);
+	BOOST_REQUIRE_EQUAL(rows->size(), 1u);
+	BOOST_TEST(rows->front().find("ui_root without a camera") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(a_world_without_a_root_gets_nothing)
+{
+	load_level(level_with(k_camera));
+	frames(2);
+	BOOST_TEST(!reg().ctx().contains<scn::ui_layout_state>());
+	BOOST_TEST(!reg().ctx().contains<scn::ui_layout_problems>());
+	BOOST_TEST(!reg().ctx().contains<inp::input_capture>());
+}
+
+BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
+{
+	const auto tag = put("ui.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000d1","name":"n","components":{
+			"root":{"__type":"ui_root_desc","size":[800,600]},
+			"a":{"__type":"ui_anchor_desc","min":[0.25,0.5],"max":[1,1],"offset_min":[1,2],"offset_max":[3,4],"pivot":[0,1]},
+			"cap":{"__type":"ui_capture_desc","keyboard":true}}}]})");
+	entt::registry world;
+	scn::assemble_prefab(*assembler, world, world.create(), *load<scn::prefab_desc>(tag), "ui", tag);
+	const auto roots = world.view<scn::ui_root>();
+	BOOST_REQUIRE_EQUAL(roots.size(), 1u);
+	const entt::entity e = roots.front();
+	BOOST_TEST((world.get<scn::ui_root>(e).size == glm::vec2{ 800.f, 600.f }));
+	const scn::ui_anchor& a = world.get<scn::ui_anchor>(e);
+	BOOST_TEST((a.min == glm::vec2{ 0.25f, 0.5f }));
+	BOOST_TEST((a.max == glm::vec2{ 1.f, 1.f }));
+	BOOST_TEST((a.offset_min == glm::vec2{ 1.f, 2.f }));
+	BOOST_TEST((a.offset_max == glm::vec2{ 3.f, 4.f }));
+	BOOST_TEST((a.pivot == glm::vec2{ 0.f, 1.f }));
+	BOOST_TEST(world.get<scn::ui_capture>(e).keyboard);
+
+	// Written and read back, a desc keeps its values; the defaults come back as the defaults.
+	const auto anchor_desc = load<scn::ui_anchor_desc>(put("a.desc",
+		R"({"__type":"ui_anchor_desc","min":[0.25,0.5],"offset_max":[3,4]})"));
+	boost::json::object out;
+	anchor_desc->serialize(out);
+	scn::ui_anchor_desc back;
+	back.deserialize(*descs, out);
+	BOOST_TEST((back.min == glm::vec2{ 0.25f, 0.5f }));
+	BOOST_TEST((back.max == glm::vec2{ 0.f }));
+	BOOST_TEST((back.offset_max == glm::vec2{ 3.f, 4.f }));
+	BOOST_TEST((back.pivot == glm::vec2{ 0.5f }));
+
+	// A desc the system creates writes what a default one writes.
+	for (std::string_view type : { scn::ui_root_desc::__type, scn::ui_anchor_desc::__type, scn::ui_capture_desc::__type }) {
+		const auto created = descs->create_instance(type, res::tag{});
+		BOOST_REQUIRE_MESSAGE(created, type);
+		boost::json::object written;
+		created->serialize(written);
+		boost::json::object expected;
+		if (type == scn::ui_root_desc::__type) scn::ui_root_desc{}.serialize(expected);
+		if (type == scn::ui_anchor_desc::__type) scn::ui_anchor_desc{}.serialize(expected);
+		if (type == scn::ui_capture_desc::__type) scn::ui_capture_desc{}.serialize(expected);
+		BOOST_TEST(boost::json::serialize(written) == boost::json::serialize(expected), type);
+	}
+	scn::ui_root_desc root_back;
+	boost::json::object root_out;
+	scn::ui_root_desc{}.serialize(root_out);
+	root_back.deserialize(*descs, root_out);
+	BOOST_TEST((root_back.size == glm::vec2{ 1920.f, 1080.f }));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

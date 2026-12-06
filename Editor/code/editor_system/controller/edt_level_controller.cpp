@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 #include <snk/common/logger/engine_log.h>
+#include <snk/resource/res_pretty_json.h>
 
 namespace
 {
@@ -400,6 +401,11 @@ void edt::level_controller::attach_to_game_layer()
 	auto ctx_mgr = m_services.ctx_manager.lock();
 	if (!ctx_mgr) return;
 	auto& resources = *m_services.resources();
+	if (const std::optional<std::string> pointer = res::first_non_finite(boost::json::value{ level_json })) {
+		egLOG_ERROR("Editor/GameLayer", "Level '{}' not rebuilt in the new game layer: {}", m_state.editor_tag.view(),
+			res::non_finite_message(m_state.editor_tag.view(), *pointer));
+		return;
+	}
 	m_services.writable_resources()->store(m_state.editor_tag, m_services.descs()->serialize_to_bytes(boost::json::value{ level_json }));
 	resources.signal_changed(m_state.editor_tag);
 	if (!ctx_mgr->load_level(m_state.editor_tag)) {
@@ -511,8 +517,14 @@ bool edt::level_controller::write_level_to_disk(const std::string& rel_path, boo
 	}
 
 	const auto tag = res::tag::make(rel_path);
+	const json::value file = level_file_json(m_state.world_descs, level_name, guid, tag);
+	if (const std::optional<std::string> pointer = res::first_non_finite(file)) {
+		m_last_write_error = res::non_finite_message(tag.view(), *pointer) + "; the changes are kept";
+		egLOG_ERROR("Editor/Save", "Level not saved: {}", m_last_write_error);
+		return false;
+	}
 	// Same writer as every other desc save, so level files are indented and diff well.
-	const auto bytes = m_services.descs()->serialize_to_bytes(level_file_json(m_state.world_descs, level_name, guid, tag));
+	const auto bytes = m_services.descs()->serialize_to_bytes(file);
 	// Through the resolver, which keeps the file (and its temp file) inside the resource root: a Save As path with
 	// "..", an absolute path or a symlinked leaf is refused there. Waits for the write: the document is marked clean
 	// only once the level is on disk, or exit would no longer ask about the changes.

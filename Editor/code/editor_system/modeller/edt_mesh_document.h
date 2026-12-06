@@ -187,7 +187,8 @@ namespace edt
 		void sync_preview_node();
 		bool load_source(std::string& error);
 		void rebake();
-		std::string working_text() const;
+		// The text of the file; empty, with `why` said, when a position is not a finite number (#1650).
+		std::string working_text(std::string* why = nullptr) const;
 		void announce();
 		void on_source_changed(const res::tag& changed);
 		std::string geometry_file_problem(bool replace_foreign_geometry) const;

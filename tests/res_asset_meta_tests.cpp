@@ -176,6 +176,16 @@ BOOST_AUTO_TEST_CASE(other_fields_are_checked_with_their_path)
 	require_error(replaced(full_meta, "    \"flags\"", "    \"extra\" : null,\n    \"flags\""), "extra");
 }
 
+// #1650: the parser reads 1e99999 as infinity, which the writer refuses, so the sidecar is refused on reading.
+BOOST_AUTO_TEST_CASE(an_infinite_setting_is_refused_with_its_path)
+{
+	const auto result = res::read_asset_meta(replaced(full_meta, "\"count\" : 4", "\"count\" : 1e99999"));
+	BOOST_REQUIRE(!result);
+	BOOST_TEST(result.error.field_path == "settings/mips/count");
+	BOOST_TEST((result.error.kind == res::asset_meta_error_kind::malformed));
+	BOOST_TEST(result.error.message == "not a finite number");
+}
+
 BOOST_AUTO_TEST_CASE(a_key_given_twice_is_an_error_not_the_last_value)
 {
 	require_error(replaced(full_meta, "    \"importer\"",

@@ -8,6 +8,8 @@ namespace rnd {
 	class material_instance_cache;
 	struct material_compiler_interface;
 
+	// Not module API and not in gs::module_layout_key: no module reaches it (#1318). Before handing it to a module, see
+	// MODULE_LAYER.md sec. 5.
 	// What the extract stage works with: the frame's data (the packets) and the few services extraction needs.
 	// The render passes do not get this; they get a render_context, which has none of these services.
 	struct frame_context {

@@ -29,9 +29,11 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -260,6 +262,26 @@ BOOST_AUTO_TEST_CASE(Save_OfAValueTheSchemaRefuses_WritesNothingAndNamesTheField
 	const edt::save_result saved = document.save();
 	BOOST_TEST(!saved.saved);
 	BOOST_TEST(saved.error.find("speed") != std::string::npos);
+	BOOST_TEST(text_of("config.desc") == before);
+	BOOST_TEST(document.is_dirty());
+}
+
+// #1650: NaN has no JSON number text; it used to be written as null, which does not read back as a number.
+BOOST_AUTO_TEST_CASE(Save_OfANaN_WritesNothingAndNamesTheField)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
+	const std::string before = text_of("config.desc");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+
+	BOOST_TEST(document.edit([](json::value& shown) {
+		shown.as_object()["speed"] = std::numeric_limits<double>::quiet_NaN();
+		return true;
+	}));
+	const edt::save_result saved = document.save();
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(saved.error == std::format("'{}' /speed: not a finite number (NaN and infinity are never written to a desc)",
+		file.view()));
 	BOOST_TEST(text_of("config.desc") == before);
 	BOOST_TEST(document.is_dirty());
 }
@@ -1691,6 +1713,20 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_Types_AreTheDocumentTypesOnly)
 		[this] { return std::vector<fs::path>{ lower, res_root }; } } };
 	// material_desc (#1196) and timeline_desc (#1472) are the engine's: the scene types are registered here too.
 	BOOST_TEST((creator.types() == std::vector<std::string>{ "material_desc", "test.config", "test.linked", "test.tagged", "timeline_desc" }));
+}
+
+// #1650: a field given to a new document that is not a finite number refuses the file instead of writing null.
+BOOST_AUTO_TEST_CASE(DocumentCreator_AFieldThatIsNotAFiniteNumber_CreatesNoFile)
+{
+	const edt::document_creator creator{ { [this] { return descs.get(); }, [this] { return rs.get(); },
+		[this] { return std::vector<fs::path>{ lower, res_root }; } } };
+	const edt::document_creation made = creator.create("", "test.config", "infinite",
+		json::object{ { "speed", std::numeric_limits<double>::infinity() } });
+	BOOST_TEST(!made.tag.is_valid());
+	BOOST_TEST(made.error == std::format("'{}' /speed: not a finite number (NaN and infinity are never written to a desc)",
+		res::tag::make("infinite.desc").view()));
+	BOOST_TEST(!fs::exists(res_root / "infinite.desc"));
+	BOOST_TEST(!fs::exists(lower / "infinite.desc"));
 }
 
 BOOST_AUTO_TEST_CASE(DocumentCreator_FileName_MakesTheExtensionDotDesc)
