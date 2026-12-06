@@ -4,6 +4,7 @@
 #include <snk/ecs/ecs_system_plan.hpp>
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <snk/scene/level/scn_input_stack_desc.h>
+#include <snk/scene/level/scn_world_time_scale.h>
 #include <snk/scene/scn_time.h>
 #include <snk/common/snk_api.h>
 #include <entt/entity/registry.hpp>
@@ -106,6 +107,10 @@ namespace scn
 		ecs::run_mode mode() const;
 		// Factor on the frame delta in Edit and Play; set (and validated) only by the owning context_set.
 		float time_scale() const;
+		// `unscaled` (#1630): the world ignores time_scale() and runs on the frame time; Pause and Step hold it as they hold
+		// every world of the set.
+		world_time_scale time_mode() const;
+		void set_time_mode(world_time_scale mode);
 
 	private:
 		friend class context_set;
@@ -133,5 +138,6 @@ namespace scn
 		ecs::run_mode m_mode = ecs::run_mode::play;
 		float m_time_scale = 1.0f;
 		int m_fixed_steps = 0;
+		world_time_scale m_time = world_time_scale::scaled;
 	};
 } // namespace scn

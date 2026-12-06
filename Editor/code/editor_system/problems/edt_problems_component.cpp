@@ -147,6 +147,16 @@ void edt::problems_component::follow_shaders()
 	m_shader.follow(m_ports.context.problems(), m_ports.context.render());
 }
 
+void edt::problems_component::follow_embedded_worlds()
+{
+	const scn::context_set* level = m_ports.services.level_set();
+	const std::uint64_t generation = level ? level->embedded_world_generation() : 0;
+	if (level == m_embedded_set && generation == m_embedded_generation) return;
+	m_embedded_set = level;
+	m_embedded_generation = generation;
+	refresh_world();
+}
+
 void edt::problems_component::follow_timelines()
 {
 	// The game layer's counter; a new layer starts it again, so its generation is part of the key.

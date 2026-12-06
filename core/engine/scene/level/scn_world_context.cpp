@@ -232,7 +232,8 @@ void scn::world_context::begin_frame(std::chrono::duration<float> dt)
 	case ecs::run_mode::edit:
 	case ecs::run_mode::play:
 		// Scaled before the clamp: max_frame_dt keeps bounding the simulated time of one frame.
-		frame_dt = static_cast<float>(m_stepper.clamp_dt(static_cast<double>(dt.count()) * m_time_scale));
+		frame_dt = static_cast<float>(m_stepper.clamp_dt(static_cast<double>(dt.count())
+			* (m_time == world_time_scale::unscaled ? 1.0f : m_time_scale)));
 		unscaled_dt = static_cast<float>(m_stepper.clamp_dt(static_cast<double>(dt.count())));
 		m_fixed_steps = m_stepper.advance(frame_dt);
 		break;
@@ -497,4 +498,14 @@ float scn::world_context::time_scale() const
 void scn::world_context::set_time_scale(float scale)
 {
 	m_time_scale = scale;
+}
+
+scn::world_time_scale scn::world_context::time_mode() const
+{
+	return m_time;
+}
+
+void scn::world_context::set_time_mode(world_time_scale mode)
+{
+	m_time = mode;
 }

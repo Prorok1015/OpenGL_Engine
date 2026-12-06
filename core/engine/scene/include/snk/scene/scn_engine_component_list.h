@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_screen_anchor.h>
@@ -30,5 +31,5 @@ namespace scn
 		mesh_component, geometry_component, material_desc_component, skeleton_component, skinning_component,
 		bone_component, sky_component, camera_component,
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
-		component_tracker, animated_trs, timeline_player, material_params_override>;
+		component_tracker, animated_trs, timeline_player, material_params_override, embedded_world>;
 }

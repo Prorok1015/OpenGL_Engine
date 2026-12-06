@@ -91,6 +91,7 @@ std::unique_ptr<scn::context_set> scn::context_manager::make_set(std::string_vie
 												  std::move(event_types));
 	set->set_layer(layer);
 	set->set_subscriptions(layer ? &layer->subscriptions() : &m_subscriptions);
+	set->set_base_services(m_system_factory, m_assembler, m_resource);
 	return set;
 }
 

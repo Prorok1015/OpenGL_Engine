@@ -92,6 +92,16 @@ std::vector<edt::world_problem_publisher::world_problem> edt::world_problem_publ
 			out.push_back({ std::move(item), scene.world_names[world] });
 		}
 	}
+	// An embedded world the set did not make (#1630): "Go to" makes the world of its entity active.
+	for (const scn::embedded_world_problem& embedded : level->embedded_world_problems()) {
+		problem item;
+		item.severity = problem_severity::warning;
+		item.file = file;
+		item.code = "embedded_world";
+		item.message = std::format("world '{}': the embedded world '{}' is not made: {}", embedded.source_world, embedded.world,
+			embedded.message);
+		out.push_back({ std::move(item), embedded.source_world });
+	}
 	return out;
 }
 
