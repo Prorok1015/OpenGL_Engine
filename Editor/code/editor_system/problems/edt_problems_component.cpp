@@ -1,5 +1,4 @@
 #include "edt_problems_component.h"
-#include <snk/render/text/rnd_text_services.h>
 #include "edt_asset_component.h"
 #include "edt_asset_problems.h"
 #include "edt_input_actions_view.h"
@@ -14,6 +13,7 @@
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_editor_services.h>
+#include <snk/render/text/rnd_text_services.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>

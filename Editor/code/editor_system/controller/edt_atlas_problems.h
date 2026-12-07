@@ -19,16 +19,19 @@ namespace edt
 		static constexpr const char* source = "fonts.atlas";
 		static constexpr std::size_t k_max_rows = 100;
 
-		// The font's tag of an atlas id; an empty tag for an id that is gone.
+		// The font's tag of an atlas id; an empty tag for an id never given out.
 		using font_namer = std::function<res::tag(std::uint64_t)>;
 
 		static std::vector<problem> to_problems(std::span<const rnd::atlas_problem> items, const font_namer& name_of);
 
 		// Sets the source when `generation` moved since the last call; clears it when the atlas has nothing to say.
 		void follow(problem_list& problems, std::uint64_t generation, std::span<const rnd::atlas_problem> items, const font_namer& name_of);
+		// Takes the rows away; the next follow() publishes again whatever the generation is.
 		void clear(problem_list& problems);
 
 	private:
+		void drop(problem_list& problems);
+
 		std::uint64_t m_generation = ~std::uint64_t{ 0 };
 		bool m_published = false;
 	};

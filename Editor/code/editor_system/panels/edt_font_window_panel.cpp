@@ -1,13 +1,13 @@
 #include "edt_font_window_panel.h"
 #include "edt_data_document.h"
+#include "edt_ui_metrics.h"
 #include <snk/editor/edt_editor_services.h>
+#include <snk/gui/gui_system.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/render/texture/rnd_texture_manager.h>
-#include <snk/gui/gui_system.h>
 #include <snk/resource/res_system.h>
-#include "edt_ui_metrics.h"
 #include <imgui.h>
 #include <algorithm>
 #include <format>
@@ -48,15 +48,18 @@ void edt::font_window_panel::draw_atlas()
 	int page = static_cast<int>(m_model.selected_page(pages));
 	if (pages > 1) {
 		ImGui::SetNextItemWidth(em(180.f));
-		if (ImGui::SliderInt("Page", &page, 0, static_cast<int>(pages) - 1)) {
+		if (ImGui::SliderInt("Page", &page, 0, static_cast<int>(pages) - 1, "%d", ImGuiSliderFlags_AlwaysClamp)) {
 			m_model.select_page(static_cast<std::uint32_t>(page));
 		}
 	}
-	if (!m_view.render || !m_view.gui) return;
+	if (!m_view.render || !m_view.gui) {
+		ImGui::TextDisabled("There is no renderer to show the page with.");
+		return;
+	}
 	rnd::texture_manager& textures = m_view.render->get_texture_manager();
 	const auto handle = textures.binding(textures.id_of(font_window_model::atlas_page_tag(static_cast<std::uint32_t>(page)))).handle;
 	if (!handle) {
-		ImGui::TextDisabled("The page is not on the GPU yet.");
+		ImGui::TextDisabled("The page has no texture.");
 		return;
 	}
 	const float side = std::min(ImGui::GetContentRegionAvail().x, em(320.f));
