@@ -29,6 +29,7 @@
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/text/rnd_font_desc.h>
+#include <snk/render/text/rnd_text_services.h>
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 #include "texture/rnd_texture_variant.h"
@@ -263,6 +264,7 @@ void engine::render::render_init(ds::app_data_storage& data)
 	auto& render_system = data.construct<rnd::render_system>(swapchain.create_driver(), desc_sys, res_sys);
 	// Per-frame render data shared by the extract and render stages; reset at the end of each frame.
 	data.construct<rnd::frame_context>();
+	data.construct<rnd::text_services>(res_sys);
 	register_render_descs(desc_sys);
 	res_sys.registrate_adapter<rnd::geometry_desc_adapter>(rnd::geometry_desc_adapter::INFO, std::ref(res_sys),
 		std::ref(desc_sys));
@@ -305,6 +307,7 @@ void engine::render::render_term(ds::app_data_storage& data)
 
 	data.destruct<render_commands>();
 	data.destruct<rnd::capture_service>();
+	data.destruct<rnd::text_services>();
 	data.destruct<rnd::frame_context>();
 	data.destruct<rnd::render_system>();
 	data.destruct<rnd::driver::swapchain_interface>();
