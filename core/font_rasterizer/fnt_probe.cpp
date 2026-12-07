@@ -1,10 +1,10 @@
 #include <snk/font_rasterizer/fnt_probe.h>
 
+#include "fnt_freetype_common.h"
+
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_TRUETYPE_TABLES_H
-
-#include <limits>
 
 // What snk_ftoption.h and snk_ftmodule.h (ftconfig/) promise, checked where FreeType is used: a FreeType that took its own
 // ftoption.h or another version would have no GPOS kerning, or a zlib the licence notice does not name.
@@ -19,23 +19,8 @@ static_assert(FREETYPE_MAJOR == 2 && FREETYPE_MINOR == 13 && FREETYPE_PATCH == 3
 
 namespace
 {
-	struct library_guard
-	{
-		FT_Library library = nullptr;
-		~library_guard()
-		{
-			if (library) FT_Done_FreeType(library);
-		}
-	};
-
-	struct face_guard
-	{
-		FT_Face face = nullptr;
-		~face_guard()
-		{
-			if (face) FT_Done_Face(face);
-		}
-	};
+	using fnt::detail::face_guard;
+	using fnt::detail::library_guard;
 
 	bool has_table(FT_Face face, FT_ULong tag)
 	{
@@ -46,7 +31,7 @@ namespace
 
 std::optional<fnt::font_probe> fnt::probe_font(std::span<const std::byte> bytes)
 {
-	if (bytes.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<FT_Long>::max())) {
+	if (!detail::memory_face_bytes_ok(bytes)) {
 		return std::nullopt;
 	}
 	library_guard library;

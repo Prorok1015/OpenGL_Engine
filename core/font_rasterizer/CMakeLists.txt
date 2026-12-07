@@ -23,7 +23,7 @@ if(SNK_ENGINE_SHARED)
 else()
 	set(_fnt_type STATIC)
 endif()
-add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp)
+add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp fnt_sdf.cpp)
 add_library(snk::font_rasterizer_freetype ALIAS snk_font_rasterizer_freetype)
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_rasterizer_freetype)
 # Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake). It includes no engine header.
