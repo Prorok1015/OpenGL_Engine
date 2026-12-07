@@ -20,6 +20,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -209,6 +210,33 @@ namespace
 				.atlas_generation = 0 });
 		}
 		return requests;
+	}
+
+	// A..Z and a..x, as the parallel test of rasterize_sdf (fnt_sdf_tests.cpp).
+	std::vector<std::uint32_t> fifty_letters()
+	{
+		std::vector<char32_t> codepoints;
+		codepoints.reserve(50);
+		for (char32_t c = U'A'; c <= U'Z'; ++c) {
+			codepoints.push_back(c);
+		}
+		for (char32_t c = U'a'; c <= U'x'; ++c) {
+			codepoints.push_back(c);
+		}
+		const std::vector<std::uint32_t> glyphs = fnt::glyph_indices(noto_sans(), codepoints);
+		BOOST_REQUIRE_EQUAL(glyphs.size(), codepoints.size());
+		BOOST_REQUIRE(std::none_of(glyphs.begin(), glyphs.end(), [](std::uint32_t glyph) { return glyph == 0; }));
+		return glyphs;
+	}
+
+	bool same(const rnd::glyph_rasterizer_interface::batch_result& a, const rnd::glyph_rasterizer_interface::batch_result& b)
+	{
+		const auto same_raster = [](const rnd::glyph_raster& x, const rnd::glyph_raster& y) {
+			return x.request == y.request && x.size == y.size && x.offset == y.offset && x.pixels == y.pixels;
+		};
+		return a.rasters.size() == b.rasters.size() &&
+			std::equal(a.rasters.begin(), a.rasters.end(), b.rasters.begin(), same_raster) && a.failures == b.failures &&
+			a.cancelled == b.cancelled;
 	}
 }
 
@@ -500,6 +528,35 @@ BOOST_AUTO_TEST_CASE(LookupHasAnOlderLoad_TheRequestsWait_AndGoOnceItCatchesUp)
 	BOOST_TEST(feeder.waiting() == 0u);
 	BOOST_TEST(ready(1, glyphs) == glyphs.size());
 	BOOST_TEST(atlas.take_problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(TwoRasterizersOnTwoThreads_OverTheSameBytes_GiveTheSingleThreadedResults)
+{
+	// AC 3 of #1653 through the class: two instances at once over one font, no race (TSan and ASan run this). The
+	// constructor pins spread_px to rnd::sdf_spread_px, so the instances differ by em_px instead.
+	const std::vector<std::uint32_t> glyphs = fifty_letters();
+	const std::vector<rnd::glyph_request> requests = requests_of(1, glyphs);
+	fnt::sdf_settings large;
+	large.em_px = 64;
+	const fnt::freetype_glyph_rasterizer at48;
+	const fnt::freetype_glyph_rasterizer at64(large);
+	const auto expected48 = at48.rasterize(noto_sans(), 0, requests, std::stop_token{});
+	const auto expected64 = at64.rasterize(noto_sans(), 0, requests, std::stop_token{});
+	BOOST_REQUIRE_EQUAL(expected48.rasters.size(), requests.size());
+	BOOST_REQUIRE_EQUAL(expected64.rasters.size(), requests.size());
+	BOOST_REQUIRE(!same(expected48, expected64));
+
+	for (int round = 0; round < 4; ++round) {
+		rnd::glyph_rasterizer_interface::batch_result got48;
+		rnd::glyph_rasterizer_interface::batch_result got64;
+		// No BOOST_TEST on the threads: Boost.Test is not thread-safe.
+		std::thread first([&] { got48 = at48.rasterize(noto_sans(), 0, requests, std::stop_token{}); });
+		std::thread second([&] { got64 = at64.rasterize(noto_sans(), 0, requests, std::stop_token{}); });
+		first.join();
+		second.join();
+		BOOST_TEST(same(got48, expected48), "round " << round << ", em 48");
+		BOOST_TEST(same(got64, expected64), "round " << round << ", em 64");
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()
