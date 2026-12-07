@@ -3938,8 +3938,9 @@ res::tag res::resource_system::resolve_reference(const reference& ref) const
 		// The load in progress reads the guid by its path while no file holds it, and loads again when the index puts the guid
 		// on another file (#1700): the main thread checks the entries after each change of the index. A load on another thread
 		// may have asked the index just before the change and noted after the check, so the epoch of the index is read before
-		// the question and after the note: when it moved, the question is asked again, and the note is taken back if the answer
-		// is a file now.
+		// the question and after the note: when it moved, the question is asked again and the answer that is a file now is the
+		// one returned. The note is not taken back: another read of the same guid by this load may have made it, and the worst
+		// case is one more reload of the owner at the next check (it resolves by the guid then and leaves no entry).
 		const res::load_scope* scope = res::load_scope::current();
 		const core::res::res_control_block_base* owner = scope && scope->block() ? scope->block().get() : nullptr;
 		bool noted = false;
@@ -3947,9 +3948,6 @@ res::tag res::resource_system::resolve_reference(const reference& ref) const
 			const std::uint64_t epoch = root().m_rebind_epoch.load(std::memory_order_acquire);
 			if (const auto index = current_index()) {
 				if (auto path = path_in(*index, ref.guid)) {
-					if (noted) {
-						references().drop_unbound(owner, ref.guid);
-					}
 					return *std::move(path);
 				}
 			}
