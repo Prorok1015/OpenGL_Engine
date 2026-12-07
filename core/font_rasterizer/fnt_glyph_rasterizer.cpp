@@ -18,7 +18,7 @@ namespace fnt
 	}
 
 	rnd::glyph_rasterizer_interface::batch_result freetype_glyph_rasterizer::rasterize(std::span<const std::byte> font_bytes,
-		std::uint32_t face_index, std::span<const rnd::glyph_request> requests, std::stop_token stop)
+		std::uint32_t face_index, std::span<const rnd::glyph_request> requests, std::stop_token stop) const
 	{
 		batch_result result;
 		if (font_bytes.size() > k_max_font_file_bytes) {

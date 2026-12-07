@@ -90,7 +90,7 @@ namespace
 	{
 	public:
 		batch_result rasterize(std::span<const std::byte> font_bytes, std::uint32_t face_index,
-			std::span<const rnd::glyph_request> requests, std::stop_token stop) override
+			std::span<const rnd::glyph_request> requests, std::stop_token stop) const override
 		{
 			batch_result result = m_inner.rasterize(font_bytes, face_index, requests, stop);
 			records.push_back(batch_record{ .font = requests.empty() ? 0 : requests.front().key.font,
@@ -99,7 +99,7 @@ namespace
 			return result;
 		}
 
-		std::vector<batch_record> records;
+		mutable std::vector<batch_record> records;
 
 	private:
 		fnt::freetype_glyph_rasterizer m_inner;
@@ -210,7 +210,7 @@ BOOST_AUTO_TEST_CASE(BasicLatin_FedSynchronously_IsAllReadyOnOnePage)
 	const std::vector<std::uint32_t> glyphs = basic_latin();
 	load(1, 1);
 	BOOST_REQUIRE_EQUAL(request_all(1, glyphs), glyphs.size());
-	fnt::freetype_glyph_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<const fnt::freetype_glyph_rasterizer>();
 	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), sync_port());
 	feeder.tick();
 	BOOST_TEST(feeder.in_flight() == 0u);
@@ -240,7 +240,7 @@ BOOST_AUTO_TEST_CASE(FontReload_WhileABatchIsInFlight_DropsTheLateResult_AndPlac
 	load(1, 1);
 	request_all(1, glyphs);
 	held_port tasks;
-	fnt::freetype_glyph_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<const fnt::freetype_glyph_rasterizer>();
 	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), tasks.port());
 	feeder.tick();
 	BOOST_REQUIRE_EQUAL(tasks.tasks.size(), 1u);
@@ -268,28 +268,21 @@ BOOST_AUTO_TEST_CASE(ForgetFont_WhileItsBatchIsHeld_ReachesTheAtlasNeitherAsRast
 	request_all(1, glyphs);
 	request_all(2, glyphs);
 	held_port tasks;
-	recording_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
 	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), tasks.port());
 	feeder.tick();
 	BOOST_REQUIRE_EQUAL(tasks.tasks.size(), 2u);
 
 	atlas.forget_font(1);
 	fonts.erase(1);
-	feeder.cancel_font(1);
+	feeder.cancel_font(1, UINT64_MAX);
 	tasks.release_all();
 
-	// Font 1's batch stopped before its first glyph; font 2's ran to the end.
-	BOOST_REQUIRE_EQUAL(rasterizer.records.size(), 2u);
-	for (const batch_record& record : rasterizer.records) {
-		if (record.font == 1) {
-			BOOST_TEST(record.cancelled == record.requests);
-			BOOST_TEST(record.rasters == 0u);
-		} else {
-			BOOST_TEST(record.font == 2u);
-			BOOST_TEST(record.rasters == record.requests);
-			BOOST_TEST(record.cancelled == 0u);
-		}
-	}
+	// Font 1's batch returned without reaching the rasterizer; font 2's ran to the end.
+	BOOST_REQUIRE_EQUAL(rasterizer->records.size(), 1u);
+	BOOST_TEST(rasterizer->records.front().font == 2u);
+	BOOST_TEST(rasterizer->records.front().rasters == glyphs.size());
+	BOOST_TEST(rasterizer->records.front().cancelled == 0u);
 	BOOST_TEST(cells(1, glyphs) == 0u);
 	BOOST_TEST(atlas.take_problems().empty());
 	BOOST_TEST(!atlas.request(rnd::glyph_key{ .font = 1, .glyph = glyphs.front() }));
@@ -310,7 +303,7 @@ BOOST_AUTO_TEST_CASE(Limits_CutBatches_KeepTheRestWaiting_UntilAllArePlaced)
 	load(1, 1);
 	request_all(1, glyphs);
 	held_port tasks;
-	recording_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
 	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), tasks.port(),
 		rnd::glyph_feeder_limits{ .max_glyphs_per_batch = 16, .max_batches_in_flight = 2 });
 	feeder.tick();
@@ -325,7 +318,7 @@ BOOST_AUTO_TEST_CASE(Limits_CutBatches_KeepTheRestWaiting_UntilAllArePlaced)
 	BOOST_TEST(feeder.waiting() == 0u);
 	drain_uploads();
 	BOOST_TEST(ready(1, glyphs) == glyphs.size());
-	BOOST_TEST(std::all_of(rasterizer.records.begin(), rasterizer.records.end(),
+	BOOST_TEST(std::all_of(rasterizer->records.begin(), rasterizer->records.end(),
 		[](const batch_record& record) { return record.requests <= 16u && record.cancelled == 0u; }));
 }
 
@@ -335,15 +328,72 @@ BOOST_AUTO_TEST_CASE(FeederDestroyed_WhileABatchIsHeld_TheLateDoneTouchesNothing
 	load(1, 1);
 	request_all(1, glyphs);
 	held_port tasks;
-	recording_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
 	{
 		rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), tasks.port());
 		feeder.tick();
 	}
 	tasks.release_all();
-	BOOST_REQUIRE_EQUAL(rasterizer.records.size(), 1u);
-	BOOST_TEST(rasterizer.records.front().cancelled == glyphs.size());
+	BOOST_TEST(rasterizer->records.empty());
 	BOOST_TEST(cells(1, glyphs) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(PortStopsABatch_ItsRequestsAreDropped_NotSubmittedAgain)
+{
+	const std::vector<std::uint32_t> glyphs = basic_latin();
+	load(1, 1);
+	BOOST_REQUIRE_EQUAL(request_all(1, glyphs), glyphs.size());
+	std::stop_source shutdown;
+	shutdown.request_stop();
+	std::size_t submitted = 0;
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
+	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(),
+		[&](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			++submitted;
+			done(work(shutdown.get_token()));
+		});
+	feeder.tick();
+	BOOST_TEST(submitted == 1u);
+	BOOST_REQUIRE_EQUAL(rasterizer->records.size(), 1u);
+	BOOST_TEST(rasterizer->records.front().cancelled == glyphs.size());
+	BOOST_TEST(feeder.in_flight() == 0u);
+	BOOST_TEST(feeder.waiting() == 0u);
+	BOOST_TEST(cells(1, glyphs) == 0u);
+	BOOST_TEST(atlas.take_problems().empty());
+
+	feeder.tick();
+	BOOST_TEST(submitted == 1u);
+	BOOST_TEST(rasterizer->records.size() == 1u);
+	// Neither placed nor refused: still in flight in the atlas until its next clear.
+	BOOST_TEST(!atlas.request(rnd::glyph_key{ .font = 1, .glyph = glyphs.front() }));
+	BOOST_TEST(atlas.take_problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(LateCancelOfTheOldGeneration_DropsOnlyItsBatch_TheNewOneIsPlaced)
+{
+	const std::vector<std::uint32_t> glyphs = basic_latin();
+	load(1, 1);
+	request_all(1, glyphs);
+	held_port tasks;
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
+	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), tasks.port());
+	feeder.tick();
+	BOOST_REQUIRE_EQUAL(tasks.tasks.size(), 1u);
+
+	load(1, 2);
+	BOOST_REQUIRE_EQUAL(request_all(1, glyphs), glyphs.size());
+	feeder.tick();
+	BOOST_REQUIRE_EQUAL(tasks.tasks.size(), 2u);
+	feeder.cancel_font(1, 2);
+	tasks.release_all();
+
+	// Only the generation 2 batch reached the rasterizer.
+	BOOST_REQUIRE_EQUAL(rasterizer->records.size(), 1u);
+	BOOST_TEST(rasterizer->records.front().rasters == glyphs.size());
+	BOOST_TEST(feeder.in_flight() == 0u);
+	drain_uploads();
+	BOOST_TEST(ready(1, glyphs) == glyphs.size());
+	BOOST_TEST(atlas.take_problems().empty());
 }
 
 BOOST_AUTO_TEST_CASE(FontFileOverTheLimit_FailsEveryRequest_WithoutFreeType)
@@ -351,7 +401,7 @@ BOOST_AUTO_TEST_CASE(FontFileOverTheLimit_FailsEveryRequest_WithoutFreeType)
 	const std::vector<std::byte> huge(fnt::k_max_font_file_bytes + 1, std::byte{ 0 });
 	const std::uint32_t glyphs[]{ 1, 2, 3 };
 	const std::vector<rnd::glyph_request> requests = requests_of(1, glyphs);
-	fnt::freetype_glyph_rasterizer rasterizer;
+	const fnt::freetype_glyph_rasterizer rasterizer;
 	const auto result = rasterizer.rasterize(huge, 0, requests, std::stop_token{});
 	BOOST_TEST(result.rasters.empty());
 	BOOST_TEST(result.cancelled.empty());
@@ -370,7 +420,7 @@ BOOST_AUTO_TEST_CASE(BadGlyphIndex_FailsAlone_TheOthersArePlaced)
 	load(1, 1);
 	request_all(1, good);
 	BOOST_REQUIRE(atlas.request(rnd::glyph_key{ .font = 1, .glyph = k_bad }));
-	fnt::freetype_glyph_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<const fnt::freetype_glyph_rasterizer>();
 	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), sync_port());
 	feeder.tick();
 	drain_uploads();
@@ -390,10 +440,10 @@ BOOST_AUTO_TEST_CASE(FontTheLookupDoesNotHave_ItsRequestsFail)
 	fonts.erase(1);
 	const std::uint32_t glyph = fnt::glyph_index(noto_sans(), U'A');
 	BOOST_REQUIRE(atlas.request(rnd::glyph_key{ .font = 1, .glyph = glyph }));
-	recording_rasterizer rasterizer;
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
 	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), sync_port());
 	feeder.tick();
-	BOOST_TEST(rasterizer.records.empty());
+	BOOST_TEST(rasterizer->records.empty());
 	BOOST_TEST(!atlas.request(rnd::glyph_key{ .font = 1, .glyph = glyph }));
 	const std::vector<rnd::atlas_problem> problems = atlas.take_problems();
 	BOOST_REQUIRE_EQUAL(problems.size(), 1u);

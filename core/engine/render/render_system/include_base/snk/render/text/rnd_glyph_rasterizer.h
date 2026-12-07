@@ -33,6 +33,6 @@ namespace rnd
 		// All `requests` are glyphs of the face `face_index` of `font_bytes`; the bytes are untrusted and must stay alive
 		// for the call. `stop` is checked between glyphs (or groups of glyphs), never inside one.
 		virtual batch_result rasterize(std::span<const std::byte> font_bytes, std::uint32_t face_index,
-			std::span<const glyph_request> requests, std::stop_token stop) = 0;
+			std::span<const glyph_request> requests, std::stop_token stop) const = 0;
 	};
 }

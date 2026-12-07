@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <stop_token>
 #include <string_view>
@@ -18,15 +19,16 @@ namespace rnd
 		constexpr std::string_view k_reason_not_loaded = "font is not loaded";
 	}
 
-	glyph_atlas_feeder::glyph_atlas_feeder(glyph_atlas& atlas, glyph_rasterizer_interface& rasterizer, font_lookup lookup,
-		task_port tasks, glyph_feeder_limits limits)
+	glyph_atlas_feeder::glyph_atlas_feeder(glyph_atlas& atlas, std::shared_ptr<const glyph_rasterizer_interface> rasterizer,
+		font_lookup lookup, task_port tasks, glyph_feeder_limits limits)
 		: m_atlas(atlas)
-		, m_rasterizer(rasterizer)
+		, m_rasterizer(std::move(rasterizer))
 		, m_lookup(std::move(lookup))
 		, m_tasks(std::move(tasks))
 		, m_limits(limits)
 	{
-		ASSERT_MSG(static_cast<bool>(m_lookup) && static_cast<bool>(m_tasks), "glyph atlas feeder needs a font lookup and a task port");
+		ASSERT_MSG(m_rasterizer != nullptr && static_cast<bool>(m_lookup) && static_cast<bool>(m_tasks),
+			"glyph atlas feeder needs a rasterizer, a font lookup and a task port");
 		m_limits.max_glyphs_per_batch = std::max<std::size_t>(m_limits.max_glyphs_per_batch, 1);
 		m_limits.max_batches_in_flight = std::max<std::size_t>(m_limits.max_batches_in_flight, 1);
 	}
@@ -46,17 +48,19 @@ namespace rnd
 		// A request queued before a clear of the atlas is stale there: its raster would be dropped.
 		const std::uint64_t generation = m_atlas.generation();
 		std::erase_if(m_waiting, [generation](const glyph_request& request) { return request.atlas_generation != generation; });
-		if (!m_lookup || !m_tasks) {
+		if (!m_rasterizer || !m_lookup || !m_tasks) {
 			return;
 		}
 
 		while (!m_waiting.empty() && m_batches.size() < m_limits.max_batches_in_flight) {
 			const std::uint64_t font = m_waiting.front().key.font;
+			const std::uint64_t font_generation = m_waiting.front().font_generation;
 			std::vector<glyph_request> requests;
 			requests.reserve(std::min(m_limits.max_glyphs_per_batch, m_waiting.size()));
 			std::size_t kept = 0;
 			for (const glyph_request& request : m_waiting) {
-				if (request.key.font == font && requests.size() < m_limits.max_glyphs_per_batch) {
+				if (request.key.font == font && request.font_generation == font_generation
+					&& requests.size() < m_limits.max_glyphs_per_batch) {
 					requests.push_back(request);
 				} else {
 					m_waiting[kept++] = request;
@@ -71,11 +75,18 @@ namespace rnd
 				}
 				continue;
 			}
+			// The lookup already has another load of the font: the atlas drops these on its note_font.
+			if (source.font->generation() != font_generation) {
+				continue;
+			}
 
 			const std::uint64_t id = m_next_id++;
-			m_batches.push_back(batch{ .id = id, .font = font, .stop = {} });
-			batch_work work = [rasterizer = &m_rasterizer, source = std::move(source), requests = std::move(requests),
+			m_batches.push_back(batch{ .id = id, .font = font, .font_generation = font_generation, .stop = {} });
+			batch_work work = [rasterizer = m_rasterizer, source = std::move(source), requests = std::move(requests),
 								  own = m_batches.back().stop.get_token()](std::stop_token stop) {
+				if (own.stop_requested()) {
+					return batch_result{ .rasters = {}, .failures = {}, .cancelled = requests };
+				}
 				std::stop_source either;
 				const auto on_own = [&either] { either.request_stop(); };
 				const std::stop_callback by_feeder(own, on_own);
@@ -93,14 +104,16 @@ namespace rnd
 		}
 	}
 
-	void glyph_atlas_feeder::cancel_font(std::uint64_t font)
+	void glyph_atlas_feeder::cancel_font(std::uint64_t font, std::uint64_t generation)
 	{
 		for (batch& each : m_batches) {
-			if (each.font == font) {
+			if (each.font == font && each.font_generation < generation) {
 				each.stop.request_stop();
 			}
 		}
-		std::erase_if(m_waiting, [font](const glyph_request& request) { return request.key.font == font; });
+		std::erase_if(m_waiting, [font, generation](const glyph_request& request) {
+			return request.key.font == font && request.font_generation < generation;
+		});
 	}
 
 	void glyph_atlas_feeder::finish(std::uint64_t id, batch_result result)
@@ -117,13 +130,13 @@ namespace rnd
 		if (cancelled) {
 			return;
 		}
+		// result.cancelled (the port's own stop) is dropped: submitted again, a stopped port would get them back at
+		// once, every tick.
 		for (glyph_raster& raster : result.rasters) {
 			m_atlas.insert(std::move(raster));
 		}
 		for (const auto& [request, reason] : result.failures) {
 			m_atlas.fail(request, reason);
 		}
-		// Stopped by the task port alone (a worker pool shutting down): still current, so they wait for another batch.
-		m_waiting.insert(m_waiting.end(), result.cancelled.begin(), result.cancelled.end());
 	}
 }

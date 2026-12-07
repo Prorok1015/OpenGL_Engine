@@ -27,7 +27,7 @@ namespace fnt
 
 		// A font file over k_max_font_file_bytes fails every request without calling FreeType.
 		batch_result rasterize(std::span<const std::byte> font_bytes, std::uint32_t face_index,
-			std::span<const rnd::glyph_request> requests, std::stop_token stop) override;
+			std::span<const rnd::glyph_request> requests, std::stop_token stop) const override;
 
 		const sdf_settings& settings() const noexcept { return m_settings; }
 
