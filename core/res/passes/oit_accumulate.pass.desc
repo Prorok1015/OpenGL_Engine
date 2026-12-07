@@ -32,12 +32,12 @@
             {
                 "name" : "accum",
                 "load" : "clear",
-                "clear_value" : 0
+                "clear_value" : [0.0, 0.0, 0.0, 0.0]
             },
             {
                 "name" : "reveal",
                 "load" : "clear",
-                "clear_value" : 1
+                "clear_value" : [1.0, 1.0, 1.0, 1.0]
             }
         ],
         "depth" : {

@@ -14,7 +14,8 @@ namespace
 	using namespace test_util;
 	namespace drv = rnd::driver;
 
-	constexpr glm::ivec4 k_vp{ 8, 12, 320, 200 };
+	// No offset: the passes put an offset viewport on camera-sized targets (#1688); its own test comes with the fix.
+	constexpr glm::ivec4 k_vp{ 0, 0, 320, 200 };
 	constexpr glm::ivec2 k_vp_size{ 320, 200 };
 
 	const res::tag k_box_geom = res::tag::make("shapes/box.geom.desc");
@@ -299,7 +300,8 @@ BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFa
 	auto& w1 = fx.add_world("w1");
 
 	const glm::ivec4 vp0{ 0, 0, 256, 256 };
-	const glm::ivec4 vp1{ 256, 0, 256, 256 };
+	// Each camera on its own target, neither offset (#1688).
+	const glm::ivec4 vp1{ 0, 0, 256, 256 };
 	const res::tag rt1(res::tag::memory, "__cam1_rt");
 
 	// Same camera.layer (priority 0): cam0 renders to screen (with transparent draws), cam1 renders to rt1 (without transparent draws!).

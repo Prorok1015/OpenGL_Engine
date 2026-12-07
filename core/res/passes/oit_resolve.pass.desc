@@ -7,8 +7,12 @@
         "fragment" : "engine://shaders/composition.frag"
     },
     "inputs" : [
-        "accum",
-        "reveal"
+        {
+            "name" : "accum"
+        },
+        {
+            "name" : "reveal"
+        }
     ],
     "state" : {
         "blend" : [

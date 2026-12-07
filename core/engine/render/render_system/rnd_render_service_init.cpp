@@ -193,6 +193,21 @@ namespace {
 	}
 }
 
+namespace {
+	// A schema built in code has no blob layout, and a structure nesting it cannot bind its dynamic factory without one.
+	// Its enumerations come first: without them a link's override of an enum field is not checked.
+	template <class T>
+	void register_structure(desc::desc_system& desc_sys, const char* name)
+	{
+		for (desc::enum_schema& enumeration : desc::schema_generator<T>::enums()) {
+			desc_sys.schemas().add_enum(std::move(enumeration));
+		}
+		desc::type_schema schema = desc::schema_generator<T>::make(name, 1, desc::schema_kind::structure);
+		desc::compute_layout(schema, &desc_sys.schemas());
+		desc_sys.register_schema(std::move(schema));
+	}
+}
+
 void engine::render::register_render_descs(desc::desc_system& desc_sys)
 {
 	desc_sys.register_desc<rnd::geometry_desc>("geometry_desc");
@@ -213,21 +228,21 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	desc_sys.register_schema(desc::schema_generator<rnd::shader_pass_entry>::make("shader_pass_entry", 1, desc::schema_kind::structure));
 	desc_sys.register_document<rnd::shader_desc>("shader_desc");
 
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_filter_desc>::make("pass_filter_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_shader_desc>::make("pass_shader_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_input_desc>::make("pass_input_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_blend_desc>::make("pass_blend_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_depth_desc>::make("pass_depth_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_state_desc>::make("pass_state_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_color_target_desc>::make("pass_color_target_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_depth_target_desc>::make("pass_depth_target_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_targets_desc>::make("pass_targets_desc", 1, desc::schema_kind::structure));
+	register_structure<rnd::pass_filter_desc>(desc_sys, "pass_filter_desc");
+	register_structure<rnd::pass_shader_desc>(desc_sys, "pass_shader_desc");
+	register_structure<rnd::pass_input_desc>(desc_sys, "pass_input_desc");
+	register_structure<rnd::pass_blend_desc>(desc_sys, "pass_blend_desc");
+	register_structure<rnd::pass_depth_desc>(desc_sys, "pass_depth_desc");
+	register_structure<rnd::pass_state_desc>(desc_sys, "pass_state_desc");
+	register_structure<rnd::pass_color_target_desc>(desc_sys, "pass_color_target_desc");
+	register_structure<rnd::pass_depth_target_desc>(desc_sys, "pass_depth_target_desc");
+	register_structure<rnd::pass_targets_desc>(desc_sys, "pass_targets_desc");
 	desc_sys.register_desc<rnd::pass_desc>("pass_desc");
 
-	desc_sys.register_schema(desc::schema_generator<rnd::pipeline_sampler_desc>::make("pipeline_sampler_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pipeline_target_desc>::make("pipeline_target_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_view_condition_desc>::make("pass_view_condition_desc", 1, desc::schema_kind::structure));
-	desc_sys.register_schema(desc::schema_generator<rnd::pass_when_desc>::make("pass_when_desc", 1, desc::schema_kind::structure));
+	register_structure<rnd::pipeline_sampler_desc>(desc_sys, "pipeline_sampler_desc");
+	register_structure<rnd::pipeline_target_desc>(desc_sys, "pipeline_target_desc");
+	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
+	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
 	desc_sys.register_desc<rnd::pipeline_desc>("pipeline_desc");
 }
 

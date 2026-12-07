@@ -329,4 +329,15 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 	BOOST_TEST(pipeline.find_pass("debug_screen")->pass.primitive.value_or("") == "debug_lines");
 }
 
+// A structure nesting another (pass_state_desc holds pass_depth_desc) only got a dynamic factory once the nested one had
+// its blob layout; without it the editor could not build these objects and logged an error at startup.
+BOOST_AUTO_TEST_CASE(EveryNestedSchema_HasAFactory)
+{
+	for (const std::string_view name : { "pass_filter_desc", "pass_shader_desc", "pass_input_desc", "pass_blend_desc",
+			 "pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc", "pass_targets_desc",
+			 "pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" }) {
+		BOOST_TEST(descs().is_registered(name), name);
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
