@@ -726,6 +726,59 @@ BOOST_FIXTURE_TEST_CASE(WriteReferences_KeepsTheGuidTheReplacedFileHadForAPath, 
 	BOOST_TEST(from_bytes.at("texture") == kept_texture);
 }
 
+// #1701: a file's own "__parent" is written as a path (reduce_to_parent); the guid the replaced file had for it stays while
+// that guid still names the file, and a file keeps the form it had: a bare path stays one, whatever the index knows.
+BOOST_FIXTURE_TEST_CASE(WriteReferences_TheRootParentKeepsTheGuidTheReplacedFileHadForIt, schema_fixture)
+{
+	register_reference_schemas(ds);
+	constexpr std::string_view guid = "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f";
+	const auto file_with = [](std::string_view parent) {
+		return json::parse(std::format(R"({{"__type":"wr.thing","__parent":{}}})", parent));
+	};
+	const auto ref = [&](std::string_view path) { return json::value(json::object{ { "guid", guid }, { "path", path } }); };
+	const auto saved = [&](const json::value& written, const json::value* replaced) {
+		json::value out = written;
+		ds.write_references(out, replaced);
+		return out.at("__parent");
+	};
+	const json::value had_guid = file_with(R"({"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f","path":"res://base.desc"})");
+	const json::value bare = file_with(R"("res://base.desc")");
+
+	BOOST_TEST(saved(bare, &had_guid) == ref("res://base.desc"), "no index: the guid stays with the path it was written with");
+	BOOST_TEST(saved(file_with(R"("res://other.desc")"), &had_guid) == json::value("res://other.desc"), "another parent, no index: a bare path");
+
+	auto index = std::make_shared<ids_index>();
+	index->hold(*res::asset_id_from_text(guid), "res://base.desc");
+	rs.set_asset_index(index);
+	BOOST_TEST(saved(bare, &had_guid) == ref("res://base.desc"), "the index agrees");
+	BOOST_TEST(saved(file_with(R"("res://other.desc")"), &had_guid) == json::value("res://other.desc"),
+		"the person chose another parent: the guid is not carried to it");
+	BOOST_TEST(saved(bare, &bare) == json::value("res://base.desc"), "a file with a bare parent stays bare although the index knows its id");
+	BOOST_TEST(saved(bare, nullptr) == json::value("res://base.desc"), "a new file has no replaced file: bare");
+	rs.set_asset_index(nullptr);
+
+	auto moved = std::make_shared<ids_index>();
+	moved->hold(*res::asset_id_from_text(guid), "res://new_place.desc");
+	rs.set_asset_index(moved);
+	BOOST_TEST(saved(file_with(R"("res://new_place.desc")"), &had_guid) == ref("res://new_place.desc"),
+		"the parent was moved and found by its guid: the path is the new one");
+	BOOST_TEST(saved(bare, &had_guid) == json::value("res://base.desc"), "the guid names another file now: not kept for this path");
+	rs.set_asset_index(nullptr);
+
+	auto unrelated = std::make_shared<ids_index>();
+	unrelated->hold(*res::asset_id_from_text("66666666-7777-4888-9999-aaaaaaaaaaaa"), "res://x.desc");
+	rs.set_asset_index(unrelated);
+	BOOST_TEST(saved(bare, &had_guid) == ref("res://base.desc"), "an index that does not know the guid does not drop it");
+	rs.set_asset_index(nullptr);
+
+	const json::value other_protocol = file_with(R"("memory://t/base.desc")");
+	BOOST_TEST(saved(other_protocol, &had_guid) == json::value("memory://t/base.desc"));
+	json::value nested = json::parse(R"({"__type":"wr.thing","slot":{"__type":"wr.thing","__parent":"res://base.desc"}})");
+	const json::value nested_before = nested;
+	ds.write_references(nested, &had_guid);
+	BOOST_TEST(nested == nested_before, "only the root's __parent is a file's own");
+}
+
 // #773: a reference that already names where its file is, in whatever spelling, is left as written: no file changes for it.
 BOOST_FIXTURE_TEST_CASE(WriteReferences_LeavesAReferenceThatIsRightAsWritten, schema_fixture)
 {

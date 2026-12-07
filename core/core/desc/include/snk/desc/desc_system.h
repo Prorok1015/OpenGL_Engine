@@ -311,8 +311,9 @@ namespace desc
 		// Writes the references of `root` the way a file keeps them (EPIC-57 section 4.4): in the res_tag and desc_ref fields
 		// of every typed object (in their lists, maps and structures too), a res:// path whose file has an ID becomes
 		// {"guid", "path"}, and a {guid, path} whose guid the asset index knows gets the path the file has now (one that is
-		// there already stays as written). An unknown guid stays as it is. "__parent", the values of custom fields, types
-		// without a schema and other protocols are not touched.
+		// there already stays as written). An unknown guid stays as it is. The values of custom fields, types without a
+		// schema, other protocols and a nested "__parent" are not touched; the root "__parent" is a path when the file is
+		// written (reduce_to_parent) and keeps the guid the replaced file had for it, if that guid still names that file (#1701).
 		// `replaced`: the file `root` is written over, as it is now. A path it wrote with a guid gets that guid back where
 		// the index gives none (no index, an unknown guid, a duplicate): a writer never drops a guid the file had, unless
 		// the index puts that guid on another file.
