@@ -273,7 +273,8 @@ void rnd::check_shader_files(const res::resource_system& resources, const shader
 	std::string_view what, std::vector<std::string>& problems)
 {
 	for (const res::tag& file : { program.get_vertex_shader(), program.get_fragment_shader() }) {
-		if (file != res::tag::null && !resources.exists(file)) {
+		// Resolved as a load resolves it (require_sync), so an aliased path is not reported missing.
+		if (file != res::tag::null && !resources.exists(resources.resolve_alias(file))) {
 			problems.push_back(std::format("{}: the shader file '{}' is not there", what, file.view()));
 		}
 	}

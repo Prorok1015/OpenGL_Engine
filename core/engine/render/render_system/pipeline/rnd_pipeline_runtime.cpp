@@ -200,6 +200,10 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		if (pass.when && pass.when->view) {
 			entry.target_is_texture = pass.when->view->target_is_texture;
 		}
+		// A disabled pass never runs: its type is not asked, so a missing shader or type of it fails nothing.
+		if (!pass.enabled) {
+			continue;
+		}
 		const std::string primitive = pass.pass.primitive.value_or(std::string{});
 		const pipeline_pass_type* type = registry.find(primitive);
 		if (!type) {
@@ -240,7 +244,7 @@ void rnd::pipeline_runtime::execute_group(std::span<render_packet_t> group, rend
 	}
 
 	for (pass_entry& entry : m_passes) {
-		if (!entry.instance || !entry.pass->enabled) {
+		if (!entry.instance) {
 			continue;
 		}
 		for (std::size_t i = 0; i < group.size(); ++i) {

@@ -2,6 +2,8 @@
 #include "rnd_pipeline_call_fixture.hpp"
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/rnd_render_pass_interface.h>
+#include <memory>
 
 #include <algorithm>
 #include <string>
@@ -339,9 +341,20 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
 }
 
-// A pipeline with problems runs none of its passes (EPIC-85 section 7, #1620): the frame still begins and ends, with no
-// render pass at all, rather than falling back to another frame.
-BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass)
+namespace
+{
+	// A module's pass (add_render_pass): counts the groups it is run for.
+	class counting_pass final : public rnd::render_pass_interface
+	{
+	public:
+		void execute(rnd::render_context&, rnd::driver::driver_interface&) override { ++runs; }
+		int runs = 0;
+	};
+}
+
+// A pipeline with problems runs none of its passes (EPIC-85 section 7, #1620): the frame still begins and ends, and the
+// passes added with add_render_pass still run, but no render pass of the pipeline begins.
+BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass_AndTheAddedPassesStillRun)
 {
 	pipeline_call_fixture fx;
 	auto& world = fx.add_world("failed");
@@ -354,10 +367,16 @@ BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass)
 	problem.code = "pipeline.broken";
 	problem.message = "broken on purpose";
 	broken.problems.push_back(problem);
-	BOOST_TEST(!fx.storage.require<rnd::render_system>().set_pipeline(broken).empty());
+	auto& render = fx.storage.require<rnd::render_system>();
+	BOOST_TEST(!render.set_pipeline(broken).empty());
+	const auto added = std::make_shared<counting_pass>();
+	render.add_render_pass(added);
 
 	const recorded_frame frame = fx.capture_frame();
+	render.remove_render_pass(added);
 	BOOST_TEST(frame.passes.empty());
+	// capture_frame runs warm-up frames before the recorded one: the added pass ran in each of them.
+	BOOST_TEST(added->runs >= 1);
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the

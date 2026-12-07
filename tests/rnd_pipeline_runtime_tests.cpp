@@ -9,6 +9,7 @@
 #include <snk/render/rnd_render_system.h>
 #include <snk/resource/res_system.h>
 #include <boost/json.hpp>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -47,6 +48,29 @@ struct runtime_fixture : test_util::null_engine_fixture
 	res::resource_system& resources() { return storage.require<res::resource_system>(); }
 	desc::desc_system& descs() { return storage.require<desc::desc_system>(); }
 	rnd::render_system& render() { return storage.require<rnd::render_system>(); }
+
+	// Mounts res:// again without `missing` (engine files: engine:// is res:// here), as a project that lacks them would.
+	void remove_engine_files(std::initializer_list<std::string_view> missing)
+	{
+		res::resource_system& rs = resources();
+		rs.unregistrate_resolver(res::tag::default_protocol());
+		auto& ram = rs.registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
+		test_util::mount_repo_res(ram);
+		for (const std::string_view file : missing) {
+			BOOST_REQUIRE(ram.erase(rs.engine_file(file)));
+		}
+	}
+
+	std::vector<std::string> problems_of(std::string_view type_name, const rnd::pass_desc& pass)
+	{
+		const rnd::pipeline_pass_type* type = render().pass_registry().find(type_name);
+		BOOST_REQUIRE(type);
+		boost::json::object params;
+		pass.serialize(params);
+		std::vector<std::string> problems;
+		type->validate(params, problems);
+		return problems;
+	}
 };
 
 } // namespace
@@ -174,6 +198,41 @@ BOOST_AUTO_TEST_CASE(AFullscreenPassWhoseShaderFileIsMissing_IsAProblemOfItsType
 	fullscreen->validate(params, problems);
 	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
 	BOOST_TEST(problems[0].find("res://shaders/no_such.vert") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TheDepthOnlyFallbackWhoseShaderFileIsMissing_IsAProblemOfADrawPass)
+{
+	remove_engine_files({ "shaders/z_prepass.vert" });
+	rnd::pass_desc pass;
+	pass.primitive = "draw";
+	pass.shader = rnd::pass_shader_desc{};
+	pass.shader->source = rnd::pass_shader_source::shader_pass;
+	pass.shader->shader_pass = "depth_only";
+	const std::vector<std::string> problems = problems_of("draw", pass);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].find("z_prepass.vert") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ADebugLinesPassWhoseShaderFileIsMissing_IsAProblemOfItsType)
+{
+	remove_engine_files({ "shaders/debug_line.frag" });
+	rnd::pass_desc pass;
+	pass.primitive = "debug_lines";
+	const std::vector<std::string> problems = problems_of("debug_lines", pass);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].find("debug_line.frag") != std::string::npos);
+}
+
+// A disabled pass never runs, so what it names is not checked: its missing type does not fail the pipeline.
+BOOST_AUTO_TEST_CASE(SetPipeline_TakesAPipelineWhoseDisabledPassHasNoType)
+{
+	rnd::compiled_pipeline pipeline;
+	pipeline.source = res::tag{ "memory://t/disabled.pipeline.desc" };
+	rnd::compiled_pipeline_pass& off = pipeline.passes.emplace_back();
+	off.name = "off";
+	off.enabled = false;
+	off.pass.primitive = "no_such_type";
+	BOOST_TEST(render().set_pipeline(pipeline).empty());
 }
 
 // A pipeline that did not compile is not made runnable: set_pipeline forwards its compile problems, adds none of its own,
