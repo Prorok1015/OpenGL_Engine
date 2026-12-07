@@ -170,7 +170,7 @@ namespace rnd
 		std::size_t flush_uploads();
 		std::size_t pending_uploads() const noexcept { return m_uploads.size() - m_upload_cursor; }
 
-		// One row per (font, reason) until the next clear.
+		// One row per (font, reason) since the last clear; a clear drops the rows not taken yet.
 		std::vector<atlas_problem> take_problems();
 
 		std::uint32_t pages() const noexcept { return static_cast<std::uint32_t>(m_pages.size()); }

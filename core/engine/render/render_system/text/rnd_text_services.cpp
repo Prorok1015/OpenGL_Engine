@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <thread>
 #include <utility>
 
 struct rnd::text_services::held_font
@@ -144,6 +145,7 @@ rnd::text_services::text_services(res::resource_system& resources, std::size_t c
 	, m_cache_entries(cache_entries)
 	, m_atlas(std::make_unique<glyph_atlas>(atlas_options, glyph_atlas_ports{}))
 	, m_tasks_lifetime(std::make_unique<ds::lifetime>(ds::lifetime_option::cancel_on_destroy))
+	, m_owner_thread(std::this_thread::get_id())
 {
 }
 
@@ -260,6 +262,7 @@ std::size_t rnd::text_services::cached_layouts() const
 std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::tag& font, const text_request& request,
 	std::pmr::memory_resource* scratch)
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::layout: the owner thread only");
 	bool loading = false;
 	font_chain chain = walk_font_chain(font, [&](const res::tag& tag) {
 		font_state state = require_font(tag);
@@ -377,13 +380,13 @@ rnd::glyph_font_source rnd::text_services::glyph_font_of(std::uint64_t id) const
 	if (it == m_glyph_fonts.end()) {
 		return {};
 	}
-	// font_resource does not carry the face index of a collection yet: the first face.
-	return glyph_font_source{ .font = it->second, .face_index = 0 };
+	return glyph_font_source{ .font = it->second, .face_index = it->second->face_index() };
 }
 
 void rnd::text_services::set_glyph_rasterizer(std::shared_ptr<const glyph_rasterizer_interface> rasterizer,
 	glyph_atlas_feeder::task_port tasks, glyph_feeder_limits limits)
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::set_glyph_rasterizer: the owner thread only");
 	m_feeder.reset();
 	if (!rasterizer || !tasks) {
 		return;
@@ -414,19 +417,22 @@ rnd::glyph_atlas_feeder::task_port rnd::text_services::worker_port(ds::task_syst
 
 void rnd::text_services::request_glyphs(const text_layout& layout)
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::request_glyphs: the owner thread only");
+	std::vector<std::uint64_t> ids;
+	ids.reserve(layout.fonts.size());
+	for (const auto& font : layout.fonts) {
+		ids.push_back(current_glyph_font_id(*font));
+	}
 	for (const glyph_quad& quad : layout.run.quads) {
-		if (quad.font_index >= layout.fonts.size()) {
-			continue;
-		}
-		const std::uint64_t id = current_glyph_font_id(*layout.fonts[quad.font_index]);
-		if (id != 0) {
-			m_atlas->request(glyph_key{ .font = id, .glyph = quad.glyph_index });
+		if (quad.font_index < ids.size() && ids[quad.font_index] != 0) {
+			m_atlas->request(glyph_key{ .font = ids[quad.font_index], .glyph = quad.glyph_index });
 		}
 	}
 }
 
 const rnd::glyph_cell* rnd::text_services::glyph(const text_layout& layout, const glyph_quad& quad) const
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::glyph: the owner thread only");
 	if (quad.font_index >= layout.fonts.size()) {
 		return nullptr;
 	}
@@ -436,6 +442,7 @@ const rnd::glyph_cell* rnd::text_services::glyph(const text_layout& layout, cons
 
 void rnd::text_services::tick()
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::tick: the owner thread only");
 	if (m_feeder) {
 		m_feeder->tick();
 	}
@@ -457,6 +464,7 @@ void rnd::text_services::tick()
 
 std::size_t rnd::text_services::flush_glyph_uploads()
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::flush_glyph_uploads: the owner thread only");
 	return m_atlas->flush_uploads();
 }
 
@@ -473,6 +481,11 @@ const std::vector<rnd::atlas_problem>& rnd::text_services::problems() const noex
 std::uint64_t rnd::text_services::problems_generation() const noexcept
 {
 	return m_problems_generation;
+}
+
+bool rnd::text_services::on_owner_thread() const noexcept
+{
+	return std::this_thread::get_id() == m_owner_thread;
 }
 
 rnd::text_measure rnd::measure_text(text_services& services, const res::tag& font, const text_request& request,

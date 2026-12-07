@@ -56,7 +56,8 @@ namespace rnd
 		// Takes the atlas's new requests and submits batches of one font each while fewer than max_batches_in_flight
 		// are running; the rest wait here for a later tick. Requests of a font the lookup has not loaded fail; those of
 		// another generation than the lookup's font are dropped (the atlas clears on its note_font). Every request the
-		// feeder drops without a raster or a failure is released in the atlas.
+		// feeder drops without a raster or a failure is released in the atlas. A rasterizer that throws fails every request
+		// of its batch with the exception's message.
 		void tick();
 		// Stops the batches of `font` in flight whose requests are of a font generation below `generation`, and drops
 		// such waiting requests: their results reach the atlas neither as rasters nor as failures. Pass the new

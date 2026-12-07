@@ -64,6 +64,7 @@ namespace rnd
 		m_queue.clear();
 		m_refused.clear();
 		m_reported.clear();
+		m_problems.clear();
 		m_uploads.clear();
 		m_upload_cursor = 0;
 		for (page_state& page : m_pages) {

@@ -400,6 +400,27 @@ BOOST_AUTO_TEST_CASE(Fail_EndsTheRequest_RefusesTheGlyph_ReportsOncePerReason)
 	BOOST_TEST(atlas.request(batch[0].key));
 }
 
+BOOST_AUTO_TEST_CASE(FontReload_DropsTheProblemsNotTakenYet_TheyWereOfTheOldFile)
+{
+	recorder rec;
+	rnd::glyph_atlas atlas(small_options(1), rec.ports());
+	atlas.note_font(k_font, 1);
+	BOOST_TEST(atlas.request({ k_font, 1 }));
+	std::vector<rnd::glyph_request> batch;
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	atlas.fail(batch.front(), "FreeType error 6");
+
+	atlas.note_font(k_font, 2);
+	BOOST_TEST(atlas.take_problems().empty());
+	// The glyph of the new file is asked for again and may fail again: that one is reported.
+	BOOST_TEST(atlas.request({ k_font, 1 }));
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	atlas.fail(batch.front(), "FreeType error 6");
+	BOOST_TEST(atlas.take_problems().size() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(MalformedRaster_GoesThroughTheFailPath)
 {
 	recorder rec;

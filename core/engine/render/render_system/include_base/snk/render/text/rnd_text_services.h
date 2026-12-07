@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -81,6 +82,7 @@ namespace rnd
 	class SNK_API text_services
 	{
 	public:
+		// "Main thread" below is the thread that constructs the services; the methods so marked assert they run on it.
 		explicit text_services(res::resource_system& resources, std::size_t cache_entries = k_layout_cache_entries);
 		// `atlas_options`: cfg fonts/atlas_max_bytes and the page size of the glyph atlas.
 		text_services(res::resource_system& resources, std::size_t cache_entries, const glyph_atlas_options& atlas_options);
@@ -195,6 +197,7 @@ namespace rnd
 		void note_glyph_font(const std::shared_ptr<const font_resource>& font);
 		void forget_glyph_font(const res::tag& tag);
 		glyph_font_source glyph_font_of(std::uint64_t id) const;
+		bool on_owner_thread() const noexcept;
 
 		res::resource_system& m_resources;
 		const std::size_t m_cache_entries;
@@ -223,6 +226,7 @@ namespace rnd
 		std::unique_ptr<glyph_atlas> m_atlas;
 		std::unique_ptr<glyph_atlas_feeder> m_feeder;
 		std::unique_ptr<ds::lifetime> m_tasks_lifetime;
+		std::thread::id m_owner_thread;
 	};
 
 	// The size of a text before it is drawn (EPIC-68 section 4.4), from the cached layout. Internal to the engine; the

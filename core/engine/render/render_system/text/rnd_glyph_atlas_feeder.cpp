@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <span>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -17,6 +19,16 @@ namespace rnd
 	namespace
 	{
 		constexpr std::string_view k_reason_not_loaded = "font is not loaded";
+
+		glyph_atlas_feeder::batch_result all_failed(std::span<const glyph_request> requests, std::string_view reason)
+		{
+			glyph_atlas_feeder::batch_result result;
+			result.failures.reserve(requests.size());
+			for (const glyph_request& request : requests) {
+				result.failures.emplace_back(request, std::string{ reason });
+			}
+			return result;
+		}
 	}
 
 	glyph_atlas_feeder::glyph_atlas_feeder(glyph_atlas& atlas, std::shared_ptr<const glyph_rasterizer_interface> rasterizer,
@@ -114,9 +126,16 @@ namespace rnd
 				const auto on_own = [&either] { either.request_stop(); };
 				const std::stop_callback by_feeder(own, on_own);
 				const std::stop_callback by_port(stop, on_own);
-				const std::vector<std::byte>& bytes = source.font->bytes();
-				return rasterizer->rasterize(std::span<const std::byte>{ bytes }, source.face_index, requests,
-					either.get_token());
+				// A throw would reach the port as a batch that did not finish: released, its glyphs submitted again each frame.
+				try {
+					const std::vector<std::byte>& bytes = source.font->bytes();
+					return rasterizer->rasterize(std::span<const std::byte>{ bytes }, source.face_index, requests,
+						either.get_token());
+				} catch (const std::exception& error) {
+					return all_failed(requests, error.what());
+				} catch (...) {
+					return all_failed(requests, "unknown error");
+				}
 			};
 			batch_done done = [alive = m_alive, this, id](batch_result result) {
 				if (*alive) {
