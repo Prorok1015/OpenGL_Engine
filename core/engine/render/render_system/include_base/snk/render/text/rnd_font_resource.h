@@ -18,7 +18,8 @@ namespace rnd
 	{
 	public:
 		font_resource(const res::tag& tag, std::shared_ptr<const res::binary_resource> file, std::shared_ptr<const font_metrics_table> metrics,
-			std::vector<res::tag> fallback, float line_height, std::uint64_t generation, res::tag parent = {})
+			std::vector<res::tag> fallback, float line_height, std::uint64_t generation, res::tag parent = {},
+			std::uint32_t face_index = 0)
 			: res::resource_entry(tag)
 			, m_file(std::move(file))
 			, m_metrics(std::move(metrics))
@@ -26,6 +27,7 @@ namespace rnd
 			, m_line_height(line_height)
 			, m_generation(generation)
 			, m_parent(std::move(parent))
+			, m_face_index(face_index)
 		{
 		}
 
@@ -43,6 +45,8 @@ namespace rnd
 		std::uint64_t generation() const { return m_generation; }
 		// The desc this one names as its `__parent`; an empty tag: none.
 		const res::tag& parent() const { return m_parent; }
+		// The face of a collection (.ttc) the metrics were built from; the glyphs are rasterized from it too.
+		std::uint32_t face_index() const { return m_face_index; }
 
 	private:
 		std::shared_ptr<const res::binary_resource> m_file;
@@ -51,5 +55,6 @@ namespace rnd
 		float m_line_height = 1.f;
 		std::uint64_t m_generation = 0;
 		res::tag m_parent;
+		std::uint32_t m_face_index = 0;
 	};
 }

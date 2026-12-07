@@ -45,6 +45,7 @@ namespace test_fonts
 		std::vector<glyph_spec> glyphs;
 		std::vector<kerning_spec> kerning;
 		std::vector<res::tag> fallback;
+		std::uint32_t face_index = 0;
 	};
 
 	inline std::uint32_t glyph_index_of(const font_spec& spec, char32_t codepoint)
@@ -85,7 +86,7 @@ namespace test_fonts
 	{
 		return std::make_shared<rnd::font_resource>(tag,
 			std::make_shared<const res::binary_resource>(tag, std::vector<std::byte>{}), metrics_of(spec),
-			spec.fallback, 1.0f, generation);
+			spec.fallback, 1.0f, generation, res::tag{}, spec.face_index);
 	}
 
 	// Every letter of the Latin and Russian alphabets (and U+0451, U+0401) at `letter`, a space at `space`.

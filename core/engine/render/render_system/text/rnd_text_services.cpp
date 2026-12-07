@@ -1,5 +1,6 @@
 #include <snk/render/text/rnd_text_services.h>
 
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/render/text/rnd_font_chain.h>
@@ -8,7 +9,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <functional>
+#include <iterator>
+#include <thread>
 #include <utility>
 
 struct rnd::text_services::held_font
@@ -131,8 +135,17 @@ bool rnd::text_services::key_equal::operator()(const cache_key& a, const key_vie
 }
 
 rnd::text_services::text_services(res::resource_system& resources, std::size_t cache_entries)
+	: text_services(resources, cache_entries, glyph_atlas_options{})
+{
+}
+
+rnd::text_services::text_services(res::resource_system& resources, std::size_t cache_entries,
+	const glyph_atlas_options& atlas_options)
 	: m_resources(resources)
 	, m_cache_entries(cache_entries)
+	, m_atlas(std::make_unique<glyph_atlas>(atlas_options, glyph_atlas_ports{}))
+	, m_tasks_lifetime(std::make_unique<ds::lifetime>(ds::lifetime_option::cancel_on_destroy))
+	, m_owner_thread(std::this_thread::get_id())
 {
 }
 
@@ -141,6 +154,9 @@ rnd::text_services::~text_services()
 	for (const res::tag& tag : m_watched) {
 		m_resources.unwatch(tag, this);
 	}
+	m_feeder.reset();
+	m_tasks_lifetime.reset();
+	m_atlas.reset();
 }
 
 rnd::font_state rnd::text_services::require_font(const res::tag& tag)
@@ -171,6 +187,7 @@ void rnd::text_services::forget_font(const res::tag& tag)
 		std::lock_guard lock(m_fonts_mutex);
 		m_fonts.erase(tag);
 	}
+	forget_glyph_font(tag);
 	// Layouts with the old font would keep its bytes loaded until the LRU drops them.
 	std::lock_guard lock(m_cache_mutex);
 	for (auto it = m_cache.begin(); it != m_cache.end();) {
@@ -245,6 +262,7 @@ std::size_t rnd::text_services::cached_layouts() const
 std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::tag& font, const text_request& request,
 	std::pmr::memory_resource* scratch)
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::layout: the owner thread only");
 	bool loading = false;
 	font_chain chain = walk_font_chain(font, [&](const res::tag& tag) {
 		font_state state = require_font(tag);
@@ -253,6 +271,9 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::ta
 	});
 	if (loading) {
 		return not_ready_layout();
+	}
+	for (const auto& resolved : chain.fonts) {
+		note_glyph_font(resolved);
 	}
 	if (!chain.problems.empty()) {
 		report_chain_problems(font, chain.fonts.empty() ? 0 : chain.fonts.front()->generation(), chain.problems);
@@ -299,6 +320,174 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::ta
 	std::shared_ptr<const text_layout> result = std::move(made);
 	put_cached(key_view{ request.text, result->fonts, style }, result);
 	return result;
+}
+
+std::uint64_t rnd::text_services::glyph_font_id(const res::tag& tag)
+{
+	const auto [it, added] = m_glyph_font_ids.try_emplace(tag, m_next_glyph_font_id);
+	if (added) {
+		++m_next_glyph_font_id;
+	}
+	return it->second;
+}
+
+std::uint64_t rnd::text_services::known_glyph_font_id(const res::tag& tag) const
+{
+	const auto it = m_glyph_font_ids.find(tag);
+	return it != m_glyph_font_ids.end() ? it->second : 0;
+}
+
+std::uint64_t rnd::text_services::current_glyph_font_id(const font_resource& font) const
+{
+	const std::uint64_t id = known_glyph_font_id(font.get_tag());
+	const auto it = m_glyph_fonts.find(id);
+	return it != m_glyph_fonts.end() && it->second->generation() == font.generation() ? id : 0;
+}
+
+void rnd::text_services::note_glyph_font(const std::shared_ptr<const font_resource>& font)
+{
+	const std::uint64_t id = glyph_font_id(font->get_tag());
+	const std::uint64_t generation = font->generation();
+	// Defensive: a newer generation of a known id does not come through the public API, since a tag's new load is only
+	// seen after forget_glyph_font has erased its entry.
+	// An older load (a layout made before the reload) would clear the atlas of the newer one.
+	if (const auto it = m_glyph_fonts.find(id); it != m_glyph_fonts.end() && it->second->generation() >= generation) {
+		return;
+	}
+	// In this order: the atlas clears and drops the old requests, the feeder stops the old batches and drops what
+	// waits, and only then does the lookup give the new load, so no old request is rasterized from new bytes.
+	m_atlas->note_font(id, generation);
+	if (m_feeder) {
+		m_feeder->cancel_font(id, generation);
+	}
+	m_glyph_fonts.insert_or_assign(id, font);
+}
+
+void rnd::text_services::forget_glyph_font(const res::tag& tag)
+{
+	const std::uint64_t id = known_glyph_font_id(tag);
+	if (id == 0) {
+		return;
+	}
+	m_atlas->forget_font(id);
+	if (m_feeder) {
+		m_feeder->cancel_font(id, UINT64_MAX);
+	}
+	m_glyph_fonts.erase(id);
+}
+
+rnd::glyph_font_source rnd::text_services::glyph_font_of(std::uint64_t id) const
+{
+	const auto it = m_glyph_fonts.find(id);
+	if (it == m_glyph_fonts.end()) {
+		return {};
+	}
+	return glyph_font_source{ .font = it->second, .face_index = it->second->face_index() };
+}
+
+void rnd::text_services::set_glyph_rasterizer(std::shared_ptr<const glyph_rasterizer_interface> rasterizer,
+	glyph_atlas_feeder::task_port tasks, glyph_feeder_limits limits)
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::set_glyph_rasterizer: the owner thread only");
+	m_feeder.reset();
+	if (!rasterizer || !tasks) {
+		return;
+	}
+	m_feeder = std::make_unique<glyph_atlas_feeder>(*m_atlas, std::move(rasterizer),
+		[this](std::uint64_t id) { return glyph_font_of(id); }, std::move(tasks), limits);
+}
+
+rnd::glyph_atlas_feeder::task_port rnd::text_services::worker_port(ds::task_system& tasks)
+{
+	using batch_result = glyph_atlas_feeder::batch_result;
+	const ds::lifetime* owner = m_tasks_lifetime.get();
+	return [&tasks, owner](glyph_atlas_feeder::batch_work work, glyph_atlas_feeder::batch_done done) {
+		const auto handle = tasks.run(ds::lane::compute,
+			ds::task_desc{ .name = "glyph batch", .category = "fonts", .visible = false }, *owner,
+			[work = std::move(work)](ds::task_context& context) { return work(context.stop); });
+		// A task that did not finish (cancelled before it ran, or it threw) still ends its batch: the feeder releases
+		// the requests a result leaves out.
+		handle.then_main(*owner, [done = std::move(done)](ds::task_result<batch_result>& result) {
+			if (result.ok() && result.value != nullptr) {
+				done(std::move(*result.value));
+			} else {
+				done(batch_result{});
+			}
+		});
+	};
+}
+
+void rnd::text_services::request_glyphs(const text_layout& layout)
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::request_glyphs: the owner thread only");
+	std::vector<std::uint64_t>& ids = m_glyph_ids_scratch;
+	ids.clear();
+	for (const auto& font : layout.fonts) {
+		ids.push_back(current_glyph_font_id(*font));
+	}
+	for (const glyph_quad& quad : layout.run.quads) {
+		if (quad.font_index < ids.size() && ids[quad.font_index] != 0) {
+			m_atlas->request(glyph_key{ .font = ids[quad.font_index], .glyph = quad.glyph_index });
+		}
+	}
+}
+
+const rnd::glyph_cell* rnd::text_services::glyph(const text_layout& layout, const glyph_quad& quad) const
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::glyph: the owner thread only");
+	if (quad.font_index >= layout.fonts.size()) {
+		return nullptr;
+	}
+	const std::uint64_t id = current_glyph_font_id(*layout.fonts[quad.font_index]);
+	return id != 0 ? m_atlas->find(glyph_key{ .font = id, .glyph = quad.glyph_index }) : nullptr;
+}
+
+void rnd::text_services::tick()
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::tick: the owner thread only");
+	if (m_feeder) {
+		m_feeder->tick();
+	}
+	// The atlas reports a problem once per clear: after one, those still true come again.
+	if (m_problems_atlas_generation != m_atlas->generation()) {
+		m_problems_atlas_generation = m_atlas->generation();
+		if (!m_problems.empty()) {
+			m_problems.clear();
+			++m_problems_generation;
+		}
+	}
+	std::vector<atlas_problem> fresh = m_atlas->take_problems();
+	if (!fresh.empty()) {
+		m_problems.insert(m_problems.end(), std::make_move_iterator(fresh.begin()),
+			std::make_move_iterator(fresh.end()));
+		++m_problems_generation;
+	}
+}
+
+std::size_t rnd::text_services::flush_glyph_uploads()
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::flush_glyph_uploads: the owner thread only");
+	return m_atlas->flush_uploads();
+}
+
+const rnd::glyph_atlas& rnd::text_services::atlas() const noexcept
+{
+	return *m_atlas;
+}
+
+const std::vector<rnd::atlas_problem>& rnd::text_services::problems() const noexcept
+{
+	return m_problems;
+}
+
+std::uint64_t rnd::text_services::problems_generation() const noexcept
+{
+	return m_problems_generation;
+}
+
+bool rnd::text_services::on_owner_thread() const noexcept
+{
+	return std::this_thread::get_id() == m_owner_thread;
 }
 
 rnd::text_measure rnd::measure_text(text_services& services, const res::tag& font, const text_request& request,
