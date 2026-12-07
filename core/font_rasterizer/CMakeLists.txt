@@ -30,7 +30,12 @@ set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_raste
 # Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake), SNK_API imports (#1652: the font adapter
 # uses the engine's resource and desc systems).
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY SNK_OUTSIDE_ENGINE TRUE)
-snk_component_headers(snk_font_rasterizer_freetype)
+if(SNK_ENGINE_SHARED)
+	snk_component_headers(snk_font_rasterizer_freetype)
+else()
+	# The static SDK reaches it only through game_host's private link; its headers name include_base types (check_sdk_base_only.py).
+	snk_component_headers(snk_font_rasterizer_freetype SDK_INTERNAL)
+endif()
 
 # Like snk_model_import_assimp: the engine's headers publicly (the library's headers name its types), its code from snk_engine.
 target_link_libraries(snk_font_rasterizer_freetype PUBLIC snk::engine_api PRIVATE snk::engine PRIVATE freetype PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>

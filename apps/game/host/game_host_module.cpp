@@ -113,6 +113,8 @@ void snk::game_host::game_host_module::initialize_services(ds::app_data_storage&
 	if (data.has_value<rnd::text_services>() && data.has_value<ds::task_system>()) {
 		auto& text = data.require<rnd::text_services>();
 		text.set_glyph_rasterizer(std::make_shared<fnt::freetype_glyph_rasterizer>(), text.worker_port(data.require<ds::task_system>()));
+	} else {
+		egLOG_WARN("game", "no text services or task system: glyphs are not rasterized, text is not drawn");
 	}
 #else
 	egLOG_WARN("game", "built without FreeType (SNK_WITH_FREETYPE=OFF): text is not drawn");
@@ -127,9 +129,12 @@ void snk::game_host::game_host_module::shutdown_services(ds::app_data_storage& d
 	data.require<res::resource_system>().unregistrate_adapter(mdl::model_adapter::INFO);
 #endif
 #if SNK_HAS_FREETYPE
-	// The feeder and its batches go before the adapter that made the fonts they read; render_term (engine) destroys text_services later.
+	// Rasterizer first, then the font adapter, for clarity: batches in flight hold the rasterizer and the font by shared_ptr and
+	// their dones check the feeder's m_alive, so either order is safe. render_term (engine) destroys text_services later.
 	if (data.has_value<rnd::text_services>()) {
 		data.require<rnd::text_services>().set_glyph_rasterizer(nullptr, {});
+	} else {
+		egLOG_WARN("game", "no text services at shutdown: no glyph rasterizer to take away");
 	}
 	fnt::unregister_font_support(data.require<res::resource_system>());
 #endif
