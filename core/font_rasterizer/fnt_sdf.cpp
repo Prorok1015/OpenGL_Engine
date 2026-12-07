@@ -303,11 +303,11 @@ namespace
 			return;
 		}
 		FT_Outline& outline = slot->outline;
-		if (outline.n_points > settings.max_outline_points) {
+		if (static_cast<std::uint32_t>(outline.n_points) > settings.max_outline_points) {
 			fail(out, too_many("points", outline.n_points, settings.max_outline_points));
 			return;
 		}
-		if (outline.n_contours > settings.max_contours) {
+		if (static_cast<std::uint32_t>(outline.n_contours) > settings.max_contours) {
 			fail(out, too_many("contours", outline.n_contours, settings.max_contours));
 			return;
 		}
@@ -321,6 +321,7 @@ namespace
 			fail(out, "glyph " + std::to_string(out.glyph) + " is larger than " + std::to_string(limit) + " px");
 			return;
 		}
+		// Defence in depth: under today's ceilings (2048 px) a bitmap needs at most ~55 MB, so no test reaches this.
 		if (size.width * size.height * static_cast<double>(sdf_bytes_per_px) > static_cast<double>(fnt::sdf_memory_budget_bytes)) {
 			fail(out, "glyph " + std::to_string(out.glyph) + " is over the SDF memory budget");
 			return;

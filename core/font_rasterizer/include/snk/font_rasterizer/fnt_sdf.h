@@ -67,7 +67,8 @@ namespace fnt
 	// Rasterizes `glyphs` (glyph indices) of the font in `font_bytes`, one entry per glyph in order. A glyph FreeType
 	// cannot make or over a cap or budget fails alone; bytes that are not a font or settings out of range fail every
 	// entry. Uses a FreeType library and face of its own for the call and no global state, so calls may run on any
-	// threads at once, over the same bytes too.
+	// threads at once, over the same bytes too. FreeType's memory for a composite grows with the file before the part
+	// cap refuses it, so the caller bounds the file's size (the font adapter's k_max_font_file_bytes, #1693).
 	[[nodiscard]] SNK_FONT_RASTERIZER_API std::vector<sdf_glyph> rasterize_sdf(std::span<const std::byte> font_bytes,
 		std::span<const std::uint32_t> glyphs, const sdf_settings& settings);
 
