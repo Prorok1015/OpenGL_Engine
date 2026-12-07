@@ -155,6 +155,8 @@ namespace test_util
 					break;
 				}
 
+				// The injected defines are a block that `#line 1 <n>` opens and the next #line closes (#1425).
+				bool in_define_block = false;
 				std::size_t pos = 0;
 				while (pos < hdr.body.size()) {
 					const std::size_t nl = hdr.body.find('\n', pos);
@@ -165,7 +167,11 @@ namespace test_util
 					}
 					pos = nl == std::string::npos ? hdr.body.size() : nl + 1;
 					if (line.starts_with("#line ")) {
-						break;
+						if (in_define_block) {
+							break;
+						}
+						in_define_block = true;
+						continue;
 					}
 					constexpr std::string_view prefix = "#define ";
 					if (line.starts_with(prefix)) {
