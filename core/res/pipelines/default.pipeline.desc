@@ -2,15 +2,6 @@
     "__type" : "pipeline_desc",
     "__version" : 1,
     "targets" : {
-        "depth" : {
-            "format" : "D32",
-            "size" : "view",
-            "camera" : "depth_target",
-            "sampler" : {
-                "filter" : "nearest",
-                "wrap" : "clamp_to_border"
-            }
-        },
         "accum" : {
             "format" : "RGBA16F",
             "size" : "view",
@@ -18,6 +9,15 @@
             "sampler" : {
                 "filter" : "linear",
                 "wrap" : "clamp_to_edge"
+            }
+        },
+        "depth" : {
+            "format" : "D32",
+            "size" : "view",
+            "camera" : "depth_target",
+            "sampler" : {
+                "filter" : "nearest",
+                "wrap" : "clamp_to_border"
             }
         },
         "reveal" : {
