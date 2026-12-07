@@ -427,14 +427,6 @@ struct res::resource_system::reference_graph {
     }
   }
 
-  // The index named `guid` after all while `owner` was reading it by `fallback`: the load resolved it again, nothing to wait for.
-  void drop_unbound(const block *owner, const res::asset_id &guid) {
-    std::lock_guard lock(m_mutex);
-    if (const auto known = m_blocks.find(owner); known != m_blocks.end()) {
-      std::erase_if(known->second.unbound_refs, [&](const unbound &u) { return u.guid == guid; });
-    }
-  }
-
   // What the live blocks have read by path for a guid, copied: the caller asks the asset index with no lock held. Only the
   // blocks that hold something are looked at; one that is gone, failed or empty leaves the set here.
   std::vector<unbound_item> unbound_items() {
