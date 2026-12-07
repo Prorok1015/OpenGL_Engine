@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -70,7 +71,11 @@ namespace
 			for (int pass = 0; pass < 200; ++pass) {
 				pump();
 				publisher.follow(problems, revision, [this] { return files; },
-					[this](const res::tag& tag) { return edt::load_font(*rs, tag); });
+					[this](const res::tag& tag) { return edt::load_font(*rs, tag); },
+					[this](const res::tag& tag) {
+						const auto it = stamps.find(std::string(tag.view()));
+						return it == stamps.end() ? std::string{ "1" } : it->second;
+					});
 				if (!publisher.loading()) return;
 			}
 			BOOST_FAIL("the fonts did not settle");
@@ -89,7 +94,21 @@ namespace
 		edt::problem_list problems;
 		edt::font_problem_publisher publisher;
 		std::vector<res::tag> files;
+		// What a file is "now": a test changes it where it changes the file's bytes (the real stamp is the asset database's record).
+		std::map<std::string, std::string> stamps;
 	};
+
+	// The sfnt's table directory: where a table of the font lies.
+	std::pair<std::size_t, std::size_t> table_range(const std::vector<std::byte>& font, std::string_view tag)
+	{
+		const auto u16 = [&](std::size_t at) { return (static_cast<std::size_t>(font[at]) << 8) | static_cast<std::size_t>(font[at + 1]); };
+		const auto u32 = [&](std::size_t at) { return (u16(at) << 16) | u16(at + 2); };
+		for (std::size_t i = 0; i < u16(4); ++i) {
+			const std::size_t record = 12 + 16 * i;
+			if (std::equal(tag.begin(), tag.end(), reinterpret_cast<const char*>(font.data()) + record)) return { u32(record + 8), u32(record + 12) };
+		}
+		return { 0, 0 };
+	}
 }
 
 BOOST_FIXTURE_TEST_SUITE(FntEditorFontProblems, editor_font_env)
@@ -107,8 +126,11 @@ BOOST_AUTO_TEST_CASE(AFontWhoseFileIsMissing_AndOneWhoseFileIsNoFont_AreErrorRow
 	const res::tag garbage = font_file("garbage.font.desc", "memory://t/garbage.ttf");
 	settle();
 	const auto found = rows();
-	// Each font has its row (the failed file may add one of its own).
+	// One error row for each: the desc and the file it names report the same thing once.
 	for (const res::tag& tag : { missing, garbage }) {
+		const auto count = std::ranges::count_if(found, [&](const edt::problem& row) { return row.file == tag.view(); });
+		BOOST_TEST_MESSAGE(tag.view());
+		BOOST_TEST(count == 1);
 		const auto own = std::ranges::find_if(found, [&](const edt::problem& row) {
 			return row.file == tag.view() && row.message.find("/source") != std::string::npos;
 		});
@@ -139,9 +161,40 @@ BOOST_AUTO_TEST_CASE(AFallbackCycleOfTwoFonts_IsAWarningOfEach_AndMendingTheFile
 
 	rs->store(b, test_util::to_bytes(R"({"__type":"font_desc","__version":1,"source":"memory://t/noto.ttf"})"));
 	rs->signal_changed(b);
+	stamps[std::string(b.view())] = "2";
 	settle(2);
 	BOOST_TEST(rows().empty());
 	(void)a;
+}
+
+BOOST_AUTO_TEST_CASE(AFontWhoseKerningTableIsDamaged_IsAWarning)
+{
+	std::vector<std::byte> damaged = read_font("NotoSans-Regular.ttf");
+	const auto [offset, length] = table_range(damaged, "GPOS");
+	BOOST_REQUIRE(length > 100u && offset + length <= damaged.size());
+	std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), std::byte{ 0xFF });
+	rs->store(res::tag{ "memory://t/nokern.ttf" }, std::move(damaged));
+	const res::tag tag = font_file("nokern.font.desc", "memory://t/nokern.ttf");
+	settle();
+	const auto found = rows();
+	BOOST_REQUIRE_EQUAL(found.size(), 1u);
+	BOOST_TEST(found[0].file == tag.view());
+	BOOST_TEST((found[0].severity == edt::problem_severity::warning));
+	BOOST_TEST(found[0].message.find("kerning") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AFontFileThatIsAddedLater_TakesTheRowAway)
+{
+	const res::tag tag = font_file("late.font.desc", "memory://t/late.ttf");
+	settle();
+	BOOST_REQUIRE_EQUAL(rows().size(), 1u);
+
+	rs->store(res::tag{ "memory://t/late.ttf" }, read_font("NotoSans-Regular.ttf"));
+	rs->signal_changed(res::tag{ "memory://t/late.ttf" });
+	rs->signal_changed(tag);
+	stamps["memory://t/late.ttf"] = "2";
+	settle(2);
+	BOOST_TEST(rows().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

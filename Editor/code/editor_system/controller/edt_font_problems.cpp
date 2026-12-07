@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <set>
+#include <tuple>
 #include <utility>
 
 namespace
@@ -23,16 +25,19 @@ namespace
 	}
 }
 
-std::vector<edt::problem> edt::font_problem_publisher::to_problems(const res::tag& tag, const font_load& load, const rnd::font_lookup& lookup)
+std::vector<edt::problem> edt::font_problem_publisher::to_problems(const res::tag& tag, const font_load& load, const rnd::font_lookup& lookup, bool with_chain)
 {
 	std::vector<problem> out;
 	if (load.pending) {
 		return out;
 	}
 	bool failed_with_a_reason = false;
+	std::set<std::tuple<bool, std::string, std::string>> told;
 	for (const res::diagnostic& item : load.diagnostics) {
 		const bool error = item.severity == res::diagnostic_severity::error;
 		failed_with_a_reason = failed_with_a_reason || error;
+		// The desc and the file it names may both report the same missing file: one row.
+		if (!told.emplace(error, item.json_path, item.reason).second) continue;
 		// A diagnostic of another file (a parent, the .ttf) says whose it is.
 		const bool own = item.resource.empty() || item.resource == tag.view();
 		out.push_back(row(error ? problem_severity::error : problem_severity::warning, tag,
@@ -47,57 +52,132 @@ std::vector<edt::problem> edt::font_problem_publisher::to_problems(const res::ta
 	if (load.font->metrics().kerning_left_out) {
 		out.push_back(row(problem_severity::warning, tag, "a kerning table of the font is damaged or asks for more work than a real font does: its kerning is left out"));
 	}
-	const rnd::font_chain chain = rnd::walk_font_chain(tag, lookup);
-	for (const std::string& line : chain.problems) {
-		out.push_back(row(problem_severity::warning, tag, line));
+	if (with_chain) {
+		const rnd::font_chain chain = rnd::walk_font_chain(tag, lookup);
+		std::set<std::string> lines;
+		for (const std::string& line : chain.problems) {
+			if (lines.insert(line).second) out.push_back(row(problem_severity::warning, tag, line));
+		}
 	}
 	return out;
 }
 
-void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t revision, const lister& list, const loader& load)
+namespace
 {
-	if (revision == m_revision && !m_pending) {
+	std::string stamp_text(const std::vector<res::tag>& deps, const edt::font_problem_publisher::stamper& stamp)
+	{
+		std::string text;
+		for (const res::tag& dep : deps) {
+			const std::string one = stamp(dep);
+			text += one.empty() ? "-" : one;
+			text += '|';
+		}
+		return text;
+	}
+
+	void add_once(std::vector<res::tag>& tags, const res::tag& tag)
+	{
+		if (std::ranges::find(tags, tag) == tags.end()) tags.push_back(tag);
+	}
+}
+
+void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t revision, const lister& list, const loader& load, const stamper& stamp)
+{
+	const bool moved = revision != m_revision;
+	if (!moved && !m_pending) {
 		return;
 	}
 	m_revision = revision;
-	m_pending = false;
+	if (moved) {
+		std::vector<res::tag> tags = list();
+		std::ranges::sort(tags, [](const res::tag& a, const res::tag& b) { return a.view() < b.view(); });
+		m_not_loaded = tags.size() > k_max_fonts ? tags.size() - k_max_fonts : 0;
+		tags.resize(std::min(tags.size(), k_max_fonts));
+		m_listed = std::move(tags);
+		std::erase_if(m_entries, [this](const auto& item) {
+			return std::ranges::none_of(m_listed, [&item](const res::tag& tag) { return tag.view() == item.first; });
+		});
+	}
 
-	std::vector<res::tag> tags = list();
-	std::ranges::sort(tags, [](const res::tag& a, const res::tag& b) { return a.view() < b.view(); });
-	const std::size_t not_loaded = tags.size() > k_max_fonts ? tags.size() - k_max_fonts : 0;
-	tags.resize(std::min(tags.size(), k_max_fonts));
-
-	// Every font once per pass: the files of the project, and the fallbacks they name.
+	// Every font once per pass, the fallbacks they name included: at most k_max_fonts loads.
 	std::map<std::string, font_load> loads;
-	const auto load_of = [&](const res::tag& tag) -> const font_load& {
+	const auto load_of = [&](const res::tag& tag) -> const font_load* {
 		auto it = loads.find(std::string(tag.view()));
-		if (it == loads.end()) {
-			it = loads.emplace(std::string(tag.view()), load(tag)).first;
-			if (it->second.pending) m_pending = true;
-		}
-		return it->second;
+		if (it != loads.end()) return &it->second;
+		if (loads.size() >= k_max_fonts) return nullptr;
+		return &loads.emplace(std::string(tag.view()), load(tag)).first->second;
 	};
 
-	std::vector<problem> rows;
-	for (const res::tag& tag : tags) {
-		const font_load& own = load_of(tag);
-		bool chain_pending = false;
-		const rnd::font_lookup lookup = [&](const res::tag& other) -> std::shared_ptr<const rnd::font_resource> {
-			const font_load& found = load_of(other);
-			chain_pending = chain_pending || found.pending;
-			return found.font;
-		};
-		std::vector<problem> found = to_problems(tag, own, lookup);
-		if (chain_pending) {
-			// A fallback still loading would read as a missing one: this font is judged in the next pass.
+	std::size_t skipped = 0;
+	for (const res::tag& tag : m_listed) {
+		entry& item = m_entries[std::string(tag.view())];
+		const bool judge = moved ? (item.stamp.empty() || item.pending || stamp_text(item.deps, stamp) != item.stamp) : item.pending;
+		if (!judge) continue;
+
+		const font_load* own = load_of(tag);
+		if (!own) {
+			++skipped;
+			item.stamp.clear();
 			continue;
 		}
-		rows.insert(rows.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+		bool chain_pending = false;
+		bool chain_skipped = false;
+		std::vector<res::tag> touched;
+		std::vector<std::shared_ptr<void>> loading;
+		const rnd::font_lookup lookup = [&](const res::tag& other) -> std::shared_ptr<const rnd::font_resource> {
+			touched.push_back(other);
+			const font_load* found = other == tag ? own : load_of(other);
+			if (!found) {
+				chain_skipped = true;
+				return nullptr;
+			}
+			if (found->pending) {
+				chain_pending = true;
+				loading.push_back(found->keep);
+			}
+			return found->font;
+		};
+		std::vector<problem> found = to_problems(tag, *own, lookup);
+		if (own->pending || chain_pending) {
+			// Still loading: the earlier rows stay (no flicker on a reload), and a fallback not there yet is not taken for a missing one.
+			item.pending = true;
+			item.keep = std::move(loading);
+			if (own->pending) item.keep.push_back(own->keep);
+			continue;
+		}
+		if (chain_skipped) {
+			found = to_problems(tag, *own, {}, false);
+			found.push_back(row(problem_severity::warning, tag, std::format("the fallback chain was not looked at to its end (at most {} fonts are loaded in a pass)", k_max_fonts)));
+		}
+		item.pending = false;
+		item.rows = std::move(found);
+		item.deps.clear();
+		item.deps.push_back(tag);
+		for (const res::tag& dep : own->depends_on) add_once(item.deps, dep);
+		for (const res::tag& dep : touched) add_once(item.deps, dep);
+		item.keep.clear();
+		if (!own->font) {
+			item.stamp.clear();
+			item.keep.push_back(own->keep);
+		} else {
+			item.stamp = chain_skipped ? std::string{} : stamp_text(item.deps, stamp);
+		}
 	}
-	if (not_loaded > 0) {
+
+	m_pending = std::ranges::any_of(m_listed, [this](const res::tag& tag) { return m_entries[std::string(tag.view())].pending; });
+
+	std::vector<problem> rows;
+	std::set<std::tuple<problem_severity, std::string, std::string, std::string>> seen;
+	for (const res::tag& tag : m_listed) {
+		for (const problem& item : m_entries[std::string(tag.view())].rows) {
+			if (seen.emplace(item.severity, item.file, item.code, item.message).second) rows.push_back(item);
+		}
+	}
+	const std::size_t not_looked_at = m_not_loaded + skipped;
+	if (not_looked_at > 0) {
 		problem item;
 		item.severity = problem_severity::warning;
-		item.message = std::format("{} more font file(s) were not looked at (at most {} are)", not_loaded, k_max_fonts);
+		item.message = std::format("{} more font file(s) were not looked at (at most {} are)", not_looked_at, k_max_fonts);
 		rows.push_back(std::move(item));
 	}
 	if (rows.size() > k_max_rows) {
@@ -109,10 +189,6 @@ void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t r
 		rows.push_back(std::move(item));
 	}
 
-	m_keep.clear();
-	for (auto& [name, loaded] : loads) {
-		if (loaded.keep) m_keep.push_back(std::move(loaded.keep));
-	}
 	if (rows.empty()) {
 		if (m_published) problems.clear(source);
 		m_published = false;
@@ -129,24 +205,34 @@ void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t r
 	m_published = true;
 }
 
+void edt::font_problem_publisher::drop_handles()
+{
+	for (auto& [name, item] : m_entries) item.keep.clear();
+	m_entries.clear();
+	m_listed.clear();
+	m_pending = false;
+	m_revision = ~std::uint64_t{ 0 };
+}
+
 void edt::font_problem_publisher::clear(problem_list& problems)
 {
 	if (m_published) problems.clear(source);
 	m_published = false;
-	m_pending = false;
-	m_revision = ~std::uint64_t{ 0 };
 	m_rows.clear();
-	m_keep.clear();
+	m_not_loaded = 0;
+	drop_handles();
 }
 
 edt::font_load edt::load_font(res::resource_system& resources, const res::tag& tag)
 {
 	auto handle = resources.require<rnd::font_resource>(tag);
 	font_load out;
-	if (handle.has_error()) {
+	if (handle.has_error() || handle.is_ready()) {
 		res::diagnostics_collector collector;
 		collector.collect(handle.get_control_block());
 		out.diagnostics = collector.items();
+	}
+	if (handle.has_error()) {
 		if (out.diagnostics.empty()) {
 			res::diagnostic item;
 			item.reason = handle.error_text();
@@ -156,6 +242,7 @@ edt::font_load edt::load_font(res::resource_system& resources, const res::tag& t
 		out.pending = true;
 	} else {
 		out.font = handle.get();
+		if (out.font && out.font->file()) out.depends_on.push_back(out.font->file()->get_tag());
 	}
 	out.keep = std::make_shared<decltype(handle)>(std::move(handle));
 	return out;

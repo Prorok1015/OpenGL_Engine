@@ -1,8 +1,5 @@
-#include "edt_instance_material.h"
-#if SNK_HAS_FREETYPE
-#include <snk/font_rasterizer/fnt_font_support.h>
-#endif
 #include "edt_editor_system.h"
+#include "edt_instance_material.h"
 #include "edt_agent_log_filter.h"
 #include "edt_level_load_component.h"
 #include "edt_level_disk_banner.h"
@@ -21,6 +18,9 @@
 #include <algorithm>
 #include <map>
 #include <chrono>
+#if SNK_HAS_FREETYPE
+#include <snk/font_rasterizer/fnt_font_support.h>
+#endif
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
@@ -253,14 +253,6 @@ edt::editor_system::~editor_system()
 	}
 	if (m_agent) m_agent->shutdown();
 	if (m_import) m_import->shutdown();
-#if SNK_HAS_FREETYPE
-	if (m_font_support) {
-		// The handles that keep the fonts loaded go before the adapter that made them.
-		if (m_problems) m_problems->forget_fonts();
-		fnt::unregister_font_support(m_res);
-		m_font_support = false;
-	}
-#endif
 	// The layer may outlive this system: no game layout drawn through it any more.
 	if (editor_layer) {
 		editor_layer->set_game_layout(nullptr, nullptr, nullptr, nullptr);
@@ -308,6 +300,15 @@ edt::editor_system::~editor_system()
 		ctx_mgr->set_on_reload_result(nullptr);
 		ctx_mgr->set_on_level_switched(nullptr);
 	}
+#if SNK_HAS_FREETYPE
+	// Last: the jobs and Play that may load a font are over. The handles that keep the fonts loaded go before the adapter that made them;
+	// with the context gone its problem list is gone too (the handles only).
+	if (m_font_support) {
+		if (m_problems) m_problems->forget_fonts(m_context_alive.lock() != nullptr);
+		fnt::unregister_font_support(m_res);
+		m_font_support = false;
+	}
+#endif
 }
 
 std::string edt::editor_system::show_search_offer(const search_offers::offer& offer)
