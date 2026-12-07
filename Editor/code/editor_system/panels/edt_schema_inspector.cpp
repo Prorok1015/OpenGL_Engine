@@ -717,6 +717,10 @@ namespace
 				const edt::picker::reference_state verdict = edt::picker::judge_text(edt::picker::filter_of(field), shown, *catalog);
 				if (verdict.severity == edt::picker::reference_state::level::error) {
 					draw_red(verdict.text, ctx);
+				} else if (verdict.severity == edt::picker::reference_state::level::warning) {
+					ImGui::PushStyleColor(ImGuiCol_Text, colors_of(ctx).warning);
+					ImGui::TextWrapped("%s", verdict.text.c_str());
+					ImGui::PopStyleColor();
 				} else if (verdict.severity == edt::picker::reference_state::level::note) {
 					ImGui::TextDisabled("%s", verdict.text.c_str());
 				}

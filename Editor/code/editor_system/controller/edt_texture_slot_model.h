@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/model_codec/res_tag.h>
+#include <snk/render/rnd_shader_desc.h>
 #include <boost/json/array.hpp>
 #include <boost/json/value.hpp>
 #include <cstddef>
@@ -23,6 +24,8 @@ namespace edt
 		std::string name{};
 		// The material's shader declares the slot (#1461 PR 3); false: a texture of a slot the shader does not name.
 		bool declared = true;
+		// What the shader's sampler reads (#1553): the textures the slot offers follow it.
+		rnd::sampler_type type = rnd::sampler_type::texture_2d;
 	};
 
 	// Diffuse, Specular, Normal: /samplers/0..2, the slots the scene shaders sample.

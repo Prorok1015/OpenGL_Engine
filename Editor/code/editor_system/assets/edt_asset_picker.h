@@ -2,6 +2,7 @@
 #include "edt_asset_database.h"
 #include <snk/desc/desc_schema.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/render/rnd_shader_desc.h>
 #include <boost/json.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -63,9 +64,13 @@ namespace edt::picker
 
 	// The `__type` of a 2D texture desc (`*.txm.desc`), what a material's texture slot takes.
 	inline constexpr std::string_view k_texture_desc_type = "texture_2d_desc";
-	// A material's texture slot (#1205): texture descs only. A picture is refused by judge ("Create Texture first"); a
-	// drop of one goes through choose_texture.
-	filter texture_filter();
+	// The `__type` of a cube map desc, what a slot of a shader's sampler of type "cube" takes (#1553).
+	inline constexpr std::string_view k_cubemap_desc_type = "texture_cubemap_desc";
+	// The `__type` of the texture descs a slot of `type` takes.
+	std::string_view texture_desc_type(rnd::sampler_type type);
+	// A material's texture slot (#1205): the texture descs of the slot's type only (2D, or cube map for a sampler of type "cube",
+	// #1553). A picture is refused by judge ("Create Texture first"); a drop of one goes through choose_texture.
+	filter texture_filter(rnd::sampler_type type = rnd::sampler_type::texture_2d);
 
 	// `path` ends with one of the extensions of `extensions` (letter case ignored); an empty list takes everything.
 	bool extension_matches(std::string_view path, std::string_view extensions);
@@ -136,6 +141,8 @@ namespace edt::picker
 			ok,
 			// Worth saying, not an error (the type is not read yet).
 			note,
+			// The value is kept and works, but is not what the field asks for (a 2D texture in a cube map slot, #1553).
+			warning,
 			error,
 		};
 		level severity = level::ok;
@@ -165,9 +172,12 @@ namespace edt::picker
 	// A file dropped on a texture slot (`path` below res://, as the asset browser sends it): a texture desc is judged as
 	// judge_drop judges it; a picture is taken as its texture desc (`texture_of`), and without one it is rejected with
 	// "Create Texture first". Writes nothing: making the desc is the picture viewer's Create Texture.
-	texture_choice choose_texture(std::string_view path, const catalog* source, const picture_texture_lookup& texture_of);
+	texture_choice choose_texture(std::string_view path, const catalog* source, const picture_texture_lookup& texture_of,
+		rnd::sampler_type type = rnd::sampler_type::texture_2d);
 
 	// judge_text of texture_filter for the value a texture slot holds, except that a picture there (an imported material's
-	// sampler) is a note, not an error: the runtime loads it, only its settings need a texture desc.
-	reference_state judge_texture_text(std::string_view text, const catalog& source);
+	// sampler) is a note, not an error: the runtime loads it, only its settings need a texture desc. A texture desc of the other
+	// type (2D in a cube map slot or the reverse) and a picture in a cube map slot are a warning (#1553): the value stays.
+	reference_state judge_texture_text(std::string_view text, const catalog& source,
+		rnd::sampler_type type = rnd::sampler_type::texture_2d);
 }
