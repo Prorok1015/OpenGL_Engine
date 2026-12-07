@@ -7,12 +7,19 @@
 #include FT_TRUETYPE_TABLES_H
 
 // What snk_ftoption.h and snk_ftmodule.h (ftconfig/) promise, checked where FreeType is used: a FreeType that took its own
-// ftoption.h or another version would have no GPOS kerning, or a zlib the licence notice does not name.
+// ftoption.h or another version would have no GPOS kerning, a zlib the licence notice does not name, a bytecode interpreter
+// running untrusted programs or a getenv in every FT_Init_FreeType.
 #ifndef TT_CONFIG_OPTION_GPOS_KERNING
 #error "snk_ftoption.h was not used: TT_CONFIG_OPTION_GPOS_KERNING is off"
 #endif
 #ifdef FT_CONFIG_OPTION_USE_ZLIB
 #error "snk_ftoption.h was not used: FreeType is built with zlib"
+#endif
+#if defined(TT_CONFIG_OPTION_BYTECODE_INTERPRETER) || defined(TT_USE_BYTECODE_INTERPRETER)
+#error "snk_ftoption.h was not used: FreeType is built with the TrueType bytecode interpreter"
+#endif
+#ifdef FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES
+#error "snk_ftoption.h was not used: FreeType reads FREETYPE_PROPERTIES from the environment"
 #endif
 static_assert(FREETYPE_MAJOR == 2 && FREETYPE_MINOR == 13 && FREETYPE_PATCH == 3,
 	"FreeType was updated: check ftconfig/snk_ftoption.h and snk_ftmodule.h against its ftoption.h and ftmodule.h, and THIRD_PARTY_NOTICES.md");
