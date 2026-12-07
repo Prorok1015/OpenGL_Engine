@@ -1,4 +1,5 @@
 #include "edt_font_problems.h"
+#include "edt_font_charset.h"
 #include <snk/desc/desc_base.hpp>
 #include <snk/resource/res_system.h>
 #include <algorithm>
@@ -59,6 +60,14 @@ std::vector<edt::problem> edt::font_problem_publisher::to_problems(const res::ta
 		std::set<std::string> lines;
 		for (const std::string& line : chain.problems) {
 			if (lines.insert(line).second) out.push_back(row(problem_severity::warning, tag, line));
+		}
+		// A cut chain may miss a glyph a font past the cut has: the row would blame the charset for it.
+		if (chain.problems.empty()) {
+			const font_charset_report report = font_charset_report_of(tag, lookup);
+			if (report.missing_count > 0) {
+				out.push_back(row(problem_severity::warning, tag, std::format("/charset: {} of {} codepoints have no glyph in the font or its fallbacks: {}",
+					report.missing_count, report.requested, codepoint_ranges_text(report.missing)), "charset_without_glyphs"));
+			}
 		}
 	}
 	return out;
