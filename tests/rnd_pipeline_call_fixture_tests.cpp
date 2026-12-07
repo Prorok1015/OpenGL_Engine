@@ -337,6 +337,28 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
 }
 
+// The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the
+// pipeline runs pass by pass (#1620), so this golden records the order the frame takes.
+BOOST_AUTO_TEST_CASE(TextureThenScreenCameraInOneGroup_RecordsTheGroupsOrder)
+{
+	pipeline_call_fixture fx;
+	auto& w0 = fx.add_world("w0");
+	auto& w1 = fx.add_world("w1");
+
+	const glm::ivec4 vp{ 0, 0, 256, 256 };
+	const res::tag rt0(res::tag::memory, "__cam0_rt");
+	fx.add_camera(w0, 0, vp, rt0);
+	fx.add_camera(w1, 0, vp);
+	populate_full_scene(fx, w0, k_no_transparent);
+	populate_full_scene(fx, w1);
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_TEST(std::ranges::any_of(frame.passes, [](const recorded_pass& p) { return p.backbuffer; }));
+	BOOST_TEST(std::ranges::any_of(frame.passes, [&](const recorded_pass& p) { return !p.colors.empty() && p.colors[0].target == rt0; }));
+	check_golden(frame, "texture_then_screen_one_group");
+}
+
 BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFallbackTargets)
 {
 	pipeline_call_fixture fx;
