@@ -162,6 +162,28 @@ BOOST_AUTO_TEST_CASE(Kerning_MovesTheLeftGlyphsAdvance)
 	BOOST_REQUIRE(glyphs.size() == 3u);
 	BOOST_TEST(same(glyphs[0].advance, 0.6f - 0.08f));
 	BOOST_TEST(same(glyphs[1].advance, 0.65f));
+	BOOST_TEST(glyphs[1].unsafe_to_break);
+	BOOST_TEST(!glyphs[2].unsafe_to_break);
+}
+
+// The kerning of A and V sits in A's advance: a line that ends after A must not keep it.
+BOOST_AUTO_TEST_CASE(ABreakInsideAKernedPair_LeavesNoKerningAtTheEndOfTheLine)
+{
+	set(a, latin());
+	rnd::text_layout_params params;
+	params.text = "AV";
+	params.font_chain = chain;
+	params.size = 10.0f;
+	params.box = { 7.0f, 0.0f };
+	params.wrap = rnd::text_wrap::character;
+	const rnd::glyph_run left = rnd::layout_text(params, shaper, std::pmr::get_default_resource());
+	params.align_h = rnd::text_align_h::right;
+	const rnd::glyph_run right = rnd::layout_text(params, shaper, std::pmr::get_default_resource());
+	BOOST_REQUIRE(left.lines == 2u);
+	BOOST_REQUIRE(!left.quads.empty());
+	BOOST_REQUIRE(!right.quads.empty());
+	BOOST_TEST(left.quads[0].line == 0u);
+	BOOST_TEST(same(right.quads[0].position.x - left.quads[0].position.x, 7.0f - 6.0f));
 }
 
 BOOST_AUTO_TEST_CASE(Kerning_IsNotAppliedAcrossFonts)
@@ -225,6 +247,35 @@ BOOST_AUTO_TEST_CASE(OtherCombiningMarks_JoinTheClusterOfTheirBase)
 	BOOST_TEST(glyphs[1].glyph_index == 0u);
 	BOOST_TEST(glyphs[1].cluster == 0u);
 	BOOST_TEST(glyphs[2].cluster == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(TwoMarksOnOneBase_AreOneCluster)
+{
+	set(a, latin());
+	const auto glyphs = shape("A\xCC\x81\xCC\x82" "B");
+	BOOST_REQUIRE(glyphs.size() == 4u);
+	BOOST_TEST(glyphs[1].cluster == 0u);
+	BOOST_TEST(glyphs[2].cluster == 0u);
+	BOOST_TEST(glyphs[3].cluster == 5u);
+}
+
+// The layout takes a cluster that starts with a space for a space that hangs at the end of a line.
+BOOST_AUTO_TEST_CASE(AMarkAtTheStart_OrAfterASpaceOrAControl_IsAClusterOfItsOwn)
+{
+	set(a, latin());
+	const auto first = shape("\xCC\x81" "A");
+	BOOST_REQUIRE(first.size() == 2u);
+	BOOST_TEST(first[0].cluster == 0u);
+	BOOST_TEST(first[1].cluster == 2u);
+
+	const auto after_space = shape(" \xCC\x81");
+	BOOST_REQUIRE(after_space.size() == 2u);
+	BOOST_TEST(after_space[0].cluster == 0u);
+	BOOST_TEST(after_space[1].cluster == 1u);
+
+	const auto after_newline = shape("\n\xCC\x81");
+	BOOST_REQUIRE(after_newline.size() == 2u);
+	BOOST_TEST(after_newline[1].cluster == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(InvalidUtf8_IsOneReplacementPerMaximalInvalidSubpart)

@@ -27,9 +27,9 @@ namespace rnd
 
 	// The v1 shaper (EPIC-68 section 4.4): one glyph per character from the cmap of the first font of the chain that
 	// has it, .notdef of the first loaded font when none has, advance and kerning from the metrics table, no
-	// ligatures. U+0439, U+0451 and their capitals written as a letter and a combining mark are drawn with the
-	// precomposed glyph when the font has one. A font that failed to load is passed over; one still loading makes the
-	// whole call not_ready.
+	// ligatures; the right glyph of a kerned pair is unsafe to break before. U+0439, U+0451 and their capitals
+	// written as a letter and a combining mark are drawn with the precomposed glyph when the font has one. A font
+	// that failed to load is passed over; one still loading makes the whole call not_ready.
 	class SNK_API basic_shaper final : public text_shaper_interface
 	{
 	public:

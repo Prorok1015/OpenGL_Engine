@@ -50,6 +50,15 @@ namespace
 
 	using font_list = std::pmr::vector<std::shared_ptr<const rnd::font_resource>>;
 
+	// A mark after a space or a control character is a cluster of its own: the layout would take the pair for a
+	// space that hangs at the end of a line.
+	bool carries_marks(char32_t codepoint)
+	{
+		const bool control = codepoint < 0x20 || (codepoint >= 0x7F && codepoint <= 0x9F);
+		const bool space = codepoint == U' ' || codepoint == 0x00A0 || codepoint == 0x202F || codepoint == 0x3000;
+		return !control && !space;
+	}
+
 	std::optional<glyph_hit> find_glyph(const font_list& fonts, char32_t codepoint)
 	{
 		for (std::size_t index = 0; index < fonts.size(); ++index) {
@@ -117,17 +126,22 @@ rnd::shape_status rnd::basic_shaper::shape(std::string_view utf8, const shape_pa
 		const bool joins_base = has_base && rnd::utf8::combining_mark(codepoint);
 		if (!joins_base) {
 			base_cluster = cluster;
-			has_base = true;
+			has_base = carries_marks(codepoint);
 		}
 
 		const font_metrics_table& metrics = fonts[glyph.font]->metrics();
 		const float em = em_of(metrics);
 		const glyph_metrics* drawn = metrics.glyph(glyph.glyph);
+		bool kerned = false;
 		if (out.size() > start && out.back().font_index == glyph.font) {
 			shaped_glyph& previous = out.back();
-			previous.advance += static_cast<float>(metrics.kerning_of(previous.glyph_index, glyph.glyph)) * em;
+			const std::int16_t kerning = metrics.kerning_of(previous.glyph_index, glyph.glyph);
+			previous.advance += static_cast<float>(kerning) * em;
+			kerned = kerning != 0;
 		}
 		shaped_glyph shaped;
+		// The kerning sits in the left glyph's advance: a line ending there must be shaped again without it.
+		shaped.unsafe_to_break = kerned;
 		shaped.font_index = glyph.font;
 		shaped.glyph_index = glyph.glyph;
 		shaped.advance = drawn ? static_cast<float>(drawn->advance) * em : 0.0f;

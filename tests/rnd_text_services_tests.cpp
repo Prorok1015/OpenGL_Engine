@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -85,6 +86,21 @@ struct services_fixture : test_util::ram_res_env
 		return out;
 	}
 
+	// Each call asks for the fonts the chain has reached so far; each pump loads them.
+	std::shared_ptr<const rnd::text_layout> ready_layout(const res::tag& font, const rnd::text_request& request)
+	{
+		std::shared_ptr<const rnd::text_layout> out;
+		for (int round = 0; round < 6; ++round) {
+			out = services->layout(font, request, std::pmr::get_default_resource());
+			if (out->run.status == rnd::layout_status::ok) {
+				break;
+			}
+			pump();
+		}
+		BOOST_REQUIRE(static_cast<int>(out->run.status) == static_cast<int>(rnd::layout_status::ok));
+		return out;
+	}
+
 	std::unique_ptr<rnd::text_services> services;
 };
 
@@ -150,7 +166,7 @@ BOOST_AUTO_TEST_CASE(EveryFieldOfTheRequest_IsPartOfTheKey)
 	changed[6].max_lines = 1;
 	changed[7].line_spacing = 1.5f;
 	changed[8].align_h = rnd::text_align_h::right;
-	std::vector<std::shared_ptr<const rnd::glyph_run>> runs{
+	std::vector<std::shared_ptr<const rnd::text_layout>> runs{
 		text.layout(font, base, std::pmr::get_default_resource()) };
 	for (const rnd::text_request& each : changed) {
 		runs.push_back(text.layout(font, each, std::pmr::get_default_resource()));
@@ -173,7 +189,7 @@ BOOST_AUTO_TEST_CASE(AChangedFontFile_IsLaidOutAgain_WithTheNewFont)
 	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
 	pump();
 	const auto before = text.layout(font, request("AB"), std::pmr::get_default_resource());
-	BOOST_TEST(same(before->bounds.x, 13.0f));
+	BOOST_TEST(same(before->run.bounds.x, 13.0f));
 
 	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
 	rs->signal_changed(font);
@@ -181,9 +197,9 @@ BOOST_AUTO_TEST_CASE(AChangedFontFile_IsLaidOutAgain_WithTheNewFont)
 	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
 	pump();
 	const auto after = text.layout(font, request("AB"), std::pmr::get_default_resource());
-	BOOST_REQUIRE(static_cast<int>(after->status) == static_cast<int>(rnd::layout_status::ok));
+	BOOST_REQUIRE(static_cast<int>(after->run.status) == static_cast<int>(rnd::layout_status::ok));
 	BOOST_TEST(after.get() != before.get());
-	BOOST_TEST(same(after->bounds.x, 20.0f));
+	BOOST_TEST(same(after->run.bounds.x, 20.0f));
 }
 
 BOOST_AUTO_TEST_CASE(TheChainFollowsTheFallbacks_AsTheyLoad)
@@ -215,6 +231,78 @@ BOOST_AUTO_TEST_CASE(TheCache_KeepsTheMostRecentRuns_UpToItsLimit)
 	BOOST_TEST(text.cached_layouts() == 2u);
 	BOOST_TEST(text.layout(font, request("A"), std::pmr::get_default_resource()).get() == a.get());
 	BOOST_TEST(text.layout(font, request("B"), std::pmr::get_default_resource()).get() != b.get());
+}
+
+BOOST_AUTO_TEST_CASE(TheLayout_CarriesTheResolvedChain_ThatItsFontIndicesIndex)
+{
+	const res::tag cyrillic = put("b.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(cyrillic.view()) + "\n");
+	make();
+	const auto laid_out = ready_layout(font, request("A\xD0\x96"));
+	BOOST_REQUIRE(laid_out->fonts.size() == 2u);
+	BOOST_TEST((laid_out->fonts[0]->get_tag() == font));
+	BOOST_TEST((laid_out->fonts[1]->get_tag() == cyrillic));
+	BOOST_REQUIRE(laid_out->run.quads.size() == 2u);
+	BOOST_TEST(laid_out->run.quads[0].font_index == 0u);
+	BOOST_TEST(laid_out->run.quads[1].font_index == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFailedFallbackInTheMiddle_IsLeftOut_TheFontsAfterItStay)
+{
+	const res::tag cyrillic = put("c.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(tag_of("missing.tfont").view())
+		+ "\nfallback " + std::string(cyrillic.view()) + "\n");
+	make();
+	const auto laid_out = ready_layout(font, request("A\xD0\x96"));
+	BOOST_REQUIRE(laid_out->fonts.size() == 2u);
+	BOOST_TEST((laid_out->fonts[1]->get_tag() == cyrillic));
+	BOOST_TEST(same(laid_out->run.bounds.x, (0.6f + 0.9f) * 10.0f));
+}
+
+BOOST_AUTO_TEST_CASE(AChangedFallbackFile_IsLaidOutAgain_ItsGenerationIsInTheKey)
+{
+	const res::tag cyrillic = put("b.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(cyrillic.view()) + "\n");
+	make();
+	const auto before = ready_layout(font, request("A\xD0\x96"));
+	BOOST_TEST(same(before->run.bounds.x, 15.0f));
+
+	put("b.tfont", "glyph 1046 400\n");
+	rs->signal_changed(cyrillic);
+	pump();
+	const auto after = ready_layout(font, request("A\xD0\x96"));
+	BOOST_TEST(after.get() != before.get());
+	BOOST_TEST(same(after->run.bounds.x, 10.0f));
+	BOOST_TEST(after->fonts[1]->generation() != before->fonts[1]->generation());
+}
+
+// The layout reads a size or a box side that is not finite or not > 0 as none, and a line spacing that is not finite
+// as 1: such requests are one key, so NaN never misses the cache, and the cache never holds two entries for them.
+BOOST_AUTO_TEST_CASE(SizesAndBoxesTheLayoutReadsAsNone_AreOneKey_AndNaNHitsTheCache)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make(1);
+	(void)ready_layout(font, request("AB"));
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float inf = std::numeric_limits<float>::infinity();
+
+	const auto none = text.layout(font, request("AB", 0.0f), std::pmr::get_default_resource());
+	for (const float size : { nan, -1.0f, -0.0f, inf, -inf }) {
+		BOOST_TEST(text.layout(font, request("AB", size), std::pmr::get_default_resource()).get() == none.get());
+	}
+	BOOST_TEST(text.cached_layouts() == 1u);
+	BOOST_TEST(none->run.quads.empty());
+
+	rnd::text_request boxed = request("AB");
+	const auto unboxed = text.layout(font, boxed, std::pmr::get_default_resource());
+	for (const float side : { nan, -5.0f, -0.0f, inf }) {
+		boxed.box = { side, side };
+		BOOST_TEST(text.layout(font, boxed, std::pmr::get_default_resource()).get() == unboxed.get());
+	}
+	rnd::text_request spaced = request("AB");
+	spaced.line_spacing = nan;
+	BOOST_TEST(text.layout(font, spaced, std::pmr::get_default_resource()).get() == unboxed.get());
+	BOOST_TEST(text.cached_layouts() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

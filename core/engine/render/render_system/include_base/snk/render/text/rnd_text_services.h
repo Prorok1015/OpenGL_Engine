@@ -3,6 +3,7 @@
 #include <snk/common/snk_api.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/text/rnd_basic_shaper.h>
+#include <snk/render/text/rnd_font_resource.h>
 #include <snk/render/text/rnd_text_layout.h>
 
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <memory_resource>
 #include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -43,6 +45,14 @@ namespace rnd
 		text_align_v align_v = text_align_v::top;
 	};
 
+	// A laid-out text with the fonts it was laid out with.
+	struct text_layout
+	{
+		glyph_run run;
+		// The resolved chain: glyph_quad::font_index indexes it. The fonts stay loaded while the layout is held.
+		std::vector<std::shared_ptr<const font_resource>> fonts;
+	};
+
 	struct text_measure
 	{
 		// The laid-out text: the widest line and the lines' height, in the units of `size`.
@@ -56,9 +66,9 @@ namespace rnd
 	inline constexpr std::size_t k_layout_cache_entries = 4096;
 
 	// The text services of the engine (EPIC-68 sections 4.4 and 4.8), one per engine in its app_data_storage: the
-	// default shaper and the layout cache; the glyph rasterizer and the shared atlas join it (US-68-D). Fonts are asked
-	// for through the injected resource system and held until their file changes, so a reload gives a new generation
-	// and with it new layouts.
+	// layout cache over the default shaper; the glyph rasterizer and the shared atlas join it (US-68-D). Fonts are
+	// asked for through the injected resource system and held until their file changes, so a reload gives a new
+	// generation and with it new layouts.
 	class SNK_API text_services
 	{
 	public:
@@ -67,22 +77,21 @@ namespace rnd
 		text_services(const text_services&) = delete;
 		text_services& operator=(const text_services&) = delete;
 
-		// Reads only fonts layout() has asked for; any thread.
-		const text_shaper_interface& shaper() const;
-
-		// Main thread: it asks the resource system for the fonts of the chain. A ready run is shared and cached; a run
-		// with status not_ready is not cached, ask again when the fonts are in. `scratch` holds the temporary buffers
-		// (the frame allocator in a frame).
-		std::shared_ptr<const glyph_run> layout(const res::tag& font, const text_request& request,
+		// Main thread: it asks the resource system for the fonts of the chain. A ready layout is shared and cached; one
+		// with status not_ready is not cached, ask again when the fonts are in. A size, box or line spacing the layout
+		// would read the same way (not finite, not > 0) is laid out and cached as one. `scratch` holds the temporary
+		// buffers (the frame allocator in a frame).
+		std::shared_ptr<const text_layout> layout(const res::tag& font, const text_request& request,
 			std::pmr::memory_resource* scratch);
 
 		std::size_t cached_layouts() const;
 
 	private:
-		struct cache_key
+		using font_list = std::vector<std::shared_ptr<const font_resource>>;
+
+		// Floats as the layout reads them, compared by their bits, so that equal requests are one key.
+		struct layout_style
 		{
-			std::string text;
-			std::vector<std::pair<res::tag, std::uint64_t>> fonts;
 			float size = 0.0f;
 			glm::vec2 box{ 0.0f };
 			text_wrap wrap = text_wrap::word;
@@ -92,30 +101,55 @@ namespace rnd
 			text_align_h align_h = text_align_h::left;
 			text_align_v align_v = text_align_v::top;
 
-			bool operator==(const cache_key&) const = default;
+			bool operator==(const layout_style& other) const;
 		};
 
-		struct cache_key_hash
+		// A key borrowed from the request: a cache hit copies nothing.
+		struct key_view
 		{
+			std::string_view text;
+			std::span<const std::shared_ptr<const font_resource>> fonts;
+			layout_style style;
+		};
+
+		struct cache_key
+		{
+			std::string text;
+			font_list fonts;
+			layout_style style;
+		};
+
+		struct key_hash
+		{
+			using is_transparent = void;
+			std::size_t operator()(const key_view& key) const;
 			std::size_t operator()(const cache_key& key) const;
+		};
+
+		struct key_equal
+		{
+			using is_transparent = void;
+			bool operator()(const key_view& a, const key_view& b) const;
+			bool operator()(const cache_key& a, const cache_key& b) const;
+			bool operator()(const key_view& a, const cache_key& b) const;
+			bool operator()(const cache_key& a, const key_view& b) const;
 		};
 
 		struct cache_entry
 		{
-			std::shared_ptr<const glyph_run> run;
+			std::shared_ptr<const text_layout> layout;
 			std::list<const cache_key*>::iterator age;
 		};
 
+		static key_view view_of(const cache_key& key);
 		font_state require_font(const res::tag& tag);
-		font_state loaded_font(const res::tag& tag) const;
 		void forget_font(const res::tag& tag);
 		void report_chain_problems(const res::tag& head, std::uint64_t generation,
 			const std::vector<std::string>& problems);
-		std::shared_ptr<const glyph_run> find_cached(const cache_key& key);
-		void put_cached(cache_key key, std::shared_ptr<const glyph_run> run);
+		std::shared_ptr<const text_layout> find_cached(const key_view& key);
+		void put_cached(const key_view& key, std::shared_ptr<const text_layout> layout);
 
 		res::resource_system& m_resources;
-		basic_shaper m_shaper;
 		const std::size_t m_cache_entries;
 
 		struct held_font;
@@ -125,7 +159,7 @@ namespace rnd
 		std::set<std::pair<std::string, std::uint64_t>> m_reported_chains;
 
 		mutable std::mutex m_cache_mutex;
-		std::unordered_map<cache_key, cache_entry, cache_key_hash> m_cache;
+		std::unordered_map<cache_key, cache_entry, key_hash, key_equal> m_cache;
 		// Most recent first.
 		std::list<const cache_key*> m_ages;
 	};
