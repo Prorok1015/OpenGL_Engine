@@ -14,10 +14,13 @@ add_subdirectory(${THIRD_PARTY_PATH}/freetype freetype)
 # snk_ftoption.h includes FreeType's own ftoption.h and then turns GPOS pair kerning, Mac font containers and zlib off (kerning is read
 # by fnt::read_kerning, which checks every offset; the fonts are never gzip-packed).
 # snk_ftmodule.h is the list of the drivers and renderers linked: TrueType and the SDF renderers only, not the BDF/PCF
-# code (MIT licences we do not ship) or the other drivers. Defined for FreeType and for everything that includes it, so
-# every translation unit sees the same options.
-target_include_directories(freetype PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ftconfig")
-target_compile_definitions(freetype PUBLIC FT_CONFIG_OPTIONS_H="snk_ftoption.h" FT_CONFIG_MODULES_H="snk_ftmodule.h")
+# code (MIT licences we do not ship) or the other drivers. Defined for FreeType and this library, the only code that includes
+# FreeType, so every translation unit sees the same options. PRIVATE, not PUBLIC: the static SDK exports FreeType through
+# game_host (#1721), and snk_ftmodule.h is a module list, not a header a consumer can include (package_consumer, #1726).
+set(_snk_ftconfig_dir "${CMAKE_CURRENT_SOURCE_DIR}/ftconfig")
+set(_snk_ftconfig_defs FT_CONFIG_OPTIONS_H="snk_ftoption.h" FT_CONFIG_MODULES_H="snk_ftmodule.h")
+target_include_directories(freetype PRIVATE "${_snk_ftconfig_dir}")
+target_compile_definitions(freetype PRIVATE ${_snk_ftconfig_defs})
 
 if(SNK_ENGINE_SHARED)
 	set(_fnt_type SHARED)
@@ -37,6 +40,8 @@ else()
 	snk_component_headers(snk_font_rasterizer_freetype SDK_INTERNAL)
 endif()
 
+target_include_directories(snk_font_rasterizer_freetype PRIVATE "${_snk_ftconfig_dir}")
+target_compile_definitions(snk_font_rasterizer_freetype PRIVATE ${_snk_ftconfig_defs})
 # Like snk_model_import_assimp: the engine's headers publicly (the library's headers name its types), its code from snk_engine.
 target_link_libraries(snk_font_rasterizer_freetype PUBLIC snk::engine_api PRIVATE snk::engine PRIVATE freetype PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>
 	PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)
