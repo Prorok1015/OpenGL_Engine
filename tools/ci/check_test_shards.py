@@ -8,14 +8,15 @@
 --run_test value: top-level suite names separated by ':', a '!' before a name leaves that suite out; with no name
 taken in, a shard runs every suite but the ones left out. <log> is the shard's --log_level=test_suite output.
 
-Every top-level suite must be in exactly one shard, every log must have ended its module and run at least one case,
-and the cases the logs ran must add up to the enabled cases of the list.
+Every top-level suite must be in exactly one shard, and every log must have ended its module and run exactly the
+enabled cases of the suites its shard selects.
 """
 import re
 import sys
 from pathlib import Path
 
-UNIT_LINE = re.compile(r'^( *)(\S+?)(\*)?(?:: .*| .*)?$')
+# Boost 1.84 hrf_content_reporter: 4 spaces per level, the name, '*' (enabled) or ' ', then ": <description>" if any.
+UNIT_LINE = re.compile(r'^((?:    )*)(\S(?:.*?\S)?)([* ])(?:: .*)?$')
 RUNNING = re.compile(r'Running (\d+) test cases?\.\.\.')
 LEAVING_MODULE = 'Leaving test module'
 
@@ -28,16 +29,17 @@ class Unit:
 
 
 def parse_content(text):
-    """The top-level units of the tree --list_content prints (the master suite is not printed)."""
-    top = []
+    """The top-level units of the tree --list_content prints (the master suite is not printed), and the errors."""
+    top, errors = [], []
     stack = []  # (indent, unit)
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         match = UNIT_LINE.match(line)
-        if not match:
+        indent = len(match.group(1)) if match else -1
+        if not match or indent > (stack[-1][0] + 4 if stack else 0):
+            errors.append(f'--list_content line {number} is not a test unit of the tree: "{line}"')
             continue
-        indent = len(match.group(1))
         unit = Unit(match.group(2), match.group(3) == '*')
         while stack and stack[-1][0] >= indent:
             stack.pop()
@@ -46,7 +48,9 @@ def parse_content(text):
         else:
             top.append(unit)
         stack.append((indent, unit))
-    return top
+    # Every top-level unit of this project is a suite: a childless one is a stray line, not a test case.
+    errors += [f'--list_content: top-level unit "{unit.name}" has no test cases' for unit in top if not unit.children]
+    return top, errors
 
 
 def enabled_cases(unit):
@@ -74,13 +78,15 @@ def shard_suites(spec, names):
 
 def check(content, shards):
     """`shards` is [(filter, log text)]; returns the errors and the summary lines."""
-    top = parse_content(content)
+    top, errors = parse_content(content)
+    if errors:
+        return errors, []
     if not top:
         return ['the --list_content output holds no test suites'], []
     names = [unit.name for unit in top]
-    errors, notes = [], []
+    cases = {unit.name: enabled_cases(unit) for unit in top}
+    notes = []
     owners = {name: [] for name in names}
-    ran_total = 0
     for spec, log in shards:
         suites, error = shard_suites(spec, names)
         if error:
@@ -93,60 +99,79 @@ def check(content, shards):
         # Only the first: helper processes some tests spawn (PltProcessTests) print their own "Running 1 test case..." into the log.
         first = RUNNING.search(log)
         ran = int(first.group(1)) if first else 0
-        if ran == 0:
-            errors.append(f'shard "{spec}": its log ran 0 test cases')
-        ran_total += ran
+        expected = sum(cases[name] for name in suites)
+        if ran != expected:
+            errors.append(f'shard "{spec}": its log ran {ran} test cases, its suites have {expected} enabled')
         notes.append(f'shard "{spec}": {len(suites)} suites, {ran} test cases')
     for name in names:
         if not owners[name]:
             errors.append(f'suite {name} is in no shard')
         elif len(owners[name]) > 1:
             errors.append(f'suite {name} is in more than one shard: ' + ', '.join(f'"{s}"' for s in owners[name]))
-    expected = sum(enabled_cases(unit) for unit in top)
-    if not errors and ran_total != expected:
-        errors.append(f'the shards ran {ran_total} test cases, --list_content has {expected} enabled')
-    notes.append(f'{len(names)} top-level suites, {expected} enabled test cases')
+    notes.append(f'{len(names)} top-level suites, {sum(cases.values())} enabled test cases')
     return errors, notes
 
 
 def self_test():
     content = ('A*\n    One*\n    Two*: a description\n    Off \n'
-               'B*\n    Inner*\n        Three*\n    Tmpl<std::string>*\n'
+               'B*\n    Inner*\n        Three*\n    Tmpl<std::pair<int, int>>*\n'
                'Gone \n    Four*\n'
-               'Vcs*\n    Five*\n')
-    top = parse_content(content)
-    assert [unit.name for unit in top] == ['A', 'B', 'Gone', 'Vcs'], [unit.name for unit in top]
-    assert [enabled_cases(unit) for unit in top] == [2, 2, 0, 1]
+               'Vcs*\n    Five*\n'
+               'Spatial*\n    Six*\n    Seven*\n')
+    top, errors = parse_content(content)
+    assert errors == [], errors
+    assert [unit.name for unit in top] == ['A', 'B', 'Gone', 'Vcs', 'Spatial'], [unit.name for unit in top]
+    assert [enabled_cases(unit) for unit in top] == [2, 2, 0, 1, 2]
 
     def log(n, ended=True):
         return f'Running {n} test case{"s" if n != 1 else ""}...\nEntering test module "AllTests"\n' + (
             'Leaving test module "AllTests"; testing time: 5s\n' if ended else '')
 
-    ok, _ = check(content, [('!Vcs', log(4)), ('Vcs', log(1))])
+    ok, _ = check(content, [('!Vcs', log(6)), ('Vcs', log(1))])
     assert ok == [], ok
-    ok, _ = check(content, [('A:B:Gone', log(4)), ('Vcs', log(1))])
+    ok, _ = check(content, [('A:B:Gone:Spatial', log(6)), ('Vcs', log(1))])
     assert ok == [], ok
-    neither, _ = check(content, [('A:Gone', log(2)), ('Vcs', log(1))])
+    ok, _ = check(content, [('!Vcs:!Spatial', log(4)), ('Vcs:Spatial', log(3))])
+    assert ok == [], ok
+    left_out, _ = check(content, [('!Vcs:!Spatial', log(4)), ('Vcs', log(1))])
+    assert left_out == ['suite Spatial is in no shard'], left_out
+    neither, _ = check(content, [('A:Gone:Spatial', log(4)), ('Vcs', log(1))])
     assert neither == ['suite B is in no shard'], neither
-    both, _ = check(content, [('!A', log(3)), ('A:Vcs', log(3))])
+    both, _ = check(content, [('!A', log(5)), ('A:Vcs', log(3))])
     assert both == ['suite Vcs is in more than one shard: "!A", "A:Vcs"'], both
-    empty, _ = check(content, [('!Vcs', log(5)), ('Vcs', log(0))])
-    assert empty == ['shard "Vcs": its log ran 0 test cases'], empty
-    no_log, _ = check(content, [('!Vcs', log(4)), ('Vcs', '')])
+    empty, _ = check(content, [('!Vcs', log(6)), ('Vcs', log(0))])
+    assert empty == ['shard "Vcs": its log ran 0 test cases, its suites have 1 enabled'], empty
+    no_log, _ = check(content, [('!Vcs', log(6)), ('Vcs', '')])
     assert no_log == ['shard "Vcs": its log has no "Leaving test module", the run did not end',
-                      'shard "Vcs": its log ran 0 test cases'], no_log
-    unended, _ = check(content, [('!Vcs', log(4, ended=False)), ('Vcs', log(1))])
+                      'shard "Vcs": its log ran 0 test cases, its suites have 1 enabled'], no_log
+    unended, _ = check(content, [('!Vcs', log(6, ended=False)), ('Vcs', log(1))])
     assert unended == ['shard "!Vcs": its log has no "Leaving test module", the run did not end'], unended
-    spawned = log(4) + 'Running 1 test case...\n*** No errors detected\n'
+    spawned = log(6) + 'Running 1 test case...\n*** No errors detected\n'
     ok, _ = check(content, [('!Vcs', spawned), ('Vcs', log(1))])
     assert ok == [], ok
-    mismatch, _ = check(content, [('!Vcs', log(3)), ('Vcs', log(1))])
-    assert mismatch == ['the shards ran 4 test cases, --list_content has 5 enabled'], mismatch
-    typo, _ = check(content, [('!Vsc', log(5)), ('Vcs', log(1))])
+    short, _ = check(content, [('!Vcs', log(5)), ('Vcs', log(1))])
+    assert short == ['shard "!Vcs": its log ran 5 test cases, its suites have 6 enabled'], short
+    # Same total as expected (7), split the wrong way between the shards.
+    swapped, _ = check(content, [('!Vcs:!Spatial', log(3)), ('Vcs:Spatial', log(4))])
+    assert swapped == ['shard "!Vcs:!Spatial": its log ran 3 test cases, its suites have 4 enabled',
+                       'shard "Vcs:Spatial": its log ran 4 test cases, its suites have 3 enabled'], swapped
+    typo, _ = check(content, [('!Vsc', log(7)), ('Vcs', log(1))])
     assert typo[0] == 'filter "!Vsc": no top-level suite "Vsc" in the list', typo
     nested, _ = check(content, [('B/Inner', log(1))])
     assert nested[0].startswith('filter "B/Inner": only top-level suite names'), nested
     assert check('', [('Vcs', log(1))])[0] == ['the --list_content output holds no test suites']
+
+    stray, _ = check('Setting up the log\n' + content, [('!Vcs', log(6)), ('Vcs', log(1))])
+    assert stray == ['--list_content line 1 is not a test unit of the tree: "Setting up the log"'], stray
+    odd = content.replace('    Five*', '  Five*')
+    misindented, _ = check(odd, [('!Vcs', log(6)), ('Vcs', log(1))])
+    assert misindented == ['--list_content line 12 is not a test unit of the tree: "  Five*"',
+                           '--list_content: top-level unit "Vcs" has no test cases'], misindented
+    deep = content.replace('    Five*', '        Five*')
+    too_deep, _ = check(deep, [('!Vcs', log(6)), ('Vcs', log(1))])
+    assert too_deep[0] == '--list_content line 12 is not a test unit of the tree: "        Five*"', too_deep
+    childless, _ = check('Lone*\n' + content, [('!Vcs', log(6)), ('Vcs', log(1))])
+    assert childless == ['--list_content: top-level unit "Lone" has no test cases'], childless
     print('check_test_shards: self-test passed')
 
 
