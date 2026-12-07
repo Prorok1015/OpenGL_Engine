@@ -26,6 +26,7 @@ namespace edt
 	class decoder_sandbox_notice;
 	class editor_context;
 	class editor_layer;
+	class font_importer;
 	class image_importer;
 	class model_importer;
 	class play_session;
@@ -83,6 +84,12 @@ namespace edt
 		agent_model_import* agent_import() { return m_agent_import.get(); }
 		// The import of a picture (#1193): file.import_image and the asset browser's "Import Image...".
 		image_importer* image_import() { return m_image_import.get(); }
+		// The import of a font file (#1652): file.import_font and the asset browser's "Import Font...". Null without FreeType.
+#if SNK_HAS_FREETYPE
+		font_importer* font_import() { return m_font_import.get(); }
+#else
+		font_importer* font_import() { return nullptr; }
+#endif
 		// The export dialog is open (an import waits in it).
 		bool dialog_open() const { return m_dialog_open; }
 		// The person's import runs (the job, or its result waiting for the main thread).
@@ -157,6 +164,9 @@ namespace edt
 		// After the exporter it uses, before the context's job service goes.
 		std::unique_ptr<agent_model_import> m_agent_import;
 		std::unique_ptr<image_importer> m_image_import;
+#if SNK_HAS_FREETYPE
+		std::unique_ptr<font_importer> m_font_import;
+#endif
 #if SNK_HAS_ASSIMP
 		// The import in flight (m_importing); the job's on_done fills m_result or m_failure on the main thread.
 		bool m_importing = false;
