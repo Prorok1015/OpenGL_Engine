@@ -2,6 +2,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/resource/res_json_body.h>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -28,16 +29,15 @@ std::vector<::res::res_dep> scn::worldwrap_adapter::collect_dependencies(const::
     }
 
     const auto* type = json_body.if_contains("__type");
-    const auto* parent = json_body.if_contains("__parent");
-    if (!type || !type->is_string() || !parent || json::value_to<std::string>(*type) != scn::world_desc::__type) {
+    if (!type || !type->is_string() || json::value_to<std::string>(*type) != scn::world_desc::__type) {
         return {};
     }
-    const ::res::tag parent_tag = json::value_to<::res::tag>(*parent);
-    // Refused before it is a dependency, so it is never loaded (#697); deserialize then fails as with a missing parent.
-    if (!::res::reference_problem(parent_tag, tag.protocol()).empty()) {
+    // The same parent deserialize reads (#964): its guid first, then its path.
+    const std::optional<::res::tag> parent_tag = m_desc_system.parent_of(tag, json_body);
+    if (!parent_tag) {
         return {};
     }
-    auto dep = ::res::make_dep<::desc::desc_base>(parent_tag);
+    auto dep = ::res::make_dep<::desc::desc_base>(*parent_tag);
     dep.failure_kind = ::res::diagnostic_kind::missing_parent;
     dep.json_path = "/__parent";
     return { std::move(dep) };
@@ -68,13 +68,13 @@ std::shared_ptr<::res::resource_entry> scn::worldwrap_adapter::deserialize(const
     auto instance = m_desc_system.create_instance(scn::world_desc::__type, tag);
 
     if (type_id == scn::world_desc::__type) {
-        if (json_body.contains("__parent")) {
-            auto parent_tag = json::value_to<::res::tag>(json_body.at("__parent"));
-            if (std::string why = ::res::reference_problem(parent_tag, tag.protocol()); !why.empty()) {
-                throw ::res::load_error(::res::diagnostic_kind::reference, "/__parent",
-                    "world desc '" + std::string{ tag.view() } + "': " + why);
-            }
-            const auto parent_desc = deps.get<::desc::desc_base>(parent_tag);
+        // The parent collect_dependencies loaded, not the text read again (#964).
+        const ::res::res_deps::entry* loaded = deps.find_at("/__parent");
+        const auto parent = loaded ? std::optional{ loaded->dep.target } : m_desc_system.parent_of(tag, json_body);
+        if (parent) {
+            const ::res::tag& parent_tag = *parent;
+            const auto parent_desc = loaded ? std::dynamic_pointer_cast<::desc::desc_base>(loaded->value)
+                : deps.get<::desc::desc_base>(parent_tag);
             if (!parent_desc) {
                 throw ::res::load_error(::res::diagnostic_kind::missing_parent, "/__parent",
                     "world desc '" + std::string{ tag.view() } + "': failed to load '__parent' '" + std::string{ parent_tag.view() } + "'");

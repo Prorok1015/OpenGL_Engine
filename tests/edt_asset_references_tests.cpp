@@ -256,8 +256,9 @@ BOOST_AUTO_TEST_CASE(AParentAndAComponentWrittenAsReferenceObjects_KeepTheirPlac
 	const edt::raw_reference parent = found_at("/__parent");
 	BOOST_TEST((parent.place == edt::reference_place::parent));
 	BOOST_TEST(parent.path == "res://base.prefab.desc");
-	// #964: the engine loads a file's own parent by its path, so no guid is kept for it.
-	BOOST_TEST(!parent.guid.has_value());
+	// #964: the engine loads a file's own parent by its guid first, so the guid is kept for it.
+	BOOST_REQUIRE(parent.guid.has_value());
+	BOOST_TEST(res::to_text(*parent.guid) == "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f");
 	BOOST_TEST((edt::classify_reference(parent, descs.get()) == edt::usage_kind::parent));
 
 	const edt::raw_reference sky = found_at("/components/sky");
