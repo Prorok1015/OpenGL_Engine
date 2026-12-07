@@ -348,9 +348,9 @@ void engine::render::render_init(ds::app_data_storage& data)
 	init_render(data, std::move(chosen), use_null);
 }
 
-void engine::render::render_init(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend)
+void engine::render::render_init_with_backend(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend)
 {
-	ASSERT_MSG(backend, "render_init: a backend swapchain is required");
+	ASSERT_MSG(backend, "render_init_with_backend: a backend swapchain is required");
 	init_render(data, std::move(backend), true);
 }
 
