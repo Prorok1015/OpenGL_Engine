@@ -1132,6 +1132,30 @@ namespace
 			return found->second;
 		}
 
+		// The "__parent" of the file being written, which reduce_to_parent leaves as a path: the guid the replaced file wrote
+		// for its parent stays with it while that guid still names the file the path says. The index is not asked for a guid
+		// the replaced file did not have, so a file keeps the form it had (a bare path stays one).
+		void own_parent(json::value& root, const json::value& replaced) const
+		{
+			json::object* file = root.if_object();
+			const json::value* before = replaced.if_object() ? replaced.as_object().if_contains("__parent") : nullptr;
+			const json::value* written = file ? file->if_contains("__parent") : nullptr;
+			const json::string* text = written ? written->if_string() : nullptr;
+			const auto read = before ? res::reference_from_json(*before) : std::nullopt;
+			if (!text || !read || read->guid.is_nil() || read->path.view().empty()) {
+				return;
+			}
+			const res::tag path{ std::string(text->data(), text->size()) };
+			if (path.protocol() != res::tag::default_protocol()) {
+				return;
+			}
+			const std::optional<res::tag> held = index_path(read->guid);
+			if (held ? !(*held == path) : !(read->path == path)) {
+				return;
+			}
+			(*file)["__parent"] = reference_object(read->guid, path);
+		}
+
 		bool merged_into_object(const std::string& where) const
 		{
 			const json::value* held = merged_into ? desc::json_pointer_get(*merged_into, where) : nullptr;
@@ -1323,6 +1347,9 @@ namespace
 		const desc::schema_lookup schema_of = schema_lookup_of(descs);
 		const desc::reference_ids ids = desc::asset_index_ids(resources);
 		const reference_writer writer{ schema_of, ids, resources.has_asset_index(), kept.empty() ? nullptr : &kept, nullptr, nullptr };
+		if (replaced) {
+			writer.own_parent(root, *replaced);
+		}
 		if (writer.has_index || writer.kept) {
 			writer.tree(root, {});
 		}
