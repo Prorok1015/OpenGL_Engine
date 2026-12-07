@@ -6,6 +6,7 @@
 #include "edt_source_key.h"
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
+#include "edt_font_window_panel.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -169,6 +170,7 @@ void edt::data_document_host::follow_focus()
 namespace {
 
 constexpr std::string_view k_texture_type = "texture_2d_desc";
+constexpr std::string_view k_font_type = "font_desc";
 
 // Why an orphan's edits cannot be saved (#1404); empty for any other document.
 std::string orphan_note(edt::orphan_reason reason)
@@ -185,7 +187,7 @@ std::string orphan_note(edt::orphan_reason reason)
 
 bool has_window_of_its_own(std::string_view type)
 {
-	return type == rnd::material_desc::__type || type == k_texture_type;
+	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type;
 }
 
 edt::preview_stage* stage_of(edt::data_document_panel& panel)
@@ -269,6 +271,8 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	const preview_view view{ .render = &m_context.render(), .gui = &m_context.gui(), .input = m_input_router };
 	if (kind == data_window_kind::by_type && data.type() == k_texture_type) {
 		panel = std::make_shared<texture_window_panel>(data, m_services, id, quiet, view);
+	} else if (kind == data_window_kind::by_type && data.type() == k_font_type) {
+		panel = std::make_shared<font_window_panel>(data, m_services, id, quiet);
 	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
 		auto material = std::make_shared<material_window_panel>(data, m_services, id, quiet, view);
 		material->set_picture_texture(m_picture_texture);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <snk/render/text/rnd_codepoint_range.h>
 #include <snk/render/text/rnd_font_metrics.h>
 #include <snk/resource/resources/res_resource_base.h>
 #include <snk/resource/resources/res_resource_binary.h>
@@ -19,7 +20,7 @@ namespace rnd
 	public:
 		font_resource(const res::tag& tag, std::shared_ptr<const res::binary_resource> file, std::shared_ptr<const font_metrics_table> metrics,
 			std::vector<res::tag> fallback, float line_height, std::uint64_t generation, res::tag parent = {},
-			std::uint32_t face_index = 0)
+			std::uint32_t face_index = 0, std::vector<codepoint_range> charset = {})
 			: res::resource_entry(tag)
 			, m_file(std::move(file))
 			, m_metrics(std::move(metrics))
@@ -28,6 +29,7 @@ namespace rnd
 			, m_generation(generation)
 			, m_parent(std::move(parent))
 			, m_face_index(face_index)
+			, m_charset(std::move(charset))
 		{
 		}
 
@@ -47,6 +49,8 @@ namespace rnd
 		const res::tag& parent() const { return m_parent; }
 		// The face of a collection (.ttc) the metrics were built from; the glyphs are rasterized from it too.
 		std::uint32_t face_index() const { return m_face_index; }
+		// The ranges of the desc's `charset` the metrics (kerning) were built for, as parsed; the editor shows which of them the font has no glyph for.
+		const std::vector<codepoint_range>& charset() const { return m_charset; }
 
 	private:
 		std::shared_ptr<const res::binary_resource> m_file;
@@ -56,5 +60,6 @@ namespace rnd
 		std::uint64_t m_generation = 0;
 		res::tag m_parent;
 		std::uint32_t m_face_index = 0;
+		std::vector<codepoint_range> m_charset;
 	};
 }
