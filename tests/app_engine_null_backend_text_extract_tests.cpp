@@ -2,25 +2,28 @@
 #include "null_engine_fixture.hpp"
 #include "rnd_test_fonts.hpp"
 #include <snk/render/rnd_frame_context.h>
+#include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_frame.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_render_data_extractor.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
 #include <entt/entt.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <memory_resource>
 #include <span>
 #include <stop_token>
 #include <string>
 #include <vector>
 
-// The texts the render extractor finds each frame (US-68-F #1655 PR 2, EPIC-68 section 4.5): the cached layout of each
-// entity with a text_component, its glyphs asked of the atlas and the ready ones with their cells, in the frame's
+// The texts the render extractor finds each frame (US-68-F #1655 PR 2, EPIC-68 section 4.5), in the frame's
 // rnd::text_frame. Null render backend, fonts from ".tfont" files, an 8x8 fake rasterizer on a synchronous port.
 
 namespace {
@@ -47,7 +50,7 @@ public:
 struct seen_world
 {
 	std::uint32_t world = 0;
-	std::vector<std::shared_ptr<const rnd::text_layout>> layouts;
+	std::vector<rnd::text_run> runs;
 	std::vector<std::vector<rnd::text_glyph>> glyphs;
 };
 
@@ -57,19 +60,22 @@ struct text_extract_fixture : test_util::null_engine_fixture
 	{
 		auto& resources = storage.require<res::resource_system>();
 		resources.registrate_adapter<test_fonts::tfont_adapter>(test_fonts::tfont_adapter::INFO);
-		auto& text = storage.require<rnd::text_services>();
-		text.set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
+		text().set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
 			[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
 				done(work(std::stop_token{}));
 			});
 		font = res::tag{ "memory://t/a.tfont" };
-		memory_files->files[font] = test_util::to_bytes("glyph 65 600\nglyph 66 700\nglyph 67 800\n");
+		memory_files->files[font] = test_util::to_bytes(k_font);
 	}
 
 	~text_extract_fixture()
 	{
 		storage.require<res::resource_system>().unregistrate_adapter(test_fonts::tfont_adapter::INFO);
 	}
+
+	static constexpr std::string_view k_font = "glyph 65 600\nglyph 66 700\nglyph 67 800\n";
+
+	rnd::text_services& text() { return storage.require<rnd::text_services>(); }
 
 	scn::world_context& world(std::string_view name)
 	{
@@ -89,7 +95,15 @@ struct text_extract_fixture : test_util::null_engine_fixture
 		return e;
 	}
 
-	// The text_frame of each of the next `frames` frames, read right behind the extract stage.
+	// The layout the extractor gets for a text spawned as above: the services' cached one.
+	std::shared_ptr<const rnd::text_layout> layout_of(std::string_view text_value)
+	{
+		rnd::text_request request;
+		request.text = text_value;
+		request.size = 10.f;
+		return text().layout(font, request, std::pmr::get_default_resource());
+	}
+
 	std::vector<std::vector<seen_world>> frames_seen(int frames)
 	{
 		std::vector<std::vector<seen_world>> out;
@@ -110,7 +124,7 @@ struct text_extract_fixture : test_util::null_engine_fixture
 			seen_world seen;
 			seen.world = world.world;
 			for (const rnd::text_run& run : frame.runs_of(world)) {
-				seen.layouts.push_back(run.layout);
+				seen.runs.push_back(run);
 				const auto glyphs = frame.glyphs_of(run);
 				seen.glyphs.emplace_back(glyphs.begin(), glyphs.end());
 			}
@@ -118,6 +132,9 @@ struct text_extract_fixture : test_util::null_engine_fixture
 		}
 		return worlds;
 	}
+
+	// The texts of the last of `frames` frames; the fonts and the glyphs are in by the fourth.
+	std::vector<seen_world> settled(int frames = 4) { return frames_seen(frames).back(); }
 
 	res::tag font;
 };
@@ -140,8 +157,8 @@ BOOST_AUTO_TEST_CASE(AText_IsExtracted_OnceItsFontAndGlyphsAreIn)
 	const std::vector<seen_world>& last = frames.back();
 	BOOST_REQUIRE(last.size() == 1u);
 	BOOST_TEST(last[0].world == w.get_id());
-	BOOST_REQUIRE(last[0].layouts.size() == 1u);
-	const auto& quads = last[0].layouts[0]->run.quads;
+	BOOST_REQUIRE(last[0].runs.size() == 1u);
+	const auto& quads = layout_of("AB")->run.quads;
 	BOOST_REQUIRE(quads.size() == 2u);
 	BOOST_REQUIRE(last[0].glyphs[0].size() == 2u);
 	for (std::size_t i = 0; i < quads.size(); ++i) {
@@ -150,34 +167,60 @@ BOOST_AUTO_TEST_CASE(AText_IsExtracted_OnceItsFontAndGlyphsAreIn)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(TheRun_CarriesTheComponentsDrawingFields_AndTheLayoutsBounds)
+{
+	scn::world_context& w = world("text");
+	const entt::entity e = spawn(w, "AB");
+	auto& component = w.state().get<scn::text_component>(e);
+	component.color = { 0.25f, 0.5f, 0.75f, 1.f };
+	component.render_mode = scn::text_render_mode::cutout;
+	component.pixel_snap = false;
+	const glm::mat4 placed = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 3.f, 4.f, 5.f });
+	w.state().get<scn::world_transform>(e).world = placed;
+	const std::vector<seen_world> last = settled();
+	BOOST_REQUIRE(last.size() == 1u);
+	BOOST_REQUIRE(last[0].runs.size() == 1u);
+	const rnd::text_run& run = last[0].runs[0];
+	BOOST_TEST((run.world == placed));
+	BOOST_TEST((run.color == glm::vec4{ 0.25f, 0.5f, 0.75f, 1.f }));
+	BOOST_TEST((run.render_mode == rnd::text_render_mode::cutout));
+	BOOST_TEST(!run.pixel_snap);
+	const auto layout = layout_of("AB");
+	BOOST_TEST((run.bounds == layout->run.bounds));
+	BOOST_TEST(run.lines == layout->run.lines);
+}
+
 // The glyph the atlas has no cell for yet draws nothing this frame; the others stay where the layout put them.
 BOOST_AUTO_TEST_CASE(AGlyphWithoutACellYet_IsLeftOut_TheOthersKeepTheirPlaces)
 {
 	scn::world_context& w = world("text");
 	const entt::entity e = spawn(w, "AB");
-	(void)frames_seen(4);
+	(void)settled();
 	w.state().get<scn::text_component>(e).text = "ABC";
 	const auto frames = frames_seen(2);
+	const auto& quads = layout_of("ABC")->run.quads;
+	BOOST_REQUIRE(quads.size() == 3u);
 
 	const seen_world& asked = frames[0].at(0);
-	const auto& quads = asked.layouts.at(0)->run.quads;
-	BOOST_REQUIRE(quads.size() == 3u);
-	BOOST_REQUIRE(asked.glyphs[0].size() == 2u);
+	BOOST_REQUIRE(asked.glyphs.at(0).size() == 2u);
 	BOOST_TEST(same_place(asked.glyphs[0][0], quads[0]));
 	BOOST_TEST(same_place(asked.glyphs[0][1], quads[1]));
 
 	const seen_world& drawn = frames[1].at(0);
-	BOOST_REQUIRE(drawn.glyphs[0].size() == 3u);
+	BOOST_REQUIRE(drawn.glyphs.at(0).size() == 3u);
 	BOOST_TEST(same_place(drawn.glyphs[0][2], quads[2]));
 }
 
-BOOST_AUTO_TEST_CASE(TheSameText_KeepsItsCachedLayout_FrameAfterFrame)
+BOOST_AUTO_TEST_CASE(TheSameText_IsLaidOutOnce_FrameAfterFrame)
 {
 	scn::world_context& w = world("text");
 	spawn(w, "AB");
-	(void)frames_seen(4);
-	const auto frames = frames_seen(2);
-	BOOST_TEST(frames[0].at(0).layouts.at(0).get() == frames[1].at(0).layouts.at(0).get());
+	(void)settled();
+	const std::size_t cached = text().cached_layouts();
+	const auto before = layout_of("AB");
+	(void)frames_seen(3);
+	BOOST_TEST(text().cached_layouts() == cached);
+	BOOST_TEST(layout_of("AB").get() == before.get());
 }
 
 BOOST_AUTO_TEST_CASE(EachWorld_HasItsOwnTexts_UnderItsId)
@@ -187,49 +230,117 @@ BOOST_AUTO_TEST_CASE(EachWorld_HasItsOwnTexts_UnderItsId)
 	spawn(first, "A");
 	spawn(second, "B");
 	spawn(second, "AB");
-	const std::vector<seen_world> last = frames_seen(4).back();
+	const std::vector<seen_world> last = settled();
 	BOOST_REQUIRE(last.size() == 2u);
 	for (const seen_world& seen : last) {
 		BOOST_TEST((seen.world == first.get_id() || seen.world == second.get_id()));
-		BOOST_TEST(seen.layouts.size() == (seen.world == first.get_id() ? 1u : 2u));
+		BOOST_TEST(seen.runs.size() == (seen.world == first.get_id() ? 1u : 2u));
 	}
 }
 
-BOOST_AUTO_TEST_CASE(NoTextEmptyTextOrNoTransform_AndAWorldNotExtracted_GiveNothing)
-{
-	scn::world_context& w = world("text");
-	spawn(w, "");
-	auto& reg = w.state();
-	const entt::entity loose = reg.create();
-	reg.emplace<scn::text_component>(loose).text = "AB";
-	scn::world_context& hidden = world("hidden");
-	hidden.set_extract(false);
-	spawn(hidden, "AB");
-	BOOST_TEST(frames_seen(4).back().empty());
-}
-
-// A run holds its layout to the end of the frame; frame_end lets it go, before the next frame resets the allocator its
-// lists live on.
-BOOST_AUTO_TEST_CASE(ALayoutEvictedFromTheCache_IsFreedAtFrameEnd)
+BOOST_AUTO_TEST_CASE(AnEmptyText_GivesNoRun)
 {
 	scn::world_context& w = world("text");
 	spawn(w, "AB");
-	(void)frames_seen(4);
-	std::weak_ptr<const rnd::text_layout> held;
-	bool held_through_the_frame = false;
+	spawn(w, "");
+	const std::vector<seen_world> last = settled();
+	BOOST_REQUIRE(last.size() == 1u);
+	BOOST_TEST(last[0].runs.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ATextWithoutATransform_GivesNoRun)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	auto& reg = w.state();
+	const entt::entity loose = reg.create();
+	scn::text_component component;
+	component.text = "AB";
+	component.font = font;
+	reg.emplace<scn::text_component>(loose, std::move(component));
+	const std::vector<seen_world> last = settled();
+	BOOST_REQUIRE(last.size() == 1u);
+	BOOST_TEST(last[0].runs.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AWorldNotExtracted_GivesNoTexts)
+{
+	scn::world_context& shown = world("shown");
+	scn::world_context& hidden = world("hidden");
+	hidden.set_extract(false);
+	spawn(shown, "AB");
+	spawn(hidden, "AB");
+	const std::vector<seen_world> last = settled();
+	BOOST_REQUIRE(last.size() == 1u);
+	BOOST_TEST(last[0].world == shown.get_id());
+}
+
+// The default font is served here under the tag engine_file gives, read by the test adapter.
+BOOST_AUTO_TEST_CASE(AnEmptyFont_IsTheDefaultFont)
+{
+	auto& resources = storage.require<res::resource_system>();
+	resources.registrate_adapter<test_fonts::tfont_desc_adapter>(test_fonts::tfont_desc_adapter::INFO);
+	resources.store(text().default_font(), test_util::to_bytes(k_font));
+	scn::world_context& w = world("text");
+	const entt::entity e = spawn(w, "AB");
+	w.state().get<scn::text_component>(e).font = res::tag{};
+	const std::vector<seen_world> last = settled();
+	resources.unregistrate_adapter(test_fonts::tfont_desc_adapter::INFO);
+	BOOST_REQUIRE(last.size() == 1u);
+	BOOST_REQUIRE(last[0].runs.size() == 1u);
+	BOOST_TEST(last[0].glyphs[0].size() == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(WithoutTextServices_TheExtractorMakesNoTextFrame)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	(void)settled();
+	bool made = true;
+	bool packets = false;
 	auto& stages = storage.require<app::frame_stage_registry>();
-	stages.add_stage("evict_probe", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
-		const auto& frame = storage.require<rnd::frame_context>().data.require<rnd::text_frame>();
-		held = frame.runs.at(0).layout;
-		// A changed font file: the services forget the font and the layouts made with it.
-		storage.require<res::resource_system>().signal_changed(font);
-		test_util::pump(tasks);
-		held_through_the_frame = !held.expired();
+	stages.add_stage("bare_extract", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		const rnd::frame_context& engine_frame = storage.require<rnd::frame_context>();
+		rnd::frame_context bare;
+		bare.textures = engine_frame.textures;
+		bare.variants = engine_frame.variants;
+		bare.materials = engine_frame.materials;
+		bare.material_compiler = engine_frame.material_compiler;
+		bare.backbuffer_size = engine_frame.backbuffer_size;
+		scn::render_data_extractor(storage.require<scn::context_manager>()).extract(bare);
+		made = bare.data.has_value<rnd::text_frame>();
+		packets = bare.data.has_value<std::pmr::vector<rnd::render_packet_t>>();
 	});
 	BOOST_REQUIRE_NO_THROW(BOOST_TEST(run_frames(1) == 1));
-	stages.remove_stage("evict_probe");
-	BOOST_TEST(held_through_the_frame);
-	BOOST_TEST(held.expired());
+	stages.remove_stage("bare_extract");
+	BOOST_TEST(!made);
+	BOOST_TEST(packets);
+}
+
+// The fixture runs the engine's frame stages, frame_end among them: the text_frame goes with frame_context there.
+BOOST_AUTO_TEST_CASE(TheTextFrame_IsDroppedAtFrameEnd)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	const std::vector<seen_world> during = settled();
+	BOOST_TEST(!during.empty());
+	BOOST_TEST(!storage.require<rnd::frame_context>().data.has_value<rnd::text_frame>());
+}
+
+BOOST_AUTO_TEST_CASE(ATextFrameLeftByAFrameThatThrew_IsReplaced)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	(void)settled();
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("left_over", app::builtin_stage::extract, app::stage_side::before, [&](app::stage_context&) {
+		storage.require<rnd::frame_context>().data.construct<rnd::text_frame>(std::pmr::get_default_resource());
+	});
+	const auto frames = frames_seen(1);
+	stages.remove_stage("left_over");
+	BOOST_REQUIRE(frames.size() == 1u);
+	BOOST_REQUIRE(frames[0].size() == 1u);
+	BOOST_TEST(frames[0][0].runs.size() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

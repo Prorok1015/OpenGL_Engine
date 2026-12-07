@@ -1,9 +1,6 @@
 #pragma once
 
-#include <snk/render/text/rnd_text_services.h>
-
 #include <cstdint>
-#include <memory>
 #include <memory_resource>
 #include <span>
 #include <vector>
@@ -14,13 +11,11 @@
 
 namespace rnd
 {
-	// A glyph of a text_run whose atlas cell is ready, in the units of the text's size from the top-left corner of its
-	// box, y down (glyph_quad).
+	// In the units of the text's size from the top-left corner of its box, y down (glyph_quad).
 	struct text_glyph
 	{
 		glm::vec2 position{ 0.0f };
 		glm::vec2 extent{ 0.0f };
-		// {u0, v0, u1, v1} in its atlas page.
 		glm::vec4 uv_rect{ 0.0f };
 		std::uint32_t page = 0;
 		std::uint32_t line = 0;
@@ -32,34 +27,32 @@ namespace rnd
 		cutout,
 	};
 
-	// The text of one entity in a frame (EPIC-68 section 4.5). The layout is the cached one; snapping to the view's
-	// pixels and the smallest drawn size are the drawing's, which knows the view.
+	// Snapping to the view's pixels and the smallest drawn size are left to the drawing, which knows the view.
 	struct text_run
 	{
 		glm::mat4 world{ 1.0f };
 		glm::vec4 color{ 1.0f };
 		text_render_mode render_mode = text_render_mode::blend;
 		bool pixel_snap = true;
-		std::shared_ptr<const text_layout> layout;
-		// Its glyphs that draw this frame (text_frame::glyphs_of). A glyph whose cell is not ready yet is left out; the
-		// others keep the places the layout gave them.
+		// glyph_run::bounds and lines.
+		glm::vec2 bounds{ 0.0f };
+		std::uint32_t lines = 0;
+		// A glyph whose atlas cell is not ready yet is left out; the others keep their places.
 		std::uint32_t first_glyph = 0;
 		std::uint32_t glyph_count = 0;
 	};
 
-	// The texts of one world, for every camera of the world.
 	struct text_world
 	{
-		// scn::world_context::get_id(): one world per id within a frame, and a packet's order does not change it.
+		// scn::world_context::get_id(). No packet names its world yet: matching a packet to its texts is US-68-G's,
+		// and a world or camera id in render_packet_t is a change of the module layout key.
 		std::uint32_t world = 0;
-		// text_frame::runs_of.
 		std::uint32_t first_run = 0;
 		std::uint32_t run_count = 0;
 	};
 
-	// What the extract stage found to write, in frame_context::data. Its lists live on the frame allocator;
-	// frame_context is reset at frame_end, before the next frame resets the allocator, so the runs let go of their
-	// layouts in time.
+	// In frame_context::data, on the frame allocator; it holds no owning pointer, so dropping it with frame_context at
+	// frame_end leaves nothing for the next frame's allocator reset.
 	struct text_frame
 	{
 		explicit text_frame(std::pmr::memory_resource* memory)

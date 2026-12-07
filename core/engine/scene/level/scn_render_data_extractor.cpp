@@ -32,8 +32,7 @@ namespace {
         }
     }
 
-    // The texts of one world (EPIC-68 section 4.5): the cached layout of each, the glyphs it needs asked of the atlas,
-    // the ready ones with their cells. A text whose font still loads is left out until it is in.
+    // A text whose font still loads waits for it.
     void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
@@ -47,7 +46,7 @@ namespace {
             }
             const res::tag font = text.font.is_valid() ? text.font : services.default_font();
             const auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
-            auto layout = services.layout(font, request, ds::frame_allocator());
+            const auto layout = services.layout(font, request, ds::frame_allocator());
             if (layout->run.status != rnd::layout_status::ok) {
                 continue;
             }
@@ -57,8 +56,9 @@ namespace {
             run.color = text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
             run.pixel_snap = text.pixel_snap;
+            run.bounds = layout->run.bounds;
+            run.lines = layout->run.lines;
             run.first_glyph = static_cast<std::uint32_t>(frame.glyphs.size());
-            frame.glyphs.reserve(frame.glyphs.size() + layout->run.quads.size());
             for (const rnd::glyph_quad& quad : layout->run.quads) {
                 const rnd::glyph_cell* cell = services.glyph(*layout, quad);
                 if (!cell || !cell->ready) {
@@ -68,13 +68,38 @@ namespace {
                     cell->page, quad.line });
             }
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
-            run.layout = std::move(layout);
-            frame.runs.push_back(std::move(run));
+            frame.runs.push_back(run);
         }
         const auto run_count = static_cast<std::uint32_t>(frame.runs.size()) - first_run;
         if (run_count != 0) {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
         }
+    }
+
+    // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
+    // block. A text has at most one glyph per byte, and an ellipsis adds three.
+    rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts)
+    {
+        if (context.data.has_value<rnd::text_frame>()) {
+            // Left by a frame that threw before frame_end.
+            context.data.destruct<rnd::text_frame>();
+        }
+        auto& frame = context.data.construct<rnd::text_frame>(ds::frame_allocator());
+        std::size_t worlds = 0;
+        std::size_t runs = 0;
+        std::size_t glyphs = 0;
+        contexts.for_each([&](scn::world_context& w) {
+            if (!w.extract()) return;
+            ++worlds;
+            w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
+                ++runs;
+                glyphs += text.text.size() + 3;
+            });
+        });
+        frame.worlds.reserve(worlds);
+        frame.runs.reserve(runs);
+        frame.glyphs.reserve(glyphs);
+        return frame;
     }
 }
 
@@ -85,9 +110,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     ASSERT_MSG(context.materials, "frame_context material instance cache not injected (RHI R6b)");
 
     std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
-    // In frame_context::data, so it goes with frame_context at frame_end: its runs let go of their layouts before the
-    // next frame resets the allocator its lists live on.
-    rnd::text_frame* text_frame = m_text ? &context.data.construct<rnd::text_frame>(ds::frame_allocator()) : nullptr;
+    rnd::text_frame* text_frame = nullptr;
+    if (m_text) {
+        ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
+        text_frame = &make_text_frame(context, m_contexts);
+    }
 
     static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
         "an object's material parameters are the slots of rnd::object_data");
