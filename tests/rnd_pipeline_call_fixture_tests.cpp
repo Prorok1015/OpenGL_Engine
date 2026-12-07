@@ -120,8 +120,12 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 			BOOST_TEST((d.pipeline.polygon == drv::polygon_mode::FILL));
 			BOOST_TEST(!d.pipeline.cull.enabled);
 			BOOST_TEST(d.pipeline.blend.empty());
-			BOOST_TEST((d.pipeline.shader.vertex_title == "res://shaders/z_prepass.vert"));
-			BOOST_TEST((d.pipeline.shader.fragment_title == "res://shaders/z_prepass.frag"));
+			// A stage's title is its file name with the program's defines before the extension (rnd_scene_shader_desc.cpp).
+			const bool split = has_define(d.pipeline.shader, "ALPHA_SPLIT");
+			BOOST_TEST(d.pipeline.shader.vertex_title
+				== (split ? "z_prepass{ ALPHA_SPLIT | OPAQUE }.vert" : "z_prepass{ ALPHA_TEST | OPAQUE }.vert"));
+			BOOST_TEST(d.pipeline.shader.fragment_title
+				== (split ? "z_prepass{ ALPHA_SPLIT | OPAQUE }.frag" : "z_prepass{ ALPHA_TEST | OPAQUE }.frag"));
 			BOOST_TEST(has_define(d.pipeline.shader, "OPAQUE"));
 		}
 	}
@@ -142,7 +146,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 			BOOST_TEST(has_define(d.pipeline.shader, "OPAQUE"));
 		}
 		const bool saw_mix_opaque = std::ranges::any_of(p.draws, [](const recorded_draw& d) {
-			return d.pipeline.shader.fragment_title == "res://shaders/mix_opaque_trans_scene.frag"
+			return d.pipeline.shader.fragment_title == "mix_opaque_trans_scene{ ALPHA_SPLIT | OPAQUE }.frag"
 				&& has_define(d.pipeline.shader, "ALPHA_SPLIT") && has_define(d.pipeline.shader, "OPAQUE")
 				&& d.index_count == 12u && d.base_index == 12u;
 		});
@@ -160,8 +164,8 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
 		BOOST_TEST(p.draws[0].index_count == 36u);
 		BOOST_TEST((p.draws[0].pipeline.depth == drv::depth_state{ true, false, drv::depth_state::func::LEQUAL }));
-		BOOST_TEST((p.draws[0].pipeline.shader.vertex_title == "res://shaders/sky.vert"));
-		BOOST_TEST((p.draws[0].pipeline.shader.fragment_title == "res://shaders/sky.frag"));
+		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title == "sky{ ALPHA_TEST }.vert");
+		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title == "sky{ ALPHA_TEST }.frag");
 	}
 
 	// Pass 3: transparent (WBOIT) -> MRT accum (RGBA16F clear 0, ONE/ONE) + reveal (R8 clear 1, ZERO/ONE_MINUS_SRC_COLOR) + depth D32 load, 2 draws (trans + mix).
@@ -207,8 +211,8 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 		BOOST_TEST(!p.draws[0].pipeline.depth.enabled);
 		BOOST_TEST(!p.draws[0].pipeline.depth.write_mask);
 		BOOST_TEST(p.draws[0].index_count == 2u);
-		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title.ends_with("shaders/debug_line.vert"));
-		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title.ends_with("shaders/debug_line.frag"));
+		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title == "debug_line.vert");
+		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title == "debug_line.frag");
 	}
 
 	// Pass 5: composition -> backbuffer loaded, ALWAYS depth without write, SRC_ALPHA / ONE_MINUS_SRC_ALPHA, 6 indices fullscreen quad.
@@ -223,8 +227,8 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 		BOOST_REQUIRE_EQUAL(p.draws[0].pipeline.blend.size(), 1u);
 		BOOST_TEST((p.draws[0].pipeline.blend[0]
 			== drv::blend_state{ true, drv::blend_state::factor::SRC_ALPHA, drv::blend_state::factor::ONE_MINUS_SRC_ALPHA }));
-		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title.ends_with("shaders/composition.vert"));
-		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title.ends_with("shaders/composition.frag"));
+		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title == "composition.vert");
+		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title == "composition.frag");
 	}
 
 	// Consecutive steady-state frames produce identical recorded_frame values (operator== check for PR 2).
@@ -328,7 +332,7 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	BOOST_REQUIRE(!frame.passes[1].colors.empty());
 	BOOST_TEST((frame.passes[1].colors[0].load == drv::load_op::clear));
 	BOOST_REQUIRE(!frame.passes[2].draws.empty());
-	BOOST_TEST(frame.passes[2].draws[0].pipeline.shader.fragment_title.ends_with("shaders/sky.frag"));
+	BOOST_TEST(frame.passes[2].draws[0].pipeline.shader.fragment_title == "sky{ ALPHA_TEST }.frag");
 	BOOST_REQUIRE(!frame.passes[3].draws.empty());
 	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
 }
@@ -434,7 +438,7 @@ BOOST_AUTO_TEST_CASE(NoSkyboxMaterial_SkipsSkyPass)
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	for (const recorded_pass& pass : frame.passes) {
 		for (const recorded_draw& d : pass.draws) {
-			BOOST_TEST(!d.pipeline.shader.fragment_title.ends_with("shaders/sky.frag"));
+			BOOST_TEST(d.pipeline.shader.fragment_title != "sky{ ALPHA_TEST }.frag");
 		}
 	}
 }
