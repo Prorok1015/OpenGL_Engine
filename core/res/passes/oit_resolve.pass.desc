@@ -1,0 +1,39 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "fullscreen",
+    "shader" : {
+        "vertex" : "engine://shaders/composition.vert",
+        "fragment" : "engine://shaders/composition.frag"
+    },
+    "inputs" : [
+        {
+            "name" : "accum"
+        },
+        {
+            "name" : "reveal"
+        }
+    ],
+    "state" : {
+        "blend" : [
+            {
+                "src" : "src_alpha",
+                "dst" : "one_minus_src_alpha"
+            }
+        ],
+        "depth" : {
+            "test" : true,
+            "write" : false,
+            "func" : "always"
+        },
+        "polygon" : "fill"
+    },
+    "targets" : {
+        "color" : [
+            {
+                "name" : "view.color",
+                "load" : "load"
+            }
+        ]
+    }
+}

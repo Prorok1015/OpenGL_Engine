@@ -5,8 +5,10 @@
 // The backend runs under the validation decorator (render/validate) unless the fixture is built without it,
 // so every frame is also checked against the rules of docs/roadmap/design/RHI.md section 3.
 
+#include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "rnd_null_driver.h"
+#include <snk/render/rnd_render_init_backend.h>
 #include <snk/driver_null/rnd_null_swapchain.h>
 #include <snk/driver_validation/rnd_validation_driver.h>
 #include <snk/application/app_frame_stage.h>
@@ -139,8 +141,12 @@ inline void mount_repo_res(test_util::ram_resolver& ram)
 
 struct null_engine_fixture
 {
+	// Makes the backend render_init runs over instead of render/backend's (a recording driver); render/validate still wraps it.
+	using backend_factory = std::function<std::unique_ptr<rnd::driver::swapchain_interface>()>;
+
 	// `before_render` runs once res:// and edt:// are mounted, before render_init makes the passes.
-	explicit null_engine_fixture(bool validate = true, const std::function<void(res::resource_system&)>& before_render = {})
+	explicit null_engine_fixture(bool validate = true, const std::function<void(res::resource_system&)>& before_render = {},
+		const backend_factory& make_backend = {})
 	{
 		const phase_timer whole("fixture setup");
 		fs::create_directories("./res"); // resource_system's vfs root
@@ -185,7 +191,11 @@ struct null_engine_fixture
 		set_render_validate(validate);
 		{
 			const phase_timer init("render_init + scene_init");
-			engine::render::render_init(storage);
+			if (make_backend) {
+				engine::render::render_init(storage, make_backend());
+			} else {
+				engine::render::render_init(storage);
+			}
 			scn::scene_init(storage);
 		}
 		gs::register_scene_frame_stages(stages);

@@ -1,0 +1,49 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "draw",
+    "filter" : {
+        "queue" : "transparent",
+        "sort" : "state"
+    },
+    "shader" : {
+        "source" : "material"
+    },
+    "state" : {
+        "blend" : [
+            {
+                "src" : "one",
+                "dst" : "one"
+            },
+            {
+                "src" : "zero",
+                "dst" : "one_minus_src_color"
+            }
+        ],
+        "depth" : {
+            "test" : true,
+            "write" : false,
+            "func" : "lequal"
+        },
+        "polygon" : "camera"
+    },
+    "targets" : {
+        "color" : [
+            {
+                "name" : "accum",
+                "load" : "clear",
+                "clear_value" : [0.0, 0.0, 0.0, 0.0]
+            },
+            {
+                "name" : "reveal",
+                "load" : "clear",
+                "clear_value" : [1.0, 1.0, 1.0, 1.0]
+            }
+        ],
+        "depth" : {
+            "name" : "depth",
+            "load" : "load"
+        }
+    },
+    "when_empty" : "skip"
+}

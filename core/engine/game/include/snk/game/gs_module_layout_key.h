@@ -213,6 +213,8 @@ namespace gs
 			rnd::shader_desc, rnd::shader_stage_sources,
 			// The elements of shader_desc::parameters and samplers and of material_desc::uniforms (#1461).
 			rnd::shader_parameter, rnd::shader_sampler, rnd::material_uniform,
+			// The element of shader_desc::passes, the shader's pass modes (#1620).
+			rnd::shader_pass_entry,
 			// The engine's other public descs (#1449): copy_to_same copies them inline, schema_desc's schema_generator builds a
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.

@@ -27,6 +27,15 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(shader_stage_sources, (), (vertex, fragment, geometry))
 
+	// One named pass mode in "passes" (EPIC-85 section 4, #1620), e.g. "depth_only" or "shadow".
+	struct shader_pass_entry
+	{
+		std::vector<std::string> defines;
+
+		bool operator==(const shader_pass_entry&) const = default;
+	};
+	BOOST_DESCRIBE_STRUCT(shader_pass_entry, (), (defines))
+
 	class shader_desc;
 
 	// One entry of "parameters" (#1461): a member of the MaterialParams block the preprocessor writes for
@@ -148,6 +157,10 @@ namespace desc
 		f("geometry").write_if_valid().tooltip("Geometry stage of this backend; empty: the shared one"));
 
 	template<>
+	inline constexpr auto field_attrs<rnd::shader_pass_entry> = attrs(
+		f("defines").tooltip("Preprocessor defines added when a draw pass activates this shader pass mode"));
+
+	template<>
 	inline constexpr auto field_attrs<rnd::shader_desc> = attrs(
 		f("vertex").write_null_if_empty().tooltip("Vertex stage"),
 		f("fragment").write_null_if_empty().tooltip("Fragment stage"),
@@ -163,7 +176,9 @@ namespace desc
 			.tooltip("The MaterialParams block: name, type (float, vec2, vec3, vec4, color), default, range, label"),
 		f("name").write_if_valid().tooltip("What the editor calls the shader; empty: its file name"),
 		f("samplers").kind(field_kind::custom).write_if_valid()
-			.tooltip("What the material's texture slots are to this shader: slot, name, label"));
+			.tooltip("What the material's texture slots are to this shader: slot, name, label"),
+		f("passes").ref("shader_pass_entry").write_if_not_default()
+			.tooltip("Named pass modes (depth_only, shadow, ...) and their preprocessor defines (#1620)"));
 }
 
 namespace rnd
@@ -196,6 +211,8 @@ namespace rnd
 		std::string display_name() const;
 		// The usable entry of `samplers` for `slot`; null when the shader declares none for it.
 		const shader_sampler* sampler(std::uint32_t slot) const;
+		// The declared pass mode `mode` in `passes`; null when the shader does not declare it (#1620).
+		const shader_pass_entry* pass(std::string_view mode) const;
 
 		res::tag vertex;
 		res::tag fragment;
@@ -212,7 +229,9 @@ namespace rnd
 		// For the editor only (#1461 PR 3). Last: appended after the fields of #1461 PR 1.
 		std::string name;
 		std::vector<shader_sampler> samplers;
+		// Named pass modes (depth_only, shadow, ...) -> defines (#1620). Last: appended after the fields of #1461 PR 3.
+		std::map<std::string, shader_pass_entry, std::less<>> passes;
 
-		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters, name, samplers), (), ())
+		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters, name, samplers, passes), (), ())
 	};
 }

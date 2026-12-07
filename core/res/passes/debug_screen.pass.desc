@@ -1,0 +1,23 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "debug_lines",
+    "state" : {
+        "depth" : {
+            "test" : false,
+            "write" : false
+        }
+    },
+    "targets" : {
+        "color" : [
+            {
+                "name" : "view.color",
+                "load" : "load"
+            }
+        ],
+        "depth" : {
+            "name" : "view.depth",
+            "load" : "load"
+        }
+    }
+}
