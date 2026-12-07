@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_system.h>
 #include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_pipeline.h>
@@ -7,7 +8,6 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
-#include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/res_system.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
@@ -59,16 +59,15 @@ struct pipeline_fixture : test_util::null_engine_fixture
 		return rnd::compile_pipeline(resources(), descs(), load(tag));
 	}
 
-	// What the adapter of `tag`'s type saves for the loaded engine file.
+	// What a save writes for the loaded engine file: the pass and pipeline adapters save through desc_adapter_t.
 	template<class T>
 	boost::json::value saved_json(const res::tag& tag)
 	{
 		auto handle = resources().require_sync<T>(tag);
 		test_util::pump(tasks);
 		BOOST_REQUIRE_MESSAGE(handle.is_ready() && !handle.has_error(), handle.error_text());
-		const auto adapter = resources().find_adapter_in_chain<T>(tag);
-		BOOST_REQUIRE(adapter);
-		const std::vector<std::byte> bytes = adapter->serialize(tag, handle.get());
+		const core::desc::desc_adapter_t adapter(resources(), descs());
+		const std::vector<std::byte> bytes = adapter.serialize(tag, handle.get());
 		return boost::json::parse(std::string_view{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
 	}
 
