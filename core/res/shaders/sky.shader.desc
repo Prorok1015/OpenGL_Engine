@@ -10,7 +10,8 @@
         {
             "slot" : 0,
             "name" : "sky",
-            "label" : "Sky cubemap"
+            "label" : "Sky cubemap",
+            "type" : "cube"
         }
     ]
 }

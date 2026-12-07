@@ -231,6 +231,10 @@ BOOST_AUTO_TEST_CASE(ShippedProgramsLoadAndSaveToTheirOwnBytes)
 			const std::vector<std::string> expected_labels = sky ? std::vector<std::string>{ "Sky cubemap", "", "" }
 				: std::vector<std::string>{ "Diffuse", "Specular", "Normal" };
 			BOOST_TEST(labels == expected_labels, boost::test_tools::per_element());
+			// #1553: the sky's slot is a cube map, the scene shaders' slots are 2D.
+			const rnd::shader_sampler* first = shader->sampler(0);
+			BOOST_REQUIRE(first);
+			BOOST_TEST((first->type == (sky ? rnd::sampler_type::texture_cube : rnd::sampler_type::texture_2d)));
 
 			const std::vector<std::byte> saved = adapter.serialize(tag, shader);
 			const std::vector<std::byte>& file = ram_res.files.at(tag);
@@ -780,6 +784,52 @@ BOOST_AUTO_TEST_CASE(NameAndSamplers_AreReadAndWrittenBack_ASamplerWithAProblemI
 	BOOST_REQUIRE(unnamed);
 	BOOST_TEST(unnamed->display_name() == "plain_named");
 	BOOST_TEST(!unnamed->sampler(0));
+}
+
+// #1553: "type" of a sampler is "2d" or "cube", absent is 2d. A cube is written back with its type, a 2D sampler without one, so
+// a file from before this field is saved as it was; another value is a warning at its pointer and the sampler reads as 2D.
+BOOST_AUTO_TEST_CASE(ASamplerType_IsReadAndWrittenBack_AFileWithoutOneIsSavedAsItWas)
+{
+	put("typed.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"samplers":[
+			{"slot":0,"name":"sky","type":"cube"},
+			{"slot":1,"name":"flat","type":"2d"},
+			{"slot":2,"name":"plain"},
+			{"slot":3,"name":"odd","type":"volume"}
+		]})");
+	const auto items = diagnostics_of(tag_of("typed.shader.desc"));
+	const res::diagnostic* odd = at(items, "/samplers/3/type");
+	BOOST_REQUIRE_MESSAGE(odd, "no diagnostic");
+	BOOST_TEST((odd->severity == res::diagnostic_severity::warning));
+	BOOST_TEST(!at(items, "/samplers/0/type"));
+	BOOST_TEST(!at(items, "/samplers/1/type"));
+
+	const auto shader = load<rnd::shader_desc>(tag_of("typed.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 4u);
+	BOOST_TEST((shader->sampler(0)->type == rnd::sampler_type::texture_cube));
+	BOOST_TEST((shader->sampler(1)->type == rnd::sampler_type::texture_2d));
+	BOOST_TEST((shader->sampler(2)->type == rnd::sampler_type::texture_2d));
+	BOOST_REQUIRE(shader->sampler(3));
+	BOOST_TEST((shader->sampler(3)->type == rnd::sampler_type::texture_2d));
+
+	const json::value written = ser(*shader).at("samplers");
+	const json::value expected = json::parse(R"([{"slot":0,"name":"sky","type":"cube"},{"slot":1,"name":"flat"},
+		{"slot":2,"name":"plain"},{"slot":3,"name":"odd"}])");
+	BOOST_TEST(written == expected);
+
+	put("untyped.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"samplers":[{"slot":0,"name":"tint","label":"Tint map"},{"slot":2,"name":"mask"}]})");
+	BOOST_TEST(diagnostics_of(tag_of("untyped.shader.desc")).empty());
+	const auto untyped = load<rnd::shader_desc>(tag_of("untyped.shader.desc"));
+	BOOST_REQUIRE(untyped);
+	BOOST_TEST(ser(*untyped).at("samplers") == json::parse(R"([{"slot":0,"name":"tint","label":"Tint map"},{"slot":2,"name":"mask"}])"));
+	const json::value untyped_samplers = ser(*untyped).at("samplers");
+	for (const json::value& sampler : untyped_samplers.as_array()) {
+		BOOST_TEST(!sampler.as_object().contains("type"));
+	}
+	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::texture_2d) == "2d"));
+	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::texture_cube) == "cube"));
 }
 
 // #1461 PR 3 review: a slot that is negative, fractional, a text, past the last texture slot or absent makes the sampler

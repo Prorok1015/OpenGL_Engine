@@ -342,4 +342,51 @@ BOOST_AUTO_TEST_CASE(JudgeTextureText_APictureInASlot_IsANote)
 	BOOST_CHECK(picker::judge_texture_text("res://pictures/gone.png", source).severity == picker::reference_state::level::error);
 }
 
+// #1553: a slot of a shader's cube sampler takes cube map descs; the 2D slot's rules are the same as before.
+BOOST_AUTO_TEST_CASE(ACubeSlot_TakesACubeMapDesc_AndRefusesA2DTextureAndAPicture)
+{
+	fake_catalog source;
+	source.add("textures/rock.txm.desc", 2, "desc", "texture_2d_desc");
+	source.add("sky/day.desc", 2, "desc", "texture_cubemap_desc");
+	source.add("pictures/rock.png", 2, "texture");
+	const rnd::sampler_type cube = rnd::sampler_type::texture_cube;
+	const picker::filter wanted = picker::texture_filter(cube);
+	BOOST_CHECK_EQUAL(wanted.ref_type, "texture_cubemap_desc");
+	BOOST_CHECK_EQUAL(picker::texture_filter().ref_type, "texture_2d_desc");
+	BOOST_CHECK((paths_of(picker::candidates(source, wanted, "", 50)) == std::vector<std::string>{ "sky/day.desc" }));
+	BOOST_CHECK((paths_of(picker::candidates(source, picker::texture_filter(), "", 50)) == std::vector<std::string>{ "textures/rock.txm.desc" }));
+
+	const auto texture_of = [](const res::tag&) { return res::tag::make("textures/rock.txm.desc"); };
+	const picker::texture_choice day = picker::choose_texture("sky/day.desc", &source, texture_of, cube);
+	BOOST_CHECK(day.answer.fits());
+	BOOST_CHECK(day.value.is_string() && day.value.as_string() == "res://sky/day.desc");
+	BOOST_CHECK(picker::choose_texture("textures/rock.txm.desc", &source, texture_of, cube).answer.outcome == picker::verdict::result::rejected);
+	const picker::texture_choice picture = picker::choose_texture("pictures/rock.png", &source, texture_of, cube);
+	BOOST_CHECK(picture.answer.outcome == picker::verdict::result::rejected);
+	BOOST_CHECK(picture.value.is_null());
+	BOOST_CHECK(picker::choose_texture("sky/day.desc", &source, texture_of).answer.outcome == picker::verdict::result::rejected);
+}
+
+// A texture of the other type already in a slot is kept and warned about; a picture in a cube slot too; a 2D slot's note is unchanged.
+BOOST_AUTO_TEST_CASE(JudgeTextureText_ATextureOfTheOtherType_IsAWarning)
+{
+	fake_catalog source;
+	source.add("textures/rock.txm.desc", 2, "desc", "texture_2d_desc");
+	source.add("sky/day.desc", 2, "desc", "texture_cubemap_desc");
+	source.add("materials/wood.desc", 2, "desc", "material_desc");
+	source.add("pictures/x.png", 2, "texture");
+	const rnd::sampler_type cube = rnd::sampler_type::texture_cube;
+	BOOST_CHECK(picker::judge_texture_text("res://sky/day.desc", source, cube).severity == picker::reference_state::level::ok);
+	const picker::reference_state flat = picker::judge_texture_text("res://textures/rock.txm.desc", source, cube);
+	BOOST_CHECK(flat.severity == picker::reference_state::level::warning);
+	BOOST_CHECK_EQUAL(flat.text, "'res://textures/rock.txm.desc' is a 2D texture, but the slot is a cube map: the texture is kept and is not what the shader samples");
+	const picker::reference_state seen = picker::judge_texture_text("res://sky/day.desc", source);
+	BOOST_CHECK(seen.severity == picker::reference_state::level::warning);
+	BOOST_CHECK(seen.text.find("is a cube map, but the slot is a 2D texture") != std::string::npos);
+	BOOST_CHECK(picker::judge_texture_text("res://pictures/x.png", source, cube).severity == picker::reference_state::level::warning);
+	BOOST_CHECK(picker::judge_texture_text("res://pictures/x.png", source).severity == picker::reference_state::level::note);
+	BOOST_CHECK(picker::judge_texture_text("res://materials/wood.desc", source, cube).severity == picker::reference_state::level::error);
+	BOOST_CHECK(picker::judge_texture_text("res://pictures/gone.png", source, cube).severity == picker::reference_state::level::error);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

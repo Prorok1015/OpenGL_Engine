@@ -41,7 +41,7 @@ std::vector<edt::texture_slot> edt::material_texture_slots(const rnd::shader_des
 	const json::array* filled = samplers.if_array();
 	for (std::uint32_t slot = 0; slot < rnd::bindings::material_texture_count; ++slot) {
 		if (const rnd::shader_sampler* sampler = shader->sampler(slot)) {
-			out.push_back({ .index = slot, .name = sampler->label.empty() ? sampler->name : sampler->label, .declared = true });
+			out.push_back({ .index = slot, .name = sampler->label.empty() ? sampler->name : sampler->label, .declared = true, .type = sampler->type });
 		} else if (filled && slot < filled->size() && !(*filled)[slot].is_null()) {
 			out.push_back({ .index = slot, .name = std::format("Slot {}", slot), .declared = false });
 		}

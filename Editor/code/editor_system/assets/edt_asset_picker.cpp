@@ -41,9 +41,19 @@ edt::picker::filter edt::picker::filter_of(const desc::field_schema& field)
 	return out;
 }
 
-edt::picker::filter edt::picker::texture_filter()
+std::string_view edt::picker::texture_desc_type(rnd::sampler_type type)
 {
-	return { .kind = desc::field_kind::desc_ref, .ref_type = std::string(k_texture_desc_type), .extensions = {} };
+	return type == rnd::sampler_type::texture_cube ? k_cubemap_desc_type : k_texture_desc_type;
+}
+
+namespace
+{
+	constexpr std::string_view k_cubemap_needs_desc = "a cube map slot needs a texture_cubemap_desc; a picture is a 2D image";
+}
+
+edt::picker::filter edt::picker::texture_filter(rnd::sampler_type type)
+{
+	return { .kind = desc::field_kind::desc_ref, .ref_type = std::string(texture_desc_type(type)), .extensions = {} };
 }
 
 bool edt::picker::extension_matches(std::string_view path, std::string_view extensions)
@@ -215,11 +225,15 @@ edt::picker::verdict edt::picker::judge_drop(const filter& wanted, std::string_v
 	return judge(wanted, *record);
 }
 
-edt::picker::texture_choice edt::picker::choose_texture(std::string_view path, const catalog* source, const picture_texture_lookup& texture_of)
+edt::picker::texture_choice edt::picker::choose_texture(std::string_view path, const catalog* source, const picture_texture_lookup& texture_of,
+	rnd::sampler_type type)
 {
-	const filter wanted = texture_filter();
+	const filter wanted = texture_filter(type);
 	res::tag texture = res::tag::make(path);
 	if (extension_matches(path, k_picture_extensions)) {
+		if (type == rnd::sampler_type::texture_cube) {
+			return { rejected(std::string(k_cubemap_needs_desc)), {} };
+		}
 		texture = texture_of ? texture_of(texture) : res::tag{};
 		if (!texture.is_valid()) {
 			return { rejected(std::string(k_create_texture_first)), {} };
@@ -233,11 +247,27 @@ edt::picker::texture_choice edt::picker::choose_texture(std::string_view path, c
 	return { {}, record ? reference_value(*record) : boost::json::value(boost::json::string(texture.string())) };
 }
 
-edt::picker::reference_state edt::picker::judge_texture_text(std::string_view text, const catalog& source)
+edt::picker::reference_state edt::picker::judge_texture_text(std::string_view text, const catalog& source, rnd::sampler_type type)
 {
-	reference_state out = judge_text(texture_filter(), text, source);
-	if (out.severity == reference_state::level::error && extension_matches(text, k_picture_extensions) && source.find(res::tag{ text })) {
+	reference_state out = judge_text(texture_filter(type), text, source);
+	if (out.severity != reference_state::level::error) {
+		return out;
+	}
+	const asset_record* record = source.find(res::tag{ text });
+	if (!record) {
+		return out;
+	}
+	if (extension_matches(text, k_picture_extensions)) {
+		if (type == rnd::sampler_type::texture_cube) {
+			return { reference_state::level::warning, std::string(k_cubemap_needs_desc) };
+		}
 		return { reference_state::level::note, "a picture, not a texture desc; works, Create Texture to edit its settings" };
+	}
+	const rnd::sampler_type other = type == rnd::sampler_type::texture_cube ? rnd::sampler_type::texture_2d : rnd::sampler_type::texture_cube;
+	if (record->desc_type && *record->desc_type == texture_desc_type(other)) {
+		const auto kind = [](rnd::sampler_type of) { return of == rnd::sampler_type::texture_cube ? "cube map" : "2D texture"; };
+		return { reference_state::level::warning, std::format("'{}' is a {}, but the slot is a {}: the texture is kept and is not what the shader samples",
+			res::tag{ text }.string(), kind(other), kind(type)) };
 	}
 	return out;
 }

@@ -62,8 +62,19 @@ namespace rnd
 	SNK_API json::value shader_parameters_to_json(const std::vector<shader_parameter>& parameters);
 	SNK_API bool shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer);
 
-	// One entry of "samplers" (#1461 PR 3): what a texture slot of the material is to this shader. Only a name and a label
-	// for the editor: the material's textures stay a list by slot.
+	// What a sampler of the shader reads (#1553): "2d" or "cube" in the file, which the editor takes to choose the textures a
+	// slot offers.
+	enum class sampler_type : std::uint8_t
+	{
+		texture_2d,
+		texture_cube,
+	};
+
+	// The name of the type in a file: "2d" or "cube".
+	SNK_API std::string_view sampler_type_name(sampler_type type);
+
+	// One entry of "samplers" (#1461 PR 3): what a texture slot of the material is to this shader. Only a name, a label and a
+	// type for the editor: the material's textures stay a list by slot.
 	struct shader_sampler
 	{
 		std::uint32_t slot = 0;
@@ -76,6 +87,8 @@ namespace rnd
 		// False for an entry with no slot of the material's (0 .. material_texture_count - 1), a slot or name taken, or a name
 		// that is no identifier.
 		bool usable = true;
+		// "type" of the file, absent: texture_2d. Written only when it is not texture_2d, so a file without it is saved as it was.
+		sampler_type type = sampler_type::texture_2d;
 
 		bool operator==(const shader_sampler&) const = default;
 	};
