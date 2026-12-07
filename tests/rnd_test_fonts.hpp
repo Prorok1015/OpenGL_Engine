@@ -145,4 +145,10 @@ namespace test_fonts
 			return {};
 		}
 	};
+
+	// The same text read from a ".font.desc" tag, where the engine's default font lives.
+	struct tfont_desc_adapter : tfont_adapter
+	{
+		static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "desc" });
+	};
 }

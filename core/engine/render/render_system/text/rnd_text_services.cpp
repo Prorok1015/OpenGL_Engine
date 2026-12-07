@@ -236,9 +236,14 @@ void rnd::text_services::put_cached(const key_view& key, std::shared_ptr<const t
 	}
 }
 
+res::tag rnd::default_font(const res::resource_system& resources)
+{
+	return resources.engine_file(k_default_font_file);
+}
+
 res::tag rnd::text_services::default_font() const
 {
-	return m_resources.engine_file(k_default_font_file);
+	return rnd::default_font(m_resources);
 }
 
 bool rnd::text_services::on_owner_thread() const
@@ -324,5 +329,6 @@ rnd::text_measure rnd::measure_text(text_services& services, const res::tag& fon
 	result.lines = laid_out->run.lines;
 	result.truncated = laid_out->run.truncated;
 	result.ready = true;
+	result.font_missing = laid_out->fonts.empty();
 	return result;
 }

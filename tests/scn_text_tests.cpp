@@ -116,6 +116,7 @@ BOOST_AUTO_TEST_CASE(MeasureText_IsNotReadyWhileTheFontLoads_ThenGivesItsSize)
 	pump();
 	const scn::text_measure ready = scn::measure_text(services, scn::text_measure_request::of(label));
 	BOOST_TEST(ready.ready);
+	BOOST_TEST(!ready.font_missing);
 	BOOST_TEST(same(ready.size.x, 13.f));
 	BOOST_TEST(same(ready.size.y, 10.f));
 	BOOST_TEST(ready.lines == 1u);
@@ -168,18 +169,46 @@ BOOST_AUTO_TEST_CASE(AnIsolatedStorage_SeesTheTextServices_OnlyWhenExposed)
 	BOOST_TEST(scn::measure_text(exposed, request).ready);
 }
 
-BOOST_AUTO_TEST_CASE(AnEmptyFont_IsTheDefaultFont_AndIsNotWaitedForForever)
+// The default font is served here from RAM under the tag engine_file gives, read by the test adapter: the measured
+// width is its glyphs', so a font that failed to load (ready, nothing laid out) cannot pass.
+BOOST_AUTO_TEST_CASE(AnEmptyFont_IsTheDefaultFont)
 {
-	BOOST_TEST((scn::default_font(*rs) == rs->engine_file(rnd::k_default_font_file)));
-	BOOST_TEST(scn::default_font(*rs).view().ends_with("fonts/NotoSans-Regular.font.desc"));
+	const res::tag fallback = rnd::default_font(*rs);
+	BOOST_TEST((scn::default_font(*rs) == fallback));
+	BOOST_TEST(fallback.view().ends_with("fonts/NotoSans-Regular.font.desc"));
+	static const std::string protocol(fallback.protocol());
+	if (rs->serves(protocol)) {
+		rs->unregistrate_resolver(protocol);
+	}
+	rs->registrate_resolver<test_util::ram_resolver>(protocol);
+	rs->registrate_adapter<test_fonts::tfont_desc_adapter>(test_fonts::tfont_desc_adapter::INFO);
+	rs->store(fallback, test_util::to_bytes("glyph 65 600\nglyph 66 700\n"));
+
 	scn::text_measure_request request;
 	request.text = "AB";
-	bool ready = false;
-	for (int round = 0; round < 4 && !ready; ++round) {
-		ready = scn::measure_text(services, request).ready;
-		pump();
-	}
-	BOOST_TEST(ready);
+	request.size = 10.f;
+	(void)scn::measure_text(services, request);
+	pump();
+	const scn::text_measure measured = scn::measure_text(services, request);
+	BOOST_TEST(measured.ready);
+	BOOST_TEST(!measured.font_missing);
+	BOOST_TEST(same(measured.size.x, 13.f));
+	rs->unregistrate_adapter(test_fonts::tfont_desc_adapter::INFO);
+}
+
+BOOST_AUTO_TEST_CASE(AFontThatDoesNotLoad_IsReady_AndSaysTheFontIsMissing)
+{
+	scn::text_measure_request request;
+	request.text = "AB";
+	request.font = tag_of("missing.tfont");
+	const scn::text_measure loading = scn::measure_text(services, request);
+	BOOST_TEST(!loading.ready);
+	BOOST_TEST(!loading.font_missing);
+	pump();
+	const scn::text_measure missing = scn::measure_text(services, request);
+	BOOST_TEST(missing.ready);
+	BOOST_TEST(missing.font_missing);
+	BOOST_TEST(missing.size.x == 0.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

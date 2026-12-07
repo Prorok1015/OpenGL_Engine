@@ -81,7 +81,8 @@ namespace desc
 		f("color").color().tooltip("Multiplies the glyphs"),
 		f("align_h").tooltip("Horizontal alignment inside the box"),
 		f("align_v").tooltip("Vertical alignment inside the box"),
-		f("box").tooltip("Width and height in the same units; a width of 0 is one line, a height of 0 has no limit"),
+		f("box").range(0, 100000, 1)
+			.tooltip("Width and height in the same units; a width of 0 is one line, a height of 0 has no limit"),
 		f("wrap").tooltip("none: one line; word: at spaces and hyphens; character: anywhere"),
 		f("overflow").tooltip("What happens past max_lines or the box height"),
 		f("max_lines").tooltip("0: no limit"),
@@ -171,7 +172,8 @@ namespace scn
 
 	SNK_API void assemble_text(entt::registry& reg, entt::entity e, const text_desc& desc, std::string_view name);
 
-	// What to measure: the layout fields of a text_component. The view must outlive the call only.
+	// What to measure: the layout fields of a text_component. The view must outlive the call only. measure_text takes
+	// it by reference: it never grows, a new field is a new struct and an overload (docs/abi/changes/README.md, #1412).
 	struct text_measure_request
 	{
 		std::string_view text;
@@ -202,6 +204,9 @@ namespace scn
 		// False while a font of the chain loads (and when the engine has no text services): the rest is zero, not a
 		// guess.
 		bool ready = false;
+		// Ready, but no font of the chain loaded (a missing or broken font file, a build without font support): the
+		// text has no size because nothing was laid out, not because it is empty.
+		bool font_missing = false;
 	};
 
 	// The size of a text before it is drawn (a list, a button as wide as its label). `services` is the caller's

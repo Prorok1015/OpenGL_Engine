@@ -62,6 +62,9 @@ namespace rnd
 		bool truncated = false;
 		// False while a font of the chain loads: the rest is zero, not a guess.
 		bool ready = false;
+		// Ready, but no font of the chain loaded (a missing or broken file, no font support in the build): nothing
+		// was laid out.
+		bool font_missing = false;
 	};
 
 	inline constexpr std::size_t k_layout_cache_entries = 4096;
@@ -170,6 +173,9 @@ namespace rnd
 		// Most recent first.
 		std::list<const cache_key*> m_ages;
 	};
+
+	// The font an empty font tag stands for: k_default_font_file under engine://.
+	SNK_API res::tag default_font(const res::resource_system& resources);
 
 	// The size of a text before it is drawn (EPIC-68 section 4.4), from the cached layout. Internal to the engine; the
 	// export a game module calls is scn::measure_text (US-68-F, #1655). Main thread, as text_services::layout.

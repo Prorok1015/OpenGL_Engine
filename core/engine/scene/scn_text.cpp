@@ -80,10 +80,11 @@ scn::text_measure scn::measure_text(const ds::app_data_storage& services, const 
 	result.lines = measured.lines;
 	result.truncated = measured.truncated;
 	result.ready = measured.ready;
+	result.font_missing = measured.font_missing;
 	return result;
 }
 
 res::tag scn::default_font(const res::resource_system& resources)
 {
-	return resources.engine_file(rnd::k_default_font_file);
+	return rnd::default_font(resources);
 }
