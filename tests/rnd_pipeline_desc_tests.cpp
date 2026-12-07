@@ -12,7 +12,6 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -104,6 +103,93 @@ constexpr std::string_view k_accum = R"("accum":{"format":"RGBA16F","size":"view
 constexpr std::string_view k_accum_reveal = R"("accum":{"format":"RGBA16F","size":"view"},"reveal":{"format":"R8","size":"view"})";
 constexpr std::string_view k_write_accum_reveal =
 	R"({"name":"w","primitive":"draw","targets":{"color":[{"name":"accum","load":"clear"},{"name":"reveal","load":"clear"}]}})";
+
+// What the old pass classes set, per pass of the default pipeline. At file scope, with the checks in their own function:
+// one function holding the table and every BOOST_TEST over it stops MSVC 14.44 with C1001.
+struct frame_target
+{
+	std::string_view name;
+	rnd::pass_load_op op;
+	std::optional<glm::vec4> clear{};
+};
+
+struct frame_pass
+{
+	std::string_view name;
+	rnd::driver::depth_state depth;
+	std::vector<rnd::driver::blend_state> blend;
+	// The old passes set the scene polygon (camera) or kept the driver's FILL.
+	rnd::pass_polygon_mode fill_mode;
+	std::vector<frame_target> colors;
+	std::optional<frame_target> depth_target;
+};
+
+std::vector<frame_pass> todays_frame()
+{
+	using depth_func = rnd::driver::depth_state::func;
+	using factor = rnd::driver::blend_state::factor;
+	using load_op = rnd::pass_load_op;
+	using polygon = rnd::pass_polygon_mode;
+	constexpr auto add = rnd::driver::blend_state::equation::ADD;
+	std::vector<frame_pass> frame;
+	// rnd_z_prepass.cpp:40-48: the depth target with the camera's clear, LESS with write, scene polygon.
+	frame.push_back({ "prepass", { true, true, depth_func::LESS }, {}, polygon::camera, {},
+		frame_target{ "depth", load_op::camera } });
+	// rnd_opaque_pass.cpp:56-59, 66-71: the backbuffer's colour and depth with the camera's clear, LEQUAL, writes depth.
+	frame.push_back({ "opaque_screen", { true, true, depth_func::LEQUAL }, {}, polygon::camera,
+		{ { "view.color", load_op::camera } }, frame_target{ "view.depth", load_op::camera } });
+	// rnd_opaque_pass.cpp:49-53, 66-71: the texture with the camera's clear over the prepass depth, no depth write.
+	frame.push_back({ "opaque_texture", { true, false, depth_func::LEQUAL }, {}, polygon::camera,
+		{ { "view.color", load_op::camera } }, frame_target{ "depth", load_op::load } });
+	// rnd_skybox_pass.cpp:84-99: loads what opaque drew, LEQUAL without write.
+	frame.push_back({ "sky_screen", { true, false, depth_func::LEQUAL }, {}, polygon::fill,
+		{ { "view.color", load_op::load } }, frame_target{ "view.depth", load_op::load } });
+	frame.push_back({ "sky_texture", { true, false, depth_func::LEQUAL }, {}, polygon::fill,
+		{ { "view.color", load_op::load } }, frame_target{ "depth", load_op::load } });
+	// rnd_transparent_pass.cpp:49-75: accum cleared to 0 and reveal to 1, additive and 1-src blends, prepass depth loaded.
+	frame.push_back({ "transparent", { true, false, depth_func::LEQUAL },
+		{ { true, factor::ONE, factor::ONE, add }, { true, factor::ZERO, factor::ONE_MINUS_SRC_COLOR, add } }, polygon::camera,
+		{ { "accum", load_op::clear, glm::vec4(0.f) }, { "reveal", load_op::clear, glm::vec4(1.f) } },
+		frame_target{ "depth", load_op::load } });
+	// rnd_debug_pass.cpp:83-97: lines over what is drawn, no depth test.
+	frame.push_back({ "debug_screen", { false, false, depth_func::LESS }, {}, polygon::fill,
+		{ { "view.color", load_op::load } }, frame_target{ "view.depth", load_op::load } });
+	frame.push_back({ "debug_texture", { false, false, depth_func::LESS }, {}, polygon::fill,
+		{ { "view.color", load_op::load } }, frame_target{ "depth", load_op::load } });
+	// rnd_composition_pass.cpp:65-82: alpha blend over the view's colour, depth ALWAYS without write, no depth target.
+	frame.push_back({ "compose", { true, false, depth_func::ALWAYS },
+		{ { true, factor::SRC_ALPHA, factor::ONE_MINUS_SRC_ALPHA, add } }, polygon::fill,
+		{ { "view.color", load_op::load } }, std::nullopt });
+	return frame;
+}
+
+void check_frame_pass(const rnd::compiled_pipeline& pipeline, const frame_pass& want)
+{
+	const rnd::compiled_pipeline_pass* found = pipeline.find_pass(want.name);
+	BOOST_REQUIRE(found);
+	const rnd::pass_state_desc state = found->pass.state.value_or(rnd::pass_state_desc{});
+	BOOST_TEST((state.depth.value_or(rnd::pass_depth_desc{}).to_driver() == want.depth));
+	std::vector<rnd::driver::blend_state> blend;
+	for (const rnd::pass_blend_desc& b : state.blend.value_or(std::vector<rnd::pass_blend_desc>{})) {
+		blend.push_back(b.to_driver());
+	}
+	BOOST_TEST((blend == want.blend));
+	BOOST_TEST((state.polygon.value_or(rnd::pass_polygon_mode::fill) == want.fill_mode));
+
+	const rnd::pass_targets_desc targets = found->pass.targets.value_or(rnd::pass_targets_desc{});
+	const std::vector<rnd::pass_color_target_desc> colors = targets.color.value_or(std::vector<rnd::pass_color_target_desc>{});
+	BOOST_REQUIRE_EQUAL(colors.size(), want.colors.size());
+	for (std::size_t i = 0; i < colors.size(); ++i) {
+		BOOST_TEST(colors[i].name == want.colors[i].name);
+		BOOST_TEST((colors[i].load == want.colors[i].op));
+		BOOST_TEST((colors[i].clear_value == want.colors[i].clear));
+	}
+	BOOST_REQUIRE_EQUAL(targets.depth.has_value(), want.depth_target.has_value());
+	if (targets.depth) {
+		BOOST_TEST(targets.depth->name.value_or("") == want.depth_target->name);
+		BOOST_TEST((targets.depth->load.value_or(rnd::pass_load_op::load) == want.depth_target->op));
+	}
+}
 
 boost::json::value read_json_file(const std::filesystem::path& path)
 {
@@ -466,81 +552,8 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 	BOOST_TEST(pipeline.find_pass("compose")->pass.primitive.value_or("") == "fullscreen");
 	BOOST_TEST(pipeline.find_pass("debug_screen")->pass.primitive.value_or("") == "debug_lines");
 
-	using depth_func = rnd::driver::depth_state::func;
-	using factor = rnd::driver::blend_state::factor;
-	using load_op = rnd::pass_load_op;
-	using polygon = rnd::pass_polygon_mode;
-	constexpr auto add = rnd::driver::blend_state::equation::ADD;
-	struct target
-	{
-		std::string_view name;
-		load_op op;
-		std::optional<glm::vec4> clear{};
-	};
-	struct frame_pass
-	{
-		std::string_view name;
-		rnd::driver::depth_state depth;
-		std::vector<rnd::driver::blend_state> blend;
-		// The old passes set the scene polygon (camera) or kept the driver's FILL.
-		polygon fill_mode;
-		std::vector<target> colors;
-		std::optional<target> depth_target;
-	};
-	const frame_pass frame[] = {
-		// rnd_z_prepass.cpp:40-48: the depth target with the camera's clear, LESS with write, scene polygon.
-		{ "prepass", { true, true, depth_func::LESS }, {}, polygon::camera, {}, target{ "depth", load_op::camera } },
-		// rnd_opaque_pass.cpp:56-59, 66-71: the backbuffer's colour and depth with the camera's clear, LEQUAL, writes depth.
-		{ "opaque_screen", { true, true, depth_func::LEQUAL }, {}, polygon::camera, { { "view.color", load_op::camera } },
-			target{ "view.depth", load_op::camera } },
-		// rnd_opaque_pass.cpp:49-53, 66-71: the texture with the camera's clear over the prepass depth, no depth write.
-		{ "opaque_texture", { true, false, depth_func::LEQUAL }, {}, polygon::camera, { { "view.color", load_op::camera } },
-			target{ "depth", load_op::load } },
-		// rnd_skybox_pass.cpp:84-99: loads what opaque drew, LEQUAL without write.
-		{ "sky_screen", { true, false, depth_func::LEQUAL }, {}, polygon::fill, { { "view.color", load_op::load } },
-			target{ "view.depth", load_op::load } },
-		{ "sky_texture", { true, false, depth_func::LEQUAL }, {}, polygon::fill, { { "view.color", load_op::load } },
-			target{ "depth", load_op::load } },
-		// rnd_transparent_pass.cpp:49-75: accum cleared to 0 and reveal to 1, additive and 1-src blends, prepass depth loaded.
-		{ "transparent", { true, false, depth_func::LEQUAL },
-			{ { true, factor::ONE, factor::ONE, add }, { true, factor::ZERO, factor::ONE_MINUS_SRC_COLOR, add } }, polygon::camera,
-			{ { "accum", load_op::clear, glm::vec4(0.f) }, { "reveal", load_op::clear, glm::vec4(1.f) } }, target{ "depth", load_op::load } },
-		// rnd_debug_pass.cpp:83-97: lines over what is drawn, no depth test.
-		{ "debug_screen", { false, false, depth_func::LESS }, {}, polygon::fill, { { "view.color", load_op::load } },
-			target{ "view.depth", load_op::load } },
-		{ "debug_texture", { false, false, depth_func::LESS }, {}, polygon::fill, { { "view.color", load_op::load } },
-			target{ "depth", load_op::load } },
-		// rnd_composition_pass.cpp:65-82: alpha blend over the view's colour, depth ALWAYS without write, no depth target.
-		{ "compose", { true, false, depth_func::ALWAYS }, { { true, factor::SRC_ALPHA, factor::ONE_MINUS_SRC_ALPHA, add } },
-			polygon::fill, { { "view.color", load_op::load } }, std::nullopt },
-	};
-	for (const frame_pass& want : frame) {
-		BOOST_TEST_CONTEXT(want.name) {
-			const rnd::compiled_pipeline_pass* found = pipeline.find_pass(want.name);
-			BOOST_REQUIRE(found);
-			const rnd::pass_state_desc state = found->pass.state.value_or(rnd::pass_state_desc{});
-			BOOST_TEST((state.depth.value_or(rnd::pass_depth_desc{}).to_driver() == want.depth));
-			std::vector<rnd::driver::blend_state> blend;
-			for (const rnd::pass_blend_desc& b : state.blend.value_or(std::vector<rnd::pass_blend_desc>{})) {
-				blend.push_back(b.to_driver());
-			}
-			BOOST_TEST((blend == want.blend));
-			BOOST_TEST((state.polygon.value_or(polygon::fill) == want.fill_mode));
-
-			const rnd::pass_targets_desc targets = found->pass.targets.value_or(rnd::pass_targets_desc{});
-			const std::vector<rnd::pass_color_target_desc> colors = targets.color.value_or(std::vector<rnd::pass_color_target_desc>{});
-			BOOST_REQUIRE_EQUAL(colors.size(), want.colors.size());
-			for (std::size_t i = 0; i < colors.size(); ++i) {
-				BOOST_TEST(colors[i].name == want.colors[i].name);
-				BOOST_TEST((colors[i].load == want.colors[i].op));
-				BOOST_TEST((colors[i].clear_value == want.colors[i].clear));
-			}
-			BOOST_REQUIRE_EQUAL(targets.depth.has_value(), want.depth_target.has_value());
-			if (targets.depth) {
-				BOOST_TEST(targets.depth->name.value_or("") == want.depth_target->name);
-				BOOST_TEST((targets.depth->load.value_or(load_op::load) == want.depth_target->op));
-			}
-		}
+	for (const frame_pass& want : todays_frame()) {
+		BOOST_TEST_CONTEXT(want.name) { check_frame_pass(pipeline, want); }
 	}
 }
 
@@ -548,12 +561,12 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 // its blob layout; without it the editor could not build these objects and logged an error at startup.
 BOOST_AUTO_TEST_CASE(EveryNestedSchema_HasAFactory)
 {
-	// A named array, not a braced list in the range-for: MSVC 14.44 stops with C1001 on the latter.
-	static constexpr std::array<std::string_view, 13> nested{ "pass_filter_desc", "pass_shader_desc", "pass_input_desc",
-		"pass_blend_desc", "pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc",
-		"pass_targets_desc", "pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" };
-	for (const std::string_view name : nested) {
-		BOOST_CHECK_MESSAGE(descs().is_registered(name), "no factory for " << name);
+	static const char* const nested[] = { "pass_filter_desc", "pass_shader_desc", "pass_input_desc", "pass_blend_desc",
+		"pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc", "pass_targets_desc",
+		"pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" };
+	for (std::size_t i = 0; i < sizeof(nested) / sizeof(nested[0]); ++i) {
+		const bool registered = descs().is_registered(nested[i]);
+		BOOST_CHECK_MESSAGE(registered, std::string{ "no factory for " } + nested[i]);
 	}
 }
 
