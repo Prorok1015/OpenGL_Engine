@@ -45,6 +45,7 @@ ACCESS_ALLOW=(
 	'core/core/video/drivers/'
 	'tests/rnd_null_driver_tests.cpp'
 	'tests/rnd_validation_tests.cpp'
+	'tests/rnd_pipeline_call_fixture.hpp'
 )
 
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"

@@ -1,5 +1,6 @@
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/rnd_render_service_init.h>
+#include <snk/render/rnd_render_init_backend.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_capture_commands.h>
 #include <snk/render/rnd_capture_service.h>
@@ -28,6 +29,9 @@
 #include "geom/rnd_geometry_desc_adapter.h"
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
+#include "pipeline/rnd_pipeline_desc_adapter.h"
 #include <snk/render/text/rnd_font_desc.h>
 #include <snk/render/text/rnd_text_services.h>
 #include "texture/rnd_texture_2d_desc.h"
@@ -191,6 +195,32 @@ namespace {
 	}
 }
 
+namespace {
+	// A schema built in code has no blob layout, and a structure nesting it cannot bind its dynamic factory without one.
+	// Its enumerations come first: without them a link's override of an enum field is not checked.
+	template <class T>
+	void register_structure(desc::desc_system& desc_sys, const char* name)
+	{
+		for (desc::enum_schema& enumeration : desc::schema_generator<T>::enums()) {
+			desc_sys.schemas().add_enum(std::move(enumeration));
+		}
+		desc::type_schema schema = desc::schema_generator<T>::make(name, 1, desc::schema_kind::structure);
+		desc::compute_layout(schema, &desc_sys.schemas());
+		desc_sys.register_schema(std::move(schema));
+	}
+
+	template <class... T>
+	void remove_structure_enums(desc::desc_system& desc_sys)
+	{
+		const auto remove_of = [&]<class S>() {
+			for (const desc::enum_schema& enumeration : desc::schema_generator<S>::enums()) {
+				desc_sys.schemas().remove_enum(enumeration.name);
+			}
+		};
+		(remove_of.template operator()<T>(), ...);
+	}
+}
+
 void engine::render::register_render_descs(desc::desc_system& desc_sys)
 {
 	desc_sys.register_desc<rnd::geometry_desc>("geometry_desc");
@@ -208,7 +238,25 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	// A document: every field is on the schema, so the editor opens a .shader.desc as data. The structure of "backends"
 	// (#1203) comes first: a document's nested schemas must be known when it is marked.
 	desc_sys.register_schema(desc::schema_generator<rnd::shader_stage_sources>::make("shader_stage_sources", 1, desc::schema_kind::structure));
+	desc_sys.register_schema(desc::schema_generator<rnd::shader_pass_entry>::make("shader_pass_entry", 1, desc::schema_kind::structure));
 	desc_sys.register_document<rnd::shader_desc>("shader_desc");
+
+	register_structure<rnd::pass_filter_desc>(desc_sys, "pass_filter_desc");
+	register_structure<rnd::pass_shader_desc>(desc_sys, "pass_shader_desc");
+	register_structure<rnd::pass_input_desc>(desc_sys, "pass_input_desc");
+	register_structure<rnd::pass_blend_desc>(desc_sys, "pass_blend_desc");
+	register_structure<rnd::pass_depth_desc>(desc_sys, "pass_depth_desc");
+	register_structure<rnd::pass_state_desc>(desc_sys, "pass_state_desc");
+	register_structure<rnd::pass_color_target_desc>(desc_sys, "pass_color_target_desc");
+	register_structure<rnd::pass_depth_target_desc>(desc_sys, "pass_depth_target_desc");
+	register_structure<rnd::pass_targets_desc>(desc_sys, "pass_targets_desc");
+	desc_sys.register_desc<rnd::pass_desc>("pass_desc");
+
+	register_structure<rnd::pipeline_sampler_desc>(desc_sys, "pipeline_sampler_desc");
+	register_structure<rnd::pipeline_target_desc>(desc_sys, "pipeline_target_desc");
+	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
+	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
+	desc_sys.register_desc<rnd::pipeline_desc>("pipeline_desc");
 	// A document: the editor opens a .font.desc as data. Read with or without the font library; loaded only with it (#1652).
 	desc_sys.register_document<rnd::font_desc>("font_desc");
 }
@@ -216,7 +264,29 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 {
 	desc_sys.unregister_desc("font_desc");
+	desc_sys.unregister_desc("pipeline_desc");
+	desc_sys.unregister_desc("pass_when_desc");
+	desc_sys.unregister_desc("pass_view_condition_desc");
+	desc_sys.unregister_desc("pipeline_target_desc");
+	desc_sys.unregister_desc("pipeline_sampler_desc");
+
+	desc_sys.unregister_desc("pass_desc");
+	desc_sys.unregister_desc("pass_targets_desc");
+	desc_sys.unregister_desc("pass_depth_target_desc");
+	desc_sys.unregister_desc("pass_color_target_desc");
+	desc_sys.unregister_desc("pass_state_desc");
+	desc_sys.unregister_desc("pass_depth_desc");
+	desc_sys.unregister_desc("pass_blend_desc");
+	desc_sys.unregister_desc("pass_input_desc");
+	desc_sys.unregister_desc("pass_shader_desc");
+	desc_sys.unregister_desc("pass_filter_desc");
+	remove_structure_enums<rnd::pass_filter_desc, rnd::pass_shader_desc, rnd::pass_input_desc, rnd::pass_blend_desc,
+		rnd::pass_depth_desc, rnd::pass_state_desc, rnd::pass_color_target_desc, rnd::pass_depth_target_desc,
+		rnd::pass_targets_desc, rnd::pipeline_sampler_desc, rnd::pipeline_target_desc, rnd::pass_view_condition_desc,
+		rnd::pass_when_desc>(desc_sys);
+
 	desc_sys.unregister_desc("shader_desc");
+	desc_sys.unregister_desc("shader_pass_entry");
 	desc_sys.unregister_desc("shader_stage_sources");
 	desc_sys.unregister_desc("texture_cubemap_desc");
 	desc_sys.unregister_desc("texture_2d_desc");
@@ -225,19 +295,19 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	desc_sys.unregister_desc("geometry_desc");
 }
 
+namespace {
+	void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend, bool null_backend);
+}
+
 void engine::render::render_init(ds::app_data_storage& data)
 {
 	auto& window_system = data.require<wnd::window_system>();
-	auto& desc_sys = data.require<desc::desc_system>();
-	auto& res_sys = data.require<res::resource_system>();
 	const auto window = window_system.get_active_window();
 	rnd::driver::gl_surface* surface = window ? window->gl_surface_ptr() : nullptr;
 	const std::string& backend = *cfg_render_backend;
 	if (backend != "gl" && backend != "null") {
 		egLOG_WARN("render", "Unknown render/backend '{}', expected 'gl' or 'null'", backend);
 	}
-	// Destroyed in render_term after the render system, before the window (core shutdown).
-	rnd::driver::swapchain_interface* swapchain_ptr = nullptr;
 	const bool use_null = backend == "null" || !surface;
 	if (use_null) {
 		if (backend == "null") {
@@ -246,27 +316,45 @@ void engine::render::render_init(ds::app_data_storage& data)
 			egLOG_WARN("render", "render/backend is gl but the window has no GL surface; falling back to the null backend");
 		}
 	}
-	if (validation_wanted(use_null)) {
-		egLOG_INFO("render", "Render validation is on (render/validate)");
-		std::unique_ptr<rnd::driver::swapchain_interface> inner;
-		if (use_null) {
-			inner = std::make_unique<rnd::driver::null::swapchain>();
-		} else {
-			inner = std::make_unique<rnd::driver::gl::swapchain>(*surface);
-		}
-		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::validation::swapchain>(std::move(inner), validation_budget());
-	} else if (use_null) {
-		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::null::swapchain>();
+	std::unique_ptr<rnd::driver::swapchain_interface> chosen;
+	if (use_null) {
+		chosen = std::make_unique<rnd::driver::null::swapchain>();
 	} else {
-		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::gl::swapchain>(*surface);
+		chosen = std::make_unique<rnd::driver::gl::swapchain>(*surface);
+	}
+	init_render(data, std::move(chosen), use_null);
+}
+
+void engine::render::render_init(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend)
+{
+	ASSERT_MSG(backend, "render_init: a backend swapchain is required");
+	init_render(data, std::move(backend), true);
+}
+
+namespace {
+void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend, bool null_backend)
+{
+	auto& desc_sys = data.require<desc::desc_system>();
+	auto& res_sys = data.require<res::resource_system>();
+	// Destroyed in render_term after the render system, before the window (core shutdown).
+	rnd::driver::swapchain_interface* swapchain_ptr = nullptr;
+	if (validation_wanted(null_backend)) {
+		egLOG_INFO("render", "Render validation is on (render/validate)");
+		swapchain_ptr = &data.construct<rnd::driver::swapchain_interface, rnd::driver::validation::swapchain>(std::move(backend), validation_budget());
+	} else {
+		swapchain_ptr = &data.attach<rnd::driver::swapchain_interface>(std::shared_ptr<rnd::driver::swapchain_interface>(std::move(backend)));
 	}
 	auto& swapchain = *swapchain_ptr;
 	auto& render_system = data.construct<rnd::render_system>(swapchain.create_driver(), desc_sys, res_sys);
 	// Per-frame render data shared by the extract and render stages; reset at the end of each frame.
 	data.construct<rnd::frame_context>();
 	data.construct<rnd::text_services>(res_sys);
-	register_render_descs(desc_sys);
+	engine::render::register_render_descs(desc_sys);
 	res_sys.registrate_adapter<rnd::geometry_desc_adapter>(rnd::geometry_desc_adapter::INFO, std::ref(res_sys),
+		std::ref(desc_sys));
+	res_sys.registrate_adapter<rnd::pass_desc_adapter>(rnd::pass_desc_adapter::INFO, std::ref(res_sys),
+		std::ref(desc_sys));
+	res_sys.registrate_adapter<rnd::pipeline_desc_adapter>(rnd::pipeline_desc_adapter::INFO, std::ref(res_sys),
 		std::ref(desc_sys));
 	render_system.add_render_pass(std::make_shared<rnd::frame_upload_pass>());
 	render_system.add_render_pass(std::make_shared<rnd::z_prepass>(res_sys.engine_file("shaders/z_prepass.vert"), res_sys.engine_file("shaders/z_prepass.frag")));
@@ -298,11 +386,15 @@ void engine::render::render_init(ds::app_data_storage& data)
 		commands.textures = rnd::register_texture_commands(data.require<cmd::command_registry>(), render_system.get_texture_manager());
 	}
 }
+}
 
 void engine::render::render_term(ds::app_data_storage& data)
 {
 	auto& desc_sys = data.require<desc::desc_system>();
-	data.require<res::resource_system>().unregistrate_adapter(rnd::geometry_desc_adapter::INFO);
+	auto& res_sys = data.require<res::resource_system>();
+	res_sys.unregistrate_adapter(rnd::pipeline_desc_adapter::INFO);
+	res_sys.unregistrate_adapter(rnd::pass_desc_adapter::INFO);
+	res_sys.unregistrate_adapter(rnd::geometry_desc_adapter::INFO);
 	unregister_render_descs(desc_sys);
 
 	data.destruct<render_commands>();

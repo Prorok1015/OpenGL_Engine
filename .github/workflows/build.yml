@@ -394,6 +394,15 @@ jobs:
           path: build/ci-linux-clang-debug/generated_import_golden
           if-no-files-found: ignore
 
+      # #1620: the same for the recorded driver frames of tests/data/pipeline_golden (rnd_pipeline_call_fixture_tests).
+      - name: Upload the generated pipeline goldens
+        if: failure() && matrix.preset == 'ci-linux-clang-debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-pipeline-golden
+          path: build/ci-linux-clang-debug/generated_pipeline_golden
+          if-no-files-found: ignore
+
       - name: Slowest test suites and cases
         if: always()
         continue-on-error: true

@@ -1,0 +1,28 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "draw",
+    "filter" : {
+        "queue" : "opaque",
+        "sort" : "state"
+    },
+    "shader" : {
+        "source" : "shader_pass",
+        "shader_pass" : "depth_only"
+    },
+    "state" : {
+        "depth" : {
+            "test" : true,
+            "write" : true,
+            "func" : "less"
+        },
+        "polygon" : "camera"
+    },
+    "targets" : {
+        "depth" : {
+            "name" : "depth",
+            "load" : "camera"
+        }
+    },
+    "when_empty" : "run"
+}
