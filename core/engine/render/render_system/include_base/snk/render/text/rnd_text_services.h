@@ -91,6 +91,9 @@ namespace rnd
 		explicit text_services(res::resource_system& resources, std::size_t cache_entries = k_layout_cache_entries);
 		// `atlas_options`: cfg fonts/atlas_max_bytes and the page size of the glyph atlas.
 		text_services(res::resource_system& resources, std::size_t cache_entries, const glyph_atlas_options& atlas_options);
+		// `atlas_ports`: how the atlas's pages reach the GPU; whatever they call outlives the services.
+		text_services(res::resource_system& resources, std::size_t cache_entries, const glyph_atlas_options& atlas_options,
+			glyph_atlas_ports atlas_ports);
 		// Cancels the glyph batches in flight, then goes: no done of a worker_port runs after it.
 		~text_services();
 		text_services(const text_services&) = delete;

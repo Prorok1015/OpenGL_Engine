@@ -1,4 +1,5 @@
 #include "edt_file_menu.h"
+#include "edt_font_import.h"
 #include "edt_image_import.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_project.h>
@@ -622,6 +623,67 @@ void edt::file_menu::register_image_import()
 	register_image_reimport(settings_schema);
 }
 
+void edt::file_menu::register_font_import()
+{
+#if SNK_HAS_FREETYPE
+	const auto request_of = [](const json::object& args) {
+		font_import_request request;
+		const auto text_of = [&args](const char* key) -> std::optional<std::string> {
+			const json::value* value = args.if_contains(key);
+			if (value == nullptr || !value->is_string()) return std::nullopt;
+			return std::string(value->as_string());
+		};
+		request.path = text_of("path").value_or(std::string{});
+		request.folder = text_of("folder");
+		request.name = text_of("name").value_or(std::string{});
+		return request;
+	};
+	cmd::command_desc command;
+	command.id = "file.import_font";
+	command.summary = "Import Font";
+	command.mutates = true;
+	command.invoke = [this, request_of](const cmd::call& request) {
+		const font_importer::started started =
+			m_hooks.font_import->start(request_of(request.args.as_object()), request.from, request.confirmation);
+		if (!started.ok()) return action_result::failure(started.code, started.error);
+		return action_result::success(json::object{ { "job", static_cast<std::int64_t>(started.job) } });
+	};
+	command.args_schema = json::object{
+		{ "type", "object" },
+		{ "properties", json::object{
+			{ "path", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "Absolute path of the font file (.ttf, or .otf with TrueType outlines); a regular file, not a link, at "
+					"most 64 MiB. Copied into the project as it is, with a <name>.font.desc beside it. An agent's import asks a person "
+					"first, and its source must lie on a local fixed or removable disk (no share, network drive or mount, no '..')." } } },
+			{ "folder", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "Folder below res:// (default: fonts). Nothing is ever overwritten." } } },
+			{ "name", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "File name in the project (default: the source's name); the source's extension is added when it has "
+					"none. The .font.desc is named by it without the extension." } } } } },
+		{ "required", json::array{ "path" } },
+		{ "additionalProperties", false } };
+	command.result_schema = json::object{
+		{ "type", "object" },
+		{ "properties", json::object{ { "job", json::object{ { "type", "integer" }, { "minimum", 0 },
+			{ "description", "The import job: job.get shows its progress and, when done, {font, resource, desc, desc_resource, guid, "
+				"desc_guid, warnings} (res:// tags of the font file, its .resource, its <name>.font.desc and that desc's .resource, "
+				"the asset IDs of the font and of the desc, and what is wrong with the font without refusing it)." } } } } },
+		{ "additionalProperties", false } };
+	command.category = cmd::agent_category::scene_edit;
+	command.risk = cmd::danger::confirm;
+	command.describe = [this, request_of](const cmd::call& request) -> std::optional<std::string> {
+		return m_hooks.font_import->describe(request_of(request.args.as_object()), request.from, request.confirmation);
+	};
+	// As file.import_image: the registry describes a call the policy allows only with this set, and the import runs an agent's call only
+	// with the plan describe remembered for it.
+	command.describe_before_allowed_invoke = true;
+	command.starts_job = true;
+	action_ui ui;
+	ui.label = "Import Font";
+	m_registrations.push_back(m_actions.add(std::move(command), std::move(ui)));
+#endif
+}
+
 void edt::file_menu::register_image_reimport(const json::object& settings_schema)
 {
 	json::object reimport_settings = settings_schema;
@@ -960,6 +1022,7 @@ void edt::file_menu::register_actions()
 	m_registrations.push_back(m_actions.add(std::move(import_command), std::move(import_ui)));
 
 	if (m_hooks.image_import != nullptr) register_image_import();
+	if (m_hooks.font_import != nullptr) register_font_import();
 
 	add({ .id = "file.new_project", .label = "New Project...", .menu_path = "File", .separator_before = true,
 		.execute = [this](const json::value& args) {

@@ -21,7 +21,7 @@ namespace desc
 {
 	template<>
 	inline constexpr auto field_attrs<rnd::font_desc> = attrs(
-		f("source").filter("ttf").tooltip("The .ttf file; a resource, read through the resource system"),
+		f("source").filter("ttf,otf").tooltip("The .ttf file (or an .otf with TrueType outlines); a resource, read through the resource system"),
 		f("face_index").write_if_not_default().tooltip("Which face of a font collection; 0 for a single font"),
 		f("charset").write_if_not_default().tooltip("Unicode ranges rasterized ahead and kerned, as \"U+0020-007E\" or \"U+2019\"; absent: Latin, Cyrillic and common signs"),
 		f("fallback").write_if_not_default().tooltip("Other font.desc files: a glyph this font has not is taken from the next"),

@@ -70,7 +70,10 @@ namespace
 		rnd::glyph_atlas_ports ports()
 		{
 			return rnd::glyph_atlas_ports{
-				.make_page = [this](std::uint32_t page, int) { made_pages.push_back(page); },
+				.make_page = [this](std::uint32_t page, int) {
+					made_pages.push_back(page);
+					return true;
+				},
 				.upload = [this](std::uint32_t, const rnd::atlas_region&, std::span<const std::uint8_t>) { ++uploads; },
 			};
 		}

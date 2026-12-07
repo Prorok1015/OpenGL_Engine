@@ -34,6 +34,7 @@
 #include "pipeline/rnd_pipeline_desc_adapter.h"
 #include <snk/render/text/rnd_font_desc.h>
 #include <snk/render/text/rnd_text_services.h>
+#include "text/rnd_glyph_atlas_gpu.h"
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 #include "texture/rnd_texture_variant.h"
@@ -159,6 +160,28 @@ namespace {
 	// The video memory budget of the textures (#1608); 512 from the US-65-G benchmark (#1612), 0 is no budget.
 	CFG_VAR_DEF_INT(cfg_texture_budget_mb, "render/texture_budget_mb", 512);
 	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
+	// The video memory of the glyph atlas (#1653): as many whole pages as fit, at least one.
+	CFG_VAR_DEF_INT(cfg_fonts_atlas_max_bytes, "fonts/atlas_max_bytes", 16 * 1024 * 1024);
+
+	// Whether a task_system was there when text_services was made: its worker port may run on it until the services go.
+	struct text_services_pin
+	{
+		bool task_system_at_init = false;
+	};
+
+	rnd::glyph_atlas_options glyph_atlas_options_from_cfg()
+	{
+		rnd::glyph_atlas_options options;
+		const std::uint64_t page_bytes = static_cast<std::uint64_t>(options.page_size) * static_cast<std::uint64_t>(options.page_size);
+		const int configured = *cfg_fonts_atlas_max_bytes;
+		if (configured < 0 || static_cast<std::uint64_t>(configured) < page_bytes) {
+			egLOG_WARN("fonts", "fonts/atlas_max_bytes {} is below one atlas page of {} bytes; one page is used", configured, page_bytes);
+			options.max_bytes = page_bytes;
+		} else {
+			options.max_bytes = static_cast<std::uint64_t>(configured);
+		}
+		return options;
+	}
 
 	// The commands the renderer offers; they leave the registry with this holder.
 	struct render_commands
@@ -348,7 +371,6 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	auto& render_system = data.construct<rnd::render_system>(swapchain.create_driver(), desc_sys, res_sys);
 	// Per-frame render data shared by the extract and render stages; reset at the end of each frame.
 	data.construct<rnd::frame_context>();
-	data.construct<rnd::text_services>(res_sys);
 	engine::render::register_render_descs(desc_sys);
 	res_sys.registrate_adapter<rnd::geometry_desc_adapter>(rnd::geometry_desc_adapter::INFO, std::ref(res_sys),
 		std::ref(desc_sys));
@@ -376,6 +398,9 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	render_system.get_texture_manager().set_placeholder_colors(
 		placeholder_color(*cfg_texture_placeholder_loading, "render/texture_placeholder_loading", { 128, 128, 128, 255 }),
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
+	auto& glyph_pages = data.construct<rnd::glyph_atlas_gpu_pages>(render_system.get_texture_manager());
+	data.construct<text_services_pin>().task_system_at_init = data.has_value<ds::task_system>();
+	data.construct<rnd::text_services>(res_sys, rnd::k_layout_cache_entries, glyph_atlas_options_from_cfg(), glyph_pages.ports());
 	// Views are named by their owners (the editor registers "scene" and "game"); the command is there for the
 	// game without an editor too.
 	auto& capture = data.construct<rnd::capture_service>(*render_system.get_driver());
@@ -399,7 +424,12 @@ void engine::render::render_term(ds::app_data_storage& data)
 
 	data.destruct<render_commands>();
 	data.destruct<rnd::capture_service>();
+	ASSERT_MSG(!data.require<text_services_pin>().task_system_at_init || data.has_value<ds::task_system>(),
+		"render_term: the task_system went before text_services, whose worker port runs on it");
 	data.destruct<rnd::text_services>();
+	data.destruct<text_services_pin>();
+	// After the atlas that uploads to them, before the texture manager of render_system.
+	data.destruct<rnd::glyph_atlas_gpu_pages>();
 	data.destruct<rnd::frame_context>();
 	data.destruct<rnd::render_system>();
 	data.destruct<rnd::driver::swapchain_interface>();

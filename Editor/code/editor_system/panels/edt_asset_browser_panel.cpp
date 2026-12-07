@@ -5,6 +5,7 @@
 #include "edt_code_section.h"
 #include "edt_thumbnail_service.h"
 #include "edt_document_creator.h"
+#include "edt_font_import.h"
 #include "edt_image_import.h"
 #include "edt_material_creator.h"
 #include "edt_ui_probe_imgui.h"
@@ -105,6 +106,14 @@ namespace edt
 		m_pick_image = std::move(pick_file);
 	}
 
+	void asset_browser_panel::set_font_importer([[maybe_unused]] font_importer* importer, [[maybe_unused]] image_picker pick_file)
+	{
+#if SNK_HAS_FREETYPE
+		m_font_form = importer && pick_file ? std::make_unique<font_import_form>(*importer) : nullptr;
+		m_pick_font = std::move(pick_file);
+#endif
+	}
+
 	void asset_browser_panel::draw_create_menu_item(const std::filesystem::path& folder)
 	{
 		if (m_create_form) {
@@ -123,6 +132,18 @@ namespace edt
 			m_material_form->open(fs_paths::generic_utf8_of(folder));
 			m_material_requested = true;
 		}
+#if SNK_HAS_FREETYPE
+		if (m_font_form && ImGui::MenuItem("Import Font...")) {
+			const std::string target = fs_paths::generic_utf8_of(folder);
+			m_pick_font([this, alive = std::weak_ptr<int>(m_alive), target](const std::filesystem::path& picked) {
+				if (!alive.lock()) {
+					return;
+				}
+				m_font_form->open(target, picked);
+				m_font_requested = true;
+			});
+		}
+#endif
 		if (m_image_form && ImGui::MenuItem("Import Image...")) {
 			const std::string target = fs_paths::generic_utf8_of(folder);
 			m_pick_image([this, alive = std::weak_ptr<int>(m_alive), target](const std::filesystem::path& picked) {
@@ -134,6 +155,59 @@ namespace edt
 			});
 		}
 	}
+
+#if SNK_HAS_FREETYPE
+	void asset_browser_panel::draw_font_window()
+	{
+		if (!m_font_form) {
+			return;
+		}
+		constexpr const char* title = "Import Font";
+		if (m_font_requested) {
+			ImGui::OpenPopup(title);
+			m_font_requested = false;
+		}
+		if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+			return;
+		}
+		font_import_form& form = *m_font_form;
+		ImGui::TextDisabled("Source: %s", fs_paths::utf8_of(form.source()).c_str());
+		ImGui::TextDisabled("Folder: res://%s", form.folder().c_str());
+		std::vector<char> buffer(std::max<std::size_t>(form.name().size() + 64, 256), '\0');
+		std::copy(form.name().begin(), form.name().end(), buffer.begin());
+		if (ImGui::IsWindowAppearing()) {
+			ImGui::SetKeyboardFocusHere();
+		}
+		const bool entered = ImGui::InputText("Name", buffer.data(), buffer.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+		if (buffer.data() != form.name()) {
+			form.set_name(buffer.data());
+		}
+		ImGui::TextDisabled("Files written:");
+		for (const std::string& file : form.final_names()) {
+			ImGui::BulletText("%s", file.c_str());
+		}
+		for (const std::string* message : { &form.problem(), &form.error() }) {
+			if (!message->empty()) {
+				ImGui::PushStyleColor(ImGuiCol_Text, colors().error);
+				ImGui::TextWrapped("%s", message->c_str());
+				ImGui::PopStyleColor();
+			}
+		}
+		ImGui::BeginDisabled(!form.can_submit());
+		const bool clicked = ImGui::Button("Import");
+		ImGui::EndDisabled();
+		if ((clicked || entered) && form.can_submit() && form.submit()) {
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel")) {
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
+#else
+	void asset_browser_panel::draw_font_window() {}
+#endif
 
 	void asset_browser_panel::ask_reimport(std::string target)
 	{
@@ -850,6 +924,7 @@ namespace edt
 		draw_create_window();
 		draw_material_window();
 		draw_image_window();
+		draw_font_window();
 		draw_variant_window();
 		draw_operation_window();
 	}

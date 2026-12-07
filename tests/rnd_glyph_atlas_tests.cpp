@@ -39,6 +39,7 @@ struct recorder
 			.make_page = [this](std::uint32_t page, int page_size) {
 				BOOST_TEST(page_size == k_page);
 				made_pages.push_back(page);
+				return true;
 			},
 			.upload = [this](std::uint32_t page, const rnd::atlas_region& region, std::span<const std::uint8_t> pixels) {
 				uploads.push_back(upload_record{ page, region, { pixels.begin(), pixels.end() } });
@@ -331,6 +332,36 @@ BOOST_AUTO_TEST_CASE(MaxBytes_SmallerThanOnePage_AddsNoPage_AndSaysSo)
 	BOOST_TEST(!has_message(problems, "full"));
 	// An empty glyph needs no page.
 	BOOST_TEST((insert_sized(atlas, 32, 0, 0) == rnd::glyph_insert::placed));
+}
+
+BOOST_AUTO_TEST_CASE(MakePageWithoutStorage_RefusesTheGlyph_OpensNoPage_AndSaysSo)
+{
+	std::vector<std::uint32_t> asked;
+	rnd::glyph_atlas_ports ports;
+	ports.make_page = [&asked](std::uint32_t page, int) {
+		asked.push_back(page);
+		return false;
+	};
+	rnd::glyph_atlas atlas(small_options(4), std::move(ports));
+	atlas.note_font(k_font, 1);
+	BOOST_TEST_REQUIRE(atlas.request({ k_font, 1 }));
+	std::vector<rnd::glyph_request> batch;
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	BOOST_TEST((atlas.insert(fake_raster(batch[0], k_glyph, k_glyph, 1)) == rnd::glyph_insert::refused));
+	BOOST_TEST((insert_glyph(atlas, 2) == rnd::glyph_insert::refused));
+	BOOST_TEST(atlas.pages() == 0u);
+	BOOST_TEST(atlas.bytes() == 0u);
+	BOOST_TEST(asked == (std::vector<std::uint32_t>{ 0 }), boost::test_tools::per_element());
+	BOOST_TEST(atlas.find({ k_font, 1 }) == nullptr);
+	BOOST_TEST(atlas.pending_uploads() == 0u);
+	BOOST_TEST(!atlas.request({ k_font, 1 }));
+
+	const auto problems = atlas.take_problems();
+	BOOST_TEST_REQUIRE(problems.size() == 1u);
+	BOOST_TEST(problems[0].font == k_font);
+	BOOST_TEST(has_message(problems, "glyph atlas page has no texture"));
+	BOOST_TEST(!has_message(problems, "full"));
 }
 
 BOOST_AUTO_TEST_CASE(RefusedGlyph_AfterAReload_IsRequestedAgain_AndTheProblemIsReportedAgainOnce)

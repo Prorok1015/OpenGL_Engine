@@ -1,14 +1,28 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "rnd_test_fonts.hpp"
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_services.h>
+#include "text/rnd_glyph_atlas_gpu.h"
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_system.h>
+#include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <boost/json.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <memory>
+#include <memory_resource>
+#include <span>
+#include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 // #926: what a texture is made of comes from its decoded picture, never from the numbers its desc file gives: a type,
@@ -122,6 +136,54 @@ struct texture_upload_fixture : test_util::null_engine_fixture
 	null::driver& gpu;
 	rnd::texture_manager& textures;
 	std::vector<upload> uploads;
+};
+
+// The glyphs A and B without a font file (rnd_test_fonts.hpp): the rasterizer below never reads the font's bytes.
+struct ab_font_adapter : core::res::adapter_interface
+{
+	static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "tfont" });
+
+	std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag, const std::vector<std::byte>&) const override
+	{
+		test_fonts::font_spec spec;
+		spec.glyphs = { { U'A', 600 }, { U'B', 700 } };
+		return std::const_pointer_cast<rnd::font_resource>(test_fonts::make_font(tag, spec));
+	}
+
+	std::vector<std::byte> serialize(const res::tag&, const std::shared_ptr<res::resource_entry>&) const override
+	{
+		return {};
+	}
+};
+
+class square_rasterizer final : public rnd::glyph_rasterizer_interface
+{
+public:
+	batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
+		std::stop_token) const override
+	{
+		++calls;
+		batch_result result;
+		for (const rnd::glyph_request& request : requests) {
+			rnd::glyph_raster raster;
+			raster.request = request;
+			raster.size = { 8, 8 };
+			raster.pixels.assign(8 * 8, static_cast<std::uint8_t>(request.key.glyph));
+			result.rasters.push_back(std::move(raster));
+		}
+		return result;
+	}
+
+	mutable int calls = 0;
+};
+
+// Sets fonts/atlas_max_bytes for the engines made while it lives; the later tests get the default back.
+struct atlas_max_bytes_guard
+{
+	explicit atlas_max_bytes_guard(std::uint64_t bytes) { cfg::set_variable("fonts/atlas_max_bytes", std::to_string(bytes)); }
+	~atlas_max_bytes_guard() { cfg::set_variable("fonts/atlas_max_bytes", "16777216"); }
+	atlas_max_bytes_guard(const atlas_max_bytes_guard&) = delete;
+	atlas_max_bytes_guard& operator=(const atlas_max_bytes_guard&) = delete;
 };
 
 }
@@ -240,6 +302,228 @@ BOOST_AUTO_TEST_CASE(AGeneratedTexture_WithAShortBufferOrNoSize_MakesNoTexture)
 
 	const rnd::texture_id id = textures.generate(tag, { 2, 2 }, texture_header::TYPE::RGB8, std::vector<unsigned char>(2 * 2 * 3));
 	BOOST_TEST(textures.is_ready(id));
+}
+
+// #1653: a region of a texture written in place, as the glyph atlas uploads its glyphs.
+BOOST_AUTO_TEST_CASE(UpdateRegion_WritesTheRegion_InsideTheTexture)
+{
+	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region" }, { 4, 4 }, texture_header::TYPE::R8,
+		std::vector<unsigned char>(4 * 4, 0));
+	BOOST_REQUIRE(textures.is_ready(id));
+	// The null driver reports the initial pixels of generate as an upload.
+	BOOST_REQUIRE(uploads.size() == 1u);
+	uploads.clear();
+	texture_region region;
+	region.x = 1;
+	region.y = 2;
+	region.width = 3;
+	region.height = 2;
+	const std::vector<std::uint8_t> bytes{ 1, 2, 3, 4, 5, 6 };
+
+	BOOST_TEST(textures.update_region(id, region, bytes));
+	BOOST_REQUIRE(uploads.size() == 1u);
+	BOOST_TEST((uploads.front().handle == textures.binding(id).handle));
+	BOOST_TEST(uploads.front().region.x == 1u);
+	BOOST_TEST(uploads.front().region.y == 2u);
+	BOOST_TEST(uploads.front().region.width == 3u);
+	BOOST_TEST(uploads.front().region.height == 2u);
+	BOOST_TEST((uploads.front().pixels == std::vector<unsigned char>{ 1, 2, 3, 4, 5, 6 }));
+}
+
+BOOST_AUTO_TEST_CASE(UpdateRegion_OutsideTheTexture_WithAWrongPixelCount_OrNoTexture_WritesNothing)
+{
+	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region_bad" }, { 4, 4 }, texture_header::TYPE::R8,
+		std::vector<unsigned char>(4 * 4, 0));
+	BOOST_REQUIRE(textures.is_ready(id));
+	BOOST_REQUIRE(uploads.size() == 1u);
+	uploads.clear();
+	texture_region region;
+	region.x = 2;
+	region.y = 0;
+	region.width = 3;
+	region.height = 1;
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(3, 7)));
+
+	region.x = 0;
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(2, 7)));
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(4, 7)));
+
+	region.width = 0;
+	BOOST_TEST(!textures.update_region(id, region, {}));
+
+	region.width = 3;
+	BOOST_TEST(!textures.update_region(rnd::texture_id{}, region, std::vector<std::uint8_t>(3, 7)));
+	BOOST_TEST(!textures.update_region(rnd::texture_id{ 9999 }, region, std::vector<std::uint8_t>(3, 7)));
+	BOOST_TEST(uploads.empty());
+}
+
+// Only level 0 would be written: the other levels of a texture with mips would go stale.
+BOOST_AUTO_TEST_CASE(UpdateRegion_OfATextureWithMips_WritesNothing)
+{
+	texture_header header;
+	header.type = TEXTURE_TYPE::TEXTURE_2D;
+	header.data.format = texture_header::TYPE::R8;
+	header.data.extent.width = 4;
+	header.data.extent.height = 4;
+	header.data.mip_levels = 3;
+	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region_mips" }, header);
+	BOOST_REQUIRE(textures.is_ready(id));
+	BOOST_REQUIRE(textures.info(id).data.mip_levels == 3u);
+	uploads.clear();
+	texture_region region;
+	region.width = 2;
+	region.height = 2;
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(4, 7)));
+	BOOST_TEST(uploads.empty());
+}
+
+// #1653: the pages of the glyph atlas are R8 textures of the manager, written region by region, removed with their owner.
+BOOST_AUTO_TEST_CASE(GlyphAtlasPages_AreR8TexturesOfTheManager_UploadsReachTheirPage)
+{
+	rnd::texture_id first;
+	{
+		rnd::glyph_atlas_gpu_pages pages(textures);
+		const rnd::glyph_atlas_ports ports = pages.ports();
+		BOOST_TEST(ports.make_page(0, 16));
+		BOOST_TEST(ports.make_page(1, 16));
+		first = pages.page(0);
+		BOOST_REQUIRE(textures.is_ready(first));
+		BOOST_REQUIRE(textures.is_ready(pages.page(1)));
+		// Each page is made with its zeros: one upload of the whole page.
+		BOOST_REQUIRE(uploads.size() == 2u);
+		for (std::uint32_t index = 0; index < 2; ++index) {
+			BOOST_TEST((uploads[index].handle == textures.binding(pages.page(index)).handle));
+			BOOST_TEST(uploads[index].region.x == 0u);
+			BOOST_TEST(uploads[index].region.y == 0u);
+			BOOST_TEST(uploads[index].region.width == 16u);
+			BOOST_TEST(uploads[index].region.height == 16u);
+			BOOST_TEST((uploads[index].pixels == std::vector<unsigned char>(16 * 16, 0)));
+		}
+		uploads.clear();
+		BOOST_TEST((textures.id_of(rnd::glyph_atlas_gpu_pages::page_tag(0)) == first));
+		BOOST_TEST((textures.info(first).data.format == texture_header::TYPE::R8));
+		BOOST_TEST(textures.info(first).data.extent.width == 16u);
+		BOOST_TEST(textures.info(first).data.extent.height == 16u);
+
+		const std::vector<std::uint8_t> bytes{ 5, 6, 7, 8 };
+		ports.upload(1, rnd::atlas_region{ .x = 3, .y = 4, .width = 2, .height = 2 }, bytes);
+		BOOST_REQUIRE(uploads.size() == 1u);
+		BOOST_TEST((uploads.front().handle == textures.binding(pages.page(1)).handle));
+		BOOST_TEST(uploads.front().region.x == 3u);
+		BOOST_TEST(uploads.front().region.y == 4u);
+		BOOST_TEST(uploads.front().region.width == 2u);
+		BOOST_TEST(uploads.front().region.height == 2u);
+		BOOST_TEST((uploads.front().pixels == std::vector<unsigned char>{ 5, 6, 7, 8 }));
+	}
+	BOOST_TEST(!textures.is_ready(first));
+}
+
+// generate keeps the texture a tag already has: a page tag holding another texture gives the page no texture.
+BOOST_AUTO_TEST_CASE(GlyphAtlasPage_WhoseTagHoldsAnotherTexture_HasNoTexture)
+{
+	const res::tag tag = rnd::glyph_atlas_gpu_pages::page_tag(0);
+	const rnd::texture_id other = textures.generate(tag, { 16, 16 }, texture_header::TYPE::RGBA8,
+		std::vector<unsigned char>(16 * 16 * 4, 9));
+	BOOST_REQUIRE(textures.is_ready(other));
+	{
+		rnd::glyph_atlas_gpu_pages pages(textures);
+		const rnd::glyph_atlas_ports ports = pages.ports();
+		BOOST_TEST(!ports.make_page(0, 16));
+		BOOST_TEST(!pages.page(0).is_valid());
+		uploads.clear();
+		ports.upload(0, rnd::atlas_region{ .x = 0, .y = 0, .width = 1, .height = 1 }, std::vector<std::uint8_t>{ 1 });
+		BOOST_TEST(uploads.empty());
+		BOOST_TEST((textures.info(other).data.format == texture_header::TYPE::RGBA8));
+	}
+	// Not the pages' texture: they leave it in place.
+	BOOST_TEST(textures.is_ready(other));
+	textures.remove(tag);
+}
+
+BOOST_AUTO_TEST_CASE(TheEngine_MakesTheTextServices_WithGpuPages_AndTheConfiguredAtlasBytes)
+{
+	BOOST_TEST(storage.has_value<rnd::glyph_atlas_gpu_pages>());
+	BOOST_REQUIRE(storage.has_value<rnd::text_services>());
+	// fonts/atlas_max_bytes, at its default.
+	BOOST_TEST(storage.require<rnd::text_services>().atlas().options().max_bytes == 16ull * 1024 * 1024);
+}
+
+// Only the extract stage calls tick and flush_glyph_uploads: the probe after it sees the glyphs rasterized, placed and
+// uploaded into their page.
+BOOST_AUTO_TEST_CASE(TheExtractStage_TicksTheTextServices_AndUploadsTheRequestedGlyphsToTheirPage)
+{
+	resources().registrate_adapter<ab_font_adapter>(ab_font_adapter::INFO);
+	const res::tag font{ "memory://upload/ab.tfont" };
+	BOOST_REQUIRE(resources().store(font, test_util::to_bytes("AB")));
+	auto& text = storage.require<rnd::text_services>();
+	const auto rasterizer = std::make_shared<square_rasterizer>();
+	text.set_glyph_rasterizer(rasterizer,
+		[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) { done(work(std::stop_token{})); });
+
+	rnd::text_request request;
+	request.text = "AB";
+	request.size = 10.0f;
+	std::shared_ptr<const rnd::text_layout> laid_out = text.layout(font, request, std::pmr::get_default_resource());
+	for (int round = 0; round < 6 && laid_out->run.status != rnd::layout_status::ok; ++round) {
+		test_util::pump(tasks);
+		laid_out = text.layout(font, request, std::pmr::get_default_resource());
+	}
+	BOOST_REQUIRE((laid_out->run.status == rnd::layout_status::ok));
+	BOOST_REQUIRE(laid_out->run.quads.size() == 2u);
+	const auto ready_glyphs = [&] {
+		return static_cast<std::size_t>(std::ranges::count_if(laid_out->run.quads, [&](const rnd::glyph_quad& quad) {
+			const rnd::glyph_cell* cell = text.glyph(*laid_out, quad);
+			return cell != nullptr && cell->ready;
+		}));
+	};
+	text.request_glyphs(*laid_out);
+	BOOST_TEST(rasterizer->calls == 0);
+	BOOST_TEST(ready_glyphs() == 0u);
+	BOOST_TEST(uploads.empty());
+
+	std::size_t ready_after_extract = 0;
+	std::size_t uploads_after_extract = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("glyph_upload_probe", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		ready_after_extract = ready_glyphs();
+		uploads_after_extract = uploads.size();
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("glyph_upload_probe");
+
+	BOOST_TEST(rasterizer->calls == 1);
+	BOOST_TEST(ready_after_extract == 2u);
+	BOOST_TEST(text.atlas().pending_uploads() == 0u);
+	const auto& pages = storage.require<rnd::glyph_atlas_gpu_pages>();
+	BOOST_REQUIRE(pages.pages() == 1u);
+	BOOST_REQUIRE(textures.is_ready(pages.page(0)));
+	const texture_handle page = textures.binding(pages.page(0)).handle;
+	const auto page_size = text.atlas().options().page_size;
+	const auto padding = text.atlas().options().padding;
+	std::vector<upload> page_uploads;
+	std::ranges::copy_if(uploads, std::back_inserter(page_uploads), [&](const upload& each) { return each.handle == page; });
+	// The null driver reports the page's zeros of generate as the first upload, the whole page; then one per glyph.
+	BOOST_REQUIRE(page_uploads.size() == 3u);
+	BOOST_TEST(page_uploads[0].region.x == 0u);
+	BOOST_TEST(page_uploads[0].region.y == 0u);
+	BOOST_TEST(page_uploads[0].region.width == static_cast<std::uint32_t>(page_size));
+	BOOST_TEST(page_uploads[0].region.height == static_cast<std::uint32_t>(page_size));
+	for (std::size_t index = 0; index < 2; ++index) {
+		const rnd::glyph_cell* cell = text.glyph(*laid_out, laid_out->run.quads[index]);
+		BOOST_REQUIRE(cell != nullptr);
+		BOOST_TEST(cell->page == 0u);
+		const int x0 = std::max(0, cell->position.x - padding);
+		const int y0 = std::max(0, cell->position.y - padding);
+		const int x1 = std::min(page_size, cell->position.x + cell->size.x + padding);
+		const int y1 = std::min(page_size, cell->position.y + cell->size.y + padding);
+		const auto matches = std::ranges::count_if(page_uploads, [&](const upload& each) {
+			return each.region.x == static_cast<std::uint32_t>(x0) && each.region.y == static_cast<std::uint32_t>(y0)
+				&& each.region.width == static_cast<std::uint32_t>(x1 - x0)
+				&& each.region.height == static_cast<std::uint32_t>(y1 - y0);
+		});
+		BOOST_TEST(matches == 1);
+	}
+	BOOST_TEST(uploads_after_extract == uploads.size());
 }
 
 // #1204: a texture whose desc holds its pixels; its shape comes from them alone, as a picture's does (#926).
@@ -437,6 +721,25 @@ BOOST_AUTO_TEST_CASE(AChildDesc_TakesItsOwnSource_OverItsParents)
 			const res::tag again{ std::string(tag.view()) + ".again.desc" };
 			BOOST_REQUIRE(resources().store(again, first));
 			BOOST_TEST((saved(again) == first));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// The engine is made inside the case, after the cfg value is set: render_init reads fonts/atlas_max_bytes once.
+BOOST_AUTO_TEST_SUITE(RndGlyphAtlasConfigTests)
+
+BOOST_AUTO_TEST_CASE(FontsAtlasMaxBytes_IsTheAtlasBudgetOfTheEngine_AtLeastOnePage)
+{
+	const rnd::glyph_atlas_options defaults;
+	const std::uint64_t page = static_cast<std::uint64_t>(defaults.page_size) * static_cast<std::uint64_t>(defaults.page_size);
+	for (const auto& [configured, expected] : { std::pair{ 2 * page, 2 * page }, std::pair{ page - 1, page } }) {
+		BOOST_TEST_CONTEXT("fonts/atlas_max_bytes " << configured) {
+			const atlas_max_bytes_guard guard(configured);
+			test_util::null_engine_fixture engine(false);
+			BOOST_REQUIRE(engine.storage.has_value<rnd::text_services>());
+			BOOST_TEST(engine.storage.require<rnd::text_services>().atlas().options().max_bytes == expected);
 		}
 	}
 }

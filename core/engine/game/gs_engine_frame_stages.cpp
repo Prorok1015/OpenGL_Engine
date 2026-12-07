@@ -9,6 +9,7 @@
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/text/rnd_text_services.h>
 #include <snk/driver/rnd_swapchain_interface.h>
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
@@ -53,6 +54,11 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 	registry.set_body(app::builtin_stage::extract, [](app::stage_context& c) {
 		auto& frame = c.storage.require<rnd::frame_context>();
 		c.storage.require<rnd::render_system>().begin_frame(frame);
+		if (c.storage.has_value<rnd::text_services>()) {
+			auto& text = c.storage.require<rnd::text_services>();
+			text.tick();
+			text.flush_glyph_uploads();
+		}
 		if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
 			frame.backbuffer_size = window->get_backbuffer_size();
 		}
