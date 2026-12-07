@@ -39,22 +39,6 @@ struct instance_problems_fixture : test_util::scene_env
 			{"__id":"00000000000000b1","name":"y","components":{"ref":"memory://t/first.prefab.desc"}}]})");
 	}
 
-	// Two files that refer to each other give descs that hold handles to one another: taken apart when the test is done, or the
-	// leak check of the sanitizer run reports the cycle (as scn_prefab_merge_tests does, #958).
-	void take_apart(const char* name)
-	{
-		const auto prefab = load<scn::prefab_desc>(tag_of(name));
-		if (!prefab) return;
-		prefab->get_root().children.clear();
-		prefab->get_root().components.clear();
-	}
-
-	void take_cycle_apart()
-	{
-		take_apart("first.prefab.desc");
-		take_apart("second.prefab.desc");
-	}
-
 	static std::vector<res::diagnostic> diagnostics_of(const scn::world_desc& world, std::string file = "memory://t/w.desc", std::string prefix = {})
 	{
 		const std::vector<edt::instance_world> worlds{ { &world, std::move(file), std::move(prefix) } };
@@ -147,7 +131,6 @@ BOOST_AUTO_TEST_CASE(APrefabThatInstantiatesItselfThroughAnother_IsOneErrorWithT
 	BOOST_REQUIRE(world);
 
 	const auto rows = diagnostics_of(*world);
-	take_cycle_apart();
 
 	BOOST_REQUIRE(rows.size() == 1u);
 	BOOST_TEST((rows[0].severity == res::diagnostic_severity::error));
@@ -164,7 +147,6 @@ BOOST_AUTO_TEST_CASE(TheTextOfACycle_IsSaidFromThePrefabOfTheNode_WhateverNodeCa
 	BOOST_REQUIRE(world);
 
 	const auto rows = diagnostics_of(*world);
-	take_cycle_apart();
 
 	BOOST_REQUIRE(rows.size() == 2u);
 	BOOST_TEST(rows[0].json_path == "/children/0");
@@ -186,6 +168,22 @@ BOOST_AUTO_TEST_CASE(APrefabThatReferencesItsOwnFile_IsAnErrorWithoutAChain)
 	BOOST_TEST(rows[0].reason == "Prefab 'memory://t/self.prefab.desc' refers to itself");
 }
 
+// The reference names the file by an alias: refused as a reference to itself (#952), its target is not on the walk's
+// stack, and the row is still there (#958 review).
+BOOST_AUTO_TEST_CASE(APrefabThatReferencesItsOwnFileByAnotherName_IsAnErrorWithoutAChain)
+{
+	put("named.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000a1","name":"again","components":{"ref":"memory://t/nick.prefab.desc"}}]})");
+	rs->register_alias(tag_of("nick.prefab.desc"), tag_of("named.prefab.desc"));
+	const auto world = world_with(R"({"__id":"00000000000000d1","name":"N","components":{"ref":"memory://t/named.prefab.desc"}})");
+	BOOST_REQUIRE(world);
+
+	const auto rows = cycles_of(diagnostics_of(*world));
+
+	BOOST_REQUIRE(rows.size() == 1u);
+	BOOST_TEST(rows[0].reason == "Prefab 'memory://t/named.prefab.desc' refers to itself");
+}
+
 BOOST_AUTO_TEST_CASE(TheSameCycleInTwoWorlds_GivesARowAtTheNodeOfEach_AnInlineWorldGetsItsPointerInTheLevel)
 {
 	put_cycle();
@@ -198,7 +196,6 @@ BOOST_AUTO_TEST_CASE(TheSameCycleInTwoWorlds_GivesARowAtTheNodeOfEach_AnInlineWo
 		{ second_world.get(), "memory://t/level.desc", "/worlds/1" } };
 
 	const auto rows = edt::instance_diagnostics(worlds);
-	take_cycle_apart();
 
 	BOOST_REQUIRE(rows.size() == 2u);
 	BOOST_TEST(rows[0].resource == "memory://t/w0.desc");
