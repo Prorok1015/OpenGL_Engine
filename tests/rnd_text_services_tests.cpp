@@ -1,0 +1,311 @@
+#include <boost/test/unit_test.hpp>
+#include "rnd_test_fonts.hpp"
+#include "test_scene_env.hpp"
+#include <snk/render/text/rnd_font_resource.h>
+#include <snk/render/text/rnd_text_services.h>
+#include <snk/resource/res_system.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// rnd::text_services and rnd::measure_text (US-68-E #1654, EPIC-68 section 4.4) on a resource system whose tasks the
+// test runs itself (test_util::manual_tasks): a font is a ".tfont" text file read by a test adapter, no FreeType.
+// Lines: "glyph <codepoint> <advance>", "fallback <tag>"; 1000 units per em, ascent 800, descent -200.
+
+namespace {
+
+std::atomic<std::uint64_t> g_generation{ 0 };
+
+struct tfont_adapter : core::res::adapter_interface
+{
+	static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "tfont" });
+
+	std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag,
+		const std::vector<std::byte>& raw) const override
+	{
+		std::istringstream lines(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()));
+		test_fonts::font_spec spec;
+		std::string kind;
+		while (lines >> kind) {
+			if (kind == "glyph") {
+				std::uint32_t codepoint = 0;
+				std::uint16_t advance = 0;
+				lines >> codepoint >> advance;
+				spec.glyphs.push_back({ static_cast<char32_t>(codepoint), advance });
+			} else if (kind == "fallback") {
+				std::string target;
+				lines >> target;
+				spec.fallback.emplace_back(target);
+			}
+		}
+		return std::const_pointer_cast<rnd::font_resource>(test_fonts::make_font(tag, spec, ++g_generation));
+	}
+
+	std::vector<std::byte> serialize(const res::tag&, const std::shared_ptr<res::resource_entry>&) const override
+	{
+		return {};
+	}
+};
+
+bool same(float a, float b)
+{
+	return std::fabs(a - b) <= 1e-5f * std::max(1.0f, std::fabs(b));
+}
+
+struct services_fixture : test_util::ram_res_env
+{
+	services_fixture()
+	{
+		rs->registrate_adapter<tfont_adapter>(tfont_adapter::INFO);
+	}
+
+	~services_fixture()
+	{
+		services.reset();
+		rs->unregistrate_adapter(tfont_adapter::INFO);
+	}
+
+	rnd::text_services& make(std::size_t cache_entries = rnd::k_layout_cache_entries)
+	{
+		services = std::make_unique<rnd::text_services>(*rs, cache_entries);
+		return *services;
+	}
+
+	static rnd::text_request request(std::string_view text, float size = 10.0f)
+	{
+		rnd::text_request out;
+		out.text = text;
+		out.size = size;
+		return out;
+	}
+
+	// Each call asks for the fonts the chain has reached so far; each pump loads them.
+	std::shared_ptr<const rnd::text_layout> ready_layout(const res::tag& font, const rnd::text_request& request)
+	{
+		std::shared_ptr<const rnd::text_layout> out;
+		for (int round = 0; round < 6; ++round) {
+			out = services->layout(font, request, std::pmr::get_default_resource());
+			if (out->run.status == rnd::layout_status::ok) {
+				break;
+			}
+			pump();
+		}
+		BOOST_REQUIRE(static_cast<int>(out->run.status) == static_cast<int>(rnd::layout_status::ok));
+		return out;
+	}
+
+	std::unique_ptr<rnd::text_services> services;
+};
+
+const char* const k_ab = "glyph 65 600\nglyph 66 700\n";
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(RndTextServicesTests, services_fixture)
+
+BOOST_AUTO_TEST_CASE(MeasureText_IsNotReadyWhileTheFontLoads_ThenGivesItsSize)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	const rnd::text_measure loading = rnd::measure_text(text, font, request("AB"));
+	BOOST_TEST(!loading.ready);
+	BOOST_TEST(loading.size.x == 0.0f);
+	BOOST_TEST(text.cached_layouts() == 0u);
+
+	pump();
+	const rnd::text_measure ready = rnd::measure_text(text, font, request("AB"));
+	BOOST_TEST(ready.ready);
+	BOOST_TEST(same(ready.size.x, (0.6f + 0.7f) * 10.0f));
+	BOOST_TEST(same(ready.size.y, (0.8f + 0.2f) * 10.0f));
+	BOOST_TEST(ready.lines == 1u);
+	BOOST_TEST(!ready.truncated);
+}
+
+BOOST_AUTO_TEST_CASE(AFontThatDoesNotLoad_IsReady_NotWaitedForForever)
+{
+	rnd::text_services& text = make();
+	const res::tag missing = tag_of("missing.tfont");
+	(void)rnd::measure_text(text, missing, request("AB"));
+	pump();
+	BOOST_TEST(rnd::measure_text(text, missing, request("AB")).ready);
+}
+
+BOOST_AUTO_TEST_CASE(TheSameRequest_GetsTheCachedRun)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
+	pump();
+	const auto first = text.layout(font, request("AB"), std::pmr::get_default_resource());
+	const auto second = text.layout(font, request("AB"), std::pmr::get_default_resource());
+	BOOST_TEST(first.get() == second.get());
+	BOOST_TEST(text.cached_layouts() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(EveryFieldOfTheRequest_IsPartOfTheKey)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
+	pump();
+	const rnd::text_request base = request("AB");
+	std::vector<rnd::text_request> changed(9, base);
+	changed[0].text = "BA";
+	changed[1].size = 11.0f;
+	changed[2].box.x = 5.0f;
+	changed[3].box.y = 5.0f;
+	changed[4].wrap = rnd::text_wrap::character;
+	changed[5].overflow = rnd::text_overflow::ellipsis;
+	changed[6].max_lines = 1;
+	changed[7].line_spacing = 1.5f;
+	changed[8].align_h = rnd::text_align_h::right;
+	std::vector<std::shared_ptr<const rnd::text_layout>> runs{
+		text.layout(font, base, std::pmr::get_default_resource()) };
+	for (const rnd::text_request& each : changed) {
+		runs.push_back(text.layout(font, each, std::pmr::get_default_resource()));
+	}
+	rnd::text_request vertical = base;
+	vertical.align_v = rnd::text_align_v::bottom;
+	runs.push_back(text.layout(font, vertical, std::pmr::get_default_resource()));
+	for (std::size_t i = 0; i < runs.size(); ++i) {
+		for (std::size_t j = i + 1; j < runs.size(); ++j) {
+			BOOST_TEST(runs[i].get() != runs[j].get(), i << " vs " << j);
+		}
+	}
+	BOOST_TEST(text.cached_layouts() == runs.size());
+}
+
+BOOST_AUTO_TEST_CASE(AChangedFontFile_IsLaidOutAgain_WithTheNewFont)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
+	pump();
+	const auto before = text.layout(font, request("AB"), std::pmr::get_default_resource());
+	BOOST_TEST(same(before->run.bounds.x, 13.0f));
+
+	BOOST_TEST(text.cached_layouts() == 1u);
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(font);
+	pump();
+	// The layouts with the old font are dropped with it, not left to the LRU.
+	BOOST_TEST(text.cached_layouts() == 0u);
+	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
+	pump();
+	const auto after = text.layout(font, request("AB"), std::pmr::get_default_resource());
+	BOOST_REQUIRE(static_cast<int>(after->run.status) == static_cast<int>(rnd::layout_status::ok));
+	BOOST_TEST(after.get() != before.get());
+	BOOST_TEST(same(after->run.bounds.x, 20.0f));
+}
+
+BOOST_AUTO_TEST_CASE(TheChainFollowsTheFallbacks_AsTheyLoad)
+{
+	const res::tag cyrillic = put("b.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(cyrillic.view()) + "\n");
+	rnd::text_services& text = make();
+	const std::string_view mixed = "A\xD0\x96";
+	bool ready = false;
+	for (int round = 0; round < 4 && !ready; ++round) {
+		ready = rnd::measure_text(text, font, request(mixed)).ready;
+		pump();
+	}
+	BOOST_REQUIRE(ready);
+	const rnd::text_measure measured = rnd::measure_text(text, font, request(mixed));
+	BOOST_TEST(same(measured.size.x, (0.6f + 0.9f) * 10.0f));
+}
+
+BOOST_AUTO_TEST_CASE(TheCache_KeepsTheMostRecentRuns_UpToItsLimit)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make(2);
+	(void)text.layout(font, request("A"), std::pmr::get_default_resource());
+	pump();
+	const auto a = text.layout(font, request("A"), std::pmr::get_default_resource());
+	const auto b = text.layout(font, request("B"), std::pmr::get_default_resource());
+	BOOST_TEST(text.layout(font, request("A"), std::pmr::get_default_resource()).get() == a.get());
+	const auto ab = text.layout(font, request("AB"), std::pmr::get_default_resource());
+	BOOST_TEST(text.cached_layouts() == 2u);
+	BOOST_TEST(text.layout(font, request("A"), std::pmr::get_default_resource()).get() == a.get());
+	BOOST_TEST(text.layout(font, request("B"), std::pmr::get_default_resource()).get() != b.get());
+}
+
+BOOST_AUTO_TEST_CASE(TheLayout_CarriesTheResolvedChain_ThatItsFontIndicesIndex)
+{
+	const res::tag cyrillic = put("b.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(cyrillic.view()) + "\n");
+	make();
+	const auto laid_out = ready_layout(font, request("A\xD0\x96"));
+	BOOST_REQUIRE(laid_out->fonts.size() == 2u);
+	BOOST_TEST((laid_out->fonts[0]->get_tag() == font));
+	BOOST_TEST((laid_out->fonts[1]->get_tag() == cyrillic));
+	BOOST_REQUIRE(laid_out->run.quads.size() == 2u);
+	BOOST_TEST(laid_out->run.quads[0].font_index == 0u);
+	BOOST_TEST(laid_out->run.quads[1].font_index == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFailedFallbackInTheMiddle_IsLeftOut_TheFontsAfterItStay)
+{
+	const res::tag cyrillic = put("c.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(tag_of("missing.tfont").view())
+		+ "\nfallback " + std::string(cyrillic.view()) + "\n");
+	make();
+	const auto laid_out = ready_layout(font, request("A\xD0\x96"));
+	BOOST_REQUIRE(laid_out->fonts.size() == 2u);
+	BOOST_TEST((laid_out->fonts[1]->get_tag() == cyrillic));
+	BOOST_TEST(same(laid_out->run.bounds.x, (0.6f + 0.9f) * 10.0f));
+}
+
+BOOST_AUTO_TEST_CASE(AChangedFallbackFile_IsLaidOutAgain_ItsGenerationIsInTheKey)
+{
+	const res::tag cyrillic = put("b.tfont", "glyph 1046 900\n");
+	const res::tag font = put("a.tfont", std::string(k_ab) + "fallback " + std::string(cyrillic.view()) + "\n");
+	make();
+	const auto before = ready_layout(font, request("A\xD0\x96"));
+	BOOST_TEST(same(before->run.bounds.x, 15.0f));
+
+	put("b.tfont", "glyph 1046 400\n");
+	rs->signal_changed(cyrillic);
+	pump();
+	const auto after = ready_layout(font, request("A\xD0\x96"));
+	BOOST_TEST(after.get() != before.get());
+	BOOST_TEST(same(after->run.bounds.x, 10.0f));
+	BOOST_TEST(after->fonts[1]->generation() != before->fonts[1]->generation());
+}
+
+// The layout reads a size or a box side that is not finite or not > 0 as none, and a line spacing that is not finite
+// as 1: such requests are one key, so NaN never misses the cache, and the cache never holds two entries for them.
+BOOST_AUTO_TEST_CASE(SizesAndBoxesTheLayoutReadsAsNone_AreOneKey_AndNaNHitsTheCache)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make(1);
+	(void)ready_layout(font, request("AB"));
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float inf = std::numeric_limits<float>::infinity();
+
+	const auto none = text.layout(font, request("AB", 0.0f), std::pmr::get_default_resource());
+	for (const float size : { nan, -1.0f, -0.0f, inf, -inf }) {
+		BOOST_TEST(text.layout(font, request("AB", size), std::pmr::get_default_resource()).get() == none.get());
+	}
+	BOOST_TEST(text.cached_layouts() == 1u);
+	BOOST_TEST(none->run.quads.empty());
+
+	rnd::text_request boxed = request("AB");
+	const auto unboxed = text.layout(font, boxed, std::pmr::get_default_resource());
+	for (const float side : { nan, -5.0f, -0.0f, inf }) {
+		boxed.box = { side, side };
+		BOOST_TEST(text.layout(font, boxed, std::pmr::get_default_resource()).get() == unboxed.get());
+	}
+	rnd::text_request spaced = request("AB");
+	spaced.line_spacing = nan;
+	BOOST_TEST(text.layout(font, spaced, std::pmr::get_default_resource()).get() == unboxed.get());
+	BOOST_TEST(text.cached_layouts() == 1u);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
