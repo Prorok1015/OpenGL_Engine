@@ -136,7 +136,7 @@ namespace
 		return coverage;
 	}
 
-	// GL_LINEAR with clamp-to-edge; `column`/`row` are in texels with texel centers at integer + 0.5.
+	// Linear filtering with clamp-to-edge, as the atlas sampler does; `column`/`row` are in texels with texel centers at integer + 0.5.
 	double sample_bilinear(const fnt::sdf_glyph& glyph, double column, double row)
 	{
 		const double fx = column - 0.5;
