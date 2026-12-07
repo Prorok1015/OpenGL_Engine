@@ -1,6 +1,8 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/render/text/rnd_text_services.h>
+#include "text/rnd_glyph_atlas_gpu.h"
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/adapters/res_pct_adapter.h>
@@ -240,6 +242,88 @@ BOOST_AUTO_TEST_CASE(AGeneratedTexture_WithAShortBufferOrNoSize_MakesNoTexture)
 
 	const rnd::texture_id id = textures.generate(tag, { 2, 2 }, texture_header::TYPE::RGB8, std::vector<unsigned char>(2 * 2 * 3));
 	BOOST_TEST(textures.is_ready(id));
+}
+
+// #1653: a region of a texture written in place, as the glyph atlas uploads its glyphs.
+BOOST_AUTO_TEST_CASE(UpdateRegion_WritesTheRegion_InsideTheTexture)
+{
+	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region" }, { 4, 4 }, texture_header::TYPE::R8,
+		std::vector<unsigned char>(4 * 4, 0));
+	BOOST_REQUIRE(textures.is_ready(id));
+	texture_region region;
+	region.x = 1;
+	region.y = 2;
+	region.width = 3;
+	region.height = 2;
+	const std::vector<std::uint8_t> bytes{ 1, 2, 3, 4, 5, 6 };
+
+	BOOST_TEST(textures.update_region(id, region, bytes));
+	BOOST_REQUIRE(uploads.size() == 1u);
+	BOOST_TEST((uploads.front().handle == textures.binding(id).handle));
+	BOOST_TEST(uploads.front().region.x == 1u);
+	BOOST_TEST(uploads.front().region.y == 2u);
+	BOOST_TEST((uploads.front().pixels == std::vector<unsigned char>{ 1, 2, 3, 4, 5, 6 }));
+}
+
+BOOST_AUTO_TEST_CASE(UpdateRegion_OutsideTheTexture_WithAWrongPixelCount_OrNoTexture_WritesNothing)
+{
+	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region_bad" }, { 4, 4 }, texture_header::TYPE::R8,
+		std::vector<unsigned char>(4 * 4, 0));
+	BOOST_REQUIRE(textures.is_ready(id));
+	texture_region region;
+	region.x = 2;
+	region.y = 0;
+	region.width = 3;
+	region.height = 1;
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(3, 7)));
+
+	region.x = 0;
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(2, 7)));
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(4, 7)));
+
+	region.width = 0;
+	BOOST_TEST(!textures.update_region(id, region, {}));
+
+	region.width = 3;
+	BOOST_TEST(!textures.update_region(rnd::texture_id{}, region, std::vector<std::uint8_t>(3, 7)));
+	BOOST_TEST(!textures.update_region(rnd::texture_id{ 9999 }, region, std::vector<std::uint8_t>(3, 7)));
+	BOOST_TEST(uploads.empty());
+}
+
+// #1653: the pages of the glyph atlas are R8 textures of the manager, written region by region, removed with their owner.
+BOOST_AUTO_TEST_CASE(GlyphAtlasPages_AreR8TexturesOfTheManager_UploadsReachTheirPage)
+{
+	rnd::texture_id first;
+	{
+		rnd::glyph_atlas_gpu_pages pages(textures);
+		const rnd::glyph_atlas_ports ports = pages.ports();
+		ports.make_page(0, 16);
+		ports.make_page(1, 16);
+		first = pages.page(0);
+		BOOST_REQUIRE(textures.is_ready(first));
+		BOOST_REQUIRE(textures.is_ready(pages.page(1)));
+		BOOST_TEST((textures.id_of(rnd::glyph_atlas_gpu_pages::page_tag(0)) == first));
+		BOOST_TEST((textures.info(first).data.format == texture_header::TYPE::R8));
+		BOOST_TEST(textures.info(first).data.extent.width == 16u);
+		BOOST_TEST(textures.info(first).data.extent.height == 16u);
+
+		const std::vector<std::uint8_t> bytes{ 5, 6, 7, 8 };
+		ports.upload(1, rnd::atlas_region{ .x = 3, .y = 4, .width = 2, .height = 2 }, bytes);
+		BOOST_REQUIRE(uploads.size() == 1u);
+		BOOST_TEST((uploads.front().handle == textures.binding(pages.page(1)).handle));
+		BOOST_TEST(uploads.front().region.x == 3u);
+		BOOST_TEST(uploads.front().region.y == 4u);
+		BOOST_TEST((uploads.front().pixels == std::vector<unsigned char>{ 5, 6, 7, 8 }));
+	}
+	BOOST_TEST(!textures.is_ready(first));
+}
+
+BOOST_AUTO_TEST_CASE(TheEngine_MakesTheTextServices_WithGpuPages_AndTheConfiguredAtlasBytes)
+{
+	BOOST_TEST(storage.has_value<rnd::glyph_atlas_gpu_pages>());
+	BOOST_REQUIRE(storage.has_value<rnd::text_services>());
+	// fonts/atlas_max_bytes, at its default.
+	BOOST_TEST(storage.require<rnd::text_services>().atlas().options().max_bytes == 16ull * 1024 * 1024);
 }
 
 // #1204: a texture whose desc holds its pixels; its shape comes from them alone, as a picture's does (#926).

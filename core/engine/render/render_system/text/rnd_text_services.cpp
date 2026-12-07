@@ -141,9 +141,15 @@ rnd::text_services::text_services(res::resource_system& resources, std::size_t c
 
 rnd::text_services::text_services(res::resource_system& resources, std::size_t cache_entries,
 	const glyph_atlas_options& atlas_options)
+	: text_services(resources, cache_entries, atlas_options, glyph_atlas_ports{})
+{
+}
+
+rnd::text_services::text_services(res::resource_system& resources, std::size_t cache_entries,
+	const glyph_atlas_options& atlas_options, glyph_atlas_ports atlas_ports)
 	: m_resources(resources)
 	, m_cache_entries(cache_entries)
-	, m_atlas(std::make_unique<glyph_atlas>(atlas_options, glyph_atlas_ports{}))
+	, m_atlas(std::make_unique<glyph_atlas>(atlas_options, std::move(atlas_ports)))
 	, m_tasks_lifetime(std::make_unique<ds::lifetime>(ds::lifetime_option::cancel_on_destroy))
 	, m_owner_thread(std::this_thread::get_id())
 {

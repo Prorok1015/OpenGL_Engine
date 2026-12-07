@@ -557,6 +557,42 @@ BOOST_AUTO_TEST_CASE(AtlasMaxBytes_IsRespected_TheRefusalIsAProblem)
 	BOOST_TEST(text.problems_generation() == generation);
 }
 
+BOOST_AUTO_TEST_CASE(TheAtlasPorts_MakeEachPageOnce_AndUploadEachGlyphToItsPage)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	std::vector<std::uint32_t> made;
+	std::vector<std::uint32_t> uploaded;
+	rnd::glyph_atlas_ports ports;
+	ports.make_page = [&made](std::uint32_t page, int page_size) {
+		BOOST_TEST(page_size == 16);
+		made.push_back(page);
+	};
+	ports.upload = [&uploaded](std::uint32_t page, const rnd::atlas_region&, std::span<const std::uint8_t> pixels) {
+		BOOST_TEST(!pixels.empty());
+		uploaded.push_back(page);
+	};
+	// A page of 16x16 holds one 8x8 glyph with its padding: two glyphs, two pages.
+	services = std::make_unique<rnd::text_services>(*rs, rnd::k_layout_cache_entries, rnd::glyph_atlas_options{
+		.page_size = 16, .spread = 1, .padding = 1, .max_bytes = 4 * 16 * 16, .upload_bytes_per_frame = 1u << 20 },
+		std::move(ports));
+	rnd::text_services& text = *services;
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	const auto laid_out = ready_layout(font, request("ABAB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(text.flush_glyph_uploads() == 2u);
+	BOOST_TEST((made == std::vector<std::uint32_t>{ 0, 1 }));
+	BOOST_TEST((uploaded == std::vector<std::uint32_t>{ 0, 1 }));
+	BOOST_TEST(ready_glyphs(*laid_out) == 4u);
+
+	// Placed glyphs make no page and upload nothing again.
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(text.flush_glyph_uploads() == 0u);
+	BOOST_TEST(made.size() == 2u);
+	BOOST_TEST(uploaded.size() == 2u);
+}
+
 BOOST_AUTO_TEST_CASE(WorkerPort_RasterizesOnTheTaskSystem_DoneOnTheMainQueue)
 {
 	const res::tag font = put("a.tfont", k_ab);

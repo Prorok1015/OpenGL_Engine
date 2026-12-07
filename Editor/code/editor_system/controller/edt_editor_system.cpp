@@ -20,6 +20,8 @@
 #include <chrono>
 #if SNK_HAS_FREETYPE
 #include <snk/font_rasterizer/fnt_font_support.h>
+#include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_services.h>
 #endif
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_search_sources.h>
@@ -302,6 +304,10 @@ edt::editor_system::~editor_system()
 #if SNK_HAS_FREETYPE
 	// Last: the jobs and Play that may load a font are over. The handles that keep the fonts loaded go before the adapter that made them;
 	// with the context gone its problem list is gone too (the handles only).
+	if (m_glyph_services) {
+		m_glyph_services->set_glyph_rasterizer(nullptr, {});
+		m_glyph_services = nullptr;
+	}
 	if (m_font_support) {
 		if (m_problems) m_problems->forget_fonts(m_context_alive.lock() != nullptr);
 		fnt::unregister_font_support(m_res);
@@ -359,6 +365,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	// *.font.desc as rnd::font_resource (#1652): the editor loads the fonts of the project to say which ones are broken (the source "fonts.files").
 	fnt::register_font_support(m_res, desc_system);
 	m_font_support = true;
+	if (data.has_value<rnd::text_services>() && data.has_value<ds::task_system>()) {
+		auto& text = data.require<rnd::text_services>();
+		text.set_glyph_rasterizer(std::make_shared<fnt::freetype_glyph_rasterizer>(), text.worker_port(data.require<ds::task_system>()));
+		m_glyph_services = &text;
+	}
 #endif
 	editor_layer->set_context(*m_context);
 	// What an image import or re-import wrote, told to the asset database as made or as changed.

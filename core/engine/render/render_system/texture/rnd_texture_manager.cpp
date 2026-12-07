@@ -482,6 +482,42 @@ rnd::texture_id rnd::texture_manager::generate(const res::tag& tag, glm::ivec2 s
 	return generate(tag, header);
 }
 
+bool rnd::texture_manager::update_region(texture_id id, const driver::texture_region& region, std::span<const std::uint8_t> pixels)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::update_region: main thread only");
+	const slot* found = find_slot(id);
+	if (!found || !found->owner) {
+		egLOG_WARN("render/texture", "update_region: texture id {} has no texture", id.index);
+		return false;
+	}
+	const driver::texture_header& header = drv->info(found->owner.handle());
+	using type = driver::texture_header::TYPE;
+	const std::uint64_t per_pixel = header.data.format == type::R8 ? 1 : header.data.format == type::RGB8 ? 3
+		: header.data.format == type::RGBA8 ? 4 : 0;
+	if (header.type != driver::TEXTURE_TYPE::TEXTURE_2D || per_pixel == 0) {
+		egLOG_WARN("render/texture", "update_region of '{}': only a 2D texture of R8, RGB8 or RGBA8 is updated", found->tag.view());
+		return false;
+	}
+	const std::uint64_t right = static_cast<std::uint64_t>(region.x) + region.width;
+	const std::uint64_t bottom = static_cast<std::uint64_t>(region.y) + region.height;
+	if (region.width == 0 || region.height == 0 || right > header.data.extent.width || bottom > header.data.extent.height
+		|| region.z != 0 || region.depth != 1 || region.level != 0 || region.layer != 0 || region.face != 0) {
+		egLOG_WARN("render/texture", "update_region of '{}': region {},{} {}x{} (level {}) is not inside the texture of {}x{}",
+			found->tag.view(), region.x, region.y, region.width, region.height, region.level, header.data.extent.width,
+			header.data.extent.height);
+		return false;
+	}
+	const std::uint64_t needed = static_cast<std::uint64_t>(region.width) * region.height * per_pixel;
+	if (pixels.size() != needed) {
+		egLOG_WARN("render/texture", "update_region of '{}': {}x{} needs {} bytes, got {}", found->tag.view(), region.width,
+			region.height, needed, pixels.size());
+		return false;
+	}
+	drv->update_texture(found->owner.handle(), pixels.data(), region);
+	m_upload_bytes_this_frame += needed;
+	return true;
+}
+
 void rnd::texture_manager::remove(const res::tag& tag)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::remove: main thread only");
