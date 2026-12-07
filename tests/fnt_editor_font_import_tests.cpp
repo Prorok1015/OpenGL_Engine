@@ -214,7 +214,7 @@ BOOST_AUTO_TEST_CASE(ARequestThatCannotBeResolved_IsRefused)
 	wanted.path = (dir.path() / "outside").string();
 	BOOST_CHECK(!importer->resolve(wanted, true).ok());
 
-	BOOST_CHECK(!importer->resolve(request(std::nullopt, "Body.png"), true).ok());
+	BOOST_CHECK(!importer->resolve(request(std::nullopt, "Body.otf"), true).ok());
 	BOOST_CHECK(!importer->resolve(request(std::string{ "../escape" }), true).ok());
 
 	const fs::path text_file = fs::weakly_canonical(dir.write("outside/readme.txt", "x"));
@@ -429,7 +429,7 @@ BOOST_AUTO_TEST_CASE(TheForm_ChecksTheNames_AndSubmitsAsAPerson)
 	BOOST_CHECK_EQUAL(form.name(), "NotoSans-Regular.ttf");
 	BOOST_REQUIRE_EQUAL(form.final_names().size(), 4u);
 
-	form.set_name("Body.png");
+	form.set_name("Body.otf");
 	BOOST_CHECK(!form.can_submit());
 	BOOST_CHECK(!form.problem().empty());
 	BOOST_CHECK(form.final_names().empty());
@@ -441,6 +441,8 @@ BOOST_AUTO_TEST_CASE(TheForm_ChecksTheNames_AndSubmitsAsAPerson)
 	test_util::pump(tasks);
 	BOOST_CHECK(fs::exists(top() / "fonts" / "Body.font.desc"));
 
+	// The names are taken now: a form opened again on the same name is refused.
+	form.open("fonts", source);
 	form.set_name("Body.ttf");
 	BOOST_CHECK(!form.can_submit());
 }
