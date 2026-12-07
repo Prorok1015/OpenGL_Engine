@@ -356,7 +356,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		[&res = m_res] { return res.get_resource_layers(); } }));
 	m_context_alive = data.require_shared<edt::editor_context>();
 #if SNK_HAS_FREETYPE
-	// *.font.desc as rnd::font_resource (#1652): the editor loads the fonts of the project to say which ones are broken (the source "fonts").
+	// *.font.desc as rnd::font_resource (#1652): the editor loads the fonts of the project to say which ones are broken (the source "fonts.files").
 	fnt::register_font_support(m_res, desc_system);
 	m_font_support = true;
 #endif

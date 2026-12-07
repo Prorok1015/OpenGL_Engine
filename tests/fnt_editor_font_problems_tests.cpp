@@ -191,10 +191,38 @@ BOOST_AUTO_TEST_CASE(AFontFileThatIsAddedLater_TakesTheRowAway)
 
 	rs->store(res::tag{ "memory://t/late.ttf" }, read_font("NotoSans-Regular.ttf"));
 	rs->signal_changed(res::tag{ "memory://t/late.ttf" });
-	rs->signal_changed(tag);
 	stamps["memory://t/late.ttf"] = "2";
 	settle(2);
 	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AFontWhoseFallbackLoadsLater_SettlesAndStaysSettled)
+{
+	const res::tag fallback = font_file("fallback.font.desc", "memory://t/noto.ttf");
+	font_file("head.font.desc", "memory://t/noto.ttf", R"("fallback":["memory://t/fallback.font.desc"])");
+	settle();
+	BOOST_TEST(rows().empty());
+	BOOST_TEST(!publisher.loading());
+	(void)fallback;
+}
+
+BOOST_AUTO_TEST_CASE(ALoadedFontNamesTheFilesItsVerdictDependsOn)
+{
+	const res::tag base = font_file("base.font.desc", "memory://t/noto.ttf");
+	const res::tag child = put("child.font.desc", R"({"__type":"font_desc","__version":1,"__parent":"memory://t/base.font.desc"})");
+	for (int pass = 0; pass < 200; ++pass) {
+		pump();
+		const edt::font_load load = edt::load_font(*rs, child);
+		if (load.pending) continue;
+		BOOST_REQUIRE(load.font);
+		const auto has = [&](std::string_view name) {
+			return std::ranges::any_of(load.depends_on, [&](const res::tag& tag) { return tag.view() == name; });
+		};
+		BOOST_TEST(has(base.view()));
+		BOOST_TEST(has("memory://t/noto.ttf"));
+		return;
+	}
+	BOOST_FAIL("the font did not load");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
