@@ -363,11 +363,12 @@ BOOST_AUTO_TEST_CASE(AParentWrittenAsAReferenceObject_IsTheFileThatHoldsItsGuid_
 	refused(put("user_ref.desc", R"({"__type":"test.config","__parent":{"path":"user://p.desc"}})"));
 	refused(put("other_key.desc", R"({"__type":"test.config","__parent":{"path":"res://parent.desc","x":1}})"));
 
-	const res::tag guid_only = put("guid_only.desc", R"({"__type":"test.config","__parent":{"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"}})");
+	const res::tag guid_only = put("guid_only.desc",
+		R"({"__type":"test.config","__parent":{"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"}})");
 	const edt::open_result unheld = make().open(guid_only);
 	BOOST_TEST(!unheld.opened);
-	BOOST_TEST(unheld.error == std::format("'{}' /__parent: '__parent' names the guid 3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f, "
-		"which no file holds, and no path", guid_only.view()));
+	BOOST_TEST(unheld.error == std::format("'{}' /__parent: '__parent' names the guid "
+		"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f, which no file holds, and no path", guid_only.view()));
 }
 
 BOOST_AUTO_TEST_CASE(AParentMayLiveInALowerLayer_TheDocumentItselfMayNot)

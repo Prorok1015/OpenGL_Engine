@@ -78,9 +78,10 @@ namespace
 		return false;
 	}
 
-	// The parent the engine loads (desc::desc_system::parent_of, #964): the file that holds its guid now, else its path.
-	std::optional<res::tag> parent_of(const json::object& body, const res::tag& file, const res::resource_system* resources,
-		std::string& error)
+	// The parent the engine loads (desc::desc_system::parent_of, #964): the file that holds its guid now, else its
+	// path.
+	std::optional<res::tag> parent_of(const json::object& body, const res::tag& file,
+		const res::resource_system* resources, std::string& error)
 	{
 		const json::value* field = body.if_contains("__parent");
 		if (!field) {
@@ -106,8 +107,8 @@ namespace
 		}
 		const res::tag parent = resources ? resources->resolve_reference(*read) : read->path;
 		if (!parent.is_valid() && !read->guid.is_nil()) {
-			error = std::format("{} /__parent: '__parent' names the guid {}, which no file holds, and no path", where(file),
-				res::to_text(read->guid));
+			error = std::format("{} /__parent: '__parent' names the guid {}, which no file holds, and no path",
+				where(file), res::to_text(read->guid));
 			return std::nullopt;
 		}
 		if (!parent.view().starts_with("res://")) {
@@ -528,8 +529,8 @@ json::object edt::data_document::embedded_canonical_of(const json::object& own) 
 			fields.insert_or_assign(member.key(), member.value());
 		}
 	}
-	// The path as a string, as EPIC-82 8.1 says (write_references skips a nested `__parent`); the desc adapter reads that form
-	// as a path too (#964).
+	// The path as a string, as EPIC-82 8.1 says (write_references skips a nested `__parent`); the desc adapter reads
+	// that form as a path too (#964).
 	std::string parent;
 	if (const json::value* field = own.if_contains("__parent")) {
 		if (const std::optional<res::reference> read = res::reference_from_json(*field)) {

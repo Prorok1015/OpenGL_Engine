@@ -2202,8 +2202,8 @@ namespace
 
 std::string parent_by_guid(const res::asset_id& id, std::string_view stale_path)
 {
-	return std::string(R"("__parent":{"guid":")") + res::to_text(id) + R"(","path":"memory://t/)" + std::string(stale_path)
-		+ R"("})";
+	return std::string(R"("__parent":{"guid":")") + res::to_text(id) + R"(","path":"memory://t/)"
+		+ std::string(stale_path) + R"("})";
 }
 
 }
@@ -2249,11 +2249,14 @@ BOOST_AUTO_TEST_CASE(AParentWrittenByAGuidNoFileHolds_AndNoPath_FailsTheLoadAtTh
 	res::diagnostics_collector collector;
 	handle.collect_into(collector);
 	const auto items = collector.items();
-	const auto parent = std::ranges::find_if(items, [](const res::diagnostic& d) { return d.json_path == "/__parent"; });
+	const auto parent = std::ranges::find_if(items, [](const res::diagnostic& d) {
+		return d.json_path == "/__parent";
+	});
 	BOOST_REQUIRE((parent != items.end()));
 	BOOST_TEST(parent->kind == std::string(res::diagnostic_kind::missing_parent));
-	BOOST_TEST(parent->reason == std::format("desc '{}': '__parent' names the guid {}, which no file holds, and no path",
-		tag.view(), res::to_text(unknown)));
+	const std::string expected = std::format(
+		"desc '{}': '__parent' names the guid {}, which no file holds, and no path", tag.view(), res::to_text(unknown));
+	BOOST_TEST(parent->reason == expected);
 	rs->set_asset_index(nullptr);
 }
 

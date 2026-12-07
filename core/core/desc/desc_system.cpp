@@ -1001,8 +1001,8 @@ std::optional<res::tag> desc::desc_system::parent_of(const res::tag& owner, cons
 	}
 	const res::tag parent = resolve_reference(*read);
 	if (!parent.is_valid()) {
-		fail(res::diagnostic_kind::missing_parent, std::format("'__parent' names the guid {}, which no file holds, and no path",
-			res::to_text(read->guid)));
+		fail(res::diagnostic_kind::missing_parent,
+			std::format("'__parent' names the guid {}, which no file holds, and no path", res::to_text(read->guid)));
 	}
 	if (parent == owner || m_res_system.resolve_alias(parent) == owner) {
 		fail(res::diagnostic_kind::cycle, std::format("'__parent' cycle through '{}'", parent.view()));
