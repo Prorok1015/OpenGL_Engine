@@ -247,10 +247,11 @@ struct vcs_fixture
 		return finish(started.job);
 	}
 
-	// The real git, found the way the service finds it.
+	// The real git, found the way the service finds it; once per process, as no test changes PATH (#1742).
 	fs::path real_git()
 	{
-		const auto found = edt::find_on_path(environment, edt::k_native_env == edt::env_flavor::windows ? "git.exe" : "git");
+		static const auto found = edt::find_on_path(environment,
+			edt::k_native_env == edt::env_flavor::windows ? "git.exe" : "git");
 		BOOST_REQUIRE_MESSAGE(found.has_value(), "these tests need git on PATH");
 		return *found;
 	}
