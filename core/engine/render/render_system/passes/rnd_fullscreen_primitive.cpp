@@ -144,6 +144,10 @@ namespace
 			const rnd::pass_desc desc = read(pass);
 			if (!desc.shader || !desc.shader->vertex || !desc.shader->fragment) {
 				problems.push_back("a fullscreen pass names its own vertex and fragment shader");
+			} else {
+				rnd::check_shader_files(m_resources, rnd::shader_config::shader_program_data::build()
+					.set_vertex_shader(rnd::resolve_pass_tag(m_resources, *desc.shader->vertex))
+					.set_fragment_shader(rnd::resolve_pass_tag(m_resources, *desc.shader->fragment)), "its program", problems);
 			}
 			if (desc.inputs && desc.inputs->size() > 8) {
 				problems.push_back("a fullscreen pass samples at most 8 inputs");

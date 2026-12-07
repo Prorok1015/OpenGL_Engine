@@ -12,6 +12,7 @@
 #include <snk/driver_validation/rnd_validation_driver.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/engine_assert.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -22,6 +23,7 @@
 #include <system_error>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
@@ -353,7 +355,8 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	// The frame is the default pipeline's (EPIC-85, #1620); it and its passes are engine files, read once here.
 	const auto pipeline = res_sys.require_sync<rnd::pipeline_desc>(res_sys.engine_file("pipelines/default.pipeline.desc"));
 	(void)pipeline.get_sync();
-	render_system.set_pipeline(rnd::compile_pipeline(res_sys, desc_sys, pipeline));
+	const std::vector<std::string> pipeline_problems = render_system.set_pipeline(rnd::compile_pipeline(res_sys, desc_sys, pipeline));
+	ASSERT_MSG(pipeline_problems.empty(), "the default render pipeline has problems (see the log): the frame draws no pipeline pass");
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);

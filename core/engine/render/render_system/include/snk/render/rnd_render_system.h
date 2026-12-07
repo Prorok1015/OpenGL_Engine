@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <memory>
 #include <vector>
 
@@ -66,11 +67,13 @@ namespace rnd
 		SNK_API void add_render_pass(std::shared_ptr<render_pass_interface> pass);
 		SNK_API void remove_render_pass(std::shared_ptr<render_pass_interface> pass);
 
-		// The pass types a pipeline's passes name (#1620); its type is base-only (include_base/), not a module API.
+		// The pass types a pipeline's passes name (#1620); its type is base-only (include_base/), not a module API. A
+		// pass_type_registration it hands out must not outlive this render system.
 		SNK_API pipeline_pass_registry& pass_registry();
-		// The frame the pipeline describes replaces the one drawn now; between frames. A pipeline with problems, or a pass
-		// whose type is missing or refuses it, is logged and draws nothing (EPIC-85 section 8): there is no other frame.
-		SNK_API void set_pipeline(const compiled_pipeline& pipeline);
+		// The frame the pipeline describes replaces the one drawn now; between frames. Returns its problems, each also logged:
+		// with any, no pipeline pass runs (there is no other frame), while the frame's upload and the passes added with
+		// add_render_pass still do.
+		SNK_API std::vector<std::string> set_pipeline(const compiled_pipeline& pipeline);
 
 		SNK_API rnd::driver::driver_interface* get_driver() const;
 

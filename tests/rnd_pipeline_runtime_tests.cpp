@@ -125,6 +125,8 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_CompilesAndEveryPassIsTakenByItsType)
 			BOOST_TEST(type->create(params) != nullptr);
 		}
 	}
+	// What the engine's types check of each pass (its shader files there) holds for the whole pipeline too.
+	BOOST_TEST(render().set_pipeline(pipeline).empty());
 }
 
 BOOST_AUTO_TEST_CASE(ADrawPassOfAnUnknownShaderMode_IsAProblemOfItsType)
@@ -155,6 +157,62 @@ BOOST_AUTO_TEST_CASE(AFullscreenPassWithoutItsShaders_IsAProblemOfItsType)
 	std::vector<std::string> problems;
 	fullscreen->validate(params, problems);
 	BOOST_TEST(problems.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFullscreenPassWhoseShaderFileIsMissing_IsAProblemOfItsType)
+{
+	const rnd::pipeline_pass_type* fullscreen = render().pass_registry().find("fullscreen");
+	BOOST_REQUIRE(fullscreen);
+	rnd::pass_desc pass;
+	pass.primitive = "fullscreen";
+	pass.shader = rnd::pass_shader_desc{};
+	pass.shader->vertex = res::tag{ "res://shaders/no_such.vert" };
+	pass.shader->fragment = resources().engine_file("shaders/composition.frag");
+	boost::json::object params;
+	pass.serialize(params);
+	std::vector<std::string> problems;
+	fullscreen->validate(params, problems);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].find("res://shaders/no_such.vert") != std::string::npos);
+}
+
+// A pipeline that did not compile is not made runnable: set_pipeline forwards its compile problems, adds none of its own,
+// and leaves no pipeline set.
+BOOST_AUTO_TEST_CASE(SetPipeline_ForwardsTheCompileProblems)
+{
+	rnd::compiled_pipeline pipeline;
+	pipeline.source = res::tag{ "memory://t/broken.pipeline.desc" };
+	rnd::pipeline_problem problem;
+	problem.code = "pipeline.broken";
+	problem.json_pointer = "/passes/0";
+	problem.message = "the link names no pass";
+	pipeline.problems.push_back(problem);
+	pipeline.passes.emplace_back().name = "unresolved";
+
+	const std::vector<std::string> problems = render().set_pipeline(pipeline);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].find("the link names no pass") != std::string::npos);
+	BOOST_TEST(problems[0].find("/passes/0") != std::string::npos);
+}
+
+// The runtime's own problems: a pass whose type is not registered, and a type that makes no pass for it.
+BOOST_AUTO_TEST_CASE(SetPipeline_ReportsAMissingTypeAndATypeThatMadeNoPass)
+{
+	rnd::pass_type_registration fake = render().pass_registry().add(std::make_shared<named_type>("makes_nothing"));
+	rnd::compiled_pipeline pipeline;
+	pipeline.source = res::tag{ "memory://t/runtime.pipeline.desc" };
+	rnd::compiled_pipeline_pass& unknown = pipeline.passes.emplace_back();
+	unknown.name = "unknown";
+	unknown.pass.primitive = "no_such_type";
+	rnd::compiled_pipeline_pass& empty = pipeline.passes.emplace_back();
+	empty.name = "empty";
+	empty.pass.primitive = "makes_nothing";
+
+	const std::vector<std::string> problems = render().set_pipeline(pipeline);
+	BOOST_REQUIRE_EQUAL(problems.size(), 2u);
+	BOOST_TEST(problems[0] == "pass 'unknown': no pass type 'no_such_type'");
+	BOOST_TEST(problems[1] == "pass 'empty': its type 'makes_nothing' made no pass");
+	fake.reset();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_render_system.h>
 
 #include <algorithm>
 #include <string>
@@ -335,6 +337,27 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	BOOST_TEST(frame.passes[2].draws[0].pipeline.shader.fragment_title == "sky{ ALPHA_TEST }.frag");
 	BOOST_REQUIRE(!frame.passes[3].draws.empty());
 	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+}
+
+// A pipeline with problems runs none of its passes (EPIC-85 section 7, #1620): the frame still begins and ends, with no
+// render pass at all, rather than falling back to another frame.
+BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("failed");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world);
+
+	rnd::compiled_pipeline broken;
+	broken.source = res::tag{ "memory://t/broken.pipeline.desc" };
+	rnd::pipeline_problem problem;
+	problem.code = "pipeline.broken";
+	problem.message = "broken on purpose";
+	broken.problems.push_back(problem);
+	BOOST_TEST(!fx.storage.require<rnd::render_system>().set_pipeline(broken).empty());
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_TEST(frame.passes.empty());
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the

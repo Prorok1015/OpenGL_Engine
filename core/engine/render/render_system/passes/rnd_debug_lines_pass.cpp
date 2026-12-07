@@ -8,6 +8,7 @@
 #include <snk/driver/rnd_vertex_array_interface.h>
 #include "rnd_pass_pipelines.h"
 #include <snk/common/eng_profiler.h>
+#include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 
@@ -25,6 +26,13 @@ namespace
 	};
 
 	// The code pass of the debug lines (EPIC-85 section 4): its geometry is the view's own list, not a draw queue.
+	rnd::shader_config::shader_program_data debug_line_program(const res::resource_system& resources)
+	{
+		return rnd::shader_config::shader_program_data::build()
+			.set_vertex_shader(resources.engine_file("shaders/debug_line.vert"))
+			.set_fragment_shader(resources.engine_file("shaders/debug_line.frag"));
+	}
+
 	class debug_lines_pass final : public rnd::pass_instance
 	{
 	public:
@@ -112,12 +120,15 @@ namespace
 			m_vao->set_index_buffer(m_index_buffer);
 
 			rnd::shader_config config;
-			config.cdata.program = rnd::shader_config::shader_program_data::build()
-				.set_vertex_shader(m_resources.engine_file("shaders/debug_line.vert"))
-				.set_fragment_shader(m_resources.engine_file("shaders/debug_line.frag"));
+			config.cdata.program = debug_line_program(m_resources);
 			const auto source = config.load(m_resources, drv.bindings());
 			if (source.ok()) {
 				m_shader = drv.create_shader(source.headers);
+			}
+			if (!m_shader) {
+				// Said once: the VAO is made, so this is not tried again and the lines stay undrawn.
+				egLOG_ERROR("render", "debug_lines: the debug line program ({}, {}) did not load or build: no debug lines are drawn",
+					config.cdata.program.get_vertex_shader().view(), config.cdata.program.get_fragment_shader().view());
 			}
 		}
 
@@ -148,6 +159,7 @@ namespace
 			if (desc.shader) {
 				problems.push_back("a debug_lines pass draws with its own shader and names none");
 			}
+			rnd::check_shader_files(m_resources, debug_line_program(m_resources), "its program", problems);
 		}
 
 		std::unique_ptr<rnd::pass_instance> create(const boost::json::object& pass) const override

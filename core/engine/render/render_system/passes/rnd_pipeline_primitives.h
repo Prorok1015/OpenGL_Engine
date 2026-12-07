@@ -6,6 +6,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace desc { class desc_system; }
 namespace res { class resource_system; }
@@ -18,8 +20,14 @@ namespace rnd
 	// material's queue variant, as the z-prepass did with its own shaders.
 	using shader_pass_fallbacks = std::map<std::string, shader_config::shader_program_data, std::less<>>;
 
+	// A problem for each stage of `program` whose file `resources` does not have, named after `what`: a shader that is
+	// missing is a problem of the pipeline, not a pass that silently draws nothing.
+	void check_shader_files(const res::resource_system& resources, const shader_config::shader_program_data& program,
+		std::string_view what, std::vector<std::string>& problems);
+
 	// `fallbacks` must outlive the type.
-	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const shader_pass_fallbacks& fallbacks);
+	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
+		const shader_pass_fallbacks& fallbacks);
 	// `resources` maps an engine:// shader to res:// where the engine root is not mounted.
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_debug_lines_pass_type(desc::desc_system& descs, res::resource_system& resources);
