@@ -52,6 +52,7 @@ namespace rnd
 			return;
 		}
 
+		std::vector<glyph_request> deferred;
 		while (!m_waiting.empty() && m_batches.size() < m_limits.max_batches_in_flight) {
 			const std::uint64_t font = m_waiting.front().key.font;
 			const std::uint64_t font_generation = m_waiting.front().font_generation;
@@ -75,8 +76,13 @@ namespace rnd
 				}
 				continue;
 			}
-			// The lookup already has another load of the font: the atlas drops these on its note_font.
-			if (source.font->generation() != font_generation) {
+			// A newer load of the font: the atlas drops these on its note_font. An older one: the lookup has not caught up
+			// with the request yet, so the requests wait for a later tick.
+			if (source.font->generation() > font_generation) {
+				continue;
+			}
+			if (source.font->generation() < font_generation) {
+				deferred.insert(deferred.end(), requests.begin(), requests.end());
 				continue;
 			}
 
@@ -102,6 +108,7 @@ namespace rnd
 			};
 			m_tasks(std::move(work), std::move(done));
 		}
+		m_waiting.insert(m_waiting.end(), deferred.begin(), deferred.end());
 	}
 
 	void glyph_atlas_feeder::cancel_font(std::uint64_t font, std::uint64_t generation)

@@ -146,11 +146,17 @@ namespace
 
 		void load(std::uint64_t font, std::uint64_t generation)
 		{
+			set_lookup(font, generation);
+			atlas.note_font(font, generation);
+		}
+
+		// What the lookup hands out, without telling the atlas.
+		void set_lookup(std::uint64_t font, std::uint64_t generation)
+		{
 			const res::tag tag{ "memory://t/noto.ttf" };
 			auto file = std::make_shared<const res::binary_resource>(tag, noto_sans());
 			fonts[font] = std::make_shared<const rnd::font_resource>(tag, std::move(file),
 				std::make_shared<const rnd::font_metrics_table>(), std::vector<res::tag>{}, 1.f, generation);
-			atlas.note_font(font, generation);
 		}
 
 		rnd::glyph_atlas_feeder::font_lookup lookup()
@@ -448,6 +454,49 @@ BOOST_AUTO_TEST_CASE(FontTheLookupDoesNotHave_ItsRequestsFail)
 	const std::vector<rnd::atlas_problem> problems = atlas.take_problems();
 	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
 	BOOST_TEST(problems.front().message.find("font is not loaded") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(LookupHasANewerLoad_TheRequestsAreDropped_NothingFails)
+{
+	const std::vector<std::uint32_t> glyphs{ fnt::glyph_index(noto_sans(), U'A'), fnt::glyph_index(noto_sans(), U'B') };
+	load(1, 1);
+	BOOST_REQUIRE_EQUAL(request_all(1, glyphs), glyphs.size());
+	set_lookup(1, 2);
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
+	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), sync_port());
+	feeder.tick();
+
+	BOOST_TEST(rasterizer->records.empty());
+	BOOST_TEST(feeder.waiting() == 0u);
+	BOOST_TEST(feeder.in_flight() == 0u);
+	BOOST_TEST(cells(1, glyphs) == 0u);
+	BOOST_TEST(atlas.take_problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(LookupHasAnOlderLoad_TheRequestsWait_AndGoOnceItCatchesUp)
+{
+	const std::vector<std::uint32_t> glyphs{ fnt::glyph_index(noto_sans(), U'A'), fnt::glyph_index(noto_sans(), U'B') };
+	set_lookup(1, 1);
+	atlas.note_font(1, 2);
+	BOOST_REQUIRE_EQUAL(request_all(1, glyphs), glyphs.size());
+	const auto rasterizer = std::make_shared<recording_rasterizer>();
+	rnd::glyph_atlas_feeder feeder(atlas, rasterizer, lookup(), sync_port());
+	feeder.tick();
+
+	BOOST_TEST(rasterizer->records.empty());
+	BOOST_TEST(feeder.waiting() == glyphs.size());
+	BOOST_TEST(feeder.in_flight() == 0u);
+	feeder.tick();
+	BOOST_TEST(feeder.waiting() == glyphs.size());
+
+	set_lookup(1, 2);
+	feeder.tick();
+	drain_uploads();
+	BOOST_REQUIRE_EQUAL(rasterizer->records.size(), 1u);
+	BOOST_TEST(rasterizer->records.front().rasters == glyphs.size());
+	BOOST_TEST(feeder.waiting() == 0u);
+	BOOST_TEST(ready(1, glyphs) == glyphs.size());
+	BOOST_TEST(atlas.take_problems().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
