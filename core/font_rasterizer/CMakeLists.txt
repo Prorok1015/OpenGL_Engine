@@ -23,7 +23,7 @@ if(SNK_ENGINE_SHARED)
 else()
 	set(_fnt_type STATIC)
 endif()
-add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp fnt_font_metrics.cpp fnt_font_adapter.cpp fnt_font_adapter.h)
+add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp fnt_font_metrics.cpp fnt_font_adapter.cpp fnt_font_adapter.h fnt_gpos_screen.cpp fnt_gpos_screen.h)
 add_library(snk::font_rasterizer_freetype ALIAS snk_font_rasterizer_freetype)
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_rasterizer_freetype)
 # Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake), SNK_API imports (#1652: the font adapter

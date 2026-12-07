@@ -1,4 +1,5 @@
 #include <snk/font_rasterizer/fnt_font_metrics.h>
+#include "fnt_gpos_screen.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -69,13 +70,18 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 	if (bytes.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<FT_Long>::max())) {
 		return std::nullopt;
 	}
+	const auto screening = fnt::screen_gpos(bytes, face_index);
+	if (!screening) {
+		return std::nullopt;
+	}
+	const std::span<const std::byte> readable = screening->patched ? std::span<const std::byte>(*screening->patched) : bytes;
 	library_guard library;
 	if (FT_Init_FreeType(&library.library) != 0) {
 		return std::nullopt;
 	}
 	face_guard face;
 	if (face_index > static_cast<std::uint32_t>(std::numeric_limits<FT_Long>::max())
-		|| FT_New_Memory_Face(library.library, reinterpret_cast<const FT_Byte*>(bytes.data()), static_cast<FT_Long>(bytes.size()),
+		|| FT_New_Memory_Face(library.library, reinterpret_cast<const FT_Byte*>(readable.data()), static_cast<FT_Long>(readable.size()),
 			static_cast<FT_Long>(face_index), &face.face) != 0) {
 		return std::nullopt;
 	}
@@ -85,6 +91,7 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 	}
 
 	rnd::font_metrics_table table;
+	table.kerning_left_out = screening->hidden;
 	table.units_per_em = ft->units_per_EM;
 	table.ascent = clamped<std::int16_t, long>(ft->ascender);
 	table.descent = clamped<std::int16_t, long>(ft->descender);

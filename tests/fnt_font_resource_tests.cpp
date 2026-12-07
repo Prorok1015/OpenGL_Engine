@@ -1,4 +1,5 @@
 #include <snk/font_rasterizer/fnt_font_support.h>
+#include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/text/rnd_font_chain.h>
@@ -51,6 +52,7 @@ namespace
 			descs = std::make_unique<desc::desc_system>(*rs);
 			descs->register_document<rnd::font_desc>("font_desc");
 			descs->register_document<not_a_font_desc>("not_a_font_desc");
+			rs->registrate_adapter<core::desc::desc_adapter_t>(core::desc::desc_adapter_t::INFO, std::ref(*rs), std::ref(*descs));
 			fnt::register_font_support(*rs, *descs);
 			regular = read_font("NotoSans-Regular.ttf");
 			bold = read_font("NotoSans-Bold.ttf");
@@ -60,6 +62,7 @@ namespace
 		~font_env()
 		{
 			fnt::unregister_font_support(*rs);
+			rs->unregistrate_adapter(core::desc::desc_adapter_t::INFO);
 			descs->unregister_desc("not_a_font_desc");
 			descs->unregister_desc("font_desc");
 			descs.reset();

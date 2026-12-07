@@ -2,6 +2,7 @@
 #include <snk/font_rasterizer/fnt_font_metrics.h>
 #include <snk/font_rasterizer/fnt_font_support.h>
 #include <snk/desc/desc_base.hpp>
+#include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_system.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/render/text/rnd_font_desc.h>
@@ -134,6 +135,9 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 	if (!metrics) {
 		fail(::res::diagnostic_kind::load, "/source", std::format("'{}' is not a scalable font FreeType can open, or has no face {} or no Unicode charmap",
 			font->source.view(), font->face_index));
+	}
+	if (metrics->kerning_left_out) {
+		egLOG_WARN("font", "'{}': the GPOS table of '{}' is damaged or too large to read safely, kerning is left out", tag.view(), font->source.view());
 	}
 	return std::make_shared<rnd::font_resource>(tag, file, std::make_shared<const rnd::font_metrics_table>(std::move(*metrics)),
 		font->fallback, font->line_height, ++g_generation);

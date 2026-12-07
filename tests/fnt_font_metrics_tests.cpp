@@ -4,10 +4,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <future>
 #include <memory>
 #include <optional>
-#include <thread>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -152,44 +150,44 @@ namespace
 		return { 0, 0 };
 	}
 
-	// Small on purpose: kerning is asked for every pair of the charset, and each answer from a damaged GPOS or kern table may cost far more than
-	// from a sound one; the test is about reading outside the font, not about that cost.
-	const std::vector<rnd::codepoint_range>& small_charset()
+	// What a damaged file may give: nothing, or a table whose indices stay inside the font. Under ASan the call itself is the test; a call
+	// that does not return fails the run by its time limit, so a case that takes long is named in the log.
+	rnd::font_metrics_table expect_safe(const std::vector<std::byte>& bytes, const std::string& what)
 	{
-		static const std::vector<rnd::codepoint_range> ranges{ { 0x41, 0x5A }, { 0x61, 0x7A } };
-		return ranges;
-	}
-
-	// How many damaged files did not answer in time; the loop of the test stops after a few so the leaked threads stay few.
-	int g_unanswered = 0;
-
-	// What a damaged file may give: nothing, or a table whose indices stay inside the font, and soon. A file that is not answered in
-	// 15 s fails the test with its name (the thread is left to the end of the process) instead of the whole test run timing out.
-	void expect_safe(const std::vector<std::byte>& bytes, const std::string& what)
-	{
-		using table_result = std::optional<rnd::font_metrics_table>;
 		const auto start = std::chrono::steady_clock::now();
-		const auto file = std::make_shared<const std::vector<std::byte>>(bytes);
-		const auto answer = std::make_shared<std::promise<table_result>>();
-		std::future<table_result> pending = answer->get_future();
-		std::thread([file, answer] { answer->set_value(fnt::build_font_metrics(*file, 0, small_charset())); }).detach();
-		if (pending.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
-			++g_unanswered;
-			BOOST_ERROR("a damaged file (" << what << ") was not answered in 15 s");
-			return;
-		}
+		auto table = fnt::build_font_metrics(bytes, 0, default_charset());
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		if (milliseconds > 100.0) {
+		if (milliseconds > 1000.0) {
 			BOOST_TEST_MESSAGE("a damaged file (" << what << ") took " << milliseconds << " ms");
 		}
-		const table_result table = pending.get();
-		if (!table) return;
+		if (!table) return {};
 		for (const rnd::kerning_pair& pair : table->kerning) {
 			BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
 		}
 		for (const rnd::cmap_entry& entry : table->cmap) {
 			BOOST_REQUIRE_MESSAGE(entry.glyph < table->glyphs.size(), what);
 		}
+		return std::move(*table);
+	}
+
+	std::uint32_t u16_at(const std::vector<std::byte>& bytes, std::size_t at)
+	{
+		return (std::to_integer<std::uint32_t>(bytes[at]) << 8) | std::to_integer<std::uint32_t>(bytes[at + 1]);
+	}
+
+	// Where the FeatureTable of the first `kern` feature of the GPOS of the font starts.
+	std::size_t first_kern_feature_table(const std::vector<std::byte>& font)
+	{
+		const std::size_t gpos = table_of(font, "GPOS").first;
+		const std::size_t feature_list = gpos + u16_at(font, gpos + 6);
+		const std::uint32_t count = u16_at(font, feature_list);
+		for (std::uint32_t i = 0; i < count; ++i) {
+			const std::size_t record = feature_list + 2 + 6 * i;
+			if (font[record] == std::byte{ 'k' } && font[record + 1] == std::byte{ 'e' } && font[record + 2] == std::byte{ 'r' } && font[record + 3] == std::byte{ 'n' }) {
+				return feature_list + u16_at(font, record + 4);
+			}
+		}
+		return 0;
 	}
 }
 
@@ -202,7 +200,6 @@ BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFo
 	expect_safe(half, "a file cut in half");
 
 	for (const char* const tag : { "GPOS", "kern", "cmap", "hmtx", "loca", "head", "hhea", "maxp" }) {
-		if (g_unanswered >= 2) break;
 		const auto [offset, length] = table_of(whole, tag);
 		if (length == 0) {
 			BOOST_REQUIRE_MESSAGE(std::string_view(tag) == "kern", tag);
@@ -222,6 +219,52 @@ BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFo
 		expect_safe(middle, std::string(tag) + " patterned after its header");
 	}
 	BOOST_TEST(table_of(whole, "GPOS").second > 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AGposTableThatIsDamaged_LeavesKerningOut_AndTheRestOfTheFontIsRead)
+{
+	const std::vector<std::byte> whole = read_font("NotoSans-Regular.ttf");
+	const auto [offset, length] = table_of(whole, "GPOS");
+	BOOST_REQUIRE(length > 100u);
+
+	// The LookupList offset points past the table: FreeType would follow it unchecked.
+	std::vector<std::byte> damaged = whole;
+	damaged[offset + 8] = std::byte{ 0xFF };
+	damaged[offset + 9] = std::byte{ 0xFF };
+	const rnd::font_metrics_table table = expect_safe(damaged, "GPOS with a LookupList offset past its end");
+	BOOST_TEST(table.kerning_left_out);
+	BOOST_TEST(table.kerning.empty());
+	BOOST_TEST(table.glyphs.size() == 3884u);
+	BOOST_TEST(table.glyph_of(U'A') != 0u);
+
+	const auto sound = fnt::build_font_metrics(whole, 0, default_charset());
+	BOOST_REQUIRE(sound);
+	BOOST_TEST(!sound->kerning_left_out);
+	BOOST_TEST(!sound->kerning.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AKernFeatureThatNamesMoreLookupsThanAnyRealFontHas_LeavesKerningOut)
+{
+	std::vector<std::byte> font = read_font("NotoSans-Regular.ttf");
+	const std::size_t feature = first_kern_feature_table(font);
+	BOOST_REQUIRE(feature != 0u);
+	BOOST_REQUIRE(u16_at(font, feature + 2) < 8u);
+	font[feature + 2] = std::byte{ 0 };
+	font[feature + 3] = std::byte{ 40 };
+
+	const rnd::font_metrics_table table = expect_safe(font, "40 lookups of the kern feature");
+	BOOST_TEST(table.kerning_left_out);
+	BOOST_TEST(table.kerning.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AGposTableAtTheEndOfTheFileThatIsCutShort_IsHiddenNotRead)
+{
+	std::vector<std::byte> font = read_font("NotoSans-Regular.ttf");
+	const auto [offset, length] = table_of(font, "GPOS");
+	BOOST_REQUIRE(offset + length <= font.size());
+	font.resize(offset + length / 2);
+	const rnd::font_metrics_table table = expect_safe(font, "the file ends inside the GPOS table");
+	BOOST_TEST(table.kerning.empty());
 }
 
 BOOST_AUTO_TEST_CASE(ACharsetOfMoreThanTheLimit_IsRefusedNotCut)

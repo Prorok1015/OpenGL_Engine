@@ -47,6 +47,8 @@ namespace rnd
 		std::vector<cmap_entry> cmap;
 		// Non-zero pairs of the charset codepoints only, sorted by (left, right).
 		std::vector<kerning_pair> kerning;
+		// The font has a GPOS table that is damaged or too large to read safely: kerning of this font is left out (empty or from its `kern` table).
+		bool kerning_left_out = false;
 
 		// 0 (.notdef) for a codepoint the font has no glyph for.
 		std::uint32_t glyph_of(char32_t codepoint) const noexcept
