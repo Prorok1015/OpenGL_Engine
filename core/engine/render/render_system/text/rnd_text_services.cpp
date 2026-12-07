@@ -212,11 +212,17 @@ void rnd::text_services::forget_font(const res::tag& tag)
 	// The atlas keeps the cells of the old load, which the deferred layouts draw with, until the new load is noted
 	// (note_glyph_font) or fails (forget_failed_font).
 	std::lock_guard lock(m_cache_mutex);
-	for (auto it = m_cache.begin(); it != m_cache.end();) {
-		const bool uses = std::ranges::any_of(it->first.fonts,
-			[&tag](const auto& font) { return font->get_tag() == tag; });
-		if (!uses) {
-			++it;
+	// Oldest first, so that the deferred layouts keep the order the cache had them in.
+	std::vector<const cache_key*> using_font;
+	for (auto age = m_ages.rbegin(); age != m_ages.rend(); ++age) {
+		if (std::ranges::any_of((*age)->fonts, [&tag](const auto& font) { return font->get_tag() == tag; })) {
+			using_font.push_back(*age);
+		}
+	}
+	for (const cache_key* used : using_font) {
+		const auto it = m_cache.find(*used);
+		ASSERT_MSG(it != m_cache.end(), "text_services: a layout of the age list is not in the cache");
+		if (it == m_cache.end()) {
 			continue;
 		}
 		auto stale = std::make_shared<text_layout>(*it->second.layout);
@@ -230,7 +236,7 @@ void rnd::text_services::forget_font(const res::tag& tag)
 			added->second.age = m_deferred_ages.begin();
 		}
 		m_ages.erase(it->second.age);
-		it = m_cache.erase(it);
+		m_cache.erase(it);
 	}
 }
 
@@ -248,9 +254,10 @@ void rnd::text_services::report_chain_problems(const res::tag& head, std::uint64
 	}
 }
 
-std::shared_ptr<const rnd::text_layout> rnd::text_services::find_cached(const key_view& key)
+std::shared_ptr<const rnd::text_layout> rnd::text_services::find_cached(const res::tag& head, const key_view& key)
 {
 	std::lock_guard lock(m_cache_mutex);
+	drop_deferred_locked(head, key.text, key.style);
 	const auto it = m_cache.find(key);
 	if (it == m_cache.end()) {
 		return nullptr;
@@ -336,9 +343,8 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::find_deferred(const 
 	return it->second.layout;
 }
 
-void rnd::text_services::drop_deferred(const res::tag& head, std::string_view text, const layout_style& style)
+void rnd::text_services::drop_deferred_locked(const res::tag& head, std::string_view text, const layout_style& style)
 {
-	std::lock_guard lock(m_cache_mutex);
 	if (m_deferred.empty()) {
 		return;
 	}
@@ -407,10 +413,9 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::ta
 	if (!chain.problems.empty()) {
 		report_chain_problems(font, chain.fonts.empty() ? 0 : chain.fonts.front()->generation(), chain.problems);
 	}
-	drop_deferred(font, request.text, style);
-
+	// The request is laid out again from here on: a layout kept for it goes (find_cached).
 	const key_view key{ request.text, chain.fonts, style };
-	if (auto cached = find_cached(key)) {
+	if (auto cached = find_cached(font, key)) {
 		return cached;
 	}
 

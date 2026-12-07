@@ -236,22 +236,27 @@ BOOST_AUTO_TEST_CASE(TheFirstLoadOfAFont_IsNotReady_NoLayoutIsKeptForIt)
 	BOOST_TEST(!layout_now(font, "AB")->stale);
 }
 
-BOOST_AUTO_TEST_CASE(AChangedFontThatFailsToLoad_DropsTheKeptLayout)
+BOOST_AUTO_TEST_CASE(TheNewLoad_LaidOutWithOnce_DropsEveryLayoutKeptForTheOldOne_AndFreesIt)
 {
 	const res::tag font = put("a.tfont", k_ab);
 	rnd::text_services& text = make();
-	(void)ready_layout(font, request("AB"));
+	std::weak_ptr<const rnd::font_resource> old_font;
+	{
+		const auto a = ready_layout(font, request("A"));
+		(void)ready_layout(font, request("B"));
+		old_font = a->fonts.front();
+	}
 
-	ram->erase(font);
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
 	rs->signal_changed(font);
 	pump();
-	BOOST_TEST(layout_now(font, "AB")->stale);
+	BOOST_TEST(text.deferred_layouts() == 2u);
+	BOOST_TEST(layout_now(font, "A")->stale);
 	pump();
-	const auto failed = layout_now(font, "AB");
-	BOOST_TEST(!failed->stale);
-	BOOST_TEST(failed->run.quads.empty());
+	// Only "A" is asked for again; the layout kept for "B" goes with it.
+	BOOST_TEST(!layout_now(font, "A")->stale);
 	BOOST_TEST(text.deferred_layouts() == 0u);
-	BOOST_TEST(rnd::measure_text(text, font, request("AB")).font_missing);
+	BOOST_TEST(old_font.expired());
 }
 
 BOOST_AUTO_TEST_CASE(KeptLayouts_CountInTheCacheLimit_AndGoFirst_TheOldestOfThem)
@@ -790,6 +795,35 @@ BOOST_AUTO_TEST_CASE(WhileAChangedFontLoads_TheKeptLayoutDrawsWithTheOldCells_Th
 	text.flush_glyph_uploads();
 	BOOST_TEST(ready_glyphs(*after) == 2u);
 	BOOST_TEST(text.problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AChangedFontThatFailsToLoad_DropsItsCellsAndEveryLayoutKeptForIt)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	for (std::string_view each : { "AB", "BA" }) {
+		const auto laid_out = ready_layout(font, request(each));
+		text.request_glyphs(*laid_out);
+	}
+	text.tick();
+	text.flush_glyph_uploads();
+
+	ram->erase(font);
+	rs->signal_changed(font);
+	pump();
+	const auto during = layout_now(font, "AB");
+	BOOST_REQUIRE(during->stale);
+	BOOST_TEST(ready_glyphs(*during) == 2u);
+	BOOST_TEST(text.deferred_layouts() == 2u);
+	pump();
+	// Only "AB" is asked for again; the failed load drops the layout kept for "BA" as well.
+	const auto failed = layout_now(font, "AB");
+	BOOST_TEST(!failed->stale);
+	BOOST_TEST(failed->run.quads.empty());
+	BOOST_TEST(text.deferred_layouts() == 0u);
+	BOOST_TEST(ready_glyphs(*during) == 0u);
+	BOOST_TEST(rnd::measure_text(text, font, request("AB")).font_missing);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

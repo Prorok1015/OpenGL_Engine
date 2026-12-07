@@ -61,7 +61,8 @@ namespace rnd
 		glyph_run run;
 		// The resolved chain: glyph_quad::font_index indexes it. The fonts stay loaded while the layout is held.
 		std::vector<std::shared_ptr<const font_resource>> fonts;
-		// The layout from before a font of the chain changed, given while the new load is not in (#1713); ask again.
+		// A layout from before a font of the chain changed, given while the chain loads again: the changed font, or a
+		// fallback it names now (#1713). Ask again.
 		bool stale = false;
 	};
 
@@ -102,15 +103,16 @@ namespace rnd
 		text_services& operator=(const text_services&) = delete;
 
 		// Main thread: it asks the resource system for the fonts of the chain. A ready layout is shared and cached; one
-		// with status not_ready is not cached, ask again when the fonts are in. While a changed font of the chain
-		// loads, the layout from before the change comes back, marked stale. A size, box or line spacing the layout
+		// with status not_ready is not cached, ask again when the fonts are in. When a font of the chain changed, the
+		// layout from before the change comes back, marked stale, while the chain loads again. A size, box or line spacing the layout
 		// would read the same way (not finite, not > 0) is laid out and cached as one. `scratch` holds the temporary
 		// buffers (the frame allocator in a frame).
 		std::shared_ptr<const text_layout> layout(const res::tag& font, const text_request& request,
 			std::pmr::memory_resource* scratch);
 
 		std::size_t cached_layouts() const;
-		// Layouts kept from before a font change until their request is laid out again; within the cache's limit.
+		// Layouts kept from before a font change until their request is laid out again or the font's new load is laid
+		// out with. One no text asks for again stays, with its fonts, until the cache's limit evicts it.
 		std::size_t deferred_layouts() const;
 		res::tag default_font() const;
 		// The thread that built the services: layout() and the glyph calls run there only.
@@ -225,13 +227,14 @@ namespace rnd
 		void forget_font(const res::tag& tag);
 		void report_chain_problems(const res::tag& head, std::uint64_t generation,
 			const std::vector<std::string>& problems);
-		std::shared_ptr<const text_layout> find_cached(const key_view& key);
+		// Also drops the layout kept for the request, under the same lock.
+		std::shared_ptr<const text_layout> find_cached(const res::tag& head, const key_view& key);
 		void put_cached(const res::tag& head, const key_view& key, std::shared_ptr<const text_layout> layout);
 		// Under m_cache_mutex.
 		void trim_cache();
 		std::shared_ptr<const text_layout> find_deferred(const res::tag& head, std::string_view text,
 			const layout_style& style);
-		void drop_deferred(const res::tag& head, std::string_view text, const layout_style& style);
+		void drop_deferred_locked(const res::tag& head, std::string_view text, const layout_style& style);
 		// The deferred layouts laid out with a load of `tag` older than `generation`.
 		void drop_deferred_using(const res::tag& tag, std::uint64_t generation);
 		// A font that loaded before and failed after a change: its cells and the layouts kept for it go.

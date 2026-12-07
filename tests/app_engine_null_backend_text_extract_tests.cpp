@@ -230,8 +230,15 @@ BOOST_AUTO_TEST_CASE(WhileAChangedFontLoads_TheTextKeepsItsRunAndGlyphs)
 		BOOST_TEST(frame[0].glyphs[0].size() == 2u);
 	}
 	BOOST_TEST(layout_of("AB")->stale);
+	// release() fails the held load; the next change of the file loads it, and the text gets its glyphs again.
 	memory_files->release(font);
 	BOOST_REQUIRE_NO_THROW(BOOST_TEST(run_frames(2) == 2));
+	storage.require<res::resource_system>().signal_changed(font);
+	const std::vector<seen_world> after = settled();
+	BOOST_REQUIRE(after.size() == 1u);
+	BOOST_REQUIRE(after[0].glyphs.size() == 1u);
+	BOOST_TEST(after[0].glyphs[0].size() == 2u);
+	BOOST_TEST(!layout_of("AB")->stale);
 }
 
 BOOST_AUTO_TEST_CASE(TheSameText_IsLaidOutOnce_FrameAfterFrame)
