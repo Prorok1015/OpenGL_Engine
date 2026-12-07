@@ -106,9 +106,48 @@ BOOST_AUTO_TEST_CASE(TheProblemsRow_NamesTheMissingOnes_AndIsLeftOutForACutChain
 	const auto cut_rows = edt::font_problem_publisher::to_problems(head, cut, [&](const res::tag& tag) {
 		return tag == head ? cut.font : nullptr;
 	});
+	BOOST_TEST(!cut_rows.empty());
 	for (const auto& row : cut_rows) {
 		BOOST_TEST(row.code != "charset_without_glyphs");
 	}
+}
+
+BOOST_AUTO_TEST_CASE(ACycleInTheChain_IsCut_AndTheGlyphsOfTheFontsMetAreStillCounted)
+{
+	const res::tag a = tag_of("ring_a");
+	const res::tag b = tag_of("ring_b");
+	const auto first = make_font(a, { U'a' }, { { U'a', U'b' } }, { b });
+	const auto second = make_font(b, { U'b' }, { { U'a', U'a' } }, { a });
+	const auto report = edt::font_charset_report_of(a, lookup_of({ { std::string(a.view()), first }, { std::string(b.view()), second } }));
+	BOOST_TEST(report.chain_cut);
+	BOOST_TEST(report.chain.size() == 2u);
+	BOOST_TEST(report.missing_count == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AChainLongerThanTheLimit_IsCut_AndAGlyphOnlyPastTheCutStaysMissing)
+{
+	std::map<std::string, std::shared_ptr<const rnd::font_resource>> fonts;
+	const std::size_t count = rnd::k_max_font_chain + 2;
+	for (std::size_t i = 0; i < count; ++i) {
+		const res::tag tag = tag_of("link" + std::to_string(i));
+		std::vector<res::tag> next;
+		if (i + 1 < count) next.push_back(tag_of("link" + std::to_string(i + 1)));
+		fonts[std::string(tag.view())] = make_font(tag, i == count - 1 ? std::vector<char32_t>{ U'z' } : std::vector<char32_t>{},
+			i == 0 ? std::vector<rnd::codepoint_range>{ { U'z', U'z' } } : std::vector<rnd::codepoint_range>{}, std::move(next));
+	}
+	const auto report = edt::font_charset_report_of(tag_of("link0"), lookup_of(std::move(fonts)));
+	BOOST_TEST(report.chain_cut);
+	BOOST_TEST(report.chain.size() == rnd::k_max_font_chain);
+	BOOST_TEST(report.missing_count == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ARangeEndingAtTheLastCodepoint_IsWalkedOnce_NotForever)
+{
+	const res::tag tag = tag_of("top");
+	const auto font = make_font(tag, { char32_t{ 0x10FFFF } }, { { char32_t{ 0x10FFFE }, char32_t{ 0x10FFFF } } });
+	const auto report = edt::font_charset_report_of(tag, lookup_of({ { std::string(tag.view()), font } }));
+	BOOST_TEST(report.requested == 2u);
+	BOOST_TEST(report.missing_count == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -129,6 +168,17 @@ BOOST_AUTO_TEST_CASE(AFontNotLoaded_SaysNothing_ThenReportsOnceItIs)
 	BOOST_TEST(model.loaded());
 	BOOST_TEST(model.summary() == "1 of 2 codepoints have no glyph in the font or its fallbacks: U+0062");
 	BOOST_TEST(!model.update(lookup));
+}
+
+BOOST_AUTO_TEST_CASE(ACutChain_SaysAFontPastTheCutMayHaveTheMissingOnes)
+{
+	const res::tag head = tag_of("cut");
+	const res::tag later = tag_of("later");
+	edt::font_window_model model(head);
+	const auto font = make_font(head, { U'a' }, { { U'a', U'b' } }, { later });
+	BOOST_TEST(model.update(lookup_of({ { std::string(head.view()), font } })));
+	BOOST_TEST(model.report().chain_cut);
+	BOOST_TEST(model.summary().find("the chain is cut") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(AReloadedFont_IsReportedAgain)

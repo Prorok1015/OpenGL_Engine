@@ -4,6 +4,7 @@
 #include <snk/render/text/rnd_font_resource.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <map>
+#include <set>
 #include <string>
 
 namespace res { class resource_system; }
@@ -32,5 +33,7 @@ namespace edt
 		res::resource_system* m_resources = nullptr;
 		// The fonts the chain walk asked for: held while the window is open, so a fallback does not unload between frames.
 		std::map<std::string, font_handle> m_handles;
+		// The tags the last walk asked for: a handle of a font that left the chain is let go.
+		std::set<std::string> m_asked;
 	};
 }

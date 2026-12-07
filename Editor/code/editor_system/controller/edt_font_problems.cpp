@@ -63,7 +63,7 @@ std::vector<edt::problem> edt::font_problem_publisher::to_problems(const res::ta
 		}
 		// A cut chain may miss a glyph a font past the cut has: the row would blame the charset for it.
 		if (chain.problems.empty()) {
-			const font_charset_report report = font_charset_report_of(tag, lookup);
+			const font_charset_report report = font_charset_report_of(chain);
 			if (report.missing_count > 0) {
 				out.push_back(row(problem_severity::warning, tag, std::format("/charset: {} of {} codepoints have no glyph in the font or its fallbacks: {}",
 					report.missing_count, report.requested, codepoint_ranges_text(report.missing)), "charset_without_glyphs"));

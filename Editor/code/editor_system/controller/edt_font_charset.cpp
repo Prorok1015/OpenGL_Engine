@@ -4,8 +4,12 @@
 
 edt::font_charset_report edt::font_charset_report_of(const res::tag& head, const rnd::font_lookup& lookup)
 {
+	return font_charset_report_of(rnd::walk_font_chain(head, lookup));
+}
+
+edt::font_charset_report edt::font_charset_report_of(const rnd::font_chain& chain)
+{
 	font_charset_report report;
-	const rnd::font_chain chain = rnd::walk_font_chain(head, lookup);
 	report.chain_problems = chain.problems;
 	report.chain_cut = !chain.problems.empty();
 	for (const auto& font : chain.fonts) {

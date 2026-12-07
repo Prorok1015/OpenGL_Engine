@@ -24,7 +24,9 @@ namespace edt
 		std::vector<std::string> chain_problems;
 	};
 
-	// The charset of `head` against its chain walked through `lookup`; empty (nothing requested) when `head` is not loaded.
+	// The charset of the chain's head against the glyphs of the whole chain; empty (nothing requested) for a chain with no font.
+	font_charset_report font_charset_report_of(const rnd::font_chain& chain);
+	// The same for `head` with its chain walked through `lookup`.
 	font_charset_report font_charset_report_of(const res::tag& head, const rnd::font_lookup& lookup);
 
 	// "U+0410-042F, U+0451", at most `max_runs` runs, then ", ... N more".

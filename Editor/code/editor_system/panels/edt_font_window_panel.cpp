@@ -17,6 +17,7 @@ std::shared_ptr<const rnd::font_resource> edt::font_window_panel::lookup(const r
 {
 	if (!m_resources) return nullptr;
 	const std::string key(tag.view());
+	m_asked.insert(key);
 	auto it = m_handles.find(key);
 	if (it == m_handles.end()) {
 		it = m_handles.emplace(key, m_resources->require<rnd::font_resource>(tag)).first;
@@ -28,7 +29,9 @@ void edt::font_window_panel::draw_after_fields()
 {
 	ImGui::Spacing();
 	ImGui::SeparatorText("Charset");
+	m_asked.clear();
 	m_model.update([this](const res::tag& tag) { return lookup(tag); });
+	std::erase_if(m_handles, [this](const auto& item) { return !m_asked.contains(item.first); });
 	if (!m_model.loaded()) {
 		ImGui::TextDisabled("%s", m_resources ? "The font is not loaded (yet): see Problems." : "No resource system.");
 		return;
@@ -36,14 +39,18 @@ void edt::font_window_panel::draw_after_fields()
 	const font_charset_report& report = m_model.report();
 	const gui::theme_semantic_colors& palette = colors();
 	ImGui::TextDisabled("The saved file, %zu codepoints in the charset.", report.requested);
-	const bool missing = report.missing_count > 0;
-	ImGui::TextColored(missing ? palette.warning : palette.text_secondary, "%s", m_model.summary().c_str());
+	const bool warn = report.missing_count > 0 || report.chain_cut;
+	ImGui::PushStyleColor(ImGuiCol_Text, warn ? palette.warning : palette.text_secondary);
+	ImGui::TextWrapped("%s", m_model.summary().c_str());
+	ImGui::PopStyleColor();
 	ImGui::Spacing();
 	ImGui::SeparatorText("Fallback chain");
 	for (std::size_t i = 0; i < report.chain.size(); ++i) {
 		ImGui::BulletText("%s%s", std::string(report.chain[i].view()).c_str(), i == 0 ? "  (this font)" : "");
 	}
 	for (const std::string& problem : report.chain_problems) {
-		ImGui::TextColored(palette.warning, "%s", problem.c_str());
+		ImGui::PushStyleColor(ImGuiCol_Text, palette.warning);
+		ImGui::TextWrapped("%s", problem.c_str());
+		ImGui::PopStyleColor();
 	}
 }

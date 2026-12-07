@@ -2,7 +2,7 @@
 #include "edt_font_charset.h"
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/text/rnd_font_chain.h>
-#include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -24,12 +24,13 @@ namespace edt
 		const font_charset_report& report() const { return m_report; }
 		// The head is loaded (the chain is not empty).
 		bool loaded() const { return !m_report.chain.empty(); }
-		// "no glyph is missing", "3 of 200 codepoints have no glyph in the font or its fallbacks: U+..." or "" while not loaded.
+		// "no glyph is missing", "3 of 200 codepoints have no glyph in the font or its fallbacks: U+..." (a cut chain says a font past the cut may have them) or "" while not loaded.
 		std::string summary() const;
 
 	private:
 		res::tag m_font;
-		std::vector<std::pair<std::string, std::uint64_t>> m_key;
+		// The fonts of the last chain: a reload is another object, so the same pointers are the same report.
+		std::vector<std::shared_ptr<const rnd::font_resource>> m_fonts;
 		bool m_made = false;
 		font_charset_report m_report;
 	};
