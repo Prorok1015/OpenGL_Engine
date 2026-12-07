@@ -37,13 +37,7 @@
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 #include "texture/rnd_texture_variant.h"
-#include "passes/rnd_frame_upload_pass.h"
-#include "passes/rnd_z_prepass.h"
-#include "passes/rnd_opaque_pass.h"
-#include "passes/rnd_transparent_pass.h"
-#include "passes/rnd_composition_pass.h"
-#include "passes/rnd_skybox_pass.h"
-#include "passes/rnd_debug_pass.h"
+#include <snk/render/rnd_compiled_pipeline.h>
 #include "rnd_texture_commands.h"
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <utility>
@@ -356,13 +350,10 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 		std::ref(desc_sys));
 	res_sys.registrate_adapter<rnd::pipeline_desc_adapter>(rnd::pipeline_desc_adapter::INFO, std::ref(res_sys),
 		std::ref(desc_sys));
-	render_system.add_render_pass(std::make_shared<rnd::frame_upload_pass>());
-	render_system.add_render_pass(std::make_shared<rnd::z_prepass>(res_sys.engine_file("shaders/z_prepass.vert"), res_sys.engine_file("shaders/z_prepass.frag")));
-	render_system.add_render_pass(std::make_shared<rnd::opaque_pass>());
-	render_system.add_render_pass(std::make_shared<rnd::skybox_pass>());
-	render_system.add_render_pass(std::make_shared<rnd::transparent_pass>());
-	render_system.add_render_pass(std::make_shared<rnd::debug_pass>(res_sys));
-	render_system.add_render_pass(std::make_shared<rnd::composition_pass>(res_sys.engine_file("shaders/composition.vert"), res_sys.engine_file("shaders/composition.frag")));
+	// The frame is the default pipeline's (EPIC-85, #1620); it and its passes are engine files, read once here.
+	const auto pipeline = res_sys.require_sync<rnd::pipeline_desc>(res_sys.engine_file("pipelines/default.pipeline.desc"));
+	(void)pipeline.get_sync();
+	render_system.set_pipeline(rnd::compile_pipeline(res_sys, desc_sys, pipeline));
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);

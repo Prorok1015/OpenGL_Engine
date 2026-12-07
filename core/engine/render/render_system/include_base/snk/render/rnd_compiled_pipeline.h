@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,6 +32,8 @@ namespace rnd
 	struct compiled_pipeline
 	{
 		res::tag source;
+		// The pipeline's own targets, by name, as the passes refer to them.
+		std::map<std::string, pipeline_target_desc, std::less<>> targets;
 		// One per pass link, in file order (an unresolved link keeps an empty pass).
 		std::vector<compiled_pipeline_pass> passes;
 		std::vector<pipeline_problem> problems;

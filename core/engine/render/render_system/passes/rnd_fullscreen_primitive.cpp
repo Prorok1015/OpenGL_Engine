@@ -1,0 +1,174 @@
+#include "rnd_pipeline_primitives.h"
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_render_context.h>
+#include <snk/render/rnd_bindings.h>
+#include <snk/driver/rnd_buffer_interface.h>
+#include <snk/driver/rnd_buffer_layout.h>
+#include <snk/driver/rnd_vertex_array_interface.h>
+#include "rnd_pass_pipelines.h"
+#include <snk/common/eng_profiler.h>
+#include <snk/desc/desc_system.h>
+#include <snk/resource/res_system.h>
+#include "pipeline/rnd_pipeline_desc_adapter.h"
+#include "rnd_gpu_profiler.h"
+
+#include <boost/json.hpp>
+
+#include <array>
+#include <cstdint>
+#include <iterator>
+#include <utility>
+#include <vector>
+
+namespace
+{
+	struct screen_vertex
+	{
+		glm::vec3 position;
+		glm::vec3 normal;
+		glm::vec2 uv;
+	};
+
+	// The composition slots the inputs fill in order when they name none (EPIC-85 section 4, step 1).
+	constexpr std::array<std::uint32_t, 2> k_default_input_slots{ rnd::bindings::accum_slot, rnd::bindings::reveal_slot };
+
+	class fullscreen_pass final : public rnd::pass_instance
+	{
+	public:
+		fullscreen_pass(const rnd::pass_desc& desc, const res::resource_system& resources)
+		{
+			// An engine:// shader is res:// where the engine root is not mounted, as the pass's __parent is.
+			if (desc.shader) {
+				m_program = rnd::shader_config::shader_program_data::build()
+					.set_vertex_shader(rnd::resolve_pass_tag(resources, desc.shader->vertex.value_or(res::tag::null)))
+					.set_fragment_shader(rnd::resolve_pass_tag(resources, desc.shader->fragment.value_or(res::tag::null)));
+			}
+			if (desc.inputs) {
+				for (std::size_t i = 0; i < desc.inputs->size(); ++i) {
+					const auto& input = (*desc.inputs)[i];
+					m_slots.push_back(input.slot.value_or(i < k_default_input_slots.size() ? k_default_input_slots[i] : static_cast<std::uint32_t>(i)));
+				}
+			}
+			if (desc.state) {
+				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();
+				if (desc.state->blend) {
+					for (const rnd::pass_blend_desc& blend : *desc.state->blend) m_state.blend.push_back(blend.to_driver());
+				}
+			}
+		}
+
+		void execute(rnd::view_context& view, rnd::driver::driver_interface& drv) override
+		{
+			PROFILE_SCOPE("Pass.Fullscreen");
+			PROFILE_GPU_SCOPE("Pass.Fullscreen");
+			// An input that was not written this frame leaves the pass out (the composition without transparent draws).
+			std::array<rnd::driver::texture_handle, 8> inputs{};
+			if (m_slots.size() > inputs.size()) return;
+			for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+				inputs[i] = view.input(i);
+				if (!inputs[i]) return;
+			}
+
+			rnd::driver::render_pass_desc pass;
+			if (!view.attachments(pass)) return;
+			ensure_quad(drv);
+			drv.begin_render_pass(pass);
+
+			rnd::render_context& context = view.renderer();
+			rnd::driver::pipeline_desc state = m_state;
+			rnd::driver::set_target_formats(drv, state, pass);
+			state.set_layouts = context.layouts().composite();
+			rnd::pass_pipelines pipelines(drv, context, state);
+			drv.set_viewport(view.packet().camera.viewport);
+
+			screen_vertex screen[4]{};
+			screen[0].position = glm::vec3{ -1.f, -1.f, 0.f };
+			screen[1].position = glm::vec3{ -1.f, 1.f, 0.f };
+			screen[2].position = glm::vec3{ 1.f, 1.f, 0.f };
+			screen[3].position = glm::vec3{ 1.f, -1.f, 0.f };
+			m_vertices->set_data_ptr(screen, 4);
+			const unsigned int indices[]{ 0, 1, 2, 0, 3, 2 };
+			m_indices->set_data_ptr(indices, std::size(indices));
+
+			rnd::shader_config config;
+			config.cdata.program = m_program;
+			if (pipelines.bind(context.variants().intern(config.cdata))) {
+				rnd::driver::bind_group_desc group;
+				group.layout = context.layouts().composition;
+				for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+					group.entries.push_back({ rnd::driver::binding_type::texture, m_slots[i], {}, 0, 0, inputs[i] });
+				}
+				drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(group, rnd::driver::lifetime::transient));
+				drv.draw_indices(m_quad, static_cast<unsigned int>(std::size(indices)));
+			}
+			drv.end_render_pass();
+		}
+
+	private:
+		void ensure_quad(rnd::driver::driver_interface& drv)
+		{
+			if (m_quad) return;
+			m_quad = drv.create_vertex_array();
+			m_vertices = drv.create_buffer();
+			m_vertices->reserve(4 * sizeof(screen_vertex));
+			m_vertices->set_layout({
+				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "position"},
+				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "normal"},
+				{rnd::driver::SHADER_DATA_TYPE::VEC2_F, "texture_position"}
+			});
+			m_quad->add_vertex_buffer(m_vertices);
+			m_indices = drv.create_buffer();
+			m_quad->set_index_buffer(m_indices);
+		}
+
+		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
+		std::vector<std::uint32_t> m_slots;
+		rnd::driver::pipeline_desc m_state;
+
+		std::unique_ptr<rnd::driver::vertex_array_interface> m_quad;
+		std::shared_ptr<rnd::driver::buffer_interface> m_vertices;
+		std::shared_ptr<rnd::driver::buffer_interface> m_indices;
+	};
+
+	class fullscreen_pass_type final : public rnd::pipeline_pass_type
+	{
+	public:
+		fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources) : m_descs(descs), m_resources(resources) {}
+
+		std::string_view name() const override { return "fullscreen"; }
+		std::string_view params_schema() const override { return {}; }
+
+		void validate(const boost::json::object& pass, std::vector<std::string>& problems) const override
+		{
+			const rnd::pass_desc desc = read(pass);
+			if (!desc.shader || !desc.shader->vertex || !desc.shader->fragment) {
+				problems.push_back("a fullscreen pass names its own vertex and fragment shader");
+			}
+			if (desc.inputs && desc.inputs->size() > 8) {
+				problems.push_back("a fullscreen pass samples at most 8 inputs");
+			}
+		}
+
+		std::unique_ptr<rnd::pass_instance> create(const boost::json::object& pass) const override
+		{
+			return std::make_unique<fullscreen_pass>(read(pass), m_resources);
+		}
+
+	private:
+		rnd::pass_desc read(const boost::json::object& pass) const
+		{
+			rnd::pass_desc desc;
+			desc.deserialize(m_descs, pass);
+			return desc;
+		}
+
+		desc::desc_system& m_descs;
+		const res::resource_system& m_resources;
+	};
+}
+
+std::shared_ptr<rnd::pipeline_pass_type> rnd::make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources)
+{
+	return std::make_shared<fullscreen_pass_type>(descs, resources);
+}

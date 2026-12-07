@@ -30,6 +30,8 @@ namespace rnd
 	class material_instance_cache;
 	class skinning_manager;
 	struct material_compiler_interface;
+	class pipeline_pass_registry;
+	struct compiled_pipeline;
 }
 
 namespace rnd
@@ -63,6 +65,12 @@ namespace rnd
 
 		SNK_API void add_render_pass(std::shared_ptr<render_pass_interface> pass);
 		SNK_API void remove_render_pass(std::shared_ptr<render_pass_interface> pass);
+
+		// The pass types a pipeline's passes name (#1620); its type is base-only (include_base/), not a module API.
+		SNK_API pipeline_pass_registry& pass_registry();
+		// The frame the pipeline describes replaces the one drawn now; between frames. A pipeline with problems, or a pass
+		// whose type is missing or refuses it, is logged and draws nothing (EPIC-85 section 8): there is no other frame.
+		SNK_API void set_pipeline(const compiled_pipeline& pipeline);
 
 		SNK_API rnd::driver::driver_interface* get_driver() const;
 
@@ -115,6 +123,9 @@ namespace rnd
 		std::unique_ptr<rnd::material_instance_cache> m_instances;
 
 		std::vector<std::shared_ptr<render_pass_interface>> render_passes;
+		// The pipeline's runtime and the engine's pass types behind it, defined in the .cpp.
+		struct pipeline_parts;
+		std::unique_ptr<pipeline_parts> m_pipeline;
 		// What set_material_compiler made of the parameters; read from the compiler when it is next needed.
 		mutable material_params_state m_material_params;
 		mutable bool m_params_kind_pending = false;

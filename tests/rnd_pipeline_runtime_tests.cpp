@@ -1,0 +1,160 @@
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include <snk/desc/desc_system.h>
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/render/rnd_render_system.h>
+#include <snk/resource/res_system.h>
+#include <boost/json.hpp>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The pass types behind a pipeline (EPIC-85 section 4, #1620 PR 2): the registry a pipeline's `primitive` is looked up in,
+// and the engine's own types, which take every pass of the default pipeline as it is.
+
+namespace {
+
+class named_type final : public rnd::pipeline_pass_type
+{
+public:
+	explicit named_type(std::string name) : m_name(std::move(name)) {}
+
+	std::string_view name() const override { return m_name; }
+	std::string_view params_schema() const override { return {}; }
+	void validate(const boost::json::object&, std::vector<std::string>&) const override {}
+	std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override { return nullptr; }
+
+private:
+	std::string m_name;
+};
+
+std::vector<std::string> names_of(const rnd::pipeline_pass_registry& registry)
+{
+	std::vector<std::string> names;
+	for (const std::string_view name : registry.names()) names.emplace_back(name);
+	return names;
+}
+
+struct runtime_fixture : test_util::null_engine_fixture
+{
+	runtime_fixture() : null_engine_fixture(false) {}
+
+	res::resource_system& resources() { return storage.require<res::resource_system>(); }
+	desc::desc_system& descs() { return storage.require<desc::desc_system>(); }
+	rnd::render_system& render() { return storage.require<rnd::render_system>(); }
+};
+
+} // namespace
+
+BOOST_AUTO_TEST_SUITE(PipelinePassRegistryTests)
+
+BOOST_AUTO_TEST_CASE(ATypeIsFoundWhileItsRegistrationLives_AndASecondOfTheSameNameIsRefused)
+{
+	rnd::pipeline_pass_registry registry;
+	{
+		rnd::pass_type_registration first = registry.add(std::make_shared<named_type>("a"));
+		rnd::pass_type_registration second = registry.add(std::make_shared<named_type>("b"));
+		BOOST_TEST(names_of(registry) == (std::vector<std::string>{ "a", "b" }), boost::test_tools::per_element());
+		BOOST_REQUIRE(registry.find("a"));
+		BOOST_TEST(registry.find("a")->name() == "a");
+
+		rnd::pass_type_registration again = registry.add(std::make_shared<named_type>("a"));
+		BOOST_TEST(names_of(registry).size() == 2u);
+		again.reset();
+		BOOST_TEST(registry.find("a"));
+
+		first.reset();
+		BOOST_TEST(!registry.find("a"));
+		BOOST_TEST(registry.find("b"));
+	}
+	BOOST_TEST(names_of(registry).empty());
+	BOOST_TEST(!registry.find("nothing"));
+}
+
+BOOST_AUTO_TEST_CASE(AMovedRegistrationRemovesItsTypeOnce)
+{
+	rnd::pipeline_pass_registry registry;
+	rnd::pass_type_registration moved;
+	{
+		rnd::pass_type_registration original = registry.add(std::make_shared<named_type>("a"));
+		moved = std::move(original);
+	}
+	BOOST_TEST(registry.find("a"));
+	moved.reset();
+	BOOST_TEST(!registry.find("a"));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(PipelineEngineTypesTests, runtime_fixture)
+
+BOOST_AUTO_TEST_CASE(TheEngineRegistersItsPrimitives)
+{
+	BOOST_TEST(names_of(render().pass_registry()) == (std::vector<std::string>{ "draw", "fullscreen", "debug_lines" }),
+		boost::test_tools::per_element());
+}
+
+// The decision of #1620: the frame has no other path, so the default pipeline must load, compile and be taken by the
+// engine's types without a problem.
+BOOST_AUTO_TEST_CASE(TheDefaultPipeline_CompilesAndEveryPassIsTakenByItsType)
+{
+	auto handle = resources().require_sync<rnd::pipeline_desc>(resources().engine_file("pipelines/default.pipeline.desc"));
+	test_util::pump(tasks);
+	const rnd::compiled_pipeline pipeline = rnd::compile_pipeline(resources(), descs(), handle);
+	for (const rnd::pipeline_problem& problem : pipeline.problems) {
+		BOOST_ERROR(problem.json_pointer << ": " << problem.message);
+	}
+	BOOST_REQUIRE(!pipeline.passes.empty());
+
+	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+		BOOST_TEST_CONTEXT("pass " << pass.name) {
+			BOOST_REQUIRE(pass.pass.primitive);
+			const rnd::pipeline_pass_type* type = render().pass_registry().find(*pass.pass.primitive);
+			BOOST_REQUIRE(type);
+			boost::json::object params;
+			pass.pass.serialize(params);
+			std::vector<std::string> problems;
+			type->validate(params, problems);
+			BOOST_TEST(problems.empty());
+			for (const std::string& problem : problems) BOOST_TEST_MESSAGE(problem);
+			BOOST_TEST(type->create(params) != nullptr);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ADrawPassOfAnUnknownShaderMode_IsAProblemOfItsType)
+{
+	const rnd::pipeline_pass_type* draw = render().pass_registry().find("draw");
+	BOOST_REQUIRE(draw);
+	rnd::pass_desc pass;
+	pass.primitive = "draw";
+	pass.shader = rnd::pass_shader_desc{};
+	pass.shader->source = rnd::pass_shader_source::shader_pass;
+	pass.shader->shader_pass = "no_such_mode";
+	boost::json::object params;
+	pass.serialize(params);
+	std::vector<std::string> problems;
+	draw->validate(params, problems);
+	BOOST_TEST(problems.size() == 1u);
+	BOOST_TEST(draw->create(params) == nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(AFullscreenPassWithoutItsShaders_IsAProblemOfItsType)
+{
+	const rnd::pipeline_pass_type* fullscreen = render().pass_registry().find("fullscreen");
+	BOOST_REQUIRE(fullscreen);
+	rnd::pass_desc pass;
+	pass.primitive = "fullscreen";
+	boost::json::object params;
+	pass.serialize(params);
+	std::vector<std::string> problems;
+	fullscreen->validate(params, problems);
+	BOOST_TEST(problems.size() == 1u);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
