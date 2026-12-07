@@ -5,6 +5,7 @@
 #include <snk/model_codec/res_asset_id.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/model_codec/res_tag_json.h>
+#include <snk/resource/res_diagnostics.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/engine_assert.h>
 #include <algorithm>
@@ -982,6 +983,35 @@ std::vector<std::string> desc::desc_system::document_types() const
 res::tag desc::desc_system::resolve_reference(const res::reference& ref) const
 {
 	return m_res_system.resolve_reference(ref);
+}
+
+std::optional<res::tag> desc::desc_system::parent_of(const res::tag& owner, const json::object& body) const
+{
+	const json::value* field = body.if_contains("__parent");
+	if (!field) {
+		return std::nullopt;
+	}
+	const auto fail = [&owner](std::string_view kind, const std::string& why) {
+		throw res::load_error(kind, "/__parent", std::format("desc '{}': {}", owner.view(), why));
+	};
+	const std::optional<res::reference> read = res::reference_from_json(*field);
+	if (!read) {
+		fail(res::diagnostic_kind::missing_parent,
+			"invalid '__parent': a path or a {\"guid\", \"path\"} reference is expected");
+	}
+	const res::tag parent = resolve_reference(*read);
+	if (!parent.is_valid()) {
+		fail(res::diagnostic_kind::missing_parent, std::format("'__parent' names the guid {}, which no file holds, and no path",
+			res::to_text(read->guid)));
+	}
+	if (parent == owner || m_res_system.resolve_alias(parent) == owner) {
+		fail(res::diagnostic_kind::cycle, std::format("'__parent' cycle through '{}'", parent.view()));
+	}
+	// Refused before it is a dependency, so it is never loaded (#697); the desc fails as with a missing parent.
+	if (std::string why = res::reference_problem(parent, owner.protocol()); !why.empty()) {
+		fail(res::diagnostic_kind::reference, why);
+	}
+	return parent;
 }
 
 namespace

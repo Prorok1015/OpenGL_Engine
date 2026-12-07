@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <boost/json/monotonic_resource.hpp>
 #include <cstddef>
+#include <format>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -2194,6 +2195,107 @@ BOOST_AUTO_TEST_CASE(OnceTheCycleIsTakenOutOfAFile_TheOtherOneReloadedFirst_Load
 	BOOST_TEST(second.get() != old_second.get());
 	BOOST_TEST(!reference_refused(second, 0));
 	BOOST_TEST(cycles_of({ &second }).empty());
+}
+
+namespace
+{
+
+std::string parent_by_guid(const res::asset_id& id, std::string_view stale_path)
+{
+	return std::string(R"("__parent":{"guid":")") + res::to_text(id) + R"(","path":"memory://t/)" + std::string(stale_path)
+		+ R"("})";
+}
+
+}
+
+// #964: every loader of a desc file reads its own '__parent' through desc_system::parent_of: the file that holds the
+// guid now, not the path the file still has.
+BOOST_AUTO_TEST_CASE(AParentWrittenByGuidWithAStalePath_IsTheFileThatHoldsTheGuid_ForAPrefabAndAWorld)
+{
+	const res::asset_id id{ 0x6f1c0b5200004000ull, 0x8000000000000964ull };
+	const auto moved = put("moved_base.prefab.desc", prefab_with_children(R"({"name":"from_moved"})"));
+	put("old_base.prefab.desc", prefab_with_children(R"({"name":"from_old"})"));
+	const auto moved_world = put("moved.world.desc",
+		R"({"__type":"world_desc","__version":3,"name":"moved","systems":[],"children":[]})");
+	put("old.world.desc", R"({"__type":"world_desc","__version":3,"name":"old","systems":[],"children":[]})");
+
+	rs->set_asset_index(std::make_shared<one_file_index>(moved, id));
+	const auto variant = load<scn::prefab_desc>(put("by_guid_variant.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(id, "old_base.prefab.desc") + "}"));
+	BOOST_REQUIRE(variant);
+	BOOST_TEST(variant->get_parent() == moved);
+	BOOST_REQUIRE(variant->get_root().children.size() == 1u);
+	BOOST_TEST(variant->get_root().children[0].name == "from_moved");
+
+	rs->set_asset_index(std::make_shared<one_file_index>(moved_world, id));
+	const auto world = load<scn::world_desc>(put("by_guid.world.desc",
+		R"({"__type":"world_desc","__version":3,)" + parent_by_guid(id, "old.world.desc") + "}"));
+	BOOST_REQUIRE(world);
+	BOOST_TEST(world->get_parent() == moved_world);
+	BOOST_TEST(world->get_name() == "moved");
+	rs->set_asset_index(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(AParentWrittenByAGuidNoFileHolds_AndNoPath_FailsTheLoadAtTheParent)
+{
+	const res::asset_id held{ 0x6f1c0b5200004000ull, 0x8000000000000964ull };
+	const res::asset_id unknown{ 0x6f1c0b5200004000ull, 0x8000000000000965ull };
+	rs->set_asset_index(std::make_shared<one_file_index>(put("held.prefab.desc", prefab_with_children("")), held));
+	const auto tag = put("unheld.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,"__parent":{"guid":")" + res::to_text(unknown) + R"("}})");
+
+	auto handle = require_loaded<desc::desc_base>(tag);
+	BOOST_TEST(handle.has_error());
+	res::diagnostics_collector collector;
+	handle.collect_into(collector);
+	const auto items = collector.items();
+	const auto parent = std::ranges::find_if(items, [](const res::diagnostic& d) { return d.json_path == "/__parent"; });
+	BOOST_REQUIRE((parent != items.end()));
+	BOOST_TEST(parent->kind == std::string(res::diagnostic_kind::missing_parent));
+	BOOST_TEST(parent->reason == std::format("desc '{}': '__parent' names the guid {}, which no file holds, and no path",
+		tag.view(), res::to_text(unknown)));
+	rs->set_asset_index(nullptr);
+}
+
+// The parent read by its guid is the file's tag, so the reference graph (#958) finds it under the same node as the
+// file's own load: a cycle through it is found whichever of the two loads first.
+BOOST_AUTO_TEST_CASE(ACycleThroughAParentWrittenByGuid_IsFound_WhicheverLoadsFirst)
+{
+	for (const bool base_first : { true, false }) {
+		const std::string prefix = base_first ? "gb_" : "gv_";
+		const res::asset_id id{ 0x6f1c0b5200004000ull, base_first ? 0x8000000000000966ull : 0x8000000000000967ull };
+		const auto variant_tag = tag_of(prefix + "variant.prefab.desc");
+		const auto base = put(prefix + "base.prefab.desc",
+			prefab_with_children(instance_child("back", prefix + "variant.prefab.desc")));
+		put(prefix + "variant.prefab.desc", R"({"__type":"prefab_desc","__version":5,"__layer":2,)"
+			+ parent_by_guid(id, prefix + "stale.prefab.desc") + "}");
+		rs->set_asset_index(std::make_shared<one_file_index>(base, id));
+
+		std::weak_ptr<desc::desc_base> watched;
+		{
+			auto earlier = rs->require<desc::desc_base>(base_first ? base : variant_tag);
+			auto later = rs->require<desc::desc_base>(base_first ? variant_tag : base);
+			pump();
+			const auto& variant = base_first ? later : earlier;
+			const auto& held_base = base_first ? earlier : later;
+			BOOST_TEST(variant.has_error());
+			BOOST_REQUIRE(held_base.is_ready());
+			watched = held_base.get();
+
+			res::diagnostics_collector collector;
+			variant.collect_into(collector);
+			const auto items = collector.items();
+			const auto cycle = std::ranges::find_if(items, [](const res::diagnostic& d) {
+				return d.kind == res::diagnostic_kind::cycle;
+			});
+			BOOST_REQUIRE((cycle != items.end()));
+			BOOST_TEST(cycle->json_path == "/__parent");
+			BOOST_TEST(cycle->reason == res::reference_cycle_text(base.view(), cycle_chain(variant_tag, base)));
+		}
+		pump();
+		BOOST_TEST(watched.expired());
+		rs->set_asset_index(nullptr);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(APrefabThatRefersToItselfByGuid_IsRefusedTheSameWay)
