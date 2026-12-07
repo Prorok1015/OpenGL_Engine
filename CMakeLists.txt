@@ -140,6 +140,8 @@ include(CompilerWarnings)
 include(SnkTarget)
 # snk_pch_*(): shared precompiled header (SNK_PCH), applied by snk_apply_target_defaults().
 include(SnkPch)
+# snk_install_third_party_notices(): THIRD_PARTY_NOTICES.md and the licence texts of a package (#1390).
+include(ThirdPartyNotices)
 # snk_install_sdk(): install/export rules and the snake_sdk package (called at the end).
 include(SnkInstall)
 # snk_check_mcp_isolation(): the MCP server module stays out of the engine, games and the SDK.
