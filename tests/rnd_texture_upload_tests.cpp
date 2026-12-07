@@ -1,16 +1,27 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "rnd_test_fonts.hpp"
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include "text/rnd_glyph_atlas_gpu.h"
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_system.h>
+#include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <boost/json.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <memory_resource>
+#include <span>
+#include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 // #926: what a texture is made of comes from its decoded picture, never from the numbers its desc file gives: a type,
@@ -124,6 +135,54 @@ struct texture_upload_fixture : test_util::null_engine_fixture
 	null::driver& gpu;
 	rnd::texture_manager& textures;
 	std::vector<upload> uploads;
+};
+
+// The glyphs A and B without a font file (rnd_test_fonts.hpp): the rasterizer below never reads the font's bytes.
+struct ab_font_adapter : core::res::adapter_interface
+{
+	static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "tfont" });
+
+	std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag, const std::vector<std::byte>&) const override
+	{
+		test_fonts::font_spec spec;
+		spec.glyphs = { { U'A', 600 }, { U'B', 700 } };
+		return std::const_pointer_cast<rnd::font_resource>(test_fonts::make_font(tag, spec));
+	}
+
+	std::vector<std::byte> serialize(const res::tag&, const std::shared_ptr<res::resource_entry>&) const override
+	{
+		return {};
+	}
+};
+
+class square_rasterizer final : public rnd::glyph_rasterizer_interface
+{
+public:
+	batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
+		std::stop_token) const override
+	{
+		++calls;
+		batch_result result;
+		for (const rnd::glyph_request& request : requests) {
+			rnd::glyph_raster raster;
+			raster.request = request;
+			raster.size = { 8, 8 };
+			raster.pixels.assign(8 * 8, static_cast<std::uint8_t>(request.key.glyph));
+			result.rasters.push_back(std::move(raster));
+		}
+		return result;
+	}
+
+	mutable int calls = 0;
+};
+
+// Sets fonts/atlas_max_bytes for the engines made while it lives; the later tests get the default back.
+struct atlas_max_bytes_guard
+{
+	explicit atlas_max_bytes_guard(std::uint64_t bytes) { cfg::set_variable("fonts/atlas_max_bytes", std::to_string(bytes)); }
+	~atlas_max_bytes_guard() { cfg::set_variable("fonts/atlas_max_bytes", "16777216"); }
+	atlas_max_bytes_guard(const atlas_max_bytes_guard&) = delete;
+	atlas_max_bytes_guard& operator=(const atlas_max_bytes_guard&) = delete;
 };
 
 }
@@ -326,6 +385,65 @@ BOOST_AUTO_TEST_CASE(TheEngine_MakesTheTextServices_WithGpuPages_AndTheConfigure
 	BOOST_TEST(storage.require<rnd::text_services>().atlas().options().max_bytes == 16ull * 1024 * 1024);
 }
 
+// Only the extract stage calls tick and flush_glyph_uploads: the probe after it sees the glyphs rasterized, placed and
+// uploaded into their page.
+BOOST_AUTO_TEST_CASE(TheExtractStage_TicksTheTextServices_AndUploadsTheRequestedGlyphsToTheirPage)
+{
+	resources().registrate_adapter<ab_font_adapter>(ab_font_adapter::INFO);
+	const res::tag font{ "memory://upload/ab.tfont" };
+	BOOST_REQUIRE(resources().store(font, test_util::to_bytes("AB")));
+	auto& text = storage.require<rnd::text_services>();
+	const auto rasterizer = std::make_shared<square_rasterizer>();
+	text.set_glyph_rasterizer(rasterizer,
+		[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) { done(work(std::stop_token{})); });
+
+	rnd::text_request request;
+	request.text = "AB";
+	request.size = 10.0f;
+	std::shared_ptr<const rnd::text_layout> laid_out = text.layout(font, request, std::pmr::get_default_resource());
+	for (int round = 0; round < 6 && laid_out->run.status != rnd::layout_status::ok; ++round) {
+		test_util::pump(tasks);
+		laid_out = text.layout(font, request, std::pmr::get_default_resource());
+	}
+	BOOST_REQUIRE((laid_out->run.status == rnd::layout_status::ok));
+	BOOST_REQUIRE(laid_out->run.quads.size() == 2u);
+	const auto ready_glyphs = [&] {
+		return static_cast<std::size_t>(std::ranges::count_if(laid_out->run.quads, [&](const rnd::glyph_quad& quad) {
+			const rnd::glyph_cell* cell = text.glyph(*laid_out, quad);
+			return cell != nullptr && cell->ready;
+		}));
+	};
+	text.request_glyphs(*laid_out);
+	BOOST_TEST(rasterizer->calls == 0);
+	BOOST_TEST(ready_glyphs() == 0u);
+	BOOST_TEST(uploads.empty());
+
+	std::size_t ready_after_extract = 0;
+	std::size_t uploads_after_extract = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("glyph_upload_probe", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		ready_after_extract = ready_glyphs();
+		uploads_after_extract = uploads.size();
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("glyph_upload_probe");
+
+	BOOST_TEST(rasterizer->calls == 1);
+	BOOST_TEST(ready_after_extract == 2u);
+	BOOST_TEST(text.atlas().pending_uploads() == 0u);
+	const auto& pages = storage.require<rnd::glyph_atlas_gpu_pages>();
+	BOOST_REQUIRE(pages.pages() == 1u);
+	BOOST_REQUIRE(textures.is_ready(pages.page(0)));
+	const texture_handle page = textures.binding(pages.page(0)).handle;
+	const auto page_size = static_cast<std::uint32_t>(text.atlas().options().page_size);
+	// The page's own first upload is the whole page; each glyph is a region inside it.
+	const auto glyph_regions = std::ranges::count_if(uploads, [&](const upload& each) {
+		return each.handle == page && each.region.width < page_size && each.region.height < page_size;
+	});
+	BOOST_TEST(glyph_regions == 2);
+	BOOST_TEST(uploads_after_extract == uploads.size());
+}
+
 // #1204: a texture whose desc holds its pixels; its shape comes from them alone, as a picture's does (#926).
 BOOST_AUTO_TEST_CASE(ASolidColour_OfInlinePixels_IsUploadedAsItsBytes_WhateverTheHeaderSays)
 {
@@ -521,6 +639,25 @@ BOOST_AUTO_TEST_CASE(AChildDesc_TakesItsOwnSource_OverItsParents)
 			const res::tag again{ std::string(tag.view()) + ".again.desc" };
 			BOOST_REQUIRE(resources().store(again, first));
 			BOOST_TEST((saved(again) == first));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// The engine is made inside the case, after the cfg value is set: render_init reads fonts/atlas_max_bytes once.
+BOOST_AUTO_TEST_SUITE(RndGlyphAtlasConfigTests)
+
+BOOST_AUTO_TEST_CASE(FontsAtlasMaxBytes_IsTheAtlasBudgetOfTheEngine_AtLeastOnePage)
+{
+	const rnd::glyph_atlas_options defaults;
+	const std::uint64_t page = static_cast<std::uint64_t>(defaults.page_size) * static_cast<std::uint64_t>(defaults.page_size);
+	for (const auto& [configured, expected] : { std::pair{ 2 * page, 2 * page }, std::pair{ page - 1, page } }) {
+		BOOST_TEST_CONTEXT("fonts/atlas_max_bytes " << configured) {
+			const atlas_max_bytes_guard guard(configured);
+			test_util::null_engine_fixture engine(false);
+			BOOST_REQUIRE(engine.storage.has_value<rnd::text_services>());
+			BOOST_TEST(engine.storage.require<rnd::text_services>().atlas().options().max_bytes == expected);
 		}
 	}
 }
