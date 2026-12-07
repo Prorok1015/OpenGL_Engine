@@ -988,10 +988,12 @@ platform::process_result platform::run_process(const fs::path& program, const st
 		if (!terminated_at && stop.stop_requested()) {
 			::kill(-pid, SIGTERM);
 			terminated_at = now;
+			exit_waits = 0;
 		}
 		if (terminated_at && !killed && now - *terminated_at >= k_kill_after) {
 			::kill(-pid, SIGKILL);
 			killed = true;
+			exit_waits = 0;
 		}
 		if (!exited_at && has_exited(pid)) {
 			exited_at = now;
