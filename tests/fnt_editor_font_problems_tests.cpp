@@ -258,8 +258,10 @@ BOOST_AUTO_TEST_CASE(TheSourceFieldOfAFontDesc_TakesATtfAndAnOtf_InThePickerAndT
 {
 	const desc::type_schema* schema = descs->find_schema("font_desc");
 	BOOST_REQUIRE(schema != nullptr);
-	const desc::field_schema* field = schema->find_field("source");
-	BOOST_REQUIRE(field != nullptr);
+	// The key of a field is its JSON pointer ("/source"); the name is the member's.
+	const auto found = std::ranges::find_if(schema->fields, [](const desc::field_schema& item) { return item.name == "source" || item.key == "/source"; });
+	BOOST_REQUIRE(found != schema->fields.end());
+	const desc::field_schema* field = &*found;
 	const edt::picker::filter filter = edt::picker::filter_of(*field);
 	BOOST_TEST(edt::picker::extension_matches("res://fonts/a.ttf", filter.extensions));
 	BOOST_TEST(edt::picker::extension_matches("res://fonts/a.otf", filter.extensions));
