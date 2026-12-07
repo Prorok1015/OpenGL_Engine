@@ -141,7 +141,7 @@ inline void mount_repo_res(test_util::ram_resolver& ram)
 
 struct null_engine_fixture
 {
-	// Makes the backend render_init runs over instead of render/backend's (a recording driver); render/validate still wraps it.
+	// Makes the backend render_init_with_backend runs over instead of render/backend's (a recording driver); render/validate still wraps it.
 	using backend_factory = std::function<std::unique_ptr<rnd::driver::swapchain_interface>()>;
 
 	// `before_render` runs once res:// and edt:// are mounted, before render_init makes the passes.
@@ -192,7 +192,7 @@ struct null_engine_fixture
 		{
 			const phase_timer init("render_init + scene_init");
 			if (make_backend) {
-				engine::render::render_init(storage, make_backend());
+				engine::render::render_init_with_backend(storage, make_backend());
 			} else {
 				engine::render::render_init(storage);
 			}
