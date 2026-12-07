@@ -344,7 +344,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          deny=user32.dll,gdi32.dll,opengl32.dll,snk_engine.dll,snk_engined.dll,snk_model_import_assimp.dll,snk_model_import_assimpd.dll
+          deny=user32.dll,gdi32.dll,opengl32.dll,snk_engine.dll,snk_engined.dll,snk_model_import_assimp.dll,snk_model_import_assimpd.dll,snk_font_rasterizer_freetype.dll,snk_font_rasterizer_freetyped.dll
           bash tools/ci/check_windows_deps.sh --deny "$deny" build/${{ matrix.preset }} snk_model_decoder.exe
           bash tools/ci/check_windows_deps.sh --deny "$deny" build/${{ matrix.preset }}/tools/model_decoder snk_model_decoder_selftest.exe
 

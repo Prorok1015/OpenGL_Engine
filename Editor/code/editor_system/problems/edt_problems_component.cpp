@@ -9,6 +9,7 @@
 #include "edt_shader_source_documents.h"
 #include "edt_world_controller.h"
 #include <snk/common/logger/engine_log.h>
+#include <format>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_editor_services.h>
@@ -225,13 +226,23 @@ void edt::problems_component::follow_fonts()
 			}
 			return fonts;
 		},
-		[this](const res::tag& tag) { return load_font(m_ports.context.resources(), tag); });
+		[this](const res::tag& tag) { return load_font(m_ports.context.resources(), tag); },
+		[&database](const res::tag& tag) -> std::string {
+			const auto found = database.records().find(std::string(tag.view()));
+			if (found == database.records().end()) return {};
+			const asset_record& record = found->second;
+			return std::format("{}:{}:{}:{}", record.size, record.mtime, record.meta_size, record.meta_mtime);
+		});
 #endif
 }
 
-void edt::problems_component::forget_fonts()
+void edt::problems_component::forget_fonts(bool context_alive)
 {
-	m_fonts.clear(m_ports.context.problems());
+	if (context_alive) {
+		m_fonts.clear(m_ports.context.problems());
+	} else {
+		m_fonts.drop_handles();
+	}
 }
 
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)
