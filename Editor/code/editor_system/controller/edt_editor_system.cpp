@@ -61,6 +61,7 @@
 #include "edt_data_document_host.h"
 #include "edt_component_renderers.h"
 #include "edt_builtin_asset_kinds.h"
+#include "edt_font_import.h"
 #include "edt_image_import.h"
 #include "edt_import_component.h"
 #include "edt_input_target.h"
@@ -639,6 +640,17 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_context->dialogs().pick_file(std::move(options), std::move(picked));
 		};
 		m_panels->asset_browser()->set_image_importer(images, pick);
+	}
+	// "Import Font..." (#1652): the same, over the font importer (nothing without FreeType).
+	if (font_importer* fonts = m_import->font_import()) {
+		const auto pick = [this](std::function<void(const std::filesystem::path&)> picked) {
+			pick_file_options options;
+			options.title = "Import Font";
+			options.start_path = std::filesystem::current_path();
+			options.extensions = { ".ttf", ".otf" };
+			m_context->dialogs().pick_file(std::move(options), std::move(picked));
+		};
+		m_panels->asset_browser()->set_font_importer(fonts, pick);
 	}
 
 	// Registration order is the render order and the View menu order (panels_component::install).
