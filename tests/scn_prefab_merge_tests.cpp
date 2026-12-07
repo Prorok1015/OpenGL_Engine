@@ -3095,12 +3095,17 @@ BOOST_AUTO_TEST_CASE(AnIndexThatLearnsTheGuidOnTheFileInUse_OrNotYet_ReloadsNoth
 	rs->set_asset_index(nullptr);
 }
 
-// What an owner read by a path is forgotten with the owner: an eviction, a released load, a failed load.
+// What an owner read by a path is forgotten with the owner: an eviction, a released load, a failed load. An index that then
+// puts the guid on another file reloads none of them (a watcher of the owner sees it), so the entry is gone, not only uncounted.
 BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedReleasedOrFails)
 {
 	put("held.prefab.desc", prefab_with_children(R"({"name":"from_path"})"));
+	const auto moved = put("forgot_moved.prefab.desc", prefab_with_children(R"({"name":"from_guid"})"));
 	const auto child = put("forgets.prefab.desc",
 		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "held.prefab.desc") + "}");
+	int reloads = 0;
+	int token = 0;
+	rs->watch(child, &token, [&reloads](const res::tag&) { ++reloads; });
 	{
 		auto handle = require_loaded<desc::desc_base>(child);
 		BOOST_REQUIRE(handle.is_ready());
@@ -3108,19 +3113,69 @@ BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedReleasedOr
 		rs->signal_changed(child);
 		pump();
 		BOOST_TEST(rs->unbound_reference_count() == 0u, "evicted");
+		BOOST_TEST(reloads == 1);
 	}
 	{
 		auto handle = require_loaded<desc::desc_base>(child);
 		BOOST_REQUIRE(handle.is_ready());
 		BOOST_TEST(rs->unbound_reference_count() == 1u);
 	}
+	pump();
 	BOOST_TEST(rs->unbound_reference_count() == 0u, "released");
 
+	auto index = std::make_shared<settable_index>();
+	index->hold(moved, k_unbound_guid);
+	rs->set_asset_index(index);
+	pump();
+	BOOST_TEST(reloads == 1, "the released child is not signalled: its entry went with it");
+	rs->set_asset_index(nullptr);
+
+	// A child that fails adds nothing to what is kept: the sibling with the same parent is the only entry.
+	const auto sibling = put("sibling.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "held.prefab.desc") + "}");
+	auto kept = require_loaded<desc::desc_base>(sibling);
+	BOOST_REQUIRE(kept.is_ready());
+	BOOST_TEST(rs->unbound_reference_count() == 1u);
 	const auto failing = put("fails.prefab.desc",
 		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "no_such.prefab.desc") + "}");
 	auto failed = require_loaded<desc::desc_base>(failing);
 	BOOST_TEST(failed.has_error());
-	BOOST_TEST(rs->unbound_reference_count() == 0u, "a failed load keeps nothing");
+	BOOST_TEST(rs->unbound_reference_count() == 1u, "a failed load keeps nothing");
+}
+
+// An owner that loads again for another reason has one entry again, not two, and the index's change then loads it once.
+BOOST_AUTO_TEST_CASE(AChildLoadedAgainForAnotherReason_HasOneEntry_AndTheIndexReloadsItOnce)
+{
+	put("again_path.prefab.desc", prefab_with_children(R"({"name":"from_path"})"));
+	const auto moved = put("again_guid.prefab.desc", prefab_with_children(R"({"name":"from_guid"})"));
+	const auto child = put("again.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "again_path.prefab.desc") + "}");
+	int reloads = 0;
+	int token = 0;
+	rs->watch(child, &token, [&reloads](const res::tag&) { ++reloads; });
+	auto first = require_loaded<desc::desc_base>(child);
+	BOOST_REQUIRE(first.is_ready());
+	BOOST_TEST(rs->unbound_reference_count() == 1u);
+	rs->signal_changed(child);
+	pump();
+	BOOST_TEST(reloads == 1);
+	auto second = require_loaded<desc::desc_base>(child);
+	BOOST_REQUIRE(second.is_ready());
+	BOOST_TEST(rs->unbound_reference_count() == 1u, "one entry: the block that was evicted took its own");
+
+	auto index = std::make_shared<settable_index>();
+	index->hold(moved, k_unbound_guid);
+	rs->set_asset_index(index);
+	pump();
+	BOOST_TEST(reloads == 2, "one reload for the change of the index");
+	auto third = require_loaded<desc::desc_base>(child);
+	BOOST_REQUIRE(third.is_ready());
+	BOOST_TEST(dynamic_cast<const scn::prefab_desc&>(*third.get()).get_parent() == moved);
+	BOOST_TEST(rs->unbound_reference_count() == 0u);
+	rs->apply_asset_batch(0, {});
+	pump();
+	BOOST_TEST(reloads == 2, "and the next change finds nothing to do");
+	rs->set_asset_index(nullptr);
 }
 
 // A desc field read by a path follows its guid the same way.

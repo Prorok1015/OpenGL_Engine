@@ -411,7 +411,8 @@ struct res::resource_system::reference_graph {
   }
 
   // The load of `owner` read `guid` as the path `fallback` (resolve_reference). Kept with the entry, so a new load of the
-  // owner, an eviction (forget) and a failed load drop it, a released block's is swept with it, and a rekey moves it.
+  // owner, an eviction (forget) and a failed load drop it, a released block's is dropped at the next look (unbound_items) or
+  // sweep, and a rekey moves it.
   void note_unbound(const block *owner, const res::asset_id &guid, const res::tag &fallback) {
     std::lock_guard lock(m_mutex);
     const auto known = m_blocks.find(owner);
@@ -421,31 +422,52 @@ struct res::resource_system::reference_graph {
     auto &list = known->second.unbound_refs;
     if (std::ranges::none_of(list, [&](const unbound &u) { return u.guid == guid && u.fallback == fallback; })) {
       list.push_back(unbound{guid, fallback});
+      m_unbound_owners.insert(owner);
       ++m_count;
     }
   }
 
-  // What the live blocks have read by path for a guid, copied: the caller asks the asset index with no lock held.
-  std::vector<unbound_item> unbound_items() const {
+  // The index named `guid` after all while `owner` was reading it by `fallback`: the load resolved it again, nothing to wait for.
+  void drop_unbound(const block *owner, const res::asset_id &guid) {
+    std::lock_guard lock(m_mutex);
+    if (const auto known = m_blocks.find(owner); known != m_blocks.end()) {
+      std::erase_if(known->second.unbound_refs, [&](const unbound &u) { return u.guid == guid; });
+    }
+  }
+
+  // What the live blocks have read by path for a guid, copied: the caller asks the asset index with no lock held. Only the
+  // blocks that hold something are looked at; one that is gone, failed or empty leaves the set here.
+  std::vector<unbound_item> unbound_items() {
     std::lock_guard lock(m_mutex);
     std::vector<unbound_item> out;
-    for (const auto &[key, owner] : m_blocks) {
-      if (owner.failed || owner.self.expired()) {
+    for (auto it = m_unbound_owners.begin(); it != m_unbound_owners.end();) {
+      const auto known = m_blocks.find(*it);
+      if (known == m_blocks.end() || known->second.failed || known->second.self.expired() || known->second.unbound_refs.empty()) {
+        if (known != m_blocks.end()) {
+          known->second.unbound_refs.clear();
+        }
+        it = m_unbound_owners.erase(it);
         continue;
       }
-      for (const unbound &u : owner.unbound_refs) {
-        out.push_back(unbound_item{owner.node, u.guid, u.fallback});
+      for (const unbound &u : known->second.unbound_refs) {
+        out.push_back(unbound_item{known->second.node, u.guid, u.fallback});
       }
+      ++it;
     }
     return out;
   }
 
-  // The guid landed on the file the owner already reads: nothing to reload, nothing more to watch for.
+  // The guid landed on the file the owner already reads: nothing to reload, nothing more to watch for. Found through the
+  // blocks of the node, not by a walk over every block (the editor's index changes in many batches while it starts).
   void landed(const res::tag &node, const res::asset_id &guid) {
     std::lock_guard lock(m_mutex);
-    for (auto &[key, owner] : m_blocks) {
-      if (owner.node == node) {
-        std::erase_if(owner.unbound_refs, [&](const unbound &u) { return u.guid == guid; });
+    const auto blocks = m_nodes.find(node);
+    if (blocks == m_nodes.end()) {
+      return;
+    }
+    for (const block *key : blocks->second) {
+      if (const auto known = m_blocks.find(key); known != m_blocks.end() && known->second.node == node) {
+        std::erase_if(known->second.unbound_refs, [&](const unbound &u) { return u.guid == guid; });
       }
     }
   }
@@ -453,8 +475,11 @@ struct res::resource_system::reference_graph {
   std::size_t unbound_count() const {
     std::lock_guard lock(m_mutex);
     std::size_t count = 0;
-    for (const auto &[key, owner] : m_blocks) {
-      count += owner.failed || owner.self.expired() ? 0 : owner.unbound_refs.size();
+    for (const block *key : m_unbound_owners) {
+      const auto known = m_blocks.find(key);
+      if (known != m_blocks.end() && !known->second.failed && !known->second.self.expired()) {
+        count += known->second.unbound_refs.size();
+      }
     }
     return count;
   }
@@ -626,6 +651,7 @@ private:
 
   void sweep() {
     std::erase_if(m_blocks, [](const auto &it) { return it.second.self.expired(); });
+    std::erase_if(m_unbound_owners, [&](const block *key) { return !m_blocks.contains(key); });
     for (auto it = m_nodes.begin(); it != m_nodes.end();) {
       std::erase_if(it->second, [&](const block *key) {
         const auto known = m_blocks.find(key);
@@ -650,6 +676,8 @@ private:
   std::unordered_map<const block *, entry> m_blocks;
   std::unordered_map<res::tag, std::vector<const block *>> m_nodes;
   std::unordered_map<res::tag, std::string> m_shown;
+  // The blocks whose entry holds an unbound reference (note_unbound): what unbound_items walks.
+  std::unordered_set<const block *> m_unbound_owners;
   // What the maps hold since the last sweep, edges included; a sweep runs when it reaches m_sweep_at.
   std::size_t m_count = 0;
   std::size_t m_sweep_at = k_sweep_floor;
@@ -1244,7 +1272,12 @@ void res::resource_system::collect_stage(const res::tag &tag,
       }
     }
 
-    auto declared = ad->collect_dependencies(tag, raw->data);
+    // Under the load's scope as the deserialize stage is: what collect_dependencies resolves (a desc's '__parent', #1700) is
+    // recorded for the block, and its load warnings go to it.
+    auto declared = [&] {
+      const res::load_scope scope(block);
+      return ad->collect_dependencies(tag, raw->data);
+    }();
     // Before the requests: a change of a dependency that lands after them must still find this resource.
     record_dependencies(tag, block, declared);
     if (declared.empty()) {
@@ -3902,14 +3935,31 @@ bool res::resource_system::verify_desc_binary_hash() const
 res::tag res::resource_system::resolve_reference(const reference& ref) const
 {
 	if (!ref.guid.is_nil()) {
-		if (const auto index = current_index()) {
-			if (auto path = path_in(*index, ref.guid)) {
-				return *std::move(path);
+		// The load in progress reads the guid by its path while no file holds it, and loads again when the index puts the guid
+		// on another file (#1700): the main thread checks the entries after each change of the index. A load on another thread
+		// may have asked the index just before the change and noted after the check, so the epoch of the index is read before
+		// the question and after the note: when it moved, the question is asked again, and the note is taken back if the answer
+		// is a file now.
+		const res::load_scope* scope = res::load_scope::current();
+		const core::res::res_control_block_base* owner = scope && scope->block() ? scope->block().get() : nullptr;
+		bool noted = false;
+		for (int attempt = 0; attempt < 4; ++attempt) {
+			const std::uint64_t epoch = root().m_rebind_epoch.load(std::memory_order_acquire);
+			if (const auto index = current_index()) {
+				if (auto path = path_in(*index, ref.guid)) {
+					if (noted) {
+						references().drop_unbound(owner, ref.guid);
+					}
+					return *std::move(path);
+				}
 			}
-		}
-		// The load in progress reads it by its path for now: it loads again when the index puts the guid on another file (#1700).
-		if (const res::load_scope* scope = res::load_scope::current(); scope && scope->block()) {
-			references().note_unbound(scope->block().get(), ref.guid, ref.path);
+			if (owner && !noted) {
+				references().note_unbound(owner, ref.guid, ref.path);
+				noted = true;
+			}
+			if (!owner || root().m_rebind_epoch.load(std::memory_order_acquire) == epoch) {
+				break;
+			}
 		}
 		if (ref.path.view().empty()) {
 			egLOG_WARN("resource/reference", "{}: no file holds this guid and the reference has no path, it loads nothing",
