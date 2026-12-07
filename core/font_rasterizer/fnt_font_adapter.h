@@ -27,6 +27,7 @@ namespace fnt
 		std::vector<std::byte> serialize(const ::res::tag& tag, const std::shared_ptr<::res::resource_entry>& resource) const override;
 
 	private:
+		::desc::desc_system& m_desc_system;
 		core::desc::desc_adapter_t m_descs;
 	};
 }

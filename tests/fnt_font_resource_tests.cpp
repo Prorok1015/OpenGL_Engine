@@ -285,11 +285,27 @@ BOOST_AUTO_TEST_CASE(AFileThatIsAnotherTypeOrANewerVersion_IsRefusedByWhatItIs_N
 	BOOST_TEST(!says(newer, "schema", "/a_key_of_version_99"));
 }
 
-BOOST_AUTO_TEST_CASE(AParentWrittenAsGuidAndPath_IsTheFileOfItsPath_ForTheDescAndTheFontAlike)
+BOOST_AUTO_TEST_CASE(AParentWhoseGuidNoFileHolds_IsTheFileOfItsPath_ForTheDescAndTheFontAlike)
 {
 	const res::tag parent = simple("parent.font.desc", R"("line_height":1.5)");
 	const res::tag child = put("moved.font.desc",
 		R"({"__type":"font_desc","__version":1,"__parent":{"guid":"00000000-0000-4000-8000-00000000f001","path":"memory://t/parent.font.desc"}})");
+	const auto base = font(parent);
+	const auto moved = font(child);
+	BOOST_REQUIRE(base);
+	BOOST_REQUIRE(moved);
+	BOOST_TEST(moved->line_height() == 1.5f);
+	BOOST_CHECK(std::ranges::equal(moved->file()->bytes(), base->file()->bytes()));
+}
+
+BOOST_AUTO_TEST_CASE(AParentWrittenAsGuidAndPath_IsTheFileThatHasTheGuid_ForTheDescAndTheFontAlike)
+{
+	const res::tag parent = simple("moved_parent.font.desc", R"("line_height":1.5)");
+	auto index = std::make_shared<test_util::asset_ids_index>();
+	index->hold("5d0a3bde-91c6-4ec9-9e53-3e4f6fd0f0b2", "memory://t/moved_parent.font.desc");
+	const test_util::asset_index_scope scope(*rs, index);
+	const std::string reference = test_util::reference_text("5d0a3bde-91c6-4ec9-9e53-3e4f6fd0f0b2", "memory://t/where_it_was.font.desc");
+	const res::tag child = put("follows_guid.font.desc", R"({"__type":"font_desc","__version":1,"__parent":)" + reference + "}");
 	const auto base = font(parent);
 	const auto moved = font(child);
 	BOOST_REQUIRE(base);
