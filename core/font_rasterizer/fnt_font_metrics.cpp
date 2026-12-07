@@ -1,8 +1,9 @@
 #include <snk/font_rasterizer/fnt_font_metrics.h>
-#include "fnt_gpos_screen.h"
+#include <snk/font_rasterizer/fnt_kerning.h>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_TRUETYPE_TABLES_H
 
 #include <algorithm>
 #include <limits>
@@ -28,11 +29,37 @@ namespace
 		}
 	};
 
+	// FreeType reads the bits of a face index above the lowest 16 as a named instance of a variable font; a font.desc names a face only.
+	constexpr std::uint32_t k_max_face_index = 0xFFFF;
+
 	template<class Narrow, class Wide>
 	Narrow clamped(Wide value)
 	{
 		return static_cast<Narrow>(std::clamp<Wide>(value, static_cast<Wide>(std::numeric_limits<Narrow>::min()),
 			static_cast<Wide>(std::numeric_limits<Narrow>::max())));
+	}
+
+	struct sfnt_table
+	{
+		std::vector<std::byte> bytes;
+		// False when the directory lists the table but FreeType cannot read it from the file.
+		bool readable = true;
+	};
+
+	// The bytes of a table of the face as FreeType reads them (its own bounds checks), empty when the font has none.
+	sfnt_table sfnt_table_of(FT_Face face, FT_ULong tag)
+	{
+		sfnt_table table;
+		FT_ULong length = 0;
+		if (FT_Load_Sfnt_Table(face, tag, 0, nullptr, &length) != 0 || length == 0) {
+			return table;
+		}
+		table.bytes.resize(length);
+		if (FT_Load_Sfnt_Table(face, tag, 0, reinterpret_cast<FT_Byte*>(table.bytes.data()), &length) != 0) {
+			table.bytes.clear();
+			table.readable = false;
+		}
+		return table;
 	}
 
 	// The glyph indices of the charset codepoints the font has, ascending and without repeats; nothing for more codepoints than
@@ -70,18 +97,13 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 	if (bytes.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<FT_Long>::max())) {
 		return std::nullopt;
 	}
-	const auto screening = fnt::screen_gpos(bytes, face_index);
-	if (!screening) {
-		return std::nullopt;
-	}
-	const std::span<const std::byte> readable = screening->patched ? std::span<const std::byte>(*screening->patched) : bytes;
 	library_guard library;
 	if (FT_Init_FreeType(&library.library) != 0) {
 		return std::nullopt;
 	}
 	face_guard face;
-	if (face_index > static_cast<std::uint32_t>(std::numeric_limits<FT_Long>::max())
-		|| FT_New_Memory_Face(library.library, reinterpret_cast<const FT_Byte*>(readable.data()), static_cast<FT_Long>(readable.size()),
+	if (face_index > k_max_face_index
+		|| FT_New_Memory_Face(library.library, reinterpret_cast<const FT_Byte*>(bytes.data()), static_cast<FT_Long>(bytes.size()),
 			static_cast<FT_Long>(face_index), &face.face) != 0) {
 		return std::nullopt;
 	}
@@ -91,7 +113,6 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 	}
 
 	rnd::font_metrics_table table;
-	table.kerning_left_out = screening->hidden;
 	table.units_per_em = ft->units_per_EM;
 	table.ascent = clamped<std::int16_t, long>(ft->ascender);
 	table.descent = clamped<std::int16_t, long>(ft->descender);
@@ -117,19 +138,18 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 		table.cmap.push_back({ static_cast<char32_t>(codepoint), glyph_index });
 	}
 
-	if (FT_HAS_KERNING(ft)) {
-		const auto glyphs = charset_glyphs(table, charset);
-		if (!glyphs) {
-			return std::nullopt;
-		}
-		for (const std::uint32_t left : *glyphs) {
-			for (const std::uint32_t right : *glyphs) {
-				FT_Vector delta{};
-				if (FT_Get_Kerning(ft, left, right, FT_KERNING_UNSCALED, &delta) == 0 && delta.x != 0) {
-					table.kerning.push_back({ left, right, clamped<std::int16_t, long>(delta.x) });
-				}
-			}
-		}
+	const auto glyphs = charset_glyphs(table, charset);
+	if (!glyphs) {
+		return std::nullopt;
 	}
+	const sfnt_table kern = sfnt_table_of(ft, FT_MAKE_TAG('k', 'e', 'r', 'n'));
+	const sfnt_table gpos = sfnt_table_of(ft, FT_MAKE_TAG('G', 'P', 'O', 'S'));
+	if (!kern.readable || !gpos.readable) {
+		table.kerning_left_out = true;
+		return table;
+	}
+	fnt::kerning_read kerning = fnt::read_kerning(kern.bytes, gpos.bytes, *glyphs, static_cast<std::uint32_t>(ft->num_glyphs));
+	table.kerning = std::move(kerning.pairs);
+	table.kerning_left_out = kerning.left_out;
 	return table;
 }

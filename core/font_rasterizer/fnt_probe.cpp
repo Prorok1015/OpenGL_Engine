@@ -7,9 +7,13 @@
 #include <limits>
 
 // What snk_ftoption.h and snk_ftmodule.h (ftconfig/) promise, checked where FreeType is used: a FreeType that took its own
-// ftoption.h or another version would have no GPOS kerning, or a zlib the licence notice does not name.
-#ifndef TT_CONFIG_OPTION_GPOS_KERNING
-#error "snk_ftoption.h was not used: TT_CONFIG_OPTION_GPOS_KERNING is off"
+// ftoption.h or another version would read GPOS kerning without bounds checks, open Mac font containers, or have a zlib the
+// licence notice does not name.
+#ifdef TT_CONFIG_OPTION_GPOS_KERNING
+#error "snk_ftoption.h was not used: TT_CONFIG_OPTION_GPOS_KERNING is on, FreeType would read GPOS kerning unchecked"
+#endif
+#ifdef FT_CONFIG_OPTION_MAC_FONTS
+#error "snk_ftoption.h was not used: FT_CONFIG_OPTION_MAC_FONTS is on"
 #endif
 #ifdef FT_CONFIG_OPTION_USE_ZLIB
 #error "snk_ftoption.h was not used: FreeType is built with zlib"

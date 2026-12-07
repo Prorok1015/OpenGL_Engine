@@ -11,7 +11,8 @@ project(font_rasterizer_freetype)
 # installation of FreeType is off for this directory only.
 set(SKIP_INSTALL_ALL ON)
 add_subdirectory(${THIRD_PARTY_PATH}/freetype freetype)
-# snk_ftoption.h includes FreeType's own ftoption.h and then turns GPOS pair kerning on and zlib off (the fonts are never gzip-packed).
+# snk_ftoption.h includes FreeType's own ftoption.h and then turns GPOS pair kerning, Mac font containers and zlib off (kerning is read
+# by fnt::read_kerning, which checks every offset; the fonts are never gzip-packed).
 # snk_ftmodule.h is the list of the drivers and renderers linked: TrueType and the SDF renderers only, not the BDF/PCF
 # code (MIT licences we do not ship) or the other drivers. Defined for FreeType and for everything that includes it, so
 # every translation unit sees the same options.
@@ -23,7 +24,7 @@ if(SNK_ENGINE_SHARED)
 else()
 	set(_fnt_type STATIC)
 endif()
-add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp fnt_font_metrics.cpp fnt_font_adapter.cpp fnt_font_adapter.h fnt_gpos_screen.cpp fnt_gpos_screen.h)
+add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp fnt_font_metrics.cpp fnt_font_adapter.cpp fnt_font_adapter.h fnt_kerning.cpp)
 add_library(snk::font_rasterizer_freetype ALIAS snk_font_rasterizer_freetype)
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_rasterizer_freetype)
 # Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake), SNK_API imports (#1652: the font adapter

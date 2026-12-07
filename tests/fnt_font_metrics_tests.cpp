@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <memory>
 #include <optional>
 #include <cstdint>
 #include <filesystem>
@@ -150,92 +149,89 @@ namespace
 		return { 0, 0 };
 	}
 
-	// What a damaged file may give: nothing, or a table whose indices stay inside the font. Under ASan the call itself is the test; a call
-	// that does not return fails the run by its time limit, so a case that takes long is named in the log.
-	rnd::font_metrics_table expect_safe(const std::vector<std::byte>& bytes, const std::string& what)
+	// What a damaged file gets: a table whose indices stay inside the font, or none, and in bounded time. Under ASan the call itself is a test too.
+	std::optional<rnd::font_metrics_table> build_damaged(const std::vector<std::byte>& bytes, const std::string& what)
 	{
 		const auto start = std::chrono::steady_clock::now();
 		auto table = fnt::build_font_metrics(bytes, 0, default_charset());
-		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		if (milliseconds > 1000.0) {
-			BOOST_TEST_MESSAGE("a damaged file (" << what << ") took " << milliseconds << " ms");
-		}
-		if (!table) return {};
-		for (const rnd::kerning_pair& pair : table->kerning) {
-			BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
-		}
-		for (const rnd::cmap_entry& entry : table->cmap) {
-			BOOST_REQUIRE_MESSAGE(entry.glyph < table->glyphs.size(), what);
-		}
-		return std::move(*table);
-	}
-
-	std::uint32_t u16_at(const std::vector<std::byte>& bytes, std::size_t at)
-	{
-		return (std::to_integer<std::uint32_t>(bytes[at]) << 8) | std::to_integer<std::uint32_t>(bytes[at + 1]);
-	}
-
-	// Where the FeatureTable of the first `kern` feature of the GPOS of the font starts.
-	std::size_t first_kern_feature_table(const std::vector<std::byte>& font)
-	{
-		const std::size_t gpos = table_of(font, "GPOS").first;
-		const std::size_t feature_list = gpos + u16_at(font, gpos + 6);
-		const std::uint32_t count = u16_at(font, feature_list);
-		for (std::uint32_t i = 0; i < count; ++i) {
-			const std::size_t record = feature_list + 2 + 6 * i;
-			if (font[record] == std::byte{ 'k' } && font[record + 1] == std::byte{ 'e' } && font[record + 2] == std::byte{ 'r' } && font[record + 3] == std::byte{ 'n' }) {
-				return feature_list + u16_at(font, record + 4);
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		BOOST_TEST(seconds < 20.0, what);
+		if (table) {
+			for (const rnd::kerning_pair& pair : table->kerning) {
+				BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
+			}
+			for (const rnd::cmap_entry& entry : table->cmap) {
+				BOOST_REQUIRE_MESSAGE(entry.glyph < table->glyphs.size(), what);
 			}
 		}
-		return 0;
+		return table;
+	}
+
+	std::vector<std::byte> filled(const std::vector<std::byte>& font, std::size_t offset, std::size_t length, std::byte fill)
+	{
+		std::vector<std::byte> damaged = font;
+		std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), fill);
+		return damaged;
+	}
+
+	// The header of the table stays, what its offsets lead to is wrong.
+	std::vector<std::byte> patterned_after_header(const std::vector<std::byte>& font, std::size_t offset, std::size_t length)
+	{
+		std::vector<std::byte> damaged = font;
+		for (std::size_t at = offset + std::min<std::size_t>(length / 2, 32); at < offset + length; ++at) {
+			damaged[at] = static_cast<std::byte>((at * 131u) & 0xFFu);
+		}
+		return damaged;
 	}
 }
 
-BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFont)
+BOOST_AUTO_TEST_CASE(ADamagedTableOfTheFont_NeverGivesIndicesOutsideTheFont)
 {
 	const std::vector<std::byte> whole = read_font("NotoSans-Regular.ttf");
-
 	std::vector<std::byte> half = whole;
 	half.resize(whole.size() / 2);
-	expect_safe(half, "a file cut in half");
+	build_damaged(half, "a file cut in half");
 
-	for (const char* const tag : { "GPOS", "kern", "cmap", "hmtx", "loca", "head", "hhea", "maxp" }) {
+	// Tables FreeType reads: it refuses the font or reads what is left; either way nothing points outside.
+	for (const char* const tag : { "cmap", "hmtx", "loca", "head", "hhea", "maxp" }) {
 		const auto [offset, length] = table_of(whole, tag);
-		if (length == 0) {
-			BOOST_REQUIRE_MESSAGE(std::string_view(tag) == "kern", tag);
-			continue;
-		}
-		BOOST_REQUIRE(offset + length <= whole.size());
+		BOOST_REQUIRE_MESSAGE(length > 0u && offset + length <= whole.size(), tag);
 		for (const std::byte fill : { std::byte{ 0xFF }, std::byte{ 0x00 }, std::byte{ 0x5A } }) {
-			std::vector<std::byte> damaged = whole;
-			std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), fill);
-			expect_safe(damaged, std::string(tag) + " filled with " + std::to_string(static_cast<unsigned>(fill)));
+			build_damaged(filled(whole, offset, length, fill), std::string(tag) + " filled with " + std::to_string(static_cast<unsigned>(fill)));
 		}
-		// Only the middle of the table: the header stays, the lookups behind it are wrong.
-		std::vector<std::byte> middle = whole;
-		for (std::size_t at = offset + std::min<std::size_t>(length / 2, 32); at < offset + length; ++at) {
-			middle[at] = static_cast<std::byte>((at * 131u) & 0xFFu);
-		}
-		expect_safe(middle, std::string(tag) + " patterned after its header");
+		build_damaged(patterned_after_header(whole, offset, length), std::string(tag) + " patterned after its header");
 	}
-	BOOST_TEST(table_of(whole, "GPOS").second > 0u);
 }
 
-BOOST_AUTO_TEST_CASE(AGposTableThatIsDamaged_LeavesKerningOut_AndTheRestOfTheFontIsRead)
+BOOST_AUTO_TEST_CASE(ADamagedGposTable_LeavesKerningOut_AndTheRestOfTheFontIsRead)
 {
 	const std::vector<std::byte> whole = read_font("NotoSans-Regular.ttf");
 	const auto [offset, length] = table_of(whole, "GPOS");
-	BOOST_REQUIRE(length > 100u);
+	BOOST_REQUIRE(length > 100u && offset + length <= whole.size());
 
-	// The LookupList offset points past the table: FreeType would follow it unchecked.
-	std::vector<std::byte> damaged = whole;
-	damaged[offset + 8] = std::byte{ 0xFF };
-	damaged[offset + 9] = std::byte{ 0xFF };
-	const rnd::font_metrics_table table = expect_safe(damaged, "GPOS with a LookupList offset past its end");
-	BOOST_TEST(table.kerning_left_out);
-	BOOST_TEST(table.kerning.empty());
-	BOOST_TEST(table.glyphs.size() == 3884u);
-	BOOST_TEST(table.glyph_of(U'A') != 0u);
+	// The version of the table is wrong: left out whole.
+	for (const std::byte fill : { std::byte{ 0xFF }, std::byte{ 0x00 }, std::byte{ 0x5A } }) {
+		const auto table = build_damaged(filled(whole, offset, length, fill), "GPOS filled with " + std::to_string(static_cast<unsigned>(fill)));
+		BOOST_REQUIRE(table.has_value());
+		BOOST_TEST(table->kerning_left_out);
+		BOOST_TEST(table->kerning.empty());
+		BOOST_TEST(table->glyphs.size() == 3884u);
+		BOOST_TEST(table->glyph_of(U'A') != 0u);
+	}
+
+	// The LookupList offset points past the table.
+	std::vector<std::byte> past = whole;
+	past[offset + 8] = std::byte{ 0xFF };
+	past[offset + 9] = std::byte{ 0xFF };
+	const auto lookups_past = build_damaged(past, "GPOS with a LookupList offset past its end");
+	BOOST_REQUIRE(lookups_past.has_value());
+	BOOST_TEST(lookups_past->kerning_left_out);
+	BOOST_TEST(lookups_past->kerning.empty());
+
+	// A good header and wrong lookups behind it: whatever it gives is inside the font, and the font itself is read.
+	const auto patterned = build_damaged(patterned_after_header(whole, offset, length), "GPOS patterned after its header");
+	BOOST_REQUIRE(patterned.has_value());
+	BOOST_TEST(patterned->glyphs.size() == 3884u);
 
 	const auto sound = fnt::build_font_metrics(whole, 0, default_charset());
 	BOOST_REQUIRE(sound);
@@ -243,28 +239,12 @@ BOOST_AUTO_TEST_CASE(AGposTableThatIsDamaged_LeavesKerningOut_AndTheRestOfTheFon
 	BOOST_TEST(!sound->kerning.empty());
 }
 
-BOOST_AUTO_TEST_CASE(AKernFeatureThatNamesMoreLookupsThanAnyRealFontHas_LeavesKerningOut)
+BOOST_AUTO_TEST_CASE(AFaceIndexAboveTheLowest16Bits_IsRefused)
 {
-	std::vector<std::byte> font = read_font("NotoSans-Regular.ttf");
-	const std::size_t feature = first_kern_feature_table(font);
-	BOOST_REQUIRE(feature != 0u);
-	BOOST_REQUIRE(u16_at(font, feature + 2) < 8u);
-	font[feature + 2] = std::byte{ 0 };
-	font[feature + 3] = std::byte{ 40 };
-
-	const rnd::font_metrics_table table = expect_safe(font, "40 lookups of the kern feature");
-	BOOST_TEST(table.kerning_left_out);
-	BOOST_TEST(table.kerning.empty());
-}
-
-BOOST_AUTO_TEST_CASE(AGposTableAtTheEndOfTheFileThatIsCutShort_IsHiddenNotRead)
-{
-	std::vector<std::byte> font = read_font("NotoSans-Regular.ttf");
-	const auto [offset, length] = table_of(font, "GPOS");
-	BOOST_REQUIRE(offset + length <= font.size());
-	font.resize(offset + length / 2);
-	const rnd::font_metrics_table table = expect_safe(font, "the file ends inside the GPOS table");
-	BOOST_TEST(table.kerning.empty());
+	const std::vector<std::byte> font = read_font("NotoSans-Regular.ttf");
+	BOOST_TEST(fnt::build_font_metrics(font, 0, default_charset()).has_value());
+	BOOST_TEST(!fnt::build_font_metrics(font, 0x10000, default_charset()).has_value());
+	BOOST_TEST(!fnt::build_font_metrics(font, 0x10001, default_charset()).has_value());
 }
 
 BOOST_AUTO_TEST_CASE(ACharsetOfMoreThanTheLimit_IsRefusedNotCut)
