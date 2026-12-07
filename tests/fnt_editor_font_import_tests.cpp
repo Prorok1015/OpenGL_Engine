@@ -1,11 +1,15 @@
 #include <boost/test/unit_test.hpp>
 #include "test_manual_tasks.hpp"
 #include "test_temp_dir.hpp"
+#include "edt_file_menu.h"
 #include "edt_font_import.h"
+#include <snk/editor/edt_action_registry.h>
+#include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_job_service.h>
 #include <snk/command/cmd_policy.h>
 #include <snk/resource/res_asset_meta.h>
 #include <boost/json.hpp>
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -200,27 +204,32 @@ BOOST_AUTO_TEST_CASE(ANameTakenInAnyLayer_IsNotImported_ForEachOfTheFourFiles)
 
 BOOST_AUTO_TEST_CASE(ARequestThatCannotBeResolved_IsRefused)
 {
+	const auto code_of = [this](const edt::font_import_request& wanted) {
+		const edt::font_import_plan plan = importer->resolve(wanted, true);
+		BOOST_CHECK(!plan.ok());
+		return plan.code;
+	};
 	project_open = false;
-	BOOST_CHECK(!importer->resolve(request(), true).ok());
+	BOOST_CHECK_EQUAL(code_of(request()), cmd::codes::disabled);
 	project_open = true;
 
 	edt::font_import_request wanted = request();
 	wanted.path.clear();
-	BOOST_CHECK(!importer->resolve(wanted, true).ok());
+	BOOST_CHECK_EQUAL(code_of(wanted), cmd::codes::invalid_args);
 	wanted.path = "relative/font.ttf";
-	BOOST_CHECK(!importer->resolve(wanted, true).ok());
+	BOOST_CHECK_EQUAL(code_of(wanted), cmd::codes::invalid_args);
 	wanted.path = (dir.path() / "outside" / "missing.ttf").string();
-	BOOST_CHECK(!importer->resolve(wanted, true).ok());
+	BOOST_CHECK_EQUAL(code_of(wanted), cmd::codes::not_found);
 	wanted.path = (dir.path() / "outside").string();
-	BOOST_CHECK(!importer->resolve(wanted, true).ok());
+	BOOST_CHECK_EQUAL(code_of(wanted), cmd::codes::invalid_args);
 
-	BOOST_CHECK(!importer->resolve(request(std::nullopt, "Body.otf"), true).ok());
-	BOOST_CHECK(!importer->resolve(request(std::string{ "../escape" }), true).ok());
+	BOOST_CHECK_EQUAL(code_of(request(std::nullopt, "Body.otf")), cmd::codes::invalid_args);
+	BOOST_CHECK_EQUAL(code_of(request(std::string{ "../escape" })), cmd::codes::invalid_args);
 
 	const fs::path text_file = fs::weakly_canonical(dir.write("outside/readme.txt", "x"));
 	wanted = request();
 	wanted.path = text_file.string();
-	BOOST_CHECK(!importer->resolve(wanted, true).ok());
+	BOOST_CHECK_EQUAL(code_of(wanted), cmd::codes::invalid_args);
 	BOOST_CHECK(nothing_written());
 }
 
@@ -397,12 +406,9 @@ BOOST_AUTO_TEST_CASE(AnAgentsFileOverItsLimit_IsRefused)
 	importer = std::make_unique<edt::font_importer>(jobs, options());
 	BOOST_REQUIRE(importer->describe(request(), agent).has_value());
 	const edt::font_importer::started started = importer->start(request(), agent);
-	if (started.ok()) {
-		test_util::pump(tasks);
-		const auto info = jobs.info(started.job);
-		BOOST_REQUIRE(info.has_value());
-		BOOST_CHECK(info->status == edt::job_status::failed);
-	}
+	BOOST_CHECK(!started.ok());
+	BOOST_CHECK_EQUAL(started.code, cmd::codes::invalid_args);
+	BOOST_CHECK_EQUAL(started.job, 0u);
 	BOOST_CHECK(nothing_written());
 }
 
@@ -419,6 +425,91 @@ BOOST_AUTO_TEST_CASE(AnAgentsNetworkSource_IsRefusedBeforeAnyDiskAccess)
 			BOOST_CHECK_EQUAL(importer->start(wanted, agent).code, cmd::codes::denied);
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE(APersonSees_BeforeImport_ThatTheFileIsNoFontTheImportTakes)
+{
+	struct item
+	{
+		const char* label;
+		std::string bytes;
+		const char* why;
+	};
+	const std::vector<item> items{
+		{ "garbage", std::string(4096, 'x'), "not a TrueType font" },
+		{ "collection", std::string("ttcf") + std::string(4096, '\0'), ".ttc" },
+		{ "cff", std::string("OTTO") + std::string(4096, '\0'), "CFF" },
+	};
+	for (const item& entry : items) {
+		BOOST_TEST_CONTEXT(entry.label)
+		{
+			replace_source(entry.bytes);
+			edt::font_import_form form(*importer);
+			form.open("fonts", source);
+			BOOST_CHECK(!form.can_submit());
+			BOOST_CHECK_MESSAGE(form.problem().find(entry.why) != std::string::npos, form.problem());
+			const edt::font_import_plan plan = importer->resolve(request(), true);
+			BOOST_CHECK_EQUAL(plan.code, cmd::codes::invalid_args);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsQuestion_DoesNotSniffTheSource_ItsJobDoes)
+{
+	replace_source(std::string(4096, 'x'));
+	const std::optional<std::string> question = importer->describe(request(), agent);
+	BOOST_REQUIRE(question.has_value());
+	BOOST_CHECK_MESSAGE(question->find("This request will be refused") == std::string::npos, *question);
+	const edt::font_importer::started started = importer->start(request(), agent);
+	BOOST_REQUIRE_MESSAGE(started.ok(), started.error);
+	test_util::pump(tasks);
+	const auto info = jobs.info(started.job);
+	BOOST_REQUIRE(info.has_value());
+	BOOST_CHECK(info->status == edt::job_status::failed);
+	BOOST_CHECK_MESSAGE(info->error.find("not a TrueType font") != std::string::npos, info->error);
+	BOOST_CHECK(nothing_written());
+}
+
+BOOST_AUTO_TEST_CASE(AFontWithNoGlyphOfTheDefaultCharset_IsImportedWithAWarning)
+{
+	const std::string icons = read_file(fs::path(SNK_CORE_RES_DIR) / "fonts" / "lucide-icons.ttf");
+	std::vector<std::string> warnings;
+	const std::string why = edt::font_importer::font_problem(as_bytes(icons), &warnings);
+	BOOST_REQUIRE_MESSAGE(why.empty(), why);
+	BOOST_REQUIRE_EQUAL(warnings.size(), 1u);
+	BOOST_CHECK_MESSAGE(warnings[0].find("no glyph of the default character set") != std::string::npos, warnings[0]);
+
+	replace_source(icons);
+	const json::object done = imported(request());
+	BOOST_REQUIRE_EQUAL(done.at("warnings").as_array().size(), 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFontWhoseKerningTableIsDamaged_IsImportedWithAWarning)
+{
+	std::string damaged = font_text;
+	const auto u16 = [&](std::size_t at) {
+		return (static_cast<std::size_t>(static_cast<unsigned char>(damaged[at])) << 8) | static_cast<std::size_t>(static_cast<unsigned char>(damaged[at + 1]));
+	};
+	std::size_t offset = 0;
+	std::size_t length = 0;
+	for (std::size_t i = 0; i < u16(4); ++i) {
+		const std::size_t record = 12 + 16 * i;
+		if (damaged.compare(record, 4, "GPOS") == 0) {
+			offset = (u16(record + 8) << 16) | u16(record + 10);
+			length = (u16(record + 12) << 16) | u16(record + 14);
+		}
+	}
+	BOOST_REQUIRE(length > 100u && offset + length <= damaged.size());
+	std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), static_cast<char>(0xFF));
+	std::vector<std::string> warnings;
+	const std::string why = edt::font_importer::font_problem(as_bytes(damaged), &warnings);
+	BOOST_REQUIRE_MESSAGE(why.empty(), why);
+	BOOST_REQUIRE_EQUAL(warnings.size(), 1u);
+	BOOST_CHECK_MESSAGE(warnings[0].find("kerning") != std::string::npos, warnings[0]);
+
+	replace_source(damaged);
+	const json::object done = imported(request());
+	BOOST_CHECK_EQUAL(done.at("warnings").as_array().size(), 1u);
 }
 
 BOOST_AUTO_TEST_CASE(TheForm_ChecksTheNames_AndSubmitsAsAPerson)
@@ -445,6 +536,120 @@ BOOST_AUTO_TEST_CASE(TheForm_ChecksTheNames_AndSubmitsAsAPerson)
 	form.open("fonts", source);
 	form.set_name("Body.ttf");
 	BOOST_CHECK(!form.can_submit());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+struct font_action_fixture : font_fixture
+{
+	font_action_fixture()
+	{
+		hooks.font_import = importer.get();
+		menu = std::make_unique<edt::file_menu>(dialogs, actions, hooks);
+		menu->register_actions();
+	}
+
+	~font_action_fixture() { menu.reset(); }
+
+	cmd::result call(const cmd::origin& from, const json::object& args, std::string ticket = {})
+	{
+		cmd::call request;
+		request.args = args;
+		request.from = from;
+		request.confirmation = std::move(ticket);
+		return actions.invoke("file.import_font", request);
+	}
+
+	edt::dialog_service dialogs;
+	edt::action_registry actions;
+	edt::file_menu_hooks hooks;
+	std::unique_ptr<edt::file_menu> menu;
+};
+
+struct fixed_gate final : cmd::policy_gate
+{
+	explicit fixed_gate(cmd::policy_mode answer) : mode(answer) {}
+	cmd::policy_decision decide(const cmd::command_desc&, const cmd::call&) override
+	{
+		return { mode, "test policy", cmd::agent_category::unset };
+	}
+	bool can_ask() const override { return true; }
+	cmd::policy_mode mode;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(FntEditorFontImportAction, font_action_fixture)
+
+BOOST_AUTO_TEST_CASE(TheCommand_IsRegisteredWithItsSchema_AndAsksAPerson)
+{
+	const cmd::command_desc* command = actions.commands().find("file.import_font");
+	BOOST_REQUIRE(command != nullptr);
+	BOOST_CHECK((command->risk == cmd::danger::confirm));
+	BOOST_CHECK(command->starts_job);
+	BOOST_CHECK(command->mutates);
+	BOOST_CHECK(static_cast<bool>(command->describe));
+	BOOST_CHECK(command->describe_before_allowed_invoke);
+	BOOST_CHECK(!command->args_schema.as_object().at("additionalProperties").as_bool());
+}
+
+BOOST_AUTO_TEST_CASE(AnExtraProperty_IsRefusedByTheSchema)
+{
+	const cmd::result extra = call(cmd::origin::ui(), json::object{ { "path", source.string() }, { "overwrite", true } });
+	BOOST_CHECK(!extra.ok);
+	BOOST_CHECK_EQUAL(extra.code, cmd::codes::invalid_args);
+	BOOST_CHECK(nothing_written());
+}
+
+BOOST_AUTO_TEST_CASE(APersonsCall_StartsTheJob)
+{
+	const cmd::result result = call(cmd::origin::ui(), json::object{ { "path", source.string() }, { "folder", "type" } });
+	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
+	BOOST_CHECK_GT(result.value.as_object().at("job").as_int64(), 0);
+	test_util::pump(tasks);
+	BOOST_CHECK(fs::exists(top() / "type" / "NotoSans-Regular.font.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsCallThePolicyAllows_IsDescribedByTheRegistry_AndRuns)
+{
+	actions.commands().set_policy_gate(std::make_shared<fixed_gate>(cmd::policy_mode::allow));
+	const cmd::result result = call(agent, json::object{ { "path", source.string() } });
+	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
+	test_util::pump(tasks);
+	BOOST_CHECK(fs::exists(top() / "fonts" / "NotoSans-Regular.font.desc"));
+	actions.commands().set_policy_gate(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsCall_WithATicketNotApproved_IsDenied_AnApprovedOneRuns)
+{
+	actions.commands().set_policy_gate(std::make_shared<fixed_gate>(cmd::policy_mode::ask));
+	const json::object args{ { "path", source.string() } };
+	const cmd::result asked = call(agent, args);
+	BOOST_REQUIRE_EQUAL(asked.code, cmd::codes::confirmation_required);
+	const std::string ticket(asked.value.at("ticket").as_string());
+	BOOST_CHECK_EQUAL(call(agent, args, ticket).code, cmd::codes::denied);
+	test_util::pump(tasks);
+	BOOST_CHECK(nothing_written());
+
+	const cmd::result again = call(agent, args);
+	BOOST_REQUIRE_EQUAL(again.code, cmd::codes::confirmation_required);
+	const std::string approved(again.value.at("ticket").as_string());
+	BOOST_REQUIRE(actions.commands().approve(approved));
+	const cmd::result ran = call(agent, args, approved);
+	BOOST_REQUIRE_MESSAGE(ran.ok, ran.error);
+	test_util::pump(tasks);
+	BOOST_CHECK(fs::exists(top() / "fonts" / "NotoSans-Regular.font.desc"));
+	actions.commands().set_policy_gate(nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(ACallNeverDescribed_IsDenied)
+{
+	const cmd::result result = call(cmd::origin::test(), json::object{ { "path", source.string() } });
+	BOOST_CHECK(!result.ok);
+	BOOST_CHECK_EQUAL(result.code, cmd::codes::denied);
+	BOOST_CHECK(nothing_written());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

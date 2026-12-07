@@ -5,6 +5,7 @@
 #include "edt_file_menu.h"
 #include "edt_model_import_limits.h"
 #include <snk/common/fs_paths.h>
+#include <snk/common/logger/engine_log.h>
 #include <snk/common/text_escape.h>
 #include <snk/editor/edt_job_service.h>
 #include <snk/font_rasterizer/fnt_font_metrics.h>
@@ -18,6 +19,7 @@
 #include <array>
 #include <boost/json/serialize.hpp>
 #include <format>
+#include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <system_error>
@@ -25,6 +27,8 @@
 
 namespace json = boost::json;
 namespace fs = std::filesystem;
+
+static_assert(edt::k_font_file_limit == fnt::k_max_font_file_bytes, "the import takes the files the font adapter loads, no more and no fewer");
 
 namespace
 {
@@ -59,6 +63,23 @@ namespace
 	{
 		return { std::string(plan.meta.relative()), std::string(plan.desc_meta.relative()),
 			std::string(plan.font.relative()), std::string(plan.desc.relative()) };
+	}
+
+	// The first bytes of the file tell what it is, before anything reads the rest: a TrueType font (00 01 00 00, or "true"), a CFF font ("OTTO")
+	// or a collection ("ttcf") the font library does not take.
+	std::string container_problem(std::span<const std::byte> bytes)
+	{
+		const auto tag_is = [&bytes](const char (&tag)[5]) {
+			return bytes.size() >= 4 && std::equal(bytes.begin(), bytes.begin() + 4, tag, [](std::byte a, char b) { return static_cast<char>(a) == b; });
+		};
+		if (tag_is("OTTO")) {
+			return "the font has CFF outlines, which are not supported (the font library has the TrueType driver only)";
+		}
+		if (tag_is("ttcf")) {
+			return "a font collection (.ttc) is not supported: import one font file";
+		}
+		const bool true_type = bytes.size() >= 12 && ((bytes[0] == std::byte{ 0 } && bytes[1] == std::byte{ 1 } && bytes[2] == std::byte{ 0 } && bytes[3] == std::byte{ 0 }) || tag_is("true"));
+		return true_type ? std::string{} : std::string{ "the file is not a TrueType font" };
 	}
 
 	struct job_inputs
@@ -249,6 +270,18 @@ void edt::font_importer::resolve_person_source(const std::string& path, font_imp
 	if (ec) return refuse(cmd::codes::invalid_args, "the time of the source cannot be read");
 	plan.id = file_id_of(resolved);
 	if (!plan.id.valid) return refuse(cmd::codes::invalid_args, "the identity of the source on the disk cannot be read");
+	// A person sees at once, in the window, that the file is no font the import takes: four bytes, not the whole file. An agent's source
+	// is not looked at before a person approved it; the job reads it once and judges it again.
+	std::array<std::byte, 12> head{};
+	std::size_t read = 0;
+	{
+		std::ifstream in(resolved, std::ios::binary);
+		in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
+		read = static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0));
+	}
+	if (std::string why = container_problem(std::span<const std::byte>(head.data(), read)); !why.empty()) {
+		return refuse(cmd::codes::invalid_args, std::move(why));
+	}
 }
 
 edt::font_import_plan edt::font_importer::resolve_for_agent(const font_import_request& request, const fs::path& given,
@@ -404,7 +437,15 @@ edt::font_importer::started edt::font_importer::start(const font_import_request&
 	m_job = m_jobs.start_with_result(ds::lane::compute, { std::move(label), "import" }, m_lifetime,
 		[inputs = std::move(inputs)](ds::task_context& ctx) -> json::value { return run_import(inputs, ctx); },
 		[this, tags = std::move(tags)](ds::task_result<json::value>& result) {
-			if (result.ok() && m_options.written) m_options.written(tags);
+			if (!result.ok()) return;
+			if (result.value != nullptr && result.value->is_object()) {
+				if (const json::value* notes = result.value->as_object().if_contains("warnings"); notes != nullptr && notes->is_array()) {
+					for (const json::value& note : notes->as_array()) {
+						if (note.is_string()) egLOG_WARN("font", "import of {}: {}", tags[2].view(), std::string_view(note.as_string()));
+					}
+				}
+			}
+			if (m_options.written) m_options.written(tags);
 		});
 	return { m_job, {}, {} };
 }
@@ -415,19 +456,7 @@ std::string edt::font_importer::font_problem(std::span<const std::byte> bytes, s
 	if (bytes.size() > fnt::k_max_font_file_bytes) {
 		return std::format("the font file of {} exceeds {} (the most a font may have)", size_text(bytes.size()), limit_text(fnt::k_max_font_file_bytes));
 	}
-	const auto tag_is = [&bytes](const char (&tag)[5]) {
-		return bytes.size() >= 4 && std::equal(bytes.begin(), bytes.begin() + 4, tag, [](std::byte a, char b) { return static_cast<char>(a) == b; });
-	};
-	const bool true_type = bytes.size() >= 12 && ((bytes[0] == std::byte{ 0 } && bytes[1] == std::byte{ 1 } && bytes[2] == std::byte{ 0 } && bytes[3] == std::byte{ 0 }) || tag_is("true"));
-	if (tag_is("OTTO")) {
-		return "the font has CFF outlines, which are not supported (the font library has the TrueType driver only)";
-	}
-	if (tag_is("ttcf")) {
-		return "a font collection (.ttc) is not supported: import one font file";
-	}
-	if (!true_type) {
-		return "the file is not a TrueType font";
-	}
+	if (std::string why = container_problem(bytes); !why.empty()) return why;
 	std::vector<rnd::codepoint_range> ranges;
 	const std::vector<std::string> charset = rnd::default_font_charset();
 	if (const auto problem = rnd::parse_font_charset(charset, ranges)) {

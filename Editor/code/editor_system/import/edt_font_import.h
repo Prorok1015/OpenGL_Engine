@@ -21,12 +21,14 @@
 // The import of a font file into the project (#1652, US-68-C, EPIC-68 section 4.8): the `.ttf` is copied as it is, its `.resource` carries
 // importer "font" and the settings, and a `<name>.font.desc` beside it (with a `.resource` of its own) says which file it is. It follows
 // the import of a picture (edt_image_import.h): the same rules for where a source may lie, the one read of the source, four new files
-// written in an order that leaves nothing behind when one fails. No ImGui here: the agent's command, the asset browser's window and the
+// written in an order that takes back the files already written when one fails (the folder it made stays; each write is atomic on its own). No ImGui here: the agent's command, the asset browser's window and the
 // tests share it. Built only with FreeType (SNK_HAS_FREETYPE): the font is proved to load by the code that will load it.
 namespace edt
 {
 	class job_service;
 
+	// The most a font file may have: what the font adapter loads (fnt::k_max_font_file_bytes, checked where the library is built in).
+	inline constexpr std::uintmax_t k_font_file_limit = 64ull * 1024ull * 1024ull;
 	inline constexpr std::string_view k_font_importer = "font";
 	inline constexpr std::int64_t k_font_settings_version = 1;
 	inline constexpr std::string_view k_font_default_folder = "fonts";
@@ -95,9 +97,9 @@ namespace edt
 		std::function<void(const std::vector<res::tag>&)> written;
 		// For the lifetime of what a person was shown; null: steady_clock.
 		std::function<std::chrono::steady_clock::time_point()> now;
-		// The largest font file an agent or a person may import: both are fnt::k_max_font_file_bytes (64 MiB), the most the adapter loads.
-		std::uintmax_t max_agent_bytes = 64ull * 1024ull * 1024ull;
-		std::uintmax_t max_person_bytes = 64ull * 1024ull * 1024ull;
+		// The largest font file an agent or a person may import: the most the adapter loads.
+		std::uintmax_t max_agent_bytes = k_font_file_limit;
+		std::uintmax_t max_person_bytes = k_font_file_limit;
 		// Where an agent's source may lie (agent_source_path_problem, edt_agent_source_rule.h); tests fake a remote drive or mount.
 		std::function<unsigned(char letter)> drive_type = system_drive_type;
 		std::function<std::optional<std::string>()> mount_table = system_mount_table;
@@ -143,7 +145,7 @@ namespace edt
 
 		// Writes the font's `.resource` (a new guid, the recipe), the desc's `.resource` (another new guid, no importer: an output), the
 		// font's bytes and the desc, in that order, below `top`; each one new (never over a file) and never through a link. On a failure
-		// the files already written are removed, newest first. An error names a file below `top` as res:// and holds no absolute path.
+		// the files already written are removed, newest first (a folder made for them stays). An error names a file below `top` as res:// and holds no absolute path.
 		static font_import_written write_files(const std::filesystem::path& top, const font_import_plan& plan,
 			std::span<const std::byte> bytes, const std::function<bool(std::string_view)>& fail_step = {});
 

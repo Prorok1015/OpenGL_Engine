@@ -3,9 +3,12 @@
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/text/rnd_font_desc.h>
+#include "edt_asset_picker.h"
+#include "edt_font_import.h"
 #include "edt_font_problems.h"
 #include "test_scene_env.hpp"
 
+#include <boost/json/serialize.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
@@ -233,6 +236,34 @@ BOOST_AUTO_TEST_CASE(ALoadedFontNamesTheFilesItsVerdictDependsOn)
 		return;
 	}
 	BOOST_FAIL("the font did not load");
+}
+
+BOOST_AUTO_TEST_CASE(TheFontDescTheImportWrites_IsTakenByTheLoader_AndItsSourceMatchesThePickerFilter)
+{
+	const res::asset_id guid = res::generate_asset_id();
+	const res::tag source{ "memory://t/noto.ttf" };
+	const res::tag desc = put("imported.font.desc", boost::json::serialize(edt::font_importer::font_desc_json(source, guid)));
+	files.push_back(desc);
+	settle();
+	BOOST_TEST(rows().empty());
+	auto handle = rs->require<rnd::font_resource>(desc);
+	handle.wait();
+	BOOST_REQUIRE(handle.is_ready());
+	BOOST_REQUIRE(!handle.has_error());
+	BOOST_TEST(handle.get()->file()->get_tag().view() == source.view());
+	BOOST_TEST(handle.get()->metrics().glyphs.size() > 1000u);
+}
+
+BOOST_AUTO_TEST_CASE(TheSourceFieldOfAFontDesc_TakesATtfAndAnOtf_InThePickerAndTheFilter)
+{
+	const desc::type_schema* schema = descs->find_schema("font_desc");
+	BOOST_REQUIRE(schema != nullptr);
+	const desc::field_schema* field = schema->find_field("source");
+	BOOST_REQUIRE(field != nullptr);
+	const edt::picker::filter filter = edt::picker::filter_of(*field);
+	BOOST_TEST(edt::picker::extension_matches("res://fonts/a.ttf", filter.extensions));
+	BOOST_TEST(edt::picker::extension_matches("res://fonts/a.otf", filter.extensions));
+	BOOST_TEST(!edt::picker::extension_matches("res://fonts/a.png", filter.extensions));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
