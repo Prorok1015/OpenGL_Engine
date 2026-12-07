@@ -385,7 +385,7 @@ namespace
 		return out;
 	}
 
-	constexpr std::string_view sampler_keys[] = { "slot", "name", "label" };
+	constexpr std::string_view sampler_keys[] = { "slot", "name", "label", "type" };
 
 	// One entry of "samplers"; `slots` and `names` hold those of the usable entries before it.
 	rnd::shader_sampler read_sampler(const json::value& in, const std::string& pointer, const std::vector<std::uint32_t>& slots,
@@ -402,7 +402,7 @@ namespace
 			return out;
 		};
 		if (!in.is_object()) {
-			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\"}");
+			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\", \"type\"}");
 		}
 		const json::object& object = in.as_object();
 		for (const auto& entry : object) {
@@ -435,6 +435,17 @@ namespace
 				out.label = std::string(text_of(label->as_string()));
 			} else {
 				warn("/label", "a label is a string");
+			}
+		}
+		if (const json::value* type = object.if_contains("type")) {
+			const json::string* text = type->if_string();
+			if (text && text_of(*text) == rnd::sampler_type_name(rnd::sampler_type::texture_2d)) {
+				out.type = rnd::sampler_type::texture_2d;
+			} else if (text && text_of(*text) == rnd::sampler_type_name(rnd::sampler_type::texture_cube)) {
+				out.type = rnd::sampler_type::texture_cube;
+			} else {
+				warn("/type", "the type of a sampler is \"2d\" or \"cube\"; it is read as \"2d\" and the entry is written back as it is");
+				out.written = in;
 			}
 		}
 		return out;
@@ -498,6 +509,11 @@ bool rnd::shader_parameters_from_json(std::vector<shader_parameter>& parameters,
 	return true;
 }
 
+std::string_view rnd::sampler_type_name(sampler_type type)
+{
+	return type == sampler_type::texture_cube ? "cube" : "2d";
+}
+
 json::value rnd::shader_samplers_to_json(const std::vector<shader_sampler>& samplers)
 {
 	json::array array;
@@ -512,6 +528,9 @@ json::value rnd::shader_samplers_to_json(const std::vector<shader_sampler>& samp
 		object["name"] = sampler.name;
 		if (!sampler.label.empty()) {
 			object["label"] = sampler.label;
+		}
+		if (sampler.type != sampler_type::texture_2d) {
+			object["type"] = std::string(sampler_type_name(sampler.type));
 		}
 		array.push_back(json::value(std::move(object)));
 	}

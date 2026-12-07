@@ -201,11 +201,13 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 	const ImGuiID slot_id = ImGui::GetID("##slot");
 	const texture_slot_state current = m_slots.state(slot);
 	const bool can_pick = catalog && catalog->ready();
-	const picker::reference_state verdict = can_pick && !current.text.empty() ? picker::judge_texture_text(current.text, *catalog)
+	const picker::reference_state verdict = can_pick && !current.text.empty() ? picker::judge_texture_text(current.text, *catalog, slot.type)
 		: picker::reference_state{};
 
-	draw_slot_thumbnail(slot, current.text, verdict.severity != picker::reference_state::level::error,
-		catalog ? catalog->revision() : 0);
+	// A cube map has no 2D picture to show, and a texture of the other type would be drawn through the wrong handle.
+	const bool previewable = slot.type == rnd::sampler_type::texture_2d && verdict.severity != picker::reference_state::level::error
+		&& verdict.severity != picker::reference_state::level::warning;
+	draw_slot_thumbnail(slot, current.text, previewable, catalog ? catalog->revision() : 0);
 	ImGui::SameLine();
 	ImGui::BeginGroup();
 	if (slot.declared) {
@@ -230,7 +232,8 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 	}
 	ImGui::EndDisabled();
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-		ImGui::SetTooltip("%s", can_pick ? "Pick a texture (a .txm.desc)." : "The asset list is not ready.");
+		ImGui::SetTooltip("%s", !can_pick ? "The asset list is not ready."
+			: slot.type == rnd::sampler_type::texture_cube ? "Pick a cube map (a texture_cubemap_desc)." : "Pick a texture (a .txm.desc).");
 	}
 	ImGui::SameLine();
 	// The reference is the drop target; a click opens the picker as "..." does.
@@ -249,7 +252,7 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 			// The browser sends the path below res:// with its terminating zero.
 			if (payload->DataSize > 0) {
 				const std::string path(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize) - 1);
-				const picker::texture_choice choice = picker::choose_texture(path, catalog, m_picture_texture);
+				const picker::texture_choice choice = picker::choose_texture(path, catalog, m_picture_texture, slot.type);
 				state.drop_notes.erase(slot_id);
 				if (choice.answer.outcome == picker::verdict::result::rejected) {
 					state.drop_refusals[slot_id] = std::format("'{}': {}", path, choice.answer.reason);
@@ -274,7 +277,7 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 	ImGui::EndDisabled();
 
 	boost::json::value picked;
-	if (catalog && schema_ui::draw_picker_popup(picker::texture_filter(), *catalog, state, slot_id, picked)) {
+	if (catalog && schema_ui::draw_picker_popup(picker::texture_filter(slot.type), *catalog, state, slot_id, picked)) {
 		state.drop_refusals.erase(slot_id);
 		state.drop_notes.erase(slot_id);
 		m_slots.set(slot, std::move(picked));
@@ -291,6 +294,8 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 	}
 	if (verdict.severity == picker::reference_state::level::error) {
 		ImGui::TextColored(colors().error, "%s", verdict.text.c_str());
+	} else if (verdict.severity == picker::reference_state::level::warning) {
+		ImGui::TextColored(colors().warning, "%s", verdict.text.c_str());
 	} else if (verdict.severity == picker::reference_state::level::note) {
 		ImGui::TextDisabled("%s", verdict.text.c_str());
 	}

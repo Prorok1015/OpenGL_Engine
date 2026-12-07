@@ -322,8 +322,8 @@ BOOST_AUTO_TEST_CASE(TheChainIsMergedFromTheFarthestParentToTheNearest)
 	BOOST_TEST(!document.inherited().contains("__parent"));
 }
 
-// #964: the engine loads a file's parent by its path; until it follows the guid the document does the same.
-BOOST_AUTO_TEST_CASE(AParentWrittenAsAReferenceObject_IsFoundByItsPath)
+// #964: the parent is the file that holds its guid now, as the engine loads it; without an index or a holder, its path.
+BOOST_AUTO_TEST_CASE(AParentWrittenAsAReferenceObject_IsTheFileThatHoldsItsGuid_ElseItsPath)
 {
 	put("parent.desc", R"({"__type":"test.config","speed":2.5})");
 	put("moved.desc", R"({"__type":"test.config","speed":6.5})");
@@ -351,9 +351,9 @@ BOOST_AUTO_TEST_CASE(AParentWrittenAsAReferenceObject_IsFoundByItsPath)
 	const std::vector<res::tag> parents = indexed.parents();
 	rs->set_asset_index(nullptr);
 	BOOST_REQUIRE_MESSAGE(followed.opened, followed.error);
-	BOOST_TEST(speed == 2.5, "the path is the parent, wherever the guid leads");
+	BOOST_TEST(speed == 6.5, "the guid leads to the file that holds it, the stale path does not");
 	BOOST_REQUIRE(parents.size() == 1u);
-	BOOST_TEST(parents.front().view() == "res://parent.desc");
+	BOOST_TEST(parents.front().view() == "res://moved.desc");
 
 	const auto refused = [this](const res::tag& file) {
 		const edt::open_result result = make().open(file);
@@ -361,8 +361,14 @@ BOOST_AUTO_TEST_CASE(AParentWrittenAsAReferenceObject_IsFoundByItsPath)
 		BOOST_TEST(result.error.find("res://") != std::string::npos, result.error);
 	};
 	refused(put("user_ref.desc", R"({"__type":"test.config","__parent":{"path":"user://p.desc"}})"));
-	refused(put("guid_only.desc", R"({"__type":"test.config","__parent":{"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"}})"));
 	refused(put("other_key.desc", R"({"__type":"test.config","__parent":{"path":"res://parent.desc","x":1}})"));
+
+	const res::tag guid_only = put("guid_only.desc",
+		R"({"__type":"test.config","__parent":{"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"}})");
+	const edt::open_result unheld = make().open(guid_only);
+	BOOST_TEST(!unheld.opened);
+	BOOST_TEST(unheld.error == std::format("'{}' /__parent: '__parent' names the guid "
+		"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f, which no file holds, and no path", guid_only.view()));
 }
 
 BOOST_AUTO_TEST_CASE(AParentMayLiveInALowerLayer_TheDocumentItselfMayNot)
