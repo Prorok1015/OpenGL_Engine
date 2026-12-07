@@ -1187,4 +1187,20 @@ BOOST_AUTO_TEST_CASE(TryRunInline_ClaimsAQueuedTaskForABlockedWorker)
 	BOOST_TEST(!tasks.try_run_inline(987654321)); // unknown id
 }
 
+// #1738: wait_idle on a lifetime whose task has finished and been released (its weak_ptr in the lifetime expired) must still be
+// ordered after everything the task did. Only TSan can fail this: the plain int is the witness. The handle is dropped at once and
+// its status never read: polling done() or destroying the handle would itself give TSan an edge.
+BOOST_AUTO_TEST_CASE(WaitIdleOrdersAfterATaskThatFinishedAndWasReleased)
+{
+	ds::task_system tasks{ ds::task_system_config{} };
+	for (int round = 0; round < 200; ++round) {
+		ds::lifetime owner;
+		int written_by_the_task = 0;
+		(void)tasks.run(lane::compute, { "writer" }, owner, [&](ds::task_context&) { written_by_the_task = round + 1; });
+		std::this_thread::sleep_for(5ms);
+		tasks.wait_idle(owner);
+		BOOST_REQUIRE(written_by_the_task == round + 1);
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
