@@ -82,7 +82,8 @@ namespace rnd
 		std::string name{};
 		// What the material window shows; empty: the name.
 		std::string label{};
-		// The entry as the file has it when it is not usable, written back unchanged (as for shader_parameter).
+		// The entry as the file has it when it is not usable, or has a "type" this version does not know (the sampler stays
+		// usable and reads as texture_2d), written back unchanged (as for shader_parameter): a value of another version survives a save.
 		json::value written{};
 		// False for an entry with no slot of the material's (0 .. material_texture_count - 1), a slot or name taken, or a name
 		// that is no identifier.

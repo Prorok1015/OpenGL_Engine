@@ -423,7 +423,8 @@ namespace
 			} else if (text && text_of(*text) == rnd::sampler_type_name(rnd::sampler_type::texture_cube)) {
 				out.type = rnd::sampler_type::texture_cube;
 			} else {
-				warn("/type", "the type of a sampler is \"2d\" or \"cube\"; it is read as \"2d\"");
+				warn("/type", "the type of a sampler is \"2d\" or \"cube\"; it is read as \"2d\" and the entry is written back as it is");
+				out.written = in;
 			}
 		}
 		return out;
