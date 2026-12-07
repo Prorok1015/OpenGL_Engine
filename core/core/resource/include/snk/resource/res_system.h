@@ -314,6 +314,11 @@ namespace res
 		// next sweep drops included, those of failed loads not. For tests and diagnostics.
 		std::size_t reference_edge_count() const;
 
+		// Read-only: how many references the loads in progress, done or failed read by their path while no file held their
+		// guid (#1700, #1709); each is dropped when the owner loads again, is evicted or released, or the guid lands on the file
+		// read. A failed owner keeps its entries: it loads again when the guid gets a file. For tests and diagnostics.
+		std::size_t unbound_reference_count() const;
+
 		// For a desc field of the resource deserialized on this thread that refers to `target` (#958): empty when the
 		// reference may hold `target`, and then it is recorded; otherwise why not, with the chain. A reference that comes
 		// back to the resource through what the resources it reaches refer to would keep them all alive for good (each
@@ -657,6 +662,7 @@ namespace res
 		struct wait_graph;
 		struct reference_graph;
 		reference_graph& references() const;
+		void check_unbound_references();
 
 		// The pipeline: resolve -> collect_dependencies (compute) -> require each dependency, no waiting ->
 		// deserialize (compute) once all are ready. A block with no dependencies is one compute task.

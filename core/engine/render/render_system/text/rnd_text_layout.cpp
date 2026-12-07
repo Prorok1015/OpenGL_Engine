@@ -1,5 +1,7 @@
 #include <snk/render/text/rnd_text_layout.h>
 
+#include "rnd_utf8.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -13,7 +15,6 @@
 
 namespace
 {
-	constexpr char32_t k_replacement = U'�';
 	constexpr char32_t k_soft_hyphen = U'­';
 	constexpr std::uint32_t k_no_soft_hyphen = std::numeric_limits<std::uint32_t>::max();
 	constexpr std::size_t k_none = std::numeric_limits<std::size_t>::max();
@@ -22,90 +23,13 @@ namespace
 	// Shaping again can move the break to another unsafe glyph and back; past this the line is placed as it is.
 	constexpr int k_reshapes_per_line = 4;
 
-	struct decoded
-	{
-		char32_t codepoint = 0;
-		std::uint32_t length = 0;
-	};
-
-	bool between(std::uint8_t value, std::uint8_t low, std::uint8_t high)
-	{
-		return value >= low && value <= high;
-	}
-
-	// One U+FFFD per maximal invalid subpart, as the Unicode standard recommends (section 3.9): an incomplete sequence
-	// is one replacement, a stray byte is one replacement.
-	decoded decode_one(std::string_view text, std::size_t at)
-	{
-		const auto byte = [&](std::size_t index) { return static_cast<std::uint8_t>(text[index]); };
-		const std::uint8_t lead = byte(at);
-		if (lead < 0x80) {
-			return { lead, 1 };
-		}
-		std::uint32_t trailing = 0;
-		char32_t codepoint = 0;
-		std::uint8_t low = 0x80;
-		std::uint8_t high = 0xBF;
-		if (between(lead, 0xC2, 0xDF)) {
-			trailing = 1;
-			codepoint = lead & 0x1Fu;
-		} else if (between(lead, 0xE0, 0xEF)) {
-			trailing = 2;
-			codepoint = lead & 0x0Fu;
-			low = lead == 0xE0 ? 0xA0 : 0x80;	// overlong
-			high = lead == 0xED ? 0x9F : 0xBF;	// surrogates
-		} else if (between(lead, 0xF0, 0xF4)) {
-			trailing = 3;
-			codepoint = lead & 0x07u;
-			low = lead == 0xF0 ? 0x90 : 0x80;	// overlong
-			high = lead == 0xF4 ? 0x8F : 0xBF;	// past U+10FFFF
-		} else {
-			return { k_replacement, 1 };
-		}
-		std::uint32_t length = 1;
-		for (std::uint32_t k = 0; k < trailing; ++k) {
-			const std::size_t index = at + length;
-			if (index >= text.size() || !between(byte(index), low, high)) {
-				return { k_replacement, length };
-			}
-			codepoint = (codepoint << 6) | (byte(index) & 0x3Fu);
-			++length;
-			low = 0x80;
-			high = 0xBF;
-		}
-		return { codepoint, length };
-	}
-
-	void append_utf8(std::pmr::string& out, char32_t codepoint)
-	{
-		const auto put = [&](std::uint32_t value) { out.push_back(static_cast<char>(value)); };
-		const auto cp = static_cast<std::uint32_t>(codepoint);
-		if (cp < 0x80) {
-			put(cp);
-		} else if (cp < 0x800) {
-			put(0xC0 | (cp >> 6));
-			put(0x80 | (cp & 0x3F));
-		} else if (cp < 0x10000) {
-			put(0xE0 | (cp >> 12));
-			put(0x80 | ((cp >> 6) & 0x3F));
-			put(0x80 | (cp & 0x3F));
-		} else {
-			put(0xF0 | (cp >> 18));
-			put(0x80 | ((cp >> 12) & 0x3F));
-			put(0x80 | ((cp >> 6) & 0x3F));
-			put(0x80 | (cp & 0x3F));
-		}
-	}
+	using rnd::utf8::combining_mark;
+	using rnd::utf8::decode_one;
+	using rnd::utf8::decoded;
 
 	bool dropped_control(char32_t cp)
 	{
 		return (cp < 0x20 && cp != U'\n' && cp != U'\t') || (cp >= 0x7F && cp <= 0x9F);
-	}
-
-	bool combining_mark(char32_t cp)
-	{
-		return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF)
-			|| (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE20 && cp <= 0xFE2F);
 	}
 
 	bool no_break(char32_t cp)
@@ -272,7 +196,7 @@ namespace
 			m_utf8.reserve((last - first) * 4u);
 			m_cp_of_byte.reserve((last - first) * 4u);
 			for (std::uint32_t c = first; c < last; ++c) {
-				append_utf8(m_utf8, m_cps[c]);
+				rnd::utf8::append(m_utf8, m_cps[c]);
 				m_cp_of_byte.resize(m_utf8.size(), c);
 			}
 			m_glyphs.clear();
@@ -295,7 +219,7 @@ namespace
 			std::pmr::string utf8(m_scratch);
 			utf8.reserve(text.size() * 4);
 			for (const char32_t cp : text) {
-				append_utf8(utf8, cp);
+				rnd::utf8::append(utf8, cp);
 			}
 			std::pmr::vector<rnd::shaped_glyph> glyphs(m_scratch);
 			glyphs.reserve(text.size() + 2);
