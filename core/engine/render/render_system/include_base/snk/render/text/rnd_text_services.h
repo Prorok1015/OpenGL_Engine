@@ -71,9 +71,14 @@ namespace rnd
 		bool truncated = false;
 		// False while a font of the chain loads: the rest is zero, not a guess.
 		bool ready = false;
+		// Ready, but no font of the chain loaded (a missing or broken file, no font support in the build): nothing
+		// was laid out.
+		bool font_missing = false;
 	};
 
 	inline constexpr std::size_t k_layout_cache_entries = 4096;
+	// The font an empty font tag stands for, as a file of engine:// (res::resource_system::engine_file).
+	inline constexpr std::string_view k_default_font_file = "fonts/NotoSans-Regular.font.desc";
 
 	// The text services of the engine (EPIC-68 sections 4.2, 4.4 and 4.8), one per engine in its app_data_storage: the
 	// layout cache over the default shaper, the shared glyph atlas and its feeder (US-68-D). Fonts are asked for
@@ -102,6 +107,9 @@ namespace rnd
 			std::pmr::memory_resource* scratch);
 
 		std::size_t cached_layouts() const;
+		res::tag default_font() const;
+		// The thread that built the services: layout() and the glyph calls run there only.
+		bool on_owner_thread() const noexcept;
 
 		// Main thread. Until a rasterizer is set, glyph requests wait in the atlas and nothing fails. Another call
 		// replaces the feeder: the batches of the old one are cancelled and their glyphs can be requested again; an
@@ -200,7 +208,6 @@ namespace rnd
 		void note_glyph_font(const std::shared_ptr<const font_resource>& font);
 		void forget_glyph_font(const res::tag& tag);
 		glyph_font_source glyph_font_of(std::uint64_t id) const;
-		bool on_owner_thread() const noexcept;
 
 		res::resource_system& m_resources;
 		const std::size_t m_cache_entries;
@@ -232,6 +239,9 @@ namespace rnd
 		std::thread::id m_owner_thread;
 		std::vector<std::uint64_t> m_glyph_ids_scratch;
 	};
+
+	// The font an empty font tag stands for: k_default_font_file under engine://.
+	SNK_API res::tag default_font(const res::resource_system& resources);
 
 	// The size of a text before it is drawn (EPIC-68 section 4.4), from the cached layout. Internal to the engine; the
 	// export a game module calls is scn::measure_text (US-68-F, #1655). Main thread, as text_services::layout.

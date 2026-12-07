@@ -8,6 +8,7 @@
 #include <snk/input/inp_input_router.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/shader/rnd_material_compiler.h>
+#include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
@@ -50,6 +51,8 @@ namespace {
 			m_storage.attach(borrowed(m_layer->components()));
 			// Borrowed like the rest: the layer destroys its hot reload manager while its resources are still there.
 			m_storage.attach(borrowed(*m_layer->hot_reload()));
+			// scn::measure_text takes the module's storage and reads the engine's text services through it (#1655).
+			m_storage.expose<rnd::text_services>();
 			cfg::reset_unused_warnings();
 			m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr);
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,

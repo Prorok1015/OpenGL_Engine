@@ -23,6 +23,8 @@ foreach(_variant IN ITEMS "" v2 failing bad_api old_api bad_restore bad_layout n
 		# snk_engine.dll exports only SNK_API: Boost.JSON (desc serialize/deserialize) needs its own static
 		# copy in the module, as in editor_system (SPIKE-218 §3.6). On Linux the engine's copy is used.
 		target_link_libraries(${_target} PRIVATE Boost::json)
+		# SNK_DECLARE_MODULE instantiates the whole module layout key (C1128 without it, #1655).
+		target_compile_options(${_target} PRIVATE /bigobj)
 	endif()
 	add_dependencies(unit_tests ${_target})
 endforeach()
@@ -47,6 +49,7 @@ target_compile_definitions(test_game_dll_sibling PRIVATE TEST_DLL_SIBLING
 target_link_libraries(test_game_dll_sibling PRIVATE snk::engine snk::engine_api snk::sanitizers test_sibling_dll)
 if(MSVC)
 	target_link_libraries(test_game_dll_sibling PRIVATE Boost::json)
+	target_compile_options(test_game_dll_sibling PRIVATE /bigobj)
 endif()
 set_target_properties(test_game_dll_sibling PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")
 add_dependencies(unit_tests test_game_dll_sibling test_sibling_dll)

@@ -25,45 +25,12 @@
 #include <vector>
 
 // rnd::text_services and rnd::measure_text (US-68-E #1654, EPIC-68 section 4.4) on a resource system whose tasks the
-// test runs itself (test_util::manual_tasks): a font is a ".tfont" text file read by a test adapter, no FreeType.
-// Lines: "glyph <codepoint> <advance>", "fallback <tag>", "face <index>"; 1000 units per em, ascent 800, descent -200.
+// test runs itself (test_util::manual_tasks): a font is a ".tfont" text file read by test_fonts::tfont_adapter,
+// no FreeType.
 
 namespace {
 
-std::atomic<std::uint64_t> g_generation{ 0 };
-
-struct tfont_adapter : core::res::adapter_interface
-{
-	static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "tfont" });
-
-	std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag,
-		const std::vector<std::byte>& raw) const override
-	{
-		std::istringstream lines(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()));
-		test_fonts::font_spec spec;
-		std::string kind;
-		while (lines >> kind) {
-			if (kind == "glyph") {
-				std::uint32_t codepoint = 0;
-				std::uint16_t advance = 0;
-				lines >> codepoint >> advance;
-				spec.glyphs.push_back({ static_cast<char32_t>(codepoint), advance });
-			} else if (kind == "fallback") {
-				std::string target;
-				lines >> target;
-				spec.fallback.emplace_back(target);
-			} else if (kind == "face") {
-				lines >> spec.face_index;
-			}
-		}
-		return std::const_pointer_cast<rnd::font_resource>(test_fonts::make_font(tag, spec, ++g_generation));
-	}
-
-	std::vector<std::byte> serialize(const res::tag&, const std::shared_ptr<res::resource_entry>&) const override
-	{
-		return {};
-	}
-};
+using test_fonts::tfont_adapter;
 
 bool same(float a, float b)
 {
