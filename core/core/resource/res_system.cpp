@@ -1102,8 +1102,9 @@ void res::resource_system::stop_loading() {
   m_tasks.wait_idle(m_lifetime);
   cancel_parked();
   m_graph->clear();
-  // A load task that ran the reference graph under its lock is over: taking the lock once more is the happens-before edge from its
-  // last touch to whoever destroys the graph next (#1735), and nobody is left inside it.
+  // wait_idle guarantees no load task is inside the graph, but a task that finished and expired gives wait_idle no happens-before
+  // edge (ds::lifetime::bound keeps weak_ptrs). Taking the graph's lock once more supplies the edge from such a task's last touch
+  // to whoever destroys the graph next (#1735).
   references().barrier();
 }
 
@@ -1369,9 +1370,9 @@ void res::resource_system::deserialize_stage(const res::tag &tag,
   }
   try {
     const res::load_scope scope(block);
-    // The last touch of the reference graph comes before the result is published: set_ready wakes whoever waits for the block, and a
-    // waiter may stop and destroy the resource_system, graph included, while this task is still running (#1735). "Settled" means the
-    // deserialize returned; the block is ready right after it, as nothing between the two can fail.
+    // The last touch of the reference graph comes before the result is published: set_ready is the last synchronisation main has with
+    // this worker, so a touch after it is unordered against the graph's destructor (#1735). "Settled" means the deserialize returned;
+    // the block is ready right after it, as nothing between the two can fail.
     std::shared_ptr<res::resource_entry> entry = ad->deserialize(tag, raw->data, deps);
     references().mark_settled(block.get());
     block->set_ready(std::move(entry));

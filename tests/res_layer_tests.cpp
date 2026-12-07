@@ -785,14 +785,40 @@ BOOST_AUTO_TEST_CASE(stop_loading_waits_for_a_deserialize_already_running)
 	threaded.drain_main(std::chrono::milliseconds(50));
 }
 
-// #1735: a root with loads in flight is stopped and destroyed at once, round after round, on a threaded pool: the reference graph is
-// touched by the load tasks until stop_loading returns and never after (TSan: the destructor against `mark_settled`).
-BOOST_AUTO_TEST_CASE(a_root_stopped_and_destroyed_with_loads_in_flight_leaves_nothing_touching_its_graph)
+// #1735: a root whose load has finished and whose task state is released (the pool's weak_ptr expired, so wait_idle has no
+// happens-before edge with the worker) is stopped and destroyed: the worker's last touch of the reference graph must be ordered
+// before the graph's destructor (TSan: the destructor against `mark_settled`).
+BOOST_AUTO_TEST_CASE(a_root_destroyed_after_its_load_finished_has_no_unordered_touch_of_its_graph)
+{
+	ds::task_system threaded;
+	constexpr int rounds = 200;
+	for (int round = 0; round < rounds; ++round) {
+		BOOST_TEST_CONTEXT("round " << round) {
+			const res::tag tag{ "memory://graph/finished" + std::to_string(round) + ".node" };
+			res::resource_system root{ threaded, res::mount_table{} };
+			root.registrate_resolver<test_util::ram_resolver>(res::tag::memory);
+			root.registrate_adapter<base_node_adapter>(base_node_adapter::INFO);
+			BOOST_REQUIRE(root.store(tag, test_util::to_bytes("n")));
+			const auto handle = root.require<base_node>(tag);
+			for (int waited_ms = 0; !handle.is_ready() && waited_ms < 10'000; ++waited_ms) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			BOOST_REQUIRE(handle.is_ready());
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	}
+	threaded.drain_main(std::chrono::milliseconds(50));
+}
+
+// #1735: stress, not the reproduction: a root with loads in flight is stopped and destroyed at once, round after round.
+BOOST_AUTO_TEST_CASE(stress_a_root_stopped_and_destroyed_with_loads_in_flight)
 {
 	ds::task_system threaded;
 	constexpr int rounds = 200;
 	constexpr int chain = 12;
-	const auto tag_of = [](int round, int index) { return res::tag{ "memory://graph/r" + std::to_string(round) + "_" + std::to_string(index) + ".node" }; };
+	const auto tag_of = [](int round, int index) {
+		return res::tag{ "memory://graph/r" + std::to_string(round) + "_" + std::to_string(index) + ".node" };
+	};
 	for (int round = 0; round < rounds; ++round) {
 		BOOST_TEST_CONTEXT("round " << round) {
 			res::resource_system root{ threaded, res::mount_table{} };
@@ -807,8 +833,6 @@ BOOST_AUTO_TEST_CASE(a_root_stopped_and_destroyed_with_loads_in_flight_leaves_no
 			for (int index = 0; index < chain; ++index) {
 				handles.push_back(root.require<base_node>(tag_of(round, index)));
 			}
-			// Half the rounds drop the handles first (their blocks go while the loads run), half keep them; half stop explicitly,
-			// the others leave it to the destructor.
 			if (round % 4 >= 2) handles.clear();
 			if (round % 2 == 1) root.stop_loading();
 		}
