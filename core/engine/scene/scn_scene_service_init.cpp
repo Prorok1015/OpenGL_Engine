@@ -18,6 +18,7 @@
 
 
 #include <snk/scene/level/scn_render_data_extractor.h>
+#include <snk/render/text/rnd_text_services.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/render/rnd_render_system.h>
@@ -71,8 +72,9 @@ void scn::scene_init(ds::app_data_storage &store) {
   auto &frame_assembler = store.construct<rnd::frame_assembler>();
   // render_data_extractor builds per-camera packet.lights consumed by the passes;
   // the former standalone light_extractor wrote a global scene_lights_t that nothing read.
+  rnd::text_services* text = store.has_value<rnd::text_services>() ? &store.require<rnd::text_services>() : nullptr;
   frame_assembler.add_extractor(std::make_shared<scn::render_data_extractor>(
-      store.require<scn::context_manager>()));
+      store.require<scn::context_manager>(), text));
 
   auto& render_system = store.require<rnd::render_system>();
   render_system.set_skinning_manager(&store.require<rnd::skinning_manager>());

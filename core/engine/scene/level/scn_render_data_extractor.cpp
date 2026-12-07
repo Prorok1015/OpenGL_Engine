@@ -1,6 +1,7 @@
 #include <snk/scene/level/scn_render_data_extractor.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
+#include "../scn_text_request.h"
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -30,6 +31,51 @@ namespace {
         default: return rnd::clear_mode::all;
         }
     }
+
+    // The texts of one world (EPIC-68 section 4.5): the cached layout of each, the glyphs it needs asked of the atlas,
+    // the ready ones with their cells. A text whose font still loads is left out until it is in.
+    void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
+        rnd::text_frame& frame)
+    {
+        const auto texts = reg.view<scn::text_component, scn::world_transform>();
+        const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
+        const int page_size = services.atlas().options().page_size;
+        for (const entt::entity entity : texts) {
+            const auto& [text, transform] = texts.get<scn::text_component, scn::world_transform>(entity);
+            if (text.text.empty()) {
+                continue;
+            }
+            const res::tag font = text.font.is_valid() ? text.font : services.default_font();
+            const auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            auto layout = services.layout(font, request, ds::frame_allocator());
+            if (layout->run.status != rnd::layout_status::ok) {
+                continue;
+            }
+            services.request_glyphs(*layout);
+            rnd::text_run run;
+            run.world = transform.world;
+            run.color = text.color;
+            run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
+            run.pixel_snap = text.pixel_snap;
+            run.first_glyph = static_cast<std::uint32_t>(frame.glyphs.size());
+            frame.glyphs.reserve(frame.glyphs.size() + layout->run.quads.size());
+            for (const rnd::glyph_quad& quad : layout->run.quads) {
+                const rnd::glyph_cell* cell = services.glyph(*layout, quad);
+                if (!cell || !cell->ready) {
+                    continue;
+                }
+                frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
+                    cell->page, quad.line });
+            }
+            run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
+            run.layout = std::move(layout);
+            frame.runs.push_back(std::move(run));
+        }
+        const auto run_count = static_cast<std::uint32_t>(frame.runs.size()) - first_run;
+        if (run_count != 0) {
+            frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
+        }
+    }
 }
 
 void scn::render_data_extractor::extract(rnd::frame_context& context) {
@@ -39,6 +85,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     ASSERT_MSG(context.materials, "frame_context material instance cache not injected (RHI R6b)");
 
     std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
+    // In frame_context::data, so it goes with frame_context at frame_end: its runs let go of their layouts before the
+    // next frame resets the allocator its lists live on.
+    rnd::text_frame* text_frame = m_text ? &context.data.construct<rnd::text_frame>(ds::frame_allocator()) : nullptr;
 
     static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
         "an object's material parameters are the slots of rnd::object_data");
@@ -50,6 +99,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         auto& reg = w.state();
+        if (text_frame) {
+            PROFILE_SCOPE("Extract.Text");
+            extract_world_text(reg, w.get_id(), *m_text, *text_frame);
+        }
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
