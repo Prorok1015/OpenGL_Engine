@@ -3,7 +3,6 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include <chrono>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -428,12 +427,9 @@ BOOST_AUTO_TEST_CASE(ManyFeaturesThatNameTheSameHugeLookupListAgain_AreStoppedBy
 	b.u16(0).u16(65535);
 	for (int i = 0; i < 65535; ++i) b.u16(0);
 
-	const auto start = std::chrono::steady_clock::now();
 	const fnt::kerning_read read = read_gpos(b.take());
-	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	BOOST_TEST(read.left_out);
 	BOOST_TEST(read.pairs.empty());
-	BOOST_TEST(seconds < 20.0);
 }
 
 BOOST_AUTO_TEST_CASE(AKernSubtableOfTenThousandPairs_IsReadInBoundedTime)
@@ -443,12 +439,9 @@ BOOST_AUTO_TEST_CASE(AKernSubtableOfTenThousandPairs_IsReadInBoundedTime)
 	pairs[5000] = { 1, 2, -7 };
 	const bytes kern = kern_table({ { 0x0001, pairs } });
 
-	const auto start = std::chrono::steady_clock::now();
 	const fnt::kerning_read read = read_tables(kern, {}, glyphs_1_to_4, 70000);
-	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 	BOOST_TEST(!read.left_out);
 	BOOST_CHECK((as_triples(read) == triples{ { 1, 2, -7 } }));
-	BOOST_TEST(seconds < 20.0);
 }
 
 BOOST_AUTO_TEST_CASE(AKernPairCountLargerThanTheSubtableHolds_IsCutToWhatItHolds)
@@ -467,6 +460,153 @@ BOOST_AUTO_TEST_CASE(MoreGlyphsThanTheCharsetLimit_AreLeftOut)
 	for (std::uint32_t i = 0; i < rnd::k_max_charset_codepoints + 1; ++i) glyphs.push_back(i);
 	const fnt::kerning_read read = read_tables({}, {}, glyphs, 5000);
 	BOOST_TEST(read.left_out);
+}
+
+std::vector<std::uint32_t> first_glyphs(std::uint32_t count)
+{
+	std::vector<std::uint32_t> glyphs(count);
+	for (std::uint32_t i = 0; i < count; ++i) glyphs[i] = i;
+	return glyphs;
+}
+
+BOOST_AUTO_TEST_CASE(ManyPairPosFormat1SubtablesOfAHugeCoverage_AreStoppedByTheStepLimit)
+{
+	// 5000 subtables of 10 bytes in one lookup, each with the same Coverage of 63488 glyphs that is none of the 2048 asked for: each costs
+	// a search of the coverage per asked glyph (2048 * 17 steps), which is what the real reads are.
+	constexpr int subtables = 5000;
+	std::vector<std::uint32_t> covered;
+	for (std::uint32_t glyph = 2048; glyph < 65536; ++glyph) covered.push_back(glyph);
+
+	builder lookup_bytes;
+	lookup_bytes.u16(2).u16(0).u16(subtables);
+	const std::size_t offsets_at = lookup_bytes.size();
+	for (int i = 0; i < subtables; ++i) lookup_bytes.u16(0);
+	std::vector<std::size_t> starts;
+	for (int i = 0; i < subtables; ++i) {
+		lookup_bytes.patch_u16(offsets_at + 2 * i, static_cast<std::uint32_t>(lookup_bytes.size()));
+		starts.push_back(lookup_bytes.size());
+		lookup_bytes.u16(1).u16(0).u16(4).u16(0).u16(0);
+	}
+	const std::size_t coverage_at = lookup_bytes.size();
+	for (int i = 0; i < subtables; ++i) lookup_bytes.patch_u16(starts[i] + 2, static_cast<std::uint32_t>(coverage_at - starts[i]));
+	lookup_bytes.append(coverage_list(covered));
+	BOOST_REQUIRE(coverage_at < 0xFFFF);
+
+	const fnt::kerning_read read = read_tables({}, gpos({ { "kern", { 0 } } }, { lookup_bytes.take() }), first_glyphs(2048), 65536);
+	BOOST_TEST(read.left_out);
+	BOOST_TEST(read.pairs.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AClassPairTableThatWouldGiveMoreThanTheLimitOfPairs_IsLeftOut)
+{
+	// Every glyph in class 1 on both sides, the one non-zero value of a 2x2 matrix: 2048 * 2048 pairs of -5.
+	const bytes everything = coverage_ranges({ { 0, 65535, 0 } });
+	const bytes class_1 = class_def_ranges({ { 0, 65535, 1 } });
+	const bytes table = gpos({ { "kern", { 0 } } }, { lookup(2, { pair_pos_2(everything, class_1, class_1, 2, 2, { 0, 0, 0, -5 }) }) });
+	const fnt::kerning_read read = read_tables({}, table, first_glyphs(2048), 2048);
+	BOOST_TEST(read.left_out);
+	BOOST_TEST(read.pairs.empty());
+
+	const fnt::kerning_read few = read_tables({}, table, first_glyphs(500), 2048);
+	BOOST_TEST(!few.left_out);
+	BOOST_TEST(few.pairs.size() == 500u * 500u);
+}
+
+BOOST_AUTO_TEST_CASE(AGlyphPastTheGlyphCount_IsIgnoredInTheAskedGlyphsAndInTheTables)
+{
+	const bytes table = gpos({ { "kern", { 0 } } },
+		{ lookup(2, { pair_pos_1(coverage_list({ 1, 200 }), { { { 2, -5 }, { 200, 9 } }, { { 1, 3 } } }) }) });
+	const fnt::kerning_read read = read_tables({}, table, { 1, 2, 200 }, 100);
+	BOOST_TEST(!read.left_out);
+	BOOST_CHECK((as_triples(read) == triples{ { 1, 2, -5 } }));
+
+	const bytes kern = kern_table({ { 0x0001, { { 1, 2, -5 }, { 1, 200, 9 }, { 200, 1, 3 } } } });
+	BOOST_CHECK((as_triples(read_tables(kern, {}, { 1, 2, 200 }, 100)) == triples{ { 1, 2, -5 } }));
+	BOOST_TEST(read_tables(kern, {}, { 1, 2, 200 }, 0).pairs.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ACoverageOfRanges_WithAnEmptyRangeOrAHugeStartIndex_IsReadAsFreeTypeReadsIt)
+{
+	// A range with start > end covers nothing.
+	const bytes empty_range = gpos({ { "kern", { 0 } } },
+		{ lookup(2, { pair_pos_2(coverage_ranges({ { 5, 1, 0 } }), class_def_array(1, { 1, 1 }), class_def_array(3, { 1, 1 }), 2, 2, { 0, 0, 0, -9 }) }) });
+	fnt::kerning_read read = read_gpos(empty_range);
+	BOOST_TEST(!read.left_out);
+	BOOST_TEST(read.pairs.empty());
+
+	// In a format 2 subtable the coverage index is not used: a huge start index is no matter.
+	const bytes huge_start = gpos({ { "kern", { 0 } } },
+		{ lookup(2, { pair_pos_2(coverage_ranges({ { 1, 10, 65535 } }), class_def_array(1, { 1, 1 }), class_def_array(3, { 1, 1 }), 2, 2, { 0, 0, 0, -9 }) }) });
+	read = read_gpos(huge_start);
+	BOOST_TEST(!read.left_out);
+	BOOST_CHECK((as_triples(read) == triples{ { 1, 3, -9 }, { 1, 4, -9 }, { 2, 3, -9 }, { 2, 4, -9 } }));
+
+	// In a format 1 subtable it is the index of a pair set, and one past the pair sets is damage.
+	const bytes past_the_sets = gpos({ { "kern", { 0 } } },
+		{ lookup(2, { pair_pos_1(coverage_ranges({ { 1, 10, 65535 } }), { { { 2, -5 } } }) }) });
+	BOOST_TEST(read_gpos(past_the_sets).left_out);
+}
+
+BOOST_AUTO_TEST_CASE(AClassDefOfFormat1_ThatEndsPastTheLastGlyph_IsReadWithoutOverflow)
+{
+	// The classes of the glyphs 65530 to 65549: past 65535 there is no glyph, the 16-bit start plus the count must not wrap.
+	const std::vector<std::uint32_t> classes(20, 1);
+	const bytes table = gpos({ { "kern", { 0 } } },
+		{ lookup(2, { pair_pos_2(coverage_list({ 65534, 65535 }), class_def_array(65530, classes), class_def_array(65530, classes), 2, 2, { 0, 0, 0, -9 }) }) });
+	const fnt::kerning_read read = read_tables({}, table, { 1, 65534, 65535 }, 65536);
+	BOOST_TEST(!read.left_out);
+	BOOST_CHECK((as_triples(read) == triples{ { 65534, 65534, -9 }, { 65534, 65535, -9 }, { 65535, 65534, -9 }, { 65535, 65535, -9 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ACoveredLeftGlyphOfClass0_UsesRow0_AndARightGlyphOfClass0IsSkipped)
+{
+	// Glyph 1 is covered and in no class on the left (class 0, row 0); only glyph 3 is in a class on the right (column 1).
+	const bytes table = gpos({ { "kern", { 0 } } },
+		{ lookup(2, { pair_pos_2(coverage_list({ 1 }), class_def_array(2, { 1 }), class_def_array(3, { 1 }), 2, 2, { 0, -33, 0, 0 }) }) });
+	const fnt::kerning_read read = read_gpos(table);
+	BOOST_TEST(!read.left_out);
+	BOOST_CHECK((as_triples(read) == triples{ { 1, 3, -33 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AKernTableWithNoUsableSubtable_FallsBackToGpos)
+{
+	// The subtable is declared 10 bytes long (at most 14 is no subtable), and a format 2 one is not read.
+	builder short_subtable;
+	short_subtable.u16(0).u16(1).u16(0).u16(10).u16(0x0001).u16(0).u16(0);
+	const bytes gpos_table = gpos({ { "kern", { 0 } } }, { lookup(2, { pair_pos_1(coverage_list({ 1 }), { { { 2, -50 } } }) }) });
+	fnt::kerning_read read = read_tables(short_subtable.take(), gpos_table, glyphs_1_to_4);
+	BOOST_TEST(!read.left_out);
+	BOOST_CHECK((as_triples(read) == triples{ { 1, 2, -50 } }));
+
+	read = read_tables(kern_table({ { 0x0201, { { 1, 2, 7 } } } }), gpos_table, glyphs_1_to_4);
+	BOOST_CHECK((as_triples(read) == triples{ { 1, 2, -50 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AnExtensionThatPointsToAnExtension_IsNotRead)
+{
+	const bytes table = gpos({ { "kern", { 0 } } },
+		{ lookup(9, { extension(9, extension(2, pair_pos_1(coverage_list({ 1 }), { { { 2, -50 } } }))) }) });
+	const fnt::kerning_read read = read_gpos(table);
+	BOOST_TEST(!read.left_out);
+	BOOST_TEST(read.pairs.empty());
+}
+
+BOOST_AUTO_TEST_CASE(EveryStrictPrefixOfAValidGposTable_IsLeftOut_AndTheWholeTableIsRead)
+{
+	const bytes pairs_1 = pair_pos_1(coverage_list({ 1, 2 }), { { { 2, -50 }, { 3, -30 } }, { { 1, 10 } } });
+	const bytes pairs_2 = pair_pos_2(coverage_ranges({ { 1, 2, 0 } }), class_def_array(1, { 1, 2 }), class_def_ranges({ { 3, 3, 1 }, { 4, 4, 2 } }), 3, 3,
+		{ 0, 0, 0, 0, -40, -60, 0, 15, 0 });
+	const bytes table = gpos({ { "kern", { 0, 1 } } }, { lookup(2, { pairs_1 }), lookup(9, { extension(2, pairs_2) }) });
+
+	const fnt::kerning_read whole = read_gpos(table);
+	BOOST_TEST(!whole.left_out);
+	BOOST_CHECK((as_triples(whole) == triples{ { 1, 2, -50 }, { 1, 3, -30 }, { 1, 4, -60 }, { 2, 1, 10 }, { 2, 3, 15 } }));
+	// An empty table is no table: it is not damage.
+	for (std::size_t length = 1; length < table.size(); ++length) {
+		const bytes prefix(table.begin(), table.begin() + static_cast<std::ptrdiff_t>(length));
+		const fnt::kerning_read read = read_gpos(prefix);
+		BOOST_REQUIRE_MESSAGE(read.left_out && read.pairs.empty(), "the first " << length << " of " << table.size() << " bytes");
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

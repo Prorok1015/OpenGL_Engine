@@ -2,7 +2,10 @@
 #include <snk/render/text/rnd_codepoint_range.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
+#include <iterator>
+#include <new>
 #include <map>
 #include <unordered_set>
 #include <utility>
@@ -82,7 +85,9 @@ namespace
 		void settle(std::size_t left, std::size_t right, std::int16_t value)
 		{
 			m_settled[left * m_glyphs.size() + right] = true;
-			if (value != 0) m_pairs.push_back({ m_glyphs[left], m_glyphs[right], value });
+			if (value == 0) return;
+			if (m_pairs.size() >= fnt::k_max_kerning_pairs) throw damaged{};
+			m_pairs.push_back({ m_glyphs[left], m_glyphs[right], value });
 		}
 
 		std::vector<rnd::kerning_pair> take_sorted()
@@ -148,6 +153,7 @@ namespace
 			for (const auto& [key, value] : first) {
 				std::int32_t& sum = sums[key];
 				sum = subtable.override_values ? value : sum + value;
+				if (sums.size() > fnt::k_max_kerning_pairs) throw damaged{};
 			}
 		}
 		for (const auto& [key, sum] : sums) {
@@ -235,12 +241,24 @@ namespace
 		return 0;
 	}
 
+	// What one search of a table costs in steps: its binary search reads about log2(entries) records.
+	std::uint64_t search_cost(std::uint32_t entries)
+	{
+		return 1ull + std::bit_width(entries);
+	}
+
+	std::uint64_t class_def_cost(const table_reader& t, const class_def_table& def)
+	{
+		return def.format == 2 ? search_cost(t.u16(def.at + 2)) : 1;
+	}
+
 	void read_pair_pos_format_1(const table_reader& t, std::uint64_t at, const coverage_table& coverage, pair_sink& sink)
 	{
 		if (!t.fits(at, 10)) throw damaged{};
 		const std::uint32_t pair_sets = t.u16(at + 8);
 		if (!t.fits(at + 10, 2ull * pair_sets)) throw damaged{};
 		const auto glyphs = sink.glyphs();
+		sink.step(glyphs.size() * search_cost(coverage.count));
 		for (std::size_t left = 0; left < glyphs.size(); ++left) {
 			const std::int64_t index = coverage_index(t, coverage, glyphs[left]);
 			if (index < 0) continue;
@@ -271,7 +289,7 @@ namespace
 
 		const auto glyphs = sink.glyphs();
 		std::vector<std::uint32_t> right_class(glyphs.size());
-		sink.step(glyphs.size());
+		sink.step(glyphs.size() * (search_cost(coverage.count) + class_def_cost(t, right_classes)));
 		for (std::size_t right = 0; right < glyphs.size(); ++right) {
 			right_class[right] = class_of(t, right_classes, glyphs[right]);
 			if (right_class[right] >= right_count) throw damaged{};
@@ -280,7 +298,7 @@ namespace
 			if (coverage_index(t, coverage, glyphs[left]) < 0) continue;
 			const std::uint32_t left_class = class_of(t, left_classes, glyphs[left]);
 			if (left_class >= left_count) throw damaged{};
-			sink.step(glyphs.size());
+			sink.step(glyphs.size() + class_def_cost(t, left_classes));
 			for (std::size_t right = 0; right < glyphs.size(); ++right) {
 				if (right_class[right] == 0 || sink.settled(left, right)) continue;
 				sink.settle(left, right, t.s16(at + 16 + 2ull * (static_cast<std::uint64_t>(left_class) * right_count + right_class[right])));
@@ -363,18 +381,23 @@ fnt::kerning_read fnt::read_kerning(std::span<const std::byte> kern_table, std::
 		result.left_out = true;
 		return result;
 	}
-	pair_sink sink(glyphs, glyph_count);
 	try {
+		glyph_count = std::min<std::uint32_t>(glyph_count, 65536);
+		std::vector<std::uint32_t> usable;
+		usable.reserve(glyphs.size());
+		std::ranges::copy_if(glyphs, std::back_inserter(usable), [glyph_count](std::uint32_t glyph) { return glyph < glyph_count; });
+		pair_sink sink(usable, glyph_count);
 		const table_reader kern(kern_table);
 		if (const auto subtables = kern_subtables(kern); !subtables.empty()) {
 			read_kern(kern, subtables, sink);
 		} else if (!gpos_table.empty()) {
 			read_gpos(table_reader(gpos_table), sink);
 		}
+		result.pairs = sink.take_sorted();
 	} catch (const damaged&) {
 		result.left_out = true;
-		return result;
+	} catch (const std::bad_alloc&) {
+		result.left_out = true;
 	}
-	result.pairs = sink.take_sorted();
 	return result;
 }

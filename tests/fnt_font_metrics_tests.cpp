@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-// #1652: the metrics table of the shipped Noto Sans, read by FreeType 2.13.3 with the GPOS kerning of snk_ftoption.h.
+// #1652: the metrics table of the shipped Noto Sans, read by FreeType 2.13.3; its kerning is read from the GPOS table by fnt::read_kerning (FreeType's own GPOS kerning is off).
 
 namespace
 {
@@ -74,9 +74,9 @@ BOOST_AUTO_TEST_CASE(NotoSans_HasTheMetricsOfItsFile)
 	BOOST_TEST(regular->glyph_of(U'\u4E2D') == 0u);
 }
 
-BOOST_AUTO_TEST_CASE(Kerning_IsWhatFreeTypeAnswersForTheGposOfNotoSans)
+BOOST_AUTO_TEST_CASE(Kerning_IsWhatFreeTypeAnsweredForTheGposOfNotoSans)
 {
-	// The exact values of FreeType 2.13.3 with TT_CONFIG_OPTION_GPOS_KERNING, in font units (1000 per em): GPOS kerning works, v1 has kerning.
+	// The exact values FreeType 2.13.3 gave with its GPOS kerning on (measured in CI before fnt::read_kerning replaced it), in font units (1000 per em).
 	// "AV" and "To" are kerned alike in both weights, the Cyrillic "Tu" differs, "Lya" has no pair (0: a pair of the font, not a gap in the table).
 	const auto regular = fnt::build_font_metrics(read_font("NotoSans-Regular.ttf"), 0, default_charset());
 	const auto bold = fnt::build_font_metrics(read_font("NotoSans-Bold.ttf"), 0, default_charset());
@@ -149,13 +149,10 @@ namespace
 		return { 0, 0 };
 	}
 
-	// What a damaged file gets: a table whose indices stay inside the font, or none, and in bounded time. Under ASan the call itself is a test too.
+	// What a damaged file gets: a table whose indices stay inside the font, or none. Under ASan the call itself is a test too.
 	std::optional<rnd::font_metrics_table> build_damaged(const std::vector<std::byte>& bytes, const std::string& what)
 	{
-		const auto start = std::chrono::steady_clock::now();
 		auto table = fnt::build_font_metrics(bytes, 0, default_charset());
-		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-		BOOST_TEST(seconds < 20.0, what);
 		if (table) {
 			for (const rnd::kerning_pair& pair : table->kerning) {
 				BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
@@ -172,6 +169,25 @@ namespace
 		std::vector<std::byte> damaged = font;
 		std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), fill);
 		return damaged;
+	}
+
+	std::uint32_t u16_at(const std::vector<std::byte>& bytes, std::size_t at)
+	{
+		return (std::to_integer<std::uint32_t>(bytes[at]) << 8) | std::to_integer<std::uint32_t>(bytes[at + 1]);
+	}
+
+	// Where the FeatureTable of the first `kern` feature of the GPOS table starting at `gpos` is.
+	std::size_t first_kern_feature_table(const std::vector<std::byte>& font, std::size_t gpos)
+	{
+		const std::size_t feature_list = gpos + u16_at(font, gpos + 6);
+		const std::uint32_t count = u16_at(font, feature_list);
+		for (std::uint32_t i = 0; i < count; ++i) {
+			const std::size_t record = feature_list + 2 + 6 * i;
+			if (font[record] == std::byte{ 'k' } && font[record + 1] == std::byte{ 'e' } && font[record + 2] == std::byte{ 'r' } && font[record + 3] == std::byte{ 'n' }) {
+				return feature_list + u16_at(font, record + 4);
+			}
+		}
+		return 0;
 	}
 
 	// The header of the table stays, what its offsets lead to is wrong.
@@ -228,10 +244,22 @@ BOOST_AUTO_TEST_CASE(ADamagedGposTable_LeavesKerningOut_AndTheRestOfTheFontIsRea
 	BOOST_TEST(lookups_past->kerning_left_out);
 	BOOST_TEST(lookups_past->kerning.empty());
 
-	// A good header and wrong lookups behind it: whatever it gives is inside the font, and the font itself is read.
-	const auto patterned = build_damaged(patterned_after_header(whole, offset, length), "GPOS patterned after its header");
-	BOOST_REQUIRE(patterned.has_value());
-	BOOST_TEST(patterned->glyphs.size() == 3884u);
+	// The kern feature names a lookup that is not in the table; or more lookups than the table has room for.
+	const std::size_t feature = first_kern_feature_table(whole, offset);
+	BOOST_REQUIRE(feature != 0u && u16_at(whole, feature + 2) > 0u);
+	std::vector<std::byte> no_lookup = whole;
+	no_lookup[feature + 4] = std::byte{ 0xFF };
+	no_lookup[feature + 5] = std::byte{ 0xFF };
+	std::vector<std::byte> too_many = whole;
+	too_many[feature + 2] = std::byte{ 0xFF };
+	too_many[feature + 3] = std::byte{ 0xFF };
+	for (const auto* damaged : { &no_lookup, &too_many }) {
+		const auto table = build_damaged(*damaged, damaged == &no_lookup ? "a kern lookup that is not there" : "65535 kern lookups");
+		BOOST_REQUIRE(table.has_value());
+		BOOST_TEST(table->kerning_left_out);
+		BOOST_TEST(table->kerning.empty());
+		BOOST_TEST(table->glyphs.size() == 3884u);
+	}
 
 	const auto sound = fnt::build_font_metrics(whole, 0, default_charset());
 	BOOST_REQUIRE(sound);

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <vector>
 
 namespace
@@ -46,15 +47,25 @@ namespace
 		bool readable = true;
 	};
 
-	// The bytes of a table of the face as FreeType reads them (its own bounds checks), empty when the font has none.
-	sfnt_table sfnt_table_of(FT_Face face, FT_ULong tag)
+	// The bytes of a table of the face as FreeType reads them (its own bounds checks), empty when the font has none. A table longer than
+	// the file or one that cannot be allocated is not readable.
+	sfnt_table sfnt_table_of(FT_Face face, FT_ULong tag, std::size_t file_size)
 	{
 		sfnt_table table;
 		FT_ULong length = 0;
 		if (FT_Load_Sfnt_Table(face, tag, 0, nullptr, &length) != 0 || length == 0) {
 			return table;
 		}
-		table.bytes.resize(length);
+		if (length > file_size) {
+			table.readable = false;
+			return table;
+		}
+		try {
+			table.bytes.resize(length);
+		} catch (const std::bad_alloc&) {
+			table.readable = false;
+			return table;
+		}
 		if (FT_Load_Sfnt_Table(face, tag, 0, reinterpret_cast<FT_Byte*>(table.bytes.data()), &length) != 0) {
 			table.bytes.clear();
 			table.readable = false;
@@ -142,8 +153,8 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 	if (!glyphs) {
 		return std::nullopt;
 	}
-	const sfnt_table kern = sfnt_table_of(ft, FT_MAKE_TAG('k', 'e', 'r', 'n'));
-	const sfnt_table gpos = sfnt_table_of(ft, FT_MAKE_TAG('G', 'P', 'O', 'S'));
+	const sfnt_table kern = sfnt_table_of(ft, FT_MAKE_TAG('k', 'e', 'r', 'n'), bytes.size());
+	const sfnt_table gpos = sfnt_table_of(ft, FT_MAKE_TAG('G', 'P', 'O', 'S'), bytes.size());
 	if (!kern.readable || !gpos.readable) {
 		table.kerning_left_out = true;
 		return table;
