@@ -8,6 +8,7 @@
 #include <snk/scene/scn_material_desc.h>
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -795,59 +796,53 @@ BOOST_AUTO_TEST_CASE(ASamplerType_IsReadAndWrittenBack_AFileWithoutOneIsSavedAsI
 		"samplers":[
 			{"slot":0,"name":"sky","type":"cube"},
 			{"slot":1,"name":"flat","type":"2d"},
-			{"slot":2,"name":"plain"},
-			{"slot":3,"name":"odd","type":"volume"},
-			{"slot":4,"name":"upper","type":"Cube"},
-			{"slot":5,"name":"number","type":3}
+			{"slot":2,"name":"plain"}
 		]})");
-	const auto items = diagnostics_of(tag_of("typed.shader.desc"));
-	const res::diagnostic* odd = at(items, "/samplers/3/type");
-	BOOST_REQUIRE_MESSAGE(odd, "no diagnostic");
-	BOOST_TEST((odd->severity == res::diagnostic_severity::warning));
-	BOOST_TEST(!at(items, "/samplers/0/type"));
-	BOOST_TEST(!at(items, "/samplers/1/type"));
-	// The letter case counts, and a value that is not a string is the same problem.
-	for (const char* pointer : { "/samplers/4/type", "/samplers/5/type" }) {
-		BOOST_TEST_CONTEXT(pointer) {
-			const res::diagnostic* item = at(items, pointer);
-			BOOST_REQUIRE_MESSAGE(item, "no diagnostic");
-			BOOST_TEST((item->severity == res::diagnostic_severity::warning));
-		}
-	}
-
+	BOOST_TEST(diagnostics_of(tag_of("typed.shader.desc")).empty());
 	const auto shader = load<rnd::shader_desc>(tag_of("typed.shader.desc"));
 	BOOST_REQUIRE(shader);
-	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 6u);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 3u);
 	BOOST_TEST((shader->sampler(0)->type == rnd::sampler_type::texture_cube));
 	BOOST_TEST((shader->sampler(1)->type == rnd::sampler_type::texture_2d));
 	BOOST_TEST((shader->sampler(2)->type == rnd::sampler_type::texture_2d));
-	BOOST_REQUIRE(shader->sampler(3));
-	BOOST_TEST((shader->sampler(3)->type == rnd::sampler_type::texture_2d));
-	// A value this version does not know is a usable 2D sampler, and the file keeps what it had.
-	for (std::uint32_t slot : { 3u, 4u, 5u }) {
-		BOOST_REQUIRE(shader->sampler(slot));
-		BOOST_TEST((shader->sampler(slot)->type == rnd::sampler_type::texture_2d));
-		BOOST_TEST(shader->sampler(slot)->usable);
-	}
-
-	const json::value written = ser(*shader).at("samplers");
-	const json::value expected = json::parse(R"([{"slot":0,"name":"sky","type":"cube"},{"slot":1,"name":"flat"},
-		{"slot":2,"name":"plain"},{"slot":3,"name":"odd","type":"volume"},{"slot":4,"name":"upper","type":"Cube"},
-		{"slot":5,"name":"number","type":3}])");
-	BOOST_TEST(written == expected);
+	const json::value expected = json::parse(R"([{"slot":0,"name":"sky","type":"cube"},{"slot":1,"name":"flat"},{"slot":2,"name":"plain"}])");
+	BOOST_TEST(ser(*shader).at("samplers") == expected);
 
 	put("untyped.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
 		"samplers":[{"slot":0,"name":"tint","label":"Tint map"},{"slot":2,"name":"mask"}]})");
 	BOOST_TEST(diagnostics_of(tag_of("untyped.shader.desc")).empty());
 	const auto untyped = load<rnd::shader_desc>(tag_of("untyped.shader.desc"));
 	BOOST_REQUIRE(untyped);
-	BOOST_TEST(ser(*untyped).at("samplers") == json::parse(R"([{"slot":0,"name":"tint","label":"Tint map"},{"slot":2,"name":"mask"}])"));
 	const json::value untyped_samplers = ser(*untyped).at("samplers");
+	BOOST_TEST(untyped_samplers == json::parse(R"([{"slot":0,"name":"tint","label":"Tint map"},{"slot":2,"name":"mask"}])"));
 	for (const json::value& sampler : untyped_samplers.as_array()) {
 		BOOST_TEST(!sampler.as_object().contains("type"));
 	}
 	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::texture_2d) == "2d"));
 	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::texture_cube) == "cube"));
+}
+
+// A "type" this version does not know (another letter case, a number, a later version's word) is a warning at its pointer; the
+// sampler stays usable and reads as 2D, and a save writes the entry as the file had it.
+BOOST_AUTO_TEST_CASE(AnUnknownSamplerType_IsAWarning_ReadsAs2D_AndSurvivesASave)
+{
+	for (const char* value : { "\"volume\"", "\"Cube\"", "3", "null", "[\"cube\"]" }) {
+		BOOST_TEST_CONTEXT(value) {
+			const std::string entry = std::format(R"({{"slot":0,"name":"odd","type":{}}})", value);
+			put("odd_type.shader.desc", std::format(R"({{"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+				"samplers":[{}]}})", entry));
+			const auto items = diagnostics_of(tag_of("odd_type.shader.desc"));
+			const res::diagnostic* item = at(items, "/samplers/0/type");
+			BOOST_REQUIRE_MESSAGE(item, "no diagnostic");
+			BOOST_TEST((item->severity == res::diagnostic_severity::warning));
+			const auto shader = load<rnd::shader_desc>(tag_of("odd_type.shader.desc"));
+			BOOST_REQUIRE(shader);
+			BOOST_REQUIRE(shader->sampler(0));
+			BOOST_TEST((shader->sampler(0)->type == rnd::sampler_type::texture_2d));
+			BOOST_TEST(shader->sampler(0)->usable);
+			BOOST_TEST(ser(*shader).at("samplers") == json::parse(std::format("[{}]", entry)));
+		}
+	}
 }
 
 // #1461 PR 3 review: a slot that is negative, fractional, a text, past the last texture slot or absent makes the sampler
