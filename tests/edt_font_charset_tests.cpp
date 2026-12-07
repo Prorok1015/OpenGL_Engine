@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_font_charset.h"
+#include "edt_font_window_model.h"
 #include "edt_font_problems.h"
 #include <map>
 #include <memory>
@@ -16,14 +17,14 @@ namespace
 	}
 
 	std::shared_ptr<const rnd::font_resource> make_font(const res::tag& tag, std::vector<char32_t> has, std::vector<rnd::codepoint_range> charset,
-		std::vector<res::tag> fallback = {})
+		std::vector<res::tag> fallback = {}, std::uint64_t generation = 1)
 	{
 		auto metrics = std::make_shared<rnd::font_metrics_table>();
 		std::uint32_t glyph = 1;
 		for (const char32_t codepoint : has) {
 			metrics->cmap.push_back({ codepoint, glyph++ });
 		}
-		return std::make_shared<rnd::font_resource>(tag, nullptr, metrics, std::move(fallback), 1.f, 1, res::tag{}, 0, std::move(charset));
+		return std::make_shared<rnd::font_resource>(tag, nullptr, metrics, std::move(fallback), 1.f, generation, res::tag{}, 0, std::move(charset));
 	}
 
 	rnd::font_lookup lookup_of(std::map<std::string, std::shared_ptr<const rnd::font_resource>> fonts)
@@ -108,6 +109,37 @@ BOOST_AUTO_TEST_CASE(TheProblemsRow_NamesTheMissingOnes_AndIsLeftOutForACutChain
 	for (const auto& row : cut_rows) {
 		BOOST_TEST(row.code != "charset_without_glyphs");
 	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(EdtFontWindowModel)
+
+BOOST_AUTO_TEST_CASE(AFontNotLoaded_SaysNothing_ThenReportsOnceItIs)
+{
+	const res::tag tag = tag_of("late");
+	edt::font_window_model model(tag);
+	BOOST_TEST(model.update(lookup_of({})));
+	BOOST_TEST(!model.loaded());
+	BOOST_TEST(model.summary().empty());
+
+	const auto font = make_font(tag, { U'a' }, { { U'a', U'b' } });
+	const auto lookup = lookup_of({ { std::string(tag.view()), font } });
+	BOOST_TEST(model.update(lookup));
+	BOOST_TEST(model.loaded());
+	BOOST_TEST(model.summary() == "1 of 2 codepoints have no glyph in the font or its fallbacks: U+0062");
+	BOOST_TEST(!model.update(lookup));
+}
+
+BOOST_AUTO_TEST_CASE(AReloadedFont_IsReportedAgain)
+{
+	const res::tag tag = tag_of("again");
+	edt::font_window_model model(tag);
+	const auto first = make_font(tag, { U'a' }, { { U'a', U'b' } }, {}, 1);
+	BOOST_TEST(model.update(lookup_of({ { std::string(tag.view()), first } })));
+	const auto second = make_font(tag, { U'a', U'b' }, { { U'a', U'b' } }, {}, 2);
+	BOOST_TEST(model.update(lookup_of({ { std::string(tag.view()), second } })));
+	BOOST_TEST(model.summary() == "no glyph is missing");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
