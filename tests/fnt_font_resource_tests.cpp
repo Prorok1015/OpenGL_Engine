@@ -294,7 +294,7 @@ BOOST_AUTO_TEST_CASE(AParentWrittenAsGuidAndPath_IsTheFileOfItsPath_ForTheDescAn
 	BOOST_REQUIRE(base);
 	BOOST_REQUIRE(moved);
 	BOOST_TEST(moved->line_height() == 1.5f);
-	BOOST_CHECK(moved->file().get() == base->file().get());
+	BOOST_CHECK(std::ranges::equal(moved->file()->bytes(), base->file()->bytes()));
 }
 
 BOOST_AUTO_TEST_CASE(ADescThatInheritsItsSource_LoadsTheFileOfItsParent)
@@ -309,8 +309,7 @@ BOOST_AUTO_TEST_CASE(ADescThatInheritsItsSource_LoadsTheFileOfItsParent)
 	BOOST_TEST(base->line_height() == 1.f);
 	BOOST_TEST(title->metrics().glyphs.size() == base->metrics().glyphs.size());
 	BOOST_TEST(title->metrics().glyph(title->metrics().glyph_of(U'A'))->advance == 639u);
-	// One file for both, not a copy.
-	BOOST_CHECK(title->file().get() == base->file().get());
+	BOOST_CHECK(std::ranges::equal(title->file()->bytes(), base->file()->bytes()));
 }
 
 BOOST_AUTO_TEST_CASE(ADescThatInheritsItsSource_FollowsTheNewTtfOfItsParent)

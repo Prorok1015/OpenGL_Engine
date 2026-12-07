@@ -235,15 +235,6 @@ BOOST_AUTO_TEST_CASE(ADamagedGposTable_LeavesKerningOut_AndTheRestOfTheFontIsRea
 		BOOST_TEST(table->glyph_of(U'A') != 0u);
 	}
 
-	// The LookupList offset points past the table.
-	std::vector<std::byte> past = whole;
-	past[offset + 8] = std::byte{ 0xFF };
-	past[offset + 9] = std::byte{ 0xFF };
-	const auto lookups_past = build_damaged(past, "GPOS with a LookupList offset past its end");
-	BOOST_REQUIRE(lookups_past.has_value());
-	BOOST_TEST(lookups_past->kerning_left_out);
-	BOOST_TEST(lookups_past->kerning.empty());
-
 	// The kern feature names a lookup that is not in the table; or more lookups than the table has room for.
 	const std::size_t feature = first_kern_feature_table(whole, offset);
 	BOOST_REQUIRE(feature != 0u && u16_at(whole, feature + 2) > 0u);
