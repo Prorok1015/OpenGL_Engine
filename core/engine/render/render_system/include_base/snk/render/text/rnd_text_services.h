@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -64,6 +65,8 @@ namespace rnd
 	};
 
 	inline constexpr std::size_t k_layout_cache_entries = 4096;
+	// The font an empty font tag stands for, as a file of engine:// (res::resource_system::engine_file).
+	inline constexpr std::string_view k_default_font_file = "fonts/NotoSans-Regular.font.desc";
 
 	// The text services of the engine (EPIC-68 sections 4.4 and 4.8), one per engine in its app_data_storage: the
 	// layout cache over the default shaper; the glyph rasterizer and the shared atlas join it (US-68-D). Fonts are
@@ -85,6 +88,9 @@ namespace rnd
 			std::pmr::memory_resource* scratch);
 
 		std::size_t cached_layouts() const;
+		res::tag default_font() const;
+		// The thread that built the services: layout() runs there only.
+		bool on_owner_thread() const;
 
 	private:
 		using font_list = std::vector<std::shared_ptr<const font_resource>>;
@@ -151,6 +157,7 @@ namespace rnd
 
 		res::resource_system& m_resources;
 		const std::size_t m_cache_entries;
+		const std::thread::id m_owner = std::this_thread::get_id();
 
 		struct held_font;
 		mutable std::mutex m_fonts_mutex;

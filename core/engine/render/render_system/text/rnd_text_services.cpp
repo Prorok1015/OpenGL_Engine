@@ -236,6 +236,16 @@ void rnd::text_services::put_cached(const key_view& key, std::shared_ptr<const t
 	}
 }
 
+res::tag rnd::text_services::default_font() const
+{
+	return m_resources.engine_file(k_default_font_file);
+}
+
+bool rnd::text_services::on_owner_thread() const
+{
+	return std::this_thread::get_id() == m_owner;
+}
+
 std::size_t rnd::text_services::cached_layouts() const
 {
 	std::lock_guard lock(m_cache_mutex);
@@ -245,6 +255,7 @@ std::size_t rnd::text_services::cached_layouts() const
 std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::tag& font, const text_request& request,
 	std::pmr::memory_resource* scratch)
 {
+	ASSERT_MSG(on_owner_thread(), "text_services::layout: the main thread only, it asks the resource system for fonts");
 	bool loading = false;
 	font_chain chain = walk_font_chain(font, [&](const res::tag& tag) {
 		font_state state = require_font(tag);
