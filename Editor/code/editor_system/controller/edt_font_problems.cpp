@@ -160,11 +160,13 @@ void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t r
 		for (const res::tag& dep : dependencies) add_once(item.deps, dep);
 		for (const res::tag& dep : touched) add_once(item.deps, dep);
 		item.keep.clear();
-		if (!own->font) {
+		if (!own->font || chain_skipped || chain_incomplete) {
+			// No verdict to keep: judged again at every revision, so the handles of the font and of the chain stay (a font dropped now is loaded again).
 			item.stamp.clear();
-			item.keep.push_back(own->keep);
+			item.keep = std::move(loading);
+			if (!own->font) item.keep.push_back(own->keep);
 		} else {
-			item.stamp = chain_skipped || chain_incomplete ? std::string{} : stamp_text(item.deps, stamp);
+			item.stamp = stamp_text(item.deps, stamp);
 		}
 	}
 
