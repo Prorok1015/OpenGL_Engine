@@ -50,3 +50,19 @@ if(NOT MSVC AND NOT APPLE AND SNK_ENGINE_SHARED)
 	# graphics stack, and a second copy exported from here would be resolved against the wrong one.
 	target_link_options(snk_font_rasterizer_freetype PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
+
+if(SNK_ENGINE_SHARED)
+	# Next to editor.exe (component `editor`): Windows next to the binary, Linux in lib/ (the editor's RUNPATH is $ORIGIN/../lib; this
+	# library finds libsnk_engine.so beside itself). No SDK target links it in a shared build, so neither its import library nor its
+	# headers are installed (the editor is the first consumer, #1652). As snk_model_import_assimp.
+	install(TARGETS snk_font_rasterizer_freetype
+		RUNTIME DESTINATION bin COMPONENT editor
+		LIBRARY DESTINATION lib COMPONENT editor
+		ARCHIVE DESTINATION lib/snk COMPONENT font_rasterizer_dev EXCLUDE_FROM_ALL)
+	if(UNIX AND NOT APPLE)
+		set_target_properties(snk_font_rasterizer_freetype PROPERTIES INSTALL_RPATH "$ORIGIN")
+	endif()
+	if(MSVC)
+		install(FILES $<TARGET_PDB_FILE:snk_font_rasterizer_freetype> DESTINATION bin OPTIONAL COMPONENT editor)
+	endif()
+endif()

@@ -208,8 +208,41 @@ void edt::problems_component::follow_timelines()
 	});
 }
 
+void edt::problems_component::follow_fonts()
+{
+#if SNK_HAS_FREETYPE
+	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
+	if (!assets) {
+		m_fonts.clear(m_ports.context.problems());
+		return;
+	}
+	asset_database& database = assets->database();
+	m_fonts.follow(m_ports.context.problems(), database.revision(),
+		[&database] {
+			std::vector<res::tag> fonts;
+			for (const auto& [path, record] : database.records()) {
+				if (path.ends_with(".font.desc")) fonts.push_back(record.path);
+			}
+			return fonts;
+		},
+		[this](const res::tag& tag) { return load_font(m_ports.context.resources(), tag); });
+#endif
+}
+
+void edt::problems_component::forget_fonts()
+{
+	m_fonts.clear(m_ports.context.problems());
+}
+
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)
 {
+	if (source == font_problem_publisher::source) {
+		if (item.file.empty()) return;
+		desc_target target;
+		target.resource = item.file;
+		go_to(target);
+		return;
+	}
 	if (source == shader_problem_publisher::source) {
 		if (m_ports.open_shader_source && !item.file.empty() && !shader_preview_id_of(item.file).empty()) {
 			// A suffix the editor opens: when it fails the reason has been shown, and the system's app is not tried instead.

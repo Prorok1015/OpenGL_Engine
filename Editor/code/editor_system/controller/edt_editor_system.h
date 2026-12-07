@@ -177,6 +177,8 @@ namespace edt {
 		// goes through m_services.
 		desc::desc_system&    desc_system;
 		res::resource_system& m_res;
+		// fnt::register_font_support ran on m_res (SNK_HAS_FREETYPE, #1652): the destructor takes it away.
+		bool m_font_support = false;
 		rnd::render_system&   m_rnd;
 		gui::gui_system&      m_gui;
 

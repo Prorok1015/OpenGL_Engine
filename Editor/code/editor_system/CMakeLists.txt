@@ -96,6 +96,11 @@ target_link_libraries(${PROJECT_NAME} PUBLIC snk_editor_api PRIVATE snk::engine 
 # #1202: the syntax-highlighting text widget of the GLSL editor (a submodule of lib3dparty, built as third-party code).
 add_subdirectory(${THIRD_PARTY_PATH}/color_text_edit color_text_edit)
 target_link_libraries(${PROJECT_NAME} PRIVATE color_text_edit)
+# EPIC-68 (#1652): the font adapter of the editor's resource system (fnt::register_font_support) and the source "fonts" of Problems. OFF
+# (no FreeType): the editor has no fonts, SNK_HAS_FREETYPE=0 keeps the code out.
+if(TARGET snk::font_rasterizer_freetype)
+	target_link_libraries(${PROJECT_NAME} PRIVATE snk::font_rasterizer_freetype)
+endif()
 # EPIC-58 S7 (#759): project.migration_plan / project.migrate run the migration library in the editor.
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::project_migration)
 # The thumbnails (#1192) decode pictures with img::image: exported by snk_engine, headers only here (snk_check_engine_copies).
