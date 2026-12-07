@@ -131,6 +131,10 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 	if (!file) {
 		fail(::res::diagnostic_kind::load, "/source", std::format("'{}' could not be loaded", font->source.view()));
 	}
+	if (file->bytes().size() > fnt::k_max_font_file_bytes) {
+		fail(::res::diagnostic_kind::load, "/source", std::format("'{}' is {} bytes, a font file may have at most {}", font->source.view(),
+			file->bytes().size(), fnt::k_max_font_file_bytes));
+	}
 	auto metrics = fnt::build_font_metrics(file->bytes(), static_cast<std::uint32_t>(font->face_index), charset);
 	if (!metrics) {
 		fail(::res::diagnostic_kind::load, "/source", std::format("'{}' is not a scalable font FreeType can open, or has no face {} or no Unicode charmap",

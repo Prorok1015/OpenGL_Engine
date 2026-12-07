@@ -190,6 +190,118 @@ namespace
 		return 0;
 	}
 
+	class be_bytes
+	{
+	public:
+		be_bytes& u16(std::uint32_t value)
+		{
+			m_bytes.push_back(static_cast<std::byte>((value >> 8) & 0xFF));
+			m_bytes.push_back(static_cast<std::byte>(value & 0xFF));
+			return *this;
+		}
+
+		be_bytes& i16(int value)
+		{
+			return u16(static_cast<std::uint16_t>(value));
+		}
+
+		be_bytes& u32(std::uint32_t value)
+		{
+			return u16(value >> 16).u16(value & 0xFFFF);
+		}
+
+		be_bytes& tag(const char* four_letters)
+		{
+			for (int i = 0; i < 4; ++i) m_bytes.push_back(static_cast<std::byte>(four_letters[i]));
+			return *this;
+		}
+
+		be_bytes& zeros(std::size_t count)
+		{
+			m_bytes.insert(m_bytes.end(), count, std::byte{ 0 });
+			return *this;
+		}
+
+		be_bytes& append(const std::vector<std::byte>& other)
+		{
+			m_bytes.insert(m_bytes.end(), other.begin(), other.end());
+			return *this;
+		}
+
+		std::size_t size() const { return m_bytes.size(); }
+
+		std::vector<std::byte> take() { return std::move(m_bytes); }
+
+	private:
+		std::vector<std::byte> m_bytes;
+	};
+
+	// A TrueType font made here: the glyphs 0 and 1 are the triangle (0,0) (100,0) (0,100); each glyph from 2 on is a composite of the
+	// one before it, twice (the second shifted by 10), so glyph `levels + 1` is `levels` deep and costs 2^levels loads when every
+	// component is loaded again. 'A' is the glyph at the top. Advance 120 everywhere. FreeType does not check the sums of the tables.
+	std::vector<std::byte> composite_chain_font(std::uint32_t levels)
+	{
+		const std::uint32_t glyph_count = levels + 2;
+		be_bytes glyf;
+		std::vector<std::uint32_t> starts;
+		for (std::uint32_t glyph = 0; glyph < glyph_count; ++glyph) {
+			starts.push_back(static_cast<std::uint32_t>(glyf.size()));
+			be_bytes one;
+			if (glyph < 2) {
+				one.i16(1).i16(0).i16(0).i16(100).i16(100).u16(2).u16(0);
+				one.u16(0x0101).u16(0x0100);
+				one.i16(0).i16(100).i16(-100);
+				one.i16(0).i16(0).i16(100);
+			} else {
+				one.i16(-1).i16(0).i16(0).i16(110).i16(100);
+				one.u16(0x0023).u16(glyph - 1).i16(0).i16(0);
+				one.u16(0x0003).u16(glyph - 1).i16(10).i16(0);
+			}
+			glyf.append(one.take());
+			while (glyf.size() % 4 != 0) glyf.zeros(1);
+		}
+		starts.push_back(static_cast<std::uint32_t>(glyf.size()));
+
+		be_bytes loca;
+		for (const std::uint32_t start : starts) loca.u32(start);
+
+		be_bytes hmtx;
+		for (std::uint32_t glyph = 0; glyph < glyph_count; ++glyph) hmtx.u16(120).i16(0);
+
+		be_bytes head;
+		head.u32(0x00010000).u32(0x00010000).u32(0).u32(0x5F0F3CF5).u16(0).u16(1000).zeros(16);
+		head.i16(0).i16(0).i16(110).i16(100).u16(0).u16(8).i16(2).i16(1).i16(0);
+
+		be_bytes hhea;
+		hhea.u32(0x00010000).i16(800).i16(-200).i16(0).u16(120).i16(0).i16(0).i16(110).i16(1).i16(0).i16(0).zeros(8).i16(0).u16(glyph_count);
+
+		be_bytes maxp;
+		maxp.u32(0x00010000).u16(glyph_count).u16(3).u16(1).u16(6).u16(2).u16(2).u16(0).u16(0).u16(0).u16(0).u16(0).u16(0).u16(2).u16(1);
+
+		be_bytes cmap;
+		cmap.u16(0).u16(1).u16(3).u16(1).u32(12);
+		cmap.u16(4).u16(32).u16(0).u16(4).u16(4).u16(1).u16(0);
+		cmap.u16(0x41).u16(0xFFFF).u16(0).u16(0x41).u16(0xFFFF);
+		cmap.u16((glyph_count - 1 - 0x41) & 0xFFFF).u16(1).u16(0).u16(0);
+
+		const std::vector<std::pair<const char*, std::vector<std::byte>>> tables{
+			{ "cmap", cmap.take() }, { "glyf", glyf.take() }, { "head", head.take() }, { "hhea", hhea.take() },
+			{ "hmtx", hmtx.take() }, { "loca", loca.take() }, { "maxp", maxp.take() } };
+		be_bytes font;
+		font.u32(0x00010000).u16(static_cast<std::uint32_t>(tables.size())).u16(64).u16(2).u16(48);
+		std::size_t offset = 12 + 16 * tables.size();
+		for (const auto& [name, bytes] : tables) {
+			const std::size_t padded = (bytes.size() + 3) / 4 * 4;
+			font.tag(name).u32(0).u32(static_cast<std::uint32_t>(offset)).u32(static_cast<std::uint32_t>(bytes.size()));
+			offset += padded;
+		}
+		for (const auto& [name, bytes] : tables) {
+			font.append(bytes);
+			while (font.size() % 4 != 0) font.zeros(1);
+		}
+		return font.take();
+	}
+
 	// The header of the table stays, what its offsets lead to is wrong.
 	std::vector<std::byte> patterned_after_header(const std::vector<std::byte>& font, std::size_t offset, std::size_t length)
 	{
@@ -256,6 +368,50 @@ BOOST_AUTO_TEST_CASE(ADamagedGposTable_LeavesKerningOut_AndTheRestOfTheFontIsRea
 	BOOST_REQUIRE(sound);
 	BOOST_TEST(!sound->kerning_left_out);
 	BOOST_TEST(!sound->kerning.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AChainOfCompositeGlyphs40Deep_GivesItsMetricsWithoutLoadingEveryComponent)
+{
+	const std::vector<rnd::codepoint_range> charset{ { 0x41, 0x41 } };
+	// Two levels: the font made here is read, the metrics are those of the headers and of hmtx.
+	const auto shallow = fnt::build_font_metrics(composite_chain_font(2), 0, charset);
+	BOOST_REQUIRE(shallow.has_value());
+	BOOST_TEST(shallow->glyphs.size() == 4u);
+	BOOST_TEST(shallow->glyph_of(U'A') == 3u);
+
+	// 40 levels of two references each: 2^40 loads if FreeType loaded every component.
+	const auto deep = fnt::build_font_metrics(composite_chain_font(40), 0, charset);
+	BOOST_REQUIRE(deep.has_value());
+	BOOST_TEST(deep->units_per_em == 1000u);
+	BOOST_TEST(deep->ascent == 800);
+	BOOST_REQUIRE_EQUAL(deep->glyphs.size(), 42u);
+	BOOST_TEST(deep->glyph_of(U'A') == 41u);
+	const rnd::glyph_metrics& leaf = deep->glyphs[1];
+	BOOST_TEST(leaf.advance == 120u);
+	BOOST_TEST(leaf.bearing_x == 0);
+	BOOST_TEST(leaf.bearing_y == 100);
+	BOOST_TEST(leaf.width == 100u);
+	BOOST_TEST(leaf.height == 100u);
+	for (const std::uint32_t composite : { 2u, 20u, 41u }) {
+		const rnd::glyph_metrics& glyph = deep->glyphs[composite];
+		BOOST_TEST(glyph.advance == 120u, composite);
+		BOOST_TEST(glyph.bearing_x == 0, composite);
+		BOOST_TEST(glyph.bearing_y == 100, composite);
+		BOOST_TEST(glyph.width == 110u, composite);
+		BOOST_TEST(glyph.height == 100u, composite);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ACompositeGlyphOfNotoSans_KeepsTheAdvanceOfItsBase_AndIsTallerThanIt)
+{
+	const auto table = fnt::build_font_metrics(read_font("NotoSans-Regular.ttf"), 0, default_charset());
+	BOOST_REQUIRE(table.has_value());
+	const rnd::glyph_metrics* e = table->glyph(table->glyph_of(U'e'));
+	const rnd::glyph_metrics* e_acute = table->glyph(table->glyph_of(U'\u00E9'));
+	BOOST_REQUIRE(e != nullptr && e_acute != nullptr);
+	BOOST_TEST(e_acute->advance == e->advance);
+	BOOST_TEST(e_acute->height > e->height);
+	BOOST_TEST(e_acute->width > 0u);
 }
 
 BOOST_AUTO_TEST_CASE(AFaceIndexAboveTheLowest16Bits_IsRefused)

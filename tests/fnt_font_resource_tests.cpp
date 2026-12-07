@@ -1,3 +1,4 @@
+#include <snk/font_rasterizer/fnt_font_metrics.h>
 #include <snk/font_rasterizer/fnt_font_support.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_describe.h>
@@ -380,6 +381,15 @@ BOOST_AUTO_TEST_CASE(AFallback_IsFoundThroughTheChain)
 	BOOST_REQUIRE_EQUAL(chain.fonts.size(), 2u);
 	BOOST_CHECK(chain.fonts[0]->get_tag() == top);
 	BOOST_CHECK(chain.fonts[1]->get_tag() == base);
+}
+
+BOOST_AUTO_TEST_CASE(AFontFileOverTheLimit_IsALoadErrorThatSaysSo)
+{
+	const res::tag big{ "memory://t/big.ttf" };
+	rs->store(big, std::vector<std::byte>(fnt::k_max_font_file_bytes + 1));
+	const auto handle = require_loaded<rnd::font_resource>(put("big.font.desc", R"({"__type":"font_desc","__version":1,"source":"memory://t/big.ttf"})"));
+	BOOST_REQUIRE(handle.has_error());
+	BOOST_TEST(says(diagnostics_of(handle), "load", "/source"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

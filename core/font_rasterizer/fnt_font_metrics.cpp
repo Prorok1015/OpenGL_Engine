@@ -105,7 +105,7 @@ namespace
 std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const std::byte> bytes, std::uint32_t face_index,
 	std::span<const rnd::codepoint_range> charset)
 {
-	if (bytes.empty() || bytes.size() > static_cast<std::size_t>(std::numeric_limits<FT_Long>::max())) {
+	if (bytes.empty() || bytes.size() > fnt::k_max_font_file_bytes) {
 		return std::nullopt;
 	}
 	library_guard library;
@@ -129,9 +129,11 @@ std::optional<rnd::font_metrics_table> fnt::build_font_metrics(std::span<const s
 	table.descent = clamped<std::int16_t, long>(ft->descender);
 	table.line_gap = clamped<std::int16_t, long>(ft->height - (ft->ascender - ft->descender));
 
+	// FT_LOAD_NO_RECURSE: FreeType 2.13.3 does not limit the depth of composite glyphs (ttgload.c loads every component again), so a chain
+	// of glyphs that each name the one before twice is 2^depth loads. A composite then keeps the box of its header and the advance of hmtx.
 	table.glyphs.resize(static_cast<std::size_t>(ft->num_glyphs));
 	for (FT_Long index = 0; index < ft->num_glyphs; ++index) {
-		if (FT_Load_Glyph(ft, static_cast<FT_UInt>(index), FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) != 0) {
+		if (FT_Load_Glyph(ft, static_cast<FT_UInt>(index), FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_RECURSE) != 0) {
 			continue;
 		}
 		const FT_Glyph_Metrics& metrics = ft->glyph->metrics;
