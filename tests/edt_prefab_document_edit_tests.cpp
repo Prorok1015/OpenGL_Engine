@@ -32,8 +32,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -637,6 +639,28 @@ BOOST_AUTO_TEST_CASE(Apply_OfAVariant_ThatTakesOutAnInheritedRecord_IsRefused_An
 	const std::string file = text_of(res_root, "prefabs/v.prefab.desc");
 	BOOST_TEST(file.find("__parent") == std::string::npos);
 	BOOST_TEST(file.find("\"arm\"") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(Save_OfAVariant_WithANaN_IsRefusedNamingTheField_AndOffersNoSaveWithoutBase)
+{
+	write(res_root, "prefabs/base.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000a1","name":"arm","overrides":[{"target":["00000000000000a1"],"component":"stat","path":"/hp","value":5,"op":"set"}]}]})");
+	const std::string variant = R"({"__type":"prefab_desc","__version":5,"__parent":"res://prefabs/base.prefab.desc","__layer":2})";
+	write(res_root, "prefabs/v.prefab.desc", variant);
+	document->open(res::tag::make("prefabs/v.prefab.desc"));
+	BOOST_REQUIRE(document->is_open());
+	BOOST_REQUIRE(document->edit([](scn::prefab_desc& prefab) {
+		prefab.get_root().children[0].overrides[0].value = std::numeric_limits<double>::quiet_NaN();
+		return true;
+	}));
+
+	const edt::save_result refused = document->save();
+	BOOST_TEST(!refused.saved);
+	BOOST_TEST(refused.error == std::format("'{}' /children/0/overrides/0/value: not a finite number (NaN and infinity are never "
+		"written to a desc). Nothing was written, the edits stay.", res::tag::make("prefabs/v.prefab.desc").view()));
+	BOOST_TEST(!document->layer_refused());
+	BOOST_TEST(document->is_dirty());
+	BOOST_TEST(text_of(res_root, "prefabs/v.prefab.desc") == variant);
 }
 
 BOOST_AUTO_TEST_CASE(Edit_OfTheRootTransform_MovesTheRootOfThePreview_AndRevertPutsItBack)

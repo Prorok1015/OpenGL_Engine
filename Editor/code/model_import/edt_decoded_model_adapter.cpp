@@ -3,6 +3,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/resource/res_path_sanitize.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -120,6 +121,8 @@ std::shared_ptr<res::resource_entry> edt::decoded_model_adapter::deserialize(con
 		try {
 			return call();
 		} catch (const std::runtime_error& e) {
+			throw refuse(e.what());
+		} catch (const res::non_finite_number& e) {
 			throw refuse(e.what());
 		}
 	};

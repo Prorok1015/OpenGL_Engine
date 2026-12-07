@@ -10,7 +10,8 @@ an extra -I hides a missing include (#1595, #1585).
 
 Run through tools/dev/syntax_check.sh (it installs Boost headers and submodules first).
 
-The table is taken from a Linux GCC configuration with SNK_WITH_ASSIMP=OFF: files that need assimp are not in it.
+The table is taken from a Linux GCC configuration with SNK_WITH_ASSIMP=OFF and SNK_WITH_FREETYPE=ON: files that need assimp are not in it,
+the font rasterizer library (FreeType) is.
 Regenerate the table (after a CMake target changes its include dirs or defines):
   cmake -S . -B <dir outside the repo> -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DSNK_WITH_ASSIMP=OFF -DSNK_PCH=OFF && tools/dev/syntax_check.py --regen <dir>/compile_commands.json

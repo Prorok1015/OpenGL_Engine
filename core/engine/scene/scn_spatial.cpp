@@ -137,6 +137,12 @@ void scn::spatial_world::overlap_point(entt::registry& world, const glm::vec3& p
 	}
 }
 
+std::optional<glm::vec2> scn::spatial_world::uv_at(entt::registry& world, const ray_hit& hit)
+{
+	ASSERT_MSG(!ds::task_system::on_worker(), "spatial queries run on the main thread");
+	return m_backend->uv_at(world, hit);
+}
+
 std::optional<scn::point_hit> scn::spatial_world::closest_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter)
 {
 	ASSERT_MSG(!ds::task_system::on_worker(), "spatial queries run on the main thread");
@@ -189,6 +195,12 @@ void scn::overlap_shape(entt::registry& world, const shape& volume, const ray_fi
 void scn::overlap_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter, std::vector<entt::entity>& out)
 {
 	spatial_world::attach(world).overlap_point(world, point, filter, out);
+}
+
+std::optional<glm::vec2> scn::uv_at(entt::registry& world, const ray_hit& hit)
+{
+	spatial_world* spatial = spatial_world::find(world);
+	return spatial != nullptr ? spatial->uv_at(world, hit) : std::nullopt;
 }
 
 std::optional<scn::point_hit> scn::closest_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter)

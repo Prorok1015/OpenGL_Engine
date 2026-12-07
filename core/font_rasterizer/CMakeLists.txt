@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.16)
+project(font_rasterizer_freetype)
+
+# snk_font_rasterizer_freetype (EPIC-68, #1651): the one library that reads a font file (FreeType), and the only owner of
+# FreeType. The engine never links it: the editor and a game host will link it next to the engine (US-68-C and D: the adapter,
+# the install rule, INSTALL_RPATH, the PDB and the DLL in check_windows_package.sh); today only unit_tests does. Added only
+# when SNK_WITH_FREETYPE is ON (core/CMakeLists.txt). Shared next to snk_engine when the engine is shared (one FreeType per
+# process), static otherwise; same shape as the model import library (core/model_import, #1108).
+
+# The FT_DISABLE_* options are set in cmake/ThirdParty.cmake, before this. A plain variable, not the cache: the
+# installation of FreeType is off for this directory only.
+set(SKIP_INSTALL_ALL ON)
+add_subdirectory(${THIRD_PARTY_PATH}/freetype freetype)
+# snk_ftoption.h includes FreeType's own ftoption.h and then turns GPOS pair kerning on and zlib off (the fonts are never gzip-packed).
+# snk_ftmodule.h is the list of the drivers and renderers linked: TrueType and the SDF renderers only, not the BDF/PCF
+# code (MIT licences we do not ship) or the other drivers. Defined for FreeType and for everything that includes it, so
+# every translation unit sees the same options.
+target_include_directories(freetype PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ftconfig")
+target_compile_definitions(freetype PUBLIC FT_CONFIG_OPTIONS_H="snk_ftoption.h" FT_CONFIG_MODULES_H="snk_ftmodule.h")
+
+if(SNK_ENGINE_SHARED)
+	set(_fnt_type SHARED)
+else()
+	set(_fnt_type STATIC)
+endif()
+add_library(snk_font_rasterizer_freetype ${_fnt_type} fnt_probe.cpp)
+add_library(snk::font_rasterizer_freetype ALIAS snk_font_rasterizer_freetype)
+set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_rasterizer_freetype)
+# Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake). It includes no engine header.
+set_property(TARGET snk_font_rasterizer_freetype PROPERTY SNK_OUTSIDE_ENGINE TRUE)
+snk_component_headers(snk_font_rasterizer_freetype)
+
+target_link_libraries(snk_font_rasterizer_freetype PRIVATE freetype PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>
+	PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)
+if(SNK_ENGINE_SHARED)
+	# SNK_FONT_RASTERIZER_SHARED reaches every consumer, SNK_FONT_RASTERIZER_BUILD only the library itself (fnt_api.h).
+	target_compile_definitions(snk_font_rasterizer_freetype PUBLIC SNK_FONT_RASTERIZER_SHARED PRIVATE SNK_FONT_RASTERIZER_BUILD)
+	if(MSVC)
+		target_compile_options(snk_font_rasterizer_freetype INTERFACE $<$<COMPILE_LANGUAGE:CXX>:/wd4251> $<$<COMPILE_LANGUAGE:CXX>:/wd4275>)
+	endif()
+endif()
+# Not on macOS, on purpose: ld64 has no --exclude-libs and macOS has no system libfreetype that GTK would load into the editor.
+if(NOT MSVC AND NOT APPLE AND SNK_ENGINE_SHARED)
+	# FreeType's symbols stay inside this library: the editor on Linux loads the system libfreetype through GTK and the
+	# graphics stack, and a second copy exported from here would be resolved against the wrong one.
+	target_link_options(snk_font_rasterizer_freetype PRIVATE "LINKER:--exclude-libs,ALL")
+endif()

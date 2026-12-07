@@ -28,3 +28,6 @@
 [submodule "lib3dparty/ImGuiColorTextEdit"]
 	path = lib3dparty/ImGuiColorTextEdit
 	url = https://github.com/goossens/ImGuiColorTextEdit
+[submodule "lib3dparty/freetype"]
+	path = lib3dparty/freetype
+	url = https://github.com/freetype/freetype.git

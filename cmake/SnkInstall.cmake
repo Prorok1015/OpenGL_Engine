@@ -553,6 +553,8 @@ function(snk_install_sdk)
 		"${CMAKE_SOURCE_DIR}/cmake/SnkMsvcCheck.cmake"
 		DESTINATION ${SNK_SDK_CMAKE_DIR}
 		COMPONENT snake_sdk)
+	# The notices and licence texts of what the package carries: headers and libraries of the third-party code (#1390).
+	snk_install_third_party_notices(snake_sdk)
 	# snk_add_game_host() for a consumer of snk::game_host; the config includes it when the static set is there. The
 	# static build alone installs it, so the shared install into the same prefix writes nothing twice.
 	if(NOT SNK_ENGINE_SHARED AND TARGET game_host)

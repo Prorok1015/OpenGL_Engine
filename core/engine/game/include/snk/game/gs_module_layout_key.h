@@ -84,6 +84,8 @@
 #include <snk/scene/scn_mesh_nodes.hpp>
 #include <snk/scene/scn_object_desc.h>
 #include <snk/scene/scn_screen_anchor_desc.h>
+#include <snk/scene/level/scn_embedded_world.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
@@ -185,7 +187,7 @@ namespace gs
 			ecs::address, ecs::entity_ref, ecs::envelope<int>, ecs::outbox<int>, ecs::inbox<int>,
 			ecs::detail::channel_slot_impl<int>,
 			// Passed by value between a module and the engine's exports or callbacks.
-			desc::override_failure, desc::read_context, cmd::call, cmd::result, desc::enum_item, desc::enum_schema, desc::resolved_field,
+			desc::override_failure, desc::read_context, cmd::call, cmd::result, cmd::describe_refused, desc::enum_item, desc::enum_schema, desc::resolved_field,
 			scn::blackboard_type,
 			// task_system::run makes the task's state in module code and then_main hands its callback the result.
 			// task_result<void> is an explicit specialization: <int> stands for the primary template.
@@ -221,6 +223,10 @@ namespace gs
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
+			// #1630: the desc of an embedded world; context_set::embedded_world_problems hands out its rows by reference.
+			scn::embedded_world_desc, scn::embedded_world_problem, scn::world_time_scale,
+			// #1635: the UI layout descs and the world ctx a module reads (the components come with engine_component_types).
+			scn::ui_root_desc, scn::ui_anchor_desc, scn::ui_capture_desc, scn::ui_layout_state, scn::ui_layout_problems,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:

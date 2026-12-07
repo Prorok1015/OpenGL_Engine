@@ -79,9 +79,12 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	lib/cmake/snake_sdk/snake_sdk_sharedTargets-debug.cmake lib/cmake/snake_sdk/snake_sdk_staticTargets-release.cmake \
 	lib/cmake/snake_sdk/snake_sdk_staticTargets-debug.cmake lib/cmake/snake_sdk/SnkGameHost.cmake \
 	include/snk/game_host/game_host.h config/editor.cfg data/templates res_core \
-	projects/sandbox/project.snkproj README.txt include/snk; do
+	projects/sandbox/project.snkproj README.txt THIRD_PARTY_NOTICES.md include/snk; do
 	if [[ ! -e "${root}/${f}" ]]; then echo "::error::the package has no ${f}"; status=1; fi
 done
+# #1390: the licence texts of the third-party table (cmake/third_party_notices.txt) are under licenses/<id>/.
+python="$(command -v python3 || command -v python)" # Windows runners have only `python`
+"$python" tools/ci/check_third_party_notices.py --installed "${root}" || status=1
 # #219: the package is built with toolset 14.44 (windows-package.yml), the oldest MSVC a game module may use: the config
 # records it and the README names it.
 if ! grep -Fq 'set(SNK_MSVC_VERSION "1944")' "${root}/lib/cmake/snake_sdk/snake_sdkConfig.cmake"; then

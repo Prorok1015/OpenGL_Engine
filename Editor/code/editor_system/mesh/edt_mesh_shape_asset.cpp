@@ -2,6 +2,7 @@
 #include "edt_mesh_io.h"
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/render/geom/rnd_geometry_files.h>
+#include <snk/resource/res_pretty_json.h>
 #include <boost/json.hpp>
 #include <cmath>
 #include <variant>
@@ -190,6 +191,11 @@ namespace edt::mesh
 		const json::value parsed = json::parse(poly_text, parse_error);
 		if (parse_error || !parsed.is_object()) {
 			out.error = "the file is not a JSON object";
+			return out;
+		}
+		// The parser reads an out-of-range number (1e99999) as infinity: the file cannot be written back (#1650).
+		if (const std::optional<std::string> pointer = res::first_non_finite(parsed)) {
+			out.error = *pointer + ": not a finite number";
 			return out;
 		}
 		poly_mesh_desc source;

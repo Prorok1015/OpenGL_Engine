@@ -87,6 +87,16 @@ void scn::world_desc::deserialize(desc::desc_system& desc_system, const json::ob
 		input_layer = json::value_to<int>(data.at("input_layer"));
 	}
 
+	time = scn::world_time_scale::scaled;
+	if (const json::value* value = data.if_contains("time")) {
+		const json::string* text = value->if_string();
+		if (text && *text == "unscaled") {
+			time = scn::world_time_scale::unscaled;
+		} else if (!text || *text != "scaled") {
+			egLOG_WARN("desc", "world '{}': time must be \"scaled\" or \"unscaled\", using scaled", name);
+		}
+	}
+
 	input_stack.reset();
 	if (const json::value* stack = data.if_contains("input_stack")) {
 		if (stack->is_object()) {
@@ -111,6 +121,9 @@ void scn::world_desc::serialize(json::object& data) const
 	// The default is not written, so levels saved before the field existed stay byte-identical.
 	if (input_layer != 0) {
 		data["input_layer"] = input_layer;
+	}
+	if (time == scn::world_time_scale::unscaled) {
+		data["time"] = "unscaled";
 	}
 	if (input_stack) {
 		json::object stack;

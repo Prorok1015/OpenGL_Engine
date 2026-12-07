@@ -24,6 +24,8 @@ namespace scn::detail {
 		virtual void overlap_frustum(entt::registry& world, const ds::frustum& view, const ray_filter& filter, std::vector<entt::entity>& out) = 0;
 		virtual void overlap_shape(entt::registry& world, const shape& volume, const ray_filter& filter, std::vector<entt::entity>& out) = 0;
 		virtual void overlap_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter, std::vector<entt::entity>& out) = 0;
+		// The UV of a hit of this backend: the "uv" element at the hit triangle corners, mixed by the barycentric coordinates.
+		virtual std::optional<glm::vec2> uv_at(entt::registry& world, const ray_hit& hit) = 0;
 		virtual std::optional<point_hit> closest_point(entt::registry& world, const glm::vec3& point, const ray_filter& filter) = 0;
 		// `direction` has unit length; the volume is one `usable` for a cast. A kind the backend does not cast answers unsupported.
 		virtual shapecast_result shapecast(entt::registry& world, const shape& volume, const glm::vec3& direction, const ray_filter& filter) = 0;

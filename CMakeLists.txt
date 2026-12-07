@@ -113,6 +113,12 @@ if(SNK_WITH_ASSIMP)
 else()
     add_compile_definitions(SNK_HAS_ASSIMP=0)
 endif()
+# 1/0 for `#if SNK_HAS_FREETYPE` in the editor, the host and the tests (text needs the font rasterizer library).
+if(SNK_WITH_FREETYPE)
+    add_compile_definitions(SNK_HAS_FREETYPE=1)
+else()
+    add_compile_definitions(SNK_HAS_FREETYPE=0)
+endif()
 # FetchContent'd Boost lives outside the source tree: remap it too, plus the symlink-resolved
 # source root (e.g. submodules linked from another checkout).
 if(MSVC)
@@ -134,6 +140,8 @@ include(CompilerWarnings)
 include(SnkTarget)
 # snk_pch_*(): shared precompiled header (SNK_PCH), applied by snk_apply_target_defaults().
 include(SnkPch)
+# snk_install_third_party_notices(): THIRD_PARTY_NOTICES.md and the licence texts of a package (#1390).
+include(ThirdPartyNotices)
 # snk_install_sdk(): install/export rules and the snake_sdk package (called at the end).
 include(SnkInstall)
 # snk_check_mcp_isolation(): the MCP server module stays out of the engine, games and the SDK.
@@ -184,6 +192,11 @@ if(NOT SNK_WITH_ASSIMP)
     list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/(scn_model_importer_tests|edt_import_cancel_tests|edt_import_export_format_tests|edt_agent_model_scan_tests|edt_decoded_model_adapter_tests|desc_repo_roundtrip_tests)\\.cpp$")
 endif()
 
+if(NOT SNK_WITH_FREETYPE)
+    # These drive the FreeType font rasterizer library.
+    list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/fnt_")
+endif()
+
 add_executable(unit_tests tests/unit_tests.cpp ${TEST_SOURCES})
 
 target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_edit PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE Boost::unit_test_framework PRIVATE snk::sanitizers)
@@ -191,6 +204,10 @@ target_link_libraries(unit_tests PRIVATE snk::project_migration)
 # The model import library (#1108): the engine's model adapter and the editor's importer run in the tests.
 if(TARGET snk::model_import_assimp)
 	target_link_libraries(unit_tests PRIVATE snk::model_import_assimp)
+endif()
+# The font rasterizer library (#1651): the FreeType tests run against it.
+if(TARGET snk::font_rasterizer_freetype)
+	target_link_libraries(unit_tests PRIVATE snk::font_rasterizer_freetype)
 endif()
 # The MCP server module is tested on its own (tests/mcp_*.cpp): a fake host over sockets and in process. The socket tests use Asio directly.
 target_link_libraries(unit_tests PRIVATE snk::mcp_server PRIVATE Boost::asio)

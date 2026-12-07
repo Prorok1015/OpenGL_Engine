@@ -156,6 +156,7 @@ files: snake_case.desc (e.g., backpack.desc, level.desc)
 format: JSON with inheritance (extends: "parent.desc")
 loading: resources.require<descriptor_type>(res::tag{"res://path"})  // res::resource_system& injected; there is no global get_system()
 hot_reload: Editor changes desc → binding updates entities
+non_finite: NaN and +-Inf are never written to a desc: write_pretty_json throws res::non_finite_number (JSON pointer); a path that writes a desc checks res::first_non_finite first and refuses naming the field (#1650)
 
 [RESOURCE_PATTERNS]
 identification: res::tag{"res://path/to/resource"} (single-arg parses protocol)

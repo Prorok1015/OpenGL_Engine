@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/scene/level/scn_input_stack_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/level/scn_world_time_scale.h>
 #include <snk/common/snk_api.h>
 
 namespace scn
@@ -33,11 +34,15 @@ namespace scn
 		// Defaults of the world's base input layer; none: the layer behaves as before the field existed.
 		const std::optional<input_stack_desc>& get_input_stack() const { return input_stack; }
 		void set_input_stack(std::optional<input_stack_desc> stack) { input_stack = std::move(stack); }
+		// The time the world runs on (#1630); `scaled` is not written, so older levels stay byte-identical.
+		world_time_scale get_time() const { return time; }
+		void set_time(world_time_scale value) { time = value; }
 	private:
 		std::string name;
 		int input_layer = 0;
 		std::vector<std::string> systems;
 		// After the older fields: inline accessors of a game module built earlier keep their offsets.
 		std::optional<input_stack_desc> input_stack;
+		world_time_scale time = world_time_scale::scaled;
 	};
 }

@@ -241,6 +241,7 @@ namespace edt
 			int input_layer = 0;
 			std::optional<scn::input_stack_desc> input_stack{};
 			boost::json::object state;
+			scn::world_time_scale time = scn::world_time_scale::scaled;
 		};
 		struct reload_snapshot
 		{

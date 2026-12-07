@@ -6,6 +6,7 @@
 #include <snk/model_codec/res_asset_id.h>
 #include <snk/resource/res_asset_index.h>
 #include <snk/resource/res_diagnostics.h>
+#include <snk/resource/res_reference_cycle.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/project/prj_project.h>
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <boost/json/monotonic_resource.hpp>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1551,15 +1553,6 @@ std::size_t spawned_nodes(entt::registry& reg)
 	return reg.view<scn::parent_component>().size();
 }
 
-// Two files that refer to each other give descs that hold handles to one another (#958): taken apart when the test is
-// done, or the leak check of the sanitizer run reports the cycle. A file that refers to itself needs none of it (#952).
-void take_apart(const std::shared_ptr<const scn::prefab_desc>& prefab)
-{
-	auto& root = std::const_pointer_cast<scn::prefab_desc>(prefab)->get_root();
-	root.children.clear();
-	root.components.clear();
-}
-
 // The spawn limits of a project while it lives.
 class spawn_limits_scope
 {
@@ -1640,9 +1633,6 @@ BOOST_AUTO_TEST_CASE(PrefabsThatInstantiateEachOther_EndWhereTheCircleCloses)
 	BOOST_REQUIRE(reg.valid(to_first));
 	BOOST_TEST(child_names(reg, to_first).empty());
 	BOOST_TEST(spawned_nodes(reg) == 2u);
-
-	take_apart(first);
-	take_apart(second);
 }
 
 // Only one component of a node makes it an instance; another one whose parent is a prefab is spawned through the
@@ -1857,9 +1847,6 @@ BOOST_AUTO_TEST_CASE(HotReload_ACircleBackToTheReloadedPrefab_IsRefused_AndTheLi
 	BOOST_TEST(child_names(reg, again).empty());
 	BOOST_TEST(!reg.all_of<scn::prefab_instance>(again));
 	BOOST_TEST(spawned_nodes(reg) == 2u);
-
-	take_apart(load<scn::prefab_desc>(tag));
-	take_apart(load<scn::prefab_desc>(back_tag));
 }
 
 BOOST_AUTO_TEST_CASE(HotReload_CutAtTheNodeBudget_KeepsTheLiveChildrenItDidNotReach)
@@ -1972,9 +1959,6 @@ BOOST_AUTO_TEST_CASE(HotReload_OfAnInstanceNode_WhoseFileNowComesBackToItselfThr
 	auto fresh_root = fresh.create();
 	scn::assemble_prefab(*assembler, fresh, fresh_root, *host, "host", host_tag);
 	BOOST_TEST(spawned_nodes(fresh) == 3u);
-
-	take_apart(load<scn::prefab_desc>(changed_tag));
-	take_apart(load<scn::prefab_desc>(second_tag));
 }
 
 // ---------------------------------------------------------------- a desc holds no handle to itself (#952)
@@ -2058,6 +2042,158 @@ BOOST_AUTO_TEST_CASE(APrefabThatRefersToItself_ReportsACycle_AndGoesWithItsLastH
 	}
 	pump();
 	BOOST_TEST(watched.expired());
+}
+
+namespace
+{
+
+// The cycle diagnostics of the loads behind `handles` and of all they loaded, each once.
+std::vector<res::diagnostic> cycles_of(std::initializer_list<const res::res_handle<desc::desc_base>*> handles)
+{
+	std::vector<res::diagnostic> found;
+	for (const auto* handle : handles) {
+		res::diagnostics_collector collector;
+		handle->collect_into(collector);
+		for (const auto& item : collector.items()) {
+			const bool known = std::ranges::any_of(found, [&](const res::diagnostic& seen) {
+				return seen.resource == item.resource && seen.json_path == item.json_path && seen.reason == item.reason;
+			});
+			if (item.kind == res::diagnostic_kind::cycle && !known) found.push_back(item);
+		}
+	}
+	return found;
+}
+
+std::string cycle_chain(const res::tag& from, const res::tag& to)
+{
+	return std::string(from.view()) + " -> " + std::string(to.view()) + " -> " + std::string(from.view());
+}
+
+}
+
+// #958: each block owns its desc and each desc a handle to the next block, so two files that refer to each other would
+// keep each other loaded for good. The reference that closes the cycle is refused; which one depends on which file
+// loaded first, the diagnostic is there either way.
+BOOST_AUTO_TEST_CASE(PrefabsThatReferToEachOther_ReportOneCycle_AndGoWithTheirLastHandles_WhicheverLoadsFirst)
+{
+	for (const bool first_loads_first : { true, false }) {
+		const std::string first_name = std::string(first_loads_first ? "a" : "b") + "_first.prefab.desc";
+		const std::string second_name = std::string(first_loads_first ? "a" : "b") + "_second.prefab.desc";
+		const auto first_tag = put(first_name, prefab_with_children(instance_child("to_second", second_name)));
+		const auto second_tag = put(second_name, prefab_with_children(instance_child("to_first", first_name)));
+
+		std::weak_ptr<desc::desc_base> first_watched;
+		std::weak_ptr<desc::desc_base> second_watched;
+		{
+			// Both are asked for before either loads: the two loads run at once.
+			auto earlier = rs->require<desc::desc_base>(first_loads_first ? first_tag : second_tag);
+			auto later = rs->require<desc::desc_base>(first_loads_first ? second_tag : first_tag);
+			pump();
+			BOOST_REQUIRE(earlier.is_ready());
+			BOOST_REQUIRE(later.is_ready());
+			const auto& first = first_loads_first ? earlier : later;
+			const auto& second = first_loads_first ? later : earlier;
+			first_watched = first.get();
+			second_watched = second.get();
+
+			const auto cycles = cycles_of({ &earlier, &later });
+			BOOST_REQUIRE(cycles.size() == 1u);
+			const bool second_refused = cycles[0].resource == second_tag.string();
+			const res::tag& refused = second_refused ? second_tag : first_tag;
+			const res::tag& target = second_refused ? first_tag : second_tag;
+			BOOST_TEST(reference_refused(second_refused ? second : first, 0));
+			BOOST_TEST(!reference_refused(second_refused ? first : second, 0));
+			BOOST_TEST((cycles[0].severity == res::diagnostic_severity::warning));
+			BOOST_TEST(cycles[0].resource == refused.string());
+			BOOST_TEST(cycles[0].json_path == "/children/0/components/ref");
+			BOOST_TEST(cycles[0].reason == res::reference_cycle_text(target.view(), cycle_chain(refused, target)));
+		}
+		pump();
+		BOOST_TEST(first_watched.expired());
+		BOOST_TEST(second_watched.expired());
+	}
+}
+
+// From the review of #962: an inline desc has its own memory:// tag, so a reference from it to the file it is written
+// in passes the check of a file against itself (#952), and holds its owner all the same.
+BOOST_AUTO_TEST_CASE(AnInlineDescThatRefersToTheFileItIsWrittenIn_IsACycle_AndGoesWithItsLastHandle)
+{
+	// A component's '__parent' written inline is the field that loads an inline desc (its memory:// copy).
+	const auto tag = put("holder.prefab.desc", prefab_with_children(parent_child("inline",
+		prefab_with_children(instance_child("back", "holder.prefab.desc")))));
+
+	std::weak_ptr<desc::desc_base> watched;
+	{
+		auto handle = require_loaded<desc::desc_base>(tag);
+		BOOST_REQUIRE(handle.is_ready());
+		watched = handle.get();
+		const auto holder = std::dynamic_pointer_cast<scn::prefab_desc>(handle.get());
+		BOOST_REQUIRE(holder);
+		BOOST_REQUIRE(holder->get_root().children.at(0).components.at("ref").parent_desc.is_ready());
+
+		// The inline desc is shown as the file and the pointer it is written at, not as its memory:// copy.
+		const std::string written = std::string(tag.view()) + "#/children/0/components/ref/__parent";
+		const auto cycles = cycles_of({ &handle });
+		BOOST_REQUIRE(cycles.size() == 1u);
+		BOOST_TEST(cycles[0].reason == res::reference_cycle_text(tag.view(),
+			written + " -> " + std::string(tag.view()) + " -> " + written));
+		BOOST_TEST(cycles[0].resource == tag.string());
+		BOOST_TEST(cycles[0].json_path.starts_with("/children/0/components/ref/__parent"));
+	}
+	pump();
+	BOOST_TEST(watched.expired());
+}
+
+BOOST_AUTO_TEST_CASE(OnceTheCycleIsTakenOutOfAFile_TheOtherOneLoadsItsReferenceAgain)
+{
+	const auto first_tag = put("mend_first.prefab.desc",
+		prefab_with_children(instance_child("to_second", "mend_second.prefab.desc")));
+	const auto second_tag = put("mend_second.prefab.desc",
+		prefab_with_children(instance_child("to_first", "mend_first.prefab.desc")));
+	{
+		auto first = require_loaded<desc::desc_base>(first_tag);
+		auto second = require_loaded<desc::desc_base>(second_tag);
+		BOOST_REQUIRE(first.is_ready());
+		BOOST_REQUIRE(second.is_ready());
+		BOOST_TEST(reference_refused(second, 0));
+	}
+	pump();
+
+	put("mend_first.prefab.desc", prefab_with_children(R"({"name":"plain"})"));
+	rs->signal_changed(first_tag);
+	rs->signal_changed(second_tag);
+	pump();
+
+	auto second = require_loaded<desc::desc_base>(second_tag);
+	BOOST_REQUIRE(second.is_ready());
+	BOOST_TEST(!reference_refused(second, 0));
+	BOOST_TEST(cycles_of({ &second }).empty());
+}
+
+// The same while the old blocks are still held: their references go with the eviction, not when the file loads again,
+// so the other file, reloaded first, is not refused for a cycle that is gone (#958 review).
+BOOST_AUTO_TEST_CASE(OnceTheCycleIsTakenOutOfAFile_TheOtherOneReloadedFirst_LoadsItsReference_WhileTheOldOnesLive)
+{
+	const auto first_tag = put("live_first.prefab.desc",
+		prefab_with_children(instance_child("to_second", "live_second.prefab.desc")));
+	const auto second_tag = put("live_second.prefab.desc",
+		prefab_with_children(instance_child("to_first", "live_first.prefab.desc")));
+	auto old_first = require_loaded<desc::desc_base>(first_tag);
+	auto old_second = require_loaded<desc::desc_base>(second_tag);
+	BOOST_REQUIRE(old_second.is_ready());
+	BOOST_TEST(reference_refused(old_second, 0));
+
+	put("live_first.prefab.desc", prefab_with_children(R"({"name":"plain"})"));
+	rs->signal_changed(first_tag);
+	rs->signal_changed(second_tag);
+	pump();
+
+	// Only the second file is asked for again: the first one loads through its reference.
+	auto second = require_loaded<desc::desc_base>(second_tag);
+	BOOST_REQUIRE(second.is_ready());
+	BOOST_TEST(second.get() != old_second.get());
+	BOOST_TEST(!reference_refused(second, 0));
+	BOOST_TEST(cycles_of({ &second }).empty());
 }
 
 BOOST_AUTO_TEST_CASE(APrefabThatRefersToItselfByGuid_IsRefusedTheSameWay)
@@ -2479,9 +2615,6 @@ BOOST_AUTO_TEST_CASE(HotReload_OfAnInstanceNode_RefusesAReferenceBackToTheFileIt
 	auto fresh_root = fresh.create();
 	scn::assemble_prefab(*assembler, fresh, fresh_root, *host, "host", host_tag);
 	BOOST_TEST(spawned_nodes(fresh) == 2u);
-
-	take_apart(load<scn::prefab_desc>(leaf_tag));
-	take_apart(load<scn::prefab_desc>(host_tag));
 }
 
 // ---------------------------------------------------------------- a world built with its file open (#1039)

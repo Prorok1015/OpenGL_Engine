@@ -79,6 +79,12 @@ namespace edt
 		// The timeline players of every world that cannot play are problems of the source "anim" (the frame hook; only when
 		// the game layer's scene_layer::timeline_problems_generation moved).
 		void follow_timelines();
+		// The embedded worlds the level set could not make are rows of the source "world" (#1630; the frame hook, only when
+		// the set's embedded_world_generation moved).
+		void follow_embedded_worlds();
+		// The rows of every level world's scn::ui_layout_problems are rows of the source "world" (#1635; the frame hook, only
+		// when one of their generations, or the set's worlds, changed).
+		void follow_ui_layout();
 		// The rows a Check made (#1386), next to the renderer's of the source "shader" until those change.
 		void show_shader_check(std::vector<rnd::shader_problem> rows) { m_shader.set_check(std::move(rows)); }
 		// What a row of Problems (double click, Enter, "Go to") leads to: its node selected in its world, or its file opened when an
@@ -97,6 +103,10 @@ namespace edt
 		shader_problem_publisher m_shader;
 		// The source "anim" (#1472 PR 3a).
 		anim_problem_publisher m_anim;
+		const void* m_embedded_set = nullptr;
+		std::uint64_t m_embedded_generation = 0;
+		const void* m_ui_layout_set = nullptr;
+		std::uint64_t m_ui_layout_key = 0;
 		// gs::input_actions::revision() the Problems of the source "input" were last made for.
 		std::uint64_t m_input_revision = ~std::uint64_t{ 0 };
 		// A fix's question holds it weakly: answered after this component went, it runs nothing.
