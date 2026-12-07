@@ -48,8 +48,6 @@ def parse_content(text):
         else:
             top.append(unit)
         stack.append((indent, unit))
-    # Every top-level unit of this project is a suite: a childless one is a stray line, not a test case.
-    errors += [f'--list_content: top-level unit "{unit.name}" has no test cases' for unit in top if not unit.children]
     return top, errors
 
 
@@ -165,13 +163,15 @@ def self_test():
     assert stray == ['--list_content line 1 is not a test unit of the tree: "Setting up the log"'], stray
     odd = content.replace('    Five*', '  Five*')
     misindented, _ = check(odd, [('!Vcs', log(6)), ('Vcs', log(1))])
-    assert misindented == ['--list_content line 12 is not a test unit of the tree: "  Five*"',
-                           '--list_content: top-level unit "Vcs" has no test cases'], misindented
+    assert misindented == ['--list_content line 12 is not a test unit of the tree: "  Five*"'], misindented
     deep = content.replace('    Five*', '        Five*')
     too_deep, _ = check(deep, [('!Vcs', log(6)), ('Vcs', log(1))])
     assert too_deep[0] == '--list_content line 12 is not a test unit of the tree: "        Five*"', too_deep
-    childless, _ = check('Lone*\n' + content, [('!Vcs', log(6)), ('Vcs', log(1))])
-    assert childless == ['--list_content: top-level unit "Lone" has no test cases'], childless
+    # A BOOST_AUTO_TEST_CASE outside any suite is a top-level case: '!Vcs' runs it, a disabled one runs in no shard.
+    free_case, _ = check('Lone*\n' + content, [('!Vcs', log(7)), ('Vcs', log(1))])
+    assert free_case == [], free_case
+    disabled_case, _ = check('Off \n' + content, [('!Vcs', log(6)), ('Vcs', log(1))])
+    assert disabled_case == [], disabled_case
     print('check_test_shards: self-test passed')
 
 
