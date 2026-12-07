@@ -60,7 +60,8 @@ namespace rnd
 	{
 		glyph_request request;
 		glm::ivec2 size{ 0 };
-		// Bearing of the bitmap's top-left corner from the pen, in px at the rasterizer's em size.
+		// Bearing of the bitmap's top-left corner from the pen on the baseline, in px at the rasterizer's em size: x
+		// right, y up (FreeType's bitmap_left, bitmap_top).
 		glm::ivec2 offset{ 0 };
 		// size.x * size.y bytes, row after row.
 		std::vector<std::uint8_t> pixels;

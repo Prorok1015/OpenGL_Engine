@@ -4,8 +4,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,17 +19,20 @@ namespace rnd
 	class glyph_rasterizer_interface
 	{
 	public:
-		// Every request comes back once, in `rasters` (a glyph that draws nothing as 0x0) or in `failures` with the
-		// reason, its request unchanged in both.
+		// Every request comes back once, in `rasters` (a glyph that draws nothing as 0x0), in `failures` with the
+		// reason or in `cancelled`, its request unchanged in all three.
 		struct batch_result
 		{
 			std::vector<glyph_raster> rasters;
 			std::vector<std::pair<glyph_request, std::string>> failures;
+			// Not rasterized because `stop` was requested before their turn.
+			std::vector<glyph_request> cancelled;
 		};
 
 		virtual ~glyph_rasterizer_interface() = default;
-		// All `requests` are glyphs of the face `face_index` of `font_bytes`; the bytes are untrusted.
-		virtual batch_result rasterize(std::shared_ptr<const std::vector<std::byte>> font_bytes, std::uint32_t face_index,
-			std::span<const glyph_request> requests) = 0;
+		// All `requests` are glyphs of the face `face_index` of `font_bytes`; the bytes are untrusted and must stay alive
+		// for the call. `stop` is checked between glyphs (or groups of glyphs), never inside one.
+		virtual batch_result rasterize(std::span<const std::byte> font_bytes, std::uint32_t face_index,
+			std::span<const glyph_request> requests, std::stop_token stop) const = 0;
 	};
 }
