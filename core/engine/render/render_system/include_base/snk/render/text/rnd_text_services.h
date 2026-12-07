@@ -227,6 +227,7 @@ namespace rnd
 		std::unique_ptr<glyph_atlas_feeder> m_feeder;
 		std::unique_ptr<ds::lifetime> m_tasks_lifetime;
 		std::thread::id m_owner_thread;
+		std::vector<std::uint64_t> m_glyph_ids_scratch;
 	};
 
 	// The size of a text before it is drawn (EPIC-68 section 4.4), from the cached layout. Internal to the engine; the

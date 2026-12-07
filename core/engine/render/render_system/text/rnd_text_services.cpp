@@ -348,6 +348,8 @@ void rnd::text_services::note_glyph_font(const std::shared_ptr<const font_resour
 {
 	const std::uint64_t id = glyph_font_id(font->get_tag());
 	const std::uint64_t generation = font->generation();
+	// Defensive: a newer generation of a known id does not come through the public API, since a tag's new load is only
+	// seen after forget_glyph_font has erased its entry.
 	// An older load (a layout made before the reload) would clear the atlas of the newer one.
 	if (const auto it = m_glyph_fonts.find(id); it != m_glyph_fonts.end() && it->second->generation() >= generation) {
 		return;
@@ -418,8 +420,8 @@ rnd::glyph_atlas_feeder::task_port rnd::text_services::worker_port(ds::task_syst
 void rnd::text_services::request_glyphs(const text_layout& layout)
 {
 	ASSERT_MSG(on_owner_thread(), "text_services::request_glyphs: the owner thread only");
-	std::vector<std::uint64_t> ids;
-	ids.reserve(layout.fonts.size());
+	std::vector<std::uint64_t>& ids = m_glyph_ids_scratch;
+	ids.clear();
 	for (const auto& font : layout.fonts) {
 		ids.push_back(current_glyph_font_id(*font));
 	}
