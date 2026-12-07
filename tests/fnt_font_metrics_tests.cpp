@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <future>
+#include <memory>
+#include <optional>
+#include <thread>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -156,15 +160,29 @@ namespace
 		return ranges;
 	}
 
-	// What a damaged file may give: nothing, or a table whose indices stay inside the font. Under ASan the call itself is the test.
-	void expect_safe(const std::vector<std::byte>& bytes, const char* what)
+	// How many damaged files did not answer in time; the loop of the test stops after a few so the leaked threads stay few.
+	int g_unanswered = 0;
+
+	// What a damaged file may give: nothing, or a table whose indices stay inside the font, and soon. A file that is not answered in
+	// 15 s fails the test with its name (the thread is left to the end of the process) instead of the whole test run timing out.
+	void expect_safe(const std::vector<std::byte>& bytes, const std::string& what)
 	{
+		using table_result = std::optional<rnd::font_metrics_table>;
 		const auto start = std::chrono::steady_clock::now();
-		const auto table = fnt::build_font_metrics(bytes, 0, small_charset());
+		const auto file = std::make_shared<const std::vector<std::byte>>(bytes);
+		const auto answer = std::make_shared<std::promise<table_result>>();
+		std::future<table_result> pending = answer->get_future();
+		std::thread([file, answer] { answer->set_value(fnt::build_font_metrics(*file, 0, small_charset())); }).detach();
+		if (pending.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
+			++g_unanswered;
+			BOOST_ERROR("a damaged file (" << what << ") was not answered in 15 s");
+			return;
+		}
 		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		if (milliseconds > 100.0) {
 			BOOST_TEST_MESSAGE("a damaged file (" << what << ") took " << milliseconds << " ms");
 		}
+		const table_result table = pending.get();
 		if (!table) return;
 		for (const rnd::kerning_pair& pair : table->kerning) {
 			BOOST_REQUIRE_MESSAGE(pair.left < table->glyphs.size() && pair.right < table->glyphs.size(), what);
@@ -184,6 +202,7 @@ BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFo
 	expect_safe(half, "a file cut in half");
 
 	for (const char* const tag : { "GPOS", "kern", "cmap", "hmtx", "loca", "head", "hhea", "maxp" }) {
+		if (g_unanswered >= 2) break;
 		const auto [offset, length] = table_of(whole, tag);
 		if (length == 0) {
 			BOOST_REQUIRE_MESSAGE(std::string_view(tag) == "kern", tag);
@@ -193,14 +212,14 @@ BOOST_AUTO_TEST_CASE(ADamagedFileWithAWholeTableDirectory_NeverReadsOutsideTheFo
 		for (const std::byte fill : { std::byte{ 0xFF }, std::byte{ 0x00 }, std::byte{ 0x5A } }) {
 			std::vector<std::byte> damaged = whole;
 			std::fill(damaged.begin() + static_cast<std::ptrdiff_t>(offset), damaged.begin() + static_cast<std::ptrdiff_t>(offset + length), fill);
-			expect_safe(damaged, tag);
+			expect_safe(damaged, std::string(tag) + " filled with " + std::to_string(static_cast<unsigned>(fill)));
 		}
 		// Only the middle of the table: the header stays, the lookups behind it are wrong.
 		std::vector<std::byte> middle = whole;
 		for (std::size_t at = offset + std::min<std::size_t>(length / 2, 32); at < offset + length; ++at) {
 			middle[at] = static_cast<std::byte>((at * 131u) & 0xFFu);
 		}
-		expect_safe(middle, tag);
+		expect_safe(middle, std::string(tag) + " patterned after its header");
 	}
 	BOOST_TEST(table_of(whole, "GPOS").second > 0u);
 }
