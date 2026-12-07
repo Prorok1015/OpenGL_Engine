@@ -21,6 +21,7 @@ namespace rnd
 		constexpr std::string_view k_reason_too_large = "glyph larger than an atlas page";
 		constexpr std::string_view k_reason_below_page = "atlas_max_bytes below one page";
 		constexpr std::string_view k_reason_full = "atlas full";
+		constexpr std::string_view k_reason_no_texture = "glyph atlas page has no texture";
 	}
 
 	glyph_atlas::glyph_atlas(const glyph_atlas_options& options, glyph_atlas_ports ports)
@@ -148,6 +149,9 @@ namespace rnd
 			if (page_bytes > m_options.max_bytes) {
 				refuse(key, k_reason_below_page, std::format("fonts/atlas_max_bytes {} is smaller than one page of {} "
 					"bytes: no glyph is added", m_options.max_bytes, page_bytes));
+			} else if (m_page_failed) {
+				refuse(key, k_reason_no_texture, std::format("{} (page {}): glyph {} and further glyphs that need a new "
+					"page are not added", k_reason_no_texture, m_pages.size(), key.glyph));
 			} else {
 				refuse(key, k_reason_full, std::format("the glyph atlas is full ({} pages of {} bytes, "
 					"fonts/atlas_max_bytes {}): glyph {} and further new glyphs are not added", m_pages.size(), page_bytes,
@@ -228,14 +232,15 @@ namespace rnd
 		}
 
 		const std::uint64_t page_bytes = static_cast<std::uint64_t>(page_size) * static_cast<std::uint64_t>(page_size);
-		if ((m_pages.size() + 1) * page_bytes > m_options.max_bytes) {
+		if (m_page_failed || (m_pages.size() + 1) * page_bytes > m_options.max_bytes) {
 			return false;
 		}
 		const auto index = static_cast<std::uint32_t>(m_pages.size());
-		m_pages.emplace_back();
-		if (m_ports.make_page) {
-			m_ports.make_page(index, page_size);
+		if (m_ports.make_page && !m_ports.make_page(index, page_size)) {
+			m_page_failed = true;
+			return false;
 		}
+		m_pages.emplace_back();
 		open_shelf(index);
 		return true;
 	}
