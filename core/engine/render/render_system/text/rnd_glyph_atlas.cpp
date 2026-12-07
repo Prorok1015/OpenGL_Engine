@@ -1,10 +1,12 @@
 #include <snk/render/text/rnd_glyph_atlas.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,14 +15,22 @@
 
 namespace rnd
 {
+	namespace
+	{
+		constexpr std::string_view k_reason_mismatch = "the raster's pixels do not match its size";
+		constexpr std::string_view k_reason_too_large = "glyph larger than an atlas page";
+		constexpr std::string_view k_reason_below_page = "atlas_max_bytes below one page";
+		constexpr std::string_view k_reason_full = "atlas full";
+	}
+
 	glyph_atlas::glyph_atlas(const glyph_atlas_options& options, glyph_atlas_ports ports)
 		: m_options(options)
 		, m_ports(std::move(ports))
 	{
 		ASSERT_MSG(m_options.page_size > 0, "glyph atlas page size {} is not positive", m_options.page_size);
-		if (m_options.padding < 0) {
-			m_options.padding = 0;
-		}
+		ASSERT_MSG(m_options.padding >= m_options.spread, "glyph atlas padding {} is less than the SDF spread {}",
+			m_options.padding, m_options.spread);
+		m_options.padding = std::max(m_options.padding, std::max(m_options.spread, 0));
 	}
 
 	void glyph_atlas::note_font(std::uint64_t font, std::uint64_t generation)
@@ -33,19 +43,42 @@ namespace rnd
 		clear();
 	}
 
+	void glyph_atlas::forget_font(std::uint64_t font)
+	{
+		if (m_font_generations.erase(font) == 0) {
+			return;
+		}
+		const auto of_font = [font](const glyph_key& key) { return key.font == font; };
+		const bool in_atlas = std::ranges::any_of(m_cells, [&](const auto& cell) { return of_font(cell.first); })
+			|| std::ranges::any_of(m_in_flight, of_font) || std::ranges::any_of(m_refused, of_font);
+		if (in_atlas) {
+			clear();
+		}
+	}
+
 	void glyph_atlas::clear()
 	{
 		++m_generation;
 		m_cells.clear();
-		m_requested.clear();
+		m_in_flight.clear();
 		m_queue.clear();
 		m_refused.clear();
-		m_reported_fonts.clear();
+		m_reported.clear();
 		m_uploads.clear();
+		m_upload_cursor = 0;
 		for (page_state& page : m_pages) {
 			page.shelves.clear();
 			page.next_y = 0;
 		}
+	}
+
+	bool glyph_atlas::current(const glyph_request& request) const
+	{
+		if (request.atlas_generation != m_generation) {
+			return false;
+		}
+		const auto font = m_font_generations.find(request.key.font);
+		return font != m_font_generations.end() && font->second == request.font_generation;
 	}
 
 	const glyph_cell* glyph_atlas::find(const glyph_key& key) const
@@ -56,26 +89,27 @@ namespace rnd
 
 	bool glyph_atlas::request(const glyph_key& key)
 	{
-		if (!m_font_generations.contains(key.font) || m_cells.contains(key) || m_refused.contains(key)) {
+		const auto font = m_font_generations.find(key.font);
+		if (font == m_font_generations.end() || m_cells.contains(key) || m_refused.contains(key)) {
 			return false;
 		}
-		if (!m_requested.insert(key).second) {
+		if (!m_in_flight.insert(key).second) {
 			return false;
 		}
-		m_queue.push_back(key);
+		m_queue.push_back(glyph_request{ .key = key, .font_generation = font->second, .atlas_generation = m_generation });
 		return true;
 	}
 
-	std::vector<glyph_key> glyph_atlas::take_requests()
+	void glyph_atlas::take_requests(std::vector<glyph_request>& out)
 	{
-		return std::exchange(m_queue, {});
+		out.clear();
+		std::swap(out, m_queue);
 	}
 
-	glyph_insert glyph_atlas::insert(const glyph_raster& raster)
+	glyph_insert glyph_atlas::insert(glyph_raster raster)
 	{
-		const glyph_key& key = raster.key;
-		const auto font = m_font_generations.find(key.font);
-		if (font == m_font_generations.end() || font->second != raster.font_generation) {
+		const glyph_key key = raster.request.key;
+		if (!current(raster.request)) {
 			return glyph_insert::stale;
 		}
 		if (m_cells.contains(key)) {
@@ -84,34 +118,68 @@ namespace rnd
 		const glm::ivec2 size = raster.size;
 		if (size.x < 0 || size.y < 0
 			|| raster.pixels.size() != static_cast<std::size_t>(size.x) * static_cast<std::size_t>(size.y)) {
-			egLOG_ERROR("fonts", "glyph {} of font {}: {} bytes for a {}x{} raster, dropped", key.glyph, key.font,
-				raster.pixels.size(), size.x, size.y);
-			return glyph_insert::stale;
+			fail(raster.request, k_reason_mismatch);
+			return glyph_insert::refused;
 		}
-		m_requested.erase(key);
+		m_in_flight.erase(key);
 
 		if (size.x == 0 || size.y == 0) {
 			m_cells.emplace(key, glyph_cell{ .page = 0, .position = {}, .size = {}, .offset = raster.offset, .ready = true });
 			return glyph_insert::placed;
 		}
-		if (size.x > m_options.page_size || size.y > m_options.page_size) {
-			refuse(key, std::format("glyph {} is {}x{} px, larger than an atlas page of {} px", key.glyph, size.x, size.y,
-				m_options.page_size));
+		const int page_size = m_options.page_size;
+		if (size.x > page_size || size.y > page_size) {
+			refuse(key, k_reason_too_large, std::format("glyph {} is {}x{} px, larger than an atlas page of {} px",
+				key.glyph, size.x, size.y, page_size));
 			return glyph_insert::refused;
 		}
 		std::uint32_t page = 0;
 		glm::ivec2 position{ 0 };
 		if (!place(size, page, position)) {
-			refuse(key, std::format("the glyph atlas is full ({} bytes, fonts/atlas_max_bytes): glyph {} and further new "
-				"glyphs are not added", m_options.max_bytes, key.glyph));
+			const std::uint64_t page_bytes = static_cast<std::uint64_t>(page_size) * static_cast<std::uint64_t>(page_size);
+			if (page_bytes > m_options.max_bytes) {
+				refuse(key, k_reason_below_page, std::format("fonts/atlas_max_bytes {} is smaller than one page of {} "
+					"bytes: no glyph is added", m_options.max_bytes, page_bytes));
+			} else {
+				refuse(key, k_reason_full, std::format("the glyph atlas is full ({} pages of {} bytes, "
+					"fonts/atlas_max_bytes {}): glyph {} and further new glyphs are not added", m_pages.size(), page_bytes,
+					m_options.max_bytes, key.glyph));
+			}
 			return glyph_insert::refused;
 		}
 		m_cells.emplace(key, glyph_cell{ .page = page, .position = position, .size = size, .offset = raster.offset,
 			.ready = false });
-		m_uploads.push_back(pending_upload{ .key = key, .page = page,
-			.region = atlas_region{ .x = position.x, .y = position.y, .width = size.x, .height = size.y },
-			.pixels = raster.pixels });
+
+		// The page may hold texels of glyphs placed before a clear: the zero border keeps them out of reach of the
+		// bilinear filter at the edges of this glyph's quad.
+		const int border = m_options.padding;
+		const int x0 = std::max(0, position.x - border);
+		const int y0 = std::max(0, position.y - border);
+		const int x1 = std::min(page_size, position.x + size.x + border);
+		const int y1 = std::min(page_size, position.y + size.y + border);
+		const atlas_region region{ .x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0 };
+		std::vector<std::uint8_t> pixels;
+		if (region.width == size.x && region.height == size.y) {
+			pixels = std::move(raster.pixels);
+		} else {
+			pixels.assign(static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height), 0);
+			for (int row = 0; row < size.y; ++row) {
+				const auto from = raster.pixels.begin() + static_cast<std::ptrdiff_t>(row) * size.x;
+				const auto to = static_cast<std::ptrdiff_t>(position.y - y0 + row) * region.width + (position.x - x0);
+				std::copy(from, from + size.x, pixels.begin() + to);
+			}
+		}
+		m_uploads.push_back(pending_upload{ .key = key, .page = page, .region = region, .pixels = std::move(pixels) });
 		return glyph_insert::placed;
+	}
+
+	void glyph_atlas::fail(const glyph_request& request, std::string_view reason)
+	{
+		if (!current(request) || m_cells.contains(request.key)) {
+			return;
+		}
+		m_in_flight.erase(request.key);
+		refuse(request.key, reason, std::format("glyph {} cannot be rasterized: {}", request.key.glyph, reason));
 	}
 
 	bool glyph_atlas::place(glm::ivec2 size, std::uint32_t& page, glm::ivec2& position)
@@ -164,10 +232,10 @@ namespace rnd
 		return true;
 	}
 
-	void glyph_atlas::refuse(const glyph_key& key, std::string message)
+	void glyph_atlas::refuse(const glyph_key& key, std::string_view reason, std::string message)
 	{
 		m_refused.insert(key);
-		if (!m_reported_fonts.insert(key.font).second) {
+		if (!m_reported.emplace(key.font, std::string{ reason }).second) {
 			return;
 		}
 		egLOG_WARN("fonts", "font {}: {}", key.font, message);
@@ -178,8 +246,8 @@ namespace rnd
 	{
 		std::uint64_t spent = 0;
 		std::size_t uploaded = 0;
-		while (!m_uploads.empty()) {
-			pending_upload& next = m_uploads.front();
+		while (m_upload_cursor < m_uploads.size()) {
+			const pending_upload& next = m_uploads[m_upload_cursor];
 			const std::uint64_t bytes = next.pixels.size();
 			if (uploaded > 0 && spent + bytes > m_options.upload_bytes_per_frame) {
 				break;
@@ -195,7 +263,14 @@ namespace rnd
 			}
 			spent += bytes;
 			++uploaded;
-			m_uploads.pop_front();
+			++m_upload_cursor;
+		}
+		if (m_upload_cursor == m_uploads.size()) {
+			m_uploads.clear();
+			m_upload_cursor = 0;
+		} else if (m_upload_cursor > m_uploads.size() / 2) {
+			m_uploads.erase(m_uploads.begin(), m_uploads.begin() + static_cast<std::ptrdiff_t>(m_upload_cursor));
+			m_upload_cursor = 0;
 		}
 		return uploaded;
 	}
@@ -214,13 +289,18 @@ namespace rnd
 	glyph_key resolve_glyph(std::span<const std::pair<std::uint64_t, const font_metrics_table*>> chain,
 		char32_t codepoint)
 	{
-		for (const auto& [font, metrics] : chain) {
-			if (metrics != nullptr) {
-				if (const std::uint32_t glyph = metrics->glyph_of(codepoint); glyph != 0) {
-					return { .font = font, .glyph = glyph };
-				}
+		const std::pair<std::uint64_t, const font_metrics_table*>* first_loaded = nullptr;
+		for (const auto& entry : chain) {
+			if (entry.second == nullptr) {
+				continue;
+			}
+			if (first_loaded == nullptr) {
+				first_loaded = &entry;
+			}
+			if (const std::uint32_t glyph = entry.second->glyph_of(codepoint); glyph != 0) {
+				return { .font = entry.first, .glyph = glyph };
 			}
 		}
-		return chain.empty() ? glyph_key{} : glyph_key{ .font = chain.front().first, .glyph = 0 };
+		return first_loaded != nullptr ? glyph_key{ .font = first_loaded->first, .glyph = 0 } : glyph_key{};
 	}
 }
