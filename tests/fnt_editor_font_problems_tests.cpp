@@ -1,4 +1,5 @@
 #include <snk/font_rasterizer/fnt_font_support.h>
+#include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/text/rnd_font_desc.h>
@@ -37,6 +38,8 @@ namespace
 		{
 			descs = std::make_unique<desc::desc_system>(*rs);
 			descs->register_document<rnd::font_desc>("font_desc");
+			// A desc that names a __parent reads it as a desc: the editor registers the same adapter.
+			rs->registrate_adapter<core::desc::desc_adapter_t>(core::desc::desc_adapter_t::INFO, std::ref(*rs), std::ref(*descs));
 			fnt::register_font_support(*rs, *descs);
 			rs->store(res::tag{ "memory://t/noto.ttf" }, read_font("NotoSans-Regular.ttf"));
 			rs->store(res::tag{ "memory://t/garbage.ttf" }, test_util::to_bytes("this is not a font"));
@@ -46,6 +49,7 @@ namespace
 		{
 			publisher.clear(problems);
 			fnt::unregister_font_support(*rs);
+			rs->unregistrate_adapter(core::desc::desc_adapter_t::INFO);
 			descs->unregister_desc("font_desc");
 			descs.reset();
 			rs.reset();
