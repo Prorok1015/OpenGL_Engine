@@ -1,0 +1,112 @@
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/desc/desc_schema_ops.h>
+#include <snk/desc/desc_system.h>
+
+#include <cmath>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace
+{
+	bool is_finite_number(const json::value& v)
+	{
+		return v.is_number() && std::isfinite(v.to_number<double>());
+	}
+}
+
+json::object rnd::normalize_pass_json(const json::object& data)
+{
+	json::object out = data;
+
+	if (json::value* inputs_val = out.if_contains("inputs"); inputs_val && inputs_val->is_array()) {
+		json::array norm_inputs;
+		norm_inputs.reserve(inputs_val->as_array().size());
+		for (const json::value& elem : inputs_val->as_array()) {
+			if (elem.is_string()) {
+				norm_inputs.push_back(json::object{ { "name", elem } });
+			} else if (elem.is_object()) {
+				json::object obj = elem.as_object();
+				if (!obj.contains("name") && obj.contains("target")) {
+					obj["name"] = obj.at("target");
+					obj.erase("target");
+				}
+				norm_inputs.push_back(std::move(obj));
+			} else {
+				norm_inputs.push_back(elem);
+			}
+		}
+		*inputs_val = std::move(norm_inputs);
+	}
+
+	if (json::value* state_val = out.if_contains("state"); state_val && state_val->is_object()) {
+		json::object& state_obj = state_val->as_object();
+		if (json::value* blend_val = state_obj.if_contains("blend")) {
+			if (blend_val->is_string() && blend_val->as_string() == "none") {
+				*blend_val = json::array{};
+			} else if (blend_val->is_object()) {
+				json::array arr;
+				arr.push_back(*blend_val);
+				*blend_val = std::move(arr);
+			} else if (blend_val->is_array()) {
+				for (json::value& elem : blend_val->as_array()) {
+					if (elem.is_string() && elem.as_string() == "none") {
+						elem = json::object{};
+					}
+				}
+			}
+		}
+	}
+
+	if (json::value* targets_val = out.if_contains("targets"); targets_val && targets_val->is_object()) {
+		json::object& targets_obj = targets_val->as_object();
+		if (json::value* colors_val = targets_obj.if_contains("color"); colors_val && colors_val->is_array()) {
+			for (json::value& elem : colors_val->as_array()) {
+				if (!elem.is_object()) {
+					continue;
+				}
+				json::object& cobj = elem.as_object();
+				if (json::value* cv = cobj.if_contains("clear_value"); cv && is_finite_number(*cv)) {
+					const double scalar = cv->to_number<double>();
+					*cv = json::array{ scalar, scalar, scalar, scalar };
+				}
+			}
+		}
+	}
+
+	return out;
+}
+
+std::optional<std::pair<std::string, std::string>> rnd::check_pass_fields(const desc::desc_system& desc_system,
+	const json::object& data)
+{
+	const desc::type_schema* schema = desc_system.find_schema(pass_desc::__type);
+	if (!schema) {
+		return std::pair{ std::string{}, std::string{ "'pass_desc' has no registered schema" } };
+	}
+	json::object fields;
+	for (const auto& kv : data) {
+		if (!std::string_view{ kv.key() }.starts_with("__")) {
+			fields.emplace(kv.key(), kv.value());
+		}
+	}
+	const desc::override_failure failure = desc::check_override_object(*schema, fields, nullptr, &desc_system.schemas());
+	if (failure.status == desc::override_status::stale) {
+		return std::pair{ failure.pointer, std::format("'{}' is no field of pass_desc", failure.pointer) };
+	}
+	if (failure.status == desc::override_status::bad_value) {
+		const std::string expected = desc::override_expectation(*schema, failure, &desc_system.schemas());
+		return std::pair{ failure.pointer, expected.empty()
+			? std::format("the value of '{}' does not fit", failure.pointer)
+			: std::format("the value of '{}' does not fit: expected {}", failure.pointer, expected) };
+	}
+	return std::nullopt;
+}
+
+void rnd::pass_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
+{
+	const json::object normalized = normalize_pass_json(data);
+	desc::schema_desc<pass_desc, desc::schema_kind::desc>::deserialize(desc_system, normalized);
+}

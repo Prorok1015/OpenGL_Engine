@@ -1,0 +1,67 @@
+#pragma once
+#include <snk/common/snk_api.h>
+#include <snk/model_codec/res_tag.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
+#include <snk/resource/resources/res_resource_handle.hpp>
+
+#include <algorithm>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace desc { class desc_system; }
+namespace res { class resource_system; }
+
+// A pipeline_desc built for the renderer (EPIC-85 section 3.2, #1620): every pass link merged over its `__parent`, then
+// validated. Engine-only: a module never builds or holds one.
+namespace rnd
+{
+	struct compiled_pipeline_pass
+	{
+		std::string name;
+		bool enabled = true;
+		std::optional<pass_when_desc> when;
+		pass_desc pass;
+	};
+
+	struct compiled_pipeline
+	{
+		res::tag source;
+		// One per pass link, in file order (an unresolved link keeps an empty pass).
+		std::vector<compiled_pipeline_pass> passes;
+		std::vector<pipeline_problem> problems;
+
+		bool ok() const noexcept { return problems.empty(); }
+
+		const compiled_pipeline_pass* find_pass(std::string_view name) const
+		{
+			const auto it = std::ranges::find_if(passes, [&](const compiled_pipeline_pass& p) { return p.name == name; });
+			return it == passes.end() ? nullptr : &*it;
+		}
+	};
+
+	// The loaded pass_desc a link's `__parent` names, or null with `failure` set to why.
+	using pass_lookup_fn = std::function<const pass_desc*(const res::tag& parent, std::string& failure)>;
+
+	// Merges each link over its parent (a copy of the parent, the link's fields on top: objects per field, arrays whole,
+	// null removes), then validates the result. Each problem is reported once, with a `/passes/N/...` pointer.
+	SNK_API compiled_pipeline compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
+		const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives = k_default_pipeline_primitives);
+
+	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them.
+	// Main thread. A handle that is not loaded gives its pipeline_problems_of.
+	SNK_API compiled_pipeline compile_pipeline(res::resource_system& resources, desc::desc_system& desc_system,
+		const res::res_handle<pipeline_desc>& pipeline);
+
+	// The `__parent` chain from `first` when it comes back to a tag already in it (`first` itself included):
+	// `first`, ..., the repeated tag. Empty when the chain ends. `parent_of` gives a pass file's `__parent`, if any.
+	SNK_API std::vector<res::tag> find_parent_cycle(const res::tag& first,
+		const std::function<std::optional<res::tag>(const res::tag&)>& parent_of);
+
+	// "a -> b -> a", for a problem's message.
+	SNK_API std::string format_parent_chain(std::span<const res::tag> chain);
+}

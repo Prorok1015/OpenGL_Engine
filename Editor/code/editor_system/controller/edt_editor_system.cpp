@@ -1,5 +1,5 @@
-#include "edt_instance_material.h"
 #include "edt_editor_system.h"
+#include "edt_instance_material.h"
 #include "edt_agent_log_filter.h"
 #include "edt_level_load_component.h"
 #include "edt_level_disk_banner.h"
@@ -18,6 +18,9 @@
 #include <algorithm>
 #include <map>
 #include <chrono>
+#if SNK_HAS_FREETYPE
+#include <snk/font_rasterizer/fnt_font_support.h>
+#endif
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
@@ -296,6 +299,15 @@ edt::editor_system::~editor_system()
 		ctx_mgr->set_on_reload_result(nullptr);
 		ctx_mgr->set_on_level_switched(nullptr);
 	}
+#if SNK_HAS_FREETYPE
+	// Last: the jobs and Play that may load a font are over. The handles that keep the fonts loaded go before the adapter that made them;
+	// with the context gone its problem list is gone too (the handles only).
+	if (m_font_support) {
+		if (m_problems) m_problems->forget_fonts(m_context_alive.lock() != nullptr);
+		fnt::unregister_font_support(m_res);
+		m_font_support = false;
+	}
+#endif
 }
 
 std::string edt::editor_system::show_search_offer(const search_offers::offer& offer)
@@ -343,6 +355,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_context->documents(), m_context->selection(), m_services, m_context->asset_kinds(),
 		[&res = m_res] { return res.get_resource_layers(); } }));
 	m_context_alive = data.require_shared<edt::editor_context>();
+#if SNK_HAS_FREETYPE
+	// *.font.desc as rnd::font_resource (#1652): the editor loads the fonts of the project to say which ones are broken (the source "fonts.files").
+	fnt::register_font_support(m_res, desc_system);
+	m_font_support = true;
+#endif
 	editor_layer->set_context(*m_context);
 	// What an image import or re-import wrote, told to the asset database as made or as changed.
 	const auto report_import_changes = [this](const std::vector<res::tag>& tags, res::change_kind kind) {
@@ -1213,6 +1230,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_timelines();
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
+		if (m_context) m_problems->follow_fonts();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;

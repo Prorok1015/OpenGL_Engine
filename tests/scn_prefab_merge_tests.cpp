@@ -3095,9 +3095,10 @@ BOOST_AUTO_TEST_CASE(AnIndexThatLearnsTheGuidOnTheFileInUse_OrNotYet_ReloadsNoth
 	rs->set_asset_index(nullptr);
 }
 
-// What an owner read by a path is forgotten with the owner: an eviction, a released load, a failed load. An index that then
-// puts the guid on another file reloads none of them (a watcher of the owner sees it), so the entry is gone, not only uncounted.
-BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedReleasedOrFails)
+// What an owner read by a path is forgotten with the owner: an eviction, a released load. An index that then puts the guid on
+// another file reloads none of them (a watcher of the owner sees it), so the entry is gone, not only uncounted. A failed
+// load keeps its entry (#1709).
+BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedOrReleased_AndKeptWhenItFails)
 {
 	put("held.prefab.desc", prefab_with_children(R"({"name":"from_path"})"));
 	const auto moved = put("forgot_moved.prefab.desc", prefab_with_children(R"({"name":"from_guid"})"));
@@ -3130,7 +3131,7 @@ BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedReleasedOr
 	BOOST_TEST(reloads == 1, "the released child is not signalled: its entry went with it");
 	rs->set_asset_index(nullptr);
 
-	// A child that fails adds nothing to what is kept: the sibling with the same parent is the only entry.
+	// A child that fails keeps its entry like the sibling that loaded: two entries.
 	const auto sibling = put("sibling.prefab.desc",
 		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "held.prefab.desc") + "}");
 	auto kept = require_loaded<desc::desc_base>(sibling);
@@ -3140,7 +3141,7 @@ BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedReleasedOr
 		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "no_such.prefab.desc") + "}");
 	auto failed = require_loaded<desc::desc_base>(failing);
 	BOOST_TEST(failed.has_error());
-	BOOST_TEST(rs->unbound_reference_count() == 1u, "a failed load keeps nothing");
+	BOOST_TEST(rs->unbound_reference_count() == 2u, "a failed load keeps its entry: the guid may be what it failed on (#1709)");
 }
 
 // An owner that loads again for another reason has one entry again, not two, and the index's change then loads it once.
@@ -3175,6 +3176,132 @@ BOOST_AUTO_TEST_CASE(AChildLoadedAgainForAnotherReason_HasOneEntry_AndTheIndexRe
 	rs->apply_asset_batch(0, {});
 	pump();
 	BOOST_TEST(reloads == 2, "and the next change finds nothing to do");
+	rs->set_asset_index(nullptr);
+}
+
+// An owner that failed on a guid no file held (#1709) loads when the index gives the guid a file: a parent named by guid and a
+// path that is not there, and by a guid alone.
+BOOST_AUTO_TEST_CASE(AChildThatFailedOnAGuidNoFileHeld_LoadsWhenTheIndexGivesTheGuidAFile)
+{
+	const auto by_guid = put("failed_guid.prefab.desc", prefab_with_children(R"({"name":"from_guid"})"));
+	const auto with_path = put("failed_path.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "no_such_path.prefab.desc") + "}");
+	const auto guid_only = put("failed_only.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,"__parent":{"guid":")" + res::to_text(k_unbound_guid) + R"("}})");
+
+	for (const bool by_batch : { false, true }) {
+		for (const res::tag& child : { with_path, guid_only }) {
+			BOOST_TEST_CONTEXT(std::string(by_batch ? "apply_asset_batch " : "set_asset_index ") + std::string(child.view())) {
+				rs->set_asset_index(nullptr);
+				auto index = std::make_shared<settable_index>();
+				if (by_batch) {
+					index->hold(tag_of("elsewhere.prefab.desc"), k_other_guid);
+					rs->set_asset_index(index);
+				}
+				auto failed = require_loaded<desc::desc_base>(child);
+				BOOST_TEST(failed.has_error());
+				BOOST_TEST(rs->unbound_reference_count() == 1u);
+
+				index->hold(by_guid, k_unbound_guid);
+				if (by_batch) {
+					rs->apply_asset_batch(0, {});
+				} else {
+					rs->set_asset_index(index);
+				}
+				pump();
+				BOOST_TEST(rs->unbound_reference_count() == 0u);
+				auto loaded = require_loaded<desc::desc_base>(child);
+				BOOST_REQUIRE(loaded.is_ready());
+				BOOST_TEST(dynamic_cast<const scn::prefab_desc&>(*loaded.get()).get_parent() == by_guid);
+				rs->set_asset_index(nullptr);
+			}
+		}
+	}
+}
+
+// The guid lands on the very path the failed owner read (a file that is not there): the owner is tried again once, since the file
+// may be what it was missing. A failed owner that nobody holds any more is not: its entry goes with it.
+BOOST_AUTO_TEST_CASE(AFailedChild_IsTriedAgainOnTheFileItReads_AndNotOnceItIsReleased)
+{
+	const auto missing = tag_of("lands_here.prefab.desc");
+	const auto child = put("lands.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "lands_here.prefab.desc") + "}");
+	int reloads = 0;
+	int token = 0;
+	rs->watch(child, &token, [&reloads](const res::tag&) { ++reloads; });
+	rs->set_asset_index(nullptr);
+	auto failed = require_loaded<desc::desc_base>(child);
+	BOOST_TEST(failed.has_error());
+	BOOST_TEST(rs->unbound_reference_count() == 1u);
+
+	auto index = std::make_shared<settable_index>();
+	index->hold(missing, k_unbound_guid);
+	rs->set_asset_index(index);
+	pump();
+	BOOST_TEST(reloads == 1, "tried again although the guid is on the path it read");
+	BOOST_TEST(rs->unbound_reference_count() == 0u);
+	rs->apply_asset_batch(0, {});
+	pump();
+	BOOST_TEST(reloads == 1, "and once only: the failed owner is still held, its entry went with the reload");
+	rs->set_asset_index(nullptr);
+
+	// Released: the entry did not keep the failed block alive, and nothing is signalled for it.
+	const auto released = put("lands_released.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_other_guid, "never_there.prefab.desc") + "}");
+	int released_reloads = 0;
+	int released_token = 0;
+	rs->watch(released, &released_token, [&released_reloads](const res::tag&) { ++released_reloads; });
+	{
+		auto handle = require_loaded<desc::desc_base>(released);
+		BOOST_TEST(handle.has_error());
+		BOOST_TEST(rs->unbound_reference_count() == 1u);
+	}
+	pump();
+	BOOST_TEST(rs->unbound_reference_count() == 0u, "released with its handle");
+	auto later = std::make_shared<settable_index>();
+	later->hold(missing, k_other_guid);
+	rs->set_asset_index(later);
+	pump();
+	BOOST_TEST(released_reloads == 0, "its entry went with it");
+	rs->set_asset_index(nullptr);
+}
+
+// The guid lands on the path the child reads while the child is still loading (its parent is slow): the note is not taken as
+// right and dropped, since the parent may still fail; the child that then fails is reloaded by the next change (#1716 review).
+BOOST_AUTO_TEST_CASE(AGuidThatLandsOnThePathWhileTheChildStillLoads_KeepsItsNote_IfTheParentThenFails)
+{
+	const auto parent = tag_of("slow_parent.prefab.desc");
+	const auto child = put("slow_child.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "slow_parent.prefab.desc") + "}");
+	int reloads = 0;
+	int token = 0;
+	rs->watch(child, &token, [&reloads](const res::tag&) { ++reloads; });
+	rs->set_asset_index(nullptr);
+	ram->hold(parent);
+	auto handle = rs->require<desc::desc_base>(child);
+	pump();
+	BOOST_TEST(!handle.is_ready());
+	BOOST_TEST(!handle.has_error());
+	BOOST_TEST(rs->unbound_reference_count() == 1u);
+
+	auto index = std::make_shared<settable_index>();
+	index->hold(parent, k_unbound_guid);
+	rs->set_asset_index(index);
+	pump();
+	BOOST_TEST(rs->unbound_reference_count() == 1u, "still loading: the note stays");
+	BOOST_TEST(reloads == 0);
+
+	ram->release(parent);
+	pump();
+	BOOST_TEST(handle.has_error());
+	BOOST_TEST(rs->unbound_reference_count() == 1u);
+	rs->apply_asset_batch(0, {});
+	pump();
+	BOOST_TEST(reloads == 1, "the failed child is reloaded by the next change");
+	BOOST_TEST(rs->unbound_reference_count() == 0u);
+	rs->apply_asset_batch(0, {});
+	pump();
+	BOOST_TEST(reloads == 1);
 	rs->set_asset_index(nullptr);
 }
 
