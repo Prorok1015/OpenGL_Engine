@@ -478,6 +478,11 @@ struct res::resource_system::reference_graph {
     }
   }
 
+  // Takes the graph's lock and lets it go: a synchronisation point, nothing else.
+  void barrier() const {
+    std::lock_guard lock(m_mutex);
+  }
+
   std::size_t unbound_count() const {
     std::lock_guard lock(m_mutex);
     std::size_t count = 0;
@@ -1097,6 +1102,9 @@ void res::resource_system::stop_loading() {
   m_tasks.wait_idle(m_lifetime);
   cancel_parked();
   m_graph->clear();
+  // A load task that ran the reference graph under its lock is over: taking the lock once more is the happens-before edge from its
+  // last touch to whoever destroys the graph next (#1735), and nobody is left inside it.
+  references().barrier();
 }
 
 void res::resource_system::run_on_compute(std::function<void()> cb,
@@ -1361,8 +1369,12 @@ void res::resource_system::deserialize_stage(const res::tag &tag,
   }
   try {
     const res::load_scope scope(block);
-    block->set_ready(ad->deserialize(tag, raw->data, deps));
+    // The last touch of the reference graph comes before the result is published: set_ready wakes whoever waits for the block, and a
+    // waiter may stop and destroy the resource_system, graph included, while this task is still running (#1735). "Settled" means the
+    // deserialize returned; the block is ready right after it, as nothing between the two can fail.
+    std::shared_ptr<res::resource_entry> entry = ad->deserialize(tag, raw->data, deps);
     references().mark_settled(block.get());
+    block->set_ready(std::move(entry));
   } catch (const res::load_error &e) {
     references().failed(block.get());
     res::add_while_unsettled(*block, e.what_diagnostic());
