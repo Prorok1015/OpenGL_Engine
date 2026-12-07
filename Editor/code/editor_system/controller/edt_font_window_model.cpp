@@ -13,6 +13,18 @@ bool edt::font_window_model::update(const rnd::font_lookup& lookup)
 	return true;
 }
 
+res::tag edt::font_window_model::atlas_page_tag(std::uint32_t page)
+{
+	return res::tag{ res::tag::memory, std::format("glyph_atlas/page_{}", page) };
+}
+
+std::string edt::font_window_model::atlas_text(std::uint32_t pages, int page_size, std::uint64_t bytes)
+{
+	if (pages == 0) return "no glyph has been rasterized yet";
+	return std::format("{} page{} of {} px, {:.1f} MiB; SDF, red channel", pages, pages == 1 ? "" : "s", page_size,
+		static_cast<double>(bytes) / (1024.0 * 1024.0));
+}
+
 std::string edt::font_window_model::summary() const
 {
 	if (!loaded()) return {};

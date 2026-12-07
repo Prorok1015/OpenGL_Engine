@@ -23,6 +23,8 @@
 
 namespace inp { class input_router; }
 
+namespace rnd { class text_services; }
+
 namespace edt
 {
 	class data_document;
@@ -132,6 +134,8 @@ namespace edt
 		void set_asset_source(std::function<const picker::catalog*()> source);
 		// Which texture desc a picture dropped on a material's texture slot stands for (#1205). For the windows opened after.
 		void set_picture_texture(std::function<res::tag(const res::tag& picture)> lookup) { m_picture_texture = std::move(lookup); }
+		// The text services whose glyph atlas a font window shows (#1658); null at a call: none.
+		void set_text_services(std::function<const rnd::text_services*()> source) { m_text_services = std::move(source); }
 
 		std::vector<document_id> dirty() const;
 		// Saves every dirty one; the first that cannot be saved is told to the person and stops it (false). A file that
@@ -172,6 +176,7 @@ namespace edt
 	private:
 		std::function<const picker::catalog*()> m_asset_source;
 		std::function<res::tag(const res::tag& picture)> m_picture_texture;
+		std::function<const rnd::text_services*()> m_text_services;
 
 		struct window
 		{

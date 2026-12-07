@@ -272,7 +272,9 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	if (kind == data_window_kind::by_type && data.type() == k_texture_type) {
 		panel = std::make_shared<texture_window_panel>(data, m_services, id, quiet, view);
 	} else if (kind == data_window_kind::by_type && data.type() == k_font_type) {
-		panel = std::make_shared<font_window_panel>(data, m_services, id, quiet);
+		auto font = std::make_shared<font_window_panel>(data, m_services, id, quiet, view);
+		font->set_text_services(m_text_services);
+		panel = std::move(font);
 	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
 		auto material = std::make_shared<material_window_panel>(data, m_services, id, quiet, view);
 		material->set_picture_texture(m_picture_texture);
