@@ -303,7 +303,9 @@ namespace desc
 		// The file `owner`'s own "__parent" in `body` loads (#964), for every loader of a desc file: a path, or a
 		// {guid, path} whose guid wins when a file holds it now. A guid no file holds falls back to the path, as
 		// resolve_reference does; with no path either, or an invalid form, a reference the owner may not make (#697) or
-		// the owner itself, it throws res::load_error at "/__parent". nullopt: no "__parent".
+		// the owner itself, it throws res::load_error at "/__parent". nullopt: no "__parent". A parent found by its
+		// path (no index, or a guid nobody holds yet) stays that file once loaded, as a field's reference does: an
+		// index that learns the guid later does not move it (#1700).
 		std::optional<res::tag> parent_of(const res::tag& owner, const json::object& body) const;
 
 		// Writes the references of `root` the way a file keeps them (EPIC-57 section 4.4): in the res_tag and desc_ref fields

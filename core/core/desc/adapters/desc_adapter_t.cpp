@@ -61,8 +61,11 @@ std::shared_ptr<::res::resource_entry> core::desc::desc_adapter_t::deserialize(c
 		fail(::res::diagnostic_kind::unknown_type, "/__type", std::format("unknown '__type' '{}'", type_id));
 	}
 
-	if (const auto parent_tag = m_desc_system.parent_of(tag, json_body)) {
-		const auto parent = deps.get<::desc::desc_base>(*parent_tag);
+	const ::res::res_deps::entry* loaded = deps.find_at("/__parent");
+	const auto parent_tag = loaded ? std::optional{ loaded->dep.target } : m_desc_system.parent_of(tag, json_body);
+	if (parent_tag) {
+		const auto parent = loaded ? std::dynamic_pointer_cast<::desc::desc_base>(loaded->value)
+			: deps.get<::desc::desc_base>(*parent_tag);
 		if (!parent) {
 			fail(::res::diagnostic_kind::missing_parent, "/__parent", std::format("failed to load '__parent' '{}'", parent_tag->view()));
 		}

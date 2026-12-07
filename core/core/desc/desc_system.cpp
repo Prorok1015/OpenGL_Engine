@@ -999,6 +999,9 @@ std::optional<res::tag> desc::desc_system::parent_of(const res::tag& owner, cons
 		fail(res::diagnostic_kind::missing_parent,
 			"invalid '__parent': a path or a {\"guid\", \"path\"} reference is expected");
 	}
+	if (read->guid.is_nil() && read->path.view().empty()) {
+		fail(res::diagnostic_kind::missing_parent, "invalid '__parent': empty path");
+	}
 	const res::tag parent = resolve_reference(*read);
 	if (!parent.is_valid()) {
 		fail(res::diagnostic_kind::missing_parent,

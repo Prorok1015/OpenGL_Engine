@@ -68,9 +68,13 @@ std::shared_ptr<::res::resource_entry> scn::worldwrap_adapter::deserialize(const
     auto instance = m_desc_system.create_instance(scn::world_desc::__type, tag);
 
     if (type_id == scn::world_desc::__type) {
-        if (const std::optional<::res::tag> parent = m_desc_system.parent_of(tag, json_body)) {
+        // The parent collect_dependencies loaded, not the text read again (#964).
+        const ::res::res_deps::entry* loaded = deps.find_at("/__parent");
+        const auto parent = loaded ? std::optional{ loaded->dep.target } : m_desc_system.parent_of(tag, json_body);
+        if (parent) {
             const ::res::tag& parent_tag = *parent;
-            const auto parent_desc = deps.get<::desc::desc_base>(parent_tag);
+            const auto parent_desc = loaded ? std::dynamic_pointer_cast<::desc::desc_base>(loaded->value)
+                : deps.get<::desc::desc_base>(parent_tag);
             if (!parent_desc) {
                 throw ::res::load_error(::res::diagnostic_kind::missing_parent, "/__parent",
                     "world desc '" + std::string{ tag.view() } + "': failed to load '__parent' '" + std::string{ parent_tag.view() } + "'");
