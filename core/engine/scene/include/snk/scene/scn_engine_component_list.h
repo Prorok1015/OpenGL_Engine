@@ -11,6 +11,7 @@
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
+#include <snk/scene/scn_text.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 
@@ -33,5 +34,5 @@ namespace scn
 		bone_component, sky_component, camera_component,
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
 		component_tracker, animated_trs, timeline_player, material_params_override, embedded_world,
-		ui_root, ui_anchor, ui_capture, ui_rect>;
+		ui_root, ui_anchor, ui_capture, ui_rect, text_component>;
 }

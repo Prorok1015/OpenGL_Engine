@@ -3,11 +3,15 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/text/rnd_font_metrics.h>
 #include <snk/render/text/rnd_font_resource.h>
+#include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/resources/res_resource_binary.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -107,4 +111,48 @@ namespace test_fonts
 		spec.glyphs.push_back(glyph_spec{ U',', letter });
 		return spec;
 	}
+
+	inline std::atomic<std::uint64_t> g_generation{ 0 };
+
+	// A font as a ".tfont" text file, for tests that load fonts through a resource system: lines "glyph <codepoint>
+	// <advance>", "fallback <tag>" and "face <index>"; 1000 units per em, ascent 800, descent -200. Each load has a
+	// new generation.
+	struct tfont_adapter : core::res::adapter_interface
+	{
+		static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "tfont" });
+
+		std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag,
+			const std::vector<std::byte>& raw) const override
+		{
+			std::istringstream lines(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()));
+			test_fonts::font_spec spec;
+			std::string kind;
+			while (lines >> kind) {
+				if (kind == "glyph") {
+					std::uint32_t codepoint = 0;
+					std::uint16_t advance = 0;
+					lines >> codepoint >> advance;
+					spec.glyphs.push_back({ static_cast<char32_t>(codepoint), advance });
+				} else if (kind == "fallback") {
+					std::string target;
+					lines >> target;
+					spec.fallback.emplace_back(target);
+				} else if (kind == "face") {
+					lines >> spec.face_index;
+				}
+			}
+			return std::const_pointer_cast<rnd::font_resource>(test_fonts::make_font(tag, spec, ++g_generation));
+		}
+
+		std::vector<std::byte> serialize(const res::tag&, const std::shared_ptr<res::resource_entry>&) const override
+		{
+			return {};
+		}
+	};
+
+	// The same text read from a ".font.desc" tag, where the engine's default font lives.
+	struct tfont_desc_adapter : tfont_adapter
+	{
+		static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "desc" });
+	};
 }

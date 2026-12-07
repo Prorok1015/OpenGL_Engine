@@ -7,6 +7,7 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/scn_text.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
 // to its registration, from outside the component: no member, base or virtual function is added to it. The render and
@@ -35,6 +36,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
 	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard))
+	BOOST_DESCRIBE_STRUCT(text_component, (), (text, font, size, color, align_h, align_v, box, wrap, overflow,
+		max_lines, line_spacing, render_mode, pixel_snap))
 }
 
 namespace desc
@@ -79,6 +82,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_root>(catalog, "scn.ui_root");
 	add_engine_component<ui_anchor>(catalog, "scn.ui_anchor");
 	add_engine_component<ui_capture>(catalog, "scn.ui_capture");
+	add_engine_component<text_component>(catalog, "scn.text");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
