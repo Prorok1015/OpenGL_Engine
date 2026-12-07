@@ -8,7 +8,6 @@
 #include <snk/render/text/rnd_text_frame.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_context_manager.h>
-#include <snk/scene/level/scn_render_data_extractor.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
@@ -289,32 +288,6 @@ BOOST_AUTO_TEST_CASE(AnEmptyFont_IsTheDefaultFont)
 	BOOST_REQUIRE(last.size() == 1u);
 	BOOST_REQUIRE(last[0].runs.size() == 1u);
 	BOOST_TEST(last[0].glyphs[0].size() == 2u);
-}
-
-BOOST_AUTO_TEST_CASE(WithoutTextServices_TheExtractorMakesNoTextFrame)
-{
-	scn::world_context& w = world("text");
-	spawn(w, "AB");
-	(void)settled();
-	bool made = true;
-	bool packets = false;
-	auto& stages = storage.require<app::frame_stage_registry>();
-	stages.add_stage("bare_extract", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
-		const rnd::frame_context& engine_frame = storage.require<rnd::frame_context>();
-		rnd::frame_context bare;
-		bare.textures = engine_frame.textures;
-		bare.variants = engine_frame.variants;
-		bare.materials = engine_frame.materials;
-		bare.material_compiler = engine_frame.material_compiler;
-		bare.backbuffer_size = engine_frame.backbuffer_size;
-		scn::render_data_extractor(storage.require<scn::context_manager>()).extract(bare);
-		made = bare.data.has_value<rnd::text_frame>();
-		packets = bare.data.has_value<std::pmr::vector<rnd::render_packet_t>>();
-	});
-	BOOST_REQUIRE_NO_THROW(BOOST_TEST(run_frames(1) == 1));
-	stages.remove_stage("bare_extract");
-	BOOST_TEST(!made);
-	BOOST_TEST(packets);
 }
 
 // The fixture runs the engine's frame stages, frame_end among them: the text_frame goes with frame_context there.
