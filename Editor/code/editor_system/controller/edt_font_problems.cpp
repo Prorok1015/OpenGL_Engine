@@ -1,10 +1,12 @@
 #include "edt_font_problems.h"
+#include <snk/desc/desc_base.hpp>
 #include <snk/resource/res_system.h>
 #include <algorithm>
 #include <format>
 #include <map>
 #include <set>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 
 namespace
@@ -229,8 +231,34 @@ void edt::font_problem_publisher::clear(problem_list& problems)
 	drop_handles();
 }
 
+edt::font_ancestry edt::font_ancestors(const res::tag& self, const res::tag& first, const font_parent_lookup& parent_of)
+{
+	font_ancestry out;
+	std::unordered_set<res::tag> met{ self };
+	res::tag next = first;
+	while (next.is_valid() && !next.view().empty() && out.tags.size() < k_max_font_ancestors) {
+		if (!met.insert(next).second) break;
+		out.tags.push_back(next);
+		const font_parent_step step = parent_of(next);
+		if (step.pending) {
+			out.pending = true;
+			break;
+		}
+		if (!step.parent) break;
+		next = *step.parent;
+	}
+	return out;
+}
+
 edt::font_load edt::load_font(res::resource_system& resources, const res::tag& tag)
 {
+	// What one request holds: the font's, and the descs of its `__parent` chain while they load (the publisher keeps this while the load goes on).
+	struct held_requests
+	{
+		std::shared_ptr<void> font;
+		std::vector<std::shared_ptr<void>> ancestors;
+	};
+	const auto held = std::make_shared<held_requests>();
 	auto handle = resources.require<rnd::font_resource>(tag);
 	font_load out;
 	if (handle.has_error() || handle.is_ready()) {
@@ -249,8 +277,25 @@ edt::font_load edt::load_font(res::resource_system& resources, const res::tag& t
 	} else {
 		out.font = handle.get();
 		if (out.font && out.font->file()) out.depends_on.push_back(out.font->file()->get_tag());
-		if (out.font && !out.font->parent().view().empty()) out.depends_on.push_back(out.font->parent());
+		if (out.font) {
+			// The `__parent` chain, nearest first: what a font inherits comes from every desc of it, so an edit of a grandparent changes the verdict
+			// as one of the parent does (#1715). Each desc is the block the font's own load was built from, so it is asked for, not read again.
+			const font_ancestry ancestry = font_ancestors(tag, out.font->parent(), [&](const res::tag& desc_tag) {
+				auto request = resources.require<desc::desc_base>(desc_tag);
+				font_parent_step step;
+				if (request.is_ready()) {
+					if (const auto loaded = request.get(); loaded && loaded->get_parent().is_valid()) step.parent = loaded->get_parent();
+				} else if (!request.has_error()) {
+					step.pending = true;
+				}
+				held->ancestors.push_back(std::make_shared<decltype(request)>(std::move(request)));
+				return step;
+			});
+			for (const res::tag& ancestor : ancestry.tags) out.depends_on.push_back(ancestor);
+			if (ancestry.pending) out.pending = true;
+		}
 	}
-	out.keep = std::make_shared<decltype(handle)>(std::move(handle));
+	held->font = std::make_shared<decltype(handle)>(std::move(handle));
+	out.keep = held;
 	return out;
 }

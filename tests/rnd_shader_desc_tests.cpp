@@ -1106,4 +1106,79 @@ BOOST_AUTO_TEST_CASE(TheDeclaredBlockIsPartOfTheProgram)
 	BOOST_TEST((elsewhere == with.material));
 }
 
+// #1620: named pass modes ("passes": { "depth_only": { "defines": [...] }, "shadow": { "defines": [...] } }).
+BOOST_AUTO_TEST_CASE(PassesAreOmittedWhenEmpty_AndRoundTripInDeterministicOrder)
+{
+	rnd::shader_desc empty = program({});
+	BOOST_TEST(!ser(empty).contains("passes"));
+	BOOST_TEST(empty.pass("depth_only") == nullptr);
+
+	rnd::shader_desc with_passes = program({ "ALPHA_SPLIT" });
+	with_passes.passes.emplace("shadow", rnd::shader_pass_entry{ { "SHADOW_PASS", "ALPHA_TEST" } });
+	with_passes.passes.emplace("depth_only", rnd::shader_pass_entry{ { "DEPTH_ONLY" } });
+
+	const json::object written = ser(with_passes);
+	BOOST_REQUIRE(written.contains("passes"));
+	const json::object& passes_obj = written.at("passes").as_object();
+	BOOST_REQUIRE_EQUAL(passes_obj.size(), 2u);
+	// Sorted by mode name: depth_only first, shadow second.
+	auto it = passes_obj.begin();
+	BOOST_TEST(std::string_view{ it->key() } == "depth_only");
+	++it;
+	BOOST_TEST(std::string_view{ it->key() } == "shadow");
+
+	rnd::shader_desc back;
+	back.deserialize(*descs, written);
+	BOOST_TEST((back.passes == with_passes.passes));
+	BOOST_REQUIRE(back.pass("depth_only") != nullptr);
+	BOOST_TEST((back.pass("depth_only")->defines == std::vector<std::string>{ "DEPTH_ONLY" }));
+	BOOST_REQUIRE(back.pass("shadow") != nullptr);
+	BOOST_TEST((back.pass("shadow")->defines == (std::vector<std::string>{ "SHADOW_PASS", "ALPHA_TEST" })));
+	BOOST_TEST(back.pass("outline") == nullptr);
+	BOOST_TEST(json::value(ser(back)) == json::value(written));
+
+	rnd::shader_pass_entry a{ { "DEPTH_ONLY" } };
+	rnd::shader_pass_entry b{ { "DEPTH_ONLY" } };
+	rnd::shader_pass_entry c{ { "SHADOW_PASS" } };
+	BOOST_TEST((a == b));
+	BOOST_TEST(!(a == c));
+}
+
+BOOST_AUTO_TEST_CASE(PassesSchemaIsRegistered_AndSupportsParentMergeAndWarnings)
+{
+	const desc::type_schema* entry_schema = descs->find_schema("shader_pass_entry");
+	BOOST_REQUIRE(entry_schema != nullptr);
+	BOOST_TEST((entry_schema->kind == desc::schema_kind::structure));
+	BOOST_TEST(entry_schema->find_field("/defines") != nullptr);
+
+	const desc::type_schema* shader_schema = descs->find_schema("shader_desc");
+	BOOST_REQUIRE(shader_schema != nullptr);
+	BOOST_TEST(shader_schema->is_document);
+	const desc::field_schema* passes_field = shader_schema->find_field("/passes");
+	BOOST_REQUIRE(passes_field != nullptr);
+	BOOST_TEST((passes_field->kind == desc::field_kind::map));
+	BOOST_TEST((passes_field->element == desc::field_kind::structure));
+	BOOST_TEST(passes_field->ref_type == "shader_pass_entry");
+
+	put("base_passes.shader.desc", R"({"__type":"shader_desc","__version":1,
+		"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag","defines":[],
+		"passes":{"depth_only":{"defines":["DEPTH_ONLY"]},"shadow":{"defines":["SHADOW_BASE"]}}})");
+	const res::tag child_tag = put("child_passes.shader.desc", R"({"__type":"shader_desc","__version":1,
+		"__parent":"memory://t/base_passes.shader.desc",
+		"passes":{"depth_only":null,"shadow":{"defines":["SHADOW_CHILD"]},"custom":{"defines":["CUSTOM"],"typo":1}}})");
+
+	const auto child = load<rnd::shader_desc>(child_tag);
+	BOOST_REQUIRE(child);
+	BOOST_TEST(child->pass("depth_only") == nullptr);
+	BOOST_REQUIRE(child->pass("shadow") != nullptr);
+	BOOST_TEST((child->pass("shadow")->defines == std::vector<std::string>{ "SHADOW_CHILD" }));
+	BOOST_REQUIRE(child->pass("custom") != nullptr);
+	BOOST_TEST((child->pass("custom")->defines == std::vector<std::string>{ "CUSTOM" }));
+
+	const auto items = diagnostics_of(child_tag);
+	const res::diagnostic* warning = at(items, "/passes/custom/typo");
+	BOOST_REQUIRE(warning != nullptr);
+	BOOST_TEST((warning->severity == res::diagnostic_severity::warning));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
