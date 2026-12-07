@@ -151,8 +151,12 @@ BOOST_AUTO_TEST_CASE(TheShadersSamplers_NameTheSlots_AndAnUndeclaredFilledSlotSt
 		== std::vector<std::string>{ "0:Diffuse", "1:Specular", "2:Normal" }));
 
 	rnd::shader_desc sky;
-	sky.samplers.push_back({ .slot = 0, .name = "sky", .label = "Sky cubemap" });
+	sky.samplers.push_back({ .slot = 0, .name = "sky", .label = "Sky cubemap", .type = rnd::sampler_type::texture_cube });
 	BOOST_TEST((names(edt::material_texture_slots(&sky, json::value{})) == std::vector<std::string>{ "0:Sky cubemap" }));
+	// #1553: the slot carries the sampler's type; the slots without a declaration are 2D.
+	BOOST_TEST((edt::material_texture_slots(&sky, json::value{}).front().type == rnd::sampler_type::texture_cube));
+	BOOST_TEST((edt::material_texture_slots(&sky, list({ "res://s.txm.desc", nullptr, "res://n.txm.desc" })).back().type == rnd::sampler_type::texture_2d));
+	BOOST_TEST((edt::material_texture_slots(nullptr, json::value{}).front().type == rnd::sampler_type::texture_2d));
 	BOOST_TEST((names(edt::material_texture_slots(&sky, list({ "res://s.txm.desc", nullptr, "res://n.txm.desc" })))
 		== std::vector<std::string>{ "0:Sky cubemap", "2:Slot 2!" }));
 

@@ -38,8 +38,8 @@ BOOST_AUTO_TEST_CASE(ProbeFont_ReadsTheShippedNotoSans)
 		// Noto Sans keeps its kerning in GPOS and has no `kern` table (checked on the files); 3884 glyphs in both.
 		BOOST_TEST(probe->has_gpos_table, file);
 		BOOST_TEST(!probe->has_kern_table, file);
-		// FreeType 2.13.3 with TT_CONFIG_OPTION_GPOS_KERNING (snk_ftoption.h) reports the GPOS kerning of Noto Sans (draft CI of #1680).
-		BOOST_TEST(probe->reports_kerning, file);
+		// FreeType's own GPOS kerning is off (snk_ftoption.h, #1652): it answers kerning from `kern` only, which this font has not.
+		BOOST_TEST(!probe->reports_kerning, file);
 	}
 }
 

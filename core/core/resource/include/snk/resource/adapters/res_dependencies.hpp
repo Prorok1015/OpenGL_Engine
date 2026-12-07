@@ -55,6 +55,17 @@ namespace res
 			return nullptr;
 		}
 
+		// The dependency collect_dependencies declared at `json_path` (a desc's "/__parent"); null when there is none.
+		// deserialize takes its target from here rather than reading the file again: what the same text names may
+		// change between the two (a rebind of the asset index, #964).
+		const entry* find_at(std::string_view json_path) const
+		{
+			for (const auto& item : m_entries) {
+				if (item.dep.json_path == json_path) return &item;
+			}
+			return nullptr;
+		}
+
 		const std::vector<entry>& entries() const { return m_entries; }
 		bool empty() const { return m_entries.empty(); }
 		std::size_t size() const { return m_entries.size(); }
