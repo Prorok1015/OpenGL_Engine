@@ -106,6 +106,13 @@ namespace rnd
 		std::swap(out, m_queue);
 	}
 
+	void glyph_atlas::release(const glyph_request& request)
+	{
+		if (current(request)) {
+			m_in_flight.erase(request.key);
+		}
+	}
+
 	glyph_insert glyph_atlas::insert(glyph_raster raster)
 	{
 		const glyph_key key = raster.request.key;

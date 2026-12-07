@@ -155,6 +155,11 @@ namespace rnd
 		// Swaps the queue into `out` (cleared first), so both buffers keep their capacity when `out` is reused.
 		void take_requests(std::vector<glyph_request>& out);
 
+		// A request handed out by take_requests that will not come back (its batch was dropped): the key leaves the
+		// in-flight set without being refused, so the next request() queues it again. Nothing when either generation
+		// is no longer the current one.
+		void release(const glyph_request& request);
+
 		glyph_insert insert(glyph_raster raster);
 		// The rasterizer could not make the glyph: it is refused until a clear and reported once per (font, reason).
 		// A request of before a clear is ignored.

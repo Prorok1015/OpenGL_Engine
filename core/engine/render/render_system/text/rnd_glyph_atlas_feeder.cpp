@@ -38,6 +38,15 @@ namespace rnd
 		*m_alive = false;
 		for (batch& each : m_batches) {
 			each.stop.request_stop();
+			release(each.requests);
+		}
+		release(m_waiting);
+	}
+
+	void glyph_atlas_feeder::release(std::span<const glyph_request> requests)
+	{
+		for (const glyph_request& request : requests) {
+			m_atlas.release(request);
 		}
 	}
 
@@ -47,7 +56,13 @@ namespace rnd
 		m_waiting.insert(m_waiting.end(), m_taken.begin(), m_taken.end());
 		// A request queued before a clear of the atlas is stale there: its raster would be dropped.
 		const std::uint64_t generation = m_atlas.generation();
-		std::erase_if(m_waiting, [generation](const glyph_request& request) { return request.atlas_generation != generation; });
+		std::erase_if(m_waiting, [this, generation](const glyph_request& request) {
+			if (request.atlas_generation == generation) {
+				return false;
+			}
+			m_atlas.release(request);
+			return true;
+		});
 		if (!m_rasterizer || !m_lookup || !m_tasks) {
 			return;
 		}
@@ -79,6 +94,7 @@ namespace rnd
 			// A newer load of the font: the atlas drops these on its note_font. An older one: the lookup has not caught up
 			// with the request yet, so the requests wait for a later tick.
 			if (source.font->generation() > font_generation) {
+				release(requests);
 				continue;
 			}
 			if (source.font->generation() < font_generation) {
@@ -87,7 +103,8 @@ namespace rnd
 			}
 
 			const std::uint64_t id = m_next_id++;
-			m_batches.push_back(batch{ .id = id, .font = font, .font_generation = font_generation, .stop = {} });
+			m_batches.push_back(batch{ .id = id, .font = font, .font_generation = font_generation, .stop = {},
+				.requests = requests });
 			batch_work work = [rasterizer = m_rasterizer, source = std::move(source), requests = std::move(requests),
 								  own = m_batches.back().stop.get_token()](std::stop_token stop) {
 				if (own.stop_requested()) {
@@ -118,8 +135,12 @@ namespace rnd
 				each.stop.request_stop();
 			}
 		}
-		std::erase_if(m_waiting, [font, generation](const glyph_request& request) {
-			return request.key.font == font && request.font_generation < generation;
+		std::erase_if(m_waiting, [this, font, generation](const glyph_request& request) {
+			if (request.key.font != font || request.font_generation >= generation) {
+				return false;
+			}
+			m_atlas.release(request);
+			return true;
 		});
 	}
 
@@ -131,19 +152,20 @@ namespace rnd
 			return;
 		}
 		const bool cancelled = it->stop.stop_requested();
+		const std::vector<glyph_request> requests = std::move(it->requests);
 		m_batches.erase(it);
 		// cancel_font: the font is forgotten or reloaded, so nothing of the batch is current. A fail() here would mark
 		// glyphs of a live font as failed until the next clear.
-		if (cancelled) {
-			return;
+		if (!cancelled) {
+			for (glyph_raster& raster : result.rasters) {
+				m_atlas.insert(std::move(raster));
+			}
+			for (const auto& [request, reason] : result.failures) {
+				m_atlas.fail(request, reason);
+			}
 		}
-		// result.cancelled (the port's own stop) is dropped: submitted again, a stopped port would get them back at
-		// once, every tick.
-		for (glyph_raster& raster : result.rasters) {
-			m_atlas.insert(std::move(raster));
-		}
-		for (const auto& [request, reason] : result.failures) {
-			m_atlas.fail(request, reason);
-		}
+		// What the result left out (result.cancelled by the port's own stop, an empty result of a task that never ran)
+		// would stay in flight until the next clear; it is not submitted again here, only requested again.
+		release(requests);
 	}
 }
