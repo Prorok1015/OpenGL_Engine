@@ -12,6 +12,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/res_diagnostics.h>
 #include <imgui.h>
+#include "misc/cpp/imgui_stdlib.h"
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
@@ -661,19 +662,23 @@ namespace
 		const std::string current = reference ? edt::reference_path_text(*reference) : std::string(value.as_string());
 		const json::value* guid = reference ? reference->if_contains("guid") : nullptr;
 		const std::string id = guid && guid->is_string() ? std::string(guid->as_string()) : std::string{};
-		std::vector<char> buffer(std::max<std::size_t>(current.size() + 256, 512), '\0');
-		std::copy(current.begin(), current.end(), buffer.begin());
-		// The label goes in front of a multi-line box (ImGui puts it to the right, past the box's width, which a narrow window clips).
+		// The label goes in front of a multi-line box (ImGui puts it to the right, past the box's width, which a narrow window clips). The
+		// multi-line box grows with what is pasted (a std::string with ImGui's resize callback): a fixed buffer would cut a long paste.
 		bool typed = false;
+		std::string typed_text;
 		if (multiline && !asset) {
 			ImGui::TextUnformatted(label);
 			const std::string box_id = std::string("##") + label;
-			typed = ImGui::InputTextMultiline(box_id.c_str(), buffer.data(), buffer.size(), ImVec2(-FLT_MIN, edt::em(6.0f)));
+			typed_text = current;
+			typed = ImGui::InputTextMultiline(box_id.c_str(), &typed_text, ImVec2(-FLT_MIN, edt::em(6.0f)));
 		} else {
+			std::vector<char> buffer(std::max<std::size_t>(current.size() + 256, 512), '\0');
+			std::copy(current.begin(), current.end(), buffer.begin());
 			typed = ImGui::InputText(label, buffer.data(), buffer.size());
+			if (typed) typed_text = buffer.data();
 		}
 		if (typed) {
-			value = json::string(buffer.data());
+			value = json::string(typed_text);
 			state.drop_refusals.erase(field_id);
 			state.drop_notes.erase(field_id);
 			changed = true;

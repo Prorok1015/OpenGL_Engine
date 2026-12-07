@@ -120,6 +120,14 @@ BOOST_AUTO_TEST_CASE(AFontThatIsNotThere_IsFontMissing_NotASize)
 	BOOST_CHECK(answer.value.at("note").is_string());
 }
 
+BOOST_AUTO_TEST_CASE(AFontDescOfTheProject_IsAccepted_ThoughItIsNotThere)
+{
+	const std::string args = R"({"font":"res://fonts/Nothing.font.desc","text":"AB"})";
+	const cmd::result first = call(args);
+	BOOST_REQUIRE_MESSAGE(first.ok, first.error);
+	BOOST_CHECK(first.value.as_object().contains("ready"));
+}
+
 BOOST_AUTO_TEST_CASE(AStorageWithoutTextServices_AnswersNotReady)
 {
 	ds::app_data_storage empty;
@@ -147,6 +155,11 @@ BOOST_AUTO_TEST_CASE(AnArgumentThatIsWrong_IsRefusedWithItsName)
 		{ R"({"text":"A","font":"C:/Windows/Fonts/a.font.desc"})", "font" },
 		{ R"({"text":"A","font":"res://../x.font.desc"})", "font" },
 		{ R"({"text":"A","font":"file:///etc/passwd"})", "font" },
+		{ R"({"text":"A","font":"res://fonts/a.ttf"})", "font" },
+		{ R"({"text":"A","font":"res:///fonts/a.font.desc"})", "font" },
+		{ R"({"text":"A","font":"res://c:/a.font.desc"})", "font" },
+		{ R"({"text":"A","font":"engine://fonts/%2e%2e/a.font.desc"})", "font" },
+		{ R"({"text":"A","font":"res://"})", "font" },
 	};
 	for (const auto& [args, name] : wrong) {
 		BOOST_TEST_CONTEXT(args)
@@ -182,7 +195,9 @@ BOOST_AUTO_TEST_CASE(TheFontStatus_OfAnEmptyTag_IsAboutTheDefaultFont)
 	const edt::font_status first = edt::font_status_of(services, "");
 	BOOST_CHECK(!first.text.empty());
 	ds::app_data_storage empty;
-	BOOST_CHECK((edt::font_status_of(empty, "").kind == edt::font_status_kind::loading));
+	const edt::font_status none = edt::font_status_of(empty, "");
+	BOOST_CHECK((none.kind == edt::font_status_kind::unavailable));
+	BOOST_CHECK(!none.text.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

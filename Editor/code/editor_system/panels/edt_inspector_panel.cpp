@@ -171,9 +171,22 @@ namespace edt
 		const boost::json::object* object = shown.if_object();
 		const boost::json::value* font = object ? object->if_contains("font") : nullptr;
 		const std::string tag = font && font->is_string() ? std::string(font->as_string()) : std::string{};
-		const font_status status = m_font_status(tag);
-		const ImVec4 colour = status.kind == font_status_kind::missing ? colors().error : colors().text_secondary;
-		ImGui::PushStyleColor(ImGuiCol_Text, colour);
+		const double now = ImGui::GetTime();
+		const bool editing = ImGui::IsAnyItemActive();
+		const bool stale = !m_font_status_memo.known || m_font_status_memo.tag != tag
+			|| m_font_status_memo.status.kind == font_status_kind::loading || now - m_font_status_memo.at >= 1.0;
+		if (stale && !editing) {
+			m_font_status_memo = { tag, m_font_status(tag), now, true };
+		}
+		if (!m_font_status_memo.known || m_font_status_memo.tag != tag) {
+			ImGui::PushStyleColor(ImGuiCol_Text, colors().text_secondary);
+			ImGui::TextUnformatted("the font is checked when you stop typing");
+			ImGui::PopStyleColor();
+			return;
+		}
+		const font_status& status = m_font_status_memo.status;
+		const bool bad = status.kind == font_status_kind::missing || status.kind == font_status_kind::unavailable;
+		ImGui::PushStyleColor(ImGuiCol_Text, bad ? colors().error : colors().text_secondary);
 		ImGui::TextUnformatted(status.text.c_str());
 		ImGui::PopStyleColor();
 	}

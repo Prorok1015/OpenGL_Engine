@@ -428,8 +428,13 @@ BOOST_AUTO_TEST_CASE(the_text_and_the_font_of_a_text_component_are_set_and_undon
 	BOOST_TEST(std::string(after_font.at("text").as_string()) == "first\nsecond");
 	BOOST_REQUIRE(scene.undo());
 	BOOST_TEST(!child(root(), 0xa4)->components.at("label").overrides.contains("text"));
+	// The add before them is still there to undo.
+	BOOST_TEST(scene.history().can_undo());
 	BOOST_REQUIRE(scene.redo());
 	BOOST_TEST(std::string(child(root(), 0xa4)->components.at("label").overrides.at("text").as_string()) == "first\nsecond");
+	BOOST_REQUIRE(scene.redo());
+	BOOST_TEST(std::string(child(root(), 0xa4)->components.at("label").overrides.at("font").as_string()) == "res://fonts/Other.font.desc");
+	BOOST_TEST(!scene.history().can_redo());
 }
 
 BOOST_AUTO_TEST_CASE(a_nested_patch_inside_a_prefab_instance_becomes_override_records)

@@ -4,6 +4,7 @@
 #include <snk/scene/scn_text.h>
 
 #include <boost/describe.hpp>
+#include <boost/mp11/algorithm.hpp>
 #include <boost/json/array.hpp>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
@@ -11,9 +12,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace json = boost::json;
 
@@ -48,14 +51,19 @@ namespace
 		return cmd::result::failure(cmd::codes::invalid_args, std::move(why));
 	}
 
-	// The tags an agent may name: a font of the project or the engine (or a memory:// one a test stores); no way out of those folders.
+	// The tags an agent may name: a `.font.desc` of the project or the engine (or a memory:// one a test stores). The path after the scheme
+	// is relative: no leading slash, no drive or scheme colon, no percent escape, no `..`, no backslash; the resolver checks it again.
 	bool font_tag_ok(std::string_view text)
 	{
 		if (text.empty()) return true;
 		if (text.size() > k_max_tag_chars) return false;
-		const bool known = text.starts_with("res://") || text.starts_with("engine://") || text.starts_with("memory://");
-		if (!known) return false;
-		if (text.find("..") != std::string_view::npos || text.find('\\') != std::string_view::npos) return false;
+		constexpr std::string_view k_schemes[] = { "res://", "engine://", "memory://" };
+		const auto scheme = std::ranges::find_if(k_schemes, [&](std::string_view prefix) { return text.starts_with(prefix); });
+		if (scheme == std::ranges::end(k_schemes)) return false;
+		const std::string_view rest = text.substr(scheme->size());
+		if (rest.empty() || rest.front() == '/') return false;
+		if (rest.find("..") != std::string_view::npos || rest.find_first_of("\\:%") != std::string_view::npos) return false;
+		if (*scheme != "memory://" && !rest.ends_with(".font.desc")) return false;
 		return std::ranges::none_of(text, [](char c) { return static_cast<unsigned char>(c) < 0x20; });
 	}
 
@@ -77,7 +85,7 @@ namespace
 		const std::optional<double> number = number_of(value);
 		const bool below = number && (low_open ? *number <= low : *number < low);
 		if (!number || !std::isfinite(*number) || below || *number > k_max_number) {
-			return refuse(std::string(key) + " must be a number " + (low_open ? "above " : "from ") + std::to_string(static_cast<int>(low)) + " to 1000000");
+			return refuse(std::string(key) + " must be a number " + (low_open ? "above " : "of at least ") + std::to_string(static_cast<int>(low)) + " and at most 1000000");
 		}
 		out = static_cast<float>(*number);
 		return std::nullopt;
@@ -95,7 +103,7 @@ namespace
 		request.text = text;
 		if (const json::value* font = args.if_contains("font")) {
 			if (!font->is_string() || !font_tag_ok(std::string_view(font->as_string()))) {
-				return refuse("font must be empty or a res://, engine:// or memory:// path of a .font.desc, without '..'");
+				return refuse("font must be empty or the res:// or engine:// path of a .font.desc: relative, with no '..', ':' or '%'");
 			}
 			request.font = res::tag{ std::string(font->as_string()) };
 		}

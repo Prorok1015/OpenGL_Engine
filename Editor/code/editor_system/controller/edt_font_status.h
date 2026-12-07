@@ -13,8 +13,10 @@ namespace edt
 	{
 		// The font is loaded (the SDK's default one when the tag is empty).
 		ready,
-		// A font of the chain loads, or the editor has no text support.
+		// A font of the chain loads.
 		loading,
+		// The engine has no text services here (a build without font support): nothing can be laid out, however long one waits.
+		unavailable,
 		// No font of the chain loaded: a missing or damaged file (Problems, source fonts.files, says which).
 		missing,
 	};
