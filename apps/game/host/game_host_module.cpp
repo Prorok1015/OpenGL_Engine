@@ -12,6 +12,11 @@
 #if SNK_HAS_ASSIMP
 #include <snk/model_import/mdl_model_adapter.h>
 #endif
+#if SNK_HAS_FREETYPE
+#include <snk/font_rasterizer/fnt_font_support.h>
+#include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_services.h>
+#endif
 #include <memory>
 #include <optional>
 #include <string>
@@ -100,9 +105,19 @@ void snk::game_host::game_host_module::initialize_services(ds::app_data_storage&
 	// Levels name .glb/.gltf/.obj/.fbx models directly; the editor registers the same adapter for itself.
 	mdl::register_model_adapter(data.require<res::resource_system>(), data.require<desc::desc_system>());
 #else
-	static_cast<void>(data);
 	egLOG_WARN("game", "built without assimp (SNK_WITH_ASSIMP=OFF): levels that name models cannot show them");
 #endif
+#if SNK_HAS_FREETYPE
+	// *.font.desc as rnd::font_resource and the glyphs of its text, as the editor does (#1721).
+	fnt::register_font_support(data.require<res::resource_system>(), data.require<desc::desc_system>());
+	if (data.has_value<rnd::text_services>() && data.has_value<ds::task_system>()) {
+		auto& text = data.require<rnd::text_services>();
+		text.set_glyph_rasterizer(std::make_shared<fnt::freetype_glyph_rasterizer>(), text.worker_port(data.require<ds::task_system>()));
+	}
+#else
+	egLOG_WARN("game", "built without FreeType (SNK_WITH_FREETYPE=OFF): text is not drawn");
+#endif
+	static_cast<void>(data);
 }
 
 void snk::game_host::game_host_module::shutdown_services(ds::app_data_storage& data)
@@ -110,6 +125,13 @@ void snk::game_host::game_host_module::shutdown_services(ds::app_data_storage& d
 	data.require<app::frame_stage_registry>().remove_stage(k_start_level_stage);
 #if SNK_HAS_ASSIMP
 	data.require<res::resource_system>().unregistrate_adapter(mdl::model_adapter::INFO);
+#endif
+#if SNK_HAS_FREETYPE
+	// The feeder and its batches go before the adapter that made the fonts they read; render_term (engine) destroys text_services later.
+	if (data.has_value<rnd::text_services>()) {
+		data.require<rnd::text_services>().set_glyph_rasterizer(nullptr, {});
+	}
+	fnt::unregister_font_support(data.require<res::resource_system>());
 #endif
 	data.destruct<run_outcome>();
 }

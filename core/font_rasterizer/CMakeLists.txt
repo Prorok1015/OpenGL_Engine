@@ -3,7 +3,7 @@ project(font_rasterizer_freetype)
 
 # snk_font_rasterizer_freetype (EPIC-68, #1651): the one library that reads a font file (FreeType), and the only owner of
 # FreeType. The engine never links it: the editor links it next to the engine (US-68-C: the adapter, the install rule,
-# INSTALL_RPATH, the PDB and the DLL in check_windows_package.sh) and unit_tests does; a game host will (US-68-D). Added only
+# INSTALL_RPATH, the PDB and the DLL in check_windows_package.sh) and unit_tests does; so does the static game host (#1721). Added only
 # when SNK_WITH_FREETYPE is ON (core/CMakeLists.txt). Shared next to snk_engine when the engine is shared (one FreeType per
 # process), static otherwise; same shape as the model import library (core/model_import, #1108).
 
