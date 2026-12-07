@@ -289,6 +289,21 @@ BOOST_AUTO_TEST_CASE(AFontIsJudgedAgainOnlyWhenAFileItDependsOnChanged)
 	BOOST_TEST(fonts.asked[std::string(head.view())] == 4);
 }
 
+BOOST_AUTO_TEST_CASE(AChainWithAMemberThatDidNotLoad_KeepsTheHandlesOfTheHeadAndTheChain)
+{
+	edt::problem_list problems;
+	edt::font_problem_publisher publisher;
+	fake_fonts fonts;
+	const res::tag head = tag_of("head");
+	const res::tag other = tag_of("other");
+	fonts.files = { head };
+	fonts.loads[std::string(head.view())] = loaded(head, { other });
+	fonts.loads[std::string(other.view())] = failed("load", "/source", "damaged");
+	publisher.follow(problems, 1, fonts.lister(), fonts.loader(), fonts.stamper());
+	BOOST_TEST(fonts.loads[std::string(head.view())].keep.use_count() == 2);
+	BOOST_TEST(fonts.loads[std::string(other.view())].keep.use_count() == 2);
+}
+
 BOOST_AUTO_TEST_CASE(WhileAFallbackIsLoading_TheHeadsHandleIsHeldToo)
 {
 	edt::problem_list problems;

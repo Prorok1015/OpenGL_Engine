@@ -198,12 +198,12 @@ BOOST_AUTO_TEST_CASE(AFontFileThatIsAddedLater_TakesTheRowAway)
 
 BOOST_AUTO_TEST_CASE(AFontWhoseFallbackLoadsLater_SettlesAndStaysSettled)
 {
-	const res::tag fallback = font_file("fallback.font.desc", "memory://t/noto.ttf");
+	// The fallback is not a font file of the list: only the head asks for it, so it matures after the head did.
+	put("fallback.font.desc", R"({"__type":"font_desc","__version":1,"source":"memory://t/noto.ttf"})");
 	font_file("head.font.desc", "memory://t/noto.ttf", R"("fallback":["memory://t/fallback.font.desc"])");
 	settle();
 	BOOST_TEST(rows().empty());
 	BOOST_TEST(!publisher.loading());
-	(void)fallback;
 }
 
 BOOST_AUTO_TEST_CASE(ALoadedFontNamesTheFilesItsVerdictDependsOn)
