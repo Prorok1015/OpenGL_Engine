@@ -28,7 +28,8 @@ namespace rnd
 		// Ports that call this object: it must outlive the atlas they are given to.
 		glyph_atlas_ports ports();
 
-		void make_page(std::uint32_t page, int page_size);
+		// False when the page got no R8 texture of page_size (none could be made, or its tag holds another texture).
+		bool make_page(std::uint32_t page, int page_size);
 		void upload(std::uint32_t page, const atlas_region& region, std::span<const std::uint8_t> pixels);
 		// No id for a page that was not made (or whose texture could not be).
 		texture_id page(std::uint32_t page) const noexcept;

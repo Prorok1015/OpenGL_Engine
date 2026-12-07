@@ -498,6 +498,11 @@ bool rnd::texture_manager::update_region(texture_id id, const driver::texture_re
 		egLOG_WARN("render/texture", "update_region of '{}': only a 2D texture of R8, RGB8 or RGBA8 is updated", found->tag.view());
 		return false;
 	}
+	if (header.data.mip_levels > 1) {
+		egLOG_WARN("render/texture", "update_region of '{}': it has {} mip levels and only level 0 would be written",
+			found->tag.view(), header.data.mip_levels);
+		return false;
+	}
 	const std::uint64_t right = static_cast<std::uint64_t>(region.x) + region.width;
 	const std::uint64_t bottom = static_cast<std::uint64_t>(region.y) + region.height;
 	if (region.width == 0 || region.height == 0 || right > header.data.extent.width || bottom > header.data.extent.height

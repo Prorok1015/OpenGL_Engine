@@ -566,6 +566,7 @@ BOOST_AUTO_TEST_CASE(TheAtlasPorts_MakeEachPageOnce_AndUploadEachGlyphToItsPage)
 	ports.make_page = [&made](std::uint32_t page, int page_size) {
 		BOOST_TEST(page_size == 16);
 		made.push_back(page);
+		return true;
 	};
 	ports.upload = [&uploaded](std::uint32_t page, const rnd::atlas_region&, std::span<const std::uint8_t> pixels) {
 		BOOST_TEST(!pixels.empty());

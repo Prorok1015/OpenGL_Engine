@@ -3,3 +3,5 @@ export of an exported class (include/; a module that calls it needs an engine wi
 include_base: rnd::text_services gains a constructor overload that takes glyph_atlas_ports (the old ones stay). Engine-internal
 (next to the sources, not installed): rnd::glyph_atlas_gpu_pages, exported for the tests. No type in the layout key changes:
 the layout key stays, layout_revision stays.
+include_base: glyph_atlas_ports::make_page now returns bool (false: the page has no storage) and glyph_atlas gains a bool
+member at its end; neither is in the layout key.

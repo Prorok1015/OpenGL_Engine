@@ -95,7 +95,8 @@ namespace rnd
 		// The same for a 2D texture of `size` in format `channels` with `data` as its pixels.
 		texture_id generate(const res::tag& tag, glm::ivec2 size, rnd::driver::texture_header::TYPE channels, std::vector<unsigned char> data);
 		// Writes `pixels` (R8, RGB8 or RGBA8 as the texture is, row after row) into `region` of level 0 of the slot's 2D texture.
-		// False, with a WARN "render/texture", for an id with no texture, a region empty or outside it, or a wrong pixel count.
+		// False, with a WARN "render/texture", for an id with no texture, a texture with mips (only level 0 would be written,
+		// the other levels would go stale), a region empty or outside it, or a wrong pixel count.
 		// Its bytes count in the frame's upload bytes (not as an upload); it is never deferred.
 		bool update_region(texture_id id, const driver::texture_region& region, std::span<const std::uint8_t> pixels);
 		// The slot of `tag` if it was asked for, otherwise no id. The slot may be empty.

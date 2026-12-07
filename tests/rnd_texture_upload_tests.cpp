@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <memory_resource>
 #include <span>
@@ -309,6 +310,9 @@ BOOST_AUTO_TEST_CASE(UpdateRegion_WritesTheRegion_InsideTheTexture)
 	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region" }, { 4, 4 }, texture_header::TYPE::R8,
 		std::vector<unsigned char>(4 * 4, 0));
 	BOOST_REQUIRE(textures.is_ready(id));
+	// The null driver reports the initial pixels of generate as an upload.
+	BOOST_REQUIRE(uploads.size() == 1u);
+	uploads.clear();
 	texture_region region;
 	region.x = 1;
 	region.y = 2;
@@ -321,6 +325,8 @@ BOOST_AUTO_TEST_CASE(UpdateRegion_WritesTheRegion_InsideTheTexture)
 	BOOST_TEST((uploads.front().handle == textures.binding(id).handle));
 	BOOST_TEST(uploads.front().region.x == 1u);
 	BOOST_TEST(uploads.front().region.y == 2u);
+	BOOST_TEST(uploads.front().region.width == 3u);
+	BOOST_TEST(uploads.front().region.height == 2u);
 	BOOST_TEST((uploads.front().pixels == std::vector<unsigned char>{ 1, 2, 3, 4, 5, 6 }));
 }
 
@@ -329,6 +335,8 @@ BOOST_AUTO_TEST_CASE(UpdateRegion_OutsideTheTexture_WithAWrongPixelCount_OrNoTex
 	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region_bad" }, { 4, 4 }, texture_header::TYPE::R8,
 		std::vector<unsigned char>(4 * 4, 0));
 	BOOST_REQUIRE(textures.is_ready(id));
+	BOOST_REQUIRE(uploads.size() == 1u);
+	uploads.clear();
 	texture_region region;
 	region.x = 2;
 	region.y = 0;
@@ -349,6 +357,26 @@ BOOST_AUTO_TEST_CASE(UpdateRegion_OutsideTheTexture_WithAWrongPixelCount_OrNoTex
 	BOOST_TEST(uploads.empty());
 }
 
+// Only level 0 would be written: the other levels of a texture with mips would go stale.
+BOOST_AUTO_TEST_CASE(UpdateRegion_OfATextureWithMips_WritesNothing)
+{
+	texture_header header;
+	header.type = TEXTURE_TYPE::TEXTURE_2D;
+	header.data.format = texture_header::TYPE::R8;
+	header.data.extent.width = 4;
+	header.data.extent.height = 4;
+	header.data.mip_levels = 3;
+	const rnd::texture_id id = textures.generate(res::tag{ "memory://upload/region_mips" }, header);
+	BOOST_REQUIRE(textures.is_ready(id));
+	BOOST_REQUIRE(textures.info(id).data.mip_levels == 3u);
+	uploads.clear();
+	texture_region region;
+	region.width = 2;
+	region.height = 2;
+	BOOST_TEST(!textures.update_region(id, region, std::vector<std::uint8_t>(4, 7)));
+	BOOST_TEST(uploads.empty());
+}
+
 // #1653: the pages of the glyph atlas are R8 textures of the manager, written region by region, removed with their owner.
 BOOST_AUTO_TEST_CASE(GlyphAtlasPages_AreR8TexturesOfTheManager_UploadsReachTheirPage)
 {
@@ -356,11 +384,22 @@ BOOST_AUTO_TEST_CASE(GlyphAtlasPages_AreR8TexturesOfTheManager_UploadsReachTheir
 	{
 		rnd::glyph_atlas_gpu_pages pages(textures);
 		const rnd::glyph_atlas_ports ports = pages.ports();
-		ports.make_page(0, 16);
-		ports.make_page(1, 16);
+		BOOST_TEST(ports.make_page(0, 16));
+		BOOST_TEST(ports.make_page(1, 16));
 		first = pages.page(0);
 		BOOST_REQUIRE(textures.is_ready(first));
 		BOOST_REQUIRE(textures.is_ready(pages.page(1)));
+		// Each page is made with its zeros: one upload of the whole page.
+		BOOST_REQUIRE(uploads.size() == 2u);
+		for (std::uint32_t index = 0; index < 2; ++index) {
+			BOOST_TEST((uploads[index].handle == textures.binding(pages.page(index)).handle));
+			BOOST_TEST(uploads[index].region.x == 0u);
+			BOOST_TEST(uploads[index].region.y == 0u);
+			BOOST_TEST(uploads[index].region.width == 16u);
+			BOOST_TEST(uploads[index].region.height == 16u);
+			BOOST_TEST((uploads[index].pixels == std::vector<unsigned char>(16 * 16, 0)));
+		}
+		uploads.clear();
 		BOOST_TEST((textures.id_of(rnd::glyph_atlas_gpu_pages::page_tag(0)) == first));
 		BOOST_TEST((textures.info(first).data.format == texture_header::TYPE::R8));
 		BOOST_TEST(textures.info(first).data.extent.width == 16u);
@@ -372,9 +411,33 @@ BOOST_AUTO_TEST_CASE(GlyphAtlasPages_AreR8TexturesOfTheManager_UploadsReachTheir
 		BOOST_TEST((uploads.front().handle == textures.binding(pages.page(1)).handle));
 		BOOST_TEST(uploads.front().region.x == 3u);
 		BOOST_TEST(uploads.front().region.y == 4u);
+		BOOST_TEST(uploads.front().region.width == 2u);
+		BOOST_TEST(uploads.front().region.height == 2u);
 		BOOST_TEST((uploads.front().pixels == std::vector<unsigned char>{ 5, 6, 7, 8 }));
 	}
 	BOOST_TEST(!textures.is_ready(first));
+}
+
+// generate keeps the texture a tag already has: a page tag holding another texture gives the page no texture.
+BOOST_AUTO_TEST_CASE(GlyphAtlasPage_WhoseTagHoldsAnotherTexture_HasNoTexture)
+{
+	const res::tag tag = rnd::glyph_atlas_gpu_pages::page_tag(0);
+	const rnd::texture_id other = textures.generate(tag, { 16, 16 }, texture_header::TYPE::RGBA8,
+		std::vector<unsigned char>(16 * 16 * 4, 9));
+	BOOST_REQUIRE(textures.is_ready(other));
+	{
+		rnd::glyph_atlas_gpu_pages pages(textures);
+		const rnd::glyph_atlas_ports ports = pages.ports();
+		BOOST_TEST(!ports.make_page(0, 16));
+		BOOST_TEST(!pages.page(0).is_valid());
+		uploads.clear();
+		ports.upload(0, rnd::atlas_region{ .x = 0, .y = 0, .width = 1, .height = 1 }, std::vector<std::uint8_t>{ 1 });
+		BOOST_TEST(uploads.empty());
+		BOOST_TEST((textures.info(other).data.format == texture_header::TYPE::RGBA8));
+	}
+	// Not the pages' texture: they leave it in place.
+	BOOST_TEST(textures.is_ready(other));
+	textures.remove(tag);
 }
 
 BOOST_AUTO_TEST_CASE(TheEngine_MakesTheTextServices_WithGpuPages_AndTheConfiguredAtlasBytes)
@@ -435,12 +498,31 @@ BOOST_AUTO_TEST_CASE(TheExtractStage_TicksTheTextServices_AndUploadsTheRequested
 	BOOST_REQUIRE(pages.pages() == 1u);
 	BOOST_REQUIRE(textures.is_ready(pages.page(0)));
 	const texture_handle page = textures.binding(pages.page(0)).handle;
-	const auto page_size = static_cast<std::uint32_t>(text.atlas().options().page_size);
-	// The page's own first upload is the whole page; each glyph is a region inside it.
-	const auto glyph_regions = std::ranges::count_if(uploads, [&](const upload& each) {
-		return each.handle == page && each.region.width < page_size && each.region.height < page_size;
-	});
-	BOOST_TEST(glyph_regions == 2);
+	const auto page_size = text.atlas().options().page_size;
+	const auto padding = text.atlas().options().padding;
+	std::vector<upload> page_uploads;
+	std::ranges::copy_if(uploads, std::back_inserter(page_uploads), [&](const upload& each) { return each.handle == page; });
+	// The null driver reports the page's zeros of generate as the first upload, the whole page; then one per glyph.
+	BOOST_REQUIRE(page_uploads.size() == 3u);
+	BOOST_TEST(page_uploads[0].region.x == 0u);
+	BOOST_TEST(page_uploads[0].region.y == 0u);
+	BOOST_TEST(page_uploads[0].region.width == static_cast<std::uint32_t>(page_size));
+	BOOST_TEST(page_uploads[0].region.height == static_cast<std::uint32_t>(page_size));
+	for (std::size_t index = 0; index < 2; ++index) {
+		const rnd::glyph_cell* cell = text.glyph(*laid_out, laid_out->run.quads[index]);
+		BOOST_REQUIRE(cell != nullptr);
+		BOOST_TEST(cell->page == 0u);
+		const int x0 = std::max(0, cell->position.x - padding);
+		const int y0 = std::max(0, cell->position.y - padding);
+		const int x1 = std::min(page_size, cell->position.x + cell->size.x + padding);
+		const int y1 = std::min(page_size, cell->position.y + cell->size.y + padding);
+		const auto matches = std::ranges::count_if(page_uploads, [&](const upload& each) {
+			return each.region.x == static_cast<std::uint32_t>(x0) && each.region.y == static_cast<std::uint32_t>(y0)
+				&& each.region.width == static_cast<std::uint32_t>(x1 - x0)
+				&& each.region.height == static_cast<std::uint32_t>(y1 - y0);
+		});
+		BOOST_TEST(matches == 1);
+	}
 	BOOST_TEST(uploads_after_extract == uploads.size());
 }
 

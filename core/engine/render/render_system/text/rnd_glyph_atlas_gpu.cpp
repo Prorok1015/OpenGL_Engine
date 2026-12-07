@@ -30,26 +30,40 @@ res::tag rnd::glyph_atlas_gpu_pages::page_tag(std::uint32_t page)
 rnd::glyph_atlas_ports rnd::glyph_atlas_gpu_pages::ports()
 {
 	glyph_atlas_ports out;
-	out.make_page = [this](std::uint32_t page, int page_size) { make_page(page, page_size); };
+	out.make_page = [this](std::uint32_t page, int page_size) { return make_page(page, page_size); };
 	out.upload = [this](std::uint32_t page, const atlas_region& region, std::span<const std::uint8_t> pixels) {
 		upload(page, region, pixels);
 	};
 	return out;
 }
 
-void rnd::glyph_atlas_gpu_pages::make_page(std::uint32_t page, int page_size)
+bool rnd::glyph_atlas_gpu_pages::make_page(std::uint32_t page, int page_size)
 {
 	ASSERT_MSG(m_textures.on_owner_thread(), "glyph_atlas_gpu_pages::make_page: main thread only");
 	ASSERT_MSG(page == m_pages.size(), "glyph atlas page {} made out of order ({} made)", page, m_pages.size());
 	if (page >= m_pages.size()) {
 		m_pages.resize(static_cast<std::size_t>(page) + 1);
 	}
+	// Each page uploads page_size^2 zero bytes once, at creation; the atlas makes at most max_bytes / page bytes pages.
 	const auto side = static_cast<std::size_t>(page_size > 0 ? page_size : 0);
-	m_pages[page] = m_textures.generate(page_tag(page), glm::ivec2{ page_size, page_size },
-		driver::texture_header::TYPE::R8, std::vector<unsigned char>(side * side, 0));
-	if (!m_pages[page].is_valid()) {
+	const res::tag tag = page_tag(page);
+	const texture_id id = m_textures.generate(tag, glm::ivec2{ page_size, page_size }, driver::texture_header::TYPE::R8,
+		std::vector<unsigned char>(side * side, 0));
+	if (!id.is_valid()) {
 		egLOG_WARN("fonts", "glyph atlas page {} of {} px has no texture: its glyphs are not drawn", page, page_size);
+		return false;
 	}
+	// generate keeps a texture the tag already has, which need not be a page.
+	const driver::texture_header& made = m_textures.info(id);
+	const auto side_px = static_cast<std::uint32_t>(side);
+	const bool is_page = made.type == driver::TEXTURE_TYPE::TEXTURE_2D && made.data.format == driver::texture_header::TYPE::R8
+		&& made.data.extent.width == side_px && made.data.extent.height == side_px && made.data.mip_levels <= 1;
+	if (!ENGINE_VERIFY(is_page, "glyph atlas page {}: '{}' is already a texture of {}x{} that is not an R8 page of {} px; "
+		"the page has no texture", page, tag.view(), made.data.extent.width, made.data.extent.height, page_size)) {
+		return false;
+	}
+	m_pages[page] = id;
+	return true;
 }
 
 void rnd::glyph_atlas_gpu_pages::upload(std::uint32_t page, const atlas_region& region,
