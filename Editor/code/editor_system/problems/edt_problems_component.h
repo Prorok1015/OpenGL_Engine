@@ -2,6 +2,7 @@
 #include "edt_anim_problems.h"
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
+#include "edt_font_problems.h"
 #include "edt_play_preflight.h"
 #include "edt_shader_problems.h"
 #include "edt_world_problems.h"
@@ -85,6 +86,13 @@ namespace edt
 		// The rows of every level world's scn::ui_layout_problems are rows of the source "world" (#1635; the frame hook, only
 		// when one of their generations, or the set's worlds, changed).
 		void follow_ui_layout();
+		// The font files of the project that did not load, and the fallback chains that are cut, are rows of the source "fonts.files" (#1652;
+		// the frame hook, only when the asset database's revision moved or a font was still loading). Nothing without FreeType (no font
+		// adapter) or without a project.
+		void follow_fonts();
+		// Drops the rows of "fonts.files" and the handles that keep the fonts loaded (before the font adapter goes). With the context gone
+		// (`context_alive` false) only the handles: its problem list is not there to touch.
+		void forget_fonts(bool context_alive);
 		// The rows a Check made (#1386), next to the renderer's of the source "shader" until those change.
 		void show_shader_check(std::vector<rnd::shader_problem> rows) { m_shader.set_check(std::move(rows)); }
 		// What a row of Problems (double click, Enter, "Go to") leads to: its node selected in its world, or its file opened when an
@@ -103,6 +111,8 @@ namespace edt
 		shader_problem_publisher m_shader;
 		// The source "anim" (#1472 PR 3a).
 		anim_problem_publisher m_anim;
+		// The source "fonts.files" (#1652).
+		font_problem_publisher m_fonts;
 		const void* m_embedded_set = nullptr;
 		std::uint64_t m_embedded_generation = 0;
 		const void* m_ui_layout_set = nullptr;
