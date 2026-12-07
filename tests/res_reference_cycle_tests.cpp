@@ -209,6 +209,52 @@ BOOST_AUTO_TEST_CASE(ACycleThroughAnotherSpellingOfTheFile_IsTheSameCycle)
 	rs->set_asset_index(nullptr);
 }
 
+// #1696: the asset index rebinds a file to its ID between the two loads of a cycle. The cache moves the file's
+// block to the ID's node; the graph moves with it, both the entry of the file that loaded (it rebinds the owner) and
+// the reference to the one that has not (it rebinds the target), so the second load still sees the cycle.
+BOOST_AUTO_TEST_CASE(AFileRebound_BetweenTheTwoLoadsOfACycle_IsStillTheSameCycle)
+{
+	const auto index = std::make_shared<spelling_index>();
+	rs->set_asset_index(index);
+	for (const bool rebind_owner : { true, false }) {
+		const std::string prefix = rebind_owner ? "ro_" : "rt_";
+		const auto a = put(prefix + "a.link", "field memory://t/" + prefix + "b.link");
+		const auto b = put(prefix + "b.link", "field memory://t/" + prefix + "a.link");
+		const res::asset_id id{ 0x6f1c0b5200004000ull, rebind_owner ? 0x8000000000001696ull : 0x8000000000001697ull };
+
+		std::weak_ptr<linked_resource> watched_a;
+		std::weak_ptr<linked_resource> watched_b;
+		const std::size_t before = rs->reference_edge_count();
+		{
+			// Only as far as the first file: it has loaded and asked for the second, which has not started.
+			auto first = rs->require<linked_resource>(a);
+			for (int step = 0; step < 64 && !first.is_ready(); ++step) {
+				if (!tasks.run_one(ds::lane::compute) && !tasks.run_one(ds::lane::io)) {
+					tasks.drain_main();
+				}
+			}
+			BOOST_REQUIRE(first.is_ready());
+			// Only the first file's reference: the second has not loaded, so the rebind lands between the two.
+			BOOST_REQUIRE(rs->reference_edge_count() == before + 1);
+
+			index->put(rebind_owner ? a : b, id);
+			rs->apply_asset_batch(rs->delivering_batch(), {});
+			pump();
+
+			auto second = rs->require<linked_resource>(b);
+			BOOST_REQUIRE(second.is_ready());
+			watched_a = first.get();
+			watched_b = second.get();
+			BOOST_TEST(refusals(first) == 0u);
+			BOOST_TEST(refusals(second) == 1u);
+		}
+		pump();
+		BOOST_TEST(watched_a.expired());
+		BOOST_TEST(watched_b.expired());
+	}
+	rs->set_asset_index(nullptr);
+}
+
 // A '__parent' link on a cycle: the file that has it fails, whichever loads first, with the same row; the other one
 // loads and nothing stays alive.
 BOOST_AUTO_TEST_CASE(ACycleThroughAParentLink_FailsTheFileWithTheLink_WhicheverLoadsFirst)
