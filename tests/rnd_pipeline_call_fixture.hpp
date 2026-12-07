@@ -1,7 +1,8 @@
 #pragma once
 // Null-backend driver call sequence recorder for EPIC-85 (#1620): captures the frame-by-frame render pass sequence,
-// target attachments, load/clear ops, render_area, fixed-function pipeline states, bound shader programs and draw calls,
-// while ignoring the relative order of set-calls (uniform buffer updates, light uploads, bind group bindings).
+// pass names, target attachments, load/clear ops, render_area, fixed-function pipeline states, bound shader programs, draw
+// calls and the set of textures bound during each pass, while ignoring the relative order of set-calls (uniform buffer updates,
+// light uploads, bind group bindings).
 
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
@@ -9,6 +10,7 @@
 #include "rnd_null_objects.h"
 #include <snk/driver_null/rnd_null_swapchain.h>
 #include <snk/driver_validation/rnd_validation_driver.h>
+#include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/driver/rnd_swapchain_interface.h>
 #include <snk/driver/rnd_texture_backend.h>
@@ -110,12 +112,15 @@ namespace test_util
 
 	struct recorded_pass
 	{
+		std::string name;
 		bool backbuffer = false;
 		glm::ivec4 render_area{ 0 };
 		std::vector<recorded_color_attachment> colors;
 		std::optional<recorded_depth_attachment> depth;
 		std::vector<recorded_pipeline_state> bound_pipelines;
 		std::vector<recorded_draw> draws;
+		// Textures of the bind groups set during the pass, sorted and unique: the order of set-calls is not recorded.
+		std::vector<std::string> bound_textures;
 		bool ended = false;
 
 		bool operator==(const recorded_pass&) const = default;
@@ -248,6 +253,7 @@ namespace test_util
 					m_frames.emplace_back();
 				}
 				recorded_pass pass;
+				pass.name = desc.debug_name ? desc.debug_name : "";
 				pass.backbuffer = desc.backbuffer;
 				pass.render_area = desc.render_area;
 				if (desc.backbuffer) {
@@ -367,6 +373,7 @@ namespace test_util
 		void set_bind_group(std::uint32_t set, rnd::driver::bind_group_handle group,
 			std::span<const std::uint32_t> dynamic_offsets = {}) override
 		{
+			record_bound_textures(group);
 			m_inner->set_bind_group(set, group, dynamic_offsets);
 		}
 
@@ -416,6 +423,41 @@ namespace test_util
 		bool is_alive(rnd::driver::texture_handle texture) const override { return m_inner->is_alive(texture); }
 
 	private:
+		void record_bound_textures(rnd::driver::bind_group_handle group)
+		{
+			if (!m_recording || m_frames.empty() || m_frames.back().passes.empty() || m_frames.back().passes.back().ended) {
+				return;
+			}
+			const rnd::driver::bind_group_desc* desc = m_inner->group_info(group);
+			if (!desc) {
+				return;
+			}
+			std::vector<std::string>& bound = m_frames.back().passes.back().bound_textures;
+			for (const rnd::driver::binding_res& entry : desc->entries) {
+				if (entry.type != rnd::driver::binding_type::texture || !entry.texture) {
+					continue;
+				}
+				std::string key;
+				if (m_resolve_tag) {
+					if (const res::tag tag = m_resolve_tag(entry.texture); tag.is_valid()) {
+						key = std::string{ tag.view() };
+					}
+				}
+				// Not a texture-manager texture: its format and size, since a handle number would not survive a change of creation order.
+				if (key.empty() && m_inner->is_alive(entry.texture)) {
+					const auto& hdr = m_inner->info(entry.texture);
+					key = std::format("<format={} size={}x{}>", static_cast<long long>(hdr.data.format), hdr.data.extent.width, hdr.data.extent.height);
+				}
+				if (key.empty()) {
+					key = "<dead>";
+				}
+				const auto pos = std::ranges::lower_bound(bound, key);
+				if (pos == bound.end() || *pos != key) {
+					bound.insert(pos, std::move(key));
+				}
+			}
+		}
+
 		void record_draw(const rnd::driver::vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index)
 		{
 			if (!m_recording || m_frames.empty() || m_frames.back().passes.empty()) {
@@ -617,7 +659,8 @@ namespace test_util
 		}
 	};
 
-	// The golden of a recorded frame (#1620): one stable line per pass, pipeline and draw; enums as their numbers, floats
+	// The golden of a recorded frame (#1620): one stable line per pass, its bound textures, pipeline and draw (not the pass's
+	// debug name: the golden compares the frame, not its labels); enums as their numbers, floats
 	// in their shortest round-trip form. The new pipeline path must record the same text (EPIC-85 section 7).
 	inline std::string to_text(const recorded_frame& frame)
 	{
@@ -643,6 +686,9 @@ namespace test_util
 			const recorded_pass& pass = frame.passes[index];
 			out += std::format("pass {} backbuffer={} area={},{},{},{} ended={}\n", index, pass.backbuffer, pass.render_area.x,
 				pass.render_area.y, pass.render_area.z, pass.render_area.w, pass.ended);
+			out += "  textures [";
+			for (const std::string& texture : pass.bound_textures) out += "'" + texture + "';";
+			out += "]\n";
 			for (const recorded_color_attachment& color : pass.colors) {
 				out += std::format("  color '{}' format={} size={}x{} load={} clear={},{},{},{}\n", color.target.view(), n(color.format),
 					color.size.x, color.size.y, n(color.load), color.clear_color.x, color.clear_color.y, color.clear_color.z, color.clear_color.w);

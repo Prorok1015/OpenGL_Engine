@@ -116,9 +116,11 @@ bool rnd::pipeline_passes_from_json(std::vector<pipeline_pass_link>& passes, con
 		const json::value& item = in.as_array()[i];
 		const std::string elem_ptr = std::format("{}/{}", base, i);
 		if (!item.is_object()) {
-			if (problems) {
-				problems->push_back(make_problem({}, "pipeline/invalid_pass", elem_ptr, "pass link must be a JSON object"));
+			if (!problems) {
+				return false;
 			}
+			problems->push_back(make_problem({}, "pipeline/invalid_link", elem_ptr, "pass link must be a JSON object"));
+			// Keeps the later links at their own /passes/N.
 			parsed.emplace_back();
 			continue;
 		}
@@ -271,7 +273,7 @@ std::vector<rnd::pipeline_problem> rnd::pipeline_problems_of(const res::res_hand
 	const std::vector<res::diagnostic> items = collector.items();
 
 	const bool has_cycle = std::ranges::any_of(items, [](const res::diagnostic& d) {
-		return d.kind == res::diagnostic_kind::cycle || d.reason.find("cycle") != std::string::npos;
+		return d.kind == res::diagnostic_kind::cycle || d.kind == "pipeline/cycle";
 	});
 
 	std::vector<pipeline_problem> out;

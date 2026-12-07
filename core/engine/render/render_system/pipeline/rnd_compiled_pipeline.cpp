@@ -1,5 +1,6 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/desc/desc_system.h>
+#include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_render_pass.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/resource/res_diagnostics.h>
@@ -46,6 +47,46 @@ namespace
 	{
 		const auto it = written.find(name);
 		return it == written.end() ? 0u : it->second;
+	}
+
+	// The driver's limits and value ranges a pass must keep whether or not it is enabled: a desc is untrusted data.
+	void check_pass_limits(const rnd::pass_desc& pass, const std::string& pass_ptr, const std::string& name, const res::tag& scope,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		const std::size_t colors = pass.targets && pass.targets->color ? pass.targets->color->size() : 0u;
+		const std::size_t max_blends = std::min(colors, rnd::driver::render_pass_desc::max_colors);
+		if (pass.state && pass.state->blend && pass.state->blend->size() > max_blends) {
+			problems.push_back(make_problem(scope, "pipeline/blend_count", pass_ptr + "/state/blend",
+				std::format("pass '{}' has {} blend states for {} color targets (the driver has at most {})", name,
+					pass.state->blend->size(), colors, rnd::driver::render_pass_desc::max_colors)));
+		}
+
+		if (pass.inputs) {
+			// Pass inputs are bound in the pass set, which has only this many texture slots.
+			constexpr std::uint32_t max_slots = rnd::driver::per_type_binding_table.slots(rnd::driver::pass_set,
+				rnd::driver::binding_type::texture);
+			std::map<std::uint32_t, std::size_t> slots;
+			for (std::size_t m = 0; m < pass.inputs->size(); ++m) {
+				const rnd::pass_input_desc& input = (*pass.inputs)[m];
+				const std::uint32_t slot = input.slot.value_or(static_cast<std::uint32_t>(m));
+				const std::string sptr = std::format("{}/inputs/{}{}", pass_ptr, m, input.slot ? "/slot" : "");
+				if (slot >= max_slots) {
+					problems.push_back(make_problem(scope, "pipeline/input_slot_range", sptr,
+						std::format("pass '{}' samples '{}' at slot {} (the pass set has {} texture slots)", name, input.name, slot, max_slots)));
+				} else if (const auto [it, inserted] = slots.emplace(slot, m); !inserted) {
+					problems.push_back(make_problem(scope, "pipeline/duplicate_input_slot", sptr,
+						std::format("pass '{}' samples inputs {} and {} at the same slot {}", name, it->second, m, slot)));
+				}
+			}
+		}
+
+		if (pass.targets && pass.targets->depth && pass.targets->depth->clear_value) {
+			const float clear = *pass.targets->depth->clear_value;
+			if (!(clear >= 0.f && clear <= 1.f)) {
+				problems.push_back(make_problem(scope, "pipeline/depth_clear_range", pass_ptr + "/targets/depth/clear_value",
+					std::format("pass '{}' clears depth to {}, outside [0, 1]", name, clear)));
+			}
+		}
 	}
 
 	// `resolved[i]` is false for a link whose parent did not resolve: its problem is already reported.
@@ -110,6 +151,7 @@ namespace
 				problems.push_back(make_problem(scope, "pipeline/unsupported_layers", pass_ptr + "/filter/layers",
 					std::format("pass '{}': 'layers' is \"all\" until layer masks come (EPIC-85 step 4), not \"{}\"", name, *pass.filter->layers)));
 			}
+			check_pass_limits(pass, pass_ptr, name, scope, problems);
 			if (!cpass.enabled) {
 				continue;
 			}
@@ -140,6 +182,20 @@ namespace
 				} else if ((combos & ~written) != 0u) {
 					problems.push_back(make_problem(scope, "pipeline/reader_condition", ptr,
 						std::format("pass '{}' {} '{}' under broader 'when.view' conditions than its writers", name, what, target)));
+				}
+			};
+
+			std::map<rnd::pipeline_camera_target_slot, std::string> camera_slots;
+			const auto check_camera_slot = [&](const std::string& target, const std::string& ptr) {
+				const auto t_it = pipeline.targets.find(target);
+				if (t_it == pipeline.targets.end() || !t_it->second.camera) {
+					return;
+				}
+				const auto [slot_it, inserted] = camera_slots.emplace(*t_it->second.camera, target);
+				if (!inserted) {
+					problems.push_back(make_problem(scope, "pipeline/duplicate_camera_slot", ptr,
+						std::format("pass '{}' attaches '{}' and '{}', both bound to camera '{}'", name, slot_it->second, target,
+							boost::describe::enum_to_string(*t_it->second.camera, "?"))));
 				}
 			};
 
@@ -208,6 +264,7 @@ namespace
 					if (ct.load == rnd::pass_load_op::load) {
 						check_written(ct.name, cptr, "loads color target");
 					}
+					check_camera_slot(ct.name, cptr);
 					color_writes.push_back(ct.name);
 				}
 			}
@@ -247,6 +304,7 @@ namespace
 						if (dload == rnd::pass_load_op::load) {
 							check_written(dname, dptr, "loads depth target");
 						}
+						check_camera_slot(dname, dptr);
 						if (writes_depth) {
 							depth_write = dname;
 						}
@@ -254,9 +312,11 @@ namespace
 				}
 			}
 
-			if (prim == "fullscreen" && (!pass.targets || ((!pass.targets->color || pass.targets->color->empty()) && !pass.targets->depth))) {
+			const bool attaches_nothing = !pass.targets
+				|| ((!pass.targets->color || pass.targets->color->empty()) && !pass.targets->depth);
+			if ((prim == "fullscreen" || prim == "draw") && attaches_nothing) {
 				problems.push_back(make_problem(scope, "pipeline/missing_target", pass_ptr + "/targets",
-					std::format("fullscreen pass '{}' attaches no output targets", name)));
+					std::format("{} pass '{}' attaches no output targets", prim, name)));
 			}
 
 			for (const std::string& cw : color_writes) {

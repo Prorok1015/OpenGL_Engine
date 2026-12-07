@@ -1,14 +1,23 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
 #include <snk/desc/desc_system.h>
+#include <snk/driver/rnd_bind_group.h>
+#include <snk/driver/rnd_pipeline.h>
 #include <snk/driver/rnd_render_pass.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
+#include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/res_system.h>
+#include <boost/json/parse.hpp>
+#include <boost/json/serialize.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -50,6 +59,19 @@ struct pipeline_fixture : test_util::null_engine_fixture
 		return rnd::compile_pipeline(resources(), descs(), load(tag));
 	}
 
+	// What the adapter of `tag`'s type saves for the loaded engine file.
+	template<class T>
+	boost::json::value saved_json(const res::tag& tag)
+	{
+		auto handle = resources().require_sync<T>(tag);
+		test_util::pump(tasks);
+		BOOST_REQUIRE_MESSAGE(handle.is_ready() && !handle.has_error(), handle.error_text());
+		const auto adapter = resources().find_adapter_in_chain<T>(tag);
+		BOOST_REQUIRE(adapter);
+		const std::vector<std::byte> bytes = adapter->serialize(tag, handle.get());
+		return boost::json::parse(std::string_view{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
+	}
+
 	// A pipeline of `passes` (the JSON array's items) and `targets` (the JSON object's members).
 	res::tag pipeline(std::string_view name, std::string_view passes, std::string_view targets = {})
 	{
@@ -79,6 +101,16 @@ struct pipeline_fixture : test_util::null_engine_fixture
 };
 
 constexpr std::string_view k_accum = R"("accum":{"format":"RGBA16F","size":"view"})";
+constexpr std::string_view k_accum_reveal = R"("accum":{"format":"RGBA16F","size":"view"},"reveal":{"format":"R8","size":"view"})";
+constexpr std::string_view k_write_accum_reveal =
+	R"({"name":"w","primitive":"draw","targets":{"color":[{"name":"accum","load":"clear"},{"name":"reveal","load":"clear"}]}})";
+
+boost::json::value read_json_file(const std::filesystem::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	return boost::json::parse(text);
+}
 
 }
 
@@ -161,7 +193,8 @@ BOOST_AUTO_TEST_CASE(APassFileThatIsItsOwnParent_IsACycleAtTheLink)
 BOOST_AUTO_TEST_CASE(APipelineWithoutParents_ReportsEachProblemOnce)
 {
 	const auto problems = problems_of(pipeline("twice.pipeline.desc",
-		R"({"name":"a","primitive":"draw","targets":{"color":[{"name":"ghost"}]}},{"name":"a","primitive":"draw"})"));
+		R"({"name":"a","primitive":"draw","targets":{"color":[{"name":"ghost"}]}},
+		   {"name":"a","primitive":"draw","targets":{"color":[{"name":"view.color"}]}})"));
 	BOOST_TEST(count_at(problems, "/passes/0/targets/color/0/name") == 1u);
 	BOOST_TEST(count_at(problems, "/passes/1/name") == 1u);
 	BOOST_TEST(problems.size() == 2u);
@@ -284,6 +317,111 @@ BOOST_AUTO_TEST_CASE(Shorthands_AreNormalized)
 	BOOST_TEST(reader->pass.state->blend->empty());
 }
 
+// Blend states past the color targets (or past the driver's attachments) would configure draw buffers the pass has not.
+BOOST_AUTO_TEST_CASE(APass_MayNotBlendMoreTargetsThanItAttaches)
+{
+	expect(pipeline("blend.pipeline.desc", R"({"name":"b","primitive":"draw",
+		"state":{"blend":[{"src":"one","dst":"one"},{"src":"one","dst":"one"}]},"targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/state/blend", "pipeline/blend_count");
+
+	std::string targets;
+	std::string colors;
+	std::string blends;
+	for (std::size_t i = 0; i <= rnd::driver::render_pass_desc::max_colors; ++i) {
+		targets += std::format(R"({}"t{}":{{"format":"RGBA8","size":"view"}})", i == 0 ? "" : ",", i);
+		colors += std::format(R"({}{{"name":"t{}","load":"clear"}})", i == 0 ? "" : ",", i);
+		blends += std::format(R"({}{{"src":"one","dst":"one"}})", i == 0 ? "" : ",");
+	}
+	expect(pipeline("many_blends.pipeline.desc", std::format(R"({{"name":"m","primitive":"draw","state":{{"blend":[{}]}},
+		"targets":{{"color":[{}]}}}})", blends, colors), targets),
+		"/passes/0/state/blend", "pipeline/blend_count");
+}
+
+// The camera holds one texture per slot: two targets of a pass bound to it would both be that one texture.
+BOOST_AUTO_TEST_CASE(APass_MayNotAttachTwoTargetsOfOneCameraSlot)
+{
+	expect(pipeline("slot.pipeline.desc",
+		R"({"name":"s","primitive":"draw","targets":{"color":[{"name":"a","load":"clear"},{"name":"b","load":"clear"}]}})",
+		R"("a":{"format":"RGBA16F","size":"view","camera":"tp_accum_target"},"b":{"format":"RGBA8","size":"view","camera":"tp_accum_target"})"),
+		"/passes/0/targets/color/1/name", "pipeline/duplicate_camera_slot");
+}
+
+BOOST_AUTO_TEST_CASE(ADrawPass_NeedsATarget)
+{
+	expect(pipeline("no_target.pipeline.desc", R"({"name":"n","primitive":"draw","filter":{"queue":"opaque"}})"),
+		"/passes/0/targets", "pipeline/missing_target");
+}
+
+// Inputs are bound in the pass set: a slot past its texture slots or taken twice would bind nothing or the wrong target.
+BOOST_AUTO_TEST_CASE(AnInputSlot_IsInTheDriversRange_AndUsedOnce)
+{
+	const std::uint32_t slots = rnd::driver::per_type_binding_table.slots(rnd::driver::pass_set, rnd::driver::binding_type::texture);
+	expect(pipeline("slot_range.pipeline.desc", std::format(R"({},
+		{{"name":"r","primitive":"draw","inputs":[{{"name":"accum","slot":{}}}],"targets":{{"color":[{{"name":"view.color"}}]}}}})",
+		k_write_accum_reveal, slots), k_accum_reveal),
+		"/passes/1/inputs/0/slot", "pipeline/input_slot_range");
+
+	expect(pipeline("slot_twice.pipeline.desc", std::format(R"({},
+		{{"name":"r","primitive":"draw","inputs":[{{"name":"accum","slot":1}},{{"name":"reveal","slot":1}}],"targets":{{"color":[{{"name":"view.color"}}]}}}})",
+		k_write_accum_reveal), k_accum_reveal),
+		"/passes/1/inputs/1/slot", "pipeline/duplicate_input_slot");
+
+	// An input without a slot takes its index.
+	expect(pipeline("slot_implicit.pipeline.desc", std::format(R"({},
+		{{"name":"r","primitive":"draw","inputs":[{{"name":"accum"}},{{"name":"reveal","slot":0}}],"targets":{{"color":[{{"name":"view.color"}}]}}}})",
+		k_write_accum_reveal), k_accum_reveal),
+		"/passes/1/inputs/1/slot", "pipeline/duplicate_input_slot");
+}
+
+BOOST_AUTO_TEST_CASE(ADepthClearValue_IsInZeroToOne)
+{
+	constexpr std::string_view depth = R"("z":{"format":"D32","size":"view"})";
+	expect(pipeline("clear_high.pipeline.desc",
+		R"({"name":"d","primitive":"draw","targets":{"depth":{"name":"z","load":"clear","clear_value":1.5}}})", depth),
+		"/passes/0/targets/depth/clear_value", "pipeline/depth_clear_range");
+	expect(pipeline("clear_low.pipeline.desc",
+		R"({"name":"d","primitive":"draw","targets":{"depth":{"name":"z","load":"clear","clear_value":-0.5}}})", depth),
+		"/passes/0/targets/depth/clear_value", "pipeline/depth_clear_range");
+	BOOST_TEST(compile(pipeline("clear_one.pipeline.desc",
+		R"({"name":"d","primitive":"draw","targets":{"depth":{"name":"z","load":"clear","clear_value":1.0}}})", depth)).ok());
+}
+
+// A pass link that is no object is reported at its index, and read without a problem sink it fails instead of becoming
+// an empty link.
+BOOST_AUTO_TEST_CASE(ALinkThatIsNoObject_IsAProblem)
+{
+	expect(pipeline("scalar.pipeline.desc", R"(42,{"name":"a","primitive":"draw","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0", "pipeline/invalid_link");
+
+	std::vector<rnd::pipeline_pass_link> links;
+	BOOST_TEST(!rnd::pipeline_passes_from_json(links, boost::json::parse(R"([{"name":"a"},42])"), {}, nullptr));
+	BOOST_TEST(links.empty());
+}
+
+// The shipped passes and pipelines are fixed points of their adapters' save (run tools/desc_resave on core/res otherwise).
+// Compared as JSON: the pipeline's targets are a sorted map, so their order in the file is not kept.
+BOOST_AUTO_TEST_CASE(EveryShippedPassAndPipeline_SavesToItsOwnJson)
+{
+	std::size_t count = 0;
+	for (const std::string_view folder : { std::string_view{ "passes" }, std::string_view{ "pipelines" } }) {
+		for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path{ SNK_CORE_RES_DIR } / folder)) {
+			const std::string file = entry.path().filename().generic_string();
+			const bool is_pass = file.ends_with(".pass.desc");
+			if (!is_pass && !file.ends_with(".pipeline.desc")) {
+				continue;
+			}
+			++count;
+			const res::tag tag = resources().engine_file(std::format("{}/{}", folder, file));
+			BOOST_TEST_CONTEXT(tag.string()) {
+				const boost::json::value saved = is_pass ? saved_json<rnd::pass_desc>(tag) : saved_json<rnd::pipeline_desc>(tag);
+				const boost::json::value expected = read_json_file(entry.path());
+				BOOST_TEST((saved == expected), boost::json::serialize(saved));
+			}
+		}
+	}
+	BOOST_TEST(count > 1u);
+}
+
 BOOST_AUTO_TEST_CASE(FindParentCycle_ReturnsTheChainOrNothing)
 {
 	const res::tag a{ "memory://t/a" };
@@ -296,7 +434,7 @@ BOOST_AUTO_TEST_CASE(FindParentCycle_ReturnsTheChainOrNothing)
 }
 
 // The engine's default pipeline is today's frame as data (EPIC-85 section 4): it loads without a problem, in the order the
-// seven passes run, opaque, sky and debug split by target_is_texture.
+// seven passes run, opaque, sky and debug split by target_is_texture, each with the state and targets of the old pass class.
 BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 {
 	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/default.pipeline.desc"));
@@ -327,6 +465,83 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 	BOOST_TEST((pipeline.find_pass("transparent")->pass.when_empty == rnd::pass_when_empty::skip));
 	BOOST_TEST(pipeline.find_pass("compose")->pass.primitive.value_or("") == "fullscreen");
 	BOOST_TEST(pipeline.find_pass("debug_screen")->pass.primitive.value_or("") == "debug_lines");
+
+	using depth_func = rnd::driver::depth_state::func;
+	using factor = rnd::driver::blend_state::factor;
+	using load_op = rnd::pass_load_op;
+	using polygon = rnd::pass_polygon_mode;
+	constexpr auto add = rnd::driver::blend_state::equation::ADD;
+	struct target
+	{
+		std::string_view name;
+		load_op op;
+		std::optional<glm::vec4> clear{};
+	};
+	struct frame_pass
+	{
+		std::string_view name;
+		rnd::driver::depth_state depth;
+		std::vector<rnd::driver::blend_state> blend;
+		// The old passes set the scene polygon (camera) or kept the driver's FILL.
+		polygon fill_mode;
+		std::vector<target> colors;
+		std::optional<target> depth_target;
+	};
+	const frame_pass frame[] = {
+		// rnd_z_prepass.cpp:40-48: the depth target with the camera's clear, LESS with write, scene polygon.
+		{ "prepass", { true, true, depth_func::LESS }, {}, polygon::camera, {}, target{ "depth", load_op::camera } },
+		// rnd_opaque_pass.cpp:56-59, 66-71: the backbuffer's colour and depth with the camera's clear, LEQUAL, writes depth.
+		{ "opaque_screen", { true, true, depth_func::LEQUAL }, {}, polygon::camera, { { "view.color", load_op::camera } },
+			target{ "view.depth", load_op::camera } },
+		// rnd_opaque_pass.cpp:49-53, 66-71: the texture with the camera's clear over the prepass depth, no depth write.
+		{ "opaque_texture", { true, false, depth_func::LEQUAL }, {}, polygon::camera, { { "view.color", load_op::camera } },
+			target{ "depth", load_op::load } },
+		// rnd_skybox_pass.cpp:84-99: loads what opaque drew, LEQUAL without write.
+		{ "sky_screen", { true, false, depth_func::LEQUAL }, {}, polygon::fill, { { "view.color", load_op::load } },
+			target{ "view.depth", load_op::load } },
+		{ "sky_texture", { true, false, depth_func::LEQUAL }, {}, polygon::fill, { { "view.color", load_op::load } },
+			target{ "depth", load_op::load } },
+		// rnd_transparent_pass.cpp:49-75: accum cleared to 0 and reveal to 1, additive and 1-src blends, prepass depth loaded.
+		{ "transparent", { true, false, depth_func::LEQUAL },
+			{ { true, factor::ONE, factor::ONE, add }, { true, factor::ZERO, factor::ONE_MINUS_SRC_COLOR, add } }, polygon::camera,
+			{ { "accum", load_op::clear, glm::vec4(0.f) }, { "reveal", load_op::clear, glm::vec4(1.f) } }, target{ "depth", load_op::load } },
+		// rnd_debug_pass.cpp:83-97: lines over what is drawn, no depth test.
+		{ "debug_screen", { false, false, depth_func::LESS }, {}, polygon::fill, { { "view.color", load_op::load } },
+			target{ "view.depth", load_op::load } },
+		{ "debug_texture", { false, false, depth_func::LESS }, {}, polygon::fill, { { "view.color", load_op::load } },
+			target{ "depth", load_op::load } },
+		// rnd_composition_pass.cpp:65-82: alpha blend over the view's colour, depth ALWAYS without write, no depth target.
+		{ "compose", { true, false, depth_func::ALWAYS }, { { true, factor::SRC_ALPHA, factor::ONE_MINUS_SRC_ALPHA, add } },
+			polygon::fill, { { "view.color", load_op::load } }, std::nullopt },
+	};
+	for (const frame_pass& want : frame) {
+		BOOST_TEST_CONTEXT(want.name) {
+			const rnd::compiled_pipeline_pass* found = pipeline.find_pass(want.name);
+			BOOST_REQUIRE(found);
+			const rnd::pass_state_desc state = found->pass.state.value_or(rnd::pass_state_desc{});
+			BOOST_TEST((state.depth.value_or(rnd::pass_depth_desc{}).to_driver() == want.depth));
+			std::vector<rnd::driver::blend_state> blend;
+			for (const rnd::pass_blend_desc& b : state.blend.value_or(std::vector<rnd::pass_blend_desc>{})) {
+				blend.push_back(b.to_driver());
+			}
+			BOOST_TEST((blend == want.blend));
+			BOOST_TEST((state.polygon.value_or(polygon::fill) == want.fill_mode));
+
+			const rnd::pass_targets_desc targets = found->pass.targets.value_or(rnd::pass_targets_desc{});
+			const std::vector<rnd::pass_color_target_desc> colors = targets.color.value_or(std::vector<rnd::pass_color_target_desc>{});
+			BOOST_REQUIRE_EQUAL(colors.size(), want.colors.size());
+			for (std::size_t i = 0; i < colors.size(); ++i) {
+				BOOST_TEST(colors[i].name == want.colors[i].name);
+				BOOST_TEST((colors[i].load == want.colors[i].op));
+				BOOST_TEST((colors[i].clear_value == want.colors[i].clear));
+			}
+			BOOST_REQUIRE_EQUAL(targets.depth.has_value(), want.depth_target.has_value());
+			if (targets.depth) {
+				BOOST_TEST(targets.depth->name.value_or("") == want.depth_target->name);
+				BOOST_TEST((targets.depth->load.value_or(load_op::load) == want.depth_target->op));
+			}
+		}
+	}
 }
 
 // A structure nesting another (pass_state_desc holds pass_depth_desc) only got a dynamic factory once the nested one had

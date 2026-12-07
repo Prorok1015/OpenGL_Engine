@@ -206,6 +206,17 @@ namespace {
 		desc::compute_layout(schema, &desc_sys.schemas());
 		desc_sys.register_schema(std::move(schema));
 	}
+
+	template <class... T>
+	void remove_structure_enums(desc::desc_system& desc_sys)
+	{
+		const auto remove_of = [&]<class S>() {
+			for (const desc::enum_schema& enumeration : desc::schema_generator<S>::enums()) {
+				desc_sys.schemas().remove_enum(enumeration.name);
+			}
+		};
+		(remove_of.template operator()<T>(), ...);
+	}
 }
 
 void engine::render::register_render_descs(desc::desc_system& desc_sys)
@@ -264,6 +275,10 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	desc_sys.unregister_desc("pass_input_desc");
 	desc_sys.unregister_desc("pass_shader_desc");
 	desc_sys.unregister_desc("pass_filter_desc");
+	remove_structure_enums<rnd::pass_filter_desc, rnd::pass_shader_desc, rnd::pass_input_desc, rnd::pass_blend_desc,
+		rnd::pass_depth_desc, rnd::pass_state_desc, rnd::pass_color_target_desc, rnd::pass_depth_target_desc,
+		rnd::pass_targets_desc, rnd::pipeline_sampler_desc, rnd::pipeline_target_desc, rnd::pass_view_condition_desc,
+		rnd::pass_when_desc>(desc_sys);
 
 	desc_sys.unregister_desc("shader_desc");
 	desc_sys.unregister_desc("shader_pass_entry");

@@ -22,13 +22,24 @@ namespace
 	constexpr std::size_t k_box_vertices = 24;
 	constexpr std::size_t k_box_indices = 36;
 
-	// Populates `world` with opaque, transparent, MIX, skybox and skeleton debug lines.
-	void populate_full_scene(pipeline_call_fixture& fx, scn::world_context& world, bool include_transparent_and_mix = true)
+	struct scene_parts
+	{
+		bool transparent_and_mix = true;
+		bool sky = true;
+		bool debug_lines = true;
+	};
+
+	constexpr scene_parts k_no_transparent{ false, true, true };
+	constexpr scene_parts k_no_sky{ true, false, true };
+	constexpr scene_parts k_no_debug_lines{ true, true, false };
+
+	// Populates `world` with opaque and, per `parts`, transparent + MIX, skybox and skeleton debug lines.
+	void populate_full_scene(pipeline_call_fixture& fx, scn::world_context& world, const scene_parts& parts = {})
 	{
 		auto opaque_mat = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
 		fx.add_mesh(world, "opaque_box", k_box_geom, k_box_vertices, k_box_indices, opaque_mat, { 0.f, 0.f, -6.f }, 0, 0);
 
-		if (include_transparent_and_mix) {
+		if (parts.transparent_and_mix) {
 			auto trans_mat = fx.make_material("trans", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc");
 			auto mix_mat = fx.make_material("mix", scn::pass_queue::MIX, "shaders/mix_opaque_trans_scene.shader.desc");
 			// Sub-range offsets on mix_box verify base_vertex / base_index forwarding too.
@@ -36,8 +47,27 @@ namespace
 			fx.add_mesh(world, "mix_box", k_box_geom, k_box_vertices, 12, mix_mat, { -1.f, 0.f, -4.f }, 0, 12);
 		}
 
-		fx.add_skybox(world);
-		fx.add_skeleton_debug_line(world, { 0.f, 0.f, -5.f }, { 0.f, 2.f, -5.f });
+		if (parts.sky) {
+			fx.add_skybox(world);
+		}
+		if (parts.debug_lines) {
+			fx.add_skeleton_debug_line(world, { 0.f, 0.f, -5.f }, { 0.f, 2.f, -5.f });
+		}
+	}
+
+	std::vector<std::string> pass_names(const recorded_frame& frame)
+	{
+		std::vector<std::string> names;
+		names.reserve(frame.passes.size());
+		for (const recorded_pass& pass : frame.passes) names.push_back(pass.name);
+		return names;
+	}
+
+	bool draws_lines(const recorded_frame& frame)
+	{
+		return std::ranges::any_of(frame.passes, [](const recorded_pass& pass) {
+			return std::ranges::any_of(pass.draws, [](const recorded_draw& d) { return d.pipeline.topology == drv::RENDER_MODE::LINE; });
+		});
 	}
 
 	bool has_define(const recorded_shader_program& prog, std::string_view def)
@@ -53,7 +83,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	pipeline_call_fixture fx;
 	auto& world = fx.add_world("main");
 	fx.add_camera(world, 0, k_vp);
-	populate_full_scene(fx, world, true);
+	populate_full_scene(fx, world);
 
 	const recorded_frame frame = fx.capture_frame();
 	// The whole frame, as the new pipeline path must record it too.
@@ -64,6 +94,8 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	for (const recorded_pass& pass : frame.passes) {
 		BOOST_TEST(pass.ended);
 	}
+	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "skybox", "transparent", "debug", "composition" };
+	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 
 	const res::tag default_depth(res::tag::memory, "__z_prepass_rt");
 	const res::tag default_accum(res::tag::memory, "__color_rt_transparent_rt");
@@ -168,6 +200,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	{
 		const recorded_pass& p = frame.passes[4];
 		BOOST_TEST(p.backbuffer);
+		BOOST_REQUIRE(!p.colors.empty());
 		BOOST_TEST((p.colors[0].load == drv::load_op::load));
 		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
 		BOOST_TEST((p.draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
@@ -182,6 +215,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	{
 		const recorded_pass& p = frame.passes[5];
 		BOOST_TEST(p.backbuffer);
+		BOOST_REQUIRE(!p.colors.empty());
 		BOOST_TEST((p.colors[0].load == drv::load_op::load));
 		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
 		BOOST_TEST(p.draws[0].index_count == 6u);
@@ -205,7 +239,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleTextureTargetCamera_UsesPrepassDepthWithout
 	const res::tag color_rt(res::tag::memory, "__offscreen_color_rt");
 	auto& cam = fx.add_camera(world, 0, k_vp, color_rt);
 	cam.wireframe = true; // also exercises scene_polygon(camera) = LINE vs FILL on sky/composition
-	populate_full_scene(fx, world, true);
+	populate_full_scene(fx, world);
 
 	const recorded_frame frame = fx.capture_frame();
 	// The whole frame, as the new pipeline path must record it too.
@@ -216,6 +250,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleTextureTargetCamera_UsesPrepassDepthWithout
 
 	// Pass 0: z_prepass -> wireframe polygon = LINE.
 	BOOST_TEST(!frame.passes[0].backbuffer);
+	BOOST_REQUIRE(!frame.passes[0].draws.empty());
 	BOOST_TEST((frame.passes[0].draws[0].pipeline.polygon == drv::polygon_mode::LINE));
 
 	// Pass 1: opaque_texture -> color_rt (RGBA8) cleared,render_area = {0,0,0,0} today, depth = __z_prepass_rt loaded with write_mask = false!
@@ -279,17 +314,22 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	pipeline_call_fixture fx;
 	auto& world = fx.add_world("opaque_only");
 	fx.add_camera(world, 0, k_vp);
-	populate_full_scene(fx, world, false);
+	populate_full_scene(fx, world, k_no_transparent);
 
 	const recorded_frame frame = fx.capture_frame();
 	// The whole frame, as the new pipeline path must record it too.
 	check_golden(frame, "empty_transparent");
 	// Only 4 passes run: z_prepass, opaque, skybox, debug. Both transparent and composition are skipped!
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 4u);
+	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "skybox", "debug" };
+	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	BOOST_TEST(frame.passes[0].colors.empty()); // z_prepass
 	BOOST_TEST(frame.passes[1].backbuffer);     // opaque
+	BOOST_REQUIRE(!frame.passes[1].colors.empty());
 	BOOST_TEST((frame.passes[1].colors[0].load == drv::load_op::clear));
+	BOOST_REQUIRE(!frame.passes[2].draws.empty());
 	BOOST_TEST(frame.passes[2].draws[0].pipeline.shader.fragment_title.ends_with("shaders/sky.frag"));
+	BOOST_REQUIRE(!frame.passes[3].draws.empty());
 	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
 }
 
@@ -307,8 +347,8 @@ BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFa
 	// Same camera.layer (priority 0): cam0 renders to screen (with transparent draws), cam1 renders to rt1 (without transparent draws!).
 	fx.add_camera(w0, 0, vp0);
 	fx.add_camera(w1, 0, vp1, rt1);
-	populate_full_scene(fx, w0, true);
-	populate_full_scene(fx, w1, false);
+	populate_full_scene(fx, w0);
+	populate_full_scene(fx, w1, k_no_transparent);
 
 	const recorded_frame frame = fx.capture_frame();
 	// The whole frame, as the new pipeline path must record it too.
@@ -326,6 +366,19 @@ BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFa
 	// 7,8: debug(cam0 -> backbuffer), debug(cam1 -> rt1 + shared_depth)
 	// 9,10: composition(cam0 -> backbuffer), composition(cam1 -> rt1, runs because cam0 created shared_accum/reveal!)
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 11u);
+	const std::vector<std::string> expected_names{ "z_prepass", "z_prepass", "opaque", "opaque", "skybox", "skybox", "transparent",
+		"debug", "debug", "composition", "composition" };
+	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
+	for (const recorded_pass& pass : frame.passes) {
+		BOOST_REQUIRE(!pass.draws.empty());
+	}
+	for (const std::size_t i : { 0u, 1u, 3u }) {
+		BOOST_REQUIRE(frame.passes[i].depth.has_value());
+	}
+	for (const std::size_t i : { 3u, 5u, 8u, 10u }) {
+		BOOST_REQUIRE(!frame.passes[i].colors.empty());
+	}
+	BOOST_REQUIRE_EQUAL(frame.passes[6].colors.size(), 2u);
 
 	// 0, 1: z_prepass on shared_depth for vp0 then vp1
 	BOOST_TEST((frame.passes[0].depth->target == shared_depth));
@@ -365,6 +418,97 @@ BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFa
 	BOOST_TEST(!frame.passes[10].backbuffer);
 	BOOST_TEST((frame.passes[10].colors[0].target == rt1));
 	BOOST_TEST((frame.passes[10].draws[0].viewport == vp1));
+}
+
+BOOST_AUTO_TEST_CASE(NoSkyboxMaterial_SkipsSkyPass)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("no_sky");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world, k_no_sky);
+
+	const recorded_frame frame = fx.capture_frame();
+	check_golden(frame, "no_sky");
+	// The skybox pass skips a camera without a skybox material: no render pass begins and no sky program draws.
+	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "transparent", "debug", "composition" };
+	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
+	for (const recorded_pass& pass : frame.passes) {
+		for (const recorded_draw& d : pass.draws) {
+			BOOST_TEST(!d.pipeline.shader.fragment_title.ends_with("shaders/sky.frag"));
+		}
+	}
+}
+
+// depth: the colour of a lower layer survives, only the depth is cleared; none: both are loaded.
+BOOST_AUTO_TEST_CASE(CameraClearDepthAndNone_LoadTheColourAndClearDepthOnlyForDepth)
+{
+	for (const scn::camera_clear clear : { scn::camera_clear::depth, scn::camera_clear::none }) {
+		const bool clears_depth = clear == scn::camera_clear::depth;
+		BOOST_TEST_CONTEXT("camera_clear::" << (clears_depth ? "depth" : "none")) {
+			pipeline_call_fixture fx;
+			auto& world = fx.add_world("clear");
+			fx.add_camera(world, 0, k_vp, {}, clear);
+			populate_full_scene(fx, world);
+
+			const recorded_frame frame = fx.capture_frame();
+			check_golden(frame, clears_depth ? "clear_depth" : "clear_none");
+			BOOST_REQUIRE_EQUAL(frame.passes.size(), 6u);
+			const drv::load_op depth_load = clears_depth ? drv::load_op::clear : drv::load_op::load;
+
+			const recorded_pass& prepass = frame.passes[0];
+			BOOST_TEST(prepass.name == "z_prepass");
+			BOOST_REQUIRE(prepass.depth.has_value());
+			BOOST_TEST((prepass.depth->load == depth_load));
+
+			const recorded_pass& opaque = frame.passes[1];
+			BOOST_TEST(opaque.name == "opaque");
+			BOOST_TEST(opaque.backbuffer);
+			BOOST_TEST((opaque.render_area == k_vp));
+			BOOST_REQUIRE_EQUAL(opaque.colors.size(), 1u);
+			BOOST_TEST((opaque.colors[0].load == drv::load_op::load));
+			BOOST_REQUIRE(opaque.depth.has_value());
+			BOOST_TEST((opaque.depth->load == depth_load));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(WireframeScreenCamera_DrawsSceneQueuesAsLinesAndFullscreenPassesFilled)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("wireframe");
+	auto& cam = fx.add_camera(world, 0, k_vp);
+	cam.wireframe = true;
+	populate_full_scene(fx, world);
+
+	const recorded_frame frame = fx.capture_frame();
+	check_golden(frame, "wireframe_screen");
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 6u);
+	for (const recorded_pass& pass : frame.passes) {
+		BOOST_REQUIRE(!pass.draws.empty());
+		// scene_polygon(camera) applies to the scene queues only; sky, debug lines and composition stay FILL.
+		const bool scene_queue = pass.name == "z_prepass" || pass.name == "opaque" || pass.name == "transparent";
+		const drv::polygon_mode expected = scene_queue ? drv::polygon_mode::LINE : drv::polygon_mode::FILL;
+		for (const recorded_draw& d : pass.draws) {
+			BOOST_TEST_CONTEXT("pass " << pass.name) {
+				BOOST_TEST((d.pipeline.polygon == expected));
+			}
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(NoDebugGeometry_RunsNoDebugPass)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("no_debug");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world, k_no_debug_lines);
+
+	const recorded_frame frame = fx.capture_frame();
+	check_golden(frame, "no_debug_lines");
+	// With no line in any packet the debug pass begins no render pass and draws nothing.
+	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "skybox", "transparent", "composition" };
+	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
+	BOOST_TEST(!draws_lines(frame));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
