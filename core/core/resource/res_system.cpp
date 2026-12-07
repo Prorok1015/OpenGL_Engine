@@ -330,6 +330,8 @@ struct res::resource_system::reference_graph {
     res::tag node;
     res::asset_id guid;
     res::tag fallback;
+    // The block failed (the missing file may be why): it loads again whichever file the guid has now (#1709).
+    bool failed = false;
   };
 
   // Raised by every rekey. A caller reads it before it asks node_of for the nodes it passes in: the cache lock that
@@ -411,8 +413,9 @@ struct res::resource_system::reference_graph {
   }
 
   // The load of `owner` read `guid` as the path `fallback` (resolve_reference). Kept with the entry, so a new load of the
-  // owner, an eviction (forget) and a failed load drop it, a released block's is dropped at the next look (unbound_items) or
-  // sweep, and a rekey moves it.
+  // owner and an eviction (forget) drop it, a released block's is dropped at the next look (unbound_items) or sweep, and a
+  // rekey moves it. A block that failed after the note keeps it (#1709): the guid may be what it failed on. Its entry is
+  // weak like any other, so it does not keep the block alive.
   void note_unbound(const block *owner, const res::asset_id &guid, const res::tag &fallback) {
     std::lock_guard lock(m_mutex);
     const auto known = m_blocks.find(owner);
@@ -434,7 +437,7 @@ struct res::resource_system::reference_graph {
     std::vector<unbound_item> out;
     for (auto it = m_unbound_owners.begin(); it != m_unbound_owners.end();) {
       const auto known = m_blocks.find(*it);
-      if (known == m_blocks.end() || known->second.failed || known->second.self.expired() || known->second.unbound_refs.empty()) {
+      if (known == m_blocks.end() || known->second.self.expired() || known->second.unbound_refs.empty()) {
         if (known != m_blocks.end()) {
           known->second.unbound_refs.clear();
         }
@@ -442,7 +445,7 @@ struct res::resource_system::reference_graph {
         continue;
       }
       for (const unbound &u : known->second.unbound_refs) {
-        out.push_back(unbound_item{known->second.node, u.guid, u.fallback});
+        out.push_back(unbound_item{known->second.node, u.guid, u.fallback, known->second.failed});
       }
       ++it;
     }
@@ -469,7 +472,7 @@ struct res::resource_system::reference_graph {
     std::size_t count = 0;
     for (const block *key : m_unbound_owners) {
       const auto known = m_blocks.find(key);
-      if (known != m_blocks.end() && !known->second.failed && !known->second.self.expired()) {
+      if (known != m_blocks.end() && !known->second.self.expired()) {
         count += known->second.unbound_refs.size();
       }
     }
@@ -2085,7 +2088,8 @@ void res::resource_system::set_asset_index(std::shared_ptr<const asset_index> in
 }
 
 // Main thread, after the index changed (#1700): an owner that read a guid by its path while no file held it loads again when
-// the index now puts the guid on another file. The guid on the very file it reads changes nothing. The reload (signal_changed)
+// the index now puts the guid on another file. The guid on the very file it reads changes nothing, unless the owner failed
+// (#1709): the missing file may be why, so it loads again whichever file the guid has. The reload (signal_changed)
 // drops the owner's entries, and its next load finds the guid, so one change of the index reloads an owner once.
 void res::resource_system::check_unbound_references() {
   const std::vector<reference_graph::unbound_item> items = references().unbound_items();
@@ -2102,7 +2106,7 @@ void res::resource_system::check_unbound_references() {
     if (!now) {
       continue;
     }
-    if (*now == item.fallback) {
+    if (*now == item.fallback && !item.failed) {
       references().landed(item.node, item.guid);
       continue;
     }

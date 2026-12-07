@@ -3140,7 +3140,7 @@ BOOST_AUTO_TEST_CASE(WhatAChildReadByAPath_IsForgotten_WhenItIsEvictedReleasedOr
 		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "no_such.prefab.desc") + "}");
 	auto failed = require_loaded<desc::desc_base>(failing);
 	BOOST_TEST(failed.has_error());
-	BOOST_TEST(rs->unbound_reference_count() == 1u, "a failed load keeps nothing");
+	BOOST_TEST(rs->unbound_reference_count() == 2u, "a failed load keeps its entry: the guid may be what it failed on (#1709)");
 }
 
 // An owner that loads again for another reason has one entry again, not two, and the index's change then loads it once.
@@ -3175,6 +3175,90 @@ BOOST_AUTO_TEST_CASE(AChildLoadedAgainForAnotherReason_HasOneEntry_AndTheIndexRe
 	rs->apply_asset_batch(0, {});
 	pump();
 	BOOST_TEST(reloads == 2, "and the next change finds nothing to do");
+	rs->set_asset_index(nullptr);
+}
+
+// An owner that failed on a guid no file held (#1709) loads when the index gives the guid a file: a parent named by guid and a
+// path that is not there, and by a guid alone.
+BOOST_AUTO_TEST_CASE(AChildThatFailedOnAGuidNoFileHeld_LoadsWhenTheIndexGivesTheGuidAFile)
+{
+	const auto by_guid = put("failed_guid.prefab.desc", prefab_with_children(R"({"name":"from_guid"})"));
+	const auto with_path = put("failed_path.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "no_such_path.prefab.desc") + "}");
+	const auto guid_only = put("failed_only.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,"__parent":{"guid":")" + res::to_text(k_unbound_guid) + R"("}})");
+
+	for (const bool by_batch : { false, true }) {
+		for (const res::tag& child : { with_path, guid_only }) {
+			BOOST_TEST_CONTEXT(std::string(by_batch ? "apply_asset_batch " : "set_asset_index ") + std::string(child.view())) {
+				rs->set_asset_index(nullptr);
+				auto index = std::make_shared<settable_index>();
+				if (by_batch) {
+					index->hold(tag_of("elsewhere.prefab.desc"), k_other_guid);
+					rs->set_asset_index(index);
+				}
+				auto failed = require_loaded<desc::desc_base>(child);
+				BOOST_TEST(failed.has_error());
+				BOOST_TEST(rs->unbound_reference_count() == 1u);
+
+				index->hold(by_guid, k_unbound_guid);
+				if (by_batch) {
+					rs->apply_asset_batch(0, {});
+				} else {
+					rs->set_asset_index(index);
+				}
+				pump();
+				BOOST_TEST(rs->unbound_reference_count() == 0u);
+				auto loaded = require_loaded<desc::desc_base>(child);
+				BOOST_REQUIRE(loaded.is_ready());
+				BOOST_TEST(dynamic_cast<const scn::prefab_desc&>(*loaded.get()).get_parent() == by_guid);
+				rs->set_asset_index(nullptr);
+			}
+		}
+	}
+}
+
+// The guid lands on the very path the failed owner read (a file that is not there): the owner is tried again once, since the file
+// may be what it was missing. A failed owner that nobody holds any more is not: its entry goes with it.
+BOOST_AUTO_TEST_CASE(AFailedChild_IsTriedAgainOnTheFileItReads_AndNotOnceItIsReleased)
+{
+	const auto missing = tag_of("lands_here.prefab.desc");
+	const auto child = put("lands.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_unbound_guid, "lands_here.prefab.desc") + "}");
+	int reloads = 0;
+	int token = 0;
+	rs->watch(child, &token, [&reloads](const res::tag&) { ++reloads; });
+	rs->set_asset_index(nullptr);
+	auto failed = require_loaded<desc::desc_base>(child);
+	BOOST_TEST(failed.has_error());
+	BOOST_TEST(rs->unbound_reference_count() == 1u);
+
+	auto index = std::make_shared<settable_index>();
+	index->hold(missing, k_unbound_guid);
+	rs->set_asset_index(index);
+	pump();
+	BOOST_TEST(reloads == 1, "tried again although the guid is on the path it read");
+	BOOST_TEST(rs->unbound_reference_count() == 0u);
+	rs->set_asset_index(nullptr);
+
+	// Released: the entry did not keep the failed block alive, and nothing is signalled for it.
+	const auto released = put("lands_released.prefab.desc",
+		R"({"__type":"prefab_desc","__version":5,"__layer":2,)" + parent_by_guid(k_other_guid, "never_there.prefab.desc") + "}");
+	int released_reloads = 0;
+	int released_token = 0;
+	rs->watch(released, &released_token, [&released_reloads](const res::tag&) { ++released_reloads; });
+	{
+		auto handle = require_loaded<desc::desc_base>(released);
+		BOOST_TEST(handle.has_error());
+		BOOST_TEST(rs->unbound_reference_count() == 1u);
+	}
+	pump();
+	BOOST_TEST(rs->unbound_reference_count() == 0u, "released with its handle");
+	auto later = std::make_shared<settable_index>();
+	later->hold(missing, k_other_guid);
+	rs->set_asset_index(later);
+	pump();
+	BOOST_TEST(released_reloads == 0, "its entry went with it");
 	rs->set_asset_index(nullptr);
 }
 
