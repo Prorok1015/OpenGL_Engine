@@ -42,10 +42,13 @@ namespace
 		return std::isfinite(value) && value > 0.0f ? value : 0.0f;
 	}
 
-	// Adding +0 turns -0 into +0, which the layout reads the same.
+	// -0 is +0 to the layout; a sum with +0 would do it too, but not under fast-math.
 	float finite_or(float value, float fallback)
 	{
-		return std::isfinite(value) ? value + 0.0f : fallback;
+		if (!std::isfinite(value)) {
+			return fallback;
+		}
+		return value == 0.0f ? 0.0f : value;
 	}
 
 	const std::shared_ptr<const rnd::text_layout>& not_ready_layout()
@@ -164,8 +167,22 @@ rnd::font_state rnd::text_services::require_font(const res::tag& tag)
 
 void rnd::text_services::forget_font(const res::tag& tag)
 {
-	std::lock_guard lock(m_fonts_mutex);
-	m_fonts.erase(tag);
+	{
+		std::lock_guard lock(m_fonts_mutex);
+		m_fonts.erase(tag);
+	}
+	// Layouts with the old font would keep its bytes loaded until the LRU drops them.
+	std::lock_guard lock(m_cache_mutex);
+	for (auto it = m_cache.begin(); it != m_cache.end();) {
+		const bool uses = std::ranges::any_of(it->first.fonts,
+			[&tag](const auto& font) { return font->get_tag() == tag; });
+		if (uses) {
+			m_ages.erase(it->second.age);
+			it = m_cache.erase(it);
+		} else {
+			++it;
+		}
+	}
 }
 
 void rnd::text_services::report_chain_problems(const res::tag& head, std::uint64_t generation,
@@ -195,6 +212,7 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::find_cached(const ke
 
 void rnd::text_services::put_cached(const key_view& key, std::shared_ptr<const text_layout> layout)
 {
+	ASSERT_MSG(layout && layout->run.status == layout_status::ok, "text_services: only a ready layout is cached");
 	if (m_cache_entries == 0) {
 		return;
 	}

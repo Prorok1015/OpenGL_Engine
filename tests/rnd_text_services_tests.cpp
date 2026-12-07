@@ -191,9 +191,12 @@ BOOST_AUTO_TEST_CASE(AChangedFontFile_IsLaidOutAgain_WithTheNewFont)
 	const auto before = text.layout(font, request("AB"), std::pmr::get_default_resource());
 	BOOST_TEST(same(before->run.bounds.x, 13.0f));
 
+	BOOST_TEST(text.cached_layouts() == 1u);
 	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
 	rs->signal_changed(font);
 	pump();
+	// The layouts with the old font are dropped with it, not left to the LRU.
+	BOOST_TEST(text.cached_layouts() == 0u);
 	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
 	pump();
 	const auto after = text.layout(font, request("AB"), std::pmr::get_default_resource());
