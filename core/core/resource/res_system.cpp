@@ -305,6 +305,9 @@ private:
 // the last owner would run a resource's destructor under it), so it never waits for a thread that waits for it. A check
 // and the record it allows are one step under it: of two files that load at once and refer to each other, exactly one
 // sees the cycle.
+//
+// It also keeps, per block, the guids its load read by their path while no file held them (note_unbound, #1700): the same
+// entry lifetime, so they go with a new load of the block, its eviction or failure, and a released block's are swept.
 struct res::resource_system::reference_graph {
   using block = core::res::res_control_block_base;
 
@@ -319,6 +322,14 @@ struct res::resource_system::reference_graph {
     std::shared_ptr<resource_handle> parent_owner;
     std::size_t parent_index = 0;
     std::string parent_json_path;
+  };
+
+  // A load read the reference `guid` as its path `fallback`, no file holding the guid yet (#1700): the owner loads again
+  // when the asset index later puts the guid on another file.
+  struct unbound_item {
+    res::tag node;
+    res::asset_id guid;
+    res::tag fallback;
   };
 
   // Raised by every rekey. A caller reads it before it asks node_of for the nodes it passes in: the cache lock that
@@ -338,7 +349,7 @@ struct res::resource_system::reference_graph {
     }
     const block *key = owner.get();
     const auto hint = m_shown.find(node);
-    m_blocks[key] = entry{owner, node, hint != m_shown.end() ? hint->second : std::string{spelled.view()}, {}, false};
+    m_blocks[key] = entry{owner, node, hint != m_shown.end() ? hint->second : std::string{spelled.view()}, {}, false, {}};
     auto &blocks = m_nodes[node];
     if (std::ranges::find(blocks, key) == blocks.end()) {
       blocks.push_back(key);
@@ -397,6 +408,55 @@ struct res::resource_system::reference_graph {
         }
       }
     }
+  }
+
+  // The load of `owner` read `guid` as the path `fallback` (resolve_reference). Kept with the entry, so a new load of the
+  // owner, an eviction (forget) and a failed load drop it, a released block's is swept with it, and a rekey moves it.
+  void note_unbound(const block *owner, const res::asset_id &guid, const res::tag &fallback) {
+    std::lock_guard lock(m_mutex);
+    const auto known = m_blocks.find(owner);
+    if (known == m_blocks.end() || known->second.self.expired() || known->second.failed) {
+      return;
+    }
+    auto &list = known->second.unbound_refs;
+    if (std::ranges::none_of(list, [&](const unbound &u) { return u.guid == guid && u.fallback == fallback; })) {
+      list.push_back(unbound{guid, fallback});
+      ++m_count;
+    }
+  }
+
+  // What the live blocks have read by path for a guid, copied: the caller asks the asset index with no lock held.
+  std::vector<unbound_item> unbound_items() const {
+    std::lock_guard lock(m_mutex);
+    std::vector<unbound_item> out;
+    for (const auto &[key, owner] : m_blocks) {
+      if (owner.failed || owner.self.expired()) {
+        continue;
+      }
+      for (const unbound &u : owner.unbound_refs) {
+        out.push_back(unbound_item{owner.node, u.guid, u.fallback});
+      }
+    }
+    return out;
+  }
+
+  // The guid landed on the file the owner already reads: nothing to reload, nothing more to watch for.
+  void landed(const res::tag &node, const res::asset_id &guid) {
+    std::lock_guard lock(m_mutex);
+    for (auto &[key, owner] : m_blocks) {
+      if (owner.node == node) {
+        std::erase_if(owner.unbound_refs, [&](const unbound &u) { return u.guid == guid; });
+      }
+    }
+  }
+
+  std::size_t unbound_count() const {
+    std::lock_guard lock(m_mutex);
+    std::size_t count = 0;
+    for (const auto &[key, owner] : m_blocks) {
+      count += owner.failed || owner.self.expired() ? 0 : owner.unbound_refs.size();
+    }
+    return count;
   }
 
   // `owner` failed: it holds nothing, so its references close no cycle.
@@ -474,12 +534,17 @@ private:
     bool field = true;
     std::string json_path;
   };
+  struct unbound {
+    res::asset_id guid;
+    res::tag fallback;
+  };
   struct entry {
     std::weak_ptr<resource_handle> self;
     res::tag node;
     std::string shown;
     std::vector<edge> refers_to;
     bool failed = false;
+    std::vector<unbound> unbound_refs;
   };
   struct step {
     const entry *owner;
@@ -572,7 +637,7 @@ private:
     m_count = 0;
     for (const auto &[key, owner] : m_blocks) {
       named.insert(owner.node);
-      m_count += 1 + owner.refers_to.size();
+      m_count += 1 + owner.refers_to.size() + owner.unbound_refs.size();
       for (const edge &e : owner.refers_to) {
         named.insert(e.target);
       }
@@ -1991,6 +2056,43 @@ void res::resource_system::set_asset_index(std::shared_ptr<const asset_index> in
   const auto remap = rebind_all();
   evict_waiting(std::move(flushed), remap);
   refresh_pins();
+  check_unbound_references();
+}
+
+// Main thread, after the index changed (#1700): an owner that read a guid by its path while no file held it loads again when
+// the index now puts the guid on another file. The guid on the very file it reads changes nothing. The reload (signal_changed)
+// drops the owner's entries, and its next load finds the guid, so one change of the index reloads an owner once.
+void res::resource_system::check_unbound_references() {
+  const std::vector<reference_graph::unbound_item> items = references().unbound_items();
+  if (items.empty()) {
+    return;
+  }
+  const auto index = current_index();
+  if (!index) {
+    return;
+  }
+  std::vector<res::tag> reload;
+  for (const auto &item : items) {
+    const auto now = path_in(*index, item.guid);
+    if (!now) {
+      continue;
+    }
+    if (*now == item.fallback) {
+      references().landed(item.node, item.guid);
+      continue;
+    }
+    const res::tag owner{display_name(item.node, index.get())};
+    if (std::ranges::find(reload, owner) == reload.end()) {
+      reload.push_back(owner);
+    }
+  }
+  for (const res::tag &owner : reload) {
+    signal_changed(owner);
+  }
+}
+
+std::size_t res::resource_system::unbound_reference_count() const {
+  return references().unbound_count();
 }
 
 std::uint64_t res::resource_system::delivering_batch() const {
@@ -2029,6 +2131,7 @@ void res::resource_system::apply_asset_batch(std::uint64_t through,
   const auto remap = rebind_all();
   evict_waiting(std::move(evicted), remap);
   refresh_pins();
+  check_unbound_references();
 }
 
 std::size_t res::resource_system::waiting_for_index_count() const {
@@ -3803,6 +3906,10 @@ res::tag res::resource_system::resolve_reference(const reference& ref) const
 			if (auto path = path_in(*index, ref.guid)) {
 				return *std::move(path);
 			}
+		}
+		// The load in progress reads it by its path for now: it loads again when the index puts the guid on another file (#1700).
+		if (const res::load_scope* scope = res::load_scope::current(); scope && scope->block()) {
+			references().note_unbound(scope->block().get(), ref.guid, ref.path);
 		}
 		if (ref.path.view().empty()) {
 			egLOG_WARN("resource/reference", "{}: no file holds this guid and the reference has no path, it loads nothing",
