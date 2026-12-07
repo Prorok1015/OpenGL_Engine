@@ -32,6 +32,7 @@ boost | fetch | boost | boost | @boost@/LICENSE_1_0.txt
 freetype | submodule | lib3dparty/freetype | freetype | lib3dparty/freetype/docs/FTL.TXT
 noto-sans | dir | core/res/fonts/OFL.txt | always | core/res/fonts/OFL.txt
 lucide | dir | core/res/fonts/lucide-LICENSE.txt | always | core/res/fonts/lucide-LICENSE.txt
+skybox | dir | core/res/skybox | always | none
 assimp | submodule | lib3dparty/assimp | assimp | lib3dparty/assimp/LICENSE
 assimp-zlib | contrib | lib3dparty/assimp/contrib/zlib | assimp | lib3dparty/assimp/contrib/zlib/LICENSE
 assimp-poly2tri | contrib | lib3dparty/assimp/contrib/poly2tri | assimp | lib3dparty/assimp/contrib/poly2tri/LICENSE
