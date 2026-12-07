@@ -111,6 +111,22 @@ std::size_t rnd::text_services::key_hash::operator()(const cache_key& key) const
 	return (*this)(view_of(key));
 }
 
+std::size_t rnd::text_services::deferred_hash::operator()(const deferred_key& key) const
+{
+	std::size_t seed = std::hash<std::string_view>{}(key.text);
+	mix(seed, std::hash<res::tag>{}(key.head));
+	mix(seed, bits_of(key.style.size));
+	mix(seed, bits_of(key.style.box.x));
+	mix(seed, bits_of(key.style.box.y));
+	mix(seed, static_cast<std::size_t>(key.style.wrap));
+	mix(seed, static_cast<std::size_t>(key.style.overflow));
+	mix(seed, key.style.max_lines);
+	mix(seed, bits_of(key.style.line_spacing));
+	mix(seed, static_cast<std::size_t>(key.style.align_h));
+	mix(seed, static_cast<std::size_t>(key.style.align_v));
+	return seed;
+}
+
 bool rnd::text_services::key_equal::operator()(const key_view& a, const key_view& b) const
 {
 	const auto same_font = [](const auto& left, const auto& right) {
@@ -193,18 +209,28 @@ void rnd::text_services::forget_font(const res::tag& tag)
 		std::lock_guard lock(m_fonts_mutex);
 		m_fonts.erase(tag);
 	}
-	forget_glyph_font(tag);
-	// Layouts with the old font would keep its bytes loaded until the LRU drops them.
+	// The atlas keeps the cells of the old load, which the deferred layouts draw with, until the new load is noted
+	// (note_glyph_font) or fails (forget_failed_font).
 	std::lock_guard lock(m_cache_mutex);
 	for (auto it = m_cache.begin(); it != m_cache.end();) {
 		const bool uses = std::ranges::any_of(it->first.fonts,
 			[&tag](const auto& font) { return font->get_tag() == tag; });
-		if (uses) {
-			m_ages.erase(it->second.age);
-			it = m_cache.erase(it);
-		} else {
+		if (!uses) {
 			++it;
+			continue;
 		}
+		auto stale = std::make_shared<text_layout>(*it->second.layout);
+		stale->stale = true;
+		deferred_key key{ it->second.head, it->first.text, it->first.style };
+		if (const auto known = m_deferred.find(key); known != m_deferred.end()) {
+			known->second.layout = std::move(stale);
+		} else {
+			const auto added = m_deferred.emplace(std::move(key), deferred_entry{ std::move(stale), {} }).first;
+			m_deferred_ages.push_front(&added->first);
+			added->second.age = m_deferred_ages.begin();
+		}
+		m_ages.erase(it->second.age);
+		it = m_cache.erase(it);
 	}
 }
 
@@ -233,7 +259,8 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::find_cached(const ke
 	return it->second.layout;
 }
 
-void rnd::text_services::put_cached(const key_view& key, std::shared_ptr<const text_layout> layout)
+void rnd::text_services::put_cached(const res::tag& head, const key_view& key,
+	std::shared_ptr<const text_layout> layout)
 {
 	ASSERT_MSG(layout && layout->run.status == layout_status::ok, "text_services: only a ready layout is cached");
 	if (m_cache_entries == 0) {
@@ -244,9 +271,22 @@ void rnd::text_services::put_cached(const key_view& key, std::shared_ptr<const t
 		return;
 	}
 	cache_key owned{ std::string(key.text), font_list(key.fonts.begin(), key.fonts.end()), key.style };
-	const auto it = m_cache.emplace(std::move(owned), cache_entry{ std::move(layout), {} }).first;
+	const auto it = m_cache.emplace(std::move(owned), cache_entry{ std::move(layout), {}, head }).first;
 	m_ages.push_front(&it->first);
 	it->second.age = m_ages.begin();
+	trim_cache();
+}
+
+void rnd::text_services::trim_cache()
+{
+	while (!m_deferred.empty() && m_cache.size() + m_deferred.size() > m_cache_entries) {
+		const auto oldest = m_deferred.find(*m_deferred_ages.back());
+		ASSERT_MSG(oldest != m_deferred.end(), "text_services: the oldest deferred layout is not kept");
+		m_deferred_ages.pop_back();
+		if (oldest != m_deferred.end()) {
+			m_deferred.erase(oldest);
+		}
+	}
 	while (m_cache.size() > m_cache_entries) {
 		// A rehash invalidates the map's iterators, not its keys: the age list holds keys, and a key equals itself
 		// because its floats are compared by bits.
@@ -275,26 +315,69 @@ std::size_t rnd::text_services::cached_layouts() const
 	return m_cache.size();
 }
 
+std::size_t rnd::text_services::deferred_layouts() const
+{
+	std::lock_guard lock(m_cache_mutex);
+	return m_deferred.size();
+}
+
+std::shared_ptr<const rnd::text_layout> rnd::text_services::find_deferred(const res::tag& head, std::string_view text,
+	const layout_style& style)
+{
+	std::lock_guard lock(m_cache_mutex);
+	if (m_deferred.empty()) {
+		return nullptr;
+	}
+	const auto it = m_deferred.find(deferred_key{ head, std::string(text), style });
+	if (it == m_deferred.end()) {
+		return nullptr;
+	}
+	m_deferred_ages.splice(m_deferred_ages.begin(), m_deferred_ages, it->second.age);
+	return it->second.layout;
+}
+
+void rnd::text_services::drop_deferred(const res::tag& head, std::string_view text, const layout_style& style)
+{
+	std::lock_guard lock(m_cache_mutex);
+	if (m_deferred.empty()) {
+		return;
+	}
+	const auto it = m_deferred.find(deferred_key{ head, std::string(text), style });
+	if (it != m_deferred.end()) {
+		m_deferred_ages.erase(it->second.age);
+		m_deferred.erase(it);
+	}
+}
+
+void rnd::text_services::drop_deferred_using(const res::tag& tag, std::uint64_t generation)
+{
+	std::lock_guard lock(m_cache_mutex);
+	for (auto it = m_deferred.begin(); it != m_deferred.end();) {
+		const bool uses = std::ranges::any_of(it->second.layout->fonts,
+			[&](const auto& font) { return font->get_tag() == tag && font->generation() < generation; });
+		if (uses) {
+			m_deferred_ages.erase(it->second.age);
+			it = m_deferred.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
+void rnd::text_services::forget_failed_font(const res::tag& tag)
+{
+	const std::uint64_t id = known_glyph_font_id(tag);
+	if (id == 0 || !m_glyph_fonts.contains(id)) {
+		return;
+	}
+	forget_glyph_font(tag);
+	drop_deferred_using(tag, UINT64_MAX);
+}
+
 std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::tag& font, const text_request& request,
 	std::pmr::memory_resource* scratch)
 {
 	ASSERT_MSG(on_owner_thread(), "text_services::layout: the owner thread only");
-	bool loading = false;
-	font_chain chain = walk_font_chain(font, [&](const res::tag& tag) {
-		font_state state = require_font(tag);
-		loading = loading || state.loading;
-		return state.font;
-	});
-	if (loading) {
-		return not_ready_layout();
-	}
-	for (const auto& resolved : chain.fonts) {
-		note_glyph_font(resolved);
-	}
-	if (!chain.problems.empty()) {
-		report_chain_problems(font, chain.fonts.empty() ? 0 : chain.fonts.front()->generation(), chain.problems);
-	}
-
 	layout_style style;
 	style.size = positive_or_zero(request.size);
 	style.box = { positive_or_zero(request.box.x), positive_or_zero(request.box.y) };
@@ -304,6 +387,28 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::ta
 	style.line_spacing = finite_or(request.line_spacing, 1.0f);
 	style.align_h = request.align_h;
 	style.align_v = request.align_v;
+
+	bool loading = false;
+	font_chain chain = walk_font_chain(font, [&](const res::tag& tag) {
+		font_state state = require_font(tag);
+		loading = loading || state.loading;
+		if (!state.font && !state.loading) {
+			forget_failed_font(tag);
+		}
+		return state.font;
+	});
+	if (loading) {
+		auto deferred = find_deferred(font, request.text, style);
+		return deferred ? deferred : not_ready_layout();
+	}
+	for (const auto& resolved : chain.fonts) {
+		note_glyph_font(resolved);
+	}
+	if (!chain.problems.empty()) {
+		report_chain_problems(font, chain.fonts.empty() ? 0 : chain.fonts.front()->generation(), chain.problems);
+	}
+	drop_deferred(font, request.text, style);
+
 	const key_view key{ request.text, chain.fonts, style };
 	if (auto cached = find_cached(key)) {
 		return cached;
@@ -334,7 +439,7 @@ std::shared_ptr<const rnd::text_layout> rnd::text_services::layout(const res::ta
 	made->run = layout_text(params, shaper, scratch);
 	made->fonts = std::move(chain.fonts);
 	std::shared_ptr<const text_layout> result = std::move(made);
-	put_cached(key_view{ request.text, result->fonts, style }, result);
+	put_cached(font, key_view{ request.text, result->fonts, style }, result);
 	return result;
 }
 
@@ -364,11 +469,14 @@ void rnd::text_services::note_glyph_font(const std::shared_ptr<const font_resour
 {
 	const std::uint64_t id = glyph_font_id(font->get_tag());
 	const std::uint64_t generation = font->generation();
-	// Defensive: a newer generation of a known id does not come through the public API, since a tag's new load is only
-	// seen after forget_glyph_font has erased its entry.
 	// An older load (a layout made before the reload) would clear the atlas of the newer one.
-	if (const auto it = m_glyph_fonts.find(id); it != m_glyph_fonts.end() && it->second->generation() >= generation) {
+	const auto known = m_glyph_fonts.find(id);
+	if (known != m_glyph_fonts.end() && known->second->generation() >= generation) {
 		return;
+	}
+	// A reloaded font: its cells go with the clear below, and the layouts kept for the old load with them.
+	if (known != m_glyph_fonts.end()) {
+		drop_deferred_using(font->get_tag(), generation);
 	}
 	// In this order: the atlas clears and drops the old requests, the feeder stops the old batches and drops what
 	// waits, and only then does the lookup give the new load, so no old request is rasterized from new bytes.

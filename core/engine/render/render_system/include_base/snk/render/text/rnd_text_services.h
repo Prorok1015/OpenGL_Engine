@@ -61,6 +61,8 @@ namespace rnd
 		glyph_run run;
 		// The resolved chain: glyph_quad::font_index indexes it. The fonts stay loaded while the layout is held.
 		std::vector<std::shared_ptr<const font_resource>> fonts;
+		// The layout from before a font of the chain changed, given while the new load is not in (#1713); ask again.
+		bool stale = false;
 	};
 
 	struct text_measure
@@ -100,13 +102,16 @@ namespace rnd
 		text_services& operator=(const text_services&) = delete;
 
 		// Main thread: it asks the resource system for the fonts of the chain. A ready layout is shared and cached; one
-		// with status not_ready is not cached, ask again when the fonts are in. A size, box or line spacing the layout
+		// with status not_ready is not cached, ask again when the fonts are in. While a changed font of the chain
+		// loads, the layout from before the change comes back, marked stale. A size, box or line spacing the layout
 		// would read the same way (not finite, not > 0) is laid out and cached as one. `scratch` holds the temporary
 		// buffers (the frame allocator in a frame).
 		std::shared_ptr<const text_layout> layout(const res::tag& font, const text_request& request,
 			std::pmr::memory_resource* scratch);
 
 		std::size_t cached_layouts() const;
+		// Layouts kept from before a font change until their request is laid out again; within the cache's limit.
+		std::size_t deferred_layouts() const;
 		res::tag default_font() const;
 		// The thread that built the services: layout() and the glyph calls run there only.
 		bool on_owner_thread() const noexcept;
@@ -190,6 +195,29 @@ namespace rnd
 		{
 			std::shared_ptr<const text_layout> layout;
 			std::list<const cache_key*>::iterator age;
+			// The font asked for: a deferred layout is found by it while the chain loads.
+			res::tag head;
+		};
+
+		// A request by the font asked for, not by the loads of the chain, which are not all in while it loads.
+		struct deferred_key
+		{
+			res::tag head;
+			std::string text;
+			layout_style style;
+
+			bool operator==(const deferred_key& other) const = default;
+		};
+
+		struct deferred_hash
+		{
+			std::size_t operator()(const deferred_key& key) const;
+		};
+
+		struct deferred_entry
+		{
+			std::shared_ptr<const text_layout> layout;
+			std::list<const deferred_key*>::iterator age;
 		};
 
 		static key_view view_of(const cache_key& key);
@@ -198,7 +226,16 @@ namespace rnd
 		void report_chain_problems(const res::tag& head, std::uint64_t generation,
 			const std::vector<std::string>& problems);
 		std::shared_ptr<const text_layout> find_cached(const key_view& key);
-		void put_cached(const key_view& key, std::shared_ptr<const text_layout> layout);
+		void put_cached(const res::tag& head, const key_view& key, std::shared_ptr<const text_layout> layout);
+		// Under m_cache_mutex.
+		void trim_cache();
+		std::shared_ptr<const text_layout> find_deferred(const res::tag& head, std::string_view text,
+			const layout_style& style);
+		void drop_deferred(const res::tag& head, std::string_view text, const layout_style& style);
+		// The deferred layouts laid out with a load of `tag` older than `generation`.
+		void drop_deferred_using(const res::tag& tag, std::uint64_t generation);
+		// A font that loaded before and failed after a change: its cells and the layouts kept for it go.
+		void forget_failed_font(const res::tag& tag);
 		// The id of the tag in the atlas, made on first use; 0 for a tag that has none.
 		std::uint64_t glyph_font_id(const res::tag& tag);
 		std::uint64_t known_glyph_font_id(const res::tag& tag) const;
@@ -238,6 +275,9 @@ namespace rnd
 		std::unique_ptr<ds::lifetime> m_tasks_lifetime;
 		std::thread::id m_owner_thread;
 		std::vector<std::uint64_t> m_glyph_ids_scratch;
+		// Under m_cache_mutex. Most recent first; evicted before any live layout.
+		std::unordered_map<deferred_key, deferred_entry, deferred_hash> m_deferred;
+		std::list<const deferred_key*> m_deferred_ages;
 	};
 
 	// The font an empty font tag stands for: k_default_font_file under engine://.
