@@ -12,6 +12,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -547,10 +548,12 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 // its blob layout; without it the editor could not build these objects and logged an error at startup.
 BOOST_AUTO_TEST_CASE(EveryNestedSchema_HasAFactory)
 {
-	for (const std::string_view name : { "pass_filter_desc", "pass_shader_desc", "pass_input_desc", "pass_blend_desc",
-			 "pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc", "pass_targets_desc",
-			 "pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" }) {
-		BOOST_TEST(descs().is_registered(name), name);
+	// A named array, not a braced list in the range-for: MSVC 14.44 stops with C1001 on the latter.
+	static constexpr std::array<std::string_view, 13> nested{ "pass_filter_desc", "pass_shader_desc", "pass_input_desc",
+		"pass_blend_desc", "pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc",
+		"pass_targets_desc", "pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" };
+	for (const std::string_view name : nested) {
+		BOOST_CHECK_MESSAGE(descs().is_registered(name), "no factory for " << name);
 	}
 }
 
