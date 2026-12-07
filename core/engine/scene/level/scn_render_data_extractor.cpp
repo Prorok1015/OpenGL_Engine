@@ -1,6 +1,7 @@
 #include <snk/scene/level/scn_render_data_extractor.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
+#include "../scn_text_request.h"
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -30,6 +31,76 @@ namespace {
         default: return rnd::clear_mode::all;
         }
     }
+
+    // A text whose font still loads waits for it.
+    void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
+        rnd::text_frame& frame)
+    {
+        const auto texts = reg.view<scn::text_component, scn::world_transform>();
+        const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
+        const int page_size = services.atlas().options().page_size;
+        for (const entt::entity entity : texts) {
+            const auto& [text, transform] = texts.get<scn::text_component, scn::world_transform>(entity);
+            if (text.text.empty()) {
+                continue;
+            }
+            const res::tag font = text.font.is_valid() ? text.font : services.default_font();
+            const auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            const auto layout = services.layout(font, request, ds::frame_allocator());
+            if (layout->run.status != rnd::layout_status::ok) {
+                continue;
+            }
+            services.request_glyphs(*layout);
+            rnd::text_run run;
+            run.world = transform.world;
+            run.color = text.color;
+            run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
+            run.pixel_snap = text.pixel_snap;
+            run.bounds = layout->run.bounds;
+            run.lines = layout->run.lines;
+            run.first_glyph = static_cast<std::uint32_t>(frame.glyphs.size());
+            for (const rnd::glyph_quad& quad : layout->run.quads) {
+                const rnd::glyph_cell* cell = services.glyph(*layout, quad);
+                if (!cell || !cell->ready) {
+                    continue;
+                }
+                frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
+                    cell->page, quad.line });
+            }
+            run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
+            frame.runs.push_back(run);
+        }
+        const auto run_count = static_cast<std::uint32_t>(frame.runs.size()) - first_run;
+        if (run_count != 0) {
+            frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
+        }
+    }
+
+    // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
+    // block. A text has at most one glyph per byte, and an ellipsis adds three.
+    rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts)
+    {
+        if (context.data.has_value<rnd::text_frame>()) {
+            // Left by a frame that threw before frame_end.
+            context.data.destruct<rnd::text_frame>();
+        }
+        auto& frame = context.data.construct<rnd::text_frame>(ds::frame_allocator());
+        std::size_t worlds = 0;
+        std::size_t runs = 0;
+        std::size_t glyphs = 0;
+        contexts.for_each([&](scn::world_context& w) {
+            if (!w.extract()) return;
+            ++worlds;
+            w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
+                ++runs;
+                glyphs += text.text.size() + 3;
+            });
+        });
+        frame.worlds.reserve(worlds);
+        frame.runs.reserve(runs);
+        frame.glyphs.reserve(glyphs);
+        return frame;
+    }
 }
 
 void scn::render_data_extractor::extract(rnd::frame_context& context) {
@@ -39,6 +110,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     ASSERT_MSG(context.materials, "frame_context material instance cache not injected (RHI R6b)");
 
     std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
+    rnd::text_frame* text_frame = nullptr;
+    if (m_text) {
+        ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
+        text_frame = &make_text_frame(context, m_contexts);
+    }
 
     static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
         "an object's material parameters are the slots of rnd::object_data");
@@ -50,6 +126,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         auto& reg = w.state();
+        if (text_frame) {
+            PROFILE_SCOPE("Extract.Text");
+            extract_world_text(reg, w.get_id(), *m_text, *text_frame);
+        }
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
