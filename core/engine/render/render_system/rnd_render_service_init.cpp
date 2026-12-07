@@ -32,6 +32,7 @@
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include "pipeline/rnd_pipeline_desc_adapter.h"
+#include <snk/render/text/rnd_font_desc.h>
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 #include "texture/rnd_texture_variant.h"
@@ -255,10 +256,13 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
 	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
 	desc_sys.register_desc<rnd::pipeline_desc>("pipeline_desc");
+	// A document: the editor opens a .font.desc as data. Read with or without the font library; loaded only with it (#1652).
+	desc_sys.register_document<rnd::font_desc>("font_desc");
 }
 
 void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 {
+	desc_sys.unregister_desc("font_desc");
 	desc_sys.unregister_desc("pipeline_desc");
 	desc_sys.unregister_desc("pass_when_desc");
 	desc_sys.unregister_desc("pass_view_condition_desc");
