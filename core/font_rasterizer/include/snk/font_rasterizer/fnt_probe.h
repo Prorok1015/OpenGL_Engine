@@ -17,7 +17,7 @@ namespace fnt
 		// The tables of the file: pair kerning of a font is in `kern` (old fonts) or in GPOS.
 		bool has_kern_table = false;
 		bool has_gpos_table = false;
-		// FT_HAS_KERNING of the face: FreeType can answer FT_Get_Kerning for it (GPOS kerning is on, snk_ftoption.h).
+		// FT_HAS_KERNING of the face: FreeType can answer FT_Get_Kerning for it: from a `kern` table only, its own GPOS kerning is off (snk_ftoption.h); fnt::read_kerning reads GPOS.
 		bool reports_kerning = false;
 	};
 
