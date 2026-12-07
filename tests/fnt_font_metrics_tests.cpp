@@ -200,6 +200,12 @@ namespace
 			return *this;
 		}
 
+		be_bytes& u8(std::uint32_t value)
+		{
+			m_bytes.push_back(static_cast<std::byte>(value & 0xFF));
+			return *this;
+		}
+
 		be_bytes& i16(int value)
 		{
 			return u16(static_cast<std::uint16_t>(value));
@@ -249,7 +255,7 @@ namespace
 			be_bytes one;
 			if (glyph < 2) {
 				one.i16(1).i16(0).i16(0).i16(100).i16(100).u16(2).u16(0);
-				one.u16(0x0101).u16(0x0100);
+				one.u8(1).u8(1).u8(1);
 				one.i16(0).i16(100).i16(-100);
 				one.i16(0).i16(0).i16(100);
 			} else {
