@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <stop_token>
 #include <vector>
 
@@ -40,20 +41,23 @@ namespace rnd
 		// Runs `work` (on a worker, ds::lane::compute) and then calls `done` exactly once with its result, on the main
 		// thread; a batch whose done never comes keeps its slot of max_batches_in_flight. Tests may run both at once
 		// inside the call. A stop of the port's own token (a worker pool shutting down) drops the batch's cancelled
-		// requests like cancel_font does: they stay in flight in the atlas until its next clear.
+		// requests: they are released in the atlas (glyph_atlas::release), so a later request queues them again.
 		using task_port = std::function<void(batch_work work, batch_done done)>;
 
 		// `atlas` outlives the feeder; every submitted work holds `rasterizer`.
 		glyph_atlas_feeder(glyph_atlas& atlas, std::shared_ptr<const glyph_rasterizer_interface> rasterizer,
 			font_lookup lookup, task_port tasks, glyph_feeder_limits limits = {});
-		// Cancels every batch in flight: a work not started yet returns without rasterizing, and done does nothing.
+		// Cancels every batch in flight: a work not started yet returns without rasterizing, and done does nothing. The
+		// requests of those batches and the waiting ones are released in the atlas.
 		~glyph_atlas_feeder();
 		glyph_atlas_feeder(const glyph_atlas_feeder&) = delete;
 		glyph_atlas_feeder& operator=(const glyph_atlas_feeder&) = delete;
 
 		// Takes the atlas's new requests and submits batches of one font each while fewer than max_batches_in_flight
 		// are running; the rest wait here for a later tick. Requests of a font the lookup has not loaded fail; those of
-		// another generation than the lookup's font are dropped (the atlas clears on its note_font).
+		// another generation than the lookup's font are dropped (the atlas clears on its note_font). Every request the
+		// feeder drops without a raster or a failure is released in the atlas. A rasterizer that throws fails every request
+		// of its batch with the exception's message.
 		void tick();
 		// Stops the batches of `font` in flight whose requests are of a font generation below `generation`, and drops
 		// such waiting requests: their results reach the atlas neither as rasters nor as failures. Pass the new
@@ -70,7 +74,11 @@ namespace rnd
 			std::uint64_t font = 0;
 			std::uint64_t font_generation = 0;
 			std::stop_source stop;
+			// Released in the atlas when the batch ends: those its result placed or failed are no longer in flight there.
+			std::vector<glyph_request> requests;
 		};
+
+		void release(std::span<const glyph_request> requests);
 
 		void finish(std::uint64_t id, batch_result result);
 

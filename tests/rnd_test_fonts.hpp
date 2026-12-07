@@ -49,6 +49,7 @@ namespace test_fonts
 		std::vector<glyph_spec> glyphs;
 		std::vector<kerning_spec> kerning;
 		std::vector<res::tag> fallback;
+		std::uint32_t face_index = 0;
 	};
 
 	inline std::uint32_t glyph_index_of(const font_spec& spec, char32_t codepoint)
@@ -89,7 +90,7 @@ namespace test_fonts
 	{
 		return std::make_shared<rnd::font_resource>(tag,
 			std::make_shared<const res::binary_resource>(tag, std::vector<std::byte>{}), metrics_of(spec),
-			spec.fallback, 1.0f, generation);
+			spec.fallback, 1.0f, generation, res::tag{}, spec.face_index);
 	}
 
 	// Every letter of the Latin and Russian alphabets (and U+0451, U+0401) at `letter`, a space at `space`.
@@ -114,7 +115,8 @@ namespace test_fonts
 	inline std::atomic<std::uint64_t> g_generation{ 0 };
 
 	// A font as a ".tfont" text file, for tests that load fonts through a resource system: lines "glyph <codepoint>
-	// <advance>" and "fallback <tag>"; 1000 units per em, ascent 800, descent -200. Each load has a new generation.
+	// <advance>", "fallback <tag>" and "face <index>"; 1000 units per em, ascent 800, descent -200. Each load has a
+	// new generation.
 	struct tfont_adapter : core::res::adapter_interface
 	{
 		static inline auto INFO = res::adapter_info::make<rnd::font_resource>({ "tfont" });
@@ -135,6 +137,8 @@ namespace test_fonts
 					std::string target;
 					lines >> target;
 					spec.fallback.emplace_back(target);
+				} else if (kind == "face") {
+					lines >> spec.face_index;
 				}
 			}
 			return std::const_pointer_cast<rnd::font_resource>(test_fonts::make_font(tag, spec, ++g_generation));

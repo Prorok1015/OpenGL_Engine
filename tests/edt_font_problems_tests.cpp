@@ -506,4 +506,70 @@ BOOST_AUTO_TEST_CASE(Clear_DropsTheRows_AndTheNextFollowStartsOver)
 	BOOST_TEST(rows_of(problems).size() == 1u);
 }
 
+// #1715: the `__parent` chain of a font past its first parent: each desc asked for its parent, a cycle and a chain too long cut.
+BOOST_AUTO_TEST_CASE(TheParentChainOfAFont_IsWalkedNearestFirst_UntilADescWithoutAParent)
+{
+	const res::tag self = tag_of("self");
+	const res::tag parent = tag_of("p");
+	const res::tag grandparent = tag_of("g");
+	const res::tag great = tag_of("gg");
+	const std::map<std::string, res::tag> parents{ { std::string(parent.view()), grandparent }, { std::string(grandparent.view()), great } };
+	const edt::font_parent_lookup lookup = [&](const res::tag& tag) {
+		edt::font_parent_step step;
+		if (const auto found = parents.find(std::string(tag.view())); found != parents.end()) step.parent = found->second;
+		return step;
+	};
+	const edt::font_ancestry chain = edt::font_ancestors(self, parent, lookup);
+	BOOST_TEST((chain.tags == std::vector<res::tag>{ parent, grandparent, great }));
+	BOOST_TEST(!chain.pending);
+	BOOST_TEST(edt::font_ancestors(self, res::tag{}, lookup).tags.empty(), "no parent: nothing");
+}
+
+BOOST_AUTO_TEST_CASE(ACycleOfParents_IsCutAtTheFirstRepeat_AndNeverLoops)
+{
+	const res::tag self = tag_of("self");
+	const res::tag a = tag_of("a");
+	const res::tag b = tag_of("b");
+	// self -> a -> b -> a, and a chain that comes back to the font itself.
+	const std::map<std::string, res::tag> loop{ { std::string(a.view()), b }, { std::string(b.view()), a } };
+	const edt::font_ancestry looped = edt::font_ancestors(self, a, [&](const res::tag& tag) {
+		edt::font_parent_step step;
+		if (const auto found = loop.find(std::string(tag.view())); found != loop.end()) step.parent = found->second;
+		return step;
+	});
+	BOOST_TEST((looped.tags == std::vector<res::tag>{ a, b }), "each once");
+
+	const edt::font_ancestry back_to_self = edt::font_ancestors(self, a, [&](const res::tag& tag) {
+		edt::font_parent_step step;
+		if (tag == a) step.parent = self;
+		return step;
+	});
+	BOOST_TEST((back_to_self.tags == std::vector<res::tag>{ a }), "the font itself is not its own ancestor");
+}
+
+BOOST_AUTO_TEST_CASE(AChainLongerThanTheLimit_IsCutAtIt_AndADescStillLoadingStopsTheWalkAndSaysSo)
+{
+	const res::tag self = tag_of("self");
+	const auto numbered = [](std::size_t index) { return tag_of(std::format("chain{}", index)); };
+	const edt::font_ancestry long_chain = edt::font_ancestors(self, numbered(0), [&](const res::tag& tag) {
+		edt::font_parent_step step;
+		for (std::size_t i = 0; i < 100; ++i) {
+			if (tag == numbered(i)) step.parent = numbered(i + 1);
+		}
+		return step;
+	});
+	BOOST_REQUIRE_EQUAL(long_chain.tags.size(), edt::k_max_font_ancestors);
+	BOOST_TEST((long_chain.tags.front() == numbered(0)));
+	BOOST_TEST((long_chain.tags.back() == numbered(edt::k_max_font_ancestors - 1)));
+
+	const edt::font_ancestry pending = edt::font_ancestors(self, numbered(0), [&](const res::tag& tag) {
+		edt::font_parent_step step;
+		if (tag == numbered(1)) step.pending = true;
+		else step.parent = numbered(1);
+		return step;
+	});
+	BOOST_TEST((pending.tags == std::vector<res::tag>{ numbered(0), numbered(1) }), "up to the desc that is loading");
+	BOOST_TEST(pending.pending);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

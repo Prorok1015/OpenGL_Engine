@@ -155,6 +155,11 @@ namespace rnd
 		// Swaps the queue into `out` (cleared first), so both buffers keep their capacity when `out` is reused.
 		void take_requests(std::vector<glyph_request>& out);
 
+		// A request handed out by take_requests that will not come back (its batch was dropped): the key leaves the
+		// in-flight set without being refused, so the next request() queues it again. Nothing when either generation
+		// is no longer the current one.
+		void release(const glyph_request& request);
+
 		glyph_insert insert(glyph_raster raster);
 		// The rasterizer could not make the glyph: it is refused until a clear and reported once per (font, reason).
 		// A request of before a clear is ignored.
@@ -165,7 +170,7 @@ namespace rnd
 		std::size_t flush_uploads();
 		std::size_t pending_uploads() const noexcept { return m_uploads.size() - m_upload_cursor; }
 
-		// One row per (font, reason) until the next clear.
+		// One row per (font, reason) since the last clear; a clear drops the rows not taken yet.
 		std::vector<atlas_problem> take_problems();
 
 		std::uint32_t pages() const noexcept { return static_cast<std::uint32_t>(m_pages.size()); }

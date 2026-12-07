@@ -4,6 +4,9 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/text/rnd_basic_shaper.h>
 #include <snk/render/text/rnd_font_resource.h>
+#include <snk/render/text/rnd_glyph_atlas.h>
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_layout.h>
 
 #include <cstddef>
@@ -27,6 +30,12 @@
 namespace res
 {
 	class resource_system;
+}
+
+namespace ds
+{
+	class lifetime;
+	class task_system;
 }
 
 namespace rnd
@@ -71,14 +80,18 @@ namespace rnd
 	// The font an empty font tag stands for, as a file of engine:// (res::resource_system::engine_file).
 	inline constexpr std::string_view k_default_font_file = "fonts/NotoSans-Regular.font.desc";
 
-	// The text services of the engine (EPIC-68 sections 4.4 and 4.8), one per engine in its app_data_storage: the
-	// layout cache over the default shaper; the glyph rasterizer and the shared atlas join it (US-68-D). Fonts are
-	// asked for through the injected resource system and held until their file changes, so a reload gives a new
-	// generation and with it new layouts.
+	// The text services of the engine (EPIC-68 sections 4.2, 4.4 and 4.8), one per engine in its app_data_storage: the
+	// layout cache over the default shaper, the shared glyph atlas and its feeder (US-68-D). Fonts are asked for
+	// through the injected resource system and held until their file changes, so a reload gives a new generation and
+	// with it new layouts and a cleared atlas. Each font tag has a stable id in the atlas.
 	class SNK_API text_services
 	{
 	public:
+		// "Main thread" below is the thread that constructs the services; the methods so marked assert they run on it.
 		explicit text_services(res::resource_system& resources, std::size_t cache_entries = k_layout_cache_entries);
+		// `atlas_options`: cfg fonts/atlas_max_bytes and the page size of the glyph atlas.
+		text_services(res::resource_system& resources, std::size_t cache_entries, const glyph_atlas_options& atlas_options);
+		// Cancels the glyph batches in flight, then goes: no done of a worker_port runs after it.
 		~text_services();
 		text_services(const text_services&) = delete;
 		text_services& operator=(const text_services&) = delete;
@@ -92,8 +105,34 @@ namespace rnd
 
 		std::size_t cached_layouts() const;
 		res::tag default_font() const;
-		// The thread that built the services: layout() runs there only.
-		bool on_owner_thread() const;
+		// The thread that built the services: layout() and the glyph calls run there only.
+		bool on_owner_thread() const noexcept;
+
+		// Main thread. Until a rasterizer is set, glyph requests wait in the atlas and nothing fails. Another call
+		// replaces the feeder: the batches of the old one are cancelled and their glyphs can be requested again; an
+		// empty rasterizer or port leaves none.
+		void set_glyph_rasterizer(std::shared_ptr<const glyph_rasterizer_interface> rasterizer,
+			glyph_atlas_feeder::task_port tasks, glyph_feeder_limits limits = {});
+		// A task port for set_glyph_rasterizer of this service: the work runs on ds::lane::compute of `tasks`, done
+		// through then_main, both bound to the service's lifetime, so after the service is destroyed no work starts and
+		// no done is called. `tasks` outlives the service.
+		glyph_atlas_feeder::task_port worker_port(ds::task_system& tasks);
+
+		// Main thread: asks the atlas for every glyph of `layout` it has no cell for. The glyphs of a font that is no
+		// longer the current load of its tag are skipped: they are of the old file.
+		void request_glyphs(const text_layout& layout);
+		// Main thread: the cell of a glyph of `layout`, nullptr while it has none (see glyph_cell::ready) or when its
+		// font is no longer the current load. Good until the atlas's generation changes.
+		const glyph_cell* glyph(const text_layout& layout, const glyph_quad& quad) const;
+		// Once a frame on the main thread: feeds the requested glyphs to the rasterizer, collects the atlas's problems.
+		void tick();
+		// Main thread: glyph_atlas::flush_uploads (the extract stage).
+		std::size_t flush_glyph_uploads();
+		const glyph_atlas& atlas() const noexcept;
+		// What the atlas reported since its last clear (an atlas full, a glyph that cannot be rasterized), for the
+		// fonts source of Problems. problems_generation changes whenever the list does.
+		const std::vector<atlas_problem>& problems() const noexcept;
+		std::uint64_t problems_generation() const noexcept;
 
 	private:
 		using font_list = std::vector<std::shared_ptr<const font_resource>>;
@@ -157,10 +196,18 @@ namespace rnd
 			const std::vector<std::string>& problems);
 		std::shared_ptr<const text_layout> find_cached(const key_view& key);
 		void put_cached(const key_view& key, std::shared_ptr<const text_layout> layout);
+		// The id of the tag in the atlas, made on first use; 0 for a tag that has none.
+		std::uint64_t glyph_font_id(const res::tag& tag);
+		std::uint64_t known_glyph_font_id(const res::tag& tag) const;
+		// The atlas's id of `font` when it is the load the atlas has; 0 otherwise.
+		std::uint64_t current_glyph_font_id(const font_resource& font) const;
+		// A load of a font newer than the one the atlas has: the atlas, the feeder and the lookup learn it together.
+		void note_glyph_font(const std::shared_ptr<const font_resource>& font);
+		void forget_glyph_font(const res::tag& tag);
+		glyph_font_source glyph_font_of(std::uint64_t id) const;
 
 		res::resource_system& m_resources;
 		const std::size_t m_cache_entries;
-		const std::thread::id m_owner = std::this_thread::get_id();
 
 		struct held_font;
 		mutable std::mutex m_fonts_mutex;
@@ -172,6 +219,22 @@ namespace rnd
 		std::unordered_map<cache_key, cache_entry, key_hash, key_equal> m_cache;
 		// Most recent first.
 		std::list<const cache_key*> m_ages;
+
+		// Glyph state, main thread only.
+		std::unordered_map<res::tag, std::uint64_t> m_glyph_font_ids;
+		std::uint64_t m_next_glyph_font_id = 1;
+		// The load of each id the atlas has, what the feeder's lookup reads.
+		std::unordered_map<std::uint64_t, std::shared_ptr<const font_resource>> m_glyph_fonts;
+		std::vector<atlas_problem> m_problems;
+		std::uint64_t m_problems_generation = 0;
+		std::uint64_t m_problems_atlas_generation = 0;
+		// ~text_services resets them in this order: the feeder (it cancels its batches), the lifetime its port's tasks
+		// are bound to, the atlas.
+		std::unique_ptr<glyph_atlas> m_atlas;
+		std::unique_ptr<glyph_atlas_feeder> m_feeder;
+		std::unique_ptr<ds::lifetime> m_tasks_lifetime;
+		std::thread::id m_owner_thread;
+		std::vector<std::uint64_t> m_glyph_ids_scratch;
 	};
 
 	// The font an empty font tag stands for: k_default_font_file under engine://.

@@ -64,6 +64,7 @@ namespace rnd
 		m_queue.clear();
 		m_refused.clear();
 		m_reported.clear();
+		m_problems.clear();
 		m_uploads.clear();
 		m_upload_cursor = 0;
 		for (page_state& page : m_pages) {
@@ -104,6 +105,13 @@ namespace rnd
 	{
 		out.clear();
 		std::swap(out, m_queue);
+	}
+
+	void glyph_atlas::release(const glyph_request& request)
+	{
+		if (current(request)) {
+			m_in_flight.erase(request.key);
+		}
 	}
 
 	glyph_insert glyph_atlas::insert(glyph_raster raster)

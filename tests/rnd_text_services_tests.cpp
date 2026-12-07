@@ -1,18 +1,27 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_test_fonts.hpp"
 #include "test_scene_env.hpp"
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/text/rnd_font_resource.h>
+#include <snk/render/text/rnd_glyph_atlas.h>
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <sstream>
+#include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // rnd::text_services and rnd::measure_text (US-68-E #1654, EPIC-68 section 4.4) on a resource system whose tasks the
@@ -275,6 +284,340 @@ BOOST_AUTO_TEST_CASE(SizesAndBoxesTheLayoutReadsAsNone_AreOneKey_AndNaNHitsTheCa
 	spaced.line_spacing = nan;
 	BOOST_TEST(text.layout(font, spaced, std::pmr::get_default_resource()).get() == unboxed.get());
 	BOOST_TEST(text.cached_layouts() == 1u);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// The glyphs of a layout through the services' atlas and feeder (#1653 PR 2b-2, EPIC-68 section 4.2), with a fake
+// rasterizer (an 8x8 raster per request, no FreeType) and a synchronous, a held or the services' own worker port.
+
+namespace {
+
+constexpr int k_raster = 8;
+
+class fake_rasterizer final : public rnd::glyph_rasterizer_interface
+{
+public:
+	batch_result rasterize(std::span<const std::byte>, std::uint32_t face_index,
+		std::span<const rnd::glyph_request> requests, std::stop_token stop) const override
+	{
+		++calls;
+		faces.push_back(face_index);
+		batch_result result;
+		for (const rnd::glyph_request& request : requests) {
+			if (stop.stop_requested()) {
+				result.cancelled.push_back(request);
+				continue;
+			}
+			rnd::glyph_raster raster;
+			raster.request = request;
+			raster.size = { k_raster, k_raster };
+			raster.pixels.assign(static_cast<std::size_t>(k_raster * k_raster), static_cast<std::uint8_t>(request.key.glyph));
+			result.rasters.push_back(std::move(raster));
+		}
+		return result;
+	}
+
+	// The tests call it on the main thread only (the manual task system runs its tasks there).
+	mutable int calls = 0;
+	mutable std::vector<std::uint32_t> faces;
+};
+
+class throwing_rasterizer final : public rnd::glyph_rasterizer_interface
+{
+public:
+	batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request>,
+		std::stop_token) const override
+	{
+		++calls;
+		throw std::runtime_error("the face table is damaged");
+	}
+
+	mutable int calls = 0;
+};
+
+rnd::glyph_atlas_feeder::task_port sync_port()
+{
+	return [](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+		done(work(std::stop_token{}));
+	};
+}
+
+// Holds each batch until the test releases it, as a worker that has not finished yet.
+struct held_port
+{
+	struct task
+	{
+		rnd::glyph_atlas_feeder::batch_work work;
+		rnd::glyph_atlas_feeder::batch_done done;
+	};
+	std::vector<task> tasks;
+
+	rnd::glyph_atlas_feeder::task_port port()
+	{
+		return [this](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			tasks.push_back(task{ std::move(work), std::move(done) });
+		};
+	}
+
+	void release_all()
+	{
+		std::vector<task> now = std::exchange(tasks, {});
+		for (task& each : now) {
+			each.done(each.work(std::stop_token{}));
+		}
+	}
+};
+
+struct glyphs_fixture : services_fixture
+{
+	rnd::text_services& make_with(const rnd::glyph_atlas_options& options)
+	{
+		services = std::make_unique<rnd::text_services>(*rs, rnd::k_layout_cache_entries, options);
+		return *services;
+	}
+
+	std::size_t ready_glyphs(const rnd::text_layout& laid_out) const
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(laid_out.run.quads, [&](const rnd::glyph_quad& quad) {
+			const rnd::glyph_cell* cell = services->glyph(laid_out, quad);
+			return cell != nullptr && cell->ready;
+		}));
+	}
+
+	std::size_t cells(const rnd::text_layout& laid_out) const
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(laid_out.run.quads,
+			[&](const rnd::glyph_quad& quad) { return services->glyph(laid_out, quad) != nullptr; }));
+	}
+
+	std::shared_ptr<fake_rasterizer> rasterizer = std::make_shared<fake_rasterizer>();
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(RndTextServicesGlyphsTests, glyphs_fixture)
+
+BOOST_AUTO_TEST_CASE(RequestedGlyphs_AfterATickAndAFlush_AreAllReady)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	const auto laid_out = ready_layout(font, request("ABBA"));
+	BOOST_REQUIRE(laid_out->run.quads.size() == 4u);
+
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(rasterizer->calls == 1);
+	BOOST_TEST(cells(*laid_out) == 4u);
+	BOOST_TEST(text.flush_glyph_uploads() == 2u);
+	BOOST_TEST(ready_glyphs(*laid_out) == 4u);
+	BOOST_TEST(text.problems().empty());
+
+	// Placed glyphs are not asked for again.
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(rasterizer->calls == 1);
+}
+
+BOOST_AUTO_TEST_CASE(NoRasterizer_TheRequestsWait_NothingFails_UntilOneIsSet)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	text.tick();
+	BOOST_TEST(cells(*laid_out) == 0u);
+	BOOST_TEST(text.problems().empty());
+	BOOST_TEST(text.problems_generation() == 0u);
+
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	text.tick();
+	text.flush_glyph_uploads();
+	BOOST_TEST(ready_glyphs(*laid_out) == 2u);
+	BOOST_TEST(text.problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(FontReload_WhileABatchIsHeld_ClearsTheAtlas_DropsTheLateResult_TheNewGlyphsArePlaced)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	held_port tasks;
+	text.set_glyph_rasterizer(rasterizer, tasks.port());
+	const auto before = ready_layout(font, request("AB"));
+	text.request_glyphs(*before);
+	text.tick();
+	BOOST_REQUIRE(tasks.tasks.size() == 1u);
+	const std::uint64_t atlas_generation = text.atlas().generation();
+
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(font);
+	pump();
+	BOOST_TEST(text.atlas().generation() != atlas_generation);
+	// The late result of the old load reaches the atlas neither as cells nor as problems.
+	tasks.release_all();
+	text.tick();
+	text.flush_glyph_uploads();
+	BOOST_TEST(text.atlas().pending_uploads() == 0u);
+	BOOST_TEST(cells(*before) == 0u);
+	BOOST_TEST(text.problems().empty());
+
+	const auto after = ready_layout(font, request("AB"));
+	BOOST_REQUIRE(after.get() != before.get());
+	text.request_glyphs(*after);
+	text.tick();
+	BOOST_REQUIRE(tasks.tasks.size() == 1u);
+	tasks.release_all();
+	text.flush_glyph_uploads();
+	BOOST_TEST(ready_glyphs(*after) == 2u);
+	// The layout of the old load gets no cell of the new one.
+	BOOST_TEST(cells(*before) == 0u);
+	BOOST_TEST(text.problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AReplacedRasterizer_ReleasesTheOldBatches_TheirGlyphsAreRequestedAgain)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	held_port tasks;
+	text.set_glyph_rasterizer(rasterizer, tasks.port());
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_REQUIRE(tasks.tasks.size() == 1u);
+
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	tasks.release_all();
+	text.request_glyphs(*laid_out);
+	text.tick();
+	text.flush_glyph_uploads();
+	BOOST_TEST(ready_glyphs(*laid_out) == 2u);
+	// The old batch's work saw its stop and did not rasterize.
+	BOOST_TEST(rasterizer->calls == 1);
+}
+
+BOOST_AUTO_TEST_CASE(AtlasMaxBytes_IsRespected_TheRefusalIsAProblem)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	// One page of 16x16: one 8x8 glyph with its padding fills it.
+	rnd::text_services& text = make_with(rnd::glyph_atlas_options{ .page_size = 16, .spread = 1, .padding = 1,
+		.max_bytes = 16 * 16, .upload_bytes_per_frame = 1u << 20 });
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	text.flush_glyph_uploads();
+	BOOST_TEST(ready_glyphs(*laid_out) == 1u);
+	BOOST_TEST(text.atlas().pages() == 1u);
+	const auto page_size = static_cast<std::uint64_t>(text.atlas().options().page_size);
+	BOOST_TEST(text.atlas().bytes() == page_size * page_size);
+	BOOST_REQUIRE(text.problems().size() == 1u);
+	BOOST_TEST(text.problems().front().message.find("atlas is full") != std::string::npos);
+	const std::uint64_t generation = text.problems_generation();
+	BOOST_TEST(generation != 0u);
+
+	// Reported once: the next ticks change nothing.
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(text.problems().size() == 1u);
+	BOOST_TEST(text.problems_generation() == generation);
+}
+
+BOOST_AUTO_TEST_CASE(WorkerPort_RasterizesOnTheTaskSystem_DoneOnTheMainQueue)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, text.worker_port(tasks));
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(cells(*laid_out) == 0u);
+	pump();
+	text.flush_glyph_uploads();
+	BOOST_TEST(rasterizer->calls == 1);
+	BOOST_TEST(ready_glyphs(*laid_out) == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(ServicesDestroyed_WithABatchOnTheWorkerPort_TheLateDoneIsNeverCalled)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	int dones = 0;
+	const rnd::glyph_atlas_feeder::task_port inner = text.worker_port(tasks);
+	text.set_glyph_rasterizer(rasterizer,
+		[inner, &dones](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			inner(std::move(work), [&dones, done = std::move(done)](rnd::glyph_atlas_feeder::batch_result result) {
+				++dones;
+				done(std::move(result));
+			});
+		});
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+
+	services.reset();
+	pump();
+	BOOST_TEST(dones == 0);
+	BOOST_TEST(rasterizer->calls == 0);
+}
+
+BOOST_AUTO_TEST_CASE(ServicesDestroyed_WithTheDoneAlreadyQueued_TheDoneIsNeverCalled)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	int dones = 0;
+	const rnd::glyph_atlas_feeder::task_port inner = text.worker_port(tasks);
+	text.set_glyph_rasterizer(rasterizer,
+		[inner, &dones](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			inner(std::move(work), [&dones, done = std::move(done)](rnd::glyph_atlas_feeder::batch_result result) {
+				++dones;
+				done(std::move(result));
+			});
+		});
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	const std::size_t queued = tasks.pending_main(ds::main_class::general);
+	while (tasks.run_one(ds::lane::compute)) {}
+	BOOST_TEST(rasterizer->calls == 1);
+	BOOST_REQUIRE(tasks.pending_main(ds::main_class::general) > queued);
+
+	services.reset();
+	pump();
+	BOOST_TEST(dones == 0);
+}
+
+BOOST_AUTO_TEST_CASE(TheFaceIndexOfTheFont_IsTheFaceTheRasterizerGets)
+{
+	const res::tag font = put("a.tfont", "face 1\nglyph 65 600\n");
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	const auto laid_out = ready_layout(font, request("A"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_REQUIRE(rasterizer->faces.size() == 1u);
+	BOOST_TEST(rasterizer->faces.front() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ARasterizerThatThrows_FailsItsGlyphs_AsAProblem_AndIsNotAskedAgain)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	const auto throwing = std::make_shared<throwing_rasterizer>();
+	text.set_glyph_rasterizer(throwing, sync_port());
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(throwing->calls == 1);
+	BOOST_TEST(cells(*laid_out) == 0u);
+	BOOST_REQUIRE(text.problems().size() == 1u);
+	BOOST_TEST(text.problems().front().message.find("the face table is damaged") != std::string::npos);
+
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(throwing->calls == 1);
+	BOOST_TEST(text.problems().size() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

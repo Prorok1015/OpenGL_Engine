@@ -370,8 +370,8 @@ BOOST_AUTO_TEST_CASE(PortStopsABatch_ItsRequestsAreDropped_NotSubmittedAgain)
 	feeder.tick();
 	BOOST_TEST(submitted == 1u);
 	BOOST_TEST(rasterizer->records.size() == 1u);
-	// Neither placed nor refused: still in flight in the atlas until its next clear.
-	BOOST_TEST(!atlas.request(rnd::glyph_key{ .font = 1, .glyph = glyphs.front() }));
+	// Neither placed nor refused: released in the atlas, so asking again queues the glyph again.
+	BOOST_TEST(atlas.request(rnd::glyph_key{ .font = 1, .glyph = glyphs.front() }));
 	BOOST_TEST(atlas.take_problems().empty());
 }
 
