@@ -283,6 +283,31 @@ BOOST_AUTO_TEST_CASE(AFontIsJudgedAgainOnlyWhenAFileItDependsOnChanged)
 	BOOST_TEST(fonts.asked[std::string(head.view())] == 3);
 	BOOST_REQUIRE_EQUAL(rows_of(problems).size(), 1u);
 	BOOST_TEST(rows_of(problems)[0].file == head.view());
+
+	// A chain with a member that is not loaded has no verdict to keep: the head is judged at every revision.
+	publisher.follow(problems, 5, fonts.lister(), fonts.loader(), fonts.stamper());
+	BOOST_TEST(fonts.asked[std::string(head.view())] == 4);
+}
+
+BOOST_AUTO_TEST_CASE(WhileAFallbackIsLoading_TheHeadsHandleIsHeldToo)
+{
+	edt::problem_list problems;
+	edt::font_problem_publisher publisher;
+	fake_fonts fonts;
+	const res::tag head = tag_of("head");
+	const res::tag other = tag_of("other");
+	fonts.files = { head };
+	fonts.loads[std::string(head.view())] = loaded(head, { other });
+	fonts.loads[std::string(other.view())] = pending();
+	publisher.follow(problems, 1, fonts.lister(), fonts.loader(), fonts.stamper());
+	BOOST_TEST(publisher.loading());
+	BOOST_TEST(fonts.loads[std::string(head.view())].keep.use_count() == 2);
+	BOOST_TEST(fonts.loads[std::string(other.view())].keep.use_count() == 2);
+
+	fonts.loads[std::string(other.view())] = loaded(other);
+	publisher.follow(problems, 1, fonts.lister(), fonts.loader(), fonts.stamper());
+	BOOST_TEST(!publisher.loading());
+	BOOST_TEST(fonts.loads[std::string(head.view())].keep.use_count() == 1);
 }
 
 BOOST_AUTO_TEST_CASE(OnlyAFontThatIsLoadingOrFailedIsKept_ALoadedOneIsNot)

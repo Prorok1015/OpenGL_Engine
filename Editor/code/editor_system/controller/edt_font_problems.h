@@ -28,7 +28,8 @@ namespace edt
 		// Whatever keeps the load going between two passes (a handle). The publisher holds it only for a font that is still loading or
 		// failed: a font that loaded is not kept (its verdict is), so a project of big fonts does not stay in memory to say "no problems".
 		std::shared_ptr<void> keep;
-		// The files a verdict about this font depends on besides the desc itself (the font file); a fallback is found by the chain walk.
+		// The files a verdict about this font depends on besides the desc itself: the font file and the `__parent` desc; the fallbacks are
+		// found by the chain walk, which adds their own.
 		std::vector<res::tag> depends_on;
 	};
 

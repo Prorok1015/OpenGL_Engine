@@ -228,10 +228,9 @@ void edt::problems_component::follow_fonts()
 		},
 		[this](const res::tag& tag) { return load_font(m_ports.context.resources(), tag); },
 		[&database](const res::tag& tag) -> std::string {
-			const auto found = database.records().find(std::string(tag.view()));
-			if (found == database.records().end()) return {};
-			const asset_record& record = found->second;
-			return std::format("{}:{}:{}:{}", record.size, record.mtime, record.meta_size, record.meta_mtime);
+			const asset_record* record = database.find_any_case(tag);
+			if (!record) return {};
+			return std::format("{}:{}:{}:{}:{}", record->size, record->mtime, record->meta_size, record->meta_mtime, record->content_hash);
 		});
 #endif
 }

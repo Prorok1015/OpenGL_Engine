@@ -120,6 +120,8 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 		fail(::res::diagnostic_kind::schema, problem->json_path, problem->message);
 	}
 	std::shared_ptr<const ::res::binary_resource> file;
+	::res::tag parent;
+	if (const auto* parent_dep = deps.find_at("/__parent")) parent = parent_dep->dep.target;
 	if (own_source_of(tag, body)) {
 		file = deps.get<::res::binary_resource>(font->source);
 	} else if (const auto* parent_dep = deps.find_at("/__parent")) {
@@ -144,7 +146,7 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 		egLOG_WARN("font", "'{}': a kerning table of '{}' is damaged or asks for more work than a real font does, kerning is left out", tag.view(), font->source.view());
 	}
 	return std::make_shared<rnd::font_resource>(tag, file, std::make_shared<const rnd::font_metrics_table>(std::move(*metrics)),
-		font->fallback, font->line_height, ++g_generation);
+		font->fallback, font->line_height, ++g_generation, std::move(parent));
 }
 
 std::vector<std::byte> fnt::font_desc_adapter::serialize(const ::res::tag&, const std::shared_ptr<::res::resource_entry>&) const

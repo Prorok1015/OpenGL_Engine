@@ -122,7 +122,9 @@ void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t r
 		}
 		bool chain_pending = false;
 		bool chain_skipped = false;
+		bool chain_incomplete = false;
 		std::vector<res::tag> touched;
+		std::vector<res::tag> dependencies;
 		std::vector<std::shared_ptr<void>> loading;
 		const rnd::font_lookup lookup = [&](const res::tag& other) -> std::shared_ptr<const rnd::font_resource> {
 			touched.push_back(other);
@@ -131,10 +133,11 @@ void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t r
 				chain_skipped = true;
 				return nullptr;
 			}
-			if (found->pending) {
-				chain_pending = true;
-				loading.push_back(found->keep);
-			}
+			// Every handle the pass touched is held while a font is loading: a head dropped meanwhile is loaded again next pass.
+			loading.push_back(found->keep);
+			if (found->pending) chain_pending = true;
+			if (!found->font) chain_incomplete = true;
+			for (const res::tag& dep : found->depends_on) dependencies.push_back(dep);
 			return found->font;
 		};
 		std::vector<problem> found = to_problems(tag, *own, lookup);
@@ -154,13 +157,14 @@ void edt::font_problem_publisher::follow(problem_list& problems, std::uint64_t r
 		item.deps.clear();
 		item.deps.push_back(tag);
 		for (const res::tag& dep : own->depends_on) add_once(item.deps, dep);
+		for (const res::tag& dep : dependencies) add_once(item.deps, dep);
 		for (const res::tag& dep : touched) add_once(item.deps, dep);
 		item.keep.clear();
 		if (!own->font) {
 			item.stamp.clear();
 			item.keep.push_back(own->keep);
 		} else {
-			item.stamp = chain_skipped ? std::string{} : stamp_text(item.deps, stamp);
+			item.stamp = chain_skipped || chain_incomplete ? std::string{} : stamp_text(item.deps, stamp);
 		}
 	}
 
@@ -229,7 +233,7 @@ edt::font_load edt::load_font(res::resource_system& resources, const res::tag& t
 	font_load out;
 	if (handle.has_error() || handle.is_ready()) {
 		res::diagnostics_collector collector;
-		collector.collect(handle.get_control_block());
+		handle.collect_into(collector);
 		out.diagnostics = collector.items();
 	}
 	if (handle.has_error()) {
@@ -243,6 +247,7 @@ edt::font_load edt::load_font(res::resource_system& resources, const res::tag& t
 	} else {
 		out.font = handle.get();
 		if (out.font && out.font->file()) out.depends_on.push_back(out.font->file()->get_tag());
+		if (out.font && !out.font->parent().view().empty()) out.depends_on.push_back(out.font->parent());
 	}
 	out.keep = std::make_shared<decltype(handle)>(std::move(handle));
 	return out;
