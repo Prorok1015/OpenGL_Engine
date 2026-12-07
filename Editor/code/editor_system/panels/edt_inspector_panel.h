@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_font_status.h"
 #include "edt_instance_overrides_view.h"
 #include "edt_schema_inspector.h"
 #include <snk/editor/edt_panel_base.h>
@@ -54,6 +55,8 @@ namespace edt
 		void set_desc_source(std::function<desc::desc_system*()> source);
 		// The files a reference field may point at, asked for at each use (null: no picker; the asset database exists only with a project).
 		void set_asset_source(std::function<const picker::catalog*()> source) { m_asset_source = std::move(source); }
+		// Says under the `font` field of a text component whether that font can lay a text out now (#1658); null: nothing is said.
+		void set_font_status_source(std::function<font_status(std::string_view font_tag)> source) { m_font_status = std::move(source); }
 		// Drawn under each component in the node's own components (never inside an instance), after its fields, given its type;
 		// each section picks the types it draws for. The id takes it out again.
 		using component_section = std::function<void(const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors)>;
@@ -107,6 +110,8 @@ namespace edt
 		inspector_registry*            m_inspectors     = nullptr;
 		std::function<desc::desc_system*()> m_desc_source;
 		std::function<const picker::catalog*()> m_asset_source;
+		std::function<font_status(std::string_view)> m_font_status;
+		void draw_font_status(const boost::json::value& shown);
 		std::vector<std::pair<int, component_section>> m_component_sections;
 		int m_next_section = 1;
 		desc::desc_system* descs() const { return m_desc_source ? m_desc_source() : nullptr; }

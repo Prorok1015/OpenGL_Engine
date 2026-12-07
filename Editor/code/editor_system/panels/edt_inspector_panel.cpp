@@ -158,8 +158,24 @@ namespace edt
 		return schema_ui::edit_component_marked(schema, registry, parent_json(key, comp), comp.overrides, parent_name, {},
 			[&](boost::json::value& shown, const schema_ui::field_origin& origin) {
 				ctx.origin = &origin;
-				return schema_ui::draw_fields(schema, shown, ctx);
+				const bool changed = schema_ui::draw_fields(schema, shown, ctx);
+				if (schema.name == "text_desc" && m_font_status) {
+					draw_font_status(shown);
+				}
+				return changed;
 			});
+	}
+
+	void inspector_panel::draw_font_status(const boost::json::value& shown)
+	{
+		const boost::json::object* object = shown.if_object();
+		const boost::json::value* font = object ? object->if_contains("font") : nullptr;
+		const std::string tag = font && font->is_string() ? std::string(font->as_string()) : std::string{};
+		const font_status status = m_font_status(tag);
+		const ImVec4 colour = status.kind == font_status_kind::missing ? colors().error : colors().text_secondary;
+		ImGui::PushStyleColor(ImGuiCol_Text, colour);
+		ImGui::TextUnformatted(status.text.c_str());
+		ImGui::PopStyleColor();
 	}
 
 	bool inspector_panel::render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,

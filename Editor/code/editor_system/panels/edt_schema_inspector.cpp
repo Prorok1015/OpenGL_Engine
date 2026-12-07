@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <charconv>
@@ -334,7 +335,8 @@ namespace
 		return nullptr;
 	}
 
-	bool draw_field(const desc::field_schema& field, json::value& value, const std::string& pointer, const context& ctx, int depth);
+	bool draw_field(const desc::field_schema& field, json::value& value, const std::string& pointer, const context& ctx, int depth,
+		std::string_view owner = {});
 
 	// Tells the test hook where the item just drawn is on the screen.
 	void report_target(const context& ctx, const std::string& target)
@@ -419,7 +421,7 @@ namespace
 			ImGui::PushID(field.key.c_str());
 			json::value* slot = const_cast<json::value*>(desc::json_pointer_get(object, field.key));
 			if (slot) {
-				changed |= draw_field(field, *slot, pointer, ctx, depth);
+				changed |= draw_field(field, *slot, pointer, ctx, depth, schema.name);
 			} else {
 				// Only optional fields (and custom ones without a default) can be missing: they are shown as not set.
 				const std::string label = edt::schema_ui::display_label(field);
@@ -622,7 +624,8 @@ namespace
 		ImGui::PopStyleColor();
 	}
 
-	bool edit_text(const char* label, const desc::field_schema& field, const std::string& pointer, bool asset, json::value& value, const context& ctx)
+	bool edit_text(const char* label, const desc::field_schema& field, const std::string& pointer, bool asset, json::value& value, const context& ctx,
+		bool multiline = false)
 	{
 		const edt::picker::catalog* catalog = asset ? ctx.assets : nullptr;
 		edt::schema_ui::map_edit_state scratch;
@@ -660,7 +663,16 @@ namespace
 		const std::string id = guid && guid->is_string() ? std::string(guid->as_string()) : std::string{};
 		std::vector<char> buffer(std::max<std::size_t>(current.size() + 256, 512), '\0');
 		std::copy(current.begin(), current.end(), buffer.begin());
-		if (ImGui::InputText(label, buffer.data(), buffer.size())) {
+		// The label goes in front of a multi-line box (ImGui puts it to the right, past the box's width, which a narrow window clips).
+		bool typed = false;
+		if (multiline && !asset) {
+			ImGui::TextUnformatted(label);
+			const std::string box_id = std::string("##") + label;
+			typed = ImGui::InputTextMultiline(box_id.c_str(), buffer.data(), buffer.size(), ImVec2(-FLT_MIN, edt::em(6.0f)));
+		} else {
+			typed = ImGui::InputText(label, buffer.data(), buffer.size());
+		}
+		if (typed) {
 			value = json::string(buffer.data());
 			state.drop_refusals.erase(field_id);
 			state.drop_notes.erase(field_id);
@@ -1095,7 +1107,8 @@ namespace
 		return changed;
 	}
 
-	bool draw_field(const desc::field_schema& field, json::value& value, const std::string& pointer, const context& ctx, int depth)
+	bool draw_field(const desc::field_schema& field, json::value& value, const std::string& pointer, const context& ctx, int depth,
+		std::string_view owner)
 	{
 		const desc::enum_schema* enumeration = enum_of(field, ctx.registry);
 		const desc::type_schema* nested = nested_of(field, ctx.registry);
@@ -1125,7 +1138,7 @@ namespace
 		case widget::vector: changed = edit_vector(label.c_str(), spec, value); break;
 		case widget::color: changed = edit_color(label.c_str(), value); break;
 		case widget::combo: changed = edit_combo(label.c_str(), *enumeration, value, null_form); break;
-		case widget::text: changed = edit_text(label.c_str(), field, pointer, false, value, ctx); break;
+		case widget::text: changed = edit_text(label.c_str(), field, pointer, false, value, ctx, edt::schema_ui::multiline_text(owner, field.key)); break;
 		case widget::asset: changed = edit_text(label.c_str(), field, pointer, true, value, ctx); break;
 		case widget::group: changed = edit_group(label.c_str(), field, spec, *nested, value, pointer, ctx, depth); break;
 		case widget::list: changed = edit_list(label.c_str(), field, spec, value, pointer, ctx, depth); break;
@@ -1290,6 +1303,19 @@ bool edt::schema_ui::draw_picker_popup(const edt::picker::filter& wanted, const 
 	ImGui::EndChild();
 	ImGui::EndPopup();
 	return picked;
+}
+
+bool edt::schema_ui::multiline_text(std::string_view type_name, std::string_view key)
+{
+	struct hint
+	{
+		std::string_view type_name;
+		std::string_view key;
+	};
+	static constexpr hint k_hints[] = {
+		{ "text_desc", "/text" },
+	};
+	return std::ranges::any_of(k_hints, [&](const hint& item) { return item.type_name == type_name && item.key == key; });
 }
 
 std::string edt::schema_ui::display_label(const desc::field_schema& field)

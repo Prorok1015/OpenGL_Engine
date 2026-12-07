@@ -63,6 +63,12 @@ namespace
 		]
 	})";
 
+	// The schema of the text component, as far as the multi-line hint reads it (the name and the key).
+	constexpr const char* k_text_schema = R"({
+		"name": "text_desc", "kind": "component",
+		"fields": [ { "name": "text", "kind": "string", "default": "" }, { "name": "label", "kind": "string", "default": "" } ]
+	})";
+
 	// A map has no blob layout, so it comes from a C++ type: the schema is generated, not parsed.
 	enum class speed_value { slow, fast };
 	BOOST_DESCRIBE_ENUM(speed_value, slow, fast)
@@ -230,6 +236,29 @@ namespace
 BOOST_FIXTURE_TEST_SUITE(EdtSchemaInspectorTests, schema_fixture)
 
 // ---------------------------------------------------------------- the widget follows the kind and the hints
+
+BOOST_AUTO_TEST_CASE(OnlyTheTextOfAText_IsAMultilineField)
+{
+	BOOST_CHECK(ui::multiline_text("text_desc", "/text"));
+	BOOST_CHECK(!ui::multiline_text("text_desc", "/font"));
+	BOOST_CHECK(!ui::multiline_text("edt.widget", "/text"));
+	BOOST_CHECK(!ui::multiline_text("", "/text"));
+	BOOST_CHECK(!ui::multiline_text("text_desc", ""));
+}
+
+BOOST_AUTO_TEST_CASE(AMultilineTextField_IsDrawnAsTextAndLeavesTheValueAlone)
+{
+	const desc::type_schema* schema = descs->register_schema(desc::parse_type_schema(parse(k_text_schema)));
+	BOOST_REQUIRE(schema != nullptr);
+	imgui_ctx imgui;
+	json::value value = json::parse(R"({"text":"first\nsecond","label":"x"})");
+	bool changed = true;
+	const drawn_list drawn = draw_twice(imgui, *schema, descs->schemas(), value, &changed);
+	BOOST_CHECK(widget_at(drawn, "/text") == ui::widget::text);
+	BOOST_CHECK(widget_at(drawn, "/label") == ui::widget::text);
+	BOOST_CHECK(!changed);
+	BOOST_CHECK_EQUAL(std::string(value.at("text").as_string()), "first\nsecond");
+}
 
 BOOST_AUTO_TEST_CASE(DescribeWidget_PicksTheWidgetFromTheKind)
 {

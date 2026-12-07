@@ -408,6 +408,30 @@ BOOST_AUTO_TEST_CASE(a_nested_patch_of_the_schema_leaves_is_applied_and_undone)
 	BOOST_TEST(!scene.history().can_undo());
 }
 
+// #1658: the text and the font of a text component are edited like any other field: one record each, and an undo takes each back.
+BOOST_AUTO_TEST_CASE(the_text_and_the_font_of_a_text_component_are_set_and_undone_one_record_each)
+{
+	const std::string crate = ref({ "00000000000000a4" });
+	BOOST_REQUIRE(call("component.add", R"({"ref":)" + crate + R"(,"key":"label","type":"text_desc"})").ok);
+	const auto text = call("component.set", R"({"ref":)" + crate + R"(,"key":"label","patch":{"text":"first\nsecond"}})");
+	BOOST_REQUIRE_MESSAGE(text.ok, text.error);
+	const auto font = call("component.set", R"({"ref":)" + crate + R"(,"key":"label","patch":{"font":"res://fonts/Other.font.desc"}})");
+	BOOST_REQUIRE_MESSAGE(font.ok, font.error);
+
+	const auto& overrides = child(root(), 0xa4)->components.at("label").overrides;
+	BOOST_TEST(std::string(overrides.at("text").as_string()) == "first\nsecond");
+	BOOST_TEST(std::string(overrides.at("font").as_string()) == "res://fonts/Other.font.desc");
+
+	BOOST_REQUIRE(scene.undo());
+	const auto& after_font = child(root(), 0xa4)->components.at("label").overrides;
+	BOOST_TEST(!after_font.contains("font"));
+	BOOST_TEST(std::string(after_font.at("text").as_string()) == "first\nsecond");
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(!child(root(), 0xa4)->components.at("label").overrides.contains("text"));
+	BOOST_REQUIRE(scene.redo());
+	BOOST_TEST(std::string(child(root(), 0xa4)->components.at("label").overrides.at("text").as_string()) == "first\nsecond");
+}
+
 BOOST_AUTO_TEST_CASE(a_nested_patch_inside_a_prefab_instance_becomes_override_records)
 {
 	const std::string eye = ref({ "00000000000000e1", "00000000000000c1" }, "w1");
