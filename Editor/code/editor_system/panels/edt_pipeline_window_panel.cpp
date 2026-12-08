@@ -267,7 +267,7 @@ bool edt::pipeline_window_panel::draw_pass_picker(json::array& links)
 			if (picked) {
 				if (m_pick_index >= links.size()) {
 					const desc::desc_system* descs = m_services.descs();
-					changed = links_edit::add(links, parent, descs ? descs->current_version("pass_desc") : 1);
+					changed = links_edit::add(links, parent, descs ? descs->current_version("pass_desc") : rnd::k_pass_desc_version);
 				} else {
 					changed = links_edit::set_parent(links, m_pick_index, parent);
 				}

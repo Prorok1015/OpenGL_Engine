@@ -420,9 +420,9 @@ namespace
 		return out;
 	}
 
-	bool error_under(const std::vector<res::diagnostic>& errors, std::string_view pointer)
+	bool error_at(const std::vector<res::diagnostic>& errors, std::string_view pointer)
 	{
-		return std::ranges::any_of(errors, [pointer](const res::diagnostic& item) { return item.json_path.starts_with(pointer); });
+		return std::ranges::any_of(errors, [pointer](const res::diagnostic& item) { return item.json_path == pointer; });
 	}
 
 	std::string pipeline_with(std::string_view links)
@@ -441,28 +441,38 @@ BOOST_AUTO_TEST_CASE(TheFileValidation_AcceptsAGoodLink_AndTheShorthandsOfAPass)
 	BOOST_TEST(errors_of(*descs, R"({"__type":"pipeline_desc","__version":1})").empty());
 }
 
-BOOST_AUTO_TEST_CASE(TheFileValidation_RefusesAWrongLink)
+BOOST_AUTO_TEST_CASE(TheFileValidation_RefusesAWrongLink_AtItsExactPointer)
 {
-	const auto refused = [this](std::string_view links, std::string_view under) {
+	const auto refused = [this](std::string_view links, std::string_view at) {
 		const auto errors = errors_of(*descs, pipeline_with(links));
-		BOOST_TEST_CONTEXT(links) BOOST_TEST(error_under(errors, under));
+		BOOST_TEST_CONTEXT(links) BOOST_TEST(error_at(errors, at));
 	};
-	refused(R"({"__type":"pass_desc","__version":1,"name":"a","__parent":"http://x/y.pass.desc"})", "/passes/0/__parent");
-	refused(R"({"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc","bogus":{}})", "/passes/0/bogus");
-	refused(R"({"__type":"pass_desc","__version":1,"name":"a","enabled":"yes"})", "/passes/0");
-	refused(R"({"__type":"pass_desc","__version":1,"name":"a","when":5})", "/passes/0");
-	refused(R"({"__type":"pass_desc","__version":1,"name":"a","shader":{"source":"shader_pass","vertex":"../../outside.vert"}})", "/passes/0/shader");
-	refused(R"({"__type":"pass_desc","__version":1,"name":"a","shader":{"source":"shader_pass","vertex":"/etc/passwd"}})", "/passes/0/shader");
+	constexpr std::string_view head = R"({"__type":"pass_desc","__version":1,"name":"a",)";
+	for (const std::string_view parent : { "http://x/y.pass.desc", "engine://passes/depth_prepass.pass.desc", "file:///x.pass.desc", "../x.pass.desc", "/abs/x.pass.desc" }) {
+		refused(std::format(R"({}"__parent":"{}"}})", head, parent), "/passes/0/__parent");
+	}
+	refused(std::format(R"({}"__parent":"res://passes/depth_prepass.pass.desc","bogus":{{}}}})", head), "/passes/0/bogus");
+	refused(std::format(R"({}"__parent":"res://passes/depth_prepass.pass.desc","primitive":5}})", head), "/passes/0/primitive");
+	refused(std::format(R"({}"enabled":"yes"}})", head), "/passes/0/enabled");
+	refused(std::format(R"({}"when":5}})", head), "/passes/0/when");
+	refused(std::format(R"({}"shader":{{"source":"shader_pass","vertex":"../../outside.vert"}}}})", head), "/passes/0/shader/vertex");
+	refused(std::format(R"({}"shader":{{"source":"shader_pass","vertex":"/etc/passwd"}}}})", head), "/passes/0/shader/vertex");
+	refused(std::format(R"({}"shader":{{"source":"shader_pass","fragment":"../../outside.frag"}}}})", head), "/passes/0/shader/fragment");
+	refused(R"({"__type":"pass_desc","__version":99,"name":"a"})", "/passes/0/__version");
 	refused(R"("../../etc")", "/passes/0");
 	refused(R"({"name":"a","__parent":"res://passes/depth_prepass.pass.desc"})", "/passes/0/__type");
 	refused(R"({"__type":"material_desc","name":"a"})", "/passes/0/__type");
+	refused(R"({"__type":"pass_desc","__version":1})", "/passes/0/name");
+	refused(R"({"__type":"pass_desc","__version":1,"name":""})", "/passes/0/name");
+	refused(std::format(R"({},{})", k_good_link, k_good_link), "/passes/1/name");
+	BOOST_TEST(error_at(errors_of(*descs, R"({"__type":"pipeline_desc","__version":1,"passes":5})"), "/passes"));
 }
 
 BOOST_AUTO_TEST_CASE(OnlyAPipelineHasLinks_AnotherTypesPassesAreCheckedBySchema)
 {
 	const auto errors = errors_of(*descs, R"({"__type":"pass_desc","__version":1,"primitive":"draw",)"
 		R"("passes":[{"__type":"pass_desc","__version":1,"name":"x"}]})");
-	BOOST_TEST(error_under(errors, "/passes/0/name"));
+	BOOST_TEST(error_at(errors, "/passes/0/name"));
 }
 
 BOOST_AUTO_TEST_CASE(TheVersionOfALink_IsTheCurrentVersionOfAPass)

@@ -1125,22 +1125,38 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 	// link is a typed pass_desc node; what a link holds of a pass is checked by the walk below, as for a standalone pass.
 	const auto check_pipeline_links = [&](const json::object& file) {
 		for (const rnd::pipeline_problem& problem : rnd::check_pipeline_json(descs, res::tag{ std::string(resource) }, file)) {
-			// The fields of a pass: the walk reports them. A new pipeline has no `passes` yet: it opens, and the window adds them.
-			if (problem.code == "pipeline/invalid_pass" || problem.message == "pipeline_desc must declare 'passes'") continue;
+			// What the walk or the loop below reports is not asked twice (the rows are counted): the fields of a pass, the form of a link and
+			// of its `__type` and `__parent`, the fields of the pipeline itself. A new pipeline has no `passes` yet: it opens, and the window adds them.
+			const std::string_view code = problem.code;
+			if (code == "pipeline/invalid_pass" || code == "pipeline/invalid_link" || code == "pipeline/invalid_pass_type" || code == "pipeline/missing_parent") continue;
+			const bool under_links = problem.json_pointer.starts_with("/passes/");
+			if ((code == "pipeline/unknown_field" || code == "pipeline/invalid_value") && !under_links) continue;
+			if (!file.contains("passes") && problem.json_pointer == "/passes") continue;
 			schema_error(problem.json_pointer, problem.message);
 		}
 		const json::value* passes = file.if_contains("passes");
 		if (!passes || !passes->is_array()) return;
 		std::size_t index = 0;
+		std::unordered_set<std::string> names;
 		for (const json::value& link : passes->as_array()) {
 			const std::string at = std::format("/passes/{}", index++);
 			if (!link.is_object()) {
 				schema_error(at, "a pass link must be an object {\"__type\": \"pass_desc\", \"name\": ..., \"__parent\": ...}");
 				continue;
 			}
-			const json::value* type = link.as_object().if_contains("__type");
+			const json::object& node = link.as_object();
+			const json::value* type = node.if_contains("__type");
 			if (!type || !type->is_string() || view_of(type->as_string()) != rnd::pass_desc::__type) {
 				schema_error(at + "/__type", "a pass link is a `pass_desc` node: `__type` must be \"pass_desc\"");
+			}
+			const json::value* name = node.if_contains("name");
+			if (!name || !name->is_string() || name->as_string().empty()) {
+				schema_error(at + "/name", "a pass link needs a `name`: a non-empty string");
+			} else if (!names.emplace(view_of(name->as_string())).second) {
+				schema_error(at + "/name", std::format("'{}' is the name of another pass link", view_of(name->as_string())));
+			}
+			if (const json::value* enabled = node.if_contains("enabled"); enabled && !enabled->is_bool()) {
+				schema_error(at + "/enabled", "`enabled` must be true or false");
 			}
 		}
 	};
