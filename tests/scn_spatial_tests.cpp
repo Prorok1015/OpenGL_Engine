@@ -811,11 +811,6 @@ float outside_by(const scn::shape& volume, const glm::mat3& inverse_rotation, co
 	return 0.f;
 }
 
-float outside_by(const scn::shape& volume, const glm::vec3& p)
-{
-	return outside_by(volume, volume.kind == scn::shape_kind::box ? inverse_rotation_of(volume) : glm::mat3{ 1.f }, p);
-}
-
 // The samples that can come within `bound` of a point of the line through `origin` along `direction` (unit): a sample farther from the whole line
 // is farther from every point of it, so a march that asks for a distance under `bound` never needs the others (the line, not the half-line: t < 0 does not matter).
 std::vector<glm::vec3> samples_near_line(const std::vector<glm::vec3>& samples, const glm::vec3& origin, const glm::vec3& direction, float bound)
