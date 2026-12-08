@@ -1,0 +1,108 @@
+#include "edt_pipeline_check.h"
+#include <snk/desc/desc_system.h>
+#include <snk/resource/res_system.h>
+#include <format>
+#include <set>
+
+namespace
+{
+	std::string_view queue_name(rnd::pass_filter_queue queue)
+	{
+		switch (queue) {
+		case rnd::pass_filter_queue::opaque: return "opaque";
+		case rnd::pass_filter_queue::transparent: return "transparent";
+		case rnd::pass_filter_queue::all: return "all";
+		case rnd::pass_filter_queue::sky: return "sky";
+		}
+		return {};
+	}
+
+	std::string_view load_name(rnd::pass_load_op load)
+	{
+		switch (load) {
+		case rnd::pass_load_op::load: return "load";
+		case rnd::pass_load_op::clear: return "clear";
+		case rnd::pass_load_op::camera: return "camera";
+		}
+		return {};
+	}
+}
+
+std::string edt::merged_pass_text(const rnd::pass_desc& pass)
+{
+	std::string text = pass.primitive.value_or("(no primitive)");
+	if (pass.filter && pass.filter->queue) {
+		text += std::format(" {}", queue_name(*pass.filter->queue));
+	}
+	if (pass.targets) {
+		std::string names;
+		if (pass.targets->color) {
+			for (const rnd::pass_color_target_desc& color : *pass.targets->color) {
+				names += std::format("{}{} ({})", names.empty() ? "" : ", ", color.name, load_name(color.load));
+			}
+		}
+		if (pass.targets->depth && pass.targets->depth->name) {
+			names += std::format("{}{}", names.empty() ? "" : ", ", *pass.targets->depth->name);
+		}
+		if (!names.empty()) text += " -> " + names;
+	}
+	return text;
+}
+
+edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const res::tag& scope, const boost::json::object& value,
+	const rnd::pass_lookup_fn& pass_of)
+{
+	pipeline_check out;
+	out.problems = rnd::check_pipeline_json(descs, scope, value);
+	if (!out.problems.empty()) {
+		return out;
+	}
+	auto pipeline = std::dynamic_pointer_cast<rnd::pipeline_desc>(descs.create_instance(rnd::pipeline_desc::__type, scope));
+	if (!pipeline) {
+		return out;
+	}
+	pipeline->deserialize(descs, value);
+	const rnd::compiled_pipeline compiled = rnd::compile_pipeline(descs, *pipeline, pass_of);
+	out.problems = compiled.problems;
+	out.merged.reserve(compiled.passes.size());
+	for (const rnd::compiled_pipeline_pass& pass : compiled.passes) {
+		out.merged.push_back(pass.pass.primitive ? merged_pass_text(pass.pass) : std::string{});
+	}
+	return out;
+}
+
+edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources, desc::desc_system& descs, const res::tag& scope,
+	const boost::json::object& value)
+{
+	std::set<std::string> asked;
+	bool pending = false;
+	const auto request = [&](const res::tag& tag) {
+		const std::string key(tag.view());
+		asked.insert(key);
+		auto it = m_passes.find(key);
+		if (it == m_passes.end()) it = m_passes.emplace(key, resources.require<rnd::pass_desc>(tag)).first;
+		pending = pending || (!it->second.is_ready() && !it->second.has_error());
+	};
+	if (const boost::json::value* passes = value.if_contains("passes"); passes && passes->is_array()) {
+		for (const boost::json::value& link : passes->as_array()) {
+			if (!link.is_object()) continue;
+			const boost::json::value* parent = link.as_object().if_contains("__parent");
+			if (parent && parent->is_string() && !parent->as_string().empty()) request(res::tag{ std::string(parent->as_string()) });
+		}
+	}
+	std::erase_if(m_passes, [&asked](const auto& item) { return !asked.contains(item.first); });
+	if (pending) {
+		pipeline_check out;
+		out.pending = true;
+		out.problems = rnd::check_pipeline_json(descs, scope, value);
+		return out;
+	}
+	return check_pipeline_value(descs, scope, value, [this](const res::tag& parent, std::string& failure) -> const rnd::pass_desc* {
+		const auto it = m_passes.find(std::string(parent.view()));
+		if (it == m_passes.end() || !it->second.is_ready() || it->second.has_error()) {
+			failure = std::format("failed to load '__parent' '{}'", parent.view());
+			return nullptr;
+		}
+		return it->second.get().get();
+	});
+}

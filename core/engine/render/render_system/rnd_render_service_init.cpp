@@ -273,13 +273,14 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	register_structure<rnd::pass_color_target_desc>(desc_sys, "pass_color_target_desc");
 	register_structure<rnd::pass_depth_target_desc>(desc_sys, "pass_depth_target_desc");
 	register_structure<rnd::pass_targets_desc>(desc_sys, "pass_targets_desc");
-	desc_sys.register_desc<rnd::pass_desc>("pass_desc");
+	// Documents: the editor opens a .pass.desc and a .pipeline.desc as data (#1628); `passes` is the one custom field, with its json_codec.
+	desc_sys.register_document<rnd::pass_desc>("pass_desc");
 
 	register_structure<rnd::pipeline_sampler_desc>(desc_sys, "pipeline_sampler_desc");
 	register_structure<rnd::pipeline_target_desc>(desc_sys, "pipeline_target_desc");
 	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
 	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
-	desc_sys.register_desc<rnd::pipeline_desc>("pipeline_desc");
+	desc_sys.register_document<rnd::pipeline_desc>("pipeline_desc");
 	// A document: the editor opens a .font.desc as data. Read with or without the font library; loaded only with it (#1652).
 	desc_sys.register_document<rnd::font_desc>("font_desc");
 }

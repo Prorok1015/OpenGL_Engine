@@ -7,6 +7,7 @@
 #include "edt_material_window_panel.h"
 #include "edt_texture_window_panel.h"
 #include "edt_font_window_panel.h"
+#include "edt_pipeline_window_panel.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -171,6 +172,9 @@ namespace {
 
 constexpr std::string_view k_texture_type = "texture_2d_desc";
 constexpr std::string_view k_font_type = "font_desc";
+constexpr std::string_view k_pipeline_type = "pipeline_desc";
+// The problems of the open pipeline windows (the renderer's own rows of a pipeline file are another source).
+constexpr const char* k_pipeline_problem_source = "render.pipeline";
 
 // Why an orphan's edits cannot be saved (#1404); empty for any other document.
 std::string orphan_note(edt::orphan_reason reason)
@@ -264,6 +268,23 @@ std::optional<edt::document_id> edt::data_document_host::open_instance(data_docu
 	return id;
 }
 
+void edt::data_document_host::publish_pipeline_rows(const res::tag& file, std::vector<problem> rows)
+{
+	const std::string key(file.view());
+	if (rows.empty()) {
+		m_pipeline_rows.erase(key);
+	} else {
+		m_pipeline_rows[key] = std::move(rows);
+	}
+	std::vector<problem> all;
+	for (const auto& [name, items] : m_pipeline_rows) all.insert(all.end(), items.begin(), items.end());
+	if (all.empty()) {
+		m_context.problems().clear(k_pipeline_problem_source);
+	} else {
+		m_context.problems().set(k_pipeline_problem_source, std::move(all));
+	}
+}
+
 void edt::data_document_host::attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind)
 {
 	document_manager& documents = m_context.documents();
@@ -271,6 +292,10 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	const preview_view view{ .render = &m_context.render(), .gui = &m_context.gui(), .input = m_input_router };
 	if (kind == data_window_kind::by_type && data.type() == k_texture_type) {
 		panel = std::make_shared<texture_window_panel>(data, m_services, id, quiet, view);
+	} else if (kind == data_window_kind::by_type && data.type() == k_pipeline_type) {
+		auto pipeline = std::make_shared<pipeline_window_panel>(data, m_services, id, quiet);
+		pipeline->set_problem_sink([this](const res::tag& file, std::vector<problem> rows) { publish_pipeline_rows(file, std::move(rows)); });
+		panel = std::move(pipeline);
 	} else if (kind == data_window_kind::by_type && data.type() == k_font_type) {
 		auto font = std::make_shared<font_window_panel>(data, m_services, id, quiet, view);
 		font->set_text_services(m_text_services);
