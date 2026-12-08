@@ -1,0 +1,34 @@
+#pragma once
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/shader/rnd_scene_shader_desc.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace desc { class desc_system; }
+namespace res { class resource_system; }
+
+// The engine's pass types (EPIC-85 section 4, #1620): the primitives `draw` and `fullscreen` and the code pass
+// `debug_lines`. Each reads its pass as the pipeline merged it and keeps no state of a view.
+namespace rnd
+{
+	// The program a `draw` pass's `shader_pass` mode uses for a material whose shader declares no such mode: put over the
+	// material's queue variant, as the z-prepass did with its own shaders.
+	using shader_pass_fallbacks = std::map<std::string, shader_config::shader_program_data, std::less<>>;
+
+	// A problem for each stage of `program` whose file `resources` does not have, named after `what`: a shader that is
+	// missing is a problem of the pipeline, not a pass that silently draws nothing.
+	void check_shader_files(const res::resource_system& resources, const shader_config::shader_program_data& program,
+		std::string_view what, std::vector<std::string>& problems);
+
+	// `fallbacks` must outlive the type.
+	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
+		const shader_pass_fallbacks& fallbacks);
+	// `resources` maps an engine:// shader to res:// where the engine root is not mounted.
+	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
+	std::shared_ptr<pipeline_pass_type> make_debug_lines_pass_type(desc::desc_system& descs, res::resource_system& resources);
+}

@@ -491,6 +491,17 @@ jobs:
           python3 tools/ci/check_sdk_shared_set.py --self-test
           python3 tools/ci/check_sdk_shared_set.py "${SDK_PREFIX}"
 
+      # #1721: snk::game_host links the font rasterizer library and FreeType, so the static set exports both.
+      - name: Check the static set carries the font rasterizer
+        run: |
+          targets="${SDK_PREFIX}/lib/cmake/snake_sdk/snake_sdk_staticTargets.cmake"
+          for t in snk::static_font_rasterizer_freetype snk::static_thirdparty_freetype; do
+            if ! grep -Fq "add_library(${t} STATIC IMPORTED)" "$targets"; then
+              echo "::error::${targets} does not define ${t}"
+              exit 1
+            fi
+          done
+
       - name: Build and run the consumer against each engine
         run: |
           for engine in static shared; do

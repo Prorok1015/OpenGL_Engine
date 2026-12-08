@@ -1,13 +1,17 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/rnd_render_pass_interface.h>
+#include <memory>
 
 #include <algorithm>
 #include <string>
 #include <vector>
 
-// Records and asserts the exact driver call sequence of the current 7-pass render_frame (EPIC-85 section 7, #1620):
-// frame_upload (set-calls only), z_prepass, opaque, skybox, transparent (WBOIT), debug, composition.
-// Each frame is compared whole with its golden in tests/data/pipeline_golden; the pipeline path of the next PR records the same.
+// Records and asserts the exact driver call sequence of render_frame (EPIC-85 section 7, #1620): frame_upload (set-calls
+// only), then the default pipeline's passes, named as it names them: prepass, opaque, sky, transparent (WBOIT), debug, compose.
+// Each frame is compared whole with its golden in tests/data/pipeline_golden, recorded on the old passes.
 
 namespace
 {
@@ -89,12 +93,12 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	// The whole frame, as the new pipeline path must record it too.
 	check_golden(frame, "single_screen");
 	// frame_upload does no render pass; the 6 GPU render passes are:
-	// 0: z_prepass, 1: opaque, 2: skybox, 3: transparent, 4: debug (before composition!), 5: composition.
+	// 0: prepass, 1: opaque_screen, 2: sky_screen, 3: transparent, 4: debug_screen (before compose!), 5: compose.
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 6u);
 	for (const recorded_pass& pass : frame.passes) {
 		BOOST_TEST(pass.ended);
 	}
-	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "skybox", "transparent", "debug", "composition" };
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "debug_screen", "compose" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 
 	const res::tag default_depth(res::tag::memory, "__z_prepass_rt");
@@ -325,7 +329,7 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	check_golden(frame, "empty_transparent");
 	// Only 4 passes run: z_prepass, opaque, skybox, debug. Both transparent and composition are skipped!
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 4u);
-	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "skybox", "debug" };
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "debug_screen" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	BOOST_TEST(frame.passes[0].colors.empty()); // z_prepass
 	BOOST_TEST(frame.passes[1].backbuffer);     // opaque
@@ -335,6 +339,66 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 	BOOST_TEST(frame.passes[2].draws[0].pipeline.shader.fragment_title == "sky{ ALPHA_TEST }.frag");
 	BOOST_REQUIRE(!frame.passes[3].draws.empty());
 	BOOST_TEST((frame.passes[3].draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+}
+
+namespace
+{
+	// A module's pass (add_render_pass): counts the groups it is run for.
+	class counting_pass final : public rnd::render_pass_interface
+	{
+	public:
+		void execute(rnd::render_context&, rnd::driver::driver_interface&) override { ++runs; }
+		int runs = 0;
+	};
+}
+
+// A pipeline with problems runs none of its passes (EPIC-85 section 7, #1620): the frame still begins and ends, and the
+// passes added with add_render_pass still run, but no render pass of the pipeline begins.
+BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass_AndTheAddedPassesStillRun)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("failed");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world);
+
+	rnd::compiled_pipeline broken;
+	broken.source = res::tag{ "memory://t/broken.pipeline.desc" };
+	rnd::pipeline_problem problem;
+	problem.code = "pipeline.broken";
+	problem.message = "broken on purpose";
+	broken.problems.push_back(problem);
+	auto& render = fx.storage.require<rnd::render_system>();
+	BOOST_TEST(!render.set_pipeline(broken).empty());
+	const auto added = std::make_shared<counting_pass>();
+	render.add_render_pass(added);
+
+	const recorded_frame frame = fx.capture_frame();
+	render.remove_render_pass(added);
+	BOOST_TEST(frame.passes.empty());
+	// capture_frame runs warm-up frames before the recorded one: the added pass ran in each of them.
+	BOOST_TEST(added->runs >= 1);
+}
+
+// The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the
+// pipeline runs pass by pass (#1620), so this golden records the order the frame takes.
+BOOST_AUTO_TEST_CASE(TextureThenScreenCameraInOneGroup_RecordsTheGroupsOrder)
+{
+	pipeline_call_fixture fx;
+	auto& w0 = fx.add_world("w0");
+	auto& w1 = fx.add_world("w1");
+
+	const glm::ivec4 vp{ 0, 0, 256, 256 };
+	const res::tag rt0(res::tag::memory, "__cam0_rt");
+	fx.add_camera(w0, 0, vp, rt0);
+	fx.add_camera(w1, 0, vp);
+	populate_full_scene(fx, w0, k_no_transparent);
+	populate_full_scene(fx, w1);
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_TEST(std::ranges::any_of(frame.passes, [](const recorded_pass& p) { return p.backbuffer; }));
+	BOOST_TEST(std::ranges::any_of(frame.passes, [&](const recorded_pass& p) { return !p.colors.empty() && p.colors[0].target == rt0; }));
+	check_golden(frame, "texture_then_screen_one_group");
 }
 
 BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFallbackTargets)
@@ -363,15 +427,15 @@ BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_ExecutePassByPassWithSharedFa
 	const res::tag shared_reveal(res::tag::memory, "__waight_rt_transparent_rt");
 
 	// Pass-by-pass execution across the priority group:
-	// 0,1: z_prepass(cam0), z_prepass(cam1) — both write shared_depth!
-	// 2,3: opaque(cam0 -> backbuffer), opaque(cam1 -> rt1 + shared_depth)
-	// 4,5: skybox(cam0 -> backbuffer), skybox(cam1 -> rt1 + shared_depth)
+	// 0,1: prepass(cam0), prepass(cam1) — both write shared_depth!
+	// 2,3: opaque_screen(cam0 -> backbuffer), opaque_texture(cam1 -> rt1 + shared_depth)
+	// 4,5: sky_screen(cam0 -> backbuffer), sky_texture(cam1 -> rt1 + shared_depth)
 	// 6:   transparent(cam0 -> shared_accum + shared_reveal + shared_depth); cam1 has no transparent draws -> skipped!
-	// 7,8: debug(cam0 -> backbuffer), debug(cam1 -> rt1 + shared_depth)
-	// 9,10: composition(cam0 -> backbuffer), composition(cam1 -> rt1, runs because cam0 created shared_accum/reveal!)
+	// 7,8: debug_screen(cam0 -> backbuffer), debug_texture(cam1 -> rt1 + shared_depth)
+	// 9,10: compose(cam0 -> backbuffer), compose(cam1 -> rt1, runs because cam0 created shared_accum/reveal!)
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 11u);
-	const std::vector<std::string> expected_names{ "z_prepass", "z_prepass", "opaque", "opaque", "skybox", "skybox", "transparent",
-		"debug", "debug", "composition", "composition" };
+	const std::vector<std::string> expected_names{ "prepass", "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture",
+		"transparent", "debug_screen", "debug_texture", "compose", "compose" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	for (const recorded_pass& pass : frame.passes) {
 		BOOST_REQUIRE(!pass.draws.empty());
@@ -434,7 +498,7 @@ BOOST_AUTO_TEST_CASE(NoSkyboxMaterial_SkipsSkyPass)
 	const recorded_frame frame = fx.capture_frame();
 	check_golden(frame, "no_sky");
 	// The skybox pass skips a camera without a skybox material: no render pass begins and no sky program draws.
-	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "transparent", "debug", "composition" };
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "transparent", "debug_screen", "compose" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	for (const recorded_pass& pass : frame.passes) {
 		for (const recorded_draw& d : pass.draws) {
@@ -460,12 +524,12 @@ BOOST_AUTO_TEST_CASE(CameraClearDepthAndNone_LoadTheColourAndClearDepthOnlyForDe
 			const drv::load_op depth_load = clears_depth ? drv::load_op::clear : drv::load_op::load;
 
 			const recorded_pass& prepass = frame.passes[0];
-			BOOST_TEST(prepass.name == "z_prepass");
+			BOOST_TEST(prepass.name == "prepass");
 			BOOST_REQUIRE(prepass.depth.has_value());
 			BOOST_TEST((prepass.depth->load == depth_load));
 
 			const recorded_pass& opaque = frame.passes[1];
-			BOOST_TEST(opaque.name == "opaque");
+			BOOST_TEST(opaque.name == "opaque_screen");
 			BOOST_TEST(opaque.backbuffer);
 			BOOST_TEST((opaque.render_area == k_vp));
 			BOOST_REQUIRE_EQUAL(opaque.colors.size(), 1u);
@@ -490,7 +554,7 @@ BOOST_AUTO_TEST_CASE(WireframeScreenCamera_DrawsSceneQueuesAsLinesAndFullscreenP
 	for (const recorded_pass& pass : frame.passes) {
 		BOOST_REQUIRE(!pass.draws.empty());
 		// scene_polygon(camera) applies to the scene queues only; sky, debug lines and composition stay FILL.
-		const bool scene_queue = pass.name == "z_prepass" || pass.name == "opaque" || pass.name == "transparent";
+		const bool scene_queue = pass.name == "prepass" || pass.name == "opaque_screen" || pass.name == "transparent";
 		const drv::polygon_mode expected = scene_queue ? drv::polygon_mode::LINE : drv::polygon_mode::FILL;
 		for (const recorded_draw& d : pass.draws) {
 			BOOST_TEST_CONTEXT("pass " << pass.name) {
@@ -510,7 +574,7 @@ BOOST_AUTO_TEST_CASE(NoDebugGeometry_RunsNoDebugPass)
 	const recorded_frame frame = fx.capture_frame();
 	check_golden(frame, "no_debug_lines");
 	// With no line in any packet the debug pass begins no render pass and draws nothing.
-	const std::vector<std::string> expected_names{ "z_prepass", "opaque", "skybox", "transparent", "composition" };
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "compose" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	BOOST_TEST(!draws_lines(frame));
 }

@@ -3,7 +3,7 @@ project(font_rasterizer_freetype)
 
 # snk_font_rasterizer_freetype (EPIC-68, #1651): the one library that reads a font file (FreeType), and the only owner of
 # FreeType. The engine never links it: the editor links it next to the engine (US-68-C: the adapter, the install rule,
-# INSTALL_RPATH, the PDB and the DLL in check_windows_package.sh) and unit_tests does; a game host will (US-68-D). Added only
+# INSTALL_RPATH, the PDB and the DLL in check_windows_package.sh) and unit_tests does; so does the static game host (#1721). Added only
 # when SNK_WITH_FREETYPE is ON (core/CMakeLists.txt). Shared next to snk_engine when the engine is shared (one FreeType per
 # process), static otherwise; same shape as the model import library (core/model_import, #1108).
 
@@ -14,10 +14,13 @@ add_subdirectory(${THIRD_PARTY_PATH}/freetype freetype)
 # snk_ftoption.h includes FreeType's own ftoption.h and then turns GPOS pair kerning, Mac font containers and zlib off (kerning is read
 # by fnt::read_kerning, which checks every offset; the fonts are never gzip-packed).
 # snk_ftmodule.h is the list of the drivers and renderers linked: TrueType and the SDF renderers only, not the BDF/PCF
-# code (MIT licences we do not ship) or the other drivers. Defined for FreeType and for everything that includes it, so
-# every translation unit sees the same options.
-target_include_directories(freetype PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ftconfig")
-target_compile_definitions(freetype PUBLIC FT_CONFIG_OPTIONS_H="snk_ftoption.h" FT_CONFIG_MODULES_H="snk_ftmodule.h")
+# code (MIT licences we do not ship) or the other drivers. Defined for FreeType and this library, the only code that includes
+# FreeType, so every translation unit sees the same options. PRIVATE, not PUBLIC: the static SDK exports FreeType through
+# game_host (#1721), and snk_ftmodule.h is a module list, not a header a consumer can include (package_consumer, #1726).
+set(_snk_ftconfig_dir "${CMAKE_CURRENT_SOURCE_DIR}/ftconfig")
+set(_snk_ftconfig_defs FT_CONFIG_OPTIONS_H="snk_ftoption.h" FT_CONFIG_MODULES_H="snk_ftmodule.h")
+target_include_directories(freetype PRIVATE "${_snk_ftconfig_dir}")
+target_compile_definitions(freetype PRIVATE ${_snk_ftconfig_defs})
 
 if(SNK_ENGINE_SHARED)
 	set(_fnt_type SHARED)
@@ -30,8 +33,15 @@ set_property(TARGET snk_font_rasterizer_freetype PROPERTY EXPORT_NAME font_raste
 # Compiled under core/ but not part of snk_engine: no SNK_ENGINE_BUILD (cmake/SnkTarget.cmake), SNK_API imports (#1652: the font adapter
 # uses the engine's resource and desc systems).
 set_property(TARGET snk_font_rasterizer_freetype PROPERTY SNK_OUTSIDE_ENGINE TRUE)
-snk_component_headers(snk_font_rasterizer_freetype)
+if(SNK_ENGINE_SHARED)
+	snk_component_headers(snk_font_rasterizer_freetype)
+else()
+	# The static SDK reaches it only through game_host's private link; its headers name include_base types (check_sdk_base_only.py).
+	snk_component_headers(snk_font_rasterizer_freetype SDK_INTERNAL)
+endif()
 
+target_include_directories(snk_font_rasterizer_freetype PRIVATE "${_snk_ftconfig_dir}")
+target_compile_definitions(snk_font_rasterizer_freetype PRIVATE ${_snk_ftconfig_defs})
 # Like snk_model_import_assimp: the engine's headers publicly (the library's headers name its types), its code from snk_engine.
 target_link_libraries(snk_font_rasterizer_freetype PUBLIC snk::engine_api PRIVATE snk::engine PRIVATE freetype PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>
 	PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)

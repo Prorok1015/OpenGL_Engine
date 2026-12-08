@@ -45,6 +45,7 @@
 #include <snk/model_codec/rnd_geometry_encode.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/render/rnd_material_desc.h>
+#include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_render_context.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_pass_interface.h>
@@ -122,7 +123,8 @@ namespace gs
 			rnd::driver::driver_interface_abi_revision, rnd::driver::shader_interface_abi_revision,
 			rnd::driver::vertex_array_interface_abi_revision, rnd::driver::buffer_interface_abi_revision,
 			rnd::render_pass_interface_abi_revision, rnd::material_compiler_interface_abi_revision,
-			rnd::texture_resolver_abi_revision>;
+			rnd::texture_resolver_abi_revision, rnd::view_context_abi_revision, rnd::pass_instance_abi_revision,
+			rnd::pipeline_pass_type_abi_revision>;
 
 		// Module code instantiates EnTT, Boost.JSON and glm from the headers it was built with (on MSVC it links a
 		// Boost.JSON of its own): another version may change what crosses the boundary without changing a listed size.
