@@ -510,6 +510,10 @@ void edt::data_document_host::request_save_to_asset(document_id id)
 
 void edt::data_document_host::tick()
 {
+	// The pipeline windows' checks follow their documents drawn or not: a window in a hidden tab keeps its Problems rows right.
+	for (const auto& [id, shown] : m_windows) {
+		if (auto* pipeline = dynamic_cast<pipeline_window_panel*>(shown.panel.get())) pipeline->update();
+	}
 	if (m_waiting_count.empty()) return;
 	const auto now = std::chrono::steady_clock::now();
 	for (auto it = m_waiting_count.begin(); it != m_waiting_count.end();) {

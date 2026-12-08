@@ -4,6 +4,7 @@
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <boost/json/object.hpp>
+#include <cstddef>
 #include <map>
 #include <string>
 #include <vector>
@@ -34,11 +35,15 @@ namespace edt
 		const rnd::pass_lookup_fn& pass_of);
 
 	// The check of a document's value with the `*.pass.desc` files it names asked for through the resource system (not blocking, held
-	// while the checker lives and a link names them). Main thread. The checker must go before the resource system does.
+	// while a link names them; asked again at every check, so a pass file that was fixed or edited is read as it is now). Main thread.
+	// The checker must go before the resource system does.
 	class pipeline_checker
 	{
 	public:
 		pipeline_check check(res::resource_system& resources, desc::desc_system& descs, const res::tag& scope, const boost::json::object& value);
+
+		// The passes held now (one per file a link names).
+		std::size_t held() const { return m_passes.size(); }
 
 	private:
 		using pass_handle = ::core::res::res_handle<rnd::pass_desc>;

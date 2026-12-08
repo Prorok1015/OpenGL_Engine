@@ -4,6 +4,7 @@
 #include "edt_pipeline_check.h"
 #include <snk/editor/edt_problem_list.h>
 #include <snk/model_codec/res_tag.h>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -29,6 +30,10 @@ namespace edt
 
 		void set_problem_sink(pipeline_problem_sink sink) { m_sink = std::move(sink); }
 		const pipeline_check& check() const { return m_check; }
+		// Once a frame, drawn or not (the host calls it): the check runs again when the document changed, while a pass is loading and once
+		// a second otherwise (a pass file edited or fixed on disk changes the answer with no change of this document), so a window in a
+		// hidden tab keeps its Problems rows right. `now` is the clock the throttle reads.
+		void update(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
 	protected:
 		void draw_before_fields() override;
@@ -36,7 +41,8 @@ namespace edt
 		bool draw_custom_field(const std::string& label, boost::json::value& value) override;
 
 	private:
-		void refresh_check();
+		void refresh_check(std::chrono::steady_clock::time_point now);
+		void forget_name_edit();
 		bool draw_link(boost::json::array& links, std::size_t index);
 		bool draw_pass_picker(boost::json::array& links);
 		std::vector<problem> rows() const;
@@ -46,6 +52,9 @@ namespace edt
 		pipeline_checker m_checker;
 		pipeline_check m_check;
 		std::uint64_t m_checked_generation = ~std::uint64_t{ 0 };
+		std::chrono::steady_clock::time_point m_checked_at{};
+		// The file the rows were published for: the document may be gone when the window is.
+		res::tag m_published_file;
 		pipeline_problem_sink m_sink;
 		std::vector<problem> m_published;
 		bool m_published_any = false;
@@ -56,6 +65,7 @@ namespace edt
 		// The link whose pass the picker changes; links.size() adds one.
 		std::size_t m_pick_index = 0;
 		bool m_open_picker = false;
+		std::uint64_t m_pick_generation = 0;
 		std::string m_query;
 		picker::page_cache m_page;
 	};

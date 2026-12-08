@@ -49,7 +49,15 @@ edt::pipeline_window_panel::pipeline_window_panel(data_document& document, edito
 
 edt::pipeline_window_panel::~pipeline_window_panel()
 {
-	if (m_sink && m_published_any) m_sink(m_document.source(), {});
+	// By the cached file: the document may be closed before the last reference to this window goes.
+	if (m_sink && m_published_any) m_sink(m_published_file, {});
+}
+
+void edt::pipeline_window_panel::forget_name_edit()
+{
+	m_name_index = ~std::size_t{ 0 };
+	m_name_text.clear();
+	m_name_refused.clear();
 }
 
 std::vector<edt::problem> edt::pipeline_window_panel::rows() const
@@ -66,38 +74,54 @@ std::vector<edt::problem> edt::pipeline_window_panel::rows() const
 	return out;
 }
 
-void edt::pipeline_window_panel::refresh_check()
+void edt::pipeline_window_panel::update(std::chrono::steady_clock::time_point now)
 {
-	if (m_checked_generation == m_document.generation() && !m_check.pending) return;
+	refresh_check(now);
+}
+
+void edt::pipeline_window_panel::refresh_check(std::chrono::steady_clock::time_point now)
+{
+	constexpr auto k_pending_wait = std::chrono::milliseconds(250);
+	constexpr auto k_recheck_wait = std::chrono::seconds(1);
+	const bool moved = m_checked_generation != m_document.generation();
+	if (!moved && now - m_checked_at < (m_check.pending ? k_pending_wait : k_recheck_wait)) return;
 	res::resource_system* resources = m_services.resources();
 	desc::desc_system* descs = m_services.descs();
 	if (!resources || !descs) return;
+	// An edit from elsewhere (undo, a reload) may have moved the links under what was being typed.
+	if (moved) forget_name_edit();
 	m_checked_generation = m_document.generation();
+	m_checked_at = now;
 	const json::value shown = m_document.shown();
 	m_check = shown.is_object() ? m_checker.check(*resources, *descs, m_document.source(), shown.as_object()) : pipeline_check{};
 	if (!m_sink) return;
-	std::vector<problem> now = rows();
-	if (now.size() == m_published.size() && std::equal(now.begin(), now.end(), m_published.begin(), [](const problem& a, const problem& b) {
+	std::vector<problem> fresh = rows();
+	if (fresh.size() == m_published.size() && std::equal(fresh.begin(), fresh.end(), m_published.begin(), [](const problem& a, const problem& b) {
 			return a.file == b.file && a.code == b.code && a.message == b.message;
 		})) {
 		return;
 	}
-	m_published = now;
-	m_published_any = !now.empty();
-	m_sink(m_document.source(), std::move(now));
+	m_published = fresh;
+	m_published_any = !fresh.empty();
+	m_published_file = m_document.source();
+	m_sink(m_published_file, std::move(fresh));
 }
 
 void edt::pipeline_window_panel::draw_before_fields()
 {
-	refresh_check();
+	refresh_check(std::chrono::steady_clock::now());
 }
 
 bool edt::pipeline_window_panel::draw_custom_field(const std::string& label, json::value& value)
 {
 	if (label != "passes") return data_document_panel::draw_custom_field(label, value);
-	const bool created = !value.is_array();
-	if (created) value = json::array{};
-	json::array& links = value.as_array();
+	if (!value.is_array() && !value.is_null()) {
+		ImGui::TextColored(colors().error, "passes is not a list: fix it in the file");
+		return false;
+	}
+	// An absent list is written only when a link is added.
+	json::array none;
+	json::array& links = value.is_array() ? value.as_array() : none;
 	bool changed = false;
 	ImGui::TextUnformatted("passes");
 	ImGui::SameLine();
@@ -111,12 +135,14 @@ bool edt::pipeline_window_panel::draw_custom_field(const std::string& label, jso
 	}
 	if (ImGui::Button("Add pass...")) {
 		m_pick_index = links.size();
+		m_pick_generation = m_document.generation();
 		m_open_picker = true;
 	}
 	// Outside the links' ids: the popup is asked for by the id it is drawn under.
 	if (std::exchange(m_open_picker, false)) ImGui::OpenPopup("##pipeline_pass_picker");
 	changed = draw_pass_picker(links) || changed;
-	if (created && !changed) value = nullptr;
+	if (changed) forget_name_edit();
+	if (changed && value.is_null()) value = std::move(none);
 	return changed;
 }
 
@@ -187,6 +213,7 @@ bool edt::pipeline_window_panel::draw_link(json::array& links, std::size_t index
 	ImGui::SameLine();
 	if (ImGui::SmallButton("Change...")) {
 		m_pick_index = index;
+		m_pick_generation = m_document.generation();
 		m_open_picker = true;
 	}
 	if (index < m_check.merged.size() && !m_check.merged[index].empty()) {
@@ -206,6 +233,12 @@ bool edt::pipeline_window_panel::draw_pass_picker(json::array& links)
 	const picker::catalog* catalog = asset_catalog();
 	if (!ImGui::BeginPopup("##pipeline_pass_picker")) return false;
 	bool changed = false;
+	// The links moved under the pick (an undo, a reload): the index it was made for is not the same link.
+	if (m_pick_generation != m_document.generation()) {
+		ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+		return false;
+	}
 	if (ImGui::IsWindowAppearing()) {
 		m_query.clear();
 		ImGui::SetKeyboardFocusHere();

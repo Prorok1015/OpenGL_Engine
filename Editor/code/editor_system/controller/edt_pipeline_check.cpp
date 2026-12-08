@@ -79,8 +79,7 @@ edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources
 	const auto request = [&](const res::tag& tag) {
 		const std::string key(tag.view());
 		asked.insert(key);
-		auto it = m_passes.find(key);
-		if (it == m_passes.end()) it = m_passes.emplace(key, resources.require<rnd::pass_desc>(tag)).first;
+		const auto it = m_passes.insert_or_assign(key, resources.require<rnd::pass_desc>(tag)).first;
 		pending = pending || (!it->second.is_ready() && !it->second.has_error());
 	};
 	if (const boost::json::value* passes = value.if_contains("passes"); passes && passes->is_array()) {
@@ -100,7 +99,10 @@ edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources
 	return check_pipeline_value(descs, scope, value, [this](const res::tag& parent, std::string& failure) -> const rnd::pass_desc* {
 		const auto it = m_passes.find(std::string(parent.view()));
 		if (it == m_passes.end() || !it->second.is_ready() || it->second.has_error()) {
-			failure = std::format("failed to load '__parent' '{}'", parent.view());
+			// Why the pass did not load (a cycle of its own parents, a missing parent, a refused field) is the load's text.
+			const std::string why = it == m_passes.end() ? std::string{} : it->second.error_text();
+			failure = why.empty() ? std::format("failed to load '__parent' '{}'", parent.view())
+				: std::format("failed to load '__parent' '{}': {}", parent.view(), why);
 			return nullptr;
 		}
 		return it->second.get().get();
