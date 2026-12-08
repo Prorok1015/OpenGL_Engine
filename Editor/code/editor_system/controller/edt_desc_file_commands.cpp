@@ -751,6 +751,8 @@ namespace {
 		if (type == "texture_2d_desc") return field_key == "/header" || field_key == "/pixels";
 		// Interpolation names of a timeline's track (#1472).
 		if (type == "timeline_track") return field_key == "/interp";
+		// The links of a pipeline (#1628): names, `__type` and `when` are plain text beside the `__parent` tags, which the walk below still checks.
+		if (type == "pipeline_desc") return field_key == "passes" || field_key == "/passes";
 		return type == "input_actions_desc" && (field_key == "actions" || field_key == "/actions");
 	}
 

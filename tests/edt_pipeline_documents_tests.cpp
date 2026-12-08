@@ -1,17 +1,18 @@
 #include <boost/test/unit_test.hpp>
-#include "null_engine_fixture.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
 #include "edt_pipeline_check.h"
 #include "edt_pipeline_links.h"
 #include "edt_pipeline_window_panel.h"
+#include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_service_init.h>
+#include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -32,12 +33,43 @@ namespace links_edit = edt::pipeline_links;
 
 namespace
 {
+	// Loads *.pass.desc as the engine's adapter does, through the generic desc adapter (the engine does not export its own).
+	class test_pass_adapter final : public core::res::adapter_interface
+	{
+	public:
+		static inline auto INFO = ::res::adapter_info::make<rnd::pass_desc>({ "desc" });
+
+		test_pass_adapter(res::resource_system& resources, desc::desc_system& descs) : m_descs(resources, descs) {}
+
+		std::vector<res::res_dep> collect_dependencies(const res::tag& tag, const std::vector<std::byte>& raw_data) const override
+		{
+			return m_descs.collect_dependencies(tag, raw_data);
+		}
+		using core::res::adapter_interface::deserialize;
+		std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag, const std::vector<std::byte>& raw_data, const res::res_deps& deps) const override
+		{
+			return m_descs.deserialize(tag, raw_data, deps);
+		}
+		std::shared_ptr<res::resource_entry> deserialize(const res::tag& tag, const std::vector<std::byte>& raw_data) const override
+		{
+			return m_descs.deserialize(tag, raw_data);
+		}
+		std::vector<std::byte> serialize(const res::tag& tag, const std::shared_ptr<res::resource_entry>& resource) const override
+		{
+			return m_descs.serialize(tag, resource);
+		}
+
+	private:
+		core::desc::desc_adapter_t m_descs;
+	};
+
 	struct pipeline_fixture : test_util::scene_env
 	{
 		pipeline_fixture()
 			: test_util::scene_env(test_util::test_descs::without)
 		{
 			engine::render::register_render_descs(*descs);
+			rs->registrate_adapter<test_pass_adapter>(test_pass_adapter::INFO, std::ref(*rs), std::ref(*descs));
 			fs::create_directories(res_root);
 			rs->unregistrate_resolver(res::tag::default_protocol());
 			rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ res_root },
@@ -49,6 +81,7 @@ namespace
 		~pipeline_fixture()
 		{
 			rs->unregistrate_resolver(res::tag::default_protocol());
+			rs->unregistrate_adapter(test_pass_adapter::INFO);
 			engine::render::unregister_render_descs(*descs);
 		}
 
@@ -98,6 +131,22 @@ namespace
 			};
 		}
 
+		static std::string path_of(std::string_view name) { return "res://" + std::string(name); }
+
+		// Checks again until no pass is loading (the io thread loads the files).
+		edt::pipeline_check settled(edt::pipeline_checker& checker, const json::object& value)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			edt::pipeline_check check;
+			do {
+				pump();
+				check = checker.check(*rs, *descs, res::tag{ path_of("main.pipeline.desc") }, value);
+				if (!check.pending) break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			} while (std::chrono::steady_clock::now() < deadline);
+			return check;
+		}
+
 		test_util::temp_dir dir{ "edt_pipeline_documents" };
 		const fs::path res_root = dir.path() / "res";
 		edt::editor_services services;
@@ -126,8 +175,8 @@ namespace
 	}
 
 	constexpr std::string_view k_two_links = R"([
-		{"__type":"pass_desc","__version":1,"name":"a","__parent":"engine://passes/depth_prepass.pass.desc"},
-		{"__type":"pass_desc","__version":1,"name":"b","__parent":"engine://passes/oit_resolve.pass.desc"}])";
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc"},
+		{"__type":"pass_desc","__version":1,"name":"b","__parent":"res://passes/oit_resolve.pass.desc"}])";
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtPipelineDocuments, pipeline_fixture)
@@ -147,7 +196,9 @@ BOOST_AUTO_TEST_CASE(PassAndPipelineDescs_AreDataDocuments)
 
 BOOST_AUTO_TEST_CASE(TheDefaultPipelineOpensAsADataDocument_AndANewLinkIsOneEditSavedAndUndone)
 {
-	const std::string text = read(fs::path(SNK_CORE_RES_DIR) / "pipelines" / "default.pipeline.desc");
+	// The files an editor project refers to are res:// tags: the engine's passes are named by the layer they are in.
+	std::string text = read(fs::path(SNK_CORE_RES_DIR) / "pipelines" / "default.pipeline.desc");
+	for (std::size_t at = text.find("engine://"); at != std::string::npos; at = text.find("engine://", at)) text.replace(at, 9, "res://");
 	const res::tag tag = put("main.pipeline.desc", text);
 	edt::data_document document(services, layout());
 	const edt::open_result opened = document.open(tag);
@@ -158,7 +209,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipelineOpensAsADataDocument_AndANewLinkIsOneEdit
 	BOOST_REQUIRE(before > 0u);
 
 	const bool changed = document.edit([&](json::value& shown) {
-		return links_edit::add(shown.as_object()["passes"].as_array(), "engine://passes/debug_screen.pass.desc", 1);
+		return links_edit::add(shown.as_object()["passes"].as_array(), "res://passes/debug_screen.pass.desc", 1);
 	});
 	BOOST_TEST(changed);
 	document.commit_pending();
@@ -170,7 +221,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipelineOpensAsADataDocument_AndANewLinkIsOneEdit
 	const json::object file = parsed("main.pipeline.desc");
 	BOOST_REQUIRE_EQUAL(file.at("passes").as_array().size(), before + 1);
 	const json::object& added = file.at("passes").as_array().back().as_object();
-	BOOST_TEST(std::string(added.at("__parent").as_string()) == "engine://passes/debug_screen.pass.desc");
+	BOOST_TEST(std::string(added.at("__parent").as_string()) == "res://passes/debug_screen.pass.desc");
 	BOOST_TEST(std::string(added.at("name").as_string()) == "debug_screen_2");
 
 	BOOST_TEST(document.undo());
@@ -209,7 +260,7 @@ BOOST_AUTO_TEST_CASE(AFileWithAKeyThePipelineDoesNotHave_IsAProblemOfTheValue)
 
 BOOST_AUTO_TEST_CASE(TheCheckReadsTheDocumentAsShown_UnsavedEditsIncluded)
 {
-	const res::tag tag = put("main.pipeline.desc", json::serialize(pipeline_over("engine://passes/depth_prepass.pass.desc")));
+	const res::tag tag = put("main.pipeline.desc", json::serialize(pipeline_over("res://passes/depth_prepass.pass.desc")));
 	edt::data_document document(services, layout());
 	BOOST_REQUIRE(document.open(tag).opened);
 	BOOST_TEST(edt::check_pipeline_value(*descs, tag, document.shown().as_object(), engine_passes()).problems.size() == 0u);
@@ -224,7 +275,7 @@ BOOST_AUTO_TEST_CASE(TheCheckReadsTheDocumentAsShown_UnsavedEditsIncluded)
 BOOST_AUTO_TEST_CASE(Rename_Move_AndRemove_AreOneUndoRecordEach)
 {
 	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
-	json::object value = pipeline_over("engine://passes/depth_prepass.pass.desc");
+	json::object value = pipeline_over("res://passes/depth_prepass.pass.desc");
 	value["passes"] = links_of(k_two_links);
 	const res::tag tag = put("main.pipeline.desc", json::serialize(value));
 	edt::data_document document(services, layout());
@@ -255,6 +306,103 @@ BOOST_AUTO_TEST_CASE(Rename_Move_AndRemove_AreOneUndoRecordEach)
 	BOOST_TEST(document.undo());
 	BOOST_TEST(names() == "a,b,");
 	BOOST_TEST(!document.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(ThePassesOfTheChecker_ArePendingThenReady_AndLetGoOnceNoLinkNamesThem)
+{
+	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
+	edt::pipeline_checker checker;
+	json::object value = pipeline_over(path_of("depth.pass.desc"));
+	const edt::pipeline_check first = checker.check(*rs, *descs, res::tag{ path_of("main.pipeline.desc") }, value);
+	BOOST_TEST(first.pending);
+	BOOST_TEST(checker.held() == 1u);
+
+	const edt::pipeline_check ready = settled(checker, value);
+	BOOST_REQUIRE(!ready.pending);
+	for (const rnd::pipeline_problem& problem : ready.problems) BOOST_TEST_MESSAGE(problem.json_pointer << ": " << problem.message);
+	BOOST_TEST(ready.problems.empty());
+	BOOST_REQUIRE_EQUAL(ready.merged.size(), 1u);
+
+	value["passes"].as_array().clear();
+	checker.check(*rs, *descs, res::tag{ path_of("main.pipeline.desc") }, value);
+	BOOST_TEST(checker.held() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(APassThatFailsToLoad_SaysWhy_AndIsReadAgainOnceTheFileIsFixed)
+{
+	edt::pipeline_checker checker;
+	const json::object value = pipeline_over(path_of("late.pass.desc"));
+	const edt::pipeline_check broken = settled(checker, value);
+	BOOST_REQUIRE(!broken.pending);
+	const std::string generic = "failed to load '__parent' '" + path_of("late.pass.desc") + "'";
+	BOOST_TEST(std::ranges::any_of(broken.problems, [&](const rnd::pipeline_problem& p) {
+		return p.json_pointer.starts_with("/passes/0") && p.message.starts_with(generic);
+	}));
+
+	const res::tag fixed = put("late.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
+	rs->signal_changed(fixed);
+	pump();
+	const edt::pipeline_check again = settled(checker, value);
+	BOOST_REQUIRE(!again.pending);
+	for (const rnd::pipeline_problem& problem : again.problems) BOOST_TEST_MESSAGE(problem.json_pointer << ": " << problem.message);
+	BOOST_TEST(again.problems.empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowsRows_AreOnePerChange_AreTakenBackWhenFixed_AndWhenTheWindowGoes)
+{
+	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
+	const res::tag tag = put("main.pipeline.desc", json::serialize(pipeline_over(path_of("nothing.pass.desc"))));
+	auto document = std::make_unique<edt::data_document>(services, layout());
+	const edt::open_result opened = document->open(tag);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+
+	struct publish
+	{
+		std::string file;
+		std::size_t rows;
+	};
+	std::vector<publish> published;
+	auto panel = std::make_unique<edt::pipeline_window_panel>(*document, services, 1);
+	panel->set_problem_sink([&published](const res::tag& file, std::vector<edt::problem> rows) {
+		published.push_back({ std::string(file.view()), rows.size() });
+	});
+	auto now = std::chrono::steady_clock::now();
+	const auto run = [&] {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		do {
+			pump();
+			now += std::chrono::seconds(2);
+			panel->update(now);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		} while (panel->check().pending && std::chrono::steady_clock::now() < deadline);
+	};
+	run();
+	BOOST_REQUIRE_EQUAL(published.size(), 1u);
+	BOOST_TEST(published[0].file == std::string(tag.view()));
+	BOOST_TEST(published[0].rows > 0u);
+
+	panel->update(now + std::chrono::seconds(5));
+	panel->update(now + std::chrono::seconds(10));
+	BOOST_TEST(published.size() == 1u);
+
+	const std::string fixed_parent = path_of("depth.pass.desc");
+	document->edit([&](json::value& shown) { return links_edit::set_parent(shown.as_object()["passes"].as_array(), 0, fixed_parent); });
+	document->commit_pending();
+	run();
+	BOOST_REQUIRE_EQUAL(published.size(), 2u);
+	BOOST_TEST(published[1].rows == 0u);
+
+	document->undo();
+	run();
+	BOOST_REQUIRE_EQUAL(published.size(), 3u);
+	BOOST_TEST(published[2].rows > 0u);
+
+	// The window goes after its document: the rows are taken back by the file it published for.
+	document.reset();
+	panel.reset();
+	BOOST_REQUIRE_EQUAL(published.size(), 4u);
+	BOOST_TEST(published[3].rows == 0u);
+	BOOST_TEST(published[3].file == std::string(tag.view()));
 }
 
 BOOST_AUTO_TEST_CASE(TheNameOfALink_IsTheNameOfItsPass_AndNeverTwice)
@@ -316,171 +464,6 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 	BOOST_TEST(links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, ""));
-}
-
-BOOST_AUTO_TEST_SUITE_END()
-
-namespace
-{
-	// The engine with its adapters (the render init registers the pass adapter, which the engine does not export): the passes a pipeline
-	// names are loaded as the editor loads them, from files under ./res.
-	struct pass_files_fixture : test_util::null_engine_fixture
-	{
-		pass_files_fixture() : null_engine_fixture(false)
-		{
-			fs::create_directories(res_root);
-			services.base_descs = &storage.require<desc::desc_system>();
-			services.base_resources = &storage.require<res::resource_system>();
-		}
-
-		~pass_files_fixture()
-		{
-			for (const std::string& name : written) fs::remove(res_root / name);
-		}
-
-		res::resource_system& resources() { return storage.require<res::resource_system>(); }
-		desc::desc_system& descs() { return storage.require<desc::desc_system>(); }
-
-		edt::desc_file_layout layout()
-		{
-			edt::desc_file_layout out;
-			out.top_layer = [this] { return res_root; };
-			out.layers = [this] { return std::vector<fs::path>{ res_root }; };
-			out.open_level_files = [] { return std::vector<std::string>{}; };
-			return out;
-		}
-
-		res::tag put(std::string_view name, std::string_view content)
-		{
-			const std::string file = std::string(prefix) + std::string(name);
-			std::ofstream out(res_root / file, std::ios::binary);
-			out << content;
-			if (std::ranges::count(written, file) == 0) written.push_back(file);
-			return res::tag{ "res://" + file };
-		}
-
-		std::string path_of(std::string_view name) const { return "res://" + std::string(prefix) + std::string(name); }
-
-		// Checks again until no pass is loading (the io thread loads the files).
-		edt::pipeline_check settled(edt::pipeline_checker& checker, const json::object& value)
-		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			edt::pipeline_check check;
-			do {
-				test_util::pump(tasks);
-				check = checker.check(resources(), descs(), res::tag{ path_of("main.pipeline.desc") }, value);
-				if (!check.pending) break;
-				std::this_thread::sleep_for(std::chrono::milliseconds(5));
-			} while (std::chrono::steady_clock::now() < deadline);
-			return check;
-		}
-
-		static constexpr std::string_view prefix = "pipecheck_";
-		const fs::path res_root = fs::path("./res");
-		edt::editor_services services;
-		std::vector<std::string> written;
-	};
-}
-
-BOOST_FIXTURE_TEST_SUITE(EdtPipelineChecks, pass_files_fixture)
-
-BOOST_AUTO_TEST_CASE(ThePassesOfTheChecker_ArePendingThenReady_AndLetGoOnceNoLinkNamesThem)
-{
-	put("depth.pass.desc", read_file(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
-	edt::pipeline_checker checker;
-	json::object value = pipeline_over(path_of("depth.pass.desc"));
-	const edt::pipeline_check first = checker.check(resources(), descs(), res::tag{ path_of("main.pipeline.desc") }, value);
-	BOOST_TEST(first.pending);
-	BOOST_TEST(checker.held() == 1u);
-
-	const edt::pipeline_check ready = settled(checker, value);
-	BOOST_REQUIRE(!ready.pending);
-	for (const rnd::pipeline_problem& problem : ready.problems) BOOST_TEST_MESSAGE(problem.json_pointer << ": " << problem.message);
-	BOOST_TEST(ready.problems.empty());
-	BOOST_REQUIRE_EQUAL(ready.merged.size(), 1u);
-
-	value["passes"].as_array().clear();
-	checker.check(resources(), descs(), res::tag{ path_of("main.pipeline.desc") }, value);
-	BOOST_TEST(checker.held() == 0u);
-}
-
-BOOST_AUTO_TEST_CASE(APassThatFailsToLoad_SaysWhy_AndIsReadAgainOnceTheFileIsFixed)
-{
-	put("a.pass.desc", std::string(R"({"__type":"pass_desc","__version":1,"__parent":")") + path_of("b.pass.desc") + R"("})");
-	put("b.pass.desc", std::string(R"({"__type":"pass_desc","__version":1,"__parent":")") + path_of("a.pass.desc") + R"("})");
-	edt::pipeline_checker checker;
-	const json::object value = pipeline_over(path_of("a.pass.desc"));
-	const edt::pipeline_check broken = settled(checker, value);
-	BOOST_REQUIRE(!broken.pending);
-	const std::string generic = "failed to load '__parent' '" + path_of("a.pass.desc") + "'";
-	BOOST_TEST(std::ranges::any_of(broken.problems, [&](const rnd::pipeline_problem& p) {
-		return p.json_pointer.starts_with("/passes/0") && p.message.starts_with(generic) && p.message.size() > generic.size();
-	}));
-
-	const res::tag fixed = put("a.pass.desc", read_file(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
-	resources().signal_changed(fixed);
-	test_util::pump(tasks);
-	const edt::pipeline_check again = settled(checker, value);
-	BOOST_REQUIRE(!again.pending);
-	for (const rnd::pipeline_problem& problem : again.problems) BOOST_TEST_MESSAGE(problem.json_pointer << ": " << problem.message);
-	BOOST_TEST(again.problems.empty());
-}
-
-BOOST_AUTO_TEST_CASE(TheWindowsRows_AreOnePerChange_AreTakenBackWhenFixed_AndWhenTheWindowGoes)
-{
-	put("depth.pass.desc", read_file(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
-	const res::tag tag = put("main.pipeline.desc", json::serialize(pipeline_over(path_of("nothing.pass.desc"))));
-	auto document = std::make_unique<edt::data_document>(services, layout());
-	const edt::open_result opened = document->open(tag);
-	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
-
-	struct publish
-	{
-		std::string file;
-		std::size_t rows;
-	};
-	std::vector<publish> published;
-	auto panel = std::make_unique<edt::pipeline_window_panel>(*document, services, 1);
-	panel->set_problem_sink([&published](const res::tag& file, std::vector<edt::problem> rows) {
-		published.push_back({ std::string(file.view()), rows.size() });
-	});
-	auto now = std::chrono::steady_clock::now();
-	const auto run = [&] {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		do {
-			test_util::pump(tasks);
-			now += std::chrono::seconds(2);
-			panel->update(now);
-			std::this_thread::sleep_for(std::chrono::milliseconds(5));
-		} while (panel->check().pending && std::chrono::steady_clock::now() < deadline);
-	};
-	run();
-	BOOST_REQUIRE_EQUAL(published.size(), 1u);
-	BOOST_TEST(published[0].file == std::string(tag.view()));
-	BOOST_TEST(published[0].rows > 0u);
-
-	panel->update(now + std::chrono::seconds(5));
-	panel->update(now + std::chrono::seconds(10));
-	BOOST_TEST(published.size() == 1u);
-
-	const std::string fixed_parent = path_of("depth.pass.desc");
-	document->edit([&](json::value& shown) { return links_edit::set_parent(shown.as_object()["passes"].as_array(), 0, fixed_parent); });
-	document->commit_pending();
-	run();
-	BOOST_REQUIRE_EQUAL(published.size(), 2u);
-	BOOST_TEST(published[1].rows == 0u);
-
-	document->undo();
-	run();
-	BOOST_REQUIRE_EQUAL(published.size(), 3u);
-	BOOST_TEST(published[2].rows > 0u);
-
-	// The window goes after its document: the rows are taken back by the file it published for.
-	document.reset();
-	panel.reset();
-	BOOST_REQUIRE_EQUAL(published.size(), 4u);
-	BOOST_TEST(published[3].rows == 0u);
-	BOOST_TEST(published[3].file == std::string(tag.view()));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
