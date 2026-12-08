@@ -18,7 +18,11 @@ namespace edt::pipeline_links
 	// Why `name` cannot be the name of the link at `index` (empty, or taken by another link); empty: it can.
 	std::string name_problem(const boost::json::array& links, std::size_t index, std::string_view name);
 
-	// A link to the pass `parent`, named after its file and put at the end.
+	// Why `parent` cannot be the pass of a link: a file of the project is named by its res:// tag, as every file a desc refers to is.
+	// Empty: it can.
+	std::string parent_problem(std::string_view parent);
+
+	// A link to the pass `parent` (see parent_problem), named after its file and put at the end.
 	bool add(boost::json::array& links, std::string_view parent, int pass_version);
 	bool remove(boost::json::array& links, std::size_t index);
 	// `delta` places down (positive) or up; false at an end.
@@ -28,6 +32,7 @@ namespace edt::pipeline_links
 	bool set_enabled(boost::json::array& links, std::size_t index, bool enabled);
 	// `when.view.target_is_texture`: none takes the condition out (and the empty `when` with it).
 	bool set_target_is_texture(boost::json::array& links, std::size_t index, std::optional<bool> value);
+	// False for a parent parent_problem refuses.
 	bool set_parent(boost::json::array& links, std::size_t index, std::string_view parent);
 
 	std::optional<bool> target_is_texture(const boost::json::object& link);

@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_desc_file_commands.h"
 #include "edt_pipeline_check.h"
 #include "edt_pipeline_links.h"
 #include "edt_pipeline_window_panel.h"
@@ -10,6 +11,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_pass_desc.h>
+#include <snk/resource/res_diagnostics.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/resource/adapters/res_adapter_interface.hpp>
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -405,6 +408,72 @@ BOOST_AUTO_TEST_CASE(TheWindowsRows_AreOnePerChange_AreTakenBackWhenFixed_AndWhe
 	BOOST_TEST(published[3].file == std::string(tag.view()));
 }
 
+namespace
+{
+	// The errors validate_desc_tree finds in a file (the warnings of a type without a schema are not asked).
+	std::vector<res::diagnostic> errors_of(const desc::desc_system& descs, std::string_view text)
+	{
+		std::vector<res::diagnostic> out;
+		for (res::diagnostic& item : edt::validate_desc_tree(descs, json::parse(text), "res://x.pipeline.desc").problems) {
+			if (item.severity == res::diagnostic_severity::error) out.push_back(std::move(item));
+		}
+		return out;
+	}
+
+	bool error_under(const std::vector<res::diagnostic>& errors, std::string_view pointer)
+	{
+		return std::ranges::any_of(errors, [pointer](const res::diagnostic& item) { return item.json_path.starts_with(pointer); });
+	}
+
+	std::string pipeline_with(std::string_view links)
+	{
+		return std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{}},"passes":[{}]}})", links);
+	}
+
+	constexpr std::string_view k_good_link = R"({"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc"})";
+}
+
+BOOST_AUTO_TEST_CASE(TheFileValidation_AcceptsAGoodLink_AndTheShorthandsOfAPass)
+{
+	BOOST_TEST(errors_of(*descs, pipeline_with(k_good_link)).empty());
+	BOOST_TEST(errors_of(*descs, pipeline_with(R"({"__type":"pass_desc","__version":1,"name":"a","enabled":false,"when":{"view":{"target_is_texture":true}},)"
+		R"("__parent":"res://passes/depth_prepass.pass.desc","inputs":["accum"],"state":{"blend":"none"}})")).empty());
+	BOOST_TEST(errors_of(*descs, R"({"__type":"pipeline_desc","__version":1})").empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheFileValidation_RefusesAWrongLink)
+{
+	const auto refused = [this](std::string_view links, std::string_view under) {
+		const auto errors = errors_of(*descs, pipeline_with(links));
+		BOOST_TEST_CONTEXT(links) BOOST_TEST(error_under(errors, under));
+	};
+	refused(R"({"__type":"pass_desc","__version":1,"name":"a","__parent":"http://x/y.pass.desc"})", "/passes/0/__parent");
+	refused(R"({"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc","bogus":{}})", "/passes/0/bogus");
+	refused(R"({"__type":"pass_desc","__version":1,"name":"a","enabled":"yes"})", "/passes/0");
+	refused(R"({"__type":"pass_desc","__version":1,"name":"a","when":5})", "/passes/0");
+	refused(R"({"__type":"pass_desc","__version":1,"name":"a","shader":{"source":"shader_pass","vertex":"../../outside.vert"}})", "/passes/0/shader");
+	refused(R"({"__type":"pass_desc","__version":1,"name":"a","shader":{"source":"shader_pass","vertex":"/etc/passwd"}})", "/passes/0/shader");
+	refused(R"("../../etc")", "/passes/0");
+	refused(R"({"name":"a","__parent":"res://passes/depth_prepass.pass.desc"})", "/passes/0/__type");
+	refused(R"({"__type":"material_desc","name":"a"})", "/passes/0/__type");
+}
+
+BOOST_AUTO_TEST_CASE(OnlyAPipelineHasLinks_AnotherTypesPassesAreCheckedBySchema)
+{
+	const auto errors = errors_of(*descs, R"({"__type":"pass_desc","__version":1,"primitive":"draw",)"
+		R"("passes":[{"__type":"pass_desc","__version":1,"name":"x"}]})");
+	BOOST_TEST(error_under(errors, "/passes/0/name"));
+}
+
+BOOST_AUTO_TEST_CASE(TheVersionOfALink_IsTheCurrentVersionOfAPass)
+{
+	BOOST_TEST(rnd::k_pass_desc_version == descs->current_version("pass_desc"));
+	std::vector<rnd::pipeline_pass_link> links(1);
+	links[0].name = "a";
+	const json::value written = rnd::pipeline_passes_to_json(links);
+	BOOST_TEST(written.as_array()[0].at("__version").to_number<int>() == descs->current_version("pass_desc"));
+}
+
 BOOST_AUTO_TEST_CASE(TheNameOfALink_IsTheNameOfItsPass_AndNeverTwice)
 {
 	json::array links = links_of(k_two_links);
@@ -413,11 +482,14 @@ BOOST_AUTO_TEST_CASE(TheNameOfALink_IsTheNameOfItsPass_AndNeverTwice)
 	BOOST_TEST(links_edit::unique_name(links, "c") == "c");
 	BOOST_TEST(links_edit::unique_name(links, "") == "pass");
 
-	BOOST_TEST(links_edit::add(links, "engine://passes/depth_prepass.pass.desc", 1));
+	BOOST_TEST(links_edit::add(links, "res://passes/depth_prepass.pass.desc", 1));
 	BOOST_REQUIRE_EQUAL(links.size(), 3u);
 	BOOST_TEST(std::string(links[2].at("name").as_string()) == "depth_prepass");
 	BOOST_TEST(links[2].at("__version").to_number<int>() == 1);
 	BOOST_TEST(!links_edit::add(links, "", 1));
+	BOOST_TEST(!links_edit::add(links, "engine://passes/depth_prepass.pass.desc", 1));
+	BOOST_TEST(!links_edit::parent_problem("engine://passes/x.pass.desc").empty());
+	BOOST_TEST(links_edit::parent_problem("res://passes/x.pass.desc").empty());
 
 	BOOST_TEST(!links_edit::rename(links, 1, "a"));
 	BOOST_TEST(!links_edit::rename(links, 1, ""));
@@ -461,7 +533,8 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 	BOOST_TEST(!links[0].as_object().contains("when"));
 	BOOST_TEST(!links_edit::set_target_is_texture(links, 0, std::nullopt));
 
-	BOOST_TEST(links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
+	BOOST_TEST(links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
+	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, ""));
 }

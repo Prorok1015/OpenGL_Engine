@@ -75,7 +75,7 @@ json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& 
 	for (const pipeline_pass_link& link : passes) {
 		json::object obj;
 		obj["__type"] = "pass_desc";
-		obj["__version"] = 1;
+		obj["__version"] = k_pass_desc_version;
 		obj["name"] = link.name;
 		if (link.has_parent_key) {
 			obj["__parent"] = link.parent.is_valid() ? std::string_view{ link.parent.view() } : std::string_view{ link.raw_parent };

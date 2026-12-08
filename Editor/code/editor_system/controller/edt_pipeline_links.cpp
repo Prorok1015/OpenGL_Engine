@@ -47,9 +47,16 @@ std::string edt::pipeline_links::name_problem(const json::array& links, std::siz
 	return {};
 }
 
+std::string edt::pipeline_links::parent_problem(std::string_view parent)
+{
+	if (parent.empty()) return "a pass needs a file";
+	if (!parent.starts_with("res://")) return "only a res:// file can be the pass of a link";
+	return {};
+}
+
 bool edt::pipeline_links::add(json::array& links, std::string_view parent, int pass_version)
 {
-	if (parent.empty()) return false;
+	if (!parent_problem(parent).empty()) return false;
 	json::object link;
 	link["__type"] = "pass_desc";
 	link["__version"] = pass_version;
@@ -124,7 +131,7 @@ bool edt::pipeline_links::set_target_is_texture(json::array& links, std::size_t 
 bool edt::pipeline_links::set_parent(json::array& links, std::size_t index, std::string_view parent)
 {
 	json::object* link = link_at(links, index);
-	if (!link || parent.empty()) return false;
+	if (!link || !parent_problem(parent).empty()) return false;
 	const json::value* current = link->if_contains("__parent");
 	if (current && current->is_string() && current->as_string() == parent) return false;
 	(*link)["__parent"] = parent;

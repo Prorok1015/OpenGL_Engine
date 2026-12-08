@@ -258,8 +258,13 @@ bool edt::pipeline_window_panel::draw_pass_picker(json::array& links)
 			const asset_record& record = *page.items[i].record;
 			const std::string row = std::format("{}   {}", record.path.relative(), page.items[i].layer_label);
 			ImGui::PushID(static_cast<int>(i));
-			if (ImGui::Selectable(row.c_str())) {
-				const std::string parent(record.path.view());
+			const std::string parent(record.path.view());
+			const std::string refused = links_edit::parent_problem(parent);
+			ImGui::BeginDisabled(!refused.empty());
+			const bool picked = ImGui::Selectable(row.c_str());
+			ImGui::EndDisabled();
+			if (!refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", refused.c_str());
+			if (picked) {
 				if (m_pick_index >= links.size()) {
 					const desc::desc_system* descs = m_services.descs();
 					changed = links_edit::add(links, parent, descs ? descs->current_version("pass_desc") : 1);
