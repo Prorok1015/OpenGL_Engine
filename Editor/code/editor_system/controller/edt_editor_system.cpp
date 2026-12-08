@@ -1,5 +1,7 @@
 #include "edt_editor_system.h"
 #include "edt_instance_material.h"
+#include "edt_font_status.h"
+#include "edt_text_commands.h"
 #include "edt_agent_log_filter.h"
 #include "edt_level_load_component.h"
 #include "edt_level_disk_banner.h"
@@ -577,6 +579,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_is_quiet = [this] { return m_asset_open && m_asset_open->open_is_quiet(); },
 		.check_source = [this](const res::tag& source) { return check_shader_source_now(source); } });
 
+	m_panels->inspector()->set_font_status_source([&data](std::string_view font_tag) { return font_status_of(data, font_tag); });
 	m_panels->inspector()->set_instance_hooks(instance_overrides_hooks{
 		.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); },
 		.apply_to_prefab = [this](const res::tag& tag, const std::vector<scn::override_record>& records) {
@@ -980,6 +983,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.go_to = go_to_ports{ .run_command = {}, .focus_window = [this](const std::string& title) { m_search_popup->focus_window(title); } },
 		.offers = &m_search_offers }, m_registrations);
+	register_text_commands(m_context->actions().commands(), data, m_registrations);
 	editor_layer->register_implicit("edt/search_popup", [this] {
 		m_search_popup->draw();
 		return true;

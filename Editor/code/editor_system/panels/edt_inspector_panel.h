@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_font_status.h"
 #include "edt_instance_overrides_view.h"
 #include "edt_schema_inspector.h"
 #include <snk/editor/edt_panel_base.h>
@@ -54,6 +55,8 @@ namespace edt
 		void set_desc_source(std::function<desc::desc_system*()> source);
 		// The files a reference field may point at, asked for at each use (null: no picker; the asset database exists only with a project).
 		void set_asset_source(std::function<const picker::catalog*()> source) { m_asset_source = std::move(source); }
+		// Says under the `font` field of a text component whether that font can lay a text out now (#1658); null: nothing is said.
+		void set_font_status_source(std::function<font_status(std::string_view font_tag)> source) { m_font_status = std::move(source); }
 		// Drawn under each component in the node's own components (never inside an instance), after its fields, given its type;
 		// each section picks the types it draws for. The id takes it out again.
 		using component_section = std::function<void(const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors)>;
@@ -94,6 +97,9 @@ namespace edt
 		const boost::json::object* parent_json(const std::string& key, const scn::prefab_desc::prefab_comp_node& comp);
 		// Schema UI over the component's own overrides: draws parent data + overrides, writes only the changed pointers back.
 		bool render_schema_component(const std::string& key, scn::prefab_desc::prefab_comp_node& comp, const desc::type_schema& schema);
+		// The status line under the `font` of a text component (a settled status is asked again once a second, a loading one at each frame; none
+		// while an item is being edited: the tag typed so far is no font to load).
+		void draw_font_status(const boost::json::value& shown);
 		// Schema UI over a full effective component of an instance node; the edit lands in `scratch.overrides`.
 		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
 			const std::string& key);
@@ -107,6 +113,16 @@ namespace edt
 		inspector_registry*            m_inspectors     = nullptr;
 		std::function<desc::desc_system*()> m_desc_source;
 		std::function<const picker::catalog*()> m_asset_source;
+		std::function<font_status(std::string_view)> m_font_status;
+		// The last status asked for, so that a tag being typed is not loaded as a font at every keystroke.
+		struct font_status_memo
+		{
+			std::string tag;
+			font_status status;
+			double at = -1.0;
+			bool known = false;
+		};
+		font_status_memo m_font_status_memo;
 		std::vector<std::pair<int, component_section>> m_component_sections;
 		int m_next_section = 1;
 		desc::desc_system* descs() const { return m_desc_source ? m_desc_source() : nullptr; }
