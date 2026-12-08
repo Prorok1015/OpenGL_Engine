@@ -871,6 +871,14 @@ namespace {
 		return "not a range of the binary file: " + error;
 	}
 
+	// `/passes/<n>` holding a pass_desc node: a link of a pipeline_desc.
+	bool is_pipeline_link(std::string_view type, std::string_view pointer)
+	{
+		constexpr std::string_view prefix = "/passes/";
+		if (type != "pass_desc" || !pointer.starts_with(prefix) || pointer.size() == prefix.size()) return false;
+		return std::ranges::all_of(pointer.substr(prefix.size()), [](char c) { return c >= '0' && c <= '9'; });
+	}
+
 	// A tag a file refers to: literally "res://" and then a path inside the project. Nothing else is rewritten or guessed.
 	std::string strict_tag_problem(std::string_view text)
 	{
@@ -1188,7 +1196,9 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 						}
 					}
 				} else {
-					bool fits = true;
+					// A link of a pipeline is a pass_desc node with the link's own keys (name, enabled, when) the pass schema has not: the pipeline's
+					// load checks them (rnd::check_pipeline_json), and the pipeline window shows what it finds (#1628).
+					bool fits = !is_pipeline_link(type, pointer);
 					if (const json::value* version = object.if_contains("__version")) {
 						std::int64_t number = 0;
 						if (!desc::json_to_int64(*version, number) || number != descs.current_version(type)) {
