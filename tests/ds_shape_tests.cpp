@@ -239,13 +239,30 @@ BOOST_AUTO_TEST_CASE(TheSweepOfASphere_StopsWhereItTouches_AndNothingBeforeItDoe
 				break;
 			}
 		}
-		std::optional<float> certain;
-		for (float at = 0.f; at <= k_reach; at += k_grid_step) {
-			if (sampled_distance(sphere.center + direction * at, t, 30) < sphere.radius - k_grid_slack) {
-				certain = at;
-				break;
+		// The one predicate of the march: a sample under radius - k_grid_slack from the sphere's centre. A sample is within d of a point of the
+		// line only if the line is within d of it (the distance to the line is at most the distance to any of its points), so the others are never asked.
+		std::vector<glm::vec3> all_samples;
+		for_each_sample(t, 30, [&](const glm::vec3& sample) { all_samples.push_back(sample); });
+		const auto first_certain = [&](const std::vector<glm::vec3>& among) {
+			std::optional<float> found;
+			for (float at = 0.f; at <= k_reach && !found; at += k_grid_step) {
+				const glm::vec3 now = sphere.center + direction * at;
+				for (const glm::vec3& sample : among) {
+					if (glm::distance(now, sample) < sphere.radius - k_grid_slack) {
+						found = at;
+						break;
+					}
+				}
 			}
+			return found;
+		};
+		std::vector<glm::vec3> candidates;
+		for (const glm::vec3& sample : all_samples) {
+			if (glm::length(glm::cross(sample - sphere.center, direction)) < sphere.radius - k_grid_slack + 0.01f) candidates.push_back(sample);
 		}
+		const std::optional<float> certain = first_certain(candidates);
+		// A bound that is too tight would weaken the oracle without a failure: the first run is also asked without the filter.
+		if (run == 0) BOOST_REQUIRE(certain == first_certain(all_samples));
 		BOOST_TEST_CONTEXT("run " << run) {
 			if (certain) {
 				BOOST_REQUIRE(hit.has_value());
