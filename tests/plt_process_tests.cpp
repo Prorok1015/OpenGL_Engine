@@ -850,6 +850,91 @@ BOOST_AUTO_TEST_CASE(RunProcess_AMissingProgramIsAnError)
 }
 
 #ifdef __linux__
+// Git closes its pipes just before it exits (#1742): run_process keeps waiting for the exit after the end of output.
+BOOST_AUTO_TEST_CASE(RunProcess_AChildThatClosedItsOutputIsReapedWhenItExits)
+{
+	if (is_child_run()) {
+		return;
+	}
+	const auto result = platform::run_process(fs::path{ "/bin/sh" }, { "-c", "exec >&- 2>&-; sleep 0.3; exit 7" }, {},
+		[](std::string_view) {}, {});
+
+	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+	BOOST_TEST(!result.cancelled);
+	BOOST_TEST(result.exit_code == 7);
+}
+
+BOOST_AUTO_TEST_CASE(RunProcess_AChildThatExitsRightAfterItsOutputGivesItsExitCode)
+{
+	if (is_child_run()) {
+		return;
+	}
+	std::vector<std::string> lines;
+
+	const auto result = platform::run_process(fs::path{ "/bin/sh" }, { "-c", "echo bye; exit 3" }, {},
+		[&lines](std::string_view line) { lines.emplace_back(line); }, {});
+
+	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+	BOOST_TEST(!result.cancelled);
+	BOOST_TEST(result.exit_code == 3);
+	BOOST_TEST(contains_in_order(lines, { "bye" }));
+}
+
+BOOST_AUTO_TEST_CASE(RunProcess_ManyShortProcessesInARowAllSucceed)
+{
+	if (is_child_run()) {
+		return;
+	}
+	for (int i = 0; i < 30; ++i) {
+		const auto result = platform::run_process(fs::path{ "/bin/sh" }, { "-c", "echo run" }, {},
+			[](std::string_view) {}, {});
+		BOOST_TEST_INFO("run " << i);
+		BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+		BOOST_TEST(!result.cancelled);
+		BOOST_TEST(result.exit_code == 0);
+	}
+}
+
+// The stop comes soon after the end of output, while run_process waits for the exit in short steps.
+BOOST_AUTO_TEST_CASE(RunProcess_StopEndsAChildThatClosedItsOutputRightAway)
+{
+	if (is_child_run()) {
+		return;
+	}
+	using steady = std::chrono::steady_clock;
+	std::atomic<bool> closing = false;
+	std::stop_source stop;
+	steady::time_point stopped_at{};
+	std::jthread stopper([&](std::stop_token own) {
+		const auto give_up = steady::now() + std::chrono::seconds{ 20 };
+		while (!closing && !own.stop_requested() && steady::now() < give_up) {
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 5 });
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 50 });
+		stopped_at = steady::now();
+		stop.request_stop();
+	});
+
+	const auto result = platform::run_process(fs::path{ "/bin/sh" }, { "-c", "echo closing; exec >&- 2>&-; sleep 30" },
+		{},
+		[&closing](std::string_view line) {
+			if (line.find("closing") != std::string_view::npos) {
+				closing = true;
+			}
+		},
+		stop.get_token());
+	const auto returned_at = steady::now();
+	stopper.request_stop();
+	stopper.join();
+
+	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+	BOOST_TEST(closing.load());
+	BOOST_TEST(result.cancelled);
+	BOOST_TEST(result.exit_code != 0);
+	// Only a hang guard: the child would sleep 30 s.
+	BOOST_TEST((returned_at - stopped_at < std::chrono::seconds{ 20 }));
+}
+
 // The value is set right after the spawn, so the script waits for it instead of reading it once.
 BOOST_AUTO_TEST_CASE(RunProcess_LowPriority_NicesTheChild)
 {

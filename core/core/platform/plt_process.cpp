@@ -1,6 +1,7 @@
 #include <snk/platform/plt_process.h>
 #include "plt_app_container_state.h"
 #include <snk/common/logger/engine_log.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -831,6 +832,9 @@ namespace
 	constexpr std::chrono::seconds k_kill_after{ 2 };
 	constexpr std::chrono::seconds k_drain_after{ 2 };
 	constexpr int k_poll_ms = 100;
+	// Git closes its pipes just before it exits: a fixed k_poll_ms sleep there cost every short run 100 ms (#1742).
+	// None is longer than k_poll_ms, so a stop is still noticed as soon as before.
+	constexpr int k_exit_wait_ms[] = { 1, 2, 5, 10, 20, 50, k_poll_ms };
 }
 
 platform::process_result platform::run_process(const fs::path& program, const std::vector<std::string>& args,
@@ -962,6 +966,7 @@ platform::process_result platform::run_process(const fs::path& program, const st
 	// The child may close its output long before it exits: a stop is honoured until then.
 	bool output_open = true;
 	bool error_open = split_stderr;
+	std::size_t exit_waits = 0;
 	std::string pending;
 	std::string error_pending;
 	char buffer[k_read_size];
@@ -983,10 +988,12 @@ platform::process_result platform::run_process(const fs::path& program, const st
 		if (!terminated_at && stop.stop_requested()) {
 			::kill(-pid, SIGTERM);
 			terminated_at = now;
+			exit_waits = 0;
 		}
 		if (terminated_at && !killed && now - *terminated_at >= k_kill_after) {
 			::kill(-pid, SIGKILL);
 			killed = true;
+			exit_waits = 0;
 		}
 		if (!exited_at && has_exited(pid)) {
 			exited_at = now;
@@ -999,7 +1006,8 @@ platform::process_result platform::run_process(const fs::path& program, const st
 			break;
 		}
 		if (!any_open) {
-			::poll(nullptr, 0, k_poll_ms);
+			::poll(nullptr, 0, k_exit_wait_ms[std::min(exit_waits, std::size(k_exit_wait_ms) - 1)]);
+			++exit_waits;
 			continue;
 		}
 		// poll skips an entry whose descriptor is negative.
