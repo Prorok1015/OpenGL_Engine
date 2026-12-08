@@ -790,19 +790,36 @@ float distance_to_segment(const glm::vec3& p, const glm::vec3& a, const glm::vec
 	return glm::distance(p, a + ab * along);
 }
 
+glm::mat3 inverse_rotation_of(const scn::shape& volume)
+{
+	return glm::inverse(glm::mat3_cast(glm::normalize(volume.rotation)));
+}
+
 // How far a point is outside the shape (0 or less: inside), by the shape's own definition and nothing of the engine's.
-float outside_by(const scn::shape& volume, const glm::vec3& p)
+// `inverse_rotation` is inverse_rotation_of(volume): a caller that asks for many points makes it once.
+float outside_by(const scn::shape& volume, const glm::mat3& inverse_rotation, const glm::vec3& p)
 {
 	switch (volume.kind) {
 	case scn::shape_kind::sphere: return glm::distance(p, volume.center) - volume.radius;
 	case scn::shape_kind::capsule: return distance_to_segment(p, volume.center, volume.end) - volume.radius;
 	case scn::shape_kind::box: {
-		const glm::vec3 local = glm::inverse(glm::mat3_cast(glm::normalize(volume.rotation))) * (p - volume.center);
+		const glm::vec3 local = inverse_rotation * (p - volume.center);
 		const glm::vec3 over = glm::max(glm::abs(local) - volume.half_extents, glm::vec3{ 0.f });
 		return glm::length(over);
 	}
 	}
 	return 0.f;
+}
+
+// The samples that can come within `bound` of a point of the line through `origin` along `direction` (unit): a sample farther from the whole line
+// is farther from every point of it, so a march that asks for a distance under `bound` never needs the others (the line, not the half-line: t < 0 does not matter).
+std::vector<glm::vec3> samples_near_line(const std::vector<glm::vec3>& samples, const glm::vec3& origin, const glm::vec3& direction, float bound)
+{
+	std::vector<glm::vec3> near;
+	for (const glm::vec3& sample : samples) {
+		if (glm::length(glm::cross(sample - origin, direction)) < bound) near.push_back(sample);
+	}
+	return near;
 }
 
 }
@@ -837,12 +854,17 @@ BOOST_AUTO_TEST_CASE(AShapeOverlap_AnswersAsASampledQuadDoes_ForSpheresCapsulesA
 				glm::angleAxis(angle(random), glm::normalize(glm::vec3{ position(random) + 9.f, position(random) + 9.f, position(random) + 9.f })));
 			break;
 		}
+		const glm::mat3 inverse_rotation = volume.kind == scn::shape_kind::box ? inverse_rotation_of(volume) : glm::mat3{ 1.f };
 		std::vector<entt::entity> found;
 		scn::overlap_shape(reg, volume, {}, found);
 		BOOST_TEST(std::is_sorted(found.begin(), found.end()));
 		for (const auto& [entity, samples] : quads) {
 			float nearest = std::numeric_limits<float>::max();
-			for (const glm::vec3& sample : samples) nearest = std::min(nearest, outside_by(volume, sample));
+			for (const glm::vec3& sample : samples) {
+				nearest = std::min(nearest, outside_by(volume, inverse_rotation, sample));
+				// Only `nearest <= 0` and `nearest > k_slack` are asked below: a sample inside settles it.
+				if (nearest <= 0.f) break;
+			}
 			const bool reported = std::find(found.begin(), found.end(), entity) != found.end();
 			BOOST_TEST_CONTEXT("run " << run << " quad " << static_cast<std::uint32_t>(entity)) {
 				if (nearest <= 0.f) BOOST_TEST(reported);
@@ -1410,16 +1432,31 @@ BOOST_AUTO_TEST_CASE(ACapsuleCast_AnswersAsAMarchedSampledQuadDoes_AndAPointCaps
 	std::uniform_real_distribution<float> angle{ 0.f, 6.28f };
 	std::uniform_real_distribution<float> scale{ 0.5f, 3.f };
 	std::uniform_real_distribution<float> size{ 0.3f, 1.f };
-	std::vector<std::vector<glm::vec3>> quads;
+	std::vector<glm::vec3> samples;
 	for (int i = 0; i < 40; ++i) {
 		glm::mat4 matrix = at({ position(random), position(random), position(random) });
 		matrix = glm::rotate(matrix, angle(random), glm::normalize(glm::vec3{ position(random) + 9.f, position(random) + 9.f, position(random) + 9.f }));
 		matrix = glm::scale(matrix, glm::vec3{ scale(random), scale(random), 1.f });
 		add_quad(reg, matrix);
-		quads.push_back(quad_samples(matrix, 0.5f, 20));
+		const std::vector<glm::vec3> quad = quad_samples(matrix, 0.5f, 20);
+		samples.insert(samples.end(), quad.begin(), quad.end());
 	}
 	constexpr float k_slack = 0.12f;
 	constexpr float k_reach = 20.f;
+	// The one predicate of the march: some sample under radius - k_slack from the capsule moved along the direction.
+	const auto first_certain = [&](const std::vector<glm::vec3>& among, const glm::vec3& from, const glm::vec3& to, float radius, const glm::vec3& direction) {
+		std::optional<float> certain;
+		for (float at_t = 0.f; at_t <= k_reach && !certain; at_t += 0.05f) {
+			const glm::vec3 shift = direction * at_t;
+			for (const glm::vec3& sample : among) {
+				if (distance_to_segment(sample, from + shift, to + shift) < radius - k_slack) {
+					certain = at_t;
+					break;
+				}
+			}
+		}
+		return certain;
+	};
 	int hits = 0;
 	for (int run = 0; run < 20; ++run) {
 		const glm::vec3 from{ position(random), position(random), position(random) };
@@ -1429,19 +1466,12 @@ BOOST_AUTO_TEST_CASE(ACapsuleCast_AnswersAsAMarchedSampledQuadDoes_AndAPointCaps
 		scn::ray_filter reach;
 		reach.max_distance = k_reach;
 		const auto hit = cast_hit(reg, scn::shape::make_capsule(from, to, radius), direction, reach);
-		std::optional<float> certain;
-		for (float at_t = 0.f; at_t <= k_reach && !certain; at_t += 0.05f) {
-			const glm::vec3 shift = direction * at_t;
-			for (const auto& samples : quads) {
-				for (const glm::vec3& sample : samples) {
-					if (distance_to_segment(sample, from + shift, to + shift) < radius - k_slack) {
-						certain = at_t;
-						break;
-					}
-				}
-				if (certain) break;
-			}
-		}
+		// A sample is within d of the swept segment only if it is within d + half the segment's length of the line through its middle.
+		const float half_length = 0.5f * glm::distance(from, to);
+		const std::vector<glm::vec3> candidates = samples_near_line(samples, 0.5f * (from + to), direction, radius - k_slack + half_length + 0.01f);
+		const std::optional<float> certain = first_certain(candidates, from, to, radius, direction);
+		// A bound that is too tight would weaken the oracle without a failure: the first cast is also asked without the filter.
+		if (run == 0) BOOST_REQUIRE(certain == first_certain(samples, from, to, radius, direction));
 		BOOST_TEST_CONTEXT("cast " << run) {
 			if (certain) {
 				BOOST_REQUIRE(hit.has_value());
@@ -1451,9 +1481,7 @@ BOOST_AUTO_TEST_CASE(ACapsuleCast_AnswersAsAMarchedSampledQuadDoes_AndAPointCaps
 				++hits;
 				const glm::vec3 shift = direction * hit->distance;
 				float nearest = std::numeric_limits<float>::max();
-				for (const auto& samples : quads) {
-					for (const glm::vec3& sample : samples) nearest = std::min(nearest, distance_to_segment(sample, from + shift, to + shift));
-				}
+				for (const glm::vec3& sample : samples) nearest = std::min(nearest, distance_to_segment(sample, from + shift, to + shift));
 				BOOST_TEST(nearest >= radius - 1e-3f);
 				BOOST_TEST(nearest <= radius + k_slack);
 			}
@@ -1508,16 +1536,31 @@ BOOST_AUTO_TEST_CASE(ASphereCast_AnswersAsAMarchedSampledQuadDoes_ForRandomQuads
 	std::uniform_real_distribution<float> angle{ 0.f, 6.28f };
 	std::uniform_real_distribution<float> scale{ 0.5f, 3.f };
 	std::uniform_real_distribution<float> size{ 0.3f, 1.2f };
-	std::vector<std::vector<glm::vec3>> quads;
+	std::vector<glm::vec3> samples;
 	for (int i = 0; i < 40; ++i) {
 		glm::mat4 matrix = at({ position(random), position(random), position(random) });
 		matrix = glm::rotate(matrix, angle(random), glm::normalize(glm::vec3{ position(random) + 9.f, position(random) + 9.f, position(random) + 9.f }));
 		matrix = glm::scale(matrix, glm::vec3{ scale(random), scale(random), 1.f });
 		add_quad(reg, matrix);
-		quads.push_back(quad_samples(matrix, 0.5f, 20));
+		const std::vector<glm::vec3> quad = quad_samples(matrix, 0.5f, 20);
+		samples.insert(samples.end(), quad.begin(), quad.end());
 	}
 	constexpr float k_slack = 0.12f;
 	constexpr float k_reach = 20.f;
+	// The one predicate of the march: some sample under radius - k_slack from the sphere's centre.
+	const auto first_certain = [&](const std::vector<glm::vec3>& among, const glm::vec3& centre, float radius, const glm::vec3& direction) {
+		std::optional<float> certain;
+		for (float at_t = 0.f; at_t <= k_reach && !certain; at_t += 0.05f) {
+			const glm::vec3 now = centre + direction * at_t;
+			for (const glm::vec3& sample : among) {
+				if (glm::distance(now, sample) < radius - k_slack) {
+					certain = at_t;
+					break;
+				}
+			}
+		}
+		return certain;
+	};
 	int hits = 0;
 	for (int run = 0; run < 40; ++run) {
 		const glm::vec3 centre{ position(random), position(random), position(random) };
@@ -1526,19 +1569,11 @@ BOOST_AUTO_TEST_CASE(ASphereCast_AnswersAsAMarchedSampledQuadDoes_ForRandomQuads
 		scn::ray_filter reach;
 		reach.max_distance = k_reach;
 		const auto hit = cast_hit(reg, scn::shape::make_sphere(centre, radius), direction, reach);
-		std::optional<float> certain;
-		for (float at_t = 0.f; at_t <= k_reach && !certain; at_t += 0.05f) {
-			const glm::vec3 now = centre + direction * at_t;
-			for (const auto& samples : quads) {
-				for (const glm::vec3& sample : samples) {
-					if (glm::distance(now, sample) < radius - k_slack) {
-						certain = at_t;
-						break;
-					}
-				}
-				if (certain) break;
-			}
-		}
+		// A sample is within d of a point of the line only if the line is within d of it: the distance to the line is at most the distance to any of its points.
+		const std::vector<glm::vec3> candidates = samples_near_line(samples, centre, direction, radius - k_slack + 0.01f);
+		const std::optional<float> certain = first_certain(candidates, centre, radius, direction);
+		// A bound that is too tight would weaken the oracle without a failure: the first cast is also asked without the filter.
+		if (run == 0) BOOST_REQUIRE(certain == first_certain(samples, centre, radius, direction));
 		BOOST_TEST_CONTEXT("cast " << run) {
 			if (certain) {
 				BOOST_REQUIRE(hit.has_value());
@@ -1548,9 +1583,7 @@ BOOST_AUTO_TEST_CASE(ASphereCast_AnswersAsAMarchedSampledQuadDoes_ForRandomQuads
 				++hits;
 				const glm::vec3 now = centre + direction * hit->distance;
 				float nearest = std::numeric_limits<float>::max();
-				for (const auto& samples : quads) {
-					for (const glm::vec3& sample : samples) nearest = std::min(nearest, glm::distance(now, sample));
-				}
+				for (const glm::vec3& sample : samples) nearest = std::min(nearest, glm::distance(now, sample));
 				BOOST_TEST(nearest >= radius - 1e-3f);
 				BOOST_TEST(nearest <= radius + k_slack);
 			}
