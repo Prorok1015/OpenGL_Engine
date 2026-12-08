@@ -420,6 +420,33 @@ BOOST_AUTO_TEST_CASE(RequestedGlyphs_AfterATickAndAFlush_AreAllReady)
 	BOOST_TEST(rasterizer->calls == 1);
 }
 
+BOOST_AUTO_TEST_CASE(GlyphFontTag_NamesTheFontOfAnAtlasId_AndNothingForAnUnknownOne)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	const auto laid_out = ready_layout(font, request("AB"));
+	text.request_glyphs(*laid_out);
+	text.tick();
+	BOOST_TEST(text.glyph_font_tag(1) == font);
+	BOOST_TEST(text.glyph_font_tag(99).view().empty());
+}
+
+BOOST_AUTO_TEST_CASE(GlyphFontTag_KeepsTheIdOfAFont_ThroughAReload)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	text.request_glyphs(*ready_layout(font, request("AB")));
+	text.tick();
+	BOOST_REQUIRE(text.glyph_font_tag(1) == font);
+
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(font);
+	pump();
+	BOOST_TEST(text.glyph_font_tag(1) == font);
+}
+
 BOOST_AUTO_TEST_CASE(NoRasterizer_TheRequestsWait_NothingFails_UntilOneIsSet)
 {
 	const res::tag font = put("a.tfont", k_ab);

@@ -501,6 +501,15 @@ std::uint64_t rnd::text_services::problems_generation() const noexcept
 	return m_problems_generation;
 }
 
+res::tag rnd::text_services::glyph_font_tag(std::uint64_t id) const
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::glyph_font_tag: main thread only");
+	for (const auto& [tag, known] : m_glyph_font_ids) {
+		if (known == id) return tag;
+	}
+	return {};
+}
+
 bool rnd::text_services::on_owner_thread() const noexcept
 {
 	return std::this_thread::get_id() == m_owner_thread;

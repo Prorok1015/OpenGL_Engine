@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_anim_problems.h"
+#include "edt_atlas_problems.h"
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
 #include "edt_font_problems.h"
@@ -17,6 +18,7 @@
 #include <vector>
 
 namespace gs { class input_actions; }
+namespace rnd { class text_services; }
 
 namespace edt
 {
@@ -90,6 +92,9 @@ namespace edt
 		// the frame hook, only when the asset database's revision moved or a font was still loading). Nothing without FreeType (no font
 		// adapter) or without a project.
 		void follow_fonts();
+		// What the glyph atlas reported (an atlas full, a glyph that cannot be rasterized) as rows of the source "fonts.atlas" (#1658; the frame
+		// hook, only when `text.problems_generation()` moved).
+		void follow_atlas(const rnd::text_services& text);
 		// Drops the rows of "fonts.files" and the handles that keep the fonts loaded (before the font adapter goes). With the context gone
 		// (`context_alive` false) only the handles: its problem list is not there to touch.
 		void forget_fonts(bool context_alive);
@@ -113,6 +118,8 @@ namespace edt
 		anim_problem_publisher m_anim;
 		// The source "fonts.files" (#1652).
 		font_problem_publisher m_fonts;
+		// The source "fonts.atlas" (#1658).
+		atlas_problem_publisher m_atlas;
 		const void* m_embedded_set = nullptr;
 		std::uint64_t m_embedded_generation = 0;
 		const void* m_ui_layout_set = nullptr;

@@ -136,6 +136,8 @@ namespace rnd
 		// fonts source of Problems. problems_generation changes whenever the list does.
 		const std::vector<atlas_problem>& problems() const noexcept;
 		std::uint64_t problems_generation() const noexcept;
+		// Main thread: the tag the atlas knows `id` (atlas_problem::font) as; an empty tag for an id never given out (an id stays with its tag when the font is reloaded or forgotten).
+		res::tag glyph_font_tag(std::uint64_t id) const;
 
 	private:
 		using font_list = std::vector<std::shared_ptr<const font_resource>>;

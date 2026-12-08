@@ -21,8 +21,8 @@
 #if SNK_HAS_FREETYPE
 #include <snk/font_rasterizer/fnt_font_support.h>
 #include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
-#include <snk/render/text/rnd_text_services.h>
 #endif
+#include <snk/render/text/rnd_text_services.h>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
@@ -624,6 +624,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		} };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
+	m_asset_open->data_documents().set_text_services([&data]() -> const rnd::text_services* {
+		return data.has_value<rnd::text_services>() ? &data.require<rnd::text_services>() : nullptr;
+	});
 	m_asset_open->data_documents().set_shown_prefab([this] {
 		const prefab_document* shown = m_prefab ? m_prefab->shown_prefab() : nullptr;
 		return shown ? shown->id() : document_id{};
@@ -1254,6 +1257,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
+		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
