@@ -64,19 +64,31 @@ struct services_fixture : test_util::ram_res_env
 		return out;
 	}
 
-	// Each call asks for the fonts the chain has reached so far; each pump loads them.
+	// Each call asks for the fonts the chain has reached so far; each pump loads them. A stale layout (a font of the
+	// chain reloads) is waited past too.
 	std::shared_ptr<const rnd::text_layout> ready_layout(const res::tag& font, const rnd::text_request& request)
 	{
 		std::shared_ptr<const rnd::text_layout> out;
 		for (int round = 0; round < 6; ++round) {
 			out = services->layout(font, request, std::pmr::get_default_resource());
-			if (out->run.status == rnd::layout_status::ok) {
+			if (out->run.status == rnd::layout_status::ok && !out->stale) {
 				break;
 			}
 			pump();
 		}
 		BOOST_REQUIRE(static_cast<int>(out->run.status) == static_cast<int>(rnd::layout_status::ok));
+		BOOST_REQUIRE(!out->stale);
 		return out;
+	}
+
+	std::shared_ptr<const rnd::text_layout> layout_now(const res::tag& font, std::string_view text)
+	{
+		return services->layout(font, request(text), std::pmr::get_default_resource());
+	}
+
+	static bool not_ready(const rnd::text_layout& laid_out)
+	{
+		return laid_out.run.status == rnd::layout_status::not_ready;
 	}
 
 	std::unique_ptr<rnd::text_services> services;
@@ -173,14 +185,106 @@ BOOST_AUTO_TEST_CASE(AChangedFontFile_IsLaidOutAgain_WithTheNewFont)
 	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
 	rs->signal_changed(font);
 	pump();
-	// The layouts with the old font are dropped with it, not left to the LRU.
+	// The layouts with the old font leave the cache with it; each is kept until its request is laid out again.
 	BOOST_TEST(text.cached_layouts() == 0u);
+	BOOST_TEST(text.deferred_layouts() == 1u);
 	(void)text.layout(font, request("AB"), std::pmr::get_default_resource());
 	pump();
 	const auto after = text.layout(font, request("AB"), std::pmr::get_default_resource());
 	BOOST_REQUIRE(static_cast<int>(after->run.status) == static_cast<int>(rnd::layout_status::ok));
+	BOOST_TEST(!after->stale);
 	BOOST_TEST(after.get() != before.get());
 	BOOST_TEST(same(after->run.bounds.x, 20.0f));
+	BOOST_TEST(text.deferred_layouts() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(WhileAChangedFontLoads_TheOldLayoutComesBack_MarkedStale_ThenTheNewOne)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	const auto before = ready_layout(font, request("AB"));
+
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(font);
+	pump();
+	const auto during = layout_now(font, "AB");
+	BOOST_REQUIRE(static_cast<int>(during->run.status) == static_cast<int>(rnd::layout_status::ok));
+	BOOST_TEST(during->stale);
+	BOOST_TEST(!before->stale);
+	BOOST_TEST(same(during->run.bounds.x, 13.0f));
+	BOOST_TEST(during->fonts.front()->generation() == before->fonts.front()->generation());
+	const rnd::text_measure measured = rnd::measure_text(text, font, request("AB"));
+	BOOST_TEST(measured.ready);
+	BOOST_TEST(same(measured.size.x, 13.0f));
+	// A request no layout was kept for waits, as on a first load.
+	BOOST_TEST(not_ready(*layout_now(font, "BA")));
+
+	pump();
+	const auto after = layout_now(font, "AB");
+	BOOST_TEST(!after->stale);
+	BOOST_TEST(same(after->run.bounds.x, 20.0f));
+	BOOST_TEST(text.deferred_layouts() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheFirstLoadOfAFont_IsNotReady_NoLayoutIsKeptForIt)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	BOOST_TEST(not_ready(*layout_now(font, "AB")));
+	BOOST_TEST(text.deferred_layouts() == 0u);
+	pump();
+	BOOST_TEST(!layout_now(font, "AB")->stale);
+}
+
+BOOST_AUTO_TEST_CASE(TheNewLoad_LaidOutWithOnce_DropsEveryLayoutKeptForTheOldOne_AndFreesIt)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	std::weak_ptr<const rnd::font_resource> old_font;
+	{
+		const auto a = ready_layout(font, request("A"));
+		(void)ready_layout(font, request("B"));
+		old_font = a->fonts.front();
+	}
+
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(font);
+	pump();
+	BOOST_TEST(text.deferred_layouts() == 2u);
+	BOOST_TEST(layout_now(font, "A")->stale);
+	pump();
+	// Only "A" is asked for again; the layout kept for "B" goes with it.
+	BOOST_TEST(!layout_now(font, "A")->stale);
+	BOOST_TEST(text.deferred_layouts() == 0u);
+	BOOST_TEST(old_font.expired());
+}
+
+BOOST_AUTO_TEST_CASE(KeptLayouts_CountInTheCacheLimit_AndGoFirst_TheOldestOfThem)
+{
+	const res::tag steady = put("a.tfont", k_ab);
+	const res::tag changed = put("b.tfont", k_ab);
+	rnd::text_services& text = make(4);
+	const auto steady_a = ready_layout(steady, request("A"));
+	(void)ready_layout(changed, request("A"));
+	(void)ready_layout(changed, request("B"));
+
+	put("b.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(changed);
+	pump();
+	BOOST_TEST(text.deferred_layouts() == 2u);
+	BOOST_TEST(text.cached_layouts() == 1u);
+	// The kept layout of "B" is used again: the one of "A" is the oldest now.
+	BOOST_TEST(layout_now(changed, "B")->stale);
+
+	(void)layout_now(steady, "B");
+	BOOST_TEST(text.deferred_layouts() == 2u);
+	(void)layout_now(steady, "AB");
+	BOOST_TEST(text.deferred_layouts() == 1u);
+	BOOST_TEST(text.cached_layouts() == 3u);
+	BOOST_TEST(layout_now(changed, "B")->stale);
+	BOOST_TEST(not_ready(*layout_now(changed, "A")));
+	// The live layouts stay while a kept one is left to drop.
+	BOOST_TEST(layout_now(steady, "A").get() == steady_a.get());
 }
 
 BOOST_AUTO_TEST_CASE(TheChainFollowsTheFallbacks_AsTheyLoad)
@@ -481,6 +585,10 @@ BOOST_AUTO_TEST_CASE(FontReload_WhileABatchIsHeld_ClearsTheAtlas_DropsTheLateRes
 	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
 	rs->signal_changed(font);
 	pump();
+	// The atlas clears when the new load is laid out with, not when the file changes (#1713).
+	BOOST_TEST(text.atlas().generation() == atlas_generation);
+	const auto after = ready_layout(font, request("AB"));
+	BOOST_REQUIRE(after.get() != before.get());
 	BOOST_TEST(text.atlas().generation() != atlas_generation);
 	// The late result of the old load reaches the atlas neither as cells nor as problems.
 	tasks.release_all();
@@ -490,8 +598,6 @@ BOOST_AUTO_TEST_CASE(FontReload_WhileABatchIsHeld_ClearsTheAtlas_DropsTheLateRes
 	BOOST_TEST(cells(*before) == 0u);
 	BOOST_TEST(text.problems().empty());
 
-	const auto after = ready_layout(font, request("AB"));
-	BOOST_REQUIRE(after.get() != before.get());
 	text.request_glyphs(*after);
 	text.tick();
 	BOOST_REQUIRE(tasks.tasks.size() == 1u);
@@ -682,6 +788,69 @@ BOOST_AUTO_TEST_CASE(ARasterizerThatThrows_FailsItsGlyphs_AsAProblem_AndIsNotAsk
 	text.tick();
 	BOOST_TEST(throwing->calls == 1);
 	BOOST_TEST(text.problems().size() == 1u);
+}
+
+// The text keeps its cells while the changed font loads; once the new one is laid out the atlas clears, and the
+// text has no cell until its new glyphs are rasterized (a frame or two, EPIC-68 section 4.2).
+BOOST_AUTO_TEST_CASE(WhileAChangedFontLoads_TheKeptLayoutDrawsWithTheOldCells_ThenTheNewGlyphsAreAllReady)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	const auto before = ready_layout(font, request("AB"));
+	text.request_glyphs(*before);
+	text.tick();
+	text.flush_glyph_uploads();
+	BOOST_REQUIRE(ready_glyphs(*before) == 2u);
+
+	put("a.tfont", "glyph 65 1000\nglyph 66 1000\n");
+	rs->signal_changed(font);
+	pump();
+	const auto during = layout_now(font, "AB");
+	BOOST_REQUIRE(during->stale);
+	text.request_glyphs(*during);
+	text.tick();
+	BOOST_TEST(ready_glyphs(*during) == 2u);
+	BOOST_TEST(rasterizer->calls == 1);
+
+	pump();
+	const auto after = ready_layout(font, request("AB"));
+	BOOST_TEST(ready_glyphs(*during) == 0u);
+	BOOST_TEST(ready_glyphs(*after) == 0u);
+	text.request_glyphs(*after);
+	text.tick();
+	text.flush_glyph_uploads();
+	BOOST_TEST(ready_glyphs(*after) == 2u);
+	BOOST_TEST(text.problems().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AChangedFontThatFailsToLoad_DropsItsCellsAndEveryLayoutKeptForIt)
+{
+	const res::tag font = put("a.tfont", k_ab);
+	rnd::text_services& text = make();
+	text.set_glyph_rasterizer(rasterizer, sync_port());
+	for (std::string_view each : { "AB", "BA" }) {
+		const auto laid_out = ready_layout(font, request(each));
+		text.request_glyphs(*laid_out);
+	}
+	text.tick();
+	text.flush_glyph_uploads();
+
+	ram->erase(font);
+	rs->signal_changed(font);
+	pump();
+	const auto during = layout_now(font, "AB");
+	BOOST_REQUIRE(during->stale);
+	BOOST_TEST(ready_glyphs(*during) == 2u);
+	BOOST_TEST(text.deferred_layouts() == 2u);
+	pump();
+	// Only "AB" is asked for again; the failed load drops the layout kept for "BA" as well.
+	const auto failed = layout_now(font, "AB");
+	BOOST_TEST(!failed->stale);
+	BOOST_TEST(failed->run.quads.empty());
+	BOOST_TEST(text.deferred_layouts() == 0u);
+	BOOST_TEST(ready_glyphs(*during) == 0u);
+	BOOST_TEST(rnd::measure_text(text, font, request("AB")).font_missing);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
