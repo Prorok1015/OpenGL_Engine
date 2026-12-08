@@ -23,6 +23,10 @@
 // fixed-function state, output targets and empty-queue rule.
 namespace rnd
 {
+	// The `__version` of a pass_desc node a pipeline writes for its links (pipeline_passes_to_json has no desc system to ask); a test keeps it
+	// equal to the schema's current version.
+	inline constexpr int k_pass_desc_version = 1;
+
 	enum class pass_filter_queue : std::uint8_t
 	{
 		opaque,

@@ -21,6 +21,8 @@
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_pretty_json.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -751,6 +753,9 @@ namespace {
 		if (type == "texture_2d_desc") return field_key == "/header" || field_key == "/pixels";
 		// Interpolation names of a timeline's track (#1472).
 		if (type == "timeline_track") return field_key == "/interp";
+		// The links of a pipeline (#1628): names, `__type` and `when` are text beside the `__parent` tags, not tags. What a link may hold is
+		// checked by validate_desc_tree itself: the link keys by rnd::check_pipeline_json, the rest by the pass_desc schema (is_pipeline_link).
+		if (type == "pipeline_desc") return field_key == "passes" || field_key == "/passes";
 		return type == "input_actions_desc" && (field_key == "actions" || field_key == "/actions");
 	}
 
@@ -867,6 +872,21 @@ namespace {
 		std::string error;
 		if (res::binary_range_from_json(value, error)) return {};
 		return "not a range of the binary file: " + error;
+	}
+
+	// `/passes/<n>` holding a pass_desc node of a pipeline_desc file: a link of a pipeline. Another type's `passes` (a shader's) is no link.
+	bool is_pipeline_link(std::string_view root_type, std::string_view type, std::string_view pointer)
+	{
+		constexpr std::string_view prefix = "/passes/";
+		if (root_type != rnd::pipeline_desc::__type || type != rnd::pass_desc::__type) return false;
+		if (!pointer.starts_with(prefix) || pointer.size() == prefix.size()) return false;
+		return std::ranges::all_of(pointer.substr(prefix.size()), [](char c) { return c >= '0' && c <= '9'; });
+	}
+
+	// The keys a link has of its own; the rest of it is a pass_desc (rnd_pipeline_desc.cpp: is_link_key).
+	bool is_pipeline_link_key(std::string_view key)
+	{
+		return key == "name" || key == "enabled" || key == "when";
 	}
 
 	// A tag a file refers to: literally "res://" and then a path inside the project. Nothing else is rewritten or guessed.
@@ -1094,6 +1114,53 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 		}
 	};
 
+	// The type the file says it is: a pipeline_desc has links under /passes, no other type has.
+	std::string root_type;
+	if (root.is_object()) {
+		if (const json::value* declared = root.as_object().if_contains("__type"); declared && declared->is_string()) {
+			root_type = std::string(view_of(declared->as_string()));
+		}
+	}
+	// The pipeline's own rules (rnd::check_pipeline_json: its keys, the link keys name/enabled/when, a link's __parent form) and that every
+	// link is a typed pass_desc node; what a link holds of a pass is checked by the walk below, as for a standalone pass.
+	const auto check_pipeline_links = [&](const json::object& file) {
+		for (const rnd::pipeline_problem& problem : rnd::check_pipeline_json(descs, res::tag{ std::string(resource) }, file)) {
+			// What the walk or the loop below reports is not asked twice (the rows are counted): the fields of a pass, the form of a link and
+			// of its `__type` and `__parent`, the fields of the pipeline itself. A new pipeline has no `passes` yet: it opens, and the window adds them.
+			const std::string_view code = problem.code;
+			if (code == "pipeline/invalid_pass" || code == "pipeline/invalid_link" || code == "pipeline/invalid_pass_type" || code == "pipeline/missing_parent") continue;
+			const bool under_links = problem.json_pointer.starts_with("/passes/");
+			if ((code == "pipeline/unknown_field" || code == "pipeline/invalid_value") && !under_links) continue;
+			if (!file.contains("passes") && problem.json_pointer == "/passes") continue;
+			schema_error(problem.json_pointer, problem.message);
+		}
+		const json::value* passes = file.if_contains("passes");
+		if (!passes || !passes->is_array()) return;
+		std::size_t index = 0;
+		std::unordered_set<std::string> names;
+		for (const json::value& link : passes->as_array()) {
+			const std::string at = std::format("/passes/{}", index++);
+			if (!link.is_object()) {
+				schema_error(at, "a pass link must be an object {\"__type\": \"pass_desc\", \"name\": ..., \"__parent\": ...}");
+				continue;
+			}
+			const json::object& node = link.as_object();
+			const json::value* type = node.if_contains("__type");
+			if (!type || !type->is_string() || view_of(type->as_string()) != rnd::pass_desc::__type) {
+				schema_error(at + "/__type", "a pass link is a `pass_desc` node: `__type` must be \"pass_desc\"");
+			}
+			const json::value* name = node.if_contains("name");
+			if (!name || !name->is_string() || name->as_string().empty()) {
+				schema_error(at + "/name", "a pass link needs a `name`: a non-empty string");
+			} else if (!names.emplace(view_of(name->as_string())).second) {
+				schema_error(at + "/name", std::format("'{}' is the name of another pass link", view_of(name->as_string())));
+			}
+			if (const json::value* enabled = node.if_contains("enabled"); enabled && !enabled->is_bool()) {
+				schema_error(at + "/enabled", "`enabled` must be true or false");
+			}
+		}
+	};
+
 	const auto walk = [&](const auto& self, const json::value& value, const std::string& pointer) -> void {
 		if (value.is_string()) {
 			const std::string_view text = view_of(value.as_string());
@@ -1186,6 +1253,9 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 						}
 					}
 				} else {
+					// A link of a pipeline is a pass_desc node with the link's own keys (name, enabled, when) the pass schema has not: those are
+					// checked by rnd::check_pipeline_json at the root; what is left of the link is a pass_desc, checked as a standalone one is.
+					const bool link = is_pipeline_link(root_type, type, pointer);
 					bool fits = true;
 					if (const json::value* version = object.if_contains("__version")) {
 						std::int64_t number = 0;
@@ -1212,8 +1282,12 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 						json::object patch;
 						for (const auto& member : object) {
 							const std::string_view key(member.key().data(), member.key().size());
-							if (!key.starts_with("__") && std::ranges::find(blob_keys, key) == blob_keys.end()) patch.emplace(member.key(), member.value());
+							if (!key.starts_with("__") && std::ranges::find(blob_keys, key) == blob_keys.end() && !(link && is_pipeline_link_key(key))) {
+								patch.emplace(member.key(), member.value());
+							}
 						}
+						// The pass loads the shorthands normalized (inputs: ["accum"], a scalar clear_value, blend: "none").
+						if (link) patch = rnd::normalize_pass_json(patch);
 						const desc::override_failure bad = desc::check_override_object(*schema, patch, nullptr, &descs.schemas());
 						if (bad.status != desc::override_status::valid) {
 							const std::string expected = desc::override_expectation(*schema, bad, &descs.schemas());
@@ -1253,6 +1327,9 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 	if (!root.is_object()) {
 		add(std::string(res::diagnostic_kind::unknown_type), "", "the file must be a JSON object with a `__type`");
 		return checked;
+	}
+	if (root_type == rnd::pipeline_desc::__type) {
+		check_pipeline_links(root.as_object());
 	}
 	walk(walk, root, std::string{});
 	return checked;
