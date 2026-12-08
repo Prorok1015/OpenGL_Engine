@@ -40,7 +40,7 @@
 // Forward declarations — full types only needed in .cpp
 namespace desc { class desc_system; class desc_base; }
 namespace res  { class resource_system; class file_desc_binary_hash_cache; }
-namespace rnd  { class render_system; }
+namespace rnd  { class render_system; class text_services; }
 namespace gui  { class gui_system; }
 namespace scn  { class ecs_assembler; class level_desc; }
 namespace ecs  { class system_factory; }
@@ -179,6 +179,8 @@ namespace edt {
 		res::resource_system& m_res;
 		// fnt::register_font_support ran on m_res (SNK_HAS_FREETYPE, #1652): the destructor takes it away.
 		bool m_font_support = false;
+		// Its glyph rasterizer was set by init (SNK_HAS_FREETYPE, #1653): the destructor takes it away before the font support.
+		rnd::text_services* m_glyph_services = nullptr;
 		rnd::render_system&   m_rnd;
 		gui::gui_system&      m_gui;
 

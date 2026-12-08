@@ -3,9 +3,12 @@
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/text/rnd_font_desc.h>
+#include "edt_asset_picker.h"
+#include "edt_font_import.h"
 #include "edt_font_problems.h"
 #include "test_scene_env.hpp"
 
+#include <boost/json/serialize.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
@@ -233,6 +236,75 @@ BOOST_AUTO_TEST_CASE(ALoadedFontNamesTheFilesItsVerdictDependsOn)
 		return;
 	}
 	BOOST_FAIL("the font did not load");
+}
+
+BOOST_AUTO_TEST_CASE(TheFontDescTheImportWrites_IsTakenByTheLoader_AndItsSourceMatchesThePickerFilter)
+{
+	const res::asset_id guid = res::generate_asset_id();
+	const res::tag source{ "memory://t/noto.ttf" };
+	const res::tag desc = put("imported.font.desc", boost::json::serialize(edt::font_importer::font_desc_json(source, guid)));
+	files.push_back(desc);
+	settle();
+	BOOST_TEST(rows().empty());
+	auto handle = rs->require<rnd::font_resource>(desc);
+	handle.wait();
+	BOOST_REQUIRE(handle.is_ready());
+	BOOST_REQUIRE(!handle.has_error());
+	BOOST_TEST(handle.get()->file()->get_tag().view() == source.view());
+	BOOST_TEST(handle.get()->metrics().glyphs.size() > 1000u);
+}
+
+BOOST_AUTO_TEST_CASE(TheSourceFieldOfAFontDesc_TakesATtfAndAnOtf_InThePickerAndTheFilter)
+{
+	const desc::type_schema* schema = descs->find_schema("font_desc");
+	BOOST_REQUIRE(schema != nullptr);
+	// The key of a field is its JSON pointer ("/source"); the name is the member's.
+	const auto found = std::ranges::find_if(schema->fields, [](const desc::field_schema& item) { return item.name == "source" || item.key == "/source"; });
+	BOOST_REQUIRE(found != schema->fields.end());
+	const desc::field_schema* field = &*found;
+	const edt::picker::filter filter = edt::picker::filter_of(*field);
+	BOOST_TEST(edt::picker::extension_matches("res://fonts/a.ttf", filter.extensions));
+	BOOST_TEST(edt::picker::extension_matches("res://fonts/a.otf", filter.extensions));
+	BOOST_TEST(!edt::picker::extension_matches("res://fonts/a.png", filter.extensions));
+}
+
+// #1715: the whole __parent chain is what a verdict depends on, the grandparent's desc included.
+BOOST_AUTO_TEST_CASE(AFontNamesItsWholeParentChain_NearestFirst)
+{
+	const res::tag grandparent = put("chain_g.font.desc", R"({"__type":"font_desc","__version":1,"source":"memory://t/noto.ttf"})");
+	const res::tag parent = put("chain_p.font.desc", R"({"__type":"font_desc","__version":1,"__parent":"memory://t/chain_g.font.desc"})");
+	const res::tag child = put("chain_c.font.desc", R"({"__type":"font_desc","__version":1,"__parent":"memory://t/chain_p.font.desc"})");
+	std::shared_ptr<void> held;
+	for (int pass = 0; pass < 200; ++pass) {
+		pump();
+		const edt::font_load load = edt::load_font(*rs, child);
+		held = load.keep;
+		if (load.pending) continue;
+		BOOST_REQUIRE(load.font);
+		const std::vector<res::tag> expected{ res::tag{ "memory://t/noto.ttf" }, parent, grandparent };
+		BOOST_TEST((load.depends_on == expected), "the file, the parent, the grandparent");
+		return;
+	}
+	BOOST_FAIL("the font did not load");
+}
+
+BOOST_AUTO_TEST_CASE(AnEditOfTheGrandparent_JudgesTheGrandchildAgain)
+{
+	const res::tag grandparent = put("edit_g.font.desc", R"({"__type":"font_desc","__version":1,"source":"memory://t/noto.ttf"})");
+	put("edit_p.font.desc", R"({"__type":"font_desc","__version":1,"__parent":"memory://t/edit_g.font.desc"})");
+	const res::tag child = put("edit_c.font.desc", R"({"__type":"font_desc","__version":1,"__parent":"memory://t/edit_p.font.desc"})");
+	files.push_back(child);
+	settle();
+	BOOST_TEST(rows().empty());
+
+	// Only the grandparent's bytes change (a face this font does not have): neither the child's nor the parent's file did.
+	rs->store(grandparent, test_util::to_bytes(R"({"__type":"font_desc","__version":1,"source":"memory://t/noto.ttf","face_index":70000})"));
+	rs->signal_changed(grandparent);
+	stamps[std::string(grandparent.view())] = "2";
+	settle(2);
+	const auto found = rows();
+	BOOST_TEST(std::ranges::any_of(found, [&](const edt::problem& row) { return row.file == child.view(); }),
+		"the child inherits what the grandparent refuses");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

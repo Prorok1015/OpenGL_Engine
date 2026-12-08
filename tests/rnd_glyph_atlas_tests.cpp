@@ -39,6 +39,7 @@ struct recorder
 			.make_page = [this](std::uint32_t page, int page_size) {
 				BOOST_TEST(page_size == k_page);
 				made_pages.push_back(page);
+				return true;
 			},
 			.upload = [this](std::uint32_t page, const rnd::atlas_region& region, std::span<const std::uint8_t> pixels) {
 				uploads.push_back(upload_record{ page, region, { pixels.begin(), pixels.end() } });
@@ -333,6 +334,36 @@ BOOST_AUTO_TEST_CASE(MaxBytes_SmallerThanOnePage_AddsNoPage_AndSaysSo)
 	BOOST_TEST((insert_sized(atlas, 32, 0, 0) == rnd::glyph_insert::placed));
 }
 
+BOOST_AUTO_TEST_CASE(MakePageWithoutStorage_RefusesTheGlyph_OpensNoPage_AndSaysSo)
+{
+	std::vector<std::uint32_t> asked;
+	rnd::glyph_atlas_ports ports;
+	ports.make_page = [&asked](std::uint32_t page, int) {
+		asked.push_back(page);
+		return false;
+	};
+	rnd::glyph_atlas atlas(small_options(4), std::move(ports));
+	atlas.note_font(k_font, 1);
+	BOOST_TEST_REQUIRE(atlas.request({ k_font, 1 }));
+	std::vector<rnd::glyph_request> batch;
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	BOOST_TEST((atlas.insert(fake_raster(batch[0], k_glyph, k_glyph, 1)) == rnd::glyph_insert::refused));
+	BOOST_TEST((insert_glyph(atlas, 2) == rnd::glyph_insert::refused));
+	BOOST_TEST(atlas.pages() == 0u);
+	BOOST_TEST(atlas.bytes() == 0u);
+	BOOST_TEST(asked == (std::vector<std::uint32_t>{ 0 }), boost::test_tools::per_element());
+	BOOST_TEST(atlas.find({ k_font, 1 }) == nullptr);
+	BOOST_TEST(atlas.pending_uploads() == 0u);
+	BOOST_TEST(!atlas.request({ k_font, 1 }));
+
+	const auto problems = atlas.take_problems();
+	BOOST_TEST_REQUIRE(problems.size() == 1u);
+	BOOST_TEST(problems[0].font == k_font);
+	BOOST_TEST(has_message(problems, "glyph atlas page has no texture"));
+	BOOST_TEST(!has_message(problems, "full"));
+}
+
 BOOST_AUTO_TEST_CASE(RefusedGlyph_AfterAReload_IsRequestedAgain_AndTheProblemIsReportedAgainOnce)
 {
 	recorder rec;
@@ -398,6 +429,27 @@ BOOST_AUTO_TEST_CASE(Fail_EndsTheRequest_RefusesTheGlyph_ReportsOncePerReason)
 	atlas.fail(batch[0], "FreeType error 6");
 	BOOST_TEST(atlas.take_problems().empty());
 	BOOST_TEST(atlas.request(batch[0].key));
+}
+
+BOOST_AUTO_TEST_CASE(FontReload_DropsTheProblemsNotTakenYet_TheyWereOfTheOldFile)
+{
+	recorder rec;
+	rnd::glyph_atlas atlas(small_options(1), rec.ports());
+	atlas.note_font(k_font, 1);
+	BOOST_TEST(atlas.request({ k_font, 1 }));
+	std::vector<rnd::glyph_request> batch;
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	atlas.fail(batch.front(), "FreeType error 6");
+
+	atlas.note_font(k_font, 2);
+	BOOST_TEST(atlas.take_problems().empty());
+	// The glyph of the new file is asked for again and may fail again: that one is reported.
+	BOOST_TEST(atlas.request({ k_font, 1 }));
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	atlas.fail(batch.front(), "FreeType error 6");
+	BOOST_TEST(atlas.take_problems().size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(MalformedRaster_GoesThroughTheFailPath)
@@ -601,6 +653,39 @@ BOOST_AUTO_TEST_CASE(Request_Dedupes_AndSkipsGlyphsAlreadyInTheAtlas)
 	atlas.take_requests(batch);
 	BOOST_TEST_REQUIRE(batch.size() == 1u);
 	BOOST_TEST((batch[0].key == rnd::glyph_key{ k_font, 4 }));
+}
+
+BOOST_AUTO_TEST_CASE(Release_EndsTheRequestWithoutRefusing_TheSameKeyIsQueuedAgain)
+{
+	recorder rec;
+	rnd::glyph_atlas atlas(small_options(1), rec.ports());
+	atlas.note_font(k_font, 1);
+	BOOST_TEST(atlas.request({ k_font, 2 }));
+	std::vector<rnd::glyph_request> batch;
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	BOOST_TEST(!atlas.request({ k_font, 2 }));
+
+	atlas.release(batch[0]);
+	BOOST_TEST(atlas.request({ k_font, 2 }));
+	std::vector<rnd::glyph_request> again;
+	atlas.take_requests(again);
+	BOOST_TEST_REQUIRE(again.size() == 1u);
+	BOOST_TEST((again[0] == batch[0]));
+	BOOST_TEST(atlas.take_problems().empty());
+
+	// A request of before a clear releases nothing: the key queued since then stays in flight once.
+	atlas.note_font(k_font, 2);
+	BOOST_TEST(atlas.request({ k_font, 2 }));
+	atlas.release(batch[0]);
+	BOOST_TEST(!atlas.request({ k_font, 2 }));
+	// A placed glyph stays placed.
+	atlas.take_requests(batch);
+	BOOST_TEST_REQUIRE(batch.size() == 1u);
+	BOOST_TEST((atlas.insert(fake_raster(batch[0], k_glyph, k_glyph, 2)) == rnd::glyph_insert::placed));
+	atlas.release(batch[0]);
+	BOOST_TEST(atlas.find({ k_font, 2 }) != nullptr);
+	BOOST_TEST(!atlas.request({ k_font, 2 }));
 }
 
 BOOST_AUTO_TEST_CASE(UvRect_IsTheCellInPageCoordinates)

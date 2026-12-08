@@ -128,6 +128,7 @@ BOOST_AUTO_TEST_CASE(AFontDesc_LoadsAsAFontResource_WithTheMetricsOfItsFile)
 	BOOST_TEST(loaded->fallback().empty());
 	BOOST_TEST(loaded->bytes().size() == regular.size());
 	BOOST_TEST(loaded->generation() > 0u);
+	BOOST_TEST(loaded->face_index() == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(TwoTextsWithOneFont_GetOneFontResource)

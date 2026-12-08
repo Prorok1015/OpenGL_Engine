@@ -20,6 +20,8 @@ namespace edt
 	class code_section;
 	class document_creator;
 	class document_create_form;
+	class font_import_form;
+	class font_importer;
 	class image_import_form;
 	class material_creator;
 	class material_create_form;
@@ -55,6 +57,9 @@ namespace edt
 		// item. The same picker and window give "Re-import..." on a picture row that has a `.resource` (#1194).
 		using image_picker = std::function<void(std::function<void(const std::filesystem::path&)> picked)>;
 		void set_image_importer(image_importer* importer, image_picker pick_file);
+		// "Import Font..." in the same menus (#1652): the same picker and a window over the font importer. `importer` outlives the panel.
+		// Null: no item. Does nothing without FreeType.
+		void set_font_importer(font_importer* importer, image_picker pick_file);
 		// "Re-import..." on a `.prefab.desc` row whose `.resource` is beside it (#1194): `reimport` gets the prefab's
 		// tag (the picker and the window are its). Null: no item.
 		void set_model_reimport(std::function<void(const res::tag&)> reimport)
@@ -180,7 +185,8 @@ namespace edt
 		material_menu_item material_item_of(const layer_entry& file);
 		void draw_variant_window();
 		void draw_image_window();
-		bool has_folder_menu() const { return m_create_form || m_image_form; }
+		void draw_font_window();
+		bool has_folder_menu() const { return m_create_form || m_image_form || m_font_form; }
 
 		std::shared_ptr<document_creator> m_creator;
 		std::unique_ptr<document_create_form> m_create_form;
@@ -190,6 +196,9 @@ namespace edt
 		std::unique_ptr<material_create_form> m_material_form;
 		bool m_material_requested = false;
 
+		std::unique_ptr<font_import_form> m_font_form;
+		image_picker m_pick_font;
+		bool m_font_requested = false;
 		std::unique_ptr<image_import_form> m_image_form;
 		image_picker m_pick_image;
 		bool m_image_requested = false;

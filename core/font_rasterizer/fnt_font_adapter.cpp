@@ -146,7 +146,7 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 		egLOG_WARN("font", "'{}': a kerning table of '{}' is damaged or asks for more work than a real font does, kerning is left out", tag.view(), font->source.view());
 	}
 	return std::make_shared<rnd::font_resource>(tag, file, std::make_shared<const rnd::font_metrics_table>(std::move(*metrics)),
-		font->fallback, font->line_height, ++g_generation, std::move(parent));
+		font->fallback, font->line_height, ++g_generation, std::move(parent), static_cast<std::uint32_t>(font->face_index));
 }
 
 std::vector<std::byte> fnt::font_desc_adapter::serialize(const ::res::tag&, const std::shared_ptr<::res::resource_entry>&) const

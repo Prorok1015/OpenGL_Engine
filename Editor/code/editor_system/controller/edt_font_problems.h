@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,10 +29,35 @@ namespace edt
 		// Whatever keeps the load going between two passes (a handle). The publisher holds it only for a font that is still loading or
 		// failed: a font that loaded is not kept (its verdict is), so a project of big fonts does not stay in memory to say "no problems".
 		std::shared_ptr<void> keep;
-		// The files a verdict about this font depends on besides the desc itself: the font file and the `__parent` desc; the fallbacks are
-		// found by the chain walk, which adds their own.
+		// The files a verdict about this font depends on besides the desc itself: the font file and the whole `__parent` chain, nearest
+		// first (#1715: a grandparent's edit changes what the font inherits); the fallbacks are found by the chain walk, which adds their own.
 		std::vector<res::tag> depends_on;
 	};
+
+	// What the walk over the `__parent` chain is told about one desc: its parent (none: it has none, or it did not load), and `pending`
+	// when it is still loading and its parent is not known yet.
+	struct font_parent_step
+	{
+		std::optional<res::tag> parent;
+		bool pending = false;
+	};
+	using font_parent_lookup = std::function<font_parent_step(const res::tag&)>;
+
+	// The most `__parent` links of a font that are followed: the same limit as a timeline's (edt_desc_file_commands.cpp).
+	inline constexpr std::size_t k_max_font_ancestors = 16;
+
+	struct font_ancestry
+	{
+		// Starting at `first`, the nearest first, each once.
+		std::vector<res::tag> tags;
+		// A desc of the chain is still loading: the rest of it is not known yet.
+		bool pending = false;
+	};
+
+	// The ancestors of the font `self`, from `first` (its own parent) on, each desc asked for its parent by `parent_of`. Stops at a desc
+	// with no parent, at `self` or a desc already met (a cycle: a load refuses one, so this never loops on a real file), after
+	// k_max_font_ancestors, and at a desc that is still loading (`pending`).
+	font_ancestry font_ancestors(const res::tag& self, const res::tag& first, const font_parent_lookup& parent_of);
 
 	// The font files of the project as the problems of the source "fonts.files" (#1652, EPIC-68 section 4.8): a `.font.desc` that did not load
 	// (with the kind and the JSON pointer of the load's diagnostic), a fallback chain that is cut (a cycle, a font that failed, a chain

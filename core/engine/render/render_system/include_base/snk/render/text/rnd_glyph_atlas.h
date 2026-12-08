@@ -110,8 +110,9 @@ namespace rnd
 	// How the atlas reaches the GPU; an empty function is not called.
 	struct glyph_atlas_ports
 	{
-		// Called once per page index, ever. The new page must be zero-filled.
-		std::function<void(std::uint32_t page, int page_size)> make_page;
+		// Called once per page index, ever. The new page must be zero-filled. False: the page has no storage, so the atlas
+		// opens no page from then on and refuses the glyphs that need one, with a problem row.
+		std::function<bool(std::uint32_t page, int page_size)> make_page;
 		std::function<void(std::uint32_t page, const atlas_region& region, std::span<const std::uint8_t> pixels)> upload;
 	};
 
@@ -128,8 +129,8 @@ namespace rnd
 		present,
 		// Dropped: the request was handed out before a clear, or the font was forgotten.
 		stale,
-		// Not placed and not requested again until a clear: no room under max_bytes, larger than a page, or a raster
-		// whose pixels do not match its size (reported as a failure).
+		// Not placed and not requested again until a clear: no room under max_bytes, a page without storage, larger than
+		// a page, or a raster whose pixels do not match its size (reported as a failure).
 		refused,
 	};
 
@@ -155,6 +156,11 @@ namespace rnd
 		// Swaps the queue into `out` (cleared first), so both buffers keep their capacity when `out` is reused.
 		void take_requests(std::vector<glyph_request>& out);
 
+		// A request handed out by take_requests that will not come back (its batch was dropped): the key leaves the
+		// in-flight set without being refused, so the next request() queues it again. Nothing when either generation
+		// is no longer the current one.
+		void release(const glyph_request& request);
+
 		glyph_insert insert(glyph_raster raster);
 		// The rasterizer could not make the glyph: it is refused until a clear and reported once per (font, reason).
 		// A request of before a clear is ignored.
@@ -165,7 +171,7 @@ namespace rnd
 		std::size_t flush_uploads();
 		std::size_t pending_uploads() const noexcept { return m_uploads.size() - m_upload_cursor; }
 
-		// One row per (font, reason) until the next clear.
+		// One row per (font, reason) since the last clear; a clear drops the rows not taken yet.
 		std::vector<atlas_problem> take_problems();
 
 		std::uint32_t pages() const noexcept { return static_cast<std::uint32_t>(m_pages.size()); }
@@ -213,6 +219,8 @@ namespace rnd
 		std::vector<atlas_problem> m_problems;
 		std::vector<pending_upload> m_uploads;
 		std::size_t m_upload_cursor = 0;
+		// make_page returned false: that page index is never asked for again, so no page is opened any more.
+		bool m_page_failed = false;
 	};
 
 	// The fallback chain of section 4.2: the first font of `chain` that has a glyph for `codepoint`, else .notdef
