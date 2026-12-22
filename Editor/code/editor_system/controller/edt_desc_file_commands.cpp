@@ -909,10 +909,6 @@ namespace {
 		parent_chain parents;
 		if (!rects || !samplers) {
 			parents = read_parent_chain(descs, resources, type, object);
-			if (!parents.unread.empty()) {
-				out.unread = std::move(parents.unread);
-				return out;
-			}
 		}
 		std::string from;
 		for (const parent_chain::file& parent : parents.files) {
@@ -921,6 +917,11 @@ namespace {
 				if (rects) from = parent.tag;
 			}
 			if (!samplers) samplers = parent.data.if_contains("samplers");
+		}
+		// An unread file further up only matters while it could still give one of the lists.
+		if (!parents.unread.empty() && (!rects || !samplers)) {
+			out.unread = std::move(parents.unread);
+			return out;
 		}
 		const auto length = [](const json::value* list) { return list && list->is_array() ? list->as_array().size() : 0; };
 		out.problem = rnd::material_uv_rects_problem(length(rects), length(samplers), from);
