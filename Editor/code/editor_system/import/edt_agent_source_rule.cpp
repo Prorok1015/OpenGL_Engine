@@ -4,11 +4,13 @@
 #include <snk/common/text_escape.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <span>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #if defined(_WIN32)
@@ -409,9 +411,52 @@ std::string edt::agent_file_changed(const fs::path& path, const std::optional<pl
 	return {};
 }
 
+std::int64_t edt::system_time_ns()
+{
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+void edt::system_wait(std::chrono::nanoseconds duration)
+{
+	std::this_thread::sleep_for(duration);
+}
+
+std::vector<std::size_t> edt::wait_for_young_stamps(std::span<const std::int64_t> change_times_ns,
+	std::chrono::nanoseconds& left, const source_volume_ports& ports)
+{
+	const std::chrono::nanoseconds margin = k_stamp_settle_margin;
+	const std::int64_t now = ports.now_ns();
+	std::vector<std::size_t> young;
+	std::chrono::nanoseconds wait{ 0 };
+	for (std::size_t index = 0; index < change_times_ns.size(); ++index) {
+		const std::chrono::nanoseconds age{ now - change_times_ns[index] };
+		if (age >= margin) continue;
+		young.push_back(index);
+		wait = std::max(wait, age < age.zero() ? margin : margin - age);
+	}
+	wait = std::min(wait, left);
+	if (wait > wait.zero()) {
+		ports.wait(wait);
+		left -= wait;
+	}
+	return young;
+}
+
+edt::agent_file_read edt::read_agent_stamp_settled(const fs::path& path, const source_volume_ports& ports,
+	std::chrono::nanoseconds& left)
+{
+	agent_file_read stamped = read_agent_file(path, UINTMAX_MAX, ports, true);
+	if (!stamped.problem.empty()) return stamped;
+	const std::int64_t changed = stamped.stamp->change_time_ns;
+	if (wait_for_young_stamps({ &changed, 1 }, left, ports).empty()) return stamped;
+	return read_agent_file(path, UINTMAX_MAX, ports, true);
+}
+
 bool edt::same_file_stamp(const platform::beneath::file_stamp& a, const platform::beneath::file_stamp& b)
 {
-	// The change time too: a tool can set the write time back, never the change time.
+	// The change time catches a rewrite that put the write time back by mistake or by an ordinary tool. It is no proof
+	// against a deliberate reset: Windows has a field to set it (FILE_BASIC_INFO), whether a write of it is honoured is
+	// not confirmed either way. A change within the tick of the stamped one is not seen (wait_for_young_stamps).
 	return a.size == b.size && a.write_time_ns == b.write_time_ns && a.change_time_ns == b.change_time_ns
 		&& a.file_id == b.file_id && a.device == b.device;
 }

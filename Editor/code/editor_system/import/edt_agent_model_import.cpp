@@ -187,6 +187,27 @@ namespace {
 		return stamped.stamp;
 	}
 
+	// The stamps the listing took are what the import is compared with: the young ones are taken again after one wait.
+	void settle_side_files(const std::vector<edt::referenced_file>& files, std::chrono::nanoseconds left,
+		const edt::source_volume_ports& volumes)
+	{
+		std::vector<const edt::referenced_file*> stamped;
+		std::vector<std::int64_t> changed;
+		for (const edt::referenced_file& file : files) {
+			if (!file.stamp) continue;
+			stamped.push_back(&file);
+			changed.push_back(file.stamp->change_time_ns);
+		}
+		for (const std::size_t index : edt::wait_for_young_stamps(changed, left, volumes)) {
+			const edt::referenced_file& file = *stamped[index];
+			const std::optional<platform::beneath::file_stamp> again = stamp_side_file(file.path, volumes);
+			if (!again || !edt::same_file_stamp(*again, *file.stamp)) {
+				throw std::runtime_error(std::format("'{}' changed while it was listed",
+					text_escape::escaped_text(fs_paths::utf8_of(file.path.filename()), 256)));
+			}
+		}
+	}
+
 	// Takes back the files a failed or cancelled export wrote: only those, only plain files, newest first. A staged binary
 	// file (EPIC-79) stays while its desc does: a reader of that desc recovers from it.
 	void take_back(const std::vector<res::tag>& written, const fs::path& top)
@@ -330,6 +351,7 @@ namespace {
 				if (std::string side = side_file_problem(found.files, in.volumes); !side.empty()) {
 					throw std::runtime_error(side);
 				}
+				settle_side_files(found.files, in.plan.settle_left, in.volumes);
 			}
 			if (!found.files.empty() && in.ask_about_files) return park_files(in, found, digest);
 			files = found.files;
@@ -606,7 +628,7 @@ edt::agent_import_plan edt::agent_model_import::resolve_for_agent(const agent_im
 	}
 	// Judged by the handle the walk opens (#1412): nothing is looked at by the path, which a swap could redirect.
 	const fs::path source = given.lexically_normal();
-	const agent_file_read stamped = read_agent_file(source, UINTMAX_MAX, volumes(), true);
+	const agent_file_read stamped = read_agent_stamp_settled(source, volumes(), plan.settle_left);
 	if (stamped.missing) return refuse(cmd::codes::not_found, "no such file: " + shown(to_utf8(given.filename())));
 	if (!stamped.problem.empty()) return refuse(cmd::codes::invalid_args, stamped.problem);
 	plan.source = source;
