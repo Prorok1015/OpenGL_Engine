@@ -94,14 +94,14 @@ namespace scn
 		bool operator==(const ui_rect&) const = default;
 	};
 
-	// Cuts what is under this node to the node's rect: a scroll container. The node's own image and text are not cut by it.
+	// Cuts what is under this node to the node's rect, with an anchor or without: a scroll container. The node's own image and text are not cut by it.
 	// On a node without a ui_anchor the rect is its parent's; on the ui_root it is the whole layout.
 	struct ui_clip
 	{
 	};
 
-	// Written by the layout: the common part of the rects of every ui_clip above the element, in UI units. Only elements
-	// under one have it; max == min on an axis where nothing is left to show. Derived, never saved.
+	// Written by the layout: the common part of the rects of every ui_clip above the node, in UI units. Every node under one
+	// has it, with a ui_rect or without; max == min on an axis where nothing is left to show. Derived, never saved.
 	struct ui_clip_rect
 	{
 		glm::vec2 min{ 0.f };
@@ -113,7 +113,8 @@ namespace scn
 	};
 
 	// A picture or a panel. Laid out, it covers the element's ui_rect; on a node without one (a 3D world) it covers `size`
-	// right and down from the node's origin, in the node's space.
+	// right and down from the node's origin, in the node's space. It shows, as a text does, until set_visible(false) puts
+	// hidden_component on the node.
 	struct ui_image
 	{
 		// Empty: a plain fill.
@@ -245,7 +246,7 @@ namespace scn
 	SNK_API void assemble_ui_image(entt::registry& reg, entt::entity e, const ui_image_desc& desc, std::string_view name);
 
 	// The element's space in the world: the origin at the rect's top-left corner, x right, y up, one UI unit long. What a
-	// laid element draws goes through this matrix, not its world_transform.
+	// laid element draws goes through this matrix, not its world_transform; the transform of the ui_root's node is not applied.
 	SNK_API glm::mat4 ui_element_matrix(const ui_rect& rect);
 
 	// frame_height / reference_height * player_scale: how many pixels one UI unit takes.
@@ -255,7 +256,7 @@ namespace scn
 
 	// Registers "scn::ui_layout" (post_update, runs in Edit): lays out the world's ui_root through its first camera in
 	// node order (only the node tree under the world root counts, for both), writes ui_rect, ui_clip_rect, ui_layout_state
-	// and ui_layout_problems (a laid element with a transform of its own is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
+	// and ui_layout_problems (a laid ui_image with a transform of its own is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
 	// rewrites it every frame; its regions are pixels of that camera's viewport with its top-left corner as the origin,
 	// without what a ui_clip hides.
 	// In Edit the layout is a preview: the capture it wrote is cleared.
