@@ -963,6 +963,10 @@ jobs:
           python3 tools/ci/check_ascii_headers.py --self-test
           python3 tools/ci/check_ascii_headers.py --repo .
 
+      # #1741: the check that the split unit_tests run below is one whole run.
+      - name: Check test shards self-test
+        run: python3 tools/ci/check_test_shards.py --self-test
+
       # AI A6a: the MCP server module (snk_mcp_server) is wired into the editor and its tests only, never into the engine, a
       # game or the SDK, and it stays free of the engine; also runs first. The same rule is a CMake check in every configure
       # (cmake/SnkMcpIsolation.cmake), and the SDK jobs below check the installed package.
@@ -1044,13 +1048,37 @@ jobs:
 
       # Keep going when a test fails: a coverage report of a red run is still useful, and the
       # step fails at the end so the job is red. The job is blocking: it carries the GL-only and desc byte-stability gates; only the report steps are continue-on-error.
+      # #1741: EdtVcsServiceTests (~225 s of git processes) and ScnSpatial run in a second process beside the rest, as on
+      # Windows (#977); ScnSpatial goes with it to even out the halves (~288 s the rest, ~274 s these two). libgcov merges
+      # the .gcda files under a file lock, so the counts of both add up. check_test_shards.py proves the two runs are one
+      # whole run: every suite in exactly one of them, each running exactly the enabled cases of its suites.
       - name: Run unit tests
         timeout-minutes: 10
         working-directory: build/ci-linux-coverage
         run: |
           set +e
-          ./unit_tests --log_level=test_suite 2>&1 | tee unit_tests.log
-          echo "UNIT_TESTS_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
+          vcs_filter='EdtVcsServiceTests:ScnSpatial'
+          rest_filter='!EdtVcsServiceTests:!ScnSpatial'
+          ./unit_tests --list_content > unit_tests_content.txt 2>&1
+          # Created before tail -f opens it; the run's own redirect then truncates an empty file, which tail ignores.
+          : > unit_tests_rest.log
+          ./unit_tests --log_level=test_suite "--run_test=$rest_filter" > unit_tests_rest.log 2>&1 &
+          rest=$!
+          ./unit_tests --log_level=test_suite "--run_test=$vcs_filter" > unit_tests_vcs.log 2>&1 &
+          vcs=$!
+          tail -n +1 -f unit_tests_rest.log &
+          tailer=$!
+          failed=0
+          wait "$rest" || { echo "::error::unit tests ($rest_filter) failed"; failed=1; }
+          wait "$vcs" || { echo "::error::unit tests ($vcs_filter) failed"; failed=1; }
+          kill "$tailer" 2>/dev/null
+          wait "$tailer" 2>/dev/null
+          cat unit_tests_rest.log unit_tests_vcs.log > unit_tests.log
+          cat unit_tests_vcs.log  # the rest log was already printed live by tail
+          echo "UNIT_TESTS_EXIT=$failed" >> "$GITHUB_ENV"
+          python3 "$GITHUB_WORKSPACE/tools/ci/check_test_shards.py" --list unit_tests_content.txt \
+            --shard "$rest_filter" unit_tests_rest.log --shard "$vcs_filter" unit_tests_vcs.log
+          echo "TEST_SHARDS_EXIT=$?" >> "$GITHUB_ENV"
 
       # Where the budget goes: also after a failure or a timeout (the log holds the suites that finished) (#1207).
       - name: Slowest test suites
@@ -1058,7 +1086,14 @@ jobs:
         continue-on-error: true
         working-directory: build/ci-linux-coverage
         run: |
-          [ -f unit_tests.log ] || exit 0
+          # A run stopped by the timeout left only its parts, not printed yet: their ends show where it hung.
+          if [ ! -f unit_tests.log ]; then
+            for part in unit_tests_rest.log unit_tests_vcs.log; do
+              [ -f "$part" ] && { echo "Last lines of $part:"; tail -n 40 "$part"; }
+            done
+            cat unit_tests_rest.log unit_tests_vcs.log > unit_tests.log 2>/dev/null || true
+          fi
+          [ -s unit_tests.log ] || exit 0
           sed -nE 's/.*Leaving test suite "([^"]+)"; testing time: ([0-9]+)(us|ms|s)\b.*/\1 \2 \3/p' unit_tests.log \
             | awk '$1 != "Master" { t = $2; if ($3 == "us") t /= 1e6; else if ($3 == "ms") t /= 1e3; printf "%9.1f s  %s\n", t, $1 }' \
             | sort -rn | head -n 10
@@ -1114,10 +1149,10 @@ jobs:
           echo "::endgroup::"
           exit $status
 
-      - name: Fail if unit tests failed
-        if: env.UNIT_TESTS_EXIT != '0'
+      - name: Fail if unit tests or the shard check failed
+        if: env.UNIT_TESTS_EXIT != '0' || env.TEST_SHARDS_EXIT != '0'
         run: |
-          echo "unit_tests exited with ${UNIT_TESTS_EXIT}"
+          echo "unit_tests failed: ${UNIT_TESTS_EXIT}; the shard check exited with ${TEST_SHARDS_EXIT}"
           exit 1
 
   # Starts the editor on levels/smoke_level.desc under Xvfb + Mesa llvmpipe and checks that it

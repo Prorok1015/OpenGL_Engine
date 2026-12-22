@@ -211,6 +211,7 @@ namespace scn
 
 	// The size of a text before it is drawn (a list, a button as wide as its label). `services` is the caller's
 	// storage: a game module passes its own, which sees the engine's text services. Main thread only.
+	// While a changed font reloads: the size from before the change, ready.
 	SNK_API text_measure measure_text(const ds::app_data_storage& services, const text_measure_request& request);
 
 	// The font an empty `font` stands for.

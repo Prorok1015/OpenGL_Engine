@@ -334,6 +334,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 {
 	compiled_pipeline out;
 	out.source = pipeline.get_tag();
+	out.targets = pipeline.targets;
 	out.passes.reserve(pipeline.passes.size());
 	std::vector<bool> resolved(pipeline.passes.size(), true);
 

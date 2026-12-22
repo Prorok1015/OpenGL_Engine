@@ -9,3 +9,7 @@ target_link_libraries(game_host PUBLIC snk::engine PUBLIC snk::engine_api PRIVAT
 if(TARGET snk::model_import_assimp)
 	target_link_libraries(game_host PRIVATE snk::model_import_assimp)
 endif()
+# *.font.desc and the glyphs of text (#1721): the font rasterizer library, with FreeType only.
+if(TARGET snk::font_rasterizer_freetype)
+	target_link_libraries(game_host PRIVATE snk::font_rasterizer_freetype)
+endif()

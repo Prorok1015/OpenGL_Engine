@@ -6,7 +6,14 @@
 #include <snk/render/rnd_per_draw_data.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/common/logger/engine_log.h>
+#include <snk/resource/res_system.h>
 #include "geom/rnd_geom_manager.h"
+#include "passes/rnd_frame_upload_pass.h"
+#include "passes/rnd_pipeline_primitives.h"
+#include "pipeline/rnd_pipeline_runtime.h"
 #include "shader/rnd_shader_manager.h"
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
@@ -186,6 +193,28 @@ namespace {
 
 }
 
+struct rnd::render_system::pipeline_parts
+{
+	pipeline_parts(desc::desc_system& descs, res::resource_system& resources)
+	{
+		// The depth-only program the z-prepass drew every material with, until a shader declares its own (#1620 PR 3).
+		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
+			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
+			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
+		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks)));
+		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
+		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
+	}
+
+	// Declared before the registrations and the runtime, which refer to them.
+	shader_pass_fallbacks fallbacks;
+	pipeline_pass_registry registry;
+	std::vector<pass_type_registration> types;
+	frame_upload_pass upload;
+	// Null while no pipeline is set (a test's bare render system) and after one that failed: then no pipeline pass runs.
+	std::unique_ptr<pipeline_runtime> runtime;
+};
+
 rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface> driver, desc::desc_system& d, res::resource_system& res_sys)
 	: drv(std::move(driver))
 	, m_textures(std::make_unique<rnd::texture_manager>(drv.get(), d, res_sys))
@@ -195,6 +224,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_draw_data(std::make_unique<rnd::per_draw_data>(*drv))
 	, m_materials(std::make_unique<rnd::material_groups>(*drv, *m_textures))
 	, m_instances(std::make_unique<rnd::material_instance_cache>(m_shaders->variants(), *m_textures, &res_sys))
+	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys))
 {
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
@@ -389,6 +419,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// skybox and the transparent draws of a lower layer are done before a higher layer (an overlay) starts.
 	const auto all_packets = pass_context.packets();
 	rnd::sort_packets_by_priority(all_packets);
+	m_pipeline->upload.execute(pass_context, *drv);
 	for (auto& pass : render_passes) {
 		if (pass->once_per_frame()) {
 			pass->execute(pass_context, *drv);
@@ -396,6 +427,9 @@ void rnd::render_system::render_frame(frame_context& context) const
 	}
 	rnd::for_each_priority_group(all_packets, [&](std::span<rnd::render_packet_t> group) {
 		pass_context.use_group(group);
+		if (m_pipeline->runtime) {
+			m_pipeline->runtime->execute_group(group, pass_context, *drv);
+		}
 		for (auto& pass : render_passes) {
 			if (!pass->once_per_frame()) {
 				pass->execute(pass_context, *drv);
@@ -453,6 +487,35 @@ void rnd::render_system::add_render_pass(std::shared_ptr<render_pass_interface> 
 void rnd::render_system::remove_render_pass(std::shared_ptr<render_pass_interface> pass)
 {
 	std::erase(render_passes, pass);
+}
+
+rnd::pipeline_pass_registry& rnd::render_system::pass_registry()
+{
+	return m_pipeline->registry;
+}
+
+std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipeline& pipeline)
+{
+	m_pipeline->runtime.reset();
+	std::vector<std::string> problems;
+	problems.reserve(pipeline.problems.size());
+	for (const pipeline_problem& problem : pipeline.problems) {
+		problems.push_back(std::format("{} at {}: {}", problem.code, problem.json_pointer, problem.message));
+	}
+	// A pipeline that did not compile is not made runnable: its unresolved links would only add noise ("no pass type ''").
+	if (problems.empty()) {
+		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry);
+		problems = runtime->problems();
+		if (problems.empty()) {
+			m_pipeline->runtime = std::move(runtime);
+			return problems;
+		}
+	}
+	for (const std::string& problem : problems) {
+		egLOG_ERROR("render", "pipeline {}: {}", pipeline.source.view(), problem);
+	}
+	egLOG_ERROR("render", "pipeline {} is not used: no pipeline pass runs", pipeline.source.view());
+	return problems;
 }
 
 rnd::driver::driver_interface* rnd::render_system::get_driver() const

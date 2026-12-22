@@ -13,6 +13,7 @@
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_editor_services.h>
+#include <snk/render/text/rnd_text_services.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -235,9 +236,16 @@ void edt::problems_component::follow_fonts()
 #endif
 }
 
+void edt::problems_component::follow_atlas(const rnd::text_services& text)
+{
+	m_atlas.follow(m_ports.context.problems(), text.problems_generation(), text.problems(),
+		[&text](std::uint64_t id) { return text.glyph_font_tag(id); });
+}
+
 void edt::problems_component::forget_fonts(bool context_alive)
 {
 	if (context_alive) {
+		m_atlas.clear(m_ports.context.problems());
 		m_fonts.clear(m_ports.context.problems());
 	} else {
 		m_fonts.drop_handles();
@@ -246,7 +254,7 @@ void edt::problems_component::forget_fonts(bool context_alive)
 
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)
 {
-	if (source == font_problem_publisher::source) {
+	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source) {
 		if (item.file.empty()) return;
 		desc_target target;
 		target.resource = item.file;

@@ -1,5 +1,5 @@
 {
-  "layout_revision": 53,
+  "layout_revision": 54,
   "editor_layout_revision": 2,
   "interfaces": [
     {
@@ -486,6 +486,48 @@
       "virtuals": [
         "~texture_resolver()",
         "texture_binding binding(texture_id) const"
+      ]
+    },
+    {
+      "class": "view_context",
+      "header": "core/engine/render/render_system/include/snk/render/rnd_pipeline_pass.h",
+      "constant": "view_context_abi_revision",
+      "revision": 1,
+      "bases": [],
+      "virtuals": [
+        "~view_context()",
+        "const render_packet_t& packet() const",
+        "render_context& renderer()",
+        "bool target_is_texture() const",
+        "glm::ivec4 render_area() const",
+        "bool attachments(driver::render_pass_desc&)",
+        "driver::texture_handle input(std::uint32_t)",
+        "driver::vertex_array_interface* frame_stream()"
+      ]
+    },
+    {
+      "class": "pass_instance",
+      "header": "core/engine/render/render_system/include/snk/render/rnd_pipeline_pass.h",
+      "constant": "pass_instance_abi_revision",
+      "revision": 1,
+      "bases": [],
+      "virtuals": [
+        "~pass_instance()",
+        "void execute(view_context&, driver::driver_interface&)"
+      ]
+    },
+    {
+      "class": "pipeline_pass_type",
+      "header": "core/engine/render/render_system/include/snk/render/rnd_pipeline_pass.h",
+      "constant": "pipeline_pass_type_abi_revision",
+      "revision": 1,
+      "bases": [],
+      "virtuals": [
+        "~pipeline_pass_type()",
+        "std::string_view name() const",
+        "std::string_view params_schema() const",
+        "void validate(const boost::json::object&, std::vector<std::string>&) const",
+        "std::unique_ptr<pass_instance> create(const boost::json::object&) const"
       ]
     }
   ],

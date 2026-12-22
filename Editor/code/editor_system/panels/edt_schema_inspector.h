@@ -122,6 +122,11 @@ namespace edt::schema_ui
 	// "m_near_distance" -> "Near distance"
 	std::string display_label(const desc::field_schema& field);
 
+	// A string field the editor draws as a multi-line box (EPIC-68 section 4.10: the text of a text_component). A presentation hint of the
+	// editor, kept here and not in the schema: desc::field_schema is in the module layout key, a new flag there would be a major bump.
+	// `type_name` is the schema's name ("text_desc"), `key` the field's JSON pointer ("/text").
+	bool multiline_text(std::string_view type_name, std::string_view key);
+
 	// Why the text of a tag field names nothing (#631): it has no protocol ("materials/a.mat.desc"). Empty for an empty
 	// text and for a text with a protocol, mounted or not.
 	std::string tag_text_problem(std::string_view text);

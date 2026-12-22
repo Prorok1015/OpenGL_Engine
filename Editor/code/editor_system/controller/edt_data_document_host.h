@@ -7,6 +7,7 @@
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
+#include <snk/editor/edt_problem_list.h>
 #include <snk/editor/edt_registration.h>
 #include <snk/model_codec/res_tag.h>
 #include <chrono>
@@ -22,6 +23,8 @@
 #include <vector>
 
 namespace inp { class input_router; }
+
+namespace rnd { class text_services; }
 
 namespace edt
 {
@@ -132,6 +135,8 @@ namespace edt
 		void set_asset_source(std::function<const picker::catalog*()> source);
 		// Which texture desc a picture dropped on a material's texture slot stands for (#1205). For the windows opened after.
 		void set_picture_texture(std::function<res::tag(const res::tag& picture)> lookup) { m_picture_texture = std::move(lookup); }
+		// The text services whose glyph atlas a font window shows (#1658); null at a call: none.
+		void set_text_services(std::function<const rnd::text_services*()> source) { m_text_services = std::move(source); }
 
 		std::vector<document_id> dirty() const;
 		// Saves every dirty one; the first that cannot be saved is told to the person and stops it (false). A file that
@@ -172,6 +177,7 @@ namespace edt
 	private:
 		std::function<const picker::catalog*()> m_asset_source;
 		std::function<res::tag(const res::tag& picture)> m_picture_texture;
+		std::function<const rnd::text_services*()> m_text_services;
 
 		struct window
 		{
@@ -191,6 +197,7 @@ namespace edt
 		std::uint64_t title_revision(document_id id, const data_document& data);
 		// The window of an adopted data document: the panel by its type, the header of its link, the callbacks; the link is recorded by the caller.
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
+		void publish_pipeline_rows(const res::tag& file, std::vector<problem> rows);
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
 		void close_chain(document_id id);
 		// The toolbar's Discard of an orphan: its edits have nowhere to go, so its window closes without a question for
@@ -237,6 +244,9 @@ namespace edt
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		link_namer m_link_namer;
+		// Before m_windows: a window going gives its rows up through the host.
+		// The rows of each open pipeline window's check, by its file: together they are the source "render.pipeline" of Problems (#1628).
+		std::map<std::string, std::vector<problem>> m_pipeline_rows;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;

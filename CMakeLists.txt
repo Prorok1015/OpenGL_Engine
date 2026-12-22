@@ -196,6 +196,10 @@ if(NOT SNK_WITH_FREETYPE)
     # These drive the FreeType font rasterizer library.
     list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/fnt_")
 endif()
+if(NOT TARGET snk::game_host)
+    # These drive the shipping host's own module, built with the static engine only (apps/game).
+    list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/game_host_")
+endif()
 
 add_executable(unit_tests tests/unit_tests.cpp ${TEST_SOURCES})
 
@@ -208,6 +212,11 @@ endif()
 # The font rasterizer library (#1651): the FreeType tests run against it.
 if(TARGET snk::font_rasterizer_freetype)
 	target_link_libraries(unit_tests PRIVATE snk::font_rasterizer_freetype)
+endif()
+# The shipping host's module (#1721, static engine only): its private header game_host_module.h too.
+if(TARGET snk::game_host)
+	target_link_libraries(unit_tests PRIVATE snk::game_host)
+	target_include_directories(unit_tests PRIVATE "$<TARGET_PROPERTY:game_host,SOURCE_DIR>")
 endif()
 # The MCP server module is tested on its own (tests/mcp_*.cpp): a fake host over sockets and in process. The socket tests use Asio directly.
 target_link_libraries(unit_tests PRIVATE snk::mcp_server PRIVATE Boost::asio)

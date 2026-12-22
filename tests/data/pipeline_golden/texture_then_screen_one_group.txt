@@ -1,0 +1,69 @@
+pass 0 backbuffer=false area=0,0,0,0 ended=true
+  textures ['<format=2 size=1x1>';]
+  depth 'memory://__z_prepass_rt' format=11 size=256x256 load=1 clear=1
+  bind topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_TEST | OPAQUE }.vert' fs='z_prepass{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=36 base_vertex=0 base_index=0 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_TEST | OPAQUE }.vert' fs='z_prepass{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 1 backbuffer=false area=0,0,0,0 ended=true
+  textures ['<format=2 size=1x1>';]
+  depth 'memory://__z_prepass_rt' format=11 size=256x256 load=1 clear=1
+  bind topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_TEST | OPAQUE }.vert' fs='z_prepass{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  bind topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_SPLIT | OPAQUE }.vert' fs='z_prepass{ ALPHA_SPLIT | OPAQUE }.frag' gs='' defines=[ALPHA_SPLIT;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=36 base_vertex=0 base_index=0 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_TEST | OPAQUE }.vert' fs='z_prepass{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=12 base_vertex=0 base_index=12 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_SPLIT | OPAQUE }.vert' fs='z_prepass{ ALPHA_SPLIT | OPAQUE }.frag' gs='' defines=[ALPHA_SPLIT;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 2 backbuffer=true area=0,0,256,256 ended=true
+  textures ['<format=2 size=1x1>';]
+  color '' format=2 size=0x0 load=1 clear=0,0,0,0
+  depth '' format=10 size=0x0 load=1 clear=1
+  bind topology=0 polygon=0 depth=true/true/1 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='scene{ ALPHA_TEST | OPAQUE }.vert' fs='scene{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  bind topology=0 polygon=0 depth=true/true/1 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='scene{ ALPHA_SPLIT | OPAQUE }.vert' fs='mix_opaque_trans_scene{ ALPHA_SPLIT | OPAQUE }.frag' gs='' defines=[ALPHA_SPLIT;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=36 base_vertex=0 base_index=0 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/true/1 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='scene{ ALPHA_TEST | OPAQUE }.vert' fs='scene{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=12 base_vertex=0 base_index=12 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/true/1 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='scene{ ALPHA_SPLIT | OPAQUE }.vert' fs='mix_opaque_trans_scene{ ALPHA_SPLIT | OPAQUE }.frag' gs='' defines=[ALPHA_SPLIT;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 3 backbuffer=false area=0,0,0,0 ended=true
+  textures ['<format=2 size=1x1>';]
+  color 'memory://__cam0_rt' format=2 size=256x256 load=1 clear=0,0,0,0
+  depth 'memory://__z_prepass_rt' format=11 size=256x256 load=0 clear=1
+  bind topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[] colors=[2;] depth_format=11 vs='scene{ ALPHA_TEST | OPAQUE }.vert' fs='scene{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=36 base_vertex=0 base_index=0 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[] colors=[2;] depth_format=11 vs='scene{ ALPHA_TEST | OPAQUE }.vert' fs='scene{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 4 backbuffer=true area=0,0,0,0 ended=true
+  textures ['res://skybox/sky_texture_cubemap.desc';]
+  color '' format=2 size=0x0 load=0 clear=0,0,0,0
+  depth '' format=10 size=0x0 load=0 clear=1
+  bind topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='sky{ ALPHA_TEST }.vert' fs='sky{ ALPHA_TEST }.frag' gs='' defines=[ALPHA_TEST;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=36 base_vertex=0 base_index=0 geometry=32/[3;3;2;]/256/144 topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='sky{ ALPHA_TEST }.vert' fs='sky{ ALPHA_TEST }.frag' gs='' defines=[ALPHA_TEST;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 5 backbuffer=false area=0,0,0,0 ended=true
+  textures ['res://skybox/sky_texture_cubemap.desc';]
+  color 'memory://__cam0_rt' format=2 size=256x256 load=0 clear=0,0,0,0
+  depth 'memory://__z_prepass_rt' format=11 size=256x256 load=0 clear=1
+  bind topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[] colors=[2;] depth_format=11 vs='sky{ ALPHA_TEST }.vert' fs='sky{ ALPHA_TEST }.frag' gs='' defines=[ALPHA_TEST;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=36 base_vertex=0 base_index=0 geometry=32/[3;3;2;]/256/144 topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[] colors=[2;] depth_format=11 vs='sky{ ALPHA_TEST }.vert' fs='sky{ ALPHA_TEST }.frag' gs='' defines=[ALPHA_TEST;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 6 backbuffer=false area=0,0,0,0 ended=true
+  textures ['<format=2 size=1x1>';]
+  color 'memory://__color_rt_transparent_rt' format=5 size=256x256 load=1 clear=0,0,0,0
+  color 'memory://__waight_rt_transparent_rt' format=0 size=256x256 load=1 clear=1,1,1,1
+  depth 'memory://__z_prepass_rt' format=11 size=256x256 load=0 clear=1
+  bind topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[true:1:1:0;true:0:3:0;] colors=[5;0;] depth_format=11 vs='scene{ ALPHA_SPLIT }.vert' fs='mix_opaque_trans_scene{ ALPHA_SPLIT }.frag' gs='' defines=[ALPHA_SPLIT;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=18 base_vertex=0 base_index=6 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[true:1:1:0;true:0:3:0;] colors=[5;0;] depth_format=11 vs='scene{ ALPHA_SPLIT }.vert' fs='mix_opaque_trans_scene{ ALPHA_SPLIT }.frag' gs='' defines=[ALPHA_SPLIT;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=12 base_vertex=0 base_index=12 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/false/1 cull=false/1 blend=[true:1:1:0;true:0:3:0;] colors=[5;0;] depth_format=11 vs='scene{ ALPHA_SPLIT }.vert' fs='mix_opaque_trans_scene{ ALPHA_SPLIT }.frag' gs='' defines=[ALPHA_SPLIT;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 7 backbuffer=true area=0,0,0,0 ended=true
+  textures []
+  color '' format=2 size=0x0 load=0 clear=0,0,0,0
+  depth '' format=10 size=0x0 load=0 clear=1
+  bind topology=2 polygon=0 depth=false/false/0 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='debug_line.vert' fs='debug_line.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=2 base_vertex=0 base_index=0 geometry=28/[3;4;]/112/16 topology=2 polygon=0 depth=false/false/0 cull=false/1 blend=[] colors=[2;] depth_format=10 vs='debug_line.vert' fs='debug_line.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 8 backbuffer=false area=0,0,0,0 ended=true
+  textures []
+  color 'memory://__cam0_rt' format=2 size=256x256 load=0 clear=0,0,0,0
+  depth 'memory://__z_prepass_rt' format=11 size=256x256 load=0 clear=1
+  bind topology=2 polygon=0 depth=false/false/0 cull=false/1 blend=[] colors=[2;] depth_format=11 vs='debug_line.vert' fs='debug_line.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=2 base_vertex=0 base_index=0 geometry=28/[3;4;]/112/16 topology=2 polygon=0 depth=false/false/0 cull=false/1 blend=[] colors=[2;] depth_format=11 vs='debug_line.vert' fs='debug_line.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 9 backbuffer=false area=0,0,0,0 ended=true
+  textures ['memory://__color_rt_transparent_rt';'memory://__waight_rt_transparent_rt';]
+  color 'memory://__cam0_rt' format=2 size=256x256 load=0 clear=0,0,0,0
+  bind topology=0 polygon=0 depth=true/false/3 cull=false/1 blend=[true:6:7:0;] colors=[2;] depth_format=- vs='composition.vert' fs='composition.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=6 base_vertex=0 base_index=0 geometry=32/[3;3;2;]/128/24 topology=0 polygon=0 depth=true/false/3 cull=false/1 blend=[true:6:7:0;] colors=[2;] depth_format=- vs='composition.vert' fs='composition.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+pass 10 backbuffer=true area=0,0,0,0 ended=true
+  textures ['memory://__color_rt_transparent_rt';'memory://__waight_rt_transparent_rt';]
+  color '' format=2 size=0x0 load=0 clear=0,0,0,0
+  depth '' format=10 size=0x0 load=0 clear=1
+  bind topology=0 polygon=0 depth=true/false/3 cull=false/1 blend=[true:6:7:0;] colors=[2;] depth_format=10 vs='composition.vert' fs='composition.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
+  draw viewport=0,0,256,256 count=6 base_vertex=0 base_index=0 geometry=32/[3;3;2;]/128/24 topology=0 polygon=0 depth=true/false/3 cull=false/1 blend=[true:6:7:0;] colors=[2;] depth_format=10 vs='composition.vert' fs='composition.frag' gs='' defines=[SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]

@@ -7,7 +7,7 @@
 #    debug archive only adds *-debug.cmake files, which pair with the Release package's snake_sdk_*Targets.cmake).
 # 1. The debug archive unpacks over the main one without replacing any of its files.
 # 2. The layout: the editor, the model decoder and the model import DLL beside them (#1108), snk_engine.dll and the Debug
-#    snk_engined.dll, PDBs, the MSVC runtime, the SDK.
+#    snk_engined.dll, PDBs, the MSVC runtime, the SDK; the static font rasterizer and FreeType that snk::game_host links (#1721).
 # 3. editor.exe and snk_engine.dll need no DLL outside the package but Windows' own (check_windows_deps.sh); the model
 #    decoder loads none of user32, gdi32, opengl32, snk_engine or the model import DLL (--deny, #1077).
 # 4. tests/package_consumer builds and runs against snk::engine and snk::engine_static, Debug and Release.
@@ -74,6 +74,8 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	bin/snk_editor_api.dll bin/snk_editor_api.pdb bin/snk_editor_apid.dll bin/snk_editor_apid.pdb \
 	lib/snk/snk_editor_api.lib lib/snk/snk_editor_apid.lib include/snk/editor/edt_api.h \
 	bin/vcruntime140.dll bin/msvcp140.dll lib/snk/snk_engine.lib lib/snk/snk_engined.lib \
+	lib/snk/static/snk_font_rasterizer_freetype.lib lib/snk/static/snk_font_rasterizer_freetyped.lib \
+	lib/snk/static/freetype.lib lib/snk/static/freetyped.lib \
 	lib/cmake/snake_sdk/snake_sdkConfig.cmake lib/cmake/snake_sdk/snake_sdk_sharedTargets.cmake \
 	lib/cmake/snake_sdk/snake_sdk_staticTargets.cmake lib/cmake/snake_sdk/snake_sdk_sharedTargets-release.cmake \
 	lib/cmake/snake_sdk/snake_sdk_sharedTargets-debug.cmake lib/cmake/snake_sdk/snake_sdk_staticTargets-release.cmake \

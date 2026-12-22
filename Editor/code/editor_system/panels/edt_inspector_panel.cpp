@@ -158,8 +158,37 @@ namespace edt
 		return schema_ui::edit_component_marked(schema, registry, parent_json(key, comp), comp.overrides, parent_name, {},
 			[&](boost::json::value& shown, const schema_ui::field_origin& origin) {
 				ctx.origin = &origin;
-				return schema_ui::draw_fields(schema, shown, ctx);
+				const bool changed = schema_ui::draw_fields(schema, shown, ctx);
+				if (schema.name == "text_desc" && m_font_status) {
+					draw_font_status(shown);
+				}
+				return changed;
 			});
+	}
+
+	void inspector_panel::draw_font_status(const boost::json::value& shown)
+	{
+		const boost::json::object* object = shown.if_object();
+		const boost::json::value* font = object ? object->if_contains("font") : nullptr;
+		const std::string tag = font && font->is_string() ? std::string(font->as_string()) : std::string{};
+		const double now = ImGui::GetTime();
+		const bool editing = ImGui::IsAnyItemActive();
+		const bool stale = !m_font_status_memo.known || m_font_status_memo.tag != tag
+			|| m_font_status_memo.status.kind == font_status_kind::loading || now - m_font_status_memo.at >= 1.0;
+		if (stale && !editing) {
+			m_font_status_memo = { tag, m_font_status(tag), now, true };
+		}
+		if (!m_font_status_memo.known || m_font_status_memo.tag != tag) {
+			ImGui::PushStyleColor(ImGuiCol_Text, colors().text_secondary);
+			ImGui::TextUnformatted("the font is checked when you stop typing");
+			ImGui::PopStyleColor();
+			return;
+		}
+		const font_status& status = m_font_status_memo.status;
+		const bool bad = status.kind == font_status_kind::missing || status.kind == font_status_kind::unavailable;
+		ImGui::PushStyleColor(ImGuiCol_Text, bad ? colors().error : colors().text_secondary);
+		ImGui::TextUnformatted(status.text.c_str());
+		ImGui::PopStyleColor();
 	}
 
 	bool inspector_panel::render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
