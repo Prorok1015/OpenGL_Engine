@@ -18,7 +18,9 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
 #include <iterator>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -53,12 +55,23 @@ namespace
 					m_slots.push_back(input.slot.value_or(i < k_default_input_slots.size() ? k_default_input_slots[i] : static_cast<std::uint32_t>(i)));
 				}
 			}
+			for (const auto& [name, value] : desc.params) {
+				const std::size_t slot = m_defines.size();
+				if (slot >= rnd::k_max_pass_params) break;
+				m_defines.push_back(std::format("PASS_PARAM_{} {}", name, slot));
+				m_params[slot] = glm::vec4{ value.values[0], value.values[1], value.values[2], value.values[3] };
+			}
 			if (desc.state) {
 				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();
 				if (desc.state->blend) {
 					for (const rnd::pass_blend_desc& blend : *desc.state->blend) m_state.blend.push_back(blend.to_driver());
 				}
 			}
+		}
+
+		~fullscreen_pass() override
+		{
+			if (m_drv) m_drv->destroy_buffer(m_param_buffer);
 		}
 
 		void execute(rnd::view_context& view, rnd::driver::driver_interface& drv) override
@@ -82,6 +95,10 @@ namespace
 			rnd::driver::pipeline_desc state = m_state;
 			rnd::driver::set_target_formats(drv, state, pass);
 			state.set_layouts = context.layouts().composite();
+			if (!m_defines.empty()) {
+				ensure_params(drv);
+				state.set_layouts[rnd::driver::pass_set] = m_param_layout;
+			}
 			rnd::pass_pipelines pipelines(drv, context, state);
 			drv.set_viewport(view.render_area());
 
@@ -103,11 +120,15 @@ namespace
 			if (!m_variant.is_valid()) {
 				rnd::shader_config config;
 				config.cdata.program = m_program;
+				config.cdata.defines = m_defines;
 				m_variant = context.variants().intern(config.cdata);
 			}
 			if (pipelines.bind(m_variant)) {
 				rnd::driver::bind_group_desc group;
-				group.layout = context.layouts().composition;
+				group.layout = m_defines.empty() ? context.layouts().composition : m_param_layout;
+				if (!m_defines.empty()) {
+					group.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, m_param_buffer, 0, sizeof(m_params), {} });
+				}
 				for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
 					group.entries.push_back({ rnd::driver::binding_type::texture, m_slots[i], {}, 0, 0, inputs[i] });
 				}
@@ -129,6 +150,23 @@ namespace
 			return glm::vec4{ rnd::view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, viewport) };
 		}
 
+		// The layout of the composition with the params' block beside its textures, and the block's values, written once.
+		void ensure_params(rnd::driver::driver_interface& drv)
+		{
+			if (m_drv) return;
+			rnd::driver::bind_group_layout_desc layout = rnd::composition_layout_desc();
+			layout.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, rnd::driver::shader_stage::all, false });
+			m_param_layout = drv.create_bind_group_layout(layout);
+			rnd::driver::buffer_desc buffer;
+			buffer.size = sizeof(m_params);
+			buffer.usage = rnd::driver::buffer_usage::uniform;
+			buffer.update = rnd::driver::buffer_update::static_data;
+			buffer.debug_name = "PassParams";
+			m_param_buffer = drv.create_buffer(buffer);
+			drv.update_buffer(m_param_buffer, 0, std::as_bytes(std::span(m_params)));
+			m_drv = &drv;
+		}
+
 		void ensure_quad(rnd::driver::driver_interface& drv)
 		{
 			if (m_quad) return;
@@ -145,6 +183,14 @@ namespace
 			m_quad->set_index_buffer(m_indices);
 		}
 
+		// SNK_UBO(1, 0): `vec4 pass_params[16]`.
+		static constexpr std::uint32_t k_params_slot = 0;
+
+		std::vector<std::string> m_defines;
+		std::array<glm::vec4, rnd::k_max_pass_params> m_params{};
+		rnd::driver::driver_interface* m_drv = nullptr;
+		rnd::driver::bind_group_layout_handle m_param_layout;
+		rnd::driver::buffer_handle m_param_buffer;
 		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
 		rnd::variant_id m_variant;
 		std::vector<std::uint32_t> m_slots;

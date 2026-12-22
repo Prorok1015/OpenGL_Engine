@@ -61,6 +61,13 @@ namespace
 		return failure == std::errc{} && end == text->data() + text->size() && number == wanted.to_number<double>();
 	}
 
+	bool is_param_name(std::string_view name)
+	{
+		const auto letter = [](char c) { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+		return !name.empty() && letter(name.front()) && !name.starts_with("gl_") && name.find("__") == std::string_view::npos
+			&& std::ranges::all_of(name, [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
+	}
+
 	std::uint32_t written_in(const std::map<std::string, std::uint32_t, std::less<>>& written, std::string_view name)
 	{
 		const auto it = written.find(name);
@@ -77,6 +84,21 @@ namespace
 			problems.push_back(make_problem(scope, "pipeline/blend_count", pass_ptr + "/state/blend",
 				std::format("pass '{}' has {} blend states for {} color targets (the driver has at most {})", name,
 					pass.state->blend->size(), colors, rnd::driver::render_pass_desc::max_colors)));
+		}
+
+		if (pass.params.size() > rnd::k_max_pass_params) {
+			problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
+				std::format("pass '{}' has {} params (at most {})", name, pass.params.size(), rnd::k_max_pass_params)));
+		}
+		for (const auto& [param, value] : pass.params) {
+			if (!is_param_name(param)) {
+				problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params/" + res::json_pointer_token(param),
+					std::format("pass '{}': '{}' is no GLSL identifier", name, param)));
+			}
+		}
+		if (!pass.params.empty() && pass.primitive != "fullscreen") {
+			problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
+				std::format("pass '{}': only a fullscreen pass takes 'params'", name)));
 		}
 
 		if (pass.inputs) {

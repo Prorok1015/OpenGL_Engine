@@ -11,7 +11,9 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -294,11 +296,60 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_targets_desc, (), (color, depth))
 
+	// A uniform value of a fullscreen pass: a number or an array of 1 to 4 numbers, read by the shader as a vec4.
+	struct pass_param_value
+	{
+		std::array<float, 4> values{};
+		std::uint8_t count = 1;
+		// Written as an array, also of one number.
+		bool array = false;
+
+		bool operator==(const pass_param_value&) const = default;
+	};
+
+	inline constexpr std::size_t k_max_pass_params = 16;
+
 	class pass_desc;
 }
 
 namespace desc
 {
+	template<>
+	struct json_codec<rnd::pass_param_value>
+	{
+		static json::value to_json(const rnd::pass_param_value& value)
+		{
+			if (!value.array) {
+				return json::value(static_cast<double>(value.values[0]));
+			}
+			json::array out;
+			for (std::size_t i = 0; i < value.count; ++i) out.emplace_back(static_cast<double>(value.values[i]));
+			return out;
+		}
+
+		static bool from_json(rnd::pass_param_value& value, const json::value& in)
+		{
+			rnd::pass_param_value read;
+			const auto number = [](const json::value& item, float& out) {
+				if (!item.is_number()) return false;
+				out = static_cast<float>(item.to_number<double>());
+				return std::isfinite(out);
+			};
+			if (const json::array* items = in.if_array()) {
+				if (items->empty() || items->size() > read.values.size()) return false;
+				read.array = true;
+				read.count = static_cast<std::uint8_t>(items->size());
+				for (std::size_t i = 0; i < items->size(); ++i) {
+					if (!number((*items)[i], read.values[i])) return false;
+				}
+			} else if (!number(in, read.values[0])) {
+				return false;
+			}
+			value = read;
+			return true;
+		}
+	};
+
 	template<>
 	struct enum_names<rnd::pass_filter_queue>
 	{
@@ -422,7 +473,8 @@ namespace desc
 		f("inputs").ref("pass_input_desc").tooltip("Pipeline targets sampled as inputs"),
 		f("state").ref("pass_state_desc").tooltip("Fixed-function pipeline state"),
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
-		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"));
+		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
+		f("params").write_if_not_default().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
 }
 
 namespace rnd
@@ -455,7 +507,8 @@ namespace rnd
 				&& inputs == other.inputs
 				&& state == other.state
 				&& targets == other.targets
-				&& when_empty == other.when_empty;
+				&& when_empty == other.when_empty
+				&& params == other.params;
 		}
 
 		std::optional<std::string> primitive;
@@ -465,8 +518,10 @@ namespace rnd
 		std::optional<pass_state_desc> state;
 		std::optional<pass_targets_desc> targets;
 		std::optional<pass_when_empty> when_empty;
+		// By name, merged by name over a __parent's; the shader's slot of each is its place in this order.
+		std::map<std::string, pass_param_value, std::less<>> params;
 
-		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty), (), ())
+		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty, params), (), ())
 	};
 
 	// Expands the shorthands the schema has no form for: "inputs": ["accum"] (and "target" for "name"), "blend": "none"

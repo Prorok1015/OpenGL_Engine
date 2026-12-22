@@ -8,6 +8,8 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_material_instance_cache.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <boost/json.hpp>
 #include <snk/render/rnd_render_system.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
@@ -296,6 +298,35 @@ BOOST_AUTO_TEST_CASE(AShaderOverrideThatDoesNotLoad_IsAProblemOfThePass)
 	test_util::pump(tasks);
 	library.update();
 	BOOST_TEST(!library.problems(tag).empty());
+}
+
+BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
+{
+	auto& descs = storage.require<desc::desc_system>();
+	rnd::pass_desc pass;
+	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":2,"direction":[1,0],"gone":1}})").as_object());
+	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":3,"gone":null,"bad":[1,2,3,4,5]}})").as_object());
+	BOOST_REQUIRE_EQUAL(pass.params.size(), 2u);
+	BOOST_TEST(pass.params.at("radius").values[0] == 3.f);
+	BOOST_TEST(!pass.params.at("radius").array);
+	BOOST_TEST(pass.params.at("direction").array);
+	BOOST_TEST(pass.params.at("direction").count == 2);
+}
+
+BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
+{
+	const auto problems_of = [&](std::string_view text) {
+		put(text);
+		rnd::pipeline_library library = make_library();
+		(void)library.find(tag);
+		test_util::pump(tasks);
+		library.update();
+		return library.problems(tag);
+	};
+	const auto found = problems_of(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","params":{"gl_x":1},
+		"targets":{"depth":{"name":"depth","load":"clear"}}}]})");
+	BOOST_TEST(std::ranges::count(found, std::string{ "pipeline/invalid_param" }, &rnd::pipeline_problem::code) == 2);
 }
 
 BOOST_AUTO_TEST_CASE(AClearPassThatKeepsATargetIsAProblem)
