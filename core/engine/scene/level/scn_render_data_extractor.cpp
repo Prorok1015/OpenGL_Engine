@@ -50,12 +50,12 @@ namespace {
     using ui_material_ids = std::array<rnd::material_instance_id, 2>;
 
     // Every ui_image of the world as a transparent draw of the shared nine-slice mesh: an element of a layout over its
-    // ui_rect, cut to its ui_clip_rect; any other over its size where its node stands. Before the packet's sort.
+    // ui_rect, any other over its size where its node stands, both cut to their ui_clip_rect. Before the packet's sort.
     void add_ui_images(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, const ui_material_ids& materials,
         const rnd::material_instance_cache& instances, rnd::texture_manager& textures)
     {
         const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
-        for (const auto [entity, image] : reg.view<const scn::ui_image, const scn::renderable>().each()) {
+        for (const auto [entity, image] : reg.view<const scn::ui_image>(entt::exclude<scn::hidden_component>).each()) {
             const rnd::material_instance_id material = materials[image.premultiplied ? 1 : 0];
             if (!material.is_valid()) continue;
             const auto* rect = reg.try_get<scn::ui_rect>(entity);
@@ -64,9 +64,9 @@ namespace {
             const glm::vec2 size = rect ? rect->max - rect->min : image.size;
             std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
             if (!own) continue;
-            if (const auto* clip = rect ? reg.try_get<scn::ui_clip_rect>(entity) : nullptr) {
-                const scn::ui_clip_rect shown{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) };
-                if (shown.empty()) continue;
+            if (const auto* clip = reg.try_get<scn::ui_clip_rect>(entity)) {
+                if (clip->empty()) continue;
+                if (rect && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) continue;
                 if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, packet.camera.viewport)) {
                     own->clipped = 1;
                     own->clip_rect = *pixels;
