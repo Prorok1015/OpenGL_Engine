@@ -19,7 +19,7 @@ namespace rnd
 
 	// The temporary targets of the pipelines (EPIC-85 section 3.2, #1621). A view takes one when a pass first writes it and
 	// gives it back when it is done, so views that run one after the other share the targets of a size. A target taken holds
-	// what the view before left there in this frame, if holds_this_frame() says so, else nothing defined. The textures are the texture manager's, so stats() counts their bytes. Main thread only.
+	// what an earlier view of the same picture drew there in this frame, if holds_layer_of() says so, else nothing defined. The textures are the texture manager's, so stats() counts their bytes. Main thread only.
 	class SNK_API target_pool
 	{
 	public:
@@ -49,10 +49,12 @@ namespace rnd
 		// its format and usage that neither this frame nor the last one took: a window being resized asks for another size
 		// every frame, and would otherwise pile up grace_frames of them.
 		std::uint32_t take(const request& wanted);
-		// `written`: a pass drew into it, so the next view of the frame that takes it finds that.
-		void give_back(std::uint32_t target, bool written);
-		// Whether a view wrote the target earlier in this frame and gave it back.
-		bool holds_this_frame(std::uint32_t target) const;
+		void give_back(std::uint32_t target);
+		// A view that draws into the rectangle `rect` of `output` (an invalid tag: the window) wrote the taken target.
+		void set_written(std::uint32_t target, const res::tag& output, const glm::ivec4& rect);
+		// Whether the last view that wrote the target did it in this frame and for the same rectangle of the same output: then
+		// the two are layers of one picture, and what it holds belongs to both.
+		bool holds_layer_of(std::uint32_t target, const res::tag& output, const glm::ivec4& rect) const;
 		// The texture of a taken target.
 		driver::texture_handle texture(std::uint32_t target) const;
 
@@ -72,6 +74,9 @@ namespace rnd
 			render_targets::sampling sampling{};
 			std::uint64_t last_taken = 0;
 			std::uint64_t last_written = never;
+			// Of the view that wrote it last.
+			res::tag output;
+			glm::ivec4 rect{ 0 };
 			bool alive = false;
 			bool taken = false;
 		};

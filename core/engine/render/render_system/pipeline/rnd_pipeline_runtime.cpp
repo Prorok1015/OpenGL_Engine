@@ -158,6 +158,9 @@ namespace rnd
 			return m_targets[static_cast<std::size_t>(&target - m_runtime.m_targets.data())];
 		}
 
+		// Where the view's picture goes: the camera's colour target, null for the window.
+		const res::tag& output() const { return m_target_is_texture ? m_packet.camera.color_targets[0] : res::tag::null; }
+
 		glm::ivec2 view_size() const { return { m_packet.camera.viewport.z, m_packet.camera.viewport.w }; }
 
 		// The texture of a pipeline target in this view. One that is loaded must have been written by an earlier pass of the
@@ -179,8 +182,9 @@ namespace rnd
 		}
 
 		// Whether a target of the pool that the pass is about to write first in this view holds nothing defined. A camera that
-		// clears nothing (camera_clear::none) keeps what the view before it drew in this frame, as the layers of one picture do;
-		// where there is no such view the target is cleared, not loaded from an older frame.
+		// clears nothing (camera_clear::none) keeps what a view of the same rectangle of the same output drew before it in this
+		// frame: they are layers of one picture. Without such a view the target is cleared: a depth of another picture or of an
+		// older frame is not this view's.
 		bool holds_nothing(std::string_view name, pass_load_op op) const
 		{
 			const auto* target = op == pass_load_op::load ? nullptr : named_target(name);
@@ -188,7 +192,7 @@ namespace rnd
 				return false;
 			}
 			const view_target& state = state_of(*target);
-			return !state.written && state.pooled != target_pool::none && !m_pool.holds_this_frame(state.pooled);
+			return !state.written && state.pooled != target_pool::none && !m_pool.holds_layer_of(state.pooled, output(), m_packet.camera.viewport);
 		}
 
 		void set_written(std::string_view name, pass_load_op op)
@@ -198,7 +202,11 @@ namespace rnd
 				return;
 			}
 			if (const auto* target = named_target(name); target && op != pass_load_op::load) {
-				state_of(*target).written = true;
+				view_target& state = state_of(*target);
+				state.written = true;
+				if (state.pooled != target_pool::none) {
+					m_pool.set_written(state.pooled, output(), m_packet.camera.viewport);
+				}
 			}
 		}
 
@@ -320,7 +328,7 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		{
 			for (view_target& target : targets) {
 				if (target.pooled != target_pool::none) {
-					pool.give_back(target.pooled, target.written);
+					pool.give_back(target.pooled);
 				}
 				target = view_target{};
 			}

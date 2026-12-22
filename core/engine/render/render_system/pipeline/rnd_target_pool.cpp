@@ -64,19 +64,29 @@ std::uint32_t rnd::target_pool::take(const request& wanted)
 	return static_cast<std::uint32_t>(found - m_entries.begin());
 }
 
-void rnd::target_pool::give_back(std::uint32_t target, bool written)
+void rnd::target_pool::give_back(std::uint32_t target)
 {
 	ASSERT_MSG(target < m_entries.size() && m_entries[target].taken, "target_pool: target {} is not taken", target);
 	m_entries[target].taken = false;
-	if (written) {
-		m_entries[target].last_written = m_frame;
-	}
 }
 
-bool rnd::target_pool::holds_this_frame(std::uint32_t target) const
+void rnd::target_pool::set_written(std::uint32_t target, const res::tag& output, const glm::ivec4& rect)
 {
 	ASSERT_MSG(target < m_entries.size() && m_entries[target].taken, "target_pool: target {} is not taken", target);
-	return m_entries[target].last_written == m_frame;
+	entry& e = m_entries[target];
+	e.last_written = m_frame;
+	// The same view in the next frame copies no string.
+	if (!(e.output == output)) {
+		e.output = output;
+	}
+	e.rect = rect;
+}
+
+bool rnd::target_pool::holds_layer_of(std::uint32_t target, const res::tag& output, const glm::ivec4& rect) const
+{
+	ASSERT_MSG(target < m_entries.size() && m_entries[target].taken, "target_pool: target {} is not taken", target);
+	const entry& e = m_entries[target];
+	return e.last_written == m_frame && e.output == output && e.rect == rect;
 }
 
 rnd::driver::texture_handle rnd::target_pool::texture(std::uint32_t target) const

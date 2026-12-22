@@ -605,17 +605,30 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOtherSizes_KeepTheirTargetsBetweenFrames)
 	BOOST_TEST(resolves == 2u);
 }
 
-// camera_clear::none keeps the picture the views before drew, its depth included: a camera of the same size takes the target
-// they left in this frame. One of another size has no such depth: its target is cleared, never loaded from an older frame.
-BOOST_AUTO_TEST_CASE(ACameraThatClearsNothing_KeepsTheDepthOfAViewOfItsSizeAndClearsItOtherwise)
+// camera_clear::none keeps the picture the views before drew, its depth included. Only a view of the same rectangle of the same
+// output drew that picture; after any other one, or alone in the frame, the camera's depth is cleared.
+BOOST_AUTO_TEST_CASE(ACameraThatClearsNothing_KeepsOnlyTheDepthOfItsOwnPicture)
 {
-	for (const bool same_size : { true, false }) {
-		BOOST_TEST_CONTEXT("same size: " << same_size) {
+	struct below_case
+	{
+		std::string_view what;
+		glm::ivec4 viewport;
+		res::tag output;
+		drv::load_op expected;
+	};
+	const below_case cases[]{
+		{ "the same picture", { 0, 0, 256, 256 }, {}, drv::load_op::load },
+		{ "another size", { 0, 0, 256, 128 }, {}, drv::load_op::clear },
+		{ "the same size in a texture", { 0, 0, 256, 256 }, res::tag(res::tag::memory, "__below_rt"), drv::load_op::clear },
+		{ "the same size beside it", { 256, 0, 256, 256 }, {}, drv::load_op::clear },
+	};
+	for (const below_case& c : cases) {
+		BOOST_TEST_CONTEXT("below: " << c.what) {
 			pipeline_call_fixture fx;
 			auto& below = fx.add_world("below");
 			auto& above = fx.add_world("above");
-			fx.add_camera(below, 0, { 0, 0, 256, 256 });
-			fx.add_camera(above, 1, { 0, 0, 256, same_size ? 256 : 128 }, {}, scn::camera_clear::none);
+			fx.add_camera(below, 0, c.viewport, c.output);
+			fx.add_camera(above, 1, { 0, 0, 256, 256 }, {}, scn::camera_clear::none);
 			populate_full_scene(fx, below);
 			populate_full_scene(fx, above);
 
@@ -625,10 +638,8 @@ BOOST_AUTO_TEST_CASE(ACameraThatClearsNothing_KeepsTheDepthOfAViewOfItsSizeAndCl
 				if (pass.name == "prepass") prepasses.push_back(&pass);
 			}
 			BOOST_REQUIRE_EQUAL(prepasses.size(), 2u);
-			BOOST_REQUIRE(prepasses[0]->depth.has_value());
 			BOOST_REQUIRE(prepasses[1]->depth.has_value());
-			BOOST_TEST((prepasses[0]->depth->target == prepasses[1]->depth->target) == same_size);
-			BOOST_CHECK((prepasses[1]->depth->load == (same_size ? drv::load_op::load : drv::load_op::clear)));
+			BOOST_CHECK((prepasses[1]->depth->load == c.expected));
 		}
 	}
 }
