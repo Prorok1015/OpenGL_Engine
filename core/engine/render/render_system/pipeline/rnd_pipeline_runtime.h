@@ -13,11 +13,14 @@
 // per view. Engine state: no module makes or holds one.
 namespace rnd
 {
+	class frame_stream_buffer;
+
 	class pipeline_runtime
 	{
 	public:
 		// The types come from `registry` once, here; a pass whose type is missing or makes no instance is a problem.
-		pipeline_runtime(compiled_pipeline pipeline, const pipeline_pass_registry& registry);
+		// `stream`: what view_context::frame_stream gives the passes; it must outlive the runtime.
+		pipeline_runtime(compiled_pipeline pipeline, const pipeline_pass_registry& registry, const frame_stream_buffer& stream);
 		~pipeline_runtime();
 		pipeline_runtime(const pipeline_runtime&) = delete;
 		pipeline_runtime& operator=(const pipeline_runtime&) = delete;
@@ -60,6 +63,7 @@ namespace rnd
 		const target* find_target(std::string_view name) const;
 
 		compiled_pipeline m_pipeline;
+		const frame_stream_buffer& m_stream;
 		std::vector<target> m_targets;
 		std::vector<pass_entry> m_passes;
 		std::vector<std::string> m_problems;

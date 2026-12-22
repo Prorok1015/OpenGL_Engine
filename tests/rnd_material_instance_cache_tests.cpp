@@ -1081,6 +1081,44 @@ BOOST_AUTO_TEST_CASE(NoModeAndNoProgram_IsInvalidAndReportedOncePerPair_UntilThe
 	BOOST_TEST(mode_problems(cache) == 0u);
 }
 
+// #1623: a draw of the frame's vertex stream takes a declared mode only. The engine's program still draws the material's meshes,
+// so the row is there for the stream alone, once, and stays over a compile that changes nothing about it.
+BOOST_AUTO_TEST_CASE(AStreamDrawWithoutADeclaredMode_IsReportedOnce_UntilTheShaderDeclaresIt)
+{
+	const res::tag tag{ res::tag::memory, "t/stream_mode.shader.desc" };
+	write_file(tag, shader_with_modes("{}"));
+	const auto desc = make_desc_with_shader(tag);
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	cache.set_pass_modes({ { "depth_only", depth_program() } });
+	next_frame(cache);
+	const auto id = cache.acquire(desc, false, false);
+	BOOST_TEST(cache.pass_mode_variant(id, 0, true).is_valid());
+	BOOST_TEST(!cache.declares_pass_mode(id, 0));
+	BOOST_TEST(mode_problems(cache) == 0u);
+
+	cache.report_stream_left_out(id, 0);
+	const std::uint64_t generation = cache.problems_generation();
+	cache.report_stream_left_out(id, 0);
+	BOOST_REQUIRE_EQUAL(mode_problems(cache), 1u);
+	BOOST_TEST(cache.problems().front().message.find("frame stream geometry") != std::string::npos);
+	next_frame(cache);
+	cache.acquire(desc, false, true);
+	cache.report_stream_left_out(id, 0);
+	BOOST_TEST(mode_problems(cache) == 1u);
+	BOOST_TEST(cache.problems_generation() == generation);
+
+	write_file(tag, shader_with_modes(R"({"depth_only":{"defines":["DEPTH_MODE"]}})"));
+	signal(tag);
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	test_util::pump(tasks);
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_TEST(cache.declares_pass_mode(id, 0));
+	BOOST_TEST(mode_problems(cache) == 0u);
+}
+
 BOOST_AUTO_TEST_CASE(SetPassModes_ResolvesTheLiveInstancesWithoutCompilingThem)
 {
 	rnd::shader_config_cache variants;

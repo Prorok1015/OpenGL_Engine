@@ -1,6 +1,10 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
+#include <snk/render/rnd_frame_stream.h>
+#include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/rnd_shader_problem.h>
@@ -465,6 +469,134 @@ BOOST_AUTO_TEST_CASE(AModeNobodyHas_LeavesTheObjectsOutAndIsAProblemOncePerShade
 	// The default pipeline again: every material has the engine's depth_only, the problems go.
 	BOOST_TEST(render.set_pipeline(default_pipeline_with_mode(fx, "depth_only")).empty());
 	BOOST_TEST(std::ranges::none_of(render.shader_problems(), [](const rnd::shader_problem& p) { return p.code == rnd::k_no_pass_mode_code; }));
+}
+
+namespace
+{
+	// Adds to every packet, after the scene's extractor, a quad of the frame's vertex stream to each list. The quad of the
+	// opaque draw is the first of the packet's two.
+	struct stream_extractor final : rnd::extractor_interface
+	{
+		res::res_handle<scn::material_desc> opaque;
+		res::res_handle<scn::material_desc> transparent;
+		bool enabled = true;
+		std::uint32_t skipped_indices = 0;
+
+		void extract(rnd::frame_context& context) override
+		{
+			if (!enabled) return;
+			auto& stream = context.data.require<rnd::frame_stream>();
+			const auto draw_of = [&](const res::res_handle<scn::material_desc>& material) {
+				const rnd::stream_quad quad{};
+				const rnd::stream_range range = stream.append_quads({ &quad, 1 });
+				rnd::draw_call_t draw;
+				draw.geometry = rnd::frame_stream_geometry;
+				draw.material = context.materials->acquire(material.get_sync(), false, false);
+				draw.ind_begin = range.ind_begin + skipped_indices;
+				draw.indices_count = range.indices_count;
+				return draw;
+			};
+			for (rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				packet.opaque_draws.push_back(draw_of(opaque));
+				packet.transparent_draws.push_back(draw_of(transparent));
+			}
+		}
+	};
+
+	struct stream_fixture : pipeline_call_fixture
+	{
+		stream_fixture()
+		{
+			world = &add_world("stream");
+			add_camera(*world, 0, k_vp);
+			BOOST_REQUIRE(storage.require<res::resource_system>().store(res::tag::make("shaders/__stream__.shader.desc"),
+				test_util::to_bytes(std::string{ R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",)"
+					R"("fragment":"res://shaders/scene.frag","passes":{"depth_only":{"defines":["STREAM_DEPTH"]}}})" })));
+			extractor->opaque = make_material("stream_opaque", scn::pass_queue::OPAQUE, "shaders/__stream__.shader.desc");
+			extractor->transparent = make_material("stream_transparent", scn::pass_queue::TRANSPARENT,
+				"shaders/mix_opaque_trans_scene.shader.desc");
+			storage.require<rnd::frame_assembler>().add_extractor(extractor);
+		}
+
+		static std::vector<recorded_draw> stream_draws(const recorded_frame& frame, std::string_view pass_name)
+		{
+			std::vector<recorded_draw> out;
+			for (const recorded_pass& pass : frame.passes) {
+				if (pass.name != pass_name) continue;
+				std::ranges::copy_if(pass.draws, std::back_inserter(out),
+					[](const recorded_draw& draw) { return draw.geometry.stride == sizeof(rnd::stream_vertex); });
+			}
+			return out;
+		}
+
+		std::vector<rnd::shader_problem> mode_rows()
+		{
+			std::vector<rnd::shader_problem> rows = storage.require<rnd::render_system>().shader_problems();
+			std::erase_if(rows, [](const rnd::shader_problem& problem) { return problem.code != rnd::k_no_pass_mode_code; });
+			return rows;
+		}
+
+		scn::world_context* world = nullptr;
+		std::shared_ptr<stream_extractor> extractor = std::make_shared<stream_extractor>();
+	};
+}
+
+// #1623: the draws of the frame's vertex stream go through the queues as the meshes do, each with its range of the one stream.
+BOOST_FIXTURE_TEST_CASE(StreamDraws_AreDrawnFromTheStream_InTheirQueues, stream_fixture)
+{
+	add_mesh(*world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		make_material("box", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+
+	const recorded_frame frame = capture_frame();
+	for (const std::string_view pass : { "prepass", "opaque_screen", "transparent" }) {
+		BOOST_TEST_CONTEXT("pass " << pass) {
+			const std::vector<recorded_draw> draws = stream_draws(frame, pass);
+			BOOST_REQUIRE_EQUAL(draws.size(), 1u);
+			BOOST_TEST(draws[0].index_count == 6u);
+			BOOST_TEST(draws[0].base_vertex == 0u);
+			BOOST_TEST(draws[0].base_index == (pass == "transparent" ? 6u : 0u));
+		}
+	}
+	const recorded_draw prepass_draw = stream_draws(frame, "prepass").at(0);
+	BOOST_TEST(std::ranges::count(prepass_draw.pipeline.shader.defines, "STREAM_DEPTH") == 1);
+	const auto prepass = std::ranges::find(frame.passes, "prepass", &recorded_pass::name);
+	BOOST_REQUIRE(prepass != frame.passes.end());
+	BOOST_TEST(prepass->draws.size() == 2u);
+	BOOST_TEST(mode_rows().empty());
+}
+
+// The engine's depth_only reads the vertex of a scene mesh: the prepass leaves the stream's draw out and says so once, and
+// still draws a mesh of the same material.
+BOOST_FIXTURE_TEST_CASE(AStreamDrawWithoutADeclaredMode_IsLeftOutOfThePrepass_NotItsMaterialsMeshes, stream_fixture)
+{
+	extractor->opaque = make_material("undeclared", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	add_mesh(*world, "box", k_box_geom, k_box_vertices, k_box_indices, extractor->opaque, { 0.f, 0.f, -6.f });
+
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(stream_draws(frame, "prepass").empty());
+	BOOST_TEST(stream_draws(frame, "opaque_screen").size() == 1u);
+	const auto prepass = std::ranges::find(frame.passes, "prepass", &recorded_pass::name);
+	BOOST_REQUIRE(prepass != frame.passes.end());
+	BOOST_TEST(prepass->draws.size() == 1u);
+
+	const std::vector<rnd::shader_problem> rows = mode_rows();
+	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
+	BOOST_TEST(rows[0].message.find("frame stream geometry") != std::string::npos);
+	BOOST_TEST(rows[0].file.view() == "res://shaders/scene.shader.desc");
+}
+
+BOOST_FIXTURE_TEST_CASE(ARangePastTheStream_AndAFrameWithoutAStream_DrawNothingFromIt, stream_fixture)
+{
+	// The opaque draw takes the transparent one's range, the transparent one a range past the end.
+	extractor->skipped_indices = 6;
+	const recorded_frame past = capture_frame();
+	BOOST_REQUIRE_EQUAL(stream_draws(past, "opaque_screen").size(), 1u);
+	BOOST_TEST(stream_draws(past, "opaque_screen")[0].base_index == 6u);
+	BOOST_TEST(stream_draws(past, "transparent").empty());
+
+	extractor->enabled = false;
+	const recorded_frame without = capture_frame();
+	BOOST_TEST(stream_draws(without, "opaque_screen").empty());
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the
