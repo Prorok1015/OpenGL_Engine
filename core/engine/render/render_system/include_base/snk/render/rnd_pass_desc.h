@@ -194,10 +194,12 @@ namespace rnd
 		std::optional<std::string> shader_pass;
 		std::optional<res::tag> vertex;
 		std::optional<res::tag> fragment;
+		// A .shader.desc whose stages draw every object of a draw pass, with each material's defines and constants.
+		std::optional<res::tag> shader_override;
 
 		bool operator==(const pass_shader_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_shader_desc, (), (source, shader_pass, vertex, fragment))
+	BOOST_DESCRIBE_STRUCT(pass_shader_desc, (), (source, shader_pass, vertex, fragment, shader_override))
 
 	struct pass_input_desc
 	{
@@ -368,7 +370,8 @@ namespace desc
 		f("source").tooltip("Shader source for draw passes: material or shader_pass"),
 		f("shader_pass").tooltip("Named shader pass mode declared in .shader.desc passes"),
 		f("vertex").tooltip("Vertex shader stage for fullscreen passes"),
-		f("fragment").tooltip("Fragment shader stage for fullscreen passes"));
+		f("fragment").tooltip("Fragment shader stage for fullscreen passes"),
+		f("shader_override").filter("shader.desc").tooltip("One shader for every object of a draw pass"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_input_desc> = attrs(

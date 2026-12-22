@@ -15,6 +15,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <entt/entt.hpp>
 #include <algorithm>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -274,6 +275,27 @@ BOOST_AUTO_TEST_CASE(APassWithASettingsConditionIsBuiltByTheConfiguration_AndAga
 	library.update();
 	BOOST_TEST(library.generation() > before);
 	BOOST_TEST(!enabled());
+}
+
+BOOST_AUTO_TEST_CASE(AShaderOverrideThatDoesNotLoad_IsAProblemOfThePass)
+{
+	const auto pipeline_with = [](std::string_view shader) {
+		return std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{"depth":{{"format":"D32","size":"view"}}}},
+			"passes":[{{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+			"shader":{{"source":"material","shader_override":"{}"}}}}]}})", shader);
+	};
+	put(pipeline_with("res://shaders/scene.shader.desc"));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_REQUIRE(library.find(tag));
+
+	change(pipeline_with("res://shaders/nothing.shader.desc"));
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(!library.problems(tag).empty());
 }
 
 BOOST_AUTO_TEST_CASE(AClearPassThatKeepsATargetIsAProblem)
