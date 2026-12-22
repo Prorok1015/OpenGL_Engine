@@ -6,7 +6,19 @@
 #include "rnd_gpu_profiler.h"
 
 namespace {
-rnd::object_data object_of(const rnd::render_packet_t &packet, const rnd::draw_call_t &dc) {
+// The shaders read sampler 0 at the rect of the object block alone.
+glm::vec4 sampler0_uv_rect(const rnd::per_draw_params *own, const rnd::render_context &context, rnd::material_instance_id id) {
+  if (own && (own->texture.is_valid() || own->uv_rect != rnd::whole_uv_rect)) {
+    return own->uv_rect;
+  }
+  if (!id.is_valid()) {
+    return rnd::whole_uv_rect;
+  }
+  const auto &rects = context.material(id).runtime.sampler_uv_rects;
+  return rects.empty() ? rnd::whole_uv_rect : rects.front();
+}
+
+rnd::object_data object_of(const rnd::render_context &context, const rnd::render_packet_t &packet, const rnd::draw_call_t &dc) {
   rnd::object_data object;
   object.world = dc.transform;
   object.bone_offset = packet.bone_base + dc.bone_offset;
@@ -15,6 +27,13 @@ rnd::object_data object_of(const rnd::render_packet_t &packet, const rnd::draw_c
     for (std::uint32_t i = 0; i < rnd::object_param::count; ++i) {
       object.params[i] = params->values[i];
     }
+  }
+  const rnd::per_draw_params *own = packet.per_draw_of(dc);
+  object.uv_rect = sampler0_uv_rect(own, context, dc.material);
+  if (own) {
+    object.tint = own->tint;
+    object.slice = own->slice;
+    object.slice_uv = own->slice_uv;
   }
   return object;
 }
@@ -49,10 +68,10 @@ void frame_upload_pass::execute(render_context &context,
                  packet.bones.matrices.end());
 
     for (const auto &dc : packet.opaque_draws) {
-      objects.push_back(object_of(packet, dc));
+      objects.push_back(object_of(context, packet, dc));
     }
     for (const auto &dc : packet.transparent_draws) {
-      objects.push_back(object_of(packet, dc));
+      objects.push_back(object_of(context, packet, dc));
     }
   }
 

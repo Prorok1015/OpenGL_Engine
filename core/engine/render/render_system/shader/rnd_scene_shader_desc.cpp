@@ -1,6 +1,7 @@
 #include <snk/render/shader/rnd_scene_shader_desc.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
 #include <snk/render/shader/rnd_shader_includes.h>
@@ -182,6 +183,45 @@ static void add_material_block_problems(const std::vector<rnd::mapped_includes>&
 	}
 }
 
+// A block of the shader's own at SNK_UBO(2, 1): in a program a material draws with, the engine binds MaterialUv there. A
+// warning (rnd::k_reserved_slot_code) and no error, for a pass with bind groups of its own may use the slot.
+static void add_reserved_slot_problems(const std::string& body, const std::vector<res::tag>& sources, std::vector<rnd::shader_problem>& out)
+{
+	const std::string code = rnd::blank_comments(body);
+	std::size_t at = 0;
+	const auto skip_blanks = [&] { at = std::min(code.find_first_not_of(" \t\r\n", at), code.size()); };
+	const auto take = [&](std::string_view word) {
+		skip_blanks();
+		if (std::string_view{ code }.substr(at, word.size()) != word) {
+			return false;
+		}
+		at += word.size();
+		return true;
+	};
+	constexpr std::string_view macro = "SNK_UBO";
+	const std::string set = std::to_string(rnd::driver::material_set);
+	const std::string slot = std::to_string(rnd::bindings::material_uv_slot);
+	for (std::size_t found = code.find(macro); found != std::string::npos; found = code.find(macro, found + 1)) {
+		at = found + macro.size();
+		if (!take("(") || !take(set) || !take(",") || !take(slot) || !take(")") || !take("uniform")) {
+			continue;
+		}
+		skip_blanks();
+		std::size_t end = at;
+		while (end < code.size() && is_identifier_char(code[end])) ++end;
+		const std::string_view name = std::string_view{ code }.substr(at, end - at);
+		if (name == "MaterialUv") {
+			continue;
+		}
+		const std::size_t line = static_cast<std::size_t>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(found), '\n')) + 1;
+		const rnd::source_location where = rnd::locate_line(body, line);
+		out.push_back(make_problem(where.source < sources.size() ? sources[where.source] : sources.front(), where.line,
+			std::string{ rnd::k_reserved_slot_code },
+			std::format("the block '{}' is at SNK_UBO({}, {}), where the engine binds MaterialUv (per_draw_lib.glsl): drawn with a material it "
+				"reads the engine's values; declare its values as \"parameters\" in the .shader.desc", name, set, slot)));
+	}
+}
+
 // Fills result.error, result.problems and result.sources: what is wrong with the stages (nothing when they are fit
 // for the compiler) and the files each stage's #line directives number.
 static void preprocess_shader_code(const std::vector<res::tag>& tags, std::vector<rnd::driver::shader_header>& headers, const rnd::shader_config::constant_data& cdata, res::resource_system& res_sys, const rnd::driver::binding_table& bindings, rnd::shader_config::load_result& result)
@@ -205,6 +245,7 @@ static void preprocess_shader_code(const std::vector<res::tag>& tags, std::vecto
 			result.problems.push_back(make_problem(std::move(problem.file), problem.line, "shader/include", std::move(problem.message)));
 		}
 		result.sources.push_back(expanded.sources);
+		add_reserved_slot_problems(header.body, expanded.sources, result.problems);
 		bodies.push_back(header.body);
 		stages.push_back(std::move(expanded));
 	}

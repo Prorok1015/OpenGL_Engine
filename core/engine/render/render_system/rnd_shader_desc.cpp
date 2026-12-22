@@ -171,11 +171,11 @@ namespace
 	constexpr std::string_view engine_shader_names[] = {
 		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "BoneMatrices", "boneOffset", "bones",
 		"calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data",
-		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "fragColor", "fragWeight", "getMaterialColor",
+		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "drawTint", "fragColor", "fragWeight", "getMaterialColor",
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
-		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "Matrices", "matShininess", "normalTxm", "ObjectData",
+		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "normalTxm", "ObjectData",
 		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
-		"specularTxm", "time", "view", "world",
+		"samplerUv", "samplerUvRects", "specularTxm", "time", "view", "world",
 	};
 
 	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are

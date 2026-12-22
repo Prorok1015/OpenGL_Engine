@@ -17,6 +17,7 @@ namespace res { class resource_system; }
 namespace rnd
 {
 	class frame_stream_buffer;
+	class material_groups;
 	class material_instance_cache;
 
 	// The engine's program of a `shader_pass` mode, for a material whose shader declares no such mode: put over the material's
@@ -28,10 +29,11 @@ namespace rnd
 	void check_shader_files(const res::resource_system& resources, const shader_config::shader_program_data& program,
 		std::string_view what, std::vector<std::string>& problems);
 
-	// `instances` holds the variants of the pipeline's modes (set_pass_modes), `stream` the frame's vertex stream; they and
-	// `fallbacks` must outlive the type and its passes.
+	// `instances` holds the variants of the pipeline's modes (set_pass_modes), `groups` binds the material of a draw with a
+	// texture of its own, `stream` is the frame's vertex stream; they and `fallbacks` must outlive the type and its passes.
 	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
-		const shader_pass_fallbacks& fallbacks, material_instance_cache& instances, const frame_stream_buffer& stream);
+		const shader_pass_fallbacks& fallbacks, material_instance_cache& instances, material_groups& groups,
+		const frame_stream_buffer& stream);
 	// Attribute 2 of the quad is the place in the inputs in texels, not a uv of 0..1 (#1688).
 	// `resources` maps an engine:// shader to res:// where the engine root is not mounted.
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);

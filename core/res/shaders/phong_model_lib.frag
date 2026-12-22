@@ -4,6 +4,7 @@
 // .shader.desc (#1461), the phong block when it declares none; the maps are the three texture slots of rnd_bindings.h;
 // a map the material lacks is a placeholder, only the defines say it is used.
 #include "snk_material_params.glsl"
+#include "per_draw_lib.glsl"
 
 // A block of the material's own may lack what the phong model reads: the z prepass builds this file with any
 // material's block. The values of phong_params' defaults stand in.
@@ -65,20 +66,20 @@ vec4 getMaterialColor(vec2 uv)
 {
 #ifdef USE_TXM_AS_DIFFUSE
     // A map is the color; an albedo the object sets tints it.
-    vec4 color = texture(diffuseTxm, uv);
+    vec4 color = texture(diffuseTxm, samplerUv(0, uv));
     if ((paramMask & 1u) != 0u) {
         color *= objParams[0];
     }
-    return color;
+    return color * drawTint();
 #else
-    return matDiffuse();
+    return matDiffuse() * drawTint();
 #endif
 }
 
 vec4 getMaterialSpecular(vec2 uv)
 {
 #ifdef USE_SPECULAR_MAP
-    return texture(specularTxm, uv);
+    return texture(specularTxm, samplerUv(1, uv));
 #else
     return vec4(0);
 #endif
