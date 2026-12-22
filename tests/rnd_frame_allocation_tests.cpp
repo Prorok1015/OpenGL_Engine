@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,9 +37,22 @@ namespace
 		{
 			auto* driver = dynamic_cast<rnd::driver::null::driver*>(storage.require<rnd::render_system>().get_driver());
 			BOOST_REQUIRE(driver);
+			// The engine's own render body runs between the two.
 			auto& stages = storage.require<app::frame_stage_registry>();
-			stages.clear_body(app::builtin_stage::render);
-			BOOST_REQUIRE(stages.set_body(app::builtin_stage::render, [this, driver](app::stage_context& c) { count_render(c, *driver); }));
+			BOOST_REQUIRE(stages.add_stage("test_count_begin", app::builtin_stage::render, app::stage_side::before,
+				[this, driver](app::stage_context&) {
+					calls_before = driver->calls();
+					lines_before = driver->draws_with(rnd::driver::RENDER_MODE::LINE);
+					heap.emplace();
+				}));
+			BOOST_REQUIRE(stages.add_stage("test_count_end", app::builtin_stage::render, app::stage_side::after,
+				[this, driver](app::stage_context&) {
+					heap->stop();
+					counted.push_back({ heap->count(), heap->bytes(), driver->calls().render_pass_begins - calls_before.render_pass_begins,
+						driver->calls().draws - calls_before.draws, driver->draws_with(rnd::driver::RENDER_MODE::LINE) - lines_before,
+						test_util::heap_allocation_report() });
+					heap.reset();
+				}));
 		}
 
 		// Each frame of `count` as the counter saw its render stage.
@@ -49,24 +63,11 @@ namespace
 			return counted;
 		}
 
-		std::vector<counted_frame> counted;
-
 	private:
-		void count_render(app::stage_context& c, rnd::driver::null::driver& driver)
-		{
-			auto& render = c.storage.require<rnd::render_system>();
-			auto& context = c.storage.require<rnd::frame_context>();
-			const auto calls = driver.calls();
-			const std::size_t lines = driver.draws_with(rnd::driver::RENDER_MODE::LINE);
-
-			test_util::heap_allocation_counter heap;
-			render.render_frame(context);
-			heap.stop();
-
-			counted.push_back({ heap.count(), heap.bytes(), driver.calls().render_pass_begins - calls.render_pass_begins,
-				driver.calls().draws - calls.draws, driver.draws_with(rnd::driver::RENDER_MODE::LINE) - lines,
-				test_util::heap_allocation_report() });
-		}
+		std::vector<counted_frame> counted;
+		std::optional<test_util::heap_allocation_counter> heap;
+		rnd::driver::null::driver::call_counts calls_before;
+		std::size_t lines_before = 0;
 	};
 
 	// One more line of every shown skeleton: it joins the bone to its parent.

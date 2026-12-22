@@ -2,7 +2,9 @@
 
 #if SNK_TEST_COUNTS_HEAP
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
 #include <new>
@@ -20,7 +22,16 @@
 #endif
 
 #if defined(_MSC_VER)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <dbghelp.h>
 #include <crtdbg.h>
+#pragma comment(lib, "dbghelp.lib")
 #elif SNK_TEST_SANITIZER_HOOKS
 #include <sanitizer/allocator_interface.h>
 #elif defined(__GLIBC__)
@@ -33,11 +44,13 @@
 
 namespace
 {
-	constexpr std::size_t k_reported = 6;
-	constexpr int k_frames = 14;
+	constexpr std::size_t k_reported_sites = 16;
+	constexpr int k_frames = 24;
 
-	struct allocation_record
+	// The allocations made from one call stack; without stacks (a sanitizer build), those of one size.
+	struct allocation_site
 	{
+		std::size_t hits = 0;
 		std::size_t size = 0;
 		std::array<void*, k_frames> frames{};
 		int frame_count = 0;
@@ -49,7 +62,8 @@ namespace
 		bool counting = false;
 		std::size_t count = 0;
 		std::size_t bytes = 0;
-		std::array<allocation_record, k_reported> records{};
+		std::array<allocation_site, k_reported_sites> sites{};
+		std::size_t site_count = 0;
 	};
 	constinit thread_local counter_state t_state;
 
@@ -59,14 +73,22 @@ namespace
 		if (!state.counting) {
 			return;
 		}
-		if (state.count < k_reported) {
-			allocation_record& record = state.records[state.count];
-			record.size = size;
-#if SNK_TEST_HEAP_BACKTRACE
-			state.counting = false;
-			record.frame_count = backtrace(record.frames.data(), k_frames);
-			state.counting = true;
+		allocation_site site{ .hits = 1, .size = size };
+#if defined(_MSC_VER)
+		site.frame_count = CaptureStackBackTrace(0, k_frames, site.frames.data(), nullptr);
+#elif SNK_TEST_HEAP_BACKTRACE
+		state.counting = false;
+		site.frame_count = backtrace(site.frames.data(), k_frames);
+		state.counting = true;
 #endif
+		const auto known_end = state.sites.begin() + static_cast<std::ptrdiff_t>(state.site_count);
+		const auto known = std::find_if(state.sites.begin(), known_end, [&site](const allocation_site& other) {
+			return site.frame_count == 0 ? other.size == site.size : other.frames == site.frames;
+		});
+		if (known != known_end) {
+			++known->hits;
+		} else if (state.site_count < k_reported_sites) {
+			state.sites[state.site_count++] = site;
 		}
 		++state.count;
 		state.bytes += size;
@@ -83,6 +105,32 @@ namespace
 			note_allocation(size);
 		}
 		return g_previous_hook ? g_previous_hook(type, block, size, block_use, request, file, line) : 1;
+	}
+
+	std::string describe_address(void* address)
+	{
+		static const HANDLE process = [] {
+			const HANDLE self = GetCurrentProcess();
+			SymSetOptions(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_DEFERRED_LOADS);
+			SymInitialize(self, nullptr, TRUE);
+			return self;
+		}();
+		constexpr ULONG name_length = 512;
+		alignas(SYMBOL_INFO) std::array<char, sizeof(SYMBOL_INFO) + name_length> storage{};
+		auto* symbol = reinterpret_cast<SYMBOL_INFO*>(storage.data());
+		symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+		symbol->MaxNameLen = name_length;
+		const DWORD64 where = reinterpret_cast<DWORD64>(address);
+		if (!SymFromAddr(process, where, nullptr, symbol)) {
+			return std::format("{}", address);
+		}
+		IMAGEHLP_LINE64 line{};
+		line.SizeOfStruct = sizeof(line);
+		DWORD column = 0;
+		if (!SymGetLineFromAddr64(process, where, &column, &line)) {
+			return symbol->Name;
+		}
+		return std::format("{} ({}:{})", static_cast<const char*>(symbol->Name), static_cast<const char*>(line.FileName), static_cast<unsigned long>(line.LineNumber));
 	}
 #elif SNK_TEST_SANITIZER_HOOKS
 	void sanitizer_malloc_hook(const volatile void*, std::size_t size) { note_allocation(size); }
@@ -143,12 +191,16 @@ std::size_t test_util::heap_allocation_counter::bytes() const noexcept
 std::string test_util::heap_allocation_report()
 {
 	std::string text;
-	for (std::size_t i = 0; i < k_reported && i < t_state.count; ++i) {
-		const allocation_record& record = t_state.records[i];
-		text += std::format("allocation {}: {} bytes\n", i, record.size);
-#if SNK_TEST_HEAP_BACKTRACE
-		if (char** symbols = backtrace_symbols(record.frames.data(), record.frame_count)) {
-			for (int frame = 0; frame < record.frame_count; ++frame) {
+	for (std::size_t i = 0; i < t_state.site_count; ++i) {
+		const allocation_site& site = t_state.sites[i];
+		text += std::format("site {}: {} allocation(s), the first of {} bytes\n", i, site.hits, site.size);
+#if defined(_MSC_VER)
+		for (int frame = 0; frame < site.frame_count; ++frame) {
+			text += std::format("    {}\n", describe_address(site.frames[static_cast<std::size_t>(frame)]));
+		}
+#elif SNK_TEST_HEAP_BACKTRACE
+		if (char** symbols = backtrace_symbols(site.frames.data(), site.frame_count)) {
+			for (int frame = 0; frame < site.frame_count; ++frame) {
 				text += std::format("    {}\n", symbols[frame]);
 			}
 			std::free(symbols);

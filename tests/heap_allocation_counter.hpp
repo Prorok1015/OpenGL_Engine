@@ -29,7 +29,7 @@ namespace test_util
 		std::size_t bytes() const noexcept;
 	};
 
-	// Where the first allocations of the last count were made, as far as the platform names it.
+	// The places the last count saw allocate, each with its call stack (a sanitizer build has only the sizes).
 	std::string heap_allocation_report();
 }
 #endif
