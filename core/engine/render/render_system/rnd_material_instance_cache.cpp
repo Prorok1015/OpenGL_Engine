@@ -116,8 +116,9 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	if (!s.shader.is_valid() || desc->shader.get_tag() != s.shader.get_tag()) {
 		const res::tag old_shader = s.shader.get_tag();
 		set_shader(s, desc->shader);
-		// A material pointed at another shader no longer has the old one's problem (filed under the last compile's tag).
-		if (old_shader.is_valid() && !any_slot(old_shader, s.material_tag, false)) {
+		// A material pointed at another shader no longer has the old one's problem (filed under the last compile's tag; under no
+		// file when it had no shader).
+		if (!any_slot(old_shader, s.material_tag, false)) {
 			clear_problem(old_shader, s.material_tag);
 		}
 	}
@@ -238,8 +239,12 @@ void rnd::material_instance_cache::report_left_out(material_instance_id id, std:
 	ASSERT_MSG(contains(id) && mode < m_pass_modes.size(), "no pass mode {} of material instance {}", mode, id.index);
 	pass_mode_variants& variants = m_pass_mode_variants[id.index * m_pass_modes.size() + mode];
 	const slot& s = m_slots[id.index];
-	// What a shader declares is not known until it has loaded: until then the material is only not drawn yet.
-	if (variants.reported || !s.compiled_shader) {
+	if (variants.reported) {
+		return;
+	}
+	// A shader that is loading may still declare the mode, and one that failed has a row of its own. Without a shader desc the
+	// engine's compiler gives nothing to draw in any pass; a module's may give a program, and that one is reported.
+	if (!s.compiled_shader && (s.engine_compiled || s.shader.is_valid())) {
 		return;
 	}
 	variants.reported = true;

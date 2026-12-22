@@ -1131,4 +1131,48 @@ BOOST_AUTO_TEST_CASE(AMaterialAModulesCompilerMade_TakesOnlyTheEnginesProgram)
 	BOOST_TEST(has_define(variants.resolve(cache.pass_mode_variant(id, 1, true)), "SHADOW_MODE"));
 }
 
+// A module's compiler may draw a material without a shader desc: a pass that leaves it out says so, and does not wait for a
+// shader that will never load. The row goes with the material's first shader.
+BOOST_AUTO_TEST_CASE(AMaterialWithoutAShaderThatAModuleDraws_IsReportedWhenLeftOut)
+{
+	struct own_program final : rnd::material_compiler_interface
+	{
+		rnd::shader_config compile(const rnd::material_desc&, const rnd::material_compile_context&) override
+		{
+			rnd::shader_config config;
+			config.cdata.program = depth_program();
+			return config;
+		}
+	};
+	auto desc = std::make_shared<scn::material_desc>();
+	own_program module_compiler;
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	cache.set_pass_modes({ { "shadow", std::nullopt } });
+	cache.begin_frame(&module_compiler);
+	const auto id = cache.acquire(desc, false, false);
+	BOOST_REQUIRE(!cache.pass_mode_variant(id, 0, true).is_valid());
+	cache.report_left_out(id, 0);
+	cache.report_left_out(id, 0);
+	BOOST_REQUIRE_EQUAL(mode_problems(cache), 1u);
+	BOOST_TEST(cache.problems().front().message.find("module") != std::string::npos);
+
+	desc->shader = resources().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+	cache.begin_frame(&module_compiler);
+	cache.acquire(desc, false, true);
+	BOOST_TEST(mode_problems(cache) == 0u);
+}
+
+// The engine's compiler gives such a material nothing to draw in any pass: no row about a mode.
+BOOST_AUTO_TEST_CASE(AMaterialWithoutAShader_IsNoModeProblemWithTheEnginesCompiler)
+{
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	cache.set_pass_modes({ { "shadow", std::nullopt } });
+	next_frame(cache);
+	const auto id = cache.acquire(std::make_shared<scn::material_desc>(), false, false);
+	cache.report_left_out(id, 0);
+	BOOST_TEST(mode_problems(cache) == 0u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

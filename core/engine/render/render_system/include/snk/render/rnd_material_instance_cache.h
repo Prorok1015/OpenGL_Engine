@@ -84,6 +84,8 @@ namespace rnd
 		const compiled_material& get(material_instance_id id) const;
 		bool contains(material_instance_id id) const noexcept;
 
+		// The renderer's own, not for a module: set_pass_modes gives the modes other indices, which the passes of the current
+		// pipeline hold, and only render_system::set_pipeline replaces both together.
 		// The pass modes of the pipeline, in the order of their indices: every instance has the variants of each, resolved
 		// here for the ones alive and with the instance from then on, so the frame only reads them. Between frames.
 		void set_pass_modes(std::vector<shader_pass_mode> modes);
@@ -94,7 +96,7 @@ namespace rnd
 		variant_id pass_mode_variant(material_instance_id id, std::uint32_t mode, bool opaque) const;
 		// Lists the material in problems() (k_no_pass_mode_code), logged once per (shader, material, mode). Told by the pass and
 		// not found when compiling: the sky's material, say, has no such mode and no pass that wants it. A frame that says it
-		// again does nothing.
+		// again does nothing. For the engine's draw pass only, as set_pass_modes.
 		void report_left_out(material_instance_id id, std::uint32_t mode);
 
 		// Instances alive now.
