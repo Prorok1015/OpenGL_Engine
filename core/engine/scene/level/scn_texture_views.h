@@ -16,7 +16,7 @@ namespace scn
 
 namespace scn::detail
 {
-	// A camera with a texture target and a viewport, in a world that is extracted.
+	// A camera with a texture target and a viewport, in a world that is extracted; also one of the window that is left out.
 	struct texture_view
 	{
 		world_context* world = nullptr;

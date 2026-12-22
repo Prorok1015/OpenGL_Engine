@@ -204,6 +204,49 @@ BOOST_AUTO_TEST_CASE(AViewportThatEndsAtTheEdgeOfTheTarget_IsDrawn)
 	BOOST_TEST(rows(world).empty());
 }
 
+// A desc describes a colour target: as a depth or an OIT target it would be a validation error in every frame.
+BOOST_AUTO_TEST_CASE(ACamerasOwnDepthOrOitTarget_MayNotNameADesc)
+{
+	store_target({ 512, 256 });
+	auto& atlas = add_view("atlas", 0, k_left, k_atlas);
+	auto& texture = add_view("texture", 1, k_left, res::tag(res::tag::memory, "__own_targets_rt"));
+	auto& window = add_view("window", 2, k_left, {});
+	const auto camera_of = [](scn::world_context& world) -> scn::camera_component& {
+		auto& reg = world.state();
+		return reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+	};
+	camera_of(texture).depth_target = k_atlas;
+	camera_of(window).tp_accum_target = k_atlas;
+
+	BOOST_TEST(views_of(capture_frame(6)) == 1u);	// with no validation error
+	BOOST_TEST(rows(atlas).empty());
+	BOOST_REQUIRE_EQUAL(rows(texture).size(), 1u);
+	BOOST_TEST(rows(texture)[0].find("depth_target") != std::string::npos);
+	BOOST_REQUIRE_EQUAL(rows(window).size(), 1u);
+	BOOST_TEST(rows(window)[0].find("tp_accum_target") != std::string::npos);
+
+	camera_of(texture).depth_target = {};
+	camera_of(window).tp_accum_target = {};
+	BOOST_TEST(views_of(capture_frame()) == 3u);
+	BOOST_TEST(rows(texture).empty());
+	BOOST_TEST(rows(window).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ADescribedTarget_IsNotGivenForAUsageItLacks)
+{
+	store_target({ 512, 256 });
+	add_view("atlas", 0, k_left, k_atlas);
+	capture_frame(6);
+	auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	using usage = drv::texture_usage;
+	const auto ensure = [&](drv::texture_header::TYPE format, usage wanted) {
+		return rnd::render_targets::ensure(textures, k_atlas, { 64, 64 }, format, wanted);
+	};
+	BOOST_CHECK(!ensure(drv::texture_header::TYPE::D32, usage::depth_target));
+	BOOST_CHECK(ensure(drv::texture_header::TYPE::RGBA8, usage::color_target | usage::sampled) == textures.binding(textures.id_of(k_atlas)).handle);
+	BOOST_TEST(textures.info(textures.id_of(k_atlas)).data.extent.width == 512u);
+}
+
 // Without a desc the target is as large as its view: views of one rectangle are layers, the first of others is drawn.
 BOOST_AUTO_TEST_CASE(ATargetWithoutADesc_IsSharedByViewsOfOneViewport)
 {

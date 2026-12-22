@@ -76,6 +76,24 @@ namespace
 			&& std::int64_t{ a.y } < std::int64_t{ b.y } + b.w && std::int64_t{ b.y } < std::int64_t{ a.y } + a.w;
 	}
 
+	// A texture desc describes a colour target of a size of its own, which none of these can be.
+	std::string_view own_target_with_a_desc(const scn::camera_component& camera)
+	{
+		if (rnd::render_targets::sized_by_desc(camera.depth_target)) return "depth_target";
+		if (rnd::render_targets::sized_by_desc(camera.tp_accum_target)) return "tp_accum_target";
+		if (rnd::render_targets::sized_by_desc(camera.tp_reveal_target)) return "tp_reveal_target";
+		return {};
+	}
+
+	void check_own_targets(texture_view& view, std::vector<problem_row>& rows)
+	{
+		if (const std::string_view field = own_target_with_a_desc(*view.camera); !field.empty()) {
+			view.drawn = false;
+			rows.push_back({ view.world, std::format("{} is not drawn: its {} names a file, and only color_targets may name a texture desc: "
+				"use a memory:// tag or leave it empty", name_of(view), field) });
+		}
+	}
+
 	void check_described_target(texture_view& view, rnd::texture_manager& textures, std::vector<problem_row>& rows)
 	{
 		const res::tag& target = target_of(view);
@@ -157,7 +175,10 @@ std::pmr::vector<scn::detail::texture_view> scn::detail::collect_texture_views(c
 		if (!world.extract()) return;
 		for (auto [entity, camera] : world.state().view<camera_component>().each()) {
 			const glm::ivec4 viewport = camera.m_viewport;
-			if (rnd::targets_backbuffer(camera.color_targets) || viewport.z < 1 || viewport.w < 1) continue;
+			const bool has_viewport = viewport.z >= 1 && viewport.w >= 1;
+			// A window camera without a viewport covers the window.
+			const bool listed = rnd::targets_backbuffer(camera.color_targets) ? !own_target_with_a_desc(camera).empty() : has_viewport;
+			if (!listed) continue;
 			views.push_back({ &world, entity, &camera, viewport, static_cast<std::uint32_t>(views.size()) });
 		}
 	});
@@ -165,7 +186,8 @@ std::pmr::vector<scn::detail::texture_view> scn::detail::collect_texture_views(c
 
 	std::vector<problem_row> rows;
 	for (std::size_t i = 0; i < views.size(); ++i) {
-		if (rnd::render_targets::sized_by_desc(target_of(views[i]))) {
+		check_own_targets(views[i], rows);
+		if (views[i].drawn && rnd::render_targets::sized_by_desc(target_of(views[i]))) {
 			check_described_target(views[i], textures, rows);
 		}
 		if (views[i].drawn) {

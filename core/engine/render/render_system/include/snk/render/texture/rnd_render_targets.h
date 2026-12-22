@@ -31,7 +31,7 @@ namespace rnd::render_targets
 
 	// The render target stored under `tag`: kept while it has the requested size, otherwise dropped
 	// from the cache and created again. Null when it cannot be made. A target with a texture desc is given as it is: its size,
-	// format and usage are the desc's.
+	// format and usage are the desc's; null when that usage lacks a bit of `usage` (a colour target asked for as a depth one).
 	SNK_API driver::texture_handle ensure(texture_manager& textures, const res::tag& tag, glm::ivec2 size,
 		driver::texture_header::TYPE format, driver::texture_usage usage, const sampling& params = {});
 
