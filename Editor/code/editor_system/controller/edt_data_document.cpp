@@ -720,7 +720,8 @@ void edt::data_document::on_changed(const res::tag& tag)
 		std::string version;
 		desc_file_read seen;
 		const open_result read = read_file(m_source, on_disk, version, &seen);
-		if (read.opened && version == m_version) {
+		// A project copy of the engine's file has the same bytes and still changes whether the document can be written.
+		if (read.opened && version == m_version && seen.top_layer == m_read_only.empty()) {
 			m_disk.set_changed(false);
 			return;
 		}

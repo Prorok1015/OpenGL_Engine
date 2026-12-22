@@ -123,7 +123,6 @@ bool edt::pipeline_window_panel::draw_custom_field(const std::string& label, jso
 	json::array none;
 	json::array& links = value.is_array() ? value.as_array() : none;
 	bool changed = false;
-	ImGui::BeginDisabled(!m_document.read_only_reason().empty());
 	ImGui::TextUnformatted("passes");
 	ImGui::SameLine();
 	ImGui::TextDisabled("%zu", links.size());
@@ -142,7 +141,6 @@ bool edt::pipeline_window_panel::draw_custom_field(const std::string& label, jso
 	// Outside the links' ids: the popup is asked for by the id it is drawn under.
 	if (std::exchange(m_open_picker, false)) ImGui::OpenPopup("##pipeline_pass_picker");
 	changed = draw_pass_picker(links) || changed;
-	ImGui::EndDisabled();
 	if (changed) forget_name_edit();
 	if (changed && value.is_null()) value = std::move(none);
 	return changed;

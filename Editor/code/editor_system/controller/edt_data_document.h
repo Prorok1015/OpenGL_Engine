@@ -163,7 +163,7 @@ namespace edt
 		// Writing the new version of a migrated file asks first: until the person said yes (confirm_version_write) a save,
 		// the clean ones too, is refused and says why. The yes is for one save: a save that fails, or that wrote, and a reload,
 		// start over.
-		bool needs_version_confirmation() const { return migrated() && !m_version_confirmed; }
+		bool needs_version_confirmation() const { return migrated() && m_read_only.empty() && !m_version_confirmed; }
 		void confirm_version_write() { m_version_confirmed = true; }
 		// The schema of the document's type (null when it is gone, e.g. the game layer that registered it was replaced).
 		const desc::type_schema* schema() const;
