@@ -31,6 +31,7 @@
 #include <fstream>
 #include <format>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -95,6 +96,8 @@ namespace test_util
 		std::vector<rnd::driver::SHADER_DATA_TYPE> attributes;
 		std::size_t vertex_bytes = 0;
 		std::size_t index_bytes = 0;
+		// What a small vertex array (a fullscreen quad) held at the draw; empty for a mesh. Not in the golden.
+		std::vector<std::byte> small_vertices;
 
 		bool operator==(const recorded_geometry&) const = default;
 	};
@@ -210,6 +213,9 @@ namespace test_util
 				}
 				if (const auto* null_vb = dynamic_cast<const rnd::driver::null::buffer*>(vb.get())) {
 					out.vertex_bytes += null_vb->size();
+					if (null_vb->size() <= 128) {
+						out.small_vertices.insert(out.small_vertices.end(), null_vb->bytes().begin(), null_vb->bytes().end());
+					}
 				}
 			}
 			if (const auto* null_ib = dynamic_cast<const rnd::driver::null::buffer*>(null_va->index_buffer().get())) {
@@ -686,12 +692,49 @@ namespace test_util
 		}
 	};
 
+	// The pipeline target ("depth", "accum", "reveal") a texture of rnd::target_pool was made for, from its tag
+	// "memory://__pool_<n>_<target>"; empty for any other tag.
+	inline std::string_view logical_target(std::string_view tag)
+	{
+		constexpr std::string_view prefix = "memory://__pool_";
+		if (!tag.starts_with(prefix)) {
+			return {};
+		}
+		const std::size_t name = tag.find('_', prefix.size());
+		return name == std::string_view::npos ? std::string_view{} : tag.substr(name + 1);
+	}
+
+	// How a golden names the textures of one frame: a temporary target as `<depth#0>`, `<depth#1>`, numbered in the order the
+	// frame uses them, so the golden shows which passes share a target and not where the renderer keeps it (#1621).
+	class golden_names
+	{
+	public:
+		std::string of(std::string_view tag)
+		{
+			const std::string_view target = logical_target(tag);
+			if (target.empty()) {
+				return std::string{ tag };
+			}
+			std::vector<std::string>& used = m_used[std::string{ target }];
+			auto found = std::ranges::find(used, tag);
+			if (found == used.end()) {
+				used.emplace_back(tag);
+				found = used.end() - 1;
+			}
+			return std::format("<{}#{}>", target, found - used.begin());
+		}
+
+	private:
+		std::map<std::string, std::vector<std::string>, std::less<>> m_used;
+	};
+
 	// The golden of a recorded frame (#1620): one stable line per pass, its bound textures, pipeline and draw (not the pass's
 	// debug name: the golden compares the frame, not its labels); enums as their numbers, floats
 	// in their shortest round-trip form. The new pipeline path must record the same text (EPIC-85 section 7).
 	inline std::string to_text(const recorded_frame& frame)
 	{
 		std::string out;
+		golden_names names;
 		const auto n = [](auto value) { return static_cast<long long>(value); };
 		const auto program = [&](const recorded_shader_program& shader) {
 			std::string text = std::format("vs='{}' fs='{}' gs='{}' defines=[", shader.vertex_title, shader.fragment_title, shader.geometry_title);
@@ -716,14 +759,17 @@ namespace test_util
 			out += std::format("pass {} backbuffer={} area={},{},{},{} ended={}\n", index, pass.backbuffer, pass.render_area.x,
 				pass.render_area.y, pass.render_area.z, pass.render_area.w, pass.ended);
 			out += "  textures [";
-			for (const std::string& texture : pass.bound_textures) out += "'" + texture + "';";
+			std::vector<std::string> textures;
+			for (const std::string& texture : pass.bound_textures) textures.push_back(names.of(texture));
+			std::ranges::sort(textures);
+			for (const std::string& texture : textures) out += "'" + texture + "';";
 			out += "]\n";
 			for (const recorded_color_attachment& color : pass.colors) {
-				out += std::format("  color '{}' format={} size={}x{} load={} clear={},{},{},{}\n", color.target.view(), n(color.format),
+				out += std::format("  color '{}' format={} size={}x{} load={} clear={},{},{},{}\n", names.of(color.target.view()), n(color.format),
 					color.size.x, color.size.y, n(color.load), color.clear_color.x, color.clear_color.y, color.clear_color.z, color.clear_color.w);
 			}
 			if (pass.depth) {
-				out += std::format("  depth '{}' format={} size={}x{} load={} clear={}\n", pass.depth->target.view(), n(pass.depth->format),
+				out += std::format("  depth '{}' format={} size={}x{} load={} clear={}\n", names.of(pass.depth->target.view()), n(pass.depth->format),
 					pass.depth->size.x, pass.depth->size.y, n(pass.depth->load), pass.depth->clear_depth);
 			}
 			for (const recorded_pipeline_state& bound : pass.bound_pipelines) {

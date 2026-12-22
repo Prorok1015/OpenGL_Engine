@@ -36,7 +36,7 @@ namespace rnd
 		virtual render_context& renderer() = 0;
 		// Whether the camera draws into a texture rather than the window.
 		virtual bool target_is_texture() const = 0;
-		// The rectangle of the view in its target.
+		// The rectangle of the view in the targets attachments() gave, for set_viewport; the camera's viewport before it.
 		virtual glm::ivec4 render_area() const = 0;
 
 		// The attachments of the pass in this view, as its `targets` say: a target the pass loads is attached only when it
@@ -46,7 +46,8 @@ namespace rnd
 		// The texture of the pass's input `index` (its `inputs`, in order); null when it was not written this frame.
 		virtual driver::texture_handle input(std::uint32_t index) = 0;
 
-		// The frame's vertex stream (EPIC-85 step 4); null until then.
+		// The vertex array of the frame's vertex stream (stream_vertex), for the frame_stream_geometry draws; null in a frame
+		// without one.
 		virtual driver::vertex_array_interface* frame_stream() = 0;
 	};
 

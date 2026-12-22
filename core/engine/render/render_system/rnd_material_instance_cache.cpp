@@ -53,6 +53,15 @@ namespace
 				"compiler made: the passes of this mode leave the material out", mode);
 	}
 
+	std::string no_stream_mode_message(std::string_view mode, bool engine_compiled)
+	{
+		return engine_compiled
+			? std::format("the shader declares no pass mode '{}', which it must for frame stream geometry (text, UI): the engine's program reads "
+				"the vertices of a scene mesh; the passes of this mode leave that geometry out", mode)
+			: std::format("the modes a shader declares do not reach a material a module's compiler made, and frame stream geometry (text, UI) "
+				"needs a declared pass mode '{}': the passes of this mode leave that geometry out", mode);
+	}
+
 	rnd::variant_id with_mode_program(rnd::shader_config_cache& variants, rnd::variant_id source, const rnd::shader_config::shader_program_data& program)
 	{
 		return source.is_valid() ? variants.with_program(source, program) : source;
@@ -215,10 +224,14 @@ void rnd::material_instance_cache::resolve_pass_modes(std::uint32_t index)
 		pass_mode_variants& out = m_pass_mode_variants[row + mode];
 		out = pass_mode_variants{};
 		const shader_pass_entry* declared = s.compiled_shader && s.engine_compiled ? s.compiled_shader->pass(wanted.name) : nullptr;
+		out.declared = declared != nullptr;
 		if (declared) {
 			out.opaque = with_mode_defines(m_variants, s.material->opaque, declared->defines);
 			out.base = with_mode_defines(m_variants, s.material->base, declared->defines);
-		} else if (wanted.fallback) {
+			continue;
+		}
+		still_missing.push_back(no_stream_mode_message(wanted.name, s.engine_compiled));
+		if (wanted.fallback) {
 			out.opaque = with_mode_program(m_variants, s.material->opaque, *wanted.fallback);
 			out.base = with_mode_program(m_variants, s.material->base, *wanted.fallback);
 		} else {
@@ -237,9 +250,27 @@ void rnd::material_instance_cache::resolve_pass_modes(std::uint32_t index)
 void rnd::material_instance_cache::report_left_out(material_instance_id id, std::uint32_t mode)
 {
 	ASSERT_MSG(contains(id) && mode < m_pass_modes.size(), "no pass mode {} of material instance {}", mode, id.index);
-	pass_mode_variants& variants = m_pass_mode_variants[id.index * m_pass_modes.size() + mode];
-	const slot& s = m_slots[id.index];
-	if (variants.reported) {
+	report_mode_problem(m_slots[id.index], m_pass_mode_variants[id.index * m_pass_modes.size() + mode].reported, &no_mode_message,
+		m_pass_modes[mode].name);
+}
+
+bool rnd::material_instance_cache::declares_pass_mode(material_instance_id id, std::uint32_t mode) const
+{
+	ASSERT_MSG(contains(id) && mode < m_pass_modes.size(), "no pass mode {} of material instance {}", mode, id.index);
+	return m_pass_mode_variants[id.index * m_pass_modes.size() + mode].declared;
+}
+
+void rnd::material_instance_cache::report_stream_left_out(material_instance_id id, std::uint32_t mode)
+{
+	ASSERT_MSG(contains(id) && mode < m_pass_modes.size(), "no pass mode {} of material instance {}", mode, id.index);
+	report_mode_problem(m_slots[id.index], m_pass_mode_variants[id.index * m_pass_modes.size() + mode].stream_reported,
+		&no_stream_mode_message, m_pass_modes[mode].name);
+}
+
+void rnd::material_instance_cache::report_mode_problem(const slot& s, bool& reported,
+	std::string (*message)(std::string_view mode, bool engine_compiled), std::string_view mode)
+{
+	if (reported) {
 		return;
 	}
 	// A shader that is loading may still declare the mode, and one that failed has a row of its own. Without a shader desc the
@@ -247,16 +278,16 @@ void rnd::material_instance_cache::report_left_out(material_instance_id id, std:
 	if (!s.compiled_shader && (s.engine_compiled || s.shader.is_valid())) {
 		return;
 	}
-	variants.reported = true;
-	std::string message = no_mode_message(m_pass_modes[mode].name, s.engine_compiled);
+	reported = true;
+	std::string text = message(mode, s.engine_compiled);
 	const bool known = std::ranges::any_of(m_problems, [&](const shader_problem& p) {
-		return p.code == k_no_pass_mode_code && p.file == s.shader.get_tag() && p.program == s.material_tag && p.message == message;
+		return p.code == k_no_pass_mode_code && p.file == s.shader.get_tag() && p.program == s.material_tag && p.message == text;
 	});
 	if (known) {
 		return;
 	}
-	egLOG_WARN("render/material", "'{}': {}", s.material_tag, message);
-	m_problems.push_back(shader_problem{ s.shader.get_tag(), 0, 0, std::string(k_no_pass_mode_code), std::move(message), s.material_tag });
+	egLOG_WARN("render/material", "'{}': {}", s.material_tag, text);
+	m_problems.push_back(shader_problem{ s.shader.get_tag(), 0, 0, std::string(k_no_pass_mode_code), std::move(text), s.material_tag });
 	++m_problems_generation;
 }
 
