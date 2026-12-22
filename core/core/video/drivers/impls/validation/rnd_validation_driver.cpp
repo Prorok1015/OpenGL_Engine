@@ -203,6 +203,7 @@ void rnd::driver::validation::driver::begin_render_pass(const render_pass_desc& 
 		static_cast<std::uint32_t>(desc.colors.size()), desc.depth_stencil.has_value());
 	m_bound_sets = {};
 	m_bound_pipeline = 0;
+	m_scissor_set = false;
 	m_inner->begin_render_pass(inner_desc);
 }
 
@@ -232,6 +233,22 @@ void rnd::driver::validation::driver::set_viewport(glm::ivec4 rect)
 	m_inner->set_viewport(rect);
 }
 
+void rnd::driver::validation::driver::set_scissor(glm::ivec4 rect)
+{
+	m_state->note(trace_op::set_scissor);
+	if (!m_state->in_pass()) {
+		m_state->report(rule::scissor_outside_pass, "set_scissor outside a render pass");
+		return;
+	}
+	if (rect.z < 0 || rect.w < 0) {
+		m_state->report(rule::invalid_scissor, std::format("scissor {{{}, {}, {}, {}}} has a negative size",
+			rect.x, rect.y, rect.z, rect.w));
+		return;
+	}
+	m_scissor_set = true;
+	m_inner->set_scissor(rect);
+}
+
 const rnd::driver::validation::vertex_array* rnd::driver::validation::driver::check_draw(
 	const vertex_array_interface* va, unsigned int count, std::size_t base_index)
 {
@@ -248,6 +265,10 @@ const rnd::driver::validation::vertex_array* rnd::driver::validation::driver::ch
 		m_state->report(rule::draw_without_pipeline, "draw before a pipeline is bound in this render pass");
 	} else if (m_bound_pipeline != 0) {
 		check_pipeline_sets(m_bound_pipeline);
+		if (m_pipelines[m_bound_pipeline - 1].desc.scissor_test && !m_scissor_set) {
+			m_state->report(rule::draw_without_scissor,
+				"draw of a pipeline with scissor_test before a set_scissor in this render pass");
+		}
 	}
 	if (!wrapped->has_layout()) {
 		m_state->report(rule::draw_without_layout, "draw with a vertex array that has no vertex buffer layout");

@@ -83,6 +83,7 @@ namespace test_util
 		std::vector<rnd::driver::blend_state> blend;
 		std::vector<std::optional<rnd::driver::texture_format>> color_formats;
 		std::optional<rnd::driver::texture_format> depth_format;
+		bool scissor_test = false;
 		recorded_shader_program shader;
 
 		bool operator==(const recorded_pipeline_state&) const = default;
@@ -101,6 +102,8 @@ namespace test_util
 	struct recorded_draw
 	{
 		glm::ivec4 viewport{ 0 };
+		// Of a pipeline with scissor_test only.
+		std::optional<glm::ivec4> scissor;
 		recorded_pipeline_state pipeline;
 		recorded_geometry geometry;
 		unsigned int index_count = 0;
@@ -254,6 +257,7 @@ namespace test_util
 		void begin_render_pass(const rnd::driver::render_pass_desc& desc) override
 		{
 			m_bound_state.reset();
+			m_scissor.reset();
 			if (m_recording) {
 				if (m_frames.empty()) {
 					m_frames.emplace_back();
@@ -329,6 +333,12 @@ namespace test_util
 			m_inner->set_viewport(rect);
 		}
 
+		void set_scissor(glm::ivec4 rect) override
+		{
+			m_scissor = rect;
+			m_inner->set_scissor(rect);
+		}
+
 		void set_line_size(float size) override { m_inner->set_line_size(size); }
 
 		void draw_indices(const std::unique_ptr<rnd::driver::vertex_array_interface>& vertices, unsigned int count, unsigned int offset = 0) override
@@ -397,6 +407,7 @@ namespace test_util
 			state.blend.assign(info.blend.begin(), info.blend.end());
 			state.color_formats.assign(info.color_formats.begin(), info.color_formats.end());
 			state.depth_format = info.depth_format;
+			state.scissor_test = info.scissor_test;
 			state.shader = detail::extract_shader_program(info.shader);
 			m_bound_state = state;
 			if (m_recording && !m_frames.empty() && !m_frames.back().passes.empty()) {
@@ -473,6 +484,9 @@ namespace test_util
 			draw.viewport = m_viewport;
 			if (m_bound_state) {
 				draw.pipeline = *m_bound_state;
+				if (m_bound_state->scissor_test) {
+					draw.scissor = m_scissor;
+				}
 			}
 			draw.geometry = detail::extract_geometry(va);
 			draw.index_count = count;
@@ -485,6 +499,7 @@ namespace test_util
 		bool m_recording = false;
 		tag_resolver m_resolve_tag;
 		glm::ivec4 m_viewport{ 0 };
+		std::optional<glm::ivec4> m_scissor;
 		std::optional<recorded_pipeline_state> m_bound_state;
 		std::vector<recorded_frame> m_frames;
 	};
@@ -686,6 +701,8 @@ namespace test_util
 			text += "] colors=[";
 			for (const auto& format : state.color_formats) text += format ? std::format("{};", n(*format)) : std::string{ "-;" };
 			text += std::format("] depth_format={} ", state.depth_format ? std::to_string(n(*state.depth_format)) : std::string{ "-" });
+			// Only when on, so the goldens without it stay as they are.
+			if (state.scissor_test) text += "scissor_test ";
 			return text + program(state.shader);
 		};
 		for (std::size_t index = 0; index < frame.passes.size(); ++index) {
@@ -712,6 +729,10 @@ namespace test_util
 				out += std::format("  draw viewport={},{},{},{} count={} base_vertex={} base_index={} geometry={}/[{}]/{}/{} {}\n",
 					draw.viewport.x, draw.viewport.y, draw.viewport.z, draw.viewport.w, draw.index_count, draw.base_vertex, draw.base_index,
 					draw.geometry.stride, attributes, draw.geometry.vertex_bytes, draw.geometry.index_bytes, pipeline(draw.pipeline));
+				if (draw.scissor) {
+					const glm::ivec4& rect = *draw.scissor;
+					out += std::format("    scissor={},{},{},{}\n", rect.x, rect.y, rect.z, rect.w);
+				}
 			}
 		}
 		return out;

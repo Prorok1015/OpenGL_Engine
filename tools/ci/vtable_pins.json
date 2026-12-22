@@ -1,5 +1,5 @@
 {
-  "layout_revision": 54,
+  "layout_revision": 55,
   "editor_layout_revision": 2,
   "interfaces": [
     {
@@ -372,13 +372,14 @@
       "class": "driver_interface",
       "header": "core/core/video/drivers/interface/include/snk/driver/rnd_driver_interface.h",
       "constant": "driver_interface_abi_revision",
-      "revision": 1,
+      "revision": 2,
       "bases": [],
       "virtuals": [
         "~driver_interface()",
         "void begin_render_pass(const render_pass_desc&)",
         "void end_render_pass()",
         "void set_viewport(glm::ivec4)",
+        "void set_scissor(glm::ivec4)",
         "void set_line_size(float)",
         "void draw_indices(const std::unique_ptr<vertex_array_interface>&, unsigned int, unsigned int)",
         "void draw_indices(const vertex_array_interface*, unsigned int, unsigned int, unsigned int)",

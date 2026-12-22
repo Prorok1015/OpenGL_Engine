@@ -1374,6 +1374,36 @@ BOOST_AUTO_TEST_CASE(ATimeline_IsRefusedWithThePointerOfEachProblem_ItsInterpNam
 	BOOST_TEST(child_made.ok);
 }
 
+// #1623: a material is checked as its loader checks it: no more uv rects than samplers, the parent's lists counted.
+BOOST_AUTO_TEST_CASE(AMaterialWithMoreUvRectsThanSamplers_IsRefused_AlsoOverItsParentsRects)
+{
+	const auto made = [&](const char* path, const char* text) {
+		return call("desc.create", json::object{ { "path", path }, { "desc", json::parse(text) } });
+	};
+	const auto refused_with = [&](const char* path, const char* text) {
+		const auto refused = made(path, text);
+		BOOST_REQUIRE(refused.code == cmd::codes::invalid_args);
+		const json::value& error = refused.value.at("errors").as_array().at(0);
+		BOOST_TEST(std::string(error.at("json_path").as_string()) == "/sampler_uv_rects");
+		return std::string(error.at("reason").as_string());
+	};
+	fs::create_directories(res_root / "materials");
+	const auto atlas = made("materials/atlas.mat.desc", R"({"__type":"material_desc",
+		"samplers":["res://t/a.txm.desc","res://t/b.txm.desc"],"sampler_uv_rects":[[0,0,0.5,1],[0.5,0,0.5,1]]})");
+	BOOST_REQUIRE_MESSAGE(atlas.ok, atlas.error);
+
+	BOOST_TEST(refused_with("materials/own.mat.desc", R"({"__type":"material_desc","samplers":["res://t/a.txm.desc"],
+		"sampler_uv_rects":[[0,0,0.5,1],[0.5,0,0.5,1]]})").find("2 uv rects for 1 samplers") != std::string::npos);
+	BOOST_TEST(refused_with("materials/short.mat.desc", R"({"__type":"material_desc","__parent":"res://materials/atlas.mat.desc",
+		"samplers":["res://t/a.txm.desc"]})").find("the parent 'res://materials/atlas.mat.desc'") != std::string::npos);
+	BOOST_TEST(refused_with("materials/more.mat.desc", R"({"__type":"material_desc","__parent":"res://materials/atlas.mat.desc",
+		"sampler_uv_rects":[[0,0,1,1],[0,0,1,1],[0,0,1,1]]})").find("3 uv rects for 2 samplers") != std::string::npos);
+
+	const auto none = made("materials/none.mat.desc", R"({"__type":"material_desc","__parent":"res://materials/atlas.mat.desc",
+		"samplers":["res://t/a.txm.desc"],"sampler_uv_rects":null})");
+	BOOST_TEST(none.ok, none.error);
+}
+
 BOOST_AUTO_TEST_CASE(TheActionNamesOfInputActions_AreNotTags_ButAnotherProtocolIsStillRefused)
 {
 	const std::string actions = R"({"__type":"input_actions_desc","actions":[

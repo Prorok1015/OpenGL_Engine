@@ -25,6 +25,7 @@ namespace {
 		case trace_op::draw: return "draw";
 		case trace_op::create_object: return "create";
 		case trace_op::present: return "present";
+		case trace_op::set_scissor: return "scissor";
 		}
 		return "?";
 	}
@@ -68,6 +69,9 @@ const char* rnd::driver::validation::rule_name(rule r)
 	case rule::binding_offset_alignment: return "binding_offset_alignment";
 	case rule::invalid_read: return "invalid_read";
 	case rule::stale_handle: return "stale_handle";
+	case rule::scissor_outside_pass: return "scissor_outside_pass";
+	case rule::invalid_scissor: return "invalid_scissor";
+	case rule::draw_without_scissor: return "draw_without_scissor";
 	}
 	return "unknown";
 }

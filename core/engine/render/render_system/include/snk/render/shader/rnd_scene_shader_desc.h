@@ -160,6 +160,8 @@ namespace rnd
 		{
 			std::vector<rnd::texture_id> samplers;
 			std::vector<std::byte> material_params;
+			// The uv_rect of each sampler by slot; a slot past the end reads its whole texture.
+			std::vector<glm::vec4> sampler_uv_rects;
 		};
 
 		std::size_t get_hash() const noexcept {

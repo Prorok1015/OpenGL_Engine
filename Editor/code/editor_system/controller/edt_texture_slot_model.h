@@ -50,6 +50,11 @@ namespace edt
 	// middle stays null. Anything but an array counts as an empty list.
 	boost::json::array with_slot(const boost::json::value& samplers, std::size_t index, boost::json::value value);
 
+	// The `/sampler_uv_rects` of a material (#1623) after its slot `index` was emptied, which left `slots` samplers: the
+	// rect of the slot is the whole texture again and none is left past the list, so a texture set there later does not
+	// take the old one's. Without the whole-texture rects at the end; anything but an array counts as an empty list.
+	boost::json::array uv_rects_after_clear(const boost::json::value& rects, std::size_t index, std::size_t slots);
+
 	// Which slot thumbnails may ask for their texture: a texture whose load failed is not asked for again (each failed
 	// texture_manager::require logs an error, and a thumbnail asks every frame) until the slot names another texture or the
 	// asset list's revision moves (the file may have been fixed).
@@ -71,6 +76,8 @@ namespace edt
 	// The texture slots of a material_desc data document without ImGui (#1205): each change writes the whole `/samplers` list
 	// (the field is one custom value) through data_document::edit, one record of the history labelled with the slot
 	// ("Set Diffuse texture", "Clear Normal texture"). A list the parents have already is no own list: the edit drops it.
+	// `/sampler_uv_rects` is parallel to the list: clearing a slot clears its rect in the same record, another texture
+	// in a slot keeps it.
 	class texture_slot_model
 	{
 	public:

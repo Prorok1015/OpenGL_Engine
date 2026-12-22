@@ -52,6 +52,7 @@ SNK_UBO(0, 1) uniform GlobalLights
 // Set 3: the object being drawn. The draw's element of the ring is picked by a dynamic offset. The block is
 // rnd::object_data (rnd_bindings.h): objParams holds the material parameters the object sets for itself, read only
 // where paramMask has the bit (rnd::object_param: albedo 0, emissive 1, shininess 2, alpha_cutoff 3; a float in .x).
+// objUvRect (offset.xy, scale.xy), objTint, objSlice and objSliceUv are rnd::per_draw_params of the draw.
 #if defined(SNK_VERTEX_SHADER) || defined(SNK_FRAGMENT_SHADER)
 SNK_UBO(3, 0) uniform ObjectData
 {
@@ -59,5 +60,9 @@ SNK_UBO(3, 0) uniform ObjectData
     uint boneOffset;
     uint paramMask;
     vec4 objParams[4];
+    vec4 objUvRect;
+    vec4 objTint;
+    vec4 objSlice;
+    vec4 objSliceUv;
 };
 #endif

@@ -25,6 +25,7 @@ namespace rnd::driver::gl
 		virtual void end_render_pass() override;
 
 		virtual void set_viewport(glm::ivec4 rect) override;
+		virtual void set_scissor(glm::ivec4 rect) override;
 		virtual void set_line_size(float size) override;
 		virtual void draw_indices(const std::unique_ptr<vertex_array_interface>& vertices, unsigned int count, unsigned int offset = 0) override;
 		virtual void draw_indices(const vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index) override;
@@ -92,6 +93,8 @@ namespace rnd::driver::gl
 			std::optional<bool> cull;
 			std::optional<GLenum> cull_face;
 			std::optional<GLenum> polygon;
+			std::optional<bool> scissor_test;
+			std::optional<glm::ivec4> scissor;
 		};
 
 		// A buffer's GL objects: one, or frames_in_flight for a per_frame buffer (the copy of the frame is bound).

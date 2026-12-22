@@ -1242,6 +1242,7 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_SchemaDeclaresTheKeysAndThePolicies)
 	const expected fields[] = {
 		{ "defines", "/defines", desc::field_kind::array, wp::always },
 		{ "samplers_textures", "/samplers", desc::field_kind::custom, wp::always },
+		{ "sampler_uv_rects", "/sampler_uv_rects", desc::field_kind::custom, wp::if_valid },
 		{ "shader", "/shader", desc::field_kind::desc_ref, wp::if_valid },
 		{ "queue", "/queue", desc::field_kind::enumeration, wp::null_if_empty },
 		{ "uniforms", "/uniforms", desc::field_kind::custom, wp::if_valid },
@@ -1256,7 +1257,7 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_SchemaDeclaresTheKeysAndThePolicies)
 			BOOST_CHECK(schema->fields[i].write == fields[i].write);
 		}
 	}
-	BOOST_TEST(schema->fields[2].ref_type == "shader_desc");
+	BOOST_TEST(schema->fields[3].ref_type == "shader_desc");
 	// #1461: the values by name are one field; no key below it is a field of the schema
 	BOOST_CHECK(schema->find_field("/uniforms/albedo") == nullptr);
 	BOOST_CHECK(schema->find_field("/uniforms/shininess") == nullptr);
@@ -1371,6 +1372,25 @@ BOOST_FIXTURE_TEST_CASE(AMaterialWithAParent_ResavesItsParentAndOnlyItsOwnFields
 	BOOST_TEST((own_keys(saved) == std::vector<std::string>{ "queue" }));
 	BOOST_TEST(saved.at("queue").as_string() == "transparent");
 	check_reads_back(child, saved, "own.mat.again.desc");
+}
+
+// #1623: a material that takes its parent's uv rects away says so with a null: without the key they would come back.
+BOOST_FIXTURE_TEST_CASE(AMaterialThatDropsItsParentsUvRects_ResavesThemAsANull, parent_fixture)
+{
+	put("atlas.mat.desc", R"({"__type":"material_desc","samplers":["memory://t/a.txm.desc"],"sampler_uv_rects":[[0.5,0,0.5,1]]})");
+	const auto same = put("same.mat.desc", R"({"__type":"material_desc","__parent":"memory://t/atlas.mat.desc","queue":"transparent"})");
+	const json::object kept = resave(same);
+	BOOST_TEST((own_keys(kept) == std::vector<std::string>{ "queue" }));
+	const auto inherited = std::dynamic_pointer_cast<scn::material_desc>(loaded(same));
+	BOOST_REQUIRE(inherited);
+	BOOST_REQUIRE(inherited->sampler_uv_rects.size() == 1u);
+	BOOST_TEST(inherited->sampler_uv_rects[0].x == 0.5f);
+
+	const auto whole = put("whole.mat.desc", R"({"__type":"material_desc","__parent":"memory://t/atlas.mat.desc","sampler_uv_rects":null})");
+	const json::object saved = resave(whole);
+	BOOST_TEST((own_keys(saved) == std::vector<std::string>{ "sampler_uv_rects" }));
+	BOOST_TEST(saved.at("sampler_uv_rects").is_null());
+	check_reads_back(whole, saved, "whole.mat.again.desc");
 }
 
 // A type of a module (a described schema; a runtime schema cannot hold a map): a map key the file removes from the parent's is

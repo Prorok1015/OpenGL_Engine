@@ -47,6 +47,14 @@ void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json:
 	}
 	desc::schema_desc<material_desc, desc::schema_kind::desc>::deserialize(desc_system, rest);
 
+	// Refused, not cut: a rect past the samplers is of a slot the file lost, and a save would lose it for good.
+	const bool own_rects = rest.contains("sampler_uv_rects");
+	std::string problem = material_uv_rects_problem(sampler_uv_rects.size(), samplers_textures.size(),
+		own_rects ? std::string_view{} : get_parent().view());
+	if (!problem.empty()) {
+		throw res::load_error(res::diagnostic_kind::schema, "/sampler_uv_rects", std::move(problem));
+	}
+
 	// A cutoff over 1 read from a file would discard every fragment (#1439).
 	if (const json::value* cutoff = uniform("alpha_cutoff"); cutoff && cutoff->is_number()) {
 		const double read = cutoff->to_number<double>();
@@ -108,6 +116,63 @@ std::optional<std::vector<float>> rnd::uniform_numbers(const json::value& value)
 		out.push_back(static_cast<float>(item.to_number<double>()));
 	}
 	return out;
+}
+
+std::string rnd::material_uv_rects_problem(std::size_t rects, std::size_t samplers, std::string_view parent)
+{
+	if (rects <= samplers) {
+		return {};
+	}
+	if (parent.empty()) {
+		return std::format("{} uv rects for {} samplers: \"sampler_uv_rects\" may not be longer than \"samplers\"",
+			rects, samplers);
+	}
+	return std::format("the parent '{}' gives {} uv rects, the material has {} samplers: give the material its own "
+		"\"sampler_uv_rects\", no longer than its \"samplers\", or null for none", parent, rects, samplers);
+}
+
+json::value rnd::material_uv_rects_to_json(const material_uv_rect_list& rects)
+{
+	std::size_t count = rects.size();
+	while (count > 0 && rects[count - 1] == whole_uv_rect) {
+		--count;
+	}
+	if (count == 0) {
+		return json::value();
+	}
+	json::array array;
+	array.reserve(count);
+	for (std::size_t i = 0; i < count; ++i) {
+		array.push_back(desc::value_to_json(rects[i]));
+	}
+	return json::value(std::move(array));
+}
+
+bool rnd::material_uv_rects_from_json(material_uv_rect_list& rects, const json::value& in, std::string_view pointer)
+{
+	if (in.is_null()) {
+		rects.clear();
+		return true;
+	}
+	if (!in.is_array()) {
+		return false;
+	}
+	material_uv_rect_list read;
+	read.reserve(in.as_array().size());
+	for (const json::value& item : in.as_array()) {
+		const auto numbers = item.is_array() ? uniform_numbers(item) : std::nullopt;
+		const auto finite = [](float number) { return std::isfinite(number); };
+		if (numbers && numbers->size() == 4 && std::ranges::all_of(*numbers, finite)) {
+			read.push_back({ (*numbers)[0], (*numbers)[1], (*numbers)[2], (*numbers)[3] });
+			continue;
+		}
+		// The list stays positional.
+		res::report_load_warning(res::diagnostic_kind::schema, std::format("{}/{}", pointer, read.size()),
+			"a uv rect is an array of 4 numbers, [offset x, offset y, scale x, scale y]: the whole texture is used");
+		read.push_back(whole_uv_rect);
+	}
+	rects = std::move(read);
+	return true;
 }
 
 json::value rnd::material_uniforms_to_json(const std::vector<material_uniform>& uniforms)

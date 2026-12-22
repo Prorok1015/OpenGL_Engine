@@ -53,9 +53,12 @@ namespace rnd::driver::validation
 		binding_offset_alignment,
 		invalid_read,
 		stale_handle,
+		scissor_outside_pass,
+		invalid_scissor,
+		draw_without_scissor,
 	};
 
-	inline constexpr std::size_t rule_count = static_cast<std::size_t>(rule::stale_handle) + 1;
+	inline constexpr std::size_t rule_count = static_cast<std::size_t>(rule::draw_without_scissor) + 1;
 
 	SNK_API const char* rule_name(rule r);
 
@@ -109,6 +112,7 @@ namespace rnd::driver::validation
 		draw,			// a = count
 		create_object,	// a = object_kind
 		present,
+		set_scissor,
 	};
 
 	struct trace_entry
