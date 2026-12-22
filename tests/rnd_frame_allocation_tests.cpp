@@ -6,7 +6,6 @@
 #include "rnd_pipeline_call_fixture.hpp"
 #include <snk/render/skinning/rnd_skinning_manager.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -20,7 +19,6 @@ namespace
 	constexpr glm::ivec4 k_viewport{ 0, 0, 320, 200 };
 	constexpr int k_warm_up_frames = 16;
 	constexpr int k_counted_frames = 6;
-	constexpr std::array<int, 3> k_render_order{ 0, 1, 2 };
 
 	struct counted_frame
 	{
@@ -87,18 +85,13 @@ namespace
 	}
 
 	// Opaque, transparent and MIX meshes, a sky and a skeleton line, seen by two cameras of the window and one of a texture.
-	// `layers` go to the cameras in the order they are extracted in.
-	scn::world_context& populate(frame_allocation_fixture& fx, const std::array<int, 3>& layers)
+	// The layers are out of order whichever way the cameras are walked, so the packets are sorted every frame.
+	scn::world_context& populate(frame_allocation_fixture& fx)
 	{
 		auto& world = fx.add_world("main");
-		fx.add_camera(world, 0, k_viewport, {}, scn::camera_clear::depth);
+		fx.add_camera(world, 1, k_viewport, {}, scn::camera_clear::depth);
 		fx.add_camera(world, 0, k_viewport);
-		fx.add_camera(world, 0, k_viewport, res::tag(res::tag::memory, "__frame_allocation_color_rt"));
-		std::size_t extracted = 0;
-		for (auto [entity, camera] : world.state().view<scn::camera_component>().each()) {
-			camera.layer = layers.at(extracted++);
-		}
-		BOOST_REQUIRE_EQUAL(extracted, layers.size());
+		fx.add_camera(world, 2, k_viewport, res::tag(res::tag::memory, "__frame_allocation_color_rt"));
 
 		const res::tag box = res::tag::make("shapes/box.geom.desc");
 		const auto opaque = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
@@ -147,32 +140,18 @@ BOOST_AUTO_TEST_CASE(TheCounterSeesAnAllocationOfTheEngine)
 BOOST_AUTO_TEST_CASE(AWarmFrame_TakesNothingFromTheHeapInRender)
 {
 	frame_allocation_fixture fx;
-	populate(fx, k_render_order);
+	populate(fx);
 	test_util::pump(fx.tasks);
 	fx.frames(k_warm_up_frames);
 
 	check_no_allocations(fx.frames(k_counted_frames));
 }
-
-// The debug STL of MSVC takes a proxy from the heap for every std::string that is made, a moved one too, and sorting
-// moves the tags of the packets.
-#if !defined(_ITERATOR_DEBUG_LEVEL) || _ITERATOR_DEBUG_LEVEL == 0
-BOOST_AUTO_TEST_CASE(AWarmFrameWhosePacketsAreSorted_TakesNothingFromTheHeapInRender)
-{
-	frame_allocation_fixture fx;
-	populate(fx, { 1, 0, 2 });
-	test_util::pump(fx.tasks);
-	fx.frames(k_warm_up_frames);
-
-	check_no_allocations(fx.frames(k_counted_frames));
-}
-#endif
 
 // The first frame with more lines than any before it, as long as the vertex buffer has room for them.
 BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRender)
 {
 	frame_allocation_fixture fx;
-	auto& world = populate(fx, k_render_order);
+	auto& world = populate(fx);
 	test_util::pump(fx.tasks);
 	fx.frames(k_warm_up_frames);
 

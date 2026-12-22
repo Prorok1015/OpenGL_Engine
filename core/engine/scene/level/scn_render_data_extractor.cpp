@@ -347,5 +347,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         }
     });
 
+    // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
+    rnd::sort_packets_by_priority(packets);
     context.data.construct<std::pmr::vector<rnd::render_packet_t>>(std::move(packets));
 }
