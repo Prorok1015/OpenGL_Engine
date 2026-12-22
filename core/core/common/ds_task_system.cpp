@@ -704,6 +704,25 @@ namespace ds::detail {
 			m_finalized = true;
 		}
 		m_cv.notify_all();
+
+		// lifetime::bound() keeps weak_ptrs: a task that finished and was released fails lock() there, and wait_idle then has no
+		// happens-before edge with the worker that ran it. Taking the owners' mutexes once more orders everything up to the end of
+		// finalize() ahead of any later bound()/bind() of the same lifetime. An owner that is gone has nobody to wait. One mutex at
+		// a time, never under m_mutex: bind/bind_to_group take a lifetime mutex first and the task's m_mutex inside it (#1738).
+		// A result nobody consumed is destroyed by the last reference, after this: its destructor must not touch the owner.
+		std::weak_ptr<lifetime_state> origin;
+		std::weak_ptr<lifetime_state> group;
+		{
+			std::lock_guard lock(m_mutex);
+			origin = m_origin;
+			group = m_group;
+		}
+		if (const auto owner = origin.lock()) {
+			std::lock_guard lock(owner->mutex);
+		}
+		if (const auto owner = group.lock(); owner && owner != origin.lock()) {
+			std::lock_guard lock(owner->mutex);
+		}
 	}
 
 } // namespace ds::detail

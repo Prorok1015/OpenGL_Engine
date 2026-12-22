@@ -478,11 +478,6 @@ struct res::resource_system::reference_graph {
     }
   }
 
-  // Takes the graph's lock and lets it go: a synchronisation point, nothing else.
-  void barrier() const {
-    std::lock_guard lock(m_mutex);
-  }
-
   std::size_t unbound_count() const {
     std::lock_guard lock(m_mutex);
     std::size_t count = 0;
@@ -1102,10 +1097,6 @@ void res::resource_system::stop_loading() {
   m_tasks.wait_idle(m_lifetime);
   cancel_parked();
   m_graph->clear();
-  // wait_idle guarantees no load task is inside the graph, but a task that finished and expired gives wait_idle no happens-before
-  // edge (ds::lifetime::bound keeps weak_ptrs). Taking the graph's lock once more supplies the edge from such a task's last touch
-  // to whoever destroys the graph next (#1735).
-  references().barrier();
 }
 
 void res::resource_system::run_on_compute(std::function<void()> cb,
