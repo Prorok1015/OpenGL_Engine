@@ -1,5 +1,6 @@
 #include "scn_texture_views.h"
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
@@ -34,10 +35,27 @@ namespace
 		return view.camera->color_targets[0];
 	}
 
+	// The names from the root of the world to the node, "monitor/screen/camera"; a node without a name is its id.
+	std::string node_path_of(const entt::registry& reg, entt::entity node)
+	{
+		// A parent loop is a broken world, not a reason to hang.
+		constexpr int k_max_depth = 64;
+		std::string path;
+		for (int depth = 0; depth < k_max_depth && reg.valid(node); ++depth) {
+			const auto* name = reg.try_get<scn::name_component>(node);
+			const auto* id = reg.try_get<scn::node_id_component>(node);
+			std::string part = name && !name->name.empty() ? name->name
+				: id && !id->path.empty() ? std::format("#{}", id->path.back()) : std::string{ "?" };
+			path = path.empty() ? std::move(part) : std::format("{}/{}", part, path);
+			const auto* parent = reg.try_get<scn::parent_component>(node);
+			node = parent ? parent->parent : entt::null;
+		}
+		return path;
+	}
+
 	std::string name_of(const texture_view& view)
 	{
-		const auto* name = view.world->state().try_get<scn::name_component>(view.entity);
-		return std::format("camera '{}' of world '{}'", name ? std::string_view{ name->name } : std::string_view{}, view.world->get_name());
+		return std::format("camera '{}' of world '{}'", node_path_of(view.world->state(), view.entity), view.world->get_name());
 	}
 
 	std::string text_of(const glm::ivec4& rect)

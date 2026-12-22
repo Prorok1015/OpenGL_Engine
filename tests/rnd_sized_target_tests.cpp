@@ -180,10 +180,28 @@ BOOST_AUTO_TEST_CASE(AMissingDescAndAViewportOutsideTheTarget_AreProblems)
 	BOOST_TEST(views_of(capture_frame(6)) == 0u);
 	BOOST_TEST(rows(world).size() == 1u);
 
-	store_target({ 300, 256 });
+	auto& reg = world.state();
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	const entt::entity monitor = reg.create();
+	reg.emplace<scn::name_component>(monitor, scn::name_component{ "monitor" });
+	reg.emplace<scn::name_component>(camera, scn::name_component{ "eye" });
+	reg.emplace<scn::parent_component>(camera, scn::parent_component{ monitor });
+	store_target({ 511, 256 });
 	BOOST_TEST(views_of(capture_frame(6)) == 0u);
 	BOOST_REQUIRE_EQUAL(rows(world).size(), 1u);
-	BOOST_TEST(rows(world)[0].find("300x256") != std::string::npos);
+	for (const std::string_view part : { std::string_view{ "monitor/eye" }, k_atlas.view(), std::string_view{ "{256, 0, 256, 256}" }, std::string_view{ "511x256" } }) {
+		BOOST_TEST_CONTEXT(part) {
+			BOOST_TEST(rows(world)[0].find(part) != std::string::npos);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AViewportThatEndsAtTheEdgeOfTheTarget_IsDrawn)
+{
+	auto& world = add_view("right", 0, k_right, k_atlas);
+	store_target({ 512, 256 });
+	BOOST_TEST(views_of(capture_frame(6)) == 1u);
+	BOOST_TEST(rows(world).empty());
 }
 
 // Without a desc the target is as large as its view: views of one rectangle are layers, the first of others is drawn.
