@@ -660,6 +660,30 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 	return problems;
 }
 
+namespace
+{
+	void append_setting_warnings(const res::tag& tag, const rnd::compiled_pipeline& pipeline, std::vector<rnd::pipeline_problem>& out)
+	{
+		for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
+			const rnd::compiled_pipeline_pass& pass = pipeline.passes[i];
+			if (!pass.when) continue;
+			for (std::size_t m = 0; m < pass.when->settings.size(); ++m) {
+				const rnd::pass_setting_condition_desc& condition = pass.when->settings[m];
+				const bool known = std::ranges::any_of(pipeline.settings, [&condition](const rnd::setting_condition& read) {
+					return read.key == condition.key && read.matched.has_value();
+				});
+				if (known) continue;
+				rnd::pipeline_problem warning;
+				warning.scope = tag;
+				warning.code = std::string(rnd::k_unknown_setting_code);
+				warning.json_pointer = std::format("/passes/{}/when/settings/{}/key", i, m);
+				warning.message = std::format("there is no setting '{}': pass '{}' is off", condition.key, pass.name);
+				out.push_back(std::move(warning));
+			}
+		}
+	}
+}
+
 std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 {
 	std::vector<pipeline_problem> out;
@@ -671,6 +695,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 		// With problems of its own the runtime is of an earlier version of the file, and its pointers may name other passes.
 		if (built && problems.empty()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
+			append_setting_warnings(tag, built->pipeline(), out);
 		}
 	});
 	return out;

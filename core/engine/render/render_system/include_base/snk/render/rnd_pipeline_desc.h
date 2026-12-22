@@ -329,7 +329,7 @@ namespace desc
 	inline constexpr auto field_attrs<rnd::pass_when_desc> = attrs(
 		f("view").ref("pass_view_condition_desc").tooltip("Per-view flags required for this pass to execute"),
 		f("settings").ref("pass_setting_condition_desc").write_if_not_default()
-			.tooltip("Settings required for this pass to be built"));
+			.tooltip("Settings required for this pass to be built. A pass that reads what a switched off pass writes then fails the build"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_desc> = attrs(

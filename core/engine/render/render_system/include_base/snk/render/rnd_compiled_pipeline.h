@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace desc { class desc_system; }
@@ -30,6 +29,14 @@ namespace rnd
 		pass_desc pass;
 	};
 
+	// A `when.settings` condition and how it came out: nullopt while there is no variable `key`.
+	struct setting_condition
+	{
+		std::string key;
+		boost::json::value wanted;
+		std::optional<bool> matched;
+	};
+
 	struct compiled_pipeline
 	{
 		res::tag source;
@@ -38,8 +45,8 @@ namespace rnd
 		// One per pass link, in file order (an unresolved link keeps an empty pass).
 		std::vector<compiled_pipeline_pass> passes;
 		std::vector<pipeline_problem> problems;
-		// The settings the passes' conditions asked for, each with the value they were built by (empty: not registered).
-		std::vector<std::pair<std::string, std::optional<std::string>>> settings;
+		// The conditions on settings the passes were built by, each once.
+		std::vector<setting_condition> settings;
 
 		bool ok() const noexcept { return problems.empty(); }
 
@@ -53,8 +60,11 @@ namespace rnd
 	// The loaded pass_desc a link's `__parent` names, or null with `failure` set to why.
 	using pass_lookup_fn = std::function<const pass_desc*(const res::tag& parent, std::string& failure)>;
 
-	// The text of the setting `key` as the configuration holds it; nullopt when there is no such variable.
-	using setting_lookup_fn = std::function<std::optional<std::string>(std::string_view key)>;
+	// Whether the setting `key` equals `wanted`; nullopt when there is no such variable.
+	using setting_lookup_fn = std::function<std::optional<bool>(const std::string& key, const boost::json::value& wanted)>;
+
+	// The lookup over the configuration. Allocates nothing for a key, a boolean, a number or a string variable. Main thread.
+	SNK_API std::optional<bool> setting_matches(const std::string& key, const boost::json::value& wanted);
 
 	// Merges each link over its parent (a copy of the parent, the link's fields on top: objects per field, arrays whole,
 	// null removes), then validates the result. Each problem is reported once, with a `/passes/N/...` pointer.

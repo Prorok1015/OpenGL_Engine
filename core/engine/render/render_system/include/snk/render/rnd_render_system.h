@@ -43,6 +43,8 @@ namespace rnd
 
 	// A `shader_pass` mode the engine has no program for: a warning, since shaders may declare it.
 	inline constexpr std::string_view k_mode_without_program_code = "pipeline/mode_without_program";
+	// A `when.settings` key no variable has: a warning, since a module registers its variables late.
+	inline constexpr std::string_view k_unknown_setting_code = "pipeline/unknown_setting";
 
 	class render_system
 	{
