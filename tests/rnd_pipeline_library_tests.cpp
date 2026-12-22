@@ -72,7 +72,9 @@ BOOST_AUTO_TEST_CASE(ThePipelineOfACameraMadeInAWorld_IsThereAtTheFirstAsk)
 	auto& world = storage.require<scn::context_manager>().create_context("level", "w", scn::context_kind::level);
 	auto& reg = world.state();
 	const auto camera = reg.create();
-	reg.emplace<scn::camera_pipeline>(camera, scn::camera_pipeline{ tag });
+	scn::camera_pipeline view;
+	view.pipeline = tag;
+	reg.emplace<scn::camera_pipeline>(camera, view);
 
 	const auto* holds = reg.ctx().find<scn::pipeline_holds>();
 	BOOST_REQUIRE(holds);
