@@ -142,8 +142,7 @@ namespace
 	void publish(scn::context_manager& contexts, std::vector<problem_row>& rows)
 	{
 		contexts.for_each([&](scn::world_context& world) {
-			auto& ctx = world.state().ctx();
-			auto* known = ctx.find<scn::view_problems>();
+			auto* known = world.state().ctx().find<scn::view_problems>();
 			const auto of_world = [&world](const problem_row& row) { return row.world == &world; };
 			if (!known && std::ranges::none_of(rows, of_world)) {
 				return;
@@ -153,7 +152,7 @@ namespace
 				if (of_world(row)) now.push_back(std::move(row.text));
 			}
 			if (!known) {
-				known = &ctx.emplace<scn::view_problems>();
+				known = &world.state().ctx().emplace<scn::view_problems>();
 			}
 			if (known->rows != now) {
 				known->rows = std::move(now);
