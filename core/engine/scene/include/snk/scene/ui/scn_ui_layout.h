@@ -50,7 +50,7 @@ namespace desc
 		f("border").tooltip("Nine-slice borders in UI units: left, top, right, bottom; all 0: a plain image"),
 		f("uv_border").tooltip("The same borders in the texture, as fractions of uv_rect"),
 		f("premultiplied").tooltip("The texture's colour is multiplied by its alpha already, as in a camera's target"),
-		f("size").tooltip("Width and height of a node outside a UI layout; a node with a ui_anchor takes its rect, and its own rotation and scale have no effect"));
+		f("size").tooltip("Width and height of a node outside a UI layout; a node with a ui_anchor takes its rect, and its own position, rotation and scale have no effect"));
 }
 
 namespace scn
@@ -255,7 +255,7 @@ namespace scn
 
 	// Registers "scn::ui_layout" (post_update, runs in Edit): lays out the world's ui_root through its first camera in
 	// node order (only the node tree under the world root counts, for both), writes ui_rect, ui_clip_rect, ui_layout_state
-	// and ui_layout_problems (a laid element turned or scaled by its own transform is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
+	// and ui_layout_problems (a laid element with a transform of its own is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
 	// rewrites it every frame; its regions are pixels of that camera's viewport with its top-left corner as the origin,
 	// without what a ui_clip hides.
 	// In Edit the layout is a preview: the capture it wrote is cleared.

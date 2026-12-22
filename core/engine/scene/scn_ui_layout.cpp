@@ -165,10 +165,10 @@ namespace
 		return true;
 	}
 
-	bool turned_or_scaled(const glm::mat4& local)
+	bool has_own_transform(const glm::mat4& local)
 	{
 		constexpr float tolerance = 1e-4f;
-		for (int column = 0; column < 3; ++column) {
+		for (int column = 0; column < 4; ++column) {
 			for (int row = 0; row < 3; ++row) {
 				if (std::abs(local[column][row] - (column == row ? 1.f : 0.f)) > tolerance) return true;
 			}
@@ -213,7 +213,7 @@ namespace
 			rows.push_back(std::format("ui_root '{}' size is not positive: nothing is laid out", node_name(reg, order.roots.front())));
 		}
 		if (!transformed.empty()) {
-			std::string row = std::format("rotation and scale of UI element '{}' have no effect: the layout places it by its ui_anchor",
+			std::string row = std::format("position, rotation and scale of UI element '{}' have no effect: the layout places it by its ui_anchor",
 				node_name(reg, transformed.front()));
 			if (transformed.size() > 1) row += std::format(" (and {} more)", transformed.size() - 1);
 			rows.push_back(std::move(row));
@@ -291,7 +291,7 @@ namespace
 			rects.emplace_back(element.entity, element.rect);
 			if (element.clip) clips.emplace_back(element.entity, *element.clip);
 			const auto* own = reg.try_get<scn::local_transform>(element.entity);
-			if (own && turned_or_scaled(own->local)) transformed.push_back(element.entity);
+			if (own && has_own_transform(own->local)) transformed.push_back(element.entity);
 		}
 		update_problems(reg, *memory, order, has_root && !has_camera, has_root && !root_valid, transformed);
 

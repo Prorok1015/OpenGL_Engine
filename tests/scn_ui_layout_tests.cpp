@@ -598,15 +598,23 @@ BOOST_AUTO_TEST_CASE(a_capture_takes_only_the_part_a_clip_shows)
 	BOOST_TEST((regions[0] == glm::ivec4{ 100, 500, 499, 599 }));
 }
 
-BOOST_AUTO_TEST_CASE(a_turned_or_scaled_element_is_a_problem)
+BOOST_AUTO_TEST_CASE(an_element_with_a_transform_of_its_own_is_a_problem)
 {
 	load_level(level_with(clip_tree()));
 	viewport().size = { 1000, 1000 };
 	const entt::entity row = node("row");
-	auto& own = reg().get_or_emplace<scn::local_transform>(row);
-	own.local = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f });
+	// The ui_root and the camera are not laid out: they stand where their transforms say.
+	const glm::mat4 moved = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f });
+	reg().get_or_emplace<scn::local_transform>(node("layout")).local = moved;
+	reg().get_or_emplace<scn::local_transform>(node("cam")).local = moved;
 	frames(1);
 	BOOST_TEST((!problem_rows() || problem_rows()->empty()));
+
+	reg().get_or_emplace<scn::local_transform>(row).local = moved;
+	frames(1);
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("UI element 'row'") != std::string::npos);
 
 	reg().get<scn::local_transform>(row).local = glm::scale(glm::mat4{ 1.f }, glm::vec3{ 2.f });
 	reg().get_or_emplace<scn::local_transform>(node("cell")).local = glm::rotate(glm::mat4{ 1.f }, 0.5f, glm::vec3{ 0.f, 0.f, 1.f });
