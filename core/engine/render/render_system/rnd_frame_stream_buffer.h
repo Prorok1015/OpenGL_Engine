@@ -1,4 +1,6 @@
 #pragma once
+#include <snk/common/snk_api.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,7 +17,7 @@ namespace rnd
 	class frame_stream;
 
 	// The GPU side of the frame's vertex stream: one vertex and one index buffer kept over the frames.
-	class frame_stream_buffer
+	class SNK_API frame_stream_buffer
 	{
 	public:
 		frame_stream_buffer();
