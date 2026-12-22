@@ -146,16 +146,13 @@ bool edt::texture_slot_model::write(const texture_slot& slot, json::value value,
 		json::array next = with_slot(current ? *current : json::value{}, slot.index, std::move(value));
 		bool changes = false;
 		// Before the list itself: an empty slot can hold a rect written by hand, which the next texture there would take.
-		if (const json::value* rects = root.if_contains("sampler_uv_rects"); clears && rects) {
+		if (const json::value* rects = root.if_contains("sampler_uv_rects"); clears && rects && !rects->is_null()) {
 			json::array left = uv_rects_after_clear(*rects, slot.index, next.size());
 			if (!desc::json_equal(json::value(left), *rects)) {
 				changes = true;
-				// No key rather than an empty list: over a parent with rects the edit records a null, which reads as none.
-				if (left.empty()) {
-					root.erase("sampler_uv_rects");
-				} else {
-					root["sampler_uv_rects"] = std::move(left);
-				}
+				// A null, not a missing key, which the edit takes for no change: over a parent's rects it is recorded and
+				// reads as none, elsewhere it takes the material's own list away.
+				root["sampler_uv_rects"] = left.empty() ? json::value() : json::value(std::move(left));
 				current = root.if_contains("samplers");
 			}
 		}
