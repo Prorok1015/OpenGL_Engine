@@ -11,6 +11,7 @@
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/scene/level/scn_world_display.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -111,6 +112,7 @@ namespace
 				own.uv_rect = { 0.5f, 0.f, 0.5f, 1.f };
 				own.clipped = 1;
 				own.clip_rect = { 10, 10, 50, 50 };
+				const auto place = static_cast<std::uint32_t>(packet.per_draw.size());
 				packet.per_draw.push_back(own);
 
 				rnd::draw_call_t draw;
@@ -118,9 +120,12 @@ namespace
 				draw.material = context.materials->acquire(material.get_sync(), false, false);
 				draw.ind_begin = range.ind_begin;
 				draw.indices_count = range.indices_count;
-				draw.per_draw.index = 0;
+				draw.per_draw.index = place;
 				packet.transparent_draws.push_back(draw);
-				packet.opaque_draws.at(0).per_draw.index = 0;
+				// Not the monitor, which has the texture of its display.
+				const auto mesh = std::ranges::find_if(packet.opaque_draws, [&](const rnd::draw_call_t& dc) { return !packet.per_draw_of(dc); });
+				BOOST_REQUIRE(mesh != packet.opaque_draws.end());
+				mesh->per_draw.index = place;
 			}
 		}
 	};

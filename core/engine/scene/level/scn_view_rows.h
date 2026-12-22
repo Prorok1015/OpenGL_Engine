@@ -21,6 +21,7 @@ namespace scn::detail
 	// The names from the root of the world to the node, "monitor/screen/camera"; a node without a name is its id.
 	std::string node_path_text(const entt::registry& reg, entt::entity node);
 	std::string camera_text(const world_context& world, entt::entity camera);
+	std::string display_text(const world_context& world, entt::entity display);
 
 	// Makes the rows those of the worlds' view_problems; a world that never had one gets no view_problems.
 	void publish_view_rows(context_manager& contexts, std::vector<view_row>& rows);

@@ -289,7 +289,7 @@ BOOST_FIXTURE_TEST_CASE(TheCameraIsEditorOnly_ALevelSnapshotNeverWritesIt, test_
 	scn::component_catalog catalog;
 	scn::component_catalog layer{ &catalog };
 	scn::register_engine_components(catalog);
-	layer.add_editor_only<edt::agent_camera_tag>("edt.agent_camera");
+	edt::register_camera_components(layer);
 
 	scn::world_context source{ 1, "main" };
 	entt::registry& reg = source.state();
@@ -301,6 +301,7 @@ BOOST_FIXTURE_TEST_CASE(TheCameraIsEditorOnly_ALevelSnapshotNeverWritesIt, test_
 	scn::snapshot_report report;
 	const boost::json::object snapshot = scn::capture_world(source, layer, *descs, report);
 	BOOST_TEST(report.entities == 0u);
+	BOOST_TEST(scn::unregistered_storages(reg, layer).empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -122,11 +122,18 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 	}
 
 	// A quad that fills a quarter of the picture, its uv from the bottom left to the top right corner.
-	entt::entity add_quad(glm::vec3 position, scn::material_desc desc)
+	entt::entity add_quad(glm::vec3 position, scn::material_desc desc) { return add_quad(position, pin_material(std::move(desc))); }
+
+	res::tag pin_material(scn::material_desc desc)
+	{
+		const res::tag tag{ res::tag::memory, "gl_picture/material" + std::to_string(m_materials++) + ".desc" };
+		storage.require<res::resource_system>().pin_resource(tag, std::move(desc));
+		return tag;
+	}
+
+	entt::entity add_quad(glm::vec3 position, const res::tag& tag)
 	{
 		auto& rs = storage.require<res::resource_system>();
-		const res::tag tag{ res::tag::memory, "gl_picture/material" + std::to_string(m_materials++) + ".desc" };
-		rs.pin_resource(tag, std::move(desc));
 		// plane.geom.desc lies in xz with v along z.
 		const glm::mat4 transform{ glm::vec4{ 1.f, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, -1.f, 0.f }, glm::vec4{ 0.f, 1.f, 0.f, 0.f },
 			glm::vec4{ position, 1.f } };
@@ -277,16 +284,16 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	}
 }
 
-// Two monitors of one material, each with a region of one atlas (#1624): the right world, the right way up. The null backend
+// Two monitors of one material, each with a region of one atlas, in another row and column (#1624): the right world, the right way up. The null backend
 // cannot tell a picture from its mirror image.
 BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disabled())
 {
 	const res::tag screens = res::tag::make("gl_picture/screens.desc");
 	BOOST_REQUIRE(storage.require<res::resource_system>().store(screens, test_util::to_bytes(std::string{
 		R"({"__type":"texture_2d_desc","name":"screens","header":{"usage":["color_target","sampled"],"min":"nearest","mag":"nearest",)"
-		R"("data":{"extent":{"width":128,"height":64},"format":"RGBA8"}}})" })));
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
 	auto& left = add_shown_world("left", screens, { 0, 0, 64, 64 });
-	auto& right = add_shown_world("right", screens, { 64, 0, 64, 64 });
+	auto& right = add_shown_world("right", screens, { 64, 64, 64, 64 });
 	const auto colored = [&](boost::json::array albedo) {
 		scn::material_desc out = material({});
 		out.set_uniform("albedo", std::move(albedo));
@@ -302,10 +309,11 @@ BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disab
 
 	scn::material_desc monitor = material({ "USE_TXM_AS_DIFFUSE" });
 	monitor.samplers_textures.push_back(atlas("gl_picture/off", 20));
+	const res::tag shared = pin_material(monitor);
 	const auto show = [&](glm::vec3 position, std::string name) {
 		scn::world_display display;
 		display.world = std::move(name);
-		world->state().emplace<scn::world_display>(add_quad(position, monitor), std::move(display));
+		world->state().emplace<scn::world_display>(add_quad(position, shared), std::move(display));
 	};
 	show(k_bottom_left, "left");
 	show(k_top_right, "right");

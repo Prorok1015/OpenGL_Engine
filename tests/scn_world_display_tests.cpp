@@ -1,11 +1,11 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "edt_camera_redirect.h"
-#include "edt_world_problems.h"
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 
@@ -89,6 +89,16 @@ namespace
 			display.world = std::move(shown);
 			world.state().emplace<scn::world_display>(entity, std::move(display));
 			return entity;
+		}
+
+		// Puts `Mark` on the camera of `layer`.
+		template<class Mark>
+		static void mark(scn::world_context& world, int layer)
+		{
+			auto& reg = world.state();
+			for (auto [entity, camera] : reg.view<scn::camera_component>().each()) {
+				if (camera.layer == layer) reg.emplace<Mark>(entity);
+			}
 		}
 
 		const packet_probe::seen& packet_of(int layer) const
@@ -225,6 +235,13 @@ BOOST_AUTO_TEST_CASE(AShaderThatReadsNoTextureOfADraw_IsReported)
 	room.state().get<scn::material_desc_component>(monitor).mlt_desc = make_material("plain", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
 	capture_frame(6);
 	expect_row(room, "USE_TXM_AS_DIFFUSE");
+
+	// An edit in place, as the inspector makes it: the answer for the material is kept only until then.
+	auto& material = room.state().get<scn::material_desc_component>(monitor);
+	material.mlt_desc.get_sync()->defines = { "USE_TXM_AS_DIFFUSE" };
+	material.dirty = true;
+	capture_frame();
+	BOOST_TEST(rows(room).empty());
 }
 
 BOOST_AUTO_TEST_CASE(AMonitorInItsOwnPicture_ShowsNothingThere)
@@ -247,20 +264,22 @@ BOOST_AUTO_TEST_CASE(AMonitorInItsOwnPicture_ShowsNothingThere)
 	expect_row(room, "display 'neighbour' of world 'room' shows nothing");
 }
 
+// The rows name the views in the order they are drawn, by layer, not in the order of the worlds.
 BOOST_AUTO_TEST_CASE(TwoWorldsThatShowEachOther_AreDrawnAndReported)
 {
 	const res::tag other(res::tag::memory, "__other_rt");
-	auto& a = add_view("a", 0, k_screen);
-	auto& b = add_view("b", 1, other);
+	auto& a = add_view("a", 1, k_screen);
+	auto& b = add_view("b", 0, other);
 	add_monitor(a, "b");
 	add_monitor(b, "a");
 	BOOST_TEST(passes_named(capture_frame(), "prepass").size() == 2u);
-	BOOST_TEST(rows(a).size() + rows(b).size() == 1u);
-	expect_row(rows(a).empty() ? b : a, "show each other's pictures");
+	BOOST_TEST(rows(b).empty());
+	BOOST_TEST(rows(a).size() == 1u);
+	expect_row(a, "of world 'a' and camera");
+	expect_row(a, "the first shows the second a frame late");
 }
 
-// The monitor stands in the upper layer; its world has the size of the window and would take the depth of the lower one.
-BOOST_AUTO_TEST_CASE(AMonitorInAnUpperLayer_DoesNotCostTheLowerOneItsDepth)
+BOOST_AUTO_TEST_CASE(WhatAMonitorInAnUpperLayerShows_IsDrawnBeforeTheLowestLayer)
 {
 	add_view("below", 0, {});
 	auto& above = add_view("above", 1, {}, k_view, scn::camera_clear::none);
@@ -268,13 +287,12 @@ BOOST_AUTO_TEST_CASE(AMonitorInAnUpperLayer_DoesNotCostTheLowerOneItsDepth)
 	add_monitor(above, "hud");
 
 	const recorded_frame frame = capture_frame();
-	const auto prepasses = passes_named(frame, "prepass");
-	BOOST_REQUIRE_EQUAL(prepasses.size(), 3u);
-	const auto texture_view = std::ranges::find(frame.passes, std::string{ "opaque_texture" }, &recorded_pass::name);
-	const auto window_view = std::ranges::find(frame.passes, std::string{ "opaque_screen" }, &recorded_pass::name);
-	BOOST_TEST((texture_view < window_view));
-	BOOST_REQUIRE(prepasses[2]->depth.has_value());
-	BOOST_CHECK((prepasses[2]->depth->load == drv::load_op::load));
+	std::vector<std::string> views;
+	for (const recorded_pass& pass : frame.passes) {
+		if (pass.name.starts_with("opaque_")) views.push_back(pass.name);
+	}
+	const std::vector<std::string> expected{ "opaque_texture", "opaque_screen", "opaque_screen" };
+	BOOST_TEST(views == expected, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(APassOfAModule_SeesEachLayerOnce)
@@ -300,21 +318,73 @@ BOOST_AUTO_TEST_CASE(APassOfAModule_SeesEachLayerOnce)
 	BOOST_TEST((pass->groups == std::vector<std::pair<int, std::size_t>>{ { 0, 1 }, { 5, 1 } }));
 }
 
-// The editor draws the window's cameras into textures: the picture is there, and the row the game would give is the editor's.
-BOOST_AUTO_TEST_CASE(ADisplayOfAWindowCamera_IsNamedByTheEditorToo)
+// The Scene View and the agent look into the world too, and are none of its cameras.
+BOOST_AUTO_TEST_CASE(AToolCamera_IsNoCameraOfTheWorldForADisplay)
 {
-	auto& hud = add_view("hud", 5, {});
+	const res::tag scene_view(res::tag::memory, "__tool_rt");
+	auto& hud = add_view("hud", 5, k_screen);
+	add_camera(hud, -1, k_view, scene_view);
+	mark<scn::tool_camera>(hud, -1);
+	auto& empty = add_world("empty");
+	add_camera(empty, 6, k_view, scene_view);
+	mark<scn::tool_camera>(empty, 6);
 	auto& room = add_view("room", 0, {});
 	const entt::entity monitor = add_monitor(room, "hud");
-	const scn::context_set& level = storage.require<scn::context_manager>().get_set("level");
-	BOOST_TEST(edt::displays_of_window_cameras(level, room).empty());
 
+	capture_frame();
+	BOOST_TEST(rows(room).empty());
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
+	BOOST_CHECK(packet_of(0).per_draw[0].texture == textures().id_of(k_screen));
+
+	room.state().get<scn::world_display>(monitor).world = "empty";
+	capture_frame();
+	expect_row(room, "has no camera");
+	BOOST_CHECK(!textures().is_ready(packet_of(0).per_draw[0].texture));
+}
+
+// The editor gives the window's cameras a texture; a display shows and says what it does in the game.
+BOOST_AUTO_TEST_CASE(ACameraTheEditorRedirected_StaysAWindowCameraForADisplay)
+{
+	auto& both = add_view("both", 5, {});
+	add_camera(both, 6, k_view, k_screen);
+	auto& hud = add_view("hud", 7, {});
+	auto& room = add_view("room", 0, {});
+	add_monitor(room, "both", "a");
+	add_monitor(room, "hud", "b");
+
+	const auto check = [&] {
+		capture_frame();
+		const packet_probe::seen& packet = packet_of(0);
+		BOOST_REQUIRE_EQUAL(packet.per_draw.size(), 2u);
+		BOOST_TEST(std::ranges::count(packet.per_draw, textures().id_of(k_screen), &rnd::per_draw_params::texture) == 1);
+		BOOST_TEST(std::ranges::count_if(packet.per_draw, [&](const auto& own) { return !textures().is_ready(own.texture); }) == 1);
+		std::vector<std::string> found = rows(room);
+		std::ranges::sort(found);
+		return found;
+	};
+	const std::vector<std::string> game = check();
+	BOOST_REQUIRE_EQUAL(game.size(), 2u);
+	expect_row(room, "has 2 cameras");
+	expect_row(room, "draws into the window");
+
+	// The room's own camera too: its monitor would show the texture that camera draws into.
 	edt::camera_redirector redirector;
 	redirector.begin_frame();
-	redirector.redirect(hud.state(), "level");
-	const std::vector<entt::entity> named = edt::displays_of_window_cameras(level, room);
-	BOOST_REQUIRE_EQUAL(named.size(), 1u);
-	BOOST_CHECK(named[0] == monitor);
+	for (scn::world_context* world : { &both, &hud, &room }) redirector.redirect(world->state(), "level");
+	BOOST_TEST(check() == game, boost::test_tools::per_element());
+}
+
+// Its rectangle of the atlas may hold the picture of another camera, or none.
+BOOST_AUTO_TEST_CASE(ACameraLeftOutOfTheFrame_IsNotShown)
+{
+	auto& left = add_view("left", 5, k_atlas, { 400, 0, 256, 256 });
+	add_view("right", 6, k_atlas, { 256, 0, 256, 256 });
+	auto& room = add_view("room", 0, {});
+	add_monitor(room, "left");
+	capture_frame(6);
+	expect_row(left, "is not drawn");
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
+	BOOST_CHECK(!textures().is_ready(packet_of(0).per_draw[0].texture));
 }
 
 // Neither kind of target may leave the video memory while a display shows it: nobody would ask for it again.
@@ -328,8 +398,10 @@ BOOST_AUTO_TEST_CASE(ShownTargets_StayOverTheTextureBudget)
 	capture_frame(6);
 	textures().set_texture_budget(1, 1);
 	capture_frame(6);
-	BOOST_CHECK(textures().is_ready(textures().id_of(k_atlas)));
-	BOOST_CHECK(textures().is_ready(textures().id_of(k_screen)));
+	const packet_probe::seen& packet = packet_of(0);
+	BOOST_REQUIRE_EQUAL(packet.per_draw.size(), 2u);
+	BOOST_CHECK(packet.per_draw[0].texture != packet.per_draw[1].texture);
+	for (const rnd::per_draw_params& own : packet.per_draw) BOOST_TEST(textures().is_ready(own.texture));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -31,6 +31,11 @@ std::string scn::detail::camera_text(const world_context& world, entt::entity ca
 	return std::format("camera '{}' of world '{}'", node_path_text(world.state(), camera), world.get_name());
 }
 
+std::string scn::detail::display_text(const world_context& world, entt::entity display)
+{
+	return std::format("display '{}' of world '{}'", node_path_text(world.state(), display), world.get_name());
+}
+
 void scn::detail::publish_view_rows(context_manager& contexts, std::vector<view_row>& rows)
 {
 	contexts.for_each([&](world_context& world) {

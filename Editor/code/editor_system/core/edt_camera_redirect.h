@@ -14,7 +14,7 @@ namespace edt
 
 	// In the editor the 3D view is shown inside an ImGui panel, so a camera must not draw into the
 	// window's backbuffer (it would be painted over by the UI). Every camera that targets the
-	// backbuffer is given its own texture target instead.
+	// backbuffer is given its own texture target instead, and is marked scn::window_camera while it has it.
 	//
 	// The cameras of one scope (a context set) that have the same viewport share one texture: the worlds of a
 	// set are layers of one picture, and the render layers (camera_component::layer) draw them on top of each

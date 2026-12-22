@@ -180,7 +180,6 @@ void edt::problems_component::follow_ui_layout()
 			mix(layout ? layout->generation : 0);
 			const auto* views = world.state().ctx().find<scn::view_problems>();
 			mix(views ? views->generation : 0);
-			for (const entt::entity shown : displays_of_window_cameras(*level, world)) mix(entt::to_integral(shown) + std::uint64_t{ 1 });
 		});
 		mix(worlds);
 	}
