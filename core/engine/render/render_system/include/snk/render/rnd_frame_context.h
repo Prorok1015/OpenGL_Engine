@@ -30,5 +30,8 @@ namespace rnd {
 		// Size in pixels of the window's default framebuffer ({0,0} when unknown). A camera that
 		// draws to the backbuffer and has no viewport of its own covers all of it.
 		glm::ivec2 backbuffer_size{ 0 };
+
+		// Whether a pass of the pipeline sorts by draw_call_t::hierarchy_order: extraction walks the worlds for it only then.
+		bool hierarchy_order = false;
 	};
 }

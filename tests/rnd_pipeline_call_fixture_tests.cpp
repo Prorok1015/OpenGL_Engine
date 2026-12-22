@@ -12,6 +12,7 @@
 #include <memory>
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -597,6 +598,150 @@ BOOST_FIXTURE_TEST_CASE(ARangePastTheStream_AndAFrameWithoutAStream_DrawNothingF
 	extractor->enabled = false;
 	const recorded_frame without = capture_frame();
 	BOOST_TEST(stream_draws(without, "opaque_screen").empty());
+}
+
+namespace
+{
+	// Runs `edit` on every packet after the scene's extractor.
+	struct packet_editor final : rnd::extractor_interface
+	{
+		std::function<void(rnd::frame_context&, rnd::render_packet_t&)> edit;
+
+		void extract(rnd::frame_context& context) override
+		{
+			for (rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) edit(context, packet);
+		}
+	};
+
+	const recorded_pass& pass_named(const recorded_frame& frame, std::string_view name)
+	{
+		const auto pass = std::ranges::find(frame.passes, name, &recorded_pass::name);
+		BOOST_REQUIRE(pass != frame.passes.end());
+		return *pass;
+	}
+}
+
+// #1623: the texture a draw gives in place of sampler 0 is bound in the prepass as in the colour pass: a cutout discards by
+// the same texture in both.
+BOOST_AUTO_TEST_CASE(ADrawsOwnTexture_IsBoundInThePrepassAndInTheColourPass)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("own_texture");
+	fx.add_camera(world, 0, k_vp);
+	fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		fx.make_material("card", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	const res::tag card{ res::tag::memory, "fixture/card_texture" };
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context& context, rnd::render_packet_t& packet) {
+		rnd::texture_id id = context.textures->id_of(card);
+		if (!context.textures->is_ready(id)) {
+			id = context.textures->generate(card, { 2, 2 }, rnd::driver::texture_header::TYPE::RGBA8, std::vector<unsigned char>(16, 255));
+		}
+		rnd::per_draw_params own;
+		own.texture = id;
+		packet.per_draw.push_back(own);
+		packet.opaque_draws.at(0).per_draw.index = 0;
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	const recorded_frame frame = fx.capture_frame();
+	for (const std::string_view name : { "prepass", "opaque_screen" }) {
+		BOOST_TEST_CONTEXT("pass " << name) {
+			const std::vector<std::string>& bound = pass_named(frame, name).bound_textures;
+			BOOST_TEST(std::ranges::count(bound, std::string{ card.view() }) == 1);
+		}
+	}
+}
+
+// #1623: `sort: hierarchy` draws in the order of the nodes, both queues as one; no other pipeline makes extraction walk them.
+BOOST_AUTO_TEST_CASE(SortHierarchy_DrawsInTheOrderOfTheNodes_BothQueuesAsOne)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("nodes");
+	fx.add_camera(world, 0, k_vp);
+	const auto opaque = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto blended = fx.make_material("blended", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc");
+	// Made in another order than the tree's, at depths that sort them in yet another. The index count names the node.
+	const auto node = [&](std::size_t indices, const auto& material, float z) {
+		return fx.add_mesh(world, "n" + std::to_string(indices), k_box_geom, k_box_vertices, indices, material, { 0.f, 0.f, z });
+	};
+	const entt::entity last = node(24, opaque, -2.f);
+	const entt::entity grandchild = node(18, blended, -9.f);
+	const entt::entity outside = node(30, opaque, -1.f);
+	const entt::entity first = node(6, opaque, -8.f);
+	const entt::entity second = node(12, opaque, -4.f);
+	auto& reg = world.state();
+	const entt::entity root = reg.create();
+	reg.emplace<scn::world_root_component>(root);
+	const auto adopt = [&](entt::entity parent, std::vector<entt::entity> children) {
+		for (const entt::entity child : children) reg.emplace<scn::parent_component>(child, scn::parent_component{ parent });
+		reg.emplace<scn::children_component>(parent, scn::children_component{ std::move(children) });
+	};
+	adopt(root, { first, last });
+	adopt(first, { second });
+	adopt(second, { grandchild });
+	BOOST_REQUIRE(reg.valid(outside));
+
+	std::vector<std::uint32_t> places;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		places.clear();
+		for (const rnd::draw_call_t& draw : packet.opaque_draws) places.push_back(draw.hierarchy_order);
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	fx.capture_frame();
+	BOOST_REQUIRE_EQUAL(places.size(), 4u);
+	BOOST_TEST(std::ranges::count(places, 0u) == 4);
+
+	rnd::compiled_pipeline pipeline = default_pipeline_with_mode(fx, "depth_only");
+	const auto screen = std::ranges::find(pipeline.passes, "opaque_screen", &rnd::compiled_pipeline_pass::name);
+	BOOST_REQUIRE(screen != pipeline.passes.end());
+	BOOST_REQUIRE(screen->pass.filter.has_value());
+	screen->pass.filter->queue = rnd::pass_filter_queue::all;
+	screen->pass.filter->sort = rnd::pass_sort_mode::hierarchy;
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+
+	const recorded_frame frame = fx.capture_frame();
+	std::vector<unsigned int> drawn;
+	for (const recorded_draw& draw : pass_named(frame, "opaque_screen").draws) drawn.push_back(draw.index_count);
+	const std::vector<unsigned int> expected{ 6, 12, 18, 24, 30 };
+	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
+// Draws of one place (a line of text over several atlas pages) keep the order they were added in.
+BOOST_AUTO_TEST_CASE(SortHierarchy_KeepsTheOrderOfDrawsOfOnePlace)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("one_place");
+	fx.add_camera(world, 0, k_vp);
+	fx.add_mesh(world, "box", k_box_geom, k_box_vertices, 6,
+		fx.make_material("page", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [](rnd::frame_context&, rnd::render_packet_t& packet) {
+		rnd::draw_call_t draw = packet.opaque_draws.at(0);
+		packet.opaque_draws.clear();
+		// More than the 16 elements up to which std::sort is an insertion sort, which would keep the order by itself.
+		for (std::uint32_t i = 0; i < 36; ++i) {
+			draw.hierarchy_order = i < 18 ? 1u : 0u;
+			draw.ind_begin = i;
+			draw.indices_count = 1;
+			packet.opaque_draws.push_back(draw);
+		}
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	rnd::compiled_pipeline pipeline = default_pipeline_with_mode(fx, "depth_only");
+	const auto screen = std::ranges::find(pipeline.passes, "opaque_screen", &rnd::compiled_pipeline_pass::name);
+	BOOST_REQUIRE(screen != pipeline.passes.end());
+	screen->pass.filter->sort = rnd::pass_sort_mode::hierarchy;
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+
+	const recorded_frame frame = fx.capture_frame();
+	std::vector<unsigned int> drawn;
+	for (const recorded_draw& draw : pass_named(frame, "opaque_screen").draws) drawn.push_back(draw.base_index);
+	std::vector<unsigned int> expected;
+	for (unsigned int i = 18; i < 36; ++i) expected.push_back(i);
+	for (unsigned int i = 0; i < 18; ++i) expected.push_back(i);
+	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the

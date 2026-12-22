@@ -11,6 +11,7 @@
 #include <snk/common/mem_allocator.h>
 #include <memory>
 #include <memory_resource>
+#include <optional>
 #include <vector>
 
 // The passes run on nothing but a render_context: a test implements it and runs them without a render_system,
@@ -71,6 +72,65 @@ BOOST_AUTO_TEST_CASE(APassTalksToTheContextForEverythingItNeeds)
 	BOOST_TEST(drv.calls().render_pass_begins == 1u);
 	BOOST_TEST(drv.calls().render_pass_ends == 1u);
 	BOOST_TEST(drv.calls().draws == 0u);
+}
+
+// #1623: the rect sampler 0 is read at. A draw's texture brings its own rect, the whole one too; a rect alone is taken; a
+// block with neither (a tint, a clip rect) and a draw without a block keep the material's.
+BOOST_AUTO_TEST_CASE(TheObjectBlockHasTheRectOfSampler0_AndTheDrawsOwnValues)
+{
+	ds::frame_allocator_reset();
+	driver::null::driver drv;
+	test_util::drawing_context context(drv);
+	const glm::vec4 of_material{ 0.25f, 0.f, 0.25f, 1.f };
+	const glm::vec4 of_draw{ 0.5f, 0.5f, 0.5f, 0.5f };
+	context.edit_material().runtime.sampler_uv_rects = { of_material };
+
+	std::pmr::vector<render_packet_t> packets(ds::frame_allocator());
+	render_packet_t packet;
+	const auto add = [&](std::optional<per_draw_params> own) {
+		draw_call_t draw;
+		draw.material = material_instance_id{ 0 };
+		if (own) {
+			draw.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
+			packet.per_draw.push_back(*own);
+		}
+		packet.opaque_draws.push_back(draw);
+	};
+	per_draw_params texture_and_rect;
+	texture_and_rect.texture = texture_id{ 7 };
+	texture_and_rect.uv_rect = of_draw;
+	per_draw_params texture_only;
+	texture_only.texture = texture_id{ 7 };
+	per_draw_params rect_only;
+	rect_only.uv_rect = of_draw;
+	per_draw_params neither;
+	neither.tint = { 1.f, 0.5f, 0.25f, 0.5f };
+	neither.slice = { 0.1f, 0.2f, 0.3f, 0.4f };
+	neither.slice_uv = { 0.5f, 0.6f, 0.7f, 0.8f };
+	add(texture_and_rect);
+	add(texture_only);
+	add(rect_only);
+	add(neither);
+	add(std::nullopt);
+	packets.push_back(std::move(packet));
+	context.use_packets(&packets);
+	frame_upload_pass{}.execute(context, drv);
+
+	const std::vector<object_data>& objects = context.uploaded();
+	BOOST_REQUIRE_EQUAL(objects.size(), 5u);
+	BOOST_TEST((objects[0].uv_rect == of_draw));
+	BOOST_TEST((objects[1].uv_rect == whole_uv_rect));
+	BOOST_TEST((objects[2].uv_rect == of_draw));
+	BOOST_TEST((objects[3].uv_rect == of_material));
+	BOOST_TEST((objects[4].uv_rect == of_material));
+	BOOST_TEST((objects[3].tint == neither.tint));
+	BOOST_TEST((objects[3].slice == neither.slice));
+	BOOST_TEST((objects[3].slice_uv == neither.slice_uv));
+	BOOST_TEST((objects[4].tint == glm::vec4{ 1.f }));
+
+	context.edit_material().runtime.sampler_uv_rects.clear();
+	frame_upload_pass{}.execute(context, drv);
+	BOOST_TEST((context.uploaded()[4].uv_rect == whole_uv_rect));
 }
 
 // #1623: the frame's vertex stream reaches the pipeline's passes only; these leave its draws out and draw the others.

@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
@@ -8,6 +9,8 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 // #1556: which of an object's own material parameters a fragment program reads. The rule catches a shader without
 // phong_model_lib.frag; where a reader's name could be built or hidden, it says "reads".
@@ -75,6 +78,18 @@ BOOST_AUTO_TEST_CASE(TheEnginesSceneShader_ReadsEveryParameter)
 	BOOST_TEST(rnd::object_params_read(scene) == all);
 }
 
+// #1623: whether a program takes the texture region of a draw.
+BOOST_AUTO_TEST_CASE(TheUseOfADrawsTexture_IsReadFromTheSource)
+{
+	const std::string declared = "layout(std140) uniform ObjectData { vec4 objUvRect; };\n";
+	BOOST_TEST(rnd::per_draw_use_of(declared + "void main() {}\n") == 0u);
+	BOOST_TEST(rnd::per_draw_use_of(declared + "// objUvRect\nvoid main() {}\n") == 0u);
+	BOOST_TEST(rnd::per_draw_use_of(declared + "void main() { vec2 at = objUvRect.xy; }\n") == rnd::per_draw_use::reads_uv_rect);
+	// The define a variant puts in front is no test of it.
+	BOOST_TEST(rnd::per_draw_use_of("#define USE_TXM_AS_DIFFUSE\nvoid main() {}\n") == 0u);
+	BOOST_TEST(rnd::per_draw_use_of("#ifdef USE_TXM_AS_DIFFUSE\n#endif\nvoid main() {}\n") == rnd::per_draw_use::map_behind_define);
+}
+
 BOOST_AUTO_TEST_CASE(TheTable_KeepsAProgramByItsFragment_UntilItIsForgotten)
 {
 	rnd::shader_object_params table;
@@ -115,8 +130,17 @@ BOOST_AUTO_TEST_CASE(AProgramsSource_TellsTheTableWhatItReads)
 	BOOST_REQUIRE(resources.store(scene, test_util::to_bytes(
 		R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag" })")));
 
+	const auto problem_of = [&](const res::tag& tag, std::vector<std::string> defines) {
+		rnd::material_desc material;
+		material.defines = std::move(defines);
+		return rnd::per_draw_texture_problem(material, *resources.require_sync<rnd::shader_desc>(tag).get_sync(), render.shader_object_reads());
+	};
+	BOOST_TEST(!problem_of(plain, {}).has_value());
 	render.check_shader_program(plain);
 	render.check_shader_program(scene);
+	BOOST_TEST(problem_of(plain, { "USE_TXM_AS_DIFFUSE" }).value().find("per_draw_lib.glsl") != std::string::npos);
+	BOOST_TEST(problem_of(scene, {}).value().find("USE_TXM_AS_DIFFUSE") != std::string::npos);
+	BOOST_TEST(problem_of(scene, { "USE_TXM_AS_DIFFUSE" }).value().empty());
 
 	const auto plain_desc = resources.require_sync<rnd::shader_desc>(plain).get_sync();
 	const auto scene_desc = resources.require_sync<rnd::shader_desc>(scene).get_sync();

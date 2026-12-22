@@ -1,14 +1,18 @@
 #include <snk/render/shader/rnd_shader_object_params.h>
+#include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
 
+#include <algorithm>
 #include <array>
+#include <format>
 #include <string>
 
 namespace
 {
 	constexpr std::array<std::string_view, 4> k_readers{ "matDiffuse", "matEmissive", "matShininess", "matAlphaCutoff" };
 	constexpr std::uint8_t k_all_read = 0x0f;
+	constexpr std::string_view k_diffuse_map_define = "USE_TXM_AS_DIFFUSE";
 
 	bool starts_identifier(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 	bool in_identifier(char c) { return starts_identifier(c) || (c >= '0' && c <= '9'); }
@@ -53,16 +57,21 @@ namespace
 		}
 	}
 
-	// objParams or paramMask used, not declared: a declaration has its type right before the name.
-	bool uses_block(std::string_view code)
+	// One of `names`, members of ObjectData, used, not declared: a declaration has its type right before the name.
+	bool uses_member(std::string_view code, std::initializer_list<std::string_view> names)
 	{
 		bool used = false;
 		for_each_identifier(code, [&](std::string_view word, std::string_view previous, std::size_t) {
-			if (word != "objParams" && word != "paramMask") return;
+			if (std::ranges::find(names, word) == names.end()) return;
 			const bool declared = previous == "uint" || previous == "int" || previous == "vec4" || previous == "uvec4" || previous == "ivec4";
 			used = used || !declared;
 		});
 		return used;
+	}
+
+	bool uses_block(std::string_view code)
+	{
+		return uses_member(code, { "objParams", "paramMask" });
 	}
 
 	// A #define with parameters or ## may build a reader's name: it counts as reading all four.
@@ -114,12 +123,26 @@ bool rnd::uses_object_params(std::string_view source)
 	return uses_block(plain_code(source));
 }
 
-void rnd::shader_object_params::remember(const res::tag& fragment, std::uint8_t mask)
+std::uint8_t rnd::per_draw_use_of(std::string_view source)
+{
+	const std::string code = plain_code(source);
+	std::uint8_t use = uses_member(code, { "objUvRect" }) ? per_draw_use::reads_uv_rect : std::uint8_t{ 0 };
+	for_each_identifier(code, [&](std::string_view word, std::string_view previous, std::size_t) {
+		// The #define of a variant that has it, which the engine puts in front, tests nothing.
+		if (word == k_diffuse_map_define && previous != "define") {
+			use |= per_draw_use::map_behind_define;
+		}
+	});
+	return use;
+}
+
+void rnd::shader_object_params::remember(const res::tag& fragment, std::uint8_t mask, std::uint8_t per_draw)
 {
 	std::lock_guard guard(m_lock);
-	const auto [at, added] = m_by_fragment.try_emplace(fragment, mask);
-	if (added || at->second != mask) {
-		at->second = mask;
+	const reads now{ mask, per_draw };
+	const auto [at, added] = m_by_fragment.try_emplace(fragment, now);
+	if (added || at->second != now) {
+		at->second = now;
 		++m_generation;
 	}
 }
@@ -134,21 +157,56 @@ void rnd::shader_object_params::forget(const res::tag& fragment)
 
 std::optional<std::uint8_t> rnd::shader_object_params::of(const shader_desc& shader) const
 {
+	const std::optional<reads> found = reads_of(shader);
+	return found ? std::optional{ found->params } : std::nullopt;
+}
+
+std::optional<std::uint8_t> rnd::shader_object_params::per_draw_of(const shader_desc& shader) const
+{
+	const std::optional<reads> found = reads_of(shader);
+	return found ? std::optional{ found->per_draw } : std::nullopt;
+}
+
+std::optional<rnd::shader_object_params::reads> rnd::shader_object_params::reads_of(const shader_desc& shader) const
+{
 	std::lock_guard guard(m_lock);
-	std::optional<std::uint8_t> reads;
+	std::optional<reads> all;
 	const auto add = [&](const res::tag& fragment) {
 		if (const auto found = m_by_fragment.find(fragment); found != m_by_fragment.end()) {
-			reads = static_cast<std::uint8_t>(reads.value_or(0) | found->second);
+			reads& sum = all ? *all : all.emplace();
+			sum.params |= found->second.params;
+			sum.per_draw |= found->second.per_draw;
 		}
 	};
 	add(shader.fragment);
 	for (const auto& [backend, stages] : shader.backends) {
 		add(stages.fragment);
 	}
-	return reads;
+	return all;
 }
 
 std::uint64_t rnd::shader_object_params::generation() const noexcept
 {
 	return m_generation.load();
+}
+
+std::optional<std::string> rnd::per_draw_texture_problem(const material_desc& material, const shader_desc& shader,
+	const shader_object_params& programs)
+{
+	const std::optional<std::uint8_t> use = programs.per_draw_of(shader);
+	if (!use) {
+		return std::nullopt;
+	}
+	if ((*use & per_draw_use::reads_uv_rect) == 0) {
+		return std::format("the shader '{}' does not read the texture region of a draw: include \"per_draw_lib.glsl\" and read the texture of "
+			"slot 0 at samplerUv(0, uv)", shader.get_tag().view());
+	}
+	const std::vector<std::string> defines = shader.config(material.defines).cdata.defines;
+	const bool has_map = std::ranges::any_of(defines, [](std::string_view define) {
+		return define.substr(0, define.find_first_of(" \t")) == k_diffuse_map_define;
+	});
+	if ((*use & per_draw_use::map_behind_define) != 0 && !has_map) {
+		return std::format("the material does not define {}, so its shader reads no texture in slot 0", k_diffuse_map_define);
+	}
+	return std::string{};
 }

@@ -185,13 +185,14 @@ namespace {
 
 struct rnd::render_system::pipeline_parts
 {
-	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances)
+	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances,
+		material_groups& groups)
 	{
 		// The z-prepass's program, for a material whose shader declares no "depth_only" of its own (#1620).
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
 			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
 			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
-		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances, stream)));
+		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances, groups, stream)));
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
 	}
@@ -222,6 +223,13 @@ struct rnd::render_system::pipeline_parts
 		return modes;
 	}
 
+	static bool sorts_by_hierarchy(const compiled_pipeline& pipeline)
+	{
+		return std::ranges::any_of(pipeline.passes, [](const compiled_pipeline_pass& pass) {
+			return pass.enabled && pass.pass.filter && pass.pass.filter->sort == pass_sort_mode::hierarchy;
+		});
+	}
+
 	// Declared before the registrations and the runtime, which refer to them.
 	shader_pass_fallbacks fallbacks;
 	frame_stream_buffer stream;
@@ -230,6 +238,7 @@ struct rnd::render_system::pipeline_parts
 	frame_upload_pass upload;
 	// Null while no pipeline is set (a test's bare render system) and after one that failed: then no pipeline pass runs.
 	std::unique_ptr<pipeline_runtime> runtime;
+	bool hierarchy_order = false;
 };
 
 rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface> driver, desc::desc_system& d, res::resource_system& res_sys)
@@ -241,7 +250,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_draw_data(std::make_unique<rnd::per_draw_data>(*drv))
 	, m_materials(std::make_unique<rnd::material_groups>(*drv, *m_textures))
 	, m_instances(std::make_unique<rnd::material_instance_cache>(m_shaders->variants(), *m_textures, &res_sys))
-	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances))
+	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_materials))
 {
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
@@ -422,6 +431,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	m_textures->evict_to_budget();
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
+	context.hierarchy_order = m_pipeline->hierarchy_order;
 
 	// A frame that was extracted and not dropped left its stream here.
 	if (context.data.has_value<frame_stream>()) {
@@ -534,6 +544,7 @@ rnd::pipeline_pass_registry& rnd::render_system::pass_registry()
 std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipeline& pipeline)
 {
 	m_pipeline->runtime.reset();
+	m_pipeline->hierarchy_order = false;
 	std::vector<std::string> problems;
 	problems.reserve(pipeline.problems.size());
 	for (const pipeline_problem& problem : pipeline.problems) {
@@ -547,6 +558,7 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 		problems = runtime->problems();
 		if (problems.empty()) {
 			m_pipeline->runtime = std::move(runtime);
+			m_pipeline->hierarchy_order = pipeline_parts::sorts_by_hierarchy(pipeline);
 			return problems;
 		}
 	}

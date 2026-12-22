@@ -175,7 +175,8 @@ namespace rnd {
 		// {left, bottom, width, height}: pixels of the target, the origin at its bottom left, as
 		// driver_interface::set_scissor takes it.
 		glm::ivec4 clip_rect{ 0 };
-		// In place of the uv_rect of the material's sampler 0.
+		// The part of the texture of sampler 0 to read. With `texture` set it holds as it is; without, a whole_uv_rect leaves
+		// the material's own rect, so a block of only a tint or a clip rect does not lose the material's place in an atlas.
 		glm::vec4 uv_rect = whole_uv_rect;
 		glm::vec4 tint{ 1.0f };
 		// The borders of a nine-slice, {left, top, right, bottom}: as fractions of the element and of the uv_rect.
