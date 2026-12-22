@@ -36,6 +36,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
 	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard))
+	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
+	BOOST_DESCRIBE_STRUCT(ui_image, (), (texture, uv_rect, color, border, uv_border, premultiplied, size))
 	BOOST_DESCRIBE_STRUCT(text_component, (), (text, font, size, color, align_h, align_v, box, wrap, overflow,
 		max_lines, line_spacing, render_mode, pixel_snap))
 }
@@ -83,12 +85,15 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_anchor>(catalog, "scn.ui_anchor");
 	add_engine_component<ui_capture>(catalog, "scn.ui_capture");
 	add_engine_component<text_component>(catalog, "scn.text");
+	add_engine_component<ui_clip>(catalog, "scn.ui_clip");
+	add_engine_component<ui_image>(catalog, "scn.ui_image");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
 	add_engine_derived<screen_anchor_result>(catalog, "scn.screen_anchor_result");
 	add_engine_derived<bone_matrices_component>(catalog, "scn.bone_matrices");
 	add_engine_derived<ui_rect>(catalog, "scn.ui_rect");
+	add_engine_derived<ui_clip_rect>(catalog, "scn.ui_clip_rect");
 
 	detail::register_render_components(catalog);
 	detail::register_animation_components(catalog);
