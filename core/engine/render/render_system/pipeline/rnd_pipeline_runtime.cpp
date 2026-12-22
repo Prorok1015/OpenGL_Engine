@@ -15,7 +15,7 @@ namespace
 
 	// The target the camera names itself for a pipeline target bound to one of its fields; null when it names none, and the
 	// pipeline's comes from the pool. Points into `camera`.
-	const res::tag* camera_target(const std::optional<rnd::pipeline_camera_target_slot>& slot, const rnd::camera_render_data_t& camera)
+	const res::tag* own_target_of(const std::optional<rnd::pipeline_camera_target_slot>& slot, const rnd::camera_render_data_t& camera)
 	{
 		if (!slot) {
 			return nullptr;
@@ -170,7 +170,7 @@ namespace rnd
 			if (op == pass_load_op::load && !state.written) {
 				return {};
 			}
-			if (const res::tag* own = camera_target(target.camera, m_packet.camera)) {
+			if (const res::tag* own = own_target_of(target.camera, m_packet.camera)) {
 				return op == pass_load_op::load ? m_context.find_texture(*own)
 					: m_context.ensure_render_target(*own, m_target_size, target.format, target.usage, target.sampling);
 			}
