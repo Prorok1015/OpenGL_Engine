@@ -271,14 +271,15 @@ struct rnd::render_system::pipeline_parts
 				continue;
 			}
 			const std::string name = shader->shader_pass.value_or(std::string{});
-			if (fallbacks.contains(name)) {
+			// The runs of a repeated pass are one place of the file.
+			const auto earlier = pipeline.passes.begin() + static_cast<std::ptrdiff_t>(i);
+			if (fallbacks.contains(name) || std::ranges::find(pipeline.passes.begin(), earlier, pass.pointer, &compiled_pipeline_pass::pointer) != earlier) {
 				continue;
 			}
 			pipeline_problem& warning = out.emplace_back();
 			warning.scope = tag;
 			warning.code = std::string(k_mode_without_program_code);
-			// One compiled pass per link, in file order.
-			warning.json_pointer = std::format("/passes/{}/shader/shader_pass", i);
+			warning.json_pointer = pass.pointer + "/shader/shader_pass";
 			warning.message = std::format("the engine has no program for the mode '{}' of pass '{}': it draws only the materials whose "
 				"shader declares the mode", name, pass.name);
 		}

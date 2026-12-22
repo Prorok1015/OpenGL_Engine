@@ -940,13 +940,20 @@ namespace {
 		return "not a range of the binary file: " + error;
 	}
 
-	// `/passes/<n>` holding a pass_desc node of a pipeline_desc file: a link of a pipeline. Another type's `passes` (a shader's) is no link.
+	// `/passes/<n>` or, in a repeat group, `/passes/<n>/passes/<m>` holding a pass_desc node of a pipeline_desc file: a link of a pipeline. Another type's `passes` (a shader's) is no link.
 	bool is_pipeline_link(std::string_view root_type, std::string_view type, std::string_view pointer)
 	{
 		constexpr std::string_view prefix = "/passes/";
 		if (root_type != rnd::pipeline_desc::__type || type != rnd::pass_desc::__type) return false;
-		if (!pointer.starts_with(prefix) || pointer.size() == prefix.size()) return false;
-		return std::ranges::all_of(pointer.substr(prefix.size()), [](char c) { return c >= '0' && c <= '9'; });
+		const auto take_index = [&pointer, prefix]() {
+			if (!pointer.starts_with(prefix)) return false;
+			pointer.remove_prefix(prefix.size());
+			const std::size_t digits = std::min(pointer.find_first_not_of("0123456789"), pointer.size());
+			pointer.remove_prefix(digits);
+			return digits != 0;
+		};
+		if (!take_index()) return false;
+		return pointer.empty() || (take_index() && pointer.empty());
 	}
 
 	// The keys a link has of its own; the rest of it is a pass_desc (rnd_pipeline_desc.cpp: is_link_key).
@@ -1202,29 +1209,37 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 		}
 		const json::value* passes = file.if_contains("passes");
 		if (!passes || !passes->is_array()) return;
-		std::size_t index = 0;
 		std::unordered_set<std::string> names;
-		for (const json::value& link : passes->as_array()) {
-			const std::string at = std::format("/passes/{}", index++);
-			if (!link.is_object()) {
-				schema_error(at, "a pass link must be an object {\"__type\": \"pass_desc\", \"name\": ..., \"__parent\": ...}");
-				continue;
+		const auto check_links = [&](const auto& self, const json::array& links, const std::string& prefix) -> void {
+			std::size_t index = 0;
+			for (const json::value& link : links) {
+				const std::string at = std::format("{}/{}", prefix, index++);
+				if (!link.is_object()) {
+					schema_error(at, "a pass link must be an object {\"__type\": \"pass_desc\", \"name\": ..., \"__parent\": ...}");
+					continue;
+				}
+				const json::object& node = link.as_object();
+				if (node.contains("repeat")) {
+					// The group's own form is check_pipeline_json's (above); its passes are links like any other.
+					if (const json::value* inner = node.if_contains("passes"); inner && inner->is_array()) self(self, inner->get_array(), at + "/passes");
+					continue;
+				}
+				const json::value* type = node.if_contains("__type");
+				if (!type || !type->is_string() || view_of(type->as_string()) != rnd::pass_desc::__type) {
+					schema_error(at + "/__type", "a pass link is a `pass_desc` node: `__type` must be \"pass_desc\"");
+				}
+				const json::value* name = node.if_contains("name");
+				if (!name || !name->is_string() || name->as_string().empty()) {
+					schema_error(at + "/name", "a pass link needs a `name`: a non-empty string");
+				} else if (!names.emplace(view_of(name->as_string())).second) {
+					schema_error(at + "/name", std::format("'{}' is the name of another pass link", view_of(name->as_string())));
+				}
+				if (const json::value* enabled = node.if_contains("enabled"); enabled && !enabled->is_bool()) {
+					schema_error(at + "/enabled", "`enabled` must be true or false");
+				}
 			}
-			const json::object& node = link.as_object();
-			const json::value* type = node.if_contains("__type");
-			if (!type || !type->is_string() || view_of(type->as_string()) != rnd::pass_desc::__type) {
-				schema_error(at + "/__type", "a pass link is a `pass_desc` node: `__type` must be \"pass_desc\"");
-			}
-			const json::value* name = node.if_contains("name");
-			if (!name || !name->is_string() || name->as_string().empty()) {
-				schema_error(at + "/name", "a pass link needs a `name`: a non-empty string");
-			} else if (!names.emplace(view_of(name->as_string())).second) {
-				schema_error(at + "/name", std::format("'{}' is the name of another pass link", view_of(name->as_string())));
-			}
-			if (const json::value* enabled = node.if_contains("enabled"); enabled && !enabled->is_bool()) {
-				schema_error(at + "/enabled", "`enabled` must be true or false");
-			}
-		}
+		};
+		check_links(check_links, passes->get_array(), "/passes");
 	};
 
 	const auto walk = [&](const auto& self, const json::value& value, const std::string& pointer) -> void {

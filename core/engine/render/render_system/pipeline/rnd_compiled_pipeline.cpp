@@ -74,6 +74,26 @@ namespace
 		return it == written.end() ? 0u : it->second;
 	}
 
+	// Why the two targets of a repeat group cannot change names; empty when they can.
+	std::string swap_problem(const rnd::pipeline_desc& pipeline, const std::vector<std::string>& swap)
+	{
+		if (swap.size() != 2 || swap[0] == swap[1]) {
+			return "'swap' names two targets";
+		}
+		const auto first = pipeline.targets.find(swap[0]);
+		const auto second = pipeline.targets.find(swap[1]);
+		if (first == pipeline.targets.end() || second == pipeline.targets.end()) {
+			return "'swap' names targets of the pipeline";
+		}
+		if (first->second.camera || second->second.camera) {
+			return "a target bound to the camera cannot be swapped";
+		}
+		if (first->second.format != second->second.format || first->second.size != second->second.size) {
+			return "swapped targets have one format and size";
+		}
+		return {};
+	}
+
 	// The driver's limits and value ranges a pass must keep whether or not it is enabled: a desc is untrusted data.
 	void check_pass_limits(const rnd::pass_desc& pass, const std::string& pass_ptr, const std::string& name, const res::tag& scope,
 		std::vector<rnd::pipeline_problem>& problems)
@@ -158,8 +178,8 @@ namespace
 		std::map<std::string, std::uint32_t, std::less<>> written_combos;
 
 		for (std::size_t i = 0; i < passes.size(); ++i) {
-			const std::string pass_ptr = std::format("/passes/{}", i);
 			const rnd::compiled_pipeline_pass& cpass = passes[i];
+			const std::string& pass_ptr = cpass.pointer;
 			const std::string& name = cpass.name;
 
 			if (name.empty()) {
@@ -386,14 +406,21 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 	compiled_pipeline out;
 	out.source = pipeline.get_tag();
 	out.targets = pipeline.targets;
-	out.passes.reserve(pipeline.passes.size());
-	std::vector<bool> resolved(pipeline.passes.size(), true);
+	std::vector<bool> resolved;
 
 	const res::tag& scope = out.source;
-	for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
-		const pipeline_pass_link& link = pipeline.passes[i];
+	// The target each name means now: a repeat group exchanges two of them, for the rest of the pipeline.
+	std::map<std::string, std::string, std::less<>> renamed;
+	const auto rename = [&renamed](std::string& name) {
+		if (const auto found = renamed.find(name); found != renamed.end()) {
+			name = found->second;
+		}
+	};
+	const auto add_pass = [&](const pipeline_pass_link& link, std::string pointer, std::string name) {
 		compiled_pipeline_pass& pass = out.passes.emplace_back();
-		pass.name = link.name;
+		resolved.push_back(true);
+		pass.name = std::move(name);
+		pass.pointer = std::move(pointer);
 		pass.enabled = link.enabled;
 		pass.when = link.when;
 		// Without a lookup every condition holds: a load checks the pipeline with all its passes.
@@ -409,34 +436,34 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		}
 
 		if (link.has_parent_key) {
-			const std::string parent_ptr = std::format("/passes/{}/__parent", i);
+			const std::string parent_ptr = pass.pointer + "/__parent";
 			const auto refuse = [&](std::string_view code, std::string message) {
 				out.problems.push_back(make_problem(scope, code, parent_ptr, std::move(message)));
-				resolved[i] = false;
+				resolved.back() = false;
 			};
 			if (!link.parent.is_valid()) {
 				refuse("pipeline/missing_parent", "pass '__parent' is empty");
-				continue;
+				return;
 			}
 			if (link.parent.protocol().empty()) {
 				refuse("pipeline/invalid_reference", res::no_protocol_reason(link.parent));
-				continue;
+				return;
 			}
 			if (std::string why = res::reference_problem(link.parent, scope.protocol()); !why.empty()) {
 				refuse("pipeline/invalid_reference", std::move(why));
-				continue;
+				return;
 			}
 			if (scope.is_valid() && link.parent == scope) {
 				const res::tag chain[] = { scope, scope };
 				refuse("pipeline/cycle", std::format("'__parent' cycle: {}", format_parent_chain(chain)));
-				continue;
+				return;
 			}
 			std::string failure;
 			const pass_desc* parent = find_pass ? find_pass(link.parent, failure) : nullptr;
 			if (!parent) {
 				refuse("pipeline/missing_parent",
 					failure.empty() ? std::format("failed to load '__parent' '{}'", link.parent.view()) : std::move(failure));
-				continue;
+				return;
 			}
 			parent->copy_to(pass.pass);
 		}
@@ -444,9 +471,56 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		if (!link.overrides.empty()) {
 			pass.pass.deserialize(desc_system, link.overrides);
 		}
+
+		if (renamed.empty()) {
+			return;
+		}
+		if (pass.pass.inputs) {
+			for (pass_input_desc& input : *pass.pass.inputs) rename(input.name);
+		}
+		if (pass.pass.targets && pass.pass.targets->color) {
+			for (pass_color_target_desc& color : *pass.pass.targets->color) rename(color.name);
+		}
+		if (pass.pass.targets && pass.pass.targets->depth && pass.pass.targets->depth->name) {
+			rename(*pass.pass.targets->depth->name);
+		}
+	};
+
+	for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
+		const pipeline_pass_link& link = pipeline.passes[i];
+		const std::string pointer = std::format("/passes/{}", i);
+		if (!link.repeat) {
+			add_pass(link, pointer, link.name);
+			continue;
+		}
+		const pass_repeat_desc& repeat = *link.repeat;
+		if (repeat.count < 1 || repeat.count > k_max_repeat_count) {
+			out.problems.push_back(make_problem(scope, "pipeline/invalid_repeat", pointer + "/repeat/count",
+				std::format("'count' is a number from 1 to {}", k_max_repeat_count)));
+			continue;
+		}
+		if (const std::string why = swap_problem(pipeline, repeat.swap); !why.empty()) {
+			out.problems.push_back(make_problem(scope, "pipeline/invalid_repeat", pointer + "/repeat/swap", why));
+			continue;
+		}
+		for (std::uint32_t run = 0; run < repeat.count; ++run) {
+			for (std::size_t j = 0; j < link.group.size(); ++j) {
+				// A group inside a group is refused when the file is read.
+				if (link.group[j].repeat) continue;
+				add_pass(link.group[j], std::format("{}/passes/{}", pointer, j), std::format("{}#{}", link.group[j].name, run));
+			}
+			auto first = renamed.try_emplace(repeat.swap[0], repeat.swap[0]).first;
+			auto second = renamed.try_emplace(repeat.swap[1], repeat.swap[1]).first;
+			std::swap(first->second, second->second);
+		}
 	}
 
 	validate(pipeline, out.passes, resolved, known_primitives, out.problems);
+	// The runs of a repeated pass say the same thing of one place in the file.
+	std::set<std::pair<std::string, std::string>> told;
+	std::erase_if(out.problems, [&told](const pipeline_problem& problem) {
+		return !told.emplace(problem.code, problem.json_pointer).second;
+	});
 	return out;
 }
 

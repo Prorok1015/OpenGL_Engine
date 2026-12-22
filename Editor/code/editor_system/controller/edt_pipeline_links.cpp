@@ -9,15 +9,21 @@ namespace
 	{
 		for (std::size_t i = 0; i < links.size(); ++i) {
 			if (i == except || !links[i].is_object()) continue;
-			const json::value* other = links[i].as_object().if_contains("name");
+			const json::object& entry = links[i].as_object();
+			const json::value* other = entry.if_contains("name");
 			if (other && other->is_string() && other->as_string() == name) return true;
+			// The names of a repeat group's passes are taken too.
+			const json::value* group = entry.contains("repeat") ? entry.if_contains("passes") : nullptr;
+			if (group && group->is_array() && name_taken(group->get_array(), group->get_array().size(), name)) return true;
 		}
 		return false;
 	}
 
+	// Null for a repeat group too: the window shows one and changes nothing of it.
 	json::object* link_at(json::array& links, std::size_t index)
 	{
-		return index < links.size() && links[index].is_object() ? &links[index].as_object() : nullptr;
+		const bool link = index < links.size() && links[index].is_object() && !links[index].as_object().contains("repeat");
+		return link ? &links[index].as_object() : nullptr;
 	}
 }
 

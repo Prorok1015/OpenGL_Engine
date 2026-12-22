@@ -329,6 +329,60 @@ BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
 	BOOST_TEST(std::ranges::count(found, std::string{ "pipeline/invalid_param" }, &rnd::pipeline_problem::code) == 2);
 }
 
+BOOST_AUTO_TEST_CASE(ARepeatGroupRunsItsPasses_AndExchangesTheTwoTargetsForTheRest)
+{
+	const auto pass = [](std::string_view name, std::string_view in, std::string_view out) {
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"fullscreen",
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"inputs":[{{"name":"{}"}}],"targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, in, out);
+	};
+	const std::string text = std::format(R"({{"__type":"pipeline_desc","__version":1,
+		"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA8","size":"view"}}}},
+		"passes":[{},{{"repeat":{{"count":3,"swap":["ping","pong"]}},"passes":[{}]}},{}]}})",
+		R"({"__type":"pass_desc","__version":1,"name":"start","primitive":"clear","targets":{"color":[{"name":"ping","load":"clear"}]}})",
+		pass("blur", "ping", "pong"), pass("last", "ping", "pong"));
+	put(text);
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	rnd::pipeline_runtime* built = library.find(tag);
+	BOOST_REQUIRE(built);
+	const auto& passes = built->pipeline().passes;
+	BOOST_REQUIRE_EQUAL(passes.size(), 5u);
+	const auto reads = [&](std::size_t i) { return passes[i].pass.inputs->front().name; };
+	const auto writes = [&](std::size_t i) { return passes[i].pass.targets->color->front().name; };
+	BOOST_TEST(passes[1].name == "blur#0");
+	BOOST_TEST(passes[3].name == "blur#2");
+	BOOST_TEST(passes[2].pointer == "/passes/1/passes/0");
+	BOOST_TEST(reads(1) == "ping");
+	BOOST_TEST(writes(1) == "pong");
+	BOOST_TEST(reads(2) == "pong");
+	BOOST_TEST(writes(2) == "ping");
+	BOOST_TEST(reads(3) == "ping");
+	// Three runs: the last wrote what is called "ping" from here on.
+	BOOST_TEST(reads(4) == writes(3));
+}
+
+BOOST_AUTO_TEST_CASE(ARepeatGroupIsRefused_ByItsCountItsTargetsAndAnotherGroupInIt)
+{
+	const auto refused = [&](std::string_view group, std::string_view code) {
+		put(std::format(R"({{"__type":"pipeline_desc","__version":1,
+			"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA16F","size":"view"}}}},
+			"passes":[{}]}})", group));
+		rnd::pipeline_library library = make_library();
+		(void)library.find(tag);
+		test_util::pump(tasks);
+		library.update();
+		const auto& problems = library.problems(tag);
+		return std::ranges::any_of(problems, [code](const rnd::pipeline_problem& p) { return p.code == code; });
+	};
+	BOOST_TEST(refused(R"({"repeat":{"count":65,"swap":["ping","pong"]},"passes":[]})", "pipeline/invalid_repeat"));
+	BOOST_TEST(refused(R"({"repeat":{"count":2,"swap":["ping","pong"]},"passes":[]})", "pipeline/invalid_repeat"));
+	BOOST_TEST(refused(R"({"repeat":{"count":2,"swap":["ping","pong"]},"passes":[{"repeat":{"count":2,"swap":["ping","pong"]},"passes":[]}]})",
+		"pipeline/nested_repeat"));
+}
+
 BOOST_AUTO_TEST_CASE(AClearPassThatKeepsATargetIsAProblem)
 {
 	put(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},

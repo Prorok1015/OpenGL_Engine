@@ -193,6 +193,18 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_when_desc, (), (view, settings))
 
+	inline constexpr std::uint32_t k_max_repeat_count = 64;
+
+	// A group of links run `count` times; after each run the two targets change names, and keep the change, so that the
+	// first name of `swap` is always the last result (EPIC-85 section 3.2).
+	struct pass_repeat_desc
+	{
+		std::uint32_t count = 0;
+		std::vector<std::string> swap;
+
+		bool operator==(const pass_repeat_desc&) const = default;
+	};
+
 	// One element of pipeline_desc::passes as the file says it: a pass_desc node with a unique `name`, an optional
 	// `__parent` tag, `enabled`, `when` and the raw pass fields in `overrides` (merged onto the parent by compile_pipeline).
 	struct pipeline_pass_link
@@ -205,6 +217,9 @@ namespace rnd
 		bool enabled = true;
 		std::optional<pass_when_desc> when;
 		json::object overrides;
+		// Set for a group entry ({"repeat": ..., "passes": [...]}), which has no other field of a link.
+		std::optional<pass_repeat_desc> repeat;
+		std::vector<pipeline_pass_link> group;
 
 		bool operator==(const pipeline_pass_link& other) const
 		{
@@ -213,7 +228,9 @@ namespace rnd
 				&& has_parent_key == other.has_parent_key
 				&& enabled == other.enabled
 				&& when == other.when
-				&& overrides == other.overrides;
+				&& overrides == other.overrides
+				&& repeat == other.repeat
+				&& group == other.group;
 		}
 	};
 

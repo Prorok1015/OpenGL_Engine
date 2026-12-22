@@ -43,6 +43,7 @@ namespace edt
 	private:
 		void refresh_check(std::chrono::steady_clock::time_point now);
 		void forget_name_edit();
+		void draw_group(const boost::json::object& group, std::size_t index) const;
 		bool draw_link(boost::json::array& links, std::size_t index);
 		bool draw_pass_picker(boost::json::array& links);
 		std::vector<problem> rows() const;

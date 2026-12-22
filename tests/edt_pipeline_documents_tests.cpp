@@ -524,6 +524,23 @@ BOOST_AUTO_TEST_CASE(LinksMove_AreRemoved_AndStopAtTheEnds)
 	BOOST_TEST(!links_edit::remove(links, 3));
 }
 
+BOOST_AUTO_TEST_CASE(ARepeatGroup_IsLeftAsItIs_ByTheEditsOfTheLinksAroundIt)
+{
+	json::array links = links_of(k_two_links);
+	const json::value group = json::parse(R"({"repeat":{"count":2,"swap":["x","y"]},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"c","__parent":"res://passes/depth_prepass.pass.desc"}]})");
+	links.insert(links.begin() + 1, group);
+
+	BOOST_TEST(!links_edit::rename(links, 1, "z"));
+	BOOST_TEST(!links_edit::set_enabled(links, 1, false));
+	BOOST_TEST(!links_edit::set_target_is_texture(links, 1, true));
+	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
+	BOOST_TEST(links_edit::unique_name(links, "c") == "c_2");
+	BOOST_TEST(links_edit::move(links, 0, 1));
+	BOOST_TEST(links_edit::remove(links, 2));
+	BOOST_TEST(links[0] == group);
+}
+
 BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_AndTakenOutCleanly)
 {
 	json::array links = links_of(k_two_links);
@@ -547,6 +564,33 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, ""));
+}
+
+BOOST_AUTO_TEST_CASE(ARepeatGroup_StaysAsItIs_ThroughAnEditAnUndoAndASave)
+{
+	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
+	const std::string link = R"({"__type":"pass_desc","__version":1,"name":"%","__parent":"res://depth.pass.desc"})";
+	const auto named = [&link](std::string_view name) { std::string out = link; out.replace(out.find('%'), 1, name); return out; };
+	const std::string group = R"({"repeat":{"count":2,"swap":["ping","pong"]},"passes":[)" + named("inner") + "]}";
+	const res::tag tag = put("main.pipeline.desc", R"({"__type":"pipeline_desc","__version":1,
+		"targets":{"depth":{"format":"D32","size":"view"},"ping":{"format":"RGBA8","size":"view"},"pong":{"format":"RGBA8","size":"view"}},
+		"passes":[)" + named("first") + "," + group + "," + named("last") + "]}");
+	const json::value original = json::parse(group);
+
+	edt::data_document document(services, layout());
+	const edt::open_result opened = document.open(tag);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_REQUIRE(document.edit([](json::value& shown) { return links_edit::remove(shown.as_object()["passes"].as_array(), 0); }));
+	document.commit_pending();
+	BOOST_REQUIRE(document.undo());
+	BOOST_REQUIRE(document.edit([](json::value& shown) { return links_edit::rename(shown.as_object()["passes"].as_array(), 2, "final"); }));
+	const edt::save_result saved = document.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+
+	const json::value written = json::parse(read(res_root / "main.pipeline.desc"));
+	const json::array& passes = written.at("passes").as_array();
+	BOOST_REQUIRE_EQUAL(passes.size(), 3u);
+	BOOST_TEST(passes[1] == original);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

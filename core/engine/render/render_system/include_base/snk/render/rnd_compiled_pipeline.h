@@ -24,7 +24,10 @@ namespace rnd
 {
 	struct compiled_pipeline_pass
 	{
+		// `<name>#<i>` for the i-th run of a pass of a repeat group.
 		std::string name;
+		// Where the link is in the file: "/passes/2", "/passes/2/passes/0".
+		std::string pointer;
 		bool enabled = true;
 		std::optional<pass_when_desc> when;
 		pass_desc pass;

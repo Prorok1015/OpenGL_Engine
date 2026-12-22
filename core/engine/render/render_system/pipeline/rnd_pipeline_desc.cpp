@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -76,16 +77,12 @@ namespace
 				: std::format("the value of '{}' does not fit: expected {}", failure.pointer, expected)));
 		}
 	}
-}
 
-json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& passes)
-{
-	json::array out;
-	out.reserve(passes.size());
-	for (const pipeline_pass_link& link : passes) {
+	json::object link_to_json(const rnd::pipeline_pass_link& link)
+	{
 		json::object obj;
 		obj["__type"] = "pass_desc";
-		obj["__version"] = k_pass_desc_version;
+		obj["__version"] = rnd::k_pass_desc_version;
 		obj["name"] = link.name;
 		if (link.has_parent_key) {
 			obj["__parent"] = link.parent.is_valid() ? std::string_view{ link.parent.view() } : std::string_view{ link.raw_parent };
@@ -102,7 +99,7 @@ json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& 
 			}
 			if (!link.when->settings.empty()) {
 				json::array settings;
-				for (const pass_setting_condition_desc& condition : link.when->settings) {
+				for (const rnd::pass_setting_condition_desc& condition : link.when->settings) {
 					settings.push_back(json::object{ { "key", condition.key }, { "equals", condition.equals.value } });
 				}
 				when_obj["settings"] = std::move(settings);
@@ -114,7 +111,47 @@ json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& 
 		for (const auto& kv : link.overrides) {
 			obj.emplace(kv.key(), kv.value());
 		}
-		out.push_back(std::move(obj));
+		return obj;
+	}
+
+	void check_link(const desc::desc_system& descs, const res::tag& scope, const json::object& link, const std::string& link_ptr,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		json::object fields;
+		for (const auto& kv : link) {
+			if (!is_link_key(std::string_view{ kv.key() })) {
+				fields.emplace(kv.key(), kv.value());
+			}
+		}
+		if (const auto bad = rnd::check_pass_fields(descs, rnd::normalize_pass_json(fields))) {
+			problems.push_back(make_problem(scope, "pipeline/invalid_pass", link_ptr + bad->first, bad->second));
+		}
+		if (const json::value* when = link.if_contains("when"); when && !when->is_null()) {
+			if (!when->is_object()) {
+				problems.push_back(make_problem(scope, "pipeline/invalid_when", link_ptr + "/when", "'when' must be an object"));
+			} else {
+				check_schema_fields(descs, scope, "pass_when_desc", when->as_object(), link_ptr + "/when", problems);
+			}
+		}
+	}
+
+}
+
+json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& passes)
+{
+	json::array out;
+	out.reserve(passes.size());
+	for (const pipeline_pass_link& link : passes) {
+		if (link.repeat) {
+			json::array swap;
+			for (const std::string& name : link.repeat->swap) {
+				swap.emplace_back(name);
+			}
+			out.push_back(json::object{ { "repeat", json::object{ { "count", link.repeat->count }, { "swap", std::move(swap) } } },
+				{ "passes", pipeline_passes_to_json(link.group) } });
+			continue;
+		}
+		out.push_back(link_to_json(link));
 	}
 	return json::value(std::move(out));
 }
@@ -147,6 +184,42 @@ bool rnd::pipeline_passes_from_json(std::vector<pipeline_pass_link>& passes, con
 		}
 
 		const json::object& obj = item.as_object();
+		if (obj.contains("repeat")) {
+			pipeline_pass_link group;
+			pass_repeat_desc repeat;
+			const json::object* spec = obj.at("repeat").if_object();
+			const json::value* count = spec ? spec->if_contains("count") : nullptr;
+			const json::value* swap = spec ? spec->if_contains("swap") : nullptr;
+			if (count && count->is_int64() && count->get_int64() >= 0 && count->get_int64() <= std::numeric_limits<std::uint32_t>::max()) {
+				repeat.count = static_cast<std::uint32_t>(count->get_int64());
+			}
+			if (swap && swap->is_array()) {
+				for (const json::value& name : swap->get_array()) {
+					repeat.swap.emplace_back(name.is_string() ? std::string_view{ name.get_string() } : std::string_view{});
+				}
+			}
+			const json::value* inner = obj.if_contains("passes");
+			const std::size_t extra = obj.size() - 1 - (inner ? 1u : 0u);
+			if (problems && (extra != 0 || !spec || spec->size() != 2 || !inner || !inner->is_array())) {
+				problems->push_back(make_problem({}, "pipeline/invalid_repeat", elem_ptr,
+					"a repeat group is {\"repeat\": {\"count\": n, \"swap\": [\"a\", \"b\"]}, \"passes\": [...]}"));
+			}
+			if (inner && inner->is_array()) {
+				for (std::size_t j = 0; j < inner->get_array().size(); ++j) {
+					const json::value& element = inner->get_array()[j];
+					if (element.is_object() && element.get_object().contains("repeat") && problems) {
+						problems->push_back(make_problem({}, "pipeline/nested_repeat", std::format("{}/passes/{}", elem_ptr, j),
+							"a repeat group cannot hold another one"));
+					}
+				}
+				if (!pipeline_passes_from_json(group.group, *inner, elem_ptr + "/passes", problems)) {
+					return false;
+				}
+			}
+			group.repeat = std::move(repeat);
+			parsed.push_back(std::move(group));
+			continue;
+		}
 		if (const json::value* type_val = obj.if_contains("__type")) {
 			if (!type_val->is_string() || type_val->as_string() != "pass_desc") {
 				if (problems) {
@@ -255,20 +328,16 @@ std::vector<rnd::pipeline_problem> rnd::check_pipeline_json(const desc::desc_sys
 			}
 			const json::object& link = items[i].as_object();
 			const std::string link_ptr = std::format("/passes/{}", i);
-			json::object fields;
-			for (const auto& kv : link) {
-				if (!is_link_key(std::string_view{ kv.key() })) {
-					fields.emplace(kv.key(), kv.value());
-				}
+			if (!link.contains("repeat")) {
+				check_link(desc_system, scope, link, link_ptr, problems);
+				continue;
 			}
-			if (const auto bad = check_pass_fields(desc_system, normalize_pass_json(fields))) {
-				problems.push_back(make_problem(scope, "pipeline/invalid_pass", link_ptr + bad->first, bad->second));
-			}
-			if (const json::value* when = link.if_contains("when"); when && !when->is_null()) {
-				if (!when->is_object()) {
-					problems.push_back(make_problem(scope, "pipeline/invalid_when", link_ptr + "/when", "'when' must be an object"));
-				} else {
-					check_schema_fields(desc_system, scope, "pass_when_desc", when->as_object(), link_ptr + "/when", problems);
+			const json::value* inner = link.if_contains("passes");
+			if (!inner || !inner->is_array()) continue;
+			for (std::size_t j = 0; j < inner->get_array().size(); ++j) {
+				const json::object* element = inner->get_array()[j].if_object();
+				if (element && !element->contains("repeat")) {
+					check_link(desc_system, scope, *element, std::format("{}/passes/{}", link_ptr, j), problems);
 				}
 			}
 		}
