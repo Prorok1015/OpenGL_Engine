@@ -300,6 +300,17 @@ BOOST_AUTO_TEST_CASE(AShaderOverrideThatDoesNotLoad_IsAProblemOfThePass)
 	BOOST_TEST(!library.problems(tag).empty());
 }
 
+// The editor opens these as data: a field a document cannot hold refuses the type, which only its log would tell.
+BOOST_AUTO_TEST_CASE(PassAndPipelineDescs_AreAcceptedAsDocuments)
+{
+	auto& descs = storage.require<desc::desc_system>();
+	for (const std::string_view type : { "pass_desc", "pipeline_desc", "shader_desc" }) {
+		BOOST_TEST_INFO(type);
+		BOOST_REQUIRE(descs.find_schema(type));
+		BOOST_TEST(descs.find_schema(type)->is_document);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
 {
 	auto& descs = storage.require<desc::desc_system>();
@@ -311,8 +322,6 @@ BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
 	BOOST_TEST(!pass.params.at("radius").array);
 	BOOST_TEST(pass.params.at("direction").array);
 	BOOST_TEST(pass.params.at("direction").count == 2);
-	BOOST_REQUIRE(descs.find_schema("pass_desc"));
-	BOOST_TEST(descs.find_schema("pass_desc")->is_document);
 }
 
 BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
