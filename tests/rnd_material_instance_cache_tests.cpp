@@ -1035,6 +1035,23 @@ BOOST_AUTO_TEST_CASE(ADeclaredPassMode_AddsItsDefinesToTheQueuesVariant)
 	BOOST_TEST(!has_define(variants.resolve(cache.get(id).opaque), "DEPTH_MODE"));
 }
 
+BOOST_AUTO_TEST_CASE(AModeNoPipelineDraws_HasNoVariants_UntilItIsInUseAgain)
+{
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	cache.set_pass_modes({ { "depth_only", depth_program() } });
+	next_frame(cache);
+	const auto id = cache.acquire(make_desc(), false, false);
+	BOOST_TEST(cache.pass_mode_variant(id, 0, true).is_valid());
+
+	cache.set_live_pass_modes({ false });
+	BOOST_TEST(!cache.pass_mode_variant(id, 0, true).is_valid());
+	BOOST_TEST(cache.pass_mode_index("depth_only").has_value());
+
+	cache.set_live_pass_modes({ true });
+	BOOST_CHECK(cache.pass_mode_variant(id, 0, true) == variants.with_program(cache.get(id).opaque, depth_program()));
+}
+
 BOOST_AUTO_TEST_CASE(AShaderWithoutTheMode_TakesTheEnginesProgramOverTheQueuesVariant)
 {
 	rnd::shader_config_cache variants;
