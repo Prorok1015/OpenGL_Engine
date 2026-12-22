@@ -75,6 +75,8 @@ namespace edt
 		std::function<std::optional<std::string>()> write_blocker = {};
 		// As desc_file_deps::asset_index_wait; only the desc.* commands read it (a person's save needs no guid judged).
 		std::function<std::optional<std::string>()> asset_index_wait = {};
+		// The engine's own res/ folder (empty: none): a file resolved from that layer, below the project's, is the engine's (#1751).
+		std::function<std::filesystem::path()> engine_base = {};
 	};
 
 	// A desc file read the way desc.read does, with what desc.write asks before it replaces one: `tag` must be a res://
@@ -87,6 +89,8 @@ namespace edt
 		std::vector<std::byte> bytes;
 		std::string error;
 		bool top_layer = false;
+		// Resolved from the engine's layer (desc_file_layout::engine_base) below the project's: by the folder, never by how the tag is spelled.
+		bool engine_layer = false;
 		bool in_open_level = false;
 		// The path passed every check that needs no file (a res:// desc inside the project, no link on the way), whether
 		// the file is there or not: `top_layer` and `in_open_level` are then known (a file that is nowhere is a new one in

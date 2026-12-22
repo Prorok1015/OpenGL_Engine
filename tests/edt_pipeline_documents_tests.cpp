@@ -550,3 +550,122 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+namespace
+{
+	// The engine's res/ as the lowest layer under the project's, the way the editor mounts them (#1751).
+	struct engine_layer_fixture : pipeline_fixture
+	{
+		engine_layer_fixture()
+		{
+			fs::create_directories(engine / "pipelines");
+			fs::create_directories(engine / "passes");
+			fs::copy_file(fs::path(SNK_CORE_RES_DIR) / "pipelines" / "default.pipeline.desc", engine / "pipelines" / "default.pipeline.desc");
+			rs->unregistrate_resolver(res::tag::default_protocol());
+			rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ engine, res_root },
+				res::mount_access::read_write, res::write_policy::allow_all());
+		}
+
+		edt::desc_file_layout layered()
+		{
+			edt::desc_file_layout out = layout();
+			out.layers = [this] { return std::vector<fs::path>{ engine, res_root }; };
+			out.engine_base = [this] { return engine; };
+			return out;
+		}
+
+		const fs::path engine = dir.path() / "engine";
+		const res::tag default_pipeline{ "res://pipelines/default.pipeline.desc" };
+	};
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtEnginePipelines, engine_layer_fixture)
+
+BOOST_AUTO_TEST_CASE(TheEnginesDefaultPipeline_OpensReadOnly_WithItsLinksAndWhatTheyComeTo)
+{
+	const std::string before = read(engine / "pipelines" / "default.pipeline.desc");
+	edt::data_document document(services, layered());
+	const edt::open_result opened = document.open(default_pipeline);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_TEST(!document.read_only_reason().empty());
+	BOOST_TEST(!document.can_save());
+	BOOST_TEST(!document.is_dirty());
+
+	const json::value shown = document.shown();
+	const json::array& passes = shown.at("passes").as_array();
+	BOOST_REQUIRE(!passes.empty());
+	BOOST_TEST(std::string(passes[0].at("__parent").as_string()).starts_with("engine://passes/"));
+	const edt::pipeline_check check = edt::check_pipeline_value(*descs, default_pipeline, shown.as_object(), engine_passes());
+	BOOST_TEST(check.problems.empty());
+	BOOST_REQUIRE_EQUAL(check.merged.size(), passes.size());
+	BOOST_TEST(!check.merged.front().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ADocumentOfTheEngine_CannotBeChangedOrSaved)
+{
+	const std::string before = read(engine / "pipelines" / "default.pipeline.desc");
+	edt::data_document document(services, layered());
+	BOOST_REQUIRE(document.open(default_pipeline).opened);
+	const std::uint64_t generation = document.generation();
+	const auto remove_first = [](json::value& shown) {
+		return links_edit::remove(shown.as_object()["passes"].as_array(), 0);
+	};
+	BOOST_TEST(!document.edit(remove_first));
+	BOOST_TEST(!document.edit_marked([&](json::value& shown, const edt::schema_ui::field_origin&) { return remove_first(shown); }));
+	BOOST_TEST(!document.restore_own(json::object{}));
+	BOOST_TEST(document.generation() == generation);
+	BOOST_TEST(!document.is_dirty());
+
+	const edt::save_result saved = document.save();
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(saved.error.find("read-only") != std::string::npos);
+	BOOST_TEST(!document.save_over().saved);
+	BOOST_TEST(read(engine / "pipelines" / "default.pipeline.desc") == before);
+	BOOST_TEST(!fs::exists(res_root / "pipelines" / "default.pipeline.desc"));
+}
+
+BOOST_AUTO_TEST_CASE(AProjectsPipeline_NamingAnEnginePass_ByEngineScheme_IsStillRefused)
+{
+	json::object value = pipeline_over("engine://passes/depth_prepass.pass.desc");
+	const res::tag tag = put("main.pipeline.desc", json::serialize(value));
+	edt::data_document document(services, layered());
+	const edt::open_result opened = document.open(tag);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_TEST(document.read_only_reason().empty());
+	BOOST_TEST(document.edit([](json::value& shown) { return links_edit::rename(shown.as_object()["passes"].as_array(), 0, "renamed"); }));
+	const edt::save_result saved = document.save();
+	BOOST_TEST(!saved.saved);
+	BOOST_TEST(saved.error.find("res://<path>") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AProjectFileOverTheEnginesPath_IsTheProjects_AndCanBeSaved)
+{
+	fs::create_directories(res_root / "pipelines");
+	put("pipelines/default.pipeline.desc", json::serialize(pipeline_over("res://passes/depth_prepass.pass.desc")));
+	edt::data_document document(services, layered());
+	BOOST_REQUIRE(document.open(default_pipeline).opened);
+	BOOST_TEST(document.read_only_reason().empty());
+	BOOST_TEST(document.can_save());
+}
+
+BOOST_AUTO_TEST_CASE(ALowerLayerThatIsNotTheEngines_IsStillNotOpened)
+{
+	edt::desc_file_layout package = layered();
+	package.engine_base = [this] { return dir.path() / "elsewhere"; };
+	edt::data_document document(services, package);
+	const edt::open_result refused = document.open(default_pipeline);
+	BOOST_TEST(!refused.opened);
+	BOOST_TEST(refused.error.find("lower layer") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AnEngineFileThatIsNoPipelineOrPass_IsStillNotOpened)
+{
+	fs::create_directories(engine / "materials");
+	std::ofstream(engine / "materials" / "m.mat.desc", std::ios::binary) << R"({"__type":"material_desc","__version":1})";
+	edt::data_document document(services, layered());
+	const edt::open_result refused = document.open(res::tag{ "res://materials/m.mat.desc" });
+	BOOST_TEST(!refused.opened);
+	BOOST_TEST(refused.error.find("lower layer") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

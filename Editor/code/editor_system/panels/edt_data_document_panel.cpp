@@ -66,6 +66,7 @@ const std::optional<std::string>& edt::data_document_panel::reason_of(
 edt::toolbar_state edt::data_document_panel::toolbar(bool fresh) const
 {
 	std::optional<std::string> blocker = m_write_blocker ? m_write_blocker() : std::nullopt;
+	if (!m_document.read_only_reason().empty()) blocker = m_document.read_only_reason();
 	std::optional<std::string> locked;
 	if (m_edits_locked && m_edits_locked()) locked = "Play is running: stop it first";
 	toolbar_inputs inputs = data_document_toolbar_inputs(status_of(m_document), std::move(blocker), std::move(locked));
@@ -151,6 +152,9 @@ void edt::data_document_panel::on_render()
 	}
 	if (const std::string orphan = m_orphan_note ? m_orphan_note() : std::string{}; !orphan.empty()) {
 		ImGui::TextColored(colors().warning, "%s", orphan.c_str());
+	}
+	if (!m_document.read_only_reason().empty()) {
+		ImGui::TextColored(colors().info, "%s", m_document.read_only_reason().c_str());
 	}
 	if (!status.chain_problem.empty()) {
 		ImGui::TextColored(colors().warning, "A parent could not be read, the last good values are shown: %s",
