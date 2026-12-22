@@ -36,7 +36,7 @@ namespace rnd
 		virtual render_context& renderer() = 0;
 		// Whether the camera draws into a texture rather than the window.
 		virtual bool target_is_texture() const = 0;
-		// The rectangle of the view in its target.
+		// The rectangle of the view in the targets attachments() gave, for set_viewport; the camera's viewport before it.
 		virtual glm::ivec4 render_area() const = 0;
 
 		// The attachments of the pass in this view, as its `targets` say: a target the pass loads is attached only when it

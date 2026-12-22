@@ -114,7 +114,7 @@ namespace
 
 			context.write_view(view_params(packet.camera));
 			context.bind_frame();
-			drv.set_viewport(packet.camera.viewport);
+			drv.set_viewport(view.render_area());
 
 			if (m_queue == rnd::pass_filter_queue::sky) {
 				draw_sky(packet, context, drv, pipelines);

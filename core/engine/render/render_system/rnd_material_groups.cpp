@@ -95,12 +95,11 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 	return static_cast<std::size_t>(h);
 }
 
-rnd::material_groups::content_key rnd::material_groups::key_of(const compiled_material& material, texture_id sampler0,
-	texture_set& textures) const
+void rnd::material_groups::make_key(const compiled_material& material, texture_id sampler0, texture_set& textures)
 {
 	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
 	// empty and its size a multiple of 16, as std140 and the driver ask.
-	content_key key;
+	content_key& key = m_key;
 	const auto& bytes = material.runtime.material_params;
 	if (bytes.empty()) {
 		const material_params defaults;
@@ -126,13 +125,13 @@ rnd::material_groups::content_key rnd::material_groups::key_of(const compiled_ma
 		// + 0.0f: a -0 equals 0 and must hash as it.
 		key.uv_rects[slot] = slot != 0 && slot < rects.size() ? rects[slot] + 0.0f : whole_uv_rect;
 	}
-	return key;
 }
 
 rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_material& material, texture_id sampler0)
 {
 	texture_set textures{};
-	const content_key key = key_of(material, sampler0, textures);
+	make_key(material, sampler0, textures);
+	const content_key& key = m_key;
 	if (const auto found = m_entries.find(key); found != m_entries.end()) {
 		return found->second;
 	}

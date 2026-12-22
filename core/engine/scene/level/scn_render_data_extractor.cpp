@@ -15,6 +15,7 @@
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -224,6 +225,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
+            if (const auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
+                packet.camera.pipeline = view->pipeline;
+                packet.camera.cull_mask = view->cull_mask.raw();
+            }
 
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();
@@ -401,5 +406,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         }
     });
 
+    // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
+    rnd::sort_packets_by_priority(packets);
     context.data.construct<std::pmr::vector<rnd::render_packet_t>>(std::move(packets));
 }

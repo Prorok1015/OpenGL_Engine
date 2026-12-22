@@ -5,6 +5,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
+#include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_engine_component_list.h>
 #include <snk/scene/level/scn_screen_anchor.h>
@@ -33,7 +34,8 @@ namespace
 	// A prefab with one node per scene desc; a skinning node with bones adds the skeleton and the bone matrices to the
 	// root.
 	constexpr const char* k_every_desc = R"json({"__type":"prefab_desc","__version":5,"children":[
-				{"__id":"00000000000000a1","name":"Cam","components":{"camera":{"__type":"camera_desc","__version":2}}},
+				{"__id":"00000000000000a1","name":"Cam","components":{"camera":{"__type":"camera_desc","__version":2},
+					"view":{"__type":"camera_pipeline_desc"}}},
 				{"__id":"00000000000000a2","name":"Sun","components":{"light":{"__type":"directional_light_desc"}}},
 				{"__id":"00000000000000a3","name":"Marker","components":{"marker":{"__type":"screen_anchor_desc"}}},
 				{"__id":"00000000000000a4","name":"Sky","components":{"sky":{"__type":"skybox_desc"}}},
@@ -402,6 +404,67 @@ BOOST_AUTO_TEST_CASE(Batch2ResourceFreeComponentsRoundTripFieldByField)
 	const auto& tracked = target.get<scn::component_tracker>(restored).tracked_components;
 	BOOST_TEST(tracked.at("zeta").type_name == "b_desc");
 	BOOST_TEST(tracked.at("alpha").source_desc.view() == "memory://a.desc");
+}
+
+BOOST_AUTO_TEST_CASE(ACameraPipelineDescReadsItsForms)
+{
+	const auto read = [this](std::string_view text) {
+		auto desc = std::dynamic_pointer_cast<scn::camera_pipeline_desc>(descs->create_instance("camera_pipeline_desc", res::tag{}));
+		BOOST_REQUIRE(desc);
+		desc->deserialize(*descs, boost::json::parse(text).as_object());
+		return desc;
+	};
+
+	const auto full = read(R"({"pipeline":"res://p.pipeline.desc","cull_mask":5,"refresh":"on_request",
+		"rect":{"left":1,"right":3,"top":2,"bottom":4}})");
+	BOOST_TEST(full->pipeline.view() == "res://p.pipeline.desc");
+	BOOST_TEST(full->cull_mask == 5u);
+	BOOST_TEST((full->refresh == scn::camera_refresh::on_request));
+	BOOST_REQUIRE(full->rect.has_value());
+	BOOST_TEST((*full->rect == scn::ortho_rect{ 1.f, 3.f, 2.f, 4.f }));
+
+	const auto by_guid = read(R"({"pipeline":{"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f","path":"res://p.pipeline.desc"},"rect":null})");
+	BOOST_TEST(by_guid->pipeline.view() == "res://p.pipeline.desc");
+	BOOST_TEST(!by_guid->rect.has_value());
+
+	const auto wrong = read(R"({"pipeline":7,"cull_mask":"x","refresh":"sometimes","rect":5})");
+	BOOST_TEST(!wrong->pipeline.is_valid());
+	BOOST_TEST(wrong->cull_mask == ~std::uint32_t{ 0 });
+	BOOST_TEST((wrong->refresh == scn::camera_refresh::every_frame));
+	BOOST_TEST(!wrong->rect.has_value());
+
+	boost::json::object written;
+	read("{}")->serialize(written);
+	for (const auto& member : written) BOOST_TEST(std::string_view(member.key()) == "__type");
+
+	entt::registry reg;
+	const auto entity = reg.create();
+	scn::assemble_camera_pipeline(reg, entity, *read(R"({"rect":{"left":0,"right":0,"top":0,"bottom":0}})"), "cam");
+	BOOST_TEST(!reg.get<scn::camera_pipeline>(entity).rect.has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ACameraPipelineRoundTripsWithoutTheRedrawRequest)
+{
+	entt::registry source;
+	const entt::entity node = source.create();
+	source.emplace<scn::camera_pipeline>(node, scn::camera_pipeline{ res::tag{ "res://p.pipeline.desc" },
+		scn::spatial_mask::from_raw(5), scn::camera_refresh::on_request, true, scn::ortho_rect{ 1.f, 3.f, 2.f, 4.f } });
+
+	const scn::component_entry* entry = catalog.find("scn.camera_pipeline");
+	BOOST_REQUIRE(entry && entry->schema);
+	boost::json::object data;
+	BOOST_REQUIRE(entry->write(*entry->schema, source, node, data));
+	entt::registry target;
+	const entt::entity restored = target.create();
+	BOOST_REQUIRE(entry->read(*entry->schema, target, restored, data, desc::read_context{}));
+
+	const auto& view = target.get<scn::camera_pipeline>(restored);
+	BOOST_TEST(view.pipeline.view() == "res://p.pipeline.desc");
+	BOOST_TEST(view.cull_mask.raw() == 5u);
+	BOOST_TEST((view.refresh == scn::camera_refresh::on_request));
+	BOOST_TEST(!view.redraw);
+	BOOST_REQUIRE(view.rect.has_value());
+	BOOST_TEST((*view.rect == scn::ortho_rect{ 1.f, 3.f, 2.f, 4.f }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

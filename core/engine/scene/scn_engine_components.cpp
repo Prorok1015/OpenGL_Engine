@@ -40,26 +40,6 @@ namespace scn
 		max_lines, line_spacing, render_mode, pixel_snap))
 }
 
-namespace desc
-{
-	// The layers as one number: bit i is layer i.
-	template<>
-	struct json_codec<scn::spatial_mask>
-	{
-		static json::value to_json(const scn::spatial_mask& mask) { return json::value(static_cast<std::uint64_t>(mask.raw())); }
-
-		static bool from_json(scn::spatial_mask& mask, const json::value& in)
-		{
-			double number = 0.0;
-			if (!json_to_double(in, number) || number < 0.0 || number > 4294967295.0) {
-				return false;
-			}
-			mask = scn::spatial_mask::from_raw(static_cast<std::uint32_t>(number));
-			return true;
-		}
-	};
-}
-
 void scn::register_engine_components(component_catalog& catalog)
 {
 	using detail::add_engine_component;

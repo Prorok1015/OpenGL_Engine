@@ -186,7 +186,8 @@ namespace {
 struct rnd::render_system::pipeline_parts
 {
 	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances,
-		material_groups& groups)
+		material_groups& groups, texture_manager& textures)
+		: targets(textures)
 	{
 		// The z-prepass's program, for a material whose shader declares no "depth_only" of its own (#1620).
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
@@ -236,6 +237,8 @@ struct rnd::render_system::pipeline_parts
 	pipeline_pass_registry registry;
 	std::vector<pass_type_registration> types;
 	frame_upload_pass upload;
+	// The temporary targets of the views; kept when the pipeline is replaced.
+	target_pool targets;
 	// Null while no pipeline is set (a test's bare render system) and after one that failed: then no pipeline pass runs.
 	std::unique_ptr<pipeline_runtime> runtime;
 	bool hierarchy_order = false;
@@ -250,7 +253,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_draw_data(std::make_unique<rnd::per_draw_data>(*drv))
 	, m_materials(std::make_unique<rnd::material_groups>(*drv, *m_textures))
 	, m_instances(std::make_unique<rnd::material_instance_cache>(m_shaders->variants(), *m_textures, &res_sys))
-	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_materials))
+	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_materials, *m_textures))
 {
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
@@ -454,6 +457,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 	drv->invalidate_state_cache();
 	m_materials->begin_frame();
 	m_geometry->begin_frame();
+	m_pipeline->targets.begin_frame();
 
 	auto& gpu = rnd::get_gpu_profiler();
 	gpu.begin_frame(ds::profiler_current_frame());
@@ -475,7 +479,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 	rnd::for_each_priority_group(all_packets, [&](std::span<rnd::render_packet_t> group) {
 		pass_context.use_group(group);
 		if (m_pipeline->runtime) {
-			m_pipeline->runtime->execute_group(group, pass_context, *drv);
+			m_pipeline->runtime->execute_group(group, pass_context, *drv, m_pipeline->targets);
 		}
 		for (auto& pass : render_passes) {
 			if (!pass->once_per_frame()) {
