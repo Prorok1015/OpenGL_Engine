@@ -9,8 +9,8 @@ namespace scn
 {
 	enum class display_output : std::uint8_t { object, screen };
 
-	// A rectangle of the main view: anchors as fractions of it (0..1), offsets in its pixels; the origin is its top-left
-	// corner, y down.
+	// A rectangle of the main view: anchors as fractions of it (0..1), offsets in UI units (scn::ui_scale gives the pixels
+	// of one); the origin is its top-left corner, y down.
 	struct display_anchors
 	{
 		glm::vec2 min{ 0.f };
@@ -28,7 +28,8 @@ namespace scn
 	{
 		// The world's name in the set; empty: the embedded_world of this entity.
 		std::string world;
-		// Node ids from the root of that world to its camera; empty: its first camera that draws into a texture.
+		// Node ids from the root of that world to its camera; empty: its first camera that draws into a texture. An id the
+		// data got wrong is desc::invalid_node_id: the path then finds no camera, not the first one.
 		std::vector<std::uint64_t> camera;
 		display_output output = display_output::object;
 		// `screen`: a higher one lies over a lower one.
