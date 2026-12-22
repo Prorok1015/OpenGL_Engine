@@ -7,11 +7,23 @@
 #include <boost/describe.hpp>
 #include <entt/fwd.hpp>
 
+#include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace scn {
 	BOOST_DESCRIBE_ENUM(display_output, object, screen)
 	BOOST_DESCRIBE_STRUCT(display_anchors, (), (min, max, offset_min, offset_max))
+
+	// world_display::camera in the data: node ids as in "__id".
+	struct display_camera_path
+	{
+		std::vector<std::uint64_t> ids;
+
+		bool operator==(const display_camera_path&) const = default;
+	};
 
 	class world_display_desc;
 }
@@ -23,17 +35,26 @@ namespace desc {
 		static constexpr std::string_view name = "display_output";
 	};
 
+	// A list of 16-digit hex strings: most ids are above 2^53, which external tools do not keep as a number. Any other
+	// element, or a value that is no list, reads as invalid_node_id with a warning.
+	template<>
+	struct SNK_API json_codec<scn::display_camera_path>
+	{
+		static json::value to_json(const scn::display_camera_path& path);
+		static bool from_json(scn::display_camera_path& path, const json::value& in, const read_context& ctx);
+	};
+
 	template<>
 	inline constexpr auto field_attrs<scn::display_anchors> = attrs(
 		f("min").tooltip("Top-left anchor as a fraction of the main view (0..1)"),
 		f("max").tooltip("Bottom-right anchor as a fraction of the main view (0..1)"),
-		f("offset_min").tooltip("Pixels added to the top-left anchor, y down"),
-		f("offset_max").tooltip("Pixels added to the bottom-right anchor, y down"));
+		f("offset_min").tooltip("UI units added to the top-left anchor, y down"),
+		f("offset_max").tooltip("UI units added to the bottom-right anchor, y down"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::world_display_desc> = attrs(
 		f("world").write_if_not_default().tooltip("Name of the shown world in the same set; empty: the embedded world of this node"),
-		f("camera").write_if_not_default().tooltip("Node ids from the root of that world to its camera; empty: its first camera with a texture target"),
+		f("camera").write_if_valid().tooltip("Node ids (16 hex digits, as \"__id\") from the root of that world to its camera; empty: its first camera with a texture target"),
 		f("output").write_if_not_default().tooltip("object: on the mesh of this node; screen: over the window's main view. No effect yet"),
 		f("z").write_if_not_default().tooltip("screen: a higher one lies over a lower one. No effect yet"),
 		f("anchors").ref("display_anchors").tooltip("screen: where it is; none: the whole main view. No effect yet"),
@@ -59,7 +80,7 @@ namespace scn {
 		}
 
 		std::string world;
-		std::vector<std::uint64_t> camera;
+		display_camera_path camera;
 		display_output output = display_output::object;
 		std::int32_t z = 0;
 		std::optional<display_anchors> anchors;

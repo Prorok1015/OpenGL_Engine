@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/desc/desc_node_id.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -477,10 +479,13 @@ BOOST_AUTO_TEST_CASE(AWorldDisplayDescReadsItsForms)
 		return desc;
 	};
 
-	const auto full = read(R"({"world":"hud","camera":[7,9],"output":"screen","z":10,"uv_rect":[0.5,0,0.5,1],
+	const auto full = read(R"({"world":"hud","camera":["00000000000000a1","fedcba9876543210"],"output":"screen","z":10,"uv_rect":[0.5,0,0.5,1],
 		"anchors":{"min":[0,0.5],"max":[0.5,1],"offset_min":[8,0],"offset_max":[0,-8]}})");
 	BOOST_TEST(full->world == "hud");
-	BOOST_TEST(full->camera == (std::vector<std::uint64_t>{ 7, 9 }), boost::test_tools::per_element());
+	BOOST_TEST(full->camera.ids == (std::vector<std::uint64_t>{ 0xa1, 0xfedcba9876543210 }), boost::test_tools::per_element());
+	boost::json::object full_text;
+	full->serialize(full_text);
+	BOOST_TEST(boost::json::serialize(full_text.at("camera")) == R"(["00000000000000a1","fedcba9876543210"])");
 	BOOST_TEST((full->output == scn::display_output::screen));
 	BOOST_TEST(full->z == 10);
 	BOOST_REQUIRE(full->uv_rect.has_value());
@@ -493,6 +498,16 @@ BOOST_AUTO_TEST_CASE(AWorldDisplayDescReadsItsForms)
 	BOOST_TEST(!wrong->uv_rect.has_value());
 	BOOST_TEST(!wrong->anchors.has_value());
 
+	auto cleared = std::dynamic_pointer_cast<scn::world_display_desc>(descs->create_instance("world_display_desc", res::tag{}));
+	BOOST_REQUIRE(cleared);
+	cleared->anchors.emplace();
+	cleared->uv_rect.emplace(1.f);
+	cleared->camera.ids = { 7 };
+	cleared->deserialize(*descs, boost::json::parse(R"({"anchors":null,"uv_rect":null,"camera":null})").as_object());
+	BOOST_TEST(!cleared->anchors.has_value());
+	BOOST_TEST(!cleared->uv_rect.has_value());
+	BOOST_TEST(cleared->camera.ids.empty());
+
 	boost::json::object written;
 	read("{}")->serialize(written);
 	for (const auto& member : written) BOOST_TEST(std::string_view(member.key()) == "__type");
@@ -500,14 +515,37 @@ BOOST_AUTO_TEST_CASE(AWorldDisplayDescReadsItsForms)
 	entt::registry reg;
 	const auto entity = reg.create();
 	scn::assemble_world_display(reg, entity, *full, "monitor");
-	BOOST_TEST((reg.get<scn::world_display>(entity) == scn::world_display{ full->world, full->camera, full->output, full->z, full->anchors, full->uv_rect }));
+	BOOST_TEST((reg.get<scn::world_display>(entity) == scn::world_display{ full->world, full->camera.ids, full->output, full->z, full->anchors, full->uv_rect }));
 	scn::assemble_world_display(reg, entity, *read(R"({"uv_rect":[0,0,0,1]})"), "monitor");
 	BOOST_TEST(!reg.get<scn::world_display>(entity).uv_rect.has_value());
+
+	scn::world_display_desc endless;
+	endless.anchors.emplace();
+	endless.anchors->offset_max.y = std::numeric_limits<float>::infinity();
+	scn::assemble_world_display(reg, entity, endless, "monitor");
+	BOOST_TEST(!reg.get<scn::world_display>(entity).anchors.has_value());
+}
+
+// A path that is dropped would show the first camera of the world instead of the named one.
+BOOST_AUTO_TEST_CASE(AWrongCameraPathOfADisplayNamesNoCamera)
+{
+	const auto camera = [this](std::string_view text) {
+		auto desc = std::dynamic_pointer_cast<scn::world_display_desc>(descs->create_instance("world_display_desc", res::tag{}));
+		BOOST_REQUIRE(desc);
+		desc->deserialize(*descs, boost::json::object{ { "camera", boost::json::parse(text) } });
+		return desc->camera.ids;
+	};
+	using ids = std::vector<std::uint64_t>;
+	BOOST_TEST((camera(R"(["00000000000000a1",7])") == ids{ 0xa1, desc::invalid_node_id }));
+	BOOST_TEST((camera(R"(["a1"])") == ids{ desc::invalid_node_id }));
+	BOOST_TEST((camera(R"("00000000000000a1")") == ids{ desc::invalid_node_id }));
+	BOOST_TEST((camera(R"(["0000000000000000"])") == ids{ desc::invalid_node_id }));
+	BOOST_TEST(camera("[]").empty());
 }
 
 BOOST_AUTO_TEST_CASE(AWorldDisplayRoundTrips)
 {
-	const scn::world_display shown{ "hud", { 7, 9 }, scn::display_output::screen, -2,
+	const scn::world_display shown{ "hud", { 7, 0xfedcba9876543210 }, scn::display_output::screen, -2,
 		scn::display_anchors{ { 0.f, 0.5f }, { 0.5f, 1.f }, { 8.f, 0.f }, { 0.f, -8.f } }, glm::vec4{ 0.5f, 0.f, 0.5f, 1.f } };
 	entt::registry source;
 	const entt::entity node = source.create();
@@ -521,6 +559,13 @@ BOOST_AUTO_TEST_CASE(AWorldDisplayRoundTrips)
 	const entt::entity restored = target.create();
 	BOOST_REQUIRE(entry->read(*entry->schema, target, restored, data, desc::read_context{}));
 	BOOST_TEST((target.get<scn::world_display>(restored) == shown));
+
+	source.replace<scn::world_display>(node);
+	boost::json::object plain;
+	BOOST_REQUIRE(entry->write(*entry->schema, source, node, plain));
+	const entt::entity untouched = target.create();
+	BOOST_REQUIRE(entry->read(*entry->schema, target, untouched, plain, desc::read_context{}));
+	BOOST_TEST((target.get<scn::world_display>(untouched) == scn::world_display{}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -447,6 +447,7 @@ BOOST_AUTO_TEST_CASE(AWorldDisplayField_IsPatched)
 	scn::prefab_desc::prefab_comp_node display;
 	display.type_name = "world_display_desc";
 	display.overrides["world"] = "hud";
+	display.overrides["anchors"] = boost::json::object{ { "min", boost::json::array{ 0.5, 0.5 } } };
 	node(BOX_ID).components["display"] = display;
 	entt::registry live_world;
 	const auto root = live_world.create();
@@ -460,6 +461,14 @@ BOOST_AUTO_TEST_CASE(AWorldDisplayField_IsPatched)
 	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "display" } };
 	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
 	BOOST_CHECK(live_world.get<scn::world_display>(box).output == scn::display_output::screen);
+	BOOST_TEST(live_world.get<scn::world_display>(box).z == 4);
+	BOOST_TEST(live_world.get<scn::world_display>(box).anchors.has_value());
+
+	node(BOX_ID).components["display"].overrides.erase("anchors");
+	node(BOX_ID).components["display"].overrides.erase("world");
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_TEST(!live_world.get<scn::world_display>(box).anchors.has_value());
+	BOOST_TEST(live_world.get<scn::world_display>(box).world.empty());
 	BOOST_TEST(live_world.get<scn::world_display>(box).z == 4);
 }
 
