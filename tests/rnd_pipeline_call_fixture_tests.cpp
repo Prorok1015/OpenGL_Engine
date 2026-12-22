@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
+#include "pipeline/rnd_view_rect.h"
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_render_pass_interface.h>
@@ -8,6 +9,7 @@
 #include <memory>
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,7 +23,7 @@ namespace
 	using namespace test_util;
 	namespace drv = rnd::driver;
 
-	// No offset: the passes put an offset viewport on camera-sized targets (#1688); its own test comes with the fix.
+	// No offset: AnOffsetScreenCamera has its own scene (#1688).
 	constexpr glm::ivec4 k_vp{ 0, 0, 320, 200 };
 	constexpr glm::ivec2 k_vp_size{ 320, 200 };
 
@@ -112,7 +114,7 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	{
 		const recorded_pass& p = frame.passes[0];
 		BOOST_TEST(!p.backbuffer);
-		BOOST_TEST((p.render_area == glm::ivec4{ 0, 0, 0, 0 }));
+		BOOST_TEST((p.render_area == k_vp));
 		BOOST_TEST(p.colors.empty());
 		BOOST_REQUIRE(p.depth.has_value());
 		BOOST_TEST((p.depth->target == default_depth));
@@ -264,11 +266,11 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleTextureTargetCamera_UsesPrepassDepthWithout
 	BOOST_REQUIRE(!frame.passes[0].draws.empty());
 	BOOST_TEST((frame.passes[0].draws[0].pipeline.polygon == drv::polygon_mode::LINE));
 
-	// Pass 1: opaque_texture -> color_rt (RGBA8) cleared,render_area = {0,0,0,0} today, depth = __z_prepass_rt loaded with write_mask = false!
+	// Pass 1: opaque_texture -> color_rt (RGBA8) cleared in the view's rectangle, depth = __z_prepass_rt loaded with write_mask = false!
 	{
 		const recorded_pass& p = frame.passes[1];
 		BOOST_TEST(!p.backbuffer);
-		BOOST_TEST((p.render_area == glm::ivec4{ 0, 0, 0, 0 }));
+		BOOST_TEST((p.render_area == k_vp));
 		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
 		BOOST_TEST((p.colors[0].target == color_rt));
 		BOOST_TEST((p.colors[0].format == drv::texture_format::RGBA8));
@@ -465,6 +467,58 @@ BOOST_AUTO_TEST_CASE(AModeNobodyHas_LeavesTheObjectsOutAndIsAProblemOncePerShade
 	// The default pipeline again: every material has the engine's depth_only, the problems go.
 	BOOST_TEST(render.set_pipeline(default_pipeline_with_mode(fx, "depth_only")).empty());
 	BOOST_TEST(std::ranges::none_of(render.shader_problems(), [](const rnd::shader_problem& p) { return p.code == rnd::k_no_pass_mode_code; }));
+}
+
+namespace
+{
+	// The texel coordinates (attribute 2) of the corners of a fullscreen quad, as the draw handed them to the shader.
+	std::vector<glm::vec2> quad_texels(const recorded_draw& draw)
+	{
+		struct corner { glm::vec3 position; glm::vec3 normal; glm::vec2 texel; };
+		std::vector<glm::vec2> out;
+		const std::vector<std::byte>& bytes = draw.geometry.small_vertices;
+		for (std::size_t at = 0; at + sizeof(corner) <= bytes.size(); at += sizeof(corner)) {
+			corner c{};
+			std::memcpy(&c, bytes.data() + at, sizeof(corner));
+			out.push_back(c.texel);
+		}
+		return out;
+	}
+}
+
+// #1688: a camera with an offset draws into its own targets from their corner and into the window at its offset, and the OIT
+// resolve reads accum and reveal from the corner too: reading at the window position would leave them.
+BOOST_AUTO_TEST_CASE(AnOffsetScreenCamera_DrawsItsTargetsFromTheCornerAndResolvesFromThere)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("offset");
+	const glm::ivec4 vp{ 8, 12, 320, 200 };
+	fx.add_camera(world, 0, vp);
+	populate_full_scene(fx, world);
+
+	const recorded_frame frame = fx.capture_frame();	// with no validation error
+	check_golden(frame, "offset_screen");
+	const glm::ivec4 whole{ 0, 0, 320, 200 };
+	for (const recorded_pass& pass : frame.passes) {
+		BOOST_TEST_CONTEXT("pass " << pass.name) {
+			for (const recorded_draw& d : pass.draws) {
+				BOOST_TEST((d.viewport == (pass.backbuffer ? vp : whole)));
+			}
+		}
+	}
+	const recorded_pass& compose = frame.passes.back();
+	BOOST_REQUIRE_EQUAL(compose.name, "compose");
+	BOOST_REQUIRE_EQUAL(compose.draws.size(), 1u);
+	const std::vector<glm::vec2> texels = quad_texels(compose.draws[0]);
+	const std::vector<glm::vec2> expected{ { 0.f, 0.f }, { 0.f, 200.f }, { 320.f, 200.f }, { 320.f, 0.f } };
+	BOOST_CHECK(texels == expected);
+}
+
+BOOST_AUTO_TEST_CASE(AViewsRectangle_IsTheWholeOfATargetOfItsSizeAndTheViewportInALargerOne)
+{
+	const glm::ivec4 viewport{ 256, 16, 320, 200 };
+	BOOST_CHECK((rnd::view_rect_in({ 320, 200 }, viewport) == glm::ivec4{ 0, 0, 320, 200 }));
+	BOOST_CHECK((rnd::view_rect_in({ 1024, 1024 }, viewport) == viewport));
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the

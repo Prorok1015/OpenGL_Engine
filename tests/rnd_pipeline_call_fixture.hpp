@@ -95,6 +95,8 @@ namespace test_util
 		std::vector<rnd::driver::SHADER_DATA_TYPE> attributes;
 		std::size_t vertex_bytes = 0;
 		std::size_t index_bytes = 0;
+		// What a small vertex array (a fullscreen quad) held at the draw; empty for a mesh. Not in the golden.
+		std::vector<std::byte> small_vertices;
 
 		bool operator==(const recorded_geometry&) const = default;
 	};
@@ -208,6 +210,9 @@ namespace test_util
 				}
 				if (const auto* null_vb = dynamic_cast<const rnd::driver::null::buffer*>(vb.get())) {
 					out.vertex_bytes += null_vb->size();
+					if (null_vb->size() <= 128) {
+						out.small_vertices.insert(out.small_vertices.end(), null_vb->bytes().begin(), null_vb->bytes().end());
+					}
 				}
 			}
 			if (const auto* null_ib = dynamic_cast<const rnd::driver::null::buffer*>(null_va->index_buffer().get())) {

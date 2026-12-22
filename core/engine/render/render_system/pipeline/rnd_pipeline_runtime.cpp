@@ -1,4 +1,5 @@
 #include "rnd_pipeline_runtime.h"
+#include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
 
 #include <boost/json.hpp>
@@ -51,23 +52,25 @@ namespace rnd
 	{
 	public:
 		frame_view_context(const pipeline_runtime& runtime, const compiled_pipeline_pass& pass, const render_packet_t& packet,
-			render_context& context, bool target_is_texture)
-			: m_runtime(runtime), m_pass(pass), m_packet(packet), m_context(context), m_target_is_texture(target_is_texture)
+			render_context& context, const driver::driver_interface& drv, bool target_is_texture)
+			: m_runtime(runtime), m_pass(pass), m_packet(packet), m_context(context), m_driver(drv), m_target_is_texture(target_is_texture)
+			, m_area(packet.camera.viewport)
 		{
 		}
 
 		const render_packet_t& packet() const override { return m_packet; }
 		render_context& renderer() override { return m_context; }
 		bool target_is_texture() const override { return m_target_is_texture; }
-		glm::ivec4 render_area() const override { return m_packet.camera.viewport; }
+		glm::ivec4 render_area() const override { return m_area; }
 
 		bool attachments(driver::render_pass_desc& out) override
 		{
 			out.debug_name = m_pass.name.c_str();
 			const auto& camera = m_packet.camera;
-			// The window's own colour and depth are attached as the backbuffer; a pass that clears them (as the camera
-			// does) names them, and clears only the view's rectangle since cameras share the backbuffer.
-			bool clears_backbuffer = false;
+			// The window's own colour and depth are attached as the backbuffer; a pass that clears them (as the camera does) names
+			// them. Every clear is of the view's rectangle only: cameras share the backbuffer, and may share a texture.
+			bool clears = false;
+			driver::texture_handle sized;
 			if (!m_pass.pass.targets) {
 				return true;
 			}
@@ -78,7 +81,7 @@ namespace rnd
 						out.backbuffer = true;
 						if (color.load != pass_load_op::load) {
 							out.colors.push_back({ .load = color_load(color.load, camera), .clear_color = color.clear_value.value_or(glm::vec4{ 0.f }) });
-							clears_backbuffer = true;
+							clears = true;
 						}
 						continue;
 					}
@@ -86,6 +89,8 @@ namespace rnd
 					if (!texture) {
 						return false;
 					}
+					sized = texture;
+					clears = clears || color.load != pass_load_op::load;
 					out.colors.push_back({ .texture = texture, .load = color_load(color.load, camera),
 						.clear_color = color.clear_value.value_or(glm::vec4{ 0.f }) });
 				}
@@ -99,16 +104,22 @@ namespace rnd
 						driver::attachment_desc attachment{ .load = depth_load(op, camera) };
 						if (depth.clear_value) attachment.clear_depth = *depth.clear_value;
 						out.depth_stencil = attachment;
-						clears_backbuffer = true;
+						clears = true;
 					}
 				} else if (const driver::texture_handle texture = depth_texture(*depth.name, op)) {
+					sized = texture;
+					clears = clears || op != pass_load_op::load;
 					driver::attachment_desc attachment{ .texture = texture, .load = depth_load(op, camera) };
 					if (depth.clear_value) attachment.clear_depth = *depth.clear_value;
 					out.depth_stencil = attachment;
 				}
 			}
-			if (clears_backbuffer) {
-				out.render_area = camera.viewport;
+			if (sized && !out.backbuffer) {
+				const auto& extent = m_driver.info(sized).data.extent;
+				m_area = view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, camera.viewport);
+			}
+			if (clears) {
+				out.render_area = m_area;
 			}
 			return true;
 		}
@@ -174,7 +185,10 @@ namespace rnd
 		const compiled_pipeline_pass& m_pass;
 		const render_packet_t& m_packet;
 		render_context& m_context;
+		const driver::driver_interface& m_driver;
 		bool m_target_is_texture;
+		// The view's rectangle in the targets of the pass; the camera's viewport until attachments() knows them.
+		glm::ivec4 m_area;
 	};
 }
 
@@ -255,7 +269,7 @@ void rnd::pipeline_runtime::execute_group(std::span<render_packet_t> group, rend
 			if (entry.target_is_texture && *entry.target_is_texture != view.target_is_texture) {
 				continue;
 			}
-			frame_view_context view_context(*this, *entry.pass, group[i], context, view.target_is_texture);
+			frame_view_context view_context(*this, *entry.pass, group[i], context, drv, view.target_is_texture);
 			entry.instance->execute(view_context, drv);
 		}
 	}
