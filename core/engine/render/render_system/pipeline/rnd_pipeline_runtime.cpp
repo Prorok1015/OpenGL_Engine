@@ -13,15 +13,20 @@ namespace
 	constexpr std::string_view k_view_color = "view.color";
 	constexpr std::string_view k_view_depth = "view.depth";
 
-	// The camera field a pipeline target is bound to, with the tag the old passes used when the camera names none.
-	res::tag camera_target_tag(rnd::pipeline_camera_target_slot slot, const rnd::camera_render_data_t& camera)
+	// The target the camera names itself for a pipeline target bound to one of its fields; null when it names none, and the
+	// pipeline's comes from the pool. Points into `camera`.
+	const res::tag* camera_target(const std::optional<rnd::pipeline_camera_target_slot>& slot, const rnd::camera_render_data_t& camera)
 	{
-		switch (slot) {
-		case rnd::pipeline_camera_target_slot::depth_target: return rnd::resolve_depth_target(camera);
-		case rnd::pipeline_camera_target_slot::tp_accum_target: return rnd::resolve_tp_accum_target(camera);
-		case rnd::pipeline_camera_target_slot::tp_reveal_target: return rnd::resolve_tp_reveal_target(camera);
+		if (!slot) {
+			return nullptr;
 		}
-		return rnd::resolve_depth_target(camera);
+		const res::tag* own = nullptr;
+		switch (*slot) {
+		case rnd::pipeline_camera_target_slot::depth_target: own = &camera.depth_target; break;
+		case rnd::pipeline_camera_target_slot::tp_accum_target: own = &camera.tp_accum_target; break;
+		case rnd::pipeline_camera_target_slot::tp_reveal_target: own = &camera.tp_reveal_target; break;
+		}
+		return own && own->is_valid() ? own : nullptr;
 	}
 
 	rnd::driver::load_op color_load(rnd::pass_load_op op, const rnd::camera_render_data_t& camera)
@@ -52,8 +57,10 @@ namespace rnd
 	{
 	public:
 		frame_view_context(const pipeline_runtime& runtime, const compiled_pipeline_pass& pass, const render_packet_t& packet,
-			render_context& context, const driver::driver_interface& drv, bool target_is_texture)
-			: m_runtime(runtime), m_pass(pass), m_packet(packet), m_context(context), m_driver(drv), m_target_is_texture(target_is_texture)
+			render_context& context, const driver::driver_interface& drv, target_pool& pool, std::span<pipeline_runtime::view_target> targets,
+			bool target_is_texture)
+			: m_runtime(runtime), m_pass(pass), m_packet(packet), m_context(context), m_driver(drv), m_pool(pool), m_targets(targets)
+			, m_target_is_texture(target_is_texture)
 			, m_area(packet.camera.viewport)
 		{
 		}
@@ -121,6 +128,12 @@ namespace rnd
 			if (clears) {
 				out.render_area = m_area;
 			}
+			if (targets.color) {
+				for (const pass_color_target_desc& color : *targets.color) set_written(color.name, color.load);
+			}
+			if (targets.depth && targets.depth->name) {
+				set_written(*targets.depth->name, targets.depth->load.value_or(pass_load_op::load));
+			}
 			return true;
 		}
 
@@ -130,24 +143,64 @@ namespace rnd
 				return {};
 			}
 			const auto* target = m_runtime.find_target((*m_pass.pass.inputs)[index].name);
-			return target ? m_context.find_texture(tag_of(*target)) : driver::texture_handle{};
+			return target ? target_texture(*target, pass_load_op::load) : driver::texture_handle{};
 		}
 
 		driver::vertex_array_interface* frame_stream() override { return nullptr; }
 
 	private:
-		res::tag tag_of(const pipeline_runtime::target& target) const
+		using view_target = pipeline_runtime::view_target;
+
+		view_target& state_of(const pipeline_runtime::target& target) const
 		{
-			return target.camera ? camera_target_tag(*target.camera, m_packet.camera) : target.tag;
+			return m_targets[static_cast<std::size_t>(&target - m_runtime.m_targets.data())];
 		}
 
 		glm::ivec2 view_size() const { return { m_packet.camera.viewport.z, m_packet.camera.viewport.w }; }
 
-		// A target the pass loads must be there already; one it clears is made at the view's size.
+		// The texture of a pipeline target in this view. One that is loaded must have been written by an earlier pass of the
+		// view: what another view left there is not this one's.
+		driver::texture_handle target_texture(const pipeline_runtime::target& target, pass_load_op op)
+		{
+			view_target& state = state_of(target);
+			if (op == pass_load_op::load && !state.written) {
+				return {};
+			}
+			if (const res::tag* own = camera_target(target.camera, m_packet.camera)) {
+				return op == pass_load_op::load ? m_context.find_texture(*own)
+					: m_context.ensure_render_target(*own, view_size(), target.format, target.usage, target.sampling);
+			}
+			if (state.pooled == target_pool::none) {
+				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = view_size(), .sampling = target.sampling });
+			}
+			return state.pooled == target_pool::none ? driver::texture_handle{} : m_pool.texture(state.pooled);
+		}
+
+		void set_written(std::string_view name, pass_load_op op)
+		{
+			// The window's own depth is no target of the pipeline.
+			if (name == k_view_depth && !m_target_is_texture) {
+				return;
+			}
+			if (const auto* target = named_target(name); target && op != pass_load_op::load) {
+				state_of(*target).written = true;
+			}
+		}
+
+		// `view.depth` of a view that draws into a texture is the pipeline's target for the camera's depth.
+		const pipeline_runtime::target* named_target(std::string_view name) const
+		{
+			if (name == k_view_depth) {
+				const auto found = std::ranges::find(m_runtime.m_targets, std::optional{ pipeline_camera_target_slot::depth_target }, &pipeline_runtime::target::camera);
+				return found == m_runtime.m_targets.end() ? nullptr : &*found;
+			}
+			return m_runtime.find_target(name);
+		}
+
 		driver::texture_handle color_texture(std::string_view name, pass_load_op op)
 		{
 			if (name == k_view_color) {
-				const res::tag& tag = select_camera_target(m_packet.camera).texture;
+				const res::tag& tag = m_packet.camera.color_targets[0];
 				if (op == pass_load_op::load) {
 					return m_context.find_texture(tag);
 				}
@@ -155,30 +208,13 @@ namespace rnd
 					driver::texture_usage::color_target | driver::texture_usage::sampled);
 			}
 			const auto* target = m_runtime.find_target(name);
-			if (!target) {
-				return {};
-			}
-			if (op == pass_load_op::load) {
-				return m_context.find_texture(tag_of(*target));
-			}
-			return m_context.ensure_render_target(tag_of(*target), view_size(), target->format, target->usage, target->sampling);
+			return target ? target_texture(*target, op) : driver::texture_handle{};
 		}
 
 		driver::texture_handle depth_texture(std::string_view name, pass_load_op op)
 		{
-			const res::tag tag = name == k_view_depth ? resolve_depth_target(m_packet.camera) : res::tag{};
-			const auto* target = name == k_view_depth ? nullptr : m_runtime.find_target(name);
-			if (!target && name != k_view_depth) {
-				return {};
-			}
-			const res::tag& resolved = target ? tag_of(*target) : tag;
-			if (op == pass_load_op::load) {
-				return m_context.find_texture(resolved);
-			}
-			if (target) {
-				return m_context.ensure_render_target(resolved, view_size(), target->format, target->usage, target->sampling);
-			}
-			return m_context.ensure_render_target(resolved, view_size(), driver::texture_header::TYPE::D32, driver::texture_usage::depth_target);
+			const auto* target = named_target(name);
+			return target ? target_texture(*target, op) : driver::texture_handle{};
 		}
 
 		const pipeline_runtime& m_runtime;
@@ -186,6 +222,8 @@ namespace rnd
 		const render_packet_t& m_packet;
 		render_context& m_context;
 		const driver::driver_interface& m_driver;
+		target_pool& m_pool;
+		std::span<pipeline_runtime::view_target> m_targets;
 		bool m_target_is_texture;
 		// The view's rectangle in the targets of the pass; the camera's viewport until attachments() knows them.
 		glm::ivec4 m_area;
@@ -200,13 +238,13 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		target& t = m_targets.emplace_back();
 		t.name = name;
 		t.camera = desc.camera;
-		t.tag = res::tag(res::tag::memory, std::format("__pipeline_{}_rt", name));
 		t.format = to_driver_format(desc.format);
 		t.usage = is_depth_target_format(desc.format) ? driver::texture_usage::depth_target
 			: driver::texture_usage::color_target | driver::texture_usage::sampled;
 		t.sampling = desc.sampler.value_or(pipeline_sampler_desc{}).to_sampling();
 	}
 
+	m_view_targets.resize(m_targets.size());
 	m_passes.reserve(m_pipeline.passes.size());
 	for (const compiled_pipeline_pass& pass : m_pipeline.passes) {
 		pass_entry& entry = m_passes.emplace_back();
@@ -246,31 +284,41 @@ const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::str
 	return it == m_targets.end() ? nullptr : &*it;
 }
 
-void rnd::pipeline_runtime::execute_group(std::span<render_packet_t> group, render_context& context, driver::driver_interface& drv)
+void rnd::pipeline_runtime::execute_group(std::span<render_packet_t> group, render_context& context, driver::driver_interface& drv, target_pool& pool)
 {
 	PROFILE_SCOPE("Pipeline.Group");
-	// The per-view array: what the passes' conditions read of each view, filled once per group.
-	m_views.clear();
 	for (const render_packet_t& packet : group) {
-		view_state& view = m_views.emplace_back();
-		view.target_is_texture = select_camera_target(packet.camera).kind == render_target_kind::texture;
-		view.drawable = packet.camera.viewport.z >= 1 && packet.camera.viewport.w >= 1;
+		if (packet.camera.viewport.z >= 1 && packet.camera.viewport.w >= 1) {
+			execute_view(packet, context, drv, pool);
+		}
 	}
+}
 
+void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool)
+{
+	// The view gives back what it took whatever its passes did.
+	struct taken_targets
+	{
+		std::vector<view_target>& targets;
+		target_pool& pool;
+		~taken_targets()
+		{
+			for (view_target& target : targets) {
+				if (target.pooled != target_pool::none) {
+					pool.give_back(target.pooled);
+				}
+				target = view_target{};
+			}
+		}
+	};
+	const taken_targets taken{ m_view_targets, pool };
+
+	const bool target_is_texture = select_camera_target(packet.camera).kind == render_target_kind::texture;
 	for (pass_entry& entry : m_passes) {
-		if (!entry.instance) {
+		if (!entry.instance || (entry.target_is_texture && *entry.target_is_texture != target_is_texture)) {
 			continue;
 		}
-		for (std::size_t i = 0; i < group.size(); ++i) {
-			const view_state& view = m_views[i];
-			if (!view.drawable) {
-				continue;
-			}
-			if (entry.target_is_texture && *entry.target_is_texture != view.target_is_texture) {
-				continue;
-			}
-			frame_view_context view_context(*this, *entry.pass, group[i], context, drv, view.target_is_texture);
-			entry.instance->execute(view_context, drv);
-		}
+		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture);
+		entry.instance->execute(view, drv);
 	}
 }

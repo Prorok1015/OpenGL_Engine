@@ -2,7 +2,9 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
+#include "rnd_target_pool.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -26,9 +28,9 @@ namespace rnd
 		const std::vector<std::string>& problems() const noexcept { return m_problems; }
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
-		// Runs the passes over the views of one priority group as the old passes did: pass by pass, each pass over the
-		// group's views in packet order.
-		void execute_group(std::span<render_packet_t> group, render_context& context, driver::driver_interface& drv);
+		// Draws the views of one priority group one after the other, in packet order, each through all the passes. A view takes
+		// the pipeline's targets from `pool` and gives them back at its end, so no view reads what another one left (#1621).
+		void execute_group(std::span<render_packet_t> group, render_context& context, driver::driver_interface& drv, target_pool& pool);
 
 	private:
 		friend class frame_view_context;
@@ -37,7 +39,6 @@ namespace rnd
 		{
 			std::string name;
 			std::optional<pipeline_camera_target_slot> camera;
-			res::tag tag;
 			driver::texture_header::TYPE format = driver::texture_header::TYPE::RGBA8;
 			driver::texture_usage usage = driver::texture_usage::color_target;
 			render_targets::sampling sampling{};
@@ -50,12 +51,14 @@ namespace rnd
 			std::optional<bool> target_is_texture;
 		};
 
-		// The views of the group being drawn, as the passes' conditions read them.
-		struct view_state
+		// A target of m_targets in the view being drawn.
+		struct view_target
 		{
-			bool target_is_texture = false;
-			bool drawable = false;
+			std::uint32_t pooled = target_pool::none;
+			bool written = false;
 		};
+
+		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
 
 		const target* find_target(std::string_view name) const;
 
@@ -63,6 +66,7 @@ namespace rnd
 		std::vector<target> m_targets;
 		std::vector<pass_entry> m_passes;
 		std::vector<std::string> m_problems;
-		std::vector<view_state> m_views;
+		// One per m_targets; as it is made between two views.
+		std::vector<view_target> m_view_targets;
 	};
 }

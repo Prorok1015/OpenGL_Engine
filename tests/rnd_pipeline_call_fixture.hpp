@@ -671,13 +671,16 @@ namespace test_util
 		}
 	};
 
-	// The pipeline target a temporary texture stands for ("depth", "accum", "reveal"); empty for any other tag.
+	// The pipeline target ("depth", "accum", "reveal") a texture of rnd::target_pool was made for, from its tag
+	// "memory://__pool_<n>_<target>"; empty for any other tag.
 	inline std::string_view logical_target(std::string_view tag)
 	{
-		if (tag == "memory://__z_prepass_rt") return "depth";
-		if (tag == "memory://__color_rt_transparent_rt") return "accum";
-		if (tag == "memory://__waight_rt_transparent_rt") return "reveal";
-		return {};
+		constexpr std::string_view prefix = "memory://__pool_";
+		if (!tag.starts_with(prefix)) {
+			return {};
+		}
+		const std::size_t name = tag.find('_', prefix.size());
+		return name == std::string_view::npos ? std::string_view{} : tag.substr(name + 1);
 	}
 
 	// How a golden names the textures of one frame: a temporary target as `<depth#0>`, `<depth#1>`, numbered in the order the
