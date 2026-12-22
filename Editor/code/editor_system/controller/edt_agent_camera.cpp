@@ -2,6 +2,7 @@
 
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
@@ -104,6 +105,7 @@ void edt::agent_camera::tick(entt::registry* shown_reg, std::span<entt::registry
 		if (!wanted) return;
 		cam = reg.create();
 		reg.emplace<agent_camera_tag>(cam);
+		reg.emplace<scn::tool_camera>(cam);
 		scn::camera_component component;
 		component.near_distance = m_pose.near_distance;
 		component.far_distance = m_pose.far_distance;

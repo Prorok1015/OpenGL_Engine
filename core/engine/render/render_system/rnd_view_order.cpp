@@ -32,10 +32,10 @@ rnd::view_order::view_order(std::span<const render_packet_t> packets, const text
 	}
 
 	m_shows.resize(m_outputs.size() * m_outputs.size());
-	m_cycles.reserve(m_outputs.size());
 	if (std::ranges::none_of(m_outputs, [](const output& known) { return known.texture.is_valid(); })) {
 		return;
 	}
+	std::size_t shown_outputs = 0;
 	for (std::size_t i = 0; i < packets.size(); ++i) {
 		const std::size_t consumer = m_output_of[i];
 		for (const per_draw_params& own : packets[i].per_draw) {
@@ -44,8 +44,11 @@ rnd::view_order::view_order(std::span<const render_packet_t> packets, const text
 			}
 			const auto shown = std::ranges::find(m_outputs, own.texture, &output::texture);
 			if (shown != m_outputs.end() && shown != m_outputs.begin() + static_cast<std::ptrdiff_t>(consumer)) {
-				m_shows[consumer * m_outputs.size() + static_cast<std::size_t>(shown - m_outputs.begin())] = 1;
+				std::uint8_t& mark = m_shows[consumer * m_outputs.size() + static_cast<std::size_t>(shown - m_outputs.begin())];
+				shown_outputs += mark == 0 ? 1u : 0u;
+				mark = 1;
 			}
 		}
 	}
+	m_cycles.reserve(shown_outputs);
 }

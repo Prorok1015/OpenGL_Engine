@@ -19,6 +19,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -38,15 +39,13 @@ namespace
 	}
 
 	// Fills `out` from the camera, or says why it shows nothing.
-	std::string show_camera(shown_texture& out, const scn::world_display& display, const scn::display_source& source, rnd::texture_manager& textures)
+	std::string show_camera(shown_texture& out, const scn::world_display& display, const scn::display_source& source,
+		const std::pmr::vector<scn::detail::texture_view>& views, rnd::texture_manager& textures)
 	{
-		if (source.camera == entt::null) {
+		if (source.camera == entt::null || scn::detail::is_left_out(views, *source.world, source.camera)) {
 			return source.problem;
 		}
 		const auto& camera = source.world->state().get<scn::camera_component>(source.camera);
-		if (rnd::targets_backbuffer(camera.color_targets)) {
-			return std::string{ scn::k_display_of_window_camera };
-		}
 		if (camera.m_viewport.size.x < 1 || camera.m_viewport.size.y < 1) {
 			return std::string{ "its camera has no viewport, so it draws nothing" };
 		}
@@ -55,17 +54,33 @@ namespace
 		out.uv_rect = display.uv_rect ? *display.uv_rect : region_of(camera, out.texture, textures);
 		return source.problem;
 	}
+}
 
-	std::string shader_problem_of(const entt::registry& reg, entt::entity entity, const rnd::shader_object_params& reads)
-	{
-		const auto* material = reg.try_get<scn::material_desc_component>(entity);
-		const auto desc = material ? material->mlt_desc.get() : nullptr;
-		const auto shader = desc && desc->shader.is_ready() ? desc->shader.get() : nullptr;
-		if (!shader) {
-			return {};
-		}
-		return rnd::per_draw_texture_problem(*desc, *shader, reads).value_or(std::string{});
+const std::string& scn::detail::display_shader_problems::of(const material_desc_component& material, const rnd::shader_object_params& reads)
+{
+	static const std::string none;
+	if (const std::uint64_t generation = reads.generation(); generation != m_generation) {
+		m_known.clear();
+		m_generation = generation;
 	}
+	const std::shared_ptr<const rnd::material_desc> desc = material.mlt_desc.get();
+	const std::shared_ptr<const rnd::shader_desc> shader = desc && desc->shader.is_ready() ? desc->shader.get() : nullptr;
+	if (!shader) {
+		return none;
+	}
+	const auto found = std::ranges::find_if(m_known, [&](const known& entry) {
+		return entry.material.lock() == desc && entry.shader.lock() == shader;
+	});
+	if (found != m_known.end() && !material.dirty) {
+		return found->problem;
+	}
+	std::string problem = rnd::per_draw_texture_problem(*desc, *shader, reads).value_or(std::string{});
+	if (found != m_known.end()) {
+		found->problem = std::move(problem);
+		return found->problem;
+	}
+	std::erase_if(m_known, [](const known& entry) { return entry.material.expired() || entry.shader.expired(); });
+	return m_known.emplace_back(known{ desc, shader, std::move(problem) }).problem;
 }
 
 rnd::texture_id scn::detail::empty_slot(rnd::texture_manager& textures)
@@ -75,7 +90,8 @@ rnd::texture_id scn::detail::empty_slot(rnd::texture_manager& textures)
 }
 
 std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures(context_manager& contexts, rnd::texture_manager& textures,
-	const rnd::shader_object_params* reads, std::vector<view_row>& rows)
+	const std::pmr::vector<texture_view>& views, const rnd::shader_object_params* reads, display_shader_problems& shaders,
+	std::vector<view_row>& rows)
 {
 	std::pmr::vector<shown_texture> shown(ds::frame_allocator());
 	std::size_t count = 0;
@@ -97,10 +113,12 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 				out.entity = entity;
 				out.texture = empty_slot(textures);
 				const auto say = [&](const std::string& problem) {
-					if (!problem.empty()) rows.push_back({ &world, std::format("{}: {}", display_name(world, entity), problem) });
+					if (!problem.empty()) rows.push_back({ &world, std::format("{}: {}", display_text(world, entity), problem) });
 				};
-				say(show_camera(out, display, find_display_source(set, world, entity, display), textures));
-				if (reads) say(shader_problem_of(reg, entity, *reads));
+				say(show_camera(out, display, find_display_source(set, world, entity, display), views, textures));
+				if (const auto* material = reads ? reg.try_get<material_desc_component>(entity) : nullptr) {
+					say(shaders.of(*material, *reads));
+				}
 			}
 		});
 	});

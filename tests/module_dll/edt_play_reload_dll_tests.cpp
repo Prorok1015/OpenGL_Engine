@@ -89,7 +89,7 @@ struct dll_play_fixture : test_util::module_env
 		contexts().level_set().set_mode(ecs::run_mode::edit);
 		auto& catalog = contexts().catalog();
 		if (!catalog.find(entt::type_hash<scn::name_component>::value())) scn::register_engine_components(catalog);
-		if (!catalog.find("edt.editor_camera")) catalog.add_editor_only<edt::editor_camera_tag>("edt.editor_camera");
+		edt::register_camera_components(catalog);
 	}
 
 	~dll_play_fixture()

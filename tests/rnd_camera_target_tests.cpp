@@ -3,6 +3,7 @@
 #include <vector>
 #include <entt/entt.hpp>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include "edt_camera_redirect.h"
 
@@ -68,12 +69,21 @@ BOOST_AUTO_TEST_CASE(EditorRedirectsBackbufferCamerasToTextures) {
 	BOOST_TEST(!rnd::targets_backbuffer(redirected.color_targets));
 	BOOST_TEST((reg.get<scn::camera_component>(editor_cam).color_targets[0] == editor_rt));
 	BOOST_TEST(redirector.tracked_count() == 1u); // the editor camera's own target is not ours
+	BOOST_TEST(reg.all_of<scn::window_camera>(game_cam));
+	BOOST_TEST(!reg.all_of<scn::window_camera>(editor_cam));
 
 	// Already redirected: nothing left to do.
 	redirector.begin_frame();
 	BOOST_TEST(redirector.redirect(reg, "w0") == 0u);
 	redirector.end_frame({});
 	BOOST_TEST(redirector.tracked_count() == 1u);
+
+	// Somebody gave the camera a texture of its own: it is no window camera any more.
+	reg.get<scn::camera_component>(game_cam).color_targets[0] = res::tag(res::tag::memory, "__own_rt");
+	redirector.begin_frame();
+	redirector.redirect(reg, "w0");
+	redirector.end_frame({});
+	BOOST_TEST(!reg.all_of<scn::window_camera>(game_cam));
 }
 
 BOOST_AUTO_TEST_CASE(RedirectedTargetsAreSharedWithinAScopeAndDifferBetweenScopes) {

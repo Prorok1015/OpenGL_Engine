@@ -336,10 +336,7 @@ struct play_fixture : test_util::module_env
 		// editor puts back itself.
 		auto& catalog = contexts().catalog();
 		if (!catalog.find(entt::type_hash<scn::name_component>::value())) scn::register_engine_components(catalog);
-		if (!catalog.find("edt.editor_camera")) {
-			catalog.add_editor_only<edt::editor_camera_tag>("edt.editor_camera");
-			catalog.add_editor_only<edt::prefab_camera_tag>("edt.prefab_camera");
-		}
+		edt::register_camera_components(catalog);
 		g_markers_seen = 0;
 	}
 

@@ -3,18 +3,14 @@
 #include <snk/common/snk_api.h>
 #include <entt/entity/registry.hpp>
 #include <string>
-#include <string_view>
 
 namespace scn
 {
 	class context_set;
 	class world_context;
 
-	// A display of a camera that draws into the window shows nothing. In the editor such a camera draws into a texture of the
-	// Game view, so the editor says this itself.
-	inline constexpr std::string_view k_display_of_window_camera = "its camera draws into the window, not into a texture: give the camera a color target";
-
-	// The camera a world_display shows now.
+	// The camera a world_display shows now: the named one, else the camera with a texture target whose entity has the lowest
+	// index, which for a world as it was loaded is the first of its file. The same in the editor as in the game (scn_camera_marks.h).
 	struct display_source
 	{
 		world_context* world = nullptr;
@@ -25,7 +21,4 @@ namespace scn
 
 	// Looked up anew each time: worlds and cameras come and go. `holder` is the world of `set` that has the display on `entity`.
 	SNK_API display_source find_display_source(const context_set& set, const world_context& holder, entt::entity entity, const world_display& display);
-
-	// "display 'monitor/screen' of world '3d'", as Problems names it.
-	SNK_API std::string display_name(const world_context& holder, entt::entity entity);
 }
