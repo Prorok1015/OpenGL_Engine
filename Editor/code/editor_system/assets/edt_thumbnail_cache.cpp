@@ -64,7 +64,7 @@ edt::thumbnail_disk_cache::thumbnail_disk_cache(std::filesystem::path cache_root
 }
 
 edt::thumbnail_disk_cache::thumbnail_disk_cache(std::filesystem::path cache_root, limits with)
-	: m_limits(with)
+	: m_limits(std::move(with))
 {
 	std::random_device random;
 	m_tmp_prefix = std::format("{:08x}{:08x}", random(), random());
@@ -73,6 +73,12 @@ edt::thumbnail_disk_cache::thumbnail_disk_cache(std::filesystem::path cache_root
 	if (ec) {
 		m_root = std::move(cache_root);
 	}
+}
+
+bool edt::thumbnail_disk_cache::settled(const beneath::file_stamp& stamp, std::int64_t seen_at_ns) const
+{
+	const std::int64_t limit = seen_at_ns - m_limits.settle_ns;
+	return stamp.write_time_ns <= limit && stamp.change_time_ns <= limit;
 }
 
 std::string edt::thumbnail_disk_cache::key_of(const std::filesystem::path& relative, const beneath::file_stamp& stamp)
@@ -182,6 +188,8 @@ edt::thumbnail_decoded edt::thumbnail_disk_cache::load_or_decode(const std::file
 	look.max_bytes = k_thumbnail_max_file_bytes;
 	look.stamp_only = true;
 	std::vector<std::byte> nothing;
+	// Taken before the look: a long decode must not age a stamp that was young when the file was read.
+	const std::int64_t seen_at = m_limits.clock_ns ? m_limits.clock_ns() : now_ns();
 	const beneath::read_result seen = beneath::read_beneath(look, nothing);
 	std::string key;
 	if (!m_open) {
@@ -198,7 +206,7 @@ edt::thumbnail_decoded edt::thumbnail_disk_cache::load_or_decode(const std::file
 
 	std::optional<beneath::file_stamp> read_stamp;
 	thumbnail_decoded decoded = decode(root, relative, read_stamp);
-	if (decoded.pixels && !key.empty() && m_open && read_stamp && *read_stamp == *seen.stamp) {
+	if (decoded.pixels && !key.empty() && m_open && read_stamp && *read_stamp == *seen.stamp && settled(*seen.stamp, seen_at)) {
 		write_entry(key, *decoded.pixels);
 	}
 	return decoded;

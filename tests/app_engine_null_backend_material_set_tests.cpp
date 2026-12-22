@@ -415,6 +415,7 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 	desc.set_uniform("alpha_cutoff", json::value(0.5f));
 	desc.shader = storage.require<res::resource_system>().require_sync<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
 	desc.samplers_textures = { res::tag{}, res::tag{} };	// two slots without a texture
+	desc.sampler_uv_rects = { glm::vec4{ 0.5f, 0.f, 0.25f, 0.25f } };
 
 	const auto config = compiler->compile(desc, rnd::material_compile_context{ &render.get_texture_manager(), false, std::nullopt });
 
@@ -427,6 +428,8 @@ BOOST_AUTO_TEST_CASE(TheCompilerPacksTheMaterialIntoThePodBlockOfTheShader)
 	BOOST_TEST(std::memcmp(config.rdata.material_params.data(), &expected, sizeof(expected)) == 0);
 	BOOST_REQUIRE(config.rdata.samplers.size() == 2u);
 	BOOST_TEST(!config.rdata.samplers[0].is_valid());
+	BOOST_REQUIRE(config.rdata.sampler_uv_rects.size() == 1u);
+	BOOST_CHECK((config.rdata.sampler_uv_rects[0] == glm::vec4{ 0.5f, 0.f, 0.25f, 0.25f }));
 
 	// The block is bytes: nothing is left that the driver would set by name.
 	static_assert(std::is_same_v<decltype(config.rdata.material_params), std::vector<std::byte>>);

@@ -52,7 +52,9 @@ namespace ds {
 			void* raw_ptr;
 		};
 
-		std::unordered_map<void*, alloc_info> allocations_;
+		// The records come from a pool: a frame that allocates as the last one did takes nothing from the heap (#1629).
+		std::pmr::unsynchronized_pool_resource record_pool_;
+		std::pmr::unordered_map<void*, alloc_info> allocations_{&record_pool_};
 
 		void fill_guard(std::byte* ptr) const noexcept;
 		bool check_guard(const std::byte* ptr) const noexcept;

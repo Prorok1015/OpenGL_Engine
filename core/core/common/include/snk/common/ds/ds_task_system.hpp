@@ -209,8 +209,8 @@ namespace ds {
 			// to holds it; for a task bound to none, the queued call alone does.
 			void continue_on_main(std::shared_ptr<held_slot> slot);
 			void continue_on_main(std::function<void(void*)> fn);
-			// finalize() has returned: the continuations are queued (or ran inline) and nothing of the task's runs any
-			// more. Later than done(), which the status store makes true before finalize().
+			// The continuations are queued (or ran inline) and no code of the task's caller runs any more; finalize() may
+			// still be taking the owners' mutexes. Later than done(), which the status store makes true before finalize().
 			[[nodiscard]] bool finalized() const;
 			// Main thread. finalize() never waits for the main thread (it only queues), so this cannot deadlock.
 			void wait_finalized();

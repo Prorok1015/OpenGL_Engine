@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/driver/rnd_bind_group.h>
+#include <snk/render/texture/rnd_texture_id.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -61,13 +62,22 @@ namespace rnd
 		std::uint32_t param_mask = 0;
 		std::uint32_t pad0[2]{};
 		glm::vec4 params[object_param::count]{};
+		// The draw's own values (per_draw_params); the defaults change nothing.
+		glm::vec4 uv_rect = whole_uv_rect;
+		glm::vec4 tint{ 1.0f };
+		glm::vec4 slice{ 0.0f };
+		glm::vec4 slice_uv{ 0.0f };
 	};
 
 	static_assert(offsetof(object_data, world) == 0);
 	static_assert(offsetof(object_data, bone_offset) == 64);
 	static_assert(offsetof(object_data, param_mask) == 68);
 	static_assert(offsetof(object_data, params) == 80);
-	static_assert(sizeof(object_data) == 144);
+	static_assert(offsetof(object_data, uv_rect) == 144);
+	static_assert(offsetof(object_data, tint) == 160);
+	static_assert(offsetof(object_data, slice) == 176);
+	static_assert(offsetof(object_data, slice_uv) == 192);
+	static_assert(sizeof(object_data) == 208);
 
 	// Set 0: Matrices and GlobalLights, read by vertex and fragment stages.
 	inline driver::bind_group_layout_desc frame_layout_desc()

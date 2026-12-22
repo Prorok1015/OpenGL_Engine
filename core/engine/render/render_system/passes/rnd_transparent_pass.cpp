@@ -92,6 +92,8 @@ void transparent_pass::execute(render_context &context,
 
     for (std::size_t i = 0; i < packet.transparent_draws.size(); ++i) {
       const auto &dc = packet.transparent_draws[i];
+      if (dc.geometry == rnd::frame_stream_geometry)
+        continue; // only view_context has the frame's vertex stream
       auto *va = context.geometry(packet.geometry_of(dc));
       if (!va)
         continue;

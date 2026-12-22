@@ -66,6 +66,52 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_RoundTrip_Scalars)
 	BOOST_TEST(dst.samplers_textures[1] == src.samplers_textures[1]);
 }
 
+// #1623: the uv rects of the sampler slots, parallel to "samplers".
+BOOST_AUTO_TEST_CASE(MaterialDesc_SamplerUvRects_RoundTrip_WithoutTheWholeTextureRectsAtTheEnd)
+{
+	scn::material_desc src;
+	src.samplers_textures = { res::tag{ "res://a.desc" }, res::tag{ "res://b.desc" }, res::tag{ "res://c.desc" } };
+	src.sampler_uv_rects = { rnd::whole_uv_rect, glm::vec4{ 0.1f, 0.2f, 0.5f, 0.25f }, rnd::whole_uv_rect };
+	json::object data;
+	src.serialize(data);
+	// The whole texture before a rect keeps its place; the one at the end is not written.
+	BOOST_REQUIRE(data.contains("sampler_uv_rects"));
+	BOOST_TEST(data.at("sampler_uv_rects") == json::parse("[[0.0,0.0,1.0,1.0],[0.1,0.2,0.5,0.25]]"));
+
+	scn::material_desc dst;
+	dst.deserialize(shared_desc_system(), data);
+	BOOST_REQUIRE(dst.sampler_uv_rects.size() == 2u);
+	BOOST_CHECK(dst.sampler_uv_rects[0] == rnd::whole_uv_rect);
+	BOOST_CHECK((dst.sampler_uv_rects[1] == glm::vec4{ 0.1f, 0.2f, 0.5f, 0.25f }));
+}
+
+BOOST_AUTO_TEST_CASE(MaterialDesc_WithoutSamplerUvRects_WritesNoKey)
+{
+	scn::material_desc material;
+	material.samplers_textures = { res::tag{ "res://a.desc" } };
+	json::object data;
+	material.serialize(data);
+	BOOST_TEST(!data.contains("sampler_uv_rects"));
+
+	material.sampler_uv_rects = { rnd::whole_uv_rect };
+	json::object whole;
+	material.serialize(whole);
+	BOOST_TEST(json::value(whole) == json::value(data));
+}
+
+BOOST_AUTO_TEST_CASE(MaterialDesc_ADamagedUvRect_IsTheWholeTexture_TheOthersKeepTheirPlaces)
+{
+	const json::object data = json::parse(R"({"samplers":["res://a.desc","res://b.desc","res://c.desc","res://d.desc"],
+		"sampler_uv_rects":[[0,0,0.5],"half",[0.5,0.5,0.5,0.5],null]})").as_object();
+	scn::material_desc material;
+	material.deserialize(shared_desc_system(), data);
+	BOOST_REQUIRE(material.sampler_uv_rects.size() == 4u);
+	BOOST_CHECK(material.sampler_uv_rects[0] == rnd::whole_uv_rect);
+	BOOST_CHECK(material.sampler_uv_rects[1] == rnd::whole_uv_rect);
+	BOOST_CHECK((material.sampler_uv_rects[2] == glm::vec4{ 0.5f }));
+	BOOST_CHECK(material.sampler_uv_rects[3] == rnd::whole_uv_rect);
+}
+
 BOOST_AUTO_TEST_CASE(MaterialDesc_RoundTrip_AllRenderModes)
 {
 	using rnd::driver::RENDER_MODE;
@@ -148,7 +194,7 @@ BOOST_AUTO_TEST_CASE(MaterialDesc_IsADataDocumentType_ThroughTheCodecOfItsSample
 	BOOST_TEST((std::ranges::find(types, "material_desc") != types.end()));
 
 	const std::vector<std::string_view> codecs = desc::schema_generator<scn::material_desc>::codec_fields();
-	BOOST_TEST((codecs == std::vector<std::string_view>{ "samplers_textures", "uniforms" }));
+	BOOST_TEST((codecs == std::vector<std::string_view>{ "samplers_textures", "sampler_uv_rects", "uniforms" }));
 	BOOST_TEST(desc::document_problem(*schema, descs->schemas(), codecs).empty());
 	BOOST_TEST(!desc::document_problem(*schema, descs->schemas()).empty());
 }

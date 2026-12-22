@@ -1266,6 +1266,9 @@ void rnd::texture_manager::take_decoded(const res::tag& tag, runtime_image& imag
 
 void rnd::texture_manager::collect_decodes()
 {
+	if (m_runtime_decoding.empty()) {
+		return;
+	}
 	std::vector<res::tag> finished;
 	std::erase_if(m_runtime_decoding, [this, &finished](const res::tag& tag) {
 		const auto found = m_runtime_images.find(tag);

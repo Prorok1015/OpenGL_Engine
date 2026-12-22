@@ -47,17 +47,17 @@
 //     system, a camera and N copies of one of its quads, res://base_material.desc). Times the extract stage (and Pass.FrameUpload when the internal profiler records it), checks
 //     that the sorted draws switch material once per material and that the material cache compiles nothing while the
 //     tracks play. Report: SNK_BENCH_JSON (default bench_material_override.json).
-//   - ObjectBlockOf80Versus144Bytes: the upload of N objects' per-draw data at the ObjectData of before #1473 (80 bytes:
-//     world, bone_offset) and of now (144 bytes: + mask and four vec4 parameters). Report: SNK_BENCH_BLOCK_JSON (default
+//   - ObjectBlockOf80Versus208Bytes: the upload of N objects' per-draw data at the ObjectData of before #1473 (80 bytes:
+//     world, bone_offset) and of now (208 bytes: + mask and eight vec4: parameters #1473, per-draw #1623). Report: SNK_BENCH_BLOCK_JSON (default
 //     bench_material_override_block.json).
 //
 // Why the block comparison replicates the upload instead of setting every mask to 0: a mask of 0 still packs and
-// uploads 144 bytes, so it measures nothing of the larger block. Both sizes go through one copy of the code of
+// uploads 208 bytes, so it measures nothing of the larger block. Both sizes go through one copy of the code of
 // frame_upload_pass + per_draw_data::upload (pack each draw, copy it into a staging buffer at the ring's stride, one
 // update_buffer), templated on the element, over the same draws, interleaved frame by frame; the real
-// frame_upload_pass (144) is timed beside them to show the copy tracks it. The ring's stride rounds the element up to
+// frame_upload_pass (208) is timed beside them to show the copy tracks it. The ring's stride rounds the element up to
 // the uniform offset alignment: at the null backend's (and most GPUs') 256 both sizes upload 256 bytes per object, so
-// the difference is the packing and the copy; at 64 (some GPUs) it is 128 against 192 bytes, timed as well.
+// the difference is the packing and the copy; at 64 (some GPUs) it is 128 against 256 bytes, timed as well.
 
 namespace {
 
@@ -158,7 +158,7 @@ struct object_data_80
 	std::uint32_t pad0[3]{};
 };
 static_assert(sizeof(object_data_80) == 80);
-static_assert(sizeof(rnd::object_data) == 144);
+static_assert(sizeof(rnd::object_data) == 208);
 
 template<class Object>
 Object object_of(const rnd::render_packet_t& packet, const rnd::draw_call_t& dc)
@@ -422,7 +422,7 @@ BOOST_FIXTURE_TEST_CASE(FrameOfObjectsWithTheirOwnEmissive, frame_bench_fixture,
 		{ "upload_ms", upload } }, "SNK_BENCH_JSON", "bench_material_override.json");
 }
 
-BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus144Bytes, block_bench_fixture, * tt::disabled())
+BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus208Bytes, block_bench_fixture, * tt::disabled())
 {
 	const std::size_t objects = objects_to_make();
 	std::vector<rnd::draw_call_t> draws(objects);
@@ -481,15 +481,15 @@ BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus144Bytes, block_bench_fixture, * tt
 		std::vector<double> ms;
 	};
 	std::vector<variant> variants;
-	variants.push_back({ "frame_upload_pass (144)", sizeof(rnd::object_data), draw_data.object_stride(),
+	variants.push_back({ "frame_upload_pass (208)", sizeof(rnd::object_data), draw_data.object_stride(),
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { context.use_packets(&packets); pass.execute(context, driver); }, {} });
 	variants.push_back({ "copy 80", sizeof(object_data_80), small_driver.stride,
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_driver.upload(packets.front()); }, {} });
-	variants.push_back({ "copy 144", sizeof(rnd::object_data), large_driver.stride,
+	variants.push_back({ "copy 208", sizeof(rnd::object_data), large_driver.stride,
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_driver.upload(packets.front()); }, {} });
 	variants.push_back({ "copy 80, align 64", sizeof(object_data_80), small_64.stride,
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_64.upload(packets.front()); }, {} });
-	variants.push_back({ "copy 144, align 64", sizeof(rnd::object_data), large_64.stride,
+	variants.push_back({ "copy 208, align 64", sizeof(rnd::object_data), large_64.stride,
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_64.upload(packets.front()); }, {} });
 	for (auto& v : variants) v.ms.reserve(measured_frames);
 

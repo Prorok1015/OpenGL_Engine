@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <utility>
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
@@ -47,6 +48,10 @@ namespace rnd {
 		bool wireframe = false;
 		// The `time` of the camera's world as the shaders see it (rnd::shader_time); every scene pass writes it.
 		float time = 0.0f;
+		// The res:// pipeline desc that draws this camera (scn::camera_pipeline); empty: the project's default.
+		res::tag pipeline;
+		// Layers the camera draws, bit i is layer i.
+		std::uint32_t cull_mask = ~std::uint32_t{ 0 };
 	};
 
 	// Where a camera's main color goes: straight to the window's default framebuffer, or into a texture.
@@ -113,6 +118,26 @@ namespace rnd {
 		return fallback;
 	};
 
+	// The same targets without a copy, for the frame: the tag is the camera's own or a static, so it lives as long as
+	// `cam`. New names, since a return type is not in the symbol a module built against an older header shares.
+	inline const res::tag& depth_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_depth_target(camera_render_data_t{});
+		return cam.depth_target.is_valid() ? cam.depth_target : fallback;
+	}
+
+	inline const res::tag& tp_accum_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_tp_accum_target(camera_render_data_t{});
+		return cam.tp_accum_target.is_valid() ? cam.tp_accum_target : fallback;
+	}
+
+	inline const res::tag& tp_reveal_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_tp_reveal_target(camera_render_data_t{});
+		return cam.tp_reveal_target.is_valid() ? cam.tp_reveal_target : fallback;
+	}
+
 	// The bone matrices of the skeletons a packet's draws use, copied out of the ECS during extract. A skeleton
 	// shared by several draws is copied once. Frame temporary: the vectors use the frame allocator.
 	struct bone_palette_t {
@@ -153,12 +178,46 @@ namespace rnd {
 	};
 
 	using geometry_id = draw_ref<struct geometry_table>;
+	// A draw whose range is in the frame's vertex stream (stream_vertex), not in a geometry of the packet's table.
+	inline constexpr geometry_id frame_stream_geometry{ geometry_id::none - 1 };
 	using skin_id = draw_ref<struct skin_table>;
 	// The material parameters a draw's object sets for itself (#1473): an index into the packet's object_params.
 	using object_params_id = draw_ref<struct object_params_table>;
+	// What one draw sets for itself beyond its material (per_draw_params): an index into the packet's per_draw.
+	using per_draw_id = draw_ref<struct per_draw_table>;
 	// Names a material instance: an index into the renderer's material_instance_cache, valid for the frame
 	// the draw was extracted in.
 	using material_instance_id = draw_ref<struct material_table>;
+
+	// What one draw sets for itself without a material of its own (EPIC-85 section 3.3).
+	struct per_draw_params
+	{
+		// In place of the texture of the material's sampler 0; no texture: the material's.
+		texture_id texture;
+		// 1: `clip_rect` holds, 0: the draw is not clipped.
+		uint32_t clipped = 0;
+		// {left, bottom, width, height}: pixels of the target, the origin at its bottom left, as
+		// driver_interface::set_scissor takes it.
+		glm::ivec4 clip_rect{ 0 };
+		// In place of the uv_rect of the material's sampler 0.
+		glm::vec4 uv_rect = whole_uv_rect;
+		glm::vec4 tint{ 1.0f };
+		// The borders of a nine-slice, {left, top, right, bottom}: as fractions of the element and of the uv_rect.
+		glm::vec4 slice{ 0.0f };
+		glm::vec4 slice_uv{ 0.0f };
+	};
+	static_assert(std::is_trivially_copyable_v<per_draw_params> && std::is_standard_layout_v<per_draw_params>);
+
+	// A vertex of the frame's vertex stream (text, UI quads), in the space of the draw's transform.
+	struct stream_vertex
+	{
+		glm::vec3 position{ 0.0f };
+		glm::vec2 uv{ 0.0f };
+		// RGBA8, premultiplied, red in the lowest byte (SHADER_DATA_TYPE::VEC4_U8_NORM).
+		uint32_t color = 0xffffffffu;
+	};
+	static_assert(sizeof(stream_vertex) == 24, "the vertex layout of the stream is 24 bytes: vec3, vec2, four bytes");
+	static_assert(std::is_trivially_copyable_v<stream_vertex> && std::is_standard_layout_v<stream_vertex>);
 
 	// What a draw is sorted within: the list it lives in.
 	enum class draw_pass : uint8_t { opaque = 0, transparent = 1 };
@@ -216,8 +275,15 @@ namespace rnd {
 		uint32_t bone_offset = 0;
 		uint32_t bone_count  = 0;
 
-		// Appended last (#1473): a module's pass that reads draws sees every field before it where it was.
+		// Appended (#1473): a module's pass that reads draws sees every field before it where it was.
 		object_params_id params;
+
+		// Appended (#1623). The place of the draw's entity in the walk of its world's hierarchy: what sort `hierarchy`
+		// orders by.
+		uint32_t hierarchy_order = 0;
+		// The bits of the entity's scn::spatial_layers: a pass draws the layers its filter names. Layer 0 by default.
+		uint32_t layers = 1u;
+		per_draw_id per_draw;
 	};
 	static_assert(std::is_trivially_copyable_v<draw_call_t>, "a draw call is copied and sorted as plain data");
 	static_assert(std::is_standard_layout_v<draw_call_t>);
@@ -265,25 +331,44 @@ namespace rnd {
 		std::pmr::vector<res::tag> geometries{ds::frame_allocator()};
 		std::pmr::vector<res::tag> skins{ds::frame_allocator()};
 
-		const res::tag& geometry_of(const draw_call_t& draw) const { return geometries[draw.geometry.index]; }
+		// The geometry of a draw of the packet's table. A frame_stream_geometry draw has none: ask for it first.
+		const res::tag& geometry_of(const draw_call_t& draw) const
+		{
+			ASSERT_MSG(draw.geometry.index < geometries.size(), "geometry {} of a draw is not one of the packet's {}",
+				draw.geometry.index, geometries.size());
+			return draw.geometry.index < geometries.size() ? geometries[draw.geometry.index] : res::tag::null;
+		}
 		// The skin tag of a skinned draw; the null tag for a draw without one.
 		const res::tag& skin_of(const draw_call_t& draw) const { return draw.skin.is_valid() ? skins[draw.skin.index] : res::tag::null; }
 
 		uint32_t opaque_object(std::size_t draw) const { return object_base + static_cast<uint32_t>(draw); }
 		uint32_t transparent_object(std::size_t draw) const { return object_base + static_cast<uint32_t>(opaque_draws.size() + draw); }
 
-		// Appended last (#1473): the material parameters of the draws that set some (draw_call_t::params).
+		// Appended (#1473): the material parameters of the draws that set some (draw_call_t::params).
 		std::pmr::vector<rnd::object_params> params{ds::frame_allocator()};
 		// What the draw's object sets of its material parameters; null for a draw without.
 		const rnd::object_params* params_of(const draw_call_t& draw) const { return draw.params.is_valid() ? &params[draw.params.index] : nullptr; }
+
+		// Appended (#1623): what the draws that set something of their own set (draw_call_t::per_draw).
+		std::pmr::vector<per_draw_params> per_draw{ds::frame_allocator()};
+		// Null for a draw without.
+		const per_draw_params* per_draw_of(const draw_call_t& draw) const
+		{
+			return draw.per_draw.is_valid() ? &per_draw[draw.per_draw.index] : nullptr;
+		}
 	};
 
 	// Puts the packets in render order: ascending render_priority, packets of one priority in the order they were
-	// extracted in (stable).
+	// extracted in (stable). An insertion in place: std::stable_sort takes a buffer from the heap, and a frame has few cameras.
 	inline void sort_packets_by_priority(std::span<render_packet_t> packets)
 	{
-		std::stable_sort(packets.begin(), packets.end(),
-			[](const render_packet_t& a, const render_packet_t& b) { return a.camera.render_priority < b.camera.render_priority; });
+		for (auto it = packets.begin(); it != packets.end(); ++it) {
+			const auto place = std::upper_bound(packets.begin(), it, it->camera.render_priority,
+				[](int priority, const render_packet_t& packet) { return priority < packet.camera.render_priority; });
+			if (place != it) {
+				std::rotate(place, it, it + 1);
+			}
+		}
 	}
 
 	// Calls visit(group) for each run of packets with one render_priority, lowest first. `packets` must be sorted

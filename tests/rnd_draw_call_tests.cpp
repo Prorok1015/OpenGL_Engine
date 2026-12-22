@@ -2,6 +2,7 @@
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/shader/rnd_shader_config_cache.h>
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -22,6 +23,11 @@ static_assert(std::is_trivially_copyable_v<rnd::geometry_id>);
 static_assert(std::is_trivially_copyable_v<rnd::skin_id>);
 static_assert(std::is_trivially_copyable_v<rnd::material_instance_id>);
 static_assert(std::is_trivially_copyable_v<rnd::variant_id>);
+static_assert(rnd::frame_stream_geometry.is_valid());
+static_assert(rnd::frame_stream_geometry != rnd::geometry_id{});
+static_assert(offsetof(rnd::stream_vertex, position) == 0);
+static_assert(offsetof(rnd::stream_vertex, uv) == 12);
+static_assert(offsetof(rnd::stream_vertex, color) == 20);
 
 constexpr rnd::draw_pass opaque = rnd::draw_pass::opaque;
 constexpr rnd::draw_pass transparent = rnd::draw_pass::transparent;
@@ -46,6 +52,9 @@ BOOST_AUTO_TEST_CASE(DefaultDrawNamesNothing)
 	BOOST_TEST(!draw.skin.is_valid());
 	BOOST_TEST(!draw.variant.is_valid());
 	BOOST_TEST(draw.bone_count == 0u);
+	BOOST_TEST(!draw.per_draw.is_valid());
+	BOOST_TEST(draw.hierarchy_order == 0u);
+	BOOST_TEST(draw.layers == 1u);	// layer 0, as an entity without scn::spatial_layers
 }
 
 BOOST_AUTO_TEST_CASE(DrawCallSurvivesAMemcpy)
@@ -62,6 +71,9 @@ BOOST_AUTO_TEST_CASE(DrawCallSurvivesAMemcpy)
 	draw.transform[3][0] = 10.0f;
 	draw.bone_offset = 11;
 	draw.bone_count = 12;
+	draw.hierarchy_order = 13;
+	draw.layers = 14;
+	draw.per_draw.index = 15;
 
 	rnd::draw_call_t copy;
 	std::memcpy(&copy, &draw, sizeof(copy));
@@ -73,6 +85,9 @@ BOOST_AUTO_TEST_CASE(DrawCallSurvivesAMemcpy)
 	BOOST_CHECK(copy.transform == draw.transform);
 	BOOST_TEST(copy.bone_offset == 11u);
 	BOOST_TEST(copy.bone_count == 12u);
+	BOOST_TEST(copy.hierarchy_order == 13u);
+	BOOST_TEST(copy.layers == 14u);
+	BOOST_TEST(copy.per_draw.index == 15u);
 }
 
 BOOST_AUTO_TEST_CASE(DepthQuantizationGrowsWithDistance)
@@ -165,6 +180,38 @@ BOOST_AUTO_TEST_CASE(PacketResolvesIdsAgainstItsTables)
 
 	draw.skin.index = 0;
 	BOOST_TEST(packet.skin_of(draw) == res::tag::make("skins/a"));
+
+	BOOST_TEST(packet.per_draw_of(draw) == nullptr);	// a draw that sets nothing of its own
+	rnd::per_draw_params own;
+	own.tint = glm::vec4{ 0.5f };
+	packet.per_draw.push_back(own);
+	draw.per_draw.index = 0;
+	BOOST_REQUIRE(packet.per_draw_of(draw) != nullptr);
+	BOOST_TEST(packet.per_draw_of(draw)->tint.x == 0.5f);
 }
+
+BOOST_AUTO_TEST_CASE(PerDrawParamsByDefault_ChangeNothing)
+{
+	const rnd::per_draw_params params;
+	BOOST_TEST(!params.texture.is_valid());
+	BOOST_TEST(params.clipped == 0u);
+	BOOST_CHECK(params.uv_rect == rnd::whole_uv_rect);
+	BOOST_CHECK(params.tint == glm::vec4{ 1.0f });
+	BOOST_CHECK(params.slice == glm::vec4{ 0.0f });
+	BOOST_CHECK(params.slice_uv == glm::vec4{ 0.0f });
+}
+
+#if !SNK_ASSERTS_ENABLED
+// With asserts on it is an abort: such an index is a bug of whoever made the draw.
+BOOST_AUTO_TEST_CASE(AGeometryThatIsNotOfTheTable_IsTheNullTag)
+{
+	rnd::render_packet_t packet;
+	packet.geometries.push_back(res::tag::make("geometry/a"));
+	rnd::draw_call_t draw;
+	BOOST_TEST(!packet.geometry_of(draw).is_valid());
+	draw.geometry = rnd::frame_stream_geometry;
+	BOOST_TEST(!packet.geometry_of(draw).is_valid());
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -6,8 +6,13 @@
 #include <cstdint>
 #include <functional>
 
+#include <glm/vec4.hpp>
+
 namespace rnd
 {
+	// The part of its texture a sampler reads, a "uv_rect": the offset in .xy and the scale in .zw of a uv of 0..1.
+	inline constexpr glm::vec4 whole_uv_rect{ 0.0f, 0.0f, 1.0f, 1.0f };
+
 	// A texture of the renderer by a name that outlives its GPU object: the slot a texture_manager keeps for a tag.
 	// The slot stays when the texture is reloaded, recreated at another size, destroyed, or still loading, so a
 	// packet, a material or a pass can hold the id for as long as it likes and ask what is behind it when it draws.

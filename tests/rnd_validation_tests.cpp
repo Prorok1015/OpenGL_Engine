@@ -218,6 +218,53 @@ BOOST_AUTO_TEST_CASE(ViewportOutsideTheRenderTargetIsReported)
 	BOOST_TEST((inner().viewport() == glm::ivec4(-1, 0, 8, 8)));
 }
 
+BOOST_AUTO_TEST_CASE(AScissorOutsideAPass_OrOfANegativeSize_IsReportedAndDropped)
+{
+	drv->set_scissor({ 0, 0, 8, 8 });
+	expect_only(state(), vl::rule::scissor_outside_pass);
+	BOOST_TEST(!inner().scissor().has_value());
+
+	open_pass();
+	drv->set_scissor({ 0, 0, -1, 8 });
+	drv->set_scissor({ 0, 0, 8, -1 });
+	BOOST_TEST(state().total() == 3u);
+	BOOST_TEST(state().count(vl::rule::invalid_scissor) == 2u);
+	BOOST_TEST(!inner().scissor().has_value());
+
+	// Partly or wholly outside the target, or empty: a clipped element may be.
+	drv->set_scissor({ -4, -4, 8, 8 });
+	drv->set_scissor({ 12, 12, 100, 100 });
+	drv->set_scissor({ 0, 0, 0, 0 });
+	BOOST_TEST(state().total() == 3u);
+	BOOST_REQUIRE(inner().scissor().has_value());
+	BOOST_TEST((*inner().scissor() == glm::ivec4(0, 0, 0, 0)));
+	BOOST_TEST(static_cast<int>(state().trace().back().op) == static_cast<int>(vl::trace_op::set_scissor));
+}
+
+BOOST_AUTO_TEST_CASE(ADrawWithScissorTest_NeedsARectangleSetInItsPass)
+{
+	auto mesh = make_geometry(*drv, 3);
+	open_pass();
+	pipeline_desc clipped = pipeline_for_pass();
+	clipped.scissor_test = true;
+	const pipeline_handle pipeline = drv->create_pipeline(clipped);
+	drv->bind_pipeline(pipeline);
+	BOOST_TEST(inner().pipeline_info(inner().bound_pipeline()).scissor_test);
+	drv->draw_indices(mesh.array.get(), 3, 0, 0);
+	expect_only(state(), vl::rule::draw_without_scissor);
+
+	drv->set_scissor({ 0, 0, 8, 8 });
+	drv->draw_indices(mesh.array.get(), 3, 0, 0);
+	BOOST_TEST(state().total() == 1u);
+	drv->end_render_pass();
+
+	// The rectangle of the pass before is not this pass's.
+	open_pass();
+	drv->bind_pipeline(pipeline);
+	drv->draw_indices(mesh.array.get(), 3, 0, 0);
+	expect_only(state(), vl::rule::draw_without_scissor, 2);
+}
+
 BOOST_AUTO_TEST_CASE(DrawBeforeAnyPipelineIsBoundIsReported)
 {
 	auto mesh = make_geometry(*drv, 3);

@@ -85,6 +85,7 @@
 #include <snk/scene/scn_mesh_nodes.hpp>
 #include <snk/scene/scn_object_desc.h>
 #include <snk/scene/scn_screen_anchor_desc.h>
+#include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/scn_skin_weights_desc.h>
@@ -222,7 +223,8 @@ namespace gs
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.
 			rnd::material_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
-			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
+			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
+			scn::camera_refresh, scn::ortho_rect,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
@@ -242,8 +244,8 @@ namespace gs
 			// override_record, inp::gamepad_config, desc::dyn_blob, desc::schema_binding, glm::mat4, boost::json::value.
 			scn::animation_node, scn::animation_pos_key, scn::animation_rotate_key, scn::input_action_list,
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
-			// A material's sampler list (its json_codec's type); a timeline's tracks, events and the parts of their codecs.
-			rnd::material_texture_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
+			// A material's sampler list and their uv rects (the types of their json_codecs); a timeline's tracks, events and the parts of their codecs.
+			rnd::material_texture_list, rnd::material_uv_rect_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
 			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
 			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
 			// hand out the errors.
@@ -260,6 +262,10 @@ namespace gs
 			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
 			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t,
 			rnd::bone_palette_t,
+			// #1623: the elements of the packet's per_draw table and of the frame's vertex stream.
+			rnd::per_draw_params, rnd::stream_vertex,
+			// A module's render pass builds it for driver_interface::create_pipeline.
+			rnd::driver::pipeline_desc,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):

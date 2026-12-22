@@ -1,4 +1,5 @@
 #include "rnd_pipeline_runtime.h"
+#include "rnd_frame_stream_buffer.h"
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
 
@@ -152,7 +153,7 @@ namespace rnd
 			return target ? target_texture(*target, pass_load_op::load) : driver::texture_handle{};
 		}
 
-		driver::vertex_array_interface* frame_stream() override { return nullptr; }
+		driver::vertex_array_interface* frame_stream() override { return m_runtime.m_stream.vertex_array(); }
 
 	private:
 		using view_target = pipeline_runtime::view_target;
@@ -258,8 +259,9 @@ namespace rnd
 	};
 }
 
-rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeline_pass_registry& registry)
-	: m_pipeline(std::move(pipeline))
+rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeline_pass_registry& registry,
+	const frame_stream_buffer& stream)
+	: m_pipeline(std::move(pipeline)), m_stream(stream)
 {
 	m_targets.reserve(m_pipeline.targets.size());
 	for (const auto& [name, desc] : m_pipeline.targets) {

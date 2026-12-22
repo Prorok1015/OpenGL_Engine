@@ -49,14 +49,14 @@ namespace rnd::driver::null
 			std::uint32_t frame_slot = 0;
 			std::uint32_t set = 0;
 			bind_group_handle group;
-			std::vector<std::uint32_t> dynamic_offsets;
+			ds::fixed_vector<std::uint32_t, max_bindings_per_group> dynamic_offsets;
 		};
 
 		// What is bound at a set right now (cleared when a render pass begins).
 		struct bound_set
 		{
 			bind_group_handle group;
-			std::vector<std::uint32_t> dynamic_offsets;
+			ds::fixed_vector<std::uint32_t, max_bindings_per_group> dynamic_offsets;
 		};
 
 		driver();
@@ -66,6 +66,7 @@ namespace rnd::driver::null
 		void end_render_pass() override;
 
 		void set_viewport(glm::ivec4 rect) override { m_viewport = rect; }
+		void set_scissor(glm::ivec4 rect) override { m_scissor = rect; }
 		void set_line_size(float size) override { m_line_size = size; }
 		void draw_indices(const std::unique_ptr<vertex_array_interface>& vertices, unsigned int count, unsigned int offset = 0) override;
 		void draw_indices(const vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index) override;
@@ -111,6 +112,8 @@ namespace rnd::driver::null
 		std::shared_ptr<const object_stats> shared_stats() const { return m_stats; }
 		const call_counts& calls() const { return m_calls; }
 		const glm::ivec4& viewport() const { return m_viewport; }
+		// The rectangle set in the pass in progress, or in the last one; nothing when that pass set none.
+		const std::optional<glm::ivec4>& scissor() const { return m_scissor; }
 		float line_size() const { return m_line_size; }
 		// Pipelines built (misses) and found again (hits) so far.
 		const pipeline_cache<pipeline_record>& pipelines() const { return m_pipelines; }
@@ -168,6 +171,7 @@ namespace rnd::driver::null
 		render_pass_desc m_last_pass;
 		std::uint32_t m_next_framebuffer = 0;
 		glm::ivec4 m_viewport{ 0 };
+		std::optional<glm::ivec4> m_scissor;
 		float m_line_size = 1.f;
 		pipeline_cache<pipeline_record> m_pipelines;
 		pipeline_handle m_bound;
