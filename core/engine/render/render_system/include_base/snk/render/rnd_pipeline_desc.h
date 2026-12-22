@@ -195,8 +195,8 @@ namespace rnd
 
 	inline constexpr std::uint32_t k_max_repeat_count = 64;
 
-	// A group of links run `count` times; after each run the two targets change names, and keep the change, so that the
-	// first name of `swap` is always the last result (EPIC-85 section 3.2).
+	// A group of links run `count` times. `swap` is for a group that does not end where it started: after each run the two
+	// targets change names and keep the change, so that its first name is always the last result (EPIC-85 section 3.2).
 	struct pass_repeat_desc
 	{
 		std::uint32_t count = 0;

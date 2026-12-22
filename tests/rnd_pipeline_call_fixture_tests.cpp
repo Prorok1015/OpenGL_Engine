@@ -988,4 +988,34 @@ BOOST_FIXTURE_TEST_CASE(AShaderOverride_DrawsItsProgramWithTheMaterialsDefines_A
 	}
 }
 
+// A fullscreen pass's bind group follows its own inputs, with the params' block or without, in a repeat group too.
+BOOST_AUTO_TEST_CASE(AFullscreenPassWithOneInput_DrawsUnderTheValidationDriver)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("one_input");
+	fx.add_camera(world, 0, k_vp);
+	const auto screen = [](std::string_view name, std::string_view in, std::string_view out, std::string_view params) {
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"fullscreen",
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"inputs":[{{"name":"{}"}}],"params":{},"targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, in, params, out);
+	};
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(compiled_from_text(fx,
+		res::tag::make("pipelines/__one_input__.pipeline.desc"),
+		std::format(R"({{"__type":"pipeline_desc","__version":1,
+			"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA8","size":"view"}}}},
+			"passes":[{{"__type":"pass_desc","__version":1,"name":"start","primitive":"clear",
+			"targets":{{"color":[{{"name":"ping","load":"clear"}}]}}}},{},{},
+			{{"repeat":{{"count":2,"swap":["ping","pong"]}},"passes":[{}]}}]}})",
+			screen("plain", "ping", "pong", "{}"), screen("with_params", "pong", "ping", R"({"radius":2})"),
+			screen("blur", "ping", "pong", R"({"radius":3})")))).empty());
+
+	const recorded_frame frame = fx.capture_frame();	// with no validation error
+	const std::vector<std::string> expected{ "plain", "with_params", "blur#0", "blur#1" };
+	std::vector<std::string> drawn;
+	for (const recorded_pass& pass : frame.passes) {
+		if (!pass.draws.empty()) drawn.push_back(pass.name);
+	}
+	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

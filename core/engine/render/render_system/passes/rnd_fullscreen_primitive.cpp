@@ -16,10 +16,13 @@
 
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
@@ -38,10 +41,14 @@ namespace
 	// The composition slots the inputs fill in order when they name none (EPIC-85 section 4, step 1).
 	constexpr std::array<std::uint32_t, 2> k_default_input_slots{ rnd::bindings::accum_slot, rnd::bindings::reveal_slot };
 
+	// The driver keeps a layout as long as it lives, so rebuilt pipelines take the same one for the same slots.
+	using input_layouts = std::map<std::pair<std::vector<std::uint32_t>, bool>, rnd::driver::bind_group_layout_handle>;
+
 	class fullscreen_pass final : public rnd::pass_instance
 	{
 	public:
-		fullscreen_pass(const rnd::pass_desc& desc, const res::resource_system& resources)
+		fullscreen_pass(const rnd::pass_desc& desc, const res::resource_system& resources, std::shared_ptr<input_layouts> layouts)
+			: m_layouts(std::move(layouts))
 		{
 			// An engine:// shader is res:// where the engine root is not mounted, as the pass's __parent is.
 			if (desc.shader) {
@@ -95,10 +102,9 @@ namespace
 			rnd::driver::pipeline_desc state = m_state;
 			rnd::driver::set_target_formats(drv, state, pass);
 			state.set_layouts = context.layouts().composite();
-			if (!m_defines.empty()) {
-				ensure_params(drv);
-				state.set_layouts[rnd::driver::pass_set] = m_param_layout;
-			}
+			const rnd::driver::bind_group_layout_handle inputs_layout = layout_of_inputs(drv, context);
+			state.set_layouts[rnd::driver::pass_set] = inputs_layout;
+			if (!m_defines.empty()) ensure_params(drv);
 			rnd::pass_pipelines pipelines(drv, context, state);
 			drv.set_viewport(view.render_area());
 
@@ -125,7 +131,7 @@ namespace
 			}
 			if (pipelines.bind(m_variant)) {
 				rnd::driver::bind_group_desc group;
-				group.layout = m_defines.empty() ? context.layouts().composition : m_param_layout;
+				group.layout = inputs_layout;
 				if (!m_defines.empty()) {
 					group.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, m_param_buffer, 0, sizeof(m_params), {} });
 				}
@@ -150,13 +156,32 @@ namespace
 			return glm::vec4{ rnd::view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, viewport) };
 		}
 
-		// The layout of the composition with the params' block beside its textures, and the block's values, written once.
+		rnd::driver::bind_group_layout_handle layout_of_inputs(rnd::driver::driver_interface& drv, rnd::render_context& context)
+		{
+			if (m_layout) return m_layout;
+			const bool has_params = !m_defines.empty();
+			if (!has_params && std::ranges::equal(m_slots, k_default_input_slots)) {
+				return context.layouts().composition;
+			}
+			rnd::driver::bind_group_layout_handle& cached = (*m_layouts)[{ m_slots, has_params }];
+			if (!cached) {
+				rnd::driver::bind_group_layout_desc layout;
+				for (const std::uint32_t slot : m_slots) {
+					layout.entries.push_back({ rnd::driver::binding_type::texture, slot, rnd::driver::shader_stage::fragment, false });
+				}
+				if (has_params) {
+					layout.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, rnd::driver::shader_stage::all, false });
+				}
+				cached = drv.create_bind_group_layout(layout);
+			}
+			m_layout = cached;
+			return m_layout;
+		}
+
+		// The block's values, written once.
 		void ensure_params(rnd::driver::driver_interface& drv)
 		{
 			if (m_drv) return;
-			rnd::driver::bind_group_layout_desc layout = rnd::composition_layout_desc();
-			layout.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, rnd::driver::shader_stage::all, false });
-			m_param_layout = drv.create_bind_group_layout(layout);
 			rnd::driver::buffer_desc buffer;
 			buffer.size = sizeof(m_params);
 			buffer.usage = rnd::driver::buffer_usage::uniform;
@@ -189,7 +214,8 @@ namespace
 		std::vector<std::string> m_defines;
 		std::array<glm::vec4, rnd::k_max_pass_params> m_params{};
 		rnd::driver::driver_interface* m_drv = nullptr;
-		rnd::driver::bind_group_layout_handle m_param_layout;
+		std::shared_ptr<input_layouts> m_layouts;
+		rnd::driver::bind_group_layout_handle m_layout;
 		rnd::driver::buffer_handle m_param_buffer;
 		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
 		rnd::variant_id m_variant;
@@ -226,7 +252,7 @@ namespace
 
 		std::unique_ptr<rnd::pass_instance> create(const boost::json::object& pass) const override
 		{
-			return std::make_unique<fullscreen_pass>(read(pass), m_resources);
+			return std::make_unique<fullscreen_pass>(read(pass), m_resources, m_layouts);
 		}
 
 	private:
@@ -239,6 +265,7 @@ namespace
 
 		desc::desc_system& m_descs;
 		const res::resource_system& m_resources;
+		std::shared_ptr<input_layouts> m_layouts = std::make_shared<input_layouts>();
 	};
 }
 

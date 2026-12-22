@@ -15,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -48,7 +49,7 @@ namespace
 	bool is_param_name(std::string_view name)
 	{
 		const auto letter = [](char c) { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
-		return !name.empty() && letter(name.front()) && !name.starts_with("gl_") && name.find("__") == std::string_view::npos
+		return !name.empty() && letter(name.front()) && name.front() != '_' && !name.starts_with("gl_") && name.find("__") == std::string_view::npos
 			&& std::ranges::all_of(name, [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
 	}
 
@@ -61,6 +62,9 @@ namespace
 	// Why the two targets of a repeat group cannot change names; empty when they can.
 	std::string swap_problem(const rnd::pipeline_desc& pipeline, const std::vector<std::string>& swap)
 	{
+		if (swap.empty()) {
+			return {};
+		}
 		if (swap.size() != 2 || swap[0] == swap[1]) {
 			return "'swap' names two targets";
 		}
@@ -72,8 +76,9 @@ namespace
 		if (first->second.camera || second->second.camera) {
 			return "a target bound to the camera cannot be swapped";
 		}
-		if (first->second.format != second->second.format || first->second.size != second->second.size) {
-			return "swapped targets have one format and size";
+		if (first->second.format != second->second.format || first->second.size != second->second.size
+			|| first->second.sampler != second->second.sampler) {
+			return "swapped targets have one format, size and sampler";
 		}
 		return {};
 	}
@@ -164,14 +169,20 @@ namespace
 		for (std::size_t i = 0; i < passes.size(); ++i) {
 			const rnd::compiled_pipeline_pass& cpass = passes[i];
 			const std::string& pass_ptr = cpass.pointer;
-			const std::string& name = cpass.name;
+			// Messages speak of the file: the runs of a repeated pass say one thing of one place.
+			const std::string& name = cpass.link_name;
+			const auto shown = [&cpass](std::string_view target) -> std::string_view {
+				const auto found = cpass.file_targets.find(target);
+				return found != cpass.file_targets.end() ? std::string_view{ found->second } : target;
+			};
 
-			if (name.empty()) {
-				problems.push_back(make_problem(scope, "pipeline/empty_pass_name", pass_ptr + "/name",
-					"pass must have a non-empty 'name'"));
-			} else if (!seen_names.insert(name).second) {
+			// A repeated name may meet a literal "<name>#<i>"; the names of the file are checked before the expansion.
+			if (!cpass.name.empty() && !seen_names.insert(cpass.name).second
+				&& std::ranges::none_of(problems, [&pass_ptr](const rnd::pipeline_problem& problem) {
+					return problem.code == "pipeline/duplicate_pass_name" && problem.json_pointer == pass_ptr + "/name";
+				})) {
 				problems.push_back(make_problem(scope, "pipeline/duplicate_pass_name", pass_ptr + "/name",
-					std::format("duplicate pass name '{}'", name)));
+					std::format("duplicate pass name '{}'", cpass.name)));
 			}
 
 			if (!resolved[i]) {
@@ -222,10 +233,10 @@ namespace
 				const std::uint32_t written = written_in(written_combos, target);
 				if (written == 0u) {
 					problems.push_back(make_problem(scope, "pipeline/unwritten_target", ptr,
-						std::format("pass '{}' {} '{}' before any earlier pass writes it", name, what, target)));
+						std::format("pass '{}' {} '{}' before any earlier pass writes it", name, what, shown(target))));
 				} else if ((combos & ~written) != 0u) {
 					problems.push_back(make_problem(scope, "pipeline/reader_condition", ptr,
-						std::format("pass '{}' {} '{}' under broader 'when.view' conditions than its writers", name, what, target)));
+						std::format("pass '{}' {} '{}' under broader 'when.view' conditions than its writers", name, what, shown(target))));
 				}
 			};
 
@@ -278,7 +289,7 @@ namespace
 					}
 					if (!seen_colors.insert(ct.name).second) {
 						problems.push_back(make_problem(scope, "pipeline/duplicate_target", cptr,
-							std::format("pass '{}' attaches color target '{}' more than once", name, ct.name)));
+							std::format("pass '{}' attaches color target '{}' more than once", name, shown(ct.name))));
 						continue;
 					}
 					if (ct.name == "view.depth") {
@@ -297,12 +308,12 @@ namespace
 					}
 					if (!rnd::is_color_target_format(t_it->second.format)) {
 						problems.push_back(make_problem(scope, "pipeline/target_format", cptr,
-							std::format("depth target '{}' cannot be attached as a color target", ct.name)));
+							std::format("depth target '{}' cannot be attached as a color target", shown(ct.name))));
 						continue;
 					}
 					if (sampled_in_pass.contains(ct.name)) {
 						problems.push_back(make_problem(scope, "pipeline/read_write_hazard", cptr,
-							std::format("pass '{}' both samples and writes target '{}'", name, ct.name)));
+							std::format("pass '{}' both samples and writes target '{}'", name, shown(ct.name))));
 						continue;
 					}
 					if (ct.load == rnd::pass_load_op::load) {
@@ -334,7 +345,7 @@ namespace
 							std::format("pass '{}' uses unknown depth target '{}'", name, dname)));
 					} else if (!rnd::is_depth_target_format(t_it->second.format)) {
 						problems.push_back(make_problem(scope, "pipeline/target_format", dptr,
-							std::format("color target '{}' cannot be attached as a depth target", dname)));
+							std::format("color target '{}' cannot be attached as a depth target", shown(dname))));
 					} else {
 						const rnd::pass_load_op dload = dt.load.value_or(rnd::pass_load_op::load);
 						const bool writes_depth = dload == rnd::pass_load_op::clear || dload == rnd::pass_load_op::camera
@@ -343,7 +354,7 @@ namespace
 								&& pass.state->depth->write.value_or(false));
 						if (sampled_in_pass.contains(dname) && writes_depth) {
 							problems.push_back(make_problem(scope, "pipeline/read_write_hazard", dptr,
-								std::format("pass '{}' both samples and writes depth target '{}'", name, dname)));
+								std::format("pass '{}' both samples and writes depth target '{}'", name, shown(dname))));
 						}
 						if (dload == rnd::pass_load_op::load) {
 							check_written(dname, dptr, "loads depth target");
@@ -400,10 +411,12 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 			name = found->second;
 		}
 	};
-	const auto add_pass = [&](const pipeline_pass_link& link, std::string pointer, std::string name) {
+	const auto add_pass = [&](const pipeline_pass_link& link, std::string pointer, std::string name,
+		std::set<std::string>* writes = nullptr) {
 		compiled_pipeline_pass& pass = out.passes.emplace_back();
 		resolved.push_back(true);
 		pass.name = std::move(name);
+		pass.link_name = link.name;
 		pass.pointer = std::move(pointer);
 		pass.enabled = link.enabled;
 		pass.when = link.when;
@@ -458,19 +471,58 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 			pass.pass.deserialize(desc_system, link.overrides);
 		}
 
+		if (writes && pass.enabled && pass.pass.targets) {
+			if (pass.pass.targets->color) {
+				for (const pass_color_target_desc& color : *pass.pass.targets->color) writes->insert(color.name);
+			}
+			if (pass.pass.targets->depth && pass.pass.targets->depth->name) {
+				writes->insert(*pass.pass.targets->depth->name);
+			}
+		}
+
 		if (renamed.empty()) {
 			return;
 		}
+		const auto exchange = [&](std::string& target) {
+			const std::string in_file = target;
+			rename(target);
+			if (target != in_file) pass.file_targets.emplace(target, in_file);
+		};
 		if (pass.pass.inputs) {
-			for (pass_input_desc& input : *pass.pass.inputs) rename(input.name);
+			for (pass_input_desc& input : *pass.pass.inputs) exchange(input.name);
 		}
 		if (pass.pass.targets && pass.pass.targets->color) {
-			for (pass_color_target_desc& color : *pass.pass.targets->color) rename(color.name);
+			for (pass_color_target_desc& color : *pass.pass.targets->color) exchange(color.name);
 		}
 		if (pass.pass.targets && pass.pass.targets->depth && pass.pass.targets->depth->name) {
-			rename(*pass.pass.targets->depth->name);
+			exchange(*pass.pass.targets->depth->name);
 		}
 	};
+
+	std::set<std::string_view> names;
+	const auto check_name = [&](const pipeline_pass_link& link, const std::string& pointer) {
+		if (link.name.empty()) {
+			out.problems.push_back(make_problem(scope, "pipeline/empty_pass_name", pointer + "/name",
+				"pass must have a non-empty 'name'"));
+		} else if (!names.insert(link.name).second) {
+			out.problems.push_back(make_problem(scope, "pipeline/duplicate_pass_name", pointer + "/name",
+				std::format("duplicate pass name '{}'", link.name)));
+		}
+	};
+	for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
+		const pipeline_pass_link& link = pipeline.passes[i];
+		if (!link.repeat) {
+			check_name(link, std::format("/passes/{}", i));
+			continue;
+		}
+		if (link.group.empty()) {
+			out.problems.push_back(make_problem(scope, "pipeline/invalid_repeat", std::format("/passes/{}/passes", i),
+				"a repeat group holds at least one pass"));
+		}
+		for (std::size_t j = 0; j < link.group.size(); ++j) {
+			if (!link.group[j].repeat) check_name(link.group[j], std::format("/passes/{}/passes/{}", i, j));
+		}
+	}
 
 	for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
 		const pipeline_pass_link& link = pipeline.passes[i];
@@ -489,11 +541,22 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 			out.problems.push_back(make_problem(scope, "pipeline/invalid_repeat", pointer + "/repeat/swap", why));
 			continue;
 		}
+		std::set<std::string> writes;
+		bool runs = false;
 		for (std::uint32_t run = 0; run < repeat.count; ++run) {
 			for (std::size_t j = 0; j < link.group.size(); ++j) {
 				// A group inside a group is refused when the file is read.
 				if (link.group[j].repeat) continue;
-				add_pass(link.group[j], std::format("{}/passes/{}", pointer, j), std::format("{}#{}", link.group[j].name, run));
+				add_pass(link.group[j], std::format("{}/passes/{}", pointer, j), std::format("{}#{}", link.group[j].name, run),
+					run == 0 ? &writes : nullptr);
+				runs = runs || out.passes.back().enabled;
+			}
+			// A group that is wholly off leaves the names: nobody wrote the other target.
+			if (!runs || repeat.swap.empty()) continue;
+			if (run == 0 && (!writes.contains(repeat.swap[1]) || writes.contains(repeat.swap[0]))) {
+				out.problems.push_back(make_problem(scope, "pipeline/invalid_repeat", pointer + "/repeat/swap",
+					std::format("a group with 'swap' writes '{}' and not '{}', which change names after each run; "
+						"a group that ends in the target it started from needs no 'swap'", repeat.swap[1], repeat.swap[0])));
 			}
 			auto first = renamed.try_emplace(repeat.swap[0], repeat.swap[0]).first;
 			auto second = renamed.try_emplace(repeat.swap[1], repeat.swap[1]).first;
@@ -503,9 +566,9 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 
 	validate(pipeline, out.passes, resolved, known_primitives, out.problems);
 	// The runs of a repeated pass say the same thing of one place in the file.
-	std::set<std::pair<std::string, std::string>> told;
+	std::set<std::tuple<std::string, std::string, std::string>> told;
 	std::erase_if(out.problems, [&told](const pipeline_problem& problem) {
-		return !told.emplace(problem.code, problem.json_pointer).second;
+		return !told.emplace(problem.code, problem.json_pointer, problem.message).second;
 	});
 	return out;
 }

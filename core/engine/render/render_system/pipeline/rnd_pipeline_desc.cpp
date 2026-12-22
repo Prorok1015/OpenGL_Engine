@@ -171,12 +171,15 @@ json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& 
 	out.reserve(passes.size());
 	for (const pipeline_pass_link& link : passes) {
 		if (link.repeat) {
-			json::array swap;
-			for (const std::string& name : link.repeat->swap) {
-				swap.emplace_back(name);
+			json::object repeat{ { "count", static_cast<std::int64_t>(link.repeat->count) } };
+			if (!link.repeat->swap.empty()) {
+				json::array swap;
+				for (const std::string& name : link.repeat->swap) {
+					swap.emplace_back(name);
+				}
+				repeat["swap"] = std::move(swap);
 			}
-			out.push_back(json::object{ { "repeat", json::object{ { "count", link.repeat->count }, { "swap", std::move(swap) } } },
-				{ "passes", pipeline_passes_to_json(link.group) } });
+			out.push_back(json::object{ { "repeat", std::move(repeat) }, { "passes", pipeline_passes_to_json(link.group) } });
 			continue;
 		}
 		out.push_back(link_to_json(link));
@@ -228,9 +231,11 @@ bool rnd::pipeline_passes_from_json(std::vector<pipeline_pass_link>& passes, con
 			}
 			const json::value* inner = obj.if_contains("passes");
 			const std::size_t extra = obj.size() - 1 - (inner ? 1u : 0u);
-			if (problems && (extra != 0 || !spec || spec->size() != 2 || !inner || !inner->is_array())) {
+			const bool empty_swap = swap && (!swap->is_array() || swap->get_array().empty());
+			if (problems && (extra != 0 || !spec || !count || spec->size() != (swap ? 2u : 1u) || empty_swap || !inner
+				|| !inner->is_array())) {
 				problems->push_back(make_problem({}, "pipeline/invalid_repeat", elem_ptr,
-					"a repeat group is {\"repeat\": {\"count\": n, \"swap\": [\"a\", \"b\"]}, \"passes\": [...]}"));
+					"a repeat group is {\"repeat\": {\"count\": n, \"swap\": [\"a\", \"b\"] (optional)}, \"passes\": [...]}"));
 			}
 			if (inner && inner->is_array()) {
 				for (std::size_t j = 0; j < inner->get_array().size(); ++j) {

@@ -571,7 +571,7 @@ BOOST_AUTO_TEST_CASE(ARepeatGroup_StaysAsItIs_ThroughAnEditAnUndoAndASave)
 	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
 	const std::string link = R"({"__type":"pass_desc","__version":1,"name":"%","__parent":"res://depth.pass.desc"})";
 	const auto named = [&link](std::string_view name) { std::string out = link; out.replace(out.find('%'), 1, name); return out; };
-	const std::string group = R"({"repeat":{"count":2,"swap":["ping","pong"]},"passes":[)" + named("inner") + "]}";
+	const std::string group = R"({"repeat":{"count":2},"passes":[)" + named("inner") + "]}";
 	const res::tag tag = put("main.pipeline.desc", R"({"__type":"pipeline_desc","__version":1,
 		"targets":{"depth":{"format":"D32","size":"view"},"ping":{"format":"RGBA8","size":"view"},"pong":{"format":"RGBA8","size":"view"}},
 		"passes":[)" + named("first") + "," + group + "," + named("last") + "]}");

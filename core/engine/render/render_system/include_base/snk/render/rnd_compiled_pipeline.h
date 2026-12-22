@@ -25,6 +25,9 @@ namespace rnd
 	{
 		// `<name>#<i>` for the i-th run of a pass of a repeat group.
 		std::string name;
+		// The name in the file, and the file's name of each target a repeat group exchanged, by the one it has here.
+		std::string link_name;
+		std::map<std::string, std::string, std::less<>> file_targets;
 		// Where the link is in the file: "/passes/2", "/passes/2/passes/0".
 		std::string pointer;
 		bool enabled = true;

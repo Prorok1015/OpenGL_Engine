@@ -305,7 +305,7 @@ BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
 	auto& descs = storage.require<desc::desc_system>();
 	rnd::pass_desc pass;
 	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":2,"direction":[1,0],"gone":1}})").as_object());
-	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":3,"gone":null,"bad":[1,2,3,4,5]}})").as_object());
+	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":3,"gone":null}})").as_object());
 	BOOST_REQUIRE_EQUAL(pass.params.size(), 2u);
 	BOOST_TEST(pass.params.at("radius").values[0] == 3.f);
 	BOOST_TEST(!pass.params.at("radius").array);
@@ -324,9 +324,9 @@ BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
 		return library.problems(tag);
 	};
 	const auto found = problems_of(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
-		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","params":{"gl_x":1},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","params":{"gl_x":1,"_x":1},
 		"targets":{"depth":{"name":"depth","load":"clear"}}}]})");
-	BOOST_TEST(std::ranges::count(found, std::string{ "pipeline/invalid_param" }, &rnd::pipeline_problem::code) == 2);
+	BOOST_TEST(std::ranges::count(found, std::string{ "pipeline/invalid_param" }, &rnd::pipeline_problem::code) == 3);
 }
 
 BOOST_AUTO_TEST_CASE(ARepeatGroupRunsItsPasses_AndExchangesTheTwoTargetsForTheRest)
@@ -364,23 +364,121 @@ BOOST_AUTO_TEST_CASE(ARepeatGroupRunsItsPasses_AndExchangesTheTwoTargetsForTheRe
 	BOOST_TEST(reads(4) == writes(3));
 }
 
-BOOST_AUTO_TEST_CASE(ARepeatGroupIsRefused_ByItsCountItsTargetsAndAnotherGroupInIt)
+BOOST_AUTO_TEST_CASE(ABadParamValueIsAProblemAtItsName_InALinkAndInARepeatGroup)
 {
-	const auto refused = [&](std::string_view group, std::string_view code) {
-		put(std::format(R"({{"__type":"pipeline_desc","__version":1,
-			"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA16F","size":"view"}}}},
-			"passes":[{}]}})", group));
+	const std::string_view link = R"({"__type":"pass_desc","__version":1,"name":"%","primitive":"fullscreen",
+		"shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"},
+		"params":{"radius":3,"direction":"x"},"targets":{"color":[{"name":"ping","load":"clear"}]}})";
+	const auto named = [link](std::string_view name) { std::string out{ link }; out.replace(out.find('%'), 1, name); return out; };
+	put(std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{"ping":{{"format":"RGBA8","size":"view"}}}},
+		"passes":[{},{{"repeat":{{"count":2}},"passes":[{}]}}]}})", named("a"), named("b")));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == nullptr);
+	for (const std::string_view pointer : { "/passes/0/params/direction", "/passes/1/passes/0/params/direction" }) {
+		BOOST_TEST_INFO(pointer);
+		BOOST_TEST(std::ranges::any_of(library.problems(tag), [pointer](const rnd::pipeline_problem& p) {
+			return p.json_pointer == pointer;
+		}));
+	}
+}
+
+namespace
+{
+	std::string screen_pass(std::string_view name, std::string_view in, std::string_view out)
+	{
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"fullscreen",
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"inputs":[{{"name":"{}"}}],"targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, in, out);
+	}
+
+	std::string ping_pong(std::string_view passes)
+	{
+		return std::format(R"({{"__type":"pipeline_desc","__version":1,
+			"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA8","size":"view"}}}},
+			"passes":[{{"__type":"pass_desc","__version":1,"name":"start","primitive":"clear",
+			"targets":{{"color":[{{"name":"ping","load":"clear"}}]}}}},{}]}})", passes);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ARepeatGroupIsRefused_ByItsCountItsContentsAndItsSwap)
+{
+	const auto refused = [&](std::string_view entry, std::string_view code, std::string_view pointer) {
+		put(ping_pong(entry));
 		rnd::pipeline_library library = make_library();
 		(void)library.find(tag);
 		test_util::pump(tasks);
 		library.update();
-		const auto& problems = library.problems(tag);
-		return std::ranges::any_of(problems, [code](const rnd::pipeline_problem& p) { return p.code == code; });
+		return std::ranges::any_of(library.problems(tag), [code, pointer](const rnd::pipeline_problem& p) {
+			return p.code == code && p.json_pointer == pointer;
+		});
 	};
-	BOOST_TEST(refused(R"({"repeat":{"count":65,"swap":["ping","pong"]},"passes":[]})", "pipeline/invalid_repeat"));
-	BOOST_TEST(refused(R"({"repeat":{"count":2,"swap":["ping","pong"]},"passes":[]})", "pipeline/invalid_repeat"));
-	BOOST_TEST(refused(R"({"repeat":{"count":2,"swap":["ping","pong"]},"passes":[{"repeat":{"count":2,"swap":["ping","pong"]},"passes":[]}]})",
-		"pipeline/nested_repeat"));
+	const std::string blur = screen_pass("blur", "ping", "pong");
+	const auto group = [](std::string_view repeat, std::string_view passes) {
+		return std::format(R"({{"repeat":{},"passes":[{}]}})", repeat, passes);
+	};
+	const std::string swapped = R"({"count":2,"swap":["ping","pong"]})";
+
+	BOOST_TEST(refused(group(R"({"count":65,"swap":["ping","pong"]})", blur), "pipeline/invalid_repeat", "/passes/1/repeat/count"));
+	BOOST_TEST(refused(group(swapped, ""), "pipeline/invalid_repeat", "/passes/1/passes"));
+	BOOST_TEST(refused(group(swapped, group(swapped, blur)), "pipeline/nested_repeat", "/passes/1/passes/0"));
+	// It ends where it started: with a swap every run but the last would be lost.
+	const std::string there_and_back = blur + "," + screen_pass("back", "pong", "ping");
+	BOOST_TEST(refused(group(swapped, there_and_back), "pipeline/invalid_repeat", "/passes/1/repeat/swap"));
+	BOOST_TEST(refused(group(swapped, screen_pass("", "ping", "pong")), "pipeline/empty_pass_name", "/passes/1/passes/0/name"));
+	BOOST_TEST(refused(group(swapped, screen_pass("start", "ping", "pong")), "pipeline/duplicate_pass_name",
+		"/passes/1/passes/0/name"));
+
+	put(ping_pong(group(R"({"count":4})", there_and_back)));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_REQUIRE(library.find(tag));
+	BOOST_TEST(library.problems(tag).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ARepeatGroupThatIsOff_LeavesTheNamesForTheRest)
+{
+	std::string off = screen_pass("blur", "ping", "pong");
+	off.insert(off.size() - 1, R"(,"enabled":false)");
+	put(ping_pong(std::format(R"({{"repeat":{{"count":1,"swap":["ping","pong"]}},"passes":[{}]}},{})",
+		off, screen_pass("last", "ping", "pong"))));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	rnd::pipeline_runtime* built = library.find(tag);
+	BOOST_REQUIRE(built);
+	BOOST_TEST(built->pipeline().passes.back().pass.inputs->front().name == "ping");
+}
+
+BOOST_AUTO_TEST_CASE(AnEditedPassFileNamedOnlyInARepeatGroup_RebuildsThePipeline)
+{
+	const res::tag pass{ "res://inner.pass.desc" };
+	const auto store = [&](std::string_view out) {
+		const std::string text = screen_pass("inner", "ping", out);
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(ram->store(pass, std::vector<std::byte>(data, data + text.size())));
+	};
+	store("pong");
+	put(ping_pong(R"({"repeat":{"count":2},"passes":[{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://inner.pass.desc"}]})"));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_REQUIRE(library.find(tag));
+	const std::uint64_t built = library.generation();
+
+	store("ping");
+	resources().signal_changed(pass);
+	test_util::pump(tasks);
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.generation() > built);
 }
 
 BOOST_AUTO_TEST_CASE(AMalformedSettingsConditionIsAProblem_AtItsPointer)

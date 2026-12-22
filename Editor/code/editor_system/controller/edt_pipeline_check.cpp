@@ -1,6 +1,7 @@
 #include "edt_pipeline_check.h"
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include <algorithm>
 #include <format>
 #include <set>
 
@@ -75,7 +76,23 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 		}
 		const std::string pointer = std::format("/passes/{}", i);
 		const auto found = std::ranges::find(compiled.passes, pointer, &rnd::compiled_pipeline_pass::pointer);
-		out.merged.push_back(found != compiled.passes.end() && found->pass.primitive ? merged_pass_text(found->pass) : std::string{});
+		if (found == compiled.passes.end() || !found->pass.primitive) {
+			out.merged.emplace_back();
+			continue;
+		}
+		// A pass after a repeat group is shown with the targets its file names.
+		rnd::pass_desc shown = found->pass;
+		const auto in_file = [&found](std::string& target) {
+			if (const auto name = found->file_targets.find(target); name != found->file_targets.end()) target = name->second;
+		};
+		if (shown.inputs) {
+			for (rnd::pass_input_desc& input : *shown.inputs) in_file(input.name);
+		}
+		if (shown.targets && shown.targets->color) {
+			for (rnd::pass_color_target_desc& color : *shown.targets->color) in_file(color.name);
+		}
+		if (shown.targets && shown.targets->depth && shown.targets->depth->name) in_file(*shown.targets->depth->name);
+		out.merged.push_back(merged_pass_text(shown));
 	}
 	return out;
 }
