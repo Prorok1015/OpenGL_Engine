@@ -224,6 +224,10 @@ struct rnd::render_system::pipeline_parts
 			mode.name = name;
 			if (const auto fallback = fallbacks.find(name); fallback != fallbacks.end()) {
 				mode.fallback = fallback->second;
+			} else {
+				// Fine when the shaders declare it; a misspelt mode would otherwise only show as an empty pass.
+				egLOG_WARN("render", "pipeline {}: the engine has no program for the shader_pass mode '{}' of pass '{}': it draws only the "
+					"materials whose shader declares the mode", pipeline.source.view(), name, pass.name);
 			}
 		}
 		return modes;
