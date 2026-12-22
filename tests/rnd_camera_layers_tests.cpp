@@ -12,6 +12,8 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline_desc.h>
+#include <entt/entt.hpp>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -263,6 +265,8 @@ struct layers_fixture : test_util::null_engine_fixture
 		glm::mat4 projection{ 1.0f };
 		res::tag target;
 		std::size_t opaque_draws = 0;
+		res::tag pipeline;
+		std::uint32_t cull_mask = 0;
 	};
 
 	// What the extract stage made of the cameras, frame by frame.
@@ -276,7 +280,8 @@ struct layers_fixture : test_util::null_engine_fixture
 				auto& packets = storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>();
 				for (const auto& packet : packets) {
 					out.push_back({ packet.camera.render_priority, packet.camera.clear, packet.camera.projection_matrix,
-						rnd::select_camera_target(packet.camera).texture, packet.opaque_draws.size() });
+						rnd::select_camera_target(packet.camera).texture, packet.opaque_draws.size(),
+						packet.camera.pipeline, packet.camera.cull_mask });
 				}
 				on_frame(out);
 			});
@@ -340,6 +345,40 @@ BOOST_AUTO_TEST_CASE(TheExtractorWritesLayerClearAndProjectionOfTheCamera)
 	// 4 world units high, 800x400: 8 units wide
 	BOOST_TEST(ortho.projection[1][1] == 0.5f, boost::test_tools::tolerance(1e-5f));
 	BOOST_TEST(ortho.projection[0][0] == 0.25f, boost::test_tools::tolerance(1e-5f));
+}
+
+BOOST_AUTO_TEST_CASE(TheExtractorWritesThePipelineAndTheCullMaskOfTheCamera)
+{
+	add_camera(add_world("3d"), 0, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__plain_rt"));
+	auto& world = add_world("ui");
+	add_camera(world, 1, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__own_rt"));
+	auto& reg = world.state();
+	for (auto [entity, cam] : reg.view<scn::camera_component>().each()) {
+		scn::camera_pipeline_desc desc;
+		desc.pipeline = res::tag{ "res://pipelines/ui.pipeline.desc" };
+		desc.cull_mask = 5;
+		scn::assemble_camera_pipeline(reg, entity, desc, "cam");
+	}
+
+	std::vector<extracted> seen;
+	run_probed(1, [&](const std::vector<extracted>& packets) { seen = packets; });
+	BOOST_REQUIRE_EQUAL(seen.size(), 2u);
+	const auto& plain = *std::ranges::find(seen, 0, &extracted::priority);
+	BOOST_TEST(plain.pipeline.view().empty());
+	BOOST_TEST(plain.cull_mask == ~std::uint32_t{ 0 });
+	const auto& own = *std::ranges::find(seen, 1, &extracted::priority);
+	BOOST_TEST(own.pipeline.view() == "res://pipelines/ui.pipeline.desc");
+	BOOST_TEST(own.cull_mask == 5u);
+}
+
+BOOST_AUTO_TEST_CASE(ACameraPipelineThatIsNotAResTagIsDropped)
+{
+	entt::registry reg;
+	const auto entity = reg.create();
+	scn::camera_pipeline_desc desc;
+	desc.pipeline = res::tag{ "engine://pipelines/default.pipeline.desc" };
+	scn::assemble_camera_pipeline(reg, entity, desc, "cam");
+	BOOST_TEST(reg.get<scn::camera_pipeline>(entity).pipeline.view().empty());
 }
 
 BOOST_AUTO_TEST_CASE(RenderFrameDrawsOneGroupPerLayerLowestFirstAfterThePassesOfTheWholeFrame)
