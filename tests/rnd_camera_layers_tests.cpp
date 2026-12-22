@@ -349,14 +349,13 @@ BOOST_AUTO_TEST_CASE(TheExtractorWritesLayerClearAndProjectionOfTheCamera)
 
 BOOST_AUTO_TEST_CASE(TheExtractorWritesThePipelineAndTheCullMaskOfTheCamera)
 {
-	auto& world = add_world("3d");
-	add_camera(world, 0, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__plain_rt"));
+	add_camera(add_world("3d"), 0, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__plain_rt"));
+	auto& world = add_world("ui");
 	add_camera(world, 1, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__own_rt"));
 	auto& reg = world.state();
 	for (auto [entity, cam] : reg.view<scn::camera_component>().each()) {
-		if (cam.layer != 1) continue;
 		scn::camera_pipeline_desc desc;
-		desc.pipeline = "res://pipelines/ui.pipeline.desc";
+		desc.pipeline = res::tag{ "res://pipelines/ui.pipeline.desc" };
 		desc.cull_mask = 5;
 		scn::assemble_camera_pipeline(reg, entity, desc, "cam");
 	}
@@ -377,7 +376,7 @@ BOOST_AUTO_TEST_CASE(ACameraPipelineThatIsNotAResTagIsDropped)
 	entt::registry reg;
 	const auto entity = reg.create();
 	scn::camera_pipeline_desc desc;
-	desc.pipeline = "engine://pipelines/default.pipeline.desc";
+	desc.pipeline = res::tag{ "engine://pipelines/default.pipeline.desc" };
 	scn::assemble_camera_pipeline(reg, entity, desc, "cam");
 	BOOST_TEST(reg.get<scn::camera_pipeline>(entity).pipeline.view().empty());
 }

@@ -154,6 +154,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.schema(desc::schema_generator<timeline_track>::make("timeline_track", 1, desc::schema_kind::structure),
 		desc::schema_generator<timeline_track>::enums());
 	scope.schema(desc::schema_generator<timeline_marker>::make("timeline_marker", 1, desc::schema_kind::structure));
+	scope.schema(desc::schema_generator<ortho_rect>::make("ortho_rect", 1, desc::schema_kind::structure));
 	scope.desc<timeline_desc>(timeline_desc::__type);
 	desc_sys.mark_document(timeline_desc::__type, k_timeline_codec_fields);
 	scope.desc<timeline_player_desc>(timeline_player_desc::__type, true);

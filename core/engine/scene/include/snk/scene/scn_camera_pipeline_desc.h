@@ -9,7 +9,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <string_view>
 
 namespace scn {
@@ -27,11 +26,15 @@ namespace desc {
 	};
 
 	template<>
+	inline constexpr auto field_attrs<scn::ortho_rect> = attrs(
+		f("left"), f("right"), f("top"), f("bottom"));
+
+	template<>
 	inline constexpr auto field_attrs<scn::camera_pipeline_desc> = attrs(
-		f("pipeline").write_if_not_default().tooltip("A res:// pipeline desc that draws this camera; empty: the project's default"),
+		f("pipeline").filter("pipeline.desc").write_if_not_default().tooltip("A res:// pipeline desc that draws this camera; empty: the project's default"),
 		f("cull_mask").write_if_not_default().tooltip("Layers the camera draws, bit i is layer i. No effect yet"),
 		f("refresh").write_if_not_default().tooltip("Draw every frame or only on request. No effect yet"),
-		f("rect").tooltip("Rectangle of an orthographic view in world units, y down. No effect yet"));
+		f("rect").ref("ortho_rect").tooltip("Rectangle of an orthographic view in world units, y down. No effect yet"));
 }
 
 namespace scn {
@@ -52,7 +55,7 @@ namespace scn {
 			copy_to_same(*this, other);
 		}
 
-		std::string pipeline;
+		res::tag pipeline;
 		std::uint32_t cull_mask = ~std::uint32_t{ 0 };
 		camera_refresh refresh = camera_refresh::every_frame;
 		std::optional<ortho_rect> rect;
@@ -60,6 +63,6 @@ namespace scn {
 		BOOST_DESCRIBE_CLASS(camera_pipeline_desc, (), (pipeline, cull_mask, refresh, rect), (), ())
 	};
 
-	// A pipeline that is not a res:// tag is dropped with a warning: the project's default draws.
+	// A pipeline that is not a res:// tag and an empty or non-finite rect are dropped with a warning.
 	SNK_API void assemble_camera_pipeline(entt::registry& reg, entt::entity e, const camera_pipeline_desc& desc, const std::string_view name);
 }

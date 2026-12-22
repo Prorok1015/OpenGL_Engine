@@ -13,7 +13,7 @@ constexpr std::string_view scene_descs[] = {
 };
 
 // Structure schemas of the elements of a desc's lists, registered and removed with the scope (#1472).
-constexpr std::string_view scene_schemas[] = { "timeline_track", "timeline_marker" };
+constexpr std::string_view scene_schemas[] = { "timeline_track", "timeline_marker", "ortho_rect" };
 
 constexpr std::string_view scene_spawners[] = {
 	"prefab_desc", "world_desc", "anchor_desc", "camera_desc", "directional_light_desc",

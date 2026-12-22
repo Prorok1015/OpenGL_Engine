@@ -297,9 +297,13 @@ BOOST_AUTO_TEST_CASE(Parse_DefaultPipelineIsAnOptionalResTag)
 	BOOST_TEST(ok.default_pipeline == "res://pipelines/main.pipeline.desc");
 	BOOST_TEST(ok.warnings.empty());
 
-	for (const std::string_view tag : { R"(1)", R"("pipelines/main.pipeline.desc")", R"("engine://pipelines/default.pipeline.desc")" }) {
+	for (const std::string_view tag : { R"(1)", R"("")", R"("pipelines/main.pipeline.desc")", R"("engine://pipelines/default.pipeline.desc")" }) {
 		BOOST_TEST_INFO("default_pipeline: " << tag);
-		check_error(prj::parse_manifest(minimal_with("default_pipeline", tag)), "$.default_pipeline");
+		const auto bad = prj::parse_manifest(minimal_with("default_pipeline", tag));
+		BOOST_REQUIRE(bad.data.has_value());
+		BOOST_TEST(bad.default_pipeline.empty());
+		BOOST_REQUIRE_EQUAL(bad.warnings.size(), 1u);
+		BOOST_TEST(bad.warnings[0].starts_with("$.default_pipeline"));
 	}
 }
 

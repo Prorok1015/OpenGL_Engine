@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "edt_node_patch.h"
 #include "edt_scene_document.h"
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/scene/level/scn_hot_reload_manager.h>
@@ -418,6 +419,26 @@ BOOST_AUTO_TEST_CASE(AScreenAnchorField_GivesWhatARebuildGives)
 	BOOST_TEST((patched.offset == fresh.offset));
 	BOOST_TEST((patched.offset == glm::vec3{ 1.f, 2.f, 3.f }));
 	BOOST_TEST((patched.target == fresh.target));
+}
+
+BOOST_AUTO_TEST_CASE(ACameraPipelineField_IsPatched)
+{
+	scn::prefab_desc::prefab_comp_node view;
+	view.type_name = "camera_pipeline_desc";
+	view.overrides["cull_mask"] = 3;
+	node(BOX_ID).components["view"] = view;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::camera_pipeline>(box));
+
+	node(BOX_ID).components["view"].overrides["cull_mask"] = 9;
+	node(BOX_ID).components["view"].overrides["pipeline"] = "res://p.pipeline.desc";
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "view" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).cull_mask.raw() == 9u);
+	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).pipeline.view() == "res://p.pipeline.desc");
 }
 
 // A field edit of a timeline player is patched (it registers a patcher). A patch first ends every preview of the world

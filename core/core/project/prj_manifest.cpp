@@ -354,12 +354,13 @@ namespace
 			result.input_actions = std::string{ text };
 		}
 
+		// Not fatal: without it the cameras draw with the engine's pipeline (EPIC-85 section 5).
 		if (const auto* pipeline = root.if_contains("default_pipeline")) {
-			const std::string_view text = require_string(*pipeline, "$.default_pipeline");
-			if (!is_res_tag(text)) {
-				fail("$.default_pipeline", "expected a res:// tag");
+			if (pipeline->is_string() && is_res_tag(std::string_view{ pipeline->get_string() })) {
+				default_pipeline = std::string{ std::string_view{ pipeline->get_string() } };
+			} else {
+				warnings.push_back("$.default_pipeline: expected a res:// tag, ignored");
 			}
-			default_pipeline = std::string{ text };
 		}
 
 		if (const auto* limits = root.if_contains("prefab_limits")) {
