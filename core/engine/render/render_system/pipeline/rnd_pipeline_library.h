@@ -32,6 +32,10 @@ namespace rnd
 		pipeline_runtime* find(const res::tag& tag);
 		// Builds what has loaded since a change or the first ask.
 		void update();
+		// The next update() builds `tag` again from what is loaded; an unknown tag is ignored.
+		void rebuild(const res::tag& tag);
+		// Every runtime held, a last good one included (a pass type that goes away must leave all of them, #1627).
+		void for_each_runtime(const std::function<void(const res::tag&, pipeline_runtime&)>& visit);
 
 		// The problems of the last build of `tag`; empty for one that built or is not known.
 		const std::vector<pipeline_problem>& problems(const res::tag& tag) const;

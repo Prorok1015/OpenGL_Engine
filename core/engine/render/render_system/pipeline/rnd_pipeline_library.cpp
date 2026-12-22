@@ -43,6 +43,22 @@ void rnd::pipeline_library::on_changed(const res::tag& tag)
 	found->second.pending = true;
 }
 
+void rnd::pipeline_library::rebuild(const res::tag& tag)
+{
+	if (const auto found = m_entries.find(tag); found != m_entries.end()) {
+		found->second.pending = true;
+	}
+}
+
+void rnd::pipeline_library::for_each_runtime(const std::function<void(const res::tag&, pipeline_runtime&)>& visit)
+{
+	for (auto& [tag, pipeline] : m_entries) {
+		if (pipeline.runtime) {
+			visit(tag, *pipeline.runtime);
+		}
+	}
+}
+
 void rnd::pipeline_library::update()
 {
 	for (auto& [tag, pipeline] : m_entries) {

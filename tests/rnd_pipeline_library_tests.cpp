@@ -134,4 +134,29 @@ BOOST_AUTO_TEST_CASE(APipelineThatNeverBuilt_HasNoRuntime_UntilItsFileIsFixed)
 	BOOST_TEST(library.find(tag) != nullptr);
 }
 
+BOOST_AUTO_TEST_CASE(EveryHeldRuntimeIsVisited_AndOneTagCanBeRebuiltFromOutside)
+{
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	change("{ not json");
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+
+	std::vector<res::tag> visited;
+	library.for_each_runtime([&](const res::tag& name, rnd::pipeline_runtime&) { visited.push_back(name); });
+	BOOST_REQUIRE_EQUAL(visited.size(), 1u);
+	BOOST_TEST(visited[0].view() == tag.view());
+
+	const std::uint64_t built = library.generation();
+	library.rebuild(res::tag{ "res://unknown.pipeline.desc" });
+	library.update();
+	BOOST_TEST(library.generation() == built);
+	library.rebuild(tag);
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
