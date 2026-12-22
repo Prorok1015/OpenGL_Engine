@@ -20,6 +20,7 @@
 #include <snk/scene/scn_object_desc.h>
 #include <snk/scene/scn_screen_anchor_desc.h>
 #include <snk/scene/scn_camera_pipeline_desc.h>
+#include <snk/scene/level/scn_world_display_desc.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
@@ -133,6 +134,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<directional_light_desc>(directional_light_desc::__type, true);
 	scope.desc<screen_anchor_desc>(screen_anchor_desc::__type, true);
 	scope.desc<camera_pipeline_desc>(camera_pipeline_desc::__type, true);
+	scope.desc<world_display_desc>(world_display_desc::__type, true);
 	scope.desc<embedded_world_desc>(embedded_world_desc::__type, true);
 	scope.desc<ui_root_desc>(ui_root_desc::__type, true);
 	scope.desc<ui_anchor_desc>(ui_anchor_desc::__type, true);
@@ -155,6 +157,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 		desc::schema_generator<timeline_track>::enums());
 	scope.schema(desc::schema_generator<timeline_marker>::make("timeline_marker", 1, desc::schema_kind::structure));
 	scope.schema(desc::schema_generator<ortho_rect>::make("ortho_rect", 1, desc::schema_kind::structure));
+	scope.schema(desc::schema_generator<display_anchors>::make("display_anchors", 1, desc::schema_kind::structure));
 	scope.desc<timeline_desc>(timeline_desc::__type);
 	desc_sys.mark_document(timeline_desc::__type, k_timeline_codec_fields);
 	scope.desc<timeline_player_desc>(timeline_player_desc::__type, true);
@@ -207,6 +210,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<scene_anchor_desc>(scope, "anchor_desc", assemble_scene_anchor);
 	simple_spawner<camera_desc>(scope, camera_desc::__type, assemble_camera);
 	simple_spawner<camera_pipeline_desc>(scope, camera_pipeline_desc::__type, assemble_camera_pipeline);
+	simple_spawner<world_display_desc>(scope, world_display_desc::__type, assemble_world_display);
 	simple_spawner<directional_light_desc>(scope, directional_light_desc::__type, assemble_directional_light);
 	simple_spawner<screen_anchor_desc>(scope, screen_anchor_desc::__type, assemble_screen_anchor);
 	simple_spawner<embedded_world_desc>(scope, embedded_world_desc::__type, assemble_embedded_world);

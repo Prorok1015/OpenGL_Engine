@@ -3,6 +3,7 @@
 #include "edt_node_patch.h"
 #include "edt_scene_document.h"
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/scene/level/scn_hot_reload_manager.h>
@@ -439,6 +440,27 @@ BOOST_AUTO_TEST_CASE(ACameraPipelineField_IsPatched)
 	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
 	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).cull_mask.raw() == 9u);
 	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).pipeline.view() == "res://p.pipeline.desc");
+}
+
+BOOST_AUTO_TEST_CASE(AWorldDisplayField_IsPatched)
+{
+	scn::prefab_desc::prefab_comp_node display;
+	display.type_name = "world_display_desc";
+	display.overrides["world"] = "hud";
+	node(BOX_ID).components["display"] = display;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::world_display>(box));
+	BOOST_TEST(live_world.get<scn::world_display>(box).world == "hud");
+
+	node(BOX_ID).components["display"].overrides["output"] = "screen";
+	node(BOX_ID).components["display"].overrides["z"] = 4;
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "display" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_CHECK(live_world.get<scn::world_display>(box).output == scn::display_output::screen);
+	BOOST_TEST(live_world.get<scn::world_display>(box).z == 4);
 }
 
 // A field edit of a timeline player is patched (it registers a patcher). A patch first ends every preview of the world

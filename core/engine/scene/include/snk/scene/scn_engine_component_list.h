@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_screen_anchor.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -35,5 +36,5 @@ namespace scn
 		bone_component, sky_component, camera_component,
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
 		component_tracker, animated_trs, timeline_player, material_params_override, embedded_world,
-		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline>;
+		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline, world_display>;
 }

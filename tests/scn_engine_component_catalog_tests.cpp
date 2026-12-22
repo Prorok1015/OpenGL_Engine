@@ -6,6 +6,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/scn_camera_pipeline_desc.h>
+#include <snk/scene/level/scn_world_display_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_engine_component_list.h>
 #include <snk/scene/level/scn_screen_anchor.h>
@@ -37,7 +38,7 @@ namespace
 				{"__id":"00000000000000a1","name":"Cam","components":{"camera":{"__type":"camera_desc","__version":2},
 					"view":{"__type":"camera_pipeline_desc"}}},
 				{"__id":"00000000000000a2","name":"Sun","components":{"light":{"__type":"directional_light_desc"}}},
-				{"__id":"00000000000000a3","name":"Marker","components":{"marker":{"__type":"screen_anchor_desc"}}},
+				{"__id":"00000000000000a3","name":"Marker","components":{"marker":{"__type":"screen_anchor_desc"},"display":{"__type":"world_display_desc"}}},
 				{"__id":"00000000000000a4","name":"Sky","components":{"sky":{"__type":"skybox_desc"}}},
 				{"__id":"00000000000000a5","name":"Mesh","components":{"mesh":{"__type":"mesh_node_desc"},
 					"skin":{"__type":"skinning_desc","bone_count":2}}},
@@ -465,6 +466,61 @@ BOOST_AUTO_TEST_CASE(ACameraPipelineRoundTripsWithoutTheRedrawRequest)
 	BOOST_TEST(!view.redraw);
 	BOOST_REQUIRE(view.rect.has_value());
 	BOOST_TEST((*view.rect == scn::ortho_rect{ 1.f, 3.f, 2.f, 4.f }));
+}
+
+BOOST_AUTO_TEST_CASE(AWorldDisplayDescReadsItsForms)
+{
+	const auto read = [this](std::string_view text) {
+		auto desc = std::dynamic_pointer_cast<scn::world_display_desc>(descs->create_instance("world_display_desc", res::tag{}));
+		BOOST_REQUIRE(desc);
+		desc->deserialize(*descs, boost::json::parse(text).as_object());
+		return desc;
+	};
+
+	const auto full = read(R"({"world":"hud","camera":[7,9],"output":"screen","z":10,"uv_rect":[0.5,0,0.5,1],
+		"anchors":{"min":[0,0.5],"max":[0.5,1],"offset_min":[8,0],"offset_max":[0,-8]}})");
+	BOOST_TEST(full->world == "hud");
+	BOOST_TEST(full->camera == (std::vector<std::uint64_t>{ 7, 9 }), boost::test_tools::per_element());
+	BOOST_TEST((full->output == scn::display_output::screen));
+	BOOST_TEST(full->z == 10);
+	BOOST_REQUIRE(full->uv_rect.has_value());
+	BOOST_TEST((*full->uv_rect == glm::vec4{ 0.5f, 0.f, 0.5f, 1.f }));
+	BOOST_REQUIRE(full->anchors.has_value());
+	BOOST_TEST((*full->anchors == scn::display_anchors{ { 0.f, 0.5f }, { 0.5f, 1.f }, { 8.f, 0.f }, { 0.f, -8.f } }));
+
+	const auto wrong = read(R"({"output":"sideways","uv_rect":"all","anchors":3})");
+	BOOST_TEST((wrong->output == scn::display_output::object));
+	BOOST_TEST(!wrong->uv_rect.has_value());
+	BOOST_TEST(!wrong->anchors.has_value());
+
+	boost::json::object written;
+	read("{}")->serialize(written);
+	for (const auto& member : written) BOOST_TEST(std::string_view(member.key()) == "__type");
+
+	entt::registry reg;
+	const auto entity = reg.create();
+	scn::assemble_world_display(reg, entity, *full, "monitor");
+	BOOST_TEST((reg.get<scn::world_display>(entity) == scn::world_display{ full->world, full->camera, full->output, full->z, full->anchors, full->uv_rect }));
+	scn::assemble_world_display(reg, entity, *read(R"({"uv_rect":[0,0,0,1]})"), "monitor");
+	BOOST_TEST(!reg.get<scn::world_display>(entity).uv_rect.has_value());
+}
+
+BOOST_AUTO_TEST_CASE(AWorldDisplayRoundTrips)
+{
+	const scn::world_display shown{ "hud", { 7, 9 }, scn::display_output::screen, -2,
+		scn::display_anchors{ { 0.f, 0.5f }, { 0.5f, 1.f }, { 8.f, 0.f }, { 0.f, -8.f } }, glm::vec4{ 0.5f, 0.f, 0.5f, 1.f } };
+	entt::registry source;
+	const entt::entity node = source.create();
+	source.emplace<scn::world_display>(node, shown);
+
+	const scn::component_entry* entry = catalog.find("scn.world_display");
+	BOOST_REQUIRE(entry && entry->schema);
+	boost::json::object data;
+	BOOST_REQUIRE(entry->write(*entry->schema, source, node, data));
+	entt::registry target;
+	const entt::entity restored = target.create();
+	BOOST_REQUIRE(entry->read(*entry->schema, target, restored, data, desc::read_context{}));
+	BOOST_TEST((target.get<scn::world_display>(restored) == shown));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
