@@ -114,6 +114,33 @@ namespace
 		return obj;
 	}
 
+	// parse_when_desc drops a condition it cannot read, which would leave the pass always on.
+	void check_setting_conditions(const res::tag& scope, const json::object& when, const std::string& pointer,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		const json::value* settings = when.if_contains("settings");
+		if (!settings || settings->is_null()) {
+			return;
+		}
+		const auto refuse = [&](std::string at) {
+			problems.push_back(make_problem(scope, "pipeline/invalid_when", std::move(at),
+				"'settings' is a list of {\"key\": name, \"equals\": boolean, number or string}"));
+		};
+		if (!settings->is_array()) {
+			refuse(pointer);
+			return;
+		}
+		for (std::size_t i = 0; i < settings->get_array().size(); ++i) {
+			const json::object* entry = settings->get_array()[i].if_object();
+			const json::value* key = entry ? entry->if_contains("key") : nullptr;
+			const json::value* equals = entry ? entry->if_contains("equals") : nullptr;
+			if (!key || !key->is_string() || key->get_string().empty()
+				|| !equals || !(equals->is_bool() || equals->is_number() || equals->is_string())) {
+				refuse(std::format("{}/{}", pointer, i));
+			}
+		}
+	}
+
 	void check_link(const desc::desc_system& descs, const res::tag& scope, const json::object& link, const std::string& link_ptr,
 		std::vector<rnd::pipeline_problem>& problems)
 	{
@@ -131,6 +158,7 @@ namespace
 				problems.push_back(make_problem(scope, "pipeline/invalid_when", link_ptr + "/when", "'when' must be an object"));
 			} else {
 				check_schema_fields(descs, scope, "pass_when_desc", when->as_object(), link_ptr + "/when", problems);
+				check_setting_conditions(scope, when->as_object(), link_ptr + "/when/settings", problems);
 			}
 		}
 	}

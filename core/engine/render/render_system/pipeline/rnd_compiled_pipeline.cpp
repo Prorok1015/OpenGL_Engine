@@ -1,6 +1,6 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/desc/desc_system.h>
-#include <snk/config/cfg_api.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_render_pass.h>
 #include <snk/model_codec/res_reference.h>
@@ -43,22 +43,6 @@ namespace
 		out.json_pointer = std::move(json_pointer);
 		out.message = std::move(message);
 		return out;
-	}
-
-	bool setting_equals(const std::optional<std::string>& text, const boost::json::value& wanted)
-	{
-		if (!text) {
-			return false;
-		}
-		if (wanted.is_bool()) {
-			return *text == (wanted.get_bool() ? "true" : "false");
-		}
-		if (wanted.is_string()) {
-			return *text == std::string_view{ wanted.get_string() };
-		}
-		double number = 0.0;
-		const auto [end, failure] = std::from_chars(text->data(), text->data() + text->size(), number);
-		return failure == std::errc{} && end == text->data() + text->size() && number == wanted.to_number<double>();
 	}
 
 	bool is_param_name(std::string_view name)
@@ -426,12 +410,14 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		// Without a lookup every condition holds: a load checks the pipeline with all its passes.
 		if (setting && link.when) {
 			for (const pass_setting_condition_desc& condition : link.when->settings) {
-				const auto known = std::ranges::find(out.settings, condition.key, &std::pair<std::string, std::optional<std::string>>::first);
-				const std::optional<std::string> value = known != out.settings.end() ? known->second : setting(condition.key);
+				auto known = std::ranges::find_if(out.settings, [&condition](const setting_condition& other) {
+					return other.key == condition.key && other.wanted == condition.equals.value;
+				});
 				if (known == out.settings.end()) {
-					out.settings.emplace_back(condition.key, value);
+					known = out.settings.insert(known, setting_condition{ condition.key, condition.equals.value,
+						setting(condition.key, condition.equals.value) });
 				}
-				pass.enabled = pass.enabled && setting_equals(value, condition.equals.value);
+				pass.enabled = pass.enabled && known->matched.value_or(false);
 			}
 		}
 
@@ -546,7 +532,29 @@ rnd::compiled_pipeline rnd::compile_pipeline(res::resource_system& resources, de
 		}
 		held.push_back(std::move(found));
 		return held.back().get();
-	}, k_default_pipeline_primitives, [](std::string_view key) { return cfg::config_view{}.value(key); });
+	}, k_default_pipeline_primitives, &setting_matches);
+}
+
+std::optional<bool> rnd::setting_matches(const std::string& key, const boost::json::value& wanted)
+{
+	const cfg::variable_base* variable = cfg::find_variable(key);
+	if (!variable) {
+		return std::nullopt;
+	}
+	if (const auto* text_variable = dynamic_cast<const cfg::variable<std::string>*>(variable)) {
+		return wanted.is_string() && text_variable->value() == std::string_view{ wanted.get_string() };
+	}
+	// The text of a boolean or a number is short enough to stay off the heap.
+	const std::string text = variable->text();
+	if (wanted.is_bool()) {
+		return text == (wanted.get_bool() ? "true" : "false");
+	}
+	if (wanted.is_string()) {
+		return text == std::string_view{ wanted.get_string() };
+	}
+	double number = 0.0;
+	const auto [end, failure] = std::from_chars(text.data(), text.data() + text.size(), number);
+	return failure == std::errc{} && end == text.data() + text.size() && number == wanted.to_number<double>();
 }
 
 std::vector<res::tag> rnd::find_parent_cycle(const res::tag& first,

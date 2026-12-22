@@ -111,6 +111,9 @@ namespace cfg {
 	// others registered.
 	SNK_API void registrate_variable(std::string_view name, variable_base* var);
 	SNK_API void unregistrate_variable(std::string_view name, variable_base* var);
+	// The variable `name` whose value config_view reads; null when there is none. Allocates nothing: the lookup of a
+	// frame's check. Main thread.
+	SNK_API const variable_base* find_variable(const std::string& name);
 
 	// The layers a value of a game variable (`game/...`) comes from, each over the one before: the default in the code, the
 	// project (the config files), the player (user://settings), the command line (--set). They are kept by name, whether
@@ -251,6 +254,10 @@ namespace cfg {
 		}
 
 		T& operator*() {
+			return value_;
+		}
+
+		const T& value() const {
 			return value_;
 		}
 

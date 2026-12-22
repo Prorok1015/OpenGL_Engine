@@ -383,6 +383,47 @@ BOOST_AUTO_TEST_CASE(ARepeatGroupIsRefused_ByItsCountItsTargetsAndAnotherGroupIn
 		"pipeline/nested_repeat"));
 }
 
+BOOST_AUTO_TEST_CASE(AMalformedSettingsConditionIsAProblem_AtItsPointer)
+{
+	for (const std::string_view settings : { R"({"key":"a"})", R"([{"equals":true}])", R"([{"key":"a","equals":null}])" }) {
+		BOOST_TEST_INFO("settings: " << settings);
+		put(std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{"depth":{{"format":"D32","size":"view"}}}},
+			"passes":[{{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+			"targets":{{"depth":{{"name":"depth","load":"clear"}}}},"when":{{"settings":{}}}}}]}})", settings));
+		rnd::pipeline_library library = make_library();
+		(void)library.find(tag);
+		test_util::pump(tasks);
+		library.update();
+		BOOST_TEST(std::ranges::any_of(library.problems(tag), [](const rnd::pipeline_problem& p) {
+			return p.json_pointer.starts_with("/passes/0/when/settings");
+		}));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AnEditedOverrideShaderDescRebuildsThePipeline)
+{
+	const res::tag shader{ "res://own.shader.desc" };
+	const auto store = [&](std::string_view text) {
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(ram->store(shader, std::vector<std::byte>(data, data + text.size())));
+	};
+	store(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag"})");
+	put(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+		"shader":{"source":"material","shader_override":"res://own.shader.desc"}}]})");
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	const std::uint64_t built = library.generation();
+
+	store(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/z_prepass.vert","fragment":"res://shaders/z_prepass.frag"})");
+	resources().signal_changed(shader);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.generation() > built);
+}
+
 BOOST_AUTO_TEST_CASE(AClearPassThatKeepsATargetIsAProblem)
 {
 	put(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
@@ -557,6 +598,29 @@ BOOST_AUTO_TEST_CASE(TheRowOfAPipelineNoCameraNamesAnyMoreGoes_AndIsBackWhenName
 	(void)passes_of_a_frame();
 	BOOST_TEST(!renderer.pipeline_problems().empty());
 	BOOST_TEST(renderer.draws_pipeline(missing));
+}
+
+BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag gated{ res::tag::memory, "gated.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth","load":"clear"}},"when":{"settings":[{"key":"test/late_pipeline_setting","equals":true}]}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(memory_files->store(gated, std::vector<std::byte>(data, data + text.size())));
+	name_pipeline(gated);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	const auto warned = [&renderer] {
+		return std::ranges::any_of(renderer.pipeline_problems(), [](const rnd::pipeline_problem& p) {
+			return p.code == rnd::k_unknown_setting_code && p.json_pointer == "/passes/0/when/settings/0/key";
+		});
+	};
+	BOOST_TEST(warned());
+
+	CFG_VAR_DEF_BOOL(cfg_late, "test/late_pipeline_setting", true);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!warned());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
