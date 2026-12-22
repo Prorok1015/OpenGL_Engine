@@ -1,0 +1,91 @@
+#include "rnd_pipeline_library.h"
+#include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_system.h>
+#include <snk/resource/res_system.h>
+#include <utility>
+
+rnd::pipeline_library::pipeline_library(res::resource_system& resources, desc::desc_system& descs,
+	const pipeline_pass_registry& registry, std::function<void(const compiled_pipeline&)> prepare)
+	: m_resources(resources)
+	, m_descs(descs)
+	, m_registry(registry)
+	, m_prepare(std::move(prepare))
+{
+}
+
+rnd::pipeline_library::~pipeline_library()
+{
+	for (const auto& [tag, pipeline] : m_entries) {
+		m_resources.unwatch(tag, this);
+	}
+}
+
+rnd::pipeline_runtime* rnd::pipeline_library::find(const res::tag& tag)
+{
+	auto found = m_entries.find(tag);
+	if (found == m_entries.end()) {
+		found = m_entries.try_emplace(tag).first;
+		found->second.handle = m_resources.require<pipeline_desc>(tag);
+		// keep_dependencies: a pass file that changes reaches a pipeline whose load failed too.
+		m_resources.watch(tag, this, [this, tag](const res::tag&) { on_changed(tag); }, true);
+		build(found->second);
+	}
+	return found->second.runtime.get();
+}
+
+void rnd::pipeline_library::on_changed(const res::tag& tag)
+{
+	const auto found = m_entries.find(tag);
+	if (found == m_entries.end()) {
+		return;
+	}
+	found->second.handle = m_resources.require<pipeline_desc>(tag);
+	found->second.pending = true;
+}
+
+void rnd::pipeline_library::update()
+{
+	for (auto& [tag, pipeline] : m_entries) {
+		if (pipeline.pending) {
+			build(pipeline);
+		}
+	}
+}
+
+void rnd::pipeline_library::build(entry& pipeline)
+{
+	if (!pipeline.handle.is_ready() && !pipeline.handle.has_error()) {
+		return;
+	}
+	pipeline.pending = false;
+	++m_generation;
+
+	compiled_pipeline compiled = compile_pipeline(m_resources, m_descs, pipeline.handle);
+	pipeline.problems = compiled.problems;
+	if (pipeline.problems.empty()) {
+		if (m_prepare) {
+			m_prepare(compiled);
+		}
+		auto runtime = std::make_unique<pipeline_runtime>(std::move(compiled), m_registry);
+		if (runtime->ok()) {
+			pipeline.runtime = std::move(runtime);
+			return;
+		}
+		for (const std::string& text : runtime->problems()) {
+			pipeline_problem& problem = pipeline.problems.emplace_back();
+			problem.scope = pipeline.handle.get_tag();
+			problem.code = "pipeline/pass";
+			problem.message = text;
+		}
+	}
+	for (const pipeline_problem& problem : pipeline.problems) {
+		egLOG_ERROR("render", "pipeline {} {}: {}", pipeline.handle.get_tag().view(), problem.json_pointer, problem.message);
+	}
+}
+
+const std::vector<rnd::pipeline_problem>& rnd::pipeline_library::problems(const res::tag& tag) const
+{
+	static const std::vector<pipeline_problem> none;
+	const auto found = m_entries.find(tag);
+	return found == m_entries.end() ? none : found->second.problems;
+}
