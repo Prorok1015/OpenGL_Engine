@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -21,6 +22,16 @@ namespace rnd
 	class texture_manager;
 	struct material_compiler_interface;
 	struct material_shader_state;
+
+	// A pass mode the pipeline's `draw` passes name with `shader_pass` (EPIC-85 section 4, #1620), and the engine's program for
+	// a material whose shader does not declare it.
+	struct shader_pass_mode
+	{
+		std::string name;
+		std::optional<shader_config::shader_program_data> fallback;
+
+		bool operator==(const shader_pass_mode&) const = default;
+	};
 
 	// The material instances of the renderer: a material_desc compiled for drawing (shader variants, resolved
 	// maps, MaterialParams bytes; its set 2 group is made from these by material_groups when a draw binds it).
@@ -73,6 +84,21 @@ namespace rnd
 		const compiled_material& get(material_instance_id id) const;
 		bool contains(material_instance_id id) const noexcept;
 
+		// The renderer's own, not for a module: set_pass_modes gives the modes other indices, which the passes of the current
+		// pipeline hold, and only render_system::set_pipeline replaces both together.
+		// The pass modes of the pipeline, in the order of their indices: every instance has the variants of each, resolved
+		// here for the ones alive and with the instance from then on, so the frame only reads them. Between frames.
+		void set_pass_modes(std::vector<shader_pass_mode> modes);
+		std::optional<std::uint32_t> pass_mode_index(std::string_view name) const noexcept;
+		// The variant a pass of mode `mode` draws the instance with, from its opaque or its base variant: the defines its
+		// shader desc declares for the mode added, else the engine's program of the mode over it. Invalid when there is
+		// neither: the pass leaves the object out and says so with report_left_out.
+		variant_id pass_mode_variant(material_instance_id id, std::uint32_t mode, bool opaque) const;
+		// Lists the material in problems() (k_no_pass_mode_code), logged once per (shader, material, mode). Told by the pass and
+		// not found when compiling: the sky's material, say, has no such mode and no pass that wants it. A frame that says it
+		// again does nothing. For the engine's draw pass only, as set_pass_modes.
+		void report_left_out(material_instance_id id, std::uint32_t mode);
+
 		// Instances alive now.
 		std::size_t size() const noexcept;
 		// Compilations done so far; grows only when an instance is made or rebuilt.
@@ -80,7 +106,8 @@ namespace rnd
 
 		// The problems of materials, for the Problems panel: a shader that failed to load ("shader/load") and a transparent or
 		// mix material whose shader has no transparent path (k_no_transparent_path_code), each once per (shader, material),
-		// and the values of a material its shader does not take ("material/params", material_param_problems, one per value).
+		// a material without a pass mode (k_no_pass_mode_code, one per mode), and the values of a material its shader does not
+		// take ("material/params", material_param_problems, one per value).
 		// The generation grows whenever they change.
 		std::vector<shader_problem> problems() const;
 		std::uint64_t problems_generation() const noexcept;
@@ -121,6 +148,17 @@ namespace rnd
 			// The generations of the sampled textures at the last compile: one unloaded by the budget (#1608) compiles only
 			// the instances that sample it again, not every instance as the manager's generation() would.
 			std::vector<std::uint32_t> texture_generations;
+			// The shader desc the instance was compiled from (null while it was not there), and whether by the engine's
+			// compiler: only then do the desc's pass modes speak of the instance's program.
+			std::shared_ptr<const shader_desc> compiled_shader;
+			bool engine_compiled = false;
+		};
+
+		struct pass_mode_variants
+		{
+			variant_id opaque;
+			variant_id base;
+			bool reported = false;
 		};
 
 		void compile(slot& s, const std::shared_ptr<material_desc>& desc, bool skinned);
@@ -137,6 +175,8 @@ namespace rnd
 		void set_param_problems(const res::tag& file, std::string_view material, std::vector<std::string> lines);
 		// A material of the transparent or mix queue whose shader has no transparent path: drawn as before, reported (#1440).
 		void check_transparent_path(const slot& s, const material_desc& desc, const material_shader_state& shader);
+		// Fills the row of `index` in m_pass_mode_variants and drops the problems of the modes the material has now.
+		void resolve_pass_modes(std::uint32_t index);
 		// Whether a live slot compiles `material` with `shader` (and, with reload_failed_only, its last reload failed).
 		bool any_slot(const res::tag& shader, std::string_view material, bool reload_failed_only) const;
 
@@ -144,7 +184,11 @@ namespace rnd
 		texture_manager& m_textures;
 		res::resource_system* m_resources = nullptr;
 		material_compiler_interface* m_compiler = nullptr;
+		bool m_engine_compiler = false;
 		std::vector<slot> m_slots;
+		std::vector<shader_pass_mode> m_pass_modes;
+		// A row per slot, a column per mode: [slot * m_pass_modes.size() + mode].
+		std::vector<pass_mode_variants> m_pass_mode_variants;
 		std::vector<std::uint32_t> m_free;
 		std::unordered_map<key, std::uint32_t, key_hash> m_by_key;
 		std::uint64_t m_frame = 0;

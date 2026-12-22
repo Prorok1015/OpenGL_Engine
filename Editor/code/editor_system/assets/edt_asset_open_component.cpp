@@ -494,6 +494,7 @@ edt::desc_file_layout edt::asset_open_component::desc_layout() const
 	desc_file_layout layout;
 	layout.top_layer = [this] { return m_ports.resources.get_resources_path(); };
 	layout.layers = [this] { return m_ports.resources.get_resource_layers(); };
+	layout.engine_base = [] { return res::resource_system::configured_engine_base(); };
 	layout.open_level_files = [this] {
 		std::vector<std::string> open;
 		for (const res::tag* tag : { &m_ports.state.level_tag, &m_ports.state.editor_tag }) {

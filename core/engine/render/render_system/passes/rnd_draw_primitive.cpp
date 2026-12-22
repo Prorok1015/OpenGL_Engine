@@ -2,6 +2,7 @@
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
+#include <snk/render/rnd_material_instance_cache.h>
 #include <snk/driver/rnd_buffer_interface.h>
 #include <snk/driver/rnd_buffer_layout.h>
 #include <snk/driver/rnd_vertex_array_interface.h>
@@ -60,8 +61,9 @@ namespace
 	class draw_pass final : public rnd::pass_instance
 	{
 	public:
-		draw_pass(const rnd::pass_desc& desc, std::optional<rnd::shader_config::shader_program_data> mode_program)
-			: m_mode_program(std::move(mode_program))
+		// `mode`: the index of the pass's `shader_pass` in `instances`; none draws with the materials' own variants.
+		draw_pass(const rnd::pass_desc& desc, rnd::material_instance_cache& instances, std::optional<std::uint32_t> mode)
+			: m_instances(instances), m_mode(mode)
 		{
 			if (desc.filter) {
 				m_queue = desc.filter->queue.value_or(m_queue);
@@ -133,30 +135,24 @@ namespace
 		void draw_queue(const rnd::render_packet_t& packet, rnd::render_context& context, rnd::driver::driver_interface& drv,
 			rnd::pass_pipelines& pipelines)
 		{
-			// The mode's variant of each material variant, for this view (frame temporary, as the z-prepass kept it).
 			const auto opaque = opaque_draws(packet);
 			const auto transparent = transparent_draws(packet);
-			std::pmr::vector<rnd::variant_id> mode_variants(ds::frame_allocator());
-			if (m_mode_program) {
-				// with_program adds at most one variant per draw.
-				mode_variants.reserve(context.variants().size() + opaque.size() + transparent.size());
-				mode_variants.resize(context.variants().size());
-			}
-			const auto variant_of = [&](const rnd::compiled_material& material, bool opaque) {
-				const rnd::variant_id source = opaque ? material.opaque : material.base;
-				if (!m_mode_program) return source;
-				if (!source.is_valid()) return source;
-				if (source.value >= mode_variants.size()) mode_variants.resize(source.value + 1);
-				rnd::variant_id& variant = mode_variants[source.value];
-				if (!variant.is_valid()) variant = context.variants().with_program(source, *m_mode_program);
-				return variant;
+			const auto variant_of = [&](rnd::material_instance_id id, bool opaque) {
+				if (m_mode) return m_instances.pass_mode_variant(id, *m_mode, opaque);
+				const rnd::compiled_material& material = context.material(id);
+				return opaque ? material.opaque : material.base;
 			};
 			const auto draw = [&](const rnd::draw_call_t& dc, std::uint32_t object, bool opaque) {
 				auto* va = context.geometry(packet.geometry_of(dc));
 				if (!va) return;
 				if (!context.draw_fits(packet.geometry_of(dc), dc.indices_count, dc.vx_begin, dc.ind_begin)) return;
 				// The variant comes from the instance, not from the draw: the instance may have been compiled again after the draw was made.
-				if (!pipelines.bind(variant_of(context.material(dc.material), opaque))) return;
+				const rnd::variant_id variant = variant_of(dc.material, opaque);
+				if (m_mode && !variant.is_valid()) {
+					m_instances.report_left_out(dc.material, *m_mode);
+					return;
+				}
+				if (!pipelines.bind(variant)) return;
 				rnd::configure_pass(context, dc.material);
 				context.bind_object(object, packet.skin_of(dc));
 				drv.draw_indices(va, dc.indices_count, dc.vx_begin, dc.ind_begin);
@@ -203,7 +199,8 @@ namespace
 		bool m_skip_empty = false;
 		rnd::pass_polygon_mode m_polygon = rnd::pass_polygon_mode::fill;
 		rnd::driver::pipeline_desc m_state;
-		std::optional<rnd::shader_config::shader_program_data> m_mode_program;
+		rnd::material_instance_cache& m_instances;
+		std::optional<std::uint32_t> m_mode;
 
 		std::unique_ptr<rnd::driver::vertex_array_interface> m_cube;
 		std::shared_ptr<rnd::driver::buffer_interface> m_cube_vertices;
@@ -213,8 +210,9 @@ namespace
 	class draw_pass_type final : public rnd::pipeline_pass_type
 	{
 	public:
-		draw_pass_type(desc::desc_system& descs, const res::resource_system& resources, const rnd::shader_pass_fallbacks& fallbacks)
-			: m_descs(descs), m_resources(resources), m_fallbacks(fallbacks)
+		draw_pass_type(desc::desc_system& descs, const res::resource_system& resources, const rnd::shader_pass_fallbacks& fallbacks,
+			rnd::material_instance_cache& instances)
+			: m_descs(descs), m_resources(resources), m_fallbacks(fallbacks), m_instances(instances)
 		{
 		}
 
@@ -225,10 +223,8 @@ namespace
 		{
 			const rnd::pass_desc desc = read(pass);
 			if (const auto mode = shader_pass_of(desc)) {
-				const auto it = m_fallbacks.find(*mode);
-				if (it == m_fallbacks.end()) {
-					problems.push_back(std::format("the shader_pass mode '{}' has no engine program for a shader that does not declare it", *mode));
-				} else {
+				// A mode without an engine program is fine: the shaders declare it, and a material whose shader does not is reported.
+				if (const auto it = m_fallbacks.find(*mode); it != m_fallbacks.end()) {
 					rnd::check_shader_files(m_resources, it->second, std::format("the engine program of mode '{}'", *mode), problems);
 				}
 			}
@@ -237,13 +233,12 @@ namespace
 		std::unique_ptr<rnd::pass_instance> create(const boost::json::object& pass) const override
 		{
 			const rnd::pass_desc desc = read(pass);
-			std::optional<rnd::shader_config::shader_program_data> program;
-			if (const auto mode = shader_pass_of(desc)) {
-				const auto it = m_fallbacks.find(*mode);
-				if (it == m_fallbacks.end()) return nullptr;
-				program = it->second;
+			std::optional<std::uint32_t> mode;
+			if (const auto name = shader_pass_of(desc)) {
+				mode = m_instances.pass_mode_index(*name);
+				if (!mode) return nullptr;
 			}
-			return std::make_unique<draw_pass>(desc, std::move(program));
+			return std::make_unique<draw_pass>(desc, m_instances, mode);
 		}
 
 	private:
@@ -254,7 +249,6 @@ namespace
 			return desc;
 		}
 
-		// Until shaders declare their modes (#1620 PR 3) every material takes the engine's program of the mode.
 		static std::optional<std::string> shader_pass_of(const rnd::pass_desc& desc)
 		{
 			if (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) != rnd::pass_shader_source::shader_pass) {
@@ -266,6 +260,7 @@ namespace
 		desc::desc_system& m_descs;
 		const res::resource_system& m_resources;
 		const rnd::shader_pass_fallbacks& m_fallbacks;
+		rnd::material_instance_cache& m_instances;
 	};
 }
 
@@ -281,7 +276,7 @@ void rnd::check_shader_files(const res::resource_system& resources, const shader
 }
 
 std::shared_ptr<rnd::pipeline_pass_type> rnd::make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
-	const shader_pass_fallbacks& fallbacks)
+	const shader_pass_fallbacks& fallbacks, material_instance_cache& instances)
 {
-	return std::make_shared<draw_pass_type>(descs, resources, fallbacks);
+	return std::make_shared<draw_pass_type>(descs, resources, fallbacks, instances);
 }

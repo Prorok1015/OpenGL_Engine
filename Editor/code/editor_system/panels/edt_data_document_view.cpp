@@ -34,7 +34,7 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 		out.unsaved_parents += parent.view();
 	}
 	out.dirty = document.is_dirty();
-	out.migrated = document.migrated();
+	out.migrated = document.migrated() && document.read_only_reason().empty();
 	if (out.migrated) {
 		out.migration_note = migration_note_text(document.file_version(), document.current_version(), document.nested_outdated(), project_migration);
 		for (const std::string& note : document.migration_notes()) {

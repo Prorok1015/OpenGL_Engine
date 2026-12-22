@@ -1,4 +1,5 @@
 #include <snk/render/shader/rnd_material_compiler.h>
+#include "rnd_engine_material_compiler.h"
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/common/engine_assert.h>
@@ -167,6 +168,11 @@ namespace rnd
 std::shared_ptr<rnd::material_compiler_interface> rnd::make_default_material_compiler()
 {
 	return std::make_shared<default_material_compiler>();
+}
+
+bool rnd::is_engine_material_compiler(const material_compiler_interface& compiler) noexcept
+{
+	return dynamic_cast<const default_material_compiler*>(&compiler) != nullptr;
 }
 
 rnd::shader_config rnd::default_material_compiler::compile(const material_desc& mat, const material_compile_context& ctx)
