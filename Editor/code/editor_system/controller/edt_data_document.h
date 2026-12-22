@@ -109,7 +109,9 @@ namespace edt
 		const res::tag& source() const override { return m_source; }
 		bool is_dirty() const override { return m_open && (m_embedded ? embedded_dirty() : !(m_own == m_saved_own)); }
 		std::uint64_t generation() const override { return m_generation; }
-		bool can_save() const override { return m_open; }
+		bool can_save() const override { return m_open && m_read_only.empty(); }
+		// Why nothing of the document can be changed or saved (an engine pipeline or pass, #1751); empty: it can.
+		const std::string& read_only_reason() const { return m_read_only; }
 		save_result save() override;
 		// What a save writes for `own` (#1186): checked (validate_desc_tree), stamped, with the references a file keeps, over a
 		// file that holds `on_disk` (empty: none). Nothing is written and the document does not change; `error` names the
@@ -161,7 +163,7 @@ namespace edt
 		// Writing the new version of a migrated file asks first: until the person said yes (confirm_version_write) a save,
 		// the clean ones too, is refused and says why. The yes is for one save: a save that fails, or that wrote, and a reload,
 		// start over.
-		bool needs_version_confirmation() const { return migrated() && !m_version_confirmed; }
+		bool needs_version_confirmation() const { return migrated() && m_read_only.empty() && !m_version_confirmed; }
 		void confirm_version_write() { m_version_confirmed = true; }
 		// The schema of the document's type (null when it is gone, e.g. the game layer that registered it was replaced).
 		const desc::type_schema* schema() const;
@@ -239,6 +241,7 @@ namespace edt
 			int file_version = 1;
 			int current_version = 1;
 			bool nested_outdated = false;
+			std::string read_only;
 			std::vector<std::string> notes;
 			std::vector<boost::json::object> layers;
 		};
@@ -285,6 +288,7 @@ namespace edt
 		std::string m_version;
 		std::uint64_t m_generation = 0;
 		bool m_open = false;
+		std::string m_read_only;
 		disk_state m_disk{ disk_serial::per_version };
 		std::string m_chain_problem;
 		std::vector<res::tag> m_parents;

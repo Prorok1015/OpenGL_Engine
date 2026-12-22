@@ -13,6 +13,8 @@
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_pretty_json.h>
 #include <boost/json/parse.hpp>
@@ -211,6 +213,7 @@ edt::open_result edt::data_document::read_file(const res::tag& file, json::objec
 		checks->located = read.located;
 		checks->missing = read.missing;
 		checks->top_layer = read.top_layer;
+		checks->engine_layer = read.engine_layer;
 		checks->in_open_level = read.in_open_level;
 		checks->version = read.version;
 	}
@@ -275,8 +278,11 @@ edt::open_result edt::data_document::load(const res::tag& file, loaded& out) con
 	if (open_result read = read_file(file, out.own, out.version, &checks, &out); !read.opened) {
 		return read;
 	}
-	if (!checks.top_layer) {
+	const auto lower_layer = [&file] {
 		return open_result::not_a_document(std::format("{} belongs to a lower layer (the engine or a package), not to the project's own res/", where(file)));
+	};
+	if (!checks.top_layer && !checks.engine_layer) {
+		return lower_layer();
 	}
 	if (checks.in_open_level) {
 		return open_result::not_a_document(std::format("{} belongs to the open level (its file or one of its worlds)", where(file)));
@@ -286,6 +292,13 @@ edt::open_result edt::data_document::load(const res::tag& file, loaded& out) con
 		return open_result::not_a_document(std::format("{} /__type: missing or not a string", where(file)));
 	}
 	out.type = std::string{ type_field->as_string() };
+	if (!checks.top_layer) {
+		// The engine's own pipeline and passes are shown, read-only: a project's pipeline is made from them (#1751). Nothing else of a lower layer is.
+		if (out.type != rnd::pipeline_desc::__type && out.type != rnd::pass_desc::__type) {
+			return lower_layer();
+		}
+		out.read_only = std::format("{} is the engine's own file: it is shown read-only", where(file));
+	}
 	out.current_version = descs->current_version(out.type);
 	const desc::type_schema* type_schema = descs->find_schema(out.type);
 	if (!type_schema) {
@@ -380,6 +393,7 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_current_version = state.current_version;
 	m_migration_notes = std::move(state.notes);
 	m_version_confirmed = false;
+	m_read_only = std::move(state.read_only);
 	m_parent_layers = std::move(state.layers);
 	m_chain_problem.clear();
 	m_disk.clear();
@@ -706,7 +720,8 @@ void edt::data_document::on_changed(const res::tag& tag)
 		std::string version;
 		desc_file_read seen;
 		const open_result read = read_file(m_source, on_disk, version, &seen);
-		if (read.opened && version == m_version) {
+		// A project copy of the engine's file has the same bytes and still changes whether the document can be written.
+		if (read.opened && version == m_version && seen.top_layer == m_read_only.empty()) {
 			m_disk.set_changed(false);
 			return;
 		}
@@ -799,7 +814,7 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 {
 	const desc::type_schema* type_schema = schema();
 	const desc::desc_system* descs = m_services.descs();
-	if (!m_open || !type_schema || !descs || embedded_unreadable()) {
+	if (!m_open || !type_schema || !descs || embedded_unreadable() || !m_read_only.empty()) {
 		return false;
 	}
 	// Shown over the open parents, kept against the files: a value equal to a parent's unsaved edit stays own (#1574).
@@ -829,8 +844,11 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 		if (!origin.requests.resets.empty()) commit_pending();
 		return drawn;
 	};
-	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_shown_inherited, m_own, std::string{},
-			layers, draw_then_record_before_resets, &m_inherited)) {
+	// A read-only document is still drawn: what the widgets change goes into a copy that is thrown away.
+	json::object discarded;
+	if (!m_read_only.empty()) discarded = m_own;
+	if (!schema_ui::edit_component_marked(*type_schema, descs->schemas(), &m_shown_inherited, m_read_only.empty() ? m_own : discarded, std::string{},
+			layers, draw_then_record_before_resets, &m_inherited) || !m_read_only.empty()) {
 		return false;
 	}
 	++m_generation;
@@ -839,6 +857,9 @@ bool edt::data_document::edit_marked(const std::function<bool(json::value&, cons
 
 bool edt::data_document::restore_own(json::object own)
 {
+	if (!m_read_only.empty()) {
+		return false;
+	}
 	if (m_embedded) {
 		// A save writes the header in the canonical form (`__parent` a path string, `__version` current): a snapshot from before it is
 		// taken as the same value when it means the same type and parent file, and gets the header the document has now.
@@ -1042,6 +1063,9 @@ edt::save_result edt::data_document::write_checked(bool over)
 {
 	if (!m_open) {
 		return save_result::failure("the document is not open");
+	}
+	if (!m_read_only.empty()) {
+		return save_result::failure(std::format("{}: nothing was written", m_read_only));
 	}
 	commit_pending();
 	if (m_embedded) {

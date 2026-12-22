@@ -81,6 +81,7 @@ std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::by
 std::string edt::restore_data_bytes(data_document& data, std::span<const std::byte> bytes)
 {
 	if (!data.is_open()) return "the document is not open";
+	if (std::string reason = data.read_only_reason(); !reason.empty()) return reason;
 	std::string error;
 	std::optional<boost::json::object> object = object_of(bytes, error);
 	if (!object) return error;

@@ -153,7 +153,9 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_CompilesAndEveryPassIsTakenByItsType)
 	BOOST_TEST(render().set_pipeline(pipeline).empty());
 }
 
-BOOST_AUTO_TEST_CASE(ADrawPassOfAnUnknownShaderMode_IsAProblemOfItsType)
+// A mode the engine has no program for may be declared by the shaders (#1620 PR 3): no problem of the pass. The type makes a
+// pass only for a mode of the pipeline that is set, which has its variants resolved.
+BOOST_AUTO_TEST_CASE(ADrawPassOfAModeWithoutAnEngineProgram_IsNoProblemOfItsType)
 {
 	const rnd::pipeline_pass_type* draw = render().pass_registry().find("draw");
 	BOOST_REQUIRE(draw);
@@ -166,8 +168,16 @@ BOOST_AUTO_TEST_CASE(ADrawPassOfAnUnknownShaderMode_IsAProblemOfItsType)
 	pass.serialize(params);
 	std::vector<std::string> problems;
 	draw->validate(params, problems);
-	BOOST_TEST(problems.size() == 1u);
+	BOOST_TEST(problems.empty());
 	BOOST_TEST(draw->create(params) == nullptr);
+
+	rnd::compiled_pipeline pipeline;
+	pipeline.source = res::tag{ "memory://t/mode.pipeline.desc" };
+	rnd::compiled_pipeline_pass& link = pipeline.passes.emplace_back();
+	link.name = "mode";
+	link.pass = pass;
+	BOOST_TEST(render().set_pipeline(pipeline).empty());
+	BOOST_TEST(draw->create(params) != nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(AFullscreenPassWithoutItsShaders_IsAProblemOfItsType)

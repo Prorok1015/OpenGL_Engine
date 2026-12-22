@@ -1,4 +1,5 @@
 #include "edt_desc_file_commands.h"
+#include "edt_asset_ops.h"
 #include "edt_forge_types.h"
 #include "edt_code_commands.h"
 #include "edt_file_menu.h"
@@ -1507,6 +1508,7 @@ edt::desc_file_read edt::read_desc_file(res::resource_system& resources, const d
 		return out;
 	}
 	out.top_layer = files.is_top_layer(found);
+	out.engine_layer = !out.top_layer && layout.engine_base && layout.layers && is_engine_layer(layout.layers(), found.layer, layout.engine_base());
 	// A person's document: an entry the path rules reject was compared by file, so unreadable_entry is not this file (#966).
 	out.in_open_level = files.belongs_to_open_level(found).claim == level_claim::this_file;
 	desc_files::read_result read = files.read_fresh(named.path, found);

@@ -3,10 +3,13 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_render_pass_interface.h>
+#include <snk/render/rnd_shader_problem.h>
+#include <snk/resource/res_system.h>
 #include <memory>
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Records and asserts the exact driver call sequence of render_frame (EPIC-85 section 7, #1620): frame_upload (set-calls
@@ -377,6 +380,91 @@ BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass_AndTheAddedPassesStill
 	BOOST_TEST(frame.passes.empty());
 	// capture_frame runs warm-up frames before the recorded one: the added pass ran in each of them.
 	BOOST_TEST(added->runs >= 1);
+}
+
+namespace
+{
+	// The engine's default pipeline with its z-prepass drawing the mode `mode`.
+	rnd::compiled_pipeline default_pipeline_with_mode(pipeline_call_fixture& fx, std::string_view mode)
+	{
+		auto& rs = fx.storage.require<res::resource_system>();
+		const auto handle = rs.require_sync<rnd::pipeline_desc>(rs.engine_file("pipelines/default.pipeline.desc"));
+		BOOST_REQUIRE(handle.get_sync());
+		rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, fx.storage.require<desc::desc_system>(), handle);
+		BOOST_REQUIRE(pipeline.ok());
+		const auto prepass = std::ranges::find(pipeline.passes, "prepass", &rnd::compiled_pipeline_pass::name);
+		BOOST_REQUIRE(prepass != pipeline.passes.end());
+		BOOST_REQUIRE(prepass->pass.shader.has_value());
+		prepass->pass.shader->shader_pass = std::string{ mode };
+		return pipeline;
+	}
+}
+
+// A shader that declares the pass's mode draws the prepass with its own program and the mode's defines (#1620 PR 3); the
+// other materials keep the engine's program.
+BOOST_AUTO_TEST_CASE(AShaderThatDeclaresDepthOnly_DrawsThePrepassWithItsOwnProgram)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("modes");
+	fx.add_camera(world, 0, k_vp);
+	auto& rs = fx.storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__with_depth_only__.shader.desc"), test_util::to_bytes(std::string{
+		R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag",)"
+		R"("passes":{"depth_only":{"defines":["DEPTH_MODE_1620"]}}})" })));
+	const auto own = fx.make_material("own_mode", scn::pass_queue::OPAQUE, "shaders/__with_depth_only__.shader.desc");
+	const auto plain = fx.make_material("no_mode", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	fx.add_mesh(world, "own_box", k_box_geom, k_box_vertices, k_box_indices, own, { 0.f, 0.f, -6.f });
+	fx.add_mesh(world, "plain_box", k_box_geom, k_box_vertices, 12, plain, { 1.f, 0.f, -6.f });
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_REQUIRE_EQUAL(frame.passes[0].draws.size(), 2u);
+	const auto has_mode = [](const recorded_draw& d) {
+		return std::ranges::find(d.pipeline.shader.defines, "DEPTH_MODE_1620") != d.pipeline.shader.defines.end();
+	};
+	for (const recorded_draw& d : frame.passes[0].draws) {
+		const bool is_own = d.index_count == k_box_indices;
+		BOOST_TEST(has_mode(d) == is_own);
+		BOOST_TEST(d.pipeline.shader.vertex_title.starts_with(is_own ? "scene" : "z_prepass"));
+	}
+	// The mode is the prepass's alone.
+	BOOST_REQUIRE(frame.passes.size() > 1u);
+	BOOST_TEST(std::ranges::none_of(frame.passes[1].draws, has_mode));
+}
+
+// No mode and no engine program: the pass leaves the objects out, and Problems has a row for each shader of the opaque
+// queue, once. The sky's shader lacks the mode too, but no pass of it asks for the sky.
+BOOST_AUTO_TEST_CASE(AModeNobodyHas_LeavesTheObjectsOutAndIsAProblemOncePerShader)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("no_mode");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world);
+	auto& render = fx.storage.require<rnd::render_system>();
+	BOOST_TEST(render.set_pipeline(default_pipeline_with_mode(fx, "nobody_has_it")).empty());
+
+	const recorded_frame frame = fx.capture_frame();
+	const auto prepass = std::ranges::find(frame.passes, "prepass", &recorded_pass::name);
+	BOOST_REQUIRE(prepass != frame.passes.end());
+	BOOST_TEST(prepass->draws.empty());
+	const auto opaque = std::ranges::find(frame.passes, "opaque_screen", &recorded_pass::name);
+	BOOST_REQUIRE(opaque != frame.passes.end());
+	BOOST_TEST(!opaque->draws.empty());
+
+	// The fixture's pinned materials have no tag of their own: the rows differ by their shader.
+	std::vector<std::string> shaders;
+	for (const rnd::shader_problem& problem : render.shader_problems()) {
+		if (problem.code != rnd::k_no_pass_mode_code) continue;
+		BOOST_TEST(problem.message.find("nobody_has_it") != std::string::npos);
+		shaders.push_back(problem.file.string());
+	}
+	std::ranges::sort(shaders);
+	const std::vector<std::string> expected{ "res://shaders/mix_opaque_trans_scene.shader.desc", "res://shaders/scene.shader.desc" };
+	BOOST_TEST(shaders == expected, boost::test_tools::per_element());
+
+	// The default pipeline again: every material has the engine's depth_only, the problems go.
+	BOOST_TEST(render.set_pipeline(default_pipeline_with_mode(fx, "depth_only")).empty());
+	BOOST_TEST(std::ranges::none_of(render.shader_problems(), [](const rnd::shader_problem& p) { return p.code == rnd::k_no_pass_mode_code; }));
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the
