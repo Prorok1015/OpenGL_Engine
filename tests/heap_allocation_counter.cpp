@@ -73,13 +73,16 @@ namespace
 	}
 
 #if defined(_MSC_VER)
-	int __cdecl crt_hook(int type, void*, std::size_t size, int block_use, long, const unsigned char*, int)
+	// Another tool's hook, in place again once the count ends.
+	_CRT_ALLOC_HOOK g_previous_hook = nullptr;
+
+	int __cdecl crt_hook(int type, void* block, std::size_t size, int block_use, long request, const unsigned char* file, int line)
 	{
 		// The CRT's own blocks may not be looked at from here.
 		if (block_use != _CRT_BLOCK && (type == _HOOK_ALLOC || type == _HOOK_REALLOC)) {
 			note_allocation(size);
 		}
-		return 1;
+		return g_previous_hook ? g_previous_hook(type, block, size, block_use, request, file, line) : 1;
 	}
 #elif SNK_TEST_SANITIZER_HOOKS
 	void sanitizer_malloc_hook(const volatile void*, std::size_t size) { note_allocation(size); }
@@ -89,8 +92,7 @@ namespace
 	void install()
 	{
 #if defined(_MSC_VER)
-		static const _CRT_ALLOC_HOOK previous = _CrtSetAllocHook(&crt_hook);
-		(void)previous;
+		g_previous_hook = _CrtSetAllocHook(&crt_hook);
 #elif SNK_TEST_SANITIZER_HOOKS
 		static const int installed = __sanitizer_install_malloc_and_free_hooks(&sanitizer_malloc_hook, &sanitizer_free_hook);
 		if (installed == 0) {
@@ -118,7 +120,14 @@ test_util::heap_allocation_counter::~heap_allocation_counter()
 
 void test_util::heap_allocation_counter::stop() noexcept
 {
+	if (!t_state.counting) {
+		return;
+	}
 	t_state.counting = false;
+#if defined(_MSC_VER)
+	_CrtSetAllocHook(g_previous_hook);
+	g_previous_hook = nullptr;
+#endif
 }
 
 std::size_t test_util::heap_allocation_counter::count() const noexcept
