@@ -1,0 +1,10 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__guid" : "b2ad5f67-6bf1-4513-a969-8238b5f36019",
+    "defines" : ["PREMULTIPLIED_TEXTURE"],
+    "samplers" : ["res://textures/white.txm.desc"],
+    "shader" : "res://shaders/ui_image.shader.desc",
+    "queue" : "transparent",
+    "render_mode" : "TRIANGLE"
+}
