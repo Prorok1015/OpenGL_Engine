@@ -475,6 +475,20 @@ BOOST_AUTO_TEST_CASE(ARename_RewritesTheTagsInTheDataOfATimelineEvent_AndLeavesI
 	BOOST_TEST(value_at("anims/hit.anim.desc", "/events/0/name") == "hit");
 }
 
+BOOST_AUTO_TEST_CASE(ARename_IsFollowedByThePipelineOfACamera)
+{
+	test_util::scene_env schemas;
+	usage_descs = schemas.descs.get();
+	write("main.pipeline.desc", canonical(R"({ "__type": "pipeline_desc" })"));
+	write("main.pipeline.desc.resource", meta_text("e5f60718-5555-4666-8777-88889999aaaa"));
+	write("levels/view.prefab.desc", canonical(R"({ "__type": "prefab_desc", "__version": 5, "children": [ { "__id": "00000000000000a1",
+		"name": "Cam", "components": { "view": { "__type": "camera_pipeline_desc", "pipeline": "res://main.pipeline.desc" } } } ] })"));
+	open();
+	const edt::operation_report report = run(request(edt::asset_operation::rename, "main.pipeline.desc", "other.pipeline.desc"));
+	BOOST_REQUIRE_MESSAGE(report.ok, report.error);
+	BOOST_TEST(value_at("levels/view.prefab.desc", "/children/0/components/view/pipeline") == "res://other.pipeline.desc");
+}
+
 BOOST_AUTO_TEST_CASE(AMoveOfAFolder_RewritesATagInTheDataOfATimelineEvent)
 {
 	test_util::scene_env schemas;

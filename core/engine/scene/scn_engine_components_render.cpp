@@ -3,6 +3,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_desc.h>
+#include <snk/scene/scn_camera_pipeline_desc.h>
 #include <boost/json/array.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,8 @@ namespace scn
 	// viewport of the backbuffer cameras every frame anyway). `wireframe` is a debug view of the editor and is not.
 	BOOST_DESCRIBE_STRUCT(camera_component, (), (fov, near_distance, far_distance, m_viewport, layer, clear, projection,
 		ortho_size, color_targets, depth_target, tp_accum_target, tp_reveal_target))
+	// `redraw` is left out: a request made at run time.
+	BOOST_DESCRIBE_STRUCT(camera_pipeline, (), (pipeline, cull_mask, refresh, rect))
 }
 
 namespace desc
@@ -69,4 +72,5 @@ void scn::detail::register_render_components(component_catalog& catalog)
 	add_engine_component<bone_component>(catalog, "scn.bone");
 	add_engine_component<sky_component>(catalog, "scn.sky");
 	add_engine_component<camera_component>(catalog, "scn.camera");
+	add_engine_component<camera_pipeline>(catalog, "scn.camera_pipeline");
 }
