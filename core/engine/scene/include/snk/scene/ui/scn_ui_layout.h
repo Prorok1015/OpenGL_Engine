@@ -45,7 +45,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<scn::ui_image_desc> = attrs(
 		f("texture").filter("txm.desc").write_if_valid().tooltip("A .txm.desc tag; empty: a plain fill"),
-		f("uv_rect").tooltip("The part of the texture to show: offset x, y, then scale x, y"),
+		f("uv_rect").tooltip("The part of the texture to show: offset x, y from the bottom left, then scale x, y"),
 		f("color").color().tooltip("Multiplies the texture"),
 		f("border").tooltip("Nine-slice borders in UI units: left, top, right, bottom; all 0: a plain image"),
 		f("uv_border").tooltip("The same borders in the texture, as fractions of uv_rect"),
@@ -118,7 +118,7 @@ namespace scn
 	{
 		// Empty: a plain fill.
 		res::tag texture{};
-		// {offset.xy, scale.xy} in the texture.
+		// {offset.xy, scale.xy} in the texture, v up as in a material's sampler_uv_rects: the picture's top row is at v = 1.
 		glm::vec4 uv_rect{ 0.f, 0.f, 1.f, 1.f };
 		glm::vec4 color{ 1.f };
 		// Nine-slice borders {left, top, right, bottom}: in UI units (in units of `size` without a layout) and as fractions
