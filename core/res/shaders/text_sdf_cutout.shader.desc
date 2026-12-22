@@ -16,6 +16,9 @@
     "passes" : {
         "depth_only" : {
             "defines" : ["DEPTH_ONLY"]
+        },
+        "ui" : {
+            "defines" : ["UI_PASS"]
         }
     }
 }

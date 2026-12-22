@@ -14,7 +14,24 @@ float coverage()
     return smoothstep(0.5 - w, 0.5 + w, d);
 }
 
-#if defined(DEPTH_ONLY)
+#if defined(UI_PASS)
+
+out vec4 fragColor;
+
+// The UI pipeline blends ONE, ONE_MINUS_SRC_ALPHA: one premultiplied output without the weight of the 3D transparency.
+void main()
+{
+#ifdef ALPHA_TEST
+    if (coverage() < 0.5) {
+        discard;
+    }
+    fragColor = vec4(vColor.rgb, 1.0);
+#else
+    fragColor = vColor * coverage();
+#endif
+}
+
+#elif defined(DEPTH_ONLY)
 
 void main()
 {

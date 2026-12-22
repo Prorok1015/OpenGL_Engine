@@ -13,5 +13,10 @@
             "name" : "atlas",
             "label" : "Glyph atlas"
         }
-    ]
+    ],
+    "passes" : {
+        "ui" : {
+            "defines" : ["UI_PASS"]
+        }
+    }
 }

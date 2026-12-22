@@ -49,4 +49,25 @@ BOOST_AUTO_TEST_CASE(TheCutoutShader_DeclaresDepthOnly_AndOnlyTheBlendOneIsTrans
 	BOOST_TEST(cutout.at("passes").as_object().contains("depth_only"));
 }
 
+// ui.pipeline.desc draws with this mode (#1636): without it a transparent text would write the weighted outputs of the
+// 3D transparency into the UI target.
+BOOST_AUTO_TEST_CASE(BothTextShaders_DeclareTheUiMode_WithOneOutputAndNoWeight)
+{
+	for (const char* shader : { "shaders/text_sdf.shader.desc", "shaders/text_sdf_cutout.shader.desc" }) {
+		const boost::json::object desc = boost::json::parse(core_res(shader)).as_object();
+		const boost::json::array& defines = desc.at("passes").as_object().at("ui").as_object().at("defines").as_array();
+		BOOST_REQUIRE_EQUAL(defines.size(), 1u);
+		BOOST_TEST(defines[0].as_string() == "UI_PASS");
+	}
+	const std::string source = core_res("shaders/text_sdf.frag");
+	const std::size_t from = source.find("#if defined(UI_PASS)");
+	const std::size_t to = source.find("#elif", from);
+	BOOST_REQUIRE(from != std::string::npos);
+	BOOST_REQUIRE(to != std::string::npos);
+	const std::string branch = source.substr(from, to - from);
+	BOOST_TEST(branch.find("out ") != std::string::npos);
+	BOOST_TEST(branch.find("out ") == branch.rfind("out "));
+	BOOST_TEST(branch.find("fragWeight") == std::string::npos);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
