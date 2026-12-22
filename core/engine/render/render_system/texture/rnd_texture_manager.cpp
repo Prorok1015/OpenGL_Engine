@@ -381,6 +381,12 @@ std::string_view rnd::texture_manager::render_target_problem(texture_id id) cons
 	return {};
 }
 
+rnd::texture_id rnd::texture_manager::reserve(const res::tag& tag)
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::reserve: main thread only");
+	return slot_of(tag);
+}
+
 bool rnd::texture_manager::is_described_target(texture_id id) const
 {
 	const slot* found = find_slot(id);

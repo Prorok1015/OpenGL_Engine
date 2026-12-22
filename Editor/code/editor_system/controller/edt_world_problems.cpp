@@ -5,6 +5,10 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/level/scn_view_problems.h>
+#include <snk/scene/level/scn_display_source.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include "edt_camera_redirect.h"
+#include <entt/entt.hpp>
 #include <algorithm>
 #include <format>
 #include <string>
@@ -37,6 +41,19 @@ namespace {
 	{
 		return a.severity == b.severity && a.file == b.file && a.code == b.code && a.message == b.message && a.notes == b.notes;
 	}
+}
+
+std::vector<entt::entity> edt::displays_of_window_cameras(const scn::context_set& level, const scn::world_context& world)
+{
+	std::vector<entt::entity> out;
+	for (auto [entity, display] : world.state().view<const scn::world_display>().each()) {
+		if (display.output != scn::display_output::object) continue;
+		const scn::display_source source = scn::find_display_source(level, world, entity, display);
+		if (source.camera == entt::null) continue;
+		const auto& targets = source.world->state().get<scn::camera_component>(source.camera).color_targets;
+		if (!targets.empty() && is_game_camera_target(targets[0])) out.push_back(entity);
+	}
+	return out;
 }
 
 std::vector<edt::problem> edt::world_problem_publisher::collect(const scene_document& scene, const scn::context_set* level)
@@ -118,18 +135,22 @@ std::vector<edt::world_problem_publisher::world_problem> edt::world_problem_publ
 			out.push_back({ std::move(item), world });
 		}
 	});
-	// A camera that cannot draw into its texture, or clears what another one drew there (#1624).
+	// A camera that cannot draw into its texture, or clears what another one drew there, and a display that shows nothing (#1624).
 	level->for_each([&](const scn::world_context& context) {
-		const auto* views = context.state().ctx().find<scn::view_problems>();
-		if (!views) return;
 		const std::string world(context.get_name());
-		for (const std::string& row : views->rows) {
+		const auto add = [&](std::string message) {
 			problem item;
 			item.severity = problem_severity::warning;
 			item.file = file;
 			item.code = "view_target";
-			item.message = row;
+			item.message = std::move(message);
 			out.push_back({ std::move(item), world });
+		};
+		if (const auto* views = context.state().ctx().find<scn::view_problems>()) {
+			for (const std::string& row : views->rows) add(row);
+		}
+		for (const entt::entity shown : displays_of_window_cameras(*level, context)) {
+			add(std::format("{}: {}", scn::display_name(context, shown), scn::k_display_of_window_camera));
 		}
 	});
 	return out;

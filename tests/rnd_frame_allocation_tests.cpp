@@ -9,6 +9,7 @@
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
+#include <snk/scene/level/scn_world_display.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -137,7 +138,11 @@ namespace
 		const auto opaque = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
 		const auto transparent = fx.make_material("transparent", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc");
 		const auto mix = fx.make_material("mix", scn::pass_queue::MIX, "shaders/mix_opaque_trans_scene.shader.desc");
-		fx.add_mesh(world, "opaque_box", box, 24, 36, opaque, { 0.f, 0.f, -6.f });
+		const entt::entity monitor = fx.add_mesh(world, "opaque_box", box, 24, 36, opaque, { 0.f, 0.f, -6.f });
+		// Shows the texture camera of its own world: the views are drawn out of the order of their layers.
+		scn::world_display display;
+		display.world = "main";
+		world.state().emplace<scn::world_display>(monitor, std::move(display));
 		fx.add_mesh(world, "transparent_box", box, 24, 36, transparent, { 1.f, 0.f, -8.f });
 		fx.add_mesh(world, "mix_box", box, 24, 36, mix, { -1.f, 0.f, -4.f });
 		const auto per_draw = std::make_shared<per_draw_extractor>();

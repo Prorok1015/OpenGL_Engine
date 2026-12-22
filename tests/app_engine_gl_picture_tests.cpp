@@ -6,6 +6,7 @@
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
@@ -118,7 +119,7 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 	}
 
 	// A quad that fills a quarter of the picture, its uv from the bottom left to the top right corner.
-	void add_quad(glm::vec3 position, scn::material_desc desc)
+	entt::entity add_quad(glm::vec3 position, scn::material_desc desc)
 	{
 		auto& rs = storage.require<res::resource_system>();
 		const res::tag tag{ res::tag::memory, "gl_picture/material" + std::to_string(m_materials++) + ".desc" };
@@ -135,6 +136,25 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		reg.emplace<scn::geometry_component>(e, scn::geometry_component{ res::tag::make("shapes/plane.geom.desc") });
 		reg.emplace<scn::mesh_component>(e, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
 		reg.emplace<scn::material_desc_component>(e, scn::material_desc_component{ rs.require<scn::material_desc>(tag), true });
+		return e;
+	}
+
+	// A world whose camera sees the same square as the picture's, and draws it into `viewport` of `texture`.
+	scn::world_context& add_shown_world(std::string_view name, const res::tag& texture, const glm::ivec4& viewport)
+	{
+		auto& shown = storage.require<scn::context_manager>().create_context("level", name, scn::context_kind::level);
+		auto& reg = shown.state();
+		const entt::entity camera = reg.create();
+		reg.emplace<scn::local_transform>(camera);
+		reg.emplace<scn::world_transform>(camera);
+		auto& cam = reg.emplace<scn::camera_component>(camera);
+		cam.projection = scn::camera_projection::ortho;
+		cam.ortho_size = 2.f;
+		cam.near_distance = 0.1f;
+		cam.far_distance = 10.f;
+		cam.m_viewport = scn::viewport{ viewport };
+		cam.color_targets.push_back(texture);
+		return shown;
 	}
 
 	void draw()
@@ -251,6 +271,53 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	BOOST_TEST_CONTEXT("the cutout") {
 		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
 		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
+	}
+}
+
+// Two monitors of one material, each with a region of one atlas (#1624): the right world, the right way up. The null backend
+// cannot tell a picture from its mirror image.
+BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disabled())
+{
+	const res::tag screens = res::tag::make("gl_picture/screens.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(screens, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"screens","header":{"usage":["color_target","sampled"],"min":"nearest","mag":"nearest",)"
+		R"("data":{"extent":{"width":128,"height":64},"format":"RGBA8"}}})" })));
+	auto& left = add_shown_world("left", screens, { 0, 0, 64, 64 });
+	auto& right = add_shown_world("right", screens, { 64, 0, 64, 64 });
+	const auto colored = [&](boost::json::array albedo) {
+		scn::material_desc out = material({});
+		out.set_uniform("albedo", std::move(albedo));
+		return out;
+	};
+	scn::world_context* const picture = world;
+	world = &left;
+	add_quad(k_bottom_left, colored({ 1.f, 0.f, 0.f, 1.f }));
+	world = &right;
+	add_quad(k_top_left, colored({ 0.f, 1.f, 0.f, 1.f }));
+	add_quad(k_bottom_right, colored({ 0.f, 0.f, 1.f, 1.f }));
+	world = picture;
+
+	scn::material_desc monitor = material({ "USE_TXM_AS_DIFFUSE" });
+	monitor.samplers_textures.push_back(atlas("gl_picture/off", 20));
+	const auto show = [&](glm::vec3 position, std::string name) {
+		scn::world_display display;
+		display.world = std::move(name);
+		world->state().emplace<scn::world_display>(add_quad(position, monitor), std::move(display));
+	};
+	show(k_bottom_left, "left");
+	show(k_top_right, "right");
+
+	draw();
+	constexpr color black{ 0, 0, 0 };
+	BOOST_TEST_CONTEXT("the left world") {
+		check_at(k_bottom_left, { 0.25f, 0.25f }, { 255, 0, 0 });
+		check_at(k_bottom_left, { 0.25f, 0.75f }, black);
+		check_at(k_bottom_left, { 0.75f, 0.25f }, black);
+	}
+	BOOST_TEST_CONTEXT("the right world") {
+		check_at(k_top_right, { 0.25f, 0.75f }, { 0, 255, 0 });
+		check_at(k_top_right, { 0.75f, 0.25f }, { 0, 0, 255 });
+		check_at(k_top_right, { 0.25f, 0.25f }, black);
 	}
 }
 

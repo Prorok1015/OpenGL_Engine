@@ -1,4 +1,5 @@
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/rnd_view_order.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_material_groups.h>
@@ -435,6 +436,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;
+	context.shader_reads = &m_shaders->object_params();
 
 	// A frame that was extracted and not dropped left its stream here.
 	if (context.data.has_value<frame_stream>()) {
@@ -483,11 +485,17 @@ void rnd::render_system::render_frame(frame_context& context) const
 			pass->execute(pass_context, *drv);
 		}
 	}
+	rnd::view_order order(all_packets, *m_textures);
+	std::size_t first_of_group = 0;
 	rnd::for_each_priority_group(all_packets, [&](std::span<rnd::render_packet_t> group) {
 		pass_context.use_group(group);
-		if (m_pipeline->runtime) {
-			m_pipeline->runtime->execute_group(group, pass_context, *drv, m_pipeline->targets);
+		// A view another one shows is drawn before it, from whatever group; the passes of modules still get each group once.
+		for (std::size_t i = 0; m_pipeline->runtime && i < group.size(); ++i) {
+			order.draw(first_of_group + i, [&](std::size_t view) {
+				m_pipeline->runtime->execute_view(all_packets[view], pass_context, *drv, m_pipeline->targets);
+			});
 		}
+		first_of_group += group.size();
 		for (auto& pass : render_passes) {
 			if (!pass->once_per_frame()) {
 				pass->execute(pass_context, *drv);

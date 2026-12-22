@@ -1,9 +1,15 @@
 #include <snk/scene/level/scn_render_data_extractor.h>
+#include <snk/scene/level/scn_display_source.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
 #include "../scn_text_request.h"
+#include "scn_shown_textures.h"
 #include "scn_texture_views.h"
+#include "scn_view_rows.h"
 #include <algorithm>
+#include <format>
+#include <span>
+#include <vector>
 #include <iterator>
 #include <type_traits>
 #include <limits>
@@ -15,6 +21,8 @@
 #include <snk/render/rnd_light_data.hpp>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_view_order.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_desc.h>
@@ -125,6 +133,28 @@ namespace {
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
     };
 
+    struct packet_camera
+    {
+        const scn::world_context* world = nullptr;
+        entt::entity entity = entt::null;
+    };
+
+    // Textures that show each other: one of the views gets what the other's texture held before.
+    void report_view_cycles(std::span<const rnd::render_packet_t> packets, std::span<const packet_camera> cameras,
+        const rnd::texture_manager& textures, std::vector<scn::detail::view_row>& rows)
+    {
+        rnd::view_order order(packets, textures);
+        for (std::size_t i = 0; i < packets.size(); ++i) {
+            order.draw(i, [](std::size_t) {});
+        }
+        for (const rnd::view_order::cycle& found : order.cycles()) {
+            const packet_camera& consumer = cameras[found.consumer];
+            const packet_camera& shown = cameras[found.shown];
+            rows.push_back({ consumer.world, std::format("{} and {} show each other's pictures: the first shows the second a frame late",
+                scn::detail::camera_text(*consumer.world, consumer.entity), scn::detail::camera_text(*shown.world, shown.entity)) });
+        }
+    }
+
     // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
     // block. A text has at most one glyph per byte, and an ellipsis adds three.
     rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts)
@@ -172,10 +202,15 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     // current transforms and cameras, so a marker never lags behind its target.
     scn::resolve_screen_anchors(m_contexts, context.backbuffer_size);
 
+    std::vector<detail::view_row> view_rows;
     std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
+    std::pmr::vector<detail::shown_texture> shown_textures(ds::frame_allocator());
     if (context.textures) {
-        texture_views = detail::collect_texture_views(m_contexts, *context.textures);
+        texture_views = detail::collect_texture_views(m_contexts, *context.textures, view_rows);
+        shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, context.shader_reads, view_rows);
     }
+    // The camera of each packet, for the rows about the order of the views.
+    std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
 
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
@@ -256,6 +291,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.skins.reserve(skinned_mesh_estimate);
             const auto own_params = reg.view<scn::material_params_override>();
             packet.params.reserve(own_params.size());
+            packet.per_draw.reserve(shown_textures.size());
             std::pmr::unordered_map<res::tag, uint32_t> geometry_ids(ds::frame_allocator());
             std::pmr::unordered_map<res::tag, uint32_t> skin_ids(ds::frame_allocator());
             geometry_ids.reserve(mesh_count);
@@ -330,6 +366,20 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                             has_skinning = true;
                         }
                     }
+                }
+
+                if (const auto* shown = shown_textures.empty() ? nullptr : detail::find_shown(shown_textures, w, m_ent)) {
+                    rnd::per_draw_params own;
+                    own.texture = shown->texture;
+                    own.uv_rect = shown->uv_rect;
+                    if (shown->target && !rnd::targets_backbuffer(cam.color_targets) && *shown->target == cam.color_targets[0]) {
+                        // Reading the texture that is being drawn into gives nothing defined.
+                        own.texture = detail::empty_slot(*context.textures);
+                        view_rows.push_back({ &w, std::format("{} shows nothing in {}: that camera draws into the same texture",
+                            scn::display_name(w, m_ent), detail::camera_text(w, ent)) });
+                    }
+                    dc.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
+                    packet.per_draw.push_back(own);
                 }
 
                 const rnd::compiled_material* material = nullptr;
@@ -409,8 +459,18 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             }
 
             packets.push_back(std::move(packet));
+            if (!shown_textures.empty()) {
+                packet_cameras.push_back({ &w, ent });
+            }
         }
     });
+
+    if (!shown_textures.empty()) {
+        report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
+    }
+    if (context.textures) {
+        detail::publish_view_rows(m_contexts, view_rows);
+    }
 
     // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
     rnd::sort_packets_by_priority(packets);

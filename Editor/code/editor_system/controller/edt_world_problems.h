@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/editor/edt_problem_list.h>
+#include <entt/entity/entity.hpp>
 #include <optional>
 #include <string>
 #include <vector>
@@ -7,11 +8,16 @@
 namespace scn
 {
 	class context_set;
+	class world_context;
 }
 
 namespace edt
 {
 	class scene_document;
+
+	// The nodes whose world_display{object} shows a camera of the window. The game shows nothing there and says so; in the
+	// editor that camera draws into a texture of the Game view, so the picture is there and only the editor can tell (#1624).
+	std::vector<entt::entity> displays_of_window_cameras(const scn::context_set& level, const scn::world_context& world);
 
 	// What is wrong with the systems of the level's worlds (a name that is not registered, the same system twice, a phase
 	// that was never added, an ordering that cannot hold), read from the plans of the contexts, as the problems of the
