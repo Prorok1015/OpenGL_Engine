@@ -7,9 +7,11 @@
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/resource/res_system.h>
+#include "rnd_frame_stream_buffer.h"
 #include "geom/rnd_geom_manager.h"
 #include "passes/rnd_frame_upload_pass.h"
 #include "passes/rnd_pipeline_primitives.h"
@@ -103,18 +105,6 @@ namespace {
 	};
 }
 
-void rnd::render_system::begin_frame(frame_context& context)
-{
-	context.textures = m_textures.get();
-	context.variants = &m_shaders->variants();
-	context.material_compiler = m_material_compiler.get();
-	refresh_material_params();
-	m_textures->begin_upload_frame();
-	m_textures->evict_to_budget();
-	m_instances->begin_frame(m_material_compiler.get());
-	context.materials = m_instances.get();
-}
-
 namespace {
 
 	// The pixels of a decoded picture as a driver takes them: rows one after another without padding, in a format of
@@ -202,7 +192,7 @@ struct rnd::render_system::pipeline_parts
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
 			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
 			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
-		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances)));
+		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances, stream)));
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
 	}
@@ -235,6 +225,7 @@ struct rnd::render_system::pipeline_parts
 
 	// Declared before the registrations and the runtime, which refer to them.
 	shader_pass_fallbacks fallbacks;
+	frame_stream_buffer stream;
 	pipeline_pass_registry registry;
 	std::vector<pass_type_registration> types;
 	frame_upload_pass upload;
@@ -424,6 +415,25 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 
 rnd::render_system::~render_system() = default;
 
+void rnd::render_system::begin_frame(frame_context& context)
+{
+	context.textures = m_textures.get();
+	context.variants = &m_shaders->variants();
+	context.material_compiler = m_material_compiler.get();
+	refresh_material_params();
+	m_textures->begin_upload_frame();
+	m_textures->evict_to_budget();
+	m_instances->begin_frame(m_material_compiler.get());
+	context.materials = m_instances.get();
+
+	// A frame that was extracted and not dropped left its stream here.
+	if (context.data.has_value<frame_stream>()) {
+		context.data.destruct<frame_stream>();
+	}
+	context.data.construct<frame_stream>(ds::frame_allocator())
+		.reserve(m_pipeline->stream.vertex_count(), m_pipeline->stream.index_count());
+}
+
 void rnd::render_system::render_frame(frame_context& context) const
 {
 	PROFILE_SCOPE("RenderFrame");
@@ -449,6 +459,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// skybox and the transparent draws of a lower layer are done before a higher layer (an overlay) starts.
 	const auto all_packets = pass_context.packets();
 	rnd::sort_packets_by_priority(all_packets);
+	m_pipeline->stream.upload(*drv, context.data.has_value<frame_stream>() ? &context.data.require<frame_stream>() : nullptr);
 	m_pipeline->upload.execute(pass_context, *drv);
 	for (auto& pass : render_passes) {
 		if (pass->once_per_frame()) {
@@ -536,7 +547,7 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 	if (problems.empty()) {
 		// Before the passes are made: a draw pass takes the index of its mode.
 		m_instances->set_pass_modes(m_pipeline->modes_of(pipeline));
-		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry);
+		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry, m_pipeline->stream);
 		problems = runtime->problems();
 		if (problems.empty()) {
 			m_pipeline->runtime = std::move(runtime);

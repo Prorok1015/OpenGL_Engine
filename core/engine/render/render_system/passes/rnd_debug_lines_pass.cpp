@@ -9,12 +9,14 @@
 #include "rnd_pass_pipelines.h"
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/mem_allocator.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 
 #include <boost/json.hpp>
 
 #include <cstdint>
+#include <memory_resource>
 #include <vector>
 
 namespace
@@ -73,34 +75,34 @@ namespace
 			context.bind_frame();
 			drv.set_viewport(view.render_area());
 
-			m_vertices.clear();
-			m_vertices.reserve(lines.size() * 2);
-			m_indices.clear();
-			m_indices.reserve(lines.size() * 2);
+			std::pmr::vector<debug_vertex_t> vertices(ds::frame_allocator());
+			vertices.reserve(lines.size() * 2);
+			std::pmr::vector<std::uint32_t> indices(ds::frame_allocator());
+			indices.reserve(lines.size() * 2);
 			for (const auto& line : lines) {
-				const auto base = static_cast<std::uint32_t>(m_vertices.size());
-				m_vertices.push_back({ line.start, line.color });
-				m_vertices.push_back({ line.end, line.color });
-				m_indices.push_back(base);
-				m_indices.push_back(base + 1);
+				const auto base = static_cast<std::uint32_t>(vertices.size());
+				vertices.push_back({ line.start, line.color });
+				vertices.push_back({ line.end, line.color });
+				indices.push_back(base);
+				indices.push_back(base + 1);
 			}
 
-			const std::size_t vb_size = m_vertices.size() * sizeof(debug_vertex_t);
-			const std::size_t ib_size = m_indices.size() * sizeof(std::uint32_t);
+			const std::size_t vb_size = vertices.size() * sizeof(debug_vertex_t);
+			const std::size_t ib_size = indices.size() * sizeof(std::uint32_t);
 			if (vb_size > m_vb_capacity) {
 				m_vb_capacity = vb_size * 2;
 				m_vertex_buffer->reserve(m_vb_capacity);
 			}
-			m_vertex_buffer->set_data(m_vertices.data(), vb_size, rnd::driver::BUFFER_BINDING::DYNAMIC);
+			m_vertex_buffer->set_data(vertices.data(), vb_size, rnd::driver::BUFFER_BINDING::DYNAMIC);
 			if (ib_size > m_ib_capacity) {
 				m_ib_capacity = ib_size * 2;
 				m_index_buffer->reserve(m_ib_capacity);
 			}
-			m_index_buffer->set_data(m_indices.data(), ib_size, rnd::driver::BUFFER_BINDING::DYNAMIC);
+			m_index_buffer->set_data(indices.data(), ib_size, rnd::driver::BUFFER_BINDING::DYNAMIC);
 
 			if (pipelines.bind(m_shader.get())) {
 				drv.set_line_size(1.0f);
-				drv.draw_indices(m_vao, static_cast<unsigned int>(m_indices.size()), 0);
+				drv.draw_indices(m_vao, static_cast<unsigned int>(indices.size()), 0);
 			}
 			drv.end_render_pass();
 		}
@@ -141,8 +143,6 @@ namespace
 		std::unique_ptr<rnd::driver::shader_interface> m_shader;
 		std::size_t m_vb_capacity = 0;
 		std::size_t m_ib_capacity = 0;
-		std::vector<debug_vertex_t> m_vertices;
-		std::vector<std::uint32_t> m_indices;
 	};
 
 	class debug_lines_pass_type final : public rnd::pipeline_pass_type

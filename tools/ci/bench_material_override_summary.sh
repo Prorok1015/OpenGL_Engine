@@ -31,7 +31,7 @@ fi
 if [[ -f "$block" ]]; then
 	jq -r '
 		def r: . * 1000 | round / 1000;
-		"#### Object block: 80 against 144 bytes, CPU pack+copy",
+		"#### Object block: 80 against 208 bytes, CPU pack+copy",
 		"",
 		"\(.objects) objects, uniform offset alignment \(.uniform_offset_alignment); CPU pack+copy of the per-draw data (packing, staging copy, update_buffer on the null backend) in ms.",
 		"",

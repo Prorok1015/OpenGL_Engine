@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_null_driver.h"
+#include "rnd_drawing_test_context.hpp"
 #include "rnd_test_render_context.hpp"
 #include "rnd_composition_pass.h"
 #include "rnd_frame_upload_pass.h"
@@ -70,6 +71,39 @@ BOOST_AUTO_TEST_CASE(APassTalksToTheContextForEverythingItNeeds)
 	BOOST_TEST(drv.calls().render_pass_begins == 1u);
 	BOOST_TEST(drv.calls().render_pass_ends == 1u);
 	BOOST_TEST(drv.calls().draws == 0u);
+}
+
+// #1623: the frame's vertex stream reaches the pipeline's passes only; these leave its draws out and draw the others.
+BOOST_AUTO_TEST_CASE(TheOldPassesLeaveStreamDrawsOut)
+{
+	ds::frame_allocator_reset();
+	driver::null::driver drv;
+	test_util::drawing_context context(drv);
+	std::pmr::vector<render_packet_t> packets(ds::frame_allocator());
+	render_packet_t packet;
+	packet.camera.viewport = { 0, 0, 64, 64 };
+	packet.geometries.push_back(res::tag::make("geometry/mesh"));
+	draw_call_t mesh;
+	mesh.geometry = geometry_id{ 0 };
+	mesh.indices_count = 3;
+	draw_call_t streamed = mesh;
+	streamed.geometry = frame_stream_geometry;
+	for (auto* draws : { &packet.opaque_draws, &packet.transparent_draws }) {
+		draws->push_back(streamed);
+		draws->push_back(mesh);
+	}
+	packets.push_back(std::move(packet));
+	context.use_packets(&packets);
+
+	z_prepass prepass(res::tag::make("shaders/z_prepass.vert"), res::tag::make("shaders/z_prepass.frag"));
+	opaque_pass opaque;
+	transparent_pass transparent;
+	for (render_pass_interface* pass : { static_cast<render_pass_interface*>(&prepass), static_cast<render_pass_interface*>(&opaque),
+			static_cast<render_pass_interface*>(&transparent) }) {
+		const auto before = drv.calls().draws;
+		pass->execute(context, drv);
+		BOOST_TEST(drv.calls().draws == before + 1u);
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

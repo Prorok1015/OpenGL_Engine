@@ -46,7 +46,8 @@ namespace rnd
 		// The texture of the pass's input `index` (its `inputs`, in order); null when it was not written this frame.
 		virtual driver::texture_handle input(std::uint32_t index) = 0;
 
-		// The frame's vertex stream (EPIC-85 step 4); null until then.
+		// The vertex array of the frame's vertex stream (stream_vertex), for the frame_stream_geometry draws; null in a frame
+		// without one.
 		virtual driver::vertex_array_interface* frame_stream() = 0;
 	};
 

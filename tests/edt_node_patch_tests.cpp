@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "edt_node_patch.h"
 #include "edt_scene_document.h"
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/scene/level/scn_hot_reload_manager.h>
@@ -418,6 +419,26 @@ BOOST_AUTO_TEST_CASE(AScreenAnchorField_GivesWhatARebuildGives)
 	BOOST_TEST((patched.offset == fresh.offset));
 	BOOST_TEST((patched.offset == glm::vec3{ 1.f, 2.f, 3.f }));
 	BOOST_TEST((patched.target == fresh.target));
+}
+
+BOOST_AUTO_TEST_CASE(ACameraPipelineField_IsPatched)
+{
+	scn::prefab_desc::prefab_comp_node view;
+	view.type_name = "camera_pipeline_desc";
+	view.overrides["cull_mask"] = 3;
+	node(BOX_ID).components["view"] = view;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::camera_pipeline>(box));
+
+	node(BOX_ID).components["view"].overrides["cull_mask"] = 9;
+	node(BOX_ID).components["view"].overrides["pipeline"] = "res://p.pipeline.desc";
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "view" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).cull_mask.raw() == 9u);
+	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).pipeline.view() == "res://p.pipeline.desc");
 }
 
 // A field edit of a timeline player is patched (it registers a patcher). A patch first ends every preview of the world
@@ -1190,6 +1211,50 @@ BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileThatIsNoJson_KeepsTheM
 BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileOfAnotherType_KeepsTheMaterialOfTheEntity)
 {
 	expect_material_kept_after(*this, R"({ "__type": "camera_desc" })");
+}
+
+// #1623: more uv rects than samplers.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileWithTooManyUvRects_KeepsTheMaterialOfTheEntity)
+{
+	expect_material_kept_after(*this,
+		R"({ "__type": "material_desc", "samplers": [], "sampler_uv_rects": [[0, 0, 0.5, 0.5]] })");
+}
+
+// The same without a change of the material's own file: its parent gains rects for a longer list of samplers.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AParentThatGainsMoreUvRectsThanTheChildHasSamplers_KeepsTheChild)
+{
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	add_material_instance();
+	const entt::entity mesh = deep_mesh();
+	const auto held = [&] { return deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync(); };
+	put("base.mat.desc", R"({ "__type": "material_desc", "samplers": ["memory://t/a.png", "memory://t/b.png"] })");
+	put("a.mat.desc", R"({ "__type": "material_desc", "__parent": "memory://t/base.mat.desc", "samplers": ["memory://t/a.png"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+	const auto before = held();
+	BOOST_REQUIRE(before);
+	BOOST_REQUIRE(before->samplers_textures.size() == 1u);
+	deep.get<scn::material_desc_component>(mesh).dirty = false;
+
+	put("base.mat.desc", R"({ "__type": "material_desc", "samplers": ["memory://t/a.png", "memory://t/b.png"],
+		"sampler_uv_rects": [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]] })");
+	rs->signal_changed(tag_of("base.mat.desc"));
+	pump();
+	hot.tick();
+	BOOST_TEST((held() == before));
+	BOOST_TEST(!deep.get<scn::material_desc_component>(mesh).dirty);
+
+	// With rects of its own the child follows its files again.
+	put("a.mat.desc", R"({ "__type": "material_desc", "__parent": "memory://t/base.mat.desc", "samplers": ["memory://t/a.png"],
+		"sampler_uv_rects": [[0, 0, 0.25, 1]] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+	BOOST_REQUIRE(held());
+	BOOST_TEST((held() != before));
+	BOOST_TEST(held()->sampler_uv_rects.size() == 1u);
 }
 
 // Every attached registry is told, and the material is loaded once for all of them: every entity gets the same object.

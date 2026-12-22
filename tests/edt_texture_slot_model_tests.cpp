@@ -8,6 +8,7 @@
 #include "edt_texture_slot_model.h"
 #include "edt_texture_viewer_host.h"
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -89,6 +90,12 @@ struct slot_fixture : test_util::scene_env
 	static json::value own_samplers(const edt::data_document& data)
 	{
 		const json::value* field = data.own().if_contains("samplers");
+		return field ? *field : json::value{};
+	}
+
+	static json::value own_rects(const edt::data_document& data)
+	{
+		const json::value* field = data.own().if_contains("sampler_uv_rects");
 		return field ? *field : json::value{};
 	}
 
@@ -325,6 +332,124 @@ BOOST_AUTO_TEST_CASE(AParentsSlots_AreInherited_AndAClearWritesTheOwnList)
 	// Setting it back to the parent's list leaves no own list.
 	BOOST_REQUIRE(slots.set(slot(0), json::string("res://p.txm.desc")));
 	BOOST_TEST(own_samplers(data).is_null());
+}
+
+// #1623: the uv rects are parallel to the slots, so a change of the list changes them with it.
+BOOST_AUTO_TEST_CASE(UvRectsAfterClear_ResetTheSlots_AndLeaveNonePastTheList)
+{
+	const json::value rects = json::parse("[[0,0,0.5,0.5],[0.5,0,0.5,0.5],[0,0.5,0.5,0.5]]");
+	const auto after = [&](std::size_t index, std::size_t slots) { return json::value(edt::uv_rects_after_clear(rects, index, slots)); };
+	BOOST_TEST(desc::json_equal(after(1, 3), json::parse("[[0,0,0.5,0.5],[0,0,1,1],[0,0.5,0.5,0.5]]")));
+	BOOST_TEST(desc::json_equal(after(2, 2), json::parse("[[0,0,0.5,0.5],[0.5,0,0.5,0.5]]")));
+	// The cut goes past a hole the clear left at the end.
+	BOOST_TEST(desc::json_equal(after(2, 1), json::parse("[[0,0,0.5,0.5]]")));
+	BOOST_TEST(edt::uv_rects_after_clear(rects, 0, 0).empty());
+	BOOST_TEST(edt::uv_rects_after_clear(json::parse("[[0,0,0.5,0.5]]"), 0, 2).empty());
+	BOOST_TEST(edt::uv_rects_after_clear(json::value{}, 0, 2).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ClearingASlot_ClearsItsUvRect_InTheSameRecord_AndAnotherTextureKeepsIt)
+{
+	const res::tag tag = put("m.desc", R"({"__type":"material_desc","__version":3,
+		"samplers":["res://d.txm.desc","res://s.txm.desc","res://n.txm.desc"],
+		"sampler_uv_rects":[[0,0,0.5,0.5],[0.5,0,0.5,0.5],[0,0.5,0.5,0.5]]})");
+	edt::data_document& data = open(tag);
+	edt::texture_slot_model slots(data);
+	const json::value before = own_rects(data);
+
+	BOOST_REQUIRE(slots.set(slot(1), json::string("res://other.txm.desc")));
+	BOOST_TEST(own_rects(data) == before);
+
+	BOOST_REQUIRE(slots.clear(slot(1)));
+	BOOST_TEST(desc::json_equal(own_rects(data), json::parse("[[0,0,0.5,0.5],[0,0,1,1],[0,0.5,0.5,0.5]]")));
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(own_rects(data) == before);
+	BOOST_REQUIRE(data.redo());
+
+	// Slot 1 is a hole: clearing the last slot cuts both lists to the first.
+	BOOST_REQUIRE(slots.clear(slot(2)));
+	BOOST_TEST((own_samplers(data) == list({ "res://d.txm.desc" })));
+	BOOST_TEST(desc::json_equal(own_rects(data), json::parse("[[0,0,0.5,0.5]]")));
+
+	const edt::save_result saved = data.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	const std::shared_ptr<scn::material_desc> material = load<scn::material_desc>(tag);
+	BOOST_REQUIRE(material);
+	BOOST_TEST(material->samplers_textures.size() == 1u);
+	BOOST_TEST(material->sampler_uv_rects.size() == 1u);
+
+	BOOST_REQUIRE(slots.clear(slot(0)));
+	BOOST_TEST(!data.own().contains("sampler_uv_rects"));
+}
+
+// A rect written by hand for a slot without a texture: Clear takes it away though the list of textures stays as it was.
+BOOST_AUTO_TEST_CASE(ClearingAnEmptySlot_ClearsTheRectLeftThere)
+{
+	edt::data_document& data = open(put("m.desc", R"({"__type":"material_desc","__version":3,
+		"samplers":["res://d.txm.desc",null,"res://n.txm.desc"],"sampler_uv_rects":[[0,0,0.5,0.5],[0.5,0,0.5,0.5]]})"));
+	edt::texture_slot_model slots(data);
+	const json::value textures = own_samplers(data);
+
+	BOOST_REQUIRE(slots.clear(slot(1)));
+	BOOST_TEST(own_samplers(data) == textures);
+	BOOST_TEST(desc::json_equal(own_rects(data), json::parse("[[0,0,0.5,0.5]]")));
+	BOOST_TEST(!slots.clear(slot(1)));
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(desc::json_equal(own_rects(data), json::parse("[[0,0,0.5,0.5],[0.5,0,0.5,0.5]]")));
+}
+
+// The fields above the slots show both lists as JSON: a save refuses what the loader would, and the file stays.
+BOOST_AUTO_TEST_CASE(ASave_RefusesMoreUvRectsThanSamplers_AlsoTheParents)
+{
+	write(lower, "atlas.desc", R"({"__type":"material_desc","__version":3,"samplers":["res://p.txm.desc","res://q.txm.desc"],
+		"sampler_uv_rects":[[0,0,0.5,1],[0.5,0,0.5,1]]})");
+	const res::tag tag = put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://atlas.desc"})");
+	edt::data_document& data = open(tag);
+	const auto set = [&](const char* key, const char* text) {
+		BOOST_REQUIRE(data.edit([&](json::value& shown) {
+			shown.as_object()[key] = json::parse(text);
+			return true;
+		}));
+	};
+	set("samplers", R"(["res://p.txm.desc"])");
+	const edt::save_result inherited = data.save();
+	BOOST_TEST(!inherited.saved);
+	BOOST_TEST(inherited.error.find("the parent 'res://atlas.desc' gives 2 uv rects") != std::string::npos, inherited.error);
+	BOOST_TEST(load<scn::material_desc>(tag)->samplers_textures.size() == 2u);
+
+	set("sampler_uv_rects", "[[0,0,0.5,1],[0,0,0.25,1]]");
+	const edt::save_result own = data.save();
+	BOOST_TEST(!own.saved);
+	BOOST_TEST(own.error.find("2 uv rects for 1 samplers") != std::string::npos, own.error);
+
+	set("sampler_uv_rects", "[[0,0,0.5,1]]");
+	const edt::save_result saved = data.save();
+	BOOST_TEST(saved.saved, saved.error);
+}
+
+// Over a parent with rects the child says it has none, or the parent's would be longer than its list.
+BOOST_AUTO_TEST_CASE(ClearingAnInheritedSlot_TakesTheParentsUvRectsAway_AndTheMaterialLoads)
+{
+	write(lower, "atlas.desc", R"({"__type":"material_desc","__version":3,"samplers":["res://p.txm.desc"],"sampler_uv_rects":[[0.5,0,0.5,1]]})");
+	const res::tag tag = put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://atlas.desc"})");
+	edt::data_document& data = open(tag);
+	edt::texture_slot_model slots(data);
+
+	BOOST_REQUIRE(slots.clear(slot(0)));
+	BOOST_REQUIRE(data.own().contains("sampler_uv_rects"));
+	BOOST_TEST(own_rects(data).is_null());
+
+	const edt::save_result saved = data.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	const std::shared_ptr<scn::material_desc> material = load<scn::material_desc>(tag);
+	BOOST_REQUIRE(material);
+	BOOST_TEST(material->samplers_textures.empty());
+	BOOST_TEST(material->sampler_uv_rects.empty());
+
+	// The parent's texture again: its list and its rects are inherited again.
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(!data.own().contains("sampler_uv_rects"));
+	BOOST_TEST(!data.own().contains("samplers"));
 }
 
 // A field edit still pending (a widget let go of later) is a record of its own, before the slot's.

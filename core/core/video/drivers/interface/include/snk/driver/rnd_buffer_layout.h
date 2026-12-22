@@ -7,7 +7,10 @@ namespace rnd::driver
 {
 	enum class SHADER_DATA_TYPE
 	{
-		UNKNOWN, FLOAT, VEC2_F, VEC3_F, VEC4_F, MAT3_F, MAT4_F, INT, VEC2_I, VEC3_I, VEC4_I, BOOL
+		UNKNOWN, FLOAT, VEC2_F, VEC3_F, VEC4_F, MAT3_F, MAT4_F, INT, VEC2_I, VEC3_I, VEC4_I, BOOL,
+		// Four bytes a shader reads as a vec4 of 0..1 (a packed colour). For vertices made at run time: no geometry
+		// desc names it.
+		VEC4_U8_NORM
 	};
 
 	static uint32_t shader_data_type_size(SHADER_DATA_TYPE type)
@@ -25,6 +28,7 @@ namespace rnd::driver
 		case SHADER_DATA_TYPE::VEC3_I:   return sizeof(int) * 3;
 		case SHADER_DATA_TYPE::VEC4_I:   return sizeof(glm::ivec4);
 		case SHADER_DATA_TYPE::BOOL:     return sizeof(bool);
+		case SHADER_DATA_TYPE::VEC4_U8_NORM: return sizeof(uint8_t) * 4;
 		case SHADER_DATA_TYPE::UNKNOWN:  break;
 		}
 
@@ -42,7 +46,8 @@ namespace rnd::driver
 		BufferElement() = default;
 
 		BufferElement(SHADER_DATA_TYPE type, const std::string& name, bool normalized = false)
-			: Name(name), Type(type), Size(shader_data_type_size(type)), Offset(0), Normalized(normalized)
+			: Name(name), Type(type), Size(shader_data_type_size(type)), Offset(0),
+			Normalized(normalized || type == SHADER_DATA_TYPE::VEC4_U8_NORM)
 		{
 		}
 
@@ -61,6 +66,7 @@ namespace rnd::driver
 			case SHADER_DATA_TYPE::VEC3_I:  return 3;
 			case SHADER_DATA_TYPE::VEC4_I:  return 4;
 			case SHADER_DATA_TYPE::BOOL:    return 1;
+			case SHADER_DATA_TYPE::VEC4_U8_NORM: return 4;
 			case SHADER_DATA_TYPE::UNKNOWN: break;
 			}
 

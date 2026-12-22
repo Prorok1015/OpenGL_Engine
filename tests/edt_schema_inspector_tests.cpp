@@ -728,6 +728,7 @@ BOOST_AUTO_TEST_CASE(MaterialInspectorFieldsComeFromTheSchema)
 	BOOST_CHECK(spec_of(*schema, "shader").kind == ui::widget::asset);	// a desc reference (#1200)
 	BOOST_CHECK(spec_of(*schema, "defines").kind == ui::widget::list);
 	BOOST_CHECK(spec_of(*schema, "samplers_textures").kind == ui::widget::json);
+	BOOST_CHECK(spec_of(*schema, "sampler_uv_rects").kind == ui::widget::json);
 	// #1461: the values by name are one keyed custom field: a row per name, an editor by the count of numbers (the same
 	// widget in the inspector and the material window); the labels by the shader's declaration are not the schema's
 	BOOST_CHECK(spec_of(*schema, "uniforms").kind == ui::widget::named);

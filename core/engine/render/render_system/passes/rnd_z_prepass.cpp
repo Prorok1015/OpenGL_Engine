@@ -71,6 +71,8 @@ void z_prepass::execute(render_context &context, driver::driver_interface &drv) 
 
     for (std::size_t i = 0; i < packet.opaque_draws.size(); ++i) {
       const auto& dc = packet.opaque_draws[i];
+      if (dc.geometry == rnd::frame_stream_geometry)
+        continue; // only view_context has the frame's vertex stream
       auto *va = context.geometry(packet.geometry_of(dc));
       if (!va)
         continue;

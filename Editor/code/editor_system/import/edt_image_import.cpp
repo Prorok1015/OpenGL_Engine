@@ -363,7 +363,8 @@ edt::image_import_plan edt::image_importer::resolve_for_agent(const image_import
 	}
 	// Judged by the handle the walk opens (#1412): nothing is looked at by the path, which a swap could redirect.
 	const fs::path source = given.lexically_normal();
-	const agent_file_read stamped = read_agent_file(source, UINTMAX_MAX, volumes(), true);
+	std::chrono::nanoseconds settle = k_stamp_settle_margin;
+	const agent_file_read stamped = read_agent_stamp_settled(source, volumes(), settle);
 	if (stamped.missing) return refuse(cmd::codes::not_found, "no such file: " + shown(request.path));
 	if (!stamped.problem.empty()) return refuse(cmd::codes::invalid_args, stamped.problem);
 	plan.source = source;
@@ -923,8 +924,21 @@ edt::image_importer::started edt::image_importer::start_reimport(const image_rei
 {
 	image_reimport_plan plan = resolve_reimport(request, caller);
 	if (!plan.ok()) return { 0, plan.code, plan.error };
+	const fs::path top = m_options.resources_path ? m_options.resources_path() : fs::path{};
+	// The picture's stamp is what the job compares before it overwrites it. Here and not in resolve_reimport, which the
+	// dialog calls to check what was typed.
+	std::chrono::nanoseconds settle = k_stamp_settle_margin;
+	const std::int64_t changed = plan.image_stamp->change_time_ns;
+	if (!wait_for_young_stamps({ &changed, 1 }, settle, volumes()).empty()) {
+		const below_read again = read_below(top, plan.image, m_options.max_person_bytes, true);
+		if (again.result.status != platform::beneath::read_status::ok || !again.result.stamp
+			|| !same_file_stamp(*again.result.stamp, *plan.image_stamp)) {
+			return { 0, cmd::codes::busy, std::format("{} changed while the re-import started: ask again",
+				shown(plan.image.view())) };
+		}
+	}
 	reimport_inputs inputs;
-	inputs.top = m_options.resources_path ? m_options.resources_path() : fs::path{};
+	inputs.top = top;
 	inputs.max_image_bytes = m_options.max_person_bytes;
 	inputs.fail_step = m_options.fail_step;
 	inputs.plan = std::move(plan);

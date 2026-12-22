@@ -43,6 +43,14 @@ BOOST_AUTO_TEST_CASE(TypeSize_Bool) {
 	BOOST_TEST(shader_data_type_size(SHADER_DATA_TYPE::BOOL) == sizeof(bool));
 }
 
+BOOST_AUTO_TEST_CASE(TypeSize_Vec4U8Norm_IsFourBytes_ReadAsAVec4) {
+	BOOST_TEST(shader_data_type_size(SHADER_DATA_TYPE::VEC4_U8_NORM) == 4u);
+	BufferElement e(SHADER_DATA_TYPE::VEC4_U8_NORM, "color");
+	BOOST_TEST(e.Normalized);
+	BOOST_TEST(e.get_component_count() == 4u);
+	BOOST_TEST(e.Size == 4u);
+}
+
 BOOST_AUTO_TEST_CASE(TypeSize_Unknown_ReturnsZero) {
 	BOOST_TEST(shader_data_type_size(SHADER_DATA_TYPE::UNKNOWN) == 0u);
 }
