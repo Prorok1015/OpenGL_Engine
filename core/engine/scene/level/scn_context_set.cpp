@@ -5,6 +5,7 @@
 #include "scn_embedded_worlds.h"
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_geometry_holds.h>
+#include "../scn_pipeline_holds.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <algorithm>
 #include <utility>
@@ -258,6 +259,9 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 	res::resource_system* resources = m_layer ? &m_layer->resources()
 		: m_hot_reload_manager ? &m_hot_reload_manager->resources() : nullptr;
 	scn::geometry_holds::attach(w.state(), resources);
+	if (resources) {
+		scn::pipeline_holds::attach(w.state(), *resources);
+	}
 	if (m_layer) {
 		scn::attach_timeline_services(w.state(),
 			{ &m_layer->catalog(), &m_layer->resources(), &m_layer->descs(), m_layer->timeline_problems_counter() });

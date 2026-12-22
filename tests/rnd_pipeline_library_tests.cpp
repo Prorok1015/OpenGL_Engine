@@ -1,0 +1,135 @@
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include "pipeline/rnd_pipeline_library.h"
+#include "scn_pipeline_holds.h"
+#include <snk/desc/desc_system.h>
+#include <snk/render/rnd_render_system.h>
+#include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <entt/entt.hpp>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The pipelines cameras name (#1622): asked for when the camera is made, built once loaded, kept on a broken change.
+
+namespace {
+
+struct library_fixture : test_util::null_engine_fixture
+{
+	library_fixture() : null_engine_fixture(false)
+	{
+		res::resource_system& rs = resources();
+		rs.unregistrate_resolver(res::tag::default_protocol());
+		ram = &rs.registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
+		test_util::mount_repo_res(*ram);
+		put(default_pipeline_text());
+	}
+
+	res::resource_system& resources() { return storage.require<res::resource_system>(); }
+
+	std::string default_pipeline_text()
+	{
+		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
+		std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		for (std::size_t at = text.find("engine://"); at != std::string::npos; at = text.find("engine://")) {
+			text.replace(at, 9, "res://");
+		}
+		return text;
+	}
+
+	void put(std::string_view text)
+	{
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(ram->store(tag, std::vector<std::byte>(data, data + text.size())));
+	}
+
+	void change(std::string_view text)
+	{
+		put(text);
+		resources().signal_changed(tag);
+		test_util::pump(tasks);
+	}
+
+	rnd::pipeline_library make_library()
+	{
+		return rnd::pipeline_library(resources(), storage.require<desc::desc_system>(), storage.require<rnd::render_system>().pass_registry());
+	}
+
+	const res::tag tag{ "res://own.pipeline.desc" };
+	test_util::ram_resolver* ram = nullptr;
+};
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(RndPipelineLibraryTests, library_fixture)
+
+BOOST_AUTO_TEST_CASE(ThePipelineOfACameraMadeInAWorld_IsThereAtTheFirstAsk)
+{
+	auto& world = storage.require<scn::context_manager>().create_context("level", "w", scn::context_kind::level);
+	auto& reg = world.state();
+	const auto camera = reg.create();
+	reg.emplace<scn::camera_pipeline>(camera, scn::camera_pipeline{ tag });
+
+	const auto* holds = reg.ctx().find<scn::pipeline_holds>();
+	BOOST_REQUIRE(holds);
+	const auto* held = holds->find(camera);
+	BOOST_REQUIRE(held);
+	test_util::pump(tasks);
+	BOOST_TEST(held->is_ready());
+
+	rnd::pipeline_library library = make_library();
+	BOOST_TEST(library.find(tag) != nullptr);
+	BOOST_TEST(library.problems(tag).empty());
+
+	reg.destroy(camera);
+	BOOST_TEST(holds->size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ABrokenChangeKeepsTheLastRuntime_AndAGoodOneReplacesIt)
+{
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	rnd::pipeline_runtime* const first = library.find(tag);
+	BOOST_REQUIRE(first);
+
+	change("{ not json");
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == first);
+	BOOST_TEST(!library.problems(tag).empty());
+
+	const std::uint64_t built = library.generation();
+	change(default_pipeline_text());
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.generation() > built);
+	BOOST_TEST(library.find(tag) != nullptr);
+	BOOST_TEST(library.problems(tag).empty());
+}
+
+BOOST_AUTO_TEST_CASE(APipelineThatNeverBuilt_HasNoRuntime_UntilItsFileIsFixed)
+{
+	put("{ not json");
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == nullptr);
+	BOOST_TEST(!library.problems(tag).empty());
+
+	change(default_pipeline_text());
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) != nullptr);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
