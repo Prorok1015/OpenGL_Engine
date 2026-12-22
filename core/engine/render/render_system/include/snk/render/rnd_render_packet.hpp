@@ -172,8 +172,8 @@ namespace rnd {
 		texture_id texture;
 		// 1: `clip_rect` holds, 0: the draw is not clipped.
 		uint32_t clipped = 0;
-		// {left, bottom, width, height}: pixels of the target, the origin at its bottom left, as
-		// driver_interface::set_scissor takes it.
+		// {left, bottom, width, height} in pixels, the origin at the bottom left, in the coordinates of the camera's viewport
+		// (clip_rect_from_top_left makes one). A pass that draws the view elsewhere in its target moves it with the view.
 		glm::ivec4 clip_rect{ 0 };
 		// The part of the texture of sampler 0 to read. With `texture` set it holds as it is; without, a whole_uv_rect leaves
 		// the material's own rect, so a block of only a tint or a clip rect does not lose the material's place in an atlas.
@@ -184,6 +184,13 @@ namespace rnd {
 		glm::vec4 slice_uv{ 0.0f };
 	};
 	static_assert(std::is_trivially_copyable_v<per_draw_params> && std::is_standard_layout_v<per_draw_params>);
+
+	// The clip_rect of `rect`, {left, top, width, height} in pixels of the view counted from its top left corner, as UI lays
+	// out. The one place that turns the axis over.
+	inline glm::ivec4 clip_rect_from_top_left(const glm::ivec4& rect, const glm::ivec4& viewport)
+	{
+		return { viewport.x + rect.x, viewport.y + viewport.w - rect.y - rect.w, rect.z, rect.w };
+	}
 
 	// A vertex of the frame's vertex stream (text, UI quads), in the space of the draw's transform.
 	struct stream_vertex
@@ -230,6 +237,14 @@ namespace rnd {
 			return pass_bits | (far_first << 42) | (pipe << sort_key_material_bits) | mat;
 		}
 		return pass_bits | (pipe << 42) | (mat << sort_key_depth_bits) | depth;
+	}
+
+	// The quantized view depth a sort key was made with.
+	inline uint32_t depth_of_sort_key(uint64_t key)
+	{
+		constexpr uint64_t depth_mask = (uint64_t{1} << sort_key_depth_bits) - 1;
+		const bool transparent = (key >> 62) == static_cast<uint64_t>(draw_pass::transparent);
+		return static_cast<uint32_t>(transparent ? depth_mask - ((key >> 42) & depth_mask) : key & depth_mask);
 	}
 
 	// `variant` is the pipeline at extraction time: it orders the draws (sort_key) and nothing else. Passes take the

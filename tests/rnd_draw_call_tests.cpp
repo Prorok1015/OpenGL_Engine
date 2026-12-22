@@ -127,6 +127,26 @@ BOOST_AUTO_TEST_CASE(TransparentKeyIsBackToFrontThenPipelineThenMaterial)
 	BOOST_TEST(rnd::make_sort_key(transparent, 2, 1, 5.0f) < rnd::make_sort_key(transparent, 2, 2, 5.0f));
 }
 
+BOOST_AUTO_TEST_CASE(TheDepthOfAKeyIsWhatItWasMadeWith_InBothQueues)
+{
+	for (const float depth : { 0.0f, 0.1f, 1.0f, 57.0f, 1.0e6f }) {
+		for (const rnd::draw_pass pass : { rnd::draw_pass::opaque, rnd::draw_pass::transparent }) {
+			BOOST_TEST(rnd::depth_of_sort_key(rnd::make_sort_key(pass, 0xfffffu, 0x3fffffu, depth)) == rnd::quantize_view_depth(depth));
+			BOOST_TEST(rnd::depth_of_sort_key(rnd::make_sort_key(pass, 0u, 0u, depth)) == rnd::quantize_view_depth(depth));
+		}
+	}
+}
+
+// UI counts from the top of the view, the scissor from the bottom of the target: a rect that is not the full height tells the
+// two apart.
+BOOST_AUTO_TEST_CASE(AClipRectFromTheTopLeft_IsCountedFromTheBottomOfTheTarget)
+{
+	const glm::ivec4 viewport{ 100, 40, 320, 200 };
+	BOOST_TEST((rnd::clip_rect_from_top_left({ 10, 20, 50, 30 }, viewport) == glm::ivec4{ 110, 190, 50, 30 }));
+	BOOST_TEST((rnd::clip_rect_from_top_left({ 0, 0, 320, 200 }, viewport) == viewport));
+	BOOST_TEST((rnd::clip_rect_from_top_left({ 0, 0, 320, 1 }, { 0, 0, 320, 200 }) == glm::ivec4{ 0, 199, 320, 1 }));
+}
+
 BOOST_AUTO_TEST_CASE(SortDrawsOrdersByKeyAndKeepsExtractionOrderOfEqualKeys)
 {
 	std::vector<rnd::draw_call_t> draws;

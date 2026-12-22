@@ -9,6 +9,7 @@
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/rnd_shader_problem.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/scn_spatial.h>
 #include <memory>
 
 #include <algorithm>
@@ -742,6 +743,130 @@ BOOST_AUTO_TEST_CASE(SortHierarchy_KeepsTheOrderOfDrawsOfOnePlace)
 	for (unsigned int i = 18; i < 36; ++i) expected.push_back(i);
 	for (unsigned int i = 0; i < 18; ++i) expected.push_back(i);
 	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
+namespace
+{
+	void set_screen_filter(pipeline_call_fixture& fx, const std::function<void(rnd::pass_filter_desc&)>& change)
+	{
+		rnd::compiled_pipeline pipeline = default_pipeline_with_mode(fx, "depth_only");
+		const auto screen = std::ranges::find(pipeline.passes, "opaque_screen", &rnd::compiled_pipeline_pass::name);
+		BOOST_REQUIRE(screen != pipeline.passes.end());
+		BOOST_REQUIRE(screen->pass.filter.has_value());
+		change(*screen->pass.filter);
+		BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+	}
+
+	std::vector<unsigned int> index_counts(const recorded_pass& pass)
+	{
+		std::vector<unsigned int> out;
+		for (const recorded_draw& draw : pass.draws) out.push_back(draw.index_count);
+		return out;
+	}
+}
+
+// #1623: by depth over both queues, whatever the materials; the index count names the mesh.
+BOOST_AUTO_TEST_CASE(DepthSorts_OrderBothQueuesByDistance)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("depth");
+	fx.add_camera(world, 0, k_vp);
+	const auto opaque = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto other = fx.make_material("other", scn::pass_queue::OPAQUE, "shaders/mix_opaque_trans_scene.shader.desc");
+	const auto blended = fx.make_material("blended", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc");
+	fx.add_mesh(world, "far", k_box_geom, k_box_vertices, 24, opaque, { 0.f, 0.f, -40.f });
+	fx.add_mesh(world, "near", k_box_geom, k_box_vertices, 6, opaque, { 0.f, 0.f, -2.f });
+	fx.add_mesh(world, "third", k_box_geom, k_box_vertices, 18, other, { 0.f, 0.f, -20.f });
+	fx.add_mesh(world, "second", k_box_geom, k_box_vertices, 12, blended, { 0.f, 0.f, -8.f });
+
+	std::vector<unsigned int> expected{ 6, 12, 18, 24 };
+	for (const rnd::pass_sort_mode sort : { rnd::pass_sort_mode::front_to_back, rnd::pass_sort_mode::back_to_front }) {
+		set_screen_filter(fx, [&](rnd::pass_filter_desc& filter) {
+			filter.queue = rnd::pass_filter_queue::all;
+			filter.sort = sort;
+		});
+		BOOST_TEST(index_counts(pass_named(fx.capture_frame(), "opaque_screen")) == expected, boost::test_tools::per_element());
+		std::ranges::reverse(expected);
+	}
+}
+
+// #1623: a pass draws the entities on one of its layers; one without spatial_layers is on layer 0, "all" takes one on none.
+BOOST_AUTO_TEST_CASE(LayersOfAPass_FilterTheDraws)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("layers");
+	fx.add_camera(world, 0, k_vp);
+	const auto material = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto mesh = [&](std::size_t indices) {
+		return fx.add_mesh(world, "m" + std::to_string(indices), k_box_geom, k_box_vertices, indices, material, { 0.f, 0.f, -6.f });
+	};
+	mesh(6);
+	auto& reg = world.state();
+	reg.emplace<scn::spatial_layers>(mesh(12), scn::spatial_layers{ scn::spatial_mask::from_raw(1u << 5) });
+	reg.emplace<scn::spatial_layers>(mesh(18), scn::spatial_layers{ scn::spatial_mask::from_raw((1u << 5) | (1u << 31)) });
+	reg.emplace<scn::spatial_layers>(mesh(24), scn::spatial_layers{ scn::spatial_mask::from_raw(0u) });
+
+	const auto drawn_with = [&](const char* layers) {
+		set_screen_filter(fx, [&](rnd::pass_filter_desc& filter) { filter.layers = layers; });
+		std::vector<unsigned int> drawn = index_counts(pass_named(fx.capture_frame(), "opaque_screen"));
+		std::ranges::sort(drawn);
+		return drawn;
+	};
+	BOOST_TEST((drawn_with("all") == std::vector<unsigned int>{ 6, 12, 18, 24 }));
+	BOOST_TEST((drawn_with("0") == std::vector<unsigned int>{ 6 }));
+	BOOST_TEST((drawn_with("5") == std::vector<unsigned int>{ 12, 18 }));
+	BOOST_TEST((drawn_with("0,31") == std::vector<unsigned int>{ 6, 18 }));
+	BOOST_TEST(drawn_with("7").empty());
+}
+
+// #1623: a clipped draw sets its rect cut to the view, the others the view's; one with nothing left is not drawn. Without a
+// clipped draw no pipeline tests the scissor.
+BOOST_AUTO_TEST_CASE(ClipRects_ScissorTheirDraws_AndNoOther)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("clip");
+	fx.add_camera(world, 0, k_vp);
+	const auto material = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	for (const std::size_t indices : { 6, 12, 18, 24 }) {
+		fx.add_mesh(world, "m" + std::to_string(indices), k_box_geom, k_box_vertices, indices, material, { 0.f, 0.f, -6.f });
+	}
+	const auto editor = std::make_shared<packet_editor>();
+	bool clip = true;
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		if (!clip) return;
+		const auto clip_to = [&](rnd::draw_call_t& draw, const glm::ivec4& rect) {
+			rnd::per_draw_params own;
+			own.clipped = 1;
+			own.clip_rect = rect;
+			draw.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
+			packet.per_draw.push_back(own);
+		};
+		for (rnd::draw_call_t& draw : packet.opaque_draws) {
+			if (draw.indices_count == 12) clip_to(draw, { 10, 20, 100, 50 });
+			if (draw.indices_count == 18) clip_to(draw, { 300, -10, 100, 50 });
+			if (draw.indices_count == 24) clip_to(draw, { 400, 0, 100, 50 });
+		}
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	const recorded_frame frame = fx.capture_frame();
+	for (const std::string_view name : { "prepass", "opaque_screen" }) {
+		BOOST_TEST_CONTEXT("pass " << name) {
+			const recorded_pass& pass = pass_named(frame, name);
+			BOOST_REQUIRE_EQUAL(pass.draws.size(), 3u);
+			for (const recorded_draw& draw : pass.draws) {
+				BOOST_REQUIRE(draw.scissor.has_value());
+				const glm::ivec4 expected = draw.index_count == 12 ? glm::ivec4{ 10, 20, 100, 50 }
+					: draw.index_count == 18 ? glm::ivec4{ 300, 0, 20, 40 } : k_vp;
+				BOOST_TEST((*draw.scissor == expected), "a mesh of " << draw.index_count << " indices");
+			}
+		}
+	}
+
+	clip = false;
+	const recorded_frame plain = fx.capture_frame();
+	BOOST_TEST(pass_named(plain, "opaque_screen").draws.size() == 4u);
+	for (const recorded_draw& draw : pass_named(plain, "opaque_screen").draws) BOOST_TEST(!draw.scissor.has_value());
 }
 
 // The texture camera before the screen camera of one group: the old passes interleave the views inside each pass, the

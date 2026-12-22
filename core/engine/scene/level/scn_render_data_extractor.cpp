@@ -18,6 +18,7 @@
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_time.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
@@ -238,6 +239,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.skins.reserve(skinned_mesh_estimate);
             const auto own_params = reg.view<scn::material_params_override>();
             packet.params.reserve(own_params.size());
+            const auto layers = reg.view<scn::spatial_layers>();
             std::pmr::unordered_map<res::tag, uint32_t> geometry_ids(ds::frame_allocator());
             std::pmr::unordered_map<res::tag, uint32_t> skin_ids(ds::frame_allocator());
             geometry_ids.reserve(mesh_count);
@@ -279,6 +281,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     dc.ind_begin = static_cast<uint32_t>(mesh.mesh.ind_begin);
                     dc.transform = m_trans.world;
                     if (places) dc.hierarchy_order = places->of(m_ent);
+                    if (layers.contains(m_ent)) dc.layers = layers.get<scn::spatial_layers>(m_ent).mask.raw();
                 }
                 if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
                     rnd::object_params params;
