@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
 #include <snk/driver/rnd_driver_interface.h>
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_material_desc.h>
@@ -8,6 +9,7 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
 
@@ -15,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <format>
 #include <functional>
 #include <memory>
 #include <memory_resource>
@@ -319,6 +322,39 @@ BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disab
 		check_at(k_top_right, { 0.75f, 0.25f }, { 0, 0, 255 });
 		check_at(k_top_right, { 0.25f, 0.25f }, black);
 	}
+}
+
+// A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.
+BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsAnOrthoRectWithYDown_Premultiplied, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(rs.engine_file("pipelines/ui.pipeline.desc"));
+	BOOST_REQUIRE(handle.get_sync());
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(
+		rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle)).empty());
+
+	const auto ui_material = [&](std::string_view name, std::string_view color, scn::pass_queue queue) {
+		BOOST_REQUIRE(rs.store(res::tag::make(std::format("shaders/{}.frag", name)), test_util::to_bytes(std::format(
+			"#version 450 core\nout vec4 fragColor;\nvoid main()\n{{\n    fragColor = vec4({});\n}}\n", color))));
+		const std::string shader = std::format("shaders/{}.shader.desc", name);
+		BOOST_REQUIRE(rs.store(res::tag::make(shader), test_util::to_bytes(std::format(
+			R"({{"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/{}.frag","passes":{{"ui":{{}}}}}})", name))));
+		scn::material_desc out = material({}, shader);
+		out.queue = queue;
+		return out;
+	};
+	auto& reg = world->state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).rect = scn::ortho_rect{ 0.f, 2.f, 0.f, 2.f };
+	const auto at_ui = [](glm::vec2 center) { return glm::vec3{ center.x, -center.y, -2.f }; };
+	const scn::material_desc green = ui_material("__ui_green__", "0.0, 1.0, 0.0, 1.0", scn::pass_queue::OPAQUE);
+	add_quad(at_ui({ 0.5f, 0.5f }), green);
+	add_quad(at_ui({ 1.5f, 1.5f }), green);
+	add_quad(at_ui({ 0.5f, 0.5f }), ui_material("__ui_red__", "0.5, 0.0, 0.0, 0.5", scn::pass_queue::TRANSPARENT));
+
+	draw();
+	check_at(k_top_left, { 0.5f, 0.5f }, { 128, 128, 0 });
+	check_at(k_bottom_right, { 0.5f, 0.5f }, { 0, 255, 0 });
+	check_at(k_bottom_left, { 0.5f, 0.5f }, { 0, 0, 0 });
 }
 
 BOOST_AUTO_TEST_SUITE_END()

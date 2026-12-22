@@ -257,7 +257,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             const glm::ivec4 vp_rect = *camera_viewport;
             packet.camera.viewport = vp_rect;
-            packet.camera.projection_matrix = scn::camera_projection_matrix(cam, vp_rect);
+            packet.camera.projection_matrix = scn::camera_projection_matrix(reg, ent, vp_rect);
             packet.camera.color_targets = cam.color_targets;
             packet.camera.depth_target = cam.depth_target;
             packet.camera.tp_accum_target = cam.tp_accum_target;

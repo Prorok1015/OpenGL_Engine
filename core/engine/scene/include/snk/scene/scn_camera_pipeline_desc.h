@@ -34,7 +34,7 @@ namespace desc {
 		f("pipeline").filter("pipeline.desc").write_if_not_default().tooltip("A res:// pipeline desc that draws this camera; empty: the project's default"),
 		f("cull_mask").write_if_not_default().tooltip("Layers the camera draws, bit i is layer i. No effect yet"),
 		f("refresh").write_if_not_default().tooltip("Draw every frame or only on request. No effect yet"),
-		f("rect").ref("ortho_rect").tooltip("Rectangle of an orthographic view in world units, y down. No effect yet"));
+		f("rect").ref("ortho_rect").tooltip("What the camera sees, in world units from its place, y down, instead of ortho_size. Only with \"projection\": \"ortho\" of the camera_desc"));
 }
 
 namespace scn {
