@@ -6,6 +6,7 @@
 #include "rnd_frame_stream_buffer.h"
 #include "scn_pipeline_holds.h"
 #include <snk/desc/desc_system.h>
+#include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
@@ -87,15 +88,98 @@ BOOST_AUTO_TEST_CASE(ThePipelineOfACameraMadeInAWorld_IsThereAtTheFirstAsk)
 	BOOST_REQUIRE(holds);
 	const auto* held = holds->find(camera);
 	BOOST_REQUIRE(held);
-	test_util::pump(tasks);
+	// Loaded as the camera was made, before any task ran.
 	BOOST_TEST(held->is_ready());
 
 	rnd::pipeline_library library = make_library();
 	BOOST_TEST(library.find(tag) != nullptr);
 	BOOST_TEST(library.problems(tag).empty());
 
+	for (std::uint64_t frame = 0; frame <= rnd::pipeline_library::k_unused_frames; ++frame) library.update();
+	BOOST_TEST(!library.holds(tag));
+	BOOST_TEST(library.find(tag) != nullptr);
+
 	reg.destroy(camera);
 	BOOST_TEST(holds->size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(APipelineNothingAsksForIsDropped_TheKeptOneStays)
+{
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	const std::uint64_t built = library.generation();
+	for (std::uint64_t frame = 0; frame < rnd::pipeline_library::k_unused_frames; ++frame) {
+		(void)library.find(tag);
+		library.update();
+	}
+	BOOST_TEST(library.holds(tag));
+
+	library.keep(tag);
+	for (std::uint64_t frame = 0; frame <= rnd::pipeline_library::k_unused_frames; ++frame) library.update();
+	BOOST_TEST(library.holds(tag));
+	BOOST_TEST(library.generation() == built);
+
+	library.keep(res::tag{});
+	library.update();
+	BOOST_TEST(!library.holds(tag));
+	BOOST_TEST(library.generation() > built);
+}
+
+BOOST_AUTO_TEST_CASE(AnEditedPassFileRebuildsThePipelineThatRefersToIt)
+{
+	const res::tag pass{ "res://own.pass.desc" };
+	const std::string_view draw = R"({"__type":"pass_desc","__version":1,"__parent":"res://passes/depth_prepass.pass.desc"})";
+	const auto store = [&](const res::tag& file, std::string_view text) {
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(ram->store(file, std::vector<std::byte>(data, data + text.size())));
+	};
+	store(pass, draw);
+	put(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://own.pass.desc"}]})");
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	const std::uint64_t built = library.generation();
+
+	store(pass, "{ not json");
+	resources().signal_changed(pass);
+	test_util::pump(tasks);
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.generation() > built);
+	BOOST_TEST(!library.problems(tag).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMissingFileThatAppearsLater_IsBuilt)
+{
+	const res::tag late{ "res://late.pipeline.desc" };
+	rnd::pipeline_library library = make_library();
+	(void)library.find(late);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(late) == nullptr);
+
+	const std::string text = default_pipeline_text();
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(ram->store(late, std::vector<std::byte>(data, data + text.size())));
+	resources().signal_changed(late);
+	test_util::pump(tasks);
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(late) != nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(TheConfiguredDefaultPipeline_GoesOverTheManifests_AndOnlyResTagsCount)
+{
+	BOOST_TEST(rnd::default_pipeline_of("res://a.pipeline.desc", "res://b.pipeline.desc").view() == "res://a.pipeline.desc");
+	BOOST_TEST(rnd::default_pipeline_of("", "res://b.pipeline.desc").view() == "res://b.pipeline.desc");
+	BOOST_TEST(!rnd::default_pipeline_of("", "").is_valid());
+	BOOST_TEST(!rnd::default_pipeline_of("engine://pipelines/default.pipeline.desc", "res://b.pipeline.desc").is_valid());
 }
 
 BOOST_AUTO_TEST_CASE(ABrokenChangeKeepsTheLastRuntime_AndAGoodOneReplacesIt)
@@ -266,6 +350,67 @@ BOOST_AUTO_TEST_CASE(TheRendererSaysWhyACamerasPipelineDidNotBuild_AndWarnsOfAMo
 	BOOST_TEST(std::ranges::none_of(after, [&](const rnd::pipeline_problem& problem) {
 		return problem.scope.view() == misspelt.view() && problem.code == rnd::k_mode_without_program_code;
 	}));
+}
+
+BOOST_AUTO_TEST_CASE(TwoViewsOfOneFrame_DrawEachWithItsOwnPipeline)
+{
+	const std::size_t one = passes_of_a_frame();
+	add_camera(*world, 1, { 0, 0, 64, 64 });
+	BOOST_TEST(passes_of_a_frame() == 2 * one);
+
+	auto& reg = world->state();
+	for (const auto [camera, component] : reg.view<scn::camera_component>().each()) {
+		if (component.layer != 1) continue;
+		scn::camera_pipeline view;
+		view.pipeline = empty;
+		reg.emplace<scn::camera_pipeline>(camera, view);
+	}
+	BOOST_TEST(passes_of_a_frame() == one);
+}
+
+BOOST_AUTO_TEST_CASE(AModeKeepsItsIndex_AsOtherPipelinesAddModesAndItIsRebuilt)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	(void)passes_of_a_frame();
+	const auto depth = renderer.material_instances().pass_mode_index("depth_only");
+	BOOST_REQUIRE(depth.has_value());
+
+	const res::tag other{ res::tag::memory, "other_mode.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+		"shader":{"source":"shader_pass","shader_pass":"shadow"}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(memory_files->store(other, std::vector<std::byte>(data, data + text.size())));
+	name_pipeline(other);
+	(void)passes_of_a_frame();
+	BOOST_TEST(renderer.material_instances().pass_mode_index("shadow").has_value());
+	BOOST_TEST((renderer.material_instances().pass_mode_index("depth_only") == depth));
+
+	storage.require<res::resource_system>().signal_changed(other);
+	(void)passes_of_a_frame();
+	BOOST_TEST((renderer.material_instances().pass_mode_index("depth_only") == depth));
+}
+
+BOOST_AUTO_TEST_CASE(TheRowOfAPipelineNoCameraNamesAnyMoreGoes_AndIsBackWhenNamedAgain)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag missing{ res::tag::memory, "missing.pipeline.desc" };
+	name_pipeline(missing);
+	(void)passes_of_a_frame();
+	BOOST_TEST(!renderer.pipeline_problems().empty());
+
+	const std::uint64_t before = renderer.pipeline_problems_generation();
+	name_pipeline(empty);
+	BOOST_REQUIRE_EQUAL(run_frames(static_cast<int>(rnd::pipeline_library::k_unused_frames) + 2),
+		static_cast<int>(rnd::pipeline_library::k_unused_frames) + 2);
+	BOOST_TEST(renderer.pipeline_problems().empty());
+	BOOST_TEST(!renderer.draws_pipeline(missing));
+	BOOST_TEST(renderer.pipeline_problems_generation() > before);
+
+	name_pipeline(missing);
+	(void)passes_of_a_frame();
+	BOOST_TEST(!renderer.pipeline_problems().empty());
+	BOOST_TEST(renderer.draws_pipeline(missing));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

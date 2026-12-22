@@ -4,6 +4,20 @@
 #include <snk/resource/res_system.h>
 #include <utility>
 
+res::tag rnd::default_pipeline_of(const std::string& configured, const std::string& manifest)
+{
+	const std::string& name = configured.empty() ? manifest : configured;
+	if (name.empty()) {
+		return res::tag{};
+	}
+	const res::tag tag{ name };
+	if (tag.protocol() != res::tag::default_protocol()) {
+		egLOG_WARN("render", "the default pipeline '{}' is not a res:// tag, the engine's draws", name);
+		return res::tag{};
+	}
+	return tag;
+}
+
 rnd::pipeline_library::pipeline_library(res::resource_system& resources, desc::desc_system& descs,
 	const pipeline_pass_registry& registry, const frame_stream_buffer& stream, std::function<void(const compiled_pipeline&)> prepare)
 	: m_resources(resources)
@@ -31,6 +45,7 @@ rnd::pipeline_runtime* rnd::pipeline_library::find(const res::tag& tag)
 		m_resources.watch(tag, this, [this, tag](const res::tag&) { on_changed(tag); }, true);
 		build(found->second);
 	}
+	found->second.asked_at = m_frame;
 	return found->second.runtime.get();
 }
 
@@ -62,6 +77,16 @@ void rnd::pipeline_library::for_each_runtime(const std::function<void(const res:
 
 void rnd::pipeline_library::update()
 {
+	++m_frame;
+	for (auto it = m_entries.begin(); it != m_entries.end();) {
+		if (it->first == m_kept || m_frame - it->second.asked_at <= k_unused_frames) {
+			++it;
+			continue;
+		}
+		m_resources.unwatch(it->first, this);
+		it = m_entries.erase(it);
+		++m_generation;
+	}
 	for (auto& [tag, pipeline] : m_entries) {
 		if (pipeline.pending) {
 			build(pipeline);

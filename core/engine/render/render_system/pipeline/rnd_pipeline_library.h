@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -15,11 +16,18 @@ namespace res { class resource_system; }
 
 namespace rnd
 {
+	// The project's default pipeline: `configured` ("render/default_pipeline") over the manifest's; empty, the engine's,
+	// when neither names a res:// tag.
+	SNK_API res::tag default_pipeline_of(const std::string& configured, const std::string& manifest);
+
 	// The runtimes of the pipelines cameras name (EPIC-85 section 5, #1622): each follows its file and its passes, and keeps
-	// the last one that built when a change does not. Main thread; update() between frames.
+	// the last one that built when a change does not. A pipeline not asked for in k_unused_frames updates is dropped, the kept
+	// one excepted. Main thread; update() between frames.
 	class SNK_API pipeline_library
 	{
 	public:
+		static constexpr std::uint64_t k_unused_frames = 120;
+
 		// `prepare` is told a compiled pipeline before its passes are made (the materials' pass modes).
 		pipeline_library(res::resource_system& resources, desc::desc_system& descs, const pipeline_pass_registry& registry,
 			const frame_stream_buffer& stream, std::function<void(const compiled_pipeline&)> prepare = {});
@@ -30,8 +38,11 @@ namespace rnd
 		// The runtime that draws `tag`, or null while it has none (still loading, or never built): the caller draws with its
 		// fallback. The first call for a tag asks for it and builds it at once when it is loaded; later calls allocate nothing.
 		pipeline_runtime* find(const res::tag& tag);
-		// Builds what has loaded since a change or the first ask.
+		// Once a frame: drops what nothing asks for any more, builds what has loaded since a change or the first ask.
 		void update();
+		// `tag` is never dropped; one tag at a time, an empty one keeps none.
+		void keep(const res::tag& tag) { m_kept = tag; }
+		bool holds(const res::tag& tag) const { return m_entries.contains(tag); }
 		// The next update() builds `tag` again from what is loaded; an unknown tag is ignored.
 		void rebuild(const res::tag& tag);
 		// Every runtime held, a last good one included (a pass type that goes away must leave all of them, #1627).
@@ -39,8 +50,7 @@ namespace rnd
 
 		// The problems of the last build of `tag`; empty for one that built or is not known.
 		const std::vector<pipeline_problem>& problems(const res::tag& tag) const;
-		bool holds(const res::tag& tag) const { return m_entries.contains(tag); }
-		// Every tag asked for, with the problems of its last build and the runtime it has (null: none).
+		// Every tag held, with the problems of its last build and the runtime it has (null: none).
 		void for_each(const std::function<void(const res::tag&, const std::vector<pipeline_problem>&, const pipeline_runtime*)>& visit) const;
 		// Moves with every finished build.
 		std::uint64_t generation() const noexcept { return m_generation; }
@@ -52,6 +62,7 @@ namespace rnd
 			std::unique_ptr<pipeline_runtime> runtime;
 			std::vector<pipeline_problem> problems;
 			bool pending = true;
+			std::uint64_t asked_at = 0;
 		};
 
 		void build(entry& pipeline);
@@ -64,5 +75,7 @@ namespace rnd
 		std::function<void(const compiled_pipeline&)> m_prepare;
 		std::unordered_map<res::tag, entry> m_entries;
 		std::uint64_t m_generation = 0;
+		std::uint64_t m_frame = 0;
+		res::tag m_kept;
 	};
 }

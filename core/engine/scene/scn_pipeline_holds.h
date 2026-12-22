@@ -11,8 +11,8 @@ namespace res { class resource_system; }
 
 namespace scn
 {
-	// The pipeline desc each camera_pipeline names, asked for as the component is made: a level or prefab load then
-	// waits for it like any other resource, and the view's first frame has it (#1622). A registry ctx only the engine makes.
+	// The pipeline desc each camera_pipeline names, loaded as the component is made, so that the view's first frame has it
+	// (#1622). A registry ctx only the engine makes.
 	class SNK_API pipeline_holds
 	{
 	public:

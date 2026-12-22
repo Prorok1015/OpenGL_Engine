@@ -231,8 +231,12 @@ struct rnd::render_system::pipeline_parts
 				mode.fallback = fallback->second;
 			} else {
 				// Fine when the shaders declare it; a misspelt mode would otherwise only show as an empty pass.
-				egLOG_WARN("render", "pipeline {}: the engine has no program for the shader_pass mode '{}': it draws only the materials "
-					"whose shader declares the mode", pipeline.source.view(), name);
+				const auto first = std::ranges::find_if(pipeline.passes, [&name](const compiled_pipeline_pass& pass) {
+					return pass.enabled && pass.pass.shader && pass.pass.shader->shader_pass == name;
+				});
+				egLOG_WARN("render", "pipeline {}: the engine has no program for the shader_pass mode '{}' of pass '{}': it draws only the "
+					"materials whose shader declares the mode", pipeline.source.view(), name,
+					first == pipeline.passes.end() ? std::string{} : first->name);
 			}
 		}
 		instances.set_pass_modes(modes);
@@ -684,6 +688,10 @@ bool rnd::render_system::draws_pipeline(const res::tag& pipeline) const
 void rnd::render_system::set_default_pipeline(const res::tag& pipeline)
 {
 	m_pipeline->project = pipeline;
+	m_pipeline->library.keep(pipeline);
+	if (pipeline.is_valid()) {
+		(void)m_pipeline->library.find(pipeline);
+	}
 }
 
 rnd::driver::driver_interface* rnd::render_system::get_driver() const
