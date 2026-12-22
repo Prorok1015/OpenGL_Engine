@@ -232,6 +232,18 @@ namespace rnd {
 		return pass_bits | (pipe << 42) | (mat << sort_key_depth_bits) | depth;
 	}
 
+	// draw_call_t::hierarchy_order: every node has this many places in a row, so what one node draws has an order of its own
+	// (a panel, then its text), whatever the materials. Draws of one place keep the packet's order.
+	namespace hierarchy_place
+	{
+		inline constexpr uint32_t mesh = 0;
+		inline constexpr uint32_t text = 1;
+		// The rest is spare.
+		inline constexpr uint32_t per_node = 4;
+		// Of an entity outside the node tree, and while no pass sorts by the hierarchy: after the whole tree.
+		inline constexpr uint32_t after_tree = ~uint32_t{ 0 };
+	}
+
 	// `variant` is the pipeline at extraction time: it orders the draws (sort_key) and nothing else. Passes take the
 	// program from the instance (render_context::material), which may be compiled again after the draw was made.
 	// POD: no tags, strings or pointers. Geometry and skin are ids into the tables of the packet that holds the
@@ -255,9 +267,9 @@ namespace rnd {
 		// Appended (#1473): a module's pass that reads draws sees every field before it where it was.
 		object_params_id params;
 
-		// Appended (#1623). The place of the draw's entity in the walk of its world's hierarchy: what sort `hierarchy`
-		// orders by.
-		uint32_t hierarchy_order = 0;
+		// Appended (#1623). What sort `hierarchy` orders by: the place of the draw's node in the walk of its world, times
+		// hierarchy_place::per_node, plus the place of the draw in the node (hierarchy_place).
+		uint32_t hierarchy_order = hierarchy_place::after_tree;
 		// The bits of the entity's scn::spatial_layers: a pass draws the layers its filter names. Layer 0 by default.
 		uint32_t layers = 1u;
 		per_draw_id per_draw;

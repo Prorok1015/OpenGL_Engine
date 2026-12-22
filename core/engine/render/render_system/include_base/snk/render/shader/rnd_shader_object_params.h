@@ -27,7 +27,7 @@ namespace rnd
 	// What a program makes of the texture a draw gives (per_draw_params, #1623).
 	namespace per_draw_use
 	{
-		// A stage uses the draw's uv rect (objUvRect), itself or through samplerUv of per_draw_lib.glsl.
+		// main() of a stage, or what it calls, reads the draw's uv rect: objUvRect or samplerUv of slot 0 (per_draw_lib.glsl).
 		inline constexpr std::uint8_t reads_uv_rect = 1;
 		// A stage reads the map of sampler 0 only where the material defines USE_TXM_AS_DIFFUSE.
 		inline constexpr std::uint8_t map_behind_define = 2;

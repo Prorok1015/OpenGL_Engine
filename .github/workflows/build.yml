@@ -285,7 +285,7 @@ jobs:
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
 
       # The engine is built with the oldest MSVC it supports (#219): toolset 14.44 (_MSC_VER 1944), installed in the
       # windows-2025 image next to VS 18's own 14.51.
@@ -374,6 +374,16 @@ jobs:
           wait "$vcs" || { echo "::error::unit tests (EdtVcsServiceTests) failed"; failed=1; }
           cat unit_tests_rest.log unit_tests_vcs.log | tee unit_tests.log
           exit "$failed"
+
+      # #1623: the only run of the engine's shaders whose colours are checked: unit_tests on a real GL driver (Mesa's software
+      # one under Xvfb). Off by default, for the other runs have no display.
+      - name: Run the GL picture tests
+        if: matrix.preset == 'ci-linux-clang-debug'
+        timeout-minutes: 5
+        working-directory: build/${{ matrix.preset }}
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+            ./unit_tests --log_level=test_suite --run_test=AppEngineGlPictureTests
 
       # #746: a base shape file of core/res/shapes that differs from the generator is written by the test to generated_shapes/;
       # these are the bytes to commit, as nobody builds locally.
