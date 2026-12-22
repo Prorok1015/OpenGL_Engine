@@ -336,7 +336,7 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 	};
 	const taken_targets taken{ m_view_targets, pool };
 
-	const bool target_is_texture = select_camera_target(packet.camera).kind == render_target_kind::texture;
+	const bool target_is_texture = !targets_backbuffer(packet.camera.color_targets);
 	for (pass_entry& entry : m_passes) {
 		if (!entry.instance || (entry.target_is_texture && *entry.target_is_texture != target_is_texture)) {
 			continue;
