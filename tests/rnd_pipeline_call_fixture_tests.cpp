@@ -605,6 +605,34 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOtherSizes_KeepTheirTargetsBetweenFrames)
 	BOOST_TEST(resolves == 2u);
 }
 
+// camera_clear::none keeps the picture the views before drew, its depth included: a camera of the same size takes the target
+// they left in this frame. One of another size has no such depth: its target is cleared, never loaded from an older frame.
+BOOST_AUTO_TEST_CASE(ACameraThatClearsNothing_KeepsTheDepthOfAViewOfItsSizeAndClearsItOtherwise)
+{
+	for (const bool same_size : { true, false }) {
+		BOOST_TEST_CONTEXT("same size: " << same_size) {
+			pipeline_call_fixture fx;
+			auto& below = fx.add_world("below");
+			auto& above = fx.add_world("above");
+			fx.add_camera(below, 0, { 0, 0, 256, 256 });
+			fx.add_camera(above, 1, { 0, 0, 256, same_size ? 256 : 128 }, {}, scn::camera_clear::none);
+			populate_full_scene(fx, below);
+			populate_full_scene(fx, above);
+
+			const recorded_frame frame = fx.capture_frame();
+			std::vector<const recorded_pass*> prepasses;
+			for (const recorded_pass& pass : frame.passes) {
+				if (pass.name == "prepass") prepasses.push_back(&pass);
+			}
+			BOOST_REQUIRE_EQUAL(prepasses.size(), 2u);
+			BOOST_REQUIRE(prepasses[0]->depth.has_value());
+			BOOST_REQUIRE(prepasses[1]->depth.has_value());
+			BOOST_TEST((prepasses[0]->depth->target == prepasses[1]->depth->target) == same_size);
+			BOOST_CHECK((prepasses[1]->depth->load == (same_size ? drv::load_op::load : drv::load_op::clear)));
+		}
+	}
+}
+
 // The targets a camera names itself take the place of the pool's.
 BOOST_AUTO_TEST_CASE(ACamerasOwnDepthAndOitTargets_AreUsedInsteadOfThePools)
 {
@@ -668,7 +696,8 @@ BOOST_AUTO_TEST_CASE(CameraClearDepthAndNone_LoadTheColourAndClearDepthOnlyForDe
 			const recorded_pass& prepass = frame.passes[0];
 			BOOST_TEST(prepass.name == "prepass");
 			BOOST_REQUIRE(prepass.depth.has_value());
-			BOOST_TEST((prepass.depth->load == depth_load));
+			// Its depth is the pool's: no view of this frame wrote it before, so it is cleared for `none` too (#1621).
+			BOOST_TEST((prepass.depth->load == drv::load_op::clear));
 
 			const recorded_pass& opaque = frame.passes[1];
 			BOOST_TEST(opaque.name == "opaque_screen");

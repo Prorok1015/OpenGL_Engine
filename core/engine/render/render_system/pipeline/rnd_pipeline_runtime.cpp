@@ -98,7 +98,8 @@ namespace rnd
 					}
 					sized = texture;
 					clears = clears || color.load != pass_load_op::load;
-					out.colors.push_back({ .texture = texture, .load = color_load(color.load, camera),
+					const auto load = holds_nothing(color.name, color.load) ? driver::load_op::clear : color_load(color.load, camera);
+					out.colors.push_back({ .texture = texture, .load = load,
 						.clear_color = color.clear_value.value_or(glm::vec4{ 0.f }) });
 				}
 			}
@@ -116,7 +117,8 @@ namespace rnd
 				} else if (const driver::texture_handle texture = depth_texture(*depth.name, op)) {
 					sized = texture;
 					clears = clears || op != pass_load_op::load;
-					driver::attachment_desc attachment{ .texture = texture, .load = depth_load(op, camera) };
+					const auto load = holds_nothing(*depth.name, op) ? driver::load_op::clear : depth_load(op, camera);
+					driver::attachment_desc attachment{ .texture = texture, .load = load };
 					if (depth.clear_value) attachment.clear_depth = *depth.clear_value;
 					out.depth_stencil = attachment;
 				}
@@ -174,6 +176,19 @@ namespace rnd
 				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = view_size(), .sampling = target.sampling });
 			}
 			return state.pooled == target_pool::none ? driver::texture_handle{} : m_pool.texture(state.pooled);
+		}
+
+		// Whether a target of the pool that the pass is about to write first in this view holds nothing defined. A camera that
+		// clears nothing (camera_clear::none) keeps what the view before it drew in this frame, as the layers of one picture do;
+		// where there is no such view the target is cleared, not loaded from an older frame.
+		bool holds_nothing(std::string_view name, pass_load_op op) const
+		{
+			const auto* target = op == pass_load_op::load ? nullptr : named_target(name);
+			if (!target) {
+				return false;
+			}
+			const view_target& state = state_of(*target);
+			return !state.written && state.pooled != target_pool::none && !m_pool.holds_this_frame(state.pooled);
 		}
 
 		void set_written(std::string_view name, pass_load_op op)
@@ -305,7 +320,7 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		{
 			for (view_target& target : targets) {
 				if (target.pooled != target_pool::none) {
-					pool.give_back(target.pooled);
+					pool.give_back(target.pooled, target.written);
 				}
 				target = view_target{};
 			}

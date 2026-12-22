@@ -64,10 +64,19 @@ std::uint32_t rnd::target_pool::take(const request& wanted)
 	return static_cast<std::uint32_t>(found - m_entries.begin());
 }
 
-void rnd::target_pool::give_back(std::uint32_t target)
+void rnd::target_pool::give_back(std::uint32_t target, bool written)
 {
 	ASSERT_MSG(target < m_entries.size() && m_entries[target].taken, "target_pool: target {} is not taken", target);
 	m_entries[target].taken = false;
+	if (written) {
+		m_entries[target].last_written = m_frame;
+	}
+}
+
+bool rnd::target_pool::holds_this_frame(std::uint32_t target) const
+{
+	ASSERT_MSG(target < m_entries.size() && m_entries[target].taken, "target_pool: target {} is not taken", target);
+	return m_entries[target].last_written == m_frame;
 }
 
 rnd::driver::texture_handle rnd::target_pool::texture(std::uint32_t target) const
@@ -93,6 +102,7 @@ void rnd::target_pool::make(entry& e)
 	header.mag = e.sampling.mag;
 	e.texture = m_textures.generate(e.tag, header);
 	e.alive = m_textures.is_ready(e.texture);
+	e.last_written = never;
 }
 
 void rnd::target_pool::free(entry& e)
