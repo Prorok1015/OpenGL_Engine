@@ -198,6 +198,7 @@ struct rnd::render_system::pipeline_parts
 		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances, stream)));
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
+		types.push_back(registry.add(make_clear_pass_type()));
 	}
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.

@@ -5,6 +5,7 @@
 #include "pipeline/rnd_pipeline_library.h"
 #include "rnd_frame_stream_buffer.h"
 #include "scn_pipeline_holds.h"
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_system.h>
@@ -248,6 +249,44 @@ BOOST_AUTO_TEST_CASE(EveryHeldRuntimeIsVisited_AndOneTagCanBeRebuiltFromOutside)
 	library.rebuild(tag);
 	library.update();
 	BOOST_TEST(library.generation() == built + 1);
+}
+
+BOOST_AUTO_TEST_CASE(APassWithASettingsConditionIsBuiltByTheConfiguration_AndAgainWhenItChanges)
+{
+	CFG_VAR_DEF_BOOL(cfg_test_flag, "test/pipeline_flag", true);
+	put(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth","load":"clear"}},
+		"when":{"settings":[{"key":"test/pipeline_flag","equals":true}]}}]})");
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	const auto enabled = [&] {
+		rnd::pipeline_runtime* built = library.find(tag);
+		BOOST_REQUIRE(built);
+		return built->pipeline().passes.front().enabled;
+	};
+	BOOST_TEST(enabled());
+
+	const std::uint64_t before = library.generation();
+	*cfg_test_flag = false;
+	library.update();
+	BOOST_TEST(library.generation() > before);
+	BOOST_TEST(!enabled());
+}
+
+BOOST_AUTO_TEST_CASE(AClearPassThatKeepsATargetIsAProblem)
+{
+	put(R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth"}}}]})");
+	rnd::pipeline_library library = make_library();
+	(void)library.find(tag);
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == nullptr);
+	BOOST_TEST(!library.problems(tag).empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

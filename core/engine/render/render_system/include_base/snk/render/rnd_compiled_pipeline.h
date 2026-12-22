@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace desc { class desc_system; }
@@ -37,6 +38,8 @@ namespace rnd
 		// One per pass link, in file order (an unresolved link keeps an empty pass).
 		std::vector<compiled_pipeline_pass> passes;
 		std::vector<pipeline_problem> problems;
+		// The settings the passes' conditions asked for, each with the value they were built by (empty: not registered).
+		std::vector<std::pair<std::string, std::optional<std::string>>> settings;
 
 		bool ok() const noexcept { return problems.empty(); }
 
@@ -50,13 +53,17 @@ namespace rnd
 	// The loaded pass_desc a link's `__parent` names, or null with `failure` set to why.
 	using pass_lookup_fn = std::function<const pass_desc*(const res::tag& parent, std::string& failure)>;
 
+	// The text of the setting `key` as the configuration holds it; nullopt when there is no such variable.
+	using setting_lookup_fn = std::function<std::optional<std::string>(std::string_view key)>;
+
 	// Merges each link over its parent (a copy of the parent, the link's fields on top: objects per field, arrays whole,
 	// null removes), then validates the result. Each problem is reported once, with a `/passes/N/...` pointer.
 	SNK_API compiled_pipeline compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
-		const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives = k_default_pipeline_primitives);
+		const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives = k_default_pipeline_primitives,
+		const setting_lookup_fn& setting = {});
 
-	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them.
-	// Main thread. A handle that is not loaded gives its pipeline_problems_of.
+	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them, and
+	// its `when.settings` conditions are judged by the configuration. Main thread. A handle that is not loaded gives its pipeline_problems_of.
 	SNK_API compiled_pipeline compile_pipeline(res::resource_system& resources, desc::desc_system& desc_system,
 		const res::res_handle<pipeline_desc>& pipeline);
 

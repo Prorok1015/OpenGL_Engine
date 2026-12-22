@@ -1,5 +1,6 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/desc/desc_system.h>
+#include <snk/config/cfg_api.h>
 #include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_render_pass.h>
 #include <snk/model_codec/res_reference.h>
@@ -8,6 +9,7 @@
 #include "rnd_pipeline_desc_adapter.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -41,6 +43,22 @@ namespace
 		out.json_pointer = std::move(json_pointer);
 		out.message = std::move(message);
 		return out;
+	}
+
+	bool setting_equals(const std::optional<std::string>& text, const boost::json::value& wanted)
+	{
+		if (!text) {
+			return false;
+		}
+		if (wanted.is_bool()) {
+			return *text == (wanted.get_bool() ? "true" : "false");
+		}
+		if (wanted.is_string()) {
+			return *text == std::string_view{ wanted.get_string() };
+		}
+		double number = 0.0;
+		const auto [end, failure] = std::from_chars(text->data(), text->data() + text->size(), number);
+		return failure == std::errc{} && end == text->data() + text->size() && number == wanted.to_number<double>();
 	}
 
 	std::uint32_t written_in(const std::map<std::string, std::uint32_t, std::less<>>& written, std::string_view name)
@@ -312,9 +330,20 @@ namespace
 				}
 			}
 
+			if (prim == "clear") {
+				const auto keeps = [](rnd::pass_load_op load) { return load == rnd::pass_load_op::load; };
+				const bool keeps_something = pass.targets
+					&& ((pass.targets->color && std::ranges::any_of(*pass.targets->color, keeps, &rnd::pass_color_target_desc::load))
+						|| (pass.targets->depth && keeps(pass.targets->depth->load.value_or(rnd::pass_load_op::load))));
+				if (keeps_something) {
+					problems.push_back(make_problem(scope, "pipeline/clear_without_clear", pass_ptr + "/targets",
+						std::format("clear pass '{}' must give every target 'load': 'clear' or 'camera'", name)));
+				}
+			}
+
 			const bool attaches_nothing = !pass.targets
 				|| ((!pass.targets->color || pass.targets->color->empty()) && !pass.targets->depth);
-			if ((prim == "fullscreen" || prim == "draw") && attaches_nothing) {
+			if ((prim == "fullscreen" || prim == "draw" || prim == "clear") && attaches_nothing) {
 				problems.push_back(make_problem(scope, "pipeline/missing_target", pass_ptr + "/targets",
 					std::format("{} pass '{}' attaches no output targets", prim, name)));
 			}
@@ -330,7 +359,7 @@ namespace
 }
 
 rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
-	const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives)
+	const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives, const setting_lookup_fn& setting)
 {
 	compiled_pipeline out;
 	out.source = pipeline.get_tag();
@@ -345,6 +374,17 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		pass.name = link.name;
 		pass.enabled = link.enabled;
 		pass.when = link.when;
+		// Without a lookup every condition holds: a load checks the pipeline with all its passes.
+		if (setting && link.when) {
+			for (const pass_setting_condition_desc& condition : link.when->settings) {
+				const auto known = std::ranges::find(out.settings, condition.key, &std::pair<std::string, std::optional<std::string>>::first);
+				const std::optional<std::string> value = known != out.settings.end() ? known->second : setting(condition.key);
+				if (known == out.settings.end()) {
+					out.settings.emplace_back(condition.key, value);
+				}
+				pass.enabled = pass.enabled && setting_equals(value, condition.equals.value);
+			}
+		}
 
 		if (link.has_parent_key) {
 			const std::string parent_ptr = std::format("/passes/{}/__parent", i);
@@ -410,7 +450,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(res::resource_system& resources, de
 		}
 		held.push_back(std::move(found));
 		return held.back().get();
-	});
+	}, k_default_pipeline_primitives, [](std::string_view key) { return cfg::config_view{}.value(key); });
 }
 
 std::vector<res::tag> rnd::find_parent_cycle(const res::tag& first,

@@ -45,6 +45,16 @@ namespace
 			}
 			out.view = condition;
 		}
+		if (const json::value* settings = in.as_object().if_contains("settings"); settings && settings->is_array()) {
+			for (const json::value& item : settings->as_array()) {
+				const json::object* entry = item.if_object();
+				const json::value* key = entry ? entry->if_contains("key") : nullptr;
+				const json::value* equals = entry ? entry->if_contains("equals") : nullptr;
+				if (key && key->is_string() && equals) {
+					out.settings.push_back({ std::string{ std::string_view{ key->get_string() } }, rnd::setting_value{ *equals } });
+				}
+			}
+		}
 		return out;
 	}
 
@@ -83,12 +93,23 @@ json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& 
 		if (!link.enabled) {
 			obj["enabled"] = false;
 		}
-		if (link.when && link.when->view && link.when->view->target_is_texture.has_value()) {
-			json::object view_obj;
-			view_obj["target_is_texture"] = *link.when->view->target_is_texture;
+		if (link.when) {
 			json::object when_obj;
-			when_obj["view"] = std::move(view_obj);
-			obj["when"] = std::move(when_obj);
+			if (link.when->view && link.when->view->target_is_texture.has_value()) {
+				json::object view_obj;
+				view_obj["target_is_texture"] = *link.when->view->target_is_texture;
+				when_obj["view"] = std::move(view_obj);
+			}
+			if (!link.when->settings.empty()) {
+				json::array settings;
+				for (const pass_setting_condition_desc& condition : link.when->settings) {
+					settings.push_back(json::object{ { "key", condition.key }, { "equals", condition.equals.value } });
+				}
+				when_obj["settings"] = std::move(settings);
+			}
+			if (!when_obj.empty()) {
+				obj["when"] = std::move(when_obj);
+			}
 		}
 		for (const auto& kv : link.overrides) {
 			obj.emplace(kv.key(), kv.value());

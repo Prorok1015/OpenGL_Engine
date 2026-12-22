@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace desc { class desc_system; }
@@ -61,6 +63,8 @@ namespace rnd
 			::core::res::res_handle<pipeline_desc> handle;
 			std::unique_ptr<pipeline_runtime> runtime;
 			std::vector<pipeline_problem> problems;
+			// What the last build read of the configuration.
+			std::vector<std::pair<std::string, std::optional<std::string>>> settings;
 			bool pending = true;
 			std::uint64_t asked_at = 0;
 		};

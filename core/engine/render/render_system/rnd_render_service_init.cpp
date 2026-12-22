@@ -277,6 +277,7 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	register_structure<rnd::pipeline_sampler_desc>(desc_sys, "pipeline_sampler_desc");
 	register_structure<rnd::pipeline_target_desc>(desc_sys, "pipeline_target_desc");
 	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
+	register_structure<rnd::pass_setting_condition_desc>(desc_sys, "pass_setting_condition_desc");
 	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
 	desc_sys.register_document<rnd::pipeline_desc>("pipeline_desc");
 	// A document: the editor opens a .font.desc as data. Read with or without the font library; loaded only with it (#1652).
@@ -288,6 +289,7 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	desc_sys.unregister_desc("font_desc");
 	desc_sys.unregister_desc("pipeline_desc");
 	desc_sys.unregister_desc("pass_when_desc");
+	desc_sys.unregister_desc("pass_setting_condition_desc");
 	desc_sys.unregister_desc("pass_view_condition_desc");
 	desc_sys.unregister_desc("pipeline_target_desc");
 	desc_sys.unregister_desc("pipeline_sampler_desc");
@@ -305,6 +307,7 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	remove_structure_enums<rnd::pass_filter_desc, rnd::pass_shader_desc, rnd::pass_input_desc, rnd::pass_blend_desc,
 		rnd::pass_depth_desc, rnd::pass_state_desc, rnd::pass_color_target_desc, rnd::pass_depth_target_desc,
 		rnd::pass_targets_desc, rnd::pipeline_sampler_desc, rnd::pipeline_target_desc, rnd::pass_view_condition_desc,
+		rnd::pass_setting_condition_desc,
 		rnd::pass_when_desc>(desc_sys);
 
 	desc_sys.unregister_desc("shader_desc");

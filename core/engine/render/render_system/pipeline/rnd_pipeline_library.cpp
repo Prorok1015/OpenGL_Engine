@@ -1,5 +1,6 @@
 #include "rnd_pipeline_library.h"
 #include <snk/common/logger/engine_log.h>
+#include <snk/config/cfg_api.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 #include <utility>
@@ -88,6 +89,9 @@ void rnd::pipeline_library::update()
 		++m_generation;
 	}
 	for (auto& [tag, pipeline] : m_entries) {
+		for (const auto& [key, value] : pipeline.settings) {
+			pipeline.pending = pipeline.pending || cfg::config_view{}.value(key) != value;
+		}
 		if (pipeline.pending) {
 			build(pipeline);
 		}
@@ -103,6 +107,7 @@ void rnd::pipeline_library::build(entry& pipeline)
 	++m_generation;
 
 	compiled_pipeline compiled = compile_pipeline(m_resources, m_descs, pipeline.handle);
+	pipeline.settings = compiled.settings;
 	pipeline.problems = compiled.problems;
 	if (pipeline.problems.empty()) {
 		if (m_prepare) {

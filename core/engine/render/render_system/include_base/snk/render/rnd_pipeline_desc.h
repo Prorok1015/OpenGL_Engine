@@ -166,13 +166,32 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture))
 
+	// What a setting is compared with: a boolean, a number or a string.
+	struct setting_value
+	{
+		boost::json::value value;
+
+		bool operator==(const setting_value&) const = default;
+	};
+
+	// The pass runs only while the configuration variable `key` equals `equals`. Read when the pipeline is built.
+	struct pass_setting_condition_desc
+	{
+		std::string key;
+		setting_value equals;
+
+		bool operator==(const pass_setting_condition_desc&) const = default;
+	};
+	BOOST_DESCRIBE_STRUCT(pass_setting_condition_desc, (), (key, equals))
+
 	struct pass_when_desc
 	{
 		std::optional<pass_view_condition_desc> view;
+		std::vector<pass_setting_condition_desc> settings;
 
 		bool operator==(const pass_when_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_when_desc, (), (view))
+	BOOST_DESCRIBE_STRUCT(pass_when_desc, (), (view, settings))
 
 	// One element of pipeline_desc::passes as the file says it: a pass_desc node with a unique `name`, an optional
 	// `__parent` tag, `enabled`, `when` and the raw pass fields in `overrides` (merged onto the parent by compile_pipeline).
@@ -287,8 +306,30 @@ namespace desc
 		f("target_is_texture").tooltip("Run only when the camera renders to a texture (true) or backbuffer (false)"));
 
 	template<>
+	struct json_codec<rnd::setting_value>
+	{
+		static json::value to_json(const rnd::setting_value& value) { return value.value; }
+
+		static bool from_json(rnd::setting_value& value, const json::value& in)
+		{
+			if (!in.is_bool() && !in.is_number() && !in.is_string()) {
+				return false;
+			}
+			value.value = in;
+			return true;
+		}
+	};
+
+	template<>
+	inline constexpr auto field_attrs<rnd::pass_setting_condition_desc> = attrs(
+		f("key").tooltip("Name of a configuration variable"),
+		f("equals").tooltip("The value it must have: a boolean, a number or a string"));
+
+	template<>
 	inline constexpr auto field_attrs<rnd::pass_when_desc> = attrs(
-		f("view").ref("pass_view_condition_desc").tooltip("Per-view flags required for this pass to execute"));
+		f("view").ref("pass_view_condition_desc").tooltip("Per-view flags required for this pass to execute"),
+		f("settings").ref("pass_setting_condition_desc").write_if_not_default()
+			.tooltip("Settings required for this pass to be built"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_desc> = attrs(
@@ -304,6 +345,7 @@ namespace rnd
 		"draw",
 		"fullscreen",
 		"debug_lines",
+		"clear",
 	};
 
 	class SNK_API pipeline_desc : public desc::schema_desc<pipeline_desc, desc::schema_kind::desc>
