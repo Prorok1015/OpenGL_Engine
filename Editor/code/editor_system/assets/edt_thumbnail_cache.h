@@ -46,6 +46,11 @@ namespace edt
 			std::size_t prune_every_writes = 256;
 			// Entries one listing of the folder gives at most; prune() lists again while the folder holds more.
 			std::size_t list_limit = 16384;
+			// A picture written or changed this short a time ago may be rewritten within the same tick of the file system's
+			// clock and keep its stamp (#1759), so nothing is kept for it yet.
+			std::int64_t settle_ns = 2'000'000'000;
+			// Nanoseconds since the Unix epoch; empty: the system clock.
+			std::function<std::int64_t()> clock_ns;
 		};
 
 		// `cache_root`: the project's cache folder (prj::project_context::cache_dir()).
@@ -53,7 +58,7 @@ namespace edt
 		thumbnail_disk_cache(std::filesystem::path cache_root, limits with);
 
 		// The stamp of the picture, then the entry for it if there is a good one, else `decode`, whose result is written when the
-		// file did not change between the two looks. A decode that fails is returned and kept nowhere.
+		// file did not change between the two looks and its stamp is not young (limits::settle_ns). A decode that fails is returned and kept nowhere.
 		thumbnail_decoded load_or_decode(const std::filesystem::path& root, const std::filesystem::path& relative,
 			const thumbnail_decode_fn& decode) const;
 
@@ -81,6 +86,7 @@ namespace edt
 		std::size_t writes() const { return m_writes_total; }
 
 	private:
+		bool settled(const platform::beneath::file_stamp& stamp, std::int64_t seen_at_ns) const;
 		std::optional<thumbnail_pixels> read_entry(const std::string& key) const;
 		void write_entry(const std::string& key, const thumbnail_pixels& pixels) const;
 
