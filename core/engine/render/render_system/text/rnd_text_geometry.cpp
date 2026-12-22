@@ -37,12 +37,14 @@ namespace
 		return true;
 	}
 
-	glm::vec2 snap_shift(const std::optional<rnd::pixel_grid>& grid, glm::vec2 corner)
+	// `point` is the glyph's left edge and its line's baseline: every glyph of a line moves up or down by the same amount,
+	// so letters of different heights keep a common baseline.
+	glm::vec2 snap_shift(const std::optional<rnd::pixel_grid>& grid, glm::vec2 point)
 	{
 		if (!grid) {
 			return glm::vec2(0.0f);
 		}
-		const glm::vec2 pixel = corner * grid->scale + grid->offset;
+		const glm::vec2 pixel = point * grid->scale + grid->offset;
 		return (glm::round(pixel) - pixel) / grid->scale;
 	}
 
@@ -57,7 +59,7 @@ namespace
 		if (!cut(left, right, uv.x, uv.z, style.clip_box.x) || !cut(top, bottom, uv.y, uv.w, style.clip_box.y)) {
 			return false;
 		}
-		const glm::vec2 shift = snap_shift(grid, { glyph.position.x, -glyph.position.y });
+		const glm::vec2 shift = snap_shift(grid, { glyph.position.x, -glyph.baseline });
 		const float x0 = left + shift.x;
 		const float x1 = right + shift.x;
 		const float y_low = -bottom + shift.y;
@@ -85,7 +87,9 @@ std::optional<rnd::pixel_grid> rnd::pixel_grid_of(const glm::mat4& clip_from_ent
 	const float x = m[0][0];
 	const float y = m[1][1];
 	const float w = m[3][3];
-	const bool orthographic = std::abs(m[0][3]) <= k_tolerance && std::abs(m[1][3]) <= k_tolerance && w > 0.0f;
+	// m[2][3] too: the text lies in z = 0, where a perspective view that faces it has m[0][3] and m[1][3] of zero.
+	const bool orthographic = std::abs(m[0][3]) <= k_tolerance && std::abs(m[1][3]) <= k_tolerance
+		&& std::abs(m[2][3]) <= k_tolerance && w > 0.0f;
 	const bool square = std::abs(m[0][1]) <= k_tolerance * std::abs(y) && std::abs(m[1][0]) <= k_tolerance * std::abs(x);
 	if (!orthographic || !square || x == 0.0f || y == 0.0f || viewport_size.x <= 0 || viewport_size.y <= 0) {
 		return std::nullopt;

@@ -17,6 +17,7 @@ rnd::text_glyph glyph_at(float x, float y, std::uint32_t page = 0)
 	glyph.extent = { 10.0f, 20.0f };
 	glyph.uv_rect = { 0.0f, 0.0f, 0.5f, 1.0f };
 	glyph.page = page;
+	glyph.baseline = y + 16.0f;
 	return glyph;
 }
 
@@ -123,12 +124,31 @@ BOOST_AUTO_TEST_CASE(PixelSnap_MovesTheGlyphByAPixelShift_AndCutsTheSameTexelsWh
 	}
 	for (const auto& [text, grid] : { std::pair{ &a, first }, std::pair{ &b, second } }) {
 		const glm::vec3 top_left = text->stream.vertices()[3].position;
-		const glm::vec2 pixel = glm::vec2(top_left) * grid.scale + grid.offset;
-		BOOST_TEST(std::abs(pixel.x - std::round(pixel.x)) < 1e-3f);
-		BOOST_TEST(std::abs(pixel.y - std::round(pixel.y)) < 1e-3f);
+		const float pixel_x = top_left.x * grid.scale.x + grid.offset.x;
+		// The baseline is 16 units under the glyph's top edge.
+		const float pixel_baseline = (top_left.y - 16.0f) * grid.scale.y + grid.offset.y;
+		BOOST_TEST(std::abs(pixel_x - std::round(pixel_x)) < 1e-3f);
+		BOOST_TEST(std::abs(pixel_baseline - std::round(pixel_baseline)) < 1e-3f);
 		const float height = top_left.y - text->stream.vertices()[0].position.y;
 		BOOST_TEST(height == 12.0f, boost::test_tools::tolerance(1e-4f));
 	}
+}
+
+BOOST_AUTO_TEST_CASE(PixelSnap_MovesGlyphsOfOneLineByOneVerticalShift)
+{
+	rnd::text_glyph tall = glyph_at(0.0f, 1.3f);
+	tall.baseline = 17.7f;
+	rnd::text_glyph small = glyph_at(12.4f, 8.9f);
+	small.extent.y = 9.0f;
+	small.baseline = 17.7f;
+	const rnd::pixel_grid grid{ { 1.5f, 1.5f }, { 0.2f, 0.4f } };
+	const built text({ tall, small }, {}, grid);
+	BOOST_REQUIRE_EQUAL(text.stream.vertices().size(), 8u);
+	const float tall_shift = text.stream.vertices()[3].position.y + tall.position.y;
+	const float small_shift = text.stream.vertices()[7].position.y + small.position.y;
+	BOOST_TEST(std::abs(tall_shift - small_shift) < 1e-4f);
+	const float pixel_baseline = (-17.7f + tall_shift) * grid.scale.y + grid.offset.y;
+	BOOST_TEST(std::abs(pixel_baseline - std::round(pixel_baseline)) < 1e-3f);
 }
 
 BOOST_AUTO_TEST_CASE(PixelGrid_IsThereOnlyForASquareOrthographicView)

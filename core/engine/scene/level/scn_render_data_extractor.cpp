@@ -65,7 +65,7 @@ namespace {
                     continue;
                 }
                 frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
-                    cell->page, quad.line });
+                    cell->page, quad.line, quad.baseline });
             }
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);

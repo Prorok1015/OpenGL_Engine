@@ -43,8 +43,8 @@ namespace rnd
 	};
 
 	// One range per atlas page the glyphs use, in the order the pages first appear; none when nothing is left to draw.
-	// With `grid` each glyph is moved by what brings its top-left corner onto a pixel. It is moved after the clipping, so
-	// the part of a glyph that is cut does not depend on where the camera stands. Allocates nothing but what `stream` and
+	// With `grid` each glyph is moved by what brings its left edge and its line's baseline onto a pixel. It is moved after
+	// the clipping, so the part of a glyph that is cut does not depend on where the camera stands. Allocates nothing but what `stream` and
 	// `ranges` grow by (at most 4 vertices and 6 indices a glyph).
 	SNK_API void append_text_quads(frame_stream& stream, std::span<const text_glyph> glyphs,
 		const text_geometry_style& style, const std::optional<pixel_grid>& grid, std::pmr::vector<text_page_range>& ranges);
