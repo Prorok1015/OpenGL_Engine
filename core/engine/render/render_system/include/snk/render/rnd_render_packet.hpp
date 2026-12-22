@@ -172,7 +172,8 @@ namespace rnd {
 		texture_id texture;
 		// 1: `clip_rect` holds, 0: the draw is not clipped.
 		uint32_t clipped = 0;
-		// {left, top, width, height} in the target's pixels, as driver_interface::set_scissor takes it.
+		// {left, bottom, width, height}: pixels of the target, the origin at its bottom left, as
+		// driver_interface::set_scissor takes it.
 		glm::ivec4 clip_rect{ 0 };
 		// In place of the uv_rect of the material's sampler 0.
 		glm::vec4 uv_rect = whole_uv_rect;

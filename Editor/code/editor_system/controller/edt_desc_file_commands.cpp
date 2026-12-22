@@ -21,6 +21,7 @@
 #include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_pretty_json.h>
+#include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -789,24 +790,25 @@ namespace {
 		return {};
 	}
 
-	struct timeline_check
+	constexpr std::size_t k_max_checked_parents = 16;
+
+	// The files of an object's __parent chain, nearest first, each migrated.
+	struct parent_chain
 	{
-		std::vector<scn::timeline_problem> problems;
-		// Why the __parent chain was not read: nothing was checked.
+		struct file
+		{
+			std::string tag;
+			json::object data;
+		};
+		std::vector<file> files;
+		// Why the chain was not read whole: what depends on it is not checked.
 		std::string unread;
 	};
 
-	constexpr std::size_t k_max_timeline_parents = 16;
-
-	// The checks of a timeline's loader (scn::timeline_problems) over what a load reads: the file's fields over its __parent
-	// chain, each parent read as the desc adapter reads it (the parent copied in first, the child's fields over it), so a save
-	// refuses what a load would refuse or warn about (#1472).
-	timeline_check timeline_members_problems(const desc::desc_system& descs, const res::resource_system* resources, std::string_view type,
-		const json::object& object, const json::object& fields)
+	parent_chain read_parent_chain(const desc::desc_system& descs, const res::resource_system* resources, std::string_view type,
+		const json::object& object)
 	{
-		timeline_check out;
-		if (type != scn::timeline_desc::__type) return out;
-		std::vector<json::object> parents;
+		parent_chain out;
 		std::unordered_set<std::string> seen;
 		const json::object* current = &object;
 		while (const json::value* parent = current->if_contains("__parent")) {
@@ -814,8 +816,8 @@ namespace {
 				out.unread = "its __parent chain is not read while the asset index is built";
 				return out;
 			}
-			if (parents.size() >= k_max_timeline_parents) {
-				out.unread = std::format("its __parent chain is longer than {}", k_max_timeline_parents);
+			if (out.files.size() >= k_max_checked_parents) {
+				out.unread = std::format("its __parent chain is longer than {}", k_max_checked_parents);
 				return out;
 			}
 			const std::optional<res::reference> reference = res::reference_from_json(*parent);
@@ -846,20 +848,82 @@ namespace {
 				out.unread = std::format("its __parent '{}' is no {}", tag.view(), type);
 				return out;
 			}
-			parents.push_back(std::move(parsed.as_object()));
-			current = &parents.back();
+			out.files.push_back({ std::string(tag.view()), std::move(parsed.as_object()) });
+			current = &out.files.back().data;
+		}
+		return out;
+	}
+
+	struct timeline_check
+	{
+		std::vector<scn::timeline_problem> problems;
+		// Why the __parent chain was not read: nothing was checked.
+		std::string unread;
+	};
+
+	// The checks of a timeline's loader (scn::timeline_problems) over what a load reads: the file's fields over its __parent
+	// chain, each parent read as the desc adapter reads it (the parent copied in first, the child's fields over it), so a save
+	// refuses what a load would refuse or warn about (#1472).
+	timeline_check timeline_members_problems(const desc::desc_system& descs, const res::resource_system* resources, std::string_view type,
+		const json::object& object, const json::object& fields)
+	{
+		timeline_check out;
+		if (type != scn::timeline_desc::__type) return out;
+		const parent_chain parents = read_parent_chain(descs, resources, type, object);
+		if (!parents.unread.empty()) {
+			out.unread = parents.unread;
+			return out;
 		}
 		scn::timeline_desc timeline;
-		for (auto it = parents.rbegin(); it != parents.rend(); ++it) desc::deserialize(scn::timeline_desc::binding(), &timeline, *it);
+		for (auto it = parents.files.rbegin(); it != parents.files.rend(); ++it) {
+			desc::deserialize(scn::timeline_desc::binding(), &timeline, it->data);
+		}
 		desc::deserialize(scn::timeline_desc::binding(), &timeline, fields);
 		out.problems = scn::timeline_problems(timeline);
-		if (!parents.empty()) {
+		if (!parents.files.empty()) {
 			for (scn::timeline_problem& problem : out.problems) {
 				const std::size_t end = problem.pointer.find('/', 1);
 				const std::string first = problem.pointer.substr(1, end == std::string::npos ? std::string::npos : end - 1);
 				if (!fields.contains(first)) problem.reason += " (a value of the __parent chain)";
 			}
 		}
+		return out;
+	}
+
+	struct uv_rects_check
+	{
+		std::string problem;
+		// Why the __parent chain was not read: nothing was checked.
+		std::string unread;
+	};
+
+	// The length rule of a material's loader (#1623), over what a load reads: the parent's lists count.
+	uv_rects_check material_uv_rects_check(const desc::desc_system& descs, const res::resource_system* resources, std::string_view type,
+		const json::object& object, const json::object& fields)
+	{
+		uv_rects_check out;
+		const json::value* rects = fields.if_contains("sampler_uv_rects");
+		const json::value* samplers = fields.if_contains("samplers");
+		// With neither of its own the material reads what its parent does.
+		if (type != rnd::material_desc::__type || (!rects && !samplers) || (rects && rects->is_null())) return out;
+		parent_chain parents;
+		if (!rects || !samplers) {
+			parents = read_parent_chain(descs, resources, type, object);
+			if (!parents.unread.empty()) {
+				out.unread = std::move(parents.unread);
+				return out;
+			}
+		}
+		std::string from;
+		for (const parent_chain::file& parent : parents.files) {
+			if (!rects) {
+				rects = parent.data.if_contains("sampler_uv_rects");
+				if (rects) from = parent.tag;
+			}
+			if (!samplers) samplers = parent.data.if_contains("samplers");
+		}
+		const auto length = [](const json::value* list) { return list && list->is_array() ? list->as_array().size() : 0; };
+		out.problem = rnd::material_uv_rects_problem(length(rects), length(samplers), from);
 		return out;
 	}
 
@@ -1303,6 +1367,14 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 							if (!timeline.unread.empty()) {
 								add(std::string(res::diagnostic_kind::schema), pointer + "/__parent", std::format("the timeline is not checked: {}", timeline.unread),
 									res::diagnostic_severity::warning);
+							}
+							uv_rects_check uv_rects = material_uv_rects_check(descs, resources, type, object, patch);
+							if (!uv_rects.problem.empty()) {
+								schema_error(pointer + "/sampler_uv_rects", std::move(uv_rects.problem));
+							}
+							if (!uv_rects.unread.empty()) {
+								add(std::string(res::diagnostic_kind::schema), pointer + "/__parent",
+									std::format("the uv rects are not checked: {}", uv_rects.unread), res::diagnostic_severity::warning);
 							}
 						}
 						check_tag_fields(check_tag_fields, *schema, type, patch, pointer, 0);

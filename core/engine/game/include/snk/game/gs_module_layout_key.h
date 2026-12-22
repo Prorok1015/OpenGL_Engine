@@ -262,6 +262,8 @@ namespace gs
 			rnd::bone_palette_t,
 			// #1623: the elements of the packet's per_draw table and of the frame's vertex stream.
 			rnd::per_draw_params, rnd::stream_vertex,
+			// A module's render pass builds it for driver_interface::create_pipeline.
+			rnd::driver::pipeline_desc,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):

@@ -67,8 +67,7 @@ void rnd::driver::gl::vertex_array::add_vertex_buffer(const std::shared_ptr<rnd:
 		{
 			uint32_t count = element.get_component_count();
 			GLenum type = ShaderDataTypeToOpenGLBaseType(element.Type);
-			const bool normalized = element.Normalized || element.Type == SHADER_DATA_TYPE::VEC4_U8_NORM;
-			GLint isNormalize = normalized ? GL_TRUE : GL_FALSE;
+			GLint isNormalize = element.Normalized ? GL_TRUE : GL_FALSE;
 			glVertexArrayAttribFormat(vertex_array_id, m_VertexBufferIndex, count, type, isNormalize, static_cast<GLuint>(element.Offset));
 			CHECK_GL_ERROR();
 			glVertexArrayAttribBinding(vertex_array_id, m_VertexBufferIndex, binding_index);

@@ -400,9 +400,20 @@ BOOST_AUTO_TEST_CASE(MoreUvRectsThanSamplers_RefuseTheLoad_AlsoAParentsOverAShor
 			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at /sampler_uv_rects");
 			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
 			BOOST_TEST(refused->kind == res::diagnostic_kind::schema);
-			BOOST_TEST(refused->reason.find("2 uv rects for 1 samplers") != std::string::npos);
+			const bool inherited = std::string_view{ name } == "short.mat.desc";
+			BOOST_TEST((refused->reason.find("2 uv rects for 1 samplers") != std::string::npos) == !inherited);
+			// The rects are of another file: which one, and what this one can do about it.
+			BOOST_TEST((refused->reason.find("the parent 'memory://t/atlas.mat.desc' gives 2 uv rects") != std::string::npos) == inherited);
+			BOOST_TEST((refused->reason.find("its own \"sampler_uv_rects\"") != std::string::npos) == inherited);
+			BOOST_TEST((refused->reason.find("or null") != std::string::npos) == inherited);
 		}
 	}
+	// Both ways out the message names.
+	put("none.mat.desc", R"({"__type":"material_desc","__parent":"memory://t/atlas.mat.desc","samplers":["res://a.png"],
+		"sampler_uv_rects":null})");
+	const auto none = load<scn::material_desc>(tag_of("none.mat.desc"));
+	BOOST_REQUIRE(none);
+	BOOST_TEST(none->sampler_uv_rects.empty());
 	BOOST_TEST(load<scn::material_desc>(tag_of("atlas.mat.desc")) != nullptr);
 	const auto cut = load<scn::material_desc>(tag_of("cut.mat.desc"));
 	BOOST_REQUIRE(cut);

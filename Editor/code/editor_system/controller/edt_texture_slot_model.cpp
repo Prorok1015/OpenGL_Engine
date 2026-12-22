@@ -144,16 +144,24 @@ bool edt::texture_slot_model::write(const texture_slot& slot, json::value value,
 		const bool clears = value.is_null();
 		const json::value* current = root.if_contains("samplers");
 		json::array next = with_slot(current ? *current : json::value{}, slot.index, std::move(value));
-		if (current && current->is_array() && current->as_array() == next) return false;
-		if ((!current || current->is_null()) && next.empty()) return false;
+		bool changes = false;
+		// Before the list itself: an empty slot can hold a rect written by hand, which the next texture there would take.
 		if (const json::value* rects = root.if_contains("sampler_uv_rects"); clears && rects) {
-			// No key rather than an empty list: over a parent with rects the edit records a null, which reads as none.
-			if (json::array left = uv_rects_after_clear(*rects, slot.index, next.size()); left.empty()) {
-				root.erase("sampler_uv_rects");
-			} else {
-				root["sampler_uv_rects"] = std::move(left);
+			json::array left = uv_rects_after_clear(*rects, slot.index, next.size());
+			if (!desc::json_equal(json::value(left), *rects)) {
+				changes = true;
+				// No key rather than an empty list: over a parent with rects the edit records a null, which reads as none.
+				if (left.empty()) {
+					root.erase("sampler_uv_rects");
+				} else {
+					root["sampler_uv_rects"] = std::move(left);
+				}
+				current = root.if_contains("samplers");
 			}
 		}
+		const bool same = current && current->is_array() ? current->as_array() == next
+			: (!current || current->is_null()) && next.empty();
+		if (same) return changes;
 		root["samplers"] = std::move(next);
 		return true;
 	});

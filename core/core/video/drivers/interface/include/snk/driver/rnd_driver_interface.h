@@ -76,9 +76,10 @@ namespace rnd::driver
 		virtual void end_render_pass() = 0;
 
 		virtual void set_viewport(glm::ivec4 rect) = 0;
-		// Clips the draws of pipelines with scissor_test to {left, top, width, height}, in the convention of
-		// set_viewport; an empty rectangle draws nothing. Inside a render pass and until it ends: a pass starts
-		// without a rectangle, and a draw of such a pipeline needs one.
+		// Clips the draws of pipelines with scissor_test to {left, bottom, width, height}: pixels of the target, the
+		// origin at its bottom left, as set_viewport has it. Nothing is flipped here: who has rectangles from the top
+		// down converts them. An empty rectangle draws nothing. Inside a render pass and until it ends: a pass
+		// starts without a rectangle, and a draw of such a pipeline needs one.
 		virtual void set_scissor(glm::ivec4 rect) = 0;
 		virtual void set_line_size(float size) = 0;
 		// Draws go through the bound pipeline: its program, fixed-function state and topology.

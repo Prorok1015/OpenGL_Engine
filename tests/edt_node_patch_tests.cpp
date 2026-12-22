@@ -1192,6 +1192,50 @@ BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileOfAnotherType_KeepsThe
 	expect_material_kept_after(*this, R"({ "__type": "camera_desc" })");
 }
 
+// #1623: more uv rects than samplers.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AMaterialFileWithTooManyUvRects_KeepsTheMaterialOfTheEntity)
+{
+	expect_material_kept_after(*this,
+		R"({ "__type": "material_desc", "samplers": [], "sampler_uv_rects": [[0, 0, 0.5, 0.5]] })");
+}
+
+// The same without a change of the material's own file: its parent gains rects for a longer list of samplers.
+BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_AParentThatGainsMoreUvRectsThanTheChildHasSamplers_KeepsTheChild)
+{
+	scn::hot_reload_manager hot(*assembler, *rs);
+	hot.attach_registry(deep);
+	add_material_instance();
+	const entt::entity mesh = deep_mesh();
+	const auto held = [&] { return deep.get<scn::material_desc_component>(mesh).mlt_desc.get_sync(); };
+	put("base.mat.desc", R"({ "__type": "material_desc", "samplers": ["memory://t/a.png", "memory://t/b.png"] })");
+	put("a.mat.desc", R"({ "__type": "material_desc", "__parent": "memory://t/base.mat.desc", "samplers": ["memory://t/a.png"] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+	const auto before = held();
+	BOOST_REQUIRE(before);
+	BOOST_REQUIRE(before->samplers_textures.size() == 1u);
+	deep.get<scn::material_desc_component>(mesh).dirty = false;
+
+	put("base.mat.desc", R"({ "__type": "material_desc", "samplers": ["memory://t/a.png", "memory://t/b.png"],
+		"sampler_uv_rects": [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]] })");
+	rs->signal_changed(tag_of("base.mat.desc"));
+	pump();
+	hot.tick();
+	BOOST_TEST((held() == before));
+	BOOST_TEST(!deep.get<scn::material_desc_component>(mesh).dirty);
+
+	// With rects of its own the child follows its files again.
+	put("a.mat.desc", R"({ "__type": "material_desc", "__parent": "memory://t/base.mat.desc", "samplers": ["memory://t/a.png"],
+		"sampler_uv_rects": [[0, 0, 0.25, 1]] })");
+	rs->signal_changed(tag_of("a.mat.desc"));
+	pump();
+	hot.tick();
+	BOOST_REQUIRE(held());
+	BOOST_TEST((held() != before));
+	BOOST_TEST(held()->sampler_uv_rects.size() == 1u);
+}
+
 // Every attached registry is told, and the material is loaded once for all of them: every entity gets the same object.
 BOOST_AUTO_TEST_CASE(WithTheHotReloadManager_TwoRegistries_GetOneLoadOfTheChangedMaterial)
 {

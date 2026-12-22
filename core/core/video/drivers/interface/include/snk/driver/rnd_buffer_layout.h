@@ -46,7 +46,8 @@ namespace rnd::driver
 		BufferElement() = default;
 
 		BufferElement(SHADER_DATA_TYPE type, const std::string& name, bool normalized = false)
-			: Name(name), Type(type), Size(shader_data_type_size(type)), Offset(0), Normalized(normalized)
+			: Name(name), Type(type), Size(shader_data_type_size(type)), Offset(0),
+			Normalized(normalized || type == SHADER_DATA_TYPE::VEC4_U8_NORM)
 		{
 		}
 

@@ -48,10 +48,11 @@ void rnd::material_desc::deserialize(desc::desc_system& desc_system, const json:
 	desc::schema_desc<material_desc, desc::schema_kind::desc>::deserialize(desc_system, rest);
 
 	// Refused, not cut: a rect past the samplers is of a slot the file lost, and a save would lose it for good.
-	if (sampler_uv_rects.size() > samplers_textures.size()) {
-		throw res::load_error(res::diagnostic_kind::schema, "/sampler_uv_rects",
-			std::format("{} uv rects for {} samplers: the list may not be longer than \"samplers\" (a parent's values count)",
-				sampler_uv_rects.size(), samplers_textures.size()));
+	const bool own_rects = rest.contains("sampler_uv_rects");
+	std::string problem = material_uv_rects_problem(sampler_uv_rects.size(), samplers_textures.size(),
+		own_rects ? std::string_view{} : get_parent().view());
+	if (!problem.empty()) {
+		throw res::load_error(res::diagnostic_kind::schema, "/sampler_uv_rects", std::move(problem));
 	}
 
 	// A cutoff over 1 read from a file would discard every fragment (#1439).
@@ -115,6 +116,19 @@ std::optional<std::vector<float>> rnd::uniform_numbers(const json::value& value)
 		out.push_back(static_cast<float>(item.to_number<double>()));
 	}
 	return out;
+}
+
+std::string rnd::material_uv_rects_problem(std::size_t rects, std::size_t samplers, std::string_view parent)
+{
+	if (rects <= samplers) {
+		return {};
+	}
+	if (parent.empty()) {
+		return std::format("{} uv rects for {} samplers: \"sampler_uv_rects\" may not be longer than \"samplers\"",
+			rects, samplers);
+	}
+	return std::format("the parent '{}' gives {} uv rects, the material has {} samplers: give the material its own "
+		"\"sampler_uv_rects\", no longer than its \"samplers\", or null for none", parent, rects, samplers);
 }
 
 json::value rnd::material_uv_rects_to_json(const material_uv_rect_list& rects)

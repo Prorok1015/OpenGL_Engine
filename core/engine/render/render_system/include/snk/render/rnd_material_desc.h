@@ -52,6 +52,10 @@ namespace rnd
 	SNK_API bool material_uv_rects_from_json(material_uv_rect_list& rects, const json::value& in,
 		std::string_view pointer);
 
+	// Why a material with `samplers` sampler slots may not have `rects` uv rects, or empty: the loader refuses it and a save
+	// checks it. `parent`: the file the rects are inherited from; empty for the material's own.
+	SNK_API std::string material_uv_rects_problem(std::size_t rects, std::size_t samplers, std::string_view parent);
+
 	class material_desc;
 
 	// One value of "uniforms" (#1461): a number or an array of numbers, kept as the file has it, so a save writes what was

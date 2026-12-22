@@ -415,7 +415,8 @@ void rnd::driver::gl::driver::end_render_pass()
 		CHECK_GL_ERROR();
 	}
 	// The rectangle ends with the pass: clears and blits outside a pass are subject to the test as well.
-	if (m_state.scissor_test == true) {
+	// Also when the cache does not know: it was invalidated inside the pass.
+	if (m_state.scissor_test != false) {
 		glDisable(GL_SCISSOR_TEST);
 		m_state.scissor_test = false;
 	}
