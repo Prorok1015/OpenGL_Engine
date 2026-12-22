@@ -9,6 +9,9 @@ namespace rnd
 	// A material of the transparent or mix queue whose shader desc has no transparent path (#1440).
 	inline constexpr std::string_view k_no_transparent_path_code = "shader/no_transparent_path";
 
+	// A material a `shader_pass` pass leaves out: its shader declares no such mode and the engine has no program for it (#1620).
+	inline constexpr std::string_view k_no_pass_mode_code = "shader/no_pass_mode";
+
 	// One reason a shader program did not build, at the file and line it is about: an engine preprocessing error or
 	// a line of the compiler's or the linker's log mapped back through the #line directives of the source (#1201).
 	struct shader_problem
@@ -19,10 +22,10 @@ namespace rnd
 		int line = 0;
 		// 1-based; 0: none.
 		int column = 0;
-		// "shader/compile", "shader/link", "shader/include", "shader/macro", "shader/load", "shader/params" or
-		// k_no_transparent_path_code. "shader/params" is a warning about the declared MaterialParams block (#1461) that does
-		// not stop the program from building. "shader/load" and k_no_transparent_path_code are a material's: `program` is the
-		// material's tag, `file` its shader desc.
+		// "shader/compile", "shader/link", "shader/include", "shader/macro", "shader/load", "shader/params",
+		// k_no_transparent_path_code or k_no_pass_mode_code. "shader/params" is a warning about the declared MaterialParams
+		// block (#1461) that does not stop the program from building. "shader/load", k_no_transparent_path_code and
+		// k_no_pass_mode_code are a material's: `program` is the material's tag, `file` its shader desc.
 		std::string code;
 		std::string message;
 		// The stages of the program and its defines, as the log names it.

@@ -195,15 +195,41 @@ namespace {
 
 struct rnd::render_system::pipeline_parts
 {
-	pipeline_parts(desc::desc_system& descs, res::resource_system& resources)
+	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances)
 	{
-		// The depth-only program the z-prepass drew every material with, until a shader declares its own (#1620 PR 3).
+		// The z-prepass's program, for a material whose shader declares no "depth_only" of its own (#1620).
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
 			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
 			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
-		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks)));
+		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances)));
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
+	}
+
+	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order: the place is the mode's index.
+	std::vector<shader_pass_mode> modes_of(const compiled_pipeline& pipeline) const
+	{
+		std::vector<shader_pass_mode> modes;
+		for (const compiled_pipeline_pass& pass : pipeline.passes) {
+			const auto& shader = pass.pass.shader;
+			if (!pass.enabled || !shader || shader->source != pass_shader_source::shader_pass) {
+				continue;
+			}
+			const std::string name = shader->shader_pass.value_or(std::string{});
+			if (std::ranges::find(modes, name, &shader_pass_mode::name) != modes.end()) {
+				continue;
+			}
+			shader_pass_mode& mode = modes.emplace_back();
+			mode.name = name;
+			if (const auto fallback = fallbacks.find(name); fallback != fallbacks.end()) {
+				mode.fallback = fallback->second;
+			} else {
+				// Fine when the shaders declare it; a misspelt mode would otherwise only show as an empty pass.
+				egLOG_WARN("render", "pipeline {}: the engine has no program for the shader_pass mode '{}' of pass '{}': it draws only the "
+					"materials whose shader declares the mode", pipeline.source.view(), name, pass.name);
+			}
+		}
+		return modes;
 	}
 
 	// Declared before the registrations and the runtime, which refer to them.
@@ -224,7 +250,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_draw_data(std::make_unique<rnd::per_draw_data>(*drv))
 	, m_materials(std::make_unique<rnd::material_groups>(*drv, *m_textures))
 	, m_instances(std::make_unique<rnd::material_instance_cache>(m_shaders->variants(), *m_textures, &res_sys))
-	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys))
+	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances))
 {
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
@@ -504,6 +530,8 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 	}
 	// A pipeline that did not compile is not made runnable: its unresolved links would only add noise ("no pass type ''").
 	if (problems.empty()) {
+		// Before the passes are made: a draw pass takes the index of its mode.
+		m_instances->set_pass_modes(m_pipeline->modes_of(pipeline));
 		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry);
 		problems = runtime->problems();
 		if (problems.empty()) {
@@ -511,6 +539,8 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 			return problems;
 		}
 	}
+	// No pass of a mode runs: no material is missing one.
+	m_instances->set_pass_modes({});
 	for (const std::string& problem : problems) {
 		egLOG_ERROR("render", "pipeline {}: {}", pipeline.source.view(), problem);
 	}
