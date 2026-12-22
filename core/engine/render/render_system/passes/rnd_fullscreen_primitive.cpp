@@ -91,9 +91,13 @@ namespace
 			const unsigned int indices[]{ 0, 1, 2, 0, 3, 2 };
 			m_indices->set_data_ptr(indices, std::size(indices));
 
-			rnd::shader_config config;
-			config.cdata.program = m_program;
-			if (pipelines.bind(context.variants().intern(config.cdata))) {
+			// Once: the variant names the program, and a changed shader file rebuilds the program under the same variant.
+			if (!m_variant.is_valid()) {
+				rnd::shader_config config;
+				config.cdata.program = m_program;
+				m_variant = context.variants().intern(config.cdata);
+			}
+			if (pipelines.bind(m_variant)) {
 				rnd::driver::bind_group_desc group;
 				group.layout = context.layouts().composition;
 				for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
@@ -123,6 +127,7 @@ namespace
 		}
 
 		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
+		rnd::variant_id m_variant;
 		std::vector<std::uint32_t> m_slots;
 		rnd::driver::pipeline_desc m_state;
 

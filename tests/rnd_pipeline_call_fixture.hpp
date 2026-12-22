@@ -539,55 +539,10 @@ namespace test_util
 		};
 	}
 
-	// Engine frame fixture with RHI validation enabled and call_recording_driver capturing every pass, pipeline and draw.
-	struct pipeline_call_fixture : private detail::recorder_holder, public null_engine_fixture
+	// Builds worlds by hand for a frame on the null backend: cameras, meshes with their materials, a sky, skeleton lines.
+	struct render_scene_fixture : public null_engine_fixture
 	{
-		explicit pipeline_call_fixture(const std::function<void(res::resource_system&)>& before_render = {})
-			: null_engine_fixture(true, before_render, [this]() -> std::unique_ptr<rnd::driver::swapchain_interface> {
-				return std::make_unique<call_recording_swapchain>(&this->recorder);
-			})
-		{
-			BOOST_REQUIRE(recorder != nullptr);
-			recorder->set_tag_resolver([this](rnd::driver::texture_handle inner_handle) -> res::tag {
-				auto* vd = validating_driver();
-				if (!vd) {
-					return {};
-				}
-				const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
-				const std::size_t filled = textures.stats().filled;
-				for (const rnd::texture_memory_entry& entry : textures.largest(filled + 8)) {
-					const rnd::texture_id id = textures.id_of(entry.tag);
-					const rnd::driver::texture_handle outer = textures.binding(id).handle;
-					if (outer && vd->inner_handle(outer) == inner_handle) {
-						return entry.tag;
-					}
-				}
-				return {};
-			});
-		}
-
-		call_recording_driver& call_recorder() { return *recorder; }
-		const call_recording_driver& call_recorder() const { return *recorder; }
-
-		rnd::driver::null::driver& null_driver() { return recorder->inner(); }
-
-		// Runs `warmup` frames without recording (so async geometry/material/skybox loads settle), then records 1 frame.
-		recorded_frame capture_frame(int warmup = 2)
-		{
-			recorder->set_recording(false);
-			recorder->clear_frames();
-			test_util::pump(tasks);
-			if (warmup > 0) {
-				BOOST_REQUIRE_EQUAL(run_frames(warmup), warmup);
-			}
-			recorder->clear_frames();
-			recorder->set_recording(true);
-			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
-			recorder->set_recording(false);
-			BOOST_REQUIRE_EQUAL(validating_driver()->state().total(), 0u);
-			BOOST_REQUIRE_EQUAL(recorder->frames().size(), 1u);
-			return recorder->frames().front();
-		}
+		using null_engine_fixture::null_engine_fixture;
 
 		scn::world_context& add_world(std::string_view name)
 		{
@@ -677,6 +632,57 @@ namespace test_util
 			reg.emplace<scn::world_transform>(bone, scn::world_transform{ bone_tr });
 			reg.emplace<scn::parent_component>(bone, scn::parent_component{ root });
 			reg.emplace<scn::bone_component>(bone, scn::bone_component{ glm::mat4{ 1.0f }, 0 });
+		}
+	};
+
+	// Engine frame fixture with RHI validation enabled and call_recording_driver capturing every pass, pipeline and draw.
+	struct pipeline_call_fixture : private detail::recorder_holder, public render_scene_fixture
+	{
+		explicit pipeline_call_fixture(const std::function<void(res::resource_system&)>& before_render = {})
+			: render_scene_fixture(true, before_render, [this]() -> std::unique_ptr<rnd::driver::swapchain_interface> {
+				return std::make_unique<call_recording_swapchain>(&this->recorder);
+			})
+		{
+			BOOST_REQUIRE(recorder != nullptr);
+			recorder->set_tag_resolver([this](rnd::driver::texture_handle inner_handle) -> res::tag {
+				auto* vd = validating_driver();
+				if (!vd) {
+					return {};
+				}
+				const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+				const std::size_t filled = textures.stats().filled;
+				for (const rnd::texture_memory_entry& entry : textures.largest(filled + 8)) {
+					const rnd::texture_id id = textures.id_of(entry.tag);
+					const rnd::driver::texture_handle outer = textures.binding(id).handle;
+					if (outer && vd->inner_handle(outer) == inner_handle) {
+						return entry.tag;
+					}
+				}
+				return {};
+			});
+		}
+
+		call_recording_driver& call_recorder() { return *recorder; }
+		const call_recording_driver& call_recorder() const { return *recorder; }
+
+		rnd::driver::null::driver& null_driver() { return recorder->inner(); }
+
+		// Runs `warmup` frames without recording (so async geometry/material/skybox loads settle), then records 1 frame.
+		recorded_frame capture_frame(int warmup = 2)
+		{
+			recorder->set_recording(false);
+			recorder->clear_frames();
+			test_util::pump(tasks);
+			if (warmup > 0) {
+				BOOST_REQUIRE_EQUAL(run_frames(warmup), warmup);
+			}
+			recorder->clear_frames();
+			recorder->set_recording(true);
+			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+			recorder->set_recording(false);
+			BOOST_REQUIRE_EQUAL(validating_driver()->state().total(), 0u);
+			BOOST_REQUIRE_EQUAL(recorder->frames().size(), 1u);
+			return recorder->frames().front();
 		}
 	};
 

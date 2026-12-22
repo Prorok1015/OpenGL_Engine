@@ -372,6 +372,39 @@ BOOST_AUTO_TEST_CASE(RenderFrameDrawsOneGroupPerLayerLowestFirstAfterThePassesOf
 	BOOST_TEST((log[2].second == std::vector<int>{ 1, 1 }));
 }
 
+// The extractor gives the packets in render order; render_frame does not count on it.
+BOOST_AUTO_TEST_CASE(RenderFrameDrawsPacketsLeftOutOfOrderAfterExtractLowestLayerFirst)
+{
+	auto& world = add_world("main");
+	for (const int layer : { 1, 0, 2 }) {
+		add_camera(world, layer);
+	}
+
+	std::vector<int> extracted_order;
+	std::vector<int> handed_over;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	BOOST_REQUIRE(stages.add_stage("unsort_packets", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		auto& packets = storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>();
+		extracted_order = priorities_of(packets);
+		std::ranges::reverse(packets);
+		handed_over = priorities_of(packets);
+	}));
+	std::vector<recording_pass::entry> log;
+	auto per_group = std::make_shared<recording_pass>(false, log);
+	auto& render = storage.require<rnd::render_system>();
+	render.add_render_pass(per_group);
+	BOOST_REQUIRE_NO_THROW(BOOST_TEST(run_frames(1) == 1));
+	render.remove_render_pass(per_group);
+	stages.remove_stage("unsort_packets");
+
+	BOOST_TEST((extracted_order == std::vector<int>{ 0, 1, 2 }));
+	BOOST_TEST((handed_over == std::vector<int>{ 2, 1, 0 }));
+	BOOST_REQUIRE_EQUAL(log.size(), 3u);
+	for (int group = 0; group < 3; ++group) {
+		BOOST_TEST((log[static_cast<std::size_t>(group)].second == std::vector<int>{ group }));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(TwoCamerasOfDifferentLayersShareOneTarget)
 {
 	const res::tag shared(res::tag::memory, "__camera_layers_shared_rt");

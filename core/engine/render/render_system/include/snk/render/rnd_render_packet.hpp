@@ -114,6 +114,26 @@ namespace rnd {
 		return fallback;
 	};
 
+	// The same targets without a copy, for the frame: the tag is the camera's own or a static, so it lives as long as
+	// `cam`. New names, since a return type is not in the symbol a module built against an older header shares.
+	inline const res::tag& depth_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_depth_target(camera_render_data_t{});
+		return cam.depth_target.is_valid() ? cam.depth_target : fallback;
+	}
+
+	inline const res::tag& tp_accum_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_tp_accum_target(camera_render_data_t{});
+		return cam.tp_accum_target.is_valid() ? cam.tp_accum_target : fallback;
+	}
+
+	inline const res::tag& tp_reveal_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_tp_reveal_target(camera_render_data_t{});
+		return cam.tp_reveal_target.is_valid() ? cam.tp_reveal_target : fallback;
+	}
+
 	// The bone matrices of the skeletons a packet's draws use, copied out of the ECS during extract. A skeleton
 	// shared by several draws is copied once. Frame temporary: the vectors use the frame allocator.
 	struct bone_palette_t {
@@ -335,11 +355,16 @@ namespace rnd {
 	};
 
 	// Puts the packets in render order: ascending render_priority, packets of one priority in the order they were
-	// extracted in (stable).
+	// extracted in (stable). An insertion in place: std::stable_sort takes a buffer from the heap, and a frame has few cameras.
 	inline void sort_packets_by_priority(std::span<render_packet_t> packets)
 	{
-		std::stable_sort(packets.begin(), packets.end(),
-			[](const render_packet_t& a, const render_packet_t& b) { return a.camera.render_priority < b.camera.render_priority; });
+		for (auto it = packets.begin(); it != packets.end(); ++it) {
+			const auto place = std::upper_bound(packets.begin(), it, it->camera.render_priority,
+				[](int priority, const render_packet_t& packet) { return priority < packet.camera.render_priority; });
+			if (place != it) {
+				std::rotate(place, it, it + 1);
+			}
+		}
 	}
 
 	// Calls visit(group) for each run of packets with one render_priority, lowest first. `packets` must be sorted
