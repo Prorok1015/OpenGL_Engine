@@ -55,6 +55,8 @@ namespace edt {
 		// An agent's plan: the stamp of the handle its walk opened (#1412), in place of `modified` and `id`, which a
 		// look by the path would take.
 		std::optional<platform::beneath::file_stamp> stamp{};
+		// What this import may still wait for its stamps to settle (wait_for_young_stamps).
+		std::chrono::nanoseconds settle_left = k_stamp_settle_margin;
 		// What the job that listed the files read: the job that imports them must read the same bytes.
 		content_digest digest{};
 		bool hashed = false;
