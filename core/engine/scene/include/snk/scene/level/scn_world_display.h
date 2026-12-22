@@ -23,7 +23,7 @@ namespace scn
 
 	// Shows what a camera of another world of the set draws into its texture (EPIC-85 section 3.1): on the mesh of this
 	// entity, whose shared material does not change, or over the window's main view. Any number of displays may show one
-	// camera, which draws once a frame. No effect yet (#1624 PR 3 for `object`, #1625 for `screen`).
+	// camera, which draws once a frame. `screen` has no effect yet (#1625).
 	struct world_display
 	{
 		// The world's name in the set; empty: the embedded_world of this entity.
