@@ -92,6 +92,10 @@ void composition_pass::execute(render_context &context,
     screen[1].position = glm::vec3{-1.f, 1.f, 0.f};
     screen[2].position = glm::vec3{1.f, 1.f, 0.f};
     screen[3].position = glm::vec3{1.f, -1.f, 0.f};
+    // composition.frag reads its inputs at these texels; they are as large as the view.
+    for (screen_vertex &corner : screen) {
+      corner.uv = (glm::vec2{corner.position} + 1.f) * 0.5f * glm::vec2{vp_width, vp_height};
+    }
 
     m_vbo->set_data_ptr(screen, 4);
 

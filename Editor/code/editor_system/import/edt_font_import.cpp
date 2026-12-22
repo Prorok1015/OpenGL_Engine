@@ -297,7 +297,8 @@ edt::font_import_plan edt::font_importer::resolve_for_agent(const font_import_re
 	}
 	// Judged by the handle the walk opens (#1412): nothing is looked at by the path, which a swap could redirect.
 	const fs::path source = given.lexically_normal();
-	const agent_file_read stamped = read_agent_file(source, UINTMAX_MAX, volumes(), true);
+	std::chrono::nanoseconds settle = k_stamp_settle_margin;
+	const agent_file_read stamped = read_agent_stamp_settled(source, volumes(), settle);
 	if (stamped.missing) return refuse(cmd::codes::not_found, "no such file: " + shown(request.path));
 	if (!stamped.problem.empty()) return refuse(cmd::codes::invalid_args, stamped.problem);
 	plan.source = source;

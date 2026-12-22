@@ -155,6 +155,29 @@ BOOST_AUTO_TEST_CASE(AChangeThatFailsToLoad_KeepsThePreviousGeometry_AndTheNextC
 	BOOST_TEST(geometry.draw_fits(tag, 6, 0, 0));
 }
 
+// The tag of a component may name what data must not load (#697): it is asked for on every draw and never read.
+BOOST_AUTO_TEST_CASE(ATagOfAProtocolDataMayNotLoad_IsRefusedOnEveryDraw_AndSaidOnce)
+{
+	const res::tag tag{ "user://geom_reload/private.geom.desc" };
+	rnd::geom_manager geometry(gpu(), root());
+
+	std::mutex said_mutex;
+	std::size_t refused = 0;
+	std::size_t other = 0;
+	const auto sink = engine::add_log_sink([&](std::string_view, engine::log_level, std::string_view message) {
+		if (message.find("private.geom.desc") == std::string_view::npos) return;
+		std::lock_guard lock(said_mutex);
+		++(message.find("a desc may refer to") != std::string_view::npos ? refused : other);
+	});
+	for (int i = 0; i < 4; ++i) {
+		BOOST_TEST(frame(geometry, tag) == nullptr);
+		BOOST_TEST(geometry.require_geometry(tag) == nullptr);
+	}
+	std::lock_guard lock(said_mutex);
+	BOOST_TEST(refused == 1u);
+	BOOST_TEST(other == 0u);
+}
+
 BOOST_AUTO_TEST_CASE(ReloadsOfOneGeometry_LeaveNoVertexArrayOrBufferBehind)
 {
 	const res::tag tag{ "memory://geom_reload/many.geom.desc" };

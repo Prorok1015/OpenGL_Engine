@@ -665,3 +665,94 @@ BOOST_AUTO_TEST_CASE(OnWindows_AnOfflineFile_IsRefusedByTheWalkAndByTheRead)
 #endif
 
 BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// A disk of one file whose change time the test sets, and a clock that a wait moves.
+struct fake_stamps
+{
+	static constexpr std::int64_t k_now = 1'000'000'000'000;
+	static constexpr std::int64_t k_ms = 1'000'000;
+
+	edt::source_volume_ports ports()
+	{
+		edt::source_volume_ports out;
+		out.windows = false;
+		out.drive_type = {};
+		out.read_mounts = [] { return std::optional<std::string>("/dev/sda1 / ext4 rw 0 0\n"); };
+		out.now_ns = [this] { return now; };
+		out.wait = [this](std::chrono::nanoseconds duration) {
+			waits.push_back(duration);
+			now += duration.count();
+		};
+		out.read_below = [this](const platform::beneath::read_request&, const platform::beneath::read_limits&,
+			std::vector<std::byte>&) {
+			++reads;
+			platform::beneath::read_result result;
+			result.status = platform::beneath::read_status::ok;
+			result.stamp = platform::beneath::file_stamp{ 8, changed, changed, 7, 1 };
+			return result;
+		};
+		return out;
+	}
+
+	std::int64_t now = k_now;
+	std::int64_t changed = k_now;
+	int reads = 0;
+	std::vector<std::chrono::nanoseconds> waits;
+};
+
+}
+
+BOOST_AUTO_TEST_SUITE(EdtStampSettleTests)
+
+BOOST_AUTO_TEST_CASE(AYoungStamp_IsTakenAgainAfterOneWait)
+{
+	fake_stamps disk;
+	disk.changed = fake_stamps::k_now - 30 * fake_stamps::k_ms;
+	std::chrono::nanoseconds left = edt::k_stamp_settle_margin;
+	const edt::agent_file_read read = edt::read_agent_stamp_settled("/home/a.png", disk.ports(), left);
+	BOOST_REQUIRE_MESSAGE(read.problem.empty(), read.problem);
+	BOOST_TEST(disk.reads == 2);
+	BOOST_REQUIRE_EQUAL(disk.waits.size(), 1u);
+	BOOST_CHECK(disk.waits[0] == std::chrono::milliseconds(70));
+	BOOST_CHECK(left == std::chrono::milliseconds(30));
+}
+
+BOOST_AUTO_TEST_CASE(AnOldStamp_DoesNotWait)
+{
+	fake_stamps disk;
+	disk.changed = fake_stamps::k_now - 100 * fake_stamps::k_ms;
+	std::chrono::nanoseconds left = edt::k_stamp_settle_margin;
+	BOOST_CHECK(edt::read_agent_stamp_settled("/home/a.png", disk.ports(), left).problem.empty());
+	BOOST_TEST(disk.reads == 1);
+	BOOST_TEST(disk.waits.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AChangeTimeInTheFuture_WaitsNoLongerThanTheMargin)
+{
+	fake_stamps disk;
+	disk.changed = fake_stamps::k_now + 3'600'000 * fake_stamps::k_ms;
+	std::chrono::nanoseconds left = edt::k_stamp_settle_margin;
+	const edt::source_volume_ports ports = disk.ports();
+	BOOST_CHECK(edt::read_agent_stamp_settled("/home/a.png", ports, left).problem.empty());
+	BOOST_CHECK(edt::read_agent_stamp_settled("/home/a.png", ports, left).problem.empty());
+	BOOST_REQUIRE_EQUAL(disk.waits.size(), 1u);
+	BOOST_CHECK(disk.waits[0] == edt::k_stamp_settle_margin);
+}
+
+BOOST_AUTO_TEST_CASE(SeveralYoungFiles_MakeOneWaitForTheYoungest)
+{
+	fake_stamps disk;
+	const std::int64_t now = fake_stamps::k_now;
+	const std::vector<std::int64_t> changed{ now - 90 * fake_stamps::k_ms, now - 500 * fake_stamps::k_ms,
+		now - 10 * fake_stamps::k_ms };
+	std::chrono::nanoseconds left = edt::k_stamp_settle_margin;
+	const std::vector<std::size_t> young = edt::wait_for_young_stamps(changed, left, disk.ports());
+	const std::vector<std::size_t> expected{ 0, 2 };
+	BOOST_CHECK_EQUAL_COLLECTIONS(young.begin(), young.end(), expected.begin(), expected.end());
+	BOOST_REQUIRE_EQUAL(disk.waits.size(), 1u);
+	BOOST_CHECK(disk.waits[0] == std::chrono::milliseconds(90));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
