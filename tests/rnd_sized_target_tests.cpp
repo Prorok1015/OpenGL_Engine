@@ -1,0 +1,243 @@
+#include <boost/test/unit_test.hpp>
+#include "rnd_pipeline_call_fixture.hpp"
+#include "edt_camera_redirect.h"
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_view_problems.h>
+
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Cameras that draw into a render target a texture desc describes, several of them into one: an atlas (EPIC-85 section 3.1, #1624).
+
+namespace
+{
+	namespace drv = rnd::driver;
+	using namespace test_util;
+
+	const res::tag k_atlas = res::tag::make("targets/atlas.desc");
+	constexpr glm::ivec4 k_left{ 0, 0, 256, 256 };
+	constexpr glm::ivec4 k_right{ 256, 0, 256, 256 };
+	constexpr std::string_view k_clear_pass = "clear new render target";
+
+	struct sized_target_fixture : pipeline_call_fixture
+	{
+		void store_target(glm::ivec2 size, std::string_view format = "RGBA8", std::string_view usage = R"(["color_target","sampled"])")
+		{
+			auto& resources = storage.require<res::resource_system>();
+			BOOST_REQUIRE(resources.store(k_atlas, to_bytes(std::format(R"({{"__type":"texture_2d_desc","name":"atlas","header":{{"usage":{},)"
+				R"("data":{{"extent":{{"width":{},"height":{}}},"format":"{}"}}}}}})", usage, size.x, size.y, format))));
+			resources.signal_changed(k_atlas);
+		}
+
+		scn::world_context& add_view(std::string_view name, int layer, const glm::ivec4& viewport, const res::tag& target,
+			scn::camera_clear clear = scn::camera_clear::all)
+		{
+			auto& world = add_world(name);
+			add_camera(world, layer, viewport, target, clear);
+			const res::tag box = res::tag::make("shapes/box.geom.desc");
+			add_mesh(world, "opaque", box, 24, 36, make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"));
+			add_mesh(world, "transparent", box, 24, 36,
+				make_material("transparent", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc"));
+			return world;
+		}
+
+		static std::vector<std::string> rows(const scn::world_context& world)
+		{
+			const auto* problems = world.state().ctx().find<scn::view_problems>();
+			return problems ? problems->rows : std::vector<std::string>{};
+		}
+
+		static std::size_t views_of(const recorded_frame& frame)
+		{
+			return static_cast<std::size_t>(std::ranges::count(frame.passes, std::string{ "prepass" }, &recorded_pass::name));
+		}
+	};
+
+	glm::vec2 first_texel(const recorded_draw& quad)
+	{
+		glm::vec2 texel{ -1.f };
+		constexpr std::size_t offset = sizeof(glm::vec3) * 2;
+		BOOST_REQUIRE(quad.geometry.small_vertices.size() >= offset + sizeof(texel));
+		std::memcpy(&texel, quad.geometry.small_vertices.data() + offset, sizeof(texel));
+		return texel;
+	}
+}
+
+BOOST_FIXTURE_TEST_SUITE(RndSizedTargetTests, sized_target_fixture)
+
+BOOST_AUTO_TEST_CASE(TwoWorldsInOneTarget_EachDrawsAndClearsItsRectangleOnly)
+{
+	store_target({ 512, 256 });
+	auto& left = add_view("left", 0, k_left, k_atlas);
+	auto& right = add_view("right", 0, k_right, k_atlas);
+
+	const recorded_frame frame = capture_frame(6);	// with no validation error
+	BOOST_TEST(rows(left).empty());
+	BOOST_TEST(rows(right).empty());
+	BOOST_REQUIRE_EQUAL(views_of(frame), 2u);
+
+	glm::ivec4 viewport{ 0 };
+	std::vector<res::tag> depths;
+	std::size_t resolves = 0;
+	for (const recorded_pass& pass : frame.passes) {
+		if (pass.name == "prepass") {
+			viewport = depths.empty() ? k_left : k_right;
+			BOOST_REQUIRE(pass.depth.has_value());
+			depths.push_back(pass.depth->target);
+			BOOST_CHECK((pass.depth->load == drv::load_op::clear));
+		}
+		BOOST_TEST_CONTEXT("pass " << pass.name << " of the view at " << viewport.x) {
+			BOOST_CHECK(!pass.backbuffer);
+			for (const recorded_color_attachment& color : pass.colors) {
+				BOOST_CHECK((color.size == glm::ivec2{ 512, 256 }));
+			}
+			if (pass.depth) {
+				BOOST_CHECK((pass.depth->size == glm::ivec2{ 512, 256 }));
+			}
+			const bool clears = std::ranges::any_of(pass.colors, [](const auto& color) { return color.load == drv::load_op::clear; })
+				|| (pass.depth && pass.depth->load == drv::load_op::clear);
+			if (clears) {
+				BOOST_CHECK((pass.render_area == viewport));
+			}
+			for (const recorded_draw& draw : pass.draws) {
+				BOOST_CHECK((draw.viewport == viewport));
+			}
+			if (pass.name == "compose") {
+				++resolves;
+				BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+				BOOST_CHECK((first_texel(pass.draws[0]) == glm::vec2(viewport.x, viewport.y)));
+			}
+		}
+	}
+	BOOST_TEST(resolves == 2u);
+	BOOST_REQUIRE_EQUAL(depths.size(), 2u);
+	BOOST_CHECK(depths[0] == depths[1]);
+}
+
+BOOST_AUTO_TEST_CASE(ATargetIsClearedOnceWhenItIsMade_AndKeptAfter)
+{
+	store_target({ 512, 256 });
+	add_view("left", 0, k_left, k_atlas);
+	std::size_t cleared = 0;
+	for (int i = 0; i < 10; ++i) {
+		const recorded_frame frame = capture_frame(0);
+		cleared += static_cast<std::size_t>(std::ranges::count(frame.passes, std::string{ k_clear_pass }, &recorded_pass::name));
+	}
+	BOOST_TEST(cleared == 1u);
+
+	const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	const std::uint64_t generation = textures.generation();
+	capture_frame(3);
+	BOOST_TEST(textures.generation() == generation);
+}
+
+BOOST_AUTO_TEST_CASE(ANewSizeInTheFile_MakesTheTargetAgain)
+{
+	store_target({ 512, 256 });
+	add_view("left", 0, k_left, k_atlas);
+	BOOST_REQUIRE_EQUAL(views_of(capture_frame(6)), 1u);
+	const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	const rnd::texture_id id = textures.id_of(k_atlas);
+	BOOST_TEST(textures.info(id).data.extent.width == 512u);
+
+	store_target({ 1024, 512 });
+	BOOST_TEST(views_of(capture_frame(6)) == 1u);
+	BOOST_TEST(textures.info(id).data.extent.width == 1024u);
+	BOOST_TEST(textures.info(id).data.extent.height == 512u);
+}
+
+BOOST_AUTO_TEST_CASE(ADescThatIsNoTarget_LeavesTheCameraOutUntilTheFileIsRight)
+{
+	struct bad_desc { std::string_view what; glm::ivec2 size; std::string_view format; std::string_view usage; };
+	const bad_desc cases[]{
+		{ "a depth format", { 512, 256 }, "D32", R"(["color_target","sampled"])" },
+		{ "not sampled", { 512, 256 }, "RGBA8", R"(["color_target"])" },
+		{ "no size", { 0, 256 }, "RGBA8", R"(["color_target","sampled"])" },
+	};
+	auto& world = add_view("left", 0, k_left, k_atlas);
+	for (const bad_desc& bad : cases) {
+		BOOST_TEST_CONTEXT(bad.what) {
+			store_target(bad.size, bad.format, bad.usage);
+			BOOST_TEST(views_of(capture_frame(6)) == 0u);
+			BOOST_TEST(rows(world).size() == 1u);
+			const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+			BOOST_TEST(textures.has_failed(textures.id_of(k_atlas)));
+		}
+	}
+
+	store_target({ 512, 256 });
+	BOOST_TEST(views_of(capture_frame(6)) == 1u);
+	BOOST_TEST(rows(world).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMissingDescAndAViewportOutsideTheTarget_AreProblems)
+{
+	auto& world = add_view("right", 0, k_right, k_atlas);
+	BOOST_TEST(views_of(capture_frame(6)) == 0u);
+	BOOST_TEST(rows(world).size() == 1u);
+
+	store_target({ 300, 256 });
+	BOOST_TEST(views_of(capture_frame(6)) == 0u);
+	BOOST_REQUIRE_EQUAL(rows(world).size(), 1u);
+	BOOST_TEST(rows(world)[0].find("300x256") != std::string::npos);
+}
+
+// Without a desc the target is as large as its view: views of one rectangle are layers, the first of others is drawn.
+BOOST_AUTO_TEST_CASE(ATargetWithoutADesc_IsSharedByViewsOfOneViewport)
+{
+	const res::tag shared(res::tag::memory, "__shared_rt");
+	auto& below = add_view("below", 0, k_left, shared);
+	auto& layer = add_view("layer", 1, k_left, shared, scn::camera_clear::depth);
+	auto& beside = add_view("beside", 2, k_right, shared);
+
+	BOOST_TEST(views_of(capture_frame()) == 2u);
+	BOOST_TEST(rows(below).empty());
+	BOOST_TEST(rows(layer).empty());
+	BOOST_TEST(rows(beside).size() == 1u);
+}
+
+// The editor turns the window's cameras into texture cameras: a split screen keeps both halves, each in a target of its own.
+BOOST_AUTO_TEST_CASE(ASplitScreenRedirectedByTheEditor_DrawsBothHalves)
+{
+	auto& left = add_view("left", 0, k_left, {});
+	auto& right = add_view("right", 0, k_right, {});
+	edt::camera_redirector redirector;
+	redirector.begin_frame();
+	BOOST_TEST(redirector.redirect(left.state(), "level") == 1u);
+	BOOST_TEST(redirector.redirect(right.state(), "level") == 1u);
+
+	BOOST_TEST(views_of(capture_frame()) == 2u);
+	BOOST_TEST(rows(left).empty());
+	BOOST_TEST(rows(right).empty());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// One engine per case, so without the suite's fixture.
+BOOST_AUTO_TEST_SUITE(RndSharedTargetTests)
+
+BOOST_AUTO_TEST_CASE(OverlappingViewports_AreAProblemOnOneLayerWithFullClearsOnly)
+{
+	struct above_case { std::string_view what; int layer; scn::camera_clear clear; std::size_t rows; };
+	const above_case cases[]{
+		{ "the same layer, both clear", 0, scn::camera_clear::all, 1u },
+		{ "a higher layer", 1, scn::camera_clear::all, 0u },
+		{ "the colour is kept", 0, scn::camera_clear::depth, 0u },
+	};
+	for (const above_case& c : cases) {
+		BOOST_TEST_CONTEXT(c.what) {
+			sized_target_fixture fx;
+			fx.store_target({ 512, 256 });
+			fx.add_view("below", 0, k_left, k_atlas);
+			auto& above = fx.add_view("above", c.layer, { 128, 0, 256, 256 }, k_atlas, c.clear);
+			BOOST_TEST(sized_target_fixture::views_of(fx.capture_frame(6)) == 2u);
+			BOOST_TEST(sized_target_fixture::rows(above).size() == c.rows);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()

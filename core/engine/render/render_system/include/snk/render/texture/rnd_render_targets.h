@@ -22,8 +22,16 @@ namespace rnd::render_targets
 		driver::texture_header::WRAPPING wrap = driver::texture_header::WRAPPING::CLAMP_TO_EDGE;
 	};
 
+	// Whether a camera's target takes its size and format from a texture desc: any tag but a memory:// one, which is made as
+	// large as the view that draws into it (EPIC-85 section 3.1, #1624).
+	inline bool sized_by_desc(const res::tag& target)
+	{
+		return !target.protocol().empty() && target.protocol() != res::tag::memory;
+	}
+
 	// The render target stored under `tag`: kept while it has the requested size, otherwise dropped
-	// from the cache and created again. Null when it cannot be made.
+	// from the cache and created again. Null when it cannot be made. A target with a texture desc is given as it is: its size,
+	// format and usage are the desc's.
 	SNK_API driver::texture_handle ensure(texture_manager& textures, const res::tag& tag, glm::ivec2 size,
 		driver::texture_header::TYPE format, driver::texture_usage usage, const sampling& params = {});
 

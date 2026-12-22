@@ -438,6 +438,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 	m_materials->begin_frame();
 	m_geometry->begin_frame();
 	m_pipeline->targets.begin_frame();
+	m_textures->clear_new_targets();
 
 	auto& gpu = rnd::get_gpu_profiler();
 	gpu.begin_frame(ds::profiler_current_frame());

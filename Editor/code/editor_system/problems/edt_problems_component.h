@@ -85,7 +85,7 @@ namespace edt
 		// The embedded worlds the level set could not make are rows of the source "world" (#1630; the frame hook, only when
 		// the set's embedded_world_generation moved).
 		void follow_embedded_worlds();
-		// The rows of every level world's scn::ui_layout_problems are rows of the source "world" (#1635; the frame hook, only
+		// The rows of every level world's scn::ui_layout_problems and scn::view_problems are rows of the source "world" (#1635, #1624; the frame hook, only
 		// when one of their generations, or the set's worlds, changed).
 		void follow_ui_layout();
 		// The font files of the project that did not load, and the fallback chains that are cut, are rows of the source "fonts.files" (#1652;

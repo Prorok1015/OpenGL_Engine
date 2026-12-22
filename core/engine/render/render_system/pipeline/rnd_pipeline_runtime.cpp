@@ -58,9 +58,10 @@ namespace rnd
 	public:
 		frame_view_context(const pipeline_runtime& runtime, const compiled_pipeline_pass& pass, const render_packet_t& packet,
 			render_context& context, const driver::driver_interface& drv, target_pool& pool, std::span<pipeline_runtime::view_target> targets,
-			bool target_is_texture)
+			bool target_is_texture, glm::ivec2 target_size)
 			: m_runtime(runtime), m_pass(pass), m_packet(packet), m_context(context), m_driver(drv), m_pool(pool), m_targets(targets)
 			, m_target_is_texture(target_is_texture)
+			, m_target_size(target_size)
 			, m_area(packet.camera.viewport)
 		{
 		}
@@ -161,8 +162,6 @@ namespace rnd
 		// Where the view's picture goes: the camera's colour target, null for the window.
 		const res::tag& output() const { return m_target_is_texture ? m_packet.camera.color_targets[0] : res::tag::null; }
 
-		glm::ivec2 view_size() const { return { m_packet.camera.viewport.z, m_packet.camera.viewport.w }; }
-
 		// The texture of a pipeline target in this view. One that is loaded must have been written by an earlier pass of the
 		// view: what another view left there is not this one's.
 		driver::texture_handle target_texture(const pipeline_runtime::target& target, pass_load_op op)
@@ -173,10 +172,10 @@ namespace rnd
 			}
 			if (const res::tag* own = camera_target(target.camera, m_packet.camera)) {
 				return op == pass_load_op::load ? m_context.find_texture(*own)
-					: m_context.ensure_render_target(*own, view_size(), target.format, target.usage, target.sampling);
+					: m_context.ensure_render_target(*own, m_target_size, target.format, target.usage, target.sampling);
 			}
 			if (state.pooled == target_pool::none) {
-				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = view_size(), .sampling = target.sampling });
+				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = m_target_size, .sampling = target.sampling });
 			}
 			return state.pooled == target_pool::none ? driver::texture_handle{} : m_pool.texture(state.pooled);
 		}
@@ -227,7 +226,7 @@ namespace rnd
 				if (op == pass_load_op::load) {
 					return m_context.find_texture(tag);
 				}
-				return m_context.ensure_render_target(tag, view_size(), driver::texture_header::TYPE::RGBA8,
+				return m_context.ensure_render_target(tag, m_target_size, driver::texture_header::TYPE::RGBA8,
 					driver::texture_usage::color_target | driver::texture_usage::sampled);
 			}
 			const auto* target = m_runtime.find_target(name);
@@ -248,6 +247,8 @@ namespace rnd
 		target_pool& m_pool;
 		std::span<pipeline_runtime::view_target> m_targets;
 		bool m_target_is_texture;
+		// Of the targets made for the view: all attachments of a pass are of one size, that of the view's output.
+		glm::ivec2 m_target_size;
 		// The view's rectangle in the targets of the pass; the camera's viewport until attachments() knows them.
 		glm::ivec4 m_area;
 	};
@@ -337,11 +338,20 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 	const taken_targets taken{ m_view_targets, pool };
 
 	const bool target_is_texture = !targets_backbuffer(packet.camera.color_targets);
+	glm::ivec2 target_size{ packet.camera.viewport.z, packet.camera.viewport.w };
+	if (target_is_texture && render_targets::sized_by_desc(packet.camera.color_targets[0])) {
+		const driver::texture_handle output = context.find_texture(packet.camera.color_targets[0]);
+		if (!output) {
+			return;
+		}
+		const auto& extent = drv.info(output).data.extent;
+		target_size = { static_cast<int>(extent.width), static_cast<int>(extent.height) };
+	}
 	for (pass_entry& entry : m_passes) {
 		if (!entry.instance || (entry.target_is_texture && *entry.target_is_texture != target_is_texture)) {
 			continue;
 		}
-		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture);
+		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
 		entry.instance->execute(view, drv);
 	}
 }

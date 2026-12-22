@@ -305,6 +305,104 @@ namespace
 	}
 }
 
+namespace
+{
+	constexpr std::uint32_t k_max_target_side = 16384;
+
+	bool describes_render_target(const rnd::texture_desc& description)
+	{
+		if (!rnd::driver::has_usage(description.get_header().usage, rnd::driver::texture_usage::color_target)) {
+			return false;
+		}
+		const auto* image = dynamic_cast<const rnd::texture_2d_desc*>(&description);
+		return image && !image->get_inline_pixels() && !image->get_picture_handle().get_tag().is_valid();
+	}
+
+	bool is_color_format(rnd::driver::texture_header::TYPE format)
+	{
+		using type = rnd::driver::texture_header::TYPE;
+		switch (format) {
+		case type::R8: case type::RGB8: case type::RGBA8: case type::RGBA12: case type::RGBA16: case type::RGBA16F: case type::RGBA32F:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	std::string problem_of_target(const rnd::driver::texture_header& header)
+	{
+		const auto& extent = header.data.extent;
+		if (header.type != rnd::driver::TEXTURE_TYPE::TEXTURE_2D) {
+			return "its type is not texture_2d";
+		}
+		if (extent.width < 1 || extent.height < 1 || extent.width > k_max_target_side || extent.height > k_max_target_side) {
+			return std::format("its size {}x{} is not within 1 to {}", extent.width, extent.height, k_max_target_side);
+		}
+		if (!is_color_format(header.data.format)) {
+			return "its format is not a colour format";
+		}
+		if (!rnd::driver::has_usage(header.usage, rnd::driver::texture_usage::sampled)) {
+			return "its usage has no \"sampled\", so nothing could show it";
+		}
+		return {};
+	}
+}
+
+void rnd::texture_manager::make_render_target(texture_id id, const texture_desc& description)
+{
+	slot& target = m_slots[id.index - 1];
+	target.target_problem = target.max_side != 0 ? std::string{ "a render target has no downscaled variant" } : problem_of_target(description.get_header());
+	if (!target.target_problem.empty()) {
+		egLOG_ERROR("render/texture", "'{}' is no render target: {}; asked again when its file changes", target.tag.view(), target.target_problem);
+		mark_failed(target);
+		return;
+	}
+	driver::texture_header header = description.get_header();
+	// The mips of a target are step 5c (#1626): until something fills them, sampling them would read garbage.
+	header.data.mip_levels = 1;
+	header.data.initial_data = nullptr;
+	fill(target, driver::make_texture(*drv, header));
+	target.origin = texture_origin::target;
+	m_new_targets.push_back(id);
+}
+
+std::string_view rnd::texture_manager::render_target_problem(texture_id id) const
+{
+	const slot* found = find_slot(id);
+	if (!found) {
+		return {};
+	}
+	if (found->failed) {
+		return found->target_problem.empty() ? std::string_view{ "its texture desc did not load" } : std::string_view{ found->target_problem };
+	}
+	if (found->owner && found->origin != texture_origin::target) {
+		return "its desc describes a picture: a target has \"color_target\" in its usage and no picture";
+	}
+	return {};
+}
+
+bool rnd::texture_manager::is_described_target(texture_id id) const
+{
+	const slot* found = find_slot(id);
+	return found && found->owner && found->origin == texture_origin::target;
+}
+
+void rnd::texture_manager::clear_new_targets()
+{
+	for (const texture_id id : m_new_targets) {
+		const slot& target = m_slots[id.index - 1];
+		if (!is_described_target(id)) {
+			continue;
+		}
+		driver::render_pass_desc pass;
+		pass.debug_name = "clear new render target";
+		pass.colors.push_back({ .texture = target.owner.handle(), .load = driver::load_op::clear, .clear_color = glm::vec4{ 0.f } });
+		drv->begin_render_pass(pass);
+		drv->end_render_pass();
+	}
+	m_new_targets.clear();
+}
+
 rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::require: main thread only");
@@ -362,6 +460,11 @@ rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
 	}
 
 	track_files(id, handle.get().get());
+	if (describes_render_target(*handle)) {
+		make_render_target(id, *handle);
+		m_descriptions.erase(tag);
+		return id;
+	}
 	if (target.max_side != 0) {
 		finish_variant(id, handle);
 		return id;
@@ -533,6 +636,7 @@ void rnd::texture_manager::remove(const res::tag& tag)
 	slot& target = m_slots[it->second.index - 1];
 	// A tag removed and asked for again may come from a desc this time: generate() sets it back.
 	target.origin = texture_origin::desc;
+	target.target_problem.clear();
 	if (target.job) {
 		// A worker is shrinking the old picture: its result is dropped and the next require starts it again.
 		target.job.reset();
@@ -757,6 +861,7 @@ void rnd::texture_manager::clear_cache()
 		} else if (target.failed && !m_refused.contains(target.tag)) {
 			// A file that appeared or was fixed since: asked for again.
 			target.failed = false;
+			target.target_problem.clear();
 			++target.generation;
 			removed = true;
 		}
