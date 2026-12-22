@@ -286,6 +286,23 @@ BOOST_AUTO_TEST_CASE(Parse_InputActionsIsAnOptionalResTagInsideTheProject)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(Parse_DefaultPipelineIsAnOptionalResTag)
+{
+	const auto none = prj::parse_manifest(minimal_with("start_scene", R"("res://levels/a.desc")"));
+	BOOST_REQUIRE(none.data.has_value());
+	BOOST_TEST(none.default_pipeline.empty());
+
+	const auto ok = prj::parse_manifest(minimal_with("default_pipeline", R"("res://pipelines/main.pipeline.desc")"));
+	BOOST_REQUIRE(ok.data.has_value());
+	BOOST_TEST(ok.default_pipeline == "res://pipelines/main.pipeline.desc");
+	BOOST_TEST(ok.warnings.empty());
+
+	for (const std::string_view tag : { R"(1)", R"("pipelines/main.pipeline.desc")", R"("engine://pipelines/default.pipeline.desc")" }) {
+		BOOST_TEST_INFO("default_pipeline: " << tag);
+		check_error(prj::parse_manifest(minimal_with("default_pipeline", tag)), "$.default_pipeline");
+	}
+}
+
 BOOST_AUTO_TEST_CASE(Parse_ControlCharactersAreRejectedInEveryStringField)
 {
 	for (const std::string_view bad : { R"("a\u0000b")", R"("a\nb")", R"("a\u007fb")" }) {

@@ -85,6 +85,7 @@
 #include <snk/scene/scn_mesh_nodes.hpp>
 #include <snk/scene/scn_object_desc.h>
 #include <snk/scene/scn_screen_anchor_desc.h>
+#include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/scn_skin_weights_desc.h>
@@ -222,7 +223,7 @@ namespace gs
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.
 			rnd::material_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
-			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc,
+			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,

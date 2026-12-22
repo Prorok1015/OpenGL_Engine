@@ -301,12 +301,12 @@ namespace
 	}
 
 	prj::manifest parse_object(const json::object& root, std::vector<std::string>& warnings,
-		prj::prefab_spawn_limits& prefab_limits)
+		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline)
 	{
 		warn_unknown_fields(root,
 			// migrated_with and applied_steps belong to project migration (tools/project_migration), not to struct manifest.
 			{ "format_version", "name", "engine_version", "start_scene", "input_actions", "content_roots", "modules", "platforms",
-				"prefab_limits", "migrated_with", "applied_steps" },
+				"prefab_limits", "default_pipeline", "migrated_with", "applied_steps" },
 			"$", warnings);
 
 		const auto required = [&root](std::string_view key) -> const json::value& {
@@ -352,6 +352,14 @@ namespace
 				fail("$.input_actions", "expected a res:// tag inside the project");
 			}
 			result.input_actions = std::string{ text };
+		}
+
+		if (const auto* pipeline = root.if_contains("default_pipeline")) {
+			const std::string_view text = require_string(*pipeline, "$.default_pipeline");
+			if (!is_res_tag(text)) {
+				fail("$.default_pipeline", "expected a res:// tag");
+			}
+			default_pipeline = std::string{ text };
 		}
 
 		if (const auto* limits = root.if_contains("prefab_limits")) {
@@ -457,7 +465,7 @@ prj::manifest_result prj::parse_manifest(std::string_view text)
 	}
 
 	try {
-		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits);
+		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits, result.default_pipeline);
 	} catch (const manifest_failure& failure) {
 		result.error = manifest_error{ failure.json_path, failure.reason };
 	}
