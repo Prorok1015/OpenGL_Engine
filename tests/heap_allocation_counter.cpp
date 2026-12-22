@@ -33,7 +33,8 @@
 #include <crtdbg.h>
 #pragma comment(lib, "dbghelp.lib")
 #elif SNK_TEST_SANITIZER_HOOKS
-#include <sanitizer/allocator_interface.h>
+// GCC has it in its runtimes but does not ship sanitizer/allocator_interface.h.
+extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void*, std::size_t), void (*free_hook)(const volatile void*));
 #elif defined(__GLIBC__)
 #include <execinfo.h>
 #define SNK_TEST_HEAP_BACKTRACE 1
