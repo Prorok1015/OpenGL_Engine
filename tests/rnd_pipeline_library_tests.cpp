@@ -255,6 +255,17 @@ BOOST_AUTO_TEST_CASE(TheRendererSaysWhyACamerasPipelineDidNotBuild_AndWarnsOfAMo
 		return problem.scope.view() == misspelt.view() && problem.code == rnd::k_mode_without_program_code
 			&& problem.json_pointer == "/passes/0/shader/shader_pass";
 	}));
+
+	const std::string_view broken = "{ not json";
+	const std::byte* junk = reinterpret_cast<const std::byte*>(broken.data());
+	BOOST_REQUIRE(memory_files->store(misspelt, std::vector<std::byte>(junk, junk + broken.size())));
+	storage.require<res::resource_system>().signal_changed(misspelt);
+	(void)passes_of_a_frame();
+	const std::vector<rnd::pipeline_problem> after = renderer.pipeline_problems();
+	BOOST_TEST(std::ranges::any_of(after, [&](const rnd::pipeline_problem& problem) { return problem.scope.view() == misspelt.view(); }));
+	BOOST_TEST(std::ranges::none_of(after, [&](const rnd::pipeline_problem& problem) {
+		return problem.scope.view() == misspelt.view() && problem.code == rnd::k_mode_without_program_code;
+	}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

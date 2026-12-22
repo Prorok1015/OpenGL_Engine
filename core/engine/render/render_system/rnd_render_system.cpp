@@ -663,7 +663,8 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 			out.push_back(problem);
 			out.back().scope = tag;
 		}
-		if (built) {
+		// With problems of its own the runtime is of an earlier version of the file, and its pointers may name other passes.
+		if (built && problems.empty()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 		}
 	});
