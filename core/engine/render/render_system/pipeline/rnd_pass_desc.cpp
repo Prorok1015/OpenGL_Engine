@@ -103,8 +103,14 @@ std::optional<std::pair<std::string, std::string>> rnd::check_pass_fields(const 
 			: std::format("the value of '{}' does not fit: expected {}", failure.pointer, expected) };
 	}
 	// The schema takes any value of a custom element, and reading one bad value would drop the whole map.
-	if (const json::value* params = fields.if_contains("params"); params && params->is_object()) {
+	if (const json::value* params = fields.if_contains("params"); params && !params->is_null()) {
+		if (!params->is_object()) {
+			return std::pair{ std::string{ "/params" }, std::string{ "'params' is an object of values by name" } };
+		}
 		for (const auto& member : params->get_object()) {
+			if (member.key().empty()) {
+				return std::pair{ std::string{ "/params" }, std::string{ "a param has a name" } };
+			}
 			pass_param_value read;
 			if (!member.value().is_null() && !desc::json_codec<pass_param_value>::from_json(read, member.value())) {
 				const std::string_view name{ member.key() };

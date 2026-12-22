@@ -350,6 +350,43 @@ namespace desc
 		}
 	};
 
+	// By name, as the material's "uniforms": a custom keyed field, since a document cannot hold a map of custom values.
+	// A read merges into the values the desc has (its parent's): a name sets or replaces its value, a null takes it away.
+	template<>
+	struct json_codec<std::map<std::string, rnd::pass_param_value, std::less<>>>
+	{
+		using params = std::map<std::string, rnd::pass_param_value, std::less<>>;
+
+		static json::value to_json(const params& values)
+		{
+			json::object out;
+			for (const auto& [name, value] : values) out[name] = json_codec<rnd::pass_param_value>::to_json(value);
+			return out;
+		}
+
+		static bool from_json(params& values, const json::value& in)
+		{
+			if (in.is_null()) {
+				values.clear();
+				return true;
+			}
+			const json::object* object = in.if_object();
+			if (!object) return false;
+			params read = values;
+			for (const auto& member : *object) {
+				const std::string name{ member.key() };
+				if (name.empty()) return false;
+				if (member.value().is_null()) {
+					read.erase(name);
+				} else if (!json_codec<rnd::pass_param_value>::from_json(read[name], member.value())) {
+					return false;
+				}
+			}
+			values = std::move(read);
+			return true;
+		}
+	};
+
 	template<>
 	struct enum_names<rnd::pass_filter_queue>
 	{
@@ -474,7 +511,7 @@ namespace desc
 		f("state").ref("pass_state_desc").tooltip("Fixed-function pipeline state"),
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
 		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
-		f("params").write_if_not_default().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
+		f("params").kind(field_kind::custom).keyed().write_if_not_default().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
 }
 
 namespace rnd

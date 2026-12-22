@@ -311,6 +311,8 @@ BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
 	BOOST_TEST(!pass.params.at("radius").array);
 	BOOST_TEST(pass.params.at("direction").array);
 	BOOST_TEST(pass.params.at("direction").count == 2);
+	BOOST_REQUIRE(descs.find_schema("pass_desc"));
+	BOOST_TEST(descs.find_schema("pass_desc")->is_document);
 }
 
 BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
