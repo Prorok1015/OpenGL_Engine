@@ -89,6 +89,13 @@ namespace
 		std::optional<scn::ui_clip_rect> clip;
 	};
 
+	struct laid_tree
+	{
+		std::pmr::vector<laid_element> elements{ ds::frame_allocator() };
+		// Every node under a ui_clip, with a rect or without.
+		std::pmr::vector<std::pair<entt::entity, scn::ui_clip_rect>> clips{ ds::frame_allocator() };
+	};
+
 	struct pending_element
 	{
 		entt::entity entity;
@@ -106,10 +113,11 @@ namespace
 	}
 
 	// An element whose rect is not finite gets none, and neither does its subtree.
-	std::pmr::vector<laid_element> lay_out(entt::registry& reg, entt::entity root, glm::vec2 root_size)
+	laid_tree lay_out(entt::registry& reg, entt::entity root, glm::vec2 root_size)
 	{
-		std::pmr::vector<laid_element> out(ds::frame_allocator());
-		out.reserve(reg.view<scn::ui_anchor>().size());
+		laid_tree out;
+		out.elements.reserve(reg.view<scn::ui_anchor>().size());
+		if (!reg.view<scn::ui_clip>().empty()) out.clips.reserve(reg.view<scn::parent_component>().size());
 		std::pmr::vector<pending_element> stack(ds::frame_allocator());
 		stack.reserve(64);
 		const auto push_children = [&](entt::entity parent, const scn::ui_rect& rect, std::optional<scn::ui_clip_rect> clip, std::size_t depth) {
@@ -131,8 +139,9 @@ namespace
 				rect.min = next.parent.min + size * anchor->min + anchor->offset_min;
 				rect.max = next.parent.min + size * anchor->max + anchor->offset_max;
 				if (!finite(rect.min) || !finite(rect.max)) continue;
-				out.push_back({ next.entity, rect, next.clip });
+				out.elements.push_back({ next.entity, rect, next.clip });
 			}
+			if (next.clip) out.clips.emplace_back(next.entity, *next.clip);
 			push_children(next.entity, rect, next.clip, next.depth + 1);
 		}
 		return out;
@@ -213,7 +222,7 @@ namespace
 			rows.push_back(std::format("ui_root '{}' size is not positive: nothing is laid out", node_name(reg, order.roots.front())));
 		}
 		if (!transformed.empty()) {
-			std::string row = std::format("position, rotation and scale of UI element '{}' have no effect: the layout places it by its ui_anchor",
+			std::string row = std::format("position, rotation and scale of UI element '{}' do not move its image: the layout places it by its ui_anchor",
 				node_name(reg, transformed.front()));
 			if (transformed.size() > 1) row += std::format(" (and {} more)", transformed.size() - 1);
 			rows.push_back(std::move(row));
@@ -240,13 +249,14 @@ namespace
 			if (!takes) continue;
 			capture->keyboard = capture->keyboard || takes->keyboard;
 			if (!sized) continue;
-			const scn::ui_clip_rect shown = element.clip ? cut_clip(element.clip, element.rect)
-				: scn::ui_clip_rect{ element.rect.min, element.rect.max };
-			if (element.clip && shown.empty()) continue;
-			const glm::vec2 min = shown.min * to_px;
-			const glm::vec2 max = shown.max * to_px;
-			const glm::ivec4 region{ static_cast<int>(std::floor(min.x)), static_cast<int>(std::floor(min.y)),
-				static_cast<int>(std::ceil(max.x)) - 1, static_cast<int>(std::ceil(max.y)) - 1 };
+			if (element.clip && cut_clip(element.clip, element.rect).empty()) continue;
+			glm::ivec4 region{ glm::ivec2{ glm::floor(element.rect.min * to_px) }, glm::ivec2{ glm::ceil(element.rect.max * to_px) } - 1 };
+			if (element.clip) {
+				// The scissor's own pixels, those whose centres are inside: one it cuts away does not take the pointer.
+				const glm::ivec2 first{ glm::ceil(element.clip->min * to_px - 0.5f) };
+				const glm::ivec2 last = glm::ivec2{ glm::ceil(element.clip->max * to_px - 0.5f) } - 1;
+				region = { glm::max(glm::ivec2{ region }, first), glm::min(glm::ivec2{ region.z, region.w }, last) };
+			}
 			if (region.z < region.x || region.w < region.y) continue;
 			capture->regions.push_back(region);
 		}
@@ -278,35 +288,33 @@ namespace
 		const bool laid_out = root_valid && has_camera;
 		const glm::ivec2 viewport_size = laid_out ? reg.get<scn::camera_component>(order.camera).m_viewport.size : glm::ivec2{ -1 };
 
-		std::pmr::vector<laid_element> laid(ds::frame_allocator());
-		if (laid_out) laid = lay_out(reg, order.roots.front(), root_size);
+		laid_tree tree;
+		if (laid_out) tree = lay_out(reg, order.roots.front(), root_size);
+		const std::pmr::vector<laid_element>& laid = tree.elements;
 
 		std::pmr::vector<std::pair<entt::entity, scn::ui_rect>> rects(ds::frame_allocator());
-		std::pmr::vector<std::pair<entt::entity, scn::ui_clip_rect>> clips(ds::frame_allocator());
 		std::pmr::vector<entt::entity> transformed(ds::frame_allocator());
 		rects.reserve(laid.size());
-		clips.reserve(laid.size());
 		transformed.reserve(laid.size());
 		for (const laid_element& element : laid) {
 			rects.emplace_back(element.entity, element.rect);
-			if (element.clip) clips.emplace_back(element.entity, *element.clip);
-			const auto* own = reg.try_get<scn::local_transform>(element.entity);
+			const auto* own = reg.all_of<scn::ui_image>(element.entity) ? reg.try_get<scn::local_transform>(element.entity) : nullptr;
 			if (own && has_own_transform(own->local)) transformed.push_back(element.entity);
 		}
 		update_problems(reg, *memory, order, has_root && !has_camera, has_root && !root_valid, transformed);
 
 		bool changed = root_valid != memory->root_valid || (root_valid && root_size != memory->root_size)
-			|| viewport_size != memory->viewport_size || rects.size() != memory->rects || clips.size() != memory->clips;
+			|| viewport_size != memory->viewport_size || rects.size() != memory->rects || tree.clips.size() != memory->clips;
 		changed = write_derived<scn::ui_rect>(reg, rects,
 			[&](entt::entity e, const scn::ui_rect& rect) { reg.emplace_or_replace<scn::ui_rect>(e, rect); }) || changed;
-		changed = write_derived<scn::ui_clip_rect>(reg, clips,
+		changed = write_derived<scn::ui_clip_rect>(reg, tree.clips,
 			[&](entt::entity e, const scn::ui_clip_rect& clip) { reg.emplace_or_replace<scn::ui_clip_rect>(e, clip); }) || changed;
 
 		memory->root_valid = root_valid;
 		memory->root_size = root_valid ? root_size : glm::vec2{ 0.f };
 		memory->viewport_size = viewport_size;
 		memory->rects = rects.size();
-		memory->clips = clips.size();
+		memory->clips = tree.clips.size();
 		if (changed) {
 			auto* state = reg.ctx().find<scn::ui_layout_state>();
 			if (!state) state = &reg.ctx().emplace<scn::ui_layout_state>();
@@ -349,7 +357,6 @@ void scn::assemble_ui_image(entt::registry& reg, entt::entity e, const ui_image_
 {
 	reg.emplace_or_replace<ui_image>(e, ui_image{ .texture = desc.texture, .uv_rect = desc.uv_rect, .color = desc.color,
 		.border = desc.border, .uv_border = desc.uv_border, .premultiplied = desc.premultiplied, .size = desc.size });
-	reg.emplace_or_replace<renderable>(e);
 }
 
 glm::mat4 scn::ui_element_matrix(const ui_rect& rect)
