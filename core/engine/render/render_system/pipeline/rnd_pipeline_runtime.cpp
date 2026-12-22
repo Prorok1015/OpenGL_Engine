@@ -122,6 +122,9 @@ namespace rnd
 					driver::attachment_desc attachment{ .texture = texture, .load = load };
 					if (depth.clear_value) attachment.clear_depth = *depth.clear_value;
 					out.depth_stencil = attachment;
+				} else if (op != pass_load_op::load) {
+					// Not made: the pass writes nothing, and no later one may take the target for written.
+					return false;
 				}
 			}
 			if (sized && !out.backbuffer) {
@@ -175,7 +178,8 @@ namespace rnd
 					: m_context.ensure_render_target(*own, m_target_size, target.format, target.usage, target.sampling);
 			}
 			if (state.pooled == target_pool::none) {
-				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = m_target_size, .sampling = target.sampling });
+				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = m_target_size,
+					.sampling = target.sampling, .output = &output(), .rect = m_packet.camera.viewport });
 			}
 			return state.pooled == target_pool::none ? driver::texture_handle{} : m_pool.texture(state.pooled);
 		}

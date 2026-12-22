@@ -644,6 +644,57 @@ BOOST_AUTO_TEST_CASE(ACameraThatClearsNothing_KeepsOnlyTheDepthOfItsOwnPicture)
 	}
 }
 
+// The same between two layers of the window: the view in between takes another depth target.
+BOOST_AUTO_TEST_CASE(ATextureViewBetweenTwoLayersOfTheWindow_LeavesTheLowerLayersDepth)
+{
+	pipeline_call_fixture fx;
+	auto& below = fx.add_world("below");
+	auto& between = fx.add_world("between");
+	auto& above = fx.add_world("above");
+	fx.add_camera(below, 0, k_vp);
+	fx.add_camera(between, 1, k_vp, res::tag(res::tag::memory, "__between_rt"));
+	fx.add_camera(above, 2, k_vp, {}, scn::camera_clear::none);
+	for (scn::world_context* world : { &below, &between, &above }) populate_full_scene(fx, *world);
+
+	const recorded_frame frame = fx.capture_frame();
+	std::vector<const recorded_pass*> prepasses;
+	for (const recorded_pass& pass : frame.passes) {
+		if (pass.name == "prepass") prepasses.push_back(&pass);
+	}
+	BOOST_REQUIRE_EQUAL(prepasses.size(), 3u);
+	for (const recorded_pass* prepass : prepasses) BOOST_REQUIRE(prepass->depth.has_value());
+	BOOST_CHECK(prepasses[0]->depth->target == prepasses[2]->depth->target);
+	BOOST_CHECK(prepasses[0]->depth->target != prepasses[1]->depth->target);
+	BOOST_CHECK((prepasses[1]->depth->load == drv::load_op::clear));
+	BOOST_CHECK((prepasses[2]->depth->load == drv::load_op::load));
+}
+
+// A depth target that cannot be made leaves its writer out, and no later pass loads it as if it were written.
+BOOST_AUTO_TEST_CASE(ADepthTargetThatCannotBeMade_IsNotTakenForWritten)
+{
+	pipeline_call_fixture fx;
+	drv::texture_header other;
+	other.data.extent.width = 1;
+	other.data.extent.height = 1;
+	auto& textures = fx.storage.require<rnd::render_system>().get_texture_manager();
+	// The names the pool would use, whichever of its places the depth gets.
+	for (int place = 0; place < 8; ++place) {
+		textures.generate(res::tag(res::tag::memory, std::format("__pool_{}_depth", place)), other);
+	}
+	auto& world = fx.add_world("no_depth");
+	fx.add_camera(world, 0, k_vp, res::tag(res::tag::memory, "__no_depth_rt"));
+	populate_full_scene(fx, world);
+
+	const recorded_frame frame = fx.capture_frame();	// with no validation error
+	BOOST_TEST(!frame.passes.empty());
+	for (const recorded_pass& pass : frame.passes) {
+		BOOST_TEST_CONTEXT("pass " << pass.name) {
+			BOOST_TEST(pass.name != "prepass");
+			BOOST_TEST(!pass.depth.has_value());
+		}
+	}
+}
+
 // The targets a camera names itself take the place of the pool's.
 BOOST_AUTO_TEST_CASE(ACamerasOwnDepthAndOitTargets_AreUsedInsteadOfThePools)
 {

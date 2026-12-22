@@ -450,6 +450,12 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// skybox and the transparent draws of a lower layer are done before a higher layer (an overlay) starts.
 	const auto all_packets = pass_context.packets();
 	rnd::sort_packets_by_priority(all_packets);
+	for (const rnd::render_packet_t& packet : all_packets) {
+		if (!rnd::clears_depth(packet.camera.clear)) {
+			m_pipeline->targets.keep_depth_of(rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0],
+				packet.camera.viewport);
+		}
+	}
 	m_pipeline->upload.execute(pass_context, *drv);
 	for (auto& pass : render_passes) {
 		if (pass->once_per_frame()) {
