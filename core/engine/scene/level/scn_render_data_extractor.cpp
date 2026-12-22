@@ -2,6 +2,8 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
 #include "../scn_text_request.h"
+#include "scn_ui_draw.h"
+#include <array>
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -13,11 +15,15 @@
 #include <snk/render/rnd_light_data.hpp>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/mem_allocator.h>
@@ -29,6 +35,59 @@ namespace {
         case scn::camera_clear::depth: return rnd::clear_mode::depth;
         case scn::camera_clear::none: return rnd::clear_mode::none;
         default: return rnd::clear_mode::all;
+        }
+    }
+
+    constexpr std::uint32_t k_nine_slice_indices = 54;
+
+    const res::tag& nine_slice_mesh()
+    {
+        static const res::tag mesh{ "res://shapes/nine_slice.geom.desc" };
+        return mesh;
+    }
+
+    // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
+    using ui_material_ids = std::array<rnd::material_instance_id, 2>;
+
+    // Every ui_image of the world as a transparent draw of the shared nine-slice mesh: an element of a layout over its
+    // ui_rect, cut to its ui_clip_rect; any other over its size where its node stands. Before the packet's sort.
+    void add_ui_images(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, const ui_material_ids& materials,
+        const rnd::material_instance_cache& instances, rnd::texture_manager& textures)
+    {
+        const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
+        for (const auto [entity, image] : reg.view<const scn::ui_image, const scn::renderable>().each()) {
+            const rnd::material_instance_id material = materials[image.premultiplied ? 1 : 0];
+            if (!material.is_valid()) continue;
+            const auto* rect = reg.try_get<scn::ui_rect>(entity);
+            const auto* node = reg.try_get<scn::world_transform>(entity);
+            if (!rect && !node) continue;
+            const glm::vec2 size = rect ? rect->max - rect->min : image.size;
+            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
+            if (!own) continue;
+            if (const auto* clip = rect ? reg.try_get<scn::ui_clip_rect>(entity) : nullptr) {
+                const scn::ui_clip_rect shown{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) };
+                if (shown.empty()) continue;
+                if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, packet.camera.viewport)) {
+                    own->clipped = 1;
+                    own->clip_rect = *pixels;
+                }
+            }
+            if (image.texture.is_valid()) {
+                own->texture = textures.require(image.texture);
+                textures.use(own->texture);
+            }
+
+            rnd::draw_call_t draw;
+            draw.geometry = mesh;
+            draw.indices_count = k_nine_slice_indices;
+            draw.material = material;
+            draw.variant = instances.get(material).base;
+            draw.transform = glm::scale(rect ? scn::ui_element_matrix(*rect) : node->world, glm::vec3{ size, 1.f });
+            const float view_depth = -(packet.camera.view_matrix * draw.transform[3]).z;
+            draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
+            draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
+            packet.per_draw.push_back(*own);
+            packet.transparent_draws.push_back(draw);
         }
     }
 
@@ -123,6 +182,17 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     // current transforms and cameras, so a marker never lags behind its target.
     scn::resolve_screen_anchors(m_contexts, context.backbuffer_size);
 
+    const auto ui_materials_of_frame = [&] {
+        ui_material_ids ids;
+        if (!m_resources || !context.textures) return ids;
+        constexpr const char* tags[] = { "res://materials/ui_image.material.desc", "res://materials/ui_image_premultiplied.material.desc" };
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            if (!m_ui_materials[i].is_valid()) m_ui_materials[i] = m_resources->require<rnd::material_desc>(res::tag{ tags[i] });
+            if (const auto desc = m_ui_materials[i].get()) ids[i] = context.materials->acquire(desc, false, false);
+        }
+        return ids;
+    };
+
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         auto& reg = w.state();
@@ -130,6 +200,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             PROFILE_SCOPE("Extract.Text");
             extract_world_text(reg, w.get_id(), *m_text, *text_frame);
         }
+
+        const std::size_t images = reg.view<scn::ui_image>().size();
+        const ui_material_ids ui_materials = images != 0 ? ui_materials_of_frame() : ui_material_ids{};
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
@@ -175,7 +248,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();
             packet.opaque_draws.reserve(mesh_count);
-            packet.transparent_draws.reserve(mesh_count);
+            packet.transparent_draws.reserve(mesh_count + images);
+            packet.per_draw.reserve(images);
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
             std::size_t skeleton_estimate = 0;
@@ -188,13 +262,13 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             // Draws name their geometry and skin by index into the packet's tables; each distinct one is added
             // once. Their material is an id of the material instance cache.
-            packet.geometries.reserve(mesh_count);
+            packet.geometries.reserve(mesh_count + 1);
             packet.skins.reserve(skinned_mesh_estimate);
             const auto own_params = reg.view<scn::material_params_override>();
             packet.params.reserve(own_params.size());
             std::pmr::unordered_map<res::tag, uint32_t> geometry_ids(ds::frame_allocator());
             std::pmr::unordered_map<res::tag, uint32_t> skin_ids(ds::frame_allocator());
-            geometry_ids.reserve(mesh_count);
+            geometry_ids.reserve(mesh_count + 1);
             const auto intern = [](auto& ids, auto& table, const auto& value) {
                 const auto [it, added] = ids.try_emplace(value, static_cast<uint32_t>(table.size()));
                 if (added) {
@@ -298,6 +372,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         packet.transparent_draws.push_back(std::move(dc));
                     }
                 }
+            }
+
+            if (images != 0) {
+                PROFILE_SCOPE("Extract.UiImages");
+                add_ui_images(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, nine_slice_mesh()) }, ui_materials,
+                    *context.materials, *context.textures);
             }
 
             {

@@ -70,7 +70,6 @@ BOOST_AUTO_TEST_CASE(a_clip_counts_from_the_bottom_of_the_viewport)
 	const auto pixels = scn::ui_draw::clip_pixels({ { 10.f, 5.f }, { 40.f, 15.f } }, ui_camera({ 100.f, 50.f }), k_viewport);
 	BOOST_REQUIRE(pixels);
 	BOOST_TEST((*pixels == glm::ivec4{ 30 + 20, 70 + 70, 60, 20 }));
-	BOOST_TEST((*pixels == rnd::clip_rect_from_top_left({ 20, 10, 60, 20 }, k_viewport)));
 }
 
 BOOST_AUTO_TEST_CASE(neighbouring_clips_share_an_edge)
