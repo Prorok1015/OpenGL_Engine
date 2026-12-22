@@ -24,8 +24,10 @@ std::vector<edt::problem> edt::shader_problem_publisher::to_problems(const std::
 		}
 		problem row;
 		// None stops a program from building: the declared MaterialParams block's rows and a material's values (#1461),
-		// and a material with no transparent path, which is still drawn, only not blended (#1440).
-		const bool warning = item.code == "shader/params" || item.code == "material/params" || item.code == rnd::k_no_transparent_path_code;
+		// a material with no transparent path, which is still drawn, only not blended (#1440), and one a pass of a shader mode
+		// leaves out, which the other passes still draw (#1620).
+		const bool warning = item.code == "shader/params" || item.code == "material/params" || item.code == rnd::k_no_transparent_path_code
+			|| item.code == rnd::k_no_pass_mode_code;
 		row.severity = warning ? problem_severity::warning : problem_severity::error;
 		row.file = item.file.string();
 		row.line = item.line;

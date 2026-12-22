@@ -1,6 +1,7 @@
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include "shader/rnd_engine_material_compiler.h"
 #include <snk/resource/res_system.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
@@ -23,6 +24,39 @@ namespace
 		state.failed = !state.desc && shader.has_error();
 		return state;
 	}
+
+	std::string_view macro_name(std::string_view define)
+	{
+		return define.substr(0, define.find_first_of(" \t"));
+	}
+
+	// `source` with the defines of a pass mode; one of a macro the variant defines already takes its place.
+	rnd::variant_id with_mode_defines(rnd::shader_config_cache& variants, rnd::variant_id source, const std::vector<std::string>& defines)
+	{
+		if (!source.is_valid()) {
+			return source;
+		}
+		// A copy: intern may move the variants.
+		rnd::shader_config::constant_data cdata = variants.resolve(source);
+		for (const std::string& define : defines) {
+			std::erase_if(cdata.defines, [&](const std::string& had) { return macro_name(had) == macro_name(define); });
+			cdata.defines.push_back(define);
+		}
+		return variants.intern(cdata);
+	}
+
+	std::string no_mode_message(std::string_view mode, bool engine_compiled)
+	{
+		return engine_compiled
+			? std::format("the shader declares no pass mode '{}' and the engine has no program for it: the passes of this mode leave the material out", mode)
+			: std::format("the engine has no program for the pass mode '{}', and the modes a shader declares do not reach a material a module's "
+				"compiler made: the passes of this mode leave the material out", mode);
+	}
+
+	rnd::variant_id with_mode_program(rnd::shader_config_cache& variants, rnd::variant_id source, const rnd::shader_config::shader_program_data& program)
+	{
+		return source.is_valid() ? variants.with_program(source, program) : source;
+	}
 }
 
 rnd::material_instance_cache::material_instance_cache(shader_config_cache& variants, texture_manager& textures, res::resource_system* resources)
@@ -42,6 +76,7 @@ void rnd::material_instance_cache::begin_frame(material_compiler_interface* comp
 		invalidate_compiled();
 	}
 	m_compiler = compiler;
+	m_engine_compiler = compiler && is_engine_material_compiler(*compiler);
 	++m_frame;
 	std::vector<std::pair<res::tag, std::string>> dropped;
 	for (auto it = m_by_key.begin(); it != m_by_key.end();) {
@@ -96,7 +131,10 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	}
 	s.built_frame = m_frame;
 	s.compiler_epoch = m_compiler_epoch;
+	s.compiled_shader = shader.desc;
+	s.engine_compiled = m_engine_compiler;
 	++m_compilations;
+	resolve_pass_modes(static_cast<std::uint32_t>(&s - m_slots.data()));
 	// Without its shader the block is not known yet: the values are checked once it has loaded.
 	if (shader.desc) {
 		set_param_problems(desc->get_tag(), s.material_tag, material_param_problems(*desc, m_variants.resolve(s.material->base).material));
@@ -130,6 +168,90 @@ void rnd::material_instance_cache::check_transparent_path(const slot& s, const m
 		desc.queue == pass_queue::MIX ? "mix" : "transparent");
 	egLOG_WARN("render/material", "'{}': {}", s.material_tag, message);
 	m_problems.push_back(shader_problem{ s.shader.get_tag(), 0, 0, std::string(k_no_transparent_path_code), message, s.material_tag });
+	++m_problems_generation;
+}
+
+void rnd::material_instance_cache::set_pass_modes(std::vector<shader_pass_mode> modes)
+{
+	if (modes == m_pass_modes) {
+		return;
+	}
+	m_pass_modes = std::move(modes);
+	m_pass_mode_variants.clear();
+	m_pass_mode_variants.resize(m_slots.size() * m_pass_modes.size());
+	for (const auto& entry : m_by_key) {
+		resolve_pass_modes(entry.second);
+	}
+}
+
+std::optional<std::uint32_t> rnd::material_instance_cache::pass_mode_index(std::string_view name) const noexcept
+{
+	const auto found = std::ranges::find(m_pass_modes, name, &shader_pass_mode::name);
+	if (found == m_pass_modes.end()) {
+		return std::nullopt;
+	}
+	return static_cast<std::uint32_t>(found - m_pass_modes.begin());
+}
+
+rnd::variant_id rnd::material_instance_cache::pass_mode_variant(material_instance_id id, std::uint32_t mode, bool opaque) const
+{
+	ASSERT_MSG(contains(id), "material instance {} is not in the cache", id.index);
+	ASSERT_MSG(mode < m_pass_modes.size(), "pass mode {} is not one of the pipeline's {}", mode, m_pass_modes.size());
+	const pass_mode_variants& variants = m_pass_mode_variants[id.index * m_pass_modes.size() + mode];
+	return opaque ? variants.opaque : variants.base;
+}
+
+void rnd::material_instance_cache::resolve_pass_modes(std::uint32_t index)
+{
+	const slot& s = m_slots[index];
+	const std::size_t row = index * m_pass_modes.size();
+	if (m_pass_mode_variants.size() < row + m_pass_modes.size()) {
+		m_pass_mode_variants.resize(row + m_pass_modes.size());
+	}
+	std::vector<std::string> still_missing;
+	for (std::size_t mode = 0; mode < m_pass_modes.size(); ++mode) {
+		const shader_pass_mode& wanted = m_pass_modes[mode];
+		pass_mode_variants& out = m_pass_mode_variants[row + mode];
+		out = pass_mode_variants{};
+		const shader_pass_entry* declared = s.compiled_shader && s.engine_compiled ? s.compiled_shader->pass(wanted.name) : nullptr;
+		if (declared) {
+			out.opaque = with_mode_defines(m_variants, s.material->opaque, declared->defines);
+			out.base = with_mode_defines(m_variants, s.material->base, declared->defines);
+		} else if (wanted.fallback) {
+			out.opaque = with_mode_program(m_variants, s.material->opaque, *wanted.fallback);
+			out.base = with_mode_program(m_variants, s.material->base, *wanted.fallback);
+		} else {
+			still_missing.push_back(no_mode_message(wanted.name, s.engine_compiled));
+		}
+	}
+	const auto solved = [&](const shader_problem& p) {
+		return p.code == k_no_pass_mode_code && p.file == s.shader.get_tag() && p.program == s.material_tag
+			&& std::ranges::find(still_missing, p.message) == still_missing.end();
+	};
+	if (std::erase_if(m_problems, solved) != 0) {
+		++m_problems_generation;
+	}
+}
+
+void rnd::material_instance_cache::report_left_out(material_instance_id id, std::uint32_t mode)
+{
+	ASSERT_MSG(contains(id) && mode < m_pass_modes.size(), "no pass mode {} of material instance {}", mode, id.index);
+	pass_mode_variants& variants = m_pass_mode_variants[id.index * m_pass_modes.size() + mode];
+	const slot& s = m_slots[id.index];
+	// What a shader declares is not known until it has loaded: until then the material is only not drawn yet.
+	if (variants.reported || !s.compiled_shader) {
+		return;
+	}
+	variants.reported = true;
+	std::string message = no_mode_message(m_pass_modes[mode].name, s.engine_compiled);
+	const bool known = std::ranges::any_of(m_problems, [&](const shader_problem& p) {
+		return p.code == k_no_pass_mode_code && p.file == s.shader.get_tag() && p.program == s.material_tag && p.message == message;
+	});
+	if (known) {
+		return;
+	}
+	egLOG_WARN("render/material", "'{}': {}", s.material_tag, message);
+	m_problems.push_back(shader_problem{ s.shader.get_tag(), 0, 0, std::string(k_no_pass_mode_code), std::move(message), s.material_tag });
 	++m_problems_generation;
 }
 

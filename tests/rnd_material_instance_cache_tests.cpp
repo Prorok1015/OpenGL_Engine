@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -981,6 +982,153 @@ BOOST_AUTO_TEST_CASE(ASiblingsGoodCompileKeepsTheProblemOfAFailedReload)
 	BOOST_TEST(cache.get(plain).serial != serial);
 	BOOST_TEST(cache.compilations() == compiled + 2);
 	BOOST_TEST(cache.problems().size() == 1u);
+}
+
+// #1620 PR 3: the pass modes of the pipeline, resolved with the instance.
+namespace {
+
+const rnd::shader_config::shader_program_data& depth_program()
+{
+	static const auto program = rnd::shader_config::shader_program_data::build()
+		.set_vertex_shader(res::tag::make("shaders/z_prepass.vert"))
+		.set_fragment_shader(res::tag::make("shaders/z_prepass.frag"));
+	return program;
+}
+
+std::string shader_with_modes(std::string_view passes)
+{
+	return std::string(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag","defines":["LEVEL 1"],"passes":)")
+		+ std::string(passes) + "}";
+}
+
+std::size_t mode_problems(const rnd::material_instance_cache& cache)
+{
+	const auto problems = cache.problems();
+	return static_cast<std::size_t>(std::ranges::count(problems, rnd::k_no_pass_mode_code, &rnd::shader_problem::code));
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(ADeclaredPassMode_AddsItsDefinesToTheQueuesVariant)
+{
+	const res::tag tag{ res::tag::memory, "t/declared_mode.shader.desc" };
+	write_file(tag, shader_with_modes(R"({"depth_only":{"defines":["DEPTH_MODE","LEVEL 2"]}})"));
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	cache.set_pass_modes({ { "depth_only", depth_program() } });
+	next_frame(cache);
+	const auto id = cache.acquire(make_desc_with_shader(tag), false, false);
+
+	const auto mode = cache.pass_mode_index("depth_only");
+	BOOST_REQUIRE(mode.has_value());
+	BOOST_TEST(!cache.pass_mode_index("shadow").has_value());
+	const auto& opaque = variants.resolve(cache.pass_mode_variant(id, *mode, true));
+	BOOST_CHECK(opaque.program == variants.resolve(cache.get(id).opaque).program);
+	BOOST_TEST(has_define(opaque, "DEPTH_MODE"));
+	BOOST_TEST(has_define(opaque, "OPAQUE"));
+	// A mode's define takes the place of the shader's of the same macro.
+	BOOST_TEST(has_define(opaque, "LEVEL 2"));
+	BOOST_TEST(!has_define(opaque, "LEVEL 1"));
+	const auto& base = variants.resolve(cache.pass_mode_variant(id, *mode, false));
+	BOOST_TEST(has_define(base, "DEPTH_MODE"));
+	BOOST_TEST(!has_define(base, "OPAQUE"));
+	BOOST_TEST(!has_define(variants.resolve(cache.get(id).opaque), "DEPTH_MODE"));
+}
+
+BOOST_AUTO_TEST_CASE(AShaderWithoutTheMode_TakesTheEnginesProgramOverTheQueuesVariant)
+{
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	cache.set_pass_modes({ { "depth_only", depth_program() } });
+	next_frame(cache);
+	const auto id = cache.acquire(make_desc(), false, false);
+	BOOST_CHECK(cache.pass_mode_variant(id, 0, true) == variants.with_program(cache.get(id).opaque, depth_program()));
+	BOOST_CHECK(cache.pass_mode_variant(id, 0, false) == variants.with_program(cache.get(id).base, depth_program()));
+	BOOST_TEST(mode_problems(cache) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(NoModeAndNoProgram_IsInvalidAndReportedOncePerPair_UntilTheShaderDeclaresIt)
+{
+	const res::tag tag{ res::tag::memory, "t/undeclared_mode.shader.desc" };
+	write_file(tag, shader_with_modes("{}"));
+	const auto desc = make_desc_with_shader(tag);
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	cache.set_pass_modes({ { "shadow", std::nullopt } });
+	next_frame(cache);
+	const auto id = cache.acquire(desc, false, false);
+	const auto skinned = cache.acquire(desc, true, false);
+	BOOST_TEST(!cache.pass_mode_variant(id, 0, true).is_valid());
+	BOOST_TEST(!cache.pass_mode_variant(id, 0, false).is_valid());
+	BOOST_TEST(mode_problems(cache) == 0u);
+
+	cache.report_left_out(id, 0);
+	const std::uint64_t generation = cache.problems_generation();
+	cache.report_left_out(id, 0);
+	cache.report_left_out(skinned, 0);
+	BOOST_TEST(mode_problems(cache) == 1u);
+	BOOST_TEST(cache.problems_generation() == generation);
+
+	write_file(tag, shader_with_modes(R"({"shadow":{"defines":["SHADOW_MODE"]}})"));
+	signal(tag);
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	test_util::pump(tasks);
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_REQUIRE(cache.pass_mode_variant(id, 0, true).is_valid());
+	BOOST_TEST(has_define(variants.resolve(cache.pass_mode_variant(id, 0, true)), "SHADOW_MODE"));
+	BOOST_TEST(mode_problems(cache) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(SetPassModes_ResolvesTheLiveInstancesWithoutCompilingThem)
+{
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	next_frame(cache);
+	const auto first = cache.acquire(make_desc(1.f), false, false);
+	const auto second = cache.acquire(make_desc(2.f), true, false);
+	const std::uint64_t compilations = cache.compilations();
+
+	cache.set_pass_modes({ { "shadow", std::nullopt }, { "depth_only", depth_program() } });
+	BOOST_TEST(cache.compilations() == compilations);
+	for (const auto id : { first, second }) {
+		BOOST_TEST(!cache.pass_mode_variant(id, 0, true).is_valid());
+		BOOST_CHECK(cache.pass_mode_variant(id, 1, true) == variants.with_program(cache.get(id).opaque, depth_program()));
+	}
+	cache.report_left_out(first, 0);
+	BOOST_TEST(mode_problems(cache) == 1u);
+	cache.set_pass_modes({});
+	BOOST_TEST(mode_problems(cache) == 0u);
+	BOOST_TEST(!cache.pass_mode_index("depth_only").has_value());
+}
+
+// A module's compiler may give another program than the shader desc's, so the desc's modes do not reach its materials.
+BOOST_AUTO_TEST_CASE(AMaterialAModulesCompilerMade_TakesOnlyTheEnginesProgram)
+{
+	struct wrapper final : rnd::material_compiler_interface
+	{
+		rnd::material_compiler_interface* inner = nullptr;
+		rnd::shader_config compile(const rnd::material_desc& mat, const rnd::material_compile_context& ctx) override { return inner->compile(mat, ctx); }
+	};
+	const res::tag tag{ res::tag::memory, "t/module_mode.shader.desc" };
+	write_file(tag, shader_with_modes(R"({"depth_only":{"defines":["DEPTH_MODE"]},"shadow":{"defines":["SHADOW_MODE"]}})"));
+	const auto desc = make_desc_with_shader(tag);
+	wrapper module_compiler;
+	module_compiler.inner = compiler();
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	cache.set_pass_modes({ { "depth_only", depth_program() }, { "shadow", std::nullopt } });
+
+	cache.begin_frame(&module_compiler);
+	const auto id = cache.acquire(desc, false, false);
+	BOOST_CHECK(cache.pass_mode_variant(id, 0, true) == variants.with_program(cache.get(id).opaque, depth_program()));
+	BOOST_TEST(!cache.pass_mode_variant(id, 1, true).is_valid());
+
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	BOOST_TEST(has_define(variants.resolve(cache.pass_mode_variant(id, 0, true)), "DEPTH_MODE"));
+	BOOST_TEST(has_define(variants.resolve(cache.pass_mode_variant(id, 1, true)), "SHADOW_MODE"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

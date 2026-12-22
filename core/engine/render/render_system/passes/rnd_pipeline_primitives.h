@@ -16,8 +16,10 @@ namespace res { class resource_system; }
 // `debug_lines`. Each reads its pass as the pipeline merged it and keeps no state of a view.
 namespace rnd
 {
-	// The program a `draw` pass's `shader_pass` mode uses for a material whose shader declares no such mode: put over the
-	// material's queue variant, as the z-prepass did with its own shaders.
+	class material_instance_cache;
+
+	// The engine's program of a `shader_pass` mode, for a material whose shader declares no such mode: put over the material's
+	// queue variant, as the z-prepass did with its own shaders. A mode may have none.
 	using shader_pass_fallbacks = std::map<std::string, shader_config::shader_program_data, std::less<>>;
 
 	// A problem for each stage of `program` whose file `resources` does not have, named after `what`: a shader that is
@@ -25,9 +27,9 @@ namespace rnd
 	void check_shader_files(const res::resource_system& resources, const shader_config::shader_program_data& program,
 		std::string_view what, std::vector<std::string>& problems);
 
-	// `fallbacks` must outlive the type.
+	// `instances` holds the variants of the pipeline's modes (set_pass_modes); it and `fallbacks` must outlive the type and its passes.
 	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
-		const shader_pass_fallbacks& fallbacks);
+		const shader_pass_fallbacks& fallbacks, material_instance_cache& instances);
 	// `resources` maps an engine:// shader to res:// where the engine root is not mounted.
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_debug_lines_pass_type(desc::desc_system& descs, res::resource_system& resources);
