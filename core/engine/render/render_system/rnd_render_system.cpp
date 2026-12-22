@@ -15,6 +15,7 @@
 #include "geom/rnd_geom_manager.h"
 #include "passes/rnd_frame_upload_pass.h"
 #include "passes/rnd_pipeline_primitives.h"
+#include "pipeline/rnd_pipeline_library.h"
 #include "pipeline/rnd_pipeline_runtime.h"
 #include "shader/rnd_shader_manager.h"
 #include "texture/rnd_texture_2d_desc.h"
@@ -186,7 +187,9 @@ namespace {
 struct rnd::render_system::pipeline_parts
 {
 	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances, texture_manager& textures)
-		: targets(textures)
+		: instances(instances)
+		, targets(textures)
+		, library(resources, descs, registry, stream, [this](const compiled_pipeline& pipeline) { add_modes(pipeline); })
 	{
 		// The z-prepass's program, for a material whose shader declares no "depth_only" of its own (#1620).
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
@@ -197,16 +200,28 @@ struct rnd::render_system::pipeline_parts
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
 	}
 
-	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order: the place is the mode's index.
-	std::vector<shader_pass_mode> modes_of(const compiled_pipeline& pipeline) const
+	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.
+	static std::vector<std::string> mode_names(const compiled_pipeline& pipeline)
 	{
-		std::vector<shader_pass_mode> modes;
+		std::vector<std::string> names;
 		for (const compiled_pipeline_pass& pass : pipeline.passes) {
 			const auto& shader = pass.pass.shader;
 			if (!pass.enabled || !shader || shader->source != pass_shader_source::shader_pass) {
 				continue;
 			}
 			const std::string name = shader->shader_pass.value_or(std::string{});
+			if (std::ranges::find(names, name) == names.end()) {
+				names.push_back(name);
+			}
+		}
+		return names;
+	}
+
+	// A mode keeps its index while the renderer lives, since the draw passes of every built pipeline hold theirs: the list
+	// only grows, by the distinct names met. Before the passes of `pipeline` are made.
+	void add_modes(const compiled_pipeline& pipeline)
+	{
+		for (const std::string& name : mode_names(pipeline)) {
 			if (std::ranges::find(modes, name, &shader_pass_mode::name) != modes.end()) {
 				continue;
 			}
@@ -216,14 +231,52 @@ struct rnd::render_system::pipeline_parts
 				mode.fallback = fallback->second;
 			} else {
 				// Fine when the shaders declare it; a misspelt mode would otherwise only show as an empty pass.
-				egLOG_WARN("render", "pipeline {}: the engine has no program for the shader_pass mode '{}' of pass '{}': it draws only the "
-					"materials whose shader declares the mode", pipeline.source.view(), name, pass.name);
+				egLOG_WARN("render", "pipeline {}: the engine has no program for the shader_pass mode '{}': it draws only the materials "
+					"whose shader declares the mode", pipeline.source.view(), name);
 			}
 		}
-		return modes;
+		instances.set_pass_modes(modes);
 	}
 
-	// Declared before the registrations and the runtime, which refer to them.
+	void refresh_live_modes()
+	{
+		std::vector<bool> live(modes.size(), false);
+		const auto mark = [&](const pipeline_runtime& built) {
+			for (const std::string& name : mode_names(built.pipeline())) {
+				const auto found = std::ranges::find(modes, name, &shader_pass_mode::name);
+				if (found != modes.end()) {
+					live[static_cast<std::size_t>(found - modes.begin())] = true;
+				}
+			}
+		};
+		if (runtime) {
+			mark(*runtime);
+		}
+		library.for_each_runtime([&](const res::tag&, pipeline_runtime& built) { mark(built); });
+		instances.set_live_pass_modes(std::move(live));
+		seen_generation = library.generation();
+	}
+
+	// What draws a view whose camera names `own`: its pipeline, else the project's, else the one of set_pipeline; null
+	// when none of them built.
+	pipeline_runtime* runtime_of(const res::tag& own)
+	{
+		if (own.is_valid()) {
+			if (pipeline_runtime* built = library.find(own)) {
+				return built;
+			}
+		}
+		if (project.is_valid()) {
+			if (pipeline_runtime* built = library.find(project)) {
+				return built;
+			}
+		}
+		return runtime.get();
+	}
+
+	// Declared before the registrations and the runtimes, which refer to them.
+	material_instance_cache& instances;
+	std::vector<shader_pass_mode> modes;
 	shader_pass_fallbacks fallbacks;
 	frame_stream_buffer stream;
 	pipeline_pass_registry registry;
@@ -233,6 +286,9 @@ struct rnd::render_system::pipeline_parts
 	target_pool targets;
 	// Null while no pipeline is set (a test's bare render system) and after one that failed: then no pipeline pass runs.
 	std::unique_ptr<pipeline_runtime> runtime;
+	res::tag project;
+	pipeline_library library;
+	std::uint64_t seen_generation = 0;
 };
 
 rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface> driver, desc::desc_system& d, res::resource_system& res_sys)
@@ -417,6 +473,11 @@ rnd::render_system::~render_system() = default;
 
 void rnd::render_system::begin_frame(frame_context& context)
 {
+	// Between frames: the pipelines that changed or finished loading are built here.
+	m_pipeline->library.update();
+	if (m_pipeline->seen_generation != m_pipeline->library.generation()) {
+		m_pipeline->refresh_live_modes();
+	}
 	context.textures = m_textures.get();
 	context.variants = &m_shaders->variants();
 	context.material_compiler = m_material_compiler.get();
@@ -459,6 +520,13 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// skybox and the transparent draws of a lower layer are done before a higher layer (an overlay) starts.
 	const auto all_packets = pass_context.packets();
 	rnd::sort_packets_by_priority(all_packets);
+	// A pipeline met for the first time is built here, before the frame's first pass.
+	for (const rnd::render_packet_t& packet : all_packets) {
+		(void)m_pipeline->runtime_of(packet.camera.pipeline);
+	}
+	if (m_pipeline->seen_generation != m_pipeline->library.generation()) {
+		m_pipeline->refresh_live_modes();
+	}
 	m_pipeline->stream.upload(*drv, context.data.has_value<frame_stream>() ? &context.data.require<frame_stream>() : nullptr);
 	m_pipeline->upload.execute(pass_context, *drv);
 	for (auto& pass : render_passes) {
@@ -468,8 +536,10 @@ void rnd::render_system::render_frame(frame_context& context) const
 	}
 	rnd::for_each_priority_group(all_packets, [&](std::span<rnd::render_packet_t> group) {
 		pass_context.use_group(group);
-		if (m_pipeline->runtime) {
-			m_pipeline->runtime->execute_group(group, pass_context, *drv, m_pipeline->targets);
+		for (std::size_t view = 0; view < group.size(); ++view) {
+			if (pipeline_runtime* built = m_pipeline->runtime_of(group[view].camera.pipeline)) {
+				built->execute_group(group.subspan(view, 1), pass_context, *drv, m_pipeline->targets);
+			}
 		}
 		for (auto& pass : render_passes) {
 			if (!pass->once_per_frame()) {
@@ -545,22 +615,27 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 	}
 	// A pipeline that did not compile is not made runnable: its unresolved links would only add noise ("no pass type ''").
 	if (problems.empty()) {
-		// Before the passes are made: a draw pass takes the index of its mode.
-		m_instances->set_pass_modes(m_pipeline->modes_of(pipeline));
+		m_pipeline->add_modes(pipeline);
 		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry, m_pipeline->stream);
 		problems = runtime->problems();
 		if (problems.empty()) {
 			m_pipeline->runtime = std::move(runtime);
+			m_pipeline->refresh_live_modes();
 			return problems;
 		}
 	}
-	// No pass of a mode runs: no material is missing one.
-	m_instances->set_pass_modes({});
+	// No pass of a mode of this pipeline runs: no material is missing one.
+	m_pipeline->refresh_live_modes();
 	for (const std::string& problem : problems) {
 		egLOG_ERROR("render", "pipeline {}: {}", pipeline.source.view(), problem);
 	}
 	egLOG_ERROR("render", "pipeline {} is not used: no pipeline pass runs", pipeline.source.view());
 	return problems;
+}
+
+void rnd::render_system::set_default_pipeline(const res::tag& pipeline)
+{
+	m_pipeline->project = pipeline;
 }
 
 rnd::driver::driver_interface* rnd::render_system::get_driver() const

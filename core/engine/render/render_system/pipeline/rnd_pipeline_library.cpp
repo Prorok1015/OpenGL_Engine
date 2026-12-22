@@ -5,10 +5,11 @@
 #include <utility>
 
 rnd::pipeline_library::pipeline_library(res::resource_system& resources, desc::desc_system& descs,
-	const pipeline_pass_registry& registry, std::function<void(const compiled_pipeline&)> prepare)
+	const pipeline_pass_registry& registry, const frame_stream_buffer& stream, std::function<void(const compiled_pipeline&)> prepare)
 	: m_resources(resources)
 	, m_descs(descs)
 	, m_registry(registry)
+	, m_stream(stream)
 	, m_prepare(std::move(prepare))
 {
 }
@@ -82,7 +83,7 @@ void rnd::pipeline_library::build(entry& pipeline)
 		if (m_prepare) {
 			m_prepare(compiled);
 		}
-		auto runtime = std::make_unique<pipeline_runtime>(std::move(compiled), m_registry);
+		auto runtime = std::make_unique<pipeline_runtime>(std::move(compiled), m_registry, m_stream);
 		if (runtime->ok()) {
 			pipeline.runtime = std::move(runtime);
 			return;

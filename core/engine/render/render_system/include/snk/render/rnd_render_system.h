@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace desc { class desc_system; }
-namespace res { class resource_system; }
+namespace res { class resource_system; class tag; }
 
 // The managers are the renderer's own: the header only names them. A caller that needs the texture manager
 // includes <snk/render/texture/rnd_texture_manager.h>; the shader and geometry managers are not public.
@@ -74,6 +74,8 @@ namespace rnd
 		// with any, no pipeline pass runs (there is no other frame), while the frame's upload and the passes added with
 		// add_render_pass still do.
 		SNK_API std::vector<std::string> set_pipeline(const compiled_pipeline& pipeline);
+		// The project's pipeline, for the cameras that name none or whose own never built; empty: the one of set_pipeline.
+		SNK_API void set_default_pipeline(const res::tag& pipeline);
 
 		SNK_API rnd::driver::driver_interface* get_driver() const;
 

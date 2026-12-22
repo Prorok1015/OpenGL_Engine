@@ -27,6 +27,7 @@
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include <snk/project/prj_project.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include "geom/rnd_geometry_desc_adapter.h"
 #include <snk/render/texture/rnd_texture_desc.h>
@@ -352,6 +353,25 @@ void engine::render::render_init_with_backend(ds::app_data_storage& data, std::u
 }
 
 namespace {
+// "render/default_pipeline" over the manifest's "default_pipeline"; empty: the engine's.
+res::tag project_pipeline_of(ds::app_data_storage& data)
+{
+	CFG_VAR_DEF_STRING(cfg_default_pipeline, "render/default_pipeline", "");
+	std::string name = *cfg_default_pipeline;
+	if (name.empty() && data.has_value<prj::project_context>()) {
+		name = data.require<prj::project_context>().default_pipeline;
+	}
+	if (name.empty()) {
+		return res::tag{};
+	}
+	const res::tag tag{ name };
+	if (tag.protocol() != res::tag::default_protocol()) {
+		egLOG_WARN("render", "the default pipeline '{}' is not a res:// tag, the engine's draws", name);
+		return res::tag{};
+	}
+	return tag;
+}
+
 void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend, bool null_backend)
 {
 	auto& desc_sys = data.require<desc::desc_system>();
@@ -380,6 +400,7 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	(void)pipeline.get_sync();
 	const std::vector<std::string> pipeline_problems = render_system.set_pipeline(rnd::compile_pipeline(res_sys, desc_sys, pipeline));
 	ASSERT_MSG(pipeline_problems.empty(), "the default render pipeline has problems (see the log): the frame draws no pipeline pass");
+	render_system.set_default_pipeline(project_pipeline_of(data));
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);

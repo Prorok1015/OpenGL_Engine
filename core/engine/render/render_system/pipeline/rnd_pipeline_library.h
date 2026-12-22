@@ -22,7 +22,7 @@ namespace rnd
 	public:
 		// `prepare` is told a compiled pipeline before its passes are made (the materials' pass modes).
 		pipeline_library(res::resource_system& resources, desc::desc_system& descs, const pipeline_pass_registry& registry,
-			std::function<void(const compiled_pipeline&)> prepare = {});
+			const frame_stream_buffer& stream, std::function<void(const compiled_pipeline&)> prepare = {});
 		~pipeline_library();
 		pipeline_library(const pipeline_library&) = delete;
 		pipeline_library& operator=(const pipeline_library&) = delete;
@@ -57,6 +57,7 @@ namespace rnd
 		res::resource_system& m_resources;
 		desc::desc_system& m_descs;
 		const pipeline_pass_registry& m_registry;
+		const frame_stream_buffer& m_stream;
 		std::function<void(const compiled_pipeline&)> m_prepare;
 		std::unordered_map<res::tag, entry> m_entries;
 		std::uint64_t m_generation = 0;

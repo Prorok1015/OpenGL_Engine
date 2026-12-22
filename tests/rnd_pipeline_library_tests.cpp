@@ -1,11 +1,15 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "rnd_null_driver.h"
+#include "rnd_pipeline_call_fixture.hpp"
 #include "pipeline/rnd_pipeline_library.h"
+#include "rnd_frame_stream_buffer.h"
 #include "scn_pipeline_holds.h"
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <entt/entt.hpp>
 #include <fstream>
@@ -56,8 +60,10 @@ struct library_fixture : test_util::null_engine_fixture
 
 	rnd::pipeline_library make_library()
 	{
-		return rnd::pipeline_library(resources(), storage.require<desc::desc_system>(), storage.require<rnd::render_system>().pass_registry());
+		return rnd::pipeline_library(resources(), storage.require<desc::desc_system>(), storage.require<rnd::render_system>().pass_registry(), stream);
 	}
+
+	rnd::frame_stream_buffer stream;
 
 	const res::tag tag{ "res://own.pipeline.desc" };
 	test_util::ram_resolver* ram = nullptr;
@@ -157,6 +163,66 @@ BOOST_AUTO_TEST_CASE(EveryHeldRuntimeIsVisited_AndOneTagCanBeRebuiltFromOutside)
 	library.rebuild(tag);
 	library.update();
 	BOOST_TEST(library.generation() == built + 1);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+struct per_camera_fixture : test_util::render_scene_fixture
+{
+	per_camera_fixture() : render_scene_fixture(false)
+	{
+		driver = dynamic_cast<rnd::driver::null::driver*>(storage.require<rnd::render_system>().get_driver());
+		BOOST_REQUIRE(driver);
+		world = &add_world("main");
+		add_camera(*world, 0, { 0, 0, 64, 64 });
+		const std::string_view nothing = R"({"__type":"pipeline_desc","__version":1,"passes":[]})";
+		const std::byte* data = reinterpret_cast<const std::byte*>(nothing.data());
+		BOOST_REQUIRE(memory_files->store(empty, std::vector<std::byte>(data, data + nothing.size())));
+	}
+
+	void name_pipeline(const res::tag& pipeline)
+	{
+		auto& reg = world->state();
+		for (const entt::entity camera : reg.view<scn::camera_component>()) {
+			scn::camera_pipeline view;
+			view.pipeline = pipeline;
+			reg.emplace_or_replace<scn::camera_pipeline>(camera, view);
+		}
+	}
+
+	std::size_t passes_of_a_frame()
+	{
+		test_util::pump(tasks);
+		BOOST_REQUIRE_EQUAL(run_frames(2), 2);
+		const std::size_t before = driver->calls().render_pass_begins;
+		BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+		return driver->calls().render_pass_begins - before;
+	}
+
+	const res::tag empty{ res::tag::memory, "empty.pipeline.desc" };
+	scn::world_context* world = nullptr;
+	rnd::driver::null::driver* driver = nullptr;
+};
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(RndPerCameraPipelineTests, per_camera_fixture)
+
+BOOST_AUTO_TEST_CASE(ACameraDrawsWithItsPipeline_AndFallsBackToTheProjectsAndThenTheEngines)
+{
+	const std::size_t engine = passes_of_a_frame();
+	BOOST_TEST(engine > 0u);
+
+	name_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+
+	name_pipeline(res::tag{ res::tag::memory, "missing.pipeline.desc" });
+	BOOST_TEST(passes_of_a_frame() == engine);
+
+	storage.require<rnd::render_system>().set_default_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
