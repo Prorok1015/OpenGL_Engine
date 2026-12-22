@@ -36,7 +36,7 @@ void rnd::geom_manager::unwatch(const res::tag& geom_tag)
 	}
 }
 
-rnd::driver::vertex_array_interface* rnd::geom_manager::require_geometry(res::tag geom_tag)
+rnd::driver::vertex_array_interface* rnd::geom_manager::require_geometry(const res::tag& geom_tag)
 {
 	ASSERT_MSG(geom_tag.is_valid(), "geom tag is invalid!");
 	ASSERT_MSG(on_owner_thread(), "geom_manager::require_geometry: main thread only");

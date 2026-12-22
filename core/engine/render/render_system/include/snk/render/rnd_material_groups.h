@@ -79,8 +79,8 @@ namespace rnd
 
 		entry& acquire(const compiled_material& material);
 		using texture_set = std::array<driver::texture_handle, bindings::material_texture_count>;
-		// The textures the group binds (placeholders for the missing ones) and the key they and the params make.
-		content_key key_of(const compiled_material& material, texture_set& textures) const;
+		// The textures the group binds (placeholders for the missing ones); the key they and the params make goes to m_key.
+		void make_key(const compiled_material& material, texture_set& textures);
 		void destroy(entry& e);
 
 		driver::driver_interface& m_drv;
@@ -88,6 +88,8 @@ namespace rnd
 		driver::bind_group_layout_handle m_layout;
 		std::array<driver::texture_owner, bindings::material_texture_count> m_placeholders;
 		std::unordered_map<content_key, entry, content_hash> m_entries;
+		// Reused by every bind: a key of its own would take the heap once per draw.
+		content_key m_key;
 		std::uint64_t m_frame = 0;
 		std::size_t m_groups_created = 0;
 	};

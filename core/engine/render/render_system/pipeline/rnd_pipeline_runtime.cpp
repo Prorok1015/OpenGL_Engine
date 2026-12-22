@@ -13,14 +13,14 @@ namespace
 	constexpr std::string_view k_view_depth = "view.depth";
 
 	// The camera field a pipeline target is bound to, with the tag the old passes used when the camera names none.
-	res::tag camera_target_tag(rnd::pipeline_camera_target_slot slot, const rnd::camera_render_data_t& camera)
+	const res::tag& camera_target_tag(rnd::pipeline_camera_target_slot slot, const rnd::camera_render_data_t& camera)
 	{
 		switch (slot) {
-		case rnd::pipeline_camera_target_slot::depth_target: return rnd::resolve_depth_target(camera);
-		case rnd::pipeline_camera_target_slot::tp_accum_target: return rnd::resolve_tp_accum_target(camera);
-		case rnd::pipeline_camera_target_slot::tp_reveal_target: return rnd::resolve_tp_reveal_target(camera);
+		case rnd::pipeline_camera_target_slot::depth_target: return rnd::depth_target_of(camera);
+		case rnd::pipeline_camera_target_slot::tp_accum_target: return rnd::tp_accum_target_of(camera);
+		case rnd::pipeline_camera_target_slot::tp_reveal_target: return rnd::tp_reveal_target_of(camera);
 		}
-		return rnd::resolve_depth_target(camera);
+		return rnd::depth_target_of(camera);
 	}
 
 	rnd::driver::load_op color_load(rnd::pass_load_op op, const rnd::camera_render_data_t& camera)
@@ -125,7 +125,7 @@ namespace rnd
 		driver::vertex_array_interface* frame_stream() override { return nullptr; }
 
 	private:
-		res::tag tag_of(const pipeline_runtime::target& target) const
+		const res::tag& tag_of(const pipeline_runtime::target& target) const
 		{
 			return target.camera ? camera_target_tag(*target.camera, m_packet.camera) : target.tag;
 		}
@@ -136,7 +136,7 @@ namespace rnd
 		driver::texture_handle color_texture(std::string_view name, pass_load_op op)
 		{
 			if (name == k_view_color) {
-				const res::tag& tag = select_camera_target(m_packet.camera).texture;
+				const res::tag& tag = m_packet.camera.color_targets[0];
 				if (op == pass_load_op::load) {
 					return m_context.find_texture(tag);
 				}
@@ -155,12 +155,11 @@ namespace rnd
 
 		driver::texture_handle depth_texture(std::string_view name, pass_load_op op)
 		{
-			const res::tag tag = name == k_view_depth ? resolve_depth_target(m_packet.camera) : res::tag{};
 			const auto* target = name == k_view_depth ? nullptr : m_runtime.find_target(name);
 			if (!target && name != k_view_depth) {
 				return {};
 			}
-			const res::tag& resolved = target ? tag_of(*target) : tag;
+			const res::tag& resolved = target ? tag_of(*target) : depth_target_of(m_packet.camera);
 			if (op == pass_load_op::load) {
 				return m_context.find_texture(resolved);
 			}
@@ -239,7 +238,7 @@ void rnd::pipeline_runtime::execute_group(std::span<render_packet_t> group, rend
 	m_views.clear();
 	for (const render_packet_t& packet : group) {
 		view_state& view = m_views.emplace_back();
-		view.target_is_texture = select_camera_target(packet.camera).kind == render_target_kind::texture;
+		view.target_is_texture = !targets_backbuffer(packet.camera.color_targets);
 		view.drawable = packet.camera.viewport.z >= 1 && packet.camera.viewport.w >= 1;
 	}
 

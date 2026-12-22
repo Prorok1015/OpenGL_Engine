@@ -229,7 +229,12 @@ void rnd::driver::null::driver::set_bind_group(std::uint32_t set, bind_group_han
 		|| !ENGINE_VERIFY(m_groups.find(group), "null driver: set_bind_group with a handle of no group (index {}, generation {})", group.index, group.gen)) {
 		return;
 	}
-	m_bound_sets[set] = { group, std::vector<std::uint32_t>(dynamic_offsets.begin(), dynamic_offsets.end()) };
+	if (!ENGINE_VERIFY(dynamic_offsets.size() <= max_bindings_per_group, "null driver: set_bind_group with {} dynamic offsets, a group has at most {} bindings",
+		dynamic_offsets.size(), max_bindings_per_group)) {
+		return;
+	}
+	m_bound_sets[set].group = group;
+	m_bound_sets[set].dynamic_offsets.assign(dynamic_offsets.begin(), dynamic_offsets.end());
 	++m_calls.bind_group_binds;
 	if (m_record_bindings) {
 		m_bind_log.push_back({ m_frame, frame_slot(), set, group, m_bound_sets[set].dynamic_offsets });

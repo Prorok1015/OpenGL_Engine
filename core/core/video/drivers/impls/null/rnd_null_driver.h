@@ -49,14 +49,14 @@ namespace rnd::driver::null
 			std::uint32_t frame_slot = 0;
 			std::uint32_t set = 0;
 			bind_group_handle group;
-			std::vector<std::uint32_t> dynamic_offsets;
+			ds::fixed_vector<std::uint32_t, max_bindings_per_group> dynamic_offsets;
 		};
 
 		// What is bound at a set right now (cleared when a render pass begins).
 		struct bound_set
 		{
 			bind_group_handle group;
-			std::vector<std::uint32_t> dynamic_offsets;
+			ds::fixed_vector<std::uint32_t, max_bindings_per_group> dynamic_offsets;
 		};
 
 		driver();
