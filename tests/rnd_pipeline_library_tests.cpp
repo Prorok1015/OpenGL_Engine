@@ -12,6 +12,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <entt/entt.hpp>
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -223,6 +224,37 @@ BOOST_AUTO_TEST_CASE(ACameraDrawsWithItsPipeline_AndFallsBackToTheProjectsAndThe
 
 	storage.require<rnd::render_system>().set_default_pipeline(empty);
 	BOOST_TEST(passes_of_a_frame() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheRendererSaysWhyACamerasPipelineDidNotBuild_AndWarnsOfAModeWithoutAProgram)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	(void)passes_of_a_frame();
+	BOOST_TEST(renderer.pipeline_problems().empty());
+
+	const res::tag missing{ res::tag::memory, "missing.pipeline.desc" };
+	name_pipeline(missing);
+	(void)passes_of_a_frame();
+	BOOST_TEST(renderer.draws_pipeline(missing));
+	const std::vector<rnd::pipeline_problem> failed = renderer.pipeline_problems();
+	BOOST_REQUIRE(!failed.empty());
+	BOOST_TEST(failed.front().scope.view() == missing.view());
+
+	const res::tag misspelt{ res::tag::memory, "misspelt.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+		"shader":{"source":"shader_pass","shader_pass":"depht_only"}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(memory_files->store(misspelt, std::vector<std::byte>(data, data + text.size())));
+	const std::uint64_t before = renderer.pipeline_problems_generation();
+	name_pipeline(misspelt);
+	(void)passes_of_a_frame();
+	BOOST_TEST(renderer.pipeline_problems_generation() > before);
+	const std::vector<rnd::pipeline_problem> warned = renderer.pipeline_problems();
+	BOOST_TEST(std::ranges::any_of(warned, [&](const rnd::pipeline_problem& problem) {
+		return problem.scope.view() == misspelt.view() && problem.code == rnd::k_mode_without_program_code
+			&& problem.json_pointer == "/passes/0/shader/shader_pass";
+	}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

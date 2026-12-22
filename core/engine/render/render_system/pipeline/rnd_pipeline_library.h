@@ -39,6 +39,9 @@ namespace rnd
 
 		// The problems of the last build of `tag`; empty for one that built or is not known.
 		const std::vector<pipeline_problem>& problems(const res::tag& tag) const;
+		bool holds(const res::tag& tag) const { return m_entries.contains(tag); }
+		// Every tag asked for, with the problems of its last build and the runtime it has (null: none).
+		void for_each(const std::function<void(const res::tag&, const std::vector<pipeline_problem>&, const pipeline_runtime*)>& visit) const;
 		// Moves with every finished build.
 		std::uint64_t generation() const noexcept { return m_generation; }
 

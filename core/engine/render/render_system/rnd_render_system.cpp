@@ -257,6 +257,28 @@ struct rnd::render_system::pipeline_parts
 		seen_generation = library.generation();
 	}
 
+	void append_mode_warnings(const res::tag& tag, const compiled_pipeline& pipeline, std::vector<pipeline_problem>& out) const
+	{
+		for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
+			const compiled_pipeline_pass& pass = pipeline.passes[i];
+			const auto& shader = pass.pass.shader;
+			if (!pass.enabled || !shader || shader->source != pass_shader_source::shader_pass) {
+				continue;
+			}
+			const std::string name = shader->shader_pass.value_or(std::string{});
+			if (fallbacks.contains(name)) {
+				continue;
+			}
+			pipeline_problem& warning = out.emplace_back();
+			warning.scope = tag;
+			warning.code = std::string(k_mode_without_program_code);
+			// One compiled pass per link, in file order.
+			warning.json_pointer = std::format("/passes/{}/shader/shader_pass", i);
+			warning.message = std::format("the engine has no program for the mode '{}' of pass '{}': it draws only the materials whose "
+				"shader declares the mode", name, pass.name);
+		}
+	}
+
 	// What draws a view whose camera names `own`: its pipeline, else the project's, else the one of set_pipeline; null
 	// when none of them built.
 	pipeline_runtime* runtime_of(const res::tag& own)
@@ -631,6 +653,31 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 	}
 	egLOG_ERROR("render", "pipeline {} is not used: no pipeline pass runs", pipeline.source.view());
 	return problems;
+}
+
+std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
+{
+	std::vector<pipeline_problem> out;
+	m_pipeline->library.for_each([&](const res::tag& tag, const std::vector<pipeline_problem>& problems, const pipeline_runtime* built) {
+		for (const pipeline_problem& problem : problems) {
+			out.push_back(problem);
+			out.back().scope = tag;
+		}
+		if (built) {
+			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
+		}
+	});
+	return out;
+}
+
+std::uint64_t rnd::render_system::pipeline_problems_generation() const
+{
+	return m_pipeline->library.generation();
+}
+
+bool rnd::render_system::draws_pipeline(const res::tag& pipeline) const
+{
+	return m_pipeline->library.holds(pipeline);
 }
 
 void rnd::render_system::set_default_pipeline(const res::tag& pipeline)

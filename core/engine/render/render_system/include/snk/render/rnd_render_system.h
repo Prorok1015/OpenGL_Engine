@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <vector>
 
@@ -33,11 +34,15 @@ namespace rnd
 	struct material_compiler_interface;
 	class pipeline_pass_registry;
 	struct compiled_pipeline;
+	struct pipeline_problem;
 }
 
 namespace rnd
 {
 	using RENDER_MODE = driver::RENDER_MODE;
+
+	// A `shader_pass` mode the engine has no program for: a warning, since shaders may declare it.
+	inline constexpr std::string_view k_mode_without_program_code = "pipeline/mode_without_program";
 
 	class render_system
 	{
@@ -76,6 +81,12 @@ namespace rnd
 		SNK_API std::vector<std::string> set_pipeline(const compiled_pipeline& pipeline);
 		// The project's pipeline, for the cameras that name none or whose own never built; empty: the one of set_pipeline.
 		SNK_API void set_default_pipeline(const res::tag& pipeline);
+		// Why the pipelines the views asked for did not build, and their warnings (the one of set_pipeline is not among
+		// them). The generation moves whenever they may have changed.
+		SNK_API std::vector<pipeline_problem> pipeline_problems() const;
+		SNK_API std::uint64_t pipeline_problems_generation() const;
+		// Whether `pipeline` is one a view asked for: its problems are among pipeline_problems().
+		SNK_API bool draws_pipeline(const res::tag& pipeline) const;
 
 		SNK_API rnd::driver::driver_interface* get_driver() const;
 

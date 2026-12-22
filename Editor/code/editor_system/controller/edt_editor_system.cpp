@@ -1257,6 +1257,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			m_asset_open->data_documents().tick();
 		}
 		if (m_context) m_problems->follow_shaders();
+		if (m_context) m_problems->follow_pipelines();
 		if (m_context) m_problems->follow_timelines();
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();

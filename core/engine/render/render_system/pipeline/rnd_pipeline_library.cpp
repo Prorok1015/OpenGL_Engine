@@ -106,3 +106,11 @@ const std::vector<rnd::pipeline_problem>& rnd::pipeline_library::problems(const 
 	const auto found = m_entries.find(tag);
 	return found == m_entries.end() ? none : found->second.problems;
 }
+
+void rnd::pipeline_library::for_each(
+	const std::function<void(const res::tag&, const std::vector<pipeline_problem>&, const pipeline_runtime*)>& visit) const
+{
+	for (const auto& [tag, pipeline] : m_entries) {
+		visit(tag, pipeline.problems, pipeline.runtime.get());
+	}
+}
