@@ -30,6 +30,8 @@ namespace
 		case SHADER_DATA_TYPE::VEC3_I:   return "ivec3";
 		case SHADER_DATA_TYPE::VEC4_I:   return "ivec4";
 		case SHADER_DATA_TYPE::BOOL:     return "bool";
+		// Not a type of a geometry file.
+		case SHADER_DATA_TYPE::VEC4_U8_NORM:
 		case SHADER_DATA_TYPE::UNKNOWN:  break;
 		}
 		return "unknown";

@@ -596,6 +596,24 @@ BOOST_AUTO_TEST_CASE(StateAndCallsAreRecorded)
 	BOOST_TEST(driver.calls().state_cache_invalidations == 1u);
 }
 
+BOOST_AUTO_TEST_CASE(TheScissorRectangle_LastsUntilTheNextPassBegins)
+{
+	null::driver driver;
+	auto color = make_texture(driver, target_of(32, texture_usage::color_target));
+	BOOST_TEST(!driver.scissor().has_value());
+
+	driver.begin_render_pass(pass_of(color.handle()));
+	BOOST_TEST(!driver.scissor().has_value());
+	driver.set_scissor({ 4, 8, 16, 12 });
+	BOOST_REQUIRE(driver.scissor().has_value());
+	BOOST_TEST((*driver.scissor() == glm::ivec4{ 4, 8, 16, 12 }));
+	driver.end_render_pass();
+
+	driver.begin_render_pass(pass_of(color.handle()));
+	BOOST_TEST(!driver.scissor().has_value());
+	driver.end_render_pass();
+}
+
 struct pipeline_fixture
 {
 	pipeline_fixture()
@@ -666,6 +684,7 @@ BOOST_AUTO_TEST_CASE(EveryFieldOfTheDescriptionTellsPipelinesApart)
 	vary([](pipeline_desc& d) { d.color_formats.clear(); });
 	vary([](pipeline_desc& d) { d.depth_format = texture_format::D24_S8; });
 	vary([](pipeline_desc& d) { d.depth_format.reset(); });
+	vary([](pipeline_desc& d) { d.scissor_test = true; });
 
 	std::vector<pipeline_handle> handles{ driver.create_pipeline(base) };
 	for (const pipeline_desc& desc : variants) {

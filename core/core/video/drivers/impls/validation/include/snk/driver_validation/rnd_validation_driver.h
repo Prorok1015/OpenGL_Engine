@@ -28,6 +28,7 @@ namespace rnd::driver::validation
 		void end_render_pass() override;
 
 		void set_viewport(glm::ivec4 rect) override;
+		void set_scissor(glm::ivec4 rect) override;
 		void set_line_size(float size) override { m_inner->set_line_size(size); }
 		void draw_indices(const std::unique_ptr<vertex_array_interface>& vertices, unsigned int count, unsigned int offset = 0) override;
 		void draw_indices(const vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index) override;
@@ -140,6 +141,7 @@ namespace rnd::driver::validation
 		// What the draws of the render pass in progress see; a pass starts with nothing bound.
 		std::array<bind_group_handle, max_bind_sets> m_bound_sets;
 		std::size_t m_bound_pipeline = 0;	// index (1-based) into m_pipelines, 0 = none
+		bool m_scissor_set = false;
 	};
 
 	// Counts presents for the driver it creates: a frame ends at present().

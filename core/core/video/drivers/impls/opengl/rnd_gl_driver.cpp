@@ -366,6 +366,7 @@ void rnd::driver::gl::driver::begin_render_pass(const render_pass_desc& desc)
 		if (has_area) {
 			glEnable(GL_SCISSOR_TEST);
 			glScissor(desc.render_area.x, desc.render_area.y, desc.render_area.z, desc.render_area.w);
+			m_state.scissor = desc.render_area;
 		} else {
 			glDisable(GL_SCISSOR_TEST);
 		}
@@ -398,6 +399,7 @@ void rnd::driver::gl::driver::begin_render_pass(const render_pass_desc& desc)
 		if (has_area) {
 			glDisable(GL_SCISSOR_TEST);
 		}
+		m_state.scissor_test = false;
 	}
 
 	if (has_area) {
@@ -411,6 +413,11 @@ void rnd::driver::gl::driver::end_render_pass()
 	if (m_pass_invalidate_count > 0) {
 		glInvalidateNamedFramebufferData(m_pass_fbo, static_cast<GLsizei>(m_pass_invalidate_count), m_pass_invalidate.data());
 		CHECK_GL_ERROR();
+	}
+	// The rectangle ends with the pass: clears and blits outside a pass are subject to the test as well.
+	if (m_state.scissor_test == true) {
+		glDisable(GL_SCISSOR_TEST);
+		m_state.scissor_test = false;
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	if (m_pass_debug_group) {
@@ -426,6 +433,15 @@ void rnd::driver::gl::driver::set_viewport(glm::ivec4 rect)
 	if (viewport != rect) {
 		viewport = rect;
 		glViewport(rect[0], rect[1], rect[2], rect[3]);
+		CHECK_GL_ERROR();
+	}
+}
+
+void rnd::driver::gl::driver::set_scissor(glm::ivec4 rect)
+{
+	if (m_state.scissor != rect) {
+		m_state.scissor = rect;
+		glScissor(rect[0], rect[1], rect[2], rect[3]);
 		CHECK_GL_ERROR();
 	}
 }
@@ -586,6 +602,15 @@ void rnd::driver::gl::driver::apply_pipeline(const pipeline_desc& desc)
 			glCullFace(gCullModeToGL[static_cast<int>(desc.cull.cull_mode)]);
 		});
 	}
+	CHECK_GL_ERROR();
+
+	change(m_state.scissor_test, desc.scissor_test, [&] {
+		if (desc.scissor_test) {
+			glEnable(GL_SCISSOR_TEST);
+		} else {
+			glDisable(GL_SCISSOR_TEST);
+		}
+	});
 	CHECK_GL_ERROR();
 }
 

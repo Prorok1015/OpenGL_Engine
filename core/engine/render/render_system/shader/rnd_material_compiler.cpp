@@ -184,6 +184,7 @@ rnd::shader_config rnd::default_material_compiler::compile(const material_desc& 
 			rdata.samplers[idx] = texture_id{};
 		}
 	}
+	rdata.sampler_uv_rects = mat.sampler_uv_rects;
 
 	// --- constant_data: the program and defines of the shader desc, with the material's defines ---
 	// An empty program is not drawn (no stage loads). build_compiled_material rebuilds while the shader is still loading.

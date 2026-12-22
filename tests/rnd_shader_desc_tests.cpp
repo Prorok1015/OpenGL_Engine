@@ -383,6 +383,32 @@ BOOST_AUTO_TEST_CASE(AnInlineProgramInAMaterial_RefusesTheLoad)
 	BOOST_TEST(refused->reason.find("inline shader_desc") != std::string::npos);
 }
 
+// #1623: refused, not cut: a save would lose the rects past the samplers for good.
+BOOST_AUTO_TEST_CASE(MoreUvRectsThanSamplers_RefuseTheLoad_AlsoAParentsOverAShorterList)
+{
+	put("long.mat.desc", R"({"__type":"material_desc","samplers":["res://a.png"],"sampler_uv_rects":[[0,0,1,1],[0,0,1,1]]})");
+	put("atlas.mat.desc", R"({"__type":"material_desc","samplers":["res://a.png","res://b.png"],
+		"sampler_uv_rects":[[0,0,0.5,0.5],[0.5,0,0.5,0.5]]})");
+	put("short.mat.desc", R"({"__type":"material_desc","__parent":"memory://t/atlas.mat.desc","samplers":["res://a.png"]})");
+	put("cut.mat.desc", R"({"__type":"material_desc","__parent":"memory://t/atlas.mat.desc","samplers":["res://a.png"],
+		"sampler_uv_rects":[[0,0,0.5,0.5]]})");
+	for (const char* name : { "long.mat.desc", "short.mat.desc" }) {
+		BOOST_TEST_CONTEXT(name) {
+			BOOST_TEST(!load<scn::material_desc>(tag_of(name)));
+			const auto items = diagnostics_of(tag_of(name));
+			const res::diagnostic* refused = at(items, "/sampler_uv_rects");
+			BOOST_REQUIRE_MESSAGE(refused, "no diagnostic at /sampler_uv_rects");
+			BOOST_TEST((refused->severity == res::diagnostic_severity::error));
+			BOOST_TEST(refused->kind == res::diagnostic_kind::schema);
+			BOOST_TEST(refused->reason.find("2 uv rects for 1 samplers") != std::string::npos);
+		}
+	}
+	BOOST_TEST(load<scn::material_desc>(tag_of("atlas.mat.desc")) != nullptr);
+	const auto cut = load<scn::material_desc>(tag_of("cut.mat.desc"));
+	BOOST_REQUIRE(cut);
+	BOOST_TEST(cut->sampler_uv_rects.size() == 1u);
+}
+
 // An agent is told and checked the same way (#1200): the shader of a material is a reference to a file, never inline.
 BOOST_AUTO_TEST_CASE(TheShaderOfAMaterial_IsAReferenceOnly_InTheSchemaAndItsChecks)
 {

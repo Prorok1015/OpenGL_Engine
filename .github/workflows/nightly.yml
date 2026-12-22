@@ -318,7 +318,7 @@ jobs:
             2>&1 | tee "$BENCH_DIR/bench_anim_skeleton.log"
 
       # An object's own material parameters (#1473, EPIC-83 section 13): the frame of N objects of one material with their
-      # own emissive tracks, and the per-draw upload at the 80-byte against the 144-byte ObjectData; report-only too.
+      # own emissive tracks, and the per-draw upload at the 80-byte against the 208-byte ObjectData; report-only too.
       - name: Run material override benchmark
         continue-on-error: true
         working-directory: build/ci-linux-gcc-release

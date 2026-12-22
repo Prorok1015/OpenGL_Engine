@@ -21,6 +21,7 @@ void rnd::driver::null::driver::begin_render_pass(const render_pass_desc& desc)
 	}
 	m_last_pass = desc;
 	m_in_render_pass = true;
+	m_scissor.reset();
 	for (bound_set& set : m_bound_sets) {
 		set = {};
 	}

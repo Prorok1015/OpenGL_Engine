@@ -24,7 +24,7 @@ namespace rnd::driver
 
 	// Module code calls this vtable through render_system::get_driver() (#1298): raised with any change of its bases or
 	// virtual functions (check_vtable_pins.py).
-	inline constexpr std::uint32_t driver_interface_abi_revision = 1;
+	inline constexpr std::uint32_t driver_interface_abi_revision = 2;
 
 	// A box of a texture to write to: texels {x, y, z} .. +{width, height, depth} of one mip level, layer and cube face.
 	struct texture_region
@@ -76,6 +76,10 @@ namespace rnd::driver
 		virtual void end_render_pass() = 0;
 
 		virtual void set_viewport(glm::ivec4 rect) = 0;
+		// Clips the draws of pipelines with scissor_test to {left, top, width, height}, in the convention of
+		// set_viewport; an empty rectangle draws nothing. Inside a render pass and until it ends: a pass starts
+		// without a rectangle, and a draw of such a pipeline needs one.
+		virtual void set_scissor(glm::ivec4 rect) = 0;
 		virtual void set_line_size(float size) = 0;
 		// Draws go through the bound pipeline: its program, fixed-function state and topology.
 		virtual void draw_indices(const std::unique_ptr<vertex_array_interface>& vertices, unsigned int count, unsigned int offset = 0) = 0;

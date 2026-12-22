@@ -174,7 +174,7 @@ namespace
 		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "fragColor", "fragWeight", "getMaterialColor",
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
 		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "Matrices", "matShininess", "normalTxm", "ObjectData",
-		"objParams", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
+		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
 		"specularTxm", "time", "view", "world",
 	};
 

@@ -90,10 +90,10 @@ BOOST_AUTO_TEST_CASE(ElementsAreAlignedToTheUniformOffsetAlignment)
 
 BOOST_AUTO_TEST_CASE(StrideRoundsUpToTheAlignmentOfAnyBackend)
 {
-	// A GPU with 64 byte alignment: 144 bytes of ObjectData take three alignment units.
-	BOOST_TEST((sizeof(rnd::object_data) + 63) / 64 * 64 == 192u);
+	// A GPU with 64 byte alignment: 208 bytes of ObjectData take four alignment units, as many as one of 256.
+	BOOST_TEST((sizeof(rnd::object_data) + 63) / 64 * 64 == 256u);
 	BOOST_TEST((sizeof(rnd::object_data) + 255) / 256 * 256 == 256u);
-	BOOST_TEST(sizeof(rnd::object_data) == 144u);
+	BOOST_TEST(sizeof(rnd::object_data) == 208u);
 }
 
 BOOST_AUTO_TEST_CASE(UploadWritesEveryElementAtItsStride)
@@ -594,6 +594,13 @@ BOOST_AUTO_TEST_CASE(ADrawsOwnMaterialParameters_ReachItsObjectData_OthersReadNo
 	BOOST_TEST(second.world[3][0] == 2.f);
 	BOOST_TEST(second.param_mask == 0u);
 	BOOST_TEST(second.params[rnd::object_param::emissive].y == 0.0f);
+	// Nothing fills the per-draw values yet: every element carries the ones that change nothing.
+	for (const rnd::object_data& each : { first, second }) {
+		BOOST_CHECK(each.uv_rect == rnd::whole_uv_rect);
+		BOOST_CHECK(each.tint == glm::vec4{ 1.0f });
+		BOOST_CHECK(each.slice == glm::vec4{ 0.0f });
+		BOOST_CHECK(each.slice_uv == glm::vec4{ 0.0f });
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

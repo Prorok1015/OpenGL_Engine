@@ -127,6 +127,8 @@ namespace rnd::driver
 		// The bind group layout the pipeline expects at each set; a null handle (or a set past the end) is a set
 		// the pipeline does not use. A draw needs a group of exactly that layout bound at every set it names.
 		ds::fixed_vector<bind_group_layout_handle, max_bind_sets> set_layouts;
+		// Draws are clipped to the rectangle of driver_interface::set_scissor.
+		bool scissor_test = false;
 
 		friend bool operator==(const pipeline_desc&, const pipeline_desc&) = default;
 	};
@@ -157,6 +159,7 @@ namespace rnd::driver
 			for (const bind_group_layout_handle& layout : desc.set_layouts) {
 				mix(static_cast<std::uint64_t>(layout.index) | static_cast<std::uint64_t>(layout.gen) << 32);
 			}
+			mix(static_cast<std::uint64_t>(desc.scissor_test));
 			return static_cast<std::size_t>(h);
 		}
 	};

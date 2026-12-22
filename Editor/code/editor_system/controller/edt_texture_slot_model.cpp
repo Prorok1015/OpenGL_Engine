@@ -3,6 +3,8 @@
 #include "edt_reference.h"
 #include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/texture/rnd_texture_id.h>
+#include <snk/desc/desc_describe.h>
 #include <boost/json/object.hpp>
 #include <algorithm>
 #include <array>
@@ -68,6 +70,22 @@ json::array edt::with_slot(const json::value& samplers, std::size_t index, json:
 	return out;
 }
 
+json::array edt::uv_rects_after_clear(const json::value& rects, std::size_t index, std::size_t slots)
+{
+	const json::value whole = desc::value_to_json(rnd::whole_uv_rect);
+	json::array out = rects.is_array() ? rects.as_array() : json::array{};
+	if (index < out.size()) {
+		out[index] = whole;
+	}
+	if (out.size() > slots) {
+		out.resize(slots);
+	}
+	while (!out.empty() && desc::json_equal(out.back(), whole)) {
+		out.pop_back();
+	}
+	return out;
+}
+
 bool edt::thumbnail_attempts::may_try(std::size_t slot, std::string_view tag, std::uint64_t revision) const
 {
 	const auto found = m_failed.find(slot);
@@ -123,10 +141,19 @@ bool edt::texture_slot_model::write(const texture_slot& slot, json::value value,
 	const bool changed = m_document.edit([&](json::value& shown) {
 		if (!shown.is_object()) return false;
 		json::object& root = shown.as_object();
+		const bool clears = value.is_null();
 		const json::value* current = root.if_contains("samplers");
 		json::array next = with_slot(current ? *current : json::value{}, slot.index, std::move(value));
 		if (current && current->is_array() && current->as_array() == next) return false;
 		if ((!current || current->is_null()) && next.empty()) return false;
+		if (const json::value* rects = root.if_contains("sampler_uv_rects"); clears && rects) {
+			// No key rather than an empty list: over a parent with rects the edit records a null, which reads as none.
+			if (json::array left = uv_rects_after_clear(*rects, slot.index, next.size()); left.empty()) {
+				root.erase("sampler_uv_rects");
+			} else {
+				root["sampler_uv_rects"] = std::move(left);
+			}
+		}
 		root["samplers"] = std::move(next);
 		return true;
 	});

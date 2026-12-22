@@ -5,6 +5,7 @@
 #include <snk/resource/res_diagnostics.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/texture/rnd_texture_id.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <array>
 #include <format>
@@ -35,6 +36,21 @@ namespace rnd
 		material_texture_list() = default;
 		material_texture_list(std::vector<res::tag> tags) : std::vector<res::tag>(std::move(tags)) {}
 	};
+
+	// The uv_rect of each sampler slot (#1623), parallel to the sampler list: {offset.x, offset.y, scale.x, scale.y}.
+	// A slot past the end reads its whole texture (whole_uv_rect). A type of its own for its codec, as the list above.
+	struct material_uv_rect_list : std::vector<glm::vec4>
+	{
+		using std::vector<glm::vec4>::vector;
+		using std::vector<glm::vec4>::operator=;
+		material_uv_rect_list() = default;
+	};
+
+	// The JSON of "sampler_uv_rects" both ways; `pointer` is the field's, for the warnings. Written without the
+	// whole-texture rects at the end, null when none is left; a null reads as an empty list (it takes a parent's away).
+	SNK_API json::value material_uv_rects_to_json(const material_uv_rect_list& rects);
+	SNK_API bool material_uv_rects_from_json(material_uv_rect_list& rects, const json::value& in,
+		std::string_view pointer);
 
 	class material_desc;
 
@@ -106,6 +122,22 @@ namespace desc
 		}
 	};
 
+	template<>
+	struct json_codec<rnd::material_uv_rect_list> {
+		static json::value to_json(const rnd::material_uv_rect_list& rects)
+		{
+			return rnd::material_uv_rects_to_json(rects);
+		}
+		static bool from_json(rnd::material_uv_rect_list& rects, const json::value& in)
+		{
+			return rnd::material_uv_rects_from_json(rects, in, {});
+		}
+		static bool from_json(rnd::material_uv_rect_list& rects, const json::value& in, const read_context& ctx)
+		{
+			return rnd::material_uv_rects_from_json(rects, in, ctx.field_pointer);
+		}
+	};
+
 	// "uniforms" by name, in the order of the file. A read merges into the values the desc has (its parent's): a name sets
 	// or replaces its value, a null takes it away, as a map field reads. A value that is no number or array of 1 to 4
 	// numbers is a warning: it keeps the parent's value when the parent has one of numbers, else it is kept as read (the
@@ -130,6 +162,8 @@ namespace desc
 	inline constexpr auto field_attrs<rnd::material_desc> = attrs(
 		f("defines").tooltip("Shader preprocessor defines"),
 		f("samplers_textures").key("/samplers").kind(field_kind::custom).tooltip("Texture tags by sampler slot; an empty slot is null"),
+		f("sampler_uv_rects").kind(field_kind::custom).write_if_valid()
+			.tooltip("Part of its texture each slot reads: [offset x, offset y, scale x, scale y]; none: the whole one"),
 		// A reference only: an inline shader_desc is refused by material_desc::deserialize (#1200).
 		f("shader").kind(field_kind::desc_ref).ref("shader_desc").write_if_valid().reference_only().tooltip("Shader program: a .shader.desc tag"),
 		f("queue").write_null_if_empty().tooltip("Draw queue: opaque, transparent, or mix for both; null draws in none"),
@@ -192,6 +226,8 @@ namespace rnd
 
 		std::vector<std::string> defines;
 		material_texture_list samplers_textures;
+		// Not longer than samplers_textures (what the parent gives counted in): such a file does not load.
+		material_uv_rect_list sampler_uv_rects;
 		res::res_handle<shader_desc> shader;
 		pass_queue queue = pass_queue::OPAQUE;
 		// The values of the shader's parameters by name (#1461), in the order of the file: albedo, emissive, shininess and
@@ -203,6 +239,6 @@ namespace rnd
 		ds::color specular = ds::color(1.0f);
 		ds::color ambient = ds::color(1.0f);
 
-		BOOST_DESCRIBE_CLASS(material_desc, (), (defines, samplers_textures, shader, queue, uniforms, render_mode), (), ())
+		BOOST_DESCRIBE_CLASS(material_desc, (), (defines, samplers_textures, sampler_uv_rects, shader, queue, uniforms, render_mode), (), ())
 	};
 }

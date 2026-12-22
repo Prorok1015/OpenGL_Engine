@@ -201,7 +201,7 @@ BOOST_AUTO_TEST_CASE(ObjectOffsetsAreAlignedStartOverEveryFrameAndWrapTheFramesI
 			const auto binds = object_binds(log_begin);
 			BOOST_REQUIRE(!binds.empty());
 
-			const std::size_t stride = alignment;	// ObjectData (144 bytes) rounded up to the null backend's 256
+			const std::size_t stride = alignment;	// ObjectData (208 bytes) rounded up to the null backend's 256
 			std::set<std::size_t> used;
 			for (const auto* bind : binds) {
 				BOOST_REQUIRE(bind->dynamic_offsets.size() == 1u);
@@ -489,6 +489,10 @@ BOOST_AUTO_TEST_CASE(TheObjectDataBlock_HasTheStd140OffsetsOfItsCppStruct)
 		{ "boneOffset", offsetof(rnd::object_data, bone_offset) },
 		{ "paramMask", offsetof(rnd::object_data, param_mask) },
 		{ "objParams", offsetof(rnd::object_data, params) },
+		{ "objUvRect", offsetof(rnd::object_data, uv_rect) },
+		{ "objTint", offsetof(rnd::object_data, tint) },
+		{ "objSlice", offsetof(rnd::object_data, slice) },
+		{ "objSliceUv", offsetof(rnd::object_data, slice_uv) },
 	};
 	BOOST_TEST((offsets == expected));
 	BOOST_TEST((at + 15) / 16 * 16 == sizeof(rnd::object_data));
