@@ -1,6 +1,9 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "heap_allocation_counter.hpp"
+#include "test_quad_geometry.hpp"
+#include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/scene/scn_geometry_holds.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_input_routing.h>
 #include <snk/input/inp_ecs_input_manager.h>
@@ -9,6 +12,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_input.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_input_displays.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_world_display.h>
@@ -19,6 +23,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <chrono>
 #include <memory_resource>
 #include <string>
@@ -31,6 +36,7 @@
 namespace {
 
 using core::inp::KEY_ACTION;
+using core::inp::KEYBOARD_BUTTONS;
 using core::inp::MOUSE_BUTTONS;
 
 struct heard
@@ -183,6 +189,15 @@ struct screen_fixture : test_util::scene_env
 	const inp::input_state& input(const char* name) { return mgr.find("level", name)->state().ctx().get<inp::input_state>(); }
 	bool clicks(const char* name) { return input(name).mouse[static_cast<std::size_t>(MOUSE_BUTTONS::LEFT)]; }
 	const scn::display_cursor* cursor(const char* name) { return mgr.find("level", name)->state().ctx().find<scn::display_cursor>(); }
+
+	void key(KEYBOARD_BUTTONS button, KEY_ACTION action)
+	{
+		inp::input_event e;
+		e.construct_payload<core::inp::keyboard_event>(core::inp::keyboard_event{ button, action });
+		source->on_handle_event(nullptr, e);
+	}
+
+	bool holds_key(const char* name, KEYBOARD_BUTTONS button) { return input(name).keyboard[static_cast<std::size_t>(button)]; }
 
 	std::shared_ptr<inp::ecs_input_manager> source;
 	inp::input_router router;
@@ -554,26 +569,34 @@ BOOST_AUTO_TEST_CASE(APausedSetHearsNothing_AndAReleaseDuringThePauseArrivesAfte
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
 }
 
-// The layout writes its capture regions for the first camera of the world only.
-BOOST_AUTO_TEST_CASE(ADisplayOfAnotherCameraOfTheLayout_GetsNoPointerAndSaysWhy)
+// The layout writes its capture regions for its first camera; a display of another one goes through UI units.
+BOOST_AUTO_TEST_CASE(OfTwoCamerasOfALayout_TheStackAndTheEventsFindTheSameElement)
 {
+	using kind = scn::ui_pointer_kind;
 	auto& made = world("book");
-	camera(made, res::tag(res::tag::memory, "__page_rt"), { 0, 0, 160, 90 });
+	// Shows the top left quarter of the layout; made first, so it is the one the display takes.
+	const entt::entity page = camera(made, res::tag(res::tag::memory, "__page_rt"), { 0, 0, 160, 90 });
 	auto& reg = made.state();
+	reg.get<scn::camera_component>(page).projection = scn::camera_projection::ortho;
+	reg.emplace<scn::camera_pipeline>(page).rect = scn::ortho_rect{ 0.f, 80.f, 0.f, 45.f };
 	const entt::entity root = reg.create();
 	reg.emplace<scn::world_root_component>(root);
-	const entt::entity first = camera(made, {}, { 0, 0, 160, 90 });
+	const entt::entity first = camera(made, res::tag(res::tag::memory, "__cover_rt"), { 0, 0, 160, 90 });
 	reg.emplace<scn::parent_component>(first, root);
 	reg.get_or_emplace<scn::children_component>(root).children.push_back(first);
 	reg.emplace<scn::ui_root>(root, scn::ui_root{ .size = { 160.f, 90.f } });
+	reg.ctx().emplace<inp::input_capture>();
+	const entt::entity button = add_button(made, { 30, 15, 60, 30 });
 	show("book");
-	move_to({ 80.f, 45.f });
+	// (80, 45) of the page's camera, (40, 22.5) of the layout.
+	move_to({ 160.f, 90.f });
+	left(KEY_ACTION::DOWN);
 	frame();
 
-	BOOST_TEST(!cursor("book"));
-	const auto* problems = mgr.find("level", "room")->state().ctx().find<scn::display_input_problems>();
-	BOOST_REQUIRE(problems);
-	BOOST_TEST(!problems->rows.empty());
+	BOOST_TEST(clicks("book"));
+	BOOST_TEST(!clicks("room"));
+	BOOST_TEST(input("book").mouse_pos == glm::vec2(80.f, 45.f));
+	BOOST_TEST((heard_in("book") == std::vector{ said(button, kind::enter), said(button, kind::press) }));
 }
 
 #if SNK_TEST_COUNTS_HEAP
@@ -595,5 +618,244 @@ BOOST_AUTO_TEST_CASE(CollectingTheDisplaysOfAWarmFrame_AllocatesNothing)
 	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
 }
 #endif
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+// The room's camera looks down -Z at a 2 units high view, so a unit of the world is 180 pixels of the window; a 1 x 1
+// monitor in the middle covers (230, 90) .. (410, 270).
+struct monitor_fixture : screen_fixture
+{
+	monitor_fixture()
+	{
+		descs->register_desc<rnd::geometry_desc>("geometry_desc");
+		auto& room = mgr.find("level", "room")->state();
+		const entt::entity lens = room.view<scn::camera_component>().front();
+		room.get<scn::camera_component>(lens).projection = scn::camera_projection::ortho;
+		room.get<scn::camera_component>(lens).ortho_size = 2.f;
+		room.emplace<scn::world_transform>(lens, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, 10.f }) });
+		const std::vector<float> corners{ -0.5f, -0.5f, 0.f, 0.f, 0.f, 0.5f, -0.5f, 0.f, 1.f, 0.f,
+			0.5f, 0.5f, 0.f, 1.f, 1.f, -0.5f, 0.5f, 0.f, 0.f, 1.f };
+		screen = require_loaded<rnd::geometry_desc>(put("screen.geom.desc",
+			R"({"__type":"geometry_desc","layout":{"position":"vec3","uv":"vec2"},"indices":[0,1,2,0,2,3],"vertices":)"
+			+ test_util::bytes_json(corners) + "}"));
+		plain = require_loaded<rnd::geometry_desc>(put("plain.geom.desc", test_util::quad_geometry_json(0.5f)));
+		scn::geometry_holds::attach(room, rs.get());
+	}
+	~monitor_fixture() { descs->unregister_desc("geometry_desc"); }
+
+	entt::entity mesh(const res::res_handle<rnd::geometry_desc>& geometry, const glm::mat4& at)
+	{
+		auto& reg = mgr.find("level", "room")->state();
+		const entt::entity made = reg.create();
+		reg.emplace<scn::world_transform>(made, scn::world_transform{ at });
+		reg.emplace<scn::renderable>(made);
+		reg.emplace<scn::mesh_component>(made, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
+		reg.emplace<scn::geometry_component>(made, scn::geometry_component{ .geom_tag = geometry.get_tag() });
+		return made;
+	}
+
+	entt::entity monitor(const char* shown, const glm::mat4& at = glm::mat4{ 1.f })
+	{
+		return monitor_of(screen, shown, at);
+	}
+
+	entt::entity monitor_of(const res::res_handle<rnd::geometry_desc>& geometry, const char* shown, const glm::mat4& at)
+	{
+		const entt::entity made = mesh(geometry, at);
+		auto& reg = mgr.find("level", "room")->state();
+		scn::world_display display;
+		display.world = shown;
+		reg.emplace<scn::world_display>(made, std::move(display));
+		reg.emplace<scn::display_input>(made);
+		return made;
+	}
+
+	// The middle of the hud's button, (45, 22.5) of its camera, on the monitor.
+	static glm::vec2 on_button() { return { 280.625f, 135.f }; }
+
+	void press_at(glm::vec2 at)
+	{
+		move_to(at);
+		left(KEY_ACTION::DOWN);
+		frame();
+	}
+
+	res::res_handle<rnd::geometry_desc> screen;
+	res::res_handle<rnd::geometry_desc> plain;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(MonitorInputTests, monitor_fixture)
+
+BOOST_AUTO_TEST_CASE(AClickOnAMonitor_GoesToItsWorldWhereTheRayMeetsIt)
+{
+	hud("hud");
+	monitor("hud");
+	press_at(on_button());
+
+	BOOST_TEST(clicks("hud"));
+	BOOST_TEST(!clicks("room"));
+	BOOST_TEST(input("hud").mouse_pos.x == 45.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.y == 22.5f, boost::test_tools::tolerance(0.01f));
+}
+
+BOOST_AUTO_TEST_CASE(AMeshInFront_AndTheBackOfAMonitor_TakeNoInputForIt)
+{
+	hud("hud");
+	const entt::entity shown = monitor("hud");
+	const entt::entity wall = mesh(screen, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, 1.f }));
+	press_at(on_button());
+	BOOST_TEST(clicks("room"));
+	left(KEY_ACTION::UP);
+	frame();
+
+	auto& reg = mgr.find("level", "room")->state();
+	reg.destroy(wall);
+	reg.destroy(shown);
+	monitor("hud", glm::rotate(glm::mat4{ 1.f }, glm::radians(180.f), glm::vec3{ 0.f, 1.f, 0.f }));
+	press_at(on_button());
+	BOOST_TEST(clicks("room"));
+}
+
+BOOST_AUTO_TEST_CASE(AMonitorWithoutUv_GivesNoInputAndSaysWhy)
+{
+	hud("hud");
+	monitor_of(plain, "hud", glm::mat4{ 1.f });
+	press_at(on_button());
+
+	BOOST_TEST(clicks("room"));
+	const auto* problems = mgr.find("level", "room")->state().ctx().find<scn::display_input_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_TEST(!problems->rows.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AScreenDisplayOverTheMonitor_TakesTheClickFirst)
+{
+	hud("hud");
+	hud("menu");
+	monitor("hud");
+	show("menu", 0, true, true);
+	press_at(on_button());
+
+	BOOST_TEST(clicks("menu"));
+	BOOST_TEST(!clicks("hud"));
+}
+
+BOOST_AUTO_TEST_CASE(AHeldButtonGoesOnOverThePlaneOfItsTriangle_AndEndsWhenTheGeometryChanges)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	const entt::entity shown = monitor("hud");
+	press_at(on_button());
+	heard_in("hud");
+
+	move_to({ 500.f, 135.f });
+	frame();
+	BOOST_TEST(clicks("hud"));
+	BOOST_TEST(input("hud").mouse_pos.x == 240.f, boost::test_tools::tolerance(0.01f));
+	heard_in("hud");
+
+	move_to(on_button());
+	frame();
+	heard_in("hud");
+	mgr.find("level", "room")->state().replace<scn::geometry_component>(shown, scn::geometry_component{ .geom_tag = plain.get_tag() });
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(UiFocusTests, screen_fixture)
+
+namespace {
+	void make_focusable(scn::world_context& in, entt::entity element)
+	{
+		in.state().replace<scn::ui_capture>(element, scn::ui_capture{ .keyboard = false, .focusable = true });
+	}
+}
+
+BOOST_AUTO_TEST_CASE(APressOnAFocusableElement_GivesItsWorldTheKeyboard_AndEscapeTakesItBack)
+{
+	entt::entity field = entt::null;
+	auto& made = hud("hud", &field);
+	make_focusable(made, field);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	left(KEY_ACTION::UP);
+	frame();
+	const auto* focus = made.state().ctx().find<scn::ui_focus>();
+	BOOST_REQUIRE(focus);
+	BOOST_TEST((focus->element == field));
+
+	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(holds_key("hud", KEYBOARD_BUTTONS::W));
+	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::W));
+
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(holds_key("hud", KEYBOARD_BUTTONS::ESCAPE));
+	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::ESCAPE));
+	BOOST_TEST(!made.state().ctx().find<scn::ui_focus>());
+
+	frame();
+	BOOST_TEST(!holds_key("hud", KEYBOARD_BUTTONS::W));
+	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::ESCAPE));
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::UP);
+	frame();
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(holds_key("room", KEYBOARD_BUTTONS::ESCAPE));
+}
+
+BOOST_AUTO_TEST_CASE(TheFocusGoes_WithAPressElsewhere_ItsElement_ItsItemAndItsDisplay)
+{
+	entt::entity field = entt::null;
+	auto& made = hud("hud", &field);
+	make_focusable(made, field);
+	const entt::entity display = show("hud");
+	auto& reg = made.state();
+	reg.emplace<scn::ui_item>(field, scn::ui_item{ 1 });
+	const auto focus = [&] {
+		move_to({ 80.f, 45.f });
+		frame();
+		left(KEY_ACTION::DOWN);
+		frame();
+		left(KEY_ACTION::UP);
+		frame();
+		BOOST_REQUIRE(reg.ctx().contains<scn::ui_focus>());
+	};
+
+	focus();
+	move_to({ 500.f, 300.f });
+	left(KEY_ACTION::DOWN);
+	frame();
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(!reg.ctx().contains<scn::ui_focus>());
+
+	focus();
+	reg.replace<scn::ui_item>(field, scn::ui_item{ 2 });
+	frame();
+	BOOST_TEST(!reg.ctx().contains<scn::ui_focus>());
+
+	focus();
+	reg.emplace<scn::hidden_component>(field);
+	frame();
+	BOOST_TEST(!reg.ctx().contains<scn::ui_focus>());
+	reg.remove<scn::hidden_component>(field);
+
+	focus();
+	mgr.find("level", "room")->state().destroy(display);
+	frame();
+	BOOST_TEST(!reg.ctx().contains<scn::ui_focus>());
+}
 
 BOOST_AUTO_TEST_SUITE_END()

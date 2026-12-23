@@ -2,6 +2,7 @@
 #include "scn_ui_rects.h"
 #include <snk/common/mem_allocator.h>
 #include <snk/input/inp_events.hpp>
+#include <snk/scene/level/scn_input_displays.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
@@ -27,6 +28,10 @@ namespace
 		entt::entity pressed = entt::null;
 		// The item of a grid element the press was on; a row that takes another item drops the press.
 		std::int32_t item = -1;
+		// The same of the focused element.
+		std::int32_t focus_item = -1;
+		// The last point the pointer was at: what `local` counts from once the cursor is gone.
+		glm::vec2 at{ 0.f };
 		bool down = false;
 	};
 
@@ -95,21 +100,43 @@ namespace
 		return element != entt::null && reg.valid(element) && reg.all_of<scn::ui_capture, scn::ui_rect>(element);
 	}
 
+	bool keeps_focus(const entt::registry& reg, entt::entity element, std::int32_t item)
+	{
+		if (!reg.valid(element) || reg.all_of<scn::hidden_component>(element)) return false;
+		const auto* capture = reg.try_get<scn::ui_capture>(element);
+		return capture && capture->focusable && item_of(reg, element) == item;
+	}
+
+	// The world lets go of the keys it holds at once, and does not see them again until they are released.
+	void drop_focus(entt::registry& reg)
+	{
+		reg.ctx().erase<scn::ui_focus>();
+		auto* input = reg.ctx().find<inp::input_state>();
+		if (!input) return;
+		scn::dropped_keys dropped;
+		for (std::size_t k = 0; k < input->keyboard.size(); ++k) dropped.keys.set(k, input->keyboard[k]);
+		input->keyboard = {};
+		if (dropped.keys.any()) reg.ctx().insert_or_assign(dropped);
+	}
+
 	void ui_pointer_system(entt::registry& reg, ecs::event_writer<scn::ui_pointer_event>& events)
 	{
 		const auto* cursor = reg.ctx().find<scn::display_cursor>();
 		auto* memory = reg.ctx().find<pointer_memory>();
 		if (!cursor && !memory) return;
+		if (const auto* focus = reg.ctx().find<scn::ui_focus>(); focus && memory && !keeps_focus(reg, focus->element, memory->focus_item)) {
+			drop_focus(reg);
+		}
 		if (!memory) memory = &reg.ctx().emplace<pointer_memory>();
 		const auto* input = reg.ctx().find<inp::input_state>();
 
 		entt::entity hovered = entt::null;
-		glm::vec2 at{ 0.f };
+		glm::vec2 at = memory->at;
 		if (cursor && input) {
 			const scn::detail::ui_world_order order = scn::detail::walk_ui_world(reg);
 			if (const auto base = scn::detail::ui_layout_base_of(reg, order)) {
 				if (const auto point = ui_point(reg, *cursor, input->mouse_pos, base->size)) {
-					at = *point;
+					at = memory->at = *point;
 					hovered = element_at(reg, base->root, at, order.nodes);
 				}
 			}
@@ -135,6 +162,13 @@ namespace
 				memory->pressed = hovered;
 				memory->item = item_of(reg, hovered);
 				say(hovered, scn::ui_pointer_kind::press);
+				const auto* capture = hovered != entt::null ? reg.try_get<scn::ui_capture>(hovered) : nullptr;
+				if (capture && capture->focusable) {
+					reg.ctx().insert_or_assign(scn::ui_focus{ hovered });
+					memory->focus_item = memory->item;
+				} else if (reg.ctx().contains<scn::ui_focus>()) {
+					drop_focus(reg);
+				}
 			}
 		} else if (!down && memory->down) {
 			say(memory->pressed, scn::ui_pointer_kind::release);

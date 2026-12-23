@@ -40,7 +40,8 @@ namespace desc
 
 	template<>
 	inline constexpr auto field_attrs<scn::ui_capture_desc> = attrs(
-		f("keyboard").tooltip("The world takes the keyboard while this element is laid out"));
+		f("keyboard").tooltip("The world takes the keyboard while this element is laid out"),
+		f("focusable").write_if_not_default().tooltip("A press on the element gives its world the focus and the keyboard"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::ui_image_desc> = attrs(
@@ -81,6 +82,8 @@ namespace scn
 	struct ui_capture
 	{
 		bool keyboard = false;
+		// A press on it gives its world the focus (scn::ui_focus), and with it the keyboard.
+		bool focusable = false;
 
 		bool operator==(const ui_capture&) const = default;
 	};
@@ -197,8 +200,9 @@ namespace scn
 		ui_capture_desc& operator=(ui_capture_desc&&) = default;
 
 		bool keyboard = false;
+		bool focusable = false;
 
-		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard), (), ())
+		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard, focusable), (), ())
 	};
 
 	class SNK_API ui_clip_desc : public desc::schema_desc<ui_clip_desc, desc::schema_kind::component>

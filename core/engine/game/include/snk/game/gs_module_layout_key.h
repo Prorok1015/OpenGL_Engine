@@ -187,7 +187,7 @@ namespace gs
 			// Engine events a module's event_reader<T> copies out of the bus.
 			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
 			// #1634: the pointer events of UI elements and the ctx of a world a screen display gives input.
-			scn::ui_pointer_event, scn::ui_pointer_kind, scn::display_cursor,
+			scn::ui_pointer_event, scn::ui_pointer_kind, scn::display_cursor, scn::ui_focus,
 			// The module constructs and moves it, so its size stays in the key; its logic is behind exports since #922 PR 3.
 			ds::app_data_storage,
 			// register_desc_spawner builds the pair and inserts it into the assembler's map in module code;
