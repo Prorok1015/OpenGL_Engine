@@ -21,6 +21,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/level/scn_view_problems.h>
 #include <imgui.h>
 #include <algorithm>
 #include <format>
@@ -188,6 +189,8 @@ void edt::problems_component::follow_ui_layout()
 			mix(reinterpret_cast<std::uintptr_t>(&world.state()));
 			const auto* layout = world.state().ctx().find<scn::ui_layout_problems>();
 			mix(layout ? layout->generation : 0);
+			const auto* views = world.state().ctx().find<scn::view_problems>();
+			mix(views ? views->generation : 0);
 		});
 		mix(worlds);
 	}

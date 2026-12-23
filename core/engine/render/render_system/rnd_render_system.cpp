@@ -552,6 +552,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 	m_materials->begin_frame();
 	m_geometry->begin_frame();
 	m_pipeline->targets.begin_frame();
+	m_textures->clear_new_targets();
 
 	auto& gpu = rnd::get_gpu_profiler();
 	gpu.begin_frame(ds::profiler_current_frame());
@@ -566,6 +567,10 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// A pipeline met for the first time is built here, before the frame's first pass.
 	for (const rnd::render_packet_t& packet : all_packets) {
 		(void)m_pipeline->runtime_of(packet.camera.pipeline);
+		if (!rnd::clears_depth(packet.camera.clear)) {
+			m_pipeline->targets.keep_depth_of(rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0],
+				packet.camera.viewport);
+		}
 	}
 	if (m_pipeline->seen_generation != m_pipeline->library.generation()) {
 		m_pipeline->refresh_live_modes();
