@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <memory_resource>
 #include <optional>
 #include <unordered_map>
@@ -42,10 +43,14 @@ namespace
 	struct grid_state
 	{
 		grid_problem problem = grid_problem::none;
-		// What the elements were made from.
-		res::tag item_prefab;
-		// False for a grid just seen: elements it already has came with a snapshot, and no observer was told of them.
-		bool filled = false;
+		bool known = false;
+		// The component as the elements were last made for. Kept here, so an unchanged grid copies no tag.
+		scn::ui_grid seen;
+		// The author changed a field: the elements come down to what the grid needs now. A container that changes its size
+		// leaves them, or an animated one would spawn and remove them all the time.
+		bool trim = false;
+		// Elements that were there when the grid was first seen (a restored snapshot): the game was not told of them yet.
+		std::vector<entt::entity> untold;
 	};
 
 	struct item_prefab
@@ -74,7 +79,9 @@ namespace
 		item_prefab& prefab(res::resource_system& resources, const res::tag& tag)
 		{
 			m_resources = &resources;
-			auto [found, added] = m_prefabs.try_emplace(tag);
+			auto found = m_prefabs.find(tag);
+			const bool added = found == m_prefabs.end();
+			if (added) found = m_prefabs.try_emplace(tag).first;
 			item_prefab& prefab = found->second;
 			if (added) {
 				resources.watch(tag, this, [this, tag](const res::tag&) {
@@ -112,17 +119,28 @@ namespace
 		return std::isfinite(v.x) && std::isfinite(v.y);
 	}
 
+	// A double past the floats is the furthest float.
+	float to_float(double value)
+	{
+		constexpr double limit = std::numeric_limits<float>::max();
+		return static_cast<float>(std::clamp(value, -limit, limit));
+	}
+
 	// The rect the layout of this frame is about to give the node: its ui_rect is the last frame's, and a container that was
-	// just made or resized has to get its elements now.
-	std::optional<scn::ui_rect> rect_from_anchors(const entt::registry& reg, entt::entity node)
+	// just made or resized has to get its elements now. None: the layout does not reach it. No area where an anchor is not finite.
+	std::optional<scn::ui_rect> rect_from_anchors(const entt::registry& reg, entt::entity node, const scn::detail::ui_layout_base& base)
 	{
 		std::pmr::vector<const scn::ui_anchor*> anchors(ds::frame_allocator());
 		anchors.reserve(scn::detail::max_ui_depth);
 		entt::entity at = node;
 		for (std::size_t depth = 0; depth < scn::detail::max_ui_depth; ++depth) {
-			if (const auto* root = reg.try_get<scn::ui_root>(at)) {
-				scn::ui_rect rect{ glm::vec2{ 0.f }, root->size };
-				for (auto anchor = anchors.rbegin(); anchor != anchors.rend(); ++anchor) rect = scn::detail::anchored_rect(rect, **anchor);
+			if (reg.all_of<scn::ui_root>(at)) {
+				if (at != base.root) return std::nullopt;
+				scn::ui_rect rect{ glm::vec2{ 0.f }, base.size };
+				for (auto anchor = anchors.rbegin(); anchor != anchors.rend(); ++anchor) {
+					rect = scn::detail::anchored_rect(rect, **anchor);
+					if (!finite(rect.min) || !finite(rect.max)) return scn::ui_rect{};
+				}
 				return rect;
 			}
 			if (const auto* anchor = reg.try_get<scn::ui_anchor>(at)) anchors.push_back(anchor);
@@ -144,8 +162,8 @@ namespace
 
 	grid_problem data_problem(const scn::ui_grid& grid)
 	{
-		if (!finite(grid.item_size) || !finite(grid.spacing)) return grid_problem::bad_size;
 		const glm::vec2 pitch = grid.item_size + grid.spacing;
+		if (!finite(grid.item_size) || !finite(grid.spacing) || !finite(pitch)) return grid_problem::bad_size;
 		if (grid.item_size.x <= 0.f || grid.item_size.y <= 0.f || pitch.x <= 0.f || pitch.y <= 0.f) return grid_problem::bad_size;
 		return grid.count < 0 || grid.columns < 0 ? grid_problem::negative : grid_problem::none;
 	}
@@ -161,7 +179,7 @@ namespace
 		out.columns = grid.columns > 0 ? grid.columns : static_cast<std::int64_t>(std::clamp(fit, 1.0, static_cast<double>(k_max_elements)));
 		const std::int64_t rows = (grid.count + out.columns - 1) / out.columns;
 		const double height = static_cast<double>(rows) * out.pitch.y - (rows > 0 ? grid.spacing.y : 0.f);
-		out.max_scroll = static_cast<float>(std::max(0.0, height - out.container.y));
+		out.max_scroll = to_float(std::max(0.0, height - out.container.y));
 		return out;
 	}
 
@@ -182,15 +200,15 @@ namespace
 		item_window out;
 		out.cut = wanted > k_max_elements;
 		out.size = std::min({ std::max(wanted, live), std::int64_t{ grid.count }, k_max_elements });
-		const auto row = static_cast<std::int64_t>(std::floor(static_cast<double>(offset) / metrics.pitch.y));
+		const auto row = static_cast<std::int64_t>(std::min(std::floor(static_cast<double>(offset) / metrics.pitch.y), static_cast<double>(grid.count)));
 		out.first = std::clamp<std::int64_t>((row - k_spare_rows) * metrics.columns, 0, grid.count - out.size);
 		return out;
 	}
 
 	scn::ui_anchor place_of(const scn::ui_grid& grid, const grid_metrics& metrics, float offset, std::int64_t index)
 	{
-		const glm::vec2 min{ static_cast<float>(index % metrics.columns) * metrics.pitch.x,
-			static_cast<float>(static_cast<double>(index / metrics.columns) * metrics.pitch.y - offset) };
+		const glm::vec2 min{ to_float(static_cast<double>(index % metrics.columns) * metrics.pitch.x),
+			to_float(static_cast<double>(index / metrics.columns) * metrics.pitch.y - offset) };
 		return scn::ui_anchor{ .offset_min = min, .offset_max = min + grid.item_size };
 	}
 
@@ -206,18 +224,15 @@ namespace
 		return false;
 	}
 
-	void cancel_tweens_below(entt::registry& reg, entt::entity root)
+	// The children are copied: ending a tween may remove a component, and an observer of that is the game's.
+	void cancel_tweens_below(entt::registry& reg, entt::entity e, std::size_t depth = 0)
 	{
-		std::pmr::vector<entt::entity> stack(ds::frame_allocator());
-		stack.reserve(32);
-		stack.push_back(root);
-		while (!stack.empty()) {
-			const entt::entity e = stack.back();
-			stack.pop_back();
-			if (!reg.valid(e)) continue;
-			scn::cancel_tweens(reg, e);
-			if (const auto* kids = reg.try_get<scn::children_component>(e)) stack.insert(stack.end(), kids->children.begin(), kids->children.end());
-		}
+		if (!reg.valid(e) || depth >= scn::detail::max_ui_depth) return;
+		scn::cancel_tweens(reg, e);
+		const auto* found = reg.valid(e) ? reg.try_get<scn::children_component>(e) : nullptr;
+		if (!found) return;
+		const std::pmr::vector<entt::entity> kids(found->children.begin(), found->children.end(), ds::frame_allocator());
+		for (const entt::entity kid : kids) cancel_tweens_below(reg, kid, depth + 1);
 	}
 
 	struct grid_result
@@ -227,44 +242,41 @@ namespace
 		bool done = true;
 	};
 
-	// Everything read from the registry is copied before the first write: an observer of what is written here may change the
-	// count, remove an element or the grid itself.
+	// What the registry holds is looked up again after every write: an observer of what is written here may change the grid,
+	// remove an element or the grid itself, or make entities.
 	class grid_update
 	{
 	public:
-		grid_update(entt::registry& reg, ui_grid_memory& memory, entt::entity grid, grid_state& state)
-			: m_reg(reg), m_memory(memory), m_entity(grid), m_grid(reg.get<scn::ui_grid>(grid)), m_state(state)
+		grid_update(entt::registry& reg, ui_grid_memory& memory, const std::optional<scn::detail::ui_layout_base>& base, entt::entity grid,
+			grid_state& state)
+			: m_reg(reg), m_memory(memory), m_base(base), m_entity(grid), m_state(state), m_grid(state.seen)
 		{
 		}
 
 		grid_result run()
 		{
-			collect_elements();
-			if (m_state.filled && m_state.item_prefab != m_grid.item_prefab) {
-				despawn_all();
-				m_elements.clear();
-			}
-			m_state.item_prefab = m_grid.item_prefab;
-			if (const grid_problem bad = data_problem(m_grid); bad != grid_problem::none) {
-				despawn_all();
-				return { bad };
-			}
-			const auto rect = rect_from_anchors(m_reg, m_entity);
-			if (!rect) return { grid_problem::no_layout };
+			take_grid();
+			if (const grid_problem bad = data_problem(m_grid); bad != grid_problem::none) return empty(bad);
+			const auto rect = m_base && m_reg.valid(m_base->root) ? rect_from_anchors(m_reg, m_entity, *m_base) : std::nullopt;
+			if (!rect) return empty(grid_problem::no_layout);
 			item_prefab* prefab = nullptr;
 			const grid_problem without = find_prefab(prefab);
 			const auto metrics = metrics_of(m_grid, *rect);
-			if (!metrics) return { without };
+			if (!metrics) return empty(without);
 
 			const auto* scroll = m_reg.try_get<scn::ui_scroll>(m_entity);
 			const float asked = scroll && std::isfinite(scroll->offset) ? scroll->offset : 0.f;
 			const scn::ui_scroll kept{ std::clamp(asked, 0.f, metrics->max_scroll), metrics->max_scroll };
-			if (!scroll || *scroll != kept) m_reg.emplace_or_replace<scn::ui_scroll>(m_entity, kept);
-			if (!intact()) return { grid_problem::none, false };
+			if (!scroll || *scroll != kept) {
+				m_reg.emplace_or_replace<scn::ui_scroll>(m_entity, kept);
+				if (!intact()) return { grid_problem::none, false };
+			}
 
-			const item_window window = window_of(m_grid, *metrics, kept.offset, static_cast<std::int64_t>(m_elements.size()));
-			return { without != grid_problem::none ? without : window.cut ? grid_problem::too_many : grid_problem::none,
-				show(window, *metrics, kept.offset, prefab) };
+			collect_elements();
+			const item_window window = window_of(m_grid, *metrics, kept.offset, m_state.trim ? 0 : static_cast<std::int64_t>(m_elements.size()));
+			const bool done = show(window, *metrics, kept.offset, prefab);
+			if (done) m_state.trim = false;
+			return { without != grid_problem::none ? without : window.cut ? grid_problem::too_many : grid_problem::none, done };
 		}
 
 	private:
@@ -275,8 +287,26 @@ namespace
 			return now && *now == m_grid;
 		}
 
+		void take_grid()
+		{
+			const auto& now = m_reg.get<scn::ui_grid>(m_entity);
+			if (!m_state.known) {
+				m_state.known = true;
+				m_state.seen = now;
+				collect_elements();
+				m_state.untold.assign(m_elements.begin(), m_elements.end());
+				return;
+			}
+			if (m_state.seen == now) return;
+			const bool other_prefab = m_state.seen.item_prefab != now.item_prefab;
+			m_state.seen = now;
+			m_state.trim = true;
+			if (other_prefab) empty(grid_problem::none);
+		}
+
 		void collect_elements()
 		{
+			m_elements.clear();
 			const auto* kids = m_reg.try_get<scn::children_component>(m_entity);
 			if (!kids) return;
 			const auto* leaving = m_reg.ctx().find<scn::despawn_queue>();
@@ -288,9 +318,12 @@ namespace
 			}
 		}
 
-		void despawn_all()
+		grid_result empty(grid_problem problem)
 		{
+			collect_elements();
 			for (const entt::entity e : m_elements) scn::despawn(m_reg, e);
+			m_elements.clear();
+			return { problem };
 		}
 
 		// `out` only when elements can be spawned now; none of a problem: it still loads, or there is nothing to show.
@@ -328,7 +361,7 @@ namespace
 
 			for (const auto& [e, index] : kept) {
 				if (!place(e, place_of(m_grid, metrics, offset, index))) return false;
-				if (!m_state.filled && !signal(e, index)) return false;
+				if (take_untold(e) && !signal(e, index)) return false;
 			}
 			std::size_t next_free = 0;
 			for (std::int64_t slot = 0; slot < window.size; ++slot) {
@@ -339,6 +372,7 @@ namespace
 					const entt::entity e = free[next_free++];
 					if (!place(e, anchor)) return false;
 					cancel_tweens_below(m_reg, e);
+					take_untold(e);
 					if (!signal(e, index)) return false;
 				} else {
 					if (!prefab) break;
@@ -347,6 +381,15 @@ namespace
 				}
 			}
 			for (; next_free < free.size(); ++next_free) scn::despawn(m_reg, free[next_free]);
+			return true;
+		}
+
+		// Whether the game was not told of the element yet. Each is taken once, so a repeated attempt fills none again.
+		bool take_untold(entt::entity e)
+		{
+			const auto found = std::ranges::find(m_state.untold, e);
+			if (found == m_state.untold.end()) return false;
+			m_state.untold.erase(found);
 			return true;
 		}
 
@@ -384,9 +427,10 @@ namespace
 
 		entt::registry& m_reg;
 		ui_grid_memory& m_memory;
+		const std::optional<scn::detail::ui_layout_base>& m_base;
 		entt::entity m_entity;
-		scn::ui_grid m_grid;
 		grid_state& m_state;
+		const scn::ui_grid& m_grid;
 		std::pmr::vector<entt::entity> m_elements{ ds::frame_allocator() };
 	};
 
@@ -395,9 +439,9 @@ namespace
 		const std::string name = scn::detail::ui_node_name(reg, e);
 		const auto& grid = reg.get<scn::ui_grid>(e);
 		switch (problem) {
-		case grid_problem::no_layout: return std::format("ui_grid '{}' is not under a ui_root: nothing is shown", name);
+		case grid_problem::no_layout: return std::format("ui_grid '{}' is not in the world's layout (its ui_root needs a camera and a size): nothing is shown", name);
 		case grid_problem::bad_size:
-			return std::format("ui_grid '{}': item_size and item_size + spacing must be positive: nothing is shown", name);
+			return std::format("ui_grid '{}': item_size and item_size + spacing must be positive and finite: nothing is shown", name);
 		case grid_problem::negative: return std::format("ui_grid '{}': count and columns cannot be negative: nothing is shown", name);
 		case grid_problem::too_many:
 			return std::format("ui_grid '{}' would need more than {} elements at once: the rest is not shown; is item_size too small?",
@@ -431,7 +475,10 @@ namespace
 		auto* memory = reg.ctx().find<ui_grid_memory>();
 		const auto view = reg.view<scn::ui_grid>();
 		if (!memory && view.empty()) return;
-		if (!memory) memory = &reg.ctx().emplace<ui_grid_memory>();
+		if (!memory) {
+			memory = &reg.ctx().emplace<ui_grid_memory>();
+			reg.ctx().emplace<scn::detail::ui_grid_rows>();
+		}
 
 		std::pmr::vector<entt::entity> grids(ds::frame_allocator());
 		grids.reserve(view.size());
@@ -448,6 +495,7 @@ namespace
 			return true;
 		}) != 0;
 
+		const auto base = scn::detail::ui_layout_base_of(reg, scn::detail::walk_ui_world(reg));
 		for (const entt::entity e : grids) {
 			if (!reg.valid(e) || !reg.all_of<scn::ui_grid>(e)) continue;
 			grid_state& state = memory->grids[e];
@@ -456,10 +504,8 @@ namespace
 			constexpr int k_attempts = 3;
 			for (int attempt = 0; attempt < k_attempts; ++attempt) {
 				if (!reg.valid(e) || !reg.all_of<scn::ui_grid>(e)) break;
-				result = grid_update(reg, *memory, e, state).run();
-				if (!result.done) continue;
-				state.filled = true;
-				break;
+				result = grid_update(reg, *memory, base, e, state).run();
+				if (result.done) break;
 			}
 			if (state.problem != result.problem) {
 				state.problem = result.problem;
@@ -476,11 +522,11 @@ void scn::detail::refill_ui_items(entt::registry& reg, std::span<const entt::ent
 	if (reg.view<ui_item>().empty()) return;
 	std::vector<entt::entity> items;
 	for (entt::entity at : rebuilt) {
-		while (reg.valid(at) && !reg.all_of<ui_item>(at)) {
+		for (std::size_t depth = 0; depth < max_ui_depth && reg.valid(at) && !reg.all_of<ui_item>(at); ++depth) {
 			const auto* parent = reg.try_get<parent_component>(at);
 			at = parent ? parent->parent : entt::entity{ entt::null };
 		}
-		if (reg.valid(at) && std::ranges::find(items, at) == items.end()) items.push_back(at);
+		if (reg.valid(at) && reg.all_of<ui_item>(at) && std::ranges::find(items, at) == items.end()) items.push_back(at);
 	}
 	for (const entt::entity e : items) {
 		if (reg.valid(e) && reg.all_of<ui_item>(e)) reg.patch<ui_item>(e);
@@ -497,10 +543,11 @@ bool scn::ui_scroll_to(entt::registry& reg, entt::entity grid, std::int32_t inde
 {
 	const auto* found = reg.valid(grid) ? reg.try_get<ui_grid>(grid) : nullptr;
 	if (!found || index < 0 || index >= found->count || data_problem(*found) != grid_problem::none) return false;
-	const auto rect = rect_from_anchors(reg, grid);
+	const auto base = detail::ui_layout_base_of(reg, detail::walk_ui_world(reg));
+	const auto rect = base ? rect_from_anchors(reg, grid, *base) : std::nullopt;
 	const auto metrics = rect ? metrics_of(*found, *rect) : std::nullopt;
 	if (!metrics) return false;
-	const float top = static_cast<float>(static_cast<double>(index / metrics->columns) * metrics->pitch.y);
+	const float top = to_float(static_cast<double>(index / metrics->columns) * metrics->pitch.y);
 	const float bottom = top + found->item_size.y;
 	const auto* scroll = reg.try_get<ui_scroll>(grid);
 	float offset = scroll && std::isfinite(scroll->offset) ? scroll->offset : 0.f;

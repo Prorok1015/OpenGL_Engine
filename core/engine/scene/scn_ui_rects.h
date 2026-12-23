@@ -1,10 +1,13 @@
 #pragma once
+#include <snk/common/mem_allocator.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <memory_resource>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -27,7 +30,24 @@ namespace scn::detail
 		return std::format("entity {}", entt::to_integral(e));
 	}
 
-	// World ctx: the grids' rows, published by the layout with its own.
+	// The ui_roots and the first camera in node order: depth first from the world's roots, children in their order. Only the
+	// node tree counts: the editor's camera is a parentless entity in the same world. Frame temporary.
+	struct ui_world_order
+	{
+		std::pmr::vector<entt::entity> roots{ ds::frame_allocator() };
+		entt::entity camera = entt::null;
+	};
+	ui_world_order walk_ui_world(entt::registry& reg);
+
+	// The one ui_root the layout lays out; none without a camera or a positive finite size.
+	struct ui_layout_base
+	{
+		entt::entity root = entt::null;
+		glm::vec2 size{ 0.f };
+	};
+	std::optional<ui_layout_base> ui_layout_base_of(const entt::registry& reg, const ui_world_order& order);
+
+	// World ctx: the grids' rows, published by the layout with its own. There once "scn::ui_grid" ran in the world.
 	struct ui_grid_rows
 	{
 		std::vector<std::string> rows;

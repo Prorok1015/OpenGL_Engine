@@ -94,6 +94,8 @@ namespace scn
 	SNK_API bool ui_scroll_to(entt::registry& reg, entt::entity grid, std::int32_t index);
 
 	// Registers "scn::ui_grid" (post_update, before "scn::ui_layout", not in Edit): a world with grids lists both. What a
-	// grid cannot show as it is written is a row of ui_layout_problems.
+	// grid cannot show as it is written is a row of ui_layout_problems. A changed field of ui_grid brings the elements to what
+	// it needs; a container without an area has none. The editor's Play has no hot reload: an edited item_prefab shows there
+	// when Play starts again.
 	SNK_API void init_ui_grid_system(ecs::system_factory& factory);
 }

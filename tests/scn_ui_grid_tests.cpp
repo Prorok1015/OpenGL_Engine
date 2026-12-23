@@ -3,6 +3,7 @@
 #include "heap_allocation_counter.hpp"
 #include <snk/common/mem_allocator.h>
 #include <snk/ecs/ecs_system.h>
+#include <snk/input/inp_events.hpp>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -19,6 +20,7 @@
 #include <entt/entt.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -27,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // #1637 US-67-I PR 1: a grid of a thousand items with a hundred elements, reused as it scrolls.
@@ -87,10 +90,12 @@ struct filler
 {
 	std::map<entt::entity, int> calls;
 	int constructed = 0;
+	bool only_children = false;
 	std::function<void(entt::registry&, entt::entity)> then;
 
 	void on_construct(entt::registry& reg, entt::entity e)
 	{
+		if (only_children && !reg.all_of<scn::children_component>(e)) return;
 		++constructed;
 		on_signal(reg, e);
 	}
@@ -136,9 +141,11 @@ struct grid_fixture : test_util::scene_env
 		put("card.prefab.desc", card(1));
 	}
 
-	void load(const std::string& grid)
+	void load(const std::string& grid) { load_text(grid_level(grid)); }
+
+	void load_text(const std::string& text)
 	{
-		level = scene_env::load<scn::level_desc>(put("lv.desc", grid_level(grid)));
+		level = scene_env::load<scn::level_desc>(put("lv.desc", text));
 		set.load_from_desc(*level, sf, *assembler);
 		scn::attach_timeline_services(reg(), { &catalog, rs.get(), descs.get(), &timeline_problems });
 		reg().get<scn::camera_component>(node("cam")).m_viewport.size = { 1000, 600 };
@@ -317,9 +324,10 @@ BOOST_AUTO_TEST_CASE(the_columns_follow_the_width_in_the_same_frame)
 	check_items(0, 89, 0.f, 5);
 	BOOST_TEST(game.calls.empty());
 
+	// The author's change brings them down to what a list needs.
 	grid().columns = 1;
 	frames(1);
-	check_items(0, 89, 0.f, 1);
+	check_items(0, 8, 0.f, 1);
 }
 
 BOOST_AUTO_TEST_CASE(bad_data_is_a_row_and_an_empty_grid)
@@ -363,6 +371,11 @@ BOOST_AUTO_TEST_CASE(a_container_without_an_area_waits)
 	reg().get<scn::ui_anchor>(node("cards")).max = { 1.f, 1.f };
 	frames(1);
 	check_items(0, 89, 0.f);
+
+	reg().get<scn::ui_anchor>(node("cards")).max = { 1.f, 0.f };
+	frames(1);
+	BOOST_TEST(elements().empty());
+	BOOST_TEST(rows().empty());
 }
 
 BOOST_AUTO_TEST_CASE(a_tiny_item_does_not_spawn_thousands)
@@ -374,6 +387,58 @@ BOOST_AUTO_TEST_CASE(a_tiny_item_does_not_spawn_thousands)
 	frames(3);
 	BOOST_TEST(elements().size() == 1024u);
 	check_row("more than 1024 elements");
+
+	// Corrected, the grid does not keep them.
+	grid().item_size = { 90.f, 90.f };
+	grid().spacing = { 10.f, 10.f };
+	frames(1);
+	check_items(0, 89, 0.f);
+	BOOST_TEST(rows().empty());
+
+	grid().count = 5000;
+	grid().columns = 5000;
+	frames(1);
+	BOOST_TEST(elements().size() == 1024u);
+	check_row("more than 1024 elements");
+}
+
+BOOST_AUTO_TEST_CASE(numbers_at_the_edge_of_their_types)
+{
+	load(k_thousand);
+	frames(3);
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float infinity = std::numeric_limits<float>::infinity();
+	const float large = std::numeric_limits<float>::max();
+	const scn::ui_grid good = grid();
+	for (const auto& [size, spacing] : { std::pair{ glm::vec2{ nan, 90.f }, good.spacing }, std::pair{ glm::vec2{ 90.f, infinity }, good.spacing },
+			 std::pair{ good.item_size, glm::vec2{ nan, 0.f } }, std::pair{ glm::vec2{ large }, glm::vec2{ large } } }) {
+		grid().item_size = size;
+		grid().spacing = spacing;
+		frames(1);
+		BOOST_TEST(elements().empty());
+		check_row("must be positive and finite");
+	}
+
+	grid().item_size = good.item_size;
+	grid().spacing = good.spacing;
+	grid().count = std::numeric_limits<std::int32_t>::max();
+	frames(3);
+	BOOST_TEST(elements().size() == 90u);
+	scroll().offset = scroll().max;
+	frames(1);
+	BOOST_TEST(elements().size() == 90u);
+	BOOST_TEST(elements().rbegin()->first == std::numeric_limits<std::int32_t>::max() - 1);
+
+	// Rows so high that the last one is past the floats.
+	grid().item_size = { 90.f, large / 2.f };
+	frames(3);
+	BOOST_TEST(std::isfinite(scroll().max));
+	scroll().offset = scroll().max;
+	frames(1);
+	for (const auto& [index, e] : elements()) {
+		const scn::ui_anchor& anchor = reg().get<scn::ui_anchor>(e);
+		BOOST_TEST(std::isfinite(anchor.offset_min.y));
+	}
 }
 
 BOOST_AUTO_TEST_CASE(a_prefab_that_is_not_there_is_a_row_until_it_is)
@@ -411,10 +476,91 @@ BOOST_AUTO_TEST_CASE(a_grid_outside_a_layout_is_a_row)
 	reg().remove<scn::ui_grid>(node("cards"));
 	frames(2);
 	BOOST_TEST(elements().empty());
-	check_row("not under a ui_root");
+	check_row("not in the world's layout");
 	reg().remove<scn::ui_grid>(node("outside"));
 	frames(1);
 	BOOST_TEST(rows().empty());
+}
+
+// What the layout does not lay out gets no elements either.
+BOOST_AUTO_TEST_CASE(a_grid_the_layout_does_not_reach_is_empty)
+{
+	load(k_thousand);
+	frames(3);
+	const entt::entity cam = node("cam");
+	const scn::camera_component camera = reg().get<scn::camera_component>(cam);
+	const auto has_row = [&](std::string_view text) {
+		return std::ranges::any_of(rows(), [&](const std::string& row) { return row.find(text) != std::string::npos; });
+	};
+	reg().remove<scn::camera_component>(cam);
+	frames(1);
+	BOOST_TEST(elements().empty());
+	BOOST_TEST(has_row("ui_grid 'cards' is not in the world's layout"));
+	reg().emplace<scn::camera_component>(cam, camera);
+	frames(3);
+	check_items(0, 89, 0.f);
+
+	reg().get<scn::ui_root>(node("layout")).size.x = 0.f;
+	frames(1);
+	BOOST_TEST(elements().empty());
+	reg().get<scn::ui_root>(node("layout")).size.x = 1000.f;
+	frames(3);
+	check_items(0, 89, 0.f);
+
+	// A second ui_root is not laid out.
+	const scn::ui_grid copy = grid();
+	const entt::entity outside = node("outside");
+	reg().emplace<scn::ui_root>(outside);
+	reg().emplace<scn::ui_grid>(outside, copy);
+	frames(3);
+	check_items(0, 89, 0.f);
+	BOOST_TEST(has_row("ui_grid 'outside' is not in the world's layout"));
+}
+
+BOOST_AUTO_TEST_CASE(a_container_deep_in_the_tree_is_measured_as_it_is_laid_out)
+{
+	load(k_thousand);
+	const entt::entity cards = node("cards");
+	const entt::entity layout = node("layout");
+	const auto child_of = [&](entt::entity parent) {
+		const entt::entity e = reg().create();
+		reg().emplace<scn::parent_component>(e, scn::parent_component{ parent });
+		reg().emplace<scn::children_component>(e);
+		reg().get<scn::children_component>(parent).children.push_back(e);
+		return e;
+	};
+	reg().get<scn::children_component>(layout).children.clear();
+	const entt::entity panel = child_of(layout);
+	reg().emplace<scn::ui_anchor>(panel, scn::ui_anchor{ .max = { 0.5f, 1.f } });
+	const entt::entity plain = child_of(panel);
+	reg().get<scn::children_component>(plain).children.push_back(cards);
+	reg().get<scn::parent_component>(cards).parent = plain;
+	frames(3);
+	// Half the width: five columns.
+	check_items(0, 44, 0.f, 5);
+}
+
+BOOST_AUTO_TEST_CASE(a_world_without_the_grid_system_says_so)
+{
+	std::string text = grid_level(k_thousand);
+	const std::string system = R"("scn::ui_grid",)";
+	text.erase(text.find(system), system.size());
+	load_text(text);
+	frames(2);
+	check_row("not the system 'scn::ui_grid'");
+	BOOST_TEST(elements().empty());
+}
+
+BOOST_AUTO_TEST_CASE(removed_elements_leave_no_capture)
+{
+	load(k_thousand);
+	frames(3);
+	for (const auto& [index, e] : elements()) reg().emplace<scn::ui_capture>(e);
+	frames(1);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 60u);
+	grid().count = 5;
+	frames(1);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 5u);
 }
 
 BOOST_AUTO_TEST_CASE(a_grid_inside_its_own_item_is_not_filled)
@@ -468,6 +614,89 @@ BOOST_AUTO_TEST_CASE(a_filler_may_change_the_grid)
 	BOOST_TEST(elements().empty());
 }
 
+// The grid changes in the middle of the first filling, and again on every call: each element is still filled once.
+BOOST_AUTO_TEST_CASE(a_repeated_attempt_fills_no_element_twice)
+{
+	load(k_thousand);
+	const entt::entity cards = node("cards");
+	game.then = [&](entt::registry& world, entt::entity e) {
+		if (world.get<scn::ui_item>(e).index == 30) world.get<scn::ui_grid>(cards).columns = 10;
+	};
+	frames(4);
+	check_items(0, 89, 0.f);
+	BOOST_TEST(game.each_once(90u));
+	BOOST_TEST(game.constructed == 90);
+}
+
+BOOST_AUTO_TEST_CASE(a_filler_that_always_changes_the_grid_ends)
+{
+	load(k_thousand);
+	const entt::entity cards = node("cards");
+	game.then = [&](entt::registry& world, entt::entity) {
+		auto& count = world.get<scn::ui_grid>(cards).count;
+		count = count == 1000 ? 1001 : 1000;
+	};
+	frames(45);
+	check_items(0, 89, 0.f);
+	BOOST_TEST(game.each_once(90u));
+}
+
+BOOST_AUTO_TEST_CASE(a_filler_may_make_ui_of_its_own)
+{
+	load(k_thousand);
+	int made = 0;
+	game.then = [&](entt::registry& world, entt::entity) {
+		// Enough to move the storages the grid reads.
+		for (int i = 0; i < 20; ++i) {
+			const entt::entity e = world.create();
+			world.emplace<scn::ui_anchor>(e);
+			world.emplace<scn::ui_item>(e, scn::ui_item{ -1 - made });
+			world.emplace<scn::ui_scroll>(e);
+			++made;
+			world.destroy(e);
+		}
+	};
+	// The entities made there signal ui_item too: only the elements of the grid are filled.
+	game.only_children = true;
+	frames(3);
+	check_items(0, 89, 0.f);
+	scroll().offset = 4000.f;
+	frames(1);
+	check_items(390, 479, 4000.f);
+}
+
+struct scroll_watcher
+{
+	std::function<void(entt::registry&)> then;
+	void on(entt::registry& reg, entt::entity) { if (then) std::exchange(then, nullptr)(reg); }
+};
+
+BOOST_AUTO_TEST_CASE(an_observer_of_the_scroll_may_remove_elements)
+{
+	load(k_thousand);
+	frames(3);
+	scroll_watcher watcher;
+	reg().on_update<scn::ui_scroll>().connect<&scroll_watcher::on>(watcher);
+	const entt::entity cards = node("cards");
+	const auto shown = elements();
+	watcher.then = [&](entt::registry& world) {
+		std::erase(world.get<scn::children_component>(cards).children, shown.at(3));
+		world.destroy(shown.at(3));
+		world.remove<scn::ui_item>(shown.at(4));
+	};
+	// Out of range, so the system writes the scroll itself.
+	scroll().offset = -10.f;
+	frames(1);
+	BOOST_TEST(!watcher.then);
+	check_items(0, 89, 0.f);
+
+	watcher.then = [&](entt::registry& world) { world.remove<scn::ui_grid>(cards); };
+	scroll().offset = -10.f;
+	frames(2);
+	BOOST_TEST(elements().empty());
+	reg().on_update<scn::ui_scroll>().disconnect(&watcher);
+}
+
 BOOST_AUTO_TEST_CASE(a_tween_does_not_follow_an_element_to_another_item)
 {
 	load(k_thousand);
@@ -484,6 +713,31 @@ BOOST_AUTO_TEST_CASE(a_tween_does_not_follow_an_element_to_another_item)
 	BOOST_TEST(at[3].x > 0.f);
 	frames(3);
 	BOOST_TEST((reg().get<scn::local_transform>(e).local == at));
+}
+
+// Tweens below the element end too, and before the game is told: one it starts for the new item goes on.
+BOOST_AUTO_TEST_CASE(tweens_end_before_the_element_is_filled)
+{
+	load(k_thousand);
+	frames(3);
+	const entt::entity e = elements().at(0);
+	const entt::entity stat = reg().get<scn::children_component>(e).children.at(0);
+	const auto start = [&](entt::entity on, const glm::vec3& to) {
+		std::string error;
+		BOOST_REQUIRE_MESSAGE(static_cast<bool>(scn::tween(reg(), on, "transform", "/position", to, 1000.f, scn::tween_ease::linear, {}, &error)), error);
+	};
+	start(stat, { 100.f, 0.f, 0.f });
+	frames(2);
+	game.then = [&](entt::registry&, entt::entity filled) {
+		if (filled == e) start(e, { 0.f, 100.f, 0.f });
+	};
+	scroll().offset = 5000.f;
+	frames(1);
+	const glm::mat4 below = reg().get<scn::local_transform>(stat).local;
+	const float own = reg().get<scn::local_transform>(e).local[3].y;
+	frames(3);
+	BOOST_TEST((reg().get<scn::local_transform>(stat).local == below));
+	BOOST_TEST(reg().get<scn::local_transform>(e).local[3].y > own);
 }
 
 BOOST_AUTO_TEST_CASE(a_reload_of_the_item_prefab_fills_each_element_again)
@@ -516,6 +770,50 @@ BOOST_AUTO_TEST_CASE(a_reload_of_the_item_prefab_fills_each_element_again)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(a_reload_of_what_is_inside_an_item_fills_it_again)
+{
+	put("inner.prefab.desc", card(1));
+	put("stat.desc", R"({"__type":"stat_desc","hp":3})");
+	put("card.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000c3","name":"inst","components":{"base":"memory://t/inner.prefab.desc"}},
+		{"__id":"00000000000000c4","name":"own","components":{"s":{"__type":"stat_desc","__parent":"memory://t/stat.desc"}}}]})");
+	load(k_thousand);
+	frames(3);
+	BOOST_REQUIRE_EQUAL(elements().size(), 90u);
+	game.clear();
+
+	const res::tag inner = put("inner.prefab.desc", card(5));
+	rs->signal_changed(inner);
+	pump();
+	scn::trigger_hot_reload(*assembler, reg(), rs->require_sync<desc::desc_base>(inner));
+	BOOST_TEST(game.each_once(90u));
+
+	game.clear();
+	const res::tag stat = put("stat.desc", R"({"__type":"stat_desc","hp":8})");
+	rs->signal_changed(stat);
+	pump();
+	assembler->trigger_hot_reload_for_component(reg(), rs->require_sync<desc::desc_base>(stat));
+	BOOST_TEST(game.each_once(90u));
+}
+
+BOOST_AUTO_TEST_CASE(the_place_of_an_element_wins_over_its_prefabs_anchor)
+{
+	const auto anchored = [](int hp) {
+		return std::format(R"({{"__type":"prefab_desc","__version":5,"components":{{"a":{{"__type":"ui_anchor_desc","max":[1,1]}}}},"children":[
+			{{"__id":"00000000000000c1","name":"stat","components":{{"s":{{"__type":"stat_desc","hp":{}}}}}}}]}})", hp);
+	};
+	put("card.prefab.desc", anchored(1));
+	load(k_thousand);
+	frames(3);
+	check_items(0, 89, 0.f);
+	const res::tag tag = put("card.prefab.desc", anchored(2));
+	rs->signal_changed(tag);
+	pump();
+	scn::trigger_hot_reload(*assembler, reg(), rs->require_sync<desc::desc_base>(tag));
+	frames(2);
+	check_items(0, 89, 0.f);
+}
+
 BOOST_AUTO_TEST_CASE(a_restored_world_keeps_its_elements_and_fills_them_once)
 {
 	load(k_thousand);
@@ -536,6 +834,11 @@ BOOST_AUTO_TEST_CASE(a_restored_world_keeps_its_elements_and_fills_them_once)
 	restored_set.add_systems(world, { "scn::ui_grid", "scn::ui_layout" }, sf);
 	filler fresh;
 	fresh.listen(world.state());
+	// Changed in the middle of it, the grid still fills each once.
+	int told = 0;
+	fresh.then = [&](entt::registry& state, entt::entity) {
+		if (++told == 30) state.get<scn::ui_grid>(state.view<scn::ui_grid>().front()).columns = 10;
+	};
 	for (int i = 0; i < 3; ++i) {
 		restored_set.update(one_frame);
 		pump();
@@ -598,8 +901,11 @@ BOOST_AUTO_TEST_CASE(a_warm_scroll_takes_nothing_from_the_heap)
 		scroll().offset = static_cast<float>(i) * 130.f;
 		frames(1);
 	}
+	BOOST_TEST(grid_allocations == 0u, "scrolling: " << grid_heap_report);
+	grid_allocations = 0;
+	frames(4);
 	grid_heap_on = false;
-	BOOST_TEST(grid_allocations == 0u, grid_heap_report);
+	BOOST_TEST(grid_allocations == 0u, "at rest: " << grid_heap_report);
 }
 #endif
 
