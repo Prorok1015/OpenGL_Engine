@@ -274,6 +274,7 @@ namespace edt {
 		std::unique_ptr<edt::game_build_component> m_build;
 		// The upgrade of an older project the editor was restarted for (#1814); after the builder and the reloader it calls.
 		std::unique_ptr<project_upgrade> m_upgrade;
+		std::vector<std::string> unloaded_runtime_modules(ds::app_data_storage& data) const;
 		// The refused modules in Problems, and the same build and reload as their fix.
 		std::unique_ptr<module_problem_publisher> m_module_problems;
 		std::unique_ptr<project_upgrade> m_rebuild;

@@ -10,13 +10,19 @@ edt::project_upgrade::project_upgrade(ports from)
 void edt::project_upgrade::start()
 {
 	if (!m_ports.can_build()) {
-		m_ports.open_migration();
+		finish();
+		return;
+	}
+	if (m_ports.declined && m_ports.declined()) {
+		m_ports.stopped("the project is not trusted (Project > Trust Project Modules...)");
 		return;
 	}
 	m_ports.build([this, alive = std::weak_ptr<int>(m_alive)](const build_outcome& outcome) {
 		if (alive.expired()) return;
 		if (outcome.kind != build_outcome::succeeded) {
-			m_ports.stopped(outcome.message.empty() ? std::string("the game module was not built") : outcome.message);
+			if (!outcome.told) {
+				m_ports.stopped(outcome.message.empty() ? std::string("the game module was not built") : outcome.message);
+			}
 			return;
 		}
 		auto modules = std::make_shared<std::vector<std::string>>();
@@ -25,10 +31,21 @@ void edt::project_upgrade::start()
 	});
 }
 
+void edt::project_upgrade::finish()
+{
+	if (const std::vector<std::string> modules = m_ports.unloaded(); !modules.empty()) {
+		std::string names;
+		for (const std::string& module : modules) names += (names.empty() ? "" : ", ") + module;
+		m_ports.stopped(std::format("not loaded: {}", names));
+		return;
+	}
+	m_ports.open_migration();
+}
+
 void edt::project_upgrade::reload_from(std::shared_ptr<const std::vector<std::string>> modules, std::size_t index)
 {
 	if (index == modules->size()) {
-		m_ports.open_migration();
+		finish();
 		return;
 	}
 	const std::string module = (*modules)[index];

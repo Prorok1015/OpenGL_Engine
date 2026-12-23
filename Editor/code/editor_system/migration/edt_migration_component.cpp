@@ -54,6 +54,7 @@ void edt::migration_component::install(std::vector<registration>& out, const std
 	// then attaches the level and loads it again from disk.
 	{
 		migration_deps migration{ m_ports.context.jobs() };
+	migration.unloaded_modules = m_ports.unloaded_modules;
 		migration.geometry_checks = m_geometry_checks;
 		migration.log_filter = m_ports.log_filter;
 		const prj::project_context* project = m_ports.project;

@@ -28,6 +28,8 @@ struct upgrade_fixture
 	{
 		edt::project_upgrade::ports out;
 		out.can_build = [this] { return has_code; };
+		out.declined = [this] { return declined; };
+		out.unloaded = [this] { return unloaded; };
 		out.build = [this](std::function<void(const edt::build_outcome&)> done) {
 			steps.emplace_back("build");
 			built = std::move(done);
@@ -53,6 +55,8 @@ struct upgrade_fixture
 	}
 
 	bool has_code = true;
+	bool declined = false;
+	std::vector<std::string> unloaded;
 	std::string broken;
 	std::vector<std::string> steps;
 	std::vector<std::string> reasons;
@@ -78,6 +82,42 @@ BOOST_AUTO_TEST_CASE(AProjectWithoutCodeGoesStraightToTheMigration)
 	has_code = false;
 	upgrade.start();
 	BOOST_TEST((steps == std::vector<std::string>{ "migration" }));
+}
+
+BOOST_AUTO_TEST_CASE(AModuleThatIsNotLoadedKeepsTheMigrationClosed)
+{
+	unloaded = { "game" };
+	has_code = false;
+	upgrade.start();
+	BOOST_TEST((steps.empty()));
+
+	// The build went through and left no file of the module.
+	has_code = true;
+	upgrade.start();
+	edt::build_outcome none;
+	none.kind = edt::build_outcome::succeeded;
+	built(none);
+	BOOST_TEST((steps == std::vector<std::string>{ "build" }));
+	BOOST_REQUIRE_EQUAL(reasons.size(), 2u);
+	BOOST_TEST(reasons[1].find("game") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ADeclinedProjectIsNotBuiltNorAskedAbout)
+{
+	declined = true;
+	upgrade.start();
+	BOOST_TEST(steps.empty());
+	BOOST_TEST(reasons.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AFailureTheBuilderAlreadyShowedIsNotToldTwice)
+{
+	upgrade.start();
+	edt::build_outcome failed;
+	failed.told = true;
+	built(failed);
+	BOOST_TEST(reasons.empty());
+	BOOST_TEST((steps == std::vector<std::string>{ "build" }));
 }
 
 BOOST_AUTO_TEST_CASE(AFailedBuildStopsBeforeTheMigration)

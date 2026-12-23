@@ -60,6 +60,7 @@ namespace edt
 			std::function<std::optional<std::string>()> index_wait;
 			// A person is in the middle of an edit, or a document has unsaved changes. Null: none.
 			std::function<std::optional<std::string>()> unsaved_reason;
+			std::function<std::vector<std::string>()> unloaded_modules;
 			// Moves with every change of the game layer: project.migrate binds the plan a person approved to the code that runs it.
 			std::function<std::uint64_t()> game_layer_generation;
 			// The agent policy's confirmations exist only with the agent server: read when asked.

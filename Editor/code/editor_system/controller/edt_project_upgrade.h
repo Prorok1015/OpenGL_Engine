@@ -19,6 +19,10 @@ namespace edt
 		{
 			// False: the project has no code this editor builds.
 			std::function<bool()> can_build;
+			// The person said they do not trust the project: nothing is built and they are not asked again. Null: never.
+			std::function<bool()> declined;
+			// The runtime modules of the manifest the host does not run: with one, the migration would not know its types.
+			std::function<std::vector<std::string>()> unloaded;
 			// The person's build, after the question about trust; a question left unanswered ends the flow silently.
 			std::function<void(std::function<void(const build_outcome&)>)> build;
 			std::function<void(const std::string& module, std::function<void(const core::reload_report&)>)> reload;
@@ -31,6 +35,7 @@ namespace edt
 		void start();
 
 	private:
+		void finish();
 		void reload_from(std::shared_ptr<const std::vector<std::string>> modules, std::size_t index);
 
 		ports m_ports;

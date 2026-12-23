@@ -53,6 +53,8 @@ namespace edt
 		std::string message;
 		// failed: a request that waited for a running build to stop could not start then (`message` says why).
 		bool not_started = false;
+		// failed: the person already saw a dialog about it.
+		bool told = false;
 	};
 
 	// Everything one build needs besides the project; made per build by a profile (make_manual_build_request).

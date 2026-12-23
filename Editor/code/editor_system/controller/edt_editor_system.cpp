@@ -815,6 +815,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			});
 			return dirty;
 		},
+		.unloaded_modules = [this, &data] { return unloaded_runtime_modules(data); },
 		.game_layer_generation = [this] { return m_game_layer ? m_game_layer->generation() : std::uint64_t{ 0 }; },
 		.approved_internally = [this](std::string_view ticket) {
 			return m_agent != nullptr && m_agent->access() != nullptr && m_agent->access()->confirmations().approved_internally(ticket);
@@ -842,7 +843,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.prefab_has_unapplied_edits = [this] { return m_prefab->dirty() || m_modeller->dirty(); },
 		.live_mode_enabled = [this] { return m_live && m_live->enabled(); },
-		.play = [this] { return m_play; } };
+		.play = [this] { return m_play; },
+		.modules_refused = [this](const std::vector<std::string>& modules) { if (m_module_problems) m_module_problems->refused(modules); } };
 	m_build = std::make_unique<game_build_component>(std::move(build_ports));
 
 	m_live = std::make_unique<live_mode_component>(live_mode_component::ports{
@@ -923,9 +925,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 
 	m_startup->install_trust_check();
 
-	const auto upgrade_ports_of = [this] {
+	const auto upgrade_ports_of = [this, &data] {
 		project_upgrade::ports upgrade_ports;
 		upgrade_ports.can_build = [this] { return m_build->builder().disabled_reason().empty(); };
+		upgrade_ports.declined = [this] {
+			const auto trust = m_trust.lock();
+			return trust && !trust->trusted() && trust->current_answer() == trust_answer::refused;
+		};
+		upgrade_ports.unloaded = [this, &data] { return unloaded_runtime_modules(data); };
 		upgrade_ports.build = [this](std::function<void(const build_outcome&)> done) { m_build->builder().build_for_upgrade(std::move(done)); };
 		upgrade_ports.reload = [this](const std::string& module, std::function<void(const core::reload_report&)> done) {
 			m_build->reloader().reload_quiet_when_ready(module, std::move(done));
@@ -958,6 +965,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	});
 	project_upgrade::ports rebuild_ports = upgrade_ports_of();
 	rebuild_ports.open_migration = [] {};
+	// The person's own click: a build that cannot start says why, and the trust question is theirs to answer again.
+	rebuild_ports.can_build = [] { return true; };
+	rebuild_ports.declined = nullptr;
 	m_rebuild = std::make_unique<project_upgrade>(std::move(rebuild_ports));
 
 	{
@@ -1413,6 +1423,19 @@ void edt::editor_system::go_to_problem(const std::string& source, const problem&
 std::optional<std::string> edt::editor_system::migration_blocker() const
 {
 	return m_migration ? m_migration->blocker() : std::nullopt;
+}
+
+std::vector<std::string> edt::editor_system::unloaded_runtime_modules(ds::app_data_storage& data) const
+{
+	std::vector<std::string> out;
+	if (!data.has_value<prj::project_context>()) return out;
+	core::project_module_host* host = data.has_value<core::project_module_host>() ? &data.require<core::project_module_host>() : nullptr;
+	for (const auto& ref : data.require<prj::project_context>().data.modules) {
+		if (ref.kind != prj::module_kind::runtime || (host && host->is_current(ref.name))) continue;
+		if (ref.optional && (!host || !host->build_output(ref.name))) continue;
+		out.push_back(ref.name);
+	}
+	return out;
 }
 
 std::optional<std::string> edt::editor_system::project_write_blocker()

@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_game_builder.h"
+#include "edt_game_reloader.h"
+#include "edt_project_upgrade.h"
 #include "edt_agent_access.h"
 #include "edt_live_build.h"
 #include "edt_mcp_bridge_host.h"
@@ -635,13 +637,48 @@ BOOST_AUTO_TEST_CASE(SdkPath_ACacheOfThisSdkKeepsTheCache)
 	BOOST_TEST((configure_after_build() == kept));
 }
 
+BOOST_AUTO_TEST_CASE(SdkPath_TheUserPresetOfBuildSettingsBuildsInTheTreeOfItsConfiguration)
+{
+	std::ofstream(root / "code" / "CMakePresets.json", std::ios::trunc) << R"({"version":3,"configurePresets":[
+		{"name":"debuggame","binaryDir":"${sourceDir}/../build/${presetName}"}]})";
+	std::ofstream(root / "code" / "CMakeUserPresets.json") << R"({"version":3,"configurePresets":[
+		{"name":"user-debuggame","inherits":"debuggame","binaryDir":"${sourceDir}/../build/debuggame"}]})";
+	write_sdk_version("0.3.0");
+	write_cache(root.parent_path() / "old_sdk");
+	auto opts = options();
+	opts.preset_for = [](std::string_view configuration) { return "user-" + std::string(configuration); };
+	make(std::move(opts));
+	BOOST_TEST((configure_after_build() == std::vector<std::string>{ "--preset", "user-debuggame", "--fresh" }));
+	BOOST_CHECK(fs::is_regular_file(preset_build_dir() / "snk_sdk_version.txt"));
+}
+
+BOOST_AUTO_TEST_CASE(SdkPath_AFailedConfigureLeavesNoNoteOfTheVersion)
+{
+	write_sdk_version("0.3.0");
+	make();
+	script = [this](std::size_t, const std::function<void(std::string_view)>&, std::stop_token) {
+		write_cache(sdk);
+		return exited(1);
+	};
+	BOOST_REQUIRE(build().ok);
+	run_to_end();
+	BOOST_CHECK(fs::is_regular_file(preset_build_dir() / "CMakeCache.txt"));
+	BOOST_CHECK(!fs::exists(preset_build_dir() / "snk_sdk_version.txt"));
+}
+
 BOOST_AUTO_TEST_CASE(BuildForUpgrade_AFailedOrCancelledBuildLeavesTheProjectFiles)
 {
 	std::ofstream(root / "project.snkproj") << R"({"engine_version":"0.1.0"})";
+	fs::create_directories(root / "res");
+	std::ofstream(root / "res" / "level.desc") << R"({"__version":1})";
+	// Everything but build/, which is the build's own.
 	const auto snapshot = [this] {
-		std::map<std::string, std::uintmax_t> files;
+		std::map<std::string, std::string> files;
 		for (const auto& entry : fs::recursive_directory_iterator(root)) {
-			if (entry.is_regular_file()) files[fs::relative(entry.path(), root).generic_string()] = entry.file_size();
+			const std::string name = fs::relative(entry.path(), root).generic_string();
+			if (!entry.is_regular_file() || name.starts_with("build/")) continue;
+			std::ifstream in(entry.path(), std::ios::binary);
+			files[name] = std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 		}
 		return files;
 	};
@@ -650,14 +687,55 @@ BOOST_AUTO_TEST_CASE(BuildForUpgrade_AFailedOrCancelledBuildLeavesTheProjectFile
 	std::vector<edt::build_outcome> outcomes;
 	for (const bool cancelled : { false, true }) {
 		script = [this, cancelled](std::size_t, const std::function<void(std::string_view)>&, std::stop_token) {
-			if (cancelled) builder->cancel();
-			return exited(1);
+			write_cache(sdk);
+			if (!cancelled) return exited(1);
+			builder->cancel();
+			platform::process_result out;
+			out.cancelled = true;
+			return out;
 		};
 		builder->build_for_upgrade([&outcomes](const edt::build_outcome& outcome) { outcomes.push_back(outcome); });
-		run_to_end();
+		run_until_idle();
 		BOOST_TEST((snapshot() == before));
 	}
-	for (const auto& outcome : outcomes) BOOST_CHECK(outcome.kind != edt::build_outcome::succeeded);
+	// A cancelled job reports nothing: only the failed one ends the flow with an outcome.
+	BOOST_REQUIRE_EQUAL(outcomes.size(), 1u);
+	BOOST_CHECK(outcomes[0].kind == edt::build_outcome::failed);
+	BOOST_CHECK(outcomes[0].told);
+}
+
+BOOST_AUTO_TEST_CASE(Upgrade_ThroughTheBuilderAndTheReloader)
+{
+	make();
+	std::vector<std::string> reloaded;
+	edt::game_reloader_options reload_options;
+	reload_options.modules = [] { return std::vector<std::string>{ "game" }; };
+	reload_options.build_output = [this](const std::string&) -> std::optional<fs::path> { return module_path(); };
+	reload_options.reload = [&reloaded](const std::string& module) {
+		reloaded.push_back(module);
+		return core::reload_report{ core::reload_status::reloaded, "" };
+	};
+	edt::game_reloader reloader(dialogs, actions, std::move(reload_options));
+	int migrations = 0;
+	edt::project_upgrade::ports ports;
+	ports.can_build = [] { return true; };
+	ports.build = [this](std::function<void(const edt::build_outcome&)> done) { builder->build_for_upgrade(std::move(done)); };
+	ports.reload = [&reloader](const std::string& module, std::function<void(const core::reload_report&)> done) {
+		reloader.reload_quiet_when_ready(module, std::move(done));
+	};
+	ports.unloaded = [&reloaded] { return reloaded.empty() ? std::vector<std::string>{ "game" } : std::vector<std::string>{}; };
+	ports.open_migration = [&migrations] { ++migrations; };
+	ports.stopped = [](const std::string& why) { BOOST_ERROR(why); };
+	edt::project_upgrade upgrade(std::move(ports));
+	script = [this](std::size_t, const std::function<void(std::string_view)>&, std::stop_token) {
+		write_module();
+		return exited(0);
+	};
+
+	upgrade.start();
+	run_until_idle();
+	BOOST_TEST((reloaded == std::vector<std::string>{ "game" }));
+	BOOST_TEST(migrations == 1);
 }
 
 BOOST_AUTO_TEST_CASE(BuildForUpgrade_AnUnansweredTrustQuestionBuildsNothing)
