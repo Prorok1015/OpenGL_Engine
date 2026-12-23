@@ -39,6 +39,7 @@ if(SNK_SANITIZE AND NOT SNK_SANITIZE STREQUAL "none")
 			# in large sections, which GNU ld places after .bss and code reaches with 64-bit references. mold 2.30
 			# places them before .bss, inside that reach. A threshold above 0 does not compile (GCC gives a thread_local
 			# and its guard two kinds of one section), so the linker script brings the DW.ref pointers back into reach.
+			# A catch of a type of an anonymous namespace has no DW.ref: its pointer stays out of reach, give it a name.
 			target_compile_options(snk_sanitizers INTERFACE -mcmodel=medium -mlarge-data-threshold=0)
 			set(_snk_asan_script "${CMAKE_CURRENT_LIST_DIR}/asan_large_data.ld")
 			target_link_options(snk_sanitizers INTERFACE "$<BUILD_INTERFACE:-Wl,-T,${_snk_asan_script}>")
