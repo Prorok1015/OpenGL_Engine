@@ -560,6 +560,31 @@ BOOST_AUTO_TEST_CASE(EffectsThatShowNothing_LeaveTheDrawOfThePlainText)
 	}
 }
 
+// #1786: a look of the state gives the text its colour, and with it the opacity of the effects.
+BOOST_AUTO_TEST_CASE(TheEffectsOfAStyledText_FadeWithTheColourOfItsState)
+{
+	fx.add_camera(*world, 0, k_view);
+	auto& reg = world->state();
+	const entt::entity button = spawn("A");
+	reg.emplace<scn::ui_capture>(button);
+	reg.emplace<scn::text_effects>(button, k_all_effects);
+	scn::ui_style style;
+	style.hovered = scn::ui_state_look{ .color = glm::vec4{ 1.f, 1.f, 1.f, 0.25f }, .texture = {}, .uv_rect = {} };
+	reg.emplace<scn::ui_style>(button, style);
+	const auto outline_alpha = [&] {
+		const seen_packet& packet = probe->packets.at(0);
+		const auto draws = packet.texts(packet.transparent);
+		BOOST_REQUIRE_EQUAL(draws.size(), 1u);
+		return packet.params.at(draws[0].params.index).values[0].a;
+	};
+	settled();
+	BOOST_TEST(outline_alpha() == 1.f);
+
+	reg.emplace<scn::ui_state>(button, scn::ui_state{ static_cast<std::uint8_t>(scn::ui_state_flag::hovered) });
+	settled(1);
+	BOOST_TEST(outline_alpha() == 0.25f);
+}
+
 BOOST_AUTO_TEST_CASE(EffectsThatAreCut_GiveARow_UntilTheyFit)
 {
 	fx.add_camera(*world, 0, k_view);
