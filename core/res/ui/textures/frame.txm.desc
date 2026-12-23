@@ -19,5 +19,5 @@
             "format" : "RGBA8"
         }
     },
-    "data" : "res://ui/textures/frame.png"
+    "data" : "engine://ui/textures/frame.png"
 }

@@ -76,7 +76,7 @@
                         "pipeline" : {
                             "__type" : "camera_pipeline_desc",
                             "__version" : 1,
-                            "pipeline" : "res://pipelines/ui.pipeline.desc",
+                            "pipeline" : "engine://pipelines/ui.pipeline.desc",
                             "rect" : {
                                 "left" : 0.0,
                                 "right" : 1920.0,

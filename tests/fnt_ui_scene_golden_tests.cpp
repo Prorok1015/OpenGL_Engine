@@ -117,7 +117,6 @@ BOOST_AUTO_TEST_CASE(UiScene_1280x800_150, * tt::disabled())
 BOOST_AUTO_TEST_CASE(UiScene_ReviewFrames, * tt::disabled())
 {
 	show({ 1920, 1080 }, 1.f);
-	keep_for_review("01_grid");
 
 	move_to(middle(hud_node("cards")));
 	frames(2);
@@ -129,10 +128,10 @@ BOOST_AUTO_TEST_CASE(UiScene_ReviewFrames, * tt::disabled())
 	left(core::inp::KEY_ACTION::DOWN);
 	frames(1);
 	left(core::inp::KEY_ACTION::UP);
-	keep_for_review("02_scrolled_with_a_chosen_card");
+	keep_for_review("01_scrolled_with_a_chosen_card");
 
 	click(hud_node("open_dialog"));
-	keep_for_review("03_dialog");
+	keep_for_review("02_dialog");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

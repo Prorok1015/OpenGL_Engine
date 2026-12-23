@@ -58,7 +58,7 @@ def art_pixel(index, premultiplied):
     return pixel
 
 
-def write_texture(folder, name, tag_folder, side, pixel):
+def write_texture(folder, name, data_root, side, pixel):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f'{name}.png').write_bytes(png(side, side, pixel))
     desc = folder / f'{name}.txm.desc'
@@ -84,15 +84,15 @@ def write_texture(folder, name, tag_folder, side, pixel):
             "format" : "RGBA8"
         }}
     }},
-    "data" : "res://{tag_folder}/{name}.png"
+    "data" : "{data_root}/{name}.png"
 }}
 ''', encoding='utf-8', newline='\n')
 
 
 def main():
-    write_texture(Path('core/res/ui/textures'), 'frame', 'ui/textures', FRAME_SIDE, frame_pixel)
+    write_texture(Path('core/res/ui/textures'), 'frame', 'engine://ui/textures', FRAME_SIDE, frame_pixel)
     for index in range(ART_COUNT):
-        write_texture(Path('projects/sandbox/res/ui/textures'), f'art_{index:02}', 'ui/textures', ART_SIDE,
+        write_texture(Path('projects/sandbox/res/ui/textures'), f'art_{index:02}', 'res://ui/textures', ART_SIDE,
                       art_pixel(index, premultiplied=index % 2 == 1))
 
 
