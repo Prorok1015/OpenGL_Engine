@@ -130,7 +130,6 @@ struct screen_fixture : test_util::scene_env
 		e.construct_payload<core::inp::scroll_move_event>(core::inp::scroll_move_event{ glm::vec2{ 0.f, notches } });
 		source->on_handle_event(nullptr, e);
 		frame();
-		source->reset_frame_deltas();
 	}
 
 	// A frame in which no panel binds: the cursor is over nothing of the editor.
@@ -144,6 +143,8 @@ struct screen_fixture : test_util::scene_env
 	{
 		gs::route_input(router, mgr);
 		mgr.find_set("level")->update(std::chrono::duration<float>(0.016f));
+		// As the frame's post_update stage does.
+		source->reset_frame_deltas();
 	}
 
 	// Events of `name` since the last call, as {element, kind}.
