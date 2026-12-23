@@ -6,6 +6,10 @@
 #include <unordered_set>
 #include <vector>
 
+namespace res {
+	class resource_system;
+}
+
 namespace rnd {
 	class text_services;
 }
@@ -16,18 +20,24 @@ namespace scn::detail {
 
 namespace scn {
 	struct render_data_extractor : public rnd::extractor_interface {
-		// `text`: the engine's text services; without them no text is extracted.
-		explicit render_data_extractor(context_manager& contexts, rnd::text_services* text = nullptr)
-			: m_contexts(contexts)
-			, m_text(text)
-		{}
+		// `text`: the engine's text services; without them no text is extracted. `resources`: where the engine materials of the
+		// ui_image come from; without them none is drawn.
+		explicit render_data_extractor(context_manager& contexts, rnd::text_services* text = nullptr,
+			res::resource_system* resources = nullptr);
+		~render_data_extractor() override;
+		render_data_extractor(const render_data_extractor&) = delete;
+		render_data_extractor& operator=(const render_data_extractor&) = delete;
 		virtual void extract(rnd::frame_context& context) override;
 	private:
+		struct ui_image_files;
+
 		context_manager& m_contexts;
 		rnd::text_services* m_text = nullptr;
+		res::resource_system* m_resources = nullptr;
+		// Made with the first ui_image.
+		std::unique_ptr<ui_image_files> m_ui_images;
 		// Geometries already named in the warning of a mesh range no draw call can say: one line each, not one a frame.
 		std::unordered_set<res::tag> m_warned_ranges;
-		// Made with the first display; shared for its type is not known here.
-		std::shared_ptr<detail::display_shader_problems> m_display_shaders;
+		std::unique_ptr<detail::display_shader_problems> m_display_shaders;
 	};
 }
