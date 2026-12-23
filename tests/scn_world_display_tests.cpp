@@ -153,6 +153,18 @@ namespace
 			return *found;
 		}
 
+		std::vector<std::string> rows_of_all_worlds() const
+		{
+			std::vector<std::string> out;
+			storage.require<scn::context_manager>().for_each([&](scn::world_context& world) {
+				for (std::string& row : rows(world)) out.push_back(std::move(row));
+			});
+			return out;
+		}
+
+		// A prefab whose node is a monitor of its own embedded world.
+		res::tag store_monitor_prefab();
+
 		std::shared_ptr<packet_probe> probe = std::make_shared<packet_probe>();
 		res::res_handle<scn::material_desc> monitor_material;
 	};
@@ -183,6 +195,24 @@ namespace
 	{
 		return file_world("room", std::format(R"({{"__id":"00000000000000c0","name":"cam","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},{})", nodes));
 	}
+	std::string file_instance(std::string_view id, std::string_view name, const res::tag& prefab)
+	{
+		return std::format(R"({{"__id":"{}","name":"{}","components":{{"ref":"{}"}}}})", id, name, prefab.view());
+	}
+
+	res::tag display_fixture::store_monitor_prefab()
+	{
+		auto& resources = storage.require<res::resource_system>();
+		const res::tag content = res::tag::make("levels/screen.prefab.desc");
+		BOOST_REQUIRE(resources.store(content, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
+			file_camera(5, "memory://__monitor_rt", "[0,0,256,256]")))));
+		const res::tag monitor = res::tag::make("levels/monitor.prefab.desc");
+		BOOST_REQUIRE(resources.store(monitor, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
+			file_monitor("00000000000000a1", std::format(R"("embed":{{"__type":"embedded_world_desc","content":"{}",)"
+				R"("systems":["scn::depth_system","scn::transform_system","scn::update_camera_matrix_system"]}},)"
+				R"("display":{{"__type":"world_display_desc"}})", content.view()))))));
+		return monitor;
+	}
 }
 
 BOOST_FIXTURE_TEST_SUITE(ScnWorldDisplayTests, display_fixture)
@@ -207,23 +237,29 @@ BOOST_AUTO_TEST_CASE(AnAtlasFromFiles_ShowsTheRegionOfEachWorldOnItsMonitor)
 
 BOOST_AUTO_TEST_CASE(AMonitorOfAPrefab_ShowsTheCameraOfItsEmbeddedWorld)
 {
-	auto& resources = storage.require<res::resource_system>();
-	const res::tag content = res::tag::make("levels/screen.prefab.desc");
-	BOOST_REQUIRE(resources.store(content, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
-		file_camera(5, "memory://__monitor_rt", "[0,0,256,256]")))));
-	const res::tag monitor = res::tag::make("levels/monitor.prefab.desc");
-	BOOST_REQUIRE(resources.store(monitor, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
-		file_monitor("00000000000000a1", std::format(R"("embed":{{"__type":"embedded_world_desc","content":"{}",)"
-			R"("systems":["scn::depth_system","scn::transform_system","scn::update_camera_matrix_system"]}},)"
-			R"("display":{{"__type":"world_display_desc"}})", content.view()))))));
-	load_level(file_room(std::format(R"({{"__id":"00000000000000b1","name":"one","components":{{"ref":"{}"}}}})", monitor.view())));
+	const res::tag monitor = store_monitor_prefab();
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor)));
 
 	capture_frame(8);
 	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
 	const rnd::texture_id shown = packet_of(0).per_draw[0].texture;
 	BOOST_CHECK(shown == textures().id_of(res::tag(res::tag::memory, "__monitor_rt")));
 	BOOST_CHECK(textures().is_ready(shown));
-	BOOST_TEST(rows(world_of("room")).empty());
+	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+// The camera's target is a tag in the prefab, so both instances draw into one texture (#1785).
+BOOST_AUTO_TEST_CASE(TwoInstancesOfAMonitorPrefab_ShareOneTargetAndAreReported)
+{
+	const res::tag monitor = store_monitor_prefab();
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor) + "," + file_instance("00000000000000b2", "two", monitor)));
+
+	capture_frame(8);
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 2u);
+	BOOST_CHECK(packet_of(0).per_draw[0].texture == packet_of(0).per_draw[1].texture);
+	const std::vector<std::string> found = rows_of_all_worlds();
+	BOOST_REQUIRE_EQUAL(found.size(), 1u);
+	BOOST_TEST(found[0].find("overlap") != std::string::npos);
 }
 
 // The editor's views size only the cameras they redirected into their own targets.
