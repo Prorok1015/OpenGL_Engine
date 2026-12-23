@@ -2,6 +2,8 @@
 #include "heap_allocation_counter.hpp"
 #include "rnd_pipeline_call_fixture.hpp"
 #include "module_pass_type.hpp"
+#include <snk/desc/desc_system.h>
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -585,6 +587,28 @@ BOOST_AUTO_TEST_CASE(AModulesPassTypeThatIsRegistered_WakesTheViewItWasLeftOutOf
 	BOOST_TEST(count().empty());
 
 	const rnd::pass_type_registration registration = storage.require<rnd::render_system>().pass_registry().add(std::make_shared<fill_pass_type>());
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(count().empty());
+}
+
+// #1627: no camera names the pipeline of set_pipeline, and the library does not hold it.
+BOOST_AUTO_TEST_CASE(AModulesPassTypeThatGoesFromThePipelineOfSetPipeline_WakesTheView)
+{
+	auto& resources = storage.require<res::resource_system>();
+	auto& render = storage.require<rnd::render_system>();
+	const res::tag filled = res::tag::make("pipelines/__set_fill__.pipeline.desc");
+	BOOST_REQUIRE(resources.store(filled, to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"fill","primitive":"game.fill","targets":{"color":[{"name":"view.color","load":"load"}]}}]})" })));
+	rnd::pass_type_registration registration = render.pass_registry().add(std::make_shared<fill_pass_type>());
+	const auto handle = resources.require_sync<rnd::pipeline_desc>(filled);
+	test_util::pump(tasks);
+	BOOST_REQUIRE(render.set_pipeline(rnd::compile_pipeline(resources, storage.require<desc::desc_system>(), handle)).empty());
+	add_view("ui", 1, k_screen);
+	settle();
+	BOOST_TEST(count().empty());
+
+	registration.reset();
 	BOOST_TEST(count()[1] >= 1);
 	BOOST_TEST(count().empty());
 }
