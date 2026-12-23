@@ -1168,6 +1168,27 @@ jobs:
           echo "::endgroup::"
           exit $status
 
+      # #1638: nobody builds locally, so the bytes to commit come from here: the trees as desc_resave writes them.
+      - name: Write the desc files as the engine does
+        if: failure()
+        shell: bash
+        run: |
+          tool="$PWD/build/ci-linux-coverage/tools/desc_resave/desc_resave"
+          out="$RUNNER_TEMP/resaved"
+          mkdir -p "$out/core" "$out/sandbox"
+          cp -a core/res "$out/core/res"
+          cp -a projects/sandbox/res "$out/sandbox/res"
+          "$tool" "$out/core/res" || true
+          "$tool" "$out/sandbox/res" --base "$out/core/res" --edt "$PWD/Editor/data" || true
+
+      - name: Upload the desc files as the engine writes them
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resaved-desc
+          path: ${{ runner.temp }}/resaved/**/*.desc
+          if-no-files-found: ignore
+
       - name: Fail if unit tests or the shard check failed
         if: env.UNIT_TESTS_EXIT != '0' || env.TEST_SHARDS_EXIT != '0'
         run: |

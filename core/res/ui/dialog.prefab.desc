@@ -1,0 +1,115 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "components" : {
+        "anchor" : {
+            "__type" : "ui_anchor_desc",
+            "__version" : 1,
+            "max" : [1.0, 1.0]
+        },
+        "capture" : {
+            "__type" : "ui_capture_desc",
+            "__version" : 1
+        },
+        "image" : {
+            "__type" : "ui_image_desc",
+            "__version" : 1,
+            "color" : [0.0, 0.0, 0.0, 0.6]
+        }
+    },
+    "children" : [
+        {
+            "__id" : "00000000000000d1",
+            "name" : "window",
+            "components" : {
+                "anchor" : {
+                    "__type" : "ui_anchor_desc",
+                    "__version" : 1,
+                    "min" : [0.5, 0.5],
+                    "max" : [0.5, 0.5],
+                    "offset_min" : [-240.0, -140.0],
+                    "offset_max" : [240.0, 140.0]
+                },
+                "capture" : {
+                    "__type" : "ui_capture_desc",
+                    "__version" : 1
+                },
+                "image" : {
+                    "__type" : "ui_image_desc",
+                    "__version" : 1,
+                    "color" : [0.13, 0.15, 0.19, 1.0]
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "00000000000000d2",
+                    "name" : "title",
+                    "components" : {
+                        "anchor" : {
+                            "__type" : "ui_anchor_desc",
+                            "__version" : 1,
+                            "max" : [1.0, 0.0],
+                            "offset_min" : [24.0, 24.0],
+                            "offset_max" : [-24.0, 72.0]
+                        },
+                        "text" : {
+                            "__type" : "text_desc",
+                            "__version" : 1,
+                            "text" : "Dialog",
+                            "size" : 32.0
+                        }
+                    }
+                },
+                {
+                    "__id" : "00000000000000d3",
+                    "name" : "body",
+                    "components" : {
+                        "anchor" : {
+                            "__type" : "ui_anchor_desc",
+                            "__version" : 1,
+                            "max" : [1.0, 1.0],
+                            "offset_min" : [24.0, 88.0],
+                            "offset_max" : [-24.0, -96.0]
+                        },
+                        "text" : {
+                            "__type" : "text_desc",
+                            "__version" : 1,
+                            "text" : "Text",
+                            "size" : 24.0
+                        }
+                    }
+                },
+                {
+                    "__id" : "00000000000000d4",
+                    "name" : "ok",
+                    "components" : {
+                        "ref" : "engine://ui/button.prefab.desc",
+                        "anchor" : {
+                            "__type" : "ui_anchor_desc",
+                            "__version" : 1,
+                            "min" : [1.0, 1.0],
+                            "max" : [1.0, 1.0],
+                            "offset_min" : [-224.0, -80.0],
+                            "offset_max" : [-24.0, -24.0]
+                        }
+                    }
+                },
+                {
+                    "__id" : "00000000000000d5",
+                    "name" : "cancel",
+                    "components" : {
+                        "ref" : "engine://ui/button.prefab.desc",
+                        "anchor" : {
+                            "__type" : "ui_anchor_desc",
+                            "__version" : 1,
+                            "min" : [0.0, 1.0],
+                            "max" : [0.0, 1.0],
+                            "offset_min" : [24.0, -80.0],
+                            "offset_max" : [224.0, -24.0]
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

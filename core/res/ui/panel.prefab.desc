@@ -1,0 +1,20 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "components" : {
+        "anchor" : {
+            "__type" : "ui_anchor_desc",
+            "__version" : 1,
+            "max" : [1.0, 1.0]
+        },
+        "capture" : {
+            "__type" : "ui_capture_desc",
+            "__version" : 1
+        },
+        "image" : {
+            "__type" : "ui_image_desc",
+            "__version" : 1,
+            "color" : [0.13, 0.15, 0.19, 1.0]
+        }
+    }
+}

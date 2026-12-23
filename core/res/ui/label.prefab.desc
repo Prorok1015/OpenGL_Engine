@@ -1,0 +1,17 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "components" : {
+        "anchor" : {
+            "__type" : "ui_anchor_desc",
+            "__version" : 1,
+            "offset_max" : [240.0, 32.0]
+        },
+        "text" : {
+            "__type" : "text_desc",
+            "__version" : 1,
+            "text" : "Label",
+            "size" : 24.0
+        }
+    }
+}
