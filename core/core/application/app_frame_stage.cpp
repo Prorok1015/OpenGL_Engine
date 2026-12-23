@@ -1,6 +1,10 @@
 #include <snk/application/app_frame_stage.h>
 #include <algorithm>
 #include <exception>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/mem_allocator.h>
 
@@ -66,10 +70,15 @@ void app::frame_stage_registry::run(stage_context& ctx)
 	// this frame's plan so such changes only take effect from the next frame.
 	std::vector<stage_fn> plan;
 	plan.reserve(builtin_stage_count + m_extra.size());
+	ds::frame_metrics* metrics = ctx.storage.has_value<ds::frame_metrics>() ? &ctx.storage.require<ds::frame_metrics>() : nullptr;
+	if (metrics && !metrics->watched()) metrics = nullptr;
+	// Copies too: the stage may be gone when its time is added.
+	std::vector<std::string> names;
 	const auto plan_extra = [&](builtin_stage anchor, stage_side side) {
 		for (const auto& stage : m_extra) {
 			if (stage.anchor == anchor && stage.side == side) {
 				plan.push_back(stage.fn);
+				if (metrics) names.push_back(stage.name);
 			}
 		}
 	};
@@ -78,11 +87,13 @@ void app::frame_stage_registry::run(stage_context& ctx)
 		plan_extra(stage, stage_side::before);
 		if (m_bodies[i]) {
 			plan.push_back(m_bodies[i]);
+			if (metrics) names.emplace_back(to_string(stage));
 		}
 		plan_extra(stage, stage_side::after);
 	}
-	for (auto& fn : plan) {
-		fn(ctx);
+	for (std::size_t i = 0; i < plan.size(); ++i) {
+		const ds::metric_scope timed(metrics, ds::metric_kind::stage, metrics ? std::string_view(names[i]) : std::string_view());
+		plan[i](ctx);
 	}
 }
 

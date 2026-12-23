@@ -248,6 +248,21 @@ namespace test_util
 		void set_recording(bool enabled) { m_recording = enabled; }
 		bool is_recording() const { return m_recording; }
 
+		// Timer queries of a GPU on which a millisecond passes between two timestamps; none by default, as in the null driver.
+		void set_timer_queries(bool on) { m_timer_queries = on; }
+		std::size_t timer_queries_made() const { return m_timestamps.size(); }
+		std::size_t timestamps_taken() const { return m_timestamps_taken; }
+
+		bool supports_timer_queries() const override { return m_timer_queries; }
+		uint32_t create_timer_query() override
+		{
+			m_timestamps.push_back(0);
+			return static_cast<uint32_t>(m_timestamps.size() - 1);
+		}
+		void timestamp_query(uint32_t id) override { m_timestamps.at(id) = ++m_timestamps_taken * 1'000'000u; }
+		bool is_query_ready(uint32_t id) const override { return m_timestamps.at(id) != 0; }
+		uint64_t get_query_result_ns(uint32_t id) const override { return m_timestamps.at(id); }
+
 		void set_tag_resolver(tag_resolver resolver) { m_resolve_tag = std::move(resolver); }
 
 		void clear_frames()
@@ -360,12 +375,14 @@ namespace test_util
 		{
 			record_draw(vertices.get(), count, 0u, offset);
 			m_inner->draw_indices(vertices, count, offset);
+			take_drawn_of(*m_inner);
 		}
 
 		void draw_indices(const rnd::driver::vertex_array_interface* va, unsigned int count, unsigned int base_vertex, unsigned int base_index) override
 		{
 			record_draw(va, count, base_vertex, base_index);
 			m_inner->draw_indices(va, count, base_vertex, base_index);
+			take_drawn_of(*m_inner);
 		}
 
 		std::unique_ptr<rnd::driver::shader_interface> create_shader(const std::vector<rnd::driver::shader_header>& headers,
@@ -521,6 +538,9 @@ namespace test_util
 
 		std::unique_ptr<rnd::driver::null::driver> m_inner;
 		bool m_recording = false;
+		bool m_timer_queries = false;
+		std::vector<std::uint64_t> m_timestamps;
+		std::uint64_t m_timestamps_taken = 0;
 		tag_resolver m_resolve_tag;
 		glm::ivec4 m_viewport{ 0 };
 		std::optional<glm::ivec4> m_scissor;

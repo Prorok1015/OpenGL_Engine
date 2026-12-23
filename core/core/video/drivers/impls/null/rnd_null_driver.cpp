@@ -35,10 +35,11 @@ void rnd::driver::null::driver::end_render_pass()
 	++m_calls.render_pass_ends;
 }
 
-void rnd::driver::null::driver::count_draw()
+void rnd::driver::null::driver::count_draw(unsigned int indices)
 {
 	++m_calls.draws;
 	const pipeline_desc& state = pipeline_info(m_bound);
+	count_draw_of(state.topology, indices);
 	++m_draws_by_topology[static_cast<std::size_t>(state.topology)];
 	++m_draws_by_polygon[static_cast<std::size_t>(state.polygon)];
 	for (std::size_t set = 0; set < max_bind_sets; ++set) {
@@ -48,14 +49,14 @@ void rnd::driver::null::driver::count_draw()
 	}
 }
 
-void rnd::driver::null::driver::draw_indices(const std::unique_ptr<vertex_array_interface>& /*vertices*/, unsigned int /*count*/, unsigned int /*offset*/)
+void rnd::driver::null::driver::draw_indices(const std::unique_ptr<vertex_array_interface>& /*vertices*/, unsigned int count, unsigned int /*offset*/)
 {
-	count_draw();
+	count_draw(count);
 }
 
-void rnd::driver::null::driver::draw_indices(const vertex_array_interface* /*va*/, unsigned int /*count*/, unsigned int /*base_vertex*/, unsigned int /*base_index*/)
+void rnd::driver::null::driver::draw_indices(const vertex_array_interface* /*va*/, unsigned int count, unsigned int /*base_vertex*/, unsigned int /*base_index*/)
 {
-	count_draw();
+	count_draw(count);
 }
 
 std::unique_ptr<rnd::driver::shader_interface> rnd::driver::null::driver::create_shader(const std::vector<shader_header>& headers, shader_build_log* log)

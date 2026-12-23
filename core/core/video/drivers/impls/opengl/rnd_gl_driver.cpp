@@ -459,6 +459,7 @@ void rnd::driver::gl::driver::draw_indices(const std::unique_ptr<vertex_array_in
 		egLOG_ERROR("opengl", "draw without a bound pipeline is skipped");
 		return;
 	}
+	count_draw_of(m_bound->desc.topology, count);
 	const GLenum rm = m_bound->backend.topology;
 
 	vertices->bind();
@@ -480,6 +481,7 @@ void rnd::driver::gl::driver::draw_indices(const vertex_array_interface* vertice
 		egLOG_ERROR("opengl", "draw without a bound pipeline is skipped");
 		return;
 	}
+	count_draw_of(m_bound->desc.topology, count);
 	const GLenum rm = m_bound->backend.topology;
 
 	vertices->bind();

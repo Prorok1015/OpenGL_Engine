@@ -28,6 +28,7 @@
 #include <unordered_map>
 #include <vector>
 
+namespace ds { class frame_metrics; }
 namespace rnd { class shader_object_params; }
 
 namespace scn
@@ -78,6 +79,8 @@ namespace scn
 		void set_material_params(const rnd::material_params_state* state);
 		// What the render system's shader programs read of an object's own parameters (#1556), in the same ctx entry.
 		void set_shader_object_reads(const rnd::shader_object_params* reads);
+		// Where the time of the systems goes while it is watched (#1815); null: nowhere.
+		void set_metrics(ds::frame_metrics* metrics) { m_metrics = metrics; }
 
 		// The tasks a game module started for this set (gs::module_context::run on the main thread while the set is
 		// current(), and the tasks those start in turn for the layer). Each is a task of the layer as well; stopping the
@@ -369,5 +372,6 @@ namespace scn
 		const rnd::material_params_state* m_material_params = nullptr;
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		std::unique_ptr<detail::embedded_worlds> m_embedded;
+		ds::frame_metrics* m_metrics = nullptr;
 	};
 }

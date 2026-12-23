@@ -17,8 +17,6 @@ namespace json = boost::json;
 namespace
 {
 	constexpr std::int64_t default_count = 20;
-	// No budget until US-65-G: the textures are never evicted.
-	constexpr std::uint64_t texture_budget_bytes = 0;
 }
 
 cmd::registration rnd::register_texture_commands(cmd::command_registry& registry, const texture_manager& textures)
@@ -75,7 +73,7 @@ cmd::registration rnd::register_texture_commands(cmd::command_registry& registry
 		}
 		return cmd::result::success(json::object{
 			{ "bytes", stats.bytes },
-			{ "budget_bytes", texture_budget_bytes },
+			{ "budget_bytes", textures.texture_budget() },
 			{ "slots", stats.slots },
 			{ "filled", stats.filled },
 			{ "largest", std::move(largest) } });

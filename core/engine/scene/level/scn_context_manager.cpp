@@ -111,6 +111,14 @@ void scn::context_manager::set_shader_object_reads(const rnd::shader_object_para
 	}
 }
 
+void scn::context_manager::set_metrics(ds::frame_metrics* metrics)
+{
+	m_metrics = metrics;
+	for (const auto& set : m_sets) {
+		set->set_metrics(metrics);
+	}
+}
+
 void scn::context_manager::update(std::chrono::duration<float> dt)
 {
 	ASSERT_MSG(!m_updating, "context_manager::update re-entered");
@@ -175,6 +183,7 @@ void scn::context_manager::set_game_layer(scn::scene_layer* layer)
 	auto replacement = make_set(level_set_name, layer, level_set_options());
 	replacement->set_material_params(m_material_params);
 	replacement->set_shader_object_reads(m_object_reads);
+	replacement->set_metrics(m_metrics);
 	if (m_level_set->mode() == ecs::run_mode::step) {
 		replacement->step(m_level_set->pending_steps());
 	} else {
@@ -210,6 +219,7 @@ scn::context_set& scn::context_manager::create_set(std::string_view name, scn::s
 	auto& set = *m_sets.emplace_back(make_set(name, layer, options));
 	set.set_material_params(m_material_params);
 	set.set_shader_object_reads(m_object_reads);
+	set.set_metrics(m_metrics);
 	return set;
 }
 

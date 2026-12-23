@@ -1,6 +1,7 @@
 #include "rnd_pipeline_runtime.h"
 #include "rnd_frame_stream_buffer.h"
 #include "rnd_overlay_texture.h"
+#include "rnd_pass_times.h"
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log_operation.h>
@@ -408,7 +409,7 @@ const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::str
 }
 
 bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
-	const std::function<void()>& under_overlays)
+	const std::function<void()>& under_overlays, pass_times* times)
 {
 	PROFILE_SCOPE("Pipeline.View");
 	if (packet.camera.viewport.z < 1 || packet.camera.viewport.w < 1) {
@@ -457,7 +458,10 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
 		const engine::log_operation operation("pass", entry.pass->name, "pipeline", m_pipeline.source.view());
-		entry.instance->execute(view, drv);
+		{
+			const pass_times::scope timed(times, m_pipeline.source.view(), entry.pass->name);
+			entry.instance->execute(view, drv);
+		}
 		drew = drew || view.drew_output();
 	}
 	return drew;

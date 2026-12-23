@@ -8,10 +8,12 @@
 #include <snk/application/app_frame_commands.h>
 #include <snk/application/app_frame_control.h>
 #include <snk/application/app_loop_service.h>
+#include <snk/application/app_metrics_command.h>
 #include <snk/resource/res_system.h>
 #include <snk/command/cmd_log_commands.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
@@ -71,6 +73,7 @@ namespace {
 	struct engine_commands
 	{
 		cmd::registration log;
+		cmd::registration metrics;
 	};
 
 	std::optional<engine::log_level> parse_known_log_level(std::string_view str)
@@ -188,13 +191,16 @@ namespace {
 void core::core_module::register_services(ds::app_data_storage& data)
 {
 	// Before resource_system (and so destroyed after it): resource work will run on its lanes.
-	data.construct<ds::task_system>();
+	auto& task_system = data.construct<ds::task_system>();
+	auto& metrics = data.construct<ds::frame_metrics>();
 	// One command registry per process: the engine registers into it here, the editor and the game add theirs.
 	// Created on the main thread, which is the only one that may invoke commands.
 	auto& commands = data.construct<cmd::command_registry>();
 	// Before the registration that reads it; the editor fills it in once it knows what an agent may see (#935).
 	const auto& log_filter = data.construct<cmd::log_read_filter>();
-	data.construct<engine_commands>().log = cmd::register_log_commands(commands, &log_filter);
+	auto& own_commands = data.construct<engine_commands>();
+	own_commands.log = cmd::register_log_commands(commands, &log_filter);
+	own_commands.metrics = app::register_metrics_command(commands, metrics, task_system, &log_filter);
 	open_cli_project(data);
 	res::resource_init(data);// core
 	desc::desc_init(data);// core
@@ -302,5 +308,6 @@ void core::core_module::shutdown_services(ds::app_data_storage& data)
 	data.destruct<app::frame_command_registrations>();
 	data.destruct<app::frame_control>();
 	data.destruct<cmd::command_registry>();
+	data.destruct<ds::frame_metrics>();
 	data.destruct<ds::task_system>();
 }

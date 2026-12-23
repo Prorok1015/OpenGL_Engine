@@ -2,10 +2,12 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#include <string>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/ecs/ecs_entity_changer.hpp>
 #include <snk/ecs/ecs_random.hpp>
+#include <snk/common/eng_frame_metrics.h>
 
 namespace {
 
@@ -103,6 +105,30 @@ BOOST_AUTO_TEST_CASE(Frame_ApplyCommandsExecutesQueuedChanges)
 	ctx.apply_commands();
 
 	BOOST_TEST(!reg.valid(e));
+}
+
+// #1815
+BOOST_AUTO_TEST_CASE(WatchedMetrics_GetTheTimeOfASystemOfAllWorlds)
+{
+	std::chrono::steady_clock::time_point now{ std::chrono::hours(1) };
+	ds::frame_metrics metrics{ [&now] { return now += std::chrono::milliseconds(1); } };
+	scn::context_set lvl("level", nullptr);
+	lvl.set_metrics(&metrics);
+	for (uint32_t id = 0; id < 2; ++id) {
+		const std::string name = id == 0 ? "a" : "b";
+		lvl.create_context(name, id);
+		lvl.add_systems(lvl.get(name), { "tick" }, sf);
+	}
+	metrics.watch();
+	while (!metrics.window()) {
+		metrics.begin_frame();
+		lvl.update(one_frame);
+	}
+	BOOST_REQUIRE_EQUAL(metrics.window()->systems.size(), 1u);
+	const ds::metric_row& tick = metrics.window()->systems[0];
+	BOOST_TEST(tick.name == "tick");
+	BOOST_TEST(tick.calls == 2.f, boost::test_tools::tolerance(0.001f));
+	BOOST_TEST(tick.ms == 2.f, boost::test_tools::tolerance(0.001f));
 }
 
 BOOST_AUTO_TEST_CASE(Destroy_RemovedWorldLeavesNoContextBehind)

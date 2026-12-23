@@ -351,10 +351,10 @@ namespace ds::detail {
 			return fn;
 		}
 
-		void register_live(const std::shared_ptr<task_state_base>& state)
+		void register_live(const std::shared_ptr<task_state_base>& state, lane where)
 		{
 			std::lock_guard lock(live_mutex);
-			live.emplace(state->id(), state);
+			live.emplace(state->id(), live_task{ state, where });
 		}
 
 		void unregister_live(std::uint64_t id)
@@ -389,7 +389,11 @@ namespace ds::detail {
 		std::atomic<bool> shutting_down{ false };
 		std::atomic<std::uint64_t> next_id{ 1 };
 		std::mutex live_mutex;
-		std::unordered_map<std::uint64_t, std::weak_ptr<task_state_base>> live;
+		struct live_task {
+			std::weak_ptr<task_state_base> state;
+			lane where;
+		};
+		std::unordered_map<std::uint64_t, live_task> live;
 	};
 
 	task_state_base::task_state_base(task_desc desc, std::weak_ptr<task_system_impl> sys, std::uint64_t id)
@@ -846,8 +850,8 @@ namespace ds {
 		{
 			std::lock_guard lock(impl.live_mutex);
 			alive.reserve(impl.live.size());
-			for (auto& [id, weak] : impl.live) {
-				if (auto state = weak.lock()) {
+			for (auto& [id, task] : impl.live) {
+				if (auto state = task.state.lock()) {
 					alive.push_back(std::move(state));
 				}
 			}
@@ -905,7 +909,7 @@ namespace ds {
 
 	void task_system::submit(lane where, const std::shared_ptr<detail::task_state_base>& state)
 	{
-		m_impl->register_live(state);
+		m_impl->register_live(state, where);
 		// Cancelled after registering, as a shutdown does: finalize() unregisters it.
 		if (state->origin_refuses_new_tasks()) {
 			egLOG_WARN("task", "'{}' started after its owner stopped its tasks: cancelled", state->desc().name);
@@ -938,7 +942,7 @@ namespace ds {
 		using state_t = detail::task_state<void>;
 		auto state = std::make_shared<state_t>(task_desc{ "when_all", {}, false }, weak_impl(), next_id(),
 			state_t::body_t(std::move(fn)));
-		m_impl->register_live(state);
+		m_impl->register_live(state, where);
 
 		struct gate {
 			std::atomic<std::size_t> remaining{ 0 };
@@ -1049,7 +1053,7 @@ namespace ds {
 		{
 			std::lock_guard lock(m_impl->live_mutex);
 			if (auto it = m_impl->live.find(task_id); it != m_impl->live.end()) {
-				state = it->second.lock();
+				state = it->second.state.lock();
 			}
 		}
 		if (!state) {
@@ -1065,8 +1069,8 @@ namespace ds {
 		{
 			std::lock_guard lock(m_impl->live_mutex);
 			alive.reserve(m_impl->live.size());
-			for (const auto& [id, weak] : m_impl->live) {
-				if (auto state = weak.lock()) {
+			for (const auto& [id, task] : m_impl->live) {
+				if (auto state = task.state.lock()) {
 					alive.push_back(std::move(state));
 				}
 			}
@@ -1083,6 +1087,30 @@ namespace ds {
 				state->status(), state->progress(), state->progress_text() });
 		}
 		return infos;
+	}
+
+	lane_load task_system::load(lane which) const
+	{
+		// Released outside the lock: the last reference to a task unregisters it.
+		std::vector<std::shared_ptr<detail::task_state_base>> alive;
+		{
+			std::lock_guard lock(m_impl->live_mutex);
+			for (const auto& [id, task] : m_impl->live) {
+				if (task.where != which) {
+					continue;
+				}
+				if (auto state = task.state.lock()) {
+					alive.push_back(std::move(state));
+				}
+			}
+		}
+		lane_load out;
+		for (const auto& state : alive) {
+			const task_status status = state->status();
+			out.queued += status == task_status::pending ? 1 : 0;
+			out.running += status == task_status::running ? 1 : 0;
+		}
+		return out;
 	}
 
 	policy task_system::mode() const noexcept
