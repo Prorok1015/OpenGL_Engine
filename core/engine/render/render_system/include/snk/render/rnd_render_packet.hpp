@@ -48,6 +48,10 @@ namespace rnd {
 		bool wireframe = false;
 		// The `time` of the camera's world as the shaders see it (rnd::shader_time); every scene pass writes it.
 		float time = 0.0f;
+		// The res:// pipeline desc that draws this camera (scn::camera_pipeline); empty: the project's default.
+		res::tag pipeline;
+		// Layers the camera draws, bit i is layer i.
+		std::uint32_t cull_mask = ~std::uint32_t{ 0 };
 	};
 
 	// Where a camera's main color goes: straight to the window's default framebuffer, or into a texture.
@@ -113,6 +117,26 @@ namespace rnd {
 		static const res::tag fallback = res::tag(res::tag::memory, "__waight_rt_transparent_rt");
 		return fallback;
 	};
+
+	// The same targets without a copy, for the frame: the tag is the camera's own or a static, so it lives as long as
+	// `cam`. New names, since a return type is not in the symbol a module built against an older header shares.
+	inline const res::tag& depth_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_depth_target(camera_render_data_t{});
+		return cam.depth_target.is_valid() ? cam.depth_target : fallback;
+	}
+
+	inline const res::tag& tp_accum_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_tp_accum_target(camera_render_data_t{});
+		return cam.tp_accum_target.is_valid() ? cam.tp_accum_target : fallback;
+	}
+
+	inline const res::tag& tp_reveal_target_of(const camera_render_data_t& cam)
+	{
+		static const res::tag fallback = resolve_tp_reveal_target(camera_render_data_t{});
+		return cam.tp_reveal_target.is_valid() ? cam.tp_reveal_target : fallback;
+	}
 
 	// The bone matrices of the skeletons a packet's draws use, copied out of the ECS during extract. A skeleton
 	// shared by several draws is copied once. Frame temporary: the vectors use the frame allocator.
@@ -247,6 +271,18 @@ namespace rnd {
 		return static_cast<uint32_t>(transparent ? depth_mask - ((key >> 42) & depth_mask) : key & depth_mask);
 	}
 
+	// draw_call_t::hierarchy_order: every node has this many places in a row, so what one node draws has an order of its own
+	// (a panel, then its text), whatever the materials. Draws of one place keep the packet's order.
+	namespace hierarchy_place
+	{
+		inline constexpr uint32_t mesh = 0;
+		inline constexpr uint32_t text = 1;
+		// The rest is spare.
+		inline constexpr uint32_t per_node = 4;
+		// Of an entity outside the node tree, and while no pass sorts by the hierarchy: after the whole tree.
+		inline constexpr uint32_t after_tree = ~uint32_t{ 0 };
+	}
+
 	// `variant` is the pipeline at extraction time: it orders the draws (sort_key) and nothing else. Passes take the
 	// program from the instance (render_context::material), which may be compiled again after the draw was made.
 	// POD: no tags, strings or pointers. Geometry and skin are ids into the tables of the packet that holds the
@@ -270,9 +306,9 @@ namespace rnd {
 		// Appended (#1473): a module's pass that reads draws sees every field before it where it was.
 		object_params_id params;
 
-		// Appended (#1623). The place of the draw's entity in the walk of its world's hierarchy: what sort `hierarchy`
-		// orders by.
-		uint32_t hierarchy_order = 0;
+		// Appended (#1623). What sort `hierarchy` orders by: the place of the draw's node in the walk of its world, times
+		// hierarchy_place::per_node, plus the place of the draw in the node (hierarchy_place).
+		uint32_t hierarchy_order = hierarchy_place::after_tree;
 		// The bits of the entity's scn::spatial_layers: a pass draws the layers its filter names. Layer 0 by default.
 		uint32_t layers = 1u;
 		per_draw_id per_draw;
@@ -351,11 +387,16 @@ namespace rnd {
 	};
 
 	// Puts the packets in render order: ascending render_priority, packets of one priority in the order they were
-	// extracted in (stable).
+	// extracted in (stable). An insertion in place: std::stable_sort takes a buffer from the heap, and a frame has few cameras.
 	inline void sort_packets_by_priority(std::span<render_packet_t> packets)
 	{
-		std::stable_sort(packets.begin(), packets.end(),
-			[](const render_packet_t& a, const render_packet_t& b) { return a.camera.render_priority < b.camera.render_priority; });
+		for (auto it = packets.begin(); it != packets.end(); ++it) {
+			const auto place = std::upper_bound(packets.begin(), it, it->camera.render_priority,
+				[](int priority, const render_packet_t& packet) { return priority < packet.camera.render_priority; });
+			if (place != it) {
+				std::rotate(place, it, it + 1);
+			}
+		}
 	}
 
 	// Calls visit(group) for each run of packets with one render_priority, lowest first. `packets` must be sorted

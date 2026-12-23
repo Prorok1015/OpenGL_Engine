@@ -15,6 +15,7 @@
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -79,7 +80,7 @@ namespace {
     }
 
     // The place of each entity in a walk of its world's nodes, by entity index: depth first, a parent before its children,
-    // siblings in their order. An entity outside the node tree comes after all of it.
+    // siblings in their order.
     class hierarchy_places
     {
     public:
@@ -106,13 +107,20 @@ namespace {
             }
         }
 
+        // The draw_call_t::hierarchy_order of what `e` draws at `in_node` (rnd::hierarchy_place).
+        std::uint32_t order(entt::entity e, std::uint32_t in_node) const
+        {
+            const std::uint32_t node = of(e);
+            return node == k_outside ? rnd::hierarchy_place::after_tree : node * rnd::hierarchy_place::per_node + in_node;
+        }
+
+    private:
         std::uint32_t of(entt::entity e) const
         {
             const std::size_t index = entt::to_entity(e);
             return index < m_places.size() ? m_places[index] : k_outside;
         }
 
-    private:
         static constexpr std::uint32_t k_outside = std::numeric_limits<std::uint32_t>::max();
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
     };
@@ -184,7 +192,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         }
 
         std::optional<hierarchy_places> places;
-        if (context.hierarchy_order) {
+        if (context.hierarchy_order && !reg.view<scn::camera_component>().empty()) {
             PROFILE_SCOPE("Extract.Hierarchy");
             places.emplace(reg);
         }
@@ -218,6 +226,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
+            if (const auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
+                packet.camera.pipeline = view->pipeline;
+                packet.camera.cull_mask = view->cull_mask.raw();
+            }
 
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();
@@ -280,7 +292,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     dc.vx_begin = static_cast<uint32_t>(mesh.mesh.vx_begin);
                     dc.ind_begin = static_cast<uint32_t>(mesh.mesh.ind_begin);
                     dc.transform = m_trans.world;
-                    if (places) dc.hierarchy_order = places->of(m_ent);
+                    if (places) dc.hierarchy_order = places->order(m_ent, rnd::hierarchy_place::mesh);
                     if (layers.contains(m_ent)) dc.layers = layers.get<scn::spatial_layers>(m_ent).mask.raw();
                 }
                 if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
@@ -397,5 +409,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         }
     });
 
+    // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
+    rnd::sort_packets_by_priority(packets);
     context.data.construct<std::pmr::vector<rnd::render_packet_t>>(std::move(packets));
 }

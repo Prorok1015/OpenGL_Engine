@@ -86,8 +86,8 @@ namespace rnd
 		entry& acquire(const compiled_material& material, texture_id sampler0);
 		driver::buffer_handle make_uv_buffer(const material_uv& uv);
 		using texture_set = std::array<driver::texture_handle, bindings::material_texture_count>;
-		// The textures the group binds (placeholders for the missing ones) and the key they and the params make.
-		content_key key_of(const compiled_material& material, texture_id sampler0, texture_set& textures) const;
+		// The textures the group binds (placeholders for the missing ones); the key they and the params make goes to m_key.
+		void make_key(const compiled_material& material, texture_id sampler0, texture_set& textures);
 		void destroy(entry& e);
 
 		driver::driver_interface& m_drv;
@@ -97,6 +97,8 @@ namespace rnd
 		// The MaterialUv of every material that reads its maps whole.
 		driver::buffer_handle m_whole_uv;
 		std::unordered_map<content_key, entry, content_hash> m_entries;
+		// Reused by every bind: a key of its own would take the heap once per draw.
+		content_key m_key;
 		std::uint64_t m_frame = 0;
 		std::size_t m_groups_created = 0;
 	};

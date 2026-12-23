@@ -229,4 +229,20 @@ BOOST_AUTO_TEST_CASE(SharedTargetStaysAliveWhileOneCameraOfItRemains) {
 	BOOST_TEST((released[0] == shared));
 }
 
+// The frame reads the tags by reference (#1629), modules may still take the copies.
+BOOST_AUTO_TEST_CASE(TargetsByReference_AreTheOnesTheCopiesName)
+{
+	rnd::camera_render_data_t cam{};
+	BOOST_TEST((rnd::depth_target_of(cam) == rnd::resolve_depth_target(cam)));
+	BOOST_TEST((rnd::tp_accum_target_of(cam) == rnd::resolve_tp_accum_target(cam)));
+	BOOST_TEST((rnd::tp_reveal_target_of(cam) == rnd::resolve_tp_reveal_target(cam)));
+
+	cam.depth_target = res::tag(res::tag::memory, "own_depth");
+	cam.tp_accum_target = res::tag(res::tag::memory, "own_accum");
+	cam.tp_reveal_target = res::tag(res::tag::memory, "own_reveal");
+	BOOST_TEST(&rnd::depth_target_of(cam) == &cam.depth_target);
+	BOOST_TEST(&rnd::tp_accum_target_of(cam) == &cam.tp_accum_target);
+	BOOST_TEST(&rnd::tp_reveal_target_of(cam) == &cam.tp_reveal_target);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

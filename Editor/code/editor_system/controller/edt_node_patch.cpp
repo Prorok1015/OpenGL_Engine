@@ -49,8 +49,8 @@ namespace {
 	//     record gives (plan_material_patches), which never clears anything;
 	//   skinning_desc, skin_weights_desc, bone_desc, animation_*_desc, animated_node_desc: they read the skeleton and the
 	//     nodes around them and register in managers keyed by the entity.
-	constexpr std::array<std::string_view, 6> k_patchable_engine_types{
-		"camera_desc", "directional_light_desc", "screen_anchor_desc", "skybox_desc", "object_desc", "anchor_desc" };
+	constexpr std::array<std::string_view, 7> k_patchable_engine_types{
+		"camera_desc", "directional_light_desc", "screen_anchor_desc", "skybox_desc", "object_desc", "anchor_desc", "camera_pipeline_desc" };
 
 	bool patchable_type(const scn::ecs_assembler& assembler, std::string_view type)
 	{

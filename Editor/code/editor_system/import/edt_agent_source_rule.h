@@ -1,9 +1,11 @@
 #pragma once
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -25,6 +27,13 @@ namespace edt
 	unsigned system_drive_type(char letter);
 	// The text of /proc/self/mounts; nullopt when it cannot be read (and on Windows).
 	std::optional<std::string> system_mount_table();
+	// The system clock in nanoseconds since the Unix epoch, the unit of file_stamp; and a sleep of this thread.
+	std::int64_t system_time_ns();
+	void system_wait(std::chrono::nanoseconds duration);
+
+	// A change time younger than this may be shared by a later write: file times advance in ticks (about 15.6 ms on
+	// Windows, a jiffy on older Linux), so a rewrite in the same tick leaves the stamp as it was (#1758).
+	inline constexpr std::chrono::milliseconds k_stamp_settle_margin{ 100 };
 	// The FILE_ATTRIBUTE_* bits of `path` as the listing of its folder gives them (FindFirstFileExW on the exact name):
 	// the entry itself is never opened, so neither a cloud file nor an entry of a projected file system (VFS for Git),
 	// which asks its provider on open, is fetched. nullopt when it is not listed or cannot be read, and always off
@@ -81,6 +90,9 @@ namespace edt
 		// read_agent_file: the read below the volume's root (platform::beneath::read_beneath with read_limits).
 		std::function<platform::beneath::read_result(const platform::beneath::read_request&,
 			const platform::beneath::read_limits&, std::vector<std::byte>&)> read_below = read_below_root;
+		// wait_for_young_stamps: the clock the change times are compared with, and the wait.
+		std::function<std::int64_t()> now_ns = system_time_ns;
+		std::function<void(std::chrono::nanoseconds)> wait = system_wait;
 	};
 
 	// The allowed source roots of an agent's import: only local fixed or removable volumes. Why `path` (as an agent
@@ -141,6 +153,17 @@ namespace edt
 	// path afterwards. `stamp_only`: the checks and the stamp, no byte read.
 	agent_file_read read_agent_file(const std::filesystem::path& path, std::uint64_t max_bytes,
 		const source_volume_ports& ports, bool stamp_only = false);
+
+	// Which of `change_times_ns` are younger than k_stamp_settle_margin (a time in the future counts), after one wait
+	// until the youngest of them is that old: a stamp taken again then is changed by any later write. The wait is at
+	// most `left`, which is shared by the calls of one import and reduced by it.
+	std::vector<std::size_t> wait_for_young_stamps(std::span<const std::int64_t> change_times_ns,
+		std::chrono::nanoseconds& left, const source_volume_ports& ports);
+
+	// read_agent_file, stamp only, taken again after wait_for_young_stamps when the first one is young: the stamp a
+	// later read is compared with.
+	agent_file_read read_agent_stamp_settled(const std::filesystem::path& path, const source_volume_ports& ports,
+		std::chrono::nanoseconds& left);
 
 	// Whether two stamps of an agent's read are of one file holding the same content: size, write and change time,
 	// file id and device.

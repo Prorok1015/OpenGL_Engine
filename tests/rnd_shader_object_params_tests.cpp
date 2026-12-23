@@ -85,6 +85,16 @@ BOOST_AUTO_TEST_CASE(TheUseOfADrawsTexture_IsReadFromTheSource)
 	BOOST_TEST(rnd::per_draw_use_of(declared + "void main() {}\n") == 0u);
 	BOOST_TEST(rnd::per_draw_use_of(declared + "// objUvRect\nvoid main() {}\n") == 0u);
 	BOOST_TEST(rnd::per_draw_use_of(declared + "void main() { vec2 at = objUvRect.xy; }\n") == rnd::per_draw_use::reads_uv_rect);
+	// Only what main() runs counts: the phong library has a function that reads the rect, called or not.
+	const std::string lib = declared + "vec2 samplerUv(int slot, vec2 uv) { return objUvRect.xy + uv; }\n"
+		"vec4 getMaterialColor(vec2 uv)\n{\n\treturn texture(diffuseTxm, samplerUv(0, uv));\n}\n";
+	BOOST_TEST(rnd::per_draw_use_of(lib + "void main() { color = texture(diffuseTxm, PS.UV); }\n") == 0u);
+	BOOST_TEST(rnd::per_draw_use_of(lib + "void main() { color = texture(normalTxm, samplerUv(2, PS.UV)); }\n") == 0u);
+	for (const char* main : { "void main() { color = getMaterialColor(PS.UV); }\n", "void main() { color = texture(diffuseTxm, samplerUv(0, PS.UV)); }\n",
+		"void main() { color = texture(maps[i], samplerUv(i, PS.UV)); }\n", "vec4 base() { return getMaterialColor(PS.UV); }\nvoid main() { color = base(); }\n",
+		"#define BASE getMaterialColor(PS.UV)\nvoid main() { color = BASE; }\n" }) {
+		BOOST_TEST(rnd::per_draw_use_of(lib + main) == rnd::per_draw_use::reads_uv_rect, main);
+	}
 	// The define a variant puts in front is no test of it.
 	BOOST_TEST(rnd::per_draw_use_of("#define USE_TXM_AS_DIFFUSE\nvoid main() {}\n") == 0u);
 	BOOST_TEST(rnd::per_draw_use_of("#ifdef USE_TXM_AS_DIFFUSE\n#endif\nvoid main() {}\n") == rnd::per_draw_use::map_behind_define);

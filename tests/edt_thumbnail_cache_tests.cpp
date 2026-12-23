@@ -62,6 +62,18 @@ struct cache_env
 	int decodes = 0;
 };
 
+std::int64_t wall_ns()
+{
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+edt::thumbnail_disk_cache::limits long_after_the_writes()
+{
+	edt::thumbnail_disk_cache::limits with;
+	with.clock_ns = [] { return wall_ns() + 3'600'000'000'000; };
+	return with;
+}
+
 edt::thumbnail_pixels sample_pixels()
 {
 	edt::thumbnail_pixels pixels;
@@ -163,7 +175,7 @@ BOOST_AUTO_TEST_CASE(AFileIsDecodedOnce_AndThenComesFromTheCache)
 {
 	cache_env env("thumbcache_hit");
 	env.layer.write("tex/a.png", png_bytes(100, 50, 120));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 
 	const auto first = cache.load_or_decode(env.layer_root(), "tex/a.png", env.counting_decoder());
 	BOOST_REQUIRE(first.pixels.has_value());
@@ -179,11 +191,33 @@ BOOST_AUTO_TEST_CASE(AFileIsDecodedOnce_AndThenComesFromTheCache)
 	BOOST_TEST((second.pixels->rgba == first.pixels->rgba));
 }
 
+BOOST_AUTO_TEST_CASE(AFileWrittenAMomentAgo_IsNotKept_UntilItsStampHasSettled)
+{
+	cache_env env("thumbcache_young");
+	env.layer.write("a.png", png_bytes(32, 32, 9));
+	std::int64_t later = 0;
+	edt::thumbnail_disk_cache::limits with;
+	with.settle_ns = 60'000'000'000;
+	with.clock_ns = [&later] { return wall_ns() + later; };
+	const edt::thumbnail_disk_cache cache(env.cache_root(), with);
+
+	BOOST_TEST(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
+	BOOST_TEST(cache.writes() == 0u);
+	BOOST_TEST(env.entries().empty());
+
+	later = 2 * with.settle_ns;
+	BOOST_TEST(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
+	BOOST_TEST(env.decodes == 2);
+	BOOST_TEST(cache.writes() == 1u);
+	BOOST_TEST(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
+	BOOST_TEST(env.decodes == 2);
+}
+
 BOOST_AUTO_TEST_CASE(AChangedFile_IsDecodedAgain_NeverShownFromTheOldEntry)
 {
 	cache_env env("thumbcache_changed");
 	env.layer.write("a.png", png_bytes(100, 50, 40));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	const auto before = cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder());
 	BOOST_REQUIRE(before.pixels.has_value());
 
@@ -200,7 +234,7 @@ BOOST_AUTO_TEST_CASE(ABrokenEntry_IsAMiss_AndIsReplaced)
 {
 	cache_env env("thumbcache_broken");
 	env.layer.write("a.png", png_bytes(32, 32, 77));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	BOOST_REQUIRE(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
 	const auto entries = env.entries();
 	BOOST_REQUIRE(entries.size() == 1u);
@@ -218,7 +252,7 @@ BOOST_AUTO_TEST_CASE(AFailedDecode_IsNotKept)
 {
 	cache_env env("thumbcache_failed");
 	env.layer.write("bad.png", "this is not a png");
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	const auto failed = cache.load_or_decode(env.layer_root(), "bad.png", env.counting_decoder());
 	BOOST_TEST(!failed.pixels.has_value());
 	BOOST_TEST(!failed.error.empty());
@@ -231,7 +265,7 @@ BOOST_AUTO_TEST_CASE(AFileThatChangesWhileItIsDecoded_IsNotCachedUnderTheOldStam
 {
 	cache_env env("thumbcache_race");
 	env.layer.write("a.png", png_bytes(40, 40, 10));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	const edt::thumbnail_decode_fn racing = [](const fs::path& root, const fs::path& relative, std::optional<platform::beneath::file_stamp>& stamp) {
 		auto decoded = edt::decode_thumbnail_file(root, relative, stamp);
 		if (stamp) stamp->size += 1;
@@ -247,7 +281,7 @@ BOOST_AUTO_TEST_CASE(ALinkAtTheEntryName_IsNotFollowed)
 {
 	cache_env env("thumbcache_link");
 	env.layer.write("a.png", png_bytes(32, 32, 5));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	BOOST_REQUIRE(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
 	const auto entries = env.entries();
 	BOOST_REQUIRE(entries.size() == 1u);
@@ -271,6 +305,7 @@ BOOST_AUTO_TEST_CASE(Pruning_KeepsTheNewest_RemovesStaleLeftovers_AndTouchesNoth
 	edt::thumbnail_disk_cache::limits limits;
 	limits.max_entries = 2;
 	limits.prune_every_writes = 3;
+	limits.clock_ns = long_after_the_writes().clock_ns;
 	const edt::thumbnail_disk_cache cache(env.cache_root(), limits);
 	BOOST_TEST(cache.prune_due());
 
@@ -326,7 +361,7 @@ BOOST_AUTO_TEST_CASE(AZeroFilledBodyOnDisk_IsAMiss_AndIsReplaced)
 {
 	cache_env env("thumbcache_zero");
 	env.layer.write("a.png", png_bytes(32, 32, 77));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	BOOST_REQUIRE(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
 	const auto entries = env.entries();
 	BOOST_REQUIRE(entries.size() == 1u);
@@ -347,7 +382,7 @@ BOOST_AUTO_TEST_CASE(AClosedCache_ReadsAndWritesNothing)
 {
 	cache_env env("thumbcache_closed");
 	env.layer.write("a.png", png_bytes(32, 32, 5));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	BOOST_REQUIRE(cache.load_or_decode(env.layer_root(), "a.png", env.counting_decoder()).pixels.has_value());
 	env.layer.write("b.png", png_bytes(32, 32, 6));
 	cache.close();
@@ -364,7 +399,7 @@ BOOST_AUTO_TEST_CASE(TrustTakenBackWhileAJobDecodes_NothingIsWritten)
 {
 	cache_env env("thumbcache_revoked");
 	env.layer.write("a.png", png_bytes(32, 32, 5));
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	const edt::thumbnail_decode_fn revoking = [&](const fs::path& root, const fs::path& relative, std::optional<platform::beneath::file_stamp>& stamp) {
 		cache.close();
 		return edt::decode_thumbnail_file(root, relative, stamp);
@@ -379,8 +414,8 @@ BOOST_AUTO_TEST_CASE(AJobOfTheOldProject_WritesNothingIntoEitherProjectsCache)
 	cache_env old_project("thumbcache_old");
 	cache_env new_project("thumbcache_new");
 	old_project.layer.write("a.png", png_bytes(32, 32, 5));
-	const edt::thumbnail_disk_cache old_cache(old_project.cache_root());
-	const edt::thumbnail_disk_cache new_cache(new_project.cache_root());
+	const edt::thumbnail_disk_cache old_cache(old_project.cache_root(), long_after_the_writes());
+	const edt::thumbnail_disk_cache new_cache(new_project.cache_root(), long_after_the_writes());
 	// The job holds the cache it was started with; the project switch closes it before the job gets to write.
 	old_cache.close();
 	BOOST_TEST(old_cache.load_or_decode(old_project.layer_root(), "a.png", old_project.counting_decoder()).pixels.has_value());
@@ -392,8 +427,8 @@ BOOST_AUTO_TEST_CASE(AJobOfTheOldProject_WritesNothingIntoEitherProjectsCache)
 BOOST_AUTO_TEST_CASE(TwoCaches_OfOneFolder_MakeDifferentTemporaryNames)
 {
 	cache_env env("thumbcache_tmp");
-	const edt::thumbnail_disk_cache first(env.cache_root());
-	const edt::thumbnail_disk_cache second(env.cache_root());
+	const edt::thumbnail_disk_cache first(env.cache_root(), long_after_the_writes());
+	const edt::thumbnail_disk_cache second(env.cache_root(), long_after_the_writes());
 	BOOST_TEST(!first.tmp_prefix().empty());
 	BOOST_TEST(first.tmp_prefix() != second.tmp_prefix());
 }
@@ -419,7 +454,7 @@ BOOST_AUTO_TEST_CASE(AFolderFloodedPastOneListing_IsBroughtUnderItsBudgetInRound
 BOOST_AUTO_TEST_CASE(NoCacheFolderYet_PruningIsHarmless)
 {
 	cache_env env("thumbcache_empty");
-	const edt::thumbnail_disk_cache cache(env.cache_root());
+	const edt::thumbnail_disk_cache cache(env.cache_root(), long_after_the_writes());
 	BOOST_TEST(cache.prune() == 0u);
 	BOOST_TEST(!fs::exists(env.thumbs()));
 }
@@ -429,7 +464,7 @@ BOOST_AUTO_TEST_CASE(TheCacheFolderOfTheProject_IsNoAsset)
 	cache_env env("thumbcache_asset");
 	env.layer.write("shown.png", png_bytes(8, 8, 1));
 	const fs::path project_cache = env.layer_root() / ".cache";
-	const edt::thumbnail_disk_cache cache(project_cache);
+	const edt::thumbnail_disk_cache cache(project_cache, long_after_the_writes());
 	BOOST_REQUIRE(cache.load_or_decode(env.layer_root(), "shown.png", env.counting_decoder()).pixels.has_value());
 	BOOST_REQUIRE(fs::exists(project_cache / "thumbnails"));
 

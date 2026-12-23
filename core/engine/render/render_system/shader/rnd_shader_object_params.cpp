@@ -7,6 +7,8 @@
 #include <array>
 #include <format>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace
 {
@@ -74,6 +76,70 @@ namespace
 		return uses_member(code, { "objParams", "paramMask" });
 	}
 
+	std::size_t closing(std::string_view code, std::size_t open, char opens, char closes)
+	{
+		std::size_t depth = 0;
+		for (std::size_t at = open; at < code.size(); ++at) {
+			if (code[at] == opens) ++depth;
+			if (code[at] == closes && --depth == 0) return at;
+		}
+		return std::string_view::npos;
+	}
+
+	// The bodies of the functions of `code` by name, those of overloads and of #if branches together, and of its macros.
+	std::unordered_map<std::string_view, std::vector<std::string_view>> bodies_of(std::string_view code)
+	{
+		std::unordered_map<std::string_view, std::vector<std::string_view>> bodies;
+		for_each_identifier(code, [&](std::string_view word, std::string_view previous, std::size_t end) {
+			const auto skip_blanks = [&](std::size_t at) {
+				while (at < code.size() && blank(code[at])) ++at;
+				return at;
+			};
+			if (previous == "define") {
+				bodies[word].push_back(code.substr(end, code.find('\n', end) - end));
+				return;
+			}
+			const std::size_t open = skip_blanks(end);
+			// "else if (...) {" looks like a function named if.
+			if (previous.empty() || previous == "else" || open >= code.size() || code[open] != '(') return;
+			const std::size_t close = closing(code, open, '(', ')');
+			if (close == std::string_view::npos) return;
+			const std::size_t brace = skip_blanks(close + 1);
+			if (brace >= code.size() || code[brace] != '{') return;
+			const std::size_t last = closing(code, brace, '{', '}');
+			if (last != std::string_view::npos) bodies[word].push_back(code.substr(brace, last - brace));
+		});
+		return bodies;
+	}
+
+	// Whether main(), or what it calls, reads the draw's rect: objUvRect itself, or samplerUv of slot 0. That a library
+	// function the stage never calls does so counts for nothing: phong_model_lib.frag has one.
+	bool runs_with_draw_rect(std::string_view code)
+	{
+		const auto bodies = bodies_of(code);
+		std::vector<std::string_view> reached{ "main" };
+		for (std::size_t next = 0; next < reached.size(); ++next) {
+			const auto found = bodies.find(reached[next]);
+			if (found == bodies.end()) continue;
+			for (const std::string_view body : found->second) {
+				bool reads = false;
+				for_each_identifier(body, [&](std::string_view word, std::string_view, std::size_t end) {
+					if (word == "samplerUv") {
+						// Another slot named outright is not the draw's; anything but a number may be 0.
+						std::size_t at = end;
+						while (at < body.size() && (blank(body[at]) || body[at] == '(')) ++at;
+						reads = reads || at >= body.size() || body[at] < '1' || body[at] > '9';
+						return;
+					}
+					reads = reads || word == "objUvRect";
+					if (bodies.contains(word) && std::ranges::find(reached, word) == reached.end()) reached.push_back(word);
+				});
+				if (reads) return true;
+			}
+		}
+		return false;
+	}
+
 	// A #define with parameters or ## may build a reader's name: it counts as reading all four.
 	bool has_opaque_macro(std::string_view code)
 	{
@@ -126,7 +192,7 @@ bool rnd::uses_object_params(std::string_view source)
 std::uint8_t rnd::per_draw_use_of(std::string_view source)
 {
 	const std::string code = plain_code(source);
-	std::uint8_t use = uses_member(code, { "objUvRect" }) ? per_draw_use::reads_uv_rect : std::uint8_t{ 0 };
+	std::uint8_t use = runs_with_draw_rect(code) ? per_draw_use::reads_uv_rect : std::uint8_t{ 0 };
 	for_each_identifier(code, [&](std::string_view word, std::string_view previous, std::size_t) {
 		// The #define of a variant that has it, which the engine puts in front, tests nothing.
 		if (word == k_diffuse_map_define && previous != "define") {
