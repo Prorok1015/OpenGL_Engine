@@ -425,7 +425,9 @@ BOOST_AUTO_TEST_CASE(APackOfAnotherEngineIsRefused)
 
 BOOST_FIXTURE_TEST_CASE(OneFileIsOneResourceByPathAliasAndId, mounted_fixture)
 {
-	const auto by_path = sys.require_sync<res::text_resource>(res::tag{ "res://shaders/pass.frag" }).get_sync();
+	// The cache keeps a resource only while a handle to it is held.
+	const auto held = sys.require_sync<res::text_resource>(res::tag{ "res://shaders/pass.frag" });
+	const auto by_path = held.get_sync();
 	BOOST_REQUIRE(by_path);
 	BOOST_TEST((sys.engine_file("shaders/pass.frag") == res::tag{ "engine://shaders/pass.frag" }));
 	BOOST_TEST(sys.require_sync<res::text_resource>(sys.engine_file("shaders/pass.frag")).get_sync().get() == by_path.get());
