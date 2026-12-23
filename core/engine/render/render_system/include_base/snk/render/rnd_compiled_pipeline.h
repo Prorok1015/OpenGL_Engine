@@ -95,7 +95,7 @@ namespace rnd
 		const pipeline_pass_registry& types);
 
 	// What the passes left out (module_pass_problems) take with them: a pass that samples or loads a target nobody else wrote before
-	// it is left out too, and so on along the pipeline. `views`, one per pass of a pipeline without problems: the views the pass is
+	// it is left out too, and so on along the pipeline; `view.color` and `view.depth` are always there. `views`, one per pass of a pipeline without problems: the views the pass is
 	// drawn in, 0 for one left out; the views a reader loses are taken out of it. A problem for each such pass, at what it reads.
 	SNK_API std::vector<pipeline_problem> leave_out_readers(const compiled_pipeline& pipeline, std::span<std::uint32_t> views);
 
