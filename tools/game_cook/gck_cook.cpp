@@ -34,6 +34,9 @@ namespace
 	// As the desc loader and the migration scan parse a desc.
 	constexpr std::size_t k_max_json_depth = 128;
 	constexpr std::string_view k_geometry_type = "geometry_desc";
+	// What the model adapter makes of a model file (mdl::model_adapter): a field that takes a prefab takes the model too.
+	constexpr std::string_view k_model_type = "prefab_desc";
+	constexpr std::array<std::string_view, 4> k_model_extensions{ "glb", "gltf", "obj", "fbx" };
 	constexpr std::array<std::string_view, 7> k_shader_extensions{ "vert", "frag", "geom", "comp", "tesc", "tese", "glsl" };
 
 	std::string_view view_of(const json::string& text)
@@ -528,7 +531,13 @@ namespace
 		{
 			const std::string expected = arf::expected_type(reference, m_context.descs);
 			if (expected.empty()) return;
-			const std::string found = lower_extension(target.path()) == "desc" ? root_type(target) : std::string{};
+			const std::string extension = lower_extension(target.path());
+			std::string found;
+			if (extension == "desc") {
+				found = root_type(target);
+			} else if (std::ranges::find(k_model_extensions, extension) != k_model_extensions.end()) {
+				found = k_model_type;
+			}
 			if (found != expected) {
 				problem_in(index, gck::problem_kind::wrong_type, std::format("'{}' is {}, the field takes a {}", target.path(),
 					found.empty() ? "no desc with a type" : "a " + found, expected), gck::severity::error, reference.json_pointer);

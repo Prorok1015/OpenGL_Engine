@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include <snk/common/fs_paths.h>
+#include <snk/desc/desc_schema.h>
 #include <snk/game_cook/gck_command.h>
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
@@ -428,6 +429,31 @@ BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)
 	scene_leads_to("a.font.desc", "font_desc", std::format(R"("source": {{ "guid": "{}", "path": "edt://a.ttf" }})", id_text(999)));
 	const gck::cook_report report = cook();
 	BOOST_TEST((only_error(report).kind == gck::problem_kind::forbidden_scheme));
+}
+
+BOOST_AUTO_TEST_CASE(AFieldOfAPrefabTakesARawModelAndOthersDoNot)
+{
+	const json::object schema = json::parse(R"({ "type": "spawner_desc", "version": 1, "fields": [
+		{ "name": "prefab", "kind": "desc_ref", "ref_type": "prefab_desc", "default": "" },
+		{ "name": "material", "kind": "desc_ref", "ref_type": "material_desc", "default": "" }] })").as_object();
+	BOOST_REQUIRE(descs->register_schema(desc::parse_type_schema(schema)));
+	asset("robot.glb", "model");
+	scene_leads_to("spawner.desc", "spawner_desc", R"("prefab": "res://robot.glb")");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(packed(report, "res://robot.glb"));
+	BOOST_TEST(report.count(gck::severity::warning) == 1u);
+
+	fs::remove(output);
+	for (const std::string_view field : { R"("material": "res://robot.glb")", R"("prefab": "res://textures/a.png")", R"("prefab": "res://main.desc")" }) {
+		BOOST_TEST_CONTEXT(field) {
+			scene_leads_to("spawner.desc", "spawner_desc", field);
+			const gck::cook_report refused = cook();
+			const gck::problem& error = only_error(refused);
+			BOOST_TEST((error.kind == gck::problem_kind::wrong_type));
+			BOOST_TEST(error.file == "res://spawner.desc");
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(PrefabsInPrefabsAndTheirOverrides)
