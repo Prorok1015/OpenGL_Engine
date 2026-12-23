@@ -290,7 +290,7 @@ struct layers_fixture : test_util::null_engine_fixture
 	}
 };
 
-// Logs what the packets of every call are: 'F' for a pass that runs once per frame, 'G' for a pass that runs per group.
+// Logs what the packets of every call are: 'F' for a pass that runs once per frame, 'G' for a pass that runs per view of the window.
 struct recording_pass final : rnd::render_pass_interface
 {
 	using entry = std::pair<char, std::vector<int>>;
@@ -381,7 +381,7 @@ BOOST_AUTO_TEST_CASE(ACameraPipelineThatIsNotAResTagIsDropped)
 	BOOST_TEST(reg.get<scn::camera_pipeline>(entity).pipeline.view().empty());
 }
 
-BOOST_AUTO_TEST_CASE(RenderFrameDrawsOneGroupPerLayerLowestFirstAfterThePassesOfTheWholeFrame)
+BOOST_AUTO_TEST_CASE(RenderFrameRunsAnAddedPassPerWindowViewLowestLayerFirstAfterThePassesOfTheWholeFrame)
 {
 	// the overlay world is created first, so its cameras are extracted first
 	auto& ui = add_world("ui");
@@ -389,6 +389,7 @@ BOOST_AUTO_TEST_CASE(RenderFrameDrawsOneGroupPerLayerLowestFirstAfterThePassesOf
 	add_camera(ui, 1);
 	add_camera(ui, 1);
 	add_camera(world_3d, 0);
+	add_camera(world_3d, 2, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__camera_layers_no_window_rt"));
 
 	std::vector<recording_pass::entry> log;
 	auto per_frame = std::make_shared<recording_pass>(true, log);
@@ -400,15 +401,16 @@ BOOST_AUTO_TEST_CASE(RenderFrameDrawsOneGroupPerLayerLowestFirstAfterThePassesOf
 	render.remove_render_pass(per_group);
 	render.remove_render_pass(per_frame);
 
-	BOOST_REQUIRE_EQUAL(log.size(), 3u);
+	BOOST_REQUIRE_EQUAL(log.size(), 4u);
 	// the pass of the whole frame sees every packet, in render order
 	BOOST_TEST(log[0].first == 'F');
-	BOOST_TEST((log[0].second == std::vector<int>{ 0, 1, 1 }));
-	// then layer 0 completely, then layer 1: each group holds only the packets of its layer
-	BOOST_TEST(log[1].first == 'G');
-	BOOST_TEST((log[1].second == std::vector<int>{ 0 }));
-	BOOST_TEST(log[2].first == 'G');
-	BOOST_TEST((log[2].second == std::vector<int>{ 1, 1 }));
+	BOOST_TEST((log[0].second == std::vector<int>{ 0, 1, 1, 2 }));
+	// then each view of the window alone (#1625); the one that draws into a texture has none
+	const std::vector<int> layers{ 0, 1, 1 };
+	for (std::size_t i = 0; i < layers.size(); ++i) {
+		BOOST_TEST(log[i + 1].first == 'G');
+		BOOST_TEST((log[i + 1].second == std::vector<int>{ layers[i] }));
+	}
 }
 
 // The extractor gives the packets in render order; render_frame does not count on it.

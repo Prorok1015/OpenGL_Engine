@@ -30,12 +30,12 @@ namespace edt::pipeline_links
 	bool rename(boost::json::array& links, std::size_t index, std::string_view name);
 	// `enabled` is written only when it is false (true is the default).
 	bool set_enabled(boost::json::array& links, std::size_t index, bool enabled);
-	// `when.view.target_is_texture`: none takes the condition out (and the empty `when` with it).
-	bool set_target_is_texture(boost::json::array& links, std::size_t index, std::optional<bool> value);
+	// `when.view.<flag>`, a name of rnd::k_view_conditions: none takes the condition out (and the empty `when` with it).
+	bool set_view_flag(boost::json::array& links, std::size_t index, std::string_view flag, std::optional<bool> value);
 	// False for a parent parent_problem refuses.
 	bool set_parent(boost::json::array& links, std::size_t index, std::string_view parent);
 
-	std::optional<bool> target_is_texture(const boost::json::object& link);
+	std::optional<bool> view_flag(const boost::json::object& link, std::string_view flag);
 	bool enabled(const boost::json::object& link);
 	// The file name of a pass tag without its `.pass.desc`: "opaque_screen" of "engine://passes/opaque_screen.pass.desc".
 	std::string name_of_pass(std::string_view parent);

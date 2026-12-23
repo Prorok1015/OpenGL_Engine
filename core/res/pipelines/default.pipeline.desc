@@ -114,6 +114,18 @@
             "__version" : 1,
             "name" : "compose",
             "__parent" : "engine://passes/oit_resolve.pass.desc"
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "overlays",
+            "__parent" : "engine://passes/overlays.pass.desc",
+            "when" : {
+                "view" : {
+                    "editor_camera" : false,
+                    "has_overlays" : true
+                }
+            }
         }
     ]
 }

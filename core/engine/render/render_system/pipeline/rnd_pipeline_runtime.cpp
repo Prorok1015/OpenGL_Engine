@@ -1,5 +1,6 @@
 #include "rnd_pipeline_runtime.h"
 #include "rnd_frame_stream_buffer.h"
+#include "rnd_overlay_texture.h"
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
 
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <utility>
 
 namespace
@@ -48,6 +50,22 @@ namespace
 		case rnd::pass_load_op::load: break;
 		}
 		return rnd::driver::load_op::load;
+	}
+
+	std::uint32_t flags_of(const rnd::render_packet_t& packet)
+	{
+		const rnd::pass_view_condition_desc view{
+			.target_is_texture = !rnd::targets_backbuffer(packet.camera.color_targets),
+			.editor_camera = packet.editor_camera,
+			// Only the kinds of views a pipeline is checked for (view_combos).
+			.has_overlays = !packet.editor_camera && !packet.overlays.empty(),
+			.main_view = !packet.editor_camera && packet.main_view,
+		};
+		std::uint32_t flags = 0;
+		for (std::uint32_t i = 0; i < std::size(rnd::k_view_conditions); ++i) {
+			flags |= *(view.*rnd::k_view_conditions[i].value) ? 1u << i : 0u;
+		}
+		return flags;
 	}
 }
 
@@ -280,13 +298,19 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		pass_entry& entry = m_passes.emplace_back();
 		entry.pass = &pass;
 		if (pass.when && pass.when->view) {
-			entry.target_is_texture = pass.when->view->target_is_texture;
+			for (std::uint32_t i = 0; i < std::size(k_view_conditions); ++i) {
+				if (const std::optional<bool>& wanted = *pass.when->view.*k_view_conditions[i].value) {
+					entry.asked_flags |= 1u << i;
+					entry.wanted_flags |= *wanted ? 1u << i : 0u;
+				}
+			}
 		}
 		// A disabled pass never runs: its type is not asked, so a missing shader or type of it fails nothing.
 		if (!pass.enabled) {
 			continue;
 		}
 		const std::string primitive = pass.pass.primitive.value_or(std::string{});
+		entry.lays_overlays = primitive == "composite" && pass.pass.source == pass_composite_source::overlays;
 		const pipeline_pass_type* type = registry.find(primitive);
 		if (!type) {
 			m_problems.push_back(std::format("pass '{}': no pass type '{}'", pass.name, primitive));
@@ -314,7 +338,8 @@ const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::str
 	return it == m_targets.end() ? nullptr : &*it;
 }
 
-void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool)
+void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
+	const std::function<void()>& under_overlays)
 {
 	PROFILE_SCOPE("Pipeline.View");
 	if (packet.camera.viewport.z < 1 || packet.camera.viewport.w < 1) {
@@ -347,9 +372,18 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		const auto& extent = drv.info(output).data.extent;
 		target_size = { static_cast<int>(extent.width), static_cast<int>(extent.height) };
 	}
+	const std::uint32_t flags = flags_of(packet);
+	bool overlays_begun = false;
 	for (pass_entry& entry : m_passes) {
-		if (!entry.instance || (entry.target_is_texture && *entry.target_is_texture != target_is_texture)) {
+		if (!entry.instance || (flags & entry.asked_flags) != entry.wanted_flags) {
 			continue;
+		}
+		if (entry.lays_overlays && !overlays_begun) {
+			overlays_begun = true;
+			const bool draws = std::ranges::any_of(packet.overlays, [&](const view_overlay& overlay) {
+				return static_cast<bool>(overlay_texture(context, packet, overlay));
+			});
+			if (draws && under_overlays) under_overlays();
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
 		entry.instance->execute(view, drv);

@@ -353,7 +353,7 @@ BOOST_AUTO_TEST_CASE(EmptyTransparentQueue_SkipsTransparentPassAndCompositionWhe
 
 namespace
 {
-	// A module's pass (add_render_pass): counts the groups it is run for.
+	// A module's pass (add_render_pass): counts the views it is run for.
 	class counting_pass final : public rnd::render_pass_interface
 	{
 	public:
@@ -385,8 +385,8 @@ BOOST_AUTO_TEST_CASE(AFailedPipeline_BeginsNoPipelinePass_AndTheAddedPassesStill
 	const recorded_frame frame = fx.capture_frame();
 	render.remove_render_pass(added);
 	BOOST_TEST(frame.passes.empty());
-	// capture_frame runs warm-up frames before the recorded one: the added pass ran in each of them.
-	BOOST_TEST(added->runs >= 1);
+	// Once in each frame: two of warm-up and the recorded one.
+	BOOST_TEST(added->runs == 3);
 }
 
 namespace
@@ -1605,6 +1605,272 @@ BOOST_AUTO_TEST_CASE(AFullscreenPassWithOneInput_DrawsUnderTheValidationDriver)
 		if (!pass.draws.empty()) drawn.push_back(pass.name);
 	}
 	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
+namespace
+{
+	const res::tag k_hud_rt(res::tag::memory, "__overlay_hud_rt");
+
+	// Each view wipes its picture; the overlays come after.
+	constexpr std::string_view k_overlay_pipeline = R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"scene","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"overlays","primitive":"composite","source":"overlays",
+		 "when":{"view":{"editor_camera":false,"has_overlays":true}},"targets":{"color":[{"name":"view.color"}]}}]})";
+
+	// Stands for the extractor: puts marks and overlays on the packets after the extract stage.
+	struct overlay_fixture : pipeline_call_fixture
+	{
+		overlay_fixture()
+		{
+			BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(compiled_from_text(*this,
+				res::tag::make("pipelines/__overlays__.pipeline.desc"), k_overlay_pipeline)).empty());
+			BOOST_REQUIRE(stages().add_stage("lay_overlays", app::builtin_stage::extract, app::stage_side::after, [this](app::stage_context&) {
+				for (auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+					if (change) change(packet);
+				}
+			}));
+		}
+		~overlay_fixture() { stages().remove_stage("lay_overlays"); }
+
+		app::frame_stage_registry& stages() { return storage.require<app::frame_stage_registry>(); }
+
+		rnd::view_overlay hud(glm::ivec4 rect, std::int32_t z = 0)
+		{
+			rnd::view_overlay overlay;
+			overlay.texture = storage.require<rnd::render_system>().get_texture_manager().reserve(k_hud_rt);
+			overlay.rect_px = rect;
+			overlay.z = z;
+			return overlay;
+		}
+
+		void use(std::string_view name, std::string_view text)
+		{
+			BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(compiled_from_text(*this,
+				res::tag::make(std::format("pipelines/{}.pipeline.desc", name)), text)).empty());
+		}
+
+		// The passes of a frame, with "module" where the passes of a module ran.
+		std::vector<std::string> names_with_a_module();
+
+		std::function<void(rnd::render_packet_t&)> change;
+	};
+
+	// Begins a render pass of its own, so the record has its place in the frame.
+	class marking_pass final : public rnd::render_pass_interface
+	{
+	public:
+		void execute(rnd::render_context& context, drv::driver_interface& driver) override
+		{
+			seen.push_back(context.packets().size());
+			drv::render_pass_desc pass;
+			pass.debug_name = "module";
+			pass.backbuffer = true;
+			driver.begin_render_pass(pass);
+			driver.end_render_pass();
+		}
+		std::vector<std::size_t> seen;
+	};
+
+	std::vector<std::string> overlay_fixture::names_with_a_module()
+	{
+		const auto added = std::make_shared<marking_pass>();
+		auto& render = storage.require<rnd::render_system>();
+		render.add_render_pass(added);
+		const recorded_frame frame = capture_frame();
+		render.remove_render_pass(added);
+		BOOST_TEST(std::ranges::all_of(added->seen, [](std::size_t packets) { return packets == 1; }));
+		return pass_names(frame);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(OverlaysOfEqualZ_KeepTheirOrder)
+{
+	std::vector<rnd::view_overlay> overlays(4);
+	const int z[]{ 5, 0, 5, -1 };
+	for (std::size_t i = 0; i < overlays.size(); ++i) {
+		overlays[i].z = z[i];
+		overlays[i].rect_px.x = static_cast<int>(i);
+	}
+	rnd::sort_overlays_by_z(overlays);
+	std::vector<int> order;
+	for (const rnd::view_overlay& overlay : overlays) order.push_back(overlay.rect_px.x);
+	BOOST_TEST(order == (std::vector<int>{ 3, 1, 0, 2 }), boost::test_tools::per_element());
+}
+
+// Counted from the top left corner, y down, in a view with an offset: the quad is in the clip space of the view's rectangle.
+BOOST_FIXTURE_TEST_CASE(AnOverlay_IsDrawnPremultipliedInItsRectangleOfTheView, overlay_fixture)
+{
+	add_camera(add_world("hud"), 5, { 0, 0, 64, 32 }, k_hud_rt);
+	add_camera(add_world("room"), 0, { 8, 12, 320, 200 });
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority != 0) return;
+		packet.overlays.push_back(hud({ 80, 0, 160, 50 }));
+		packet.overlays.back().uv_rect = { 0.25f, 0.f, 0.5f, 1.f };
+	};
+
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(pass_names(frame) == (std::vector<std::string>{ "scene", "scene", "overlays" }), boost::test_tools::per_element());
+	const recorded_pass& pass = frame.passes.back();
+	BOOST_TEST(pass.backbuffer);
+	BOOST_TEST(pass.bound_textures == std::vector<std::string>{ std::string{ k_hud_rt.view() } }, boost::test_tools::per_element());
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+	const recorded_draw& draw = pass.draws[0];
+	BOOST_TEST((draw.viewport == glm::ivec4{ 8, 12, 320, 200 }));
+	BOOST_TEST(draw.index_count == 6u);
+	BOOST_TEST(!draw.pipeline.depth.enabled);
+	BOOST_REQUIRE_EQUAL(draw.pipeline.blend.size(), 1u);
+	BOOST_TEST((draw.pipeline.blend[0].src_factor == drv::blend_state::factor::ONE));
+	BOOST_TEST((draw.pipeline.blend[0].dst_factor == drv::blend_state::factor::ONE_MINUS_SRC_ALPHA));
+
+	const std::vector<float> wanted{
+		-0.5f, 0.5f, 0.25f, 0.f,
+		0.5f, 0.5f, 0.75f, 0.f,
+		0.5f, 1.f, 0.75f, 1.f,
+		-0.5f, 1.f, 0.25f, 1.f };
+	std::vector<float> corners(wanted.size());
+	BOOST_REQUIRE_GE(draw.geometry.small_vertices.size(), corners.size() * sizeof(float));
+	std::memcpy(corners.data(), draw.geometry.small_vertices.data(), corners.size() * sizeof(float));
+	for (std::size_t i = 0; i < wanted.size(); ++i) {
+		BOOST_TEST(corners[i] == wanted[i], boost::test_tools::tolerance(1e-5f));
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AnOverlayWithoutARectangleOrATexture_IsNotDrawn, overlay_fixture)
+{
+	add_camera(add_world("hud"), 5, { 0, 0, 64, 32 }, k_hud_rt);
+	add_camera(add_world("room"), 0, k_vp);
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority != 0) return;
+		packet.overlays.push_back(hud({ 0, 0, 10, 10 }, 2));
+		packet.overlays.push_back(hud({ 0, 0, 0, 10 }, 1));
+		packet.overlays.push_back(rnd::view_overlay{});
+		packet.overlays.push_back(hud({ 0, 0, 10, 10 }, 3));
+	};
+
+	const recorded_pass pass = capture_frame().passes.back();
+	BOOST_TEST(pass.name == "overlays");
+	std::vector<unsigned int> quads;
+	for (const recorded_draw& draw : pass.draws) quads.push_back(draw.base_vertex / 4);
+	BOOST_TEST(quads == (std::vector<unsigned int>{ 2, 3 }), boost::test_tools::per_element());
+}
+
+// The conditions of the pass, not the code, keep the overlays of the game out of the Scene View.
+BOOST_FIXTURE_TEST_CASE(AnEditorCamera_LeavesTheOverlaysOut, overlay_fixture)
+{
+	add_camera(add_world("hud"), 5, { 0, 0, 64, 32 }, k_hud_rt);
+	add_camera(add_world("room"), 0, k_vp);
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority != 0) return;
+		packet.editor_camera = true;
+		packet.overlays.push_back(hud({ 0, 0, 10, 10 }));
+	};
+	BOOST_TEST(pass_names(capture_frame()) == (std::vector<std::string>{ "scene", "scene" }), boost::test_tools::per_element());
+}
+
+BOOST_FIXTURE_TEST_CASE(APassOfAModule_RunsOncePerWindowView_UnderItsOverlays, overlay_fixture)
+{
+	add_camera(add_world("hud"), 5, { 0, 0, 64, 32 }, k_hud_rt);
+	auto& room = add_world("room");
+	add_camera(room, 0, k_vp);
+	add_camera(room, 1, k_vp);
+	// Drawn into a texture by the editor: the window's in the game, and the editor's own.
+	add_camera(room, 2, k_vp, res::tag(res::tag::memory, "__overlay_game_rt"));
+	add_camera(room, 3, k_vp, res::tag(res::tag::memory, "__overlay_scene_rt"));
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority == 1) packet.overlays.push_back(hud({ 0, 0, 10, 10 }));
+		packet.window_camera = packet.camera.render_priority == 2;
+		packet.editor_camera = packet.camera.render_priority == 3;
+	};
+	BOOST_TEST(names_with_a_module() == (std::vector<std::string>{ "scene", "scene", "module", "scene", "module", "overlays",
+		"scene", "module", "scene" }), boost::test_tools::per_element());
+}
+
+// The Game View of the editor: the window's camera draws into a texture.
+BOOST_FIXTURE_TEST_CASE(AWindowViewDrawnIntoATexture_HasItsOverlaysOverThePassOfAModule, overlay_fixture)
+{
+	const res::tag game(res::tag::memory, "__overlay_game_rt");
+	add_camera(add_world("hud"), 5, { 0, 0, 64, 32 }, k_hud_rt);
+	add_camera(add_world("room"), 0, k_vp, game);
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority != 0) return;
+		packet.window_camera = true;
+		packet.overlays.push_back(hud({ 0, 0, 10, 10 }));
+	};
+	BOOST_TEST(names_with_a_module() == (std::vector<std::string>{ "scene", "scene", "module", "overlays" }), boost::test_tools::per_element());
+	const recorded_pass pass = capture_frame().passes.back();
+	BOOST_TEST(!pass.backbuffer);
+	BOOST_REQUIRE_EQUAL(pass.colors.size(), 1u);
+	BOOST_TEST((pass.colors[0].target == game));
+	BOOST_TEST(pass.draws.size() == 1u);
+
+	// The view's own picture cannot be laid over it.
+	change = [&](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority != 0) return;
+		packet.window_camera = true;
+		packet.overlays.push_back(hud({ 0, 0, 10, 10 }));
+		packet.overlays.back().texture = storage.require<rnd::render_system>().get_texture_manager().id_of(game);
+	};
+	const recorded_frame own = capture_frame();
+	const auto laid = std::ranges::find(own.passes, "overlays", &recorded_pass::name);
+	BOOST_REQUIRE(laid != own.passes.end());
+	BOOST_TEST(laid->draws.empty());
+}
+
+// A composite pass that has nothing to draw is no place for the passes of a module: what follows it would cover them.
+BOOST_FIXTURE_TEST_CASE(APassOfAModule_ComesAfterThePipeline_WhereNoOverlayIsDrawn, overlay_fixture)
+{
+	use("__unconditional__", R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"overlays","primitive":"composite","source":"overlays","targets":{"color":[{"name":"view.color"}]}},
+		{"__type":"pass_desc","__version":1,"name":"scene","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}}]})");
+	add_camera(add_world("hud"), 5, { 0, 0, 64, 32 }, k_hud_rt);
+	add_camera(add_world("room"), 0, k_vp);
+	BOOST_TEST(names_with_a_module() == (std::vector<std::string>{ "scene", "module", "scene" }), boost::test_tools::per_element());
+
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority == 0) packet.overlays.push_back(hud({ 0, 0, 0, 10 }));
+	};
+	BOOST_TEST(names_with_a_module() == (std::vector<std::string>{ "scene", "overlays", "scene", "module" }), boost::test_tools::per_element());
+
+	change = [this](rnd::render_packet_t& packet) {
+		if (packet.camera.render_priority == 0) packet.overlays.push_back(hud({ 0, 0, 10, 10 }));
+	};
+	BOOST_TEST(names_with_a_module() == (std::vector<std::string>{ "scene", "module", "overlays", "scene" }), boost::test_tools::per_element());
+}
+
+// Whether or not the view's pipeline had anything to draw into.
+BOOST_FIXTURE_TEST_CASE(APassOfAModule_RunsOnceInAWindowViewThatIsNotDrawn, overlay_fixture)
+{
+	add_camera(add_world("room"), 0, k_vp);
+	change = [](rnd::render_packet_t& packet) { packet.camera.viewport.z = 0; };
+	BOOST_TEST(names_with_a_module() == std::vector<std::string>{ "module" }, boost::test_tools::per_element());
+
+	change = [](rnd::render_packet_t& packet) {
+		packet.window_camera = true;
+		packet.camera.color_targets.clear();
+		packet.camera.color_targets.push_back(res::tag::make("targets/__not_there__.desc"));
+	};
+	BOOST_TEST(names_with_a_module() == std::vector<std::string>{ "module" }, boost::test_tools::per_element());
+
+	// The editor's own camera is no view of the window, even in the backbuffer.
+	change = [](rnd::render_packet_t& packet) { packet.editor_camera = true; };
+	BOOST_TEST(names_with_a_module() == std::vector<std::string>{ "scene" }, boost::test_tools::per_element());
+}
+
+BOOST_FIXTURE_TEST_CASE(APassOfTheMainView_RunsThereOnly, overlay_fixture)
+{
+	use("__main__", R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"main","primitive":"clear","when":{"view":{"main_view":true}},
+		 "targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"other","primitive":"clear","when":{"view":{"main_view":false}},
+		 "targets":{"color":[{"name":"view.color","load":"clear"}]}}]})");
+	auto& room = add_world("room");
+	for (const int layer : { 0, 1, 2 }) add_camera(room, layer, k_vp);
+	change = [](rnd::render_packet_t& packet) {
+		packet.main_view = packet.camera.render_priority != 1;
+		// The mark of an editor's camera wins.
+		packet.editor_camera = packet.camera.render_priority == 2;
+	};
+	BOOST_TEST(pass_names(capture_frame()) == (std::vector<std::string>{ "main", "other", "other" }), boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

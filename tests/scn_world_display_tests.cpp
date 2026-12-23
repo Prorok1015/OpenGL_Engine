@@ -9,12 +9,15 @@
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_main_view.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 
 #include <algorithm>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -39,6 +42,8 @@ namespace
 			int layer = 0;
 			std::vector<rnd::per_draw_params> per_draw;
 			std::vector<rnd::material_instance_id> materials;
+			std::vector<rnd::view_overlay> overlays;
+			bool main_view = false;
 		};
 		std::vector<seen> packets;
 
@@ -48,6 +53,8 @@ namespace
 			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
 				seen& out = packets.emplace_back();
 				out.layer = packet.camera.render_priority;
+				out.overlays.assign(packet.overlays.begin(), packet.overlays.end());
+				out.main_view = packet.main_view;
 				for (const rnd::draw_call_t& draw : packet.opaque_draws) {
 					if (const rnd::per_draw_params* own = packet.per_draw_of(draw)) {
 						out.per_draw.push_back(*own);
@@ -92,6 +99,20 @@ namespace
 			scn::world_display display;
 			display.world = std::move(shown);
 			world.state().emplace<scn::world_display>(entity, std::move(display));
+			return entity;
+		}
+
+		// Over the window, on a node without a mesh.
+		static entt::entity add_screen(scn::world_context& world, std::string shown, std::optional<scn::display_anchors> anchors = {}, int z = 0)
+		{
+			auto& reg = world.state();
+			const entt::entity entity = reg.create();
+			scn::world_display display;
+			display.world = std::move(shown);
+			display.output = scn::display_output::screen;
+			display.anchors = anchors;
+			display.z = z;
+			reg.emplace<scn::world_display>(entity, std::move(display));
 			return entity;
 		}
 
@@ -435,7 +456,7 @@ BOOST_AUTO_TEST_CASE(WhatAMonitorInAnUpperLayerShows_IsDrawnBeforeTheLowestLayer
 	BOOST_TEST(views == expected, boost::test_tools::per_element());
 }
 
-BOOST_AUTO_TEST_CASE(APassOfAModule_SeesEachLayerOnce)
+BOOST_AUTO_TEST_CASE(APassOfAModule_SeesTheWindowsViewsOnly)
 {
 	struct counting_pass final : rnd::render_pass_interface
 	{
@@ -455,7 +476,7 @@ BOOST_AUTO_TEST_CASE(APassOfAModule_SeesEachLayerOnce)
 	render.add_render_pass(pass);
 	BOOST_TEST(run_frames(1) == 1);
 	render.remove_render_pass(pass);
-	BOOST_TEST((pass->groups == std::vector<std::pair<int, std::size_t>>{ { 0, 1 }, { 5, 1 } }));
+	BOOST_TEST((pass->groups == std::vector<std::pair<int, std::size_t>>{ { 0, 1 } }));
 }
 
 // The Scene View and the agent look into the world too, and are none of its cameras.
@@ -542,6 +563,258 @@ BOOST_AUTO_TEST_CASE(ShownTargets_StayOverTheTextureBudget)
 	BOOST_REQUIRE_EQUAL(packet.per_draw.size(), 2u);
 	BOOST_CHECK(packet.per_draw[0].texture != packet.per_draw[1].texture);
 	for (const rnd::per_draw_params& own : packet.per_draw) BOOST_TEST(textures().is_ready(own.texture));
+}
+
+BOOST_AUTO_TEST_CASE(DisplayRect_RoundsEdgesByPixelCentres)
+{
+	using scn::display_anchors;
+	const glm::ivec2 view{ 101, 50 };
+	BOOST_CHECK((scn::display_rect({}, view, 1.f) == glm::ivec4{ 0, 0, 101, 50 }));
+	// Two halves share their edge, 50.5.
+	const glm::ivec4 left = scn::display_rect({ .min = { 0.f, 0.f }, .max = { 0.5f, 1.f } }, view, 1.f);
+	const glm::ivec4 right = scn::display_rect({ .min = { 0.5f, 0.f }, .max = { 1.f, 1.f } }, view, 1.f);
+	BOOST_CHECK((left == glm::ivec4{ 0, 0, 50, 50 }));
+	BOOST_CHECK((right == glm::ivec4{ 50, 0, 51, 50 }));
+	// The offsets are in UI units: a box of 40x10 of them, 4 from the bottom right corner, y down.
+	BOOST_CHECK((scn::display_rect({ .min = { 1.f, 1.f }, .max = { 1.f, 1.f }, .offset_min = { -44.f, -14.f }, .offset_max = { -4.f, -4.f } },
+		{ 200, 100 }, 2.f) == glm::ivec4{ 112, 72, 80, 20 }));
+	// Turned inside out, and beyond what an int holds.
+	BOOST_CHECK((scn::display_rect({ .min = { 1.f, 1.f }, .max = { 0.f, 0.f } }, view, 1.f) == glm::ivec4{ 101, 50, 0, 0 }));
+	const glm::ivec4 huge = scn::display_rect({ .min = { -1e30f, 0.f }, .max = { 1e30f, 1.f } }, view, 1.f);
+	BOOST_TEST(huge.x < 0);
+	BOOST_TEST(huge.z > 0);
+}
+
+BOOST_AUTO_TEST_CASE(TheMainView_IsTheWindowsCameraOfTheLowestLayerInTheSet)
+{
+	auto& hud = add_view("hud", -5, k_screen);
+	auto& room = add_view("room", 1, {}, glm::ivec4{ 0 });
+	add_camera(room, 0, k_view, res::tag(res::tag::memory, "__tool_rt"));
+	mark<scn::tool_camera>(room, 0);
+	auto& above = add_view("above", 2, {});
+	auto& set = storage.require<scn::context_manager>().get_set("level");
+
+	scn::main_view found = scn::find_main_view(set, { 640, 480 });
+	BOOST_TEST(found.world == &room);
+	BOOST_TEST(found.view.layer == 1);
+	BOOST_CHECK((found.view.viewport == glm::ivec4{ 0, 0, 640, 480 }));
+
+	// Without a window the camera that has no viewport of its own draws nothing.
+	BOOST_TEST(scn::find_main_view(set, { 0, 0 }).world == &above);
+	room.set_extract(false);
+	above.set_extract(false);
+	BOOST_TEST(!scn::find_main_view(set, { 640, 480 }).world);
+	BOOST_TEST(!scn::has_window_camera(set));
+	BOOST_TEST(scn::is_window_camera(room.state(), found.view.camera));
+	BOOST_TEST(!scn::is_window_camera(hud.state(), hud.state().view<scn::camera_component>().front()));
+}
+
+BOOST_AUTO_TEST_CASE(TheMainViewOfEqualLayers_IsTheCameraOfTheLowestIndex)
+{
+	auto& room = add_world("room");
+	auto& reg = room.state();
+	const auto camera = [&](int width) {
+		add_camera(room, 0, { 0, 0, width, 100 });
+		for (const auto [entity, component] : reg.view<scn::camera_component>().each()) {
+			if (component.m_viewport.size.x == width) return entity;
+		}
+		return entt::entity{ entt::null };
+	};
+	const entt::entity gone = camera(100);
+	const entt::entity first = camera(200);
+	camera(300);
+	camera(400);
+	auto& set = storage.require<scn::context_manager>().get_set("level");
+	BOOST_TEST((scn::find_main_view(set, {}).view.camera == gone));
+	// The last of the storage takes the place of the one that goes.
+	reg.destroy(gone);
+	BOOST_TEST((scn::find_main_view(set, {}).view.camera == first));
+}
+
+BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverTheWindow_WhereItsAnchorsSay)
+{
+	add_view("hud", 5, k_atlas, { 256, 0, 256, 256 });
+	auto& room = add_view("room", 0, {}, { 0, 0, 1080, 540 });
+	add_screen(room, "hud", scn::display_anchors{ .min = { 0.5f, 0.f }, .max = { 1.f, 0.f }, .offset_min = { 0.f, 10.f }, .offset_max = { 0.f, 110.f } }, 3);
+	add_screen(room, "hud", {}, -1);
+
+	const recorded_frame frame = capture_frame(6);	// with no validation error
+	BOOST_TEST(packet_of(0).main_view);
+	BOOST_TEST(!packet_of(5).main_view);
+	std::vector<rnd::view_overlay> overlays = packet_of(0).overlays;
+	std::ranges::sort(overlays, {}, &rnd::view_overlay::z);
+	BOOST_REQUIRE_EQUAL(overlays.size(), 2u);
+	BOOST_CHECK((overlays[0].rect_px == glm::ivec4{ 0, 0, 1080, 540 }));
+	// A view 540 high: half a pixel to a UI unit.
+	BOOST_CHECK((overlays[1].rect_px == glm::ivec4{ 540, 5, 540, 50 }));
+	for (const rnd::view_overlay& overlay : overlays) {
+		BOOST_CHECK(overlay.texture == textures().id_of(k_atlas));
+		BOOST_CHECK((overlay.uv_rect == glm::vec4{ 0.5f, 0.f, 0.5f, 1.f }));
+	}
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_TEST(frame.passes.back().name == "overlays");
+	BOOST_TEST(frame.passes.back().draws.size() == 2u);
+	BOOST_TEST(rows(room).empty());
+}
+
+// A second layer of the same picture (a weapon's camera) does not cover the HUD; a smaller one (a map) stays on top.
+BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverEveryLayerOfItsPicture)
+{
+	add_view("hud", 9, k_screen);
+	auto& room = add_view("room", 0, {});
+	add_view("weapon", 1, {}, k_view, scn::camera_clear::depth);
+	add_view("map", 2, {}, { 0, 0, 64, 64 }, scn::camera_clear::depth);
+	add_screen(room, "hud");
+
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(packet_of(0).main_view);
+	BOOST_TEST(packet_of(0).overlays.empty());
+	BOOST_TEST(packet_of(1).overlays.size() == 1u);
+	BOOST_TEST(!packet_of(1).main_view);
+	BOOST_TEST(packet_of(2).overlays.empty());
+	std::vector<std::string> order;
+	for (const recorded_pass& pass : frame.passes) {
+		if (pass.name == "overlays" || pass.name == "opaque_screen") order.push_back(pass.name);
+	}
+	BOOST_TEST(order == (std::vector<std::string>{ "opaque_screen", "opaque_screen", "overlays", "opaque_screen" }), boost::test_tools::per_element());
+}
+
+// The UI of the game may be a second camera of the window with the engine's UI pipeline: the displays lie over it.
+BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverALayerOfTheUiPipeline)
+{
+	add_view("hud", 9, k_screen);
+	auto& room = add_view("room", 0, {});
+	auto& ui = add_view("ui", 1, {}, k_view, scn::camera_clear::none);
+	scn::camera_pipeline view;
+	view.pipeline = res::tag{ "res://pipelines/ui.pipeline.desc" };
+	ui.state().emplace<scn::camera_pipeline>(ui.state().view<scn::camera_component>().front(), view);
+	add_screen(room, "hud");
+
+	const recorded_frame frame = capture_frame(6);
+	BOOST_TEST(packet_of(1).overlays.size() == 1u);
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_TEST(frame.passes.back().name == "overlays");
+	BOOST_TEST(frame.passes.back().draws.size() == 1u);
+	BOOST_TEST(rows(ui).empty());
+	BOOST_TEST(rows(room).empty());
+}
+
+// Of equal z the one made later is on top, whatever other displays come and go.
+BOOST_AUTO_TEST_CASE(ScreenDisplaysOfEqualZ_LieInTheOrderOfTheirEntities)
+{
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	const auto wide = [](float width) { return scn::display_anchors{ .min = { 0.f, 0.f }, .max = { width, 1.f } }; };
+	const entt::entity gone = add_screen(room, "hud", wide(1.f));
+	add_screen(room, "hud", wide(0.25f));
+	add_screen(room, "hud", wide(0.5f));
+	add_screen(room, "hud", wide(0.75f));
+	const auto widths = [&] {
+		capture_frame();
+		std::vector<int> out;
+		for (const rnd::view_overlay& overlay : packet_of(0).overlays) out.push_back(overlay.rect_px.z);
+		return out;
+	};
+	BOOST_TEST(widths() == (std::vector<int>{ 256, 64, 128, 192 }), boost::test_tools::per_element());
+	room.state().destroy(gone);
+	BOOST_TEST(widths() == (std::vector<int>{ 64, 128, 192 }), boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(AHiddenScreenDisplay_IsNotDrawn)
+{
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	const entt::entity screen = add_screen(room, "hud");
+	room.state().emplace<scn::hidden_component>(screen);
+	BOOST_TEST(passes_named(capture_frame(), "overlays").empty());
+	BOOST_TEST(packet_of(0).overlays.empty());
+
+	room.state().remove<scn::hidden_component>(screen);
+	BOOST_TEST(passes_named(capture_frame(), "overlays").size() == 1u);
+}
+
+// A placeholder would hide the game, also while the world of the UI loads (#1625).
+BOOST_AUTO_TEST_CASE(AScreenDisplayWhoseWorldStillLoads_LeavesTheFrameAsWithoutIt)
+{
+	auto& room = add_view("room", 0, {});
+	const recorded_frame without = capture_frame(6);
+	add_screen(room, "hud");
+	BOOST_CHECK(capture_frame() == without);
+	expect_row(room, "there is no world 'hud'");
+
+	auto& hud = add_world("hud");
+	BOOST_CHECK(capture_frame() == without);
+	expect_row(room, "world 'hud' has no camera");
+
+	add_camera(hud, 5, k_view, k_screen);
+	BOOST_TEST(passes_named(capture_frame(), "overlays").size() == 1u);
+	BOOST_TEST(rows(room).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMeshWithAScreenDisplay_KeepsItsOwnTexture)
+{
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	const entt::entity monitor = add_monitor(room, "hud");
+	room.state().get<scn::world_display>(monitor).output = scn::display_output::screen;
+	capture_frame();
+	BOOST_TEST(packet_of(0).per_draw.empty());
+	BOOST_TEST(packet_of(0).overlays.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(APipelineThatLaysNoOverlays_IsReportedForItsCamera)
+{
+	const res::tag bare = res::tag::make("pipelines/__no_overlays__.pipeline.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(bare, to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}}]})" })));
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	add_screen(room, "hud");
+	capture_frame();
+	BOOST_TEST(rows(room).empty());
+
+	auto& reg = room.state();
+	scn::camera_pipeline view;
+	view.pipeline = bare;
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front(), view);
+	capture_frame(6);
+	expect_row(room, "__no_overlays__.pipeline.desc");
+
+	// Switched off in the file is as good as not there.
+	const res::tag off = res::tag::make("pipelines/__overlays_off__.pipeline.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(off, to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"overlays","enabled":false,"__parent":"res://passes/overlays.pass.desc"}]})" })));
+	reg.get<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = off;
+	capture_frame(6);
+	expect_row(room, "__overlays_off__.pipeline.desc");
+}
+
+BOOST_AUTO_TEST_CASE(AScreenDisplayInASetWithoutTheWindow_SaysSo)
+{
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, res::tag(res::tag::memory, "__room_rt"));
+	add_screen(room, "hud");
+	capture_frame();
+	expect_row(room, "draws into the window");
+}
+
+// The editor draws the window's cameras into textures and looks at the same world with its own.
+BOOST_AUTO_TEST_CASE(InTheEditor_TheScreenDisplaysLieOverTheGameView_NotTheSceneView)
+{
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	add_camera(room, -1, k_view, res::tag(res::tag::memory, "__tool_rt"));
+	mark<scn::tool_camera>(room, -1);
+	add_screen(room, "hud");
+	edt::camera_redirector redirector;
+	redirector.update(storage.require<scn::context_manager>(), {});
+
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(packet_of(0).main_view);
+	BOOST_TEST(packet_of(0).overlays.size() == 1u);
+	BOOST_TEST(packet_of(-1).overlays.empty());
+	BOOST_TEST(passes_named(frame, "overlays").size() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

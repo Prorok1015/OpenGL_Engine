@@ -31,6 +31,8 @@ namespace rnd
 		// Where the link is in the file: "/passes/2", "/passes/2/passes/0".
 		std::string pointer;
 		bool enabled = true;
+		// The link itself says `enabled: false`; without it a pass that is not enabled has a setting that does not match.
+		bool off_in_file = false;
 		std::optional<pass_when_desc> when;
 		pass_desc pass;
 	};
