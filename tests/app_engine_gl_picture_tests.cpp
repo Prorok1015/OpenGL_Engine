@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
 #include <snk/driver/rnd_driver_interface.h>
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_material_desc.h>
@@ -252,6 +253,36 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
 		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
 	}
+}
+
+// A fullscreen pass's params reach the shader at the slots PASS_PARAM_<name> names, beside its one input (#1622).
+BOOST_AUTO_TEST_CASE(PassParams_AsAFullscreenShaderReadsThem, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__params__.frag"), test_util::to_bytes(std::string{
+		"#version 450 core\nin vec2 texel;\nlayout (location = 0) out vec4 frag;\nSNK_TEX(1, 0) uniform sampler2D source;\n"
+		"SNK_UBO(1, 0) uniform PassParams { vec4 pass_params[16]; };\nvoid main()\n{\n"
+		"    vec3 scaled = texelFetch(source, ivec2(texel), 0).rgb * pass_params[PASS_PARAM_gain].x;\n"
+		"    bool left = texel.x < float(textureSize(source, 0).x) * 0.5;\n"
+		"    frag = vec4(left ? pass_params[PASS_PARAM_tint].rgb : scaled, 1.0);\n}\n" })));
+	const res::tag tag = res::tag::make("pipelines/__params__.pipeline.desc");
+	BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"ping":{"format":"RGBA8","size":"view"}},"passes":[)"
+		R"({"__type":"pass_desc","__version":1,"name":"source","primitive":"clear",)"
+		R"("targets":{"color":[{"name":"ping","load":"clear","clear_value":[0.8,0.6,0.4,1.0]}]}},)"
+		R"({"__type":"pass_desc","__version":1,"name":"tinted","primitive":"fullscreen",)"
+		R"("shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/__params__.frag"},)"
+		R"("inputs":[{"name":"ping"}],"params":{"tint":[0.2,0.4,0.6],"gain":0.5},)"
+		R"("targets":{"color":[{"name":"view.color","load":"clear"}]}}]})" })));
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(tag);
+	BOOST_REQUIRE(handle.get_sync());
+	const rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle);
+	BOOST_REQUIRE(pipeline.ok());
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+
+	draw();
+	check_at({ 0.f, 0.f, 0.f }, { 0.f, 0.5f }, { 51, 102, 153 });
+	check_at({ 0.f, 0.f, 0.f }, { 1.f, 0.5f }, { 102, 76, 51 });
 }
 
 BOOST_AUTO_TEST_SUITE_END()

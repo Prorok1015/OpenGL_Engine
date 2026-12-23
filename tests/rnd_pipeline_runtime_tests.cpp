@@ -119,7 +119,7 @@ BOOST_FIXTURE_TEST_SUITE(PipelineEngineTypesTests, runtime_fixture)
 
 BOOST_AUTO_TEST_CASE(TheEngineRegistersItsPrimitives)
 {
-	BOOST_TEST(names_of(render().pass_registry()) == (std::vector<std::string>{ "draw", "fullscreen", "debug_lines" }),
+	BOOST_TEST(names_of(render().pass_registry()) == (std::vector<std::string>{ "draw", "fullscreen", "debug_lines", "clear" }),
 		boost::test_tools::per_element());
 }
 

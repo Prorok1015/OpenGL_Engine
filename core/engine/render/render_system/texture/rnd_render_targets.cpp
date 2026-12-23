@@ -5,6 +5,9 @@ rnd::driver::texture_handle rnd::render_targets::ensure(texture_manager& texture
 	driver::texture_header::TYPE format, driver::texture_usage usage, const sampling& params)
 {
 	if (const texture_id existing = textures.id_of(tag); textures.is_ready(existing)) {
+		if (textures.is_described_target(existing)) {
+			return driver::has_usage(textures.info(existing).usage, usage) ? textures.binding(existing).handle : driver::texture_handle{};
+		}
 		const driver::texture_header& have = textures.info(existing);
 		if (have.data.extent.width == static_cast<uint32_t>(size.x) && have.data.extent.height == static_cast<uint32_t>(size.y)
 			&& have.data.format == format && have.usage == usage) {

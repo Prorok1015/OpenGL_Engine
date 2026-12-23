@@ -4,6 +4,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/level/scn_view_problems.h>
 #include <algorithm>
 #include <format>
 #include <string>
@@ -114,6 +115,20 @@ std::vector<edt::world_problem_publisher::world_problem> edt::world_problem_publ
 			item.file = file;
 			item.code = "ui_layout";
 			item.message = std::format("world '{}': {}", world, row);
+			out.push_back({ std::move(item), world });
+		}
+	});
+	// A camera that cannot draw into its texture, or clears what another one drew there (#1624).
+	level->for_each([&](const scn::world_context& context) {
+		const auto* views = context.state().ctx().find<scn::view_problems>();
+		if (!views) return;
+		const std::string world(context.get_name());
+		for (const std::string& row : views->rows) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.file = file;
+			item.code = "view_target";
+			item.message = row;
 			out.push_back({ std::move(item), world });
 		}
 	});

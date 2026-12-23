@@ -61,11 +61,17 @@ namespace rnd
 			::core::res::res_handle<pipeline_desc> handle;
 			std::unique_ptr<pipeline_runtime> runtime;
 			std::vector<pipeline_problem> problems;
+			// What the last build read of the configuration.
+			std::vector<setting_condition> settings;
+			// The .shader.desc files of the last build's `shader_override`, watched with this entry as the owner.
+			std::vector<res::tag> overrides;
 			bool pending = true;
 			std::uint64_t asked_at = 0;
 		};
 
 		void build(entry& pipeline);
+		void watch_overrides(entry& pipeline, const compiled_pipeline& compiled);
+		void unwatch(const res::tag& tag, entry& pipeline);
 		void on_changed(const res::tag& tag);
 
 		res::resource_system& m_resources;

@@ -20,12 +20,12 @@ struct target_pool_fixture : test_util::null_engine_fixture
 
 	static rnd::target_pool::request depth(glm::ivec2 size)
 	{
-		return { .name = "depth", .format = format::D32, .usage = usage::depth_target, .size = size, .sampling = {} };
+		return { .name = "depth", .format = format::D32, .usage = usage::depth_target, .size = size, .sampling = {}, .output = &res::tag::null, .rect = {} };
 	}
 
 	static rnd::target_pool::request color(glm::ivec2 size)
 	{
-		return { .name = "accum", .format = format::RGBA16F, .usage = usage::color_target | usage::sampled, .size = size, .sampling = {} };
+		return { .name = "accum", .format = format::RGBA16F, .usage = usage::color_target | usage::sampled, .size = size, .sampling = {}, .output = &res::tag::null, .rect = {} };
 	}
 };
 
@@ -144,6 +144,73 @@ BOOST_AUTO_TEST_CASE(ATargetHoldsALayerOfTheSameRectangleOfTheSameOutputInThisFr
 	const auto next_frame = pool.take(depth({ 64, 32 }));
 	BOOST_TEST(!pool.holds_layer_of(next_frame, window, rect));
 	pool.give_back(next_frame);
+}
+
+// Window, texture, window again: the last view draws over the first and finds its depth, whatever the texture's view took.
+BOOST_AUTO_TEST_CASE(AKeptPicture_IsNotOverwrittenByAnotherOne_AndTheSpareTargetIsFreedLater)
+{
+	const res::tag window = res::tag::null;
+	const res::tag texture(res::tag::memory, "__some_output");
+	const glm::ivec4 rect{ 0, 0, 64, 32 };
+	const auto of = [&](const res::tag& output) {
+		auto wanted = depth({ 64, 32 });
+		wanted.output = &output;
+		wanted.rect = rect;
+		return wanted;
+	};
+	rnd::target_pool pool(textures());
+	const auto draw = [&](const res::tag& output) {
+		const auto target = pool.take(of(output));
+		const bool layer = pool.holds_layer_of(target, output, rect);
+		pool.set_written(target, output, rect);
+		pool.give_back(target);
+		return layer;
+	};
+	for (int frame = 0; frame < 3; ++frame) {
+		pool.begin_frame();
+		pool.keep_depth_of(window, rect);
+		BOOST_TEST(!draw(window));
+		BOOST_TEST(!draw(texture));
+		BOOST_TEST(draw(window));
+		BOOST_TEST(pool.size() == 2u);
+	}
+	for (std::uint64_t i = 0; i <= rnd::target_pool::grace_frames; ++i) {
+		pool.begin_frame();
+		draw(window);
+	}
+	BOOST_TEST(pool.size() == 1u);
+}
+
+// Nobody asks for the depth again: one target serves every picture of the size.
+BOOST_AUTO_TEST_CASE(PicturesNobodyDrawsOver_ShareOneTarget)
+{
+	const res::tag texture(res::tag::memory, "__some_output");
+	rnd::target_pool pool(textures());
+	pool.begin_frame();
+	const auto first = pool.take(depth({ 64, 32 }));
+	pool.set_written(first, res::tag::null, { 0, 0, 64, 32 });
+	pool.give_back(first);
+	auto wanted = depth({ 64, 32 });
+	wanted.output = &texture;
+	const auto second = pool.take(wanted);
+	BOOST_TEST(second == first);
+	pool.give_back(second);
+	BOOST_TEST(pool.size() == 1u);
+}
+
+// Pools on one texture manager use the same names: a texture of another size there is not taken for this pool's.
+BOOST_AUTO_TEST_CASE(ANameTakenByAnotherTexture_GivesNoTarget)
+{
+	rnd::target_pool one(textures());
+	one.begin_frame();
+	const auto made = one.take(depth({ 64, 32 }));
+	BOOST_REQUIRE(made != rnd::target_pool::none);
+	rnd::target_pool other(textures());
+	other.begin_frame();
+	BOOST_TEST(other.take(depth({ 128, 32 })) == rnd::target_pool::none);
+	BOOST_TEST(other.size() == 0u);
+	BOOST_CHECK(one.texture(made));
+	one.give_back(made);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

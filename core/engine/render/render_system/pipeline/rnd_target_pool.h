@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -35,6 +36,9 @@ namespace rnd
 			driver::texture_usage usage = driver::texture_usage::color_target;
 			glm::ivec2 size{ 0 };
 			render_targets::sampling sampling{};
+			// The picture the view draws: the output (an invalid tag: the window) and the rectangle in it.
+			const res::tag* output = &res::tag::null;
+			glm::ivec4 rect{ 0 };
 		};
 
 		// `textures` must outlive the pool.
@@ -44,8 +48,12 @@ namespace rnd
 
 		// Once per frame, before the first take.
 		void begin_frame();
+		// A view of this frame draws over the picture and wants the depth the views below left (camera_clear::none): views of
+		// other pictures get other depth targets until the next frame. `output` must live as long.
+		void keep_depth_of(const res::tag& output, const glm::ivec4& rect);
 
-		// A free target like `wanted`, made when there is none; `none` when it cannot be made. Making one first frees those of
+		// A free target like `wanted`, the one that holds a layer of its picture first, made when there is none; `none` when it
+		// cannot be made (logged once per name and size). Making one first frees those of
 		// its format and usage that neither this frame nor the last one took: a window being resized asks for another size
 		// every frame, and would otherwise pile up grace_frames of them.
 		std::uint32_t take(const request& wanted);
@@ -81,12 +89,30 @@ namespace rnd
 			bool taken = false;
 		};
 
+		struct kept_picture
+		{
+			const res::tag* output = nullptr;
+			glm::ivec4 rect{ 0 };
+		};
+
+		struct failed_target
+		{
+			std::string name;
+			glm::ivec2 size{ 0 };
+		};
+
+		std::vector<entry>::iterator find_free(const request& wanted);
+		bool written_now_for(const entry& e, const res::tag& output, const glm::ivec4& rect) const;
+		bool is_kept(const entry& e) const;
+		void report_failure(const request& wanted);
 		void make(entry& e);
 		void free(entry& e);
 
 		texture_manager& m_textures;
 		// A freed entry is used again for the next target made, so the tags stay few.
 		std::vector<entry> m_entries;
+		std::vector<kept_picture> m_kept;
+		std::vector<failed_target> m_failures;
 		std::uint64_t m_frame = 0;
 	};
 }
