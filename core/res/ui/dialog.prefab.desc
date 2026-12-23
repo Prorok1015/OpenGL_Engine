@@ -1,6 +1,7 @@
 {
     "__type" : "prefab_desc",
     "__version" : 5,
+    "__id" : "cbf29ce484222325",
     "components" : {
         "anchor" : {
             "__type" : "ui_anchor_desc",
@@ -86,7 +87,6 @@
                     "__id" : "00000000000000d4",
                     "name" : "ok",
                     "components" : {
-                        "ref" : "engine://ui/button.prefab.desc",
                         "anchor" : {
                             "__type" : "ui_anchor_desc",
                             "__version" : 1,
@@ -94,15 +94,15 @@
                             "max" : [1.0, 1.0],
                             "offset_min" : [-224.0, -80.0],
                             "offset_max" : [-24.0, -24.0]
-                        }
+                        },
+                        "ref" : "engine://ui/button.prefab.desc"
                     },
                     "overrides" : [
                         {
                             "target" : ["00000000000000b1"],
                             "component" : "text",
                             "path" : "/text",
-                            "value" : "OK",
-                            "op" : "set"
+                            "value" : "OK"
                         }
                     ]
                 },
@@ -110,7 +110,6 @@
                     "__id" : "00000000000000d5",
                     "name" : "cancel",
                     "components" : {
-                        "ref" : "engine://ui/button.prefab.desc",
                         "anchor" : {
                             "__type" : "ui_anchor_desc",
                             "__version" : 1,
@@ -118,15 +117,15 @@
                             "max" : [0.0, 1.0],
                             "offset_min" : [24.0, -80.0],
                             "offset_max" : [224.0, -24.0]
-                        }
+                        },
+                        "ref" : "engine://ui/button.prefab.desc"
                     },
                     "overrides" : [
                         {
                             "target" : ["00000000000000b1"],
                             "component" : "text",
                             "path" : "/text",
-                            "value" : "Cancel",
-                            "op" : "set"
+                            "value" : "Cancel"
                         }
                     ]
                 }

@@ -101,13 +101,13 @@
                             "__id" : "1000000000000002",
                             "name" : "header",
                             "components" : {
-                                "ref" : "engine://ui/panel.prefab.desc",
                                 "anchor" : {
                                     "__type" : "ui_anchor_desc",
                                     "__version" : 1,
                                     "max" : [1.0, 0.0],
                                     "offset_max" : [0.0, 80.0]
-                                }
+                                },
+                                "ref" : "engine://ui/panel.prefab.desc"
                             },
                             "children" : [
                                 {
@@ -133,21 +133,20 @@
                                     "__id" : "1000000000000004",
                                     "name" : "open_dialog",
                                     "components" : {
-                                        "ref" : "engine://ui/button.prefab.desc",
                                         "anchor" : {
                                             "__type" : "ui_anchor_desc",
                                             "__version" : 1,
                                             "offset_min" : [400.0, 12.0],
                                             "offset_max" : [620.0, 68.0]
-                                        }
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
                                     },
                                     "overrides" : [
                                         {
                                             "target" : ["00000000000000b1"],
                                             "component" : "text",
                                             "path" : "/text",
-                                            "value" : "\u0414\u0438\u0430\u043b\u043e\u0433 Dialog",
-                                            "op" : "set"
+                                            "value" : "\u0414\u0438\u0430\u043b\u043e\u0433 Dialog"
                                         }
                                     ]
                                 },
@@ -155,7 +154,6 @@
                                     "__id" : "1000000000000005",
                                     "name" : "disabled",
                                     "components" : {
-                                        "ref" : "engine://ui/button.prefab.desc",
                                         "anchor" : {
                                             "__type" : "ui_anchor_desc",
                                             "__version" : 1,
@@ -166,15 +164,15 @@
                                             "__type" : "ui_capture_desc",
                                             "__version" : 1,
                                             "disabled" : true
-                                        }
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
                                     },
                                     "overrides" : [
                                         {
                                             "target" : ["00000000000000b1"],
                                             "component" : "text",
                                             "path" : "/text",
-                                            "value" : "\u0412\u044b\u043a\u043b\u044e\u0447\u0435\u043d\u0430",
-                                            "op" : "set"
+                                            "value" : "\u0412\u044b\u043a\u043b\u044e\u0447\u0435\u043d\u0430"
                                         }
                                     ]
                                 },
@@ -182,21 +180,20 @@
                                     "__id" : "1000000000000006",
                                     "name" : "toggle",
                                     "components" : {
-                                        "ref" : "engine://ui/button.prefab.desc",
                                         "anchor" : {
                                             "__type" : "ui_anchor_desc",
                                             "__version" : 1,
                                             "offset_min" : [852.0, 12.0],
                                             "offset_max" : [1072.0, 68.0]
-                                        }
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
                                     },
                                     "overrides" : [
                                         {
                                             "target" : ["00000000000000b1"],
                                             "component" : "text",
                                             "path" : "/text",
-                                            "value" : "\u041a\u043d\u043e\u043f\u043a\u0430 Button",
-                                            "op" : "set"
+                                            "value" : "\u041a\u043d\u043e\u043f\u043a\u0430 Button"
                                         }
                                     ]
                                 }
@@ -206,7 +203,6 @@
                             "__id" : "1000000000000007",
                             "name" : "cards",
                             "components" : {
-                                "ref" : "engine://ui/grid.prefab.desc",
                                 "anchor" : {
                                     "__type" : "ui_anchor_desc",
                                     "__version" : 1,
@@ -222,14 +218,14 @@
                                     "spacing" : [16.0, 16.0],
                                     "count" : 1000,
                                     "columns" : 0
-                                }
+                                },
+                                "ref" : "engine://ui/grid.prefab.desc"
                             }
                         },
                         {
                             "__id" : "1000000000000008",
                             "name" : "selection",
                             "components" : {
-                                "ref" : "engine://ui/panel.prefab.desc",
                                 "anchor" : {
                                     "__type" : "ui_anchor_desc",
                                     "__version" : 1,
@@ -237,7 +233,8 @@
                                     "max" : [1.0, 1.0],
                                     "offset_min" : [-420.0, 104.0],
                                     "offset_max" : [-24.0, -24.0]
-                                }
+                                },
+                                "ref" : "engine://ui/panel.prefab.desc"
                             },
                             "children" : [
                                 {
@@ -311,14 +308,6 @@
                                             "offset_min" : [24.0, 472.0],
                                             "offset_max" : [-24.0, 536.0]
                                         },
-                                        "text" : {
-                                            "__type" : "text_desc",
-                                            "__version" : 1,
-                                            "text" : "\u041a\u043e\u043d\u0442\u0443\u0440 Outline",
-                                            "size" : 40.0,
-                                            "align_h" : "center",
-                                            "wrap" : "none"
-                                        },
                                         "effects" : {
                                             "__type" : "text_effects_desc",
                                             "__version" : 1,
@@ -326,6 +315,14 @@
                                             "outline_color" : [0.0, 0.0, 0.0, 1.0],
                                             "shadow_offset" : [0.05, 0.05],
                                             "shadow_color" : [0.0, 0.0, 0.0, 0.6]
+                                        },
+                                        "text" : {
+                                            "__type" : "text_desc",
+                                            "__version" : 1,
+                                            "text" : "\u041a\u043e\u043d\u0442\u0443\u0440 Outline",
+                                            "size" : 40.0,
+                                            "align_h" : "center",
+                                            "wrap" : "none"
                                         }
                                     }
                                 }

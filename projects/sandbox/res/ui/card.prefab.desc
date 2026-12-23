@@ -1,6 +1,7 @@
 {
     "__type" : "prefab_desc",
     "__version" : 5,
+    "__id" : "cbf29ce484222325",
     "components" : {
         "capture" : {
             "__type" : "ui_capture_desc",

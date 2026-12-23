@@ -328,6 +328,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
 
       - name: Build editor and unit_tests
+        id: build
         run: cmake --build build/${{ matrix.preset }} --target ${{ matrix.targets || 'editor unit_tests' }} --parallel
 
       - name: Compiler cache statistics
@@ -376,9 +377,10 @@ jobs:
           exit "$failed"
 
       # #1623: the only run of the engine's shaders whose colours are checked: unit_tests on a real GL driver (Mesa's software
-      # one under Xvfb). Off by default, for the other runs have no display.
+      # one under Xvfb). Off by default, for the other runs have no display. It runs after failed unit tests too (#1638): a
+      # run tells what the pictures are like whatever else is wrong, and the job stays red by the step that failed.
       - name: Run the GL picture tests
-        if: matrix.preset == 'ci-linux-clang-debug'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.preset == 'ci-linux-clang-debug' }}
         timeout-minutes: 5
         working-directory: build/${{ matrix.preset }}
         run: |
