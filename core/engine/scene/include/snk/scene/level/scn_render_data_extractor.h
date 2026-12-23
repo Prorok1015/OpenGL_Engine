@@ -14,6 +14,10 @@ namespace rnd {
 	class text_services;
 }
 
+namespace scn::detail {
+	class display_shader_problems;
+}
+
 namespace scn {
 	struct render_data_extractor : public rnd::extractor_interface {
 		// `text`: the engine's text services; without them no text is extracted. `resources`: where the engine materials of the
@@ -34,5 +38,6 @@ namespace scn {
 		std::unique_ptr<ui_image_files> m_ui_images;
 		// Geometries already named in the warning of a mesh range no draw call can say: one line each, not one a frame.
 		std::unordered_set<res::tag> m_warned_ranges;
+		std::unique_ptr<detail::display_shader_problems> m_display_shaders;
 	};
 }

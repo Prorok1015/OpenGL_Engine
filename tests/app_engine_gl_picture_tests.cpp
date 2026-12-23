@@ -7,6 +7,8 @@
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_grid.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_extractor_interface.h>
@@ -14,7 +16,11 @@
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_view_problems.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -23,6 +29,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <format>
 #include <functional>
 #include <memory>
 #include <memory_resource>
@@ -129,11 +136,18 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 	}
 
 	// A quad that fills a quarter of the picture, its uv from the bottom left to the top right corner.
-	void add_quad(glm::vec3 position, scn::material_desc desc)
+	entt::entity add_quad(glm::vec3 position, scn::material_desc desc) { return add_quad(position, pin_material(std::move(desc))); }
+
+	res::tag pin_material(scn::material_desc desc)
+	{
+		const res::tag tag{ res::tag::memory, "gl_picture/material" + std::to_string(m_materials++) + ".desc" };
+		storage.require<res::resource_system>().pin_resource(tag, std::move(desc));
+		return tag;
+	}
+
+	entt::entity add_quad(glm::vec3 position, const res::tag& tag)
 	{
 		auto& rs = storage.require<res::resource_system>();
-		const res::tag tag{ res::tag::memory, "gl_picture/material" + std::to_string(m_materials++) + ".desc" };
-		rs.pin_resource(tag, std::move(desc));
 		// plane.geom.desc lies in xz with v along z.
 		const glm::mat4 transform{ glm::vec4{ 1.f, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, -1.f, 0.f }, glm::vec4{ 0.f, 1.f, 0.f, 0.f },
 			glm::vec4{ position, 1.f } };
@@ -146,6 +160,25 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		reg.emplace<scn::geometry_component>(e, scn::geometry_component{ res::tag::make("shapes/plane.geom.desc") });
 		reg.emplace<scn::mesh_component>(e, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
 		reg.emplace<scn::material_desc_component>(e, scn::material_desc_component{ rs.require<scn::material_desc>(tag), true });
+		return e;
+	}
+
+	// A world whose camera sees the same square as the picture's, and draws it into `viewport` of `texture`.
+	scn::world_context& add_shown_world(std::string_view name, const res::tag& texture, const glm::ivec4& viewport)
+	{
+		auto& shown = storage.require<scn::context_manager>().create_context("level", name, scn::context_kind::level);
+		auto& reg = shown.state();
+		const entt::entity camera = reg.create();
+		reg.emplace<scn::local_transform>(camera);
+		reg.emplace<scn::world_transform>(camera);
+		auto& cam = reg.emplace<scn::camera_component>(camera);
+		cam.projection = scn::camera_projection::ortho;
+		cam.ortho_size = 2.f;
+		cam.near_distance = 0.1f;
+		cam.far_distance = 10.f;
+		cam.m_viewport = scn::viewport{ viewport };
+		cam.color_targets.push_back(texture);
+		return shown;
 	}
 
 	void draw()
@@ -178,7 +211,7 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		}
 	};
 
-	void add_text(glm::vec3 origin, scn::text_component text)
+	res::tag use_square_font()
 	{
 		auto& rs = storage.require<res::resource_system>();
 		const res::tag font{ "memory://t/a.tfont" };
@@ -191,7 +224,12 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 				});
 			memory_files->files[font] = test_util::to_bytes("glyph 65 600\n");
 		}
-		text.font = font;
+		return font;
+	}
+
+	void add_text(glm::vec3 origin, scn::text_component text)
+	{
+		text.font = use_square_font();
 		auto& reg = world->state();
 		const entt::entity e = reg.create();
 		reg.emplace<scn::text_component>(e, std::move(text));
@@ -355,6 +393,87 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	}
 }
 
+// Two monitors of one material, each with a region of one atlas, in another row and column (#1624): the right world, the right way up. The null backend
+// cannot tell a picture from its mirror image.
+BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disabled())
+{
+	const res::tag screens = res::tag::make("gl_picture/screens.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(screens, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"screens","header":{"usage":["color_target","sampled"],"min":"nearest","mag":"nearest",)"
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
+	auto& left = add_shown_world("left", screens, { 0, 0, 64, 64 });
+	auto& right = add_shown_world("right", screens, { 64, 64, 64, 64 });
+	const auto colored = [&](boost::json::array albedo) {
+		scn::material_desc out = material({});
+		out.set_uniform("albedo", std::move(albedo));
+		return out;
+	};
+	scn::world_context* const picture = world;
+	world = &left;
+	add_quad(k_bottom_left, colored({ 1.f, 0.f, 0.f, 1.f }));
+	world = &right;
+	add_quad(k_top_left, colored({ 0.f, 1.f, 0.f, 1.f }));
+	add_quad(k_bottom_right, colored({ 0.f, 0.f, 1.f, 1.f }));
+	world = picture;
+
+	scn::material_desc monitor = material({ "USE_TXM_AS_DIFFUSE" });
+	monitor.samplers_textures.push_back(atlas("gl_picture/off", 20));
+	const res::tag shared = pin_material(monitor);
+	const auto show = [&](glm::vec3 position, std::string name) {
+		scn::world_display display;
+		display.world = std::move(name);
+		world->state().emplace<scn::world_display>(add_quad(position, shared), std::move(display));
+	};
+	show(k_bottom_left, "left");
+	show(k_top_right, "right");
+
+	draw();
+	constexpr color black{ 0, 0, 0 };
+	BOOST_TEST_CONTEXT("the left world") {
+		check_at(k_bottom_left, { 0.25f, 0.25f }, { 255, 0, 0 });
+		check_at(k_bottom_left, { 0.25f, 0.75f }, black);
+		check_at(k_bottom_left, { 0.75f, 0.25f }, black);
+	}
+	BOOST_TEST_CONTEXT("the right world") {
+		check_at(k_top_right, { 0.25f, 0.75f }, { 0, 255, 0 });
+		check_at(k_top_right, { 0.75f, 0.25f }, { 0, 0, 255 });
+		check_at(k_top_right, { 0.25f, 0.25f }, black);
+	}
+}
+
+// A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.
+BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsAnOrthoRectWithYDown_Premultiplied, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(rs.engine_file("pipelines/ui.pipeline.desc"));
+	BOOST_REQUIRE(handle.get_sync());
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(
+		rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle)).empty());
+
+	const auto ui_material = [&](std::string_view name, std::string_view color, scn::pass_queue queue) {
+		BOOST_REQUIRE(rs.store(res::tag::make(std::format("shaders/{}.frag", name)), test_util::to_bytes(std::format(
+			"#version 450 core\nout vec4 fragColor;\nvoid main()\n{{\n    fragColor = vec4({});\n}}\n", color))));
+		const std::string shader = std::format("shaders/{}.shader.desc", name);
+		BOOST_REQUIRE(rs.store(res::tag::make(shader), test_util::to_bytes(std::format(
+			R"({{"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/{}.frag","passes":{{"ui":{{}}}}}})", name))));
+		scn::material_desc out = material({}, shader);
+		out.queue = queue;
+		return out;
+	};
+	auto& reg = world->state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).rect = scn::ortho_rect{ 0.f, 2.f, 0.f, 2.f };
+	const auto at_ui = [](glm::vec2 center) { return glm::vec3{ center.x, -center.y, -2.f }; };
+	const scn::material_desc green = ui_material("__ui_green__", "0.0, 1.0, 0.0, 1.0", scn::pass_queue::OPAQUE);
+	add_quad(at_ui({ 0.5f, 0.5f }), green);
+	add_quad(at_ui({ 1.5f, 1.5f }), green);
+	add_quad(at_ui({ 0.5f, 0.5f }), ui_material("__ui_red__", "0.5, 0.0, 0.0, 0.5", scn::pass_queue::TRANSPARENT));
+
+	draw();
+	check_at(k_top_left, { 0.5f, 0.5f }, { 128, 128, 0 });
+	check_at(k_bottom_right, { 0.5f, 0.5f }, { 0, 255, 0 });
+	check_at(k_bottom_left, { 0.5f, 0.5f }, { 0, 0, 0 });
+}
+
 // #1636: the first scissor of the engine on a real driver. The rect is in the upper part and off centre: counted from the wrong
 // corner it would show elsewhere.
 BOOST_AUTO_TEST_CASE(AClipRect_CutsAPanelFromTheTopLeft, * tt::disabled())
@@ -460,6 +579,105 @@ BOOST_AUTO_TEST_CASE(ImagesOnAMesh_BlendAsInTheUi, * tt::disabled())
 	for (const glm::vec3 quad : { k_bottom_left, k_bottom_right }) {
 		check_at(quad, { 0.5f, 0.75f }, { 128, 127, 0 });
 		check_at(quad, { 0.5f, 0.25f }, { 0, 255, 0 });
+	}
+}
+
+// A UI world with a half transparent and an opaque panel and nothing beside them, on a mesh over a blue one: what its target holds
+// is premultiplied, so the material of the mesh does not multiply it again. The colours are those of the panels drawn over blue.
+BOOST_AUTO_TEST_CASE(AUiWorldOnAMesh_BlendsAsItsPanelsWould, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const res::tag screen{ res::tag::memory, "gl_picture/hud" };
+	auto& hud = add_shown_world("hud", screen, { 0, 0, 64, 64 });
+	const entt::entity camera = hud.state().view<scn::camera_component>().front();
+	hud.state().get<scn::world_transform>(camera).world = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, 1.f });
+	auto& view = hud.state().emplace<scn::camera_pipeline>(camera);
+	view.pipeline = rs.engine_file("pipelines/ui.pipeline.desc");
+	view.rect = scn::ortho_rect{ 0.f, 64.f, 0.f, 64.f };
+	test_util::ui_elements ui(hud.state());
+	ui.add({ 0.f, 0.f, 32.f, 64.f }, { .color = { 1.f, 0.f, 0.f, 0.5f } });
+	ui.add({ 32.f, 0.f, 64.f, 32.f }, { .color = { 0.f, 1.f, 0.f, 1.f } });
+
+	scn::material_desc blue = material({});
+	blue.set_uniform("albedo", json::array{ 0.f, 0.f, 1.f, 1.f });
+	add_quad(k_bottom_left, blue);
+	auto& reg = world->state();
+	const entt::entity monitor = reg.create();
+	// The unit square of the nine-slice, from the node's origin right and down.
+	const glm::mat4 over = glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ -0.5f, 0.5f, 0.5f });
+	reg.emplace<scn::name_component>(monitor, scn::name_component{ "monitor" });
+	reg.emplace<scn::world_transform>(monitor, scn::world_transform{ over });
+	reg.emplace<scn::renderable>(monitor);
+	reg.emplace<scn::geometry_component>(monitor, scn::geometry_component{ rs.engine_file("shapes/nine_slice.geom.desc") });
+	reg.emplace<scn::mesh_component>(monitor, scn::mesh_component{ scn::mesh_view{ 0, 16, 0, 54 } });
+	reg.emplace<scn::material_desc_component>(monitor, scn::material_desc_component{
+		rs.require<scn::material_desc>(rs.engine_file("materials/ui_image_premultiplied.material.desc")), true });
+	reg.emplace<scn::world_display>(monitor).world = "hud";
+
+	draw();
+	check_at(k_bottom_left, { 0.25f, 0.5f }, { 128, 0, 127 });
+	check_at(k_bottom_left, { 0.75f, 0.75f }, { 0, 255, 0 });
+	check_at(k_bottom_left, { 0.75f, 0.25f }, { 0, 0, 255 });
+	const auto* problems = reg.ctx().find<scn::view_problems>();
+	BOOST_TEST((!problems || problems->rows.empty()));
+}
+
+// A scrolled list in its container, laid out by the systems: the panels and the texts of the cards end at the same pixels.
+BOOST_AUTO_TEST_CASE(AScrolledList_IsCutAtItsContainer_PanelsAndTextsAlike, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const res::tag font = use_square_font();
+	BOOST_REQUIRE(rs.store(res::tag{ "memory://gl_picture/card.prefab.desc" }, test_util::to_bytes(std::format(
+		R"({{"__type":"prefab_desc","__version":5,"components":{{"i":{{"__type":"ui_image_desc","color":[1,0,0,1]}},)"
+		R"("t":{{"__type":"text_desc","text":"A","font":"{}","size":50,"color":[0,1,0,1]}}}}}})", font.view()))));
+	BOOST_REQUIRE(rs.store(res::tag{ "memory://gl_picture/list.desc" }, test_util::to_bytes(std::string{
+		R"({"__type":"level_desc","__version":2,"name":"list","worlds":[{"__type":"world_desc","__version":5,"name":"ui",)"
+		R"("systems":["scn::ui_grid","scn::ui_layout"],"children":[)"
+		R"({"name":"cam","components":{"camera":{"__type":"camera_desc","__version":2}}},)"
+		R"({"name":"layout","components":{"root":{"__type":"ui_root_desc","size":[128,128]}},"children":[)"
+		R"({"name":"list","components":{"a":{"__type":"ui_anchor_desc","offset_min":[16,16],"offset_max":[80,70]},)"
+		R"("clip":{"__type":"ui_clip_desc"},"grid":{"__type":"ui_grid_desc","item_prefab":"memory://gl_picture/card.prefab.desc",)"
+		R"("item_size":[64,40],"count":10,"columns":1}}}]}]}]})" })));
+	auto& levels = storage.require<scn::context_manager>();
+	BOOST_REQUIRE(levels.load_level(res::tag{ "memory://gl_picture/list.desc" }));
+	levels.level_set().set_mode(ecs::run_mode::play);
+	world = &levels.level_set().get("ui");
+	auto& reg = world->state();
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	reg.emplace_or_replace<scn::world_transform>(camera);
+	auto& cam = reg.get<scn::camera_component>(camera);
+	cam.projection = scn::camera_projection::ortho;
+	cam.near_distance = 0.1f;
+	cam.far_distance = 10.f;
+	cam.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side, k_side } };
+	cam.color_targets.push_back(target);
+	show_ui();
+
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	BOOST_REQUIRE(!reg.view<scn::ui_scroll>().empty());
+	reg.get<scn::ui_scroll>(reg.view<scn::ui_scroll>().front()).offset = 20.f;
+	draw();
+
+	// The first card is at y -4..36 with its glyph at 1..36, the second at 36..76 with its glyph at 41..76; the container ends
+	// at 16 and 70. The glyphs are at x 18.5..38.5.
+	const std::array<int, 4> panel{ 255, 0, 0, 255 };
+	const std::array<int, 4> glyph{ 0, 255, 0, 255 };
+	const std::array<int, 4> none{ 0, 0, 0, 0 };
+	BOOST_TEST_CONTEXT("the top edge") {
+		check_pixel(28, 16, glyph);
+		check_pixel(60, 16, panel);
+		check_pixel(28, 15, none);
+		check_pixel(60, 15, none);
+	}
+	BOOST_TEST_CONTEXT("the bottom edge") {
+		check_pixel(28, 69, glyph);
+		check_pixel(60, 69, panel);
+		check_pixel(28, 70, none);
+		check_pixel(60, 70, none);
+	}
+	BOOST_TEST_CONTEXT("between the glyphs") {
+		check_pixel(28, 38, panel);
 	}
 }
 

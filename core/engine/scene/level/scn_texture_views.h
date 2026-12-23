@@ -1,4 +1,5 @@
 #pragma once
+#include "scn_view_rows.h"
 #include <snk/scene/scn_camera_component.hpp>
 #include <entt/entity/entity.hpp>
 #include <glm/glm.hpp>
@@ -28,8 +29,8 @@ namespace scn::detail
 	};
 
 	// The texture views of the frame, in the order they are drawn, on the frame allocator. Asks for the targets that a texture
-	// desc describes, leaves out the views that cannot be drawn into theirs, and writes why into the worlds' view_problems.
-	std::pmr::vector<texture_view> collect_texture_views(context_manager& contexts, rnd::texture_manager& textures);
+	// desc describes, leaves out the views that cannot be drawn into theirs, and says why in `rows`.
+	std::pmr::vector<texture_view> collect_texture_views(context_manager& contexts, rnd::texture_manager& textures, std::vector<view_row>& rows);
 
 	bool is_left_out(const std::pmr::vector<texture_view>& views, const world_context& world, entt::entity camera);
 }

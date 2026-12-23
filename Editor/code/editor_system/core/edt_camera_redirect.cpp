@@ -4,6 +4,7 @@
 #include <format>
 #include <string>
 #include <entt/entt.hpp>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/render/rnd_render_packet.hpp>
 
@@ -47,7 +48,12 @@ std::size_t edt::camera_redirector::redirect(entt::registry& reg, std::string_vi
 			++redirected;
 		}
 		const res::tag& target = cam.color_targets[0];
-		if (target.view().starts_with(target_prefix) && std::ranges::find(m_live, target) == m_live.end()) {
+		const bool ours = is_game_camera_target(target);
+		if (ours != reg.all_of<scn::window_camera>(ent)) {
+			if (ours) reg.emplace<scn::window_camera>(ent);
+			else reg.remove<scn::window_camera>(ent);
+		}
+		if (ours && std::ranges::find(m_live, target) == m_live.end()) {
 			m_live.push_back(target);
 		}
 	}

@@ -1,8 +1,11 @@
 #include <snk/scene/level/scn_render_data_extractor.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
 #include "../scn_text_request.h"
+#include "scn_shown_textures.h"
 #include "scn_texture_views.h"
+#include "scn_view_rows.h"
 #include "scn_ui_draw.h"
 #include <snk/render/rnd_engine_material.h>
 #include <snk/render/rnd_frame_stream.h>
@@ -10,6 +13,9 @@
 #include <array>
 #include <bit>
 #include <algorithm>
+#include <format>
+#include <span>
+#include <vector>
 #include <iterator>
 #include <type_traits>
 #include <limits>
@@ -21,6 +27,7 @@
 #include <snk/render/rnd_light_data.hpp>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_view_order.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -53,39 +60,72 @@ namespace {
         glm::vec2 box{ 0.0f };
     };
 
-    text_placement placement_of(const scn::text_component& text, const scn::world_transform& transform)
+    // None for a text that stands nowhere, and for one whose rect the layout left less than nothing.
+    std::optional<text_placement> placement_of(const entt::registry& reg, entt::entity entity, const scn::text_component& text)
     {
-        return { transform.world, text.box };
+        if (const auto* rect = reg.try_get<scn::ui_rect>(entity)) {
+            const glm::vec2 box = rect->max - rect->min;
+            if (box.x < 0.0f || box.y < 0.0f) {
+                return std::nullopt;
+            }
+            return text_placement{ scn::ui_element_matrix(*rect), box };
+        }
+        if (const auto* transform = reg.try_get<scn::world_transform>(entity)) {
+            return text_placement{ transform->world, text.box };
+        }
+        return std::nullopt;
+    }
+
+    // Cuts a draw of `entity` to its container in this view; false when nothing of the container is left.
+    bool cut_to_container(const entt::registry& reg, entt::entity entity, const glm::mat4& view_projection,
+        const glm::ivec4& viewport, rnd::per_draw_params& own)
+    {
+        const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
+        if (!clip) {
+            return true;
+        }
+        if (clip->empty()) {
+            return false;
+        }
+        if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, viewport)) {
+            own.clipped = 1;
+            own.clip_rect = *pixels;
+        }
+        return true;
     }
 
     // A text whose font still loads waits for it.
     void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
-        const auto texts = reg.view<scn::text_component, scn::world_transform>(entt::exclude<scn::hidden_component>);
+        const auto texts = reg.view<scn::text_component>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const int page_size = services.atlas().options().page_size;
         for (const entt::entity entity : texts) {
-            const auto& [text, transform] = texts.get<scn::text_component, scn::world_transform>(entity);
+            const auto& text = texts.get<scn::text_component>(entity);
             if (text.text.empty()) {
                 continue;
             }
+            const std::optional<text_placement> placement = placement_of(reg, entity, text);
+            if (!placement) {
+                continue;
+            }
             const res::tag font = text.font.is_valid() ? text.font : services.default_font();
-            const auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            request.box = placement->box;
             const auto layout = services.layout(font, request, ds::frame_allocator());
             if (layout->run.status != rnd::layout_status::ok) {
                 continue;
             }
             services.request_glyphs(*layout);
             rnd::text_run run;
-            const text_placement placement = placement_of(text, transform);
-            run.world = placement.matrix;
+            run.world = placement->matrix;
             run.entity = entt::to_integral(entity);
             const auto* spatial = reg.try_get<scn::spatial_layers>(entity);
             run.layers = (spatial ? *spatial : scn::spatial_layers{}).mask.raw();
             run.size = text.size;
             if (text.overflow == scn::text_overflow::clip) {
-                run.clip_box = placement.box;
+                run.clip_box = placement->box;
             }
             run.color = text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
@@ -156,6 +196,37 @@ namespace {
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
     };
 
+    struct packet_camera
+    {
+        const scn::world_context* world = nullptr;
+        entt::entity entity = entt::null;
+        int layer = 0;
+    };
+
+    // The order rnd::sort_packets_by_priority gives the packets themselves: both keep the order of equal layers.
+    void sort_like_packets(std::span<packet_camera> cameras)
+    {
+        for (auto it = cameras.begin(); it != cameras.end(); ++it) {
+            std::rotate(std::ranges::upper_bound(cameras.begin(), it, it->layer, {}, &packet_camera::layer), it, it + 1);
+        }
+    }
+
+    // Textures that show each other: one of the views gets what the other's texture held before.
+    void report_view_cycles(std::span<const rnd::render_packet_t> packets, std::span<const packet_camera> cameras,
+        const rnd::texture_manager& textures, std::vector<scn::detail::view_row>& rows)
+    {
+        rnd::view_order order(packets, textures);
+        for (std::size_t i = 0; i < packets.size(); ++i) {
+            order.draw(i, [](std::size_t) {});
+        }
+        for (const rnd::view_order::cycle& found : order.cycles()) {
+            const packet_camera& consumer = cameras[found.consumer];
+            const packet_camera& shown = cameras[found.shown];
+            rows.push_back({ consumer.world, std::format("{} and {} show each other's pictures: the first shows the second a frame late",
+                scn::detail::camera_text(*consumer.world, consumer.entity), scn::detail::camera_text(*shown.world, shown.entity)) });
+        }
+    }
+
     constexpr std::uint32_t k_nine_slice_indices = 54;
 
     // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
@@ -179,14 +250,11 @@ namespace {
             const glm::vec2 size = rect ? rect->max - rect->min : image.size;
             std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
             if (!own) continue;
-            if (const auto* clip = reg.try_get<scn::ui_clip_rect>(entity)) {
-                if (clip->empty()) continue;
-                if (rect && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) continue;
-                if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, packet.camera.viewport)) {
-                    own->clipped = 1;
-                    own->clip_rect = *pixels;
-                }
+            if (const auto* clip = rect ? reg.try_get<scn::ui_clip_rect>(entity) : nullptr;
+                clip && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) {
+                continue;
             }
+            if (!cut_to_container(reg, entity, view_projection, packet.camera.viewport, *own)) continue;
             if (image.texture.is_valid()) {
                 own->texture = textures.require(image.texture);
                 // Marks a runtime image too: only a use makes one again that the budget unloaded.
@@ -244,7 +312,7 @@ namespace {
         // The most draws one camera gets: one for each page of each run.
         std::size_t ranges() const { return m_range_bound; }
 
-        void add(rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
+        void add(const entt::registry& reg, rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
             const hierarchy_places* places)
         {
             auto& stream = context.data.require<rnd::frame_stream>();
@@ -263,6 +331,11 @@ namespace {
                 if (too_small_to_draw(run, camera, clip_from_entity, services.min_pixels())) {
                     continue;
                 }
+                const auto entity = static_cast<entt::entity>(run.entity);
+                rnd::per_draw_params own;
+                if (!cut_to_container(reg, entity, clip_from_world, camera.viewport, own)) {
+                    continue;
+                }
                 const std::shared_ptr<rnd::material_desc> desc = services.text_material(run.render_mode);
                 if (!desc) {
                     continue;
@@ -278,7 +351,6 @@ namespace {
                     : context.materials->get(material).base;
                 const float view_depth = -(camera.view_matrix * run.world[3]).z;
                 for (const rnd::text_page_range& range : ranges) {
-                    rnd::per_draw_params own;
                     own.texture = services.page_texture(range.page);
                     if (!own.texture.is_valid()) {
                         continue;
@@ -294,7 +366,7 @@ namespace {
                     dc.sort_key = rnd::make_sort_key(cutout ? rnd::draw_pass::opaque : rnd::draw_pass::transparent,
                         variant.value, material.index, view_depth);
                     if (places) {
-                        dc.hierarchy_order = places->order(static_cast<entt::entity>(run.entity), rnd::hierarchy_place::text);
+                        dc.hierarchy_order = places->order(entity, rnd::hierarchy_place::text);
                     }
                     dc.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
                     packet.per_draw.push_back(own);
@@ -417,6 +489,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     // current transforms and cameras, so a marker never lags behind its target.
     scn::resolve_screen_anchors(m_contexts, context.backbuffer_size);
 
+    std::vector<detail::view_row> view_rows;
     const auto ui_materials_of_frame = [&] {
         ui_material_ids ids;
         if (!m_resources || !context.textures) return ids;
@@ -427,8 +500,21 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     };
 
     std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
+    std::pmr::vector<detail::shown_texture> shown_textures(ds::frame_allocator());
     if (context.textures) {
-        texture_views = detail::collect_texture_views(m_contexts, *context.textures);
+        texture_views = detail::collect_texture_views(m_contexts, *context.textures, view_rows);
+        if (!m_display_shaders) m_display_shaders = std::make_unique<detail::display_shader_problems>();
+        shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, texture_views, context.shader_reads,
+            *m_display_shaders, view_rows);
+    }
+    // The camera of each packet, for the rows about the order of the views.
+    std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
+    if (!shown_textures.empty()) {
+        std::size_t cameras = 0;
+        m_contexts.for_each([&](scn::world_context& w) {
+            if (w.extract()) cameras += w.state().view<scn::camera_component>().size();
+        });
+        packet_cameras.reserve(cameras);
     }
 
     m_contexts.for_each([&](scn::world_context& w) {
@@ -485,7 +571,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             const glm::ivec4 vp_rect = *camera_viewport;
             packet.camera.viewport = vp_rect;
-            packet.camera.projection_matrix = scn::camera_projection_matrix(cam, vp_rect);
+            packet.camera.projection_matrix = scn::camera_projection_matrix(reg, ent, vp_rect);
             packet.camera.color_targets = cam.color_targets;
             packet.camera.depth_target = cam.depth_target;
             packet.camera.tp_accum_target = cam.tp_accum_target;
@@ -504,7 +590,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             const std::size_t text_draws = texts ? texts->ranges() : 0;
             packet.opaque_draws.reserve(mesh_count + text_draws);
             packet.transparent_draws.reserve(mesh_count + images + text_draws);
-            packet.per_draw.reserve(images + text_draws);
+            packet.per_draw.reserve(images + text_draws + shown_textures.size());
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
             std::size_t skeleton_estimate = 0;
@@ -525,6 +611,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             std::pmr::unordered_map<res::tag, uint32_t> geometry_ids(ds::frame_allocator());
             std::pmr::unordered_map<res::tag, uint32_t> skin_ids(ds::frame_allocator());
             geometry_ids.reserve(mesh_count + 1);
+            const auto displays = reg.view<scn::world_display>();
             const auto intern = [](auto& ids, auto& table, const auto& value) {
                 const auto [it, added] = ids.try_emplace(value, static_cast<uint32_t>(table.size()));
                 if (added) {
@@ -605,6 +692,20 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     }
                 }
 
+                if (const auto* shown = displays.contains(m_ent) ? detail::find_shown(shown_textures, w, m_ent) : nullptr) {
+                    rnd::per_draw_params own;
+                    own.texture = shown->texture;
+                    own.uv_rect = shown->uv_rect;
+                    if (shown->target && !rnd::targets_backbuffer(cam.color_targets) && *shown->target == cam.color_targets[0]) {
+                        // Reading the texture that is being drawn into gives nothing defined.
+                        own.texture = detail::empty_slot(*context.textures);
+                        view_rows.push_back({ &w, std::format("{} shows nothing in {}: that camera draws into the same texture",
+                            detail::display_text(w, m_ent), detail::camera_text(w, ent)) });
+                    }
+                    dc.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
+                    packet.per_draw.push_back(own);
+                }
+
                 const rnd::compiled_material* material = nullptr;
                 {
                     PROFILE_SCOPE("Extract.ShaderDesc");
@@ -646,7 +747,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");
-                texts->add(packet, context, *m_text, places ? &*places : nullptr);
+                texts->add(reg, packet, context, *m_text, places ? &*places : nullptr);
             }
 
             {
@@ -693,10 +794,21 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             }
 
             packets.push_back(std::move(packet));
+            if (!shown_textures.empty()) {
+                packet_cameras.push_back({ &w, ent, cam.layer });
+            }
         }
     });
 
     // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
     rnd::sort_packets_by_priority(packets);
+    if (!shown_textures.empty()) {
+        sort_like_packets(packet_cameras);
+        report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
+    }
+    if (context.textures) {
+        detail::publish_view_rows(m_contexts, view_rows);
+    }
+
     context.data.construct<std::pmr::vector<rnd::render_packet_t>>(std::move(packets));
 }

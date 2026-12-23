@@ -295,6 +295,8 @@ namespace scn
 		void queue_embedded_world(entt::registry& world, entt::entity e, bool create);
 		// Whether `world` is an embedded world of the set: a snapshot of the set skips it, its entity makes it again.
 		bool is_embedded(std::string_view world) const;
+		// The world made for the embedded_world of `e` in `holder`, a world of the set; null while there is none.
+		world_context* embedded_world_of(const world_context& holder, entt::entity e) const;
 		// Why worlds asked for were not made, one row per source; the generation grows when the rows change.
 		const std::vector<embedded_world_problem>& embedded_world_problems() const;
 		std::uint64_t embedded_world_generation() const;

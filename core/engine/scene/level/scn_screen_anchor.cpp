@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -53,7 +54,7 @@ namespace {
 			view = glm::inverse(camera_transform->world);
 		}
 		const glm::vec3 position = glm::vec3(transform->world[3]) + anchor.offset;
-		return scn::project_to_screen(view, scn::camera_projection_matrix(*pick.camera, pick.viewport), pick.viewport, position);
+		return scn::project_to_screen(view, scn::camera_projection_matrix(target_reg, pick.entity, pick.viewport), pick.viewport, position);
 	}
 }
 
@@ -66,6 +67,17 @@ glm::mat4 scn::camera_projection_matrix(const camera_component& cam, const glm::
 		return glm::ortho(-half_width, half_width, -half_height, half_height, cam.near_distance, cam.far_distance);
 	}
 	return glm::perspective(glm::radians(cam.fov), aspect, cam.near_distance, cam.far_distance);
+}
+
+glm::mat4 scn::camera_projection_matrix(const entt::registry& reg, entt::entity camera, const glm::ivec4& viewport)
+{
+	const auto& cam = reg.get<camera_component>(camera);
+	const auto* view = reg.try_get<camera_pipeline>(camera);
+	if (cam.projection == camera_projection::ortho && view && view->rect && has_area(*view->rect)) {
+		const ortho_rect& rect = *view->rect;
+		return glm::ortho(rect.left, rect.right, -rect.bottom, -rect.top, cam.near_distance, cam.far_distance);
+	}
+	return camera_projection_matrix(cam, viewport);
 }
 
 scn::screen_anchor_result scn::project_to_screen(const glm::mat4& view, const glm::mat4& projection,

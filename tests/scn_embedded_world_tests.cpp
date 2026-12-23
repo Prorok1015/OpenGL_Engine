@@ -3,6 +3,7 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_embedded_world.h>
+#include <snk/scene/level/scn_display_source.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/scn_model.h>
@@ -124,6 +125,23 @@ BOOST_AUTO_TEST_CASE(made_at_the_frame_boundary_as_a_runtime_world)
 	BOOST_TEST((set.get("w/monitor").kind() == scn::context_kind::runtime));
 	BOOST_TEST(std::ranges::count(set.desc_world_names(), std::string{ "w/monitor" }) == 0);
 	BOOST_TEST(set.embedded_world_problems().empty());
+}
+
+// A world_display that names no world shows the embedded world of its own node (#1624).
+BOOST_AUTO_TEST_CASE(a_display_without_a_world_finds_the_one_of_its_node)
+{
+	load_level(level_with(std::format(R"({{"name":"left",{0}}},{{"name":"right",{0}}})", embed("screen.prefab.desc"))));
+	const scn::world_display display;
+	BOOST_TEST(!scn::find_display_source(set, set.get("w"), node("left"), display).world);
+	frames(3);
+	for (const std::string_view name : { "left", "right" }) {
+		BOOST_TEST_CONTEXT(name) {
+			const scn::display_source source = scn::find_display_source(set, set.get("w"), node(name), display);
+			BOOST_REQUIRE(source.world);
+			BOOST_TEST(source.world->get_name() == std::format("w/{}", name));
+			BOOST_TEST(source.problem.find("no camera") != std::string::npos);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(the_content_is_spawned_into_the_world)

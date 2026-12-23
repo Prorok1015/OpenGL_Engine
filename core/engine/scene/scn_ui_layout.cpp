@@ -8,6 +8,7 @@
 #include <snk/input/inp_events.hpp>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_text.h>
 #include <snk/scene/scn_time.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -208,7 +209,7 @@ namespace
 			rows.push_back(std::format("ui_root '{}' size is not positive: nothing is laid out", ui_node_name(reg, order.roots.front())));
 		}
 		if (!transformed.empty()) {
-			std::string row = std::format("position, rotation and scale of UI element '{}' do not move its image: the layout places it by its ui_anchor",
+			std::string row = std::format("position, rotation and scale of UI element '{}' do not move what it draws: the layout places it by its ui_anchor",
 				ui_node_name(reg, transformed.front()));
 			if (transformed.size() > 1) row += std::format(" (and {} more)", transformed.size() - 1);
 			rows.push_back(std::move(row));
@@ -289,7 +290,7 @@ namespace
 		transformed.reserve(laid.size());
 		for (const laid_element& element : laid) {
 			rects.emplace_back(element.entity, element.rect);
-			const auto* own = reg.all_of<scn::ui_image>(element.entity) ? reg.try_get<scn::local_transform>(element.entity) : nullptr;
+			const auto* own = reg.any_of<scn::ui_image, scn::text_component>(element.entity) ? reg.try_get<scn::local_transform>(element.entity) : nullptr;
 			if (own && has_own_transform(own->local)) transformed.push_back(element.entity);
 		}
 		update_problems(reg, *memory, order, has_root && !has_camera, has_root && !root_valid, transformed);
