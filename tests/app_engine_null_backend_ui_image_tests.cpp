@@ -1,11 +1,14 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "ui_image_scene.hpp"
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_spatial.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
-#include <set>
+#include <format>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,6 +46,20 @@ bool defines(const recorded_draw& draw, std::string_view name)
 {
 	return std::ranges::find(draw.pipeline.shader.defines, name) != draw.pipeline.shader.defines.end();
 }
+
+// Where the draws of the last frame's first packet stand.
+struct transform_probe final : rnd::extractor_interface
+{
+	std::vector<glm::mat4> seen;
+
+	void extract(rnd::frame_context& context) override
+	{
+		seen.clear();
+		for (const rnd::draw_call_t& draw : context.data.require<std::pmr::vector<rnd::render_packet_t>>().at(0).transparent_draws) {
+			seen.push_back(draw.transform);
+		}
+	}
+};
 
 struct ui_image_fixture : pipeline_call_fixture
 {
@@ -160,8 +177,87 @@ BOOST_AUTO_TEST_CASE(an_image_outside_a_layout_stands_where_its_node_does)
 	const entt::entity sign = reg.create();
 	reg.emplace<scn::ui_image>(sign, scn::ui_image{ .size = { 2.f, 1.f } });
 	reg.emplace<scn::world_transform>(sign, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+	const auto probe = std::make_shared<transform_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(probe);
 	const recorded_frame frame = capture_frame();
 	BOOST_TEST(pass_of(frame, "transparent").draws.size() == 1u);
+	BOOST_REQUIRE_EQUAL(probe->seen.size(), 1u);
+	const glm::mat4 expected = glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }), glm::vec3{ 2.f, 1.f, 1.f });
+	BOOST_TEST((probe->seen.front() == expected));
+
+	// A laid element stands where its rect is, whatever its node's transform.
+	reg.emplace<scn::ui_rect>(sign, scn::ui_rect{ { 30.f, 40.f }, { 130.f, 90.f } });
+	capture_frame();
+	BOOST_REQUIRE_EQUAL(probe->seen.size(), 1u);
+	const glm::mat4 laid = glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ 30.f, -40.f, 0.f }), glm::vec3{ 100.f, 50.f, 1.f });
+	BOOST_TEST((probe->seen.front() == laid));
+}
+
+BOOST_AUTO_TEST_CASE(a_clip_moves_with_the_view_of_an_offset_camera)
+{
+	use_ui_pipeline(storage);
+	add_ui_camera(*this, world, { 8, 12, 200, 100 });
+	ui.add({ 0.f, 0.f, 200.f, 100.f }, {}, scn::ui_clip_rect{ { 20.f, 10.f }, { 80.f, 40.f } });
+	const recorded_frame frame = capture_frame();
+	const recorded_pass& pass = pass_of(frame, "ui");
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+	BOOST_REQUIRE(pass.draws.front().scissor.has_value());
+	BOOST_TEST((*pass.draws.front().scissor == glm::ivec4{ 28, 72, 60, 30 }));
+}
+
+BOOST_AUTO_TEST_CASE(a_mesh_is_under_the_image_of_its_node)
+{
+	use_ui_pipeline(storage);
+	add_ui_camera(*this, world, k_view);
+	auto& reg = world.state();
+	const entt::entity node = ui.add({ 0.f, 0.f, 10.f, 10.f }, {});
+	// The same queue and depth: the order of the packet alone would be the materials'.
+	const auto material = make_material("under_an_image", scn::pass_queue::TRANSPARENT, "shaders/ui_image.shader.desc");
+	reg.emplace<scn::name_component>(node, scn::name_component{ "mesh" });
+	reg.emplace<scn::world_transform>(node);
+	reg.emplace<scn::renderable>(node);
+	reg.emplace<scn::geometry_component>(node, scn::geometry_component{ res::tag::make("shapes/box.geom.desc") });
+	reg.emplace<scn::mesh_component>(node, scn::mesh_component{ scn::mesh_view{ 0, 24, 0, 36 } });
+	reg.emplace<scn::material_desc_component>(node, scn::material_desc_component{ material, true });
+
+	const recorded_frame frame = capture_frame();
+	const recorded_pass& pass = pass_of(frame, "ui");
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 2u);
+	BOOST_TEST(pass.draws[0].index_count == 36u);
+	BOOST_TEST(pass.draws[1].index_count == k_nine_slice_indices);
+}
+
+BOOST_AUTO_TEST_CASE(a_changed_or_repaired_engine_material_is_taken)
+{
+	auto& rs = storage.require<res::resource_system>();
+	const res::tag tag{ "res://materials/ui_image.material.desc" };
+	const auto store = [&](std::string_view text) {
+		BOOST_REQUIRE(rs.store(tag, to_bytes(text)));
+		rs.signal_changed(tag);
+	};
+	const auto material_with = [](std::string_view define) {
+		return std::format(R"({{"__type":"material_desc","__version":3,"defines":["{}"],"samplers":["res://textures/white.txm.desc"],
+			"shader":"res://shaders/ui_image.shader.desc","queue":"transparent","render_mode":"TRIANGLE"}})", define);
+	};
+	store("not a desc");
+	add_ui_camera(*this, world, k_view);
+	ui.add({ 0.f, 0.f, 10.f, 10.f }, {});
+	const recorded_frame broken = capture_frame(4);
+	BOOST_TEST(std::ranges::none_of(broken.passes, [](const recorded_pass& pass) { return pass.name == "transparent" && !pass.draws.empty(); }));
+
+	const auto drawn_with = [&](std::string_view define) {
+		const recorded_frame frame = capture_frame(4);
+		const recorded_pass& pass = pass_of(frame, "transparent");
+		BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+		return defines(pass.draws.front(), define);
+	};
+	store(material_with("REPAIRED_1636"));
+	BOOST_TEST(drawn_with("REPAIRED_1636"));
+	store(material_with("CHANGED_1636"));
+	BOOST_TEST(drawn_with("CHANGED_1636"));
+	// A file broken while the engine runs: the last one that loaded draws.
+	store("not a desc");
+	BOOST_TEST(drawn_with("CHANGED_1636"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

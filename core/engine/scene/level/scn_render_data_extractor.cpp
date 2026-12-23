@@ -139,6 +139,14 @@ namespace {
         return mesh;
     }
 
+    // By ui_image::premultiplied.
+    const std::array<res::tag, 2>& ui_material_tags()
+    {
+        static const std::array<res::tag, 2> tags{ res::tag{ "res://materials/ui_image.material.desc" },
+            res::tag{ "res://materials/ui_image_premultiplied.material.desc" } };
+        return tags;
+    }
+
     // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
     using ui_material_ids = std::array<rnd::material_instance_id, 2>;
 
@@ -170,6 +178,7 @@ namespace {
             }
             if (image.texture.is_valid()) {
                 own->texture = textures.require(image.texture);
+                // Marks a runtime image too: only a use makes one again that the budget unloaded.
                 textures.use(own->texture);
             }
 
@@ -181,7 +190,7 @@ namespace {
             draw.transform = glm::scale(rect ? scn::ui_element_matrix(*rect) : node->world, glm::vec3{ size, 1.f });
             const float view_depth = -(packet.camera.view_matrix * draw.transform[3]).z;
             draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
-            if (places) draw.hierarchy_order = places->order(entity, rnd::hierarchy_place::mesh);
+            if (places) draw.hierarchy_order = places->order(entity, rnd::hierarchy_place::image);
             draw.layers = *layers;
             draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
             packet.per_draw.push_back(*own);
@@ -216,6 +225,32 @@ namespace {
     }
 }
 
+scn::render_data_extractor::~render_data_extractor()
+{
+    if (!m_ui_materials_watched) return;
+    for (const res::tag& tag : ui_material_tags()) m_resources->unwatch(tag, this);
+}
+
+std::shared_ptr<rnd::material_desc> scn::render_data_extractor::ui_material(std::size_t index)
+{
+    if (!m_ui_materials_watched) {
+        m_ui_materials_watched = true;
+        for (std::size_t i = 0; i < m_ui_materials.size(); ++i) {
+            m_resources->watch(ui_material_tags()[i], this, [this, i](const res::tag&) { m_ui_materials[i].wanted = true; });
+        }
+    }
+    engine_material& material = m_ui_materials[index];
+    if (material.wanted) {
+        material.wanted = false;
+        material.next = m_resources->require<rnd::material_desc>(ui_material_tags()[index]);
+    }
+    if (material.next.is_valid() && (material.next.is_ready() || material.next.has_error())) {
+        if (material.next.is_ready()) material.current = material.next;
+        material.next = {};
+    }
+    return material.current.get();
+}
+
 void scn::render_data_extractor::extract(rnd::frame_context& context) {
     PROFILE_SCOPE("ExtractRenderData");
     // The services are injected into frame_context by render_system::begin_frame, which the `extract`
@@ -239,10 +274,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     const auto ui_materials_of_frame = [&] {
         ui_material_ids ids;
         if (!m_resources || !context.textures) return ids;
-        constexpr const char* tags[] = { "res://materials/ui_image.material.desc", "res://materials/ui_image_premultiplied.material.desc" };
         for (std::size_t i = 0; i < ids.size(); ++i) {
-            if (!m_ui_materials[i].is_valid()) m_ui_materials[i] = m_resources->require<rnd::material_desc>(res::tag{ tags[i] });
-            if (const auto desc = m_ui_materials[i].get()) ids[i] = context.materials->acquire(desc, false, false);
+            if (const auto desc = ui_material(i)) ids[i] = context.materials->acquire(desc, false, false);
         }
         return ids;
     };
@@ -447,7 +480,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
             }
 
-            if (images != 0) {
+            if (images != 0 && context.textures) {
                 PROFILE_SCOPE("Extract.UiImages");
                 add_ui_images(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, nine_slice_mesh()) }, ui_materials,
                     *context.materials, *context.textures, places ? &*places : nullptr);

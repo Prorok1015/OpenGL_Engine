@@ -21,7 +21,7 @@ void main()
 layout (location = 0) out vec4 fragColor;
 layout (location = 1) out float fragWeight;
 
-// The outputs of the weighted 3D transparency, as text_sdf.frag writes them.
+// The outputs of the weighted 3D transparency (mix_opaque_trans_scene.frag), for a premultiplied colour.
 void main()
 {
     vec4 color = uiColor(texture(image, vUv));
