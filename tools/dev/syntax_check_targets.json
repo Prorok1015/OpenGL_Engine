@@ -124,7 +124,7 @@
  "core/engine/render/render_system/texture": "core/engine/render/render_system/geom",
  "core/engine/scene": "core/engine/scene/adapters",
  "core/engine/scene/adapters": "core/engine/scene/adapters",
- "core/engine/scene/level","core/engine/scene": "core/engine/scene/adapters",
+ "core/engine/scene/level": "core/engine/scene/adapters",
  "core/font_rasterizer": "core/font_rasterizer",
  "tests": "tests",
  "tests/editor_api_dll": "tests/editor_api_dll",
