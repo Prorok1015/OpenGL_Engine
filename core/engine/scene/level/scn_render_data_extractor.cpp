@@ -5,6 +5,7 @@
 #include "../scn_text_request.h"
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
+#include "scn_view_refresh.h"
 #include "scn_view_rows.h"
 #include <algorithm>
 #include <format>
@@ -221,6 +222,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, texture_views, context.shader_reads,
             *m_display_shaders, view_rows);
     }
+    if (!m_view_refresh) m_view_refresh = std::make_shared<detail::view_refresh>();
+    if (context.content) {
+        m_view_refresh->begin_frame(texture_views, shown_textures, context);
+    }
     // The camera of each packet, for the rows about the order of the views.
     std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
     if (!shown_textures.empty()) {
@@ -251,16 +256,15 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         }
 
         std::optional<hierarchy_places> places;
-        if (context.hierarchy_order && !reg.view<scn::camera_component>().empty()) {
-            PROFILE_SCOPE("Extract.Hierarchy");
-            places.emplace(reg);
-        }
-
         for (auto [ent, cam] : reg.view<scn::camera_component>().each()) {
             const auto camera_viewport = rnd::effective_camera_viewport(
                 cam.m_viewport, rnd::targets_backbuffer(cam.color_targets), context.backbuffer_size);
-            if (!camera_viewport || detail::is_left_out(texture_views, w, ent)) {
+            if (!camera_viewport || detail::is_left_out(texture_views, w, ent) || m_view_refresh->is_idle(w, ent)) {
                 continue;
+            }
+            if (context.hierarchy_order && !places) {
+                PROFILE_SCOPE("Extract.Hierarchy");
+                places.emplace(reg);
             }
 
             rnd::render_packet_t packet;
@@ -285,7 +289,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
-            if (const auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
+            if (auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
+                view->redraw = false;
                 packet.camera.pipeline = view->pipeline;
                 packet.camera.cull_mask = view->cull_mask.raw();
             }
@@ -486,6 +491,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
             }
 
+            if (context.content) {
+                m_view_refresh->remember(w, ent, packet, context);
+            }
             packets.push_back(std::move(packet));
             if (!shown_textures.empty()) {
                 packet_cameras.push_back({ &w, ent, cam.layer });

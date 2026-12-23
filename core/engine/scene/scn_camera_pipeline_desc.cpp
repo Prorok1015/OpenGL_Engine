@@ -21,3 +21,8 @@ void scn::assemble_camera_pipeline(entt::registry& reg, entt::entity e, const ca
 	}
 	reg.emplace_or_replace<camera_pipeline>(e, std::move(out));
 }
+
+void scn::request_redraw(entt::registry& world)
+{
+	for (auto [camera, view] : world.view<camera_pipeline>().each()) view.redraw = true;
+}

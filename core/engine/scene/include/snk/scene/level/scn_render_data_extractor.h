@@ -12,6 +12,7 @@ namespace rnd {
 
 namespace scn::detail {
 	class display_shader_problems;
+	class view_refresh;
 }
 
 namespace scn {
@@ -29,5 +30,6 @@ namespace scn {
 		std::unordered_set<res::tag> m_warned_ranges;
 		// Made with the first display; shared for its type is not known here.
 		std::shared_ptr<detail::display_shader_problems> m_display_shaders;
+		std::shared_ptr<detail::view_refresh> m_view_refresh;
 	};
 }
