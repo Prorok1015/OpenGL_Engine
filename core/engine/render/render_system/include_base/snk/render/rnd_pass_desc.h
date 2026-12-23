@@ -305,14 +305,11 @@ namespace rnd
 	// module takes what the schema of its type says.
 	struct pass_param_value
 	{
-		// As the file has it.
+		// As the file has it, and as it is written back.
 		json::value json;
-		// Whether it is a number or 1 to 4 of them, which `values` then holds.
-		bool numbers = false;
-		std::array<float, 4> values{};
-		std::uint8_t count = 1;
-		// Written as an array, also of one number.
-		bool array = false;
+
+		// The value as the shader reads it, the numbers it does not have as 0; nullopt when it is no number and no list of 1 to 4.
+		SNK_API std::optional<std::array<float, 4>> numbers() const;
 
 		bool operator==(const pass_param_value&) const = default;
 	};
@@ -340,32 +337,7 @@ namespace desc
 
 		static bool from_json(rnd::pass_param_value& value, const json::value& in)
 		{
-			value = rnd::pass_param_value{};
-			value.numbers = read_numbers(value, in);
 			value.json = in;
-			return true;
-		}
-
-	private:
-		static bool read_numbers(rnd::pass_param_value& value, const json::value& in)
-		{
-			rnd::pass_param_value read;
-			const auto number = [](const json::value& item, float& out) {
-				if (!item.is_number()) return false;
-				out = static_cast<float>(item.to_number<double>());
-				return std::isfinite(out);
-			};
-			if (const json::array* items = in.if_array()) {
-				if (items->empty() || items->size() > read.values.size()) return false;
-				read.array = true;
-				read.count = static_cast<std::uint8_t>(items->size());
-				for (std::size_t i = 0; i < items->size(); ++i) {
-					if (!number((*items)[i], read.values[i])) return false;
-				}
-			} else if (!number(in, read.values[0])) {
-				return false;
-			}
-			value = read;
 			return true;
 		}
 	};
@@ -591,4 +563,8 @@ namespace rnd
 	// key or a value that does not fit is `{json_pointer, reason}`; empty when every field fits.
 	SNK_API std::optional<std::pair<std::string, std::string>> check_pass_fields(const desc::desc_system& desc_system,
 		const json::object& data);
+
+	// The same of the params of a pass merged over its parents, which say its type: a pass of an engine type takes numbers. A
+	// pass without a type is not judged.
+	SNK_API std::optional<std::pair<std::string, std::string>> check_pass_params(const pass_desc& pass);
 }

@@ -380,6 +380,59 @@ BOOST_AUTO_TEST_CASE(AParamOfALink_IsJudgedByTheTypeOfItsParent)
 		std::format(R"({{"name":"o","__parent":"{}","params":{{"radius":"wide"}}}})", outline.view()))).ok());
 }
 
+// The file of a pass is judged with its parent too, not only where a pipeline uses it.
+BOOST_AUTO_TEST_CASE(AParamOfAPassFile_IsJudgedByTheTypeOfItsParent)
+{
+	const res::tag blur = put("blur.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"fullscreen",
+		"shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"},"targets":{"color":[{"name":"view.color"}]}})");
+	const auto child_of = [this](std::string_view name, const res::tag& parent) {
+		auto handle = resources().require_sync<rnd::pass_desc>(put(name,
+			std::format(R"({{"__type":"pass_desc","__version":1,"__parent":"{}","params":{{"radius":"wide"}}}})", parent.view())));
+		test_util::pump(tasks);
+		return handle;
+	};
+	const auto wide = child_of("wide.pass.desc", blur);
+	BOOST_REQUIRE(wide.has_error());
+	BOOST_TEST(wide.error_text().find("param 'radius' is a number or a list of 1 to 4 numbers") != std::string::npos, wide.error_text());
+
+	const auto outline = child_of("wide_outline.pass.desc", put("outline.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"game.outline"})"));
+	BOOST_TEST(!outline.has_error(), outline.error_text());
+}
+
+BOOST_AUTO_TEST_CASE(TheParamsOfAPass_AreSavedAsTheyWereWritten)
+{
+	const boost::json::value params = boost::json::parse(R"({"count":2,"ratio":0.5,"mode":"soft","on":true,"list":[1,0.25],"names":["a","b"]})");
+	const res::tag written = put("params.pass.desc", std::format(R"({{"__type":"pass_desc","__version":1,"primitive":"game.outline","params":{}}})",
+		boost::json::serialize(params)));
+	const boost::json::value saved = saved_json<rnd::pass_desc>(written);
+	BOOST_TEST((saved.at("params") == params), boost::json::serialize(saved));
+	BOOST_TEST(saved.at("params").at("count").is_int64());
+	const std::string first = boost::json::serialize(saved);
+	BOOST_TEST(boost::json::serialize(saved_json<rnd::pass_desc>(put("again.pass.desc", first))) == first);
+}
+
+BOOST_AUTO_TEST_CASE(AReaderOfALeftOutPass_IsLeftOutOnlyInTheViewsNobodyElseWritesFor)
+{
+	const rnd::compiled_pipeline compiled = compile(pipeline("partly.pipeline.desc", R"(
+		{"name":"w","primitive":"clear","when":{"view":{"target_is_texture":false}},"targets":{"color":[{"name":"accum","load":"clear"}]}},
+		{"name":"m","primitive":"game.fill","when":{"view":{"target_is_texture":true}},"targets":{"color":[{"name":"accum","load":"clear"}]}},
+		{"name":"over","primitive":"draw","targets":{"color":[{"name":"accum","load":"load"}]}},
+		{"name":"r","primitive":"draw","inputs":["accum"],"targets":{"color":[{"name":"view.color"}]}})", k_accum));
+	BOOST_REQUIRE(compiled.ok());
+	constexpr std::uint32_t both = rnd::k_screen_view | rnd::k_texture_view;
+	std::vector<std::uint32_t> views{ rnd::k_screen_view, 0u, both, both };
+	const std::vector<rnd::pipeline_problem> problems = rnd::leave_out_readers(compiled, views);
+	BOOST_TEST(views == (std::vector<std::uint32_t>{ rnd::k_screen_view, 0u, rnd::k_screen_view, rnd::k_screen_view }), boost::test_tools::per_element());
+	BOOST_REQUIRE_EQUAL(problems.size(), 2u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/2/targets/color/0/name");
+	BOOST_TEST(problems[0].message.find("in the views into a texture") != std::string::npos);
+	BOOST_TEST(problems[1].json_pointer == "/passes/3/inputs/0/name");
+
+	std::vector<std::uint32_t> whole;
+	for (const rnd::compiled_pipeline_pass& pass : compiled.passes) whole.push_back(rnd::views_of(pass));
+	BOOST_TEST(rnd::leave_out_readers(compiled, whole).empty());
+}
+
 // A reader that runs on a view none of its writers runs on would read nothing.
 BOOST_AUTO_TEST_CASE(AReader_MayNotRunUnderBroaderConditionsThanItsWriters)
 {

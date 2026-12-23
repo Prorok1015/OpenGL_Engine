@@ -11,6 +11,7 @@
 #include <boost/json.hpp>
 #include <initializer_list>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,9 +37,7 @@ private:
 
 std::vector<std::string> names_of(const rnd::pipeline_pass_registry& registry)
 {
-	std::vector<std::string> names;
-	for (const std::string_view name : registry.names()) names.emplace_back(name);
-	return names;
+	return registry.names();
 }
 
 struct runtime_fixture : test_util::null_engine_fixture
@@ -81,20 +80,20 @@ BOOST_AUTO_TEST_CASE(ATypeIsFoundWhileItsRegistrationLives_AndASecondOfTheSameNa
 {
 	rnd::pipeline_pass_registry registry;
 	{
-		rnd::pass_type_registration first = registry.add(std::make_shared<named_type>("a"));
-		rnd::pass_type_registration second = registry.add(std::make_shared<named_type>("b"));
-		BOOST_TEST(names_of(registry) == (std::vector<std::string>{ "a", "b" }), boost::test_tools::per_element());
-		BOOST_REQUIRE(registry.find("a"));
-		BOOST_TEST(registry.find("a")->name() == "a");
+		rnd::pass_type_registration first = registry.add(std::make_shared<named_type>("game.a"));
+		rnd::pass_type_registration second = registry.add(std::make_shared<named_type>("game.b"));
+		BOOST_TEST(names_of(registry) == (std::vector<std::string>{ "game.a", "game.b" }), boost::test_tools::per_element());
+		BOOST_REQUIRE(registry.find("game.a"));
+		BOOST_TEST(registry.find("game.a")->name() == "game.a");
 
-		rnd::pass_type_registration again = registry.add(std::make_shared<named_type>("a"));
+		rnd::pass_type_registration again = registry.add(std::make_shared<named_type>("game.a"));
 		BOOST_TEST(names_of(registry).size() == 2u);
 		again.reset();
-		BOOST_TEST(registry.find("a"));
+		BOOST_TEST(registry.find("game.a"));
 
 		first.reset();
-		BOOST_TEST(!registry.find("a"));
-		BOOST_TEST(registry.find("b"));
+		BOOST_TEST(!registry.find("game.a"));
+		BOOST_TEST(registry.find("game.b"));
 	}
 	BOOST_TEST(names_of(registry).empty());
 	BOOST_TEST(!registry.find("nothing"));
@@ -105,12 +104,50 @@ BOOST_AUTO_TEST_CASE(AMovedRegistrationRemovesItsTypeOnce)
 	rnd::pipeline_pass_registry registry;
 	rnd::pass_type_registration moved;
 	{
-		rnd::pass_type_registration original = registry.add(std::make_shared<named_type>("a"));
+		rnd::pass_type_registration original = registry.add(std::make_shared<named_type>("game.a"));
 		moved = std::move(original);
 	}
-	BOOST_TEST(registry.find("a"));
+	BOOST_TEST(registry.find("game.a"));
 	moved.reset();
-	BOOST_TEST(!registry.find("a"));
+	BOOST_TEST(!registry.find("game.a"));
+}
+
+// A name without a dot is the engine's: a pipeline that names it is refused when the engine has no such type.
+BOOST_AUTO_TEST_CASE(ATypeOfAModuleHasADotInItsName_AndOneOfTheEngineHasNot)
+{
+	rnd::pipeline_pass_registry registry;
+	const rnd::pass_type_registration dotless = registry.add(std::make_shared<named_type>("outline"));
+	const rnd::pass_type_registration dotted = registry.add_engine_type(std::make_shared<named_type>("game.outline"));
+	BOOST_TEST(names_of(registry).empty());
+	const rnd::pass_type_registration engine = registry.add_engine_type(std::make_shared<named_type>("outline"));
+	const rnd::pass_type_registration module = registry.add(std::make_shared<named_type>("game.outline"));
+	BOOST_TEST(names_of(registry) == (std::vector<std::string>{ "outline", "game.outline" }), boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(ATypeWhoseNameOrSchemaIsNotUsable_IsNotRegistered)
+{
+	struct odd_type final : rnd::pipeline_pass_type
+	{
+		std::string_view name() const override { return names ? "game.odd" : throw std::runtime_error("no name"); }
+		std::string_view params_schema() const override { return schema; }
+		void validate(const boost::json::object&, std::vector<std::string>&) const override {}
+		std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override { return nullptr; }
+
+		bool names = true;
+		std::string schema;
+	};
+	rnd::pipeline_pass_registry registry;
+	const auto type = std::make_shared<odd_type>();
+	for (const std::string_view schema : { "{ no json", "[]", "{}", R"({"width":1})", R"({"name":"game.odd","fields":[{"name":"width","kind":"thick"}]})" }) {
+		BOOST_TEST_INFO(schema);
+		type->schema = schema;
+		const rnd::pass_type_registration refused = registry.add(type);
+		BOOST_TEST(!registry.find("game.odd"));
+	}
+	type->schema.clear();
+	type->names = false;
+	const rnd::pass_type_registration refused = registry.add(type);
+	BOOST_TEST(names_of(registry).empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -267,7 +304,7 @@ BOOST_AUTO_TEST_CASE(SetPipeline_ForwardsTheCompileProblems)
 // The runtime's own problems: a pass whose type is not registered, and a type that makes no pass for it.
 BOOST_AUTO_TEST_CASE(SetPipeline_ReportsAMissingTypeAndATypeThatMadeNoPass)
 {
-	rnd::pass_type_registration fake = render().pass_registry().add(std::make_shared<named_type>("makes_nothing"));
+	rnd::pass_type_registration fake = render().pass_registry().add_engine_type(std::make_shared<named_type>("makes_nothing"));
 	rnd::compiled_pipeline pipeline;
 	pipeline.source = res::tag{ "memory://t/runtime.pipeline.desc" };
 	rnd::compiled_pipeline_pass& unknown = pipeline.passes.emplace_back();

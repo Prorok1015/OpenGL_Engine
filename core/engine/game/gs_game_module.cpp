@@ -6,7 +6,6 @@
 #include <snk/game/gs_settings.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/input/inp_input_router.h>
-#include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_render_system.h>
@@ -274,20 +273,14 @@ bool gs::module_context::register_pass_type(std::unique_ptr<rnd::pipeline_pass_t
 	if (!type) {
 		return false;
 	}
-	const std::string name{ type->name() };
 	if (!m_render) {
-		egLOG_ERROR("render", "module_context::register_pass_type('{}'): the engine draws nothing", name);
-		return false;
-	}
-	if (!rnd::is_module_pass_type(name)) {
-		egLOG_ERROR("render", "module_context::register_pass_type('{}'): the name of a module's pass type has a dot ('game.{}')", name, name);
+		egLOG_ERROR("render", "module_context::register_pass_type: the engine draws nothing, the module's pass type is not registered");
 		return false;
 	}
 	// The control block is made here: one of the module's would outlive its code (#406).
 	auto registration = std::make_shared<rnd::pass_type_registration>(
 		m_render->pass_registry().add(std::shared_ptr<rnd::pipeline_pass_type>(std::move(type))));
 	if (!registration->active()) {
-		egLOG_ERROR("render", "module_context::register_pass_type('{}'): refused, the name is taken or its params_schema() is no schema", name);
 		return false;
 	}
 	m_pass_types.push_back(std::move(registration));

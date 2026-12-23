@@ -46,14 +46,16 @@ namespace rnd
 		pipeline_pass_registry(const pipeline_pass_registry&) = delete;
 		pipeline_pass_registry& operator=(const pipeline_pass_registry&) = delete;
 
-		// Empty (and nothing registered) when a type of that name is there already or its params_schema() is no schema.
+		// A type of a game module. Empty (and nothing registered, the log says why) when its name has no dot (is_module_pass_type), a
+		// type of that name is there already or its params_schema() is no schema.
 		[[nodiscard]] pass_type_registration add(std::shared_ptr<pipeline_pass_type> type);
+		// A type of the engine: its name has no dot. Else as add().
+		[[nodiscard]] pass_type_registration add_engine_type(std::shared_ptr<pipeline_pass_type> type);
 		const pipeline_pass_type* find(std::string_view name) const;
 		// The registry's own copy of the type's params_schema(); null for a type without one.
 		const desc::type_schema* params_of(std::string_view name) const;
-		// The names a pipeline may use as `primitive`, in registration order. The views stay valid while their types
-		// are registered.
-		std::vector<std::string_view> names() const;
+		// The names a pipeline may use as `primitive`, in registration order.
+		std::vector<std::string> names() const;
 		// Called before a type goes, while it is still there: what its passes made must go first, a module's code goes with them.
 		void set_before_remove(std::function<void(std::string_view name)> callback) { m_before_remove = std::move(callback); }
 		// Moves when a type comes or goes.
@@ -62,11 +64,15 @@ namespace rnd
 	private:
 		struct registered
 		{
+			// The type's own is not asked again: it is the module's code.
+			std::string name;
 			std::shared_ptr<pipeline_pass_type> type;
 			std::optional<desc::type_schema> params;
 		};
 
 		friend class pass_type_registration;
+		pass_type_registration insert(std::shared_ptr<pipeline_pass_type> type, bool of_module);
+		const registered* find_registered(std::string_view name) const;
 		void remove(std::string_view name);
 
 		std::vector<registered> m_types;

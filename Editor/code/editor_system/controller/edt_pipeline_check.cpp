@@ -2,6 +2,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <set>
 #include <utility>
@@ -27,6 +28,26 @@ namespace
 		case rnd::pass_load_op::camera: return "camera";
 		}
 		return {};
+	}
+
+	// What the renderer would draw without, for a pipeline compiled with the project's settings as it does: a pass they turn off is
+	// not left out.
+	void add_left_out(const rnd::compiled_pipeline& pipeline, const rnd::pipeline_pass_registry& types, std::vector<rnd::pipeline_problem>& problems)
+	{
+		const auto add = [&problems](std::vector<rnd::pipeline_problem> found) {
+			for (rnd::pipeline_problem& problem : found) {
+				// The runs of a repeated pass are one place of the file.
+				if (std::ranges::find(problems, problem) == problems.end()) problems.push_back(std::move(problem));
+			}
+		};
+		std::vector<std::uint32_t> views;
+		views.reserve(pipeline.passes.size());
+		for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+			std::vector<rnd::pipeline_problem> found = rnd::module_pass_problems(pipeline.source, pass, types);
+			views.push_back(found.empty() ? rnd::views_of(pass) : 0u);
+			add(std::move(found));
+		}
+		if (pipeline.ok()) add(rnd::leave_out_readers(pipeline, views));
 	}
 }
 
@@ -66,12 +87,8 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 	pipeline->deserialize(descs, value);
 	const rnd::compiled_pipeline compiled = rnd::compile_pipeline(descs, *pipeline, pass_of);
 	out.problems = compiled.problems;
-	for (const rnd::compiled_pipeline_pass& pass : compiled.passes) {
-		if (!types) break;
-		for (rnd::pipeline_problem& problem : rnd::module_pass_problems(scope, pass, *types)) {
-			// The runs of a repeated pass are one place of the file.
-			if (std::ranges::find(out.problems, problem) == out.problems.end()) out.problems.push_back(std::move(problem));
-		}
+	if (types) {
+		add_left_out(rnd::compile_pipeline(descs, *pipeline, pass_of, &rnd::setting_matches), *types, out.problems);
 	}
 	out.merged.reserve(pipeline->passes.size());
 	for (std::size_t i = 0; i < pipeline->passes.size(); ++i) {
