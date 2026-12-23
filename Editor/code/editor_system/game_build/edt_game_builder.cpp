@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <deque>
 #include <format>
+#include <fstream>
 #include <system_error>
 #include <utility>
 
@@ -76,6 +77,42 @@ namespace {
 			out.push_back(std::move(file));
 		}
 		return out;
+	}
+
+	constexpr const char* k_sdk_stamp = "snk_sdk_version.txt";
+
+	std::string first_line_with(const fs::path& file, std::string_view prefix)
+	{
+		std::ifstream in(file);
+		for (std::string line; std::getline(in, line);) {
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			if (line.starts_with(prefix)) return line.substr(prefix.size());
+		}
+		return {};
+	}
+
+	std::string sdk_version_of(const fs::path& sdk_dir)
+	{
+		std::string value = first_line_with(sdk_dir / "snake_sdkConfigVersion.cmake", "set(PACKAGE_VERSION \"");
+		return value.substr(0, value.find('"'));
+	}
+
+	// Empty when the preset's cache was made with this SDK, or when there is no cache to tell. A preset with another
+	// binaryDir than the template's is not looked at: -Dsnake_sdk_DIR still gives it the right SDK.
+	std::string sdk_change(const fs::path& build_dir, const fs::path& sdk_dir, const std::string& version)
+	{
+		const std::string entry = first_line_with(build_dir / "CMakeCache.txt", "snake_sdk_DIR:");
+		const std::size_t equals = entry.find('=');
+		if (equals == std::string::npos) return {};
+		const std::string cached = entry.substr(equals + 1);
+		if (cached.empty() || cached.ends_with("-NOTFOUND")) return {};
+		std::error_code ec;
+		if (!fs::equivalent(fs::path(std::u8string(cached.begin(), cached.end())), sdk_dir, ec) || ec) {
+			return std::format("it was configured with the SDK in '{}', now '{}'", cached, utf8_of(sdk_dir));
+		}
+		const std::string built_with = first_line_with(build_dir / k_sdk_stamp, "");
+		if (built_with.empty() || version.empty() || built_with == version) return {};
+		return std::format("it was configured with SDK {}, now {}", built_with, version);
 	}
 
 	edt::game_build_result run_build(const build_input& in, ds::task_context& ctx)
@@ -151,12 +188,27 @@ namespace {
 		}
 		if (in.request.verbosity == edt::log_verbosity::verbose) build_args.push_back("--verbose");
 
-		std::vector<std::string> configure_args{ "--preset", preset };
-		if (in.request.fresh) configure_args.push_back("--fresh");
+		// A cached snake_sdk_DIR wins over the environment, so an updated editor would build against its old SDK.
+		const std::u8string sdk_text = in.sdk_dir.generic_u8string();
+		std::vector<std::string> configure_args{ "--preset", preset,
+			"-Dsnake_sdk_DIR:PATH=" + std::string(sdk_text.begin(), sdk_text.end()) };
+		const fs::path build_dir = in.root / "build" / preset;
+		const std::string sdk_version = sdk_version_of(in.sdk_dir);
+		const std::string changed = sdk_change(build_dir, in.sdk_dir, sdk_version);
+		if (!changed.empty()) {
+			const std::string notice = std::format("-- The engine SDK of preset '{}' changed ({}): configuring from scratch, "
+				"cache settings made by hand are dropped", preset, changed);
+			egLOG_WARN("editor/build", "{}", std::string_view(notice).substr(3));
+			on_line(notice);
+		}
+		if (in.request.fresh || !changed.empty()) configure_args.push_back("--fresh");
 
 		ctx.set_progress(0.f, "Configuring");
 		if (step("configure", std::move(configure_args))) {
 			result.configured = true;
+			if (!sdk_version.empty() && fs::is_directory(build_dir, ec)) {
+				std::ofstream(build_dir / k_sdk_stamp, std::ios::trunc) << sdk_version << '\n';
+			}
 			ctx.set_progress(0.f, "Building");
 			step("build", std::move(build_args));
 		}

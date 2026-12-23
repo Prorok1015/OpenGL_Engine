@@ -39,6 +39,7 @@ struct recorded_call
 	fs::path working_dir;
 	std::vector<std::string> environment;
 	bool low_priority = false;
+	std::string sdk_define;
 };
 
 struct build_fixture
@@ -95,7 +96,15 @@ struct build_fixture
 		};
 		out.run = [this](const fs::path& program, const std::vector<std::string>& args, const platform::process_options& opts,
 			const std::function<void(std::string_view)>& on_line, std::stop_token stop) {
-			calls.push_back({ program, args, opts.working_dir, opts.environment.value_or(std::vector<std::string>{}), opts.low_priority });
+			calls.push_back({ program, args, opts.working_dir, opts.environment.value_or(std::vector<std::string>{}), opts.low_priority, {} });
+			// Every configure carries the SDK folder: kept apart, so the cases compare what differs between builds.
+			auto& kept = calls.back();
+			const auto define = std::find_if(kept.args.begin(), kept.args.end(),
+				[](const std::string& arg) { return arg.starts_with("-Dsnake_sdk_DIR:PATH="); });
+			if (define != kept.args.end()) {
+				kept.sdk_define = define->substr(define->find('=') + 1);
+				kept.args.erase(define);
+			}
 			return script(calls.size() - 1, on_line, stop);
 		};
 		out.settings = [this] {
@@ -113,6 +122,35 @@ struct build_fixture
 			built.push_back(result);
 		});
 		return out;
+	}
+
+	static std::string generic_utf8(const fs::path& path)
+	{
+		const std::u8string text = path.generic_u8string();
+		return { text.begin(), text.end() };
+	}
+
+	fs::path preset_build_dir() const { return root / "build" / "debuggame"; }
+
+	void write_cache(const fs::path& cached_sdk) const
+	{
+		fs::create_directories(preset_build_dir());
+		std::ofstream(preset_build_dir() / "CMakeCache.txt") << "CMAKE_BUILD_TYPE:STRING=DebugGame\n"
+			<< "snake_sdk_DIR:PATH=" << generic_utf8(cached_sdk) << "\n";
+	}
+
+	void write_sdk_version(std::string_view version) const
+	{
+		std::ofstream(sdk / "snake_sdkConfigVersion.cmake") << "set(PACKAGE_VERSION \"" << version << "\")\n";
+	}
+
+	std::vector<std::string> configure_after_build()
+	{
+		calls.clear();
+		BOOST_REQUIRE(build().ok);
+		run_to_end();
+		BOOST_REQUIRE(!calls.empty());
+		return calls.front().args;
 	}
 
 	void make(edt::game_builder_options opts)
@@ -562,6 +600,36 @@ BOOST_AUTO_TEST_CASE(FreshConfigure_HandsOverTheGenerationTheRequestStartedWith)
 	run_to_end();
 	BOOST_TEST((generations == std::vector<std::uint64_t>{ 7 }));
 	BOOST_CHECK_EQUAL(edt::make_live_build_request(settings, options()).fresh_generation, 8u);
+}
+
+BOOST_AUTO_TEST_CASE(SdkPath_GoesIntoEveryConfigure)
+{
+	make();
+	configure_after_build();
+	BOOST_CHECK_EQUAL(calls[0].sdk_define, generic_utf8(sdk));
+	BOOST_CHECK(calls[1].sdk_define.empty());
+}
+
+BOOST_AUTO_TEST_CASE(SdkPath_ACacheOfAnotherSdkConfiguresFresh)
+{
+	make();
+	write_cache(root.parent_path() / "old_sdk");
+	BOOST_TEST((configure_after_build() == std::vector<std::string>{ "--preset", "debuggame", "--fresh" }));
+	BOOST_CHECK(warned("The engine SDK of preset 'debuggame' changed"));
+}
+
+BOOST_AUTO_TEST_CASE(SdkPath_ACacheOfThisSdkKeepsTheCache)
+{
+	make();
+	write_sdk_version("0.3.0");
+	write_cache(sdk);
+	const std::vector<std::string> kept{ "--preset", "debuggame" };
+	BOOST_TEST((configure_after_build() == kept));
+	// The version of that configure is noted: the same folder with another SDK in it is told apart.
+	BOOST_TEST((configure_after_build() == kept));
+	write_sdk_version("0.4.0");
+	BOOST_TEST((configure_after_build() == std::vector<std::string>{ "--preset", "debuggame", "--fresh" }));
+	BOOST_TEST((configure_after_build() == kept));
 }
 
 BOOST_AUTO_TEST_CASE(FreshConfigure_NotForAnotherConfiguration)
