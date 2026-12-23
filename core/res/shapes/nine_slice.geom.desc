@@ -1,0 +1,23 @@
+{
+    "__type" : "geometry_desc",
+    "__version" : 2,
+    "layout" : {
+        "position" : "vec3",
+        "normal" : "vec3",
+        "uv" : "vec2",
+        "tangent" : "vec3",
+        "bitangent" : "vec3"
+    },
+    "vertices" : {
+        "offset" : 16,
+        "size" : 896,
+        "sha256" : "cf52eedeb795edb194f8cd703caa84ee9f9921d88e1a8617addcef5585211bf3",
+        "layout" : "f32x14"
+    },
+    "indices" : {
+        "offset" : 912,
+        "size" : 216,
+        "sha256" : "696cb9d9925d8733a85bc1cbd9ac08a759beeb5f07fbb8c2d84ccbcbca32d830",
+        "layout" : "u32"
+    }
+}

@@ -34,6 +34,7 @@ rnd::glyph_atlas_ports rnd::glyph_atlas_gpu_pages::ports()
 	out.upload = [this](std::uint32_t page, const atlas_region& region, std::span<const std::uint8_t> pixels) {
 		upload(page, region, pixels);
 	};
+	out.page_texture = [this](std::uint32_t index) { return page(index); };
 	return out;
 }
 

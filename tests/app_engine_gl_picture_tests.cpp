@@ -1,5 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "ui_image_scene.hpp"
+#include "rnd_test_fonts.hpp"
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_services.h>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_text.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_extractor_interface.h>
@@ -10,6 +17,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,6 +26,8 @@
 #include <functional>
 #include <memory>
 #include <memory_resource>
+#include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -149,6 +159,64 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		BOOST_REQUIRE_EQUAL(m_pixels.size(), static_cast<std::size_t>(k_side) * k_side * 4);
 	}
 
+	// Every glyph of the test font is a filled square in the atlas, so a text is opaque all over its glyph boxes: at
+	// size S an "A" covers x 0.05S..0.45S and y -0.8S..-0.1S from the text's origin.
+	struct square_rasterizer : rnd::glyph_rasterizer_interface
+	{
+		batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
+			std::stop_token) const override
+		{
+			batch_result result;
+			for (const rnd::glyph_request& request : requests) {
+				rnd::glyph_raster raster;
+				raster.request = request;
+				raster.size = { 8, 8 };
+				raster.pixels.assign(64, std::uint8_t{ 255 });
+				result.rasters.push_back(std::move(raster));
+			}
+			return result;
+		}
+	};
+
+	void add_text(glm::vec3 origin, scn::text_component text)
+	{
+		auto& rs = storage.require<res::resource_system>();
+		const res::tag font{ "memory://t/a.tfont" };
+		if (!m_fonts) {
+			m_fonts = true;
+			rs.registrate_adapter<test_fonts::tfont_adapter>(test_fonts::tfont_adapter::INFO);
+			storage.require<rnd::text_services>().set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
+				[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+					done(work(std::stop_token{}));
+				});
+			memory_files->files[font] = test_util::to_bytes("glyph 65 600\n");
+		}
+		text.font = font;
+		auto& reg = world->state();
+		const entt::entity e = reg.create();
+		reg.emplace<scn::text_component>(e, std::move(text));
+		glm::mat4 at{ 1.f };
+		at[3] = glm::vec4{ origin, 1.f };
+		reg.emplace<scn::world_transform>(e, scn::world_transform{ at });
+	}
+
+	color pixel_at(glm::vec2 point) const
+	{
+		const glm::vec2 at = (point + 1.f) * 0.5f * static_cast<float>(k_side);
+		const std::size_t pixel = (static_cast<std::size_t>(at.y) * k_side + static_cast<std::size_t>(at.x)) * 4;
+		color found{};
+		for (std::size_t i = 0; i < found.size(); ++i) found[i] = std::to_integer<int>(m_pixels[pixel + i]);
+		return found;
+	}
+
+	void check_point(glm::vec2 point, color expected) const
+	{
+		const color found = pixel_at(point);
+		const bool same = std::ranges::equal(found, expected, [](int a, int b) { return std::abs(a - b) <= 2; });
+		BOOST_TEST(same, "at " << point.x << ", " << point.y << ": " << found[0] << ' ' << found[1] << ' ' << found[2]
+			<< ", expected " << expected[0] << ' ' << expected[1] << ' ' << expected[2]);
+	}
+
 	// The picture at `uv` of the quad at `position`.
 	void check_at(glm::vec3 position, glm::vec2 uv, color expected)
 	{
@@ -162,6 +230,37 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 			<< expected[0] << ' ' << expected[1] << ' ' << expected[2]);
 	}
 
+	// The colour and the alpha `x` pixels from the left and `y` from the top.
+	void check_pixel(int x, int y, const std::array<int, 4>& expected)
+	{
+		const std::size_t pixel = (static_cast<std::size_t>(k_side - 1 - y) * k_side + static_cast<std::size_t>(x)) * 4;
+		std::array<int, 4> found{};
+		for (std::size_t i = 0; i < found.size(); ++i) found[i] = std::to_integer<int>(m_pixels[pixel + i]);
+		constexpr int tolerance = 2;
+		const bool same = std::ranges::equal(found, expected, [](int a, int b) { return std::abs(a - b) <= tolerance; });
+		BOOST_TEST(same, "pixel " << x << ", " << y << ": " << found[0] << ' ' << found[1] << ' ' << found[2] << ' ' << found[3]
+			<< ", expected " << expected[0] << ' ' << expected[1] << ' ' << expected[2] << ' ' << expected[3]);
+	}
+
+	// The camera covers a layout of the picture's size, one unit a pixel, and the UI pipeline draws it.
+	void show_ui()
+	{
+		test_util::use_ui_pipeline(storage);
+		auto& reg = world->state();
+		const entt::entity camera = reg.view<scn::camera_component>().front();
+		reg.get<scn::camera_component>(camera).ortho_size = static_cast<float>(k_side);
+		reg.get<scn::world_transform>(camera).world = glm::translate(glm::mat4{ 1.f }, glm::vec3{ k_side * 0.5f, k_side * -0.5f, 1.f });
+	}
+
+	res::tag one_colour(std::string_view name, const std::array<unsigned char, 4>& colour)
+	{
+		const res::tag tag{ res::tag::memory, name };
+		std::vector<unsigned char> pixels;
+		for (int i = 0; i < 4; ++i) pixels.insert(pixels.end(), colour.begin(), colour.end());
+		BOOST_REQUIRE(textures().generate(tag, { 2, 2 }, rnd::driver::texture_header::TYPE::RGBA8, std::move(pixels)).is_valid());
+		return tag;
+	}
+
 	const res::tag target{ res::tag::memory, "gl_picture/target" };
 	scn::world_context* world = nullptr;
 	std::shared_ptr<per_draw_extractor> per_draw = std::make_shared<per_draw_extractor>();
@@ -169,6 +268,7 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 private:
 	std::vector<std::byte> m_pixels;
 	int m_materials = 0;
+	bool m_fonts = false;
 };
 
 // Two columns from 1 and one row from 2: no other reading of the four numbers gives these cells.
@@ -253,6 +353,193 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
 		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
 	}
+}
+
+// #1636: the first scissor of the engine on a real driver. The rect is in the upper part and off centre: counted from the wrong
+// corner it would show elsewhere.
+BOOST_AUTO_TEST_CASE(AClipRect_CutsAPanelFromTheTopLeft, * tt::disabled())
+{
+	show_ui();
+	test_util::ui_elements ui(world->state());
+	ui.add({ 0.f, 0.f, 128.f, 128.f }, { .color = { 1.f, 0.f, 0.f, 1.f } }, scn::ui_clip_rect{ { 16.f, 8.f }, { 48.f, 40.f } });
+	draw();
+	const std::array<int, 4> red{ 255, 0, 0, 255 };
+	const std::array<int, 4> none{ 0, 0, 0, 0 };
+	check_pixel(16, 8, red);
+	check_pixel(47, 39, red);
+	check_pixel(15, 20, none);
+	check_pixel(48, 20, none);
+	check_pixel(30, 7, none);
+	check_pixel(30, 40, none);
+	check_pixel(30, 100, none);
+}
+
+// The corners keep their size in pixels whatever the element's; each shows its own corner cell of the picture.
+BOOST_AUTO_TEST_CASE(ANineSlice_KeepsItsCorners_AndStretchesTheRest, * tt::disabled())
+{
+	show_ui();
+	const res::tag picture = atlas("gl_picture/panel", 20);
+	const scn::ui_image panel{ .texture = picture, .border = glm::vec4{ 8.f }, .uv_border = glm::vec4{ 0.25f } };
+	test_util::ui_elements ui(world->state());
+	ui.add({ 10.f, 20.f, 110.f, 90.f }, panel);
+	// Narrower than its borders: they shrink to half each.
+	ui.add({ 10.f, 100.f, 20.f, 110.f }, panel);
+	// The picture's own left half, uncut.
+	ui.add({ 60.f, 96.f, 124.f, 128.f }, { .texture = picture, .uv_rect = { 0.f, 0.f, 0.5f, 1.f } });
+	draw();
+	const auto cell = [](int column, int row) {
+		const color c = cell_color(column, row, 20);
+		return std::array<int, 4>{ c[0], c[1], c[2], 255 };
+	};
+	BOOST_TEST_CONTEXT("the corners") {
+		check_pixel(12, 22, cell(0, 3));
+		check_pixel(107, 22, cell(3, 3));
+		check_pixel(12, 87, cell(0, 0));
+		check_pixel(107, 87, cell(3, 0));
+	}
+	BOOST_TEST_CONTEXT("the sides and the middle") {
+		check_pixel(30, 22, cell(1, 3));
+		check_pixel(90, 22, cell(2, 3));
+		check_pixel(12, 40, cell(0, 2));
+		check_pixel(107, 75, cell(3, 1));
+		check_pixel(30, 40, cell(1, 2));
+		check_pixel(90, 75, cell(2, 1));
+	}
+	BOOST_TEST_CONTEXT("the small element") {
+		check_pixel(11, 101, cell(0, 3));
+		check_pixel(18, 108, cell(3, 0));
+	}
+	BOOST_TEST_CONTEXT("the region") {
+		check_pixel(70, 100, cell(0, 3));
+		check_pixel(110, 124, cell(1, 0));
+	}
+}
+
+// One colour in three ways, over an opaque panel and over nothing: a tint, a picture with straight alpha and a premultiplied one.
+BOOST_AUTO_TEST_CASE(Alpha_IsPremultipliedOnTheTarget_WhereverItComesFrom, * tt::disabled())
+{
+	show_ui();
+	const res::tag straight = one_colour("gl_picture/straight", { 255, 0, 0, 128 });
+	const res::tag multiplied = one_colour("gl_picture/multiplied", { 128, 0, 0, 128 });
+	test_util::ui_elements ui(world->state());
+	const entt::entity back = ui.add({ 0.f, 0.f, 128.f, 64.f }, { .color = { 0.f, 0.f, 1.f, 1.f } });
+	for (const float y : { 0.f, 64.f }) {
+		const auto add = [&](float x, scn::ui_image image) { ui.add({ x, y, x + 20.f, y + 20.f }, std::move(image), {}, back); };
+		add(0.f, { .color = { 1.f, 0.f, 0.f, 0.5f } });
+		add(30.f, { .texture = straight });
+		add(60.f, { .texture = multiplied, .premultiplied = true });
+	}
+	draw();
+	for (const int x : { 10, 40, 70 }) {
+		check_pixel(x, 10, { 128, 0, 127, 255 });
+		check_pixel(x, 74, { 128, 0, 0, 128 });
+	}
+	check_pixel(100, 10, { 0, 0, 255, 255 });
+	check_pixel(100, 74, { 0, 0, 0, 0 });
+}
+
+// The same images in the default pipeline, over a mesh: the weighted transparency gives the same blend.
+BOOST_AUTO_TEST_CASE(ImagesOnAMesh_BlendAsInTheUi, * tt::disabled())
+{
+	const res::tag straight = one_colour("gl_picture/straight", { 255, 0, 0, 128 });
+	const res::tag multiplied = one_colour("gl_picture/multiplied", { 128, 0, 0, 128 });
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left, green);
+	add_quad(k_bottom_right, green);
+	auto& reg = world->state();
+	const auto add_image = [&](glm::vec3 centre, const res::tag& texture, bool premultiplied) {
+		const entt::entity e = reg.create();
+		// From the node's origin right and down.
+		reg.emplace<scn::world_transform>(e, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, centre + glm::vec3{ -0.5f, 0.5f, 0.5f }) });
+		reg.emplace<scn::ui_image>(e, scn::ui_image{ .texture = texture, .premultiplied = premultiplied, .size = { 1.f, 0.5f } });
+	};
+	add_image(k_bottom_left, straight, false);
+	add_image(k_bottom_right, multiplied, true);
+	draw();
+	for (const glm::vec3 quad : { k_bottom_left, k_bottom_right }) {
+		check_at(quad, { 0.5f, 0.75f }, { 128, 127, 0 });
+		check_at(quad, { 0.5f, 0.25f }, { 0, 255, 0 });
+	}
+}
+
+// The first compilation of the text shaders.
+BOOST_AUTO_TEST_CASE(Texts_InTheirColours_DepthTestedAndCut, * tt::disabled())
+{
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left, green);
+	const auto label = [](glm::vec4 rgba, scn::text_render_mode mode) {
+		scn::text_component text;
+		text.text = "A";
+		text.size = 0.5f;
+		text.color = rgba;
+		text.render_mode = mode;
+		return text;
+	};
+	// Over the green quad (at z = -2): a cutout in front of it and one behind it.
+	add_text({ -0.9f, -0.1f, -1.5f }, label({ 1.f, 0.f, 0.f, 1.f }, scn::text_render_mode::cutout));
+	add_text({ -0.5f, -0.1f, -2.5f }, label({ 1.f, 0.f, 0.f, 1.f }, scn::text_render_mode::cutout));
+	add_text({ 0.1f, 0.9f, -2.f }, label({ 0.f, 0.f, 1.f, 1.f }, scn::text_render_mode::blend));
+	// The box ends in the middle of the glyph.
+	scn::text_component cut = label({ 1.f, 1.f, 0.f, 1.f }, scn::text_render_mode::cutout);
+	cut.size = 1.f;
+	cut.box = { 0.25f, 0.f };
+	cut.wrap = scn::text_wrap::none;
+	cut.overflow = scn::text_overflow::clip;
+	add_text({ 0.1f, -0.05f, -2.f }, cut);
+
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	draw();
+	const color background = pixel_at({ -0.95f, 0.95f });
+	const color quad{ 0, 255, 0 };
+	BOOST_TEST_CONTEXT("a cutout in front of the quad and one behind it") {
+		check_point({ -0.775f, -0.325f }, { 255, 0, 0 });
+		check_point({ -0.375f, -0.325f }, quad);
+		check_point({ -0.95f, -0.95f }, quad);
+	}
+	BOOST_TEST_CONTEXT("a blend text") {
+		check_point({ 0.225f, 0.675f }, { 0, 0, 255 });
+		check_point({ 0.45f, 0.675f }, background);
+	}
+	BOOST_TEST_CONTEXT("overflow: clip: the glyph spans x 0.15..0.55, the box ends at 0.35") {
+		check_point({ 0.25f, -0.5f }, { 255, 255, 0 });
+		check_point({ 0.45f, -0.5f }, background);
+	}
+}
+
+// ui.pipeline.desc draws the texts with their mode `ui` and premultiplied blending (#1636).
+BOOST_AUTO_TEST_CASE(Texts_UnderTheUiMode_BlendTheirPremultipliedColour, * tt::disabled())
+{
+	const res::tag pipeline{ res::tag::memory, "gl_picture/ui.pipeline.desc" };
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(pipeline, test_util::to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{},"passes":[{"__type":"pass_desc","__version":1,"name":"ui",)"
+		R"("primitive":"draw","filter":{"queue":"all","sort":"hierarchy"},"shader":{"source":"shader_pass","shader_pass":"ui"},)"
+		R"("state":{"blend":[{"src":"one","dst":"one_minus_src_alpha"}],"depth":{"test":false,"write":false,"func":"less"},)"
+		R"("polygon":"fill"},"targets":{"color":[{"name":"view.color","load":"clear","clear_value":[0.0,0.0,1.0,1.0]}]},)"
+		R"("when_empty":"run"}]})" })));
+	auto& reg = world->state();
+	for (const entt::entity camera : reg.view<scn::camera_component>()) {
+		scn::camera_pipeline view;
+		view.pipeline = pipeline;
+		reg.emplace<scn::camera_pipeline>(camera, view);
+	}
+	scn::text_component half;
+	half.text = "A";
+	half.color = { 0.f, 1.f, 0.f, 0.5f };
+	add_text({ -0.9f, 0.9f, -2.f }, half);
+	scn::text_component cutout = half;
+	cutout.color = { 1.f, 0.f, 0.f, 1.f };
+	cutout.render_mode = scn::text_render_mode::cutout;
+	add_text({ 0.1f, 0.9f, -2.f }, cutout);
+
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	draw();
+	check_point({ -0.65f, 0.45f }, { 0, 128, 128 });
+	check_point({ 0.35f, 0.45f }, { 255, 0, 0 });
+	check_point({ -0.65f, -0.5f }, { 0, 0, 255 });
 }
 
 // A fullscreen pass's params reach the shader at the slots PASS_PARAM_<name> names, beside its one input (#1622).
