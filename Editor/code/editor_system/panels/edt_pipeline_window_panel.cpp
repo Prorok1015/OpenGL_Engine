@@ -154,6 +154,10 @@ bool edt::pipeline_window_panel::draw_link(json::array& links, std::size_t index
 	}
 	bool changed = false;
 	const json::object& link = links[index].as_object();
+	if (link.contains("repeat")) {
+		draw_group(link, index);
+		return false;
+	}
 	const json::value* name_value = link.if_contains("name");
 	const std::string name = name_value && name_value->is_string() ? std::string(name_value->as_string()) : std::string{};
 
@@ -226,6 +230,25 @@ bool edt::pipeline_window_panel::draw_link(json::array& links, std::size_t index
 	}
 	ImGui::Separator();
 	return false;
+}
+
+void edt::pipeline_window_panel::draw_group(const json::object& group, std::size_t index) const
+{
+	ImGui::TextDisabled("%s", index < m_check.merged.size() && !m_check.merged[index].empty()
+		? m_check.merged[index].c_str() : "repeat group");
+	if (const json::value* passes = group.if_contains("passes"); passes && passes->is_array()) {
+		for (const json::value& pass : passes->get_array()) {
+			const json::value* name = pass.is_object() ? pass.get_object().if_contains("name") : nullptr;
+			if (name && name->is_string()) ImGui::BulletText("%s", name->get_string().c_str());
+		}
+	}
+	ImGui::TextDisabled("A repeat group is edited in the file.");
+	for (const rnd::pipeline_problem& item : m_check.problems) {
+		if (under_link(item.json_pointer, index)) {
+			ImGui::TextColored(colors().error, "%s: %s", item.json_pointer.c_str(), item.message.c_str());
+		}
+	}
+	ImGui::Separator();
 }
 
 bool edt::pipeline_window_panel::draw_pass_picker(json::array& links)

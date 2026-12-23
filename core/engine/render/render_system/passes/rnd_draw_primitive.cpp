@@ -1,5 +1,7 @@
 #include "rnd_pipeline_primitives.h"
 #include <snk/render/rnd_pass_desc.h>
+#include "pipeline/rnd_pipeline_desc_adapter.h"
+#include <snk/render/rnd_shader_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
 #include <snk/render/rnd_material_instance_cache.h>
@@ -65,15 +67,18 @@ namespace
 	public:
 		// `mode`: the index of the pass's `shader_pass` in `instances`; none draws with the materials' own variants.
 		draw_pass(const rnd::pass_desc& desc, rnd::material_instance_cache& instances,
-			rnd::material_texture_binder bind_with_texture, const rnd::frame_stream_buffer& stream, std::optional<std::uint32_t> mode)
+			rnd::material_texture_binder bind_with_texture, const rnd::frame_stream_buffer& stream, std::optional<std::uint32_t> mode,
+			std::optional<rnd::shader_config::shader_program_data> override_program)
 			: m_instances(instances), m_bind_with_texture(std::move(bind_with_texture)), m_stream(stream), m_mode(mode)
+			, m_override(std::move(override_program))
 		{
 			if (desc.filter) {
 				m_queue = desc.filter->queue.value_or(m_queue);
 				m_sort = desc.filter->sort.value_or(m_sort);
 				if (desc.filter->layers) m_layers = rnd::layer_mask_of(*desc.filter->layers).value_or(m_layers);
 			}
-			m_from_material = !desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material;
+			m_from_material = !m_override
+				&& (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material);
 			m_skip_empty = desc.when_empty.value_or(rnd::pass_when_empty::run) == rnd::pass_when_empty::skip;
 			if (desc.state) {
 				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();
@@ -171,7 +176,8 @@ namespace
 			const auto variant_of = [&](rnd::material_instance_id id, bool opaque) {
 				if (m_mode) return m_instances.pass_mode_variant(id, *m_mode, opaque);
 				const rnd::compiled_material& material = context.material(id);
-				return opaque ? material.opaque : material.base;
+				const rnd::variant_id own = opaque ? material.opaque : material.base;
+				return m_override && own.is_valid() ? context.variants().with_program(own, *m_override) : own;
 			};
 			std::optional<glm::ivec4> scissor_set;
 			const auto draw = [&](const rnd::draw_call_t& dc, std::uint32_t object, bool opaque) {
@@ -190,6 +196,8 @@ namespace
 					m_instances.report_stream_left_out(dc.material, *m_mode);
 					return;
 				}
+				// An override reads the vertex of a scene mesh too.
+				if (from_stream && m_override) return;
 				// The variant comes from the instance, not from the draw: the instance may have been compiled again after the draw was made.
 				const rnd::variant_id variant = variant_of(dc.material, opaque);
 				if (m_mode && !variant.is_valid()) {
@@ -299,6 +307,7 @@ namespace
 		rnd::material_texture_binder m_bind_with_texture;
 		const rnd::frame_stream_buffer& m_stream;
 		std::optional<std::uint32_t> m_mode;
+		std::optional<rnd::shader_config::shader_program_data> m_override;
 
 		std::unique_ptr<rnd::driver::vertex_array_interface> m_cube;
 		std::shared_ptr<rnd::driver::buffer_interface> m_cube_vertices;
@@ -308,7 +317,7 @@ namespace
 	class draw_pass_type final : public rnd::pipeline_pass_type
 	{
 	public:
-		draw_pass_type(desc::desc_system& descs, const res::resource_system& resources, const rnd::shader_pass_fallbacks& fallbacks,
+		draw_pass_type(desc::desc_system& descs, res::resource_system& resources, const rnd::shader_pass_fallbacks& fallbacks,
 			rnd::material_instance_cache& instances, rnd::material_texture_binder bind_with_texture,
 			const rnd::frame_stream_buffer& stream)
 			: m_descs(descs), m_resources(resources), m_fallbacks(fallbacks), m_instances(instances),
@@ -322,6 +331,19 @@ namespace
 		void validate(const boost::json::object& pass, std::vector<std::string>& problems) const override
 		{
 			const rnd::pass_desc desc = read(pass);
+			if (desc.shader && desc.shader->shader_override) {
+				const auto shader = override_of(desc);
+				if (!shader.is_ready() || shader.has_error()) {
+					problems.push_back(std::format("'shader_override' '{}' does not load: {}", desc.shader->shader_override->view(),
+						shader.error_text()));
+				}
+				if (desc.shader->source.value_or(rnd::pass_shader_source::material) != rnd::pass_shader_source::material) {
+					problems.push_back("a pass with 'shader_override' has no 'source' of its own");
+				}
+				if (desc.filter && desc.filter->queue == rnd::pass_filter_queue::sky) {
+					problems.push_back("the sky has its own contract: no 'shader_override'");
+				}
+			}
 			if (const auto mode = shader_pass_of(desc)) {
 				// A mode without an engine program is fine: the shaders declare it, and a material whose shader does not is reported.
 				if (const auto it = m_fallbacks.find(*mode); it != m_fallbacks.end()) {
@@ -338,7 +360,13 @@ namespace
 				mode = m_instances.pass_mode_index(*name);
 				if (!mode) return nullptr;
 			}
-			return std::make_unique<draw_pass>(desc, m_instances, m_bind_with_texture, m_stream, mode);
+			std::optional<rnd::shader_config::shader_program_data> program;
+			if (desc.shader && desc.shader->shader_override) {
+				const auto shader = override_of(desc);
+				if (!shader.is_ready() || shader.has_error()) return nullptr;
+				program = shader->config().cdata.program;
+			}
+			return std::make_unique<draw_pass>(desc, m_instances, m_bind_with_texture, m_stream, mode, std::move(program));
 		}
 
 	private:
@@ -347,6 +375,11 @@ namespace
 			rnd::pass_desc desc;
 			desc.deserialize(m_descs, pass);
 			return desc;
+		}
+
+		res::res_handle<rnd::shader_desc> override_of(const rnd::pass_desc& desc) const
+		{
+			return m_resources.require_sync<rnd::shader_desc>(rnd::resolve_pass_tag(m_resources, *desc.shader->shader_override));
 		}
 
 		static std::optional<std::string> shader_pass_of(const rnd::pass_desc& desc)
@@ -358,7 +391,7 @@ namespace
 		}
 
 		desc::desc_system& m_descs;
-		const res::resource_system& m_resources;
+		res::resource_system& m_resources;
 		const rnd::shader_pass_fallbacks& m_fallbacks;
 		rnd::material_instance_cache& m_instances;
 		rnd::material_texture_binder m_bind_with_texture;
@@ -377,7 +410,7 @@ void rnd::check_shader_files(const res::resource_system& resources, const shader
 	}
 }
 
-std::shared_ptr<rnd::pipeline_pass_type> rnd::make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
+std::shared_ptr<rnd::pipeline_pass_type> rnd::make_draw_pass_type(desc::desc_system& descs, res::resource_system& resources,
 	const shader_pass_fallbacks& fallbacks, material_instance_cache& instances,
 	material_texture_binder bind_with_texture, const frame_stream_buffer& stream)
 {

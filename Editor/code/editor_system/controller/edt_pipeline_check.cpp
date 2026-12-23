@@ -1,6 +1,7 @@
 #include "edt_pipeline_check.h"
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include <algorithm>
 #include <format>
 #include <set>
 
@@ -64,9 +65,34 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 	pipeline->deserialize(descs, value);
 	const rnd::compiled_pipeline compiled = rnd::compile_pipeline(descs, *pipeline, pass_of);
 	out.problems = compiled.problems;
-	out.merged.reserve(compiled.passes.size());
-	for (const rnd::compiled_pipeline_pass& pass : compiled.passes) {
-		out.merged.push_back(pass.pass.primitive ? merged_pass_text(pass.pass) : std::string{});
+	out.merged.reserve(pipeline->passes.size());
+	for (std::size_t i = 0; i < pipeline->passes.size(); ++i) {
+		const rnd::pipeline_pass_link& link = pipeline->passes[i];
+		if (link.repeat) {
+			out.merged.push_back(std::format("repeat x{}{}{}", link.repeat->count,
+				link.repeat->swap.size() == 2 ? ", swap " : "",
+				link.repeat->swap.size() == 2 ? link.repeat->swap[0] + " and " + link.repeat->swap[1] : std::string{}));
+			continue;
+		}
+		const std::string pointer = std::format("/passes/{}", i);
+		const auto found = std::ranges::find(compiled.passes, pointer, &rnd::compiled_pipeline_pass::pointer);
+		if (found == compiled.passes.end() || !found->pass.primitive) {
+			out.merged.emplace_back();
+			continue;
+		}
+		// A pass after a repeat group is shown with the targets its file names.
+		rnd::pass_desc shown = found->pass;
+		const auto in_file = [&found](std::string& target) {
+			if (const auto name = found->file_targets.find(target); name != found->file_targets.end()) target = name->second;
+		};
+		if (shown.inputs) {
+			for (rnd::pass_input_desc& input : *shown.inputs) in_file(input.name);
+		}
+		if (shown.targets && shown.targets->color) {
+			for (rnd::pass_color_target_desc& color : *shown.targets->color) in_file(color.name);
+		}
+		if (shown.targets && shown.targets->depth && shown.targets->depth->name) in_file(*shown.targets->depth->name);
+		out.merged.push_back(merged_pass_text(shown));
 	}
 	return out;
 }
@@ -82,13 +108,16 @@ edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources
 		const auto it = m_passes.insert_or_assign(key, resources.require<rnd::pass_desc>(tag)).first;
 		pending = pending || (!it->second.is_ready() && !it->second.has_error());
 	};
-	if (const boost::json::value* passes = value.if_contains("passes"); passes && passes->is_array()) {
-		for (const boost::json::value& link : passes->as_array()) {
+	const auto request_parents = [&request](const auto& self, const boost::json::value* passes) -> void {
+		if (!passes || !passes->is_array()) return;
+		for (const boost::json::value& link : passes->get_array()) {
 			if (!link.is_object()) continue;
-			const boost::json::value* parent = link.as_object().if_contains("__parent");
-			if (parent && parent->is_string() && !parent->as_string().empty()) request(res::tag{ std::string(parent->as_string()) });
+			const boost::json::value* parent = link.get_object().if_contains("__parent");
+			if (parent && parent->is_string() && !parent->get_string().empty()) request(res::tag{ std::string(parent->get_string()) });
+			if (link.get_object().contains("repeat")) self(self, link.get_object().if_contains("passes"));
 		}
-	}
+	};
+	request_parents(request_parents, value.if_contains("passes"));
 	std::erase_if(m_passes, [&asked](const auto& item) { return !asked.contains(item.first); });
 	if (pending) {
 		pipeline_check out;

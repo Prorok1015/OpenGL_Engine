@@ -250,13 +250,28 @@ std::vector<::res::res_dep> rnd::pipeline_desc_adapter::collect_dependencies(con
 	if (!passes_val || !passes_val->is_array()) {
 		return deps;
 	}
+	std::vector<std::pair<std::string, const json::object*>> links;
 	const json::array& arr = passes_val->as_array();
 	for (std::size_t i = 0; i < arr.size(); ++i) {
 		if (!arr[i].is_object()) {
 			continue;
 		}
-		const std::string ptr = std::format("/passes/{}/__parent", i);
-		const auto pass_parent = read_parent_at(tag, arr[i].as_object(), ptr);
+		const json::object& entry = arr[i].as_object();
+		const std::string at = std::format("/passes/{}", i);
+		const json::value* group = entry.if_contains("repeat") ? entry.if_contains("passes") : nullptr;
+		if (!group || !group->is_array()) {
+			links.emplace_back(at, &entry);
+			continue;
+		}
+		for (std::size_t j = 0; j < group->get_array().size(); ++j) {
+			if (const json::object* link = group->get_array()[j].if_object()) {
+				links.emplace_back(std::format("{}/passes/{}", at, j), link);
+			}
+		}
+	}
+	for (const auto& [at, link] : links) {
+		const std::string ptr = at + "/__parent";
+		const auto pass_parent = read_parent_at(tag, *link, ptr);
 		if (!pass_parent) {
 			continue;
 		}

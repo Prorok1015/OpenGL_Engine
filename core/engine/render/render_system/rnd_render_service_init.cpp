@@ -27,6 +27,7 @@
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include <snk/project/prj_project.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include "geom/rnd_geometry_desc_adapter.h"
 #include <snk/render/texture/rnd_texture_desc.h>
@@ -34,6 +35,7 @@
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include "pipeline/rnd_pipeline_desc_adapter.h"
+#include "pipeline/rnd_pipeline_library.h"
 #include <snk/render/text/rnd_font_desc.h>
 #include <snk/render/text/rnd_text_services.h>
 #include "text/rnd_glyph_atlas_gpu.h"
@@ -158,6 +160,8 @@ namespace {
 	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
 	// The video memory of the glyph atlas (#1653): as many whole pages as fit, at least one.
 	CFG_VAR_DEF_INT(cfg_fonts_atlas_max_bytes, "fonts/atlas_max_bytes", 16 * 1024 * 1024);
+	// A text whose em is below this many screen pixels in a view is not drawn there (EPIC-68 section 4.7).
+	CFG_VAR_DEF_INT(cfg_fonts_text_min_px, "fonts/text_min_px", static_cast<int>(rnd::k_default_text_min_px));
 
 	// Whether a task_system was there when text_services was made: its worker port may run on it until the services go.
 	struct text_services_pin
@@ -275,6 +279,7 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 	register_structure<rnd::pipeline_sampler_desc>(desc_sys, "pipeline_sampler_desc");
 	register_structure<rnd::pipeline_target_desc>(desc_sys, "pipeline_target_desc");
 	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
+	register_structure<rnd::pass_setting_condition_desc>(desc_sys, "pass_setting_condition_desc");
 	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
 	desc_sys.register_document<rnd::pipeline_desc>("pipeline_desc");
 	// A document: the editor opens a .font.desc as data. Read with or without the font library; loaded only with it (#1652).
@@ -286,6 +291,7 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	desc_sys.unregister_desc("font_desc");
 	desc_sys.unregister_desc("pipeline_desc");
 	desc_sys.unregister_desc("pass_when_desc");
+	desc_sys.unregister_desc("pass_setting_condition_desc");
 	desc_sys.unregister_desc("pass_view_condition_desc");
 	desc_sys.unregister_desc("pipeline_target_desc");
 	desc_sys.unregister_desc("pipeline_sampler_desc");
@@ -303,6 +309,7 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	remove_structure_enums<rnd::pass_filter_desc, rnd::pass_shader_desc, rnd::pass_input_desc, rnd::pass_blend_desc,
 		rnd::pass_depth_desc, rnd::pass_state_desc, rnd::pass_color_target_desc, rnd::pass_depth_target_desc,
 		rnd::pass_targets_desc, rnd::pipeline_sampler_desc, rnd::pipeline_target_desc, rnd::pass_view_condition_desc,
+		rnd::pass_setting_condition_desc,
 		rnd::pass_when_desc>(desc_sys);
 
 	desc_sys.unregister_desc("shader_desc");
@@ -352,6 +359,15 @@ void engine::render::render_init_with_backend(ds::app_data_storage& data, std::u
 }
 
 namespace {
+// Here, not where it is read: a variable of a function is gone before cfg::warn_unused_layers looks for typos.
+CFG_VAR_DEF_STRING(cfg_default_pipeline, "render/default_pipeline", "");
+
+res::tag project_pipeline_of(ds::app_data_storage& data)
+{
+	const std::string manifest = data.has_value<prj::project_context>() ? data.require<prj::project_context>().default_pipeline : std::string{};
+	return rnd::default_pipeline_of(*cfg_default_pipeline, manifest);
+}
+
 void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapchain_interface> backend, bool null_backend)
 {
 	auto& desc_sys = data.require<desc::desc_system>();
@@ -380,6 +396,12 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	(void)pipeline.get_sync();
 	const std::vector<std::string> pipeline_problems = render_system.set_pipeline(rnd::compile_pipeline(res_sys, desc_sys, pipeline));
 	ASSERT_MSG(pipeline_problems.empty(), "the default render pipeline has problems (see the log): the frame draws no pipeline pass");
+	{
+		// Loaded now and built by set_default_pipeline, so that the first frame draws with it.
+		const res::tag project = project_pipeline_of(data);
+		const auto held = project.is_valid() ? res_sys.require_sync<rnd::pipeline_desc>(project) : res::res_handle<rnd::pipeline_desc>{};
+		render_system.set_default_pipeline(project);
+	}
 	render_system.set_material_compiler(rnd::make_default_material_compiler());
 	render_system.get_texture_manager().set_upload_limits(static_cast<std::uint32_t>(std::max(*cfg_texture_uploads_per_frame, 0)),
 		static_cast<std::uint64_t>(std::max(*cfg_texture_upload_mb_per_frame, 0)) * 1024u * 1024u);
@@ -395,7 +417,8 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
 	auto& glyph_pages = data.construct<rnd::glyph_atlas_gpu_pages>(render_system.get_texture_manager());
 	data.construct<text_services_pin>().task_system_at_init = data.has_value<ds::task_system>();
-	data.construct<rnd::text_services>(res_sys, rnd::k_layout_cache_entries, glyph_atlas_options_from_cfg(), glyph_pages.ports());
+	auto& text = data.construct<rnd::text_services>(res_sys, rnd::k_layout_cache_entries, glyph_atlas_options_from_cfg(), glyph_pages.ports());
+	text.set_min_pixels(static_cast<float>(*cfg_fonts_text_min_px));
 	// Views are named by their owners (the editor registers "scene" and "game"); the command is there for the
 	// game without an editor too.
 	auto& capture = data.construct<rnd::capture_service>(*render_system.get_driver());

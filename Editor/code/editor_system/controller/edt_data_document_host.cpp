@@ -8,6 +8,7 @@
 #include "edt_texture_window_panel.h"
 #include "edt_font_window_panel.h"
 #include "edt_pipeline_window_panel.h"
+#include <snk/render/rnd_render_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -276,8 +277,28 @@ void edt::data_document_host::publish_pipeline_rows(const res::tag& file, std::v
 	} else {
 		m_pipeline_rows[key] = std::move(rows);
 	}
+	refresh_pipeline_problems();
+}
+
+void edt::data_document_host::refresh_pipeline_problems()
+{
 	std::vector<problem> all;
-	for (const auto& [name, items] : m_pipeline_rows) all.insert(all.end(), items.begin(), items.end());
+	std::string signature;
+	for (const auto& [name, items] : m_pipeline_rows) {
+		const res::tag file{ name };
+		const document* open = m_context.documents().find_by_source(file);
+		if ((!open || !open->is_dirty()) && m_context.render().draws_pipeline(file)) {
+			continue;
+		}
+		for (const problem& row : items) {
+			signature += row.file + '\n' + row.code + '\n' + row.message + '\n';
+		}
+		all.insert(all.end(), items.begin(), items.end());
+	}
+	if (signature == m_published_pipeline_rows) {
+		return;
+	}
+	m_published_pipeline_rows = std::move(signature);
 	if (all.empty()) {
 		m_context.problems().clear(k_pipeline_problem_source);
 	} else {
@@ -510,6 +531,7 @@ void edt::data_document_host::request_save_to_asset(document_id id)
 
 void edt::data_document_host::tick()
 {
+	refresh_pipeline_problems();
 	// The pipeline windows' checks follow their documents drawn or not: a window in a hidden tab keeps its Problems rows right.
 	for (const auto& [id, shown] : m_windows) {
 		if (auto* pipeline = dynamic_cast<pipeline_window_panel*>(shown.panel.get())) pipeline->update();
