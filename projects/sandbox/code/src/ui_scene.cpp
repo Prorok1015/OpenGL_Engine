@@ -15,10 +15,8 @@
 
 namespace
 {
-	struct shown_card
-	{
-		int index = -1;
-	};
+	// The level's own text of selected_name: it asks to build this module, for a project opened without it.
+	constexpr std::string_view k_module_hint = "Соберите модуль игры";
 
 	constexpr std::array<std::string_view, 8> k_names{ "Дракон Dragon", "Грифон Griffin", "Леший Leshy", "Феникс Phoenix",
 		"Русалка Mermaid", "Голем Golem", "Жар-птица Firebird", "Василиск Basilisk" };
@@ -36,12 +34,11 @@ namespace
 		return res::tag::make(std::format("ui/textures/art_{:02}.txm.desc", index % sandbox::k_card_art_count));
 	}
 
-	bool set_text(entt::registry& reg, entt::entity under, std::string_view node, std::string value)
+	void set_text(entt::registry& reg, entt::entity under, std::string_view node, std::string value)
 	{
 		const entt::entity e = scn::find_node(reg, under, node);
-		if (e == entt::null || !reg.all_of<scn::text_component>(e)) return false;
+		if (e == entt::null || !reg.all_of<scn::text_component>(e)) return;
 		reg.patch<scn::text_component>(e, [&](scn::text_component& text) { text.text = std::move(value); });
-		return true;
 	}
 
 	void set_art(entt::registry& reg, entt::entity under, std::string_view node, int index)
@@ -54,12 +51,21 @@ namespace
 		});
 	}
 
-	void fill_cards(entt::registry& reg)
+	void replace_module_hint(entt::registry& reg)
+	{
+		const entt::entity root = reg.view<const scn::ui_root>().front();
+		const entt::entity name = scn::find_node(reg, root, "selected_name");
+		if (name == entt::null) return;
+		const auto* text = reg.try_get<scn::text_component>(name);
+		if (text && text->text == k_module_hint) set_text(reg, root, "selected_name", "Ничего не выбрано");
+	}
+
+	void fill_cards(entt::registry& reg, sandbox::ui_scene_state& state)
 	{
 		for (const auto [card, item] : reg.view<const scn::ui_item>().each()) {
-			auto& shown = reg.get_or_emplace<shown_card>(card);
-			if (shown.index == item.index) continue;
-			shown.index = item.index;
+			const auto [shown, added] = state.shown.try_emplace(card, item.index);
+			if (!added && shown->second == item.index) continue;
+			shown->second = item.index;
 			set_art(reg, card, "art", item.index);
 			set_text(reg, card, "name", card_name(item.index));
 			if (reg.all_of<scn::ui_image>(card)) {
@@ -82,25 +88,30 @@ namespace
 		}
 		const auto* named = reg.try_get<scn::name_component>(element);
 		if (!named) return;
-		if (named->name == "open_dialog" && !reg.valid(state.dialog)) {
+		const entt::entity dialog = sandbox::open_dialog_of(reg);
+		if (named->name == "open_dialog" && dialog == entt::null) {
 			const entt::entity layout = reg.view<const scn::ui_root>().front();
-			state.dialog = scn::spawn_prefab(reg, res::tag{ res::tag::engine, "ui/dialog.prefab.desc" }, std::nullopt, layout);
-		} else if ((named->name == "ok" || named->name == "cancel") && reg.valid(state.dialog)) {
-			scn::despawn(reg, state.dialog);
-			state.dialog = entt::null;
+			scn::spawn_prefab(reg, res::tag{ res::tag::engine, "ui/dialog.prefab.desc" }, std::nullopt, layout);
+		} else if ((named->name == "ok" || named->name == "cancel") && dialog != entt::null) {
+			scn::despawn(reg, dialog);
 		}
 	}
+}
+
+entt::entity sandbox::open_dialog_of(const entt::registry& reg)
+{
+	for (const auto [entity, name] : reg.view<const scn::spawned_root_component, const scn::name_component>().each()) {
+		// The name spawn_prefab gives the root of dialog.prefab.desc.
+		if (name.name == "dialog") return entity;
+	}
+	return entt::null;
 }
 
 void sandbox::ui_scene_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
 {
 	auto& state = reg.ctx().emplace<ui_scene_state>();
-	if (!state.greeted) {
-		// The level's own text asks to build this module, for a project opened without it.
-		const entt::entity root = reg.view<const scn::ui_root>().front();
-		state.greeted = set_text(reg, root, "selected_name", "Ничего не выбрано");
-	}
-	fill_cards(reg);
+	replace_module_hint(reg);
+	fill_cards(reg, state);
 	for (const auto& event : events.events()) {
 		if (event.payload.kind == scn::ui_pointer_kind::click && reg.valid(event.payload.element)) {
 			click(reg, state, event.payload.element);

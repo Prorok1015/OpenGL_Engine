@@ -146,8 +146,7 @@ namespace test_util
 
 		bool dialog_open()
 		{
-			const auto* state = state_of("hud").ctx().find<sandbox::ui_scene_state>();
-			return state && state_of("hud").valid(state->dialog);
+			return sandbox::open_dialog_of(state_of("hud")) != entt::entity{ entt::null };
 		}
 
 		std::shared_ptr<inp::ecs_input_manager> source;

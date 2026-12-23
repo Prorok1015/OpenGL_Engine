@@ -55,6 +55,7 @@ BOOST_AUTO_TEST_CASE(TheScene_FitsBothResolutions_AtBothScales)
 				const auto* problems = reg.ctx().find<scn::ui_layout_problems>();
 				BOOST_TEST((!problems || problems->rows.empty()), (problems && !problems->rows.empty() ? problems->rows.front() : std::string{}));
 				const glm::vec2 units = reg.get<scn::ui_root>(reg.view<scn::ui_root>().front()).size;
+				BOOST_TEST((units == scn::ui_root_size_for(size, scn::ui_scale(static_cast<float>(size.y), 1080.f, player_scale))));
 				const scn::ui_rect screen{ { 0.f, 0.f }, units };
 
 				std::vector<entt::entity> buttons;
@@ -121,7 +122,7 @@ BOOST_AUTO_TEST_CASE(TheDialog_OpensFromItsButton_KeepsThePointer_AndCloses)
 	open({ 1920, 1080 }, 1.5f);
 	click(hud_node("open_dialog"));
 	BOOST_REQUIRE(dialog_open());
-	const entt::entity dialog = state_of("hud").ctx().get<sandbox::ui_scene_state>().dialog;
+	const entt::entity dialog = sandbox::open_dialog_of(state_of("hud"));
 
 	const std::string before = text_of(hud_node("selected_name"));
 	click(card(0));
@@ -129,6 +130,25 @@ BOOST_AUTO_TEST_CASE(TheDialog_OpensFromItsButton_KeepsThePointer_AndCloses)
 	BOOST_TEST(dialog_open());
 
 	click(hud_node("cancel", dialog));
+	BOOST_TEST(!dialog_open());
+
+	click(card(0));
+	BOOST_TEST(text_of(hud_node("selected_name")).ends_with("№1"));
+}
+
+// What a module reload in Play leaves: the world with its entities, the ctx empty.
+BOOST_AUTO_TEST_CASE(TheDialog_ClosesAfterTheStateOfTheSceneIsLost)
+{
+	open({ 1920, 1080 }, 1.f);
+	click(card(2));
+	const std::string selected = text_of(hud_node("selected_name"));
+	click(hud_node("open_dialog"));
+	BOOST_REQUIRE(dialog_open());
+
+	state_of("hud").ctx().erase<sandbox::ui_scene_state>();
+	frames(k_settle_frames);
+	BOOST_TEST(text_of(hud_node("selected_name")) == selected);
+	click(hud_node("cancel", sandbox::open_dialog_of(state_of("hud"))));
 	BOOST_TEST(!dialog_open());
 }
 

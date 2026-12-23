@@ -79,8 +79,11 @@ struct repo_fixture : test_util::scene_env
 		rs->unregistrate_resolver(res::tag::default_protocol());
 		auto& ram_res = rs->registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
 		auto& ram_edt = rs->registrate_resolver<test_util::ram_resolver>("edt");
+		auto& ram_engine = rs->registrate_resolver<test_util::ram_resolver>(res::tag::engine);
 		for (const auto& file : repo_files()) {
-			(file.tag.protocol() == "edt" ? ram_edt : ram_res).files[file.tag] = file.bytes;
+			const bool of_edt = file.tag.protocol() == "edt";
+			(of_edt ? ram_edt : ram_res).files[file.tag] = file.bytes;
+			if (!of_edt) ram_engine.files[res::tag{ res::tag::engine, file.tag.relative() }] = file.bytes;
 		}
 	}
 
