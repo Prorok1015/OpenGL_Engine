@@ -3,6 +3,9 @@
 #include "snk_common.glsl"
 #include "per_draw_lib.glsl"
 
+// The mode is TEXT_CUTOUT of the cutout's shader desc, not the engine's ALPHA_TEST: the material compiler adds that one
+// to every material with an alpha_cutoff above 0, which is the default.
+
 // The distance field of the glyph atlas: 0.5 is the outline (EPIC-68 section 4.6). Each draw of a text brings its page.
 SNK_TEX(2, 0) uniform sampler2D atlas;
 
@@ -24,7 +27,7 @@ out vec4 fragColor;
 // The UI pipeline blends ONE, ONE_MINUS_SRC_ALPHA: one premultiplied output without the weight of the 3D transparency.
 void main()
 {
-#ifdef ALPHA_TEST
+#ifdef TEXT_CUTOUT
     if (coverage() < 0.5) {
         discard;
     }
@@ -43,7 +46,7 @@ void main()
     }
 }
 
-#elif defined(ALPHA_TEST)
+#elif defined(TEXT_CUTOUT)
 
 out vec4 fragColor;
 

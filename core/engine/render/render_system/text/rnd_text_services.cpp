@@ -153,9 +153,18 @@ bool rnd::text_services::key_equal::operator()(const cache_key& a, const key_vie
 	return (*this)(view_of(a), b);
 }
 
+// A handle does not follow its file: a change asks again, and the last one that loaded draws until the new one has.
 struct rnd::text_services::text_materials
 {
-	std::array<std::optional<res::res_handle<material_desc>>, 2> by_mode;
+	struct engine_material
+	{
+		res::tag file;
+		res::res_handle<material_desc> current;
+		res::res_handle<material_desc> next;
+		bool wanted = true;
+	};
+
+	std::array<engine_material, 2> by_mode;
 };
 
 rnd::text_services::text_services(res::resource_system& resources, std::size_t cache_entries)
@@ -183,6 +192,11 @@ rnd::text_services::text_services(res::resource_system& resources, std::size_t c
 
 rnd::text_services::~text_services()
 {
+	for (const text_materials::engine_material& material : m_materials->by_mode) {
+		if (material.file.is_valid()) {
+			m_resources.unwatch(material.file, this);
+		}
+	}
 	for (const res::tag& tag : m_watched) {
 		m_resources.unwatch(tag, this);
 	}
@@ -612,13 +626,23 @@ std::size_t rnd::text_services::flush_glyph_uploads()
 std::shared_ptr<rnd::material_desc> rnd::text_services::text_material(text_render_mode mode)
 {
 	ASSERT_MSG(on_owner_thread(), "text_services::text_material: the owner thread only");
-	std::optional<res::res_handle<material_desc>>& handle = m_materials->by_mode[static_cast<std::size_t>(mode)];
-	if (!handle) {
-		const std::string_view file = mode == text_render_mode::cutout ? "materials/text_sdf_cutout.material.desc"
-			: "materials/text_sdf.material.desc";
-		handle = m_resources.require<material_desc>(m_resources.engine_file(file));
+	text_materials::engine_material& material = m_materials->by_mode[static_cast<std::size_t>(mode)];
+	if (!material.file.is_valid()) {
+		material.file = m_resources.engine_file(mode == text_render_mode::cutout ? "materials/text_sdf_cutout.material.desc"
+			: "materials/text_sdf.material.desc");
+		m_resources.watch(material.file, this, [&material](const res::tag&) { material.wanted = true; });
 	}
-	return handle->get();
+	if (material.wanted) {
+		material.wanted = false;
+		material.next = m_resources.require<material_desc>(material.file);
+	}
+	if (material.next.is_valid() && (material.next.is_ready() || material.next.has_error())) {
+		if (material.next.is_ready()) {
+			material.current = material.next;
+		}
+		material.next = {};
+	}
+	return material.current.get();
 }
 
 rnd::texture_id rnd::text_services::page_texture(std::uint32_t page) const

@@ -4,7 +4,7 @@
     "__guid" : "d502875c-2107-4b59-afb6-0d9fb861ca7d",
     "vertex" : "res://shaders/text_sdf.vert",
     "fragment" : "res://shaders/text_sdf.frag",
-    "defines" : ["ALPHA_TEST"],
+    "defines" : ["TEXT_CUTOUT"],
     "name" : "Text (SDF cutout)",
     "samplers" : [
         {

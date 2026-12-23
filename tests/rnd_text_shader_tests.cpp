@@ -1,5 +1,5 @@
 #include <boost/test/unit_test.hpp>
-#include <snk/render/text/rnd_stream_layout.h>
+#include "rnd_stream_layout.hpp"
 
 #include <boost/json.hpp>
 
@@ -23,20 +23,20 @@ BOOST_AUTO_TEST_SUITE(TextShaderTests)
 
 BOOST_AUTO_TEST_CASE(TheTextVertexShader_TakesTheStreamsVertex_TheSceneOneDoesNot)
 {
-	BOOST_TEST(!rnd::stream_layout_problem(core_res("shaders/text_sdf.vert")).has_value());
-	const std::optional<std::string> scene = rnd::stream_layout_problem(core_res("shaders/scene.vert"));
+	BOOST_TEST(!test_util::stream_layout_problem(core_res("shaders/text_sdf.vert")).has_value());
+	const std::optional<std::string> scene = test_util::stream_layout_problem(core_res("shaders/scene.vert"));
 	BOOST_REQUIRE(scene.has_value());
 	BOOST_TEST(scene->find("location 1") != std::string::npos, *scene);
 }
 
 BOOST_AUTO_TEST_CASE(StreamLayout_NamesWhatDoesNotFit)
 {
-	BOOST_TEST(!rnd::stream_layout_problem("layout(location=0) in vec3 p;").has_value());
-	BOOST_TEST(!rnd::stream_layout_problem("// layout (location = 3) in vec3 n;\nlayout (location = 0) in vec3 p;")
+	BOOST_TEST(!test_util::stream_layout_problem("layout(location=0) in vec3 p;").has_value());
+	BOOST_TEST(!test_util::stream_layout_problem("// layout (location = 3) in vec3 n;\nlayout (location = 0) in vec3 p;")
 		.has_value());
-	BOOST_TEST(rnd::stream_layout_problem("").has_value());
-	BOOST_TEST(rnd::stream_layout_problem("layout (location = 0) in vec3 p;\nlayout (location = 3) in vec3 t;").has_value());
-	BOOST_TEST(rnd::stream_layout_problem("layout (location = 0) in vec2 p;").has_value());
+	BOOST_TEST(test_util::stream_layout_problem("").has_value());
+	BOOST_TEST(test_util::stream_layout_problem("layout (location = 0) in vec3 p;\nlayout (location = 3) in vec3 t;").has_value());
+	BOOST_TEST(test_util::stream_layout_problem("layout (location = 0) in vec2 p;").has_value());
 }
 
 // A cutout is discarded by the distance field in the depth prepass too, so it declares that mode itself.
@@ -59,7 +59,7 @@ BOOST_AUTO_TEST_CASE(BothTextShaders_DeclareTheUiMode_WithOneOutputAndNoWeight)
 		BOOST_REQUIRE_EQUAL(defines.size(), 1u);
 		BOOST_TEST(defines[0].as_string() == "UI_PASS");
 	}
-	const std::string source = core_res("shaders/text_sdf.frag");
+	const std::string source = rnd::blank_comments(core_res("shaders/text_sdf.frag"));
 	const std::size_t from = source.find("#if defined(UI_PASS)");
 	const std::size_t to = source.find("#elif", from);
 	BOOST_REQUIRE(from != std::string::npos);
@@ -68,6 +68,15 @@ BOOST_AUTO_TEST_CASE(BothTextShaders_DeclareTheUiMode_WithOneOutputAndNoWeight)
 	BOOST_TEST(branch.find("out ") != std::string::npos);
 	BOOST_TEST(branch.find("out ") == branch.rfind("out "));
 	BOOST_TEST(branch.find("fragWeight") == std::string::npos);
+}
+
+// The material compiler adds ALPHA_TEST to every material with an alpha_cutoff above 0, a blend text's too: the shader
+// must not take its branch by it.
+BOOST_AUTO_TEST_CASE(TheTextShader_ReadsNoDefineOfTheMaterialCompiler)
+{
+	const std::string source = rnd::blank_comments(core_res("shaders/text_sdf.frag"));
+	BOOST_TEST(source.find("ALPHA_TEST") == std::string::npos);
+	BOOST_TEST(source.find("TEXT_CUTOUT") != std::string::npos);
 }
 
 // What the extractor draws the stream with: each engine material's shader takes the stream's vertex.
@@ -80,7 +89,7 @@ BOOST_AUTO_TEST_CASE(TheShadersOfBothTextMaterials_TakeTheStreamsVertex)
 	for (const char* material : { "materials/text_sdf.material.desc", "materials/text_sdf_cutout.material.desc" }) {
 		const boost::json::value desc = boost::json::parse(core_res(material));
 		const boost::json::value shader = boost::json::parse(core_res(file_of(desc.at("shader")).c_str()));
-		const std::optional<std::string> problem = rnd::stream_layout_problem(core_res(file_of(shader.at("vertex")).c_str()));
+		const std::optional<std::string> problem = test_util::stream_layout_problem(core_res(file_of(shader.at("vertex")).c_str()));
 		BOOST_TEST(!problem.has_value(), material << ": " << problem.value_or(""));
 	}
 }

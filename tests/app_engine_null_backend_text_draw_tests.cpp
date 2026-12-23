@@ -7,6 +7,8 @@
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_text.h>
+#include <snk/config/cfg_variables.h>
+#include <snk/render/shader/rnd_shader_config_cache.h>
 #include <snk/resource/res_system.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/render/rnd_shader_problem.h>
@@ -31,6 +33,9 @@ using test_util::pipeline_call_fixture;
 
 struct square_rasterizer : rnd::glyph_rasterizer_interface
 {
+	explicit square_rasterizer(int side = 8) : side(side) {}
+	int side;
+
 	batch_result rasterize(std::span<const std::byte>, std::uint32_t,
 		std::span<const rnd::glyph_request> requests, std::stop_token) const override
 	{
@@ -38,8 +43,8 @@ struct square_rasterizer : rnd::glyph_rasterizer_interface
 		for (const rnd::glyph_request& request : requests) {
 			rnd::glyph_raster raster;
 			raster.request = request;
-			raster.size = { 8, 8 };
-			raster.pixels.assign(64, std::uint8_t{ 255 });
+			raster.size = { side, side };
+			raster.pixels.assign(static_cast<std::size_t>(side) * side, std::uint8_t{ 255 });
 			result.rasters.push_back(std::move(raster));
 		}
 		return result;
@@ -100,6 +105,14 @@ struct text_draw_fixture
 		fx.storage.require<res::resource_system>().unregistrate_adapter(test_fonts::tfont_adapter::INFO);
 	}
 
+	void rasterize_at(int side)
+	{
+		text().set_glyph_rasterizer(std::make_shared<square_rasterizer>(side),
+			[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+				done(work(std::stop_token{}));
+			});
+	}
+
 	rnd::text_services& text() { return fx.storage.require<rnd::text_services>(); }
 
 	entt::entity spawn(std::string value, scn::text_render_mode mode = scn::text_render_mode::blend, float size = 1.f)
@@ -131,6 +144,13 @@ struct text_draw_fixture
 	res::tag font;
 };
 
+const test_util::recorded_pass& pass_named(const test_util::recorded_frame& frame, std::string_view name)
+{
+	const auto pass = std::ranges::find(frame.passes, name, &test_util::recorded_pass::name);
+	BOOST_REQUIRE(pass != frame.passes.end());
+	return *pass;
+}
+
 constexpr glm::ivec4 k_view{ 0, 0, 640, 480 };
 const res::tag k_box_geom = res::tag::make("shapes/box.geom.desc");
 constexpr std::size_t k_box_vertices = 24;
@@ -151,6 +171,33 @@ rnd::compiled_pipeline default_pipeline_with_mode(pipeline_call_fixture& fx, std
 }
 
 }
+
+// Sets fonts/text_min_px for the engines made while it lives.
+struct text_min_px_guard
+{
+	explicit text_min_px_guard(int pixels) { cfg::set_variable("fonts/text_min_px", std::to_string(pixels)); }
+	~text_min_px_guard() { cfg::set_variable("fonts/text_min_px", "8"); }
+	text_min_px_guard(const text_min_px_guard&) = delete;
+	text_min_px_guard& operator=(const text_min_px_guard&) = delete;
+};
+
+struct large_min_px_fixture : text_min_px_guard, text_draw_fixture
+{
+	large_min_px_fixture() : text_min_px_guard(10000) {}
+};
+
+BOOST_AUTO_TEST_SUITE(AppEngineNullBackendTextDrawConfig)
+
+BOOST_FIXTURE_TEST_CASE(TheSmallestSize_IsTheCfgKey, large_min_px_fixture)
+{
+	fx.add_camera(*world, 0, k_view);
+	spawn("A");
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
+	BOOST_TEST(packets[0].texts(packets[0].transparent).empty());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(AppEngineNullBackendTextDraw, text_draw_fixture)
 
@@ -196,15 +243,98 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfAWorld_DrawTheSameRanges)
 	BOOST_TEST(first[0].indices_count == second[0].indices_count);
 }
 
-BOOST_AUTO_TEST_CASE(EmptyBlankAndTooSmallTexts_AreNotDrawn)
+BOOST_AUTO_TEST_CASE(EmptyBlankAndTooSmallTexts_AreNotDrawn_AnOrdinaryOneIs)
 {
 	fx.add_camera(*world, 0, k_view);
+	spawn("A");
 	spawn("");
 	spawn("   ");
 	spawn("A", scn::text_render_mode::blend, 0.001f);
 	const auto& packets = settled();
 	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
-	BOOST_TEST(packets[0].texts(packets[0].transparent).empty());
+	BOOST_TEST(packets[0].texts(packets[0].transparent).size() == 1u);
+}
+
+// The same text is above the limit in one view and below it in a small one.
+BOOST_AUTO_TEST_CASE(TheSmallestSize_IsJudgedInEachView)
+{
+	fx.add_camera(*world, 0, k_view);
+	fx.add_camera(*world, 1, { 0, 0, 16, 16 });
+	spawn("A");
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 2u);
+	BOOST_TEST(packets[0].texts(packets[0].transparent).size() == 1u);
+	BOOST_TEST(packets[1].texts(packets[1].transparent).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AnOrthographicCamera_HasSnappedQuadsOfItsOwn)
+{
+	fx.add_camera(*world, 0, k_view);
+	auto& ortho = fx.add_camera(*world, 1, k_view);
+	ortho.projection = scn::camera_projection::ortho;
+	ortho.ortho_size = 10.f;
+	spawn("AB");
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 2u);
+	const auto seen_in_perspective = packets[0].texts(packets[0].transparent);
+	const auto snapped = packets[1].texts(packets[1].transparent);
+	BOOST_REQUIRE_EQUAL(seen_in_perspective.size(), 1u);
+	BOOST_REQUIRE_EQUAL(snapped.size(), 1u);
+	BOOST_TEST(seen_in_perspective[0].ind_begin != snapped[0].ind_begin);
+}
+
+BOOST_AUTO_TEST_CASE(ATextOnTwoAtlasPages_IsTwoDraws)
+{
+	rasterize_at(1500);	// one glyph fills a 2048 px atlas page
+	fx.add_camera(*world, 0, k_view);
+	spawn("ABAB");
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
+	const auto draws = packets[0].texts(packets[0].transparent);
+	BOOST_REQUIRE_EQUAL(draws.size(), 2u);
+	BOOST_TEST(draws[0].indices_count + draws[1].indices_count == 24u);
+}
+
+BOOST_AUTO_TEST_CASE(ACutoutText_IsInTheDepthPrepass_ABlendOneIsNot)
+{
+	fx.add_camera(*world, 0, k_view);
+	spawn("A", scn::text_render_mode::cutout);
+	spawn("AB");
+	settled();
+	const test_util::recorded_frame frame = fx.capture_frame();
+	const auto& prepass = pass_named(frame, "prepass").draws;
+	BOOST_REQUIRE_EQUAL(prepass.size(), 1u);
+	BOOST_TEST(prepass[0].index_count == 6u);
+}
+
+// The material compiler gives both materials ALPHA_TEST; the branch is told by TEXT_CUTOUT, in every mode.
+BOOST_AUTO_TEST_CASE(OnlyTheCutoutMaterial_IsBuiltWithTextCutout_InEveryMode)
+{
+	auto& render = fx.storage.require<rnd::render_system>();
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, render.get_texture_manager());
+	cache.set_pass_modes({ { "depth_only", {} }, { "ui", {} } });
+	for (const rnd::text_render_mode mode : { rnd::text_render_mode::blend, rnd::text_render_mode::cutout }) {
+		const bool cutout = mode == rnd::text_render_mode::cutout;
+		BOOST_TEST_CONTEXT((cutout ? "cutout" : "blend")) {
+			for (int i = 0; i < 4 && !text().text_material(mode); ++i) fx.capture_frame();
+			const auto desc = text().text_material(mode);
+			BOOST_REQUIRE(desc);
+			for (int i = 0; i < 4; ++i) fx.capture_frame();
+			cache.begin_frame(render.get_material_compiler());
+			const auto id = cache.acquire(desc, false, false);
+			const auto has_cutout = [&](rnd::variant_id variant) {
+				const auto& defines = variants.resolve(variant).defines;
+				return std::ranges::find(defines, "TEXT_CUTOUT") != defines.end();
+			};
+			BOOST_TEST(has_cutout(cache.get(id).base) == cutout);
+			BOOST_TEST(has_cutout(cache.get(id).opaque) == cutout);
+			const auto ui = cache.pass_mode_index("ui");
+			BOOST_REQUIRE(ui.has_value());
+			BOOST_REQUIRE(cache.pass_mode_variant(id, *ui, false).is_valid());
+			BOOST_TEST(has_cutout(cache.pass_mode_variant(id, *ui, false)) == cutout);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(ANodesTextGoesAfterItsMesh_UnderASortByHierarchy)

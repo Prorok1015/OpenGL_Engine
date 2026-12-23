@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_world.h>
 #include "../scn_text_request.h"
 #include <snk/render/rnd_frame_stream.h>
+#include <bit>
 #include <snk/render/text/rnd_text_geometry.h>
 #include <algorithm>
 #include <iterator>
@@ -169,14 +170,18 @@ namespace {
             , m_runs(frame.runs_of(world))
         {
             m_shared.resize(m_runs.size());
-            std::size_t glyphs = 0;
+            std::size_t most = 0;
             for (const rnd::text_run& run : m_runs) {
-                glyphs += run.glyph_count != 0 ? 1 : 0;
+                const std::size_t pages = page_count(run);
+                m_range_bound += pages;
+                most = std::max(most, pages);
             }
-            m_ranges.reserve(glyphs);
+            m_ranges.reserve(m_range_bound);
+            m_snapped.reserve(most);
         }
 
-        std::size_t runs() const { return m_runs.size(); }
+        // The most draws one camera gets: one for each page of each run.
+        std::size_t ranges() const { return m_range_bound; }
 
         void add(rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
             const hierarchy_places* places)
@@ -245,6 +250,16 @@ namespace {
             std::uint32_t count = 0;
         };
 
+        // Pages past the 64th count as one: the bound of a reserve.
+        std::size_t page_count(const rnd::text_run& run) const
+        {
+            std::uint64_t pages = 0;
+            for (const rnd::text_glyph& glyph : m_frame.glyphs_of(run)) {
+                pages |= std::uint64_t{ 1 } << std::min<std::uint32_t>(glyph.page, 63);
+            }
+            return static_cast<std::size_t>(std::popcount(pages));
+        }
+
         std::span<const rnd::text_page_range> ranges_of(rnd::frame_stream& stream, std::size_t index,
             const std::optional<rnd::pixel_grid>& grid)
         {
@@ -267,6 +282,7 @@ namespace {
 
         const rnd::text_frame& m_frame;
         std::span<const rnd::text_run> m_runs;
+        std::size_t m_range_bound = 0;
         std::pmr::vector<built_run> m_shared{ ds::frame_allocator() };
         std::pmr::vector<rnd::text_page_range> m_ranges{ ds::frame_allocator() };
         std::pmr::vector<rnd::text_page_range> m_snapped{ ds::frame_allocator() };
@@ -386,9 +402,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();
-            const std::size_t text_runs = texts ? texts->runs() : 0;
-            packet.opaque_draws.reserve(mesh_count + text_runs);
-            packet.transparent_draws.reserve(mesh_count + text_runs);
+            const std::size_t text_draws = texts ? texts->ranges() : 0;
+            packet.opaque_draws.reserve(mesh_count + text_draws);
+            packet.transparent_draws.reserve(mesh_count + text_draws);
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
             std::size_t skeleton_estimate = 0;
@@ -524,7 +540,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");
-                packet.per_draw.reserve(packet.per_draw.size() + text_runs);
+                packet.per_draw.reserve(packet.per_draw.size() + text_draws);
                 texts->add(packet, context, *m_text, places ? &*places : nullptr);
             }
 
