@@ -201,6 +201,7 @@ struct rnd::render_system::pipeline_parts
 			[&groups](const compiled_material& material, texture_id sampler0) { groups.bind(material, sampler0); }, stream)));
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
+		types.push_back(registry.add(make_clear_pass_type()));
 	}
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.
@@ -290,14 +291,16 @@ struct rnd::render_system::pipeline_parts
 				continue;
 			}
 			const std::string name = shader->shader_pass.value_or(std::string{});
-			if (fallbacks.contains(name) || is_declared_by_shaders(name)) {
+			// The runs of a repeated pass are one place of the file.
+			const auto earlier = pipeline.passes.begin() + static_cast<std::ptrdiff_t>(i);
+			if (fallbacks.contains(name) || is_declared_by_shaders(name)
+				|| std::ranges::find(pipeline.passes.begin(), earlier, pass.pointer, &compiled_pipeline_pass::pointer) != earlier) {
 				continue;
 			}
 			pipeline_problem& warning = out.emplace_back();
 			warning.scope = tag;
 			warning.code = std::string(k_mode_without_program_code);
-			// One compiled pass per link, in file order.
-			warning.json_pointer = std::format("/passes/{}/shader/shader_pass", i);
+			warning.json_pointer = pass.pointer + "/shader/shader_pass";
 			warning.message = std::format("the engine has no program for the mode '{}' of pass '{}': it draws only the materials whose "
 				"shader declares the mode", name, pass.name);
 		}
@@ -694,6 +697,32 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 	return problems;
 }
 
+namespace
+{
+	void append_setting_warnings(const res::tag& tag, const rnd::compiled_pipeline& pipeline, std::vector<rnd::pipeline_problem>& out)
+	{
+		for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+			if (!pass.when) continue;
+			for (std::size_t m = 0; m < pass.when->settings.size(); ++m) {
+				const rnd::pass_setting_condition_desc& condition = pass.when->settings[m];
+				const bool known = std::ranges::any_of(pipeline.settings, [&condition](const rnd::setting_condition& read) {
+					return read.key == condition.key && read.matched.has_value();
+				});
+				if (known) continue;
+				rnd::pipeline_problem warning;
+				warning.scope = tag;
+				warning.code = std::string(rnd::k_unknown_setting_code);
+				warning.json_pointer = std::format("{}/when/settings/{}/key", pass.pointer, m);
+				warning.message = std::format("there is no setting '{}': pass '{}' is off", condition.key, pass.name);
+				// The runs of a repeated pass are one place of the file.
+				if (std::ranges::find(out, warning.json_pointer, &rnd::pipeline_problem::json_pointer) == out.end()) {
+					out.push_back(std::move(warning));
+				}
+			}
+		}
+	}
+}
+
 std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 {
 	std::vector<pipeline_problem> out;
@@ -705,6 +734,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 		// With problems of its own the runtime is of an earlier version of the file, and its pointers may name other passes.
 		if (built && problems.empty()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
+			append_setting_warnings(tag, built->pipeline(), out);
 		}
 	});
 	return out;

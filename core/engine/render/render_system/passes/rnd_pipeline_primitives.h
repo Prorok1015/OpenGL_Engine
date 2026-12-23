@@ -13,7 +13,7 @@
 namespace desc { class desc_system; }
 namespace res { class resource_system; }
 
-// The engine's pass types (EPIC-85 section 4, #1620): the primitives `draw` and `fullscreen` and the code pass
+// The engine's pass types (EPIC-85 section 4, #1620): the primitives `draw`, `fullscreen` and `clear` and the code pass
 // `debug_lines`. Each reads its pass as the pipeline merged it and keeps no state of a view.
 namespace rnd
 {
@@ -36,11 +36,12 @@ namespace rnd
 
 	// `instances` holds the variants of the pipeline's modes (set_pass_modes), `bind_with_texture` serves the draws with
 	// a texture of their own, `stream` is the frame's vertex stream; they and `fallbacks` must outlive the type and its passes.
-	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
+	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, res::resource_system& resources,
 		const shader_pass_fallbacks& fallbacks, material_instance_cache& instances,
 		material_texture_binder bind_with_texture, const frame_stream_buffer& stream);
 	// Attribute 2 of the quad is the place in the inputs in texels, not a uv of 0..1 (#1688).
 	// `resources` maps an engine:// shader to res:// where the engine root is not mounted.
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_debug_lines_pass_type(desc::desc_system& descs, res::resource_system& resources);
+	std::shared_ptr<pipeline_pass_type> make_clear_pass_type();
 }

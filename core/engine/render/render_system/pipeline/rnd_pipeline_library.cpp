@@ -1,7 +1,9 @@
 #include "rnd_pipeline_library.h"
+#include "rnd_pipeline_desc_adapter.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include <algorithm>
 #include <utility>
 
 res::tag rnd::default_pipeline_of(const std::string& configured, const std::string& manifest)
@@ -30,8 +32,8 @@ rnd::pipeline_library::pipeline_library(res::resource_system& resources, desc::d
 
 rnd::pipeline_library::~pipeline_library()
 {
-	for (const auto& [tag, pipeline] : m_entries) {
-		m_resources.unwatch(tag, this);
+	for (auto& [tag, pipeline] : m_entries) {
+		unwatch(tag, pipeline);
 	}
 }
 
@@ -83,13 +85,43 @@ void rnd::pipeline_library::update()
 			++it;
 			continue;
 		}
-		m_resources.unwatch(it->first, this);
+		unwatch(it->first, it->second);
 		it = m_entries.erase(it);
 		++m_generation;
 	}
 	for (auto& [tag, pipeline] : m_entries) {
+		for (const setting_condition& condition : pipeline.settings) {
+			pipeline.pending = pipeline.pending || setting_matches(condition.key, condition.wanted) != condition.matched;
+		}
 		if (pipeline.pending) {
 			build(pipeline);
+		}
+	}
+}
+
+void rnd::pipeline_library::unwatch(const res::tag& tag, entry& pipeline)
+{
+	m_resources.unwatch(tag, this);
+	for (const res::tag& file : pipeline.overrides) {
+		m_resources.unwatch(file, &pipeline);
+	}
+}
+
+void rnd::pipeline_library::watch_overrides(entry& pipeline, const compiled_pipeline& compiled)
+{
+	for (const res::tag& file : pipeline.overrides) {
+		m_resources.unwatch(file, &pipeline);
+	}
+	pipeline.overrides.clear();
+	for (const compiled_pipeline_pass& pass : compiled.passes) {
+		if (!pass.pass.shader || !pass.pass.shader->shader_override) {
+			continue;
+		}
+		const res::tag file = resolve_pass_tag(m_resources, *pass.pass.shader->shader_override);
+		if (std::ranges::find(pipeline.overrides, file) == pipeline.overrides.end()) {
+			pipeline.overrides.push_back(file);
+			// An entry keeps its address while it is in the map.
+			m_resources.watch(file, &pipeline, [&pipeline](const res::tag&) { pipeline.pending = true; });
 		}
 	}
 }
@@ -103,6 +135,8 @@ void rnd::pipeline_library::build(entry& pipeline)
 	++m_generation;
 
 	compiled_pipeline compiled = compile_pipeline(m_resources, m_descs, pipeline.handle);
+	pipeline.settings = compiled.settings;
+	watch_overrides(pipeline, compiled);
 	pipeline.problems = compiled.problems;
 	if (pipeline.problems.empty()) {
 		if (m_prepare) {

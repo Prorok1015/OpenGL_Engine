@@ -1505,4 +1505,106 @@ BOOST_AUTO_TEST_CASE(NoDebugGeometry_RunsNoDebugPass)
 	BOOST_TEST(!draws_lines(frame));
 }
 
+namespace
+{
+	rnd::compiled_pipeline compiled_from_text(pipeline_call_fixture& fx, const res::tag& tag, std::string_view text)
+	{
+		auto& rs = fx.storage.require<res::resource_system>();
+		BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(std::string{ text })));
+		const auto handle = rs.require_sync<rnd::pipeline_desc>(tag);
+		BOOST_REQUIRE(handle.get_sync());
+		rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, fx.storage.require<desc::desc_system>(), handle);
+		BOOST_REQUIRE(pipeline.ok());
+		return pipeline;
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AClearPass_BeginsOneRenderPassThatClearsItsTargetAndDrawsNothing)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("clear");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world);
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(compiled_from_text(fx,
+		res::tag::make("pipelines/__clear__.pipeline.desc"),
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+			"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+			"targets":{"depth":{"name":"depth","load":"clear"}}}]})")).empty());
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 1u);
+	BOOST_TEST(frame.passes[0].draws.empty());
+	BOOST_TEST(frame.passes[0].ended);
+	BOOST_REQUIRE(frame.passes[0].depth.has_value());
+	BOOST_TEST((frame.passes[0].depth->load == drv::load_op::clear));
+}
+
+// The override replaces the program of every object of its pass; each material keeps its defines, and the frame's vertex
+// stream is left out, as the override reads the vertex of a scene mesh.
+BOOST_FIXTURE_TEST_CASE(AShaderOverride_DrawsItsProgramWithTheMaterialsDefines_AndSkipsTheFrameStream, stream_fixture)
+{
+	add_mesh(*world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		make_material("box", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	const auto draws_of_opaque = [](const recorded_frame& frame) {
+		const auto pass = std::ranges::find(frame.passes, "opaque_screen", &recorded_pass::name);
+		BOOST_REQUIRE(pass != frame.passes.end());
+		return pass->draws;
+	};
+	const std::vector<recorded_draw> own = draws_of_opaque(capture_frame());
+	BOOST_REQUIRE_EQUAL(own.size(), 2u);
+
+	auto& rs = storage.require<res::resource_system>();
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(rs.engine_file("pipelines/default.pipeline.desc"));
+	BOOST_REQUIRE(handle.get_sync());
+	rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle);
+	const auto opaque = std::ranges::find(pipeline.passes, "opaque_screen", &rnd::compiled_pipeline_pass::name);
+	BOOST_REQUIRE(opaque != pipeline.passes.end());
+	BOOST_REQUIRE(opaque->pass.shader.has_value());
+	opaque->pass.shader->shader_override = res::tag::make("shaders/mix_opaque_trans_scene.shader.desc");
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(stream_draws(frame, "opaque_screen").empty());
+	BOOST_TEST(stream_draws(frame, "prepass").size() == 1u);
+	const std::vector<recorded_draw> overridden = draws_of_opaque(frame);
+	BOOST_REQUIRE_EQUAL(overridden.size(), 1u);
+	BOOST_TEST(overridden[0].index_count == k_box_indices);
+	BOOST_TEST(overridden[0].pipeline.shader.fragment_title.starts_with("mix_opaque_trans_scene"));
+	const auto mesh = std::ranges::find(own, static_cast<unsigned int>(k_box_indices), &recorded_draw::index_count);
+	BOOST_REQUIRE(mesh != own.end());
+	for (const std::string& define : mesh->pipeline.shader.defines) {
+		BOOST_TEST(has_define(overridden[0].pipeline.shader, define), define);
+	}
+}
+
+// A fullscreen pass's bind group follows its own inputs, with the params' block or without, in a repeat group too.
+BOOST_AUTO_TEST_CASE(AFullscreenPassWithOneInput_DrawsUnderTheValidationDriver)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("one_input");
+	fx.add_camera(world, 0, k_vp);
+	const auto screen = [](std::string_view name, std::string_view in, std::string_view out, std::string_view params) {
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"fullscreen",
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"inputs":[{{"name":"{}"}}],"params":{},"targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, in, params, out);
+	};
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(compiled_from_text(fx,
+		res::tag::make("pipelines/__one_input__.pipeline.desc"),
+		std::format(R"({{"__type":"pipeline_desc","__version":1,
+			"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA8","size":"view"}}}},
+			"passes":[{{"__type":"pass_desc","__version":1,"name":"start","primitive":"clear",
+			"targets":{{"color":[{{"name":"ping","load":"clear"}}]}}}},{},{},
+			{{"repeat":{{"count":2,"swap":["ping","pong"]}},"passes":[{}]}}]}})",
+			screen("plain", "ping", "pong", "{}"), screen("with_params", "pong", "ping", R"({"radius":2})"),
+			screen("blur", "ping", "pong", R"({"radius":3})")))).empty());
+
+	const recorded_frame frame = fx.capture_frame();	// with no validation error
+	const std::vector<std::string> expected{ "plain", "with_params", "blur#0", "blur#1" };
+	std::vector<std::string> drawn;
+	for (const recorded_pass& pass : frame.passes) {
+		if (!pass.draws.empty()) drawn.push_back(pass.name);
+	}
+	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

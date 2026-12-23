@@ -11,6 +11,11 @@
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include "pipeline/rnd_pipeline_library.h"
+#include "rnd_frame_stream_buffer.h"
+#include <snk/config/cfg_variables.h>
+#include <snk/desc/desc_system.h>
+#include <string_view>
 
 #include <algorithm>
 #include <cstddef>
@@ -231,6 +236,32 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRende
 
 	add_bone(world);
 	check_no_allocations(fx.frames(1));
+}
+
+// The library checks the settings its pipelines were built by at every frame.
+BOOST_AUTO_TEST_CASE(AWarmUpdateOfAPipelineWithASettingsCondition_TakesNothingFromTheHeap)
+{
+	CFG_VAR_DEF_BOOL(cfg_flag, "test/allocation_pipeline_flag", true);
+	frame_allocation_fixture fx;
+	const res::tag tag{ res::tag::memory, "__gated.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth","load":"clear"}},
+		"when":{"settings":[{"key":"test/allocation_pipeline_flag","equals":true}]}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(fx.memory_files->store(tag, std::vector<std::byte>(data, data + text.size())));
+	rnd::frame_stream_buffer stream;
+	rnd::pipeline_library library(fx.storage.require<res::resource_system>(), fx.storage.require<desc::desc_system>(),
+		fx.storage.require<rnd::render_system>().pass_registry(), stream);
+	(void)library.find(tag);
+	test_util::pump(fx.tasks);
+	library.update();
+	BOOST_REQUIRE(library.find(tag));
+
+	test_util::heap_allocation_counter heap;
+	library.update();
+	heap.stop();
+	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
