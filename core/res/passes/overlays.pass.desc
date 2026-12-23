@@ -1,0 +1,14 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "composite",
+    "targets" : {
+        "color" : [
+            {
+                "name" : "view.color",
+                "load" : "load"
+            }
+        ]
+    },
+    "source" : "overlays"
+}

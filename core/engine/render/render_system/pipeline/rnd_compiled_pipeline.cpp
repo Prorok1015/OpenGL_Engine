@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -22,16 +23,39 @@
 
 namespace
 {
-	constexpr std::uint32_t k_combo_screen_view = 1u << 0;  // target_is_texture == false
-	constexpr std::uint32_t k_combo_texture_view = 1u << 1; // target_is_texture == true
-	constexpr std::uint32_t k_all_view_combos = k_combo_screen_view | k_combo_texture_view;
-
-	std::uint32_t active_view_combos(const std::optional<rnd::pass_when_desc>& when) noexcept
+	// The kinds of views a condition holds for: bit i of the result is the view whose flags are i. A kind that cannot be (an
+	// editor's camera is no view of the window: neither the main one nor one with overlays) is in none.
+	std::uint32_t view_combos(const rnd::pass_view_condition_desc& wanted)
 	{
-		if (!when || !when->view || !when->view->target_is_texture.has_value()) {
-			return k_all_view_combos;
+		constexpr std::uint32_t kinds = 1u << std::size(rnd::k_view_conditions);
+		static_assert(kinds <= 32);
+		std::uint32_t combos = 0;
+		for (std::uint32_t flags = 0; flags < kinds; ++flags) {
+			rnd::pass_view_condition_desc view;
+			bool holds = true;
+			for (std::uint32_t i = 0; i < std::size(rnd::k_view_conditions); ++i) {
+				const auto value = rnd::k_view_conditions[i].value;
+				view.*value = ((flags >> i) & 1u) != 0u;
+				holds = holds && (!(wanted.*value).has_value() || wanted.*value == view.*value);
+			}
+			const bool possible = !*view.editor_camera || (!*view.main_view && !*view.has_overlays);
+			if (holds && possible) {
+				combos |= 1u << flags;
+			}
 		}
-		return *when->view->target_is_texture ? k_combo_texture_view : k_combo_screen_view;
+		return combos;
+	}
+
+	std::uint32_t active_view_combos(const std::optional<rnd::pass_when_desc>& when)
+	{
+		return view_combos(when && when->view ? *when->view : rnd::pass_view_condition_desc{});
+	}
+
+	std::uint32_t texture_view_combos()
+	{
+		rnd::pass_view_condition_desc texture;
+		texture.target_is_texture = true;
+		return view_combos(texture);
 	}
 
 	rnd::pipeline_problem make_problem(const res::tag& scope, std::string_view code, std::string json_pointer, std::string message)
@@ -107,6 +131,11 @@ namespace
 		if (!pass.params.empty() && pass.primitive != "fullscreen") {
 			problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
 				std::format("pass '{}': only a fullscreen pass takes 'params'", name)));
+		}
+
+		if (pass.source && pass.primitive != "composite") {
+			problems.push_back(make_problem(scope, "pipeline/invalid_source", pass_ptr + "/source",
+				std::format("pass '{}': only a composite pass takes 'source'", name)));
 		}
 
 		if (pass.inputs) {
@@ -211,6 +240,11 @@ namespace
 			}
 
 			const std::uint32_t combos = active_view_combos(cpass.when);
+			if (combos == 0u) {
+				problems.push_back(make_problem(scope, "pipeline/impossible_condition", pass_ptr + "/when/view",
+					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays", name)));
+				continue;
+			}
 
 			if (prim == "fullscreen") {
 				const bool has_stages = pass.shader.has_value()
@@ -225,6 +259,11 @@ namespace
 					problems.push_back(make_problem(scope, "pipeline/missing_shader_pass", pass_ptr + "/shader/shader_pass",
 						std::format("draw pass '{}' with source 'shader_pass' must name 'shader_pass'", name)));
 				}
+			}
+
+			if (prim == "composite" && !pass.source) {
+				problems.push_back(make_problem(scope, "pipeline/missing_source", pass_ptr + "/source",
+					std::format("composite pass '{}' must name its 'source': \"overlays\"", name)));
 			}
 
 			// A target read under a view where none of its writers ran would hold another view's (or no) data.
@@ -332,7 +371,7 @@ namespace
 					problems.push_back(make_problem(scope, "pipeline/target_format", dptr,
 						"'view.color' cannot be used as a depth target"));
 				} else if (*dt.name == "view.depth") {
-					if ((combos & k_combo_texture_view) != 0u) {
+					if ((combos & texture_view_combos()) != 0u) {
 						problems.push_back(make_problem(scope, "pipeline/view_depth_on_texture", dptr,
 							std::format("pass '{}' uses 'view.depth' without 'when.view.target_is_texture: false' (a texture target has no view depth)", name)));
 					}
@@ -379,7 +418,7 @@ namespace
 
 			const bool attaches_nothing = !pass.targets
 				|| ((!pass.targets->color || pass.targets->color->empty()) && !pass.targets->depth);
-			if ((prim == "fullscreen" || prim == "draw" || prim == "clear") && attaches_nothing) {
+			if ((prim == "fullscreen" || prim == "draw" || prim == "clear" || prim == "composite") && attaches_nothing) {
 				problems.push_back(make_problem(scope, "pipeline/missing_target", pass_ptr + "/targets",
 					std::format("{} pass '{}' attaches no output targets", prim, name)));
 			}
@@ -418,6 +457,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		pass.link_name = link.name;
 		pass.pointer = std::move(pointer);
 		pass.enabled = link.enabled;
+		pass.off_in_file = !link.enabled;
 		pass.when = link.when;
 		// Without a lookup every condition holds: a load checks the pipeline with all its passes.
 		if (setting && link.when) {

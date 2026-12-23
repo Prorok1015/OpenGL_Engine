@@ -2,9 +2,15 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include "../scn_text_request.h"
+#include "scn_own_targets.h"
+#include "scn_screen_overlays.h"
+#include <snk/scene/level/scn_display_resize.h>
+#include <snk/scene/level/scn_input_displays.h>
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
+#include "scn_view_refresh.h"
 #include "scn_view_rows.h"
 #include "scn_ui_draw.h"
 #include <snk/render/rnd_engine_material.h>
@@ -44,6 +50,12 @@
 #include <snk/common/mem_allocator.h>
 
 namespace {
+    // Whether an object drawn later will have this material: one that did not load will not.
+    bool is_loading(const res::res_handle<scn::material_desc>& material)
+    {
+        return material.is_valid() && !material.is_ready() && !material.has_error();
+    }
+
     rnd::clear_mode clear_mode_of(scn::camera_clear clear)
     {
         switch (clear) {
@@ -94,13 +106,14 @@ namespace {
         return true;
     }
 
-    // A text whose font still loads waits for it.
-    void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
+    // A text whose font still loads waits for it. True when something is left out that comes later: a font, a glyph.
+    bool extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
         const auto texts = reg.view<scn::text_component>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const rnd::glyph_atlas_options& atlas = services.atlas().options();
+        bool waits = false;
         for (const entt::entity entity : texts) {
             const auto& text = texts.get<scn::text_component>(entity);
             if (text.text.empty()) {
@@ -115,8 +128,10 @@ namespace {
             request.box = placement->box;
             const auto layout = services.layout(font, request, ds::frame_allocator());
             if (layout->run.status != rnd::layout_status::ok) {
+                waits = true;
                 continue;
             }
+            waits = waits || layout->stale;
             services.request_glyphs(*layout);
             rnd::text_run run;
             run.world = placement->matrix;
@@ -127,7 +142,8 @@ namespace {
             if (text.overflow == scn::text_overflow::clip) {
                 run.clip_box = placement->box;
             }
-            run.color = text.color;
+            const scn::ui_state_look* const look = scn::ui_draw::look_of(reg, entity);
+            run.color = look && look->color ? *look->color : text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
             run.pixel_snap = text.pixel_snap;
             run.bounds = layout->run.bounds;
@@ -136,6 +152,7 @@ namespace {
             for (const rnd::glyph_quad& quad : layout->run.quads) {
                 const rnd::glyph_cell* cell = services.glyph(*layout, quad);
                 if (!cell || !cell->ready) {
+                    waits = waits || cell || services.glyph_is_coming(*layout, quad);
                     continue;
                 }
                 frame.glyphs.push_back(rnd::glyph_over_cell(quad, *cell, text.size, atlas));
@@ -147,6 +164,7 @@ namespace {
         if (run_count != 0) {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
         }
+        return waits;
     }
 
     // The place of each entity in a walk of its world's nodes, by entity index: depth first, a parent before its children,
@@ -195,12 +213,7 @@ namespace {
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
     };
 
-    struct packet_camera
-    {
-        const scn::world_context* world = nullptr;
-        entt::entity entity = entt::null;
-        int layer = 0;
-    };
+    using scn::detail::packet_camera;
 
     // The order rnd::sort_packets_by_priority gives the packets themselves: both keep the order of equal layers.
     void sort_like_packets(std::span<packet_camera> cameras)
@@ -231,6 +244,14 @@ namespace {
     // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
     using ui_material_ids = std::array<rnd::material_instance_id, 2>;
 
+    // The pictures of the other states load with the node, so the first change of its state shows no placeholder.
+    void ask_for_textures(const scn::ui_style& style, rnd::texture_manager& textures)
+    {
+        for (const auto* look : { &style.disabled, &style.pressed, &style.hovered, &style.focused }) {
+            if (*look && (*look)->texture && (*look)->texture->is_valid()) textures.use(textures.require(*(*look)->texture));
+        }
+    }
+
     // Every ui_image of the world as a transparent draw of the shared nine-slice mesh: an element of a layout over its
     // ui_rect, any other over its size where its node stands, both cut to their ui_clip_rect. Before the packet's sort.
     void add_ui_images(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, const ui_material_ids& materials,
@@ -247,15 +268,18 @@ namespace {
             const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
             if (!layers) continue;
             const glm::vec2 size = rect ? rect->max - rect->min : image.size;
-            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
+            const scn::ui_state_look* const look = scn::ui_draw::look_of(reg, entity);
+            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size, look);
             if (!own) continue;
             if (const auto* clip = rect ? reg.try_get<scn::ui_clip_rect>(entity) : nullptr;
                 clip && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) {
                 continue;
             }
             if (!cut_to_container(reg, entity, view_projection, packet.camera.viewport, *own)) continue;
-            if (image.texture.is_valid()) {
-                own->texture = textures.require(image.texture);
+            if (const auto* style = reg.try_get<scn::ui_style>(entity)) ask_for_textures(*style, textures);
+            const res::tag& texture = look && look->texture ? *look->texture : image.texture;
+            if (texture.is_valid()) {
+                own->texture = textures.require(texture);
                 // Marks a runtime image too: only a use makes one again that the budget unloaded.
                 textures.use(own->texture);
             }
@@ -422,7 +446,8 @@ namespace {
 
     // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
     // block. A text has at most one glyph per byte, and an ellipsis adds three.
-    rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts)
+    template<class IsLeftOut>
+    rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts, const IsLeftOut& is_left_out)
     {
         if (context.data.has_value<rnd::text_frame>()) {
             // Left by a frame that threw before frame_end.
@@ -433,7 +458,7 @@ namespace {
         std::size_t runs = 0;
         std::size_t glyphs = 0;
         contexts.for_each([&](scn::world_context& w) {
-            if (!w.extract()) return;
+            if (!w.extract() || is_left_out(w)) return;
             ++worlds;
             w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
                 ++runs;
@@ -464,6 +489,7 @@ scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd
     : m_contexts(contexts)
     , m_text(text)
     , m_resources(resources)
+    , m_own_targets(std::make_unique<detail::own_targets>())
 {}
 
 scn::render_data_extractor::~render_data_extractor() = default;
@@ -475,12 +501,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     ASSERT_MSG(context.materials, "frame_context material instance cache not injected (RHI R6b)");
 
     std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
-    rnd::text_frame* text_frame = nullptr;
-    if (m_text) {
-        ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
-        text_frame = &make_text_frame(context, m_contexts);
-    }
-
     static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
         "an object's material parameters are the slots of rnd::object_data");
 
@@ -501,27 +521,39 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
     std::pmr::vector<detail::shown_texture> shown_textures(ds::frame_allocator());
     if (context.textures) {
-        texture_views = detail::collect_texture_views(m_contexts, *context.textures, view_rows);
+        m_own_targets->update(m_contexts, *context.textures);
+        texture_views = detail::collect_texture_views(m_contexts, *context.textures, *m_own_targets, view_rows);
         if (!m_display_shaders) m_display_shaders = std::make_unique<detail::display_shader_problems>();
-        shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, texture_views, context.shader_reads,
+        shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, *m_own_targets, texture_views, context.shader_reads,
             *m_display_shaders, view_rows);
     }
-    // The camera of each packet, for the rows about the order of the views.
-    std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
-    if (!shown_textures.empty()) {
-        std::size_t cameras = 0;
-        m_contexts.for_each([&](scn::world_context& w) {
-            if (w.extract()) cameras += w.state().view<scn::camera_component>().size();
-        });
-        packet_cameras.reserve(cameras);
+    if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
+    m_view_refresh->begin_frame(texture_views, shown_textures, *m_own_targets, m_text ? m_text->font_changes() : 0, context);
+    // A world all of whose cameras keep their last picture.
+    const auto is_idle_world = [&](scn::world_context& w) {
+        const auto cameras = w.state().view<scn::camera_component>();
+        return !cameras.empty() && std::ranges::all_of(cameras, [&](entt::entity camera) { return m_view_refresh->is_idle(w, camera); });
+    };
+    rnd::text_frame* text_frame = nullptr;
+    if (m_text) {
+        ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
+        text_frame = &make_text_frame(context, m_contexts, is_idle_world);
     }
-
+    // The camera of each packet, in step with the packets.
+    std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
+    std::size_t cameras = 0;
     m_contexts.for_each([&](scn::world_context& w) {
-        if (!w.extract()) return;
+        if (w.extract()) cameras += w.state().view<scn::camera_component>().size();
+    });
+    packet_cameras.reserve(cameras);
+
+    const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
+        if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
+        bool text_waits = false;
         if (text_frame) {
             PROFILE_SCOPE("Extract.Text");
-            extract_world_text(reg, w.get_id(), *m_text, *text_frame);
+            text_waits = extract_world_text(reg, w.get_id(), *m_text, *text_frame);
         }
 
         const std::size_t images = reg.view<scn::ui_image>().size();
@@ -539,11 +571,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         }
 
         std::optional<hierarchy_places> places;
-        if (context.hierarchy_order && !reg.view<scn::camera_component>().empty()) {
-            PROFILE_SCOPE("Extract.Hierarchy");
-            places.emplace(reg);
-        }
-
         std::optional<world_text_draws> texts;
         if (text_frame && context.data.has_value<rnd::frame_stream>() && !text_frame->worlds.empty()
             && text_frame->worlds.back().world == w.get_id()) {
@@ -553,8 +580,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         for (auto [ent, cam] : reg.view<scn::camera_component>().each()) {
             const auto camera_viewport = rnd::effective_camera_viewport(
                 cam.m_viewport, rnd::targets_backbuffer(cam.color_targets), context.backbuffer_size);
-            if (!camera_viewport || detail::is_left_out(texture_views, w, ent)) {
+            if (!camera_viewport || detail::is_left_out(texture_views, w, ent) || m_view_refresh->is_idle(w, ent)) {
                 continue;
+            }
+            if (context.hierarchy_order && !places) {
+                PROFILE_SCOPE("Extract.Hierarchy");
+                places.emplace(reg);
             }
 
             rnd::render_packet_t packet;
@@ -571,15 +602,20 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             const glm::ivec4 vp_rect = *camera_viewport;
             packet.camera.viewport = vp_rect;
             packet.camera.projection_matrix = scn::camera_projection_matrix(reg, ent, vp_rect);
-            packet.camera.color_targets = cam.color_targets;
-            packet.camera.depth_target = cam.depth_target;
-            packet.camera.tp_accum_target = cam.tp_accum_target;
-            packet.camera.tp_reveal_target = cam.tp_reveal_target;
+            for (const res::tag& target : cam.color_targets) packet.camera.color_targets.push_back(m_own_targets->of(reg, ent, target));
+            packet.camera.depth_target = m_own_targets->of(reg, ent, cam.depth_target);
+            packet.camera.tp_accum_target = m_own_targets->of(reg, ent, cam.tp_accum_target);
+            packet.camera.tp_reveal_target = m_own_targets->of(reg, ent, cam.tp_reveal_target);
             packet.camera.render_priority = cam.layer;
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
+            packet.editor_camera = reg.all_of<scn::tool_camera>(ent);
+            packet.window_camera = reg.all_of<scn::window_camera>(ent);
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
-            if (const auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
+            auto* const view = reg.try_get<scn::camera_pipeline>(ent);
+            // Left out of this packet because it still loads: the view asks again until it is there.
+            bool waits = text_waits || (images != 0 && m_ui_images && (m_ui_images->straight.is_loading() || m_ui_images->premultiplied.is_loading()));
+            if (view) {
                 packet.camera.pipeline = view->pipeline;
                 packet.camera.cull_mask = view->cull_mask.raw();
             }
@@ -628,6 +664,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
                 const auto mlt_ptr = mat.mlt_desc.get();
                 if (!mlt_ptr) {
+                    waits = waits || is_loading(mat.mlt_desc);
                     continue;
                 }
 
@@ -695,7 +732,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     rnd::per_draw_params own;
                     own.texture = shown->texture;
                     own.uv_rect = shown->uv_rect;
-                    if (shown->target && !rnd::targets_backbuffer(cam.color_targets) && *shown->target == cam.color_targets[0]) {
+                    if (shown->target && !rnd::targets_backbuffer(cam.color_targets) && *shown->target == packet.camera.color_targets[0]) {
                         // Reading the texture that is being drawn into gives nothing defined.
                         own.texture = detail::empty_slot(*context.textures);
                         view_rows.push_back({ &w, std::format("{} shows nothing in {}: that camera draws into the same texture",
@@ -747,6 +784,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");
                 texts->add(reg, packet, context, *m_text, places ? &*places : nullptr);
+                waits = waits || m_text->materials_are_loading();
             }
 
             {
@@ -767,6 +805,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     mat.dirty = false;
                     sky_draw.variant = context.materials->get(sky_draw.material).base;
                     packet.skybox_material = std::move(sky_draw);
+                } else {
+                    waits = waits || is_loading(mat.mlt_desc);
                 }
             }
 
@@ -792,20 +832,36 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
             }
 
-            packets.push_back(std::move(packet));
-            if (!shown_textures.empty()) {
-                packet_cameras.push_back({ &w, ent, cam.layer });
+            if (view) {
+                view->redraw = waits;
             }
+            if (context.content) {
+                m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), context);
+            }
+            packets.push_back(std::move(packet));
+            packet_cameras.push_back({ &set, &w, ent, cam.layer });
         }
+    };
+    m_contexts.for_each_set([&](scn::context_set& set) {
+        set.for_each([&](scn::world_context& w) { extract_world(set, w); });
     });
 
     // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
     rnd::sort_packets_by_priority(packets);
+    sort_like_packets(packet_cameras);
+    detail::lay_screen_displays(m_contexts, context, packets, packet_cameras, shown_textures, view_rows);
     if (!shown_textures.empty()) {
-        sort_like_packets(packet_cameras);
         report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
     }
     if (context.textures) {
+        m_contexts.for_each([&](world_context& world) {
+            if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
+                for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
+            }
+            if (const auto* pointers = world.state().ctx().find<scn::display_input_problems>()) {
+                for (const std::string& row : pointers->rows) view_rows.push_back({ &world, row });
+            }
+        });
         detail::publish_view_rows(m_contexts, view_rows);
     }
 

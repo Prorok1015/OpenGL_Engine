@@ -1,5 +1,6 @@
 #include <snk/scene/scn_transform_system.h>
 #include <snk/common/common.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/ecs/ecs_event.hpp>
@@ -118,6 +119,9 @@ namespace {
         }
         if (auto* spatial = scn::spatial_world::find(registry); spatial && !moved.empty()) {
             spatial->entities_moved(registry, moved);
+        }
+        if (!moved.empty()) {
+            scn::request_redraw(registry);
         }
 
         event.clear();

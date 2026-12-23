@@ -3,11 +3,22 @@
 #include "ui_image_scene.hpp"
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_spatial.h>
+#include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
+#include <boost/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -58,6 +69,19 @@ struct transform_probe final : rnd::extractor_interface
 		for (const rnd::draw_call_t& draw : context.data.require<std::pmr::vector<rnd::render_packet_t>>().at(0).transparent_draws) {
 			seen.push_back(draw.transform);
 		}
+	}
+};
+
+// What each draw of the last frame's first packet sets for itself.
+struct look_probe final : rnd::extractor_interface
+{
+	std::vector<rnd::per_draw_params> seen;
+
+	void extract(rnd::frame_context& context) override
+	{
+		seen.clear();
+		const rnd::render_packet_t& packet = context.data.require<std::pmr::vector<rnd::render_packet_t>>().at(0);
+		for (const rnd::draw_call_t& draw : packet.transparent_draws) seen.push_back(packet.per_draw.at(draw.per_draw.index));
 	}
 };
 
@@ -225,6 +249,154 @@ BOOST_AUTO_TEST_CASE(a_mesh_is_under_the_image_of_its_node)
 	BOOST_REQUIRE_EQUAL(pass.draws.size(), 2u);
 	BOOST_TEST(pass.draws[0].index_count == 36u);
 	BOOST_TEST(pass.draws[1].index_count == k_nine_slice_indices);
+}
+
+// #1786: the look of a state is taken when the node is drawn, and nothing writes the node.
+BOOST_AUTO_TEST_CASE(a_styled_image_shows_the_look_of_its_elements_state_and_keeps_its_own_values)
+{
+	using flag = scn::ui_state_flag;
+	const glm::vec4 own{ 0.1f, 0.1f, 0.1f, 1.f };
+	const glm::vec4 hover{ 0.2f, 0.2f, 0.2f, 1.f };
+	const glm::vec4 press{ 0.3f, 0.3f, 0.3f, 1.f };
+	const glm::vec4 off{ 0.4f, 0.4f, 0.4f, 1.f };
+	const glm::vec4 focus{ 0.6f, 0.6f, 0.6f, 1.f };
+	add_ui_camera(*this, world, k_view);
+	const auto probe = std::make_shared<look_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(probe);
+	auto& reg = world.state();
+	const entt::entity button = ui.add({ 0.f, 0.f, 10.f, 10.f }, { .color = own });
+	reg.emplace<scn::ui_capture>(button);
+	// The icon in the button has the style, and another button beside it keeps to its own states.
+	const entt::entity icon = ui.add({ 0.f, 0.f, 10.f, 10.f }, { .color = own }, {}, button);
+	reg.emplace<scn::parent_component>(icon, button);
+	scn::ui_style style;
+	style.hovered = scn::ui_state_look{ .color = hover, .texture = {}, .uv_rect = glm::vec4{ 0.5f, 0.f, 0.5f, 1.f } };
+	style.pressed = scn::ui_state_look{ .color = press, .texture = {}, .uv_rect = {} };
+	style.focused = scn::ui_state_look{ .color = focus, .texture = {}, .uv_rect = {} };
+	reg.emplace<scn::ui_style>(icon, style);
+	const entt::entity beside = ui.add({ 20.f, 0.f, 30.f, 10.f }, { .color = own });
+	reg.emplace<scn::ui_capture>(beside);
+	reg.emplace<scn::ui_style>(beside, style);
+
+	const auto set = [&](std::initializer_list<flag> flags) {
+		scn::ui_state state;
+		for (const flag one : flags) state.flags |= static_cast<std::uint8_t>(one);
+		reg.emplace_or_replace<scn::ui_state>(button, state);
+	};
+	const auto check_icon = [&](const glm::vec4& color, const glm::vec4& uv_rect) {
+		capture_frame(0);
+		BOOST_REQUIRE_EQUAL(probe->seen.size(), 3u);
+		std::size_t of_icon = 0;
+		for (const rnd::per_draw_params& seen : probe->seen) of_icon += seen.tint == color && seen.uv_rect == uv_rect ? 1u : 0u;
+		BOOST_TEST(of_icon == (color == own ? 3u : 1u));
+		BOOST_TEST(static_cast<std::size_t>(std::ranges::count(probe->seen, own, &rnd::per_draw_params::tint)) == (color == own ? 3u : 2u));
+	};
+	const glm::vec4 whole{ 0.f, 0.f, 1.f, 1.f };
+	capture_frame();
+	check_icon(own, whole);
+	set({ flag::focused });
+	check_icon(focus, whole);
+	set({ flag::focused, flag::hovered });
+	check_icon(hover, { 0.5f, 0.f, 0.5f, 1.f });
+	// A look says nothing of the uv_rect: the image's own, not that of the state below.
+	set({ flag::focused, flag::hovered, flag::pressed });
+	check_icon(press, whole);
+	// Without a look for disabled the node is as it is; with one it goes over the rest.
+	reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = true; });
+	check_icon(own, whole);
+	reg.patch<scn::ui_style>(icon, [&](scn::ui_style& changed) { changed.disabled = scn::ui_state_look{ .color = off, .texture = {}, .uv_rect = {} }; });
+	check_icon(off, whole);
+	reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = false; });
+	BOOST_TEST((reg.get<scn::ui_image>(icon).color == own));
+
+	// The game changes the colour while the state holds: that is what comes back.
+	const glm::vec4 changed{ 0.9f, 0.f, 0.f, 1.f };
+	reg.patch<scn::ui_image>(icon, [&](scn::ui_image& image) { image.color = changed; });
+	check_icon(press, whole);
+	reg.remove<scn::ui_state>(button);
+	capture_frame(0);
+	BOOST_TEST(std::ranges::count(probe->seen, changed, &rnd::per_draw_params::tint) == 1);
+}
+
+// Edit shows a disabled button as the game will; what is saved is what the author wrote.
+BOOST_AUTO_TEST_CASE(the_disabled_look_shows_in_edit_and_leaves_the_level_as_written)
+{
+	auto& rs = storage.require<res::resource_system>();
+	auto& contexts = storage.require<scn::context_manager>();
+	const auto& descs = storage.require<desc::desc_system>();
+	const res::tag tag{ res::tag::memory, "ui_style/level.desc" };
+	BOOST_REQUIRE(memory_files->store(tag, to_bytes(std::string{ R"({"__type":"level_desc","__version":2,"name":"styled","worlds":[
+		{"__type":"world_desc","__version":5,"name":"menu","children":[{"__id":"00000000000000b1","name":"button","components":{
+			"takes":{"__type":"ui_capture_desc","disabled":true},"look":{"__type":"ui_image_desc","color":[0.25,0.5,0.75,1],"size":[2,1]},
+			"style":{"__type":"ui_style_desc","disabled":{"color":[0.5,0.5,0.5,1]}}}}]}]})" })));
+	BOOST_REQUIRE(contexts.load_level(tag));
+	pump(tasks);
+	contexts.level_set().set_mode(ecs::run_mode::edit);
+	auto* menu = contexts.level_set().find("menu");
+	BOOST_REQUIRE(menu);
+	auto& reg = menu->state();
+	const auto images = reg.view<scn::ui_image>();
+	BOOST_REQUIRE_EQUAL(images.size(), 1u);
+	const entt::entity button = images.front();
+	reg.emplace_or_replace<scn::world_transform>(button, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+	add_camera(*menu, 0, k_view);
+	const auto handle = rs.require_sync<scn::level_desc>(tag);
+	BOOST_REQUIRE(handle.is_ready());
+	// The worlds are resources of their own, which the level does not wait for.
+	pump(tasks);
+	BOOST_REQUIRE_EQUAL(handle.get()->get_worlds().size(), 1u);
+	for (const auto& world_of_level : handle.get()->get_worlds()) BOOST_REQUIRE(world_of_level.is_ready());
+	const auto level_text = [&] {
+		std::vector<scn::world_desc> worlds;
+		for (const auto& world_of_level : handle.get()->get_worlds()) worlds.push_back(*world_of_level.get());
+		return boost::json::serialize(scn::level_desc::build_json("styled", worlds, descs));
+	};
+	const std::string before = level_text();
+	const auto probe = std::make_shared<look_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(probe);
+
+	capture_frame();
+	const glm::vec4 off{ 0.5f, 0.5f, 0.5f, 1.f };
+	BOOST_REQUIRE_EQUAL(probe->seen.size(), 1u);
+	BOOST_TEST((probe->seen.front().tint == off));
+
+	BOOST_TEST(level_text() == before);
+	const boost::json::value as_written = boost::json::parse("[0.25,0.5,0.75,1]");
+	BOOST_TEST((boost::json::parse(before).at_pointer("/worlds/0/children/0/components/look/color") == as_written), before);
+	// What a snapshot of the world or a component copied back takes.
+	const scn::component_entry* entry = contexts.catalog().find("scn.ui_image");
+	BOOST_REQUIRE(entry && entry->saved());
+	boost::json::object written;
+	BOOST_REQUIRE(entry->write(*entry->schema, reg, button, written));
+	BOOST_TEST((written.at("color") == boost::json::value{ 0.25, 0.5, 0.75, 1.0 }), boost::json::serialize(written));
+	BOOST_TEST(!reg.all_of<scn::ui_state>(button));
+}
+
+BOOST_AUTO_TEST_CASE(the_pictures_of_every_state_load_with_the_node)
+{
+	add_ui_camera(*this, world, k_view);
+	auto& reg = world.state();
+	const res::tag over{ res::tag::memory, "ui_style/over" };
+	auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	textures.generate(over, { 2, 2 }, rnd::driver::texture_header::TYPE::RGBA8, std::vector<unsigned char>(16, 255));
+	const res::tag pressed = res::tag::make("textures/white.txm.desc");
+	const auto probe = std::make_shared<look_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(probe);
+	const entt::entity button = ui.add({ 0.f, 0.f, 10.f, 10.f }, {});
+	reg.emplace<scn::ui_capture>(button);
+	scn::ui_style style;
+	style.hovered = scn::ui_state_look{ .color = {}, .texture = over, .uv_rect = {} };
+	style.pressed = scn::ui_state_look{ .color = {}, .texture = pressed, .uv_rect = {} };
+	reg.emplace<scn::ui_style>(button, style);
+	capture_frame(4);
+	BOOST_REQUIRE_EQUAL(probe->seen.size(), 1u);
+	BOOST_TEST(!probe->seen.front().texture.is_valid());
+	BOOST_TEST(textures.is_ready(textures.id_of(pressed)));
+
+	reg.emplace<scn::ui_state>(button, scn::ui_state{ static_cast<std::uint8_t>(scn::ui_state_flag::hovered) });
+	capture_frame(0);
+	BOOST_REQUIRE_EQUAL(probe->seen.size(), 1u);
+	BOOST_CHECK(probe->seen.front().texture == textures.id_of(over));
 }
 
 BOOST_AUTO_TEST_CASE(a_changed_or_repaired_engine_material_is_taken)

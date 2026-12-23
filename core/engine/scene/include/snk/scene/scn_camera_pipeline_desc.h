@@ -33,7 +33,7 @@ namespace desc {
 	inline constexpr auto field_attrs<scn::camera_pipeline_desc> = attrs(
 		f("pipeline").filter("pipeline.desc").write_if_not_default().tooltip("A res:// pipeline desc that draws this camera; empty: the project's default"),
 		f("cull_mask").write_if_not_default().tooltip("Layers the camera draws, bit i is layer i. The sky and the lights are not cut"),
-		f("refresh").write_if_not_default().tooltip("Draw every frame or only on request. No effect yet"),
+		f("refresh").write_if_not_default().tooltip("Draw every frame, or only on request: then the camera's target texture keeps its picture. A camera of the window draws every frame"),
 		f("rect").ref("ortho_rect").tooltip("What the camera sees, in world units from its place, y down, instead of ortho_size. Only with \"projection\": \"ortho\" of the camera_desc"));
 }
 

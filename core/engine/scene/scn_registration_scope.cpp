@@ -21,6 +21,8 @@
 #include <snk/scene/scn_screen_anchor_desc.h>
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_world_display_desc.h>
+#include <snk/scene/level/scn_display_input_desc.h>
+#include <snk/scene/level/scn_display_fit_desc.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
@@ -29,6 +31,7 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/scene/ui/scn_ui_grid.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 
 scn::registration_scope::registration_scope(desc::desc_system& desc_sys, ecs_assembler& assembler)
@@ -136,6 +139,8 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<screen_anchor_desc>(screen_anchor_desc::__type, true);
 	scope.desc<camera_pipeline_desc>(camera_pipeline_desc::__type, true);
 	scope.desc<world_display_desc>(world_display_desc::__type, true);
+	scope.desc<display_input_desc>(display_input_desc::__type, true);
+	scope.desc<display_fit_desc>(display_fit_desc::__type, true);
 	scope.desc<embedded_world_desc>(embedded_world_desc::__type, true);
 	scope.desc<ui_root_desc>(ui_root_desc::__type, true);
 	scope.desc<ui_anchor_desc>(ui_anchor_desc::__type, true);
@@ -143,6 +148,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<ui_clip_desc>(ui_clip_desc::__type, true);
 	scope.desc<ui_image_desc>(ui_image_desc::__type, true);
 	scope.desc<ui_grid_desc>(ui_grid_desc::__type, true);
+	scope.desc<ui_style_desc>(ui_style_desc::__type, true);
 	scope.desc<text_desc>(text_desc::__type, true);
 	scope.desc<skybox_desc>(skybox_desc::__type, true);
 	scope.desc<mesh_node_desc>(mesh_node_desc::__type);
@@ -162,6 +168,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.schema(desc::schema_generator<timeline_marker>::make("timeline_marker", 1, desc::schema_kind::structure));
 	scope.schema(desc::schema_generator<ortho_rect>::make("ortho_rect", 1, desc::schema_kind::structure));
 	scope.schema(desc::schema_generator<display_anchors>::make("display_anchors", 1, desc::schema_kind::structure));
+	scope.schema(desc::schema_generator<ui_state_look>::make("ui_state_look", 1, desc::schema_kind::structure));
 	scope.desc<timeline_desc>(timeline_desc::__type);
 	desc_sys.mark_document(timeline_desc::__type, k_timeline_codec_fields);
 	scope.desc<timeline_player_desc>(timeline_player_desc::__type, true);
@@ -215,6 +222,8 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<camera_desc>(scope, camera_desc::__type, assemble_camera);
 	simple_spawner<camera_pipeline_desc>(scope, camera_pipeline_desc::__type, assemble_camera_pipeline);
 	simple_spawner<world_display_desc>(scope, world_display_desc::__type, assemble_world_display);
+	simple_spawner<display_input_desc>(scope, display_input_desc::__type, assemble_display_input);
+	simple_spawner<display_fit_desc>(scope, display_fit_desc::__type, assemble_display_fit);
 	simple_spawner<directional_light_desc>(scope, directional_light_desc::__type, assemble_directional_light);
 	simple_spawner<screen_anchor_desc>(scope, screen_anchor_desc::__type, assemble_screen_anchor);
 	simple_spawner<embedded_world_desc>(scope, embedded_world_desc::__type, assemble_embedded_world);
@@ -224,6 +233,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<ui_clip_desc>(scope, ui_clip_desc::__type, assemble_ui_clip);
 	simple_spawner<ui_image_desc>(scope, ui_image_desc::__type, assemble_ui_image);
 	simple_spawner<ui_grid_desc>(scope, ui_grid_desc::__type, assemble_ui_grid);
+	simple_spawner<ui_style_desc>(scope, ui_style_desc::__type, assemble_ui_style);
 	simple_spawner<text_desc>(scope, text_desc::__type, assemble_text);
 	simple_spawner<skybox_desc>(scope, skybox_desc::__type, assemble_skybox);
 	simple_spawner<mesh_node_desc>(scope, mesh_node_desc::__type, assemble_mesh_node);

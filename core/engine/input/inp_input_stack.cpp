@@ -56,9 +56,12 @@ namespace
 		return out;
 	}
 
-	bool takes_click(const inp::stack_layer_desc& layer, glm::vec2 cursor)
+	bool takes_click(const inp::stack_entry& entry, glm::vec2 cursor, std::span<const inp::world_cursor> own)
 	{
-		return layer.block_below || region_holds(layer, cursor);
+		if (entry.layer.block_below) return true;
+		const auto mine = std::ranges::find(own, std::string_view{ entry.world }, &inp::world_cursor::world);
+		if (mine == own.end()) return region_holds(entry.layer, cursor);
+		return mine->at && region_holds(entry.layer, *mine->at);
 	}
 
 	// An action a layer names, with the bindings of the map.
@@ -248,8 +251,14 @@ std::vector<const inp::stack_entry*> inp::input_stack::ordered() const
 
 const inp::stack_entry* inp::mouse_taker_entry(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor)
 {
+	return mouse_taker_entry(stack, fed, cursor, {});
+}
+
+const inp::stack_entry* inp::mouse_taker_entry(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor,
+	std::span<const world_cursor> own)
+{
 	for (const stack_entry* entry : live_layers(stack, fed)) {
-		if (takes_click(entry->layer, cursor)) return entry;
+		if (takes_click(*entry, cursor, own)) return entry;
 	}
 	return nullptr;
 }
@@ -262,6 +271,12 @@ std::optional<std::string> inp::mouse_taker(const input_stack& stack, const std:
 
 inp::stack_resolution inp::resolve(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor, bool engaged, const drag_hold& hold,
 	const action_map* actions)
+{
+	return resolve(stack, fed, cursor, engaged, hold, actions, {});
+}
+
+inp::stack_resolution inp::resolve(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor, bool engaged, const drag_hold& hold,
+	const action_map* actions, std::span<const world_cursor> own)
 {
 	stack_resolution out;
 	for (const std::string& world : fed) out.worlds[world];
@@ -309,7 +324,7 @@ inp::stack_resolution inp::resolve(const input_stack& stack, const std::vector<s
 	const stack_entry* hit = nullptr;
 	std::size_t hit_at = 0;
 	for (std::size_t i = 0; i < layers.size(); ++i) {
-		if (takes_click(layers[i]->layer, cursor)) {
+		if (takes_click(*layers[i], cursor, own)) {
 			hit = layers[i];
 			hit_at = i;
 			break;

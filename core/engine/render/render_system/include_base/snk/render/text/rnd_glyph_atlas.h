@@ -157,6 +157,8 @@ namespace rnd
 		// nullptr when the glyph has no cell; see glyph_cell::ready. The pointer is good until the next clear (until
 		// generation() changes). A zero-size glyph has a cell that lies on no page.
 		const glyph_cell* find(const glyph_key& key) const;
+		// Whether a glyph without a cell gets none until a clear.
+		bool is_refused(const glyph_key& key) const { return m_refused.contains(key); }
 		// Queues a glyph of a noted font that has no cell, is not queued or being rasterized and was not refused since
 		// the last clear. A key stays in flight until its raster is inserted, it fails or the atlas is cleared.
 		bool request(const glyph_key& key);

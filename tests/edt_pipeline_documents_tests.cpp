@@ -534,7 +534,7 @@ BOOST_AUTO_TEST_CASE(ARepeatGroup_IsLeftAsItIs_ByTheEditsOfTheLinksAroundIt)
 
 	BOOST_TEST(!links_edit::rename(links, 1, "z"));
 	BOOST_TEST(!links_edit::set_enabled(links, 1, false));
-	BOOST_TEST(!links_edit::set_target_is_texture(links, 1, true));
+	BOOST_TEST(!links_edit::set_view_flag(links, 1, "target_is_texture", true));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
 	BOOST_TEST(links_edit::unique_name(links, "c") == "c_2");
 	BOOST_TEST(links_edit::move(links, 0, 1));
@@ -552,14 +552,22 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 	BOOST_TEST(links_edit::set_enabled(links, 0, true));
 	BOOST_TEST(!links[0].as_object().contains("enabled"));
 
-	BOOST_TEST(!links_edit::target_is_texture(links[0].as_object()).has_value());
-	BOOST_TEST(links_edit::set_target_is_texture(links, 0, true));
-	BOOST_TEST((links_edit::target_is_texture(links[0].as_object()) == std::optional<bool>(true)));
-	BOOST_TEST(links_edit::set_target_is_texture(links, 0, false));
-	BOOST_TEST((links_edit::target_is_texture(links[0].as_object()) == std::optional<bool>(false)));
-	BOOST_TEST(links_edit::set_target_is_texture(links, 0, std::nullopt));
+	BOOST_TEST(!links_edit::view_flag(links[0].as_object(), "target_is_texture").has_value());
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "target_is_texture", true));
+	BOOST_TEST((links_edit::view_flag(links[0].as_object(), "target_is_texture") == std::optional<bool>(true)));
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "target_is_texture", false));
+	BOOST_TEST((links_edit::view_flag(links[0].as_object(), "target_is_texture") == std::optional<bool>(false)));
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "target_is_texture", std::nullopt));
 	BOOST_TEST(!links[0].as_object().contains("when"));
-	BOOST_TEST(!links_edit::set_target_is_texture(links, 0, std::nullopt));
+	BOOST_TEST(!links_edit::set_view_flag(links, 0, "target_is_texture", std::nullopt));
+
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "editor_camera", false));
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "has_overlays", true));
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "editor_camera", std::nullopt));
+	BOOST_TEST((links_edit::view_flag(links[0].as_object(), "has_overlays") == std::optional<bool>(true)));
+	BOOST_TEST(!links_edit::view_flag(links[0].as_object(), "editor_camera").has_value());
+	BOOST_TEST(links_edit::set_view_flag(links, 0, "has_overlays", std::nullopt));
+	BOOST_TEST(!links[0].as_object().contains("when"));
 
 	BOOST_TEST(links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));

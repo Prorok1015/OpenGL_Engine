@@ -1,16 +1,52 @@
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/resource/res_diagnostics.h>
+#include <boost/json/array.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/euler_angles.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_system.h>
+
+json::value desc::json_codec<scn::camera_viewport>::to_json(const scn::camera_viewport& viewport)
+{
+	// Null, which no key is written for: the schema keeps no default of a custom field, so write_if_not_default would write the zeros.
+	if (viewport == scn::camera_viewport{}) {
+		return json::value();
+	}
+	return json::value(json::array{ viewport.rect.x, viewport.rect.y, viewport.rect.z, viewport.rect.w });
+}
+
+bool desc::json_codec<scn::camera_viewport>::from_json(scn::camera_viewport& viewport, const json::value& in, const read_context& ctx)
+{
+	viewport = {};
+	if (in.is_null()) {
+		return true;
+	}
+	glm::ivec4 rect{ 0 };
+	bool valid = in.is_array() && in.as_array().size() == 4;
+	for (int i = 0; valid && i < 4; ++i) {
+		std::int64_t number = 0;
+		valid = json_to_int64(in.as_array()[static_cast<std::size_t>(i)], number)
+			&& number >= (i < 2 ? 0 : 1) && number <= std::numeric_limits<int>::max();
+		rect[i] = static_cast<int>(number);
+	}
+	if (!valid) {
+		constexpr const char* reason = "a viewport is [x, y, width, height] with x and y from 0 and a width and height above 0; the camera gets none";
+		egLOG_WARN("scene/camera", "'{}': {}", ctx.field_pointer, reason);
+		res::report_load_warning(res::diagnostic_kind::schema, ctx.field_pointer, reason);
+		return true;
+	}
+	viewport.rect = rect;
+	return true;
+}
 
 void scn::camera_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
 {
@@ -69,6 +105,7 @@ void scn::assemble_camera(entt::registry& reg, entt::entity e, const camera_desc
 	cam_comp.clear = desc.clear();
 	cam_comp.projection = desc.projection();
 	cam_comp.ortho_size = desc.ortho_size();
+	cam_comp.m_viewport = scn::viewport{ desc.viewport_rect() };
 	reg.emplace_or_replace<scn::camera_component>(e, std::move(cam_comp));
 	
 	if (!reg.all_of<scn::local_transform>(e))

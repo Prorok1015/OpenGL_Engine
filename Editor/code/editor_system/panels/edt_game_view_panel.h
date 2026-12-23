@@ -82,5 +82,6 @@ namespace edt
 		std::function<bool()> m_input_blocked;
 		// The viewport rect (pos, size) render_fullscreen() drew this frame, for bind_fullscreen_input().
 		std::optional<glm::vec4> m_input_rect;
+		std::optional<glm::vec4> m_image_rect;
 	};
 }

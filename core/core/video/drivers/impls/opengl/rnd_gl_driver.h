@@ -57,6 +57,7 @@ namespace rnd::driver::gl
 		// GL frees the texture at once: the driver keeps the GPU work in order, so nothing needs to be waited for.
 		virtual void destroy(texture_handle texture) override;
 		virtual void update_texture(texture_handle texture, const void* data, const texture_region& region) override;
+		virtual void generate_mipmaps(texture_handle texture) override;
 		virtual std::uint64_t native_texture_name(texture_handle texture) const override;
 		virtual texture_interface* texture_object(texture_handle texture) const override { return m_textures.find(texture); }
 		virtual const texture_header& info(texture_handle texture) const override { return m_textures.info(texture); }

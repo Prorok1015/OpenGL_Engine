@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -187,7 +188,7 @@ namespace scn
 		void destroy_context(std::string_view name);
 
 		std::size_t size() const { return m_contexts.size(); }
-		bool has(std::string_view name) const { return m_context_ids.contains(std::string{ name }); }
+		bool has(std::string_view name) const { return m_context_ids.contains(name); }
 
 		// Smallest non-negative id not currently in use. Prefer this over size() when picking an id
 		// for a new context: size() collides when ids are non-contiguous (after a destroy).
@@ -213,7 +214,7 @@ namespace scn
 		}
 
 		scn::world_context& get(std::string_view name) {
-			auto it = m_context_ids.find(std::string{ name });
+			auto it = m_context_ids.find(name);
 			ASSERT_MSG(it != m_context_ids.end(), "level doesn't contain this type of world");
 			return *m_contexts.at(it->second);
 		}
@@ -221,7 +222,7 @@ namespace scn
 		// Null when there is no such context: for callers holding a name that can outlive it (a
 		// level reload rebuilds the contexts from the desc and drops runtime-created ones).
 		scn::world_context* find(std::string_view name) const {
-			auto it = m_context_ids.find(std::string{ name });
+			auto it = m_context_ids.find(name);
 			return it == m_context_ids.end() ? nullptr : m_contexts.at(it->second).get();
 		}
 
@@ -352,7 +353,13 @@ namespace scn
 		std::vector<ecs::phase_id> m_phase_order = ecs::phase_table{}.ordered();
 		// Ordered by id, so contexts always run in id order.
 		std::map<uint32_t, std::unique_ptr<scn::world_context>> m_contexts;
-		std::unordered_map<std::string, uint32_t> m_context_ids;
+		// Looked up by a view: a warm frame builds no string for it.
+		struct name_hash
+		{
+			using is_transparent = void;
+			std::size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
+		};
+		std::unordered_map<std::string, uint32_t, name_hash, std::equal_to<>> m_context_ids;
 		// Last: the tasks may touch the contexts.
 		ds::lifetime m_tasks{ ds::lifetime_option::cancel_on_destroy };
 		// After every older field so the offsets of the inline accessors of a game module built earlier stay; a plain number, so it does not change the destruction order above.

@@ -42,6 +42,8 @@ namespace rnd
 		// (#1009): no frame goes without the mesh, and one that fails to load keeps the previous geometry.
 		rnd::driver::vertex_array_interface* require_geometry(const res::tag& geom_tag);
 		rnd::driver::vertex_array_interface* find_geometry(res::tag geom_tag);
+		// require_geometry, and a number that changes with each vertex array built for the tag; 0 while it has none.
+		std::uint64_t version_of(const res::tag& geom_tag);
 		// Once a frame, before the passes: drops the geometry not drawn for k_unused_frames_kept frames.
 		void begin_frame();
 
@@ -78,6 +80,7 @@ namespace rnd
 			// A copy, not the desc: the vertices, the bounds and the tree are not held for the check.
 			std::vector<std::uint32_t> indices;
 			std::uint64_t vertex_count = 0;
+			std::uint64_t version = 0;
 			std::unordered_map<checked_range, bool, checked_range_hash> checked;
 			bool warned = false;
 			// The frame it was last asked for (require_geometry, draw_fits): begin_frame drops it after
@@ -102,6 +105,7 @@ namespace rnd
 		// From the first require of a tag on, so a change while it first loads is not missed.
 		std::unordered_set<res::tag> watched;
 		std::uint64_t m_frame = 0;
+		std::uint64_t m_built = 0;
 		std::thread::id m_owner_thread = std::this_thread::get_id();
 	};
 }

@@ -1,10 +1,10 @@
 #include <snk/scene/level/scn_display_source.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_camera_component.hpp>
-#include <snk/render/rnd_render_packet.hpp>
 
 #include <cstddef>
 #include <format>
@@ -20,11 +20,6 @@ namespace
 
 	constexpr std::string_view k_window_camera = "its camera draws into the window, not into a texture: give the camera a color target";
 
-	bool draws_into_window(const entt::registry& reg, entt::entity camera)
-	{
-		return reg.all_of<scn::window_camera>(camera) || rnd::targets_backbuffer(reg.get<scn::camera_component>(camera).color_targets);
-	}
-
 	// A storage walks its entities backwards, so the lowest index is looked for.
 	camera_choice choose_camera(const entt::registry& reg)
 	{
@@ -34,7 +29,7 @@ namespace
 				continue;
 			}
 			++out.cameras;
-			if (draws_into_window(reg, entity)) {
+			if (scn::is_window_camera(reg, entity)) {
 				continue;
 			}
 			if (out.first_with_texture == entt::null || entt::to_entity(entity) < entt::to_entity(out.first_with_texture)) {
@@ -60,7 +55,7 @@ scn::display_source scn::find_display_source(const context_set& set, const world
 		const entt::entity named = node_index::get(reg).find(display.camera);
 		if (named == entt::null || !reg.all_of<camera_component>(named) || reg.all_of<tool_camera>(named)) {
 			out.problem = std::format("the node it names in world '{}' is no camera", out.world->get_name());
-		} else if (draws_into_window(reg, named)) {
+		} else if (is_window_camera(reg, named)) {
 			out.problem = std::string{ k_window_camera };
 		} else {
 			out.camera = named;

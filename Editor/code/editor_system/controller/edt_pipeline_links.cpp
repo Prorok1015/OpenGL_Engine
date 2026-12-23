@@ -112,21 +112,21 @@ bool edt::pipeline_links::set_enabled(json::array& links, std::size_t index, boo
 	return true;
 }
 
-bool edt::pipeline_links::set_target_is_texture(json::array& links, std::size_t index, std::optional<bool> value)
+bool edt::pipeline_links::set_view_flag(json::array& links, std::size_t index, std::string_view flag, std::optional<bool> value)
 {
 	json::object* link = link_at(links, index);
-	if (!link || target_is_texture(*link) == value) return false;
+	if (!link || view_flag(*link, flag) == value) return false;
 	if (value) {
 		json::value& when = (*link)["when"];
 		if (!when.is_object()) when = json::object{};
 		json::value& view = when.as_object()["view"];
 		if (!view.is_object()) view = json::object{};
-		view.as_object()["target_is_texture"] = *value;
+		view.as_object()[flag] = *value;
 		return true;
 	}
 	if (json::value* when = link->if_contains("when"); when && when->is_object()) {
 		if (json::value* view = when->as_object().if_contains("view"); view && view->is_object()) {
-			view->as_object().erase("target_is_texture");
+			view->as_object().erase(flag);
 			if (view->as_object().empty()) when->as_object().erase("view");
 		}
 		if (when->as_object().empty()) link->erase("when");
@@ -144,15 +144,15 @@ bool edt::pipeline_links::set_parent(json::array& links, std::size_t index, std:
 	return true;
 }
 
-std::optional<bool> edt::pipeline_links::target_is_texture(const json::object& link)
+std::optional<bool> edt::pipeline_links::view_flag(const json::object& link, std::string_view flag)
 {
 	const json::value* when = link.if_contains("when");
 	if (!when || !when->is_object()) return std::nullopt;
 	const json::value* view = when->as_object().if_contains("view");
 	if (!view || !view->is_object()) return std::nullopt;
-	const json::value* flag = view->as_object().if_contains("target_is_texture");
-	if (!flag || !flag->is_bool()) return std::nullopt;
-	return flag->as_bool();
+	const json::value* value = view->as_object().if_contains(flag);
+	if (!value || !value->is_bool()) return std::nullopt;
+	return value->as_bool();
 }
 
 bool edt::pipeline_links::enabled(const json::object& link)

@@ -26,6 +26,17 @@ namespace edt
 		return true;
 	}
 
+	// As bind_item_input, for the image of the game's view: what its set shows by screen displays takes input too (#1634).
+	inline bool bind_item_game_view(inp::input_router* router, const std::optional<inp::input_target>& target)
+	{
+		if (!router || !target || !ImGui::IsItemHovered()) return false;
+		const ImVec2 min = ImGui::GetItemRectMin();
+		const ImVec2 max = ImGui::GetItemRectMax();
+		const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
+		router->bind_game_view(*target, make_input_area({ min.x, min.y }, { max.x - min.x, max.y - min.y }, { fb_scale.x, fb_scale.y }));
+		return true;
+	}
+
 	// The image of a view, as it was when it was drawn: its rect and whether the mouse is over it.
 	struct view_item
 	{

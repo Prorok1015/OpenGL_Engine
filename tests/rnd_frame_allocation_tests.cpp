@@ -17,6 +17,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include "pipeline/rnd_pipeline_library.h"
 #include "rnd_frame_stream_buffer.h"
 #include <snk/config/cfg_variables.h>
@@ -176,6 +177,10 @@ namespace
 			reg.emplace<scn::world_transform>(panel, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
 			reg.emplace<scn::ui_image>(panel, scn::ui_image{ .texture = premultiplied ? res::tag{ res::tag::memory, "frame_allocation/card" } : res::tag{},
 				.border = glm::vec4{ 0.1f }, .uv_border = glm::vec4{ 0.25f }, .premultiplied = premultiplied });
+			// And a look of its state (#1786).
+			reg.emplace<scn::ui_capture>(panel).disabled = true;
+			reg.emplace<scn::ui_style>(panel).disabled = scn::ui_state_look{ .color = glm::vec4{ 0.5f },
+				.texture = res::tag{ res::tag::memory, "frame_allocation/card" }, .uv_rect = {} };
 			if (premultiplied) reg.emplace<scn::ui_clip_rect>(panel, scn::ui_clip_rect{ { -1.f, -1.f }, { 1.f, 0.5f } });
 		}
 		fx.add_skybox(world);
@@ -275,12 +280,12 @@ namespace
 		}
 	}
 
-	void check_no_allocations(const std::vector<counted_frame>& frames)
+	// `passes`: prepass, opaque, sky, transparent, debug lines and composition of each of the three cameras.
+	void check_no_allocations(const std::vector<counted_frame>& frames, std::size_t passes = 18u)
 	{
 		for (std::size_t i = 0; i < frames.size(); ++i) {
 			const counted_frame& frame = frames[i];
-			// Prepass, opaque, sky, transparent, debug lines and composition of each of the three cameras.
-			BOOST_TEST(frame.passes == 18u, "frame " << i << " began " << frame.passes << " passes");
+			BOOST_TEST(frame.passes == passes, "frame " << i << " began " << frame.passes << " passes");
 			BOOST_TEST(frame.lines == 3u, "frame " << i << " drew the lines of " << frame.lines << " cameras");
 			BOOST_TEST(frame.draws > frame.lines);
 			BOOST_TEST(frame.allocations == 0u, "frame " << i << " made " << frame.allocations << " heap allocations ("
@@ -316,6 +321,25 @@ BOOST_AUTO_TEST_CASE(AWarmFrame_TakesNothingFromTheHeapInRender)
 	fx.frames(k_warm_up_frames);
 
 	check_no_allocations(fx.frames(k_counted_frames));
+}
+
+BOOST_AUTO_TEST_CASE(AWarmFrameWithAScreenDisplay_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	auto& world = populate(fx);
+	auto& reg = world.state();
+	for (const int z : { 1, 0 }) {
+		scn::world_display display;
+		display.world = "main";
+		display.output = scn::display_output::screen;
+		display.z = z;
+		reg.emplace<scn::world_display>(reg.create(), std::move(display));
+	}
+	test_util::pump(fx.tasks);
+	fx.frames(k_warm_up_frames);
+
+	// The overlays over the upper camera of the window.
+	check_no_allocations(fx.frames(k_counted_frames), 19u);
 }
 
 BOOST_AUTO_TEST_CASE(AWarmFrameWithTexts_TakesNothingFromTheHeapInRender)

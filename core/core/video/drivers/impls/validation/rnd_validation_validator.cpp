@@ -72,6 +72,8 @@ const char* rnd::driver::validation::rule_name(rule r)
 	case rule::scissor_outside_pass: return "scissor_outside_pass";
 	case rule::invalid_scissor: return "invalid_scissor";
 	case rule::draw_without_scissor: return "draw_without_scissor";
+	case rule::mipmaps_inside_pass: return "mipmaps_inside_pass";
+	case rule::mipmaps_of_format: return "mipmaps_of_format";
 	}
 	return "unknown";
 }

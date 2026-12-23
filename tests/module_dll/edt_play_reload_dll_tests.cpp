@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "../test_module_env.hpp"
+#include "../test_quad_geometry.hpp"
 #include "test_dll_project.hpp"
 #include "test_game_dll_api.h"
 #include "edt_editor_camera.h"
@@ -14,6 +15,18 @@
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/editor/edt_selection_service.h>
+#include <snk/game/gs_input_routing.h>
+#include <snk/input/inp_ecs_input_manager.h>
+#include <snk/input/inp_events.hpp>
+#include <snk/input/inp_input_router.h>
+#include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/scene/level/scn_camera_marks.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_geometry_holds.h>
+#include <snk/scene/scn_spatial.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -24,6 +37,7 @@
 #include <snk/scene/scn_scene_layer.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -65,6 +79,36 @@ constexpr const char* SEGMENT = R"json({"__type":"prefab_desc","__version":5,"ch
 // A prefab with a component of the module: only the assembler of the layer loaded now can build it.
 constexpr const char* MARKED = R"json({"__type":"prefab_desc","__version":5,"children":[
 	{"__id":"00000000000000c1","name":"mark","components":{"g":{"__type":"dll_desc","value":7}}}]})json";
+
+// #1632: a HUD a game module puts on the screen: the world is an embedded one of the level, the display is in the module's prefab.
+constexpr const char* HUD_LEVEL = R"json({"__type":"level_desc","name":"lv","worlds":[
+	{"__type":"world_desc","__version":5,"name":"w0","systems":["dll::snake"],"children":[{"__id":"00000000000000e1","name":"screen",
+		"components":{"embed":{"__type":"embedded_world_desc","content":"memory://t/hud.prefab.desc","name":"hud"}}}]}]})json";
+constexpr const char* HUD_DISPLAY = R"json({"__type":"prefab_desc","__version":5,
+	"components":{"display":{"__type":"world_display_desc","world":"hud","output":"screen"}},
+	"children":[{"__id":"00000000000000b1","name":"scale"}]})json";
+
+// #1634: a menu on the screen whose clicks a system of the module hears.
+constexpr const char* CLICK_LEVEL = R"json({"__type":"level_desc","name":"lv","worlds":[
+	{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+		{"__id":"00000000000000e1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,"viewport":[0,0,640,360]}}},
+		{"__id":"00000000000000e2","name":"screen","components":{
+			"display":{"__type":"world_display_desc","world":"menu","output":"screen"},"input":{"__type":"display_input_desc"}}}]},
+	{"__type":"world_desc","__version":5,"name":"menu","systems":["scn::ui_layout","scn::ui_pointer","dll::menu_clicks"],"children":[
+		{"__id":"00000000000000f1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,
+			"color_targets":["memory://__menu_rt"],"viewport":[0,0,640,360]}}},
+		{"__id":"00000000000000f2","name":"layout","components":{"root":{"__type":"ui_root_desc","size":[640,360]}},"children":[
+			{"__id":"00000000000000f3","name":"button","components":{
+				"at":{"__type":"ui_anchor_desc","offset_max":[100,50]},"takes":{"__type":"ui_capture_desc"}}}]}]}]})json";
+
+// The same with the menu on a mesh of the level: the output of the display is "object".
+std::string monitor_level()
+{
+	std::string out = CLICK_LEVEL;
+	const std::string_view screen = R"("output":"screen")";
+	out.replace(out.find(screen), screen.size(), R"("output":"object")");
+	return out;
+}
 
 struct dll_play_fixture : test_util::module_env
 {
@@ -113,7 +157,8 @@ struct dll_play_fixture : test_util::module_env
 	// The editor's reload: the snapshot, the swap through the gate, then the frames until the restored set runs.
 	core::reload_report reload_play()
 	{
-		BOOST_REQUIRE(play.capture_for_reload().empty());
+		const std::string refusal = play.capture_for_reload();
+		BOOST_REQUIRE_MESSAGE(refusal.empty(), refusal);
 		const core::reload_report report = host.reload(std::string{ dll_game::module_name }, gate.hooks());
 		play.end_reload();
 		run_reload_polls();
@@ -298,6 +343,195 @@ BOOST_AUTO_TEST_CASE(a_snake_spawns_and_despawns_with_one_call_each_and_spawns_a
 	run_frame(); // the new build's snake runs too
 	BOOST_TEST(!world->state().valid(spawned));
 	BOOST_TEST(segments_in_play() >= dll_game::snake_length);
+}
+
+BOOST_AUTO_TEST_CASE(a_hud_of_a_module_and_its_worlds_are_made_again_by_the_build_that_comes_in)
+{
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	put("dll_segment.prefab.desc", HUD_DISPLAY);
+	put("hud.prefab.desc", MARKED);
+	open_level(HUD_LEVEL);
+	BOOST_REQUIRE(play.start());
+
+	const auto frames = [this] {
+		for (std::size_t frame = 0; frame < dll_game::snake_length + 3; ++frame) {
+			run_frame();
+			pump();
+		}
+	};
+	const auto check_hud = [this](std::size_t displays) {
+		scn::context_set* set = contexts().find_set(edt::k_play_set);
+		BOOST_REQUIRE(set);
+		scn::world_context* hud = set->find("hud");
+		BOOST_REQUIRE(hud);
+		std::vector<int> values;
+		for (auto&& [e, component] : hud->state().view<dll_game::dll_component>().each()) values.push_back(component.value);
+		BOOST_TEST(values == std::vector<int>{ 7 }, boost::test_tools::per_element());
+		scn::world_context* world = set->find("w0");
+		BOOST_REQUIRE(world);
+		BOOST_TEST(world->state().view<scn::world_display>().size() == displays);
+	};
+	frames();
+	check_hud(dll_game::snake_length);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	frames();
+	// The new build's snake knows none of the restored segments: its own three come on top of them.
+	check_hud(2 * dll_game::snake_length);
+}
+
+BOOST_AUTO_TEST_CASE(a_click_on_a_menu_reaches_the_module_and_again_after_a_reload_in_play)
+{
+	scn::init_ui_layout_system(sf);
+	scn::init_ui_pointer_system(sf);
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(CLICK_LEVEL);
+	BOOST_REQUIRE(play.start());
+
+	auto source = std::make_shared<inp::ecs_input_manager>();
+	inp::input_router router(source);
+	const auto send = [&source](auto payload) {
+		inp::input_event e;
+		e.construct_payload<decltype(payload)>(payload);
+		source->on_handle_event(nullptr, e);
+	};
+	const auto frame = [this, &router] {
+		router.clear_bindings();
+		router.bind_game_view({ std::string{ edt::k_play_set }, "w0" }, { 0, 0, 640, 360 });
+		gs::route_input(router, contexts());
+		run_frame();
+		pump();
+	};
+	const auto click = [&] {
+		send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::DOWN });
+		frame();
+		send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::UP });
+		frame();
+		frame();
+	};
+	const auto heard = [this] {
+		scn::context_set* set = contexts().find_set(edt::k_play_set);
+		scn::world_context* menu = set ? set->find("menu") : nullptr;
+		if (!menu) return -1;
+		auto view = menu->state().view<dll_game::dll_clicks>();
+		return view.size() == 1u ? view.get<dll_game::dll_clicks>(view.front()).count : -1;
+	};
+	send(core::inp::cursor_move_event{ glm::vec2{ 50.f, 25.f } });
+	for (int i = 0; i < 3; ++i) frame();
+	const int before = heard();
+	BOOST_REQUIRE(before >= 0);
+	click();
+	BOOST_TEST(heard() == before + 1);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	for (int i = 0; i < 3; ++i) frame();
+	const int after = heard();
+	BOOST_REQUIRE(after >= 0);
+	click();
+	BOOST_TEST(heard() == after + 1);
+}
+
+// #1634: the camera looks down -Z at a 2 units high view and the 1 x 1 monitor covers (230, 90) .. (410, 270).
+BOOST_AUTO_TEST_CASE(a_click_on_a_monitor_reaches_the_module)
+{
+	descs->register_desc<rnd::geometry_desc>("geometry_desc");
+	scn::init_ui_layout_system(sf);
+	scn::init_ui_pointer_system(sf);
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(monitor_level().c_str());
+	BOOST_REQUIRE(play.start());
+
+	const std::vector<float> corners{ -0.5f, -0.5f, 0.f, 0.f, 0.f, 0.5f, -0.5f, 0.f, 1.f, 0.f,
+		0.5f, 0.5f, 0.f, 1.f, 1.f, -0.5f, 0.5f, 0.f, 0.f, 1.f };
+	const auto geometry = require_loaded<rnd::geometry_desc>(put("monitor.geom.desc",
+		R"({"__type":"geometry_desc","layout":{"position":"vec3","uv":"vec2"},"indices":[0,1,2,0,2,3],"vertices":)"
+		+ test_util::bytes_json(corners) + "}"));
+	entt::entity lens = entt::null;
+	{
+		auto& room = contexts().find_set(edt::k_play_set)->find("w0")->state();
+		// Play puts the editor's camera into the active world beside the level's: the level's is the one that sees a display.
+		const auto cameras = room.view<scn::camera_component>(entt::exclude<scn::tool_camera>);
+		BOOST_REQUIRE(std::distance(cameras.begin(), cameras.end()) == 1);
+		lens = cameras.front();
+		room.get<scn::camera_component>(lens).projection = scn::camera_projection::ortho;
+		room.get<scn::camera_component>(lens).ortho_size = 2.f;
+		room.emplace_or_replace<scn::world_transform>(lens,
+			scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, 10.f }) });
+		const entt::entity shown = room.view<scn::world_display>().front();
+		room.emplace_or_replace<scn::world_transform>(shown, scn::world_transform{ glm::mat4{ 1.f } });
+		room.emplace<scn::renderable>(shown);
+		room.emplace<scn::mesh_component>(shown, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
+		room.emplace<scn::geometry_component>(shown, scn::geometry_component{ .geom_tag = geometry.get_tag() });
+	}
+
+	auto source = std::make_shared<inp::ecs_input_manager>();
+	inp::input_router router(source);
+	const auto send = [&source](auto payload) {
+		inp::input_event e;
+		e.construct_payload<decltype(payload)>(payload);
+		source->on_handle_event(nullptr, e);
+	};
+	const auto frame = [this, &router] {
+		router.clear_bindings();
+		router.bind_game_view({ std::string{ edt::k_play_set }, "w0" }, { 0, 0, 640, 360 });
+		gs::route_input(router, contexts());
+		run_frame();
+		pump();
+	};
+	const auto heard = [this] {
+		scn::world_context* menu = contexts().find_set(edt::k_play_set)->find("menu");
+		auto view = menu->state().view<dll_game::dll_clicks>();
+		return view.size() == 1u ? view.get<dll_game::dll_clicks>(view.front()).count : -1;
+	};
+	// The pixel (50, 25) of the menu's camera.
+	send(core::inp::cursor_move_event{ glm::vec2{ 244.0625f, 102.5f } });
+	for (int i = 0; i < 3; ++i) frame();
+	{
+		scn::context_set& set = *contexts().find_set(edt::k_play_set);
+		auto& room = set.find("w0")->state();
+		const entt::entity shown = room.view<scn::world_display>().front();
+		const auto* held = scn::geometry_holds::of(room).find(shown);
+		BOOST_REQUIRE_MESSAGE(held && held->is_ready(), "the monitor's geometry is not held and ready");
+		const auto line = scn::ray_from_screen(room, lens, glm::vec2{ 244.0625f, 102.5f }, glm::vec2{ 640.f, 360.f });
+		BOOST_REQUIRE(line);
+		const auto hit = scn::raycast_closest(room, *line);
+		BOOST_REQUIRE_MESSAGE(hit && hit->entity == shown, "the camera's ray under the cursor misses the monitor");
+		BOOST_REQUIRE_MESSAGE(scn::uv_at(room, *hit).has_value(), "the hit on the monitor has no uv");
+		const auto* cursor = set.find("menu")->state().ctx().find<scn::display_cursor>();
+		BOOST_REQUIRE_MESSAGE(cursor && cursor->inside, "the menu has no cursor from the monitor");
+		const glm::vec2 at = set.find("menu")->state().ctx().get<inp::input_state>().mouse_pos;
+		BOOST_REQUIRE_MESSAGE(glm::distance(at, glm::vec2{ 50.f, 25.f }) < 0.1f, std::format("the menu's cursor is at {}, {}", at.x, at.y));
+	}
+	const int before = heard();
+	BOOST_REQUIRE(before >= 0);
+	const auto check_cursor = [this](const char* when) {
+		scn::world_context* menu = contexts().find_set(edt::k_play_set)->find("menu");
+		const auto* cursor = menu->state().ctx().find<scn::display_cursor>();
+		BOOST_REQUIRE_MESSAGE(cursor && cursor->inside, std::format("the menu has no cursor after the {}", when));
+		const glm::vec2 at = menu->state().ctx().get<inp::input_state>().mouse_pos;
+		BOOST_REQUIRE_MESSAGE(glm::distance(at, glm::vec2{ 50.f, 25.f }) < 0.1f,
+			std::format("after the {} the menu's cursor is at {}, {}", when, at.x, at.y));
+	};
+	send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::DOWN });
+	frame();
+	check_cursor("press");
+	BOOST_REQUIRE_MESSAGE(contexts().find_set(edt::k_play_set)->find("menu")->state().ctx()
+		.get<inp::input_state>().mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)], "the menu did not get the button");
+	send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::UP });
+	frame();
+	check_cursor("release");
+	frame();
+	BOOST_TEST(heard() == before + 1);
+
+	play.stop();
+	descs->unregister_desc("geometry_desc");
 }
 
 // #551: a despawn asked for between two frames is carried out before Play's snapshot, not lost in it.
