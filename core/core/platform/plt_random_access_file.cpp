@@ -31,6 +31,28 @@ namespace
 	{
 		return "the file ends before the data";
 	}
+
+	void close_handle(std::intptr_t& handle) noexcept
+	{
+		if (handle == -1) {
+			return;
+		}
+#if defined(_WIN32)
+		::CloseHandle(reinterpret_cast<HANDLE>(handle));
+#else
+		::close(static_cast<int>(handle));
+#endif
+		handle = -1;
+	}
+
+	std::string last_error()
+	{
+#if defined(_WIN32)
+		return std::system_category().message(static_cast<int>(::GetLastError()));
+#else
+		return std::generic_category().message(errno);
+#endif
+	}
 }
 
 std::optional<platform::random_access_file> platform::random_access_file::open(const fs::path& path, std::string& error)
@@ -138,13 +160,83 @@ platform::random_access_file::~random_access_file()
 
 void platform::random_access_file::close() noexcept
 {
-	if (m_handle == -1) {
-		return;
-	}
+	close_handle(m_handle);
+}
+
+std::optional<platform::new_file> platform::new_file::create(const fs::path& path, std::string& error)
+{
+	error.clear();
 #if defined(_WIN32)
-	::CloseHandle(reinterpret_cast<HANDLE>(m_handle));
+	const fs::path long_path = platform::beneath::long_path_if_needed(path);
+	const HANDLE handle = ::CreateFileW(long_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+	const bool made = handle != INVALID_HANDLE_VALUE;
+	const auto kept = reinterpret_cast<std::intptr_t>(handle);
 #else
-	::close(static_cast<int>(m_handle));
+	const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+	const bool made = fd >= 0;
+	const auto kept = static_cast<std::intptr_t>(fd);
 #endif
-	m_handle = -1;
+	if (!made) {
+		error = std::format("cannot create '{}': {}", fs_paths::utf8_of(path), last_error());
+		return std::nullopt;
+	}
+	return new_file{ kept };
+}
+
+std::string platform::new_file::write_at(std::uint64_t offset, std::span<const std::byte> bytes)
+{
+	while (!bytes.empty()) {
+		const std::size_t wanted = std::min(bytes.size(), k_chunk);
+#if defined(_WIN32)
+		OVERLAPPED at{};
+		at.Offset = static_cast<DWORD>(offset & 0xFFFFFFFFu);
+		at.OffsetHigh = static_cast<DWORD>(offset >> 32);
+		DWORD written = 0;
+		if (!::WriteFile(reinterpret_cast<HANDLE>(m_handle), bytes.data(), static_cast<DWORD>(wanted), &written, &at)) {
+			return last_error();
+		}
+#else
+		const ssize_t written = ::pwrite(static_cast<int>(m_handle), bytes.data(), wanted, static_cast<off_t>(offset));
+		if (written < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return last_error();
+		}
+#endif
+		if (written == 0) {
+			return "nothing was written";
+		}
+		bytes = bytes.subspan(static_cast<std::size_t>(written));
+		offset += static_cast<std::uint64_t>(written);
+	}
+	return {};
+}
+
+std::string platform::new_file::flush()
+{
+#if defined(_WIN32)
+	const bool flushed = ::FlushFileBuffers(reinterpret_cast<HANDLE>(m_handle)) != 0;
+#else
+	const bool flushed = ::fsync(static_cast<int>(m_handle)) == 0;
+#endif
+	return flushed ? std::string{} : last_error();
+}
+
+platform::new_file::new_file(new_file&& other) noexcept : m_handle(std::exchange(other.m_handle, -1))
+{
+}
+
+platform::new_file& platform::new_file::operator=(new_file&& other) noexcept
+{
+	if (this != &other) {
+		close_handle(m_handle);
+		m_handle = std::exchange(other.m_handle, -1);
+	}
+	return *this;
+}
+
+platform::new_file::~new_file()
+{
+	close_handle(m_handle);
 }

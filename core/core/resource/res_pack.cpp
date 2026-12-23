@@ -3,9 +3,12 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
 #include <snk/resource/res_asset_walk.h>
+#include <algorithm>
 #include <array>
 #include <exception>
 #include <format>
+#include <functional>
+#include <span>
 #include <utility>
 
 namespace
@@ -68,7 +71,7 @@ res::pack_open_result res::pack_file::open(const std::filesystem::path& path, co
 	if (error = file->read_at(0, header_bytes); !error.empty()) return refused(error);
 	pack_format::header header;
 	if (error = pack_format::decode(header_bytes, header); !error.empty()) return refused(error);
-	if (header.manifest_offset < k_pack_header_size || header.manifest_offset > file->size()
+	if (header.manifest_offset < header.size || header.manifest_offset > file->size()
 		|| header.manifest_size != file->size() - header.manifest_offset) {
 		return refused("the file is cut short or damaged");
 	}
@@ -81,8 +84,8 @@ res::pack_open_result res::pack_file::open(const std::filesystem::path& path, co
 		if (cmn::sha256_hex(bytes) != header.manifest_sha256) return refused("the manifest does not match its hash");
 		pack_manifest manifest;
 		const std::string_view text{ reinterpret_cast<const char*>(bytes.data()), bytes.size() };
-		if (error = pack_format::parse_manifest_text(text, limits.entries, manifest); !error.empty()) return refused(error);
-		if (error = pack_format::check_layout(manifest, header.manifest_offset); !error.empty()) return refused(error);
+		if (error = pack_format::parse_manifest_text(text, limits, manifest); !error.empty()) return refused(error);
+		if (error = pack_format::check_layout(manifest, header.size, header.manifest_offset); !error.empty()) return refused(error);
 		return { std::shared_ptr<const pack_file>(new pack_file(path, std::move(*file), std::move(manifest))), {} };
 	} catch (const std::exception& e) {
 		return refused(e.what());
@@ -120,4 +123,25 @@ std::string res::pack_file::read(const pack_entry& entry, std::vector<std::byte>
 		return std::format("no memory for {} bytes ({})", entry.size, e.what());
 	}
 	return m_file.read_at(entry.offset, out);
+}
+
+std::string res::pack_file::verify_all() const
+{
+	constexpr std::uint64_t k_chunk = std::uint64_t{ 1 } << 20;
+	std::vector<std::byte> buffer(static_cast<std::size_t>(k_chunk));
+	for (const pack_entry& entry : m_manifest.entries) {
+		std::string error;
+		const auto hash = cmn::sha256_stream_hex([&](const std::function<void(std::span<const std::byte>)>& sink) {
+			for (std::uint64_t done = 0; done < entry.size;) {
+				const auto part = std::span{ buffer }.first(static_cast<std::size_t>(std::min(k_chunk, entry.size - done)));
+				if (error = m_file.read_at(entry.offset + done, part); !error.empty()) return false;
+				sink(part);
+				done += part.size();
+			}
+			return true;
+		});
+		if (!hash) return std::format("'{}' cannot be read: {}", entry.paths.front(), error);
+		if (*hash != entry.sha256) return std::format("the data of '{}' does not match its hash", entry.paths.front());
+	}
+	return {};
 }

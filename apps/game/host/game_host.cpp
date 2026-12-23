@@ -3,7 +3,6 @@
 #include <snk/application/application.h>
 #include <snk/application/app_module_loader.hpp>
 #include <snk/common/ds/ds_store.hpp>
-#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_module.h>
@@ -17,30 +16,10 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 namespace {
-	CFG_VAR_DEF_PATH(cfg_host_project_file, "project/file", "");
-	CFG_VAR_DEF_PATH(cfg_host_project_pack, "project/pack", "");
-
-	// The pack a packaged game lies next to: "<game>.pak" beside "<game>.exe" or "<game>". Empty when there is none.
-	std::filesystem::path pack_of_this_game()
-	{
-		const std::filesystem::path executable = platform::current_executable();
-		if (executable.empty()) {
-			return {};
-		}
-		std::filesystem::path pack = executable;
-		if (executable.extension() == ".exe") {
-			pack.replace_extension();
-		}
-		pack += res::k_pack_extension;
-		std::error_code ec;
-		return std::filesystem::exists(pack, ec) ? pack : std::filesystem::path{};
-	}
-
 	std::string join(const std::vector<std::string>& names)
 	{
 		std::string text;
@@ -88,13 +67,12 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	cfg::set_variable("scene/hot_reload", "false");
 	cfg::set_variable("app/non_interactive", "true");
 	cfg::set_variable("project/required", "true");
-	if (cfg_host_project_file->empty() && cfg_host_project_pack->empty()) {
-		if (const std::filesystem::path pack = pack_of_this_game(); !pack.empty()) {
-			cfg::set_variable("project/pack", fs_paths::utf8_of(pack));
-		}
-	}
 
 	ds::app_data_storage app_storage;
+	// core_module takes it only when no project is given.
+	if (std::filesystem::path pack = pack_beside(platform::current_executable()); !pack.empty()) {
+		app_storage.construct<res::pack_to_open>(res::pack_to_open{ std::move(pack) });
+	}
 
 	app::modules::module_loader module_loader;
 	module_loader.add_module(std::make_unique<core::core_module>());

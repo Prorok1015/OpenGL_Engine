@@ -2,6 +2,7 @@
 #include "res_pack_format.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
+#include <snk/model_codec/res_asset_id.h>
 #include <array>
 #include <format>
 #include <system_error>
@@ -12,10 +13,12 @@ namespace fs = std::filesystem;
 res::pack_writer::pack_writer(fs::path target)
 	: m_target(std::move(target)), m_staged(m_target)
 {
-	m_staged += ".new";
-	m_out.open(m_staged, std::ios::binary | std::ios::trunc);
+	m_staged += "." + to_text(generate_asset_id()) + ".new";
+	std::string error;
+	m_out = platform::new_file::create(m_staged, error);
 	if (!m_out) {
-		fail(std::format("cannot create '{}'", fs_paths::utf8_of(m_staged)));
+		m_staged.clear();
+		fail(std::move(error));
 		return;
 	}
 	// The header is known last; its place is taken now.
@@ -29,7 +32,8 @@ res::pack_writer::~pack_writer()
 
 void res::pack_writer::discard() noexcept
 {
-	if (m_out.is_open()) m_out.close();
+	if (m_staged.empty()) return;
+	m_out.reset();
 	std::error_code ec;
 	fs::remove(m_staged, ec);
 }
@@ -42,8 +46,9 @@ std::string res::pack_writer::fail(std::string why)
 
 std::string res::pack_writer::write(std::span<const std::byte> bytes)
 {
-	m_out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	if (!m_out) return fail(std::format("cannot write '{}' (is the disk full?)", fs_paths::utf8_of(m_staged)));
+	if (const std::string error = m_out->write_at(m_position, bytes); !error.empty()) {
+		return fail(std::format("cannot write '{}': {}", fs_paths::utf8_of(m_staged), error));
+	}
 	m_position += bytes.size();
 	return {};
 }
@@ -67,6 +72,7 @@ std::string res::pack_writer::add(pack_entry entry, std::span<const std::byte> b
 std::string res::pack_writer::finish(const std::string& engine, const std::string& project)
 {
 	if (!m_error.empty()) return m_error;
+	if (!m_out) return "the pack is already finished";
 	m_manifest.engine = engine;
 	m_manifest.project = project;
 	std::string error;
@@ -79,14 +85,17 @@ std::string res::pack_writer::finish(const std::string& engine, const std::strin
 	header.manifest_size = bytes.size();
 	header.manifest_sha256 = cmn::sha256_hex(bytes);
 	if (!write(bytes).empty()) return m_error;
-	m_out.seekp(0);
-	const pack_format::header_bytes head = pack_format::encode(header);
-	m_out.write(reinterpret_cast<const char*>(head.data()), static_cast<std::streamsize>(head.size()));
-	m_out.close();
-	if (!m_out) return fail(std::format("cannot write '{}' (is the disk full?)", fs_paths::utf8_of(m_staged)));
+	std::string write_error = m_out->write_at(0, pack_format::encode(header));
+	if (write_error.empty()) write_error = m_out->flush();
+	m_out.reset();
+	if (!write_error.empty()) return fail(std::format("cannot write '{}': {}", fs_paths::utf8_of(m_staged), write_error));
 
 	// The reader judges the pack before it replaces the old one: what it refuses is never put in place.
-	if (const pack_open_result opened = pack_file::open(m_staged); !opened.file) return fail(opened.error);
+	{
+		const pack_open_result opened = pack_file::open(m_staged);
+		if (!opened.file) return fail(opened.error);
+		if (std::string damage = opened.file->verify_all(); !damage.empty()) return fail(std::move(damage));
+	}
 	std::error_code ec;
 	fs::rename(m_staged, m_target, ec);
 	if (ec) {

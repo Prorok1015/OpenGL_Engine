@@ -2,16 +2,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
+#include <optional>
 #include <span>
 #include <string>
 #include <snk/common/snk_api.h>
+#include <snk/platform/plt_random_access_file.h>
 #include <snk/resource/res_pack.h>
 
 namespace res
 {
-	// Writes a pack (res_pack.h) next to its target and moves it into place only when it is complete and opens, so a failed
-	// cook leaves the pack that was there. The same entries in the same order give the same bytes: neither a time nor a path
+	// Writes a pack (res_pack.h) under a name of its own next to its target and moves it into place only when it is on the
+	// disk, opens and every entry matches its hash, so a failed cook leaves the pack that was there. The same entries in the same order give the same bytes: neither a time nor a path
 	// of this machine goes in.
 	class SNK_API pack_writer
 	{
@@ -37,7 +38,7 @@ namespace res
 
 		std::filesystem::path m_target;
 		std::filesystem::path m_staged;
-		std::ofstream m_out;
+		std::optional<platform::new_file> m_out;
 		std::uint64_t m_position = 0;
 		pack_manifest m_manifest;
 		std::string m_error;
