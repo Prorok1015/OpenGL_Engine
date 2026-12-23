@@ -66,6 +66,8 @@ namespace rnd
 		std::uint32_t line = 0;
 		// Of the glyph's line, from the box's top edge: one value for every glyph of a line.
 		float baseline = 0.0f;
+		// The pen on the baseline with the shaper's offset: what a rasterizer's bitmap offset counts from.
+		glm::vec2 origin{ 0.0f };
 	};
 
 	enum class layout_status : std::uint8_t

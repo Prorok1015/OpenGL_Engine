@@ -20,6 +20,8 @@ namespace rnd
 		std::uint32_t page = 0;
 		std::uint32_t line = 0;
 		float baseline = 0.0f;
+		// The letter's left edge, inside the quad by the field around it: what snaps to a pixel.
+		float ink_left = 0.0f;
 	};
 
 	enum class text_render_mode : std::uint8_t
