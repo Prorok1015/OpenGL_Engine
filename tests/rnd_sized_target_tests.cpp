@@ -152,7 +152,8 @@ BOOST_AUTO_TEST_CASE(TheMipsOfATarget_AreBuiltOnceAFrame_AfterItsLastView)
 	BOOST_TEST(textures.info(atlas).data.mip_levels == 10u);
 	BOOST_TEST(views_of(frame) == 3u);
 	BOOST_REQUIRE_EQUAL(frame.mipmaps.size(), 1u);
-	BOOST_CHECK(frame.mipmaps[0].texture == textures.binding(atlas).handle);
+	// The recorder is under the validating driver, which has handles of its own.
+	BOOST_CHECK(frame.mipmaps[0].texture == validating_driver()->inner_handle(textures.binding(atlas).handle));
 	std::vector<std::size_t> views;
 	for (std::size_t i = 0; i < frame.passes.size(); ++i) {
 		if (frame.passes[i].name == "prepass") views.push_back(i);
