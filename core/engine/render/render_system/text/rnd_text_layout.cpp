@@ -651,7 +651,7 @@ namespace
 					const glm::vec2 corner{ left + glyph.x + glyph.offset.x + box.bearing.x,
 						baseline - (box.bearing.y + glyph.offset.y) };
 					result.quads.push_back(rnd::glyph_quad{ glyph.font_index, glyph.glyph_index, corner * size,
-						box.extent * size, glyph.source, static_cast<std::uint32_t>(index) });
+						box.extent * size, glyph.source, static_cast<std::uint32_t>(index), baseline * size });
 				}
 			}
 			result.bounds = glm::vec2{ widest, content_height } * size;
