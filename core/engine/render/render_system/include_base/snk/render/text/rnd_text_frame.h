@@ -98,14 +98,14 @@ namespace rnd
 			return std::span<const text_glyph>(glyphs).subspan(run.first_glyph, run.glyph_count);
 		}
 
-		std::pmr::vector<text_world> worlds;
-		std::pmr::vector<text_run> runs;
 		// Null for a text without any.
 		const text_effects* effects_of(const text_run& run) const
 		{
 			return run.effects == text_run::no_effects ? nullptr : &effects[run.effects];
 		}
 
+		std::pmr::vector<text_world> worlds;
+		std::pmr::vector<text_run> runs;
 		std::pmr::vector<text_glyph> glyphs;
 		// Already cut to what can be drawn (drawable_effects).
 		std::pmr::vector<text_effects> effects;
