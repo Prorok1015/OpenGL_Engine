@@ -1,4 +1,5 @@
 #include <snk/scene/scn_ecs_assembler.h>
+#include "scn_ui_rects.h"
 #include <entt/entt.hpp>
 #include <snk/resource/res_system.h>
 #include <snk/desc/desc_json_ops.h>
@@ -92,6 +93,7 @@ namespace scn {
 
 	void ecs_assembler::trigger_hot_reload_for_component(entt::registry& reg, const res::res_handle<desc::desc_base>& changed_desc) const
 	{
+		std::vector<entt::entity> rebuilt;
 		auto view = reg.view<scn::component_tracker>();
 		for (auto entity : view) {
 			auto& tracker = view.get<scn::component_tracker>(entity);
@@ -107,8 +109,10 @@ namespace scn {
 						comp_name,
 						true
 					);
+					rebuilt.push_back(entity);
 				}
 			}
 		}
+		detail::refill_ui_items(reg, rebuilt);
 	}
 }
