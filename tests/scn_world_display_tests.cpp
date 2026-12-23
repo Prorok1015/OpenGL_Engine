@@ -1,6 +1,8 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "edt_camera_redirect.h"
+#include "heap_allocation_counter.hpp"
+#include "scn_own_targets.h"
 #include "edt_game_view_logic.h"
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -264,23 +266,216 @@ BOOST_AUTO_TEST_CASE(AMonitorOfAPrefab_ShowsTheCameraOfItsEmbeddedWorld)
 	capture_frame(8);
 	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
 	const rnd::texture_id shown = packet_of(0).per_draw[0].texture;
-	BOOST_CHECK(shown == textures().id_of(res::tag(res::tag::memory, "__monitor_rt")));
+	BOOST_CHECK(shown == textures().id_of(res::tag(res::tag::memory, "__world/0/__monitor_rt")));
 	BOOST_CHECK(textures().is_ready(shown));
+	// The component keeps what the file says.
+	BOOST_CHECK(!textures().is_ready(textures().id_of(res::tag(res::tag::memory, "__monitor_rt"))));
 	BOOST_TEST(rows_of_all_worlds().empty());
 }
 
-// The camera's target is a tag in the prefab, so both instances draw into one texture (#1785).
-BOOST_AUTO_TEST_CASE(TwoInstancesOfAMonitorPrefab_ShareOneTargetAndAreReported)
+// The camera's target is a tag in the prefab; each embedded world has a texture of its own for it (#1785).
+BOOST_AUTO_TEST_CASE(TwoInstancesOfAMonitorPrefab_ShowThePicturesOfTheirWorlds)
 {
 	const res::tag monitor = store_monitor_prefab();
 	load_level(file_room(file_instance("00000000000000b1", "one", monitor) + "," + file_instance("00000000000000b2", "two", monitor)));
 
+	const recorded_frame frame = capture_frame(8);
+	const auto& shown = packet_of(0).per_draw;
+	BOOST_REQUIRE_EQUAL(shown.size(), 2u);
+	BOOST_CHECK(shown[0].texture != shown[1].texture);
+	for (const rnd::per_draw_params& own : shown) BOOST_CHECK(textures().is_ready(own.texture));
+	BOOST_TEST(passes_named(frame, "prepass").size() == 3u);
+	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AnInstanceThatGoes_TakesItsTextureWithIt_AndItsNumberIsUsedAgain)
+{
+	const res::tag monitor = store_monitor_prefab();
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor)));
 	capture_frame(8);
-	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 2u);
-	BOOST_CHECK(packet_of(0).per_draw[0].texture == packet_of(0).per_draw[1].texture);
-	const std::vector<std::string> found = rows_of_all_worlds();
-	BOOST_REQUIRE_EQUAL(found.size(), 1u);
-	BOOST_TEST(found[0].find("overlap") != std::string::npos);
+	auto& reg = world_of("room").state();
+	const entt::entity node = reg.view<scn::world_display>().front();
+	const scn::embedded_world embedded = reg.get<scn::embedded_world>(node);
+	const auto own = [&](int number) {
+		const rnd::texture_id id = textures().id_of(res::tag(res::tag::memory, std::format("__world/{}/__monitor_rt", number)));
+		return std::pair{ id.is_valid(), textures().is_ready(id) };
+	};
+	BOOST_TEST(own(0).second);
+
+	for (int round = 0; round < 5; ++round) {
+		reg.remove<scn::embedded_world>(node);
+		capture_frame();
+		BOOST_TEST(!own(0).second);
+		BOOST_TEST(!own(1).second);
+		reg.emplace<scn::embedded_world>(node, embedded);
+		capture_frame(8);
+		BOOST_TEST((own(0).second != own(1).second));
+	}
+	// Never more numbers than worlds that met in one frame.
+	BOOST_TEST(!own(2).first);
+	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AnEmbeddedWorldInsideAnEmbeddedWorld_HasATargetOfItsOwn)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag inner = store_monitor_prefab();
+	const res::tag outer = res::tag::make("levels/outer.prefab.desc");
+	BOOST_REQUIRE(resources.store(outer, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{},{}]}})",
+		file_camera(4, "memory://__monitor_rt", "[0,0,256,256]"), file_instance("00000000000000b1", "inside", inner)))));
+	load_level(file_room(file_monitor("00000000000000a2", std::format(
+		R"("embed":{{"__type":"embedded_world_desc","content":"{}",)"
+		R"("systems":["scn::depth_system","scn::transform_system","scn::update_camera_matrix_system"]}},"display":{{"__type":"world_display_desc"}})", outer.view()))));
+
+	capture_frame(12);
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
+	BOOST_REQUIRE_EQUAL(packet_of(4).per_draw.size(), 1u);
+	BOOST_CHECK(textures().is_ready(packet_of(0).per_draw[0].texture));
+	BOOST_CHECK(textures().is_ready(packet_of(4).per_draw[0].texture));
+	BOOST_CHECK(packet_of(0).per_draw[0].texture != packet_of(4).per_draw[0].texture);
+	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheTargetsOfAWarmFrame_TakeNothingFromTheHeap)
+{
+	const res::tag monitor = store_monitor_prefab();
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor) + "," + file_instance("00000000000000b2", "two", monitor)));
+	capture_frame(8);
+	auto& contexts = storage.require<scn::context_manager>();
+	scn::detail::own_targets targets;
+	targets.update(contexts, textures());
+
+	heap_allocation_counter heap;
+	targets.update(contexts, textures());
+	heap.stop();
+	BOOST_TEST(heap.count() == 0u);
+}
+
+// Hidden is not gone: the picture stays.
+BOOST_AUTO_TEST_CASE(AnEmbeddedWorldThatIsNotDrawn_KeepsItsTexture)
+{
+	load_level(file_room(file_instance("00000000000000b1", "one", store_monitor_prefab())));
+	capture_frame(8);
+	const rnd::texture_id shown = packet_of(0).per_draw[0].texture;
+	const auto held = textures().generation_of(shown);
+	scn::world_context* inner = nullptr;
+	storage.require<scn::context_manager>().for_each([&](scn::world_context& world) {
+		if (world.get_name() != "room") inner = &world;
+	});
+	BOOST_REQUIRE(inner);
+	inner->set_extract(false);
+	capture_frame();
+	BOOST_CHECK(textures().is_ready(shown));
+	inner->set_extract(true);
+	capture_frame();
+	BOOST_CHECK(packet_of(0).per_draw[0].texture == shown);
+	BOOST_TEST(textures().generation_of(shown) == held);
+}
+
+// One tag inside one world is one picture; another target of the world's camera is let go.
+BOOST_AUTO_TEST_CASE(CamerasOfOneEmbeddedWorld_ShareItsTexture_AndTheHostsTargetStays)
+{
+	load_level(file_room(file_instance("00000000000000b1", "one", store_monitor_prefab())));
+	capture_frame(8);
+	scn::world_context* inner = nullptr;
+	storage.require<scn::context_manager>().for_each([&](scn::world_context& world) {
+		if (world.get_name() != "room") inner = &world;
+	});
+	BOOST_REQUIRE(inner);
+	const res::tag in_file(res::tag::memory, "__monitor_rt");
+	const res::tag own(res::tag::memory, "__world/0/__monitor_rt");
+	add_camera(*inner, 6, k_view, in_file, scn::camera_clear::depth);
+	// As the editor gives them.
+	const res::tag scene_view(res::tag::memory, "__tool_rt");
+	add_camera(*inner, 7, k_view, scene_view);
+	mark<scn::tool_camera>(*inner, 7);
+	const res::tag game_view(res::tag::memory, "__game_rt");
+	add_camera(*inner, 8, k_view, game_view);
+	mark<scn::window_camera>(*inner, 8);
+
+	const recorded_frame frame = capture_frame();
+	const auto drawn_into = [&](const res::tag& target) {
+		return std::ranges::count_if(passes_named(frame, "opaque_texture"), [&](const recorded_pass* pass) {
+			return !pass->colors.empty() && pass->colors[0].target == target;
+		});
+	};
+	BOOST_TEST(drawn_into(own) == 2);
+	BOOST_TEST(drawn_into(scene_view) == 1);
+	BOOST_TEST(drawn_into(game_view) == 1);
+
+	auto& reg = inner->state();
+	for (auto [entity, camera] : reg.view<scn::camera_component>().each()) {
+		if (camera.layer == 5 || camera.layer == 6) camera.color_targets[0] = res::tag(res::tag::memory, "__other_rt");
+	}
+	capture_frame();
+	BOOST_CHECK(!textures().is_ready(textures().id_of(own)));
+	BOOST_CHECK(textures().is_ready(textures().id_of(res::tag(res::tag::memory, "__world/0/__other_rt"))));
+}
+
+// The atlas of an author is one texture for all.
+BOOST_AUTO_TEST_CASE(EmbeddedWorldsWithADescribedTarget_DrawIntoOneAtlas)
+{
+	auto& resources = storage.require<res::resource_system>();
+	std::string nodes;
+	for (const int half : { 0, 1 }) {
+		const res::tag content = res::tag::make(std::format("levels/half{}.prefab.desc", half));
+		BOOST_REQUIRE(resources.store(content, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
+			file_camera(5 + half, "res://targets/screens.desc", half == 0 ? "[0,0,256,256]" : "[256,0,256,256]")))));
+		nodes += std::format("{}{}", half == 0 ? "" : ",", file_monitor(half == 0 ? "00000000000000a1" : "00000000000000a2", std::format(
+			R"("embed":{{"__type":"embedded_world_desc","content":"{}"}},"display":{{"__type":"world_display_desc"}})", content.view())));
+	}
+	load_level(file_room(nodes));
+	capture_frame(8);
+	const auto& shown = packet_of(0).per_draw;
+	BOOST_REQUIRE_EQUAL(shown.size(), 2u);
+	BOOST_CHECK(shown[0].texture == textures().id_of(k_atlas));
+	BOOST_CHECK(shown[1].texture == shown[0].texture);
+	BOOST_CHECK((shown[0].uv_rect != shown[1].uv_rect));
+	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+// The names of own_targets are the engine's: a file that has one reaches no other world's texture.
+BOOST_AUTO_TEST_CASE(AFileThatNamesAnOwnTarget_GetsNoTextureOfAnotherWorld)
+{
+	const res::tag taken(res::tag::memory, "__world/0/__monitor_rt");
+	const res::tag monitor = store_monitor_prefab();
+	const res::tag content = res::tag::make("levels/thief.prefab.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(content, to_bytes(std::format(
+		R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})", file_camera(6, taken.view(), "[0,0,256,256]")))));
+	load_level(file_world("declared", file_camera(7, taken.view(), "[0,0,256,256]")) + ","
+		+ file_room(file_instance("00000000000000b1", "one", monitor) + "," + file_monitor("00000000000000a2", std::format(
+			R"("embed":{{"__type":"embedded_world_desc","content":"{}"}},"display":{{"__type":"world_display_desc"}})", content.view()))));
+
+	const recorded_frame frame = capture_frame(8);
+	BOOST_TEST(std::ranges::count_if(passes_named(frame, "opaque_texture"), [&](const recorded_pass* pass) {
+		return !pass->colors.empty() && pass->colors[0].target == taken;
+	}) <= 1);
+	const auto& shown = packet_of(0).per_draw;
+	BOOST_REQUIRE_EQUAL(shown.size(), 2u);
+	BOOST_CHECK(shown[0].texture != shown[1].texture);
+	expect_row(world_of("declared"), "a name the engine gives");
+	BOOST_TEST(rows_of_all_worlds().size() == 1u);
+}
+
+// A set of its own (Play beside the level) has its own worlds, so its own textures.
+BOOST_AUTO_TEST_CASE(TheSameLevelInTwoSets_DrawsIntoItsOwnTextures)
+{
+	const res::tag monitor = store_monitor_prefab();
+	const res::tag content = res::tag::make("levels/screen.prefab.desc");
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor)));
+	auto& contexts = storage.require<scn::context_manager>();
+	contexts.create_set("play");
+	auto& other = contexts.create_context("play", "room", scn::context_kind::runtime);
+	scn::embedded_world embedded;
+	embedded.content = content;
+	other.state().emplace<scn::embedded_world>(other.state().create(), embedded);
+
+	const recorded_frame frame = capture_frame(8);
+	std::vector<res::tag> targets;
+	for (const recorded_pass* pass : passes_named(frame, "opaque_texture")) targets.push_back(pass->colors.at(0).target);
+	BOOST_REQUIRE_EQUAL(targets.size(), 2u);
+	BOOST_CHECK(targets[0] != targets[1]);
+	BOOST_TEST(rows_of_all_worlds().empty());
 }
 
 // The editor's views size only the cameras they redirected into their own targets.
