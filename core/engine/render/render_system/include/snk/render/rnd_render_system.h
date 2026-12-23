@@ -90,6 +90,16 @@ namespace rnd
 		// Whether `pipeline` is one a view asked for: its problems are among pipeline_problems().
 		SNK_API bool draws_pipeline(const res::tag& pipeline) const;
 
+		// The views that draw `file` draw `copy` instead, the editor's unsaved edit (#1628): the last build of the copy that
+		// worked, and the file while there is none. The project's pipeline and a camera's are matched by the file they name,
+		// however they spell it. A second call for a file replaces its copy. Main thread.
+		SNK_API void set_live_pipeline(const res::tag& file, const res::tag& copy);
+		SNK_API void clear_live_pipeline(const res::tag& file);
+		// Whether the copy of `file` has a change that is not built yet.
+		SNK_API bool live_pipeline_building(const res::tag& file) const;
+		// What the last build of the copy of `file` says, under `file`; empty without a copy or while no view draws it.
+		SNK_API std::vector<pipeline_problem> live_pipeline_problems(const res::tag& file) const;
+
 		SNK_API rnd::driver::driver_interface* get_driver() const;
 
 		SNK_API void set_skinning_manager(rnd::skinning_manager* sm);

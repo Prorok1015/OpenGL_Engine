@@ -5,6 +5,7 @@
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_check.h"
 #include "edt_pipeline_links.h"
+#include "edt_pipeline_live.h"
 #include "edt_pipeline_window_panel.h"
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_schema.h>
@@ -564,6 +565,28 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, ""));
+}
+
+// #1628: the copy a view draws is what Save would write, unsaved edits included, and no asset of its own.
+BOOST_AUTO_TEST_CASE(TheLiveCopy_HoldsTheUnsavedEdit_WithoutTheFilesId)
+{
+	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
+	const res::tag tag = put("main.pipeline.desc", R"({"__type":"pipeline_desc","__version":1,"__guid":"6c3f1d2e-9a4b-4c7d-8e1f-2a3b4c5d6e7f",
+		"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"first","__parent":"res://depth.pass.desc"}]})");
+	edt::data_document document(services, layout());
+	const edt::open_result opened = document.open(tag);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_REQUIRE(document.edit([](json::value& shown) { return links_edit::rename(shown.as_object()["passes"].as_array(), 0, "edited"); }));
+	document.commit_pending();
+
+	const auto bytes = edt::live_pipeline_bytes(document, *descs);
+	BOOST_REQUIRE(bytes);
+	const json::value copy = json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+	BOOST_TEST(copy.at("__type").as_string() == "pipeline_desc");
+	BOOST_TEST(copy.at("passes").at(0).at("name").as_string() == "edited");
+	BOOST_TEST(!copy.as_object().contains("__guid"));
+	BOOST_TEST(read(res_root / "main.pipeline.desc").find("edited") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(ARepeatGroup_StaysAsItIs_ThroughAnEditAnUndoAndASave)

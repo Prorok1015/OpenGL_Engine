@@ -734,4 +734,85 @@ BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears
 	BOOST_TEST(!warned());
 }
 
+namespace
+{
+	constexpr std::string_view k_one_clear = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"depth":{"name":"depth","load":"clear"}}}]})";
+
+	void write_copy(per_camera_fixture& fx, const res::tag& copy, std::string_view text)
+	{
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(fx.memory_files->store(copy, std::vector<std::byte>(data, data + text.size())));
+		fx.storage.require<res::resource_system>().signal_changed(copy);
+	}
+}
+
+// #1628: the copy stands for the file while it is set, and keeps its last good build through a broken edit.
+BOOST_AUTO_TEST_CASE(ALiveCopy_DrawsInPlaceOfTheFile_UntilItIsCleared)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!renderer.live_pipeline_building(empty));
+
+	write_copy(*this, copy, "{ not json");
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!renderer.live_pipeline_problems(empty).empty());
+
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	BOOST_TEST(renderer.live_pipeline_problems(empty).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ACopyThatNeverBuilt_LeavesTheFile_AndSaysWhyUnderTheFile)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, "{ not json");
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	const std::vector<rnd::pipeline_problem> rows = renderer.live_pipeline_problems(empty);
+	BOOST_REQUIRE(!rows.empty());
+	BOOST_TEST(rows.front().scope.view() == empty.view());
+	BOOST_TEST(std::ranges::none_of(renderer.pipeline_problems(), [&copy](const rnd::pipeline_problem& p) { return p.scope == copy; }));
+
+	write_copy(*this, copy, k_one_clear);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(renderer.live_pipeline_problems(empty).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ALiveCopyOfTheProjectsPipeline_IsFoundHoweverTheFileIsSpelled)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	renderer.set_default_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(res::tag{ res::tag::memory, "./empty.pipeline.desc" }, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AModeNamedOnlyByALiveCopy_IsWarnedOfUnderTheFile)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+		"shader":{"source":"shader_pass","shader_pass":"depht_only"}}]})");
+	renderer.set_live_pipeline(empty, copy);
+	(void)passes_of_a_frame();
+	BOOST_TEST(std::ranges::any_of(renderer.live_pipeline_problems(empty), [](const rnd::pipeline_problem& p) {
+		return p.code == rnd::k_mode_without_program_code;
+	}));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
