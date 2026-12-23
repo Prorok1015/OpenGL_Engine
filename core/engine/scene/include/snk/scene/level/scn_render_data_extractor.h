@@ -16,6 +16,7 @@ namespace rnd {
 
 namespace scn::detail {
 	class display_shader_problems;
+	class own_targets;
 }
 
 namespace scn {
@@ -39,5 +40,6 @@ namespace scn {
 		// Geometries already named in the warning of a mesh range no draw call can say: one line each, not one a frame.
 		std::unordered_set<res::tag> m_warned_ranges;
 		std::unique_ptr<detail::display_shader_problems> m_display_shaders;
+		std::unique_ptr<detail::own_targets> m_own_targets;
 	};
 }

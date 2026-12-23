@@ -38,7 +38,7 @@ namespace scn::detail
 		const world_display* display = nullptr;
 		rnd::texture_id texture;
 		glm::vec4 uv_rect{ 0.f, 0.f, 1.f, 1.f };
-		// The target of the shown camera; null when nothing is shown. Points into its component.
+		// The target of the shown camera, its world's own one (own_targets); null when nothing is shown.
 		const res::tag* target = nullptr;
 	};
 
@@ -65,7 +65,7 @@ namespace scn::detail
 	// `views`: a camera that is left out of the frame is not shown, and has a row of its own. `reads`: what the shader programs
 	// read of a draw's own texture; null leaves that unchecked.
 	std::pmr::vector<shown_texture> collect_shown_textures(context_manager& contexts, rnd::texture_manager& textures,
-		const std::pmr::vector<texture_view>& views, const rnd::shader_object_params* reads, display_shader_problems& shaders,
+		const own_targets& targets, const std::pmr::vector<texture_view>& views, const rnd::shader_object_params* reads, display_shader_problems& shaders,
 		std::vector<view_row>& rows);
 
 	// What the mesh of the entity shows; null for one without a display{object}.

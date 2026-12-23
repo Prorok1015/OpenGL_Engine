@@ -4,6 +4,7 @@
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include "../scn_text_request.h"
+#include "scn_own_targets.h"
 #include "scn_screen_overlays.h"
 #include <snk/scene/level/scn_display_resize.h>
 #include "scn_shown_textures.h"
@@ -429,6 +430,7 @@ scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd
     : m_contexts(contexts)
     , m_text(text)
     , m_resources(resources)
+    , m_own_targets(std::make_unique<detail::own_targets>())
 {}
 
 scn::render_data_extractor::~render_data_extractor() = default;
@@ -466,9 +468,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
     std::pmr::vector<detail::shown_texture> shown_textures(ds::frame_allocator());
     if (context.textures) {
-        texture_views = detail::collect_texture_views(m_contexts, *context.textures, view_rows);
+        m_own_targets->update(m_contexts, *context.textures);
+        texture_views = detail::collect_texture_views(m_contexts, *context.textures, *m_own_targets, view_rows);
         if (!m_display_shaders) m_display_shaders = std::make_unique<detail::display_shader_problems>();
-        shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, texture_views, context.shader_reads,
+        shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, *m_own_targets, texture_views, context.shader_reads,
             *m_display_shaders, view_rows);
     }
     // The camera of each packet, in step with the packets.
@@ -534,10 +537,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             const glm::ivec4 vp_rect = *camera_viewport;
             packet.camera.viewport = vp_rect;
             packet.camera.projection_matrix = scn::camera_projection_matrix(reg, ent, vp_rect);
-            packet.camera.color_targets = cam.color_targets;
-            packet.camera.depth_target = cam.depth_target;
-            packet.camera.tp_accum_target = cam.tp_accum_target;
-            packet.camera.tp_reveal_target = cam.tp_reveal_target;
+            for (const res::tag& target : cam.color_targets) packet.camera.color_targets.push_back(m_own_targets->of(reg, ent, target));
+            packet.camera.depth_target = m_own_targets->of(reg, ent, cam.depth_target);
+            packet.camera.tp_accum_target = m_own_targets->of(reg, ent, cam.tp_accum_target);
+            packet.camera.tp_reveal_target = m_own_targets->of(reg, ent, cam.tp_reveal_target);
             packet.camera.render_priority = cam.layer;
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
@@ -660,7 +663,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     rnd::per_draw_params own;
                     own.texture = shown->texture;
                     own.uv_rect = shown->uv_rect;
-                    if (shown->target && !rnd::targets_backbuffer(cam.color_targets) && *shown->target == cam.color_targets[0]) {
+                    if (shown->target && !rnd::targets_backbuffer(cam.color_targets) && *shown->target == packet.camera.color_targets[0]) {
                         // Reading the texture that is being drawn into gives nothing defined.
                         own.texture = detail::empty_slot(*context.textures);
                         view_rows.push_back({ &w, std::format("{} shows nothing in {}: that camera draws into the same texture",
