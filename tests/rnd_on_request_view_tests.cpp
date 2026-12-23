@@ -8,6 +8,9 @@
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_material_params_override.h>
+#include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -296,6 +299,46 @@ BOOST_AUTO_TEST_CASE(AMaterialThatDoesNotLoad_KeepsNoViewAwake)
 	settle();
 	BOOST_TEST(count().empty());
 	BOOST_TEST(!pipeline_of(world).redraw);
+}
+
+// Who changes the world asks through the component's signals (#1626 PR 3).
+BOOST_AUTO_TEST_CASE(AComponentThatShows_AsksWhenItIsMade_Changed_AndRemoved)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	auto& reg = world.state();
+	const auto asked = [&] { return std::exchange(pipeline_of(world).redraw, false); };
+	const auto check = [&]<class T>(std::string_view name, T) {
+		BOOST_TEST_CONTEXT(name) {
+			const entt::entity node = reg.create();
+			BOOST_TEST(!asked());
+			reg.emplace<T>(node);
+			BOOST_TEST(asked());
+			reg.patch<T>(node);
+			BOOST_TEST(asked());
+			reg.remove<T>(node);
+			BOOST_TEST(asked());
+			reg.emplace<T>(node);
+			(void)asked();
+			reg.destroy(node);
+			BOOST_TEST(asked());
+		}
+	};
+	check("ui_image", scn::ui_image{});
+	check("text_component", scn::text_component{});
+	check("hidden_component", scn::hidden_component{});
+	check("spatial_layers", scn::spatial_layers{});
+	check("world_display", scn::world_display{});
+	check("renderable", scn::renderable{});
+	check("mesh_component", scn::mesh_component{});
+	check("material_desc_component", scn::material_desc_component{});
+	check("material_params_override", scn::material_params_override{});
+	check("directional_light", scn::directional_light{});
+	BOOST_TEST(count().empty());
+
+	const entt::entity shown = reg.view<scn::mesh_component>().front();
+	reg.emplace<scn::hidden_component>(shown);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
 }
 
 BOOST_AUTO_TEST_CASE(AMovedCamera_AndItsOwnSettings_WakeIt)

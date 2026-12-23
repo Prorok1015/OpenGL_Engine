@@ -34,8 +34,10 @@ namespace scn
 	//
 	// on_request: a camera that draws into a texture draws only when something asks for it, and the texture keeps its picture
 	// in between. The engine asks by itself when the camera, its target, or a material, texture, geometry, shader or pipeline
-	// it was drawn with changes, and when a view it shows through a world_display is drawn. Whatever else changes the picture
-	// asks through request_redraw: a moved node, a material that names another camera's target itself. Cameras of one target
+	// it was drawn with changes, and when a view it shows through a world_display is drawn. A change of the world is seen when
+	// the component is made, patched, replaced or removed, when a node moves with a transform_updated, and when the UI layout or
+	// a timeline writes. Whoever writes into a component in place calls request_redraw, and so does the owner of a material that
+	// names another camera's target itself and of a shader that moves with the time. Cameras of one target
 	// whose viewports overlap are layers of one picture and are drawn together. A camera of the window is drawn every frame.
 	// In a frame that draws no camera of a layer, a pass of a module (add_render_pass) does not run for that layer.
 	struct camera_pipeline

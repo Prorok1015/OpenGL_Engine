@@ -9,17 +9,21 @@
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <memory_resource>
 #include <span>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The texts the render extractor finds each frame (US-68-F #1655 PR 2, EPIC-68 section 4.5), in the frame's
@@ -348,6 +352,49 @@ BOOST_AUTO_TEST_CASE(ATextFrameLeftByAFrameThatThrew_IsReplaced)
 }
 
 // #1636: one rule for a text and a ui_image: shown as emplaced, hidden by set_visible(false).
+// #1626: a view drawn on request is drawn until its texts are whole, and then costs its world no layout.
+BOOST_AUTO_TEST_CASE(AViewOnRequest_WaitsForItsGlyphs_AndNoticesAChangedFont)
+{
+	std::vector<std::function<void()>> batches;
+	text().set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
+		[&batches](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			batches.push_back([work = std::move(work), done = std::move(done)]() mutable { done(work(std::stop_token{})); });
+		});
+	scn::world_context& w = world("ui");
+	auto& reg = w.state();
+	const entt::entity camera = reg.create();
+	reg.emplace<scn::world_transform>(camera);
+	auto& component = reg.emplace<scn::camera_component>(camera);
+	component.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 64, 64 } };
+	component.color_targets.push_back(res::tag{ res::tag::memory, "text_extract/ui" });
+	reg.emplace<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
+	spawn(w, "AB");
+
+	const auto laid_out = [&](int frames) {
+		std::size_t with_text = 0;
+		for (const std::vector<seen_world>& frame : frames_seen(frames)) with_text += frame.empty() ? 0u : 1u;
+		return with_text;
+	};
+	laid_out(6);
+	BOOST_TEST(laid_out(4) == 4u);
+	BOOST_TEST(reg.get<scn::camera_pipeline>(camera).redraw);
+
+	BOOST_REQUIRE(!batches.empty());
+	const auto finish = [&] {
+		for (const auto& batch : std::exchange(batches, {})) batch();
+	};
+	finish();
+	laid_out(8);
+	BOOST_TEST(laid_out(4) == 0u);
+	BOOST_TEST(!reg.get<scn::camera_pipeline>(camera).redraw);
+
+	storage.require<res::resource_system>().signal_changed(font);
+	BOOST_TEST(laid_out(6) >= 1u);
+	finish();
+	laid_out(8);
+	BOOST_TEST(laid_out(4) == 0u);
+}
+
 BOOST_AUTO_TEST_CASE(a_hidden_text_is_not_extracted)
 {
 	auto& ui = world("ui");

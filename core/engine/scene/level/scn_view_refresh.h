@@ -24,12 +24,15 @@ namespace scn::detail
 	class view_refresh
 	{
 	public:
-		// Once a frame, before the packets. `views` and `shown`: the ones of this frame.
-		void begin_frame(const std::pmr::vector<texture_view>& views, const std::pmr::vector<shown_texture>& shown, rnd::frame_context& context);
+		// Once a frame, before the packets. `views` and `shown`: the ones of this frame; `font_changes`: text_services::font_changes.
+		void begin_frame(const std::pmr::vector<texture_view>& views, const std::pmr::vector<shown_texture>& shown,
+			std::uint64_t font_changes, rnd::frame_context& context);
 		// Whether the camera keeps its last picture this frame.
 		bool is_idle(const world_context& world, entt::entity camera) const;
 		// The packet of the camera is built: what it draws with is watched from now on. Nothing for a camera of every frame.
-		void remember(const world_context& world, entt::entity camera, const rnd::render_packet_t& packet, rnd::frame_context& context);
+		// `has_text`: its world has texts.
+		void remember(const world_context& world, entt::entity camera, const rnd::render_packet_t& packet, bool has_text,
+			rnd::frame_context& context);
 
 	private:
 		// All a view takes from its own camera.
@@ -77,6 +80,8 @@ namespace scn::detail
 			std::uint32_t target_generation = 0;
 			std::uint64_t pipeline = 0;
 			std::uint64_t shader_files = 0;
+			std::uint64_t font_changes = 0;
+			bool has_text = false;
 			std::vector<used_material> materials;
 			std::vector<used_texture> textures;
 			std::vector<used_geometry> geometries;

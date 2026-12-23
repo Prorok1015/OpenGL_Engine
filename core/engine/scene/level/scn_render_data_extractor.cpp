@@ -72,13 +72,14 @@ namespace {
         return { transform.world, text.box };
     }
 
-    // A text whose font still loads waits for it.
-    void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
+    // A text whose font still loads waits for it. True when something is left out that comes later: a font, a glyph.
+    bool extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
         const auto texts = reg.view<scn::text_component, scn::world_transform>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const int page_size = services.atlas().options().page_size;
+        bool waits = false;
         for (const entt::entity entity : texts) {
             const auto& [text, transform] = texts.get<scn::text_component, scn::world_transform>(entity);
             if (text.text.empty()) {
@@ -88,8 +89,10 @@ namespace {
             const auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
             const auto layout = services.layout(font, request, ds::frame_allocator());
             if (layout->run.status != rnd::layout_status::ok) {
+                waits = true;
                 continue;
             }
+            waits = waits || layout->stale;
             services.request_glyphs(*layout);
             rnd::text_run run;
             const text_placement placement = placement_of(text, transform);
@@ -110,6 +113,7 @@ namespace {
             for (const rnd::glyph_quad& quad : layout->run.quads) {
                 const rnd::glyph_cell* cell = services.glyph(*layout, quad);
                 if (!cell || !cell->ready) {
+                    waits = waits || cell || services.glyph_is_coming(*layout, quad);
                     continue;
                 }
                 frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
@@ -122,6 +126,7 @@ namespace {
         if (run_count != 0) {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
         }
+        return waits;
     }
 
     // The place of each entity in a walk of its world's nodes, by entity index: depth first, a parent before its children,
@@ -396,7 +401,8 @@ namespace {
 
     // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
     // block. A text has at most one glyph per byte, and an ellipsis adds three.
-    rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts)
+    template<class IsLeftOut>
+    rnd::text_frame& make_text_frame(rnd::frame_context& context, scn::context_manager& contexts, const IsLeftOut& is_left_out)
     {
         if (context.data.has_value<rnd::text_frame>()) {
             // Left by a frame that threw before frame_end.
@@ -407,7 +413,7 @@ namespace {
         std::size_t runs = 0;
         std::size_t glyphs = 0;
         contexts.for_each([&](scn::world_context& w) {
-            if (!w.extract()) return;
+            if (!w.extract() || is_left_out(w)) return;
             ++worlds;
             w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
                 ++runs;
@@ -449,12 +455,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     ASSERT_MSG(context.materials, "frame_context material instance cache not injected (RHI R6b)");
 
     std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
-    rnd::text_frame* text_frame = nullptr;
-    if (m_text) {
-        ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
-        text_frame = &make_text_frame(context, m_contexts);
-    }
-
     static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
         "an object's material parameters are the slots of rnd::object_data");
 
@@ -482,7 +482,17 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     }
     if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
     if (context.content) {
-        m_view_refresh->begin_frame(texture_views, shown_textures, context);
+        m_view_refresh->begin_frame(texture_views, shown_textures, m_text ? m_text->font_changes() : 0, context);
+    }
+    // A world all of whose cameras keep their last picture.
+    const auto is_idle_world = [&](scn::world_context& w) {
+        const auto cameras = w.state().view<scn::camera_component>();
+        return !cameras.empty() && std::ranges::all_of(cameras, [&](entt::entity camera) { return m_view_refresh->is_idle(w, camera); });
+    };
+    rnd::text_frame* text_frame = nullptr;
+    if (m_text) {
+        ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
+        text_frame = &make_text_frame(context, m_contexts, is_idle_world);
     }
     // The camera of each packet, for the rows about the order of the views.
     std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
@@ -495,11 +505,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     }
 
     m_contexts.for_each([&](scn::world_context& w) {
-        if (!w.extract()) return;
+        if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
+        bool text_waits = false;
         if (text_frame) {
             PROFILE_SCOPE("Extract.Text");
-            extract_world_text(reg, w.get_id(), *m_text, *text_frame);
+            text_waits = extract_world_text(reg, w.get_id(), *m_text, *text_frame);
         }
 
         const std::size_t images = reg.view<scn::ui_image>().size();
@@ -558,7 +569,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
             auto* const view = reg.try_get<scn::camera_pipeline>(ent);
             // Left out of this packet because it still loads: the view asks again until it is there.
-            bool waits = false;
+            bool waits = text_waits || (images != 0 && m_ui_images && (m_ui_images->straight.is_loading() || m_ui_images->premultiplied.is_loading()));
             if (view) {
                 packet.camera.pipeline = view->pipeline;
                 packet.camera.cull_mask = view->cull_mask.raw();
@@ -728,6 +739,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");
                 texts->add(packet, context, *m_text, places ? &*places : nullptr);
+                waits = waits || m_text->materials_are_loading();
             }
 
             {
@@ -779,7 +791,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 view->redraw = waits;
             }
             if (context.content) {
-                m_view_refresh->remember(w, ent, packet, context);
+                m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), context);
             }
             packets.push_back(std::move(packet));
             if (!shown_textures.empty()) {

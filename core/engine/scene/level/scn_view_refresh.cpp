@@ -130,7 +130,7 @@ bool scn::detail::view_refresh::content_changed(view_state& state, rnd::frame_co
 }
 
 void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>& views, const std::pmr::vector<shown_texture>& shown,
-	rnd::frame_context& context)
+	std::uint64_t font_changes, rnd::frame_context& context)
 {
 	for (view_state& state : m_views) state.seen = false;
 
@@ -168,7 +168,8 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 		const camera_state camera = state_of(*each.view);
 		const bool moved = is_new || camera != state->camera;
 		if (moved) state->camera = camera;
-		each.drawn = each.pipeline->redraw || moved || target_changed(*state, context) || content_changed(*state, context);
+		const bool font_changed = state->has_text && state->font_changes != font_changes;
+		each.drawn = each.pipeline->redraw || moved || font_changed || target_changed(*state, context) || content_changed(*state, context);
 	}
 
 	// Views of one target whose rectangles overlap are layers of one picture: drawn alone, a lower one would wipe the upper ones
@@ -198,6 +199,7 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 			state.target_generation = context.textures->generation_of(context.textures->id_of(state.camera.target));
 			state.pipeline = context.content->pipeline(state.camera.pipeline);
 			state.shader_files = context.content->shader_files();
+			state.font_changes = font_changes;
 		}
 	}
 	std::erase_if(m_views, [](const view_state& state) { return !state.seen; });
@@ -211,12 +213,13 @@ bool scn::detail::view_refresh::is_idle(const world_context& world, entt::entity
 }
 
 void scn::detail::view_refresh::remember(const world_context& world, entt::entity camera, const rnd::render_packet_t& packet,
-	rnd::frame_context& context)
+	bool has_text, rnd::frame_context& context)
 {
 	view_state* state = find(world, camera);
 	if (!state) {
 		return;
 	}
+	state->has_text = has_text;
 	std::pmr::vector<std::uint32_t> materials(ds::frame_allocator());
 	materials.reserve(packet.opaque_draws.size() + packet.transparent_draws.size() + 1);
 	const auto add_material = [&](rnd::material_instance_id id) {

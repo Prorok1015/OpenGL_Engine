@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_transform_system.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_geometry_holds.h>
@@ -98,6 +99,27 @@ struct systems_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(ScnSystemsTests, systems_fixture)
+
+// #1626: the gizmo, an animation and game code all move a node through transform_updated.
+BOOST_AUTO_TEST_CASE(AMovedNode_AsksTheCamerasOfItsWorldForARedraw)
+{
+	auto& reg = make_world({ "scn::depth_system", "scn::transform_system" }).state();
+	const entt::entity camera = reg.create();
+	reg.emplace<scn::camera_pipeline>(camera);
+	const entt::entity node = reg.create();
+	reg.emplace<scn::local_transform>(node);
+	reg.emplace<scn::world_transform>(node);
+	step(0.1f);
+	reg.get<scn::camera_pipeline>(camera).redraw = false;
+	step(0.1f);
+	BOOST_TEST(!reg.get<scn::camera_pipeline>(camera).redraw);
+
+	reg.get<scn::local_transform>(node).local[3].x = 2.f;
+	emit_transform(reg, node);
+	step(0.1f);
+	BOOST_TEST(reg.get<scn::world_transform>(node).world[3].x == 2.f);
+	BOOST_TEST(reg.get<scn::camera_pipeline>(camera).redraw);
+}
 
 // ---------------------------------------------------------------- depth + transform systems
 
