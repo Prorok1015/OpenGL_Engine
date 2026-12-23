@@ -1,4 +1,8 @@
 #include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/render/rnd_render_packet.hpp>
+#include <snk/common/engine_assert.h>
+#include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/driver/rnd_bind_group.h>
@@ -10,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <format>
 #include <iterator>
 #include <map>
@@ -23,6 +28,13 @@
 
 namespace
 {
+	bool writes_depth(const rnd::pass_desc& pass)
+	{
+		const rnd::pass_load_op load = pass.targets->depth->load.value_or(rnd::pass_load_op::load);
+		return load == rnd::pass_load_op::clear || load == rnd::pass_load_op::camera
+			|| (pass.state && pass.state->depth && pass.state->depth->test.value_or(false) && pass.state->depth->write.value_or(false));
+	}
+
 	// The kinds of views a condition holds for: bit i of the result is the view whose flags are i. A kind that cannot be (an
 	// editor's camera is no view of the window: neither the main one nor one with overlays) is in none.
 	std::uint32_t view_combos(const rnd::pass_view_condition_desc& wanted)
@@ -44,11 +56,6 @@ namespace
 			}
 		}
 		return combos;
-	}
-
-	std::uint32_t active_view_combos(const std::optional<rnd::pass_when_desc>& when)
-	{
-		return view_combos(when && when->view ? *when->view : rnd::pass_view_condition_desc{});
 	}
 
 	std::uint32_t texture_view_combos()
@@ -118,19 +125,26 @@ namespace
 					pass.state->blend->size(), colors, rnd::driver::render_pass_desc::max_colors)));
 		}
 
-		if (pass.params.size() > rnd::k_max_pass_params) {
-			problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
-				std::format("pass '{}' has {} params (at most {})", name, pass.params.size(), rnd::k_max_pass_params)));
-		}
-		for (const auto& [param, value] : pass.params) {
-			if (!is_param_name(param)) {
-				problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params/" + res::json_pointer_token(param),
-					std::format("pass '{}': '{}' is no GLSL identifier", name, param)));
+		// The schema of a module's type judges its params.
+		if (!rnd::is_module_pass_type(pass.primitive.value_or(std::string{}))) {
+			if (pass.params.size() > rnd::k_max_pass_params) {
+				problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
+					std::format("pass '{}' has {} params (at most {})", name, pass.params.size(), rnd::k_max_pass_params)));
 			}
-		}
-		if (!pass.params.empty() && pass.primitive != "fullscreen") {
-			problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
-				std::format("pass '{}': only a fullscreen pass takes 'params'", name)));
+			for (const auto& [param, value] : pass.params) {
+				if (!is_param_name(param)) {
+					problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params/" + res::json_pointer_token(param),
+						std::format("pass '{}': '{}' is no GLSL identifier", name, param)));
+				}
+				if (!value.numbers()) {
+					problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params/" + res::json_pointer_token(param),
+						std::format("pass '{}': param '{}' is a number or a list of 1 to 4 numbers", name, param)));
+				}
+			}
+			if (!pass.params.empty() && pass.primitive != "fullscreen") {
+				problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params",
+					std::format("pass '{}': only a fullscreen pass and a pass of a module take 'params'", name)));
+			}
 		}
 
 		if (pass.source && pass.primitive != "composite") {
@@ -168,8 +182,7 @@ namespace
 
 	// `resolved[i]` is false for a link whose parent did not resolve: its problem is already reported.
 	void validate(const rnd::pipeline_desc& pipeline, const std::vector<rnd::compiled_pipeline_pass>& passes,
-		const std::vector<bool>& resolved, std::span<const std::string_view> known_primitives,
-		std::vector<rnd::pipeline_problem>& problems)
+		const std::vector<bool>& resolved, std::vector<rnd::pipeline_problem>& problems)
 	{
 		const res::tag& scope = pipeline.get_tag();
 
@@ -224,7 +237,8 @@ namespace
 				continue;
 			}
 			const std::string_view prim = *pass.primitive;
-			if (std::ranges::find(known_primitives, prim) == known_primitives.end()) {
+			if (!rnd::is_module_pass_type(prim)
+				&& std::ranges::find(rnd::k_default_pipeline_primitives, prim) == std::end(rnd::k_default_pipeline_primitives)) {
 				problems.push_back(make_problem(scope, "pipeline/unknown_primitive", pass_ptr + "/primitive",
 					std::format("unknown pass primitive '{}'", prim)));
 				continue;
@@ -239,7 +253,7 @@ namespace
 				continue;
 			}
 
-			const std::uint32_t combos = active_view_combos(cpass.when);
+			const std::uint32_t combos = rnd::views_of(cpass);
 			if (combos == 0u) {
 				problems.push_back(make_problem(scope, "pipeline/impossible_condition", pass_ptr + "/when/view",
 					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays", name)));
@@ -309,6 +323,9 @@ namespace
 
 			std::vector<std::string> color_writes;
 			std::optional<std::string> depth_write;
+			// Of the window, and of the pipeline: a view of the window cannot have both in one pass.
+			bool window_target = false;
+			std::string texture_target;
 
 			if (pass.targets && pass.targets->color) {
 				const auto& colors = *pass.targets->color;
@@ -336,6 +353,7 @@ namespace
 						continue;
 					}
 					if (ct.name == "view.color") {
+						window_target = true;
 						continue;
 					}
 					const auto t_it = pipeline.targets.find(ct.name);
@@ -359,6 +377,7 @@ namespace
 					}
 					check_camera_slot(ct.name, cptr);
 					color_writes.push_back(ct.name);
+					if (texture_target.empty()) texture_target = shown(ct.name);
 				}
 			}
 
@@ -371,6 +390,7 @@ namespace
 					problems.push_back(make_problem(scope, "pipeline/target_format", dptr,
 						"'view.color' cannot be used as a depth target"));
 				} else if (*dt.name == "view.depth") {
+					window_target = true;
 					if ((combos & texture_view_combos()) != 0u) {
 						problems.push_back(make_problem(scope, "pipeline/view_depth_on_texture", dptr,
 							std::format("pass '{}' uses 'view.depth' without 'when.view.target_is_texture: false' (a texture target has no view depth)", name)));
@@ -386,11 +406,8 @@ namespace
 							std::format("color target '{}' cannot be attached as a depth target", shown(dname))));
 					} else {
 						const rnd::pass_load_op dload = dt.load.value_or(rnd::pass_load_op::load);
-						const bool writes_depth = dload == rnd::pass_load_op::clear || dload == rnd::pass_load_op::camera
-							|| (pass.state && pass.state->depth
-								&& pass.state->depth->test.value_or(false)
-								&& pass.state->depth->write.value_or(false));
-						if (sampled_in_pass.contains(dname) && writes_depth) {
+						const bool writes = writes_depth(pass);
+						if (sampled_in_pass.contains(dname) && writes) {
 							problems.push_back(make_problem(scope, "pipeline/read_write_hazard", dptr,
 								std::format("pass '{}' both samples and writes depth target '{}'", name, shown(dname))));
 						}
@@ -398,11 +415,19 @@ namespace
 							check_written(dname, dptr, "loads depth target");
 						}
 						check_camera_slot(dname, dptr);
-						if (writes_depth) {
+						if (texture_target.empty()) texture_target = shown(dname);
+						if (writes) {
 							depth_write = dname;
 						}
 					}
 				}
+			}
+
+			if (window_target && !texture_target.empty() && (combos & ~texture_view_combos()) != 0u) {
+				problems.push_back(make_problem(scope, "pipeline/screen_with_texture", pass_ptr + "/targets",
+					std::format("pass '{}' attaches the window and the target '{}' in a view of the window, which has only its own colour "
+						"and depth: use 'view.depth' under 'when.view.target_is_texture: false', and '{}' under 'true'", name,
+						texture_target, texture_target)));
 			}
 
 			if (prim == "clear") {
@@ -434,7 +459,7 @@ namespace
 }
 
 rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
-	const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives, const setting_lookup_fn& setting)
+	const pass_lookup_fn& find_pass, const setting_lookup_fn& setting)
 {
 	compiled_pipeline out;
 	out.source = pipeline.get_tag();
@@ -603,7 +628,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		}
 	}
 
-	validate(pipeline, out.passes, resolved, known_primitives, out.problems);
+	validate(pipeline, out.passes, resolved, out.problems);
 	// The runs of a repeated pass say the same thing of one place in the file.
 	std::set<std::tuple<std::string, std::string, std::string>> told;
 	std::erase_if(out.problems, [&told](const pipeline_problem& problem) {
@@ -634,7 +659,152 @@ rnd::compiled_pipeline rnd::compile_pipeline(res::resource_system& resources, de
 		}
 		held.push_back(std::move(found));
 		return held.back().get();
-	}, k_default_pipeline_primitives, &setting_matches);
+	}, &setting_matches);
+}
+
+std::vector<rnd::pipeline_problem> rnd::module_pass_problems(const res::tag& pipeline, const compiled_pipeline_pass& pass,
+	const pipeline_pass_registry& types)
+{
+	std::vector<pipeline_problem> out;
+	const std::string primitive = pass.pass.primitive.value_or(std::string{});
+	if (!pass.enabled || !is_module_pass_type(primitive)) {
+		return out;
+	}
+	const pipeline_pass_type* type = types.find(primitive);
+	if (!type) {
+		out.push_back(make_problem(pipeline, "pipeline/unknown_primitive", pass.pointer + "/primitive",
+			std::format("pass '{}' is left out: there is no pass type '{}'; a game module registers it, is the module loaded?",
+				pass.link_name, primitive)));
+		return out;
+	}
+
+	json::object params;
+	for (const auto& [name, value] : pass.pass.params) {
+		params[name] = value.json;
+	}
+	if (const desc::type_schema* schema = types.params_of(primitive)) {
+		const desc::override_failure failure = desc::check_override_object(*schema, params);
+		if (failure.status != desc::override_status::valid) {
+			const std::string expected = desc::override_expectation(*schema, failure);
+			out.push_back(make_problem(pipeline, "pipeline/invalid_param", pass.pointer + "/params" + failure.pointer,
+				std::format("pass '{}' is left out: {}", pass.link_name, failure.status == desc::override_status::stale
+					? std::format("'{}' is no param of '{}'", failure.pointer, primitive)
+					: std::format("the value of '{}' does not fit{}{}", failure.pointer, expected.empty() ? "" : ": expected ", expected))));
+			return out;
+		}
+	} else if (!params.empty()) {
+		out.push_back(make_problem(pipeline, "pipeline/invalid_param", pass.pointer + "/params",
+			std::format("pass '{}' is left out: the pass type '{}' takes no 'params'", pass.link_name, primitive)));
+		return out;
+	}
+
+	json::object merged;
+	pass.pass.serialize(merged);
+	std::vector<std::string> refused;
+	try {
+		const pipeline_pass_registry::running_scope asking(types);
+		type->validate(merged, refused);
+	} catch (const std::exception& error) {
+		refused.push_back(std::format("its type threw: {}", error.what()));
+	} catch (...) {
+		refused.emplace_back("its type threw");
+	}
+	for (const std::string& why : refused) {
+		out.push_back(make_problem(pipeline, "pipeline/pass", pass.pointer, std::format("pass '{}' is left out: {}", pass.link_name, why)));
+	}
+	return out;
+}
+
+std::uint32_t rnd::views_of(const compiled_pipeline_pass& pass)
+{
+	if (!pass.enabled) {
+		return 0u;
+	}
+	return view_combos(pass.when && pass.when->view ? *pass.when->view : pass_view_condition_desc{});
+}
+
+std::uint32_t rnd::view_of(const render_packet_t& packet)
+{
+	const pass_view_condition_desc view{
+		.target_is_texture = !targets_backbuffer(packet.camera.color_targets),
+		.editor_camera = packet.editor_camera,
+		// Only the kinds of views a pipeline is checked for (view_combos).
+		.has_overlays = !packet.editor_camera && !packet.overlays.empty(),
+		.main_view = !packet.editor_camera && packet.main_view,
+	};
+	std::uint32_t flags = 0;
+	for (std::uint32_t i = 0; i < std::size(k_view_conditions); ++i) {
+		flags |= *(view.*k_view_conditions[i].value) ? 1u << i : 0u;
+	}
+	return 1u << flags;
+}
+
+std::vector<rnd::pipeline_problem> rnd::leave_out_readers(const compiled_pipeline& pipeline, std::span<std::uint32_t> views)
+{
+	ASSERT_MSG(views.size() == pipeline.passes.size(), "leave_out_readers: one entry of views per pass");
+	std::vector<pipeline_problem> out;
+	// The views each target is written in so far, and the last pass left out that would have written it.
+	std::map<std::string_view, std::uint32_t> written;
+	std::map<std::string_view, const compiled_pipeline_pass*> lost;
+
+	for (std::size_t i = 0; i < pipeline.passes.size(); ++i) {
+		const compiled_pipeline_pass& pass = pipeline.passes[i];
+		const std::uint32_t all = views_of(pass);
+		if (all == 0u) {
+			continue;
+		}
+		bool told = false;
+		const auto read = [&](std::string_view target, std::string_view pointer, std::string_view what) {
+			const auto writer = lost.find(target);
+			const std::uint32_t missing = writer == lost.end() ? 0u : views[i] & ~written[target];
+			if (missing == 0u) {
+				return;
+			}
+			views[i] &= ~missing;
+			if (std::exchange(told, true)) {
+				return;
+			}
+			const auto in_file = pass.file_targets.find(target);
+			const std::string_view where = missing == all ? "" : missing == (all & ~texture_view_combos()) ? " in the views of the window"
+				: missing == (all & texture_view_combos()) ? " in the views into a texture" : " in some of its views";
+			out.push_back(make_problem(pipeline.source, "pipeline/unwritten_target", pass.pointer + std::string{ pointer },
+				std::format("pass '{}' is left out{}: it {} '{}', which the left out pass '{}' writes", pass.link_name, where, what,
+					in_file != pass.file_targets.end() ? std::string_view{ in_file->second } : target, writer->second->link_name)));
+		};
+		if (pass.pass.inputs) {
+			for (std::size_t m = 0; m < pass.pass.inputs->size(); ++m) {
+				read((*pass.pass.inputs)[m].name, std::format("/inputs/{}/name", m), "reads");
+			}
+		}
+		if (!pass.pass.targets) {
+			continue;
+		}
+		const auto& color = pass.pass.targets->color;
+		const auto& depth = pass.pass.targets->depth;
+		if (color) {
+			for (std::size_t m = 0; m < color->size(); ++m) {
+				if ((*color)[m].load == pass_load_op::load) read((*color)[m].name, std::format("/targets/color/{}/name", m), "loads");
+			}
+		}
+		if (depth && depth->name && depth->load.value_or(pass_load_op::load) == pass_load_op::load) {
+			read(*depth->name, "/targets/depth/name", "loads");
+		}
+
+		const auto write = [&](std::string_view target) {
+			// The view's own colour and depth are there whoever wrote them. A target bound to the camera is not: the runtime loads it only
+			// after a pass of the same view wrote it.
+			if (target.starts_with("view.")) return;
+			written[target] |= views[i];
+			if (views[i] != all) lost[target] = &pass;
+		};
+		if (color) {
+			for (const pass_color_target_desc& target : *color) write(target.name);
+		}
+		if (depth && depth->name && writes_depth(pass.pass)) {
+			write(*depth->name);
+		}
+	}
+	return out;
 }
 
 std::optional<bool> rnd::setting_matches(const std::string& key, const boost::json::value& wanted)

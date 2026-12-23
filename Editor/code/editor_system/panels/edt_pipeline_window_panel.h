@@ -29,6 +29,8 @@ namespace edt
 		~pipeline_window_panel() override;
 
 		void set_problem_sink(pipeline_problem_sink sink) { m_sink = std::move(sink); }
+		// The renderer's pass types; they outlive the window.
+		void set_pass_types(const rnd::pipeline_pass_registry& types) { m_types = &types; }
 		const pipeline_check& check() const { return m_check; }
 		// Once a frame, drawn or not (the host calls it): the check runs again when the document changed, while a pass is loading and once
 		// a second otherwise (a pass file edited or fixed on disk changes the answer with no change of this document), so a window in a
@@ -50,6 +52,7 @@ namespace edt
 
 		data_document& m_document;
 		editor_services& m_services;
+		const rnd::pipeline_pass_registry* m_types = nullptr;
 		pipeline_checker m_checker;
 		pipeline_check m_check;
 		std::uint64_t m_checked_generation = ~std::uint64_t{ 0 };

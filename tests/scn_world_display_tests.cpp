@@ -4,6 +4,8 @@
 #include "heap_allocation_counter.hpp"
 #include "scn_own_targets.h"
 #include "edt_game_view_logic.h"
+#include "module_pass_type.hpp"
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_render_pass_interface.h>
@@ -1160,6 +1162,47 @@ BOOST_AUTO_TEST_CASE(APipelineThatLaysNoOverlays_IsReportedForItsCamera)
 	reg.get<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = off;
 	capture_frame(6);
 	expect_row(room, "__overlays_off__.pipeline.desc");
+}
+
+// #1725: the pass that lays them reads what a module's pass writes, and the module is not loaded.
+BOOST_AUTO_TEST_CASE(AnOverlaysPassThatIsLeftOut_IsReported_AndTheAddedPassesStillRunOnce)
+{
+	struct counting_pass final : rnd::render_pass_interface
+	{
+		int runs = 0;
+		void execute(rnd::render_context&, drv::driver_interface&) override { ++runs; }
+		bool once_per_frame() const override { return false; }
+	};
+	const res::tag glowing = res::tag::make("pipelines/__glowing_overlays__.pipeline.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(glowing, to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,
+		"targets":{"glow":{"format":"RGBA8","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"fill","primitive":"game.fill","targets":{"color":[{"name":"glow","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"overlays","inputs":["glow"],"__parent":"res://passes/overlays.pass.desc"}]})" })));
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	add_screen(room, "hud");
+	auto& reg = room.state();
+	scn::camera_pipeline view;
+	view.pipeline = glowing;
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front(), view);
+	capture_frame(6);
+	expect_row(room, "'overlays', which lays the screen displays, is left out");
+
+	auto& render = storage.require<rnd::render_system>();
+	const auto drawn_and_added = [&] {
+		const auto added = std::make_shared<counting_pass>();
+		render.add_render_pass(added);
+		const recorded_frame frame = capture_frame(0);
+		render.remove_render_pass(added);
+		return std::pair{ std::ranges::count(frame.passes, "overlays", &recorded_pass::name), added->runs };
+	};
+	BOOST_CHECK(drawn_and_added() == (std::pair<std::ptrdiff_t, int>{ 0, 1 }));
+
+	const rnd::pass_type_registration registration = render.pass_registry().add(std::make_shared<fill_pass_type>());
+	capture_frame(2);
+	BOOST_TEST(rows(room).empty());
+	BOOST_CHECK(drawn_and_added() == (std::pair<std::ptrdiff_t, int>{ 1, 1 }));
 }
 
 BOOST_AUTO_TEST_CASE(AScreenDisplayInASetWithoutTheWindow_SaysSo)

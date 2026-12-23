@@ -26,12 +26,18 @@ namespace
 		return rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0];
 	}
 
-	// A pass that a condition leaves out counts: it was meant. One switched off in the file does not.
-	bool lays_overlays(const rnd::compiled_pipeline& pipeline)
+	// Why the pipeline lays no overlays over the view; empty when it does. A pass that a condition turns off counts: it was meant. One
+	// switched off in the file does not.
+	std::string why_no_overlays(const rnd::compiled_pipeline& pipeline, const rnd::render_packet_t& view)
 	{
-		return std::ranges::any_of(pipeline.passes, [](const rnd::compiled_pipeline_pass& pass) {
-			return !pass.off_in_file && pass.pass.primitive == "composite" && pass.pass.source == rnd::pass_composite_source::overlays;
-		});
+		const rnd::compiled_pipeline_pass* lost = nullptr;
+		for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+			if (pass.off_in_file || pass.pass.primitive != "composite" || pass.pass.source != rnd::pass_composite_source::overlays) continue;
+			if ((pass.left_out & rnd::view_of(view)) == 0u) return {};
+			lost = &pass;
+		}
+		return lost ? std::format("whose pass '{}', which lays the screen displays, is left out (see the problems of the pipeline)", lost->link_name)
+			: std::string{ "which lays no screen displays: give it a pass \"engine://passes/overlays.pass.desc\"" };
 	}
 
 	rnd::view_overlay overlay_of(const shown_texture& shown, const glm::ivec2& main_view_size)
@@ -94,9 +100,9 @@ void scn::detail::lay_screen_displays(context_manager& contexts, const rnd::fram
 			if (overlay.rect_px.z > 0 && overlay.rect_px.w > 0) packet.overlays.push_back(overlay);
 		}
 		const rnd::compiled_pipeline* pipeline = context.built_pipeline ? context.built_pipeline(packet.camera.pipeline) : nullptr;
-		if (pipeline && !packet.overlays.empty() && !lays_overlays(*pipeline)) {
-			rows.push_back({ cameras[top].world, std::format("{} draws with the pipeline '{}', which lays no screen displays: give it a pass "
-				"\"engine://passes/overlays.pass.desc\"", camera_text(*cameras[top].world, cameras[top].entity), pipeline->source.view()) });
+		if (const std::string why = pipeline && !packet.overlays.empty() ? why_no_overlays(*pipeline, packet) : std::string{}; !why.empty()) {
+			rows.push_back({ cameras[top].world, std::format("{} draws with the pipeline '{}', {}", camera_text(*cameras[top].world, cameras[top].entity),
+				pipeline->source.view(), why) });
 		}
 	});
 }

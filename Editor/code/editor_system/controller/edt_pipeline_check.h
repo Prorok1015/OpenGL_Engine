@@ -30,9 +30,10 @@ namespace edt
 	// "draw opaque, sort state -> view.color, depth" of a merged pass.
 	std::string merged_pass_text(const rnd::pass_desc& pass);
 
-	// The check over a value with the passes given by `pass_of` (null with a reason: it did not load). Main thread.
+	// The check over a value with the passes given by `pass_of` (null with a reason: it did not load). `types`: what the renderer can
+	// draw with, for the passes of a game module; without it they are not checked. Main thread.
 	pipeline_check check_pipeline_value(desc::desc_system& descs, const res::tag& scope, const boost::json::object& value,
-		const rnd::pass_lookup_fn& pass_of);
+		const rnd::pass_lookup_fn& pass_of, const rnd::pipeline_pass_registry* types = nullptr);
 
 	// The check of a document's value with the `*.pass.desc` files it names asked for through the resource system (not blocking, held
 	// while a link names them; asked again at every check, so a pass file that was fixed or edited is read as it is now). Main thread.
@@ -40,7 +41,8 @@ namespace edt
 	class pipeline_checker
 	{
 	public:
-		pipeline_check check(res::resource_system& resources, desc::desc_system& descs, const res::tag& scope, const boost::json::object& value);
+		pipeline_check check(res::resource_system& resources, desc::desc_system& descs, const res::tag& scope, const boost::json::object& value,
+			const rnd::pipeline_pass_registry* types = nullptr);
 
 		// The passes held now (one per file a link names).
 		std::size_t held() const { return m_passes.size(); }

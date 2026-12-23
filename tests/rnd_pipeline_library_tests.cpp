@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/resource/res_asset_index.h>
 #include "null_engine_fixture.hpp"
 #include "rnd_null_driver.h"
 #include "rnd_pipeline_call_fixture.hpp"
@@ -10,6 +11,8 @@
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include <boost/json.hpp>
 #include <snk/render/rnd_render_system.h>
 #include <snk/resource/res_system.h>
@@ -18,10 +21,13 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <entt/entt.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,11 +77,66 @@ struct library_fixture : test_util::null_engine_fixture
 		return rnd::pipeline_library(resources(), storage.require<desc::desc_system>(), storage.require<rnd::render_system>().pass_registry(), stream);
 	}
 
+	// The first ask and the load behind it.
+	void build(rnd::pipeline_library& library)
+	{
+		(void)library.find(tag);
+		test_util::pump(tasks);
+		library.update();
+	}
+
 	rnd::frame_stream_buffer stream;
 
 	const res::tag tag{ "res://own.pipeline.desc" };
 	test_util::ram_resolver* ram = nullptr;
 };
+
+// A code pass as a game module would register it.
+struct outline_type final : rnd::pipeline_pass_type
+{
+	struct pass final : rnd::pass_instance
+	{
+		void execute(rnd::view_context& view, rnd::driver::driver_interface& driver) override
+		{
+			rnd::driver::render_pass_desc desc;
+			if (!view.attachments(desc)) return;
+			driver.begin_render_pass(desc);
+			driver.end_render_pass();
+		}
+	};
+
+	std::string_view name() const override { return "game.outline"; }
+	std::string_view params_schema() const override { return schema; }
+	void validate(const boost::json::object&, std::vector<std::string>& problems) const override
+	{
+		if (throws_in == "validate") throw std::runtime_error("no validate today");
+		if (!refusal.empty()) problems.push_back(refusal);
+	}
+	std::unique_ptr<rnd::pass_instance> create(const boost::json::object& merged) const override
+	{
+		if (throws_in == "create") throw std::runtime_error("no create today");
+		if (makes_none) return nullptr;
+		seen = merged;
+		return std::make_unique<pass>();
+	}
+
+	std::string schema = R"({"name":"game.outline","version":1,"kind":"component","fields":[
+		{"name":"width","key":"/width","kind":"f32","default":1},{"name":"mode","key":"/mode","kind":"string","default":""}]})";
+	std::string refusal;
+	std::string throws_in;
+	bool makes_none = false;
+	mutable boost::json::object seen;
+};
+
+// The module's pass between two of the engine.
+std::string outlined(std::string_view params)
+{
+	return std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{"glow":{{"format":"RGBA8","size":"view"}}}},"passes":[
+		{{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{{"color":[{{"name":"glow","load":"clear"}}]}}}},
+		{{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline"{},"targets":{{"color":[{{"name":"glow","load":"load"}}]}}}},
+		{{"__type":"pass_desc","__version":1,"name":"again","primitive":"clear","targets":{{"color":[{{"name":"glow","load":"clear"}}]}}}}]}})",
+		params.empty() ? std::string{} : std::format(R"(,"params":{})", params));
+}
 
 } // namespace
 
@@ -231,6 +292,138 @@ BOOST_AUTO_TEST_CASE(APipelineThatNeverBuilt_HasNoRuntime_UntilItsFileIsFixed)
 	BOOST_TEST(library.find(tag) != nullptr);
 }
 
+// #1725: the pass of a module that is not loaded is left out and the others draw; it is there once its type is, with no edit.
+BOOST_AUTO_TEST_CASE(APassOfAModule_IsLeftOutWithoutItsType_AndBackWhenTheTypeIsRegistered)
+{
+	put(outlined(R"({"width":3,"mode":"soft"})"));
+	rnd::pipeline_library library = make_library();
+	build(library);
+	rnd::pipeline_runtime* const without = library.find(tag);
+	BOOST_REQUIRE(without);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	BOOST_TEST(library.problems(tag).front().code == "pipeline/unknown_primitive");
+	BOOST_TEST(library.problems(tag).front().json_pointer == "/passes/1/primitive");
+	const std::uint64_t built = library.generation();
+	library.update();
+	library.update();
+	BOOST_TEST(library.generation() == built);
+
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const auto type = std::make_shared<outline_type>();
+	const rnd::pass_type_registration registration = registry.add(type);
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+	BOOST_TEST(library.problems(tag).empty());
+	BOOST_REQUIRE(library.find(tag));
+	BOOST_TEST(type->seen.at("params").at("mode").as_string() == "soft");
+	BOOST_TEST(type->seen.at("params").at("width").to_number<int>() == 3);
+	BOOST_TEST(type->seen.at("primitive").as_string() == "game.outline");
+
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+}
+
+BOOST_AUTO_TEST_CASE(ANewType_RebuildsOnlyThePipelineThatMissedIt)
+{
+	put(outlined({}));
+	const res::tag other{ "res://other.pipeline.desc" };
+	const std::string text = default_pipeline_text();
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(ram->store(other, std::vector<std::byte>(data, data + text.size())));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(other);
+	build(library);
+	rnd::pipeline_runtime* const untouched = library.find(other);
+	BOOST_REQUIRE(untouched);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	const std::uint64_t built = library.generation();
+
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const rnd::pass_type_registration registration = registry.add(std::make_shared<outline_type>());
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+	BOOST_TEST(library.problems(tag).empty());
+	BOOST_TEST(library.find(other) == untouched);
+}
+
+BOOST_AUTO_TEST_CASE(APassItsModuleRefuses_IsLeftOutOnce_WhateverTheModuleDoes)
+{
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const auto type = std::make_shared<outline_type>();
+	const rnd::pass_type_registration registration = registry.add(type);
+	const auto left_out = [&](std::string_view params) {
+		put(outlined(params));
+		resources().signal_changed(tag);
+		test_util::pump(tasks);
+		rnd::pipeline_library library = make_library();
+		build(library);
+		BOOST_TEST(library.find(tag) != nullptr);
+		const std::uint64_t built = library.generation();
+		library.update();
+		BOOST_TEST(library.generation() == built);
+		BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+		return library.problems(tag).front();
+	};
+
+	rnd::pipeline_problem found = left_out(R"({"width":"thick"})");
+	BOOST_TEST(found.code == "pipeline/invalid_param");
+	BOOST_TEST(found.json_pointer == "/passes/1/params/width");
+	found = left_out(R"({"colour":1})");
+	BOOST_TEST(found.json_pointer == "/passes/1/params/colour");
+
+	type->refusal = "it needs a depth target";
+	found = left_out({});
+	BOOST_TEST(found.json_pointer == "/passes/1");
+	BOOST_TEST(found.message.find("it needs a depth target") != std::string::npos);
+	type->refusal.clear();
+	for (const std::string_view where : { "validate", "create" }) {
+		type->throws_in = where;
+		found = left_out({});
+		BOOST_TEST(found.message.find(std::format("no {} today", where)) != std::string::npos, found.message);
+	}
+	type->throws_in.clear();
+	type->makes_none = true;
+	BOOST_TEST(left_out({}).message.find("made no pass") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ATypeWithoutASchemaTakesNoParams_AndOneWithABrokenSchemaIsNotRegistered)
+{
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const auto type = std::make_shared<outline_type>();
+	type->schema = "{ no schema";
+	{
+		const rnd::pass_type_registration refused = registry.add(type);
+		BOOST_TEST(!registry.find("game.outline"));
+	}
+	type->schema.clear();
+	const rnd::pass_type_registration registration = registry.add(type);
+	BOOST_REQUIRE(registry.find("game.outline"));
+	BOOST_TEST(!registry.params_of("game.outline"));
+
+	put(outlined(R"({"width":3})"));
+	rnd::pipeline_library library = make_library();
+	build(library);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	BOOST_TEST(library.problems(tag).front().json_pointer == "/passes/1/params");
+}
+
+// A misspelt engine type is an error of the file: the frame does not change.
+BOOST_AUTO_TEST_CASE(AnEditThatNamesAnUnknownEngineType_KeepsTheLastRuntime)
+{
+	rnd::pipeline_library library = make_library();
+	build(library);
+	rnd::pipeline_runtime* const first = library.find(tag);
+	BOOST_REQUIRE(first);
+	std::string text = outlined({});
+	text.replace(text.find("game.outline"), std::string_view{ "game.outline" }.size(), "outline");
+	change(text);
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == first);
+	BOOST_TEST(std::ranges::count(library.problems(tag), std::string{ "pipeline/unknown_primitive" }, &rnd::pipeline_problem::code) == 1);
+}
+
 BOOST_AUTO_TEST_CASE(EveryHeldRuntimeIsVisited_AndOneTagCanBeRebuiltFromOutside)
 {
 	rnd::pipeline_library library = make_library();
@@ -320,10 +513,14 @@ BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
 	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":2,"direction":[1,0],"gone":1}})").as_object());
 	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":3,"gone":null}})").as_object());
 	BOOST_REQUIRE_EQUAL(pass.params.size(), 2u);
-	BOOST_TEST(pass.params.at("radius").values[0] == 3.f);
-	BOOST_TEST(!pass.params.at("radius").array);
-	BOOST_TEST(pass.params.at("direction").array);
-	BOOST_TEST(pass.params.at("direction").count == 2);
+	BOOST_TEST((pass.params.at("radius").json == boost::json::value(3)));
+	BOOST_TEST((pass.params.at("direction").json == boost::json::array{ 1, 0 }));
+	BOOST_TEST((pass.params.at("radius").numbers() == std::array<float, 4>{ 3.f, 0.f, 0.f, 0.f }));
+	BOOST_TEST((pass.params.at("direction").numbers() == std::array<float, 4>{ 1.f, 0.f, 0.f, 0.f }));
+	for (const boost::json::value& other : { boost::json::value("wide"), boost::json::value(true), boost::json::value(boost::json::array{}),
+		boost::json::value(boost::json::array{ 1, 2, 3, 4, 5 }), boost::json::value(boost::json::array{ 1, "x" }) }) {
+		BOOST_TEST(!rnd::pass_param_value{ other }.numbers());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
@@ -762,6 +959,226 @@ BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears
 	CFG_VAR_DEF_BOOL(cfg_late, "test/late_pipeline_setting", true);
 	BOOST_TEST(passes_of_a_frame() == 1u);
 	BOOST_TEST(!warned());
+}
+
+namespace
+{
+	struct one_id_index final : res::asset_index
+	{
+		explicit one_id_index(res::tag file) : file(std::move(file)) {}
+		std::optional<res::asset_id> id_of(const res::tag& tag) const override
+		{
+			return tag == file ? std::optional{ id } : std::nullopt;
+		}
+		std::optional<res::tag> path_of(const res::asset_id& wanted) const override
+		{
+			return wanted == id ? std::optional{ file } : std::nullopt;
+		}
+
+		res::tag file;
+		res::asset_id id = *res::asset_id_from_text("6c3f1d2e-9a4b-4c7d-8e1f-2a3b4c5d6e7f");
+	};
+
+	constexpr std::string_view k_one_clear = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"depth":{"name":"depth","load":"clear"}}}]})";
+
+	void write_copy(per_camera_fixture& fx, const res::tag& copy, std::string_view text)
+	{
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(fx.memory_files->store(copy, std::vector<std::byte>(data, data + text.size())));
+		fx.storage.require<res::resource_system>().signal_changed(copy);
+	}
+}
+
+// #1628: the copy stands for the file while it is set, and keeps its last good build through a broken edit.
+BOOST_AUTO_TEST_CASE(ALiveCopy_DrawsInPlaceOfTheFile_UntilItIsCleared)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!renderer.live_pipeline_building(empty));
+
+	write_copy(*this, copy, "{ not json");
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!renderer.live_pipeline_problems(empty).empty());
+
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	BOOST_TEST(renderer.live_pipeline_problems(empty).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ACopyThatNeverBuilt_LeavesTheFile_AndSaysWhyUnderTheFile)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, "{ not json");
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	const std::vector<rnd::pipeline_problem> rows = renderer.live_pipeline_problems(empty);
+	BOOST_REQUIRE(!rows.empty());
+	BOOST_TEST(rows.front().scope.view() == empty.view());
+	BOOST_TEST(std::ranges::none_of(renderer.pipeline_problems(), [&copy](const rnd::pipeline_problem& p) { return p.scope == copy; }));
+
+	write_copy(*this, copy, k_one_clear);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(renderer.live_pipeline_problems(empty).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ALiveCopyOfTheProjectsPipeline_IsFoundHoweverTheFileIsSpelled)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	renderer.set_default_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(res::tag{ res::tag::memory, "./empty.pipeline.desc" }, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+}
+
+// The asset index may move between set and clear: the file gets an ID, loses it, is renamed or deleted.
+BOOST_AUTO_TEST_CASE(ALiveCopy_FollowsItsFileThroughAChangeOfTheAssetIndex_AndIsStillCleared)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	const auto index = std::make_shared<one_id_index>(empty);
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, k_one_clear);
+
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	resources.set_asset_index(index);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	resources.set_asset_index(nullptr);
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AModeNamedOnlyByALiveCopy_IsWarnedOfUnderTheFile)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+		"shader":{"source":"shader_pass","shader_pass":"depht_only"}}]})");
+	renderer.set_live_pipeline(empty, copy);
+	(void)passes_of_a_frame();
+	BOOST_TEST(std::ranges::any_of(renderer.live_pipeline_problems(empty), [](const rnd::pipeline_problem& p) {
+		return p.code == rnd::k_mode_without_program_code;
+	}));
+}
+
+// A pass left out for its missing type does not stop the copy's build, so it silences no warning either (#1725).
+BOOST_AUTO_TEST_CASE(ALiveCopyWithALeftOutPass_StillWarnsOfItsModesAndSettings)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"},"glow":{"format":"RGBA8","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline","targets":{"color":[{"name":"glow","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+			"shader":{"source":"shader_pass","shader_pass":"depht_only"}},
+		{"__type":"pass_desc","__version":1,"name":"b","primitive":"clear","targets":{"depth":{"name":"depth","load":"clear"}},
+			"when":{"settings":[{"key":"test/no_such_setting","equals":true}]}}]})");
+	renderer.set_live_pipeline(empty, copy);
+	(void)passes_of_a_frame();
+	const std::vector<rnd::pipeline_problem> rows = renderer.live_pipeline_problems(empty);
+	for (const std::string_view code : { std::string_view{ "pipeline/unknown_primitive" }, std::string_view{ rnd::k_mode_without_program_code },
+			std::string_view{ rnd::k_unknown_setting_code } }) {
+		BOOST_TEST(std::ranges::count(rows, code, &rnd::pipeline_problem::code) == 1, code);
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #1725: what a left out pass writes is not there, so the passes that read it are left out too, each with a row of its own.
+namespace
+{
+	struct left_out_fixture : test_util::pipeline_call_fixture
+	{
+		// A camera of the window that draws with the pipeline `text`.
+		void draw_with(std::string_view text)
+		{
+			const res::tag pipeline{ res::tag::memory, "left_out.pipeline.desc" };
+			const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+			BOOST_REQUIRE(memory_files->store(pipeline, std::vector<std::byte>(data, data + text.size())));
+			auto& world = add_world("main");
+			add_camera(world, 0, { 0, 0, 64, 64 });
+			auto& reg = world.state();
+			for (const entt::entity camera : reg.view<scn::camera_component>()) {
+				scn::camera_pipeline view;
+				view.pipeline = pipeline;
+				reg.emplace<scn::camera_pipeline>(camera, view);
+			}
+		}
+
+		std::vector<std::string> drawn()
+		{
+			std::vector<std::string> names;
+			for (const test_util::recorded_pass& pass : capture_frame().passes) names.push_back(pass.name);
+			return names;
+		}
+
+		rnd::render_system& renderer() { return storage.require<rnd::render_system>(); }
+	};
+}
+
+BOOST_FIXTURE_TEST_SUITE(RndLeftOutPassesTests, left_out_fixture)
+
+// The picture of the view is there without the pass: another camera drew it, or it is just empty.
+BOOST_AUTO_TEST_CASE(APassThatLoadsTheViewsColour_DrawsWithoutTheLeftOutPassThatWritesItFirst)
+{
+	draw_with(R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline",
+			"targets":{"color":[{"name":"view.color","load":"clear"}],"depth":{"name":"view.depth","load":"clear"}},"when":{"view":{"target_is_texture":false}}},
+		{"__type":"pass_desc","__version":1,"name":"lines","primitive":"draw","filter":{"queue":"opaque"},"when_empty":"run",
+			"targets":{"color":[{"name":"view.color","load":"load"}],"depth":{"name":"view.depth","load":"load"}},"when":{"view":{"target_is_texture":false}}}]})");
+	BOOST_TEST(drawn() == (std::vector<std::string>{ "lines" }), boost::test_tools::per_element());
+	const std::vector<rnd::pipeline_problem> problems = renderer().pipeline_problems();
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/0/primitive");
+}
+
+BOOST_AUTO_TEST_CASE(ThePassesThatReadALeftOutOnesTarget_AreLeftOutToo_AndAllDrawOnceTheTypeIsThere)
+{
+	draw_with( R"({"__type":"pipeline_desc","__version":1,"targets":{
+			"scene":{"format":"RGBA8","size":"view"},"outlined":{"format":"RGBA8","size":"view"},"composed":{"format":"RGBA8","size":"view"}},
+		"passes":[
+		{"__type":"pass_desc","__version":1,"name":"scene","primitive":"clear","targets":{"color":[{"name":"scene","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline","inputs":["scene"],"targets":{"color":[{"name":"outlined","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"compose","primitive":"clear","inputs":["scene","outlined"],"targets":{"color":[{"name":"composed","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"grade","primitive":"clear","inputs":["composed"],"targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"again","primitive":"clear","inputs":["scene"],"targets":{"color":[{"name":"view.color","load":"clear"}]}}]})");
+
+	BOOST_TEST(drawn() == (std::vector<std::string>{ "scene", "again" }), boost::test_tools::per_element());
+	const std::vector<rnd::pipeline_problem> problems = renderer().pipeline_problems();
+	BOOST_REQUIRE_EQUAL(problems.size(), 3u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/1/primitive");
+	BOOST_TEST(problems[1].json_pointer == "/passes/2/inputs/1/name");
+	BOOST_TEST(problems[1].message == "pass 'compose' is left out: it reads 'outlined', which the left out pass 'outline' writes");
+	BOOST_TEST(problems[2].json_pointer == "/passes/3/inputs/0/name");
+	BOOST_TEST(problems[2].message == "pass 'grade' is left out: it reads 'composed', which the left out pass 'compose' writes");
+
+	const rnd::pass_type_registration registration = renderer().pass_registry().add(std::make_shared<outline_type>());
+	BOOST_TEST(drawn() == (std::vector<std::string>{ "scene", "outline", "compose", "grade", "again" }), boost::test_tools::per_element());
+	BOOST_TEST(renderer().pipeline_problems().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

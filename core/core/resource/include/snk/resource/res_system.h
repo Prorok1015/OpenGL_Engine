@@ -263,6 +263,8 @@ namespace res
 		// #46, tests) everything is keyed by tag, as before. Setting another index (nullptr detaches it) evicts what waits
 		// for a batch and binds every tag anew: entries move to their new key, none is lost.
 		void set_asset_index(std::shared_ptr<const asset_index> index);
+		// Moves when the index is set or changes: what a caller derived from asset_id_of is derived again.
+		std::uint64_t asset_index_epoch() const { return root().m_rebind_epoch.load(std::memory_order_acquire); }
 		// The number of the batch subscribe_changes listeners are being given now (main thread, inside a listener): the
 		// index owner passes the last one it has taken in to apply_asset_batch. Batches are numbered as the watcher makes
 		// them, so a number names the changes that batch holds, whenever it is delivered.
@@ -424,6 +426,8 @@ namespace res
 			keep_warm(res.get_control_block(), key_for<T>(tag));
 		}
 
+		// Found at once by this system and its layers. A tag without data is written by the main queue; from then on a layer
+		// with its own adapter for the type loads a copy of its own.
 		template<class RESOURCE>
 		void pin_resource(const res::tag& tag, RESOURCE&& resource) {
 			using stored_type = std::remove_cvref_t<RESOURCE>;
@@ -590,6 +594,9 @@ namespace res
 		void forget_erased(const res::tag& tag);
 
 		std::shared_ptr<resource_handle> find_cached(const cache_key& key);
+		// The block a parent pinned under `tag` while pin_resource has not written it yet: a layer that loads the type with its
+		// own adapter has no data to load until then (#1799). nullptr when the data is there or this layer has a block of it.
+		std::shared_ptr<resource_handle> unwritten_parent_pin(const res::tag& tag, ds::type_id type);
 
 		// warmup / pin_resource: not templates, so the callbacks they leave on blocks (the parent's, the main queue) are
 		// the engine's code and hold nothing of the caller's binary.
