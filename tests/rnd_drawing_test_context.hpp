@@ -48,8 +48,15 @@ public:
 	void bind_frame() override {}
 	const rnd::compiled_material& material(rnd::material_instance_id) const override { return m_material; }
 	void bind_material(rnd::material_instance_id) override {}
-	void upload_objects(std::span<const rnd::object_data>, std::span<const glm::mat4>) override {}
+	void upload_objects(std::span<const rnd::object_data> objects, std::span<const glm::mat4>) override
+	{
+		m_uploaded.assign(objects.begin(), objects.end());
+	}
 	void bind_object(std::uint32_t, const res::tag&) override {}
+
+	// The material every id names.
+	rnd::compiled_material& edit_material() { return m_material; }
+	const std::vector<rnd::object_data>& uploaded() const { return m_uploaded; }
 
 	rnd::variant_id variant() const { return m_material.base; }
 	// The `time` of every write_view, in order.
@@ -64,6 +71,7 @@ private:
 	rnd::shader_config_cache m_variants;
 	rnd::compiled_material m_material;
 	std::vector<float> m_view_times;
+	std::vector<rnd::object_data> m_uploaded;
 };
 
 }

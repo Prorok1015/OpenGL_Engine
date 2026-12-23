@@ -440,6 +440,26 @@ BOOST_AUTO_TEST_CASE(TheMaterialIsABlockAndThreeMapsOfSet2)
 	}
 }
 
+// #1623: every map of set 2 is read at its slot's region, in the prepass as in the colour pass, or an atlas would cut the
+// depth by another texture than the colour.
+BOOST_AUTO_TEST_CASE(EveryMapIsReadAtItsSlotsRegion_InThePrepassToo)
+{
+	const fs::path dir = fs::path{ SNK_CORE_RES_DIR } / "shaders";
+	const std::string lib = code_of(read_file(dir / "per_draw_lib.glsl"));
+	BOOST_TEST(lib.find("vec4 samplerUvRects[" + std::to_string(rnd::bindings::material_texture_count) + "]") != std::string::npos);
+	BOOST_TEST(lib.find("SNK_UBO(2, " + std::to_string(rnd::bindings::material_uv_slot) + ") uniform MaterialUv") != std::string::npos);
+
+	const std::string phong = code_of(read_file(dir / "phong_model_lib.frag"));
+	BOOST_TEST(phong.find("#include \"per_draw_lib.glsl\"") != std::string::npos);
+	BOOST_TEST(phong.find("texture(diffuseTxm, samplerUv(0, uv))") != std::string::npos);
+	BOOST_TEST(phong.find("texture(specularTxm, samplerUv(1, uv))") != std::string::npos);
+	for (const char* frag : { "scene.frag", "z_prepass.frag", "mix_opaque_trans_scene.frag" }) {
+		const std::string code = code_of(read_file(dir / frag));
+		BOOST_TEST(code.find("texture(normalTxm, samplerUv(2, PS.UV))") != std::string::npos, frag);
+		BOOST_TEST(code.find("getMaterialColor(PS.UV)") != std::string::npos, frag);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(TheObjectDataBlock_HasTheStd140OffsetsOfItsCppStruct)
 {
 	// The members of ObjectData in snk_common.glsl, laid out by std140 (#1473): mat4 and vec4 align to 16, uint to 4, an

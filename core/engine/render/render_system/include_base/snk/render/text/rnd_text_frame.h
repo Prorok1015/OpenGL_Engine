@@ -19,6 +19,7 @@ namespace rnd
 		glm::vec4 uv_rect{ 0.0f };
 		std::uint32_t page = 0;
 		std::uint32_t line = 0;
+		float baseline = 0.0f;
 	};
 
 	enum class text_render_mode : std::uint8_t

@@ -21,8 +21,9 @@ namespace rnd::bindings
 	inline constexpr std::uint32_t reveal_slot = 1;
 	inline constexpr std::uint32_t sky_slot = 0;
 
-	// Set 2, material: the MaterialParams block and the maps of the phong shaders (SNK_TEX(2, n)).
+	// Set 2, material: the MaterialParams and MaterialUv blocks and the maps of the phong shaders (SNK_TEX(2, n)).
 	inline constexpr std::uint32_t material_params_slot = 0;
+	inline constexpr std::uint32_t material_uv_slot = 1;
 	inline constexpr std::uint32_t diffuse_slot = 0;
 	inline constexpr std::uint32_t specular_slot = 1;
 	inline constexpr std::uint32_t normal_slot = 2;
@@ -79,6 +80,15 @@ namespace rnd
 	static_assert(offsetof(object_data, slice_uv) == 192);
 	static_assert(sizeof(object_data) == 208);
 
+	// std140 block MaterialUv of per_draw_lib.glsl: which part of its texture each slot of set 2 reads.
+	struct material_uv
+	{
+		glm::vec4 rects[bindings::material_texture_count]{ whole_uv_rect, whole_uv_rect, whole_uv_rect };
+	};
+
+	static_assert(bindings::material_texture_count == 3, "samplerUvRects of per_draw_lib.glsl has a rect a slot: change both");
+	static_assert(sizeof(material_uv) == 16 * bindings::material_texture_count);
+
 	// Set 0: Matrices and GlobalLights, read by vertex and fragment stages.
 	inline driver::bind_group_layout_desc frame_layout_desc()
 	{
@@ -105,7 +115,7 @@ namespace rnd
 		return desc;
 	}
 
-	// Set 2: MaterialParams and the three maps. A map the material does not have is a placeholder texture.
+	// Set 2: MaterialParams, the three maps and MaterialUv. A map the material does not have is a placeholder texture.
 	inline driver::bind_group_layout_desc material_layout_desc()
 	{
 		driver::bind_group_layout_desc desc;
@@ -113,6 +123,7 @@ namespace rnd
 		desc.entries.push_back({ driver::binding_type::texture, bindings::diffuse_slot, driver::shader_stage::fragment, false });
 		desc.entries.push_back({ driver::binding_type::texture, bindings::specular_slot, driver::shader_stage::fragment, false });
 		desc.entries.push_back({ driver::binding_type::texture, bindings::normal_slot, driver::shader_stage::fragment, false });
+		desc.entries.push_back({ driver::binding_type::ubo, bindings::material_uv_slot, driver::shader_stage::fragment, false });
 		return desc;
 	}
 
