@@ -9,7 +9,6 @@
 #include "rnd_pipeline_desc_adapter.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -604,20 +603,23 @@ std::optional<bool> rnd::setting_matches(const std::string& key, const boost::js
 	if (!variable) {
 		return std::nullopt;
 	}
-	if (const auto* text_variable = dynamic_cast<const cfg::variable<std::string>*>(variable)) {
-		return wanted.is_string() && text_variable->value() == std::string_view{ wanted.get_string() };
+	const auto is_text = [&wanted](std::string_view text) {
+		return wanted.is_string() && text == std::string_view{ wanted.get_string() };
+	};
+	// The value is read as it is: a std::string made at every frame allocates in MSVC's debug runtime, however short.
+	if (const auto* flag = dynamic_cast<const cfg::variable<bool>*>(variable)) {
+		return wanted.is_bool() ? flag->value() == wanted.get_bool() : is_text(flag->value() ? "true" : "false");
 	}
-	// The text of a boolean or a number is short enough to stay off the heap.
-	const std::string text = variable->text();
-	if (wanted.is_bool()) {
-		return text == (wanted.get_bool() ? "true" : "false");
+	if (const auto* integer = dynamic_cast<const cfg::variable<int>*>(variable); integer && wanted.is_number()) {
+		return static_cast<double>(integer->value()) == wanted.to_number<double>();
 	}
-	if (wanted.is_string()) {
-		return text == std::string_view{ wanted.get_string() };
+	if (const auto* real = dynamic_cast<const cfg::variable<float>*>(variable); real && wanted.is_number()) {
+		return real->value() == static_cast<float>(wanted.to_number<double>());
 	}
-	double number = 0.0;
-	const auto [end, failure] = std::from_chars(text.data(), text.data() + text.size(), number);
-	return failure == std::errc{} && end == text.data() + text.size() && number == wanted.to_number<double>();
+	if (const auto* text = dynamic_cast<const cfg::variable<std::string>*>(variable)) {
+		return is_text(text->value());
+	}
+	return wanted.is_string() && is_text(variable->text());
 }
 
 std::vector<res::tag> rnd::find_parent_cycle(const res::tag& first,
