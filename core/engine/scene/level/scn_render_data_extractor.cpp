@@ -72,6 +72,8 @@ namespace {
             const text_placement placement = placement_of(text, transform);
             run.world = placement.matrix;
             run.entity = entt::to_integral(entity);
+            const auto* spatial = reg.try_get<scn::spatial_layers>(entity);
+            run.layers = (spatial ? *spatial : scn::spatial_layers{}).mask.raw();
             run.size = text.size;
             if (text.overflow == scn::text_overflow::clip) {
                 run.clip_box = placement.box;
@@ -187,6 +189,10 @@ namespace {
                 if (run.glyph_count == 0) {
                     continue;
                 }
+                const auto visible = rnd::visible_layers(run.layers, camera.cull_mask);
+                if (!visible) {
+                    continue;
+                }
                 const glm::mat4 clip_from_entity = clip_from_world * run.world;
                 if (too_small_to_draw(run, camera, clip_from_entity, services.min_pixels())) {
                     continue;
@@ -218,6 +224,7 @@ namespace {
                     dc.transform = run.world;
                     dc.material = material;
                     dc.variant = variant;
+                    dc.layers = *visible;
                     dc.sort_key = rnd::make_sort_key(cutout ? rnd::draw_pass::opaque : rnd::draw_pass::transparent,
                         variant.value, material.index, view_depth);
                     if (places) {

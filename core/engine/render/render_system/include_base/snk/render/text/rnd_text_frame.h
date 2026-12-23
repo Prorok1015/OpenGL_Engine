@@ -43,6 +43,8 @@ namespace rnd
 		std::uint32_t glyph_count = 0;
 		// entt::to_integral of the text's entity: where in the hierarchy its draws go.
 		std::uint32_t entity = 0;
+		// The entity's scn::spatial_layers.
+		std::uint32_t layers = 1u;
 		// The em in the units of `world`.
 		float size = 1.0f;
 		// overflow: clip: the box the glyphs are cut to; 0 on an axis without a limit.

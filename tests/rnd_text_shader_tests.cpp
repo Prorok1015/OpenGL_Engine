@@ -70,4 +70,19 @@ BOOST_AUTO_TEST_CASE(BothTextShaders_DeclareTheUiMode_WithOneOutputAndNoWeight)
 	BOOST_TEST(branch.find("fragWeight") == std::string::npos);
 }
 
+// What the extractor draws the stream with: each engine material's shader takes the stream's vertex.
+BOOST_AUTO_TEST_CASE(TheShadersOfBothTextMaterials_TakeTheStreamsVertex)
+{
+	const auto file_of = [](const boost::json::value& tag) {
+		const std::string text{ tag.as_string().c_str() };
+		return text.substr(std::string_view("res://").size());
+	};
+	for (const char* material : { "materials/text_sdf.material.desc", "materials/text_sdf_cutout.material.desc" }) {
+		const boost::json::value desc = boost::json::parse(core_res(material));
+		const boost::json::value shader = boost::json::parse(core_res(file_of(desc.at("shader")).c_str()));
+		const std::optional<std::string> problem = rnd::stream_layout_problem(core_res(file_of(shader.at("vertex")).c_str()));
+		BOOST_TEST(!problem.has_value(), material << ": " << problem.value_or(""));
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
