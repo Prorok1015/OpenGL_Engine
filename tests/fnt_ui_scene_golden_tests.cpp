@@ -53,9 +53,8 @@ namespace
 				});
 			storage.require<app::frame_stage_registry>().add_stage("ui_scene_draw_count", app::builtin_stage::extract,
 				app::stage_side::after, [this](app::stage_context&) {
-					const res::tag hud{ res::tag::memory, "__ui_scene_hud" };
 					for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
-						if (!packet.camera.color_targets.empty() && packet.camera.color_targets[0] == hud) {
+						if (!packet.camera.color_targets.empty() && packet.camera.color_targets[0] == hud_target) {
 							hud_draws = packet.opaque_draws.size() + packet.transparent_draws.size();
 						}
 					}
@@ -69,6 +68,7 @@ namespace
 		}
 
 		const res::tag target{ res::tag::memory, "ui_scene_picture" };
+		res::tag hud_target{ res::tag::memory, "__ui_scene_hud" };
 		std::size_t hud_draws = 0;
 
 		void show(glm::ivec2 size, float player_scale)
@@ -105,7 +105,7 @@ namespace
 			auto& hud = state_of("hud");
 			const entt::entity camera = hud.view<const scn::camera_component>().front();
 			const glm::ivec2 size = hud.get<scn::camera_component>(camera).m_viewport.size;
-			const golden::picture own = read(res::tag{ res::tag::memory, "__ui_scene_hud" }, size);
+			const golden::picture own = read(hud_target, size);
 			golden::write_png(std::filesystem::path("ui_scene_review") / "hud_target_blank.png", own);
 			std::string out = "window pixel";
 			for (int i = 0; i < 4; ++i) out += " " + std::to_string(static_cast<int>(static_cast<std::uint8_t>(shown.rgba[i])));
@@ -191,6 +191,30 @@ BOOST_AUTO_TEST_CASE(UiScene_ReviewFrames, * tt::disabled())
 
 	click(hud_node("open_dialog"));
 	keep_for_review("02_dialog");
+}
+
+BOOST_AUTO_TEST_CASE(UiRoom_1920x1080_100, * tt::disabled())
+{
+	level_path = "levels/ui_room.desc";
+	hud_target = res::tag{ res::tag::memory, "__ui_room_hud" };
+	check({ 1920, 1080 }, 1.f, "ui_room_1920x1080_100");
+}
+
+BOOST_AUTO_TEST_CASE(UiRoom_ReviewFrames, * tt::disabled())
+{
+	level_path = "levels/ui_room.desc";
+	hud_target = res::tag{ res::tag::memory, "__ui_room_hud" };
+	show({ 1920, 1080 }, 1.f);
+	keep_for_review("03_room");
+
+	drag(on_monitor_node("hand_1"), on_monitor({ 640.f, 400.f }), false);
+	keep_for_review("04_room_dragging_on_the_monitor");
+	left(core::inp::KEY_ACTION::UP);
+	frames(k_settle_frames);
+
+	click(card(3));
+	click_at(on_monitor_node("slot"));
+	keep_for_review("05_room_hud_card_in_the_slot");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

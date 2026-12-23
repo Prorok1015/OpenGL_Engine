@@ -249,3 +249,96 @@ BOOST_AUTO_TEST_CASE(TheGrid_ScrollsByTheWheel_WithAFewLiveCards)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+namespace
+{
+	struct ui_room_fixture : ui_scene_input_fixture
+	{
+		ui_room_fixture()
+		{
+			level_path = "levels/ui_room.desc";
+			open({ 1920, 1080 }, 1.f);
+		}
+
+		std::string card_text(int index) { return text_of(hud_node("name", card(index))); }
+	};
+}
+
+BOOST_FIXTURE_TEST_SUITE(UiSandboxRoomTests, ui_room_fixture)
+
+BOOST_AUTO_TEST_CASE(APressOnTheMonitorsSlot_PutsTheCardChosenInTheHudThere)
+{
+	const std::string empty = name_on_monitor("slot");
+	click_at(on_monitor_node("slot"));
+	BOOST_TEST(name_on_monitor("slot") == empty);
+
+	click(card(2));
+	BOOST_TEST(name_on_monitor("slot") == empty);
+	click_at(on_monitor_node("slot"));
+	BOOST_TEST(name_on_monitor("slot") == card_text(2));
+
+	click(card(3));
+	click_at(on_monitor_node("slot"));
+	BOOST_TEST(name_on_monitor("slot") == card_text(3));
+}
+
+BOOST_AUTO_TEST_CASE(ACardDraggedOnTheMonitor_FollowsTheCursor_GoesIntoTheSlot_AndReturnsHome)
+{
+	const scn::ui_rect home = monitor_rect("hand_1");
+	const scn::ui_rect slot = monitor_rect("slot");
+	const glm::vec2 to_slot = (slot.min + slot.max - home.min - home.max) * 0.5f;
+
+	drag(on_monitor_node("hand_1"), on_monitor_node("slot"), false);
+	const glm::vec2 moved = monitor_rect("hand_1").min - home.min;
+	BOOST_TEST(moved.x == to_slot.x, boost::test_tools::tolerance(0.02f));
+	BOOST_TEST(std::abs(moved.y - to_slot.y) < 2.f);
+
+	left(KEY_ACTION::UP);
+	frames(k_settle_frames);
+	BOOST_TEST(name_on_monitor("slot") == name_on_monitor("hand_1"));
+	BOOST_TEST((monitor_rect("hand_1").min == home.min));
+}
+
+BOOST_AUTO_TEST_CASE(ACardDroppedBesideTheSlot_ReturnsHome_AndTheSlotStays)
+{
+	const std::string empty = name_on_monitor("slot");
+	const scn::ui_rect home = monitor_rect("hand_0");
+	drag(on_monitor_node("hand_0"), on_monitor({ 512.f, 500.f }));
+	BOOST_TEST(name_on_monitor("slot") == empty);
+	BOOST_TEST((monitor_rect("hand_0").min == home.min));
+}
+
+BOOST_AUTO_TEST_CASE(TheHudOverTheMonitor_TakesTheCursor)
+{
+	const std::string empty = name_on_monitor("slot");
+	click(card(2));
+	auto& reg = state_of("hud");
+	reg.patch<scn::ui_anchor>(hud_node("bar"), [](scn::ui_anchor& anchor) { anchor.offset_min.y = -960.f; });
+	frames(k_settle_frames);
+
+	click_at(on_monitor_node("slot"));
+	BOOST_TEST(name_on_monitor("slot") == empty);
+}
+
+BOOST_AUTO_TEST_CASE(UnderAHudDialog_TheMonitorHearsNothing)
+{
+	const std::string empty = name_on_monitor("slot");
+	const scn::ui_rect home = monitor_rect("hand_0");
+	click(card(2));
+	click(hud_node("open_dialog"));
+	BOOST_REQUIRE(dialog_open());
+
+	click_at(on_monitor_node("slot"));
+	drag(on_monitor_node("hand_0"), on_monitor_node("slot"), false);
+	BOOST_TEST((monitor_rect("hand_0").min == home.min));
+	left(KEY_ACTION::UP);
+	frames(k_settle_frames);
+	BOOST_TEST(name_on_monitor("slot") == empty);
+
+	click(hud_node("cancel"));
+	BOOST_REQUIRE(!dialog_open());
+	click_at(on_monitor_node("slot"));
+	BOOST_TEST(name_on_monitor("slot") == card_text(2));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

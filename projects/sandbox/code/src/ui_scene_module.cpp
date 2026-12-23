@@ -1,4 +1,4 @@
-// The game module of the sandbox's UI scene: loaded with the project's level, it adds sandbox::ui_scene.
+// The game module of the sandbox's UI levels: loaded with the project, it adds their systems.
 #include "ui_scene.h"
 
 #include <snk/application/app_module_entry.h>
@@ -13,8 +13,7 @@ namespace
 
 		void register_content(scn::scene_layer& layer, ds::app_data_storage&) override
 		{
-			layer.systems().register_system<&sandbox::ui_scene_system>(sandbox::k_ui_scene_system,
-				{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } });
+			sandbox::register_ui_systems(layer.systems());
 		}
 	};
 }

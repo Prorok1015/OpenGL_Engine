@@ -93,16 +93,9 @@ namespace
 		set_text(reg, scn::find_node(reg, dialog, "cancel"), "label", "Отмена · Cancel");
 	}
 
-	void click(entt::registry& reg, sandbox::ui_scene_state& state, entt::entity element)
+	// The dialog's button and the buttons of the dialog.
+	void click_dialog(entt::registry& reg, entt::entity element)
 	{
-		const entt::entity root = reg.view<const scn::world_root_component>().front();
-		if (const auto* item = reg.try_get<scn::ui_item>(element)) {
-			state.selected = item->index;
-			const entt::entity panel = scn::find_node(reg, root, "selection");
-			set_art(reg, panel, "selected_art", item->index);
-			set_text(reg, panel, "selected_name", card_name(item->index));
-			return;
-		}
 		const auto* named = reg.try_get<scn::name_component>(element);
 		if (!named) return;
 		const entt::entity dialog = sandbox::open_dialog_of(reg);
@@ -111,6 +104,87 @@ namespace
 			word_dialog(reg, scn::spawn_prefab(reg, res::tag{ res::tag::engine, "ui/dialog.prefab.desc" }, std::nullopt, layout));
 		} else if ((named->name == "ok" || named->name == "cancel") && dialog != entt::null) {
 			scn::despawn(reg, dialog);
+		}
+	}
+
+	void click(entt::registry& reg, sandbox::ui_scene_state& state, entt::entity element)
+	{
+		if (const auto* item = reg.try_get<scn::ui_item>(element)) {
+			state.selected = item->index;
+			const entt::entity root = reg.view<const scn::world_root_component>().front();
+			const entt::entity panel = scn::find_node(reg, root, "selection");
+			set_art(reg, panel, "selected_art", item->index);
+			set_text(reg, panel, "selected_name", card_name(item->index));
+			return;
+		}
+		click_dialog(reg, element);
+	}
+
+	struct ui_room_monitor_state
+	{
+		std::unordered_map<entt::entity, int> hand;
+		glm::vec2 grabbed_at{ 0.f };
+		entt::entity dragged = entt::null;
+		scn::ui_anchor home;
+	};
+
+	void deal_hand(entt::registry& reg, ui_room_monitor_state& state)
+	{
+		if (!state.hand.empty()) return;
+		const entt::entity root = reg.view<const scn::world_root_component>().front();
+		for (int i = 0; i < sandbox::k_monitor_hand_count; ++i) {
+			const entt::entity card = scn::find_node(reg, root, std::format("hand_{}", i));
+			if (card == entt::null) continue;
+			state.hand.emplace(card, i);
+			set_art(reg, card, "art", i);
+			set_text(reg, card, "name", card_name(i));
+		}
+	}
+
+	bool is_slot(const entt::registry& reg, entt::entity element)
+	{
+		if (element == entt::null || !reg.valid(element)) return false;
+		const auto* named = reg.try_get<scn::name_component>(element);
+		return named && named->name == "slot";
+	}
+
+	void place_in_slot(entt::registry& reg, entt::entity slot, int index)
+	{
+		set_art(reg, slot, "art", index);
+		set_text(reg, slot, "name", card_name(index));
+	}
+
+	void drag_card(entt::registry& reg, ui_room_monitor_state& state, glm::vec2 local)
+	{
+		const glm::vec2 by = local - state.grabbed_at;
+		reg.patch<scn::ui_anchor>(state.dragged, [by](scn::ui_anchor& anchor) {
+			anchor.offset_min += by;
+			anchor.offset_max += by;
+		});
+	}
+
+	void monitor_event(entt::registry& reg, ui_room_monitor_state& state, const scn::ui_pointer_event& event)
+	{
+		using kind = scn::ui_pointer_kind;
+		const bool in_hand = state.hand.contains(event.element);
+		if (event.kind == kind::press && in_hand) {
+			state.grabbed_at = event.local;
+		} else if (event.kind == kind::drag_start && in_hand) {
+			state.dragged = event.element;
+			state.home = reg.get<scn::ui_anchor>(event.element);
+			drag_card(reg, state, event.local);
+		} else if (event.kind == kind::drag_move && event.element == state.dragged) {
+			drag_card(reg, state, event.local);
+		} else if ((event.kind == kind::drop || event.kind == kind::drag_cancel) && event.element == state.dragged) {
+			if (event.kind == kind::drop && is_slot(reg, event.target)) {
+				place_in_slot(reg, event.target, state.hand.at(event.element));
+			}
+			reg.replace<scn::ui_anchor>(state.dragged, state.home);
+			state.dragged = entt::null;
+		} else if (event.kind == kind::click && is_slot(reg, event.element)) {
+			const auto* board = reg.ctx().find<ecs::blackboard_reader>();
+			const int* selected = board ? board->find(sandbox::k_selected_card_key) : nullptr;
+			if (selected) place_in_slot(reg, event.element, *selected);
 		}
 	}
 }
@@ -135,4 +209,40 @@ void sandbox::ui_scene_system(entt::registry& reg, const ecs::event_reader<scn::
 		}
 	}
 	paint_cards(reg, state.selected);
+}
+
+void sandbox::ui_room_hud_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
+{
+	auto& state = reg.ctx().emplace<ui_scene_state>();
+	fill_cards(reg, state);
+	for (const auto& event : events.events()) {
+		const entt::entity element = event.payload.element;
+		if (event.payload.kind != scn::ui_pointer_kind::click || !reg.valid(element)) continue;
+		if (const auto* item = reg.try_get<scn::ui_item>(element)) {
+			state.selected = item->index;
+			if (auto* board = reg.ctx().find<ecs::blackboard_writer>()) board->set(k_selected_card_key, item->index);
+		} else {
+			click_dialog(reg, element);
+		}
+	}
+	paint_cards(reg, state.selected);
+}
+
+void sandbox::ui_room_monitor_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
+{
+	auto& state = reg.ctx().emplace<ui_room_monitor_state>();
+	deal_hand(reg, state);
+	for (const auto& event : events.events()) {
+		if (reg.valid(event.payload.element)) monitor_event(reg, state, event.payload);
+	}
+}
+
+void sandbox::register_ui_systems(ecs::system_factory& factory)
+{
+	factory.register_system<&ui_scene_system>(k_ui_scene_system,
+		{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } });
+	factory.register_system<&ui_room_hud_system>(k_ui_room_hud_system,
+		{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } });
+	factory.register_system<&ui_room_monitor_system>(k_ui_room_monitor_system,
+		{ .phase = ecs::phase::post_update, .before = { "scn::ui_layout" } });
 }

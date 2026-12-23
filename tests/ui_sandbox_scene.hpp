@@ -19,6 +19,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <memory>
 #include <string>
@@ -33,14 +34,16 @@ namespace test_util
 				mount_dir(resources.registrate_resolver<ram_resolver>(res::tag::engine), SNK_CORE_RES_DIR, res::tag::engine);
 			}, {}, window)
 		{
-			storage.require<ecs::system_factory>().register_system<&sandbox::ui_scene_system>(sandbox::k_ui_scene_system,
-				{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } });
+			sandbox::register_ui_systems(storage.require<ecs::system_factory>());
 		}
+
+		// The level with its HUD in the world "hud"; the room adds the world "monitor".
+		std::string_view level_path = "levels/ui_scene.desc";
 
 		void load_scene(glm::ivec2 size, float player_scale, const res::tag& target = {})
 		{
 			auto& levels = storage.require<scn::context_manager>();
-			BOOST_REQUIRE(levels.load_level(res::tag::make("levels/ui_scene.desc")));
+			BOOST_REQUIRE(levels.load_level(res::tag::make(level_path)));
 			levels.level_set().set_mode(ecs::run_mode::play);
 			pump(tasks);
 			auto& room = state_of("room");
@@ -117,9 +120,11 @@ namespace test_util
 		void move_to(glm::vec2 at) { send(core::inp::cursor_move_event{ at }); }
 		void left(core::inp::KEY_ACTION action) { send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, action }); }
 
-		void click(entt::entity e)
+		void click(entt::entity e) { click_at(middle(e)); }
+
+		void click_at(glm::vec2 at)
 		{
-			move_to(middle(e));
+			move_to(at);
 			frames(2);
 			left(core::inp::KEY_ACTION::DOWN);
 			frames(1);
@@ -142,6 +147,60 @@ namespace test_util
 			}
 			BOOST_REQUIRE_MESSAGE(false, "no card for item " << index);
 			return entt::null;
+		}
+
+		// A point of the room's monitor, in UI units of the world "monitor", as the window pixel that shows it: by the
+		// room's camera and the monitor's node as ui_room.desc places them.
+		glm::vec2 on_monitor(glm::vec2 units)
+		{
+			auto& monitor = state_of("monitor");
+			const glm::vec2 size = monitor.get<scn::ui_root>(monitor.view<scn::ui_root>().front()).size;
+			auto& room = state_of("room");
+			const entt::entity screen = scn::find_node(room, room.view<scn::world_root_component>().front(), "screen");
+			const entt::entity lens = room.view<scn::camera_component>().front();
+			const glm::mat4 projection = glm::perspective(glm::radians(room.get<scn::camera_component>(lens).fov),
+				static_cast<float>(window.x) / window.y, 0.1f, 100.f);
+			const glm::vec4 clip = projection * glm::inverse(room.get<scn::world_transform>(lens).world)
+				* room.get<scn::world_transform>(screen).world
+				* glm::vec4{ units.x / size.x - 0.5f, 0.5f - units.y / size.y, 0.f, 1.f };
+			const glm::vec2 ndc = glm::vec2{ clip } / clip.w;
+			return { (ndc.x + 1.f) * 0.5f * window.x, (1.f - ndc.y) * 0.5f * window.y };
+		}
+
+		entt::entity monitor_node(std::string_view name, entt::entity under = entt::null)
+		{
+			auto& reg = state_of("monitor");
+			if (under == entt::null) under = reg.view<scn::world_root_component>().front();
+			const entt::entity found = scn::find_node(reg, under, name);
+			BOOST_REQUIRE_MESSAGE(found != entt::entity{ entt::null }, "no node " << name);
+			return found;
+		}
+
+		scn::ui_rect monitor_rect(std::string_view name) { return state_of("monitor").get<scn::ui_rect>(monitor_node(name)); }
+
+		glm::vec2 on_monitor_node(std::string_view name)
+		{
+			const scn::ui_rect rect = monitor_rect(name);
+			return on_monitor((rect.min + rect.max) * 0.5f);
+		}
+
+		std::string name_on_monitor(std::string_view node)
+		{
+			return state_of("monitor").get<scn::text_component>(monitor_node("name", monitor_node(node))).text;
+		}
+
+		void drag(glm::vec2 from, glm::vec2 to, bool release = true)
+		{
+			move_to(from);
+			frames(2);
+			left(core::inp::KEY_ACTION::DOWN);
+			frames(1);
+			for (int step = 1; step <= 4; ++step) {
+				move_to(glm::mix(from, to, step / 4.f));
+				frames(1);
+			}
+			if (release) left(core::inp::KEY_ACTION::UP);
+			frames(k_settle_frames);
 		}
 
 		bool dialog_open()

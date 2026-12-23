@@ -1,0 +1,463 @@
+{
+    "__type" : "level_desc",
+    "__version" : 2,
+    "name" : "ui_room",
+    "worlds" : [
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "room",
+            "systems" : [
+                "inp::update_input_state",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "3000000000000000",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "3000000000000001",
+                    "name" : "camera",
+                    "transform" : {
+                        "position" : [0.0, 0.0, 1.8]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2
+                        }
+                    }
+                },
+                {
+                    "__id" : "3000000000000002",
+                    "name" : "screen",
+                    "transform" : {
+                        "position" : [0.0, 0.3, 0.0],
+                        "rotation" : [0.0, 25.0, 0.0],
+                        "scale" : [3.2, 1.8, 1.0]
+                    },
+                    "components" : {
+                        "display" : {
+                            "__type" : "world_display_desc",
+                            "__version" : 1,
+                            "world" : "monitor"
+                        },
+                        "input" : {
+                            "__type" : "display_input_desc",
+                            "__version" : 1
+                        },
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : {
+                                "guid" : "5b0e7c1a-3d52-4f6e-9a08-7e1c2d4b6f93",
+                                "path" : "res://bench/bench_quad.desc"
+                            },
+                            "vx_begin" : 0,
+                            "vx_end" : 4,
+                            "ind_begin" : 0,
+                            "ind_end" : 6,
+                            "material" : {
+                                "guid" : "f7ee56df-7b36-4113-9fd5-39a2b997a1a2",
+                                "path" : "res://materials/monitor.material.desc"
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id" : "3000000000000003",
+                    "name" : "hud_display",
+                    "components" : {
+                        "display" : {
+                            "__type" : "world_display_desc",
+                            "__version" : 1,
+                            "world" : "hud",
+                            "output" : "screen"
+                        },
+                        "fit" : {
+                            "__type" : "display_fit_desc",
+                            "__version" : 1,
+                            "mode" : "resize"
+                        },
+                        "input" : {
+                            "__type" : "display_input_desc",
+                            "__version" : 1
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "hud",
+            "systems" : [
+                "inp::update_input_state",
+                "scn::ui_grid",
+                "scn::ui_pointer",
+                "sandbox::ui_room_hud",
+                "scn::ui_layout",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "3100000000000000",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "3100000000000001",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "color_targets" : ["memory://__ui_room_hud"],
+                            "projection" : "ortho",
+                            "layer" : 1
+                        },
+                        "pipeline" : {
+                            "__type" : "camera_pipeline_desc",
+                            "__version" : 1,
+                            "pipeline" : "engine://pipelines/ui.pipeline.desc",
+                            "rect" : {
+                                "left" : 0.0,
+                                "right" : 1920.0,
+                                "top" : 0.0,
+                                "bottom" : 1080.0
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id" : "3100000000000002",
+                    "name" : "layout",
+                    "components" : {
+                        "root" : {
+                            "__type" : "ui_root_desc",
+                            "__version" : 1,
+                            "size" : [1920.0, 1080.0]
+                        }
+                    },
+                    "children" : [
+                        {
+                            "__id" : "3100000000000003",
+                            "name" : "title",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [32.0, 24.0],
+                                    "offset_max" : [632.0, 72.0]
+                                },
+                                "text" : {
+                                    "__type" : "text_desc",
+                                    "__version" : 1,
+                                    "text" : "Комната с монитором · Monitor room",
+                                    "size" : 32.0,
+                                    "wrap" : "none"
+                                }
+                            }
+                        },
+                        {
+                            "__id" : "3100000000000004",
+                            "name" : "bar",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "min" : [0.0, 1.0],
+                                    "max" : [1.0, 1.0],
+                                    "offset_min" : [0.0, -236.0],
+                                    "offset_max" : [0.0, 0.0]
+                                },
+                                "ref" : "engine://ui/panel.prefab.desc"
+                            },
+                            "children" : [
+                                {
+                                    "__id" : "3100000000000005",
+                                    "name" : "cards",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "max" : [1.0, 1.0],
+                                            "offset_min" : [24.0, 24.0],
+                                            "offset_max" : [-288.0, -24.0]
+                                        },
+                                        "grid" : {
+                                            "__type" : "ui_grid_desc",
+                                            "__version" : 1,
+                                            "item_prefab" : {
+                                                "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
+                                                "path" : "res://ui/card.prefab.desc"
+                                            },
+                                            "item_size" : [200.0, 188.0],
+                                            "spacing" : [16.0, 16.0],
+                                            "count" : 4,
+                                            "columns" : 4
+                                        },
+                                        "ref" : "engine://ui/grid.prefab.desc"
+                                    }
+                                },
+                                {
+                                    "__id" : "3100000000000006",
+                                    "name" : "open_dialog",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "min" : [1.0, 0.0],
+                                            "max" : [1.0, 0.0],
+                                            "offset_min" : [-248.0, 24.0],
+                                            "offset_max" : [-24.0, 80.0]
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
+                                    },
+                                    "overrides" : [
+                                        {
+                                            "target" : ["00000000000000b1"],
+                                            "component" : "text",
+                                            "path" : "/text",
+                                            "value" : "Диалог Dialog"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "monitor",
+            "systems" : [
+                "inp::update_input_state",
+                "scn::ui_pointer",
+                "sandbox::ui_room_monitor",
+                "scn::ui_layout",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "3200000000000000",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "3200000000000001",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "color_targets" : ["memory://__ui_room_monitor"],
+                            "projection" : "ortho",
+                            "layer" : 1,
+                            "viewport" : [0, 0, 1024, 576]
+                        },
+                        "pipeline" : {
+                            "__type" : "camera_pipeline_desc",
+                            "__version" : 1,
+                            "pipeline" : "engine://pipelines/ui.pipeline.desc",
+                            "rect" : {
+                                "left" : 0.0,
+                                "right" : 1024.0,
+                                "top" : 0.0,
+                                "bottom" : 576.0
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id" : "3200000000000002",
+                    "name" : "layout",
+                    "components" : {
+                        "root" : {
+                            "__type" : "ui_root_desc",
+                            "__version" : 1,
+                            "size" : [1024.0, 576.0]
+                        }
+                    },
+                    "children" : [
+                        {
+                            "__id" : "3200000000000003",
+                            "name" : "backdrop",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "max" : [1.0, 1.0]
+                                },
+                                "image" : {
+                                    "__type" : "ui_image_desc",
+                                    "__version" : 1,
+                                    "color" : [0.06, 0.08, 0.12, 1.0]
+                                }
+                            }
+                        },
+                        {
+                            "__id" : "3200000000000004",
+                            "name" : "title",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [48.0, 40.0],
+                                    "offset_max" : [976.0, 100.0]
+                                },
+                                "text" : {
+                                    "__type" : "text_desc",
+                                    "__version" : 1,
+                                    "text" : "Монитор · Monitor",
+                                    "size" : 44.0,
+                                    "wrap" : "none"
+                                }
+                            }
+                        },
+                        {
+                            "__id" : "3200000000000005",
+                            "name" : "hint",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [48.0, 120.0],
+                                    "offset_max" : [976.0, 160.0]
+                                },
+                                "text" : {
+                                    "__type" : "text_desc",
+                                    "__version" : 1,
+                                    "text" : "Нажми на слот или перетащи карту · Press the slot or drag a card",
+                                    "size" : 24.0,
+                                    "wrap" : "none"
+                                }
+                            }
+                        },
+                        {
+                            "__id" : "3200000000000006",
+                            "name" : "slot",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [760.0, 200.0],
+                                    "offset_max" : [960.0, 388.0]
+                                },
+                                "ref" : "engine://ui/panel.prefab.desc"
+                            },
+                            "children" : [
+                                {
+                                    "__id" : "3200000000000007",
+                                    "name" : "art",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "max" : [1.0, 0.0],
+                                            "offset_min" : [12.0, 12.0],
+                                            "offset_max" : [-12.0, 140.0]
+                                        },
+                                        "image" : {
+                                            "__type" : "ui_image_desc",
+                                            "__version" : 1,
+                                            "color" : [0.2, 0.22, 0.28, 1.0]
+                                        }
+                                    }
+                                },
+                                {
+                                    "__id" : "3200000000000008",
+                                    "name" : "name",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "min" : [0.0, 1.0],
+                                            "max" : [1.0, 1.0],
+                                            "offset_min" : [8.0, -44.0],
+                                            "offset_max" : [-8.0, -8.0]
+                                        },
+                                        "text" : {
+                                            "__type" : "text_desc",
+                                            "__version" : 1,
+                                            "text" : "Слот · Slot",
+                                            "size" : 20.0,
+                                            "align_h" : "center",
+                                            "align_v" : "middle",
+                                            "wrap" : "none",
+                                            "overflow" : "ellipsis"
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "__id" : "3200000000000010",
+                            "name" : "hand_0",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [48.0, 200.0],
+                                    "offset_max" : [248.0, 388.0]
+                                },
+                                "ref" : {
+                                    "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
+                                    "path" : "res://ui/card.prefab.desc"
+                                }
+                            }
+                        },
+                        {
+                            "__id" : "3200000000000011",
+                            "name" : "hand_1",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [272.0, 200.0],
+                                    "offset_max" : [472.0, 388.0]
+                                },
+                                "ref" : {
+                                    "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
+                                    "path" : "res://ui/card.prefab.desc"
+                                }
+                            }
+                        },
+                        {
+                            "__id" : "3200000000000012",
+                            "name" : "hand_2",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [496.0, 200.0],
+                                    "offset_max" : [696.0, 388.0]
+                                },
+                                "ref" : {
+                                    "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
+                                    "path" : "res://ui/card.prefab.desc"
+                                }
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}
