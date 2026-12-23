@@ -15,7 +15,7 @@ namespace edt
 		// The level's file the world belongs to; empty when no world is named.
 		std::string level;
 		std::string world;
-		// Node ids from the children of the world's root; empty: the world itself.
+		// Node ids from the children of the world's root; empty: the world itself. With `resource`: a node of that prefab.
 		std::vector<std::uint64_t> path;
 		// A file to open; set only when no world is named.
 		std::string resource;

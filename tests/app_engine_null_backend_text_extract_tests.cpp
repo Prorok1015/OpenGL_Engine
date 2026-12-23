@@ -8,6 +8,7 @@
 #include <snk/render/text/rnd_text_frame.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_text_problems.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -16,6 +17,7 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -257,6 +259,129 @@ BOOST_AUTO_TEST_CASE(TheSameText_IsLaidOutOnce_FrameAfterFrame)
 	(void)frames_seen(3);
 	BOOST_TEST(text().cached_layouts() == cached);
 	BOOST_TEST(layout_of("AB").get() == before.get());
+}
+
+// #1658: what an edit in the Inspector does to the live entity (edt::patch_live_nodes) is in the picture of the next frame.
+BOOST_AUTO_TEST_CASE(ATextAssembledAgain_IsDrawnWithItsNewLetters)
+{
+	scn::world_context& w = world("text");
+	const entt::entity e = spawn(w, "AB");
+	spawn(w, "C");
+	(void)settled();
+	scn::text_component changed = w.state().get<scn::text_component>(e);
+	changed.text = "CAB";
+	w.state().emplace_or_replace<scn::text_component>(e, std::move(changed));
+	const std::vector<seen_world> next = settled(1);
+	BOOST_REQUIRE(next.size() == 1u);
+	const auto run = std::ranges::find(next[0].runs, entt::to_integral(e), &rnd::text_run::entity);
+	BOOST_REQUIRE(run != next[0].runs.end());
+	BOOST_TEST(run->glyph_count == 3u);
+	BOOST_TEST((run->bounds == layout_of("CAB")->run.bounds));
+}
+
+// #1658: an edit of the font file reaches the texts that name it, without a change of the component.
+BOOST_AUTO_TEST_CASE(AChangedFontFile_ChangesTheTextsThatNameIt)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	const std::vector<seen_world> before = settled();
+	BOOST_REQUIRE(before.size() == 1u);
+	const float width = before[0].runs.at(0).bounds.x;
+
+	memory_files->files[font] = test_util::to_bytes("glyph 65 1200\nglyph 66 1400\n");
+	storage.require<res::resource_system>().signal_changed(font);
+	const std::vector<seen_world> after = settled(8);
+	BOOST_REQUIRE(after.size() == 1u);
+	BOOST_TEST(after[0].runs.at(0).bounds.x > 1.5f * width);
+	BOOST_TEST(after[0].runs.at(0).glyph_count == 2u);
+}
+
+namespace
+{
+	const scn::text_problem* problem_of(scn::world_context& w, entt::entity e)
+	{
+		const auto* problems = w.state().ctx().find<scn::text_problems>();
+		if (!problems) return nullptr;
+		const auto found = std::ranges::find(problems->rows, e, &scn::text_problem::entity);
+		return found == problems->rows.end() ? nullptr : &*found;
+	}
+}
+
+// #1658: one layout serves equal texts, a row is of an entity.
+BOOST_AUTO_TEST_CASE(EachTextWithAProblem_HasARow_AlsoWhenTheyShareTheirLayout)
+{
+	scn::world_context& w = world("text");
+	const entt::entity fine = spawn(w, "AB");
+	const entt::entity first = spawn(w, "AZ");
+	const entt::entity second = spawn(w, "AZ");
+	(void)settled();
+	const auto* problems = w.state().ctx().find<scn::text_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_TEST(problems->rows.size() == 2u);
+	BOOST_TEST(!problem_of(w, fine));
+	for (const entt::entity e : { first, second }) {
+		const scn::text_problem* row = problem_of(w, e);
+		BOOST_REQUIRE(row);
+		BOOST_TEST(row->missing_glyphs == 1u);
+		BOOST_TEST((row->missing_examples[0] == U'Z'));
+		BOOST_TEST(!row->sticks_out);
+	}
+
+	const std::uint64_t generation = problems->generation;
+	(void)settled(3);
+	BOOST_TEST(problems->generation == generation);
+
+	w.state().get<scn::text_component>(first).text = "BA";
+	(void)settled(1);
+	BOOST_TEST(!problem_of(w, first));
+	BOOST_TEST(problem_of(w, second));
+	BOOST_TEST(problems->generation == generation + 1);
+
+	scn::set_visible(w.state(), second, false);
+	(void)settled(1);
+	BOOST_TEST(problems->rows.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AWorldWithoutAProblem_GetsNoRows)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	(void)settled();
+	BOOST_TEST(!w.state().ctx().contains<scn::text_problems>());
+}
+
+BOOST_AUTO_TEST_CASE(ATextLargerThanItsBox_AndOneWithoutAFont_HaveRows)
+{
+	scn::world_context& w = world("text");
+	const entt::entity large = spawn(w, "AAAA");
+	auto& boxed = w.state().get<scn::text_component>(large);
+	boxed.wrap = scn::text_wrap::none;
+	boxed.box = { 12.f, 100.f };
+	const entt::entity lost = spawn(w, "A");
+	w.state().get<scn::text_component>(lost).font = res::tag{ "memory://t/none.tfont" };
+	(void)settled();
+	BOOST_REQUIRE(problem_of(w, large));
+	BOOST_TEST(problem_of(w, large)->sticks_out);
+	BOOST_REQUIRE(problem_of(w, lost));
+	BOOST_TEST(problem_of(w, lost)->font_missing);
+	BOOST_TEST(!problem_of(w, lost)->sticks_out);
+
+	// An element of a layout has its rect in place of the box.
+	w.state().emplace<scn::ui_rect>(large, scn::ui_rect{ { 0.f, 0.f }, { 100.f, 100.f } });
+	(void)settled(1);
+	BOOST_TEST(!problem_of(w, large));
+}
+
+BOOST_AUTO_TEST_CASE(WhileAFontLoadsAgain_TheRowsStay)
+{
+	scn::world_context& w = world("text");
+	const entt::entity e = spawn(w, "AZ");
+	(void)settled();
+	BOOST_REQUIRE(problem_of(w, e));
+	memory_files->hold(font);
+	storage.require<res::resource_system>().signal_changed(font);
+	(void)settled(3);
+	BOOST_TEST(problem_of(w, e));
 }
 
 BOOST_AUTO_TEST_CASE(EachWorld_HasItsOwnTexts_UnderItsId)

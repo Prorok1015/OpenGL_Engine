@@ -19,6 +19,8 @@ namespace
 	constexpr std::uint32_t k_no_soft_hyphen = std::numeric_limits<std::uint32_t>::max();
 	constexpr std::size_t k_none = std::numeric_limits<std::size_t>::max();
 	constexpr float k_epsilon = 1e-4f;
+	// In em: less than this past the box is a rounding (a box measured with measure_text), and nobody sees it.
+	constexpr float k_fit_slack = 0.01f;
 	constexpr float k_tab_spaces = 4.0f;
 	// Shaping again can move the break to another unsafe glyph and back; past this the line is placed as it is.
 	constexpr int k_reshapes_per_line = 4;
@@ -476,6 +478,9 @@ namespace
 			float x = 0.0f;
 			for (std::size_t i = start; i < end; ++i) {
 				const item& glyph = items[i];
+				if (glyph.glyph_index == 0 && !hangs(glyph)) {
+					note_missing(m_cps[glyph.cp]);
+				}
 				const float width = glyph.tab ? tab_width(x) : glyph.advance;
 				const bool first_of_cluster = i == start || cluster_boundary(items, i);
 				out.glyphs.push_back(placed{ glyph.font_index, glyph.glyph_index, x, width, glyph.offset,
@@ -485,6 +490,20 @@ namespace
 			out.width = visible_width(out);
 			if (hyphen_source) {
 				append_extra(out, *m_hyphen, *hyphen_source, true);
+			}
+		}
+
+		void note_missing(char32_t codepoint)
+		{
+			++m_missing;
+			for (char32_t& example : m_missing_examples) {
+				if (example == codepoint) {
+					return;
+				}
+				if (example == 0) {
+					example = codepoint;
+					return;
+				}
 			}
 		}
 
@@ -634,6 +653,9 @@ namespace
 					: m_params.align_v == rnd::text_align_v::bottom ? spare : 0.0f;
 			}
 			result.quads.reserve(glyphs);
+			// Of the letters, in em from the top of the box.
+			float letters_top = std::numeric_limits<float>::max();
+			float letters_bottom = std::numeric_limits<float>::lowest();
 			for (std::size_t index = 0; index < count; ++index) {
 				const line& each = m_lines[index];
 				const float spare = area_width - each.width;
@@ -650,12 +672,21 @@ namespace
 					}
 					const glm::vec2 origin{ left + glyph.x + glyph.offset.x, baseline - glyph.offset.y };
 					const glm::vec2 corner{ origin.x + box.bearing.x, origin.y - box.bearing.y };
+					letters_top = std::min(letters_top, corner.y);
+					letters_bottom = std::max(letters_bottom, corner.y + box.extent.y);
 					result.quads.push_back(rnd::glyph_quad{ glyph.font_index, glyph.glyph_index, corner * size,
 						box.extent * size, glyph.source, static_cast<std::uint32_t>(index), baseline * size, origin * size });
 				}
 			}
 			result.bounds = glm::vec2{ widest, content_height } * size;
 			result.lines = static_cast<std::uint32_t>(count);
+			const bool too_wide = m_max_width > 0.0f && widest > m_max_width + k_fit_slack;
+			// A box lower than the font's line is common in a UI, and fine while the letters are inside.
+			const bool too_high = m_max_height > 0.0f && content_height > m_max_height + k_fit_slack
+				&& (letters_top < -k_fit_slack || letters_bottom > m_max_height + k_fit_slack);
+			result.sticks_out = m_params.overflow == rnd::text_overflow::visible && (too_wide || too_high);
+			result.missing_glyphs = m_missing;
+			result.missing_examples = m_missing_examples;
 		}
 
 		const rnd::text_layout_params& m_params;
@@ -679,6 +710,8 @@ namespace
 		std::optional<std::pmr::vector<rnd::shaped_glyph>> m_hyphen;
 		std::optional<std::pmr::vector<rnd::shaped_glyph>> m_ellipsis;
 		std::pmr::vector<line> m_lines;
+		std::uint32_t m_missing = 0;
+		std::array<char32_t, 4> m_missing_examples{};
 	};
 }
 

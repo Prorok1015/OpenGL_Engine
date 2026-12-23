@@ -110,6 +110,8 @@ namespace edt {
 		editor_context* context() const { return m_context; }
 		// The prefab editor (tests drive its close/apply/open flows through it).
 		prefab_editor_component& prefab_editor() const { return *m_prefab; }
+		// The publishers of Problems (tests run their part of the frame hook).
+		problems_component& problems() const { return *m_problems; }
 		modeller_component& modeller() const { return *m_modeller; }
 		asset_open_component& asset_open() const { return *m_asset_open; }
 		// What the strip of document tabs shows now (tests read the real file menu's wiring through it).

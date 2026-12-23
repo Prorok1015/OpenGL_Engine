@@ -2,6 +2,7 @@
 #include "../controller/edt_render_pipeline_problems.h"
 #include "edt_anim_problems.h"
 #include "edt_atlas_problems.h"
+#include "edt_text_problems.h"
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
 #include "edt_font_problems.h"
@@ -56,6 +57,11 @@ namespace edt
 			// Opens a shader source in the GLSL editor at a line (1-based); false when it did not open. Late-bound: the editor is made after
 			// this component. Null (or false): the row's file goes to `open_file`.
 			std::function<bool(const res::tag&, int line)> open_shader_source = {};
+			// Selects a node of the active world as a click in the Hierarchy does; `target` is the tail of `path` below a prefab instance.
+			// Late-bound: the panels are made after this component. Null: a node below an instance is not selected.
+			std::function<bool(const std::vector<std::uint64_t>& path, const std::vector<std::uint64_t>& target)> select_node = {};
+			// Opens a prefab in the Prefab Editor and selects the node there. Late-bound; null: the file opens without a selection.
+			std::function<void(const res::tag&, const std::vector<std::uint64_t>& path)> open_prefab_node = {};
 		};
 
 		explicit problems_component(ports from);
@@ -98,6 +104,9 @@ namespace edt
 		// What the glyph atlas reported (an atlas full, a glyph that cannot be rasterized) as rows of the source "fonts.atlas" (#1658; the frame
 		// hook, only when `text.problems_generation()` moved).
 		void follow_atlas(const rnd::text_services& text);
+		// The texts of the level's worlds and of the open prefabs with a problem as rows of the source "fonts.texts" (#1658; the frame
+		// hook, only when a world's scn::text_problems, the level or a prefab changed). Not the worlds of Play. Nothing without FreeType.
+		void follow_texts();
 		// Drops the rows of "fonts.files" and the handles that keep the fonts loaded (before the font adapter goes). With the context gone
 		// (`context_alive` false) only the handles: its problem list is not there to touch.
 		void forget_fonts(bool context_alive);
@@ -109,6 +118,8 @@ namespace edt
 		void go_to(const desc_target& target);
 
 	private:
+		bool opens_in_prefab_editor(const res::tag& resource) const;
+
 		ports m_ports;
 		world_problem_publisher m_world;
 		// The source "desc" (#596): the scopes "level" (load and hot reload), "drop" and "prefab" (the open preview).
@@ -124,6 +135,8 @@ namespace edt
 		font_problem_publisher m_fonts;
 		// The source "fonts.atlas" (#1658).
 		atlas_problem_publisher m_atlas;
+		// The source "fonts.texts" (#1658).
+		text_problem_publisher m_texts;
 		const void* m_embedded_set = nullptr;
 		std::uint64_t m_embedded_generation = 0;
 		const void* m_ui_layout_set = nullptr;

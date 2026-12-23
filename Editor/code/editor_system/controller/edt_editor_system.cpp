@@ -469,7 +469,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_asset = [this](const res::tag& tag, bool quiet) { return m_asset_open->open(tag, quiet); },
 		.play_active = [this] { return m_play && m_play->active(); },
 		.open_file = [](const std::filesystem::path& file) { return platform::open_in_shell(file); },
-		.open_shader_source = [this](const res::tag& tag, int line) { return m_shader_editor && m_shader_editor->open(tag, line); } });
+		.open_shader_source = [this](const res::tag& tag, int line) { return m_shader_editor && m_shader_editor->open(tag, line); },
+		.select_node = [this](const std::vector<std::uint64_t>& path, const std::vector<std::uint64_t>& target) {
+			return m_panels && m_panels->hierarchy() && m_panels->hierarchy()->select_path(path, target);
+		},
+		.open_prefab_node = [this](const res::tag& tag, const std::vector<std::uint64_t>& path) {
+			if (m_prefab) m_prefab->open_node(tag, path);
+		} });
 
 	// A link in code/ that leaves the project: the project opens, the person is told (#1300).
 	if (data.has_value<prj::project_context>()) {
@@ -1259,6 +1265,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
+		if (m_context) m_problems->follow_texts();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;

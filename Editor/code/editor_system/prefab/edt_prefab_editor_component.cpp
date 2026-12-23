@@ -38,6 +38,11 @@ namespace
 		const auto error = std::ranges::find(items, res::diagnostic_severity::error, &res::diagnostic::severity);
 		return error != items.end() ? error->reason : std::string{ "the file could not be loaded" };
 	}
+
+	std::string refusal_of(const res::res_handle<scn::prefab_desc>& loaded)
+	{
+		return loaded.is_ready() ? edt::prefab_document::open_refusal(*loaded) : std::string{};
+	}
 }
 
 edt::prefab_editor_component::prefab_editor_component(ports from)
@@ -176,6 +181,7 @@ cmd::result edt::prefab_editor_component::create_variant(const cmd::call& call)
 
 void edt::prefab_editor_component::open(const res::tag& tag)
 {
+	m_wanted.reset();
 	m_ports.desc_problems.clear(m_ports.context.problems(), k_failed_open_scope);
 	if (prefab_document* open = prefab_for(tag)) {
 		m_ports.context.documents().set_active(open->id());
@@ -185,6 +191,40 @@ void edt::prefab_editor_component::open(const res::tag& tag)
 		return;
 	}
 	open_now(tag);
+}
+
+void edt::prefab_editor_component::open_node(const res::tag& tag, const std::vector<std::uint64_t>& path)
+{
+	open(tag);
+	m_wanted = wanted_node{ tag, path };
+	if (!opening(tag)) select_wanted();
+}
+
+void edt::prefab_editor_component::select_wanted()
+{
+	const std::optional<wanted_node> wanted = std::exchange(m_wanted, std::nullopt);
+	const prefab_document* prefab = shown();
+	if (!wanted || !prefab || !(prefab->source_tag() == wanted->prefab) || !prefab->working()) return;
+	const scn::prefab_desc::prefab_node* node = &prefab->working()->get_root();
+	std::size_t own = 0;
+	for (; own < wanted->path.size(); ++own) {
+		const auto child = std::ranges::find(node->children, wanted->path[own], &scn::prefab_desc::prefab_node::node_id);
+		if (child == node->children.end()) break;
+		node = &*child;
+	}
+	if (own == wanted->path.size()) {
+		m_panel->select_node(wanted->path);
+		return;
+	}
+	const auto split = wanted->path.begin() + static_cast<std::ptrdiff_t>(own);
+	const std::vector<std::uint64_t> owner(wanted->path.begin(), split);
+	const std::vector<std::uint64_t> inside(split, wanted->path.end());
+	const auto listed = m_shown_view ? m_shown_view->base(*node, inside) : nullptr;
+	if (!listed || !listed->has_value()) {
+		egLOG_INFO("editor", "the node of this problem is no longer in the prefab '{}'", wanted->prefab.view());
+		return;
+	}
+	m_panel->select_instance_node(owner, inside, **listed);
 }
 
 bool edt::prefab_editor_component::opening(const res::tag& tag) const
@@ -493,19 +533,18 @@ bool edt::prefab_editor_component::settle_open()
 				{ open_outcome::code::failed, failed_open_reason(diagnostics_of(done.handle), timed_out) });
 		} else if (done.outcome == prefab_open_watch::state::ready) {
 			finish_open(done.tag, done.handle);
+			if (m_wanted && m_wanted->prefab == done.tag) select_wanted();
 		} else {
-			report_failed_open(done.tag, done.handle, timed_out);
+			report_failed_open(done.tag, done.handle, failed_open_reason(diagnostics_of(done.handle), timed_out));
 		}
 	}
 	return m_pending.empty();
 }
 
-void edt::prefab_editor_component::report_failed_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& handle, bool timed_out)
+void edt::prefab_editor_component::report_failed_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& handle, const std::string& reason)
 {
-	const std::vector<res::diagnostic> items = diagnostics_of(handle);
 	// Not the scope "prefab": that one follows the prefab the window shows.
-	m_ports.desc_problems.report(m_ports.context.problems(), k_failed_open_scope, items);
-	const std::string reason = failed_open_reason(items, timed_out);
+	m_ports.desc_problems.report(m_ports.context.problems(), k_failed_open_scope, diagnostics_of(handle));
 	egLOG_WARN("editor", "'{}' was not opened: {}", tag.view(), reason);
 	m_ports.context.dialogs().message(message_level::error, std::format("'{}' was not opened:\n{}", tag.pure_name(), reason));
 	if (prefabs().empty() && !loading()) m_panel->set_open(false);
@@ -531,6 +570,10 @@ void edt::prefab_editor_component::cancel_open(std::uint64_t id)
 
 void edt::prefab_editor_component::finish_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& loaded)
 {
+	if (const std::string refusal = refusal_of(loaded); !refusal.empty()) {
+		report_failed_open(tag, loaded, refusal);
+		return;
+	}
 	const prefab_document* before = shown();
 	const bool keep_window = before != nullptr && person_is_working_in_shown();
 	const document_id kept_id = before ? before->id() : document_id{};
@@ -563,6 +606,10 @@ void edt::prefab_editor_component::finish_quiet_open(const res::tag& tag,
 	// kept, so the next editor.open after Play loads it again.
 	if (m_ports.level.edits_locked()) {
 		egLOG_INFO("editor", "'{}' loaded for an agent during Play: not opened", tag.view());
+		return;
+	}
+	if (std::string refusal = refusal_of(loaded); !refusal.empty()) {
+		keep_quiet_failure(tag, { open_outcome::code::failed, std::move(refusal) });
 		return;
 	}
 	document_manager& documents = m_ports.context.documents();
