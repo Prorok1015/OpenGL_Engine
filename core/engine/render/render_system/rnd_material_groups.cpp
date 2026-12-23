@@ -3,6 +3,7 @@
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <span>
 #include <vector>
@@ -31,6 +32,7 @@ rnd::material_groups::material_groups(driver::driver_interface& drv, const textu
 	m_placeholders[bindings::diffuse_slot] = make_placeholder(drv, "material diffuse placeholder", { 255, 255, 255, 255 });
 	m_placeholders[bindings::specular_slot] = make_placeholder(drv, "material specular placeholder", { 0, 0, 0, 255 });
 	m_placeholders[bindings::normal_slot] = make_placeholder(drv, "material normal placeholder", { 128, 128, 255, 255 });
+	m_whole_uv = make_uv_buffer(material_uv{});
 }
 
 rnd::material_groups::~material_groups()
@@ -38,12 +40,28 @@ rnd::material_groups::~material_groups()
 	for (auto& [serial, e] : m_entries) {
 		destroy(e);
 	}
+	m_drv.destroy_buffer(m_whole_uv);
+}
+
+rnd::driver::buffer_handle rnd::material_groups::make_uv_buffer(const material_uv& uv)
+{
+	driver::buffer_desc desc;
+	desc.size = sizeof(material_uv);
+	desc.usage = driver::buffer_usage::uniform;
+	desc.update = driver::buffer_update::static_data;
+	desc.debug_name = "MaterialUv";
+	const driver::buffer_handle buffer = m_drv.create_buffer(desc);
+	m_drv.update_buffer(buffer, 0, std::as_bytes(std::span{ &uv, 1 }));
+	return buffer;
 }
 
 void rnd::material_groups::destroy(entry& e)
 {
 	m_drv.destroy_bind_group(e.group);
 	m_drv.destroy_buffer(e.params);
+	if (e.uv) {
+		m_drv.destroy_buffer(e.uv);
+	}
 }
 
 void rnd::material_groups::begin_frame()
@@ -69,10 +87,15 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 	for (const std::uint64_t texture : key.textures) {
 		mix(texture);
 	}
+	for (const glm::vec4& rect : key.uv_rects) {
+		for (glm::length_t i = 0; i < 4; ++i) {
+			mix(std::bit_cast<std::uint32_t>(rect[i]));
+		}
+	}
 	return static_cast<std::size_t>(h);
 }
 
-void rnd::material_groups::make_key(const compiled_material& material, texture_set& textures)
+void rnd::material_groups::make_key(const compiled_material& material, texture_id sampler0, texture_set& textures)
 {
 	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
 	// empty and its size a multiple of 16, as std140 and the driver ask.
@@ -87,7 +110,8 @@ void rnd::material_groups::make_key(const compiled_material& material, texture_s
 		key.block.resize((key.block.size() + 15) / 16 * 16, std::byte{ 0 });
 	}
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
-		const texture_id id = slot < material.runtime.samplers.size() ? material.runtime.samplers[slot] : texture_id{};
+		const texture_id own = slot < material.runtime.samplers.size() ? material.runtime.samplers[slot] : texture_id{};
+		const texture_id id = slot == 0 && sampler0.is_valid() ? sampler0 : own;
 		const texture_binding bound = m_textures.binding(id);
 		if (bound.handle) {
 			textures[slot] = bound.handle;
@@ -96,13 +120,17 @@ void rnd::material_groups::make_key(const compiled_material& material, texture_s
 			textures[slot] = m_placeholders[slot].handle();
 			key.textures[slot] = 0;
 		}
+		const auto& rects = material.runtime.sampler_uv_rects;
+		// Slot 0 is read at the object's rect: here it would only make groups that differ in nothing a shader reads.
+		// + 0.0f: a -0 equals 0 and must hash as it.
+		key.uv_rects[slot] = slot != 0 && slot < rects.size() ? rects[slot] + 0.0f : whole_uv_rect;
 	}
 }
 
-rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_material& material)
+rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_material& material, texture_id sampler0)
 {
 	texture_set textures{};
-	make_key(material, textures);
+	make_key(material, sampler0, textures);
 	const content_key& key = m_key;
 	if (const auto found = m_entries.find(key); found != m_entries.end()) {
 		return found->second;
@@ -120,6 +148,11 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 	entry made;
 	made.params = m_drv.create_buffer(params_desc);
 	m_drv.update_buffer(made.params, 0, std::span<const std::byte>{ key.block });
+	material_uv uv;
+	std::ranges::copy(key.uv_rects, uv.rects);
+	if (std::ranges::any_of(key.uv_rects, [](const glm::vec4& rect) { return rect != whole_uv_rect; })) {
+		made.uv = make_uv_buffer(uv);
+	}
 
 	driver::bind_group_desc desc;
 	desc.layout = m_layout;
@@ -127,6 +160,8 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
 		desc.entries.push_back({ driver::binding_type::texture, slot, {}, 0, 0, textures[slot] });
 	}
+	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_uv_slot, made.uv ? made.uv : m_whole_uv, 0, sizeof(material_uv),
+		driver::texture_handle{} });
 	made.group = m_drv.create_bind_group(desc, driver::lifetime::persistent);
 	++m_groups_created;
 	return m_entries.emplace(key, made).first->second;
@@ -134,7 +169,12 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 
 void rnd::material_groups::bind(const compiled_material& material)
 {
-	entry& e = acquire(material);
+	bind(material, texture_id{});
+}
+
+void rnd::material_groups::bind(const compiled_material& material, texture_id sampler0)
+{
+	entry& e = acquire(material, sampler0);
 	e.last_used = m_frame;
 	m_drv.set_bind_group(driver::material_set, e.group);
 }

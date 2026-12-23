@@ -34,6 +34,7 @@
 #include <snk/scene/scn_registration_scope.h>
 #include <snk/scene/scn_scene_service_init.h>
 #include <snk/window/wnd_null_window_system.h>
+#include <snk/window/wnd_window_service_init.h>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -139,6 +140,9 @@ inline void mount_repo_res(test_util::ram_resolver& ram)
 	}
 }
 
+// `real`: the window system of the config, so a GL backend where there is a display (app_engine_gl_picture_tests.cpp).
+enum class fixture_window { null, real };
+
 struct null_engine_fixture
 {
 	// Makes the backend render_init_with_backend runs over instead of render/backend's (a recording driver); render/validate still wraps it.
@@ -146,13 +150,17 @@ struct null_engine_fixture
 
 	// `before_render` runs once res:// and edt:// are mounted, before render_init makes the passes.
 	explicit null_engine_fixture(bool validate = true, const std::function<void(res::resource_system&)>& before_render = {},
-		const backend_factory& make_backend = {})
+		const backend_factory& make_backend = {}, fixture_window window = fixture_window::null)
 	{
 		const phase_timer whole("fixture setup");
 		fs::create_directories("./res"); // resource_system's vfs root
 		fs::create_directories("./sandbox");
 
-		storage.construct<wnd::window_system, wnd::null_window_system>();
+		if (window == fixture_window::real) {
+			core::window::window_init(storage);
+		} else {
+			storage.construct<wnd::window_system, wnd::null_window_system>();
+		}
 		auto& rs = storage.construct<res::resource_system>(std::ref(tasks));
 		rs.unregistrate_resolver(res::tag::memory);
 		memory_files = &rs.registrate_resolver<test_util::ram_resolver>(res::tag::memory);

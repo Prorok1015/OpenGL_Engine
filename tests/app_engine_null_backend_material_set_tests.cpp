@@ -170,7 +170,7 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsWhatTheCompilerProducedForTheMaterial, * boost
 			}
 			const auto* info = driver()->group_info(bind.group);
 			BOOST_REQUIRE(info);
-			BOOST_REQUIRE(info->entries.size() == 4u);
+			BOOST_REQUIRE(info->entries.size() == 5u);
 			const auto* bytes = driver()->buffer_bytes(info->entries[0].buffer);
 			BOOST_REQUIRE(bytes);
 			BOOST_REQUIRE(bytes->size() == sizeof(rnd::material_params));
