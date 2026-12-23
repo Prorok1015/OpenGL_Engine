@@ -292,6 +292,9 @@ namespace rnd
 		void unload_oldest();
 		// Clears the render targets made since the last call: nobody drew into them yet, and a material may show them.
 		void clear_new_targets();
+		// Fills the mips of a render target whose desc asks for them (`mip_levels`), after the last view of a frame that draws
+		// into it; nothing for any other texture.
+		void build_target_mips(texture_id id);
 		bool evictable(const slot& s) const noexcept;
 		// Whether the frame may make another upload of `bytes` (estimated from the pictures before it is made).
 		bool upload_allowed(std::uint64_t bytes) const noexcept;

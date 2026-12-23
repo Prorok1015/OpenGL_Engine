@@ -11,6 +11,7 @@
 #include <snk/render/text/rnd_text_layout.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -143,6 +144,13 @@ namespace rnd
 		// Main thread: the cell of a glyph of `layout`, nullptr while it has none (see glyph_cell::ready) or when its
 		// font is no longer the current load. Good until the atlas's generation changes.
 		const glyph_cell* glyph(const text_layout& layout, const glyph_quad& quad) const;
+		// Main thread: whether a glyph of `layout` that has no ready cell may still get one. Not one the atlas refused, nor any
+		// while there is no rasterizer.
+		bool glyph_is_coming(const text_layout& layout, const glyph_quad& quad) const;
+		// Grows with every change of the file of a font asked for before.
+		std::uint64_t font_changes() const noexcept { return m_font_changes.load(std::memory_order_relaxed); }
+		// Main thread: whether a material text_material gave null for is on its way.
+		bool materials_are_loading() const;
 		// Once a frame on the main thread: feeds the requested glyphs to the rasterizer, collects the atlas's problems.
 		void tick();
 		// Main thread: glyph_atlas::flush_uploads (the extract stage).
@@ -272,6 +280,7 @@ namespace rnd
 		mutable std::mutex m_fonts_mutex;
 		std::unordered_map<res::tag, std::shared_ptr<held_font>> m_fonts;
 		std::unordered_set<res::tag> m_watched;
+		std::atomic<std::uint64_t> m_font_changes{ 0 };
 		std::set<std::pair<std::string, std::uint64_t>> m_reported_chains;
 
 		mutable std::mutex m_cache_mutex;

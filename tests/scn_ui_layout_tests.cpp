@@ -8,7 +8,9 @@
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -21,6 +23,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // #1635 US-67-G PR 1: anchors and offsets of a world's UI layout, the scale of its root and the input_capture it writes.
 
@@ -433,6 +436,38 @@ BOOST_AUTO_TEST_CASE(generation_moves_only_on_change)
 	BOOST_TEST(generation() == last);
 }
 
+// The views of an on_request camera are drawn again only when asked (EPIC-85 section 3.4).
+BOOST_AUTO_TEST_CASE(a_changed_layout_asks_every_camera_of_the_world_to_redraw)
+{
+	load_level(level_with(std::format(R"({},{{"name":"second","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},
+		{{"name":"plain","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},{})", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	for (const char* name : { "cam", "second" }) reg().emplace<scn::camera_pipeline>(node(name)).refresh = scn::camera_refresh::on_request;
+	// What the renderer does after it drew the view.
+	const auto asked = [&](std::string_view name) { return std::exchange(reg().get<scn::camera_pipeline>(node(name)).redraw, false); };
+	frames(1);
+	BOOST_TEST(asked("cam"));
+	BOOST_TEST(asked("second"));
+
+	frames(3);
+	BOOST_TEST(!asked("cam"));
+	BOOST_TEST(!asked("second"));
+
+	reg().get<scn::ui_anchor>(node("hud")).offset_min.x -= 10.f;
+	frames(1);
+	BOOST_TEST(asked("cam"));
+	BOOST_TEST(asked("second"));
+
+	viewport().size = { 1280, 720 };
+	frames(1);
+	BOOST_TEST(asked("cam"));
+
+	reg().remove<scn::ui_root>(node("layout"));
+	frames(1);
+	BOOST_TEST(asked("cam"));
+	BOOST_TEST(!reg().all_of<scn::camera_pipeline>(node("plain")));
+}
+
 // Edit previews the layout; only Play routes input to the world (UI_SURFACES 5.3).
 BOOST_AUTO_TEST_CASE(edit_lays_out_without_capture)
 {
@@ -721,9 +756,10 @@ BOOST_AUTO_TEST_CASE(an_element_with_a_transform_of_its_own_is_a_problem)
 	load_level(level_with(clip_tree()));
 	viewport().size = { 1000, 1000 };
 	const entt::entity row = node("row");
-	for (const std::string_view name : { "layout", "row", "cell" }) reg().emplace<scn::ui_image>(node(name));
+	for (const std::string_view name : { "layout", "row" }) reg().emplace<scn::ui_image>(node(name));
+	reg().emplace<scn::text_component>(node("cell"));
 	// The ui_root and the camera are not laid out: they stand where their transforms say.
-	// "beside" has no image: what stands under it by its transform still does.
+	// "beside" draws nothing: what stands under it by its transform still does.
 	const glm::mat4 moved = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f });
 	reg().get_or_emplace<scn::local_transform>(node("layout")).local = moved;
 	reg().get_or_emplace<scn::local_transform>(node("cam")).local = moved;

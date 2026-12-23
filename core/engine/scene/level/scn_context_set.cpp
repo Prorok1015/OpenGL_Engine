@@ -6,6 +6,7 @@
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_geometry_holds.h>
 #include "../scn_pipeline_holds.h"
+#include "../scn_redraw_observers.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <algorithm>
 #include <utility>
@@ -258,6 +259,7 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 	// The layer's resources, else the base ones the set's hot reload watches (a set without either: none).
 	res::resource_system* resources = m_layer ? &m_layer->resources()
 		: m_hot_reload_manager ? &m_hot_reload_manager->resources() : nullptr;
+	detail::attach_redraw_observers(w.state());
 	scn::geometry_holds::attach(w.state(), resources);
 	if (resources) {
 		scn::pipeline_holds::attach(w.state(), *resources);

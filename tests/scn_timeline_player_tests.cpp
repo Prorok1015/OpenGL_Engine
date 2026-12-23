@@ -10,6 +10,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_animated_trs.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -578,6 +579,43 @@ BOOST_AUTO_TEST_CASE(PauseHoldsTheTime_ResumeGoesOn_AndASeekOfAStoppedPlayerShow
 	reg.get<gauge>(card).value = 1.0f;
 	step(0.25f);
 	BOOST_TEST(reg.get<gauge>(card).value == 1.0f);
+}
+
+// The tracks write into the components in place: a camera drawn on request hears of it from the timeline (#1626).
+BOOST_AUTO_TEST_CASE(APlayerThatWrites_AsksForARedraw_AStandingOneDoesNot)
+{
+	const entt::entity camera = reg.create();
+	reg.emplace<scn::camera_pipeline>(camera);
+	const auto asked = [&] { return std::exchange(reg.get<scn::camera_pipeline>(camera).redraw, false); };
+	const entt::entity card = node(reg, { 1 });
+	step(0.25f);
+	BOOST_TEST(!asked());
+
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	step(0.25f);
+	BOOST_TEST(asked());
+	step(0.25f);
+	BOOST_TEST(asked());
+	BOOST_REQUIRE(scn::pause_timeline(reg, card));
+	step(0.25f);
+	(void)asked();
+	step(0.25f);
+	BOOST_TEST(!asked());
+
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f);
+	(void)asked();
+	reg.get<gauge>(card).value = 3.0f;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	reg.get<scn::timeline_player>(card).preview = true;
+	step(0.25f, true);
+	BOOST_TEST(asked());
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	step(0.25f, true);
+	BOOST_TEST(reg.get<gauge>(card).value == 3.0f);
+	BOOST_TEST(asked());
+	step(0.25f, true);
+	BOOST_TEST(!asked());
 }
 
 BOOST_AUTO_TEST_CASE(AStoppedPreview_WritesBackWhatItChanged_EvenAfterTheTransformsWereBuilt)

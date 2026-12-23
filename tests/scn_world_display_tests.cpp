@@ -536,6 +536,27 @@ BOOST_AUTO_TEST_CASE(AWorldOnTwoMonitors_IsDrawnOnce_BeforeTheViewThatShowsIt)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(TheMipsOfAShownTarget_AreBuiltBeforeTheViewThatShowsIt)
+{
+	const res::tag mipped = res::tag::make("targets/mipped.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(mipped, to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"mipped","header":{"usage":["color_target","sampled"],)"
+		R"("data":{"extent":{"width":512,"height":256},"format":"RGBA8","mip_levels":4}}})" })));
+	add_view("left", 5, mipped, { 0, 0, 256, 256 });
+	add_view("right", 6, mipped, { 256, 0, 256, 256 });
+	add_monitor(add_view("room", 0, {}), "left");
+
+	const recorded_frame frame = capture_frame(6);
+	BOOST_REQUIRE_EQUAL(frame.mipmaps.size(), 1u);
+	const auto shown = std::ranges::find(frame.passes, std::string{ "opaque_screen" }, &recorded_pass::name);
+	BOOST_REQUIRE(shown != frame.passes.end());
+	const auto writers = std::ranges::count(frame.passes.begin(), shown, std::string{ "opaque_texture" }, &recorded_pass::name);
+	BOOST_TEST(writers == 2);
+	const auto built = frame.passes.begin() + static_cast<std::ptrdiff_t>(frame.mipmaps[0].passes_before);
+	BOOST_TEST((built <= shown));
+	BOOST_TEST(std::ranges::none_of(built, frame.passes.end(), [](const recorded_pass& pass) { return pass.name == "opaque_texture"; }));
+}
+
 BOOST_AUTO_TEST_CASE(TheAuthorsRegion_ReplacesTheCameras)
 {
 	add_view("left", 5, k_atlas);
