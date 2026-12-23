@@ -1010,6 +1010,19 @@ void res::resource_system::collect_cached_tags(std::string_view protocol, std::v
   }
 }
 
+std::vector<res::resource_system::cache_entry> res::resource_system::cached_blocks() {
+  std::vector<cache_entry> out;
+  {
+    std::shared_lock lock(m_cache_mutex);
+    m_cache.for_each([&out](const cache_entry &entry) { out.push_back(entry); });
+  }
+  std::lock_guard layers_lock(m_layers_mutex);
+  for (resource_system *layer : m_layers) {
+    std::ranges::copy(layer->cached_blocks(), std::back_inserter(out));
+  }
+  return out;
+}
+
 res::resource_system::resource_system(resource_system &parent)
     : m_graph(std::make_unique<wait_graph>()), m_tasks(parent.m_tasks), m_parent(&parent),
       m_held(std::make_unique<held_changes>()) {

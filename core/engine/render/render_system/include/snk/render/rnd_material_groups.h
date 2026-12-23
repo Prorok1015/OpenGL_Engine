@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <vector>
 
+namespace ds { class memory_rows; }
+
 namespace rnd
 {
 	// What draws read from set 2 (material): the MaterialParams block, the maps and the part of each map to read (MaterialUv),
@@ -56,6 +58,7 @@ namespace rnd
 		// Distinct contents that have a group now.
 		std::size_t cached() const { return m_entries.size(); }
 		const driver::bind_group_layout_handle& layout() const { return m_layout; }
+		void report_memory(ds::memory_rows& rows) const;
 
 	private:
 		struct content_key

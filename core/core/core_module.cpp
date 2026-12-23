@@ -9,6 +9,7 @@
 #include <snk/application/app_frame_control.h>
 #include <snk/application/app_loop_service.h>
 #include <snk/application/app_metrics_command.h>
+#include <snk/resource/res_memory.h>
 #include <snk/resource/res_system.h>
 #include <snk/command/cmd_log_commands.h>
 #include <snk/command/cmd_registry.h>
@@ -17,6 +18,8 @@
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_sinks.h>
+#include <snk/platform/plt_hardware.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_log_location.h>
 #include <snk/resource/res_shipping_dirs.h>
@@ -75,6 +78,36 @@ namespace {
 		cmd::registration log;
 		cmd::registration metrics;
 	};
+
+	// The rows of the core's own memory in the report (#1816).
+	struct core_memory
+	{
+		ds::memory_registration common;
+		ds::memory_registration resources;
+	};
+
+	std::optional<ds::process_memory> ask_process_memory()
+	{
+		const auto use = platform::process_memory();
+		if (!use) return std::nullopt;
+		return ds::process_memory{ use->bytes, use->resident ? ds::process_memory_kind::resident : ds::process_memory_kind::committed };
+	}
+
+	void report_core_memory(ds::app_data_storage& data)
+	{
+		ds::memory_report& report = data.require<ds::frame_metrics>().memory();
+		report.set_process_probe(&ask_process_memory);
+		auto& own = data.construct<core_memory>();
+		own.common = report.add("common", [](ds::memory_rows& rows) {
+			const ds::frame_allocator_buffers frame = ds::frame_allocator_held();
+			rows.cpu("frame allocators", frame.bytes, frame.threads);
+			const engine::log_journal_size journal = engine::log_journal_held();
+			rows.cpu("log journal", journal.bytes, journal.entries);
+		});
+		auto& resources = data.require<::res::resource_system>();
+		const auto& sizes = data.construct<::res::resource_sizes>();
+		own.resources = report.add("resource", [&resources, &sizes](ds::memory_rows& rows) { ::res::report_memory(resources, sizes, rows); });
+	}
 
 	std::optional<engine::log_level> parse_known_log_level(std::string_view str)
 	{
@@ -203,6 +236,7 @@ void core::core_module::register_services(ds::app_data_storage& data)
 	own_commands.metrics = app::register_metrics_command(commands, metrics, task_system, &log_filter);
 	open_cli_project(data);
 	res::resource_init(data);// core
+	report_core_memory(data);
 	desc::desc_init(data);// core
 	window::window_init(data);// core
 	ecs::ecs_init(data);// core
@@ -297,6 +331,8 @@ void core::core_module::shutdown_services(ds::app_data_storage& data)
 	ecs::ecs_term(data);
 	window::window_term(data);
 	desc::desc_term(data);
+	data.destruct<core_memory>();
+	data.destruct<::res::resource_sizes>();
 	res::resource_term(data);
 	if (data.has_value<prj::project_context>()) {
 		data.destruct<prj::project_context>();

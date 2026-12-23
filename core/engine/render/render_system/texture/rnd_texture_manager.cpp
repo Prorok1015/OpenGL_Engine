@@ -7,11 +7,13 @@
 #include <snk/image/img_image.h>
 #include <snk/resource/resources/res_resource_picture.h>
 #include <snk/render/texture/rnd_texture_desc.h>
+#include <snk/common/eng_memory_report.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/ds/ds_task_system.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -188,6 +191,42 @@ rnd::texture_stats rnd::texture_manager::stats() const
 	result.evicted_this_frame = m_evicted_this_frame;
 	result.cpu_copy_bytes = m_runtime_copy_bytes;
 	return result;
+}
+
+void rnd::texture_manager::report_memory(ds::memory_rows& rows) const
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::report_memory: main thread only");
+	struct kind
+	{
+		std::string_view name;
+		std::uint64_t bytes = 0;
+		std::uint64_t count = 0;
+	};
+	std::array<kind, 5> kinds{ { { "textures of files" }, { "runtime images" }, { "render targets" }, { "glyph atlas" }, { "other textures" } } };
+	const auto kind_of = [this](const slot& s) -> std::size_t {
+		switch (s.origin) {
+		case texture_origin::desc: return 0;
+		case texture_origin::runtime: return 1;
+		case texture_origin::target: return 2;
+		case texture_origin::generated: break;
+		}
+		constexpr auto drawn_into = driver::texture_usage::color_target | driver::texture_usage::depth_target | driver::texture_usage::stencil_target;
+		if ((drv->info(s.owner.handle()).usage & drawn_into) != driver::texture_usage::none) return 2;
+		return s.tag.protocol() == res::tag::memory && s.tag.relative().starts_with("glyph_atlas/") ? 3 : 4;
+	};
+	for (const slot& s : m_slots) {
+		if (s.owner) {
+			kind& to = kinds[kind_of(s)];
+			to.bytes += s.bytes;
+			++to.count;
+		}
+	}
+	for (const kind& k : kinds) {
+		rows.video(k.name, k.bytes, k.count);
+	}
+	rows.textures({ .bytes = m_bytes, .budget = m_budget_bytes, .unloaded = m_evicted_total });
+	const auto copies = std::ranges::count_if(m_runtime_images, [](const auto& image) { return image.second.copy != nullptr; });
+	rows.cpu("copies of runtime images", m_runtime_copy_bytes, static_cast<std::uint64_t>(copies));
 }
 
 std::vector<rnd::texture_memory_entry> rnd::texture_manager::largest(std::size_t count) const
@@ -798,6 +837,7 @@ void rnd::texture_manager::unload_oldest()
 		// The id stays; the generation grows, so the material instances that sample it compile again and ask for it.
 		empty(*s);
 		++m_evicted_this_frame;
+		++m_evicted_total;
 	}
 }
 

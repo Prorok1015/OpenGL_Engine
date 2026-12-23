@@ -12,6 +12,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <psapi.h>
 #else
 #include <unistd.h>
 #endif
@@ -151,6 +152,36 @@ std::optional<std::string_view> platform::detail::parse_cgroup_v2_path(std::stri
 		}
 		proc_self_cgroup.remove_prefix(end + 1);
 	}
+	return std::nullopt;
+}
+
+std::optional<std::uint64_t> platform::detail::parse_statm_resident_pages(std::string_view text)
+{
+	const std::string_view line = trim(text);
+	const auto first = line.find(' ');
+	if (first == std::string_view::npos) {
+		return std::nullopt;
+	}
+	const std::string_view rest = trim(line.substr(first + 1));
+	return parse_number(rest.substr(0, rest.find(' ')));
+}
+
+std::optional<platform::process_memory_use> platform::process_memory()
+{
+#if defined(_WIN32)
+	PROCESS_MEMORY_COUNTERS_EX counters{};
+	counters.cb = sizeof(counters);
+	if (::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+		return process_memory_use{ .bytes = counters.PrivateUsage, .resident = false };
+	}
+#elif defined(__linux__)
+	const long page_size = ::sysconf(_SC_PAGE_SIZE);
+	const auto text = read_small_file("/proc/self/statm");
+	const auto pages = text ? detail::parse_statm_resident_pages(*text) : std::nullopt;
+	if (pages && page_size > 0) {
+		return process_memory_use{ .bytes = *pages * static_cast<std::uint64_t>(page_size), .resident = true };
+	}
+#endif
 	return std::nullopt;
 }
 

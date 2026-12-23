@@ -58,6 +58,7 @@ namespace {
 	std::mutex s_journal_mutex;
 	std::deque<engine::log_entry> s_journal;
 	std::size_t s_journal_capacity = engine::default_log_journal_capacity;
+	std::uint64_t s_journal_bytes = 0;
 	std::uint64_t s_journal_next_seq = 1;
 	// -1: follow the logger's own level; otherwise the lowest engine::log_level the journal keeps.
 	std::atomic<int> s_journal_min_level{ -1 };
@@ -92,6 +93,18 @@ namespace {
 		}
 	}
 
+	std::uint64_t bytes_of(const engine::log_entry& entry)
+	{
+		return sizeof(entry) + entry.category.size() + entry.text.size();
+	}
+
+	// s_journal_mutex held.
+	void drop_oldest_in_journal()
+	{
+		s_journal_bytes -= bytes_of(s_journal.front());
+		s_journal.pop_front();
+	}
+
 	void record_in_journal(std::string_view category, engine::log_level level, std::string_view message)
 	{
 		// Built before the lock: only the seq needs it.
@@ -105,8 +118,9 @@ namespace {
 		entry.seq = s_journal_next_seq++;
 		if (s_journal_capacity == 0) return;
 		while (s_journal.size() >= s_journal_capacity) {
-			s_journal.pop_front();
+			drop_oldest_in_journal();
 		}
+		s_journal_bytes += bytes_of(entry);
 		s_journal.push_back(std::move(entry));
 	}
 
@@ -239,6 +253,7 @@ void engine::shutdown_logger()
 		// The sequence continues: a reader holding a seq from before must not see numbers repeat.
 		std::lock_guard journal_lock(s_journal_mutex);
 		s_journal.clear();
+		s_journal_bytes = 0;
 	}
 	spdlog::shutdown();
 	s_initialized = false;
@@ -429,8 +444,14 @@ void engine::set_log_journal_capacity(std::size_t entries)
 	std::lock_guard lock(s_journal_mutex);
 	s_journal_capacity = entries;
 	while (s_journal.size() > entries) {
-		s_journal.pop_front();
+		drop_oldest_in_journal();
 	}
+}
+
+engine::log_journal_size engine::log_journal_held()
+{
+	std::lock_guard lock(s_journal_mutex);
+	return { s_journal.size(), s_journal_bytes };
 }
 
 std::size_t engine::log_journal_capacity()
