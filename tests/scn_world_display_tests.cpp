@@ -8,6 +8,8 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_display_fit.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -658,6 +660,135 @@ BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverTheWindow_WhereItsAnchorsSay)
 }
 
 // A second layer of the same picture (a weapon's camera) does not cover the HUD; a smaller one (a map) stays on top.
+namespace
+{
+	// A screen display over the top left quarter of the main view, sizing what it shows.
+	entt::entity add_resizing_display(scn::world_context& world, std::string shown, float player_scale = 1.f)
+	{
+		auto& reg = world.state();
+		const entt::entity entity = reg.create();
+		scn::world_display display;
+		display.world = std::move(shown);
+		display.output = scn::display_output::screen;
+		display.anchors = scn::display_anchors{ { 0.f, 0.f }, { 0.5f, 0.5f } };
+		reg.emplace<scn::world_display>(entity, std::move(display));
+		reg.emplace<scn::display_fit>(entity, scn::display_fit{ scn::display_fit_mode::resize, 1080.f, player_scale });
+		return entity;
+	}
+
+	const scn::camera_component& camera_of(scn::world_context& world)
+	{
+		auto& reg = world.state();
+		return reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+	}
+
+	struct change_counter
+	{
+		int changes = 0;
+		void count(entt::registry&, entt::entity) { ++changes; }
+	};
+}
+
+BOOST_AUTO_TEST_CASE(AResizingDisplay_SizesItsCameraAndLayoutOnceAndFollowsTheView)
+{
+	const res::tag hud_target(res::tag::memory, "__hud_rt");
+	auto& room = add_view("room", 0, {}, { 0, 0, 640, 360 });
+	auto& hud = add_view("hud", 5, hud_target, { 0, 0, 0, 0 });
+	const entt::entity root = hud.state().create();
+	hud.state().emplace<scn::ui_root>(root);
+	const entt::entity camera = hud.state().view<scn::camera_component>().front();
+	hud.state().emplace<scn::camera_pipeline>(camera).rect = scn::ortho_rect{ 0.f, 100.f, 0.f, 100.f };
+	add_resizing_display(room, "hud", 1.5f);
+
+	capture_frame(2);
+	const float scale = scn::ui_scale(360.f, 1080.f, 1.5f);
+	BOOST_TEST((camera_of(hud).m_viewport.size == glm::ivec2{ 320, 180 }));
+	BOOST_TEST((hud.state().get<scn::ui_root>(root).size == scn::ui_root_size_for({ 320, 180 }, scale)));
+	const glm::vec2 units = hud.state().get<scn::ui_root>(root).size;
+	BOOST_TEST((*hud.state().get<scn::camera_pipeline>(camera).rect == scn::ortho_rect{ 0.f, units.x, 0.f, units.y }));
+	BOOST_TEST(rows(room).empty());
+	BOOST_REQUIRE_EQUAL(packet_of(0).overlays.size(), 1u);
+	BOOST_CHECK((packet_of(0).overlays[0].rect_px == glm::ivec4{ 0, 0, 320, 180 }));
+
+	change_counter counter;
+	hud.state().on_update<scn::camera_component>().connect<&change_counter::count>(counter);
+	hud.state().on_update<scn::ui_root>().connect<&change_counter::count>(counter);
+	hud.state().on_update<scn::camera_pipeline>().connect<&change_counter::count>(counter);
+	BOOST_REQUIRE_EQUAL(run_frames(3), 3);
+	BOOST_TEST(counter.changes == 0);
+
+	auto& reg = room.state();
+	reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 800, 600 } };
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST((camera_of(hud).m_viewport.size == glm::ivec2{ 400, 300 }));
+	hud.state().on_update<scn::camera_component>().disconnect<&change_counter::count>(counter);
+	hud.state().on_update<scn::ui_root>().disconnect<&change_counter::count>(counter);
+	hud.state().on_update<scn::camera_pipeline>().disconnect<&change_counter::count>(counter);
+}
+
+// A 3D world has no layout: only its camera is sized. A display with no area leaves the size.
+BOOST_AUTO_TEST_CASE(AResizingDisplayWithoutAreaOrLayout_ChangesTheViewportOnlyWhenItCan)
+{
+	const res::tag target(res::tag::memory, "__world_rt");
+	auto& room = add_view("room", 0, {}, { 0, 0, 640, 360 });
+	auto& shown = add_view("shown", 5, target, { 0, 0, 64, 64 });
+	const entt::entity display = add_resizing_display(room, "shown");
+	room.state().get<scn::world_display>(display).anchors = scn::display_anchors{ { 0.5f, 0.f }, { 0.5f, 1.f } };
+
+	capture_frame(2);
+	BOOST_TEST((camera_of(shown).m_viewport.size == glm::ivec2{ 64, 64 }));
+	room.state().get<scn::world_display>(display).anchors.reset();
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST((camera_of(shown).m_viewport.size == glm::ivec2{ 640, 360 }));
+	BOOST_TEST(shown.state().view<scn::ui_root>().empty());
+	BOOST_TEST(rows(room).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ADisplayThatCannotResize_SaysWhy)
+{
+	const res::tag target(res::tag::memory, "__shared_rt");
+	auto& room = add_view("room", 0, {}, { 0, 0, 640, 360 });
+	auto& shared = add_view("shared", 5, target, { 0, 0, 64, 64 });
+	add_view("other", 6, target, { 0, 0, 64, 64 }, scn::camera_clear::none);
+	auto& sized = add_view("sized", 7, k_atlas, { 0, 0, 64, 64 });
+	auto& own = add_view("own", 8, res::tag(res::tag::memory, "__own_rt"), { 0, 0, 64, 64 });
+	add_resizing_display(room, "shared");
+	add_resizing_display(room, "sized");
+	add_resizing_display(room, "own");
+	add_resizing_display(room, "own", -1.f);
+
+	capture_frame(2);
+	expect_row(room, "other cameras draw into the target");
+	expect_row(room, "has a size of its own");
+	expect_row(room, "the first one wins");
+	expect_row(room, "must be above zero");
+	BOOST_TEST((camera_of(shared).m_viewport.size == glm::ivec2{ 64, 64 }));
+	BOOST_TEST((camera_of(sized).m_viewport.size == glm::ivec2{ 64, 64 }));
+	BOOST_TEST((camera_of(own).m_viewport.size == glm::ivec2{ 320, 180 }));
+}
+
+// Only the displays change: the shown world stays with everything in it.
+BOOST_AUTO_TEST_CASE(AHudMovedFromTheScreenToAMonitor_KeepsItsWorld)
+{
+	auto& room = add_view("room", 0, {}, { 0, 0, 640, 360 });
+	auto& hud = add_view("hud", 5, k_screen, { 0, 0, 0, 0 });
+	const entt::entity state = hud.state().create();
+	hud.state().emplace<scn::name_component>(state, scn::name_component{ "score" });
+	const entt::entity overlay = add_resizing_display(room, "hud");
+	capture_frame(2);
+	BOOST_REQUIRE_EQUAL(packet_of(0).overlays.size(), 1u);
+
+	room.state().destroy(overlay);
+	add_monitor(room, "hud");
+	capture_frame(2);
+	BOOST_TEST(packet_of(0).overlays.empty());
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
+	BOOST_CHECK(packet_of(0).per_draw[0].texture == textures().id_of(k_screen));
+	BOOST_TEST((camera_of(hud).m_viewport.size == glm::ivec2{ 320, 180 }));
+	BOOST_TEST(hud.state().valid(state));
+	BOOST_TEST(hud.state().get<scn::name_component>(state).name == "score");
+}
+
 BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverEveryLayerOfItsPicture)
 {
 	add_view("hud", 9, k_screen);

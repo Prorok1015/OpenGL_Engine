@@ -5,6 +5,7 @@
 #include <snk/scene/level/scn_camera_marks.h>
 #include "../scn_text_request.h"
 #include "scn_screen_overlays.h"
+#include <snk/scene/level/scn_display_resize.h>
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
 #include "scn_view_rows.h"
@@ -772,6 +773,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
     }
     if (context.textures) {
+        m_contexts.for_each([&](world_context& world) {
+            if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
+                for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
+            }
+        });
         detail::publish_view_rows(m_contexts, view_rows);
     }
 

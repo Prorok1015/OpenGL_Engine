@@ -22,6 +22,7 @@
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_world_display_desc.h>
 #include <snk/scene/level/scn_display_input_desc.h>
+#include <snk/scene/level/scn_display_fit_desc.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
@@ -138,6 +139,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<camera_pipeline_desc>(camera_pipeline_desc::__type, true);
 	scope.desc<world_display_desc>(world_display_desc::__type, true);
 	scope.desc<display_input_desc>(display_input_desc::__type, true);
+	scope.desc<display_fit_desc>(display_fit_desc::__type, true);
 	scope.desc<embedded_world_desc>(embedded_world_desc::__type, true);
 	scope.desc<ui_root_desc>(ui_root_desc::__type, true);
 	scope.desc<ui_anchor_desc>(ui_anchor_desc::__type, true);
@@ -218,6 +220,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<camera_pipeline_desc>(scope, camera_pipeline_desc::__type, assemble_camera_pipeline);
 	simple_spawner<world_display_desc>(scope, world_display_desc::__type, assemble_world_display);
 	simple_spawner<display_input_desc>(scope, display_input_desc::__type, assemble_display_input);
+	simple_spawner<display_fit_desc>(scope, display_fit_desc::__type, assemble_display_fit);
 	simple_spawner<directional_light_desc>(scope, directional_light_desc::__type, assemble_directional_light);
 	simple_spawner<screen_anchor_desc>(scope, screen_anchor_desc::__type, assemble_screen_anchor);
 	simple_spawner<embedded_world_desc>(scope, embedded_world_desc::__type, assemble_embedded_world);
