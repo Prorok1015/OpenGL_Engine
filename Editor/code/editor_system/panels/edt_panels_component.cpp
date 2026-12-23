@@ -26,6 +26,7 @@
 #include "edt_viewport_panel.h"
 #include <snk/editor/edt_selection_service.h>
 #include "edt_world_controller.h"
+#include "edt_history_memory.h"
 #include "edt_metrics_panel.h"
 #include "edt_world_systems_panel.h"
 #include <snk/common/logger/engine_log.h>
@@ -117,6 +118,13 @@ edt::panels_component::panels_component(ports from)
 		m_ports.context.asset_kinds().drop_into_scene(m_ports.context, res::tag::make(res_rel_path));
 	});
 	wire_scene_callbacks();
+	if (m_ports.memory) {
+		m_memory = m_ports.memory->add("editor", [this](ds::memory_rows& rows) {
+			const thumbnail_service::held_pixels waiting = m_thumbnails->waiting_pixels();
+			rows.cpu("thumbnails to upload", waiting.bytes, waiting.count);
+			report_history_memory(m_ports.context.documents(), rows);
+		});
+	}
 }
 
 edt::panels_component::~panels_component()
