@@ -9,6 +9,8 @@
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include <boost/json.hpp>
 #include <snk/render/rnd_render_system.h>
 #include <snk/resource/res_system.h>
@@ -20,6 +22,8 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,11 +73,60 @@ struct library_fixture : test_util::null_engine_fixture
 		return rnd::pipeline_library(resources(), storage.require<desc::desc_system>(), storage.require<rnd::render_system>().pass_registry(), stream);
 	}
 
+	// The first ask and the load behind it.
+	void build(rnd::pipeline_library& library)
+	{
+		(void)library.find(tag);
+		test_util::pump(tasks);
+		library.update();
+	}
+
 	rnd::frame_stream_buffer stream;
 
 	const res::tag tag{ "res://own.pipeline.desc" };
 	test_util::ram_resolver* ram = nullptr;
 };
+
+// A code pass as a game module would register it.
+struct outline_type final : rnd::pipeline_pass_type
+{
+	struct pass final : rnd::pass_instance
+	{
+		void execute(rnd::view_context&, rnd::driver::driver_interface&) override {}
+	};
+
+	std::string_view name() const override { return "game.outline"; }
+	std::string_view params_schema() const override { return schema; }
+	void validate(const boost::json::object&, std::vector<std::string>& problems) const override
+	{
+		if (throws_in == "validate") throw std::runtime_error("no validate today");
+		if (!refusal.empty()) problems.push_back(refusal);
+	}
+	std::unique_ptr<rnd::pass_instance> create(const boost::json::object& merged) const override
+	{
+		if (throws_in == "create") throw std::runtime_error("no create today");
+		if (makes_none) return nullptr;
+		seen = merged;
+		return std::make_unique<pass>();
+	}
+
+	std::string schema = R"({"name":"game.outline","version":1,"kind":"component","fields":[
+		{"name":"width","key":"/width","kind":"f32","default":1},{"name":"mode","key":"/mode","kind":"string","default":""}]})";
+	std::string refusal;
+	std::string throws_in;
+	bool makes_none = false;
+	mutable boost::json::object seen;
+};
+
+// The module's pass between two of the engine.
+std::string outlined(std::string_view params)
+{
+	return std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{"glow":{{"format":"RGBA8","size":"view"}}}},"passes":[
+		{{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{{"color":[{{"name":"glow","load":"clear"}}]}}}},
+		{{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline"{},"targets":{{"color":[{{"name":"glow","load":"load"}}]}}}},
+		{{"__type":"pass_desc","__version":1,"name":"again","primitive":"clear","targets":{{"color":[{{"name":"glow","load":"clear"}}]}}}}]}})",
+		params.empty() ? std::string{} : std::format(R"(,"params":{})", params));
+}
 
 } // namespace
 
@@ -227,6 +280,115 @@ BOOST_AUTO_TEST_CASE(APipelineThatNeverBuilt_HasNoRuntime_UntilItsFileIsFixed)
 	test_util::pump(tasks);
 	library.update();
 	BOOST_TEST(library.find(tag) != nullptr);
+}
+
+// #1725: the pass of a module that is not loaded is left out and the others draw; it is there once its type is, with no edit.
+BOOST_AUTO_TEST_CASE(APassOfAModule_IsLeftOutWithoutItsType_AndBackWhenTheTypeIsRegistered)
+{
+	put(outlined(R"({"width":3,"mode":"soft"})"));
+	rnd::pipeline_library library = make_library();
+	build(library);
+	rnd::pipeline_runtime* const without = library.find(tag);
+	BOOST_REQUIRE(without);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	BOOST_TEST(library.problems(tag).front().code == "pipeline/unknown_primitive");
+	BOOST_TEST(library.problems(tag).front().json_pointer == "/passes/1/primitive");
+	const std::uint64_t built = library.generation();
+	library.update();
+	library.update();
+	BOOST_TEST(library.generation() == built);
+
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const auto type = std::make_shared<outline_type>();
+	const rnd::pass_type_registration registration = registry.add(type);
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+	BOOST_TEST(library.problems(tag).empty());
+	BOOST_REQUIRE(library.find(tag));
+	BOOST_TEST(type->seen.at("params").at("mode").as_string() == "soft");
+	BOOST_TEST(type->seen.at("params").at("width").to_number<int>() == 3);
+	BOOST_TEST(type->seen.at("primitive").as_string() == "game.outline");
+
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+}
+
+BOOST_AUTO_TEST_CASE(APassItsModuleRefuses_IsLeftOutOnce_WhateverTheModuleDoes)
+{
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const auto type = std::make_shared<outline_type>();
+	const rnd::pass_type_registration registration = registry.add(type);
+	const auto left_out = [&](std::string_view params) {
+		put(outlined(params));
+		resources().signal_changed(tag);
+		test_util::pump(tasks);
+		rnd::pipeline_library library = make_library();
+		build(library);
+		BOOST_TEST(library.find(tag) != nullptr);
+		const std::uint64_t built = library.generation();
+		library.update();
+		BOOST_TEST(library.generation() == built);
+		BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+		return library.problems(tag).front();
+	};
+
+	rnd::pipeline_problem found = left_out(R"({"width":"thick"})");
+	BOOST_TEST(found.code == "pipeline/invalid_param");
+	BOOST_TEST(found.json_pointer == "/passes/1/params/width");
+	found = left_out(R"({"colour":1})");
+	BOOST_TEST(found.json_pointer == "/passes/1/params/colour");
+
+	type->refusal = "it needs a depth target";
+	found = left_out({});
+	BOOST_TEST(found.json_pointer == "/passes/1");
+	BOOST_TEST(found.message.find("it needs a depth target") != std::string::npos);
+	type->refusal.clear();
+	for (const std::string_view where : { "validate", "create" }) {
+		type->throws_in = where;
+		found = left_out({});
+		BOOST_TEST(found.message.find(std::format("no {} today", where)) != std::string::npos, found.message);
+	}
+	type->throws_in.clear();
+	type->makes_none = true;
+	BOOST_TEST(left_out({}).message.find("made no pass") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ATypeWithoutASchemaTakesNoParams_AndOneWithABrokenSchemaIsNotRegistered)
+{
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const auto type = std::make_shared<outline_type>();
+	type->schema = "{ no schema";
+	{
+		const rnd::pass_type_registration refused = registry.add(type);
+		BOOST_TEST(!registry.find("game.outline"));
+	}
+	type->schema.clear();
+	const rnd::pass_type_registration registration = registry.add(type);
+	BOOST_REQUIRE(registry.find("game.outline"));
+	BOOST_TEST(!registry.params_of("game.outline"));
+
+	put(outlined(R"({"width":3})"));
+	rnd::pipeline_library library = make_library();
+	build(library);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	BOOST_TEST(library.problems(tag).front().json_pointer == "/passes/1/params");
+}
+
+// A misspelt engine type is an error of the file: the frame does not change.
+BOOST_AUTO_TEST_CASE(AnEditThatNamesAnUnknownEngineType_KeepsTheLastRuntime)
+{
+	rnd::pipeline_library library = make_library();
+	build(library);
+	rnd::pipeline_runtime* const first = library.find(tag);
+	BOOST_REQUIRE(first);
+	std::string text = outlined({});
+	text.replace(text.find("game.outline"), std::string_view{ "game.outline" }.size(), "outline");
+	change(text);
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == first);
+	BOOST_TEST(std::ranges::count(library.problems(tag), std::string{ "pipeline/unknown_primitive" }, &rnd::pipeline_problem::code) == 1);
 }
 
 BOOST_AUTO_TEST_CASE(EveryHeldRuntimeIsVisited_AndOneTagCanBeRebuiltFromOutside)

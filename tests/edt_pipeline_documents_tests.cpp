@@ -11,6 +11,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -250,6 +251,20 @@ BOOST_AUTO_TEST_CASE(APassThatDoesNotLoad_IsAProblemAtItsLinkAndTheOthersStayChe
 	BOOST_REQUIRE(!check.problems.empty());
 	BOOST_TEST(std::ranges::any_of(check.problems, [](const rnd::pipeline_problem& p) { return p.json_pointer.starts_with("/passes/0"); }));
 	BOOST_TEST(check.merged.size() == value.at("passes").as_array().size());
+}
+
+// With the renderer's types the window says what the renderer would: the module that has the type is not loaded.
+BOOST_AUTO_TEST_CASE(APassOfAModuleThatIsNotLoaded_IsAProblemOfTheWindow_OnlyWithTheRenderersTypes)
+{
+	const json::object value = json::parse(R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"repeat":{"count":2},"passes":[{"__type":"pass_desc","name":"o","primitive":"game.outline"}]}]})").as_object();
+	const res::tag scope{ "res://main.pipeline.desc" };
+	BOOST_TEST(edt::check_pipeline_value(*descs, scope, value, engine_passes()).problems.empty());
+	const rnd::pipeline_pass_registry types;
+	const edt::pipeline_check check = edt::check_pipeline_value(*descs, scope, value, engine_passes(), &types);
+	BOOST_REQUIRE_EQUAL(check.problems.size(), 1u);
+	BOOST_TEST(check.problems.front().json_pointer == "/passes/0/passes/0/primitive");
+	BOOST_TEST(check.problems.front().code == "pipeline/unknown_primitive");
 }
 
 BOOST_AUTO_TEST_CASE(AFileWithAKeyThePipelineDoesNotHave_IsAProblemOfTheValue)

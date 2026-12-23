@@ -22,7 +22,8 @@ namespace rnd
 
 	// The runtimes of the pipelines cameras name (EPIC-85 section 5, #1622): each follows its file and its passes, and keeps
 	// the last one that built when a change does not. A pipeline not asked for in k_unused_frames updates is dropped, the kept
-	// one excepted. Main thread; update() between frames.
+	// one excepted. A pass of a module's type is left out while there is no such type, and is back when it is registered. Main
+	// thread; update() between frames.
 	class SNK_API pipeline_library
 	{
 	public:
@@ -48,7 +49,8 @@ namespace rnd
 		// Every runtime held, a last good one included (a pass type that goes away must leave all of them, #1627).
 		void for_each_runtime(const std::function<void(const res::tag&, pipeline_runtime&)>& visit);
 
-		// The problems of the last build of `tag`; empty for one that built or is not known.
+		// The problems of the last build of `tag`: why it did not build, or the module passes left out of one that did
+		// (pipeline_runtime::left_out). Empty for one that built whole or is not known.
 		const std::vector<pipeline_problem>& problems(const res::tag& tag) const;
 		// Every tag held, with the problems of its last build and the runtime it has (null: none).
 		void for_each(const std::function<void(const res::tag&, const std::vector<pipeline_problem>&, const pipeline_runtime*)>& visit) const;
@@ -65,6 +67,8 @@ namespace rnd
 			std::vector<setting_condition> settings;
 			// The .shader.desc files of the last build's `shader_override`, watched with this entry as the owner.
 			std::vector<res::tag> overrides;
+			// The module types the last build found missing.
+			std::vector<std::string> missing_types;
 			bool pending = true;
 			std::uint64_t asked_at = 0;
 		};
@@ -81,6 +85,7 @@ namespace rnd
 		std::function<void(const compiled_pipeline&)> m_prepare;
 		std::unordered_map<res::tag, entry> m_entries;
 		std::uint64_t m_generation = 0;
+		std::uint64_t m_types_seen = 0;
 		std::uint64_t m_frame = 0;
 		res::tag m_kept;
 	};

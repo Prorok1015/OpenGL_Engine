@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <format>
 #include <set>
+#include <utility>
 
 namespace
 {
@@ -51,7 +52,7 @@ std::string edt::merged_pass_text(const rnd::pass_desc& pass)
 }
 
 edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const res::tag& scope, const boost::json::object& value,
-	const rnd::pass_lookup_fn& pass_of)
+	const rnd::pass_lookup_fn& pass_of, const rnd::pipeline_pass_registry* types)
 {
 	pipeline_check out;
 	out.problems = rnd::check_pipeline_json(descs, scope, value);
@@ -65,6 +66,13 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 	pipeline->deserialize(descs, value);
 	const rnd::compiled_pipeline compiled = rnd::compile_pipeline(descs, *pipeline, pass_of);
 	out.problems = compiled.problems;
+	for (const rnd::compiled_pipeline_pass& pass : compiled.passes) {
+		if (!types) break;
+		for (rnd::pipeline_problem& problem : rnd::module_pass_problems(scope, pass, *types)) {
+			// The runs of a repeated pass are one place of the file.
+			if (std::ranges::find(out.problems, problem) == out.problems.end()) out.problems.push_back(std::move(problem));
+		}
+	}
 	out.merged.reserve(pipeline->passes.size());
 	for (std::size_t i = 0; i < pipeline->passes.size(); ++i) {
 		const rnd::pipeline_pass_link& link = pipeline->passes[i];
@@ -98,7 +106,7 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 }
 
 edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources, desc::desc_system& descs, const res::tag& scope,
-	const boost::json::object& value)
+	const boost::json::object& value, const rnd::pipeline_pass_registry* types)
 {
 	std::set<std::string> asked;
 	bool pending = false;
@@ -135,5 +143,5 @@ edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources
 			return nullptr;
 		}
 		return it->second.get().get();
-	});
+	}, types);
 }

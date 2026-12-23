@@ -89,7 +89,11 @@ void rnd::pipeline_library::update()
 		it = m_entries.erase(it);
 		++m_generation;
 	}
+	const bool types_changed = m_types_seen != m_registry.generation();
+	m_types_seen = m_registry.generation();
 	for (auto& [tag, pipeline] : m_entries) {
+		pipeline.pending = pipeline.pending || (types_changed && std::ranges::any_of(pipeline.missing_types,
+			[this](const std::string& type) { return m_registry.find(type) != nullptr; }));
 		for (const setting_condition& condition : pipeline.settings) {
 			pipeline.pending = pipeline.pending || setting_matches(condition.key, condition.wanted) != condition.matched;
 		}
@@ -138,20 +142,23 @@ void rnd::pipeline_library::build(entry& pipeline)
 	pipeline.settings = compiled.settings;
 	watch_overrides(pipeline, compiled);
 	pipeline.problems = compiled.problems;
+	pipeline.missing_types.clear();
 	if (pipeline.problems.empty()) {
 		if (m_prepare) {
 			m_prepare(compiled);
 		}
 		auto runtime = std::make_unique<pipeline_runtime>(std::move(compiled), m_registry, m_stream);
 		if (runtime->ok()) {
+			pipeline.missing_types = runtime->missing_types();
+			pipeline.problems = runtime->left_out();
 			pipeline.runtime = std::move(runtime);
-			return;
-		}
-		for (const std::string& text : runtime->problems()) {
-			pipeline_problem& problem = pipeline.problems.emplace_back();
-			problem.scope = pipeline.handle.get_tag();
-			problem.code = "pipeline/pass";
-			problem.message = text;
+		} else {
+			for (const std::string& text : runtime->problems()) {
+				pipeline_problem& problem = pipeline.problems.emplace_back();
+				problem.scope = pipeline.handle.get_tag();
+				problem.code = "pipeline/pass";
+				problem.message = text;
+			}
 		}
 	}
 	for (const pipeline_problem& problem : pipeline.problems) {

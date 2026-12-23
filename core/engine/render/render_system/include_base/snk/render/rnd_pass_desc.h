@@ -301,9 +301,14 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_targets_desc, (), (color, depth))
 
-	// A uniform value of a fullscreen pass: a number or an array of 1 to 4 numbers, read by the shader as a vec4.
+	// A param of a pass. A fullscreen pass takes a number or an array of 1 to 4 numbers, read by the shader as a vec4; a pass of a
+	// module takes what the schema of its type says.
 	struct pass_param_value
 	{
+		// As the file has it.
+		json::value json;
+		// Whether it is a number or 1 to 4 of them, which `values` then holds.
+		bool numbers = false;
 		std::array<float, 4> values{};
 		std::uint8_t count = 1;
 		// Written as an array, also of one number.
@@ -313,6 +318,12 @@ namespace rnd
 	};
 
 	inline constexpr std::size_t k_max_pass_params = 16;
+
+	// The dot tells a pass type of a module ("game.outline") from one of the engine: no engine type has one, and a module's must.
+	inline bool is_module_pass_type(std::string_view primitive)
+	{
+		return primitive.find('.') != std::string_view::npos;
+	}
 
 	class pass_desc;
 }
@@ -324,15 +335,19 @@ namespace desc
 	{
 		static json::value to_json(const rnd::pass_param_value& value)
 		{
-			if (!value.array) {
-				return json::value(static_cast<double>(value.values[0]));
-			}
-			json::array out;
-			for (std::size_t i = 0; i < value.count; ++i) out.emplace_back(static_cast<double>(value.values[i]));
-			return out;
+			return value.json;
 		}
 
 		static bool from_json(rnd::pass_param_value& value, const json::value& in)
+		{
+			value = rnd::pass_param_value{};
+			value.numbers = read_numbers(value, in);
+			value.json = in;
+			return true;
+		}
+
+	private:
+		static bool read_numbers(rnd::pass_param_value& value, const json::value& in)
 		{
 			rnd::pass_param_value read;
 			const auto number = [](const json::value& item, float& out) {
@@ -518,7 +533,7 @@ namespace desc
 		f("state").ref("pass_state_desc").tooltip("Fixed-function pipeline state"),
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
 		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
-		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
+		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name (vec4 pass_params[16], slot PASS_PARAM_<name>), or the params of a module's pass type"));
 }
 
 namespace rnd

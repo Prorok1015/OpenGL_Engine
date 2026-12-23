@@ -667,6 +667,9 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry, m_pipeline->stream);
 		problems = runtime->problems();
 		if (problems.empty()) {
+			for (const pipeline_problem& problem : runtime->left_out()) {
+				egLOG_ERROR("render", "pipeline {} {}: {}", pipeline.source.view(), problem.json_pointer, problem.message);
+			}
 			m_pipeline->runtime = std::move(runtime);
 			m_pipeline->refresh_live_modes();
 			return problems;
@@ -715,8 +718,8 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 			out.push_back(problem);
 			out.back().scope = tag;
 		}
-		// With problems of its own the runtime is of an earlier version of the file, and its pointers may name other passes.
-		if (built && problems.empty()) {
+		// With problems that stopped its build the runtime is of an earlier version of the file, and its pointers may name other passes.
+		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
 		}

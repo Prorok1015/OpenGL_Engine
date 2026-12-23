@@ -20,7 +20,8 @@ namespace rnd
 	class pipeline_runtime
 	{
 	public:
-		// The types come from `registry` once, here; a pass whose type is missing or makes no instance is a problem.
+		// The types come from `registry` once, here; a pass whose type is missing or makes no instance is a problem, except a
+		// module's: that one is left out and the others draw.
 		// `stream`: what view_context::frame_stream gives the passes; it must outlive the runtime.
 		pipeline_runtime(compiled_pipeline pipeline, const pipeline_pass_registry& registry, const frame_stream_buffer& stream);
 		~pipeline_runtime();
@@ -29,6 +30,10 @@ namespace rnd
 
 		bool ok() const noexcept { return m_problems.empty(); }
 		const std::vector<std::string>& problems() const noexcept { return m_problems; }
+		// Why passes of a module are left out; a place of the file once.
+		const std::vector<pipeline_problem>& left_out() const noexcept { return m_left_out; }
+		// The module types the pipeline names and the registry had not.
+		const std::vector<std::string>& missing_types() const noexcept { return m_missing_types; }
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
 		// Draws the views of one priority group one after the other, in packet order, each through all the passes. A view takes
@@ -63,6 +68,8 @@ namespace rnd
 
 		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
 
+		std::unique_ptr<pass_instance> make_module_pass(const compiled_pipeline_pass& pass, const pipeline_pass_registry& registry);
+
 		const target* find_target(std::string_view name) const;
 
 		compiled_pipeline m_pipeline;
@@ -70,6 +77,8 @@ namespace rnd
 		std::vector<target> m_targets;
 		std::vector<pass_entry> m_passes;
 		std::vector<std::string> m_problems;
+		std::vector<pipeline_problem> m_left_out;
+		std::vector<std::string> m_missing_types;
 		// One per m_targets; as it is made between two views.
 		std::vector<view_target> m_view_targets;
 	};

@@ -21,6 +21,8 @@ namespace res { class resource_system; }
 // validated. Engine-only: a module never builds or holds one.
 namespace rnd
 {
+	class pipeline_pass_registry;
+
 	struct compiled_pipeline_pass
 	{
 		// `<name>#<i>` for the i-th run of a pass of a repeat group.
@@ -73,10 +75,16 @@ namespace rnd
 	SNK_API std::optional<bool> setting_matches(const std::string& key, const boost::json::value& wanted);
 
 	// Merges each link over its parent (a copy of the parent, the link's fields on top: objects per field, arrays whole,
-	// null removes), then validates the result. Each problem is reported once, with a `/passes/N/...` pointer.
+	// null removes), then validates the result. Each problem is reported once, with a `/passes/N/...` pointer. A type of a module is
+	// not asked for: it may be registered later (module_pass_problems).
 	SNK_API compiled_pipeline compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
-		const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives = k_default_pipeline_primitives,
-		const setting_lookup_fn& setting = {});
+		const pass_lookup_fn& find_pass, const setting_lookup_fn& setting = {});
+
+	// Why a pass of a module's type (is_module_pass_type) is left out of the pipeline, which draws without it: there is no such type
+	// now, its params do not fit the type's schema, or the type refuses the pass. Empty for a pass that is fine, that is off, or
+	// that is of an engine type: what is wrong with that one stops the pipeline.
+	SNK_API std::vector<pipeline_problem> module_pass_problems(const res::tag& pipeline, const compiled_pipeline_pass& pass,
+		const pipeline_pass_registry& types);
 
 	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them, and
 	// its `when.settings` conditions are judged by the configuration. Main thread. A handle that is not loaded gives its pipeline_problems_of.

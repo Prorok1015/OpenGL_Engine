@@ -6,6 +6,7 @@
 #include <boost/json.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <format>
 #include <utility>
 
@@ -287,6 +288,10 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 			continue;
 		}
 		const std::string primitive = pass.pass.primitive.value_or(std::string{});
+		if (is_module_pass_type(primitive)) {
+			entry.instance = make_module_pass(pass, registry);
+			continue;
+		}
 		const pipeline_pass_type* type = registry.find(primitive);
 		if (!type) {
 			m_problems.push_back(std::format("pass '{}': no pass type '{}'", pass.name, primitive));
@@ -307,6 +312,45 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 }
 
 rnd::pipeline_runtime::~pipeline_runtime() = default;
+
+std::unique_ptr<rnd::pass_instance> rnd::pipeline_runtime::make_module_pass(const compiled_pipeline_pass& pass,
+	const pipeline_pass_registry& registry)
+{
+	const std::string& primitive = *pass.pass.primitive;
+	const pipeline_pass_type* type = registry.find(primitive);
+	if (!type && std::ranges::find(m_missing_types, primitive) == m_missing_types.end()) {
+		m_missing_types.push_back(primitive);
+	}
+	std::vector<pipeline_problem> problems = module_pass_problems(m_pipeline.source, pass, registry);
+	std::unique_ptr<pass_instance> made;
+	if (type && problems.empty()) {
+		std::string why = std::format("its type '{}' made no pass", primitive);
+		// Only the text leaves the handlers: the type of the exception may be the module's.
+		try {
+			json::object merged;
+			pass.pass.serialize(merged);
+			made = type->create(merged);
+		} catch (const std::exception& error) {
+			why = std::format("its type '{}' threw: {}", primitive, error.what());
+		} catch (...) {
+			why = std::format("its type '{}' threw", primitive);
+		}
+		if (!made) {
+			pipeline_problem& problem = problems.emplace_back();
+			problem.scope = m_pipeline.source;
+			problem.code = "pipeline/pass";
+			problem.json_pointer = pass.pointer;
+			problem.message = std::format("pass '{}' is left out: {}", pass.link_name, why);
+		}
+	}
+	for (pipeline_problem& problem : problems) {
+		// The runs of a repeated pass say the same thing of one place in the file.
+		if (std::ranges::find(m_left_out, problem) == m_left_out.end()) {
+			m_left_out.push_back(std::move(problem));
+		}
+	}
+	return made;
+}
 
 const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::string_view name) const
 {

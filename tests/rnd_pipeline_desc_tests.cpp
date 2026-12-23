@@ -339,6 +339,47 @@ BOOST_AUTO_TEST_CASE(ViewDepth_IsRefusedUnlessTheViewIsNoTexture)
 	BOOST_TEST(screen_only.ok());
 }
 
+// A pass over the window has only the window's colour and depth (#1725): the driver takes no texture beside them.
+BOOST_AUTO_TEST_CASE(APassOverTheWindow_MayNotAttachATargetOfThePipeline)
+{
+	constexpr std::string_view depth = R"("z":{"format":"D32","size":"view"})";
+	const auto drawn_with = [](std::string_view when, std::string_view targets) {
+		return std::format(R"({{"name":"d","primitive":"draw",{}"targets":{{{}}}}})", when, targets);
+	};
+	constexpr std::string_view over_z = R"("color":[{"name":"view.color"}],"depth":{"name":"z","load":"clear"})";
+	constexpr std::string_view on_window = R"("when":{"view":{"target_is_texture":false}},)";
+	constexpr std::string_view on_texture = R"("when":{"view":{"target_is_texture":true}},)";
+	expect(pipeline("both.pipeline.desc", drawn_with("", over_z), depth), "/passes/0/targets", "pipeline/screen_with_texture");
+	expect(pipeline("window.pipeline.desc", drawn_with(on_window, over_z), depth), "/passes/0/targets", "pipeline/screen_with_texture");
+	expect(pipeline("colours.pipeline.desc", drawn_with(on_window, R"("color":[{"name":"accum","load":"clear"}],"depth":{"name":"view.depth"})"),
+		k_accum), "/passes/0/targets", "pipeline/screen_with_texture");
+	BOOST_TEST(compile(pipeline("texture.pipeline.desc", drawn_with(on_texture, over_z), depth)).ok());
+}
+
+// A type with a dot is a game module's, which may be loaded later: the file is good, and checked as if the type were there.
+BOOST_AUTO_TEST_CASE(APassOfAModulesType_IsNoProblemOfTheFile_AMisspeltEngineTypeIs)
+{
+	expect(pipeline("typo.pipeline.desc", R"({"name":"d","primitive":"drow","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/primitive", "pipeline/unknown_primitive");
+	BOOST_TEST(compile(pipeline("module.pipeline.desc",
+		R"({"name":"m","primitive":"game.outline","params":{"mode":"soft","on":true},"targets":{"color":[{"name":"accum","load":"clear"}]}},
+		   {"name":"r","primitive":"draw","inputs":["accum"],"targets":{"color":[{"name":"view.color"}]}})", k_accum)).ok());
+	expect(pipeline("ghost_of_module.pipeline.desc", R"({"name":"m","primitive":"game.outline","inputs":["ghost"]})"),
+		"/passes/0/inputs/0/name", "pipeline/unknown_target");
+}
+
+// The parent alone knows the type when the link has the params.
+BOOST_AUTO_TEST_CASE(AParamOfALink_IsJudgedByTheTypeOfItsParent)
+{
+	const res::tag blur = put("blur.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"fullscreen",
+		"shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"},"targets":{"color":[{"name":"view.color"}]}})");
+	expect(pipeline("blurred.pipeline.desc", std::format(R"({{"name":"b","__parent":"{}","params":{{"radius":"wide"}}}})", blur.view())),
+		"/passes/0/params/radius", "pipeline/invalid_param");
+	const res::tag outline = put("outline.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"game.outline"})");
+	BOOST_TEST(compile(pipeline("outlined.pipeline.desc",
+		std::format(R"({{"name":"o","__parent":"{}","params":{{"radius":"wide"}}}})", outline.view()))).ok());
+}
+
 // A reader that runs on a view none of its writers runs on would read nothing.
 BOOST_AUTO_TEST_CASE(AReader_MayNotRunUnderBroaderConditionsThanItsWriters)
 {

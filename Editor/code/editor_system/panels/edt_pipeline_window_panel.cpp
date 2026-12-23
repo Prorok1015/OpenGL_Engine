@@ -93,7 +93,7 @@ void edt::pipeline_window_panel::refresh_check(std::chrono::steady_clock::time_p
 	m_checked_generation = m_document.generation();
 	m_checked_at = now;
 	const json::value shown = m_document.shown();
-	m_check = shown.is_object() ? m_checker.check(*resources, *descs, m_document.source(), shown.as_object()) : pipeline_check{};
+	m_check = shown.is_object() ? m_checker.check(*resources, *descs, m_document.source(), shown.as_object(), m_types) : pipeline_check{};
 	if (!m_sink) return;
 	std::vector<problem> fresh = rows();
 	if (fresh.size() == m_published.size() && std::equal(fresh.begin(), fresh.end(), m_published.begin(), [](const problem& a, const problem& b) {
