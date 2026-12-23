@@ -466,7 +466,7 @@ namespace ds::detail {
 		if (!m_status.compare_exchange_strong(expected, task_status::running, std::memory_order_acq_rel)) {
 			return false;
 		}
-		const engine::log_operation operation("task", m_desc.name, {}, engine::log_operation::chain::apart);
+		const engine::log_operation operation("task", m_desc.name, {}, {}, engine::log_operation::chain::apart);
 
 		task_context ctx;
 		ctx.stop = m_stop.get_token();

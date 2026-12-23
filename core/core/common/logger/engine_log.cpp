@@ -58,7 +58,7 @@ namespace {
 		for (const engine::log_operation* at = t_operation; at; at = at->outer()) {
 			if (at != t_operation) out += " < ";
 			out.append(at->what()).append(" '").append(at->name()).append("'");
-			if (!at->of().empty()) out.append(" of '").append(at->of()).append("'");
+			if (!at->owner().empty()) out.append(" of ").append(at->owner_kind()).append(" '").append(at->owner()).append("'");
 		}
 		out += ']';
 		return out;
@@ -259,8 +259,9 @@ void engine::shutdown_logger()
 	s_initialized = false;
 }
 
-engine::log_operation::log_operation(std::string_view what, std::string_view name, std::string_view of, chain within) noexcept
-	: m_what(what), m_name(name), m_of(of), m_previous(t_operation), m_within(within)
+engine::log_operation::log_operation(std::string_view what, std::string_view name, std::string_view owner_kind, std::string_view owner,
+	chain within) noexcept
+	: m_what(what), m_name(name), m_owner_kind(owner_kind), m_owner(owner), m_previous(t_operation), m_within(within)
 {
 	t_operation = this;
 }

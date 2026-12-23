@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <exception>
 #include <snk/common/logger/engine_log.h>
-#include <snk/common/logger/engine_log_operation.h>
 #include <snk/common/mem_allocator.h>
 
 std::optional<app::builtin_stage> app::parse_builtin_stage(std::string_view name) noexcept
@@ -65,17 +64,12 @@ void app::frame_stage_registry::run(stage_context& ctx)
 {
 	// A stage may add or remove stages (or set bodies) while the frame runs; iterate a copy of
 	// this frame's plan so such changes only take effect from the next frame.
-	struct planned_stage
-	{
-		std::string name;
-		stage_fn fn;
-	};
-	std::vector<planned_stage> plan;
+	std::vector<stage_fn> plan;
 	plan.reserve(builtin_stage_count + m_extra.size());
 	const auto plan_extra = [&](builtin_stage anchor, stage_side side) {
 		for (const auto& stage : m_extra) {
 			if (stage.anchor == anchor && stage.side == side) {
-				plan.push_back({ stage.name, stage.fn });
+				plan.push_back(stage.fn);
 			}
 		}
 	};
@@ -83,13 +77,12 @@ void app::frame_stage_registry::run(stage_context& ctx)
 		const auto stage = static_cast<builtin_stage>(i);
 		plan_extra(stage, stage_side::before);
 		if (m_bodies[i]) {
-			plan.push_back({ std::string(to_string(stage)), m_bodies[i] });
+			plan.push_back(m_bodies[i]);
 		}
 		plan_extra(stage, stage_side::after);
 	}
-	for (const planned_stage& stage : plan) {
-		const engine::log_operation operation("frame stage", stage.name);
-		stage.fn(ctx);
+	for (auto& fn : plan) {
+		fn(ctx);
 	}
 }
 

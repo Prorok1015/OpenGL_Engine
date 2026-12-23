@@ -1,12 +1,12 @@
 #include <boost/test/unit_test.hpp>
-#include "module_pass_type.hpp"
 #include "rnd_pipeline_call_fixture.hpp"
 #include "test_manual_tasks.hpp"
-#include <snk/application/app_frame_stage.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/common/logger/engine_log_operation.h>
 #include <snk/common/logger/engine_log_sinks.h>
+#include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <algorithm>
 #include <chrono>
@@ -42,6 +42,8 @@ namespace
 		engine::log_sink_handle sink; // last: removed first
 	};
 
+	void warning_system() { egLOG_WARN("test/operation", "from a system"); }
+
 	struct warning_pass_type final : rnd::pipeline_pass_type
 	{
 		struct pass final : rnd::pass_instance
@@ -62,9 +64,9 @@ BOOST_AUTO_TEST_CASE(AWarning_NamesTheOperationsAroundIt_TheInnermostFirst)
 {
 	egLOG_WARN("test/operation", "outside");
 	{
-		const log_operation stage("frame stage", "render");
+		const log_operation command("command", "viewport.capture");
 		{
-			const log_operation pass("pass", "opaque", "main.pipeline.desc");
+			const log_operation pass("pass", "opaque", "pipeline", "main.pipeline.desc");
 			egLOG_ERROR("test/operation", "no pipeline");
 			egLOG_INFO("test/operation", "a note");
 		}
@@ -72,8 +74,8 @@ BOOST_AUTO_TEST_CASE(AWarning_NamesTheOperationsAroundIt_TheInnermostFirst)
 	}
 	egLOG_WARN("test/operation", "outside again");
 
-	const std::vector<std::string> expected{ "outside", "no pipeline [in: pass 'opaque' of 'main.pipeline.desc' < frame stage 'render']", "a note",
-		"after the pass [in: frame stage 'render']", "outside again" };
+	const std::vector<std::string> expected{ "outside", "no pipeline [in: pass 'opaque' of pipeline 'main.pipeline.desc' < command 'viewport.capture']", "a note",
+		"after the pass [in: command 'viewport.capture']", "outside again" };
 	BOOST_TEST(lines == expected, boost::test_tools::per_element());
 }
 
@@ -92,12 +94,12 @@ BOOST_AUTO_TEST_CASE(ATask_IsNotAPartOfTheOperationThatRanItInline)
 	ds::task_system tasks{ test_util::manual_tasks() };
 	const auto task = tasks.run(ds::lane::compute, { .name = "decode" }, [](ds::task_context&) { egLOG_WARN("test/operation", "slow"); });
 	{
-		const log_operation stage("frame stage", "update");
+		const log_operation command("command", "file.save");
 		BOOST_TEST(tasks.run_one(ds::lane::compute));
 		egLOG_WARN("test/operation", "back");
 	}
 	BOOST_TEST(has("slow [in: task 'decode']"));
-	BOOST_TEST(has("back [in: frame stage 'update']"));
+	BOOST_TEST(has("back [in: command 'file.save']"));
 }
 
 BOOST_AUTO_TEST_CASE(AContinuationThatThrows_NamesItsTask)
@@ -118,7 +120,7 @@ BOOST_AUTO_TEST_CASE(AContinuationThatThrows_NamesItsTask)
 	BOOST_TEST(names("threw: no file", "[in: continuation of task 'read'"));
 }
 
-BOOST_AUTO_TEST_CASE(ACommandAndAStage_AreNamed)
+BOOST_AUTO_TEST_CASE(ACommand_IsNamed)
 {
 	cmd::command_registry commands;
 	cmd::command_desc desc;
@@ -132,15 +134,22 @@ BOOST_AUTO_TEST_CASE(ACommandAndAStage_AreNamed)
 	const cmd::registration registered = commands.add(std::move(desc));
 	BOOST_REQUIRE(registered.active());
 
-	app::frame_stage_registry stages;
-	stages.add_stage("agents", app::builtin_stage::input, app::stage_side::after,
-		[&commands](app::stage_context&) { BOOST_TEST(commands.invoke("test.warn", cmd::call{}).ok); });
-	stages.set_body(app::builtin_stage::update, [](app::stage_context&) { egLOG_WARN("test/operation", "from a body"); });
-	ds::app_data_storage storage;
-	app::stage_context ctx{ storage, std::chrono::duration<float>{ 0.f } };
-	stages.run(ctx);
-	BOOST_TEST(has("from a command [in: command 'test.warn' < frame stage 'agents']"));
-	BOOST_TEST(has("from a body [in: frame stage 'update']"));
+	BOOST_TEST(commands.invoke("test.warn", cmd::call{}).ok);
+	BOOST_TEST(has("from a command [in: command 'test.warn']"));
+}
+
+BOOST_AUTO_TEST_CASE(ASystem_IsNamedWithItsWorld)
+{
+	ecs::system_factory systems;
+	systems.register_system<&warning_system>("game::spin");
+	scn::context_set set("level", nullptr);
+	set.create_context("main", 0);
+	set.create_context("ui", 1);
+	set.add_systems(set.get("main"), { "game::spin" }, systems);
+	set.add_systems(set.get("ui"), { "game::spin" }, systems);
+	set.update(std::chrono::duration<float>(0.001f));
+	BOOST_TEST(has("from a system [in: system 'game::spin' of world 'main']"));
+	BOOST_TEST(has("from a system [in: system 'game::spin' of world 'ui']"));
 }
 
 BOOST_FIXTURE_TEST_CASE(AWarningInsideAPass_NamesThePassAndItsPipeline, test_util::render_scene_fixture)
@@ -161,7 +170,7 @@ BOOST_FIXTURE_TEST_CASE(AWarningInsideAPass_NamesThePassAndItsPipeline, test_uti
 
 	captured_log log;
 	BOOST_REQUIRE_EQUAL(run_frames(6), 6);
-	BOOST_TEST(log.has("nothing to draw [in: pass 'complain' of 'memory://log_operation/view.pipeline.desc' < frame stage 'render']"));
+	BOOST_TEST(log.has("nothing to draw [in: pass 'complain' of pipeline 'memory://log_operation/view.pipeline.desc']"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
