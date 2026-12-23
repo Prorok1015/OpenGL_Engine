@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/render/text/rnd_text_effects.h>
 #include <snk/render/text/rnd_text_geometry.h>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -166,6 +167,32 @@ BOOST_AUTO_TEST_CASE(AShadow_MakesTheQuadLargerOnItsSide_TheLetterStaysWhereItWa
 	BOOST_REQUIRE_EQUAL(up_left.stream.vertices().size(), 4u);
 	check_corner(up_left.stream.vertices()[0], 0.0f, -23.0f, -0.1f, 1.0f);
 	check_corner(up_left.stream.vertices()[2], 12.0f, 1.0f, 0.5f, -0.2f);
+}
+
+// #1787: the quad is the cell, so the shader's offset on the page and the quad's in the text are the same distance.
+BOOST_AUTO_TEST_CASE(AShadow_ExtendsTheCellOfTheGlyph_ByItsOffsetOnThePage)
+{
+	rnd::glyph_quad quad;
+	quad.position = { 2.0f, 3.0f };
+	quad.extent = { 19.0f, 34.0f };
+	rnd::glyph_cell cell;
+	cell.position = { 100, 200 };
+	cell.size = { 31, 46 };
+	cell.offset = { -4, 40 };
+	const rnd::glyph_atlas_options atlas;
+	const float size = 96.0f;
+	rnd::text_effects effects;
+	effects.shadow_offset = { 0.0625f, 0.0625f };
+	rnd::text_geometry_style style;
+	style.shadow_offset = effects.shadow_offset * size;
+	const built text({ rnd::glyph_over_cell(quad, cell, size, atlas) }, style);
+	BOOST_REQUIRE_EQUAL(text.stream.vertices().size(), 4u);
+	const rnd::stream_vertex& top_left = text.stream.vertices()[3];
+	const rnd::stream_vertex& bottom_right = text.stream.vertices()[1];
+	const glm::vec4 cell_uv = cell.uv_rect(atlas.page_size);
+	const glm::vec4 shader_offset = rnd::effect_slice(effects, atlas.page_size);
+	check_corner(top_left, -8.0f, 80.0f, cell_uv.x, cell_uv.y);
+	check_corner(bottom_right, -8.0f + 62.0f + 6.0f, 80.0f - 92.0f - 6.0f, cell_uv.z + shader_offset.x, cell_uv.w + shader_offset.y);
 }
 
 BOOST_AUTO_TEST_CASE(AShadow_IsCutToTheBoxOfItsText)
