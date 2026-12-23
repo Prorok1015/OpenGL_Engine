@@ -12,6 +12,7 @@ namespace res::pack_format
 	struct header
 	{
 		std::uint32_t version = k_pack_format_version;
+		std::uint32_t size = static_cast<std::uint32_t>(k_pack_header_size);
 		std::uint64_t manifest_offset = 0;
 		std::uint64_t manifest_size = 0;
 		// 64 lowercase hex digits.
@@ -27,6 +28,7 @@ namespace res::pack_format
 	// `project` must be a JSON object; empty with `error` set otherwise.
 	std::string manifest_text(const pack_manifest& manifest, std::string& error);
 	// Empty on success. Checks the shape only; where the entries lie is check_layout's.
-	std::string parse_manifest_text(std::string_view text, std::size_t max_entries, pack_manifest& out);
-	std::string check_layout(const pack_manifest& manifest, std::uint64_t manifest_offset);
+	std::string parse_manifest_text(std::string_view text, const pack_limits& limits, pack_manifest& out);
+	// The data lies from `data_begin` to `data_end`.
+	std::string check_layout(const pack_manifest& manifest, std::uint64_t data_begin, std::uint64_t data_end);
 }

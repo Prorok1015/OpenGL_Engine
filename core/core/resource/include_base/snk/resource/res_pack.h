@@ -16,17 +16,23 @@
 // The pack of a shipped game (EPIC-71 section 5): every resource in one read-only file. Base only (include_base/, not
 // installed in the SDK): the game host reads it, the cook writes it (res_pack_writer.h).
 //
-// All numbers are little-endian. The header, k_pack_header_size bytes:
-//   0  "SNKPAK\0\0"
-//   8  u32 format version
-//   12 u32 header size
+// All numbers are little-endian. The header:
+//   0  "SNKP"
+//   4  u32 format version
+//   8  u32 header size, at least k_pack_header_size: a reader skips what it does not know after its 64 bytes
+//   12 u32 flags: a bit this reader does not know refuses the pack; none is defined yet
 //   16 u64 offset of the manifest
 //   24 u64 size of the manifest
 //   32 SHA-256 of the manifest
-// Then the data, each entry at a multiple of k_pack_alignment, then the manifest (JSON), which ends the file.
+// Then the data, each entry at a multiple of k_pack_alignment, then the manifest (JSON), which ends the file:
+//   {"engine", "project", "assets": [{"id"?, "paths", "type", "offset", "size", "codec", "sha256", "deps"}]}
+// "size" counts the bytes in the pack and "sha256" is always of the content as it is read: a codec other than "none" will
+// add "raw_size". Two entries may share their bytes (same offset, size and sha256); any other overlap is damage. Paths are
+// UTF-8 in NFC, and no two differ in the case of ASCII letters only. "deps" is information for tools: cycles and an entry
+// that names itself are fine, and the order means nothing.
 namespace res
 {
-	inline constexpr std::string_view k_pack_magic{ "SNKPAK\0\0", 8 };
+	inline constexpr std::string_view k_pack_magic = "SNKP";
 	inline constexpr std::uint32_t k_pack_format_version = 1;
 	inline constexpr std::size_t k_pack_header_size = 64;
 	inline constexpr std::uint64_t k_pack_alignment = 16;
@@ -35,8 +41,10 @@ namespace res
 	// What a reader accepts: a damaged or foreign file must not make it allocate without bound.
 	struct pack_limits
 	{
-		std::uint64_t manifest_bytes = std::uint64_t{ 256 } << 20;
-		std::size_t entries = 1'000'000;
+		std::uint64_t manifest_bytes = std::uint64_t{ 64 } << 20;
+		// What parsing the manifest may allocate: a text of small values takes many times its own size.
+		std::size_t manifest_memory = std::size_t{ 512 } << 20;
+		std::size_t entries = 250'000;
 	};
 
 	struct pack_entry
@@ -49,7 +57,7 @@ namespace res
 		std::string type;
 		std::uint64_t offset = 0;
 		std::uint64_t size = 0;
-		// Of the bytes in the pack, 64 lowercase hex digits. Not checked by read().
+		// Of the content, 64 lowercase hex digits. Not checked by read(): verify_all().
 		std::string sha256;
 		// Numbers of the entries this one refers to.
 		std::vector<std::uint32_t> dependencies;
@@ -64,7 +72,8 @@ namespace res
 		std::vector<pack_entry> entries;
 	};
 
-	// Why `path` may not name an entry, or empty: only res:// and engine://, no empty, "." or ".." part, no backslash.
+	// Why `path` may not name an entry, or empty: only res:// and engine://, no empty, "." or ".." part, no backslash and
+	// no control character.
 	SNK_API std::string pack_path_problem(std::string_view path);
 
 	struct pack_open_result;
@@ -88,6 +97,8 @@ namespace res
 
 		// Empty on success, else why the bytes could not be read.
 		std::string read(const pack_entry& entry, std::vector<std::byte>& out) const;
+		// Reads every entry and compares it with its sha256. Empty when all match, else the first that does not.
+		std::string verify_all() const;
 
 	private:
 		pack_file(std::filesystem::path path, platform::random_access_file file, pack_manifest manifest);
@@ -106,6 +117,13 @@ namespace res
 		std::shared_ptr<const pack_file> file;
 		// Set exactly when `file` is null; names the file.
 		std::string error;
+	};
+
+	// Put into app_data_storage by the game host before the core starts: the pack to run from instead of a project folder. A
+	// path, never the text of one: a configuration variable reads its text in the code page of the machine.
+	struct pack_to_open
+	{
+		std::filesystem::path path;
 	};
 
 	// The pack a game runs from, in app_data_storage from before the resource system.

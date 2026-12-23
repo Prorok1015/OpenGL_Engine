@@ -112,19 +112,20 @@ jobs:
           trap - EXIT
 
       # US-71-A (#1819): the same game from one .pak next to a copy of the host, alone in a folder: no --project, no
-      # --config, so nothing of the repository is read. The pack holds every file of the project and of core/res.
+      # --config, so nothing of the repository is read. The folder has a name outside the code page of the machine. The pack holds every file of the project and of core/res.
       - name: Packed game headless run (static engine)
         timeout-minutes: 5
         run: |
           static_tree="$PWD/build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}"
           mkdir -p game_out
           log=game_out/packed_game.log
-          package="$RUNNER_TEMP/packed_game"
+          package="$RUNNER_TEMP/Игра 游戏"
           user_dir="$RUNNER_TEMP/packed_game_user"
           rm -rf "$package" "$user_dir"
           mkdir -p "$package"
           cp "${static_tree}/apps/game/game.exe" "$package/SandboxGame.exe"
-          "${static_tree}/tests/pack_folder/test_pack_folder.exe" projects/sandbox core/res "$package/SandboxGame.pak"
+          "${static_tree}/tests/pack_folder/test_pack_folder.exe" projects/sandbox core/res "$RUNNER_TEMP/packed.pak"
+          mv "$RUNNER_TEMP/packed.pak" "$package/SandboxGame.pak"
           before=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           rc=0
           (cd "$RUNNER_TEMP" && timeout 120 "$package/SandboxGame.exe" --headless \
@@ -139,6 +140,13 @@ jobs:
           if grep -F "is not in the pack" "$log"; then echo "::error::the game asked for a file the pack lacks"; exit 1; fi
           after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
+          # A project given by hand wins over the pack beside the executable.
+          if ! timeout 120 "$package/SandboxGame.exe" --config apps/game/config/game.cfg --headless --project projects/sandbox \
+            --set resource/user_path "$user_dir" game/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000 \
+            >game_out/packed_game_stdout.txt 2>game_out/project_beside_pack.log; then
+            tail -20 game_out/project_beside_pack.log; echo "::error::--project beside a pack failed"; exit 1
+          fi
+          if grep -q "are served from a pack of" game_out/project_beside_pack.log; then echo "::error::the pack won over --project"; exit 1; fi
           trap - EXIT
 
       # The host imports no snk_engine.dll (it is the static engine) and no DLL beyond Windows: an editor or git library

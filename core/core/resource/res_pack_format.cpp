@@ -1,8 +1,10 @@
 #include "res_pack_format.h"
+#include <snk/resource/res_asset_walk.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <format>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <unordered_set>
 #include <vector>
@@ -12,6 +14,30 @@ namespace json = boost::json;
 namespace
 {
 	constexpr std::size_t k_sha256_bytes = 32;
+
+	// Stops a parse that would take more than `limit` bytes.
+	class limited_memory final : public json::memory_resource
+	{
+	public:
+		explicit limited_memory(std::size_t limit) : m_left(limit) {}
+
+	private:
+		void* do_allocate(std::size_t bytes, std::size_t alignment) override
+		{
+			if (bytes > m_left) throw std::bad_alloc{};
+			void* memory = ::operator new(bytes, std::align_val_t{ alignment });
+			m_left -= bytes;
+			return memory;
+		}
+		void do_deallocate(void* memory, std::size_t bytes, std::size_t alignment) override
+		{
+			::operator delete(memory, std::align_val_t{ alignment });
+			m_left += bytes;
+		}
+		bool do_is_equal(const json::memory_resource& other) const noexcept override { return this == &other; }
+
+		std::size_t m_left;
+	};
 
 	template<class T>
 	void put(std::span<std::byte> out, T value)
@@ -129,8 +155,8 @@ std::string res::pack_path_problem(std::string_view path)
 	if (protocol != tag::default_protocol() && protocol != tag::engine) {
 		return std::format("'{}' is neither a res:// nor an engine:// path", path);
 	}
-	if (path.find('\\') != std::string_view::npos || path.find('\0') != std::string_view::npos) {
-		return std::format("'{}' has a character no path of a pack holds", path);
+	if (std::ranges::any_of(path, [](char c) { return c == '\\' || c == 0x7F || static_cast<unsigned char>(c) < 0x20; })) {
+		return "a path has a backslash or a control character";
 	}
 	std::string_view rest = path.substr(protocol.size() + 3);
 	while (true) {
@@ -149,8 +175,9 @@ res::pack_format::header_bytes res::pack_format::encode(const header& value)
 	header_bytes bytes{};
 	const std::span<std::byte> out{ bytes };
 	std::ranges::transform(k_pack_magic, out.begin(), [](char c) { return static_cast<std::byte>(c); });
-	put<std::uint32_t>(out.subspan(8, 4), value.version);
-	put<std::uint32_t>(out.subspan(12, 4), static_cast<std::uint32_t>(k_pack_header_size));
+	put<std::uint32_t>(out.subspan(4, 4), value.version);
+	put<std::uint32_t>(out.subspan(8, 4), value.size);
+	put<std::uint32_t>(out.subspan(12, 4), 0);
 	put<std::uint64_t>(out.subspan(16, 8), value.manifest_offset);
 	put<std::uint64_t>(out.subspan(24, 8), value.manifest_size);
 	for (std::size_t i = 0; i < k_sha256_bytes && is_sha256(value.manifest_sha256); ++i) {
@@ -163,11 +190,13 @@ std::string res::pack_format::decode(std::span<const std::byte, k_pack_header_si
 {
 	const bool magic = std::ranges::equal(bytes.first(k_pack_magic.size()), k_pack_magic, {}, {}, [](char c) { return static_cast<std::byte>(c); });
 	if (!magic) return "not a resource pack";
-	out.version = get<std::uint32_t>(bytes.subspan(8, 4));
+	out.version = get<std::uint32_t>(bytes.subspan(4, 4));
 	if (out.version != k_pack_format_version) {
 		return std::format("pack format {}, this game reads format {}", out.version, k_pack_format_version);
 	}
-	if (get<std::uint32_t>(bytes.subspan(12, 4)) != k_pack_header_size) return "damaged header";
+	out.size = get<std::uint32_t>(bytes.subspan(8, 4));
+	if (out.size < k_pack_header_size) return "damaged header";
+	if (get<std::uint32_t>(bytes.subspan(12, 4)) != 0) return "it needs a newer game: a flag of its header is not known here";
 	out.manifest_offset = get<std::uint64_t>(bytes.subspan(16, 8));
 	out.manifest_size = get<std::uint64_t>(bytes.subspan(24, 8));
 	out.manifest_sha256.clear();
@@ -197,10 +226,11 @@ std::string res::pack_format::manifest_text(const pack_manifest& manifest, std::
 	return json::serialize(root);
 }
 
-std::string res::pack_format::parse_manifest_text(std::string_view text, std::size_t max_entries, pack_manifest& out)
-{
+std::string res::pack_format::parse_manifest_text(std::string_view text, const pack_limits& limits, pack_manifest& out)
+try {
+	limited_memory memory(limits.manifest_memory);
 	boost::system::error_code ec;
-	const json::value value = json::parse(text, ec);
+	const json::value value = json::parse(text, ec, &memory);
 	if (ec) return std::format("the manifest is not JSON: {}", ec.message());
 	try {
 		if (!value.is_object()) refuse("not an object");
@@ -210,7 +240,7 @@ std::string res::pack_format::parse_manifest_text(std::string_view text, std::si
 		if (!project.is_object()) refuse("'project' is not an object");
 		out.project = json::serialize(project);
 		const json::array& entries = array_of(field(root, "assets"), "assets");
-		if (entries.size() > max_entries) refuse(std::format("{} entries, at most {} are read", entries.size(), max_entries));
+		if (entries.size() > limits.entries) refuse(std::format("{} entries, at most {} are read", entries.size(), limits.entries));
 		out.entries.clear();
 		out.entries.reserve(entries.size());
 		for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -224,22 +254,25 @@ std::string res::pack_format::parse_manifest_text(std::string_view text, std::si
 		return std::format("the manifest is damaged: {}", e.what());
 	}
 	return {};
+} catch (const std::bad_alloc&) {
+	return "the manifest takes too much memory";
 }
 
-std::string res::pack_format::check_layout(const pack_manifest& manifest, std::uint64_t manifest_offset)
+std::string res::pack_format::check_layout(const pack_manifest& manifest, std::uint64_t data_begin, std::uint64_t data_end)
 {
-	std::unordered_set<std::string_view> paths;
+	// With ASCII letters folded.
+	std::unordered_set<std::string> paths;
 	std::unordered_set<asset_id> ids;
 	std::vector<const pack_entry*> by_offset;
 	by_offset.reserve(manifest.entries.size());
 	for (const pack_entry& entry : manifest.entries) {
 		const std::string& name = entry.paths.front();
-		if (entry.offset < k_pack_header_size || entry.offset % k_pack_alignment != 0 || entry.offset > manifest_offset
-			|| entry.size > manifest_offset - entry.offset) {
+		if (entry.offset < data_begin || entry.offset % k_pack_alignment != 0 || entry.offset > data_end
+			|| entry.size > data_end - entry.offset) {
 			return std::format("'{}' lies outside the data", name);
 		}
 		for (const std::string& path : entry.paths) {
-			if (!paths.insert(path).second) return std::format("two entries for '{}'", path);
+			if (!paths.insert(asset_name_key(path, true)).second) return std::format("two paths '{}', letter case aside", path);
 		}
 		if (entry.id && !ids.insert(*entry.id).second) {
 			return std::format("'{}' has the ID of another entry, {}", name, to_text(*entry.id));
@@ -255,8 +288,10 @@ std::string res::pack_format::check_layout(const pack_manifest& manifest, std::u
 	});
 	for (std::size_t i = 1; i < by_offset.size(); ++i) {
 		const pack_entry& before = *by_offset[i - 1];
-		if (before.offset + before.size > by_offset[i]->offset) {
-			return std::format("'{}' and '{}' overlap", before.paths.front(), by_offset[i]->paths.front());
+		const pack_entry& entry = *by_offset[i];
+		const bool shared = before.offset == entry.offset && before.size == entry.size && before.sha256 == entry.sha256;
+		if (!shared && before.offset + before.size > entry.offset) {
+			return std::format("'{}' and '{}' overlap", before.paths.front(), entry.paths.front());
 		}
 	}
 	return {};

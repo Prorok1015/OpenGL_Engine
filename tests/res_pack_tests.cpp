@@ -3,9 +3,15 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/core/core_packed_game.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/project/prj_packed_project.h>
+#include <snk/desc/adapters/desc_adapter_t.h>
+#include <snk/desc/desc_system.h>
+#include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/render/rnd_render_service_init.h>
 #include <snk/render/shader/rnd_shader_includes.h>
+#include <geom/rnd_geometry_desc_adapter.h>
 #include <snk/resource/res_pack_writer.h>
 #include <snk/resource/res_resource_service_init.h>
 #include <snk/resource/res_system.h>
@@ -88,6 +94,14 @@ std::uint64_t u64_at(const std::string& file, std::size_t at)
 	return value;
 }
 
+// Makes the header of `file` name `text`, which ends it, as its manifest.
+void set_manifest_of(std::string& file, const std::string& text)
+{
+	for (std::size_t i = 0; i < 8; ++i) file[24 + i] = static_cast<char>((std::uint64_t{ text.size() } >> (8 * i)) & 0xFF);
+	const std::string hash = cmn::sha256_hex(bytes_of(text));
+	for (std::size_t i = 0; i < 32; ++i) file[32 + i] = static_cast<char>(std::stoi(hash.substr(2 * i, 2), nullptr, 16));
+}
+
 // The sample with its manifest changed by `edit` and a header that matches it again: only the change can be refused.
 void rewrite_manifest(const fs::path& path, const std::function<void(json::object&)>& edit)
 {
@@ -98,9 +112,7 @@ void rewrite_manifest(const fs::path& path, const std::function<void(json::objec
 	const std::string text = json::serialize(manifest);
 	file.resize(offset);
 	file += text;
-	for (std::size_t i = 0; i < 8; ++i) file[24 + i] = static_cast<char>((std::uint64_t{ text.size() } >> (8 * i)) & 0xFF);
-	const std::string hash = cmn::sha256_hex(bytes_of(text));
-	for (std::size_t i = 0; i < 32; ++i) file[32 + i] = static_cast<char>(std::stoi(hash.substr(2 * i, 2), nullptr, 16));
+	set_manifest_of(file, text);
 	write_file(path, file);
 }
 
@@ -134,6 +146,18 @@ struct user_path_variable
 	explicit user_path_variable(const fs::path& path) { cfg::set_variable("resource/user_path", fs_paths::utf8_of(path)); }
 	~user_path_variable() { cfg::set_variable("resource/user_path", ""); }
 };
+
+// As the game host sets it.
+struct read_only_run
+{
+	read_only_run() { cfg::set_variable("res/read_only_project", "true"); }
+	~read_only_run() { cfg::set_variable("res/read_only_project", "false"); }
+};
+
+std::ptrdiff_t files_in(const fs::path& folder)
+{
+	return std::distance(fs::directory_iterator(folder), fs::directory_iterator{});
+}
 
 struct mounted_fixture : pack_fixture
 {
@@ -208,10 +232,12 @@ BOOST_AUTO_TEST_CASE(ADamagedFileIsRefusedWithAReason)
 	};
 	with_byte(0, 'X');
 	check_refused("not a resource pack");
-	with_byte(8, 2);
+	with_byte(4, 2);
 	check_refused("pack format 2, this game reads format 1");
-	with_byte(12, 1);
+	with_byte(8, 63);
 	check_refused("damaged header");
+	with_byte(12, 1);
+	check_refused("a flag of its header is not known");
 	with_byte(23, 0x7F);
 	check_refused("cut short or damaged");
 	with_byte(31, 0x7F);
@@ -247,7 +273,13 @@ BOOST_AUTO_TEST_CASE(AnEntryThatDoesNotFitIsRefused)
 	refused("outside the data", [](json::object& m) { asset(m, 0)["size"] = ~std::uint64_t{ 0 }; });
 	refused("overlap", [](json::object& m) { asset(m, 1)["offset"] = asset(m, 0).at("offset"); });
 	refused("overlap", [](json::object& m) { asset(m, 0)["size"] = 17; });
-	refused("two entries for", [](json::object& m) { asset(m, 1)["paths"] = json::array{ "res://levels/main.desc" }; });
+	refused("overlap", [](json::object& m) {
+		asset(m, 1)["offset"] = asset(m, 0).at("offset");
+		asset(m, 1)["size"] = asset(m, 0).at("size");
+	});
+	refused("letter case aside", [](json::object& m) { asset(m, 1)["paths"] = json::array{ "res://Levels/MAIN.desc" }; });
+	refused("control character", [](json::object& m) { asset(m, 0)["paths"] = json::array{ "res://a\nb" }; });
+	refused("letter case aside", [](json::object& m) { asset(m, 1)["paths"] = json::array{ "res://levels/main.desc" }; });
 	refused("has the ID of another entry", [](json::object& m) { asset(m, 1)["id"] = k_level_id; });
 	refused("depends on an entry that is not there", [](json::object& m) { asset(m, 0)["deps"] = json::array{ 5 }; });
 	refused("neither a res:// nor an engine:// path", [](json::object& m) { asset(m, 0)["paths"] = json::array{ "user://save" }; });
@@ -261,6 +293,53 @@ BOOST_AUTO_TEST_CASE(AnEntryThatDoesNotFitIsRefused)
 	refused("'assets' is missing", [](json::object& m) { m.erase("assets"); });
 }
 
+BOOST_AUTO_TEST_CASE(ALongerHeaderAndSharedBytesAreFine)
+{
+	// A later version may add fields after the 64 bytes this one knows.
+	std::string file = read_file(path);
+	file[8] = 80;
+	write_file(path, file);
+	check_refused("outside the data");
+	rewrite_manifest(path, [](json::object& m) { m["assets"].as_array().erase(m["assets"].as_array().begin()); });
+	BOOST_TEST(open_error() == "");
+
+	write_sample(path);
+	rewrite_manifest(path, [](json::object& m) {
+		for (const char* field : { "offset", "size", "sha256" }) asset(m, 1)[field] = asset(m, 0).at(field);
+	});
+	BOOST_TEST(open_error() == "");
+}
+
+BOOST_AUTO_TEST_CASE(ADamagedByteOfTheDataIsFoundByVerifyAll)
+{
+	const auto pack = res::pack_file::open(path).file;
+	BOOST_REQUIRE(pack);
+	BOOST_TEST(pack->verify_all() == "");
+	std::string file = read_file(path);
+	file[static_cast<std::size_t>(pack->manifest().entries[0].offset)] ^= 1;
+	const fs::path damaged = dir.path() / "damaged.pak";
+	write_file(damaged, file);
+	const auto opened = res::pack_file::open(damaged).file;
+	BOOST_REQUIRE(opened);
+	BOOST_TEST(opened->verify_all().find("'res://levels/main.desc' does not match its hash") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AManifestThatIsNoJsonOrTooDeepIsRefused)
+{
+	const std::string good = read_file(path);
+	const auto with_manifest = [&](const std::string& text) {
+		std::string file = good.substr(0, static_cast<std::size_t>(u64_at(good, 16))) + text;
+		set_manifest_of(file, text);
+		write_file(path, file);
+	};
+	with_manifest("not json");
+	check_refused("the manifest is not JSON");
+	with_manifest(std::string(200, '[') + std::string(200, ']'));
+	check_refused("the manifest is not JSON");
+	with_manifest("[]");
+	check_refused("the manifest is damaged");
+}
+
 BOOST_AUTO_TEST_CASE(LimitsStopABigManifest)
 {
 	res::pack_limits limits;
@@ -269,6 +348,9 @@ BOOST_AUTO_TEST_CASE(LimitsStopABigManifest)
 	limits = {};
 	limits.manifest_bytes = 16;
 	BOOST_TEST(res::pack_file::open(path, limits).error.find("at most 16 are read") != std::string::npos);
+	limits = {};
+	limits.manifest_memory = 256;
+	BOOST_TEST(res::pack_file::open(path, limits).error.find("too much memory") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(AFailedOrAbandonedWriteLeavesTheOldPack)
@@ -283,14 +365,66 @@ BOOST_AUTO_TEST_CASE(AFailedOrAbandonedWriteLeavesTheOldPack)
 		res::pack_writer writer(path);
 		BOOST_TEST(writer.add(entry({ "res://a" }), bytes_of("a")) == "");
 		BOOST_TEST(writer.add(entry({ "res://a" }), bytes_of("b")) == "");
-		BOOST_TEST(writer.finish("0.2.0", k_project).find("two entries for 'res://a'") != std::string::npos);
+		BOOST_TEST(writer.finish("0.2.0", k_project).find("letter case aside") != std::string::npos);
 	}
 	{
 		res::pack_writer writer(path);
 		BOOST_TEST(writer.finish("0.2.0", "[]").find("not a JSON object") != std::string::npos);
 	}
 	BOOST_TEST((read_file(path) == before));
-	BOOST_TEST(!fs::exists(dir.path() / "game.pak.new"));
+	BOOST_TEST(files_in(dir.path()) == 1);
+}
+
+BOOST_AUTO_TEST_CASE(TwoWritersOfOnePackDoNotTouchEachOther)
+{
+	res::pack_writer first(path);
+	BOOST_TEST(first.add(entry({ "res://a" }), bytes_of("first")) == "");
+	{
+		res::pack_writer second(path);
+		BOOST_TEST(second.add(entry({ "res://a" }), bytes_of("second")) == "");
+	}
+	BOOST_TEST(first.finish("0.2.0", k_project) == "");
+	const auto pack = res::pack_file::open(path).file;
+	BOOST_REQUIRE(pack);
+	std::vector<std::byte> bytes;
+	BOOST_TEST(pack->read(pack->manifest().entries.front(), bytes) == "");
+	BOOST_TEST(text_of(bytes) == "first");
+	BOOST_TEST(files_in(dir.path()) == 1);
+
+	res::pack_writer nowhere(dir.path() / "missing" / "game.pak");
+	BOOST_TEST(nowhere.finish("0.2.0", k_project).find("cannot create") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AFolderWithANameOutsideTheCodePage)
+{
+	const fs::path folder = dir.path() / fs_paths::path_from_utf8("\xD0\x98\xD0\xB3\xD1\x80\xD1\x8B \xE6\xB8\xB8");
+	fs::create_directories(folder);
+	const fs::path game = folder / fs_paths::path_from_utf8("\xD0\x98\xD0\xB3\xD1\x80\xD0\xB0.pak");
+	write_sample(game);
+	const res::pack_open_result opened = res::pack_file::open(game);
+	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+
+	const read_only_run run;
+	ds::app_data_storage data;
+	core::open_packed_game(data, game);
+	BOOST_TEST((data.require<res::mounted_pack>().file->path() == game));
+	BOOST_TEST((data.require<prj::project_context>().root == folder));
+}
+
+BOOST_AUTO_TEST_CASE(APackOfAnotherEngineIsRefused)
+{
+	const read_only_run run;
+	const auto open = [this] {
+		ds::app_data_storage data;
+		core::open_packed_game(data, path);
+	};
+	rewrite_manifest(path, [](json::object& m) { m["engine"] = "0.1.9"; });
+	BOOST_CHECK_THROW(open(), prj::engine_version_error);
+	write_sample(path);
+	rewrite_manifest(path, [](json::object& m) { m["project"].as_object()["engine_version"] = "0.1.0"; });
+	BOOST_CHECK_THROW(open(), prj::engine_version_error);
+	write_file(path, "no pack");
+	BOOST_CHECK_THROW(open(), prj::project_error);
 }
 
 BOOST_FIXTURE_TEST_CASE(OneFileIsOneResourceByPathAliasAndId, mounted_fixture)
@@ -315,6 +449,33 @@ BOOST_FIXTURE_TEST_CASE(ShaderIncludesComeFromThePack, mounted_fixture)
 	BOOST_TEST(errors == "");
 	BOOST_TEST(code.find("engine-lib") != std::string::npos);
 	BOOST_TEST(code.find("project-lib") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsReadFromThePack)
+{
+	const fs::path shapes = fs::path{ SNK_CORE_RES_DIR } / "shapes";
+	const std::string desc_text = read_file(shapes / "box.geom.desc");
+	const fs::path packed = dir.path() / "geometry.pak";
+	{
+		res::pack_writer writer(packed);
+		BOOST_REQUIRE_EQUAL(writer.add(entry({ "engine://shapes/box.geom.desc" }), bytes_of(desc_text)), "");
+		BOOST_REQUIRE_EQUAL(writer.add(entry({ "engine://shapes/box.geom.bin" }), bytes_of(read_file(shapes / "box.geom.bin"))), "");
+		BOOST_REQUIRE_EQUAL(writer.finish("0.2.0", k_project), "");
+	}
+	ds::task_system tasks{ test_util::manual_tasks() };
+	res::resource_system sys{ tasks, res::mount_table{} };
+	const auto opened = res::pack_file::open(packed);
+	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+	res::mount_pack(sys, opened.file);
+	desc::desc_system descs{ sys };
+	engine::render::register_render_descs(descs);
+	sys.registrate_adapter<core::desc::desc_adapter_t>(core::desc::desc_adapter_t::INFO, std::ref(sys), std::ref(descs));
+	sys.registrate_adapter<rnd::geometry_desc_adapter>(rnd::geometry_desc_adapter::INFO, std::ref(sys), std::ref(descs));
+
+	const auto geometry = sys.require_sync<rnd::geometry_desc>(res::tag{ "engine://shapes/box.geom.desc" }).get_sync();
+	BOOST_REQUIRE(geometry);
+	BOOST_TEST(geometry->vertices.size() > 0u);
+	BOOST_TEST(geometry->indices.size() > 0u);
 }
 
 BOOST_FIXTURE_TEST_CASE(ThePackIsReadOnlyAndAMissingFileFailsWithAReason, mounted_fixture)
@@ -378,7 +539,7 @@ BOOST_AUTO_TEST_CASE(AGameIsMountedFromThePackAndWritesOnlyToItsUserFolder)
 	BOOST_TEST(read_file(player.path() / "save.txt") == save);
 	core::res::resource_term(data);
 
-	BOOST_TEST(std::distance(fs::directory_iterator(dir.path()), fs::directory_iterator{}) == 1);
+	BOOST_TEST(files_in(dir.path()) == 1);
 }
 
 BOOST_AUTO_TEST_CASE(ABrokenProjectInThePackIsAnError)

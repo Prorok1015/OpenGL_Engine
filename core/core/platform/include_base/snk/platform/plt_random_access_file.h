@@ -36,4 +36,29 @@ namespace platform
 		std::intptr_t m_handle = -1;
 		std::uint64_t m_size = 0;
 	};
+
+	// A file being written that did not exist before: a name that is taken is an error, so what is written, and removed after
+	// a failure, is always the caller's own.
+	class SNK_API new_file
+	{
+	public:
+		// None, with `error` set, when `path` exists or cannot be made.
+		static std::optional<new_file> create(const std::filesystem::path& path, std::string& error);
+
+		new_file(new_file&& other) noexcept;
+		new_file& operator=(new_file&& other) noexcept;
+		new_file(const new_file&) = delete;
+		new_file& operator=(const new_file&) = delete;
+		~new_file();
+
+		// Writes all of `bytes` at `offset`. Empty on success, else why not.
+		std::string write_at(std::uint64_t offset, std::span<const std::byte> bytes);
+		// Returns once the content is on the disk (fsync, FlushFileBuffers). Empty on success, else why not.
+		std::string flush();
+
+	private:
+		explicit new_file(std::intptr_t handle) : m_handle(handle) {}
+
+		std::intptr_t m_handle = -1;
+	};
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -75,6 +76,24 @@ BOOST_AUTO_TEST_CASE(ThreadsReadDifferentPlacesOfOneFile)
 	}
 	for (std::thread& thread : threads) thread.join();
 	BOOST_TEST(wrong == 0);
+}
+
+BOOST_AUTO_TEST_CASE(ANewFileIsNeverOneThatIsThere)
+{
+	test_util::temp_dir dir("new_file");
+	std::string error;
+	{
+		auto made = platform::new_file::create(dir.path() / "data", error);
+		BOOST_REQUIRE_MESSAGE(made, error);
+		BOOST_TEST(made->write_at(4, std::as_bytes(std::span{ std::string_view{ "5678" } })) == "");
+		BOOST_TEST(made->write_at(0, std::as_bytes(std::span{ std::string_view{ "1234" } })) == "");
+		BOOST_TEST(made->flush() == "");
+	}
+	const auto read = platform::random_access_file::open(dir.path() / "data", error);
+	BOOST_REQUIRE_MESSAGE(read, error);
+	BOOST_TEST(read_text(*read, 0, 8) == "12345678");
+	BOOST_TEST(!platform::new_file::create(dir.path() / "data", error).has_value());
+	BOOST_TEST(!error.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
