@@ -3,6 +3,7 @@
 #include "rnd_overlay_texture.h"
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
+#include <snk/common/logger/engine_log_operation.h>
 
 #include <boost/json.hpp>
 
@@ -455,6 +456,7 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 			if (draws && under_overlays) under_overlays();
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
+		const engine::log_operation operation("pass", entry.pass->name, m_pipeline.source.view());
 		entry.instance->execute(view, drv);
 		drew = drew || view.drew_output();
 	}

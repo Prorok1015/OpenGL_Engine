@@ -117,6 +117,7 @@ examples:
   egLOG_WARN("resource", "Resource not found: {}", tag);
   egLOG_ERROR("render", "Failed to compile shader");
 levels: egLOG_TRACE, egLOG_DEBUG, egLOG_INFO, egLOG_WARN, egLOG_ERROR
+operation: code that runs the work of others opens engine::log_operation (engine_log_operation.h, base-only): a warning or error inside ends with [in: pass 'opaque' < frame stage 'render']; no scope around a message that names its subject itself
 
 [ALLOCATOR_PATTERNS]
 frame_temporaries:
