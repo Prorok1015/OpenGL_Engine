@@ -74,7 +74,8 @@ namespace
 		{
 			if (desc.filter) {
 				m_queue = desc.filter->queue.value_or(m_queue);
-				m_by_hierarchy = desc.filter->sort == rnd::pass_sort_mode::hierarchy;
+				m_sort = desc.filter->sort.value_or(m_sort);
+				if (desc.filter->layers) m_layers = rnd::layer_mask_of(*desc.filter->layers).value_or(m_layers);
 			}
 			m_from_material = !m_override
 				&& (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material);
@@ -101,7 +102,7 @@ namespace
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
 				if (!packet.skybox_material.has_value()) return;
-			} else if (m_skip_empty && opaque_draws(packet).empty() && transparent_draws(packet).empty()) {
+			} else if (m_skip_empty && !any_wanted(opaque_draws(packet)) && !any_wanted(transparent_draws(packet))) {
 				return;
 			}
 
@@ -113,6 +114,9 @@ namespace
 			state.polygon = m_polygon == rnd::pass_polygon_mode::camera ? rnd::scene_polygon(packet.camera)
 				: m_polygon == rnd::pass_polygon_mode::line ? rnd::driver::polygon_mode::LINE : rnd::driver::polygon_mode::FILL;
 			rnd::driver::set_target_formats(drv, state, pass);
+			const bool clips = m_queue != rnd::pass_filter_queue::sky
+				&& std::ranges::any_of(packet.per_draw, [](const rnd::per_draw_params& own) { return own.clipped != 0; });
+			state.scissor_test = clips;
 			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();
 			rnd::pass_pipelines pipelines(drv, context, state);
 
@@ -123,7 +127,7 @@ namespace
 			if (m_queue == rnd::pass_filter_queue::sky) {
 				draw_sky(packet, context, drv, pipelines);
 			} else {
-				draw_queue(view, drv, pipelines);
+				draw_queue(view, drv, pipelines, clips);
 			}
 			drv.end_render_pass();
 		}
@@ -141,7 +145,29 @@ namespace
 			return wanted ? std::span<const rnd::draw_call_t>(packet.transparent_draws) : std::span<const rnd::draw_call_t>{};
 		}
 
-		void draw_queue(rnd::view_context& view, rnd::driver::driver_interface& drv, rnd::pass_pipelines& pipelines)
+		// "all" filters nothing, an entity on no layer included.
+		bool wanted(const rnd::draw_call_t& draw) const { return m_layers == rnd::k_all_layers || (draw.layers & m_layers) != 0; }
+		bool any_wanted(std::span<const rnd::draw_call_t> draws) const
+		{
+			return m_layers == rnd::k_all_layers ? !draws.empty()
+				: std::ranges::any_of(draws, [this](const rnd::draw_call_t& draw) { return wanted(draw); });
+		}
+
+		// The part of `area`, the view's rectangle in the target, a draw may touch; none for a draw that may touch nothing.
+		static std::optional<glm::ivec4> scissor_of(const rnd::per_draw_params* own, const glm::ivec4& area, const glm::ivec4& viewport)
+		{
+			if (!own || own->clipped == 0) return area;
+			// 64 bits: a rect may be "no limit" on a side.
+			const glm::i64vec2 from = glm::i64vec2{ own->clip_rect } - glm::i64vec2{ viewport } + glm::i64vec2{ area };
+			const glm::i64vec2 low = glm::max(from, glm::i64vec2{ area });
+			const glm::i64vec2 high = glm::min(from + glm::i64vec2{ own->clip_rect.z, own->clip_rect.w },
+				glm::i64vec2{ area } + glm::i64vec2{ area.z, area.w });
+			if (high.x <= low.x || high.y <= low.y) return std::nullopt;
+			return glm::ivec4{ glm::ivec2{ low }, glm::ivec2{ high - low } };
+		}
+
+		// `clips`: the pipelines of the pass test the scissor, so every draw sets one.
+		void draw_queue(rnd::view_context& view, rnd::driver::driver_interface& drv, rnd::pass_pipelines& pipelines, bool clips)
 		{
 			const rnd::render_packet_t& packet = view.packet();
 			rnd::render_context& context = view.renderer();
@@ -153,7 +179,12 @@ namespace
 				const rnd::variant_id own = opaque ? material.opaque : material.base;
 				return m_override && own.is_valid() ? context.variants().with_program(own, *m_override) : own;
 			};
+			std::optional<glm::ivec4> scissor_set;
 			const auto draw = [&](const rnd::draw_call_t& dc, std::uint32_t object, bool opaque) {
+				if (!wanted(dc)) return;
+				const rnd::per_draw_params* own = packet.per_draw_of(dc);
+				const auto scissor = clips ? scissor_of(own, view.render_area(), packet.camera.viewport) : std::nullopt;
+				if (clips && !scissor) return;
 				const bool from_stream = dc.geometry == rnd::frame_stream_geometry;
 				auto* va = from_stream ? view.frame_stream() : context.geometry(packet.geometry_of(dc));
 				if (!va) return;
@@ -174,7 +205,11 @@ namespace
 					return;
 				}
 				if (!pipelines.bind(variant)) return;
-				if (const rnd::per_draw_params* own = packet.per_draw_of(dc); own && own->texture.is_valid()) {
+				if (scissor && scissor != scissor_set) {
+					drv.set_scissor(*scissor);
+					scissor_set = scissor;
+				}
+				if (own && own->texture.is_valid()) {
 					m_bind_with_texture(context.material(dc.material), own->texture);
 				} else {
 					rnd::configure_pass(context, dc.material);
@@ -182,19 +217,30 @@ namespace
 				context.bind_object(object, packet.skin_of(dc));
 				drv.draw_indices(va, dc.indices_count, dc.vx_begin, dc.ind_begin);
 			};
-			if (m_by_hierarchy) {
-				draw_by_hierarchy(packet, opaque, transparent, draw);
+			if (m_sort != rnd::pass_sort_mode::state) {
+				draw_sorted(packet, opaque, transparent, draw);
 				return;
 			}
 			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], packet.opaque_object(i), true);
 			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], packet.transparent_object(i), false);
 		}
 
-		// Both queues as one list, by the place of the draw's entity in its world. Draws of one place keep the packet's order,
-		// the opaque ones first. std::sort and the object as the tie-break: std::stable_sort takes the heap.
+		std::uint32_t order_of(const rnd::draw_call_t& draw) const
+		{
+			switch (m_sort) {
+			case rnd::pass_sort_mode::front_to_back: return rnd::depth_of_sort_key(draw.sort_key);
+			case rnd::pass_sort_mode::back_to_front: return ~rnd::depth_of_sort_key(draw.sort_key);
+			case rnd::pass_sort_mode::hierarchy: return draw.hierarchy_order;
+			case rnd::pass_sort_mode::state: break;
+			}
+			return 0;
+		}
+
+		// Both queues as one list, by order_of. Draws of one order keep the packet's, the opaque ones first. std::sort and the
+		// object as the tie-break: std::stable_sort takes the heap.
 		template<class Draw>
-		static void draw_by_hierarchy(const rnd::render_packet_t& packet, std::span<const rnd::draw_call_t> opaque,
-			std::span<const rnd::draw_call_t> transparent, const Draw& draw)
+		void draw_sorted(const rnd::render_packet_t& packet, std::span<const rnd::draw_call_t> opaque,
+			std::span<const rnd::draw_call_t> transparent, const Draw& draw) const
 		{
 			struct queued
 			{
@@ -206,10 +252,10 @@ namespace
 			std::pmr::vector<queued> draws(ds::frame_allocator());
 			draws.reserve(opaque.size() + transparent.size());
 			for (std::size_t i = 0; i < opaque.size(); ++i) {
-				draws.push_back({ opaque[i].hierarchy_order, packet.opaque_object(i), &opaque[i], true });
+				draws.push_back({ order_of(opaque[i]), packet.opaque_object(i), &opaque[i], true });
 			}
 			for (std::size_t i = 0; i < transparent.size(); ++i) {
-				draws.push_back({ transparent[i].hierarchy_order, packet.transparent_object(i), &transparent[i], false });
+				draws.push_back({ order_of(transparent[i]), packet.transparent_object(i), &transparent[i], false });
 			}
 			std::ranges::sort(draws, [](const queued& a, const queued& b) {
 				return a.order != b.order ? a.order < b.order : a.object < b.object;
@@ -253,7 +299,8 @@ namespace
 		rnd::pass_filter_queue m_queue = rnd::pass_filter_queue::opaque;
 		bool m_from_material = true;
 		bool m_skip_empty = false;
-		bool m_by_hierarchy = false;
+		rnd::pass_sort_mode m_sort = rnd::pass_sort_mode::state;
+		std::uint32_t m_layers = rnd::k_all_layers;
 		rnd::pass_polygon_mode m_polygon = rnd::pass_polygon_mode::fill;
 		rnd::driver::pipeline_desc m_state;
 		rnd::material_instance_cache& m_instances;
