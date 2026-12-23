@@ -1,0 +1,28 @@
+#pragma once
+#include <snk/common/logger/engine_log.h>
+#include <snk/game_host/game_host.h>
+
+// What a host with host_options::shipping does around the run (#594); without it every call does nothing but choose the
+// console the host always had.
+namespace snk::game_host::detail
+{
+	class shipping_session
+	{
+	public:
+		shipping_session(const host_options& options, bool headless);
+
+		engine::console_target console() const;
+		// The logger is up: flush it on a clock and watch for a crash.
+		void start();
+		// The services are up, so the log file the config names is open: crashes are written beside it.
+		void log_is_chosen();
+		// Before the logger is shut down. A run that failed leaves a log file and, on Windows, tells the player.
+		int finish(int exit_code);
+
+	private:
+		void tell_the_player(int exit_code);
+
+		bool m_shipping;
+		bool m_headless;
+	};
+}

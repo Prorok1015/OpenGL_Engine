@@ -1,5 +1,6 @@
 #include <snk/game_host/game_host.h>
 #include "game_host_module.h"
+#include "shipping_session.h"
 #include <snk/application/application.h>
 #include <snk/application/app_module_loader.hpp>
 #include <snk/common/ds/ds_store.hpp>
@@ -27,7 +28,8 @@ namespace {
 	}
 }
 
-int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modules::module_entry> compiled_in)
+int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modules::module_entry> compiled_in,
+	host_options options)
 {
 	// Before the configs are parsed, so the first line already goes there.
 	bool log_to_stderr = false;
@@ -36,7 +38,9 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 			log_to_stderr = true;
 		}
 	}
-	engine::init_logger(log_to_stderr ? engine::console_target::stderr_ : engine::console_target::stdout_);
+	detail::shipping_session shipping{ options, log_to_stderr };
+	engine::init_logger(shipping.console());
+	shipping.start();
 
 	// The shared parser knows the editor's migration flags (EPIC-58 S6); a game migrates nothing.
 	for (int i = 1; i < argc; ++i) {
@@ -44,18 +48,18 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		for (const std::string_view flag : { "--migrate", "--migrate-rollback", "--migrate-prune", "--keep", "--dry-run", "--force", "--report" }) {
 			if (arg == flag || (arg.starts_with(flag) && arg.size() > flag.size() && arg[flag.size()] == '=')) {
 				egLOG_ERROR("app", "{}: a project is migrated by the editor (editor --headless --project <dir> --migrate)", flag);
-				return 2;
+				return shipping.finish(2);
 			}
 		}
 	}
 
 	try {
 		if (!cfg::initialize_configs(argc, argv)) {
-			return -1;
+			return shipping.finish(-1);
 		}
 	} catch (const std::exception& e) {
 		egLOG_ERROR("app", "{}", cfg::startup_error_message(e));
-		return 2;
+		return shipping.finish(2);
 	}
 	// Whatever the config files and --set say: a shipped game reloads nothing, writes nothing into its project (#593),
 	// cannot ask about a project of another engine version and cannot run without a project.
@@ -81,6 +85,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		module_loader.register_all_services(app_storage);
 		module_loader.initialize_all_services(app_storage);
 		initialized = true;
+		shipping.log_is_chosen();
 		// After the host's own modules: initialize_all_services must not see the loader grow. The game modules are
 		// compiled in (#592); nothing is opened from the project's build output.
 		core::project_modules_options project_modules{ .compiled_in = std::move(compiled_in), .with_editor_modules = false,
@@ -144,6 +149,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		}
 	}
 
+	result = shipping.finish(result);
 	engine::shutdown_logger();
 	return result;
 }

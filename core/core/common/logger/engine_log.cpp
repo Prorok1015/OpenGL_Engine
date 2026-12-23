@@ -187,14 +187,16 @@ void engine::init_logger(console_target console)
 	s_console_target = console;
 
 	// Console sink — colored output
-	spdlog::sink_ptr console_sink;
-	if (console == console_target::stderr_) {
-		console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-	} else {
-		console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+	if (console != console_target::none) {
+		spdlog::sink_ptr console_sink;
+		if (console == console_target::stderr_) {
+			console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
+		} else {
+			console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+		}
+		console_sink->set_pattern("[%H:%M:%S.%e] [%^%l%$] [%n] %v");
+		s_sinks.push_back(console_sink);
 	}
-	console_sink->set_pattern("[%H:%M:%S.%e] [%^%l%$] [%n] %v");
-	s_sinks.push_back(console_sink);
 
 	// File sink — rotating
 	s_file_sink = make_file_sink(s_log_file_path);
@@ -344,6 +346,21 @@ void engine::set_log_file(std::string_view path)
 		spdlog::register_logger(new_logger);
 		logger = new_logger;
 	}
+}
+
+std::string engine::log_file_path()
+{
+	return s_log_file_path;
+}
+
+void engine::flush_log()
+{
+	spdlog::apply_all([](const std::shared_ptr<spdlog::logger>& logger) { logger->flush(); });
+}
+
+void engine::set_log_flush_interval(std::chrono::seconds interval)
+{
+	spdlog::flush_every(interval);
 }
 
 void engine::set_category_file(std::string_view category, std::string_view path)
