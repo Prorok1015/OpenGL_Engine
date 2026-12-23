@@ -2,6 +2,7 @@
 #include "scn_view_rows.h"
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_display_fit.h>
 #include <snk/scene/level/scn_display_source.h>
 #include <snk/scene/level/scn_main_view.h>
@@ -12,10 +13,13 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/render/texture/rnd_render_targets.h>
+#include <snk/common/mem_allocator.h>
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
+#include <memory_resource>
 #include <utility>
 
 namespace
@@ -26,9 +30,12 @@ namespace
 	}
 
 	// The views of a registry walk backwards, and "the first wins" has to be the same every frame.
-	std::vector<entt::entity> screen_displays(const entt::registry& reg)
+	std::pmr::vector<entt::entity> screen_displays(const entt::registry& reg)
 	{
-		std::vector<entt::entity> out;
+		std::pmr::vector<entt::entity> out(ds::frame_allocator());
+		const auto* fits = reg.storage<scn::display_fit>();
+		if (!fits || fits->empty()) return out;
+		out.reserve(fits->size());
 		for (const entt::entity entity : reg.view<const scn::world_display, const scn::display_fit>(entt::exclude<scn::hidden_component>)) {
 			if (reg.get<scn::world_display>(entity).output == scn::display_output::screen) out.push_back(entity);
 		}
@@ -36,16 +43,26 @@ namespace
 		return out;
 	}
 
-	std::size_t cameras_of_target(scn::context_manager& contexts, const res::tag& target)
+	// An embedded world draws into a memory:// target of its own (#1785), whatever its tag says; a target the host gave
+	// stays as it is.
+	bool is_shared_target(scn::context_manager& contexts, const scn::context_set& holder, const scn::world_context& world, const res::tag& target)
 	{
-		std::size_t count = 0;
-		contexts.for_each([&](scn::world_context& world) {
-			if (!world.extract()) return;
-			for (auto [entity, camera] : world.state().view<const scn::camera_component>().each()) {
-				if (!camera.color_targets.empty() && camera.color_targets[0] == target) ++count;
-			}
+		const bool in_memory = target.protocol() == res::tag::memory;
+		const bool own = in_memory && holder.is_embedded(world.get_name());
+		std::size_t cameras = 0;
+		contexts.for_each_set([&](scn::context_set& set) {
+			set.for_each([&](scn::world_context& other) {
+				if (!other.extract() || (own && &other != &world)) return;
+				const bool other_own = in_memory && set.is_embedded(other.get_name());
+				const auto& reg = other.state();
+				for (auto [entity, camera] : reg.view<const scn::camera_component>().each()) {
+					const bool of_the_host = reg.any_of<scn::window_camera, scn::tool_camera>(entity);
+					if ((own && of_the_host) || (!own && other_own && !of_the_host)) continue;
+					if (!camera.color_targets.empty() && camera.color_targets[0] == target) ++cameras;
+				}
+			});
 		});
-		return count;
+		return cameras > 1;
 	}
 
 	void size_world(entt::registry& reg, entt::entity camera, glm::ivec2 pixels, float scale)
@@ -72,12 +89,18 @@ namespace
 	void resize_set(scn::context_manager& contexts, scn::context_set& set, const glm::ivec2& backbuffer_size)
 	{
 		const scn::main_view main = scn::find_main_view(set, backbuffer_size);
-		std::vector<const scn::world_context*> resized;
+		std::pmr::vector<const scn::world_context*> resized(ds::frame_allocator());
+		std::size_t worlds = 0;
+		set.for_each([&](scn::world_context&) { ++worlds; });
+		resized.reserve(worlds);
 		set.for_each([&](scn::world_context& world) {
 			if (!world.extract()) return;
 			auto& reg = world.state();
-			std::vector<std::string> rows;
-			for (const entt::entity entity : screen_displays(reg)) {
+			const auto displays = screen_displays(reg);
+			std::pmr::vector<std::string> rows(ds::frame_allocator());
+			// At most two of each display.
+			rows.reserve(displays.size() * 2);
+			for (const entt::entity entity : displays) {
 				const auto& display = reg.get<scn::world_display>(entity);
 				const auto& fit = reg.get<scn::display_fit>(entity);
 				const auto say = [&](std::string_view problem) {
@@ -101,7 +124,7 @@ namespace
 					say(std::format("it cannot resize: the target '{}' has a size of its own", target.view()));
 					continue;
 				}
-				if (cameras_of_target(contexts, target) > 1) {
+				if (is_shared_target(contexts, set, *source.world, target)) {
 					say(std::format("it cannot resize: other cameras draw into the target '{}' too", target.view()));
 					continue;
 				}
@@ -113,7 +136,7 @@ namespace
 			}
 			auto* known = reg.ctx().find<scn::display_fit_problems>();
 			if (!known && !rows.empty()) known = &reg.ctx().emplace<scn::display_fit_problems>();
-			if (known) known->rows = std::move(rows);
+			if (known) known->rows.assign(std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
 		});
 	}
 }

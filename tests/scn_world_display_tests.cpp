@@ -962,6 +962,33 @@ BOOST_AUTO_TEST_CASE(ADisplayThatCannotResize_SaysWhy)
 	BOOST_TEST((camera_of(own).m_viewport.size == glm::ivec2{ 320, 180 }));
 }
 
+// Each embedded world draws into a target of its own (#1785), so both may be resized.
+BOOST_AUTO_TEST_CASE(TwoInstancesOfAPrefabWithAResizingDisplay_EachHaveASizeOfTheirOwn)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag content = res::tag::make("levels/panel.prefab.desc");
+	BOOST_REQUIRE(resources.store(content, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
+		file_camera(5, "memory://__panel_rt", "[0,0,64,64]")))));
+	const res::tag panel = res::tag::make("levels/resizing.prefab.desc");
+	BOOST_REQUIRE(resources.store(panel, to_bytes(std::format(
+		R"({{"__type":"prefab_desc","__version":5,"children":[{{"__id":"00000000000000a1","name":"hud","components":{{)"
+		R"("embed":{{"__type":"embedded_world_desc","content":"{}","systems":["scn::depth_system","scn::transform_system","scn::update_camera_matrix_system"]}},)"
+		R"("display":{{"__type":"world_display_desc","output":"screen","anchors":{{"max":[0.5,0.5]}}}},)"
+		R"("fit":{{"__type":"display_fit_desc","mode":"resize"}}}}}}]}})", content.view()))));
+	load_level(file_world("room", std::format(R"({{"__id":"00000000000000c0","name":"cam","components":{{"camera":{{"__type":"camera_desc","__version":2,"viewport":[0,0,640,360]}}}}}},{},{})",
+		file_instance("00000000000000b1", "one", panel), file_instance("00000000000000b2", "two", panel))));
+
+	capture_frame(8);
+	BOOST_TEST(rows_of_all_worlds().empty());
+	int sized = 0;
+	storage.require<scn::context_manager>().for_each([&](scn::world_context& world) {
+		if (world.get_name() == "room") return;
+		BOOST_TEST((camera_of(world).m_viewport.size == glm::ivec2{ 320, 180 }));
+		++sized;
+	});
+	BOOST_TEST(sized == 2);
+}
+
 // Only the displays change: the shown world stays with everything in it.
 BOOST_AUTO_TEST_CASE(AHudMovedFromTheScreenToAMonitor_KeepsItsWorld)
 {
