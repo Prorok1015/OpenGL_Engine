@@ -264,6 +264,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             };
             for (auto&& [m_ent, name, mesh, geom, mat, m_trans] : meshes_view.each()) {
 
+                const auto own_layers = layers.contains(m_ent) ? layers.get<scn::spatial_layers>(m_ent) : scn::spatial_layers{};
+                const auto visible = rnd::visible_layers(own_layers.mask.raw(), packet.camera.cull_mask);
+                if (!visible) {
+                    continue;
+                }
+
                 const auto mlt_ptr = mat.mlt_desc.get();
                 if (!mlt_ptr) {
                     continue;
@@ -293,7 +299,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     dc.ind_begin = static_cast<uint32_t>(mesh.mesh.ind_begin);
                     dc.transform = m_trans.world;
                     if (places) dc.hierarchy_order = places->order(m_ent, rnd::hierarchy_place::mesh);
-                    if (layers.contains(m_ent)) dc.layers = layers.get<scn::spatial_layers>(m_ent).mask.raw();
+                    dc.layers = *visible;
                 }
                 if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
                     rnd::object_params params;

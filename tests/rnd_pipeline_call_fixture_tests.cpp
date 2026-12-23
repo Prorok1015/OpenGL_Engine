@@ -11,6 +11,8 @@
 #include <snk/render/rnd_shader_problem.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_spatial.h>
 #include <memory>
 
@@ -1004,6 +1006,73 @@ BOOST_AUTO_TEST_CASE(LayersOfAPass_FilterTheDraws)
 	BOOST_TEST((drawn_with("5") == std::vector<unsigned int>{ 12, 18 }));
 	BOOST_TEST((drawn_with("0,31") == std::vector<unsigned int>{ 6, 18 }));
 	BOOST_TEST(drawn_with("7").empty());
+}
+
+// #1623: a draw needs one layer that the entity, the camera's mask and the pass all have.
+BOOST_AUTO_TEST_CASE(CullMaskOfACamera_AndLayersOfAPass_MustShareALayerOfTheDraw)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("cull_mask");
+	fx.add_camera(world, 0, k_vp);
+	auto& reg = world.state();
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	const entt::entity mesh = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	reg.emplace<scn::spatial_layers>(mesh, scn::spatial_layers{ scn::spatial_mask::from_raw((1u << 0) | (1u << 5)) });
+	reg.emplace<scn::camera_pipeline>(camera).cull_mask = scn::spatial_mask::from_raw(1u << 0);
+
+	const auto drawn_with = [&](const char* layers) {
+		set_screen_filter(fx, [&](rnd::pass_filter_desc& filter) { filter.layers = layers; });
+		return pass_named(fx.capture_frame(), "opaque_screen").draws.size();
+	};
+	BOOST_TEST(drawn_with("5") == 0u);
+	BOOST_TEST(drawn_with("0") == 1u);
+	reg.get<scn::camera_pipeline>(camera).cull_mask = scn::spatial_mask::all();
+	BOOST_TEST(drawn_with("5") == 1u);
+}
+
+// #1623: what a camera does not draw is not in its packet at all, and takes no parameters and no geometry there.
+BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("two_masks");
+	auto& reg = world.state();
+	fx.add_camera(world, 0, k_vp);
+	fx.add_camera(world, 1, k_vp);
+	for (auto [entity, camera] : reg.view<scn::camera_component>().each()) {
+		reg.emplace<scn::camera_pipeline>(entity).cull_mask =
+			camera.layer == 0 ? scn::spatial_mask::all() : scn::spatial_mask::from_raw(1u << 0);
+	}
+	fx.add_skybox(world);
+	const auto material = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto mesh = [&](std::size_t indices, const char* geometry) {
+		return fx.add_mesh(world, "m" + std::to_string(indices), res::tag::make(geometry), k_box_vertices, indices, material,
+			{ 0.f, 0.f, -6.f });
+	};
+	mesh(6, "shapes/box.geom.desc");
+	const entt::entity on_layer_5 = mesh(12, "shapes/sphere.geom.desc");
+	reg.emplace<scn::spatial_layers>(on_layer_5, scn::spatial_layers{ scn::spatial_mask::from_raw(1u << 5) });
+	reg.emplace<scn::material_params_override>(on_layer_5).mask = 1u;
+	reg.emplace<scn::spatial_layers>(mesh(18, "shapes/box.geom.desc"), scn::spatial_layers{ scn::spatial_mask::from_raw(0u) });
+
+	std::size_t packets = 0;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		++packets;
+		std::vector<unsigned int> counts;
+		for (const rnd::draw_call_t& draw : packet.opaque_draws) counts.push_back(draw.indices_count);
+		std::ranges::sort(counts);
+		const bool all = packet.camera.render_priority == 0;
+		BOOST_TEST_CONTEXT("camera " << packet.camera.render_priority) {
+			BOOST_TEST((counts == (all ? std::vector<unsigned int>{ 6, 12, 18 } : std::vector<unsigned int>{ 6 })));
+			BOOST_TEST(packet.params.size() == (all ? 1u : 0u));
+			BOOST_TEST(packet.geometries.size() == (all ? 2u : 1u));
+			BOOST_TEST(packet.skybox_material.has_value());
+		}
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	fx.capture_frame();
+	BOOST_TEST(packets == 2u);
 }
 
 // #1623: a clipped draw sets its rect cut to the view, the others the view's; one with nothing left is not drawn. Without a

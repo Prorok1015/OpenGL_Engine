@@ -50,9 +50,18 @@ namespace rnd {
 		float time = 0.0f;
 		// The res:// pipeline desc that draws this camera (scn::camera_pipeline); empty: the project's default.
 		res::tag pipeline;
-		// Layers the camera draws, bit i is layer i.
+		// Layers the camera draws, bit i is layer i. An extractor applies it (visible_layers): the packet has only what it leaves.
 		std::uint32_t cull_mask = ~std::uint32_t{ 0 };
 	};
+
+	// draw_call_t::layers of a draw on `layers` for a camera with `cull_mask`; none: the camera does not draw it. A mask of all
+	// the layers cuts nothing, a draw on no layer included.
+	inline std::optional<uint32_t> visible_layers(uint32_t layers, uint32_t cull_mask)
+	{
+		const uint32_t visible = layers & cull_mask;
+		if (visible == 0 && cull_mask != ~uint32_t{ 0 }) return std::nullopt;
+		return visible;
+	}
 
 	// Where a camera's main color goes: straight to the window's default framebuffer, or into a texture.
 	enum class render_target_kind : uint8_t { backbuffer, texture };
@@ -309,7 +318,8 @@ namespace rnd {
 		// Appended (#1623). What sort `hierarchy` orders by: the place of the draw's node in the walk of its world, times
 		// hierarchy_place::per_node, plus the place of the draw in the node (hierarchy_place).
 		uint32_t hierarchy_order = hierarchy_place::after_tree;
-		// The bits of the entity's scn::spatial_layers: a pass draws the layers its filter names. Layer 0 by default.
+		// The entity's scn::spatial_layers that the camera draws (visible_layers): a pass draws the layers its
+		// filter names. Layer 0 by default.
 		uint32_t layers = 1u;
 		per_draw_id per_draw;
 	};
