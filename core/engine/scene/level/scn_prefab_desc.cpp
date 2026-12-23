@@ -1,6 +1,7 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include "scn_hierarchy_destroy.h"
+#include "../scn_ui_rects.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_manifest.h>
 #include <snk/scene/scn_model.h>
@@ -2038,6 +2039,7 @@ void scn::trigger_hot_reload(scn::ecs_assembler& assembler, entt::registry& reg,
 	const walk_scope scope;
 	spawn_walk& walk = scope.walk();
 
+	std::vector<entt::entity> rebuilt;
 	for (auto root_entity : roots_to_reload) {
 		// The reload of an instance above it may have destroyed this one, or refused the reference that made it one.
 		if (!reg.valid(root_entity)) continue;
@@ -2070,7 +2072,9 @@ void scn::trigger_hot_reload(scn::ecs_assembler& assembler, entt::registry& reg,
 		if (scope.outermost()) walk.roots = (plain_root || file_known) ? 1 : 0;
 		const open_scope opened(walk, inside);
 		reconcile_node(assembler, reg, root_entity, node, scn::reconcile_mode::reload, walk, {});
+		rebuilt.push_back(root_entity);
 	}
+	scn::detail::refill_ui_items(reg, rebuilt);
 }
 
 // Declared by hand in tests/scn_prefab_merge_tests.cpp, so it needs its own export.
