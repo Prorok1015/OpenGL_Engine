@@ -64,6 +64,8 @@ namespace rnd
 		// Byte index in text_layout_params::text of the character the glyph comes from.
 		std::uint32_t cluster = 0;
 		std::uint32_t line = 0;
+		// Of the glyph's line, from the box's top edge: one value for every glyph of a line.
+		float baseline = 0.0f;
 	};
 
 	enum class layout_status : std::uint8_t
