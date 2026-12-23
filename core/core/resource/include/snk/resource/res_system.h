@@ -424,6 +424,8 @@ namespace res
 			keep_warm(res.get_control_block(), key_for<T>(tag));
 		}
 
+		// Found at once by this system and its layers. A tag without data is written by the main queue; from then on a layer
+		// with its own adapter for the type loads a copy of its own.
 		template<class RESOURCE>
 		void pin_resource(const res::tag& tag, RESOURCE&& resource) {
 			using stored_type = std::remove_cvref_t<RESOURCE>;
@@ -590,6 +592,9 @@ namespace res
 		void forget_erased(const res::tag& tag);
 
 		std::shared_ptr<resource_handle> find_cached(const cache_key& key);
+		// The block a parent pinned under `tag` while pin_resource has not written it yet: a layer that loads the type with its
+		// own adapter has no data to load until then (#1799). nullptr when the data is there or this layer has a block of it.
+		std::shared_ptr<resource_handle> unwritten_parent_pin(const res::tag& tag, ds::type_id type);
 
 		// warmup / pin_resource: not templates, so the callbacks they leave on blocks (the parent's, the main queue) are
 		// the engine's code and hold nothing of the caller's binary.
