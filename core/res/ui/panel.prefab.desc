@@ -1,0 +1,24 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "__id" : "cbf29ce484222325",
+    "components" : {
+        "anchor" : {
+            "__type" : "ui_anchor_desc",
+            "__version" : 1,
+            "max" : [1.0, 1.0]
+        },
+        "capture" : {
+            "__type" : "ui_capture_desc",
+            "__version" : 1
+        },
+        "image" : {
+            "__type" : "ui_image_desc",
+            "__version" : 1,
+            "color" : [0.13, 0.15, 0.19, 1.0],
+            "texture" : "engine://ui/textures/frame.txm.desc",
+            "border" : [8.0, 8.0, 8.0, 8.0],
+            "uv_border" : [0.25, 0.25, 0.25, 0.25]
+        }
+    }
+}

@@ -1,5 +1,7 @@
 #pragma once
 #include <snk/common/common.h>
+#include <snk/common/snk_api.h>
+#include <string_view>
 #include <snk/render/shader/rnd_shader_config_cache.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/ecs/ecs_entity.h>
@@ -114,6 +116,9 @@ namespace scn {
     // What set_visible(false) leaves on a node: its ui_image and text are drawn while it has none, with or without
     // renderable, so one that code emplaces shows at once and an edit of its fields does not show a hidden one (#1636).
     struct hidden_component {};
+
+    // The first node under `node` with that name, depth first, children in their order; entt::null without one. Allocates nothing.
+    SNK_API entt::entity find_node(const entt::registry& reg, entt::entity node, std::string_view name);
 
     // Of a mesh or the sky; a node with only a ui_image or a text shows unless it has hidden_component.
     inline bool is_visible(const entt::registry& reg, entt::entity e)
