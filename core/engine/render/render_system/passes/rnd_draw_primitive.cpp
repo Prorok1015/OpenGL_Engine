@@ -2,7 +2,6 @@
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
-#include <snk/render/rnd_material_groups.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/driver/rnd_buffer_interface.h>
 #include <snk/driver/rnd_buffer_layout.h>
@@ -65,9 +64,9 @@ namespace
 	{
 	public:
 		// `mode`: the index of the pass's `shader_pass` in `instances`; none draws with the materials' own variants.
-		draw_pass(const rnd::pass_desc& desc, rnd::material_instance_cache& instances, rnd::material_groups& groups,
-			const rnd::frame_stream_buffer& stream, std::optional<std::uint32_t> mode)
-			: m_instances(instances), m_groups(groups), m_stream(stream), m_mode(mode)
+		draw_pass(const rnd::pass_desc& desc, rnd::material_instance_cache& instances,
+			rnd::material_texture_binder bind_with_texture, const rnd::frame_stream_buffer& stream, std::optional<std::uint32_t> mode)
+			: m_instances(instances), m_bind_with_texture(std::move(bind_with_texture)), m_stream(stream), m_mode(mode)
 		{
 			if (desc.filter) {
 				m_queue = desc.filter->queue.value_or(m_queue);
@@ -168,7 +167,7 @@ namespace
 				}
 				if (!pipelines.bind(variant)) return;
 				if (const rnd::per_draw_params* own = packet.per_draw_of(dc); own && own->texture.is_valid()) {
-					m_groups.bind(context.material(dc.material), own->texture);
+					m_bind_with_texture(context.material(dc.material), own->texture);
 				} else {
 					rnd::configure_pass(context, dc.material);
 				}
@@ -250,7 +249,7 @@ namespace
 		rnd::pass_polygon_mode m_polygon = rnd::pass_polygon_mode::fill;
 		rnd::driver::pipeline_desc m_state;
 		rnd::material_instance_cache& m_instances;
-		rnd::material_groups& m_groups;
+		rnd::material_texture_binder m_bind_with_texture;
 		const rnd::frame_stream_buffer& m_stream;
 		std::optional<std::uint32_t> m_mode;
 
@@ -263,8 +262,10 @@ namespace
 	{
 	public:
 		draw_pass_type(desc::desc_system& descs, const res::resource_system& resources, const rnd::shader_pass_fallbacks& fallbacks,
-			rnd::material_instance_cache& instances, rnd::material_groups& groups, const rnd::frame_stream_buffer& stream)
-			: m_descs(descs), m_resources(resources), m_fallbacks(fallbacks), m_instances(instances), m_groups(groups), m_stream(stream)
+			rnd::material_instance_cache& instances, rnd::material_texture_binder bind_with_texture,
+			const rnd::frame_stream_buffer& stream)
+			: m_descs(descs), m_resources(resources), m_fallbacks(fallbacks), m_instances(instances),
+			  m_bind_with_texture(std::move(bind_with_texture)), m_stream(stream)
 		{
 		}
 
@@ -290,7 +291,7 @@ namespace
 				mode = m_instances.pass_mode_index(*name);
 				if (!mode) return nullptr;
 			}
-			return std::make_unique<draw_pass>(desc, m_instances, m_groups, m_stream, mode);
+			return std::make_unique<draw_pass>(desc, m_instances, m_bind_with_texture, m_stream, mode);
 		}
 
 	private:
@@ -313,7 +314,7 @@ namespace
 		const res::resource_system& m_resources;
 		const rnd::shader_pass_fallbacks& m_fallbacks;
 		rnd::material_instance_cache& m_instances;
-		rnd::material_groups& m_groups;
+		rnd::material_texture_binder m_bind_with_texture;
 		const rnd::frame_stream_buffer& m_stream;
 	};
 }
@@ -330,8 +331,8 @@ void rnd::check_shader_files(const res::resource_system& resources, const shader
 }
 
 std::shared_ptr<rnd::pipeline_pass_type> rnd::make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
-	const shader_pass_fallbacks& fallbacks, material_instance_cache& instances, material_groups& groups,
-	const frame_stream_buffer& stream)
+	const shader_pass_fallbacks& fallbacks, material_instance_cache& instances,
+	material_texture_binder bind_with_texture, const frame_stream_buffer& stream)
 {
-	return std::make_shared<draw_pass_type>(descs, resources, fallbacks, instances, groups, stream);
+	return std::make_shared<draw_pass_type>(descs, resources, fallbacks, instances, std::move(bind_with_texture), stream);
 }

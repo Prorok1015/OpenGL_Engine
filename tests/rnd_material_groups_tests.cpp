@@ -231,7 +231,7 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 
 	const auto* info = driver.group_info(bind(*m));
 	BOOST_REQUIRE(info);
-	BOOST_REQUIRE(info->entries.size() == 4u);
+	BOOST_REQUIRE(info->entries.size() == 5u);
 	BOOST_TEST((info->layout == groups.layout()));
 
 	const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
@@ -247,13 +247,16 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 	BOOST_TEST(static_cast<bool>(info->entries[2].texture));
 	BOOST_TEST((info->entries[2].texture != diffuse.handle()));
 	BOOST_TEST((info->entries[2].texture != normal.handle()));
+
+	BOOST_TEST(info->entries[4].slot == rnd::bindings::material_uv_slot);
+	BOOST_TEST(info->entries[4].size == sizeof(rnd::material_uv));
 }
 
 BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsPlaceholdersForAllThree)
 {
 	const auto* info = driver.group_info(bind(*material(params_of(8.f))));
 	BOOST_REQUIRE(info);
-	BOOST_REQUIRE(info->entries.size() == 4u);
+	BOOST_REQUIRE(info->entries.size() == 5u);
 	for (std::size_t i = 1; i < 4; ++i) {
 		BOOST_TEST(static_cast<bool>(info->entries[i].texture));
 		for (std::size_t j = i + 1; j < 4; ++j) {
@@ -454,7 +457,7 @@ BOOST_AUTO_TEST_CASE(NothingIsLeftWhenTheGroupsAreDestroyed)
 		scoped.bind(*m);
 		outliving.end_render_pass();
 		BOOST_TEST(outliving.live_bind_groups() == 1u);
-		BOOST_TEST(outliving.live_buffers() == 1u);
+		BOOST_TEST(outliving.live_buffers() == 2u);	// the params, and the whole rects every material shares
 	}
 	BOOST_TEST(outliving.live_bind_groups() == 0u);
 	BOOST_TEST(outliving.live_buffers() == 0u);
