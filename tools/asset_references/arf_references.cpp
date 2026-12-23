@@ -46,9 +46,9 @@ namespace
 		return value.starts_with("res://") || value.starts_with("engine://");
 	}
 
-	bool names_forbidden_file(std::string_view value)
+	bool is_other_text(std::string_view value)
 	{
-		return value.starts_with("edt://") || value.starts_with("cache://") || value.starts_with("code://") || value.starts_with("user://");
+		return !value.empty() && !names_project_file(value);
 	}
 
 	// A node of a prefab, or a prefab's root: its "components" map names each component by its type.
@@ -210,10 +210,10 @@ std::vector<arf::raw_reference> arf::collect_raw_references(const json::value& d
 	return out;
 }
 
-std::vector<arf::raw_reference> arf::collect_forbidden_references(const json::value& document)
+std::vector<arf::raw_reference> arf::collect_other_strings(const json::value& document)
 {
 	std::vector<raw_reference> out;
-	collector{ out, names_forbidden_file, false }.value(document, {}, {}, {}, 0);
+	collector{ out, is_other_text, false }.value(document, {}, {}, {}, 0);
 	return out;
 }
 
@@ -244,6 +244,13 @@ bool arf::is_engine_protocol(std::string_view protocol)
 {
 	static constexpr std::string_view k_protocols[] = { "res", "engine", "memory", "user", "edt", "code", "cache", "mod" };
 	return std::ranges::find(k_protocols, protocol) != std::end(k_protocols);
+}
+
+bool arf::takes_reference(const raw_reference& reference, const desc::desc_system& descs)
+{
+	if (reference.place != reference_place::value) return true;
+	const desc::field_schema* field = field_of(reference, descs);
+	return field && (is_tag_kind(field->kind) || is_tag_kind(field->element));
 }
 
 std::string arf::expected_type(const raw_reference& reference, const desc::desc_system& descs)

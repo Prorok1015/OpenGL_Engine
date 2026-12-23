@@ -42,9 +42,9 @@ namespace arf
 
 	std::vector<raw_reference> collect_raw_references(const boost::json::value& document);
 
-	// The strings and paths of `document` that name edt://, cache://, code:// or user:// instead, which no data may refer to
-	// (res::reference_problem); classify_reference says whether the schema takes a reference there.
-	std::vector<raw_reference> collect_forbidden_references(const boost::json::value& document);
+	// Every other string that is not empty, and every {guid, path} whose path names neither scheme: where the schema takes a
+	// reference (takes_reference), it is one that can name no file of a game.
+	std::vector<raw_reference> collect_other_strings(const boost::json::value& document);
 
 	enum class usage_kind : std::uint8_t
 	{
@@ -67,6 +67,10 @@ namespace arf
 	// What `reference` is by the schema of its owner (null `descs`: no schema is known). Nullopt: no reference, a string
 	// of another scheme (https://) where no schema field is.
 	std::optional<usage_kind> classify_reference(const raw_reference& reference, const desc::desc_system* descs);
+
+	// Whether a "__parent", a component given as a tag or a field of the schema takes a reference there. Not a string inside
+	// the person's own JSON (field_schema::free_json), which may be any text.
+	bool takes_reference(const raw_reference& reference, const desc::desc_system& descs);
 
 	// The desc type the schema field that holds `reference` takes (its ref_type); empty when it is no such field or takes
 	// any file.

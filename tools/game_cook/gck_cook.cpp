@@ -2,6 +2,7 @@
 #include "gck_source_files.h"
 #include <snk/asset_references/arf_references.h>
 #include <snk/common/fs_paths.h>
+#include <snk/common/hash/sha256.h>
 #include <snk/desc/desc_system.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/project/prj_project.h>
@@ -9,6 +10,7 @@
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
 #include <snk/resource/res_asset_walk.h>
+#include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pack_writer.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -64,9 +66,18 @@ namespace
 
 	std::string lower_extension(std::string_view path)
 	{
-		std::string extension{ res::tag{ path }.extension() };
-		std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-		return extension;
+		return res::asset_name_key(res::tag{ path }.extension(), true);
+	}
+
+	std::string lowered(std::string_view text)
+	{
+		return res::asset_name_key(text, true);
+	}
+
+	// The include the engine fills for each material instead of reading a file, in any folder and letter case (#1461).
+	bool is_material_params(std::string_view include_name)
+	{
+		return lowered(include_name.substr(include_name.find_last_of("/\\") + 1)) == rnd::material_params_include;
 	}
 
 	// The names in the `#include "..."` lines of a shader, comments left out.
@@ -112,8 +123,29 @@ namespace
 
 	bool lies_in(const fs::path& folder, const fs::path& path)
 	{
+		if (folder.empty()) return false;
 		std::error_code ec;
-		return fs_paths::is_inside(fs::weakly_canonical(folder, ec), fs::weakly_canonical(path, ec));
+		const fs::path outer = fs::weakly_canonical(folder, ec);
+		const fs::path inner = fs::weakly_canonical(path, ec);
+		return res::asset_names_case_insensitive ? fs_paths::is_inside_any_case(outer, inner) : fs_paths::is_inside(outer, inner);
+	}
+
+	// The ranges a geometry desc names in its binary file (EPIC-79).
+	std::vector<res::binary_range> binary_ranges(const json::value& document, std::string& error)
+	{
+		std::vector<res::binary_range> ranges;
+		const json::object* root = document.if_object();
+		for (const std::string_view field : { "vertices", "indices" }) {
+			const json::value* value = root ? root->if_contains(field) : nullptr;
+			if (!value || !value->is_object()) continue;
+			std::optional<res::binary_range> range = res::binary_range_from_json(*value, error);
+			if (!range) {
+				error = std::format("{}: {}", field, error);
+				return {};
+			}
+			ranges.push_back(std::move(*range));
+		}
+		return ranges;
 	}
 
 	struct cook_cancelled {};
@@ -158,6 +190,12 @@ namespace
 			std::vector<std::size_t> dependencies;
 			// What goes into the pack when it is not the file as it is: a desc with its references rewritten.
 			std::optional<std::vector<std::byte>> content;
+			// Of the bytes that were checked, for a file read again when it is written: it must not have changed meanwhile.
+			std::string checked_sha256;
+			std::uint64_t packed_size = 0;
+			// Reached by an #include, so it is a shader source whatever its extension.
+			bool included = false;
+			bool includes_followed = false;
 		};
 
 		void cook_all()
@@ -174,6 +212,11 @@ namespace
 			m_files.emplace(m_request.engine_resources, project->content_roots, stopped);
 			check_cancelled();
 
+			for (const auto& [index, holder] : m_files->duplicate_ids()) {
+				const gck::source_file& file = m_files->files()[index];
+				m_report.problems.push_back({ gck::severity::error, gck::problem_kind::duplicate_id, file.path(), {},
+					std::format("its ID {} is also the ID of '{}'", res::to_text(*file.id), m_files->files()[holder].path()), {} });
+			}
 			add_roots(*project);
 			walk();
 			// After the walk, so a file the game reaches says how.
@@ -182,8 +225,8 @@ namespace
 			}
 			walk();
 			list_unreached();
-			list_files();
 			if (m_report.count(gck::severity::error) == 0) write();
+			list_files();
 		}
 
 		// A cook that was killed while it wrote leaves its file (pack_writer: "<pack>.<id>.new"). Only named, never removed: it
@@ -215,13 +258,15 @@ namespace
 					fs_paths::utf8_of(m_request.engine_resources)));
 				return std::nullopt;
 			}
-			for (const fs::path& root : opened.context->content_roots) {
-				for (const fs::path& written : { m_request.output, m_request.staging }) {
-					if (!written.empty() && lies_in(root, written)) {
-						problem(gck::problem_kind::project, std::format("'{}' lies in the content root '{}': the next cook would pack it",
-							fs_paths::utf8_of(written), fs_paths::utf8_of(root)));
-						return std::nullopt;
-					}
+			if (opened.context->engine_match != prj::version_match::exact && opened.context->engine_match != prj::version_match::patch_differs) {
+				problem(gck::problem_kind::outdated, std::format("the project is of engine {}, this is engine {}, and the game would not open it; "
+					"migrate it: {}", m_report.project_engine, m_report.engine, migrate_command()));
+				return std::nullopt;
+			}
+			for (const fs::path& written : { m_request.output, m_request.staging }) {
+				if (std::string why = gck::place_problem(written, opened.context->content_roots, m_request.engine_resources); !why.empty()) {
+					problem(gck::problem_kind::project, std::move(why));
+					return std::nullopt;
 				}
 			}
 			const auto text = read_file(opened.context->manifest_file);
@@ -240,6 +285,10 @@ namespace
 			add_manifest_root("start_scene", project.data.start_scene);
 			add_manifest_root("input_actions", project.data.input_actions);
 			add_manifest_root("default_pipeline", project.default_pipeline);
+			// The engine's code and the files of the engine name these as res://, which the project's file answers.
+			for (std::size_t i = 0; i < m_files->files().size(); ++i) {
+				if (m_files->overrides_engine(i)) add_source(i, std::nullopt, "override of the engine's file");
+			}
 			for (const gck::declared_asset& declared : m_request.declared) {
 				add_declared(declared.tag, std::format("module {}", declared.module));
 			}
@@ -289,8 +338,13 @@ namespace
 		template<class Complain>
 		std::optional<std::size_t> find_path(const std::string& path, Complain&& complain) const
 		{
-			if (const auto found = m_files->find(path)) return found;
-			if (const std::string other = m_files->other_case(path); !other.empty()) {
+			const std::string folded = res::pack_path_of(res::tag{ path });
+			if (folded.empty()) {
+				complain(gck::problem_kind::missing_reference, std::format("'{}' names no file, or one outside its root", path));
+				return std::nullopt;
+			}
+			if (const auto found = m_files->find(folded)) return found;
+			if (const std::string other = m_files->other_case(folded); !other.empty()) {
 				complain(gck::problem_kind::wrong_case, std::format("'{}' is '{}' on the disk: a pack tells letter case apart", path, other));
 			} else {
 				complain(gck::problem_kind::missing_reference, std::format("no file at '{}'", path));
@@ -335,13 +389,6 @@ namespace
 			} else if (!file.id && !file.of_engine) {
 				problem_in(index, gck::problem_kind::missing_id, "the file has no ID (.resource): open the project in the editor, or run --migrate");
 			}
-			if (file.id) {
-				const auto [holder, first] = m_holder_of_id.emplace(*file.id, index);
-				if (!first) {
-					problem_in(index, gck::problem_kind::duplicate_id, std::format("the ID {} is also the ID of '{}'", res::to_text(*file.id),
-						m_nodes[holder->second].paths.front()));
-				}
-			}
 		}
 
 		void check_name(std::size_t index, const gck::source_file& file)
@@ -376,10 +423,10 @@ namespace
 			if (!m_nodes[index].source) return;
 			const std::string path = m_nodes[index].paths.front();
 			const std::string extension = m_nodes[index].type;
-			if (extension == "desc") {
+			if (m_nodes[index].included || std::ranges::find(k_shader_extensions, extension) != k_shader_extensions.end()) {
+				visit_shader(index);
+			} else if (extension == "desc") {
 				visit_desc(index, path);
-			} else if (std::ranges::find(k_shader_extensions, extension) != k_shader_extensions.end()) {
-				visit_shader(index, path);
 			} else if (extension == "glb") {
 				problem_in(index, gck::problem_kind::raw_model, "a raw model goes into the pack as it is and is converted at every start; import it "
 					"(Import Model) to load faster", gck::severity::warning);
@@ -409,8 +456,8 @@ namespace
 			if (!type.empty()) m_nodes[index].type = type;
 
 			for (const arf::raw_reference& reference : arf::collect_raw_references(document)) follow(index, reference);
-			for (const arf::raw_reference& reference : arf::collect_forbidden_references(document)) refuse_scheme(index, reference);
-			add_binary(index, path, type, text);
+			for (const arf::raw_reference& other : arf::collect_other_strings(document)) check_other(index, other);
+			add_binary(index, path, type, document);
 
 			desc::reference_ids ids;
 			ids.id_of = [this](const res::tag& tag) {
@@ -433,8 +480,8 @@ namespace
 			case file_class::missing_resource:
 				return true;
 			case file_class::outdated:
-				problem_in(index, gck::problem_kind::outdated, std::format("the file is of an older format; migrate the project: editor --headless "
-					"--project \"{}\" --migrate", fs_paths::utf8_of(m_request.project)));
+				problem_in(index, gck::problem_kind::outdated, std::format("the file is of an older format; migrate the project: {}",
+					migrate_command()));
 				return false;
 			case file_class::unknown_type: {
 				std::string types;
@@ -456,6 +503,8 @@ namespace
 			if (!kind) return;
 			std::optional<std::size_t> target;
 			if (reference.guid) target = m_files->find(*reference.guid);
+			// Another scheme beside a dead ID: check_other names it.
+			if (!target && !reference.path.empty() && !names_game_file(reference.path)) return;
 			if (!target && reference.path.empty()) {
 				problem_in(index, gck::problem_kind::missing_reference, std::format("no file has the ID {}", res::to_text(*reference.guid)),
 					gck::severity::error, reference.json_pointer);
@@ -467,6 +516,10 @@ namespace
 				});
 			}
 			if (!target) return;
+			if (reference.guid && !m_files->find(*reference.guid)) {
+				problem_in(index, gck::problem_kind::missing_reference, std::format("no file has the ID {}: '{}' is taken by its path",
+					res::to_text(*reference.guid), reference.path), gck::severity::warning, reference.json_pointer);
+			}
 			check_type(index, reference, m_files->files()[*target]);
 			depend(index, add_source(*target, index, m_nodes[index].paths.front()));
 		}
@@ -474,11 +527,11 @@ namespace
 		void check_type(std::size_t index, const arf::raw_reference& reference, const gck::source_file& target)
 		{
 			const std::string expected = arf::expected_type(reference, m_context.descs);
-			if (expected.empty() || lower_extension(target.path()) != "desc") return;
-			const std::string found = root_type(target);
-			if (!found.empty() && found != expected) {
-				problem_in(index, gck::problem_kind::wrong_type, std::format("'{}' is a {}, the field takes a {}", target.path(), found, expected),
-					gck::severity::error, reference.json_pointer);
+			if (expected.empty()) return;
+			const std::string found = lower_extension(target.path()) == "desc" ? root_type(target) : std::string{};
+			if (found != expected) {
+				problem_in(index, gck::problem_kind::wrong_type, std::format("'{}' is {}, the field takes a {}", target.path(),
+					found.empty() ? "no desc with a type" : "a " + found, expected), gck::severity::error, reference.json_pointer);
 			}
 		}
 
@@ -498,30 +551,58 @@ namespace
 			return known->second;
 		}
 
-		void refuse_scheme(std::size_t index, const arf::raw_reference& reference)
+		static bool names_game_file(std::string_view path)
 		{
-			// A string outside the schema may be the game's own data ("user://slot1"); one that names the editor's or the
-			// project's own files never works in a game.
-			const auto kind = arf::classify_reference(reference, &m_context.descs);
-			if (!kind || (*kind == arf::usage_kind::loose && reference.path.starts_with("user://"))) return;
-			problem_in(index, gck::problem_kind::forbidden_scheme, std::format("'{}' is not there in a game: data refers to res:// and engine://",
-				reference.path), gck::severity::error, reference.json_pointer);
+			return path.starts_with("res://") || path.starts_with("engine://");
+		}
+
+		// A text that names no file of the game: an error where the schema takes a reference. Elsewhere it may be the game's own
+		// data ("user://slot1"), but one that names the editor's or the project's own files never works in a game.
+		void check_other(std::size_t index, const arf::raw_reference& text)
+		{
+			const res::tag named{ text.path };
+			std::string why;
+			if (arf::takes_reference(text, m_context.descs)) {
+				why = named.protocol().empty() ? res::no_protocol_reason(named) : res::reference_problem(named);
+			} else if (named.protocol() == "edt" || named.protocol() == res::tag::cache || named.protocol() == res::tag::code) {
+				why = std::format("'{}' is not there in a game", text.path);
+			}
+			if (!why.empty()) problem_in(index, gck::problem_kind::forbidden_scheme, std::move(why), gck::severity::error, text.json_pointer);
+		}
+
+		std::string migrate_command() const
+		{
+			return std::format("editor --headless --project \"{}\" --migrate", fs_paths::utf8_of(m_request.project));
 		}
 
 		// The binary file of a desc (EPIC-79) lies beside it under a name nothing refers to.
-		void add_binary(std::size_t index, const std::string& path, const std::string& type, std::string_view text)
+		void add_binary(std::size_t index, const std::string& path, const std::string& type, const json::value& document)
 		{
 			const auto binary = res::desc_binary::binary_tag(res::tag{ path });
 			if (!binary) return;
+			std::string error;
+			const std::vector<res::binary_range> ranges = type == k_geometry_type ? binary_ranges(document, error) : std::vector<res::binary_range>{};
+			if (!error.empty()) {
+				problem_in(index, gck::problem_kind::invalid_file, error);
+				return;
+			}
 			fs::path file = m_nodes[index].file.parent_path() / fs_paths::path_from_utf8(binary->name());
 			std::error_code ec;
 			if (!fs::is_regular_file(file, ec)) {
-				if (type == k_geometry_type && text.find("\"sha256\"") != std::string_view::npos) {
+				if (!ranges.empty()) {
 					problem_in(index, gck::problem_kind::missing_reference, std::format("its data file '{}' is missing", binary->view()));
 				}
 				return;
 			}
 			node added;
+			// The game does not check these hashes again (mount_pack), so they are checked here.
+			if (auto bytes = read_file(file)) {
+				added.checked_sha256 = cmn::sha256_hex(*bytes);
+				if (!ranges.empty()) {
+					const res::desc_binary_data parsed = res::desc_binary::parse(binary->view(), std::move(*bytes), ranges, true);
+					if (!parsed) problem_in(index, gck::problem_kind::invalid_file, parsed.message);
+				}
+			}
 			for (const std::string& owner : m_nodes[index].paths) {
 				if (const auto name = res::desc_binary::binary_tag(res::tag{ owner })) added.paths.emplace_back(name->view());
 			}
@@ -532,21 +613,28 @@ namespace
 			depend(index, add_node(std::move(added)));
 		}
 
-		void visit_shader(std::size_t index, const std::string& path)
+		void visit_shader(std::size_t index)
 		{
+			if (std::exchange(m_nodes[index].includes_followed, true)) return;
 			const auto bytes = read_file(m_nodes[index].file);
 			if (!bytes) {
 				problem_in(index, gck::problem_kind::invalid_file, "the file cannot be read");
 				return;
 			}
+			m_nodes[index].checked_sha256 = cmn::sha256_hex(*bytes);
+			// The game expands it from the path it was asked by, and the project may stand in for the include at one of them.
+			const std::vector<std::string> paths = m_nodes[index].paths;
 			for (const std::string& name : shader_includes(std::string{ text_of(*bytes) })) {
-				// Made by the engine for each material, not a file (#1461).
-				if (name == rnd::material_params_include) continue;
-				const res::tag included = res::tag{ path } + res::tag::make(name);
-				if (const auto found = find_path(included.string(), [&](gck::problem_kind kind, const std::string& why) {
-					problem_in(index, kind, std::format("#include \"{}\": {}", name, why));
-				})) {
-					depend(index, add_source(*found, index, path));
+				if (is_material_params(name)) continue;
+				for (const std::string& path : paths) {
+					const res::tag included = res::tag{ path } + res::tag::make(name);
+					const auto found = find_path(included.string(), [&](gck::problem_kind kind, const std::string& why) {
+						problem_in(index, kind, std::format("#include \"{}\": {}", name, why));
+					});
+					if (!found) break;
+					const std::size_t target = add_source(*found, index, path);
+					if (!std::exchange(m_nodes[target].included, true)) m_queue.push_back(target);
+					depend(index, target);
 				}
 			}
 		}
@@ -578,9 +666,7 @@ namespace
 		{
 			for (const std::size_t i : sorted_nodes()) {
 				const node& listed = m_nodes[i];
-				std::error_code ec;
-				const std::uint64_t size = listed.content ? listed.content->size() : fs::file_size(listed.file, ec);
-				m_report.files.push_back({ listed.paths.front(), listed.type, ec ? 0 : size, listed.reached_by });
+				m_report.files.push_back({ listed.paths.front(), listed.type, listed.packed_size, listed.reached_by });
 			}
 		}
 
@@ -595,7 +681,7 @@ namespace
 			res::pack_writer writer(m_request.output);
 			for (std::size_t i = 0; i < order.size(); ++i) {
 				check_cancelled();
-				const node& written = m_nodes[order[i]];
+				node& written = m_nodes[order[i]];
 				res::pack_entry entry;
 				entry.id = written.id;
 				entry.paths = written.paths;
@@ -607,6 +693,11 @@ namespace
 					problem_in(order[i], gck::problem_kind::invalid_file, "the file cannot be read");
 					return;
 				}
+				if (!written.checked_sha256.empty() && cmn::sha256_hex(*bytes) != written.checked_sha256) {
+					problem_in(order[i], gck::problem_kind::invalid_file, "the file changed while the cook ran: cook again");
+					return;
+				}
+				written.packed_size = bytes->size();
 				if (const std::string error = writer.add(std::move(entry), *bytes); !error.empty()) {
 					problem(gck::problem_kind::output, error);
 					return;
@@ -669,11 +760,27 @@ namespace
 		std::vector<node> m_nodes;
 		std::deque<std::size_t> m_queue;
 		std::map<std::size_t, std::size_t> m_node_of;
-		std::map<res::asset_id, std::size_t> m_holder_of_id;
 		std::map<std::string, std::string> m_type_of;
 		// ASCII letters folded -> the path of the pack.
 		std::map<std::string, std::string> m_folded_paths;
 	};
+}
+
+std::string gck::place_problem(const fs::path& path, const std::vector<fs::path>& content_roots, const fs::path& engine_resources)
+{
+	if (path.empty()) return {};
+	const auto refused = [&path](const fs::path& folder) {
+		return std::format("'{}' lies in '{}', whose files go into the pack: the next cook would find it there", fs_paths::utf8_of(path),
+			fs_paths::utf8_of(folder));
+	};
+	for (const fs::path& root : content_roots) {
+		if (!lies_in(root, path)) continue;
+		// A content root "." is the project's folder, whose build/ and the like are never content.
+		std::error_code ec;
+		const fs::path inside = fs::weakly_canonical(path, ec).lexically_relative(fs::weakly_canonical(root, ec));
+		if (!res::is_project_folder_layer(root) || !res::is_in_project_own_folder(inside)) return refused(root);
+	}
+	return lies_in(engine_resources, path) ? refused(engine_resources) : std::string{};
 }
 
 gck::cook_report gck::cook_project(const cook_request& request, const cook_context& context)

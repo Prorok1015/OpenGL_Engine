@@ -76,6 +76,9 @@ namespace res
 	// no control character.
 	SNK_API std::string pack_path_problem(std::string_view path);
 
+	// How a pack names the file of `tag`: its empty, "." and ".." parts folded. Empty when it names none, or leaves its root.
+	SNK_API std::string pack_path_of(const tag& tag);
+
 	struct pack_open_result;
 
 	// Never changes once open, so any thread may use it.

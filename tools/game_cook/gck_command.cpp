@@ -3,6 +3,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_windows_names.h>
 #include <snk/project/prj_json_text.h>
+#include <snk/project/prj_project.h>
 #include <snk/resource/res_pack.h>
 #include <algorithm>
 #include <format>
@@ -59,6 +60,15 @@ int gck::run_cook(const cook_command& command, const cook_context& context, cons
 {
 	const auto say = [&print](severity level, std::string_view text) { print ? print(level, text) : print_to_log(level, text); };
 	const fs::path folder = command.output.empty() ? command.project / "build" / "package" : command.output;
+	const prj::open_result project = prj::open_project(command.project);
+	if (!project.context) {
+		say(severity::error, project.error);
+		return k_exit_refused;
+	}
+	if (const std::string why = place_problem(folder, project.context->content_roots, command.engine_resources); !why.empty()) {
+		say(severity::error, why);
+		return k_exit_refused;
+	}
 	std::error_code ec;
 	fs::create_directories(folder, ec);
 	if (ec) {

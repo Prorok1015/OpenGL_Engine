@@ -143,7 +143,7 @@ std::string gck::report_markdown(const cook_report& report)
 		text += "\n## Problems\n\n";
 		for (const problem& found : report.problems) text += std::format("- {}\n", cell(to_text(found)));
 	}
-	if (!report.files.empty()) {
+	if (report.status == cook_status::ok && !report.files.empty()) {
 		std::map<std::string, type_total> by_type;
 		std::vector<const packed_file*> largest;
 		for (const packed_file& file : report.files) {

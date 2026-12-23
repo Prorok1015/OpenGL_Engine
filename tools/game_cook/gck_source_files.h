@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace gck
@@ -38,10 +39,15 @@ namespace gck
 
 		const std::vector<source_file>& files() const { return m_files; }
 
+		// `path` as pack_path_of gives it.
 		std::optional<std::size_t> find(std::string_view path) const;
 		std::optional<std::size_t> find(const res::asset_id& id) const;
 		// The path that differs from `path` in the case of ASCII letters only; empty when there is none.
 		std::string other_case(std::string_view path) const;
+		// The files with the ID of a file before them, and that file.
+		const std::vector<std::pair<std::size_t, std::size_t>>& duplicate_ids() const { return m_duplicate_ids; }
+		// Whether the engine has a file of the same path, which this file of the project stands in for.
+		bool overrides_engine(std::size_t index) const;
 		// The files of the project below `folder` ("res://cards/"), sorted.
 		std::vector<std::size_t> below(std::string_view folder) const;
 
@@ -53,5 +59,6 @@ namespace gck
 		std::unordered_map<std::string, std::size_t> m_by_path;
 		std::unordered_map<std::string, std::string> m_by_folded_path;
 		std::unordered_map<res::asset_id, std::size_t> m_by_id;
+		std::vector<std::pair<std::size_t, std::size_t>> m_duplicate_ids;
 	};
 }

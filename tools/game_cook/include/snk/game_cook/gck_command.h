@@ -32,6 +32,7 @@ namespace gck
 	int exit_code_of(const cook_report& report);
 
 	// Cooks to <output>/<package_file_name>.pak and writes report.json and report.md beside it, also after a failed cook.
+	// Makes and writes nothing when the output lies where a cook may not write.
 	// `print` gets the problems and the outcome, line by line; the log by default.
 	int run_cook(const cook_command& command, const cook_context& context, const std::function<void(severity, std::string_view)>& print = {});
 }

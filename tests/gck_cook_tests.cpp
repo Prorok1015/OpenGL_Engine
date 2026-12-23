@@ -79,6 +79,32 @@ struct cook_fixture : test_util::scene_env
 	{
 		asset("main.desc", std::format(R"({{ "__type": "world_desc", "__version": {}, {} }})", descs->current_version("world_desc"), fields));
 	}
+	// A desc of `type` at its current version, reached from the start scene.
+	void scene_leads_to(const std::string& name, std::string_view type, std::string_view fields)
+	{
+		asset(name, desc_text(type, fields));
+		level(std::format(R"("custom": "res://{}")", name));
+	}
+	std::string desc_text(std::string_view type, std::string_view fields) const
+	{
+		return std::format(R"({{ "__type": "{}", "__version": {}, {} }})", type, descs->current_version(type), fields);
+	}
+	void copy_shape(const std::string& name)
+	{
+		for (const char* extension : { ".geom.desc", ".geom.bin" }) {
+			const fs::path to = dir.path() / "project" / "res" / "shapes" / (name + extension);
+			fs::create_directories(to.parent_path());
+			fs::copy_file(fs::path{ SNK_CORE_RES_DIR } / "shapes" / (name + extension), to, fs::copy_options::overwrite_existing);
+		}
+		dir.write("project/res/shapes/" + name + ".geom.desc.resource", sidecar(id_text(700)));
+	}
+	static const gck::packed_file& file_of(const gck::cook_report& report, std::string_view path)
+	{
+		static const gck::packed_file none{};
+		const auto found = std::ranges::find(report.files, path, &gck::packed_file::path);
+		BOOST_TEST((found != report.files.end()), path);
+		return found == report.files.end() ? none : *found;
+	}
 	std::string id_of(const std::string& path) const { return id_text(m_ids.at(path)); }
 
 	gck::cook_report cook(std::stop_token stop = {})
@@ -226,6 +252,12 @@ BOOST_AUTO_TEST_CASE(AStalePathFollowsTheId)
 
 BOOST_AUTO_TEST_CASE(AnIdNobodyHoldsWithoutAPathIsAnError)
 {
+	level(std::format(R"("custom": {{ "guid": "{}", "path": "res://textures/a.png" }})", id_text(999)));
+	const gck::cook_report by_path = cook();
+	check_ok(by_path);
+	BOOST_TEST(by_path.count(gck::severity::warning) == 1u);
+	fs::remove(output);
+
 	level(std::format(R"("custom": {{ "guid": "{}" }})", id_text(999)));
 	const gck::cook_report report = cook();
 	BOOST_TEST((only_error(report).kind == gck::problem_kind::missing_reference));
@@ -250,11 +282,14 @@ BOOST_AUTO_TEST_CASE(AnEditorOnlyFileIsAnError)
 
 BOOST_AUTO_TEST_CASE(EveryProjectFileNeedsAnIdOfItsOwn)
 {
-	dir.write("project/res/textures/a.png.resource", sidecar(id_of("project/res/main.desc")));
+	// Also between files the game does not reach.
+	dir.write("project/res/textures/unused.png", "unused");
+	dir.write("project/res/textures/unused.png.resource", sidecar(id_of("project/res/main.desc")));
 	{
 		const gck::cook_report report = cook();
 		BOOST_TEST((only_error(report).kind == gck::problem_kind::duplicate_id));
 	}
+	fs::remove(dir.path() / "project/res/textures/unused.png.resource");
 	fs::remove(dir.path() / "project/res/textures/a.png.resource");
 	const gck::cook_report report = cook();
 	BOOST_TEST((only_error(report).kind == gck::problem_kind::missing_id));
@@ -291,6 +326,130 @@ BOOST_AUTO_TEST_CASE(ShaderIncludesAreFollowed)
 	const gck::problem& error = only_error(broken);
 	BOOST_TEST(error.file == "res://shaders/c.glsl");
 	BOOST_TEST(error.chain.size() == 4u);
+}
+
+BOOST_AUTO_TEST_CASE(AnIncludeIsAShaderWhateverItsNameAndMayNotLeaveTheRoot)
+{
+	asset("shaders/a.frag", "#include \"b.inc\"\n#include \"../materials/SNK_Material_Params.glsl\"\n");
+	asset("shaders/b.inc", "#include \"c.txt\"\n");
+	asset("shaders/c.txt", "float c;\n");
+	// Reached as plain data first: what it includes is still followed.
+	level(R"("first": "res://shaders/b.inc", "custom": "res://shaders/a.frag")");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(packed(report, "res://shaders/c.txt"));
+
+	fs::remove(output);
+	asset("shaders/c.txt", "#include \"../../../outside.glsl\"\n");
+	const gck::cook_report outside = cook();
+	BOOST_TEST(only_error(outside).message.find("outside its root") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AProjectFileInPlaceOfTheEnginesIsPackedAndSoIsWhatTheEngineIncludes)
+{
+	engine_file("shaders/lib.glsl", "// engine\n");
+	engine_file("shaders/scene.frag", "#include \"lib.glsl\"\n");
+	engine_file("base_material.desc", desc_text("world_desc", R"("name": "engine")"));
+	asset("shaders/lib.glsl", "#include \"mine.glsl\"\n");
+	asset("shaders/mine.glsl", "float mine;\n");
+	// Only the engine's code names it.
+	asset("base_material.desc", desc_text("world_desc", R"("name": "project")"));
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(report.unreached.empty());
+	for (const std::string_view path : { "res://shaders/lib.glsl", "engine://shaders/lib.glsl", "res://shaders/mine.glsl", "res://base_material.desc" }) {
+		BOOST_TEST(packed(report, path), path);
+	}
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const res::pack_entry* scene = pack->find(res::tag{ "res://shaders/scene.frag" });
+	BOOST_REQUIRE(scene);
+	BOOST_TEST(scene->dependencies.size() == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsCheckedAndPacked)
+{
+	copy_shape("box");
+	level(R"("custom": "res://shapes/box.geom.desc")");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(file_of(report, "res://shapes/box.geom.bin").reached_by == "res://shapes/box.geom.desc");
+	BOOST_TEST(file_of(report, "res://shapes/box.geom.bin").size == fs::file_size(dir.path() / "project/res/shapes/box.geom.bin"));
+	BOOST_TEST(file_of(report, "res://shapes/box.geom.desc").type == "geometry_desc");
+
+	fs::remove(output);
+	const fs::path binary = dir.path() / "project/res/shapes/box.geom.bin";
+	std::string bytes = read_text(binary);
+	bytes[40] ^= 1;
+	std::ofstream(binary, std::ios::binary | std::ios::trunc) << bytes;
+	{
+		const gck::cook_report damaged = cook();
+		const gck::problem& error = only_error(damaged);
+		BOOST_TEST((error.kind == gck::problem_kind::invalid_file));
+		BOOST_TEST(error.message.find("SHA-256") != std::string::npos);
+	}
+	fs::remove(binary);
+	const gck::cook_report missing = cook();
+	BOOST_TEST((only_error(missing).kind == gck::problem_kind::missing_reference));
+}
+
+BOOST_AUTO_TEST_CASE(AFontBringsItsFileAndItsFallback)
+{
+	asset("fonts/a.ttf", "a");
+	asset("fonts/b.ttf", "b");
+	asset("fonts/b.font.desc", desc_text("font_desc", R"("source": "res://fonts/b.ttf")"));
+	scene_leads_to("fonts/a.font.desc", "font_desc", R"("source": "res://fonts/a.ttf", "fallback": ["res://fonts/b.font.desc"])");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(packed(report, "res://fonts/a.ttf"));
+	BOOST_TEST(packed(report, "res://fonts/b.ttf"));
+	// A field of the schema is written with the ID.
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	std::vector<std::byte> bytes;
+	BOOST_REQUIRE(pack->read(*pack->find(res::tag{ "res://fonts/a.font.desc" }), bytes).empty());
+	const json::value font = json::parse(std::string{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
+	BOOST_TEST(std::string_view(font.at_pointer("/source/guid").as_string()) == id_of("project/res/fonts/a.ttf"));
+	BOOST_TEST((font.at_pointer("/source/path") == "res://fonts/a.ttf"));
+}
+
+BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)
+{
+	for (const std::string_view source : { "fonts/a.ttf", "/fonts/a.ttf", "C:/fonts/a.ttf", "user://a.ttf", "edt://a.ttf" }) {
+		BOOST_TEST_CONTEXT(source) {
+			scene_leads_to("a.font.desc", "font_desc", std::format(R"("source": "{}")", source));
+			const gck::cook_report report = cook();
+			const gck::problem& error = only_error(report);
+			BOOST_TEST((error.kind == gck::problem_kind::forbidden_scheme));
+			BOOST_TEST(error.json_pointer == "/source");
+		}
+	}
+	// One value, one problem.
+	scene_leads_to("a.font.desc", "font_desc", std::format(R"("source": {{ "guid": "{}", "path": "edt://a.ttf" }})", id_text(999)));
+	const gck::cook_report report = cook();
+	BOOST_TEST((only_error(report).kind == gck::problem_kind::forbidden_scheme));
+}
+
+BOOST_AUTO_TEST_CASE(PrefabsInPrefabsAndTheirOverrides)
+{
+	asset("textures/deep.png", "deep");
+	asset("textures/override.png", "override");
+	const std::string instance = std::format(R"("components": {{ "prefab_desc": {{ "__type": "prefab_desc", "__version": {},
+		"__parent": "res://prefabs/{{}}" }} }})", descs->current_version("prefab_desc"));
+	const auto instance_of = [&instance](std::string_view name) {
+		std::string text = instance;
+		return text.replace(text.find("{}"), 2, name);
+	};
+	asset("prefabs/inner.prefab.desc", desc_text("prefab_desc", R"("children": [{ "__id": "00000000000000b1", "name": "res://textures/deep.png" }])"));
+	asset("prefabs/outer.prefab.desc", desc_text("prefab_desc", instance_of("inner.prefab.desc")));
+	scene_leads_to("prefabs/top.prefab.desc", "prefab_desc", instance_of("outer.prefab.desc")
+		+ R"(, "overrides": [{ "target": ["00000000000000b1"], "component": "sky", "path": "/material", "value": "res://textures/override.png" }])");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	for (const std::string_view path : { "res://prefabs/outer.prefab.desc", "res://prefabs/inner.prefab.desc", "res://textures/deep.png",
+		"res://textures/override.png" }) {
+		BOOST_TEST(packed(report, path), path);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(RawModels)
@@ -390,6 +549,32 @@ BOOST_AUTO_TEST_CASE(TheCommandWritesThePackAndItsReports)
 
 	command.engine_resources = dir.path() / "nothing";
 	BOOST_TEST(gck::run_cook(command, { *descs, {}, {} }, ignore) == gck::k_exit_refused);
+}
+
+BOOST_AUTO_TEST_CASE(TheCommandWritesNothingWhereTheNextCookWouldFindIt)
+{
+	gck::cook_command command;
+	command.project = dir.path() / "project";
+	command.project_name = "Game";
+	command.engine_resources = dir.path() / "engine";
+	for (const fs::path& folder : { command.project / "res" / "out", command.engine_resources / "out" }) {
+		command.output = folder;
+		BOOST_TEST(gck::run_cook(command, { *descs, {}, {} }, [](gck::severity, std::string_view) {}) == gck::k_exit_refused);
+		BOOST_TEST(!fs::exists(folder));
+	}
+	// The project's folder as its content root: build/ is no content.
+	const std::vector<fs::path> roots{ command.project };
+	BOOST_TEST(gck::place_problem(command.project / "build" / "package", roots, command.engine_resources) == "");
+	BOOST_TEST(gck::place_problem(command.project / "levels", roots, command.engine_resources) != "");
+}
+
+BOOST_AUTO_TEST_CASE(AProjectOfAnotherEngineIsOutdated)
+{
+	dir.write("project/project.snkproj", R"({ "format_version": 2, "name": "Old", "engine_version": "0.1.0", "start_scene": "res://main.desc" })");
+	const gck::cook_report report = cook();
+	const gck::problem& error = only_error(report);
+	BOOST_TEST((error.kind == gck::problem_kind::outdated));
+	BOOST_TEST(error.message.find("--migrate") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(PackageFileNames)

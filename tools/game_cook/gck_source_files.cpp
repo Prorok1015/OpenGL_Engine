@@ -82,7 +82,8 @@ void gck::source_files::index()
 			m_by_folded_path.emplace(folded(path), path);
 		}
 		if (m_files[i].id) {
-			m_by_id.emplace(*m_files[i].id, i);
+			const auto [holder, first] = m_by_id.emplace(*m_files[i].id, i);
+			if (!first) m_duplicate_ids.emplace_back(i, holder->second);
 		}
 	}
 }
@@ -103,6 +104,12 @@ std::string gck::source_files::other_case(std::string_view path) const
 {
 	const auto found = m_by_folded_path.find(folded(path));
 	return found == m_by_folded_path.end() || found->second == path ? std::string{} : found->second;
+}
+
+bool gck::source_files::overrides_engine(std::size_t index) const
+{
+	const source_file& file = m_files[index];
+	return !file.of_engine && find("engine://" + std::string{ res::tag{ file.path() }.relative() }).has_value();
 }
 
 std::vector<std::size_t> gck::source_files::below(std::string_view folder) const

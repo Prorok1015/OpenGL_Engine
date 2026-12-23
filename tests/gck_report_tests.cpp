@@ -52,7 +52,10 @@ BOOST_AUTO_TEST_CASE(TheJsonHoldsEveryList)
 
 BOOST_AUTO_TEST_CASE(TheSummaryListsTheLargestFirstAndEscapesNames)
 {
-	const std::string text = gck::report_markdown(sample());
+	gck::cook_report cooked = sample();
+	BOOST_TEST(gck::report_markdown(cooked).find("Largest files") == std::string::npos);
+	cooked.status = gck::cook_status::ok;
+	const std::string text = gck::report_markdown(cooked);
 	const std::size_t big = text.find("| res://b\\|c.png | 2.00 MB | res://a.desc |");
 	const std::size_t small = text.find("| res://a.desc | 0.00 MB | start_scene |");
 	BOOST_REQUIRE(big != std::string::npos);

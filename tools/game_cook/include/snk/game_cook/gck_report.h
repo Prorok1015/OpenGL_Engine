@@ -46,7 +46,7 @@ namespace gck
 	{
 		std::string path;
 		std::string type;
-		// In the pack.
+		// In the pack; 0 when none was written.
 		std::uint64_t size = 0;
 		// The file that led here first, or the root's name ("start_scene", "module game", "package.include", "engine").
 		std::string reached_by;

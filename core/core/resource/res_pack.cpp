@@ -17,32 +17,31 @@ namespace
 	{
 		return res::asset_name_key(path, true);
 	}
+}
 
-	// The path with its empty, "." and ".." parts folded; empty when it would leave the root.
-	std::string without_dots(const res::tag& tag)
-	{
-		std::vector<std::string_view> parts;
-		std::string_view rest = tag.relative();
-		while (true) {
-			const std::size_t slash = rest.find('/');
-			const std::string_view part = rest.substr(0, slash);
-			if (part == "..") {
-				if (parts.empty()) return {};
-				parts.pop_back();
-			} else if (!part.empty() && part != ".") {
-				parts.push_back(part);
-			}
-			if (slash == std::string_view::npos) break;
-			rest.remove_prefix(slash + 1);
+std::string res::pack_path_of(const tag& tag)
+{
+	std::vector<std::string_view> parts;
+	std::string_view rest = tag.relative();
+	while (true) {
+		const std::size_t slash = rest.find('/');
+		const std::string_view part = rest.substr(0, slash);
+		if (part == "..") {
+			if (parts.empty()) return {};
+			parts.pop_back();
+		} else if (!part.empty() && part != ".") {
+			parts.push_back(part);
 		}
-		if (parts.empty()) return {};
-		std::string path = std::format("{}:/", tag.protocol());
-		for (const std::string_view part : parts) {
-			path += '/';
-			path += part;
-		}
-		return path;
+		if (slash == std::string_view::npos) break;
+		rest.remove_prefix(slash + 1);
 	}
+	if (parts.empty()) return {};
+	std::string path = std::format("{}:/", tag.protocol());
+	for (const std::string_view part : parts) {
+		path += '/';
+		path += part;
+	}
+	return path;
 }
 
 res::pack_file::pack_file(std::filesystem::path path, platform::random_access_file file, pack_manifest manifest)
@@ -96,7 +95,7 @@ const res::pack_entry* res::pack_file::find(const tag& tag) const
 {
 	auto found = m_by_path.find(tag.string());
 	if (found == m_by_path.end()) {
-		found = m_by_path.find(without_dots(tag));
+		found = m_by_path.find(pack_path_of(tag));
 	}
 	return found == m_by_path.end() ? nullptr : &m_manifest.entries[found->second];
 }
@@ -109,7 +108,7 @@ const res::pack_entry* res::pack_file::find(const asset_id& id) const
 
 std::string res::pack_file::missing_reason(const tag& tag) const
 {
-	if (const auto other = m_by_folded_path.find(folded(without_dots(tag))); other != m_by_folded_path.end()) {
+	if (const auto other = m_by_folded_path.find(folded(pack_path_of(tag))); other != m_by_folded_path.end()) {
 		return std::format("'{}' is not in the pack, but '{}' is: paths of a pack are case sensitive", tag.view(), other->second);
 	}
 	return std::format("'{}' is not in the pack: the cook found no reference to it", tag.view());

@@ -38,7 +38,7 @@ namespace gck
 		// The engine's resources (resource/base_path): they go into the pack whole.
 		std::filesystem::path engine_resources;
 		// The pack to write. It is replaced only by a cook that succeeded. Neither it nor `staging` may lie in a content root
-		// of the project: the next cook would find it there.
+		// of the project or in the engine's resources (place_problem): the next cook would find it there.
 		std::filesystem::path output;
 		std::vector<declared_asset> declared;
 		// #771: outdated data is migrated in a copy of the project below `staging` instead of refused. Not there yet: a cook asked
@@ -58,6 +58,10 @@ namespace gck
 		std::function<void(const cook_progress&)> on_progress;
 		std::stop_token stop;
 	};
+
+	// Why `path` may not be written for the project whose content roots are `content_roots`, or empty.
+	std::string place_problem(const std::filesystem::path& path, const std::vector<std::filesystem::path>& content_roots,
+		const std::filesystem::path& engine_resources);
 
 	// Blocks until the cook is done; any thread, one cook per output at a time. Never throws for what is wrong with the
 	// project: that is in the report. Every problem is collected; one error is enough for no pack to be written.
