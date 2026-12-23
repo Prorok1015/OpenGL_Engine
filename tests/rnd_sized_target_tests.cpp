@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "edt_camera_redirect.h"
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_view_problems.h>
 
@@ -143,20 +144,51 @@ BOOST_AUTO_TEST_CASE(TheMipsOfATarget_AreBuiltOnceAFrame_AfterItsLastView)
 	store_target({ 512, 256 }, "RGBA8", R"(["color_target","sampled"])", more_than_the_chain);
 	add_view("left", 0, k_left, k_atlas);
 	auto& right = add_view("right", 1, k_right, k_atlas);
+	add_view("other", 2, k_left, res::tag(res::tag::memory, "__other_rt"));
 
-	recorded_frame frame = capture_frame(6);
+	const recorded_frame frame = capture_frame(6);
 	const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
 	const rnd::texture_id atlas = textures.id_of(k_atlas);
 	BOOST_TEST(textures.info(atlas).data.mip_levels == 10u);
-	BOOST_TEST(views_of(frame) == 2u);
+	BOOST_TEST(views_of(frame) == 3u);
 	BOOST_REQUIRE_EQUAL(frame.mipmaps.size(), 1u);
 	BOOST_CHECK(frame.mipmaps[0].texture == textures.binding(atlas).handle);
-	BOOST_TEST(frame.mipmaps[0].passes_before == frame.passes.size());
+	std::vector<std::size_t> views;
+	for (std::size_t i = 0; i < frame.passes.size(); ++i) {
+		if (frame.passes[i].name == "prepass") views.push_back(i);
+	}
+	BOOST_TEST(frame.mipmaps[0].passes_before == views.at(2));
 
 	right.set_extract(false);
 	BOOST_TEST(capture_frame().mipmaps.size() == 1u);
 	storage.require<scn::context_manager>().for_each([](scn::world_context& world) { world.set_extract(false); });
 	BOOST_TEST(capture_frame().mipmaps.empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheMipsOfATarget_CountInItsBytes)
+{
+	store_target({ 512, 256 });
+	add_view("left", 0, k_left, k_atlas);
+	capture_frame(6);
+	const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	const std::uint64_t flat = textures.stats().bytes;
+	store_target({ 512, 256 }, "RGBA8", R"(["color_target","sampled"])", 2);
+	capture_frame(6);
+	BOOST_TEST(textures.stats().bytes == flat + 256u * 128u * 4u);
+}
+
+BOOST_AUTO_TEST_CASE(ViewsThatDrewNothing_LeaveTheMipsAsTheyWere)
+{
+	store_target({ 512, 256 }, "RGBA8", R"(["color_target","sampled"])", 2);
+	add_view("left", 0, k_left, k_atlas);
+	BOOST_TEST(capture_frame(6).mipmaps.size() == 1u);
+
+	rnd::compiled_pipeline broken;
+	broken.problems.emplace_back();
+	BOOST_TEST(!storage.require<rnd::render_system>().set_pipeline(broken).empty());
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(views_of(frame) == 0u);
+	BOOST_TEST(frame.mipmaps.empty());
 }
 
 BOOST_AUTO_TEST_CASE(ANewTargetWithMips_HasThemFromItsClearOn)

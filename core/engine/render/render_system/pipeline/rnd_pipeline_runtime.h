@@ -32,8 +32,9 @@ namespace rnd
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
 		// Draws a view through all the passes. It takes the pipeline's targets from `pool` and gives them back at its end, so no
-		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order).
-		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
+		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order). False when no
+		// pass drew into the camera's own colour target.
+		bool execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
 
 	private:
 		friend class frame_view_context;
