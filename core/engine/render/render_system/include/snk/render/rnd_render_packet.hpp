@@ -281,11 +281,12 @@ namespace rnd {
 	}
 
 	// draw_call_t::hierarchy_order: every node has this many places in a row, so what one node draws has an order of its own
-	// (a panel, then its text), whatever the materials. Draws of one place keep the packet's order.
+	// (a mesh, a panel over it, then its text), whatever the materials. Draws of one place keep the packet's order.
 	namespace hierarchy_place
 	{
 		inline constexpr uint32_t mesh = 0;
-		inline constexpr uint32_t text = 1;
+		inline constexpr uint32_t image = 1;
+		inline constexpr uint32_t text = 2;
 		// The rest is spare.
 		inline constexpr uint32_t per_node = 4;
 		// Of an entity outside the node tree, and while no pass sorts by the hierarchy: after the whole tree.

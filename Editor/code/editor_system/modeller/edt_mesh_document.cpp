@@ -11,6 +11,7 @@
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
@@ -678,6 +679,7 @@ void edt::mesh_document::open_preview_world()
 	view.distance = frame_distance(m_working.mesh);
 	const entt::entity cam = reg.create();
 	reg.emplace<prefab_camera_tag>(cam);
+	reg.emplace<scn::tool_camera>(cam);
 	scn::camera_component cam_comp;
 	cam_comp.fov = view.fov;
 	cam_comp.near_distance = view.near_distance;

@@ -8,6 +8,7 @@
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/res_system.h>
 #include <snk/desc/desc_system.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -537,6 +538,7 @@ void edt::prefab_document::inject_camera(entt::registry& reg)
 {
 	entt::entity cam = reg.create();
 	reg.emplace<edt::prefab_camera_tag>(cam);
+	reg.emplace<scn::tool_camera>(cam);
 
 	scn::camera_component cam_comp;
 	cam_comp.fov           = m_camera_state.fov;

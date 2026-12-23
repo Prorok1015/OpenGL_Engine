@@ -11,6 +11,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
@@ -345,6 +346,36 @@ BOOST_AUTO_TEST_CASE(ATextFrameLeftByAFrameThatThrew_IsReplaced)
 	BOOST_REQUIRE(frames.size() == 1u);
 	BOOST_REQUIRE(frames[0].size() == 1u);
 	BOOST_TEST(frames[0][0].runs.size() == 1u);
+}
+
+// #1636: laid out in its rect and drawn there, whatever its own box and transform; a rect needs no transform.
+BOOST_AUTO_TEST_CASE(a_text_of_a_ui_layout_takes_its_rect)
+{
+	auto& ui = world("ui");
+	auto& reg = ui.state();
+	const entt::entity label = spawn(ui, "AB");
+	auto& text = reg.get<scn::text_component>(label);
+	text.box = { 1000.f, 1000.f };
+	text.overflow = scn::text_overflow::clip;
+	reg.get<scn::world_transform>(label).world = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 7.f });
+	BOOST_REQUIRE_EQUAL(settled().size(), 1u);
+	BOOST_REQUIRE_EQUAL(settled(1).front().runs.size(), 1u);
+	BOOST_TEST(settled(1).front().runs.front().lines == 1u);
+
+	// As wide as one of the letters.
+	reg.emplace<scn::ui_rect>(label, scn::ui_rect{ { 30.f, 40.f }, { 38.f, 140.f } });
+	reg.remove<scn::world_transform>(label);
+	const std::vector<seen_world> laid = settled(2);
+	BOOST_REQUIRE_EQUAL(laid.size(), 1u);
+	BOOST_REQUIRE_EQUAL(laid.front().runs.size(), 1u);
+	const rnd::text_run& run = laid.front().runs.front();
+	BOOST_TEST(run.lines == 2u);
+	BOOST_TEST((run.clip_box == glm::vec2{ 8.f, 100.f }));
+	BOOST_TEST((run.world == glm::translate(glm::mat4{ 1.f }, glm::vec3{ 30.f, -40.f, 0.f })));
+
+	// Offsets larger than the parent leave a rect inside out.
+	reg.replace<scn::ui_rect>(label, scn::ui_rect{ { 30.f, 40.f }, { 20.f, 140.f } });
+	BOOST_TEST((settled(1).empty() || settled(1).front().runs.empty()));
 }
 
 // #1636: one rule for a text and a ui_image: shown as emplaced, hidden by set_visible(false).

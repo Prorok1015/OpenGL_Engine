@@ -52,6 +52,8 @@ namespace rnd
 	};
 
 	// One pass of a built pipeline. Made once when the pipeline is built, run in the frame for each view the pass draws.
+	// It draws view.packet() only: view.renderer().packets() is the layer group of whichever view is due, and a view that
+	// another one shows is drawn while that is a group of its consumer (view_order, #1624).
 	class pass_instance
 	{
 	public:

@@ -2,6 +2,7 @@
 #include <snk/ecs/ecs_channel.hpp>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/common/snk_api.h>
+#include <entt/fwd.hpp>
 #include <glm/glm.hpp>
 
 namespace scn
@@ -36,8 +37,11 @@ namespace scn
 	};
 
 	// The projection matrix of a camera for a viewport (perspective, or orthographic by `ortho_size` world
-	// units of height). The render extractor and the anchors use the same one.
+	// units of height).
 	SNK_API glm::mat4 camera_projection_matrix(const camera_component& cam, const glm::ivec4& viewport);
+
+	// The same for the camera of an entity (it must have a camera_component), with the rect of its camera_pipeline.
+	SNK_API glm::mat4 camera_projection_matrix(const entt::registry& reg, entt::entity camera, const glm::ivec4& viewport);
 
 	// Projects a world position through the camera onto the viewport (x, y, width, height; width and
 	// height at least 1). Pure math, no registry.

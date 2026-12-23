@@ -344,11 +344,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_tasks = &data.require<ds::task_system>();
 	// The editor puts its cameras back itself after a restore; a snapshot leaves them out. The base outlives an editor,
 	// so a second editor on the same services finds them registered.
-	if (auto& catalog = m_services.ctx_manager.lock()->catalog(); !catalog.find("edt.editor_camera")) {
-		catalog.add_editor_only<edt::editor_camera_tag>("edt.editor_camera");
-		catalog.add_editor_only<edt::prefab_camera_tag>("edt.prefab_camera");
-		catalog.add_editor_only<edt::agent_camera_tag>("edt.agent_camera");
-	}
+	edt::register_camera_components(m_services.ctx_manager.lock()->catalog());
 	// The editor scene is authored, not played: only run_in_edit systems tick (transforms, camera, animation preview).
 	m_services.ctx_manager.lock()->level_set().set_mode(ecs::run_mode::edit);
 	m_services.base_descs     = &desc_system;

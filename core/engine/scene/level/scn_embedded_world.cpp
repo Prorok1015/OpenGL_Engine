@@ -124,6 +124,17 @@ bool scn::context_set::is_embedded(std::string_view world) const
 	return m_embedded->live.find(world) != m_embedded->live.end();
 }
 
+scn::world_context* scn::context_set::embedded_world_of(const world_context& holder, entt::entity e) const
+{
+	const auto* token = holder.state().ctx().find<detail::embedded_world_token>();
+	if (!token) return nullptr;
+	const detail::embedded_source source{ token->value, e };
+	for (const auto& [name, live] : m_embedded->live) {
+		if (live.source == source && !live.leaving) return find(name);
+	}
+	return nullptr;
+}
+
 const std::vector<scn::embedded_world_problem>& scn::context_set::embedded_world_problems() const
 {
 	return m_embedded->problem_rows;

@@ -256,7 +256,7 @@ namespace scn
 
 	// Registers "scn::ui_layout" (post_update, runs in Edit): lays out the world's ui_root through its first camera in
 	// node order (only the node tree under the world root counts, for both), writes ui_rect, ui_clip_rect, ui_layout_state
-	// and ui_layout_problems (a laid ui_image with a transform of its own is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
+	// and ui_layout_problems (a laid ui_image or text with a transform of its own is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
 	// rewrites it every frame; its regions are pixels of that camera's viewport with its top-left corner as the origin,
 	// without what a ui_clip hides.
 	// In Edit the layout is a preview: the capture it wrote is cleared.

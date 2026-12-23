@@ -1,7 +1,5 @@
 #include "scn_texture_views.h"
 #include <snk/scene/level/scn_context_manager.h>
-#include <snk/scene/level/scn_node_index.h>
-#include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_model.h>
 #include <snk/common/mem_allocator.h>
@@ -23,39 +21,16 @@
 namespace
 {
 	using scn::detail::texture_view;
-
-	struct problem_row
-	{
-		const scn::world_context* world = nullptr;
-		std::string text;
-	};
+	using scn::detail::view_row;
 
 	const res::tag& target_of(const texture_view& view)
 	{
 		return view.camera->color_targets[0];
 	}
 
-	// The names from the root of the world to the node, "monitor/screen/camera"; a node without a name is its id.
-	std::string node_path_of(const entt::registry& reg, entt::entity node)
-	{
-		// A parent loop is a broken world, not a reason to hang.
-		constexpr int k_max_depth = 64;
-		std::string path;
-		for (int depth = 0; depth < k_max_depth && reg.valid(node); ++depth) {
-			const auto* name = reg.try_get<scn::name_component>(node);
-			const auto* id = reg.try_get<scn::node_id_component>(node);
-			std::string part = name && !name->name.empty() ? name->name
-				: id && !id->path.empty() ? std::format("#{}", id->path.back()) : std::string{ "?" };
-			path = path.empty() ? std::move(part) : std::format("{}/{}", part, path);
-			const auto* parent = reg.try_get<scn::parent_component>(node);
-			node = parent ? parent->parent : entt::null;
-		}
-		return path;
-	}
-
 	std::string name_of(const texture_view& view)
 	{
-		return std::format("camera '{}' of world '{}'", node_path_of(view.world->state(), view.entity), view.world->get_name());
+		return scn::detail::camera_text(*view.world, view.entity);
 	}
 
 	std::string text_of(const glm::ivec4& rect)
@@ -85,7 +60,7 @@ namespace
 		return {};
 	}
 
-	void check_own_targets(texture_view& view, std::vector<problem_row>& rows)
+	void check_own_targets(texture_view& view, std::vector<view_row>& rows)
 	{
 		if (const std::string_view field = own_target_with_a_desc(*view.camera); !field.empty()) {
 			view.drawn = false;
@@ -94,7 +69,7 @@ namespace
 		}
 	}
 
-	void check_described_target(texture_view& view, rnd::texture_manager& textures, std::vector<problem_row>& rows)
+	void check_described_target(texture_view& view, rnd::texture_manager& textures, std::vector<view_row>& rows)
 	{
 		const res::tag& target = target_of(view);
 		const rnd::texture_id id = textures.require(target);
@@ -115,7 +90,7 @@ namespace
 		}
 	}
 
-	void check_against_earlier(texture_view& view, std::span<const texture_view> earlier, std::vector<problem_row>& rows)
+	void check_against_earlier(texture_view& view, std::span<const texture_view> earlier, std::vector<view_row>& rows)
 	{
 		const res::tag& target = target_of(view);
 		for (const texture_view& other : earlier) {
@@ -138,31 +113,10 @@ namespace
 			}
 		}
 	}
-
-	void publish(scn::context_manager& contexts, std::vector<problem_row>& rows)
-	{
-		contexts.for_each([&](scn::world_context& world) {
-			auto* known = world.state().ctx().find<scn::view_problems>();
-			const auto of_world = [&world](const problem_row& row) { return row.world == &world; };
-			if (!known && std::ranges::none_of(rows, of_world)) {
-				return;
-			}
-			std::vector<std::string> now;
-			for (problem_row& row : rows) {
-				if (of_world(row)) now.push_back(std::move(row.text));
-			}
-			if (!known) {
-				known = &world.state().ctx().emplace<scn::view_problems>();
-			}
-			if (known->rows != now) {
-				known->rows = std::move(now);
-				++known->generation;
-			}
-		});
-	}
 }
 
-std::pmr::vector<scn::detail::texture_view> scn::detail::collect_texture_views(context_manager& contexts, rnd::texture_manager& textures)
+std::pmr::vector<scn::detail::texture_view> scn::detail::collect_texture_views(context_manager& contexts, rnd::texture_manager& textures,
+	std::vector<view_row>& rows)
 {
 	std::size_t count = 0;
 	contexts.for_each([&](world_context& world) {
@@ -183,7 +137,6 @@ std::pmr::vector<scn::detail::texture_view> scn::detail::collect_texture_views(c
 	});
 	std::ranges::sort(views, {}, [](const texture_view& view) { return std::tuple{ view.camera->layer, view.order }; });
 
-	std::vector<problem_row> rows;
 	for (std::size_t i = 0; i < views.size(); ++i) {
 		check_own_targets(views[i], rows);
 		if (views[i].drawn && rnd::render_targets::sized_by_desc(target_of(views[i]))) {
@@ -193,7 +146,6 @@ std::pmr::vector<scn::detail::texture_view> scn::detail::collect_texture_views(c
 			check_against_earlier(views[i], std::span<const texture_view>(views).first(i), rows);
 		}
 	}
-	publish(contexts, rows);
 	return views;
 }
 

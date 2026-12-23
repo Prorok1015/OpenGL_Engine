@@ -416,8 +416,9 @@ BOOST_AUTO_TEST_CASE(IncludesThatExpandPastTheLimitAreAProblem)
 
 	const auto started = std::chrono::steady_clock::now();
 	const auto result = load(program_of(vertex, put("grow.frag", good_fragment)));
-	const bool within_ten_seconds = std::chrono::steady_clock::now() - started < std::chrono::seconds(10);
-	BOOST_TEST(within_ten_seconds);
+	// Hours without the limit (2^24 includes); about 10 s with it under a sanitizer on a slow machine (#1781).
+	const bool within_a_minute = std::chrono::steady_clock::now() - started < std::chrono::minutes(1);
+	BOOST_TEST(within_a_minute);
 	BOOST_TEST(!result.ok());
 	std::size_t too_large = 0;
 	for (const shader_problem& problem : result.problems) {
