@@ -432,6 +432,44 @@ BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disab
 	}
 }
 
+// A monitor four times smaller than its target (#1626). Of every four columns of the shown picture the middle two are red:
+// linear filtering of level 0 would read those two and give full red, a lower level holds their average with the black ones.
+BOOST_AUTO_TEST_CASE(ASmallMonitor_ReadsTheMipsOfItsTarget, * tt::disabled())
+{
+	const res::tag screen = res::tag::make("gl_picture/mipped.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(screen, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"mipped","header":{"usage":["color_target","sampled"],"min":"linear_mipmap_nearest",)"
+		R"("mag":"linear","data":{"extent":{"width":256,"height":256},"format":"RGBA8","mip_levels":9}}})" })));
+	constexpr int side = 128;
+	std::vector<unsigned char> stripes;
+	stripes.reserve(static_cast<std::size_t>(side) * side * 4);
+	for (int y = 0; y < side; ++y) {
+		for (int x = 0; x < side; ++x) {
+			const bool red = x % 4 == 1 || x % 4 == 2;
+			for (const int channel : { red ? 255 : 0, 0, 0, 255 }) stripes.push_back(static_cast<unsigned char>(channel));
+		}
+	}
+	const res::tag striped{ res::tag::memory, "gl_picture/stripes" };
+	BOOST_REQUIRE(textures().generate(striped, { side, side }, rnd::driver::texture_header::TYPE::RGBA8, std::move(stripes)).is_valid());
+
+	scn::world_context* const picture = world;
+	world = &add_shown_world("striped", screen, { 0, 0, 256, 256 });
+	scn::material_desc one_to_one = material({ "USE_TXM_AS_DIFFUSE" });
+	one_to_one.samplers_textures.push_back(striped);
+	add_quad(k_bottom_left, one_to_one);
+	world = picture;
+
+	scn::material_desc monitor = material({ "USE_TXM_AS_DIFFUSE" });
+	monitor.samplers_textures.push_back(atlas("gl_picture/off", 20));
+	scn::world_display display;
+	display.world = "striped";
+	world->state().emplace<scn::world_display>(add_quad(k_bottom_left, monitor), std::move(display));
+
+	draw();
+	check_at(k_bottom_left, { 0.25f, 0.25f }, { 128, 0, 0 });
+	check_at(k_bottom_left, { 0.75f, 0.75f }, { 0, 0, 0 });
+}
+
 // A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.
 BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsAnOrthoRectWithYDown_Premultiplied, * tt::disabled())
 {

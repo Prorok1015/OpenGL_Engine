@@ -602,6 +602,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 				if (pipeline_runtime* built = m_pipeline->runtime_of(all_packets[view].camera.pipeline)) {
 					built->execute_view(all_packets[view], pass_context, *drv, m_pipeline->targets);
 				}
+				m_textures->build_target_mips(order.finished_texture(view));
 			});
 		}
 		first_of_group += group.size();

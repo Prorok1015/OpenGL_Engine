@@ -39,8 +39,12 @@ namespace
 		{
 			rnd::view_order order(packets, textures());
 			std::vector<std::size_t> out;
+			finished.clear();
 			for (std::size_t i = 0; i < packets.size(); ++i) {
-				order.draw(i, [&](std::size_t packet) { out.push_back(packet); });
+				order.draw(i, [&](std::size_t packet) {
+					out.push_back(packet);
+					if (order.finished_texture(packet).is_valid()) finished.push_back(packet);
+				});
 			}
 			cycles.assign(order.cycles().begin(), order.cycles().end());
 			return out;
@@ -53,6 +57,8 @@ namespace
 
 		std::pmr::vector<rnd::render_packet_t> packets;
 		std::vector<rnd::view_order::cycle> cycles;
+		// The packets after which a texture is finished.
+		std::vector<std::size_t> finished;
 	};
 }
 
@@ -116,6 +122,18 @@ BOOST_AUTO_TEST_CASE(ATextureThatShowsItself_IsNoReasonToWait)
 	add(0, "a", { "a" });
 	expect({ 0 });
 	BOOST_TEST(cycles.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ATextureIsFinished_AfterTheLastViewThatDrawsIntoIt)
+{
+	add(0, "", { "a" });
+	add(1, "a");
+	add(2, "b");
+	add(3, "a");
+	add(4, "");
+	expect({ 1, 3, 0, 2, 4 });
+	const std::vector<std::size_t> wanted{ 3, 2 };
+	BOOST_TEST(finished == wanted, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

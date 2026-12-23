@@ -28,6 +28,7 @@ rnd::view_order::view_order(std::span<const render_packet_t> packets, const text
 			m_outputs.push_back({ static_cast<std::uint32_t>(i), tag.is_valid() ? textures.id_of(tag) : texture_id{} });
 			found = m_outputs.end() - 1;
 		}
+		++found->views_left;
 		m_output_of.push_back(static_cast<std::uint32_t>(found - m_outputs.begin()));
 	}
 

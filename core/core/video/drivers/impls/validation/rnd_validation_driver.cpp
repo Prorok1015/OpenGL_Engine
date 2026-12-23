@@ -471,6 +471,19 @@ void rnd::driver::validation::driver::update_texture(texture_handle handle, cons
 	found->update_data(data, region.x, region.y, region.z, region.width, region.height, region.depth, region.level, region.layer, region.face);
 }
 
+void rnd::driver::validation::driver::generate_mipmaps(texture_handle handle)
+{
+	const validation::texture* const found = live_texture(handle, "generate_mipmaps");
+	if (!found) {
+		return;
+	}
+	if (m_state->in_pass()) {
+		m_state->report(rule::mipmaps_inside_pass, std::format("generate_mipmaps inside the pass '{}'", m_state->pass_name()));
+		return;
+	}
+	m_inner->generate_mipmaps(found->handle_in_inner());
+}
+
 rnd::driver::texture_handle rnd::driver::validation::driver::inner_handle(texture_handle handle) const
 {
 	const texture_interface* found = m_textures.find(handle);

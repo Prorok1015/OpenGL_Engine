@@ -358,8 +358,8 @@ void rnd::texture_manager::make_render_target(texture_id id, const texture_desc&
 		return;
 	}
 	driver::texture_header header = description.get_header();
-	// The mips of a target are step 5c (#1626): until something fills them, sampling them would read garbage.
-	header.data.mip_levels = 1;
+	const auto full_chain = static_cast<std::uint32_t>(std::bit_width(std::max(header.data.extent.width, header.data.extent.height)));
+	header.data.mip_levels = std::clamp(header.data.mip_levels, 1u, full_chain);
 	header.data.initial_data = nullptr;
 	fill(target, driver::make_texture(*drv, header));
 	target.origin = texture_origin::target;
@@ -405,8 +405,17 @@ void rnd::texture_manager::clear_new_targets()
 		pass.colors.push_back({ .texture = target.owner.handle(), .load = driver::load_op::clear, .clear_color = glm::vec4{ 0.f } });
 		drv->begin_render_pass(pass);
 		drv->end_render_pass();
+		// The clear is of level 0 only.
+		build_target_mips(id);
 	}
 	m_new_targets.clear();
+}
+
+void rnd::texture_manager::build_target_mips(texture_id id)
+{
+	if (is_described_target(id) && info(id).data.mip_levels > 1) {
+		drv->generate_mipmaps(find_slot(id)->owner.handle());
+	}
 }
 
 rnd::texture_id rnd::texture_manager::require(const res::tag& tag)
