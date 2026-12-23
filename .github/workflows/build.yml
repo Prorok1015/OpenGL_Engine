@@ -413,6 +413,15 @@ jobs:
           path: build/ci-linux-clang-debug/generated_pipeline_golden
           if-no-files-found: ignore
 
+      # #1657: the same for the pictures of the text in tests/data/text_golden (fnt_text_golden_tests, a GL picture test).
+      - name: Upload the generated text goldens
+        if: failure() && matrix.preset == 'ci-linux-clang-debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-text-golden
+          path: build/ci-linux-clang-debug/generated_text_golden
+          if-no-files-found: ignore
+
       - name: Slowest test suites and cases
         if: always()
         continue-on-error: true

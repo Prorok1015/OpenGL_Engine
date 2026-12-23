@@ -14,6 +14,7 @@
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/editor/edt_selection_service.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -65,6 +66,14 @@ constexpr const char* SEGMENT = R"json({"__type":"prefab_desc","__version":5,"ch
 // A prefab with a component of the module: only the assembler of the layer loaded now can build it.
 constexpr const char* MARKED = R"json({"__type":"prefab_desc","__version":5,"children":[
 	{"__id":"00000000000000c1","name":"mark","components":{"g":{"__type":"dll_desc","value":7}}}]})json";
+
+// #1632: a HUD a game module puts on the screen: the world is an embedded one of the level, the display is in the module's prefab.
+constexpr const char* HUD_LEVEL = R"json({"__type":"level_desc","name":"lv","worlds":[
+	{"__type":"world_desc","__version":5,"name":"w0","systems":["dll::snake"],"children":[{"__id":"00000000000000e1","name":"screen",
+		"components":{"embed":{"__type":"embedded_world_desc","content":"memory://t/hud.prefab.desc","name":"hud"}}}]}]})json";
+constexpr const char* HUD_DISPLAY = R"json({"__type":"prefab_desc","__version":5,
+	"components":{"display":{"__type":"world_display_desc","world":"hud","output":"screen"}},
+	"children":[{"__id":"00000000000000b1","name":"scale"}]})json";
 
 struct dll_play_fixture : test_util::module_env
 {
@@ -298,6 +307,43 @@ BOOST_AUTO_TEST_CASE(a_snake_spawns_and_despawns_with_one_call_each_and_spawns_a
 	run_frame(); // the new build's snake runs too
 	BOOST_TEST(!world->state().valid(spawned));
 	BOOST_TEST(segments_in_play() >= dll_game::snake_length);
+}
+
+BOOST_AUTO_TEST_CASE(a_hud_of_a_module_and_its_worlds_are_made_again_by_the_build_that_comes_in)
+{
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	put("dll_segment.prefab.desc", HUD_DISPLAY);
+	put("hud.prefab.desc", MARKED);
+	open_level(HUD_LEVEL);
+	BOOST_REQUIRE(play.start());
+
+	const auto frames = [this] {
+		for (std::size_t frame = 0; frame < dll_game::snake_length + 3; ++frame) {
+			run_frame();
+			pump();
+		}
+	};
+	const auto check_hud = [this] {
+		scn::context_set* set = contexts().find_set(edt::k_play_set);
+		BOOST_REQUIRE(set);
+		scn::world_context* hud = set->find("hud");
+		BOOST_REQUIRE(hud);
+		std::vector<int> values;
+		for (auto&& [e, component] : hud->state().view<dll_game::dll_component>().each()) values.push_back(component.value);
+		BOOST_TEST(values == std::vector<int>{ 7 }, boost::test_tools::per_element());
+		scn::world_context* world = set->find("w0");
+		BOOST_REQUIRE(world);
+		BOOST_TEST(world->state().view<scn::world_display>().size() == dll_game::snake_length);
+	};
+	frames();
+	check_hud();
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	frames();
+	check_hud();
 }
 
 // #551: a despawn asked for between two frames is carried out before Play's snapshot, not lost in it.

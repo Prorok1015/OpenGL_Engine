@@ -1,6 +1,7 @@
 #include <snk/game/gs_engine_frame_stages.h>
 #include <snk/window/wnd_window_system.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_display_resize.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_input_routing.h>
 #include <snk/game/gs_setting_delivery.h>
@@ -31,6 +32,11 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			router.clear_bindings();
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
+		if (c.storage.has_value<wnd::window_system>()) {
+			if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
+				scn::resize_displays(contexts, window->get_backbuffer_size());
+			}
+		}
 		contexts.update(c.dt);
 	});
 	registry.set_body(app::builtin_stage::post_update, [](app::stage_context& c) {

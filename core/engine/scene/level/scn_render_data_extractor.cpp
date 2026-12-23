@@ -6,6 +6,7 @@
 #include "../scn_text_request.h"
 #include "scn_own_targets.h"
 #include "scn_screen_overlays.h"
+#include <snk/scene/level/scn_display_resize.h>
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
 #include "scn_view_refresh.h"
@@ -312,12 +313,14 @@ namespace {
         }
     }
 
-    // The em of a run on the screen of a view; a run behind the camera is not judged.
+    // The em of a run on the screen of a perspective view; a run behind the camera is not judged. An orthographic view
+    // draws every size: the screen's UI must not lose its small texts.
     bool too_small_to_draw(const rnd::text_run& run, const rnd::camera_render_data_t& camera,
         const glm::mat4& clip_from_entity, float min_pixels)
     {
         const float w = clip_from_entity[3][3];
-        if (w <= 0.0f) {
+        const bool orthographic = camera.projection_matrix[2][3] == 0.0f;
+        if (orthographic || w <= 0.0f) {
             return false;
         }
         const float pixels_per_unit = std::abs(camera.projection_matrix[1][1]) * static_cast<float>(camera.viewport.w) * 0.5f / w;
@@ -906,6 +909,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
     }
     if (context.textures) {
+        m_contexts.for_each([&](world_context& world) {
+            if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
+                for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
+            }
+        });
         detail::publish_view_rows(m_contexts, view_rows);
     }
 
