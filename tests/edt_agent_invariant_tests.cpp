@@ -266,6 +266,7 @@ struct agent_editor_fixture : scratch_dirs, test_util::null_engine_fixture
 		components::editor_init(storage);
 		gui().run_without_drawing([this] { storage.require<edt::editor_system>().init(storage); });
 
+		BOOST_TEST(!storage.require<scn::context_manager>().follows_monitor_scale());
 		BOOST_REQUIRE(editor().agent_access_object());
 		BOOST_REQUIRE(editor().agent_server_object());
 

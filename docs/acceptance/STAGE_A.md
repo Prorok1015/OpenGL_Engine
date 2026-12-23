@@ -250,7 +250,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **GUI02 раскладка и масштаб — закрыто**
 - `scn_ui_layout_tests.cpp:192` anchors_hold_across_aspect_ratios_and_scales, `scn_world_display_tests.cpp:908` AResizingDisplay_SizesItsCameraAndLayoutOnceAndFollowsTheView.
-- Замечание: масштаб интерфейса игры задаёт поле `player_scale`. С масштабом Windows его ничто не связывает: #1827.
+- Масштаб монитора (Windows 150 %) умножается на `player_scale`, до 1,5 (#1827): `scn_world_display_tests.cpp` TheScaleOfTheMonitor_MakesAUiUnitLarger_FromTheNextFrame. Настоящее окно и перенос между мониторами — вручную, §5, шаг 13.
 
 **GUI03 текст — закрыто**
 - Кириллица и латиница: `fnt_sdf_tests.cpp:328` RasterizeSdf_MakesTheGlyphsOfNotoSans. Перенос: `rnd_text_layout_tests.cpp:210` WordWrap_BreaksAtSpaces_TrailingSpacesDoNotCount. Многоточие: `rnd_text_layout_tests.cpp:318` EllipsisByWidth_CutsWholeClusters_DropsTheSpacesBeforeIt. Эталоны на GL: `fnt_text_golden_tests.cpp:446` TextGolden_Screen150, `fnt_text_golden_tests.cpp:516` TextGolden_Monitor150.
@@ -281,6 +281,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 | 10 | рабочая | Десять раз Play и Stop на своём проекте, смотреть память в Диспетчере задач | После первых циклов память не растёт |
 | 11 | рабочая | Тестовая UI-сцена: прокрутить 1000 карт, перетащить карту, открыть диалог, навести на монитор; 100 и 150 %, два разрешения. Ждёт #1638 | Рывков нет, текст читается, ввод идёт туда, куда смотрит курсор |
 | 12 | чистая | Запустить упакованную игру из новой папки, поиграть, закрыть, запустить снова. Ждёт #224, #1821 | Игра идёт без редактора и Visual Studio, сохранение на месте, в папке игры ничего не изменилось |
+| 13 | рабочая | К AC04 (#1827). Запустить sandbox хостом игры, не в редакторе, с экранным интерфейсом `display_fit: resize`: а) сменить масштаб Windows 100 → 150 % при запущенной игре; б) перенести окно на монитор с другим масштабом; в) повторить на 4K при 200 %; г) нажать кнопку до переноса и отпустить после; д) полный экран | а, б: интерфейс становится крупнее в 1,5 раза без перезапуска, текст чёткий; в: не крупнее, чем при 150 %, меню помещается; щелчок попадает в нарисованную кнопку; мониторы в мире не меняются. В Play редактора масштаб интерфейса от Windows не зависит |
 
 ## 6. Какой документации не хватает
 

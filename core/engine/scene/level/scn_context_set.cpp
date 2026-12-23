@@ -423,6 +423,16 @@ void scn::context_set::refresh_plan_slots(const ecs::system_factory& sf)
 	}
 }
 
+void scn::context_set::set_system_ui_scale(float scale)
+{
+	m_system_ui_scale = scale;
+}
+
+float scn::context_set::system_ui_scale() const
+{
+	return m_system_ui_scale;
+}
+
 void scn::context_set::clear()
 {
 	for (const auto& [id, context] : m_contexts) {

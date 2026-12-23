@@ -38,6 +38,8 @@ BOOST_AUTO_TEST_CASE(HasActiveWindowWithoutDisplayOrContext)
 	BOOST_TEST(win->get_content_scale() == 1.f);
 	BOOST_TEST(!win->gl_surface_ptr());
 	BOOST_TEST(sys.get_active_content_scale() == 1.f);
+	dynamic_cast<wnd::null_window&>(*win).set_content_scale(1.5f);
+	BOOST_TEST(sys.get_active_content_scale() == 1.5f);
 }
 
 BOOST_AUTO_TEST_CASE(FrameCallsAreNoOps)

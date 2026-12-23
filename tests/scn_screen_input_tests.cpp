@@ -12,6 +12,7 @@
 #include <snk/input/inp_input_router.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_display_fit.h>
 #include <snk/scene/level/scn_display_input.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_input_displays.h>
@@ -442,6 +443,39 @@ BOOST_AUTO_TEST_CASE(AButtonHearsTheCursorComeAndClick_AndNoClickWhenReleasedEls
 	left(KEY_ACTION::UP);
 	frame();
 	BOOST_TEST(events.empty());
+}
+
+// The window goes to a monitor of 150 % while the button is held: the display grows under the cursor.
+BOOST_AUTO_TEST_CASE(TheScaleOfTheMonitorChangedUnderAHeldButton_LosesNoClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	const entt::entity display = show("hud");
+	auto& reg = mgr.find("level", "room")->state();
+	// 320 x 180 pixels of the view of 360 at 100 %, 480 x 270 at 150 %.
+	reg.get<scn::world_display>(display).anchors = scn::display_anchors{ .min = { 0.f, 0.f }, .max = { 0.f, 0.f },
+		.offset_min = { 0.f, 0.f }, .offset_max = { 960.f, 540.f } };
+	reg.emplace<scn::display_fit>(display, scn::display_fit{ scn::display_fit_mode::resize });
+
+	move_to({ 100.f, 50.f });
+	left(KEY_ACTION::DOWN);
+	frame();
+	(void)heard_in("hud");
+	mgr.set_system_ui_scale(1.5f);
+	frame();
+	left(KEY_ACTION::UP);
+	frame();
+	const auto said_now = heard_in("hud");
+	BOOST_REQUIRE_EQUAL(said_now.size(), 2u);
+	BOOST_CHECK(said_now[0] == said(button, kind::release));
+	BOOST_CHECK(said_now[1] == said(button, kind::click));
+
+	// At 100 % this point is beside the button.
+	move_to({ 160.f, 80.f });
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(!heard_in("hud").empty());
 }
 
 BOOST_AUTO_TEST_CASE(AHeldButtonOverNothingAndBackOnAnotherElement_PressesAndClicksNothingThere)

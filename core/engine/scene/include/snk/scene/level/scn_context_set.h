@@ -81,6 +81,9 @@ namespace scn
 		void set_shader_object_reads(const rnd::shader_object_params* reads);
 		// Where the time of the systems goes while it is watched (#1815); null: nowhere.
 		void set_metrics(ds::frame_metrics* metrics) { m_metrics = metrics; }
+		// What a UI unit of the set's displays{resize} is multiplied by (display_fit::system_scale); from the context_manager.
+		void set_system_ui_scale(float scale);
+		float system_ui_scale() const;
 
 		// The tasks a game module started for this set (gs::module_context::run on the main thread while the set is
 		// current(), and the tasks those start in turn for the layer). Each is a task of the layer as well; stopping the
@@ -373,5 +376,6 @@ namespace scn
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		std::unique_ptr<detail::embedded_worlds> m_embedded;
 		ds::frame_metrics* m_metrics = nullptr;
+		float m_system_ui_scale = 1.f;
 	};
 }

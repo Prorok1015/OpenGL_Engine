@@ -15,11 +15,21 @@
 #include <snk/driver/rnd_swapchain_interface.h>
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
+#include <snk/config/cfg_variables.h>
+
+// What a UI unit of the game's screen displays{resize} is multiplied by. 0, or what is no scale: the scale of the window's monitor
+// (scn::system_ui_scale; 1 in the editor). Set it for pictures compared between machines, or to look at 150 % on a monitor of 100 %.
+CFG_VAR_DEF_FLOAT(cfg_ui_system_scale, "ui/system_scale", 0.f);
 
 void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 {
 	registry.set_body(app::builtin_stage::update, [](app::stage_context& c) {
 		auto& contexts = c.storage.require<scn::context_manager>();
+		{
+			const auto window = contexts.follows_monitor_scale() && c.storage.has_value<wnd::window_system>()
+				? c.storage.require<wnd::window_system>().get_active_window() : nullptr;
+			contexts.set_system_ui_scale(scn::system_ui_scale(cfg_ui_system_scale, window ? window->get_content_scale() : 1.f));
+		}
 		// Bindings come from the panels of the previous ui stage; they are rebuilt every frame.
 		if (c.storage.has_value<inp::input_router>()) {
 			auto& router = c.storage.require<inp::input_router>();
