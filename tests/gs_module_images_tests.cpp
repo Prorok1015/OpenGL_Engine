@@ -201,6 +201,29 @@ BOOST_AUTO_TEST_CASE(BytesThatDoNotDecode_FailTheImage_AndGoodOnesBringItBack)
 	BOOST_TEST(!g_context->release_image(image));
 }
 
+BOOST_AUTO_TEST_CASE(ABadFileOverAPicture_FailsAndKeepsThePicture_UntilAGoodOne)
+{
+	const res::tag image = g_context->register_image("answer", png(2, 2));
+	BOOST_TEST(g_context->image_ready(image));
+	BOOST_TEST(!g_context->image_failed(image));
+
+	const std::vector<std::byte> junk(16, std::byte{ 7 });
+	BOOST_TEST(g_context->register_image("answer", junk) == image);
+	BOOST_TEST(g_context->image_ready(image));
+	BOOST_TEST(g_context->image_failed(image));
+	BOOST_TEST(width_of(image) == 2u);
+
+	textures.set_decode_tasks(&tasks);
+	textures.begin_upload_frame();
+	BOOST_TEST(g_context->register_image("answer", png(5, 5)) == image);
+	BOOST_TEST(!g_context->image_failed(image));
+	test_util::pump(tasks);
+	textures.end_upload_frame();
+	BOOST_TEST(g_context->image_ready(image));
+	BOOST_TEST(!g_context->image_failed(image));
+	BOOST_TEST(width_of(image) == 5u);
+}
+
 BOOST_AUTO_TEST_CASE(AnImageOfNobodyOrOfTheEngine_IsNotTheModules)
 {
 	const res::tag engines{ "memory://runtime/engine/one" };

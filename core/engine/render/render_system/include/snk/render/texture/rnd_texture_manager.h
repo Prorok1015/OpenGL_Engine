@@ -142,6 +142,9 @@ namespace rnd
 		// Drops the runtime image of `tag`, its CPU copy and its texture. The slot stays and shows the failed placeholder until
 		// the tag is registered again. False for a tag with no runtime image.
 		bool release(const res::tag& tag);
+		// Whether the last registration of `tag` gave no picture (its file did not decode, the driver made no texture), also
+		// while the slot shows the picture before it. False while it is under way and for a tag with no runtime image.
+		bool registration_failed(const res::tag& tag) const;
 		// The workers that decode register_image's pictures (lane compute); null decodes them on the calling thread.
 		void set_decode_tasks(ds::task_system* tasks);
 		// The upload frames a runtime image may wait before it goes first in a frame, over its share
@@ -334,6 +337,8 @@ namespace rnd
 			bool waiting = false;
 			std::uint64_t waiting_since = 0;
 			std::uint64_t deferred_frame = 0;
+			// Of the last registration; stays when the picture before it is made again from its copy.
+			bool failed = false;
 		};
 
 		static bool is_runtime_tag(const res::tag& tag) noexcept;

@@ -27,7 +27,7 @@
 #include <snk/game/gs_module_layout_key.h>
 #endif
 
-namespace scn { class context_manager; }
+namespace scn { class context_manager; class context_set; }
 namespace cmd { class command_registry; }
 namespace inp { class input_router; }
 namespace rnd { class pipeline_pass_type; class render_system; }
@@ -163,8 +163,8 @@ namespace gs
 			rnd::runtime_image_options options = {});
 		// What shows it draws the failed placeholder until the name is registered again. False when it is not registered.
 		bool release_image(const res::tag& image);
-		// Of a registered image, false for any other. Ready: it has a picture to draw, the earlier one while a new one decodes and
-		// when the new one does not decode. Failed: it has none, its file did not decode.
+		// Of a registered image, false for any other. Ready: it has a picture to draw. Failed: the last registration of the name gave
+		// none (its file did not decode). Both when a picture shown before a bad one stays on the screen.
 		bool image_ready(const res::tag& image) const;
 		bool image_failed(const res::tag& image) const;
 		// The engine calls it on unload. Releases every image of the module; none is registered after it.

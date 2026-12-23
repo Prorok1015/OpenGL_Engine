@@ -158,6 +158,7 @@
   `register_image(name, …)`, `register_pixels(name, …)`, `release_image`, `image_ready`, `image_failed`. Тег выбирает движок:
   `memory://runtime/<модуль>/<набор>/<имя>`, вне набора — `memory://runtime/<модуль>/%module/<имя>`. Срок жизни — в
   [MODULE_LAYER.md](../../roadmap/design/MODULE_LAYER.md), раздел 5. Имя называет место («card/3»), а не запрос: слоты не удаляются.
+  `image_failed` — последняя регистрация имени не дала картинки, даже если на экране осталась прежняя (`image_ready` при этом true).
 
 ### 4.6 Уменьшенные варианты (US-65-F)
 

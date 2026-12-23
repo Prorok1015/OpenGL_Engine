@@ -312,7 +312,8 @@ bool gs::module_context::image_ready(const res::tag& image) const
 
 bool gs::module_context::image_failed(const res::tag& image) const
 {
-	return m_images && m_images->contains(image) && m_images->textures().has_failed(m_images->textures().id_of(image));
+	return m_images && m_images->contains(image)
+		&& (m_images->textures().registration_failed(image) || m_images->textures().has_failed(m_images->textures().id_of(image)));
 }
 
 void gs::module_context::release_images()
