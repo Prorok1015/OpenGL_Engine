@@ -1,4 +1,5 @@
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/render/rnd_material_desc.h>
 
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/engine_assert.h>
@@ -7,6 +8,8 @@
 #include <snk/resource/res_system.h>
 
 #include <algorithm>
+#include <optional>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -150,6 +153,11 @@ bool rnd::text_services::key_equal::operator()(const cache_key& a, const key_vie
 	return (*this)(view_of(a), b);
 }
 
+struct rnd::text_services::text_materials
+{
+	std::array<std::optional<res::res_handle<material_desc>>, 2> by_mode;
+};
+
 rnd::text_services::text_services(res::resource_system& resources, std::size_t cache_entries)
 	: text_services(resources, cache_entries, glyph_atlas_options{})
 {
@@ -165,6 +173,8 @@ rnd::text_services::text_services(res::resource_system& resources, std::size_t c
 	const glyph_atlas_options& atlas_options, glyph_atlas_ports atlas_ports)
 	: m_resources(resources)
 	, m_cache_entries(cache_entries)
+	, m_materials(std::make_unique<text_materials>())
+	, m_page_texture(atlas_ports.page_texture)
 	, m_atlas(std::make_unique<glyph_atlas>(atlas_options, std::move(atlas_ports)))
 	, m_tasks_lifetime(std::make_unique<ds::lifetime>(ds::lifetime_option::cancel_on_destroy))
 	, m_owner_thread(std::this_thread::get_id())
@@ -597,6 +607,23 @@ std::size_t rnd::text_services::flush_glyph_uploads()
 {
 	ASSERT_MSG(on_owner_thread(), "text_services::flush_glyph_uploads: the owner thread only");
 	return m_atlas->flush_uploads();
+}
+
+std::shared_ptr<rnd::material_desc> rnd::text_services::text_material(text_render_mode mode)
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::text_material: the owner thread only");
+	std::optional<res::res_handle<material_desc>>& handle = m_materials->by_mode[static_cast<std::size_t>(mode)];
+	if (!handle) {
+		const std::string_view file = mode == text_render_mode::cutout ? "materials/text_sdf_cutout.material.desc"
+			: "materials/text_sdf.material.desc";
+		handle = m_resources.require<material_desc>(m_resources.engine_file(file));
+	}
+	return handle->get();
+}
+
+rnd::texture_id rnd::text_services::page_texture(std::uint32_t page) const
+{
+	return m_page_texture ? m_page_texture(page) : texture_id{};
 }
 
 const rnd::glyph_atlas& rnd::text_services::atlas() const noexcept

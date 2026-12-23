@@ -41,6 +41,12 @@ namespace rnd
 		// A glyph whose atlas cell is not ready yet is left out; the others keep their places.
 		std::uint32_t first_glyph = 0;
 		std::uint32_t glyph_count = 0;
+		// entt::to_integral of the text's entity: where in the hierarchy its draws go.
+		std::uint32_t entity = 0;
+		// The em in the units of `world`.
+		float size = 1.0f;
+		// overflow: clip: the box the glyphs are cut to; 0 on an axis without a limit.
+		glm::vec2 clip_box{ 0.0f };
 	};
 
 	struct text_world

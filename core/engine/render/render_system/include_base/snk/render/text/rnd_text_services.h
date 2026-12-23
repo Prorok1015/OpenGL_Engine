@@ -7,10 +7,12 @@
 #include <snk/render/text/rnd_glyph_atlas.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_frame.h>
 #include <snk/render/text/rnd_text_layout.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <memory>
 #include <memory_resource>
@@ -40,6 +42,11 @@ namespace ds
 
 namespace rnd
 {
+	class material_desc;
+
+	// Below this many screen pixels of em a text is not drawn (EPIC-68 section 4.7); cfg fonts/text_min_px.
+	inline constexpr float k_default_text_min_px = 8.0f;
+
 	// What to lay out: text_layout_params with one font in place of the chain, which the services walk from its
 	// fallbacks.
 	struct text_request
@@ -139,6 +146,11 @@ namespace rnd
 		// Main thread: glyph_atlas::flush_uploads (the extract stage).
 		std::size_t flush_glyph_uploads();
 		const glyph_atlas& atlas() const noexcept;
+		// Main thread: the engine's material that draws a text of `mode`, asked for on the first call; null until loaded.
+		std::shared_ptr<material_desc> text_material(text_render_mode mode);
+		texture_id page_texture(std::uint32_t page) const;
+		float min_pixels() const noexcept { return m_min_pixels; }
+		void set_min_pixels(float pixels) noexcept { m_min_pixels = pixels; }
 		// What the atlas reported since its last clear (an atlas full, a glyph that cannot be rasterized), for the
 		// fonts source of Problems. problems_generation changes whenever the list does.
 		const std::vector<atlas_problem>& problems() const noexcept;
@@ -275,6 +287,10 @@ namespace rnd
 		std::uint64_t m_problems_atlas_generation = 0;
 		// ~text_services resets them in this order: the feeder (it cancels its batches), the lifetime its port's tasks
 		// are bound to, the atlas.
+		struct text_materials;
+		std::unique_ptr<text_materials> m_materials;
+		std::function<texture_id(std::uint32_t)> m_page_texture;
+		float m_min_pixels = k_default_text_min_px;
 		std::unique_ptr<glyph_atlas> m_atlas;
 		std::unique_ptr<glyph_atlas_feeder> m_feeder;
 		std::unique_ptr<ds::lifetime> m_tasks_lifetime;

@@ -2,6 +2,7 @@
 
 #include <snk/common/snk_api.h>
 #include <snk/render/text/rnd_font_metrics.h>
+#include <snk/render/texture/rnd_texture_id.h>
 
 #include <compare>
 #include <cstddef>
@@ -114,6 +115,8 @@ namespace rnd
 		// opens no page from then on and refuses the glyphs that need one, with a problem row.
 		std::function<bool(std::uint32_t page, int page_size)> make_page;
 		std::function<void(std::uint32_t page, const atlas_region& region, std::span<const std::uint8_t> pixels)> upload;
+		// The texture a draw reads the page from; no id for a page without one.
+		std::function<texture_id(std::uint32_t page)> page_texture;
 	};
 
 	struct atlas_problem

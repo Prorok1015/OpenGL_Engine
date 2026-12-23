@@ -1,6 +1,9 @@
 #version 450 core
 
-// The distance field of the glyph atlas: 0.5 is the outline (EPIC-68 section 4.6).
+#include "snk_common.glsl"
+#include "per_draw_lib.glsl"
+
+// The distance field of the glyph atlas: 0.5 is the outline (EPIC-68 section 4.6). Each draw of a text brings its page.
 SNK_TEX(2, 0) uniform sampler2D atlas;
 
 in vec2 vUv;
@@ -8,7 +11,7 @@ in vec4 vColor;
 
 float coverage()
 {
-    float d = texture(atlas, vUv).r;
+    float d = texture(atlas, samplerUv(0, vUv)).r;
     // Half a screen pixel on each side of the outline, at any slant and scale.
     float w = max(0.5 * fwidth(d), 1e-4);
     return smoothstep(0.5 - w, 0.5 + w, d);

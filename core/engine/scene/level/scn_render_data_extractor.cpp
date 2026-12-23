@@ -2,6 +2,8 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
 #include "../scn_text_request.h"
+#include <snk/render/rnd_frame_stream.h>
+#include <snk/render/text/rnd_text_geometry.h>
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -34,6 +36,18 @@ namespace {
         }
     }
 
+    // Where a text is drawn and what it is cut to, in one place: an element of the UI takes both from its rect (#1636).
+    struct text_placement
+    {
+        glm::mat4 matrix{ 1.0f };
+        glm::vec2 box{ 0.0f };
+    };
+
+    text_placement placement_of(const scn::text_component& text, const scn::world_transform& transform)
+    {
+        return { transform.world, text.box };
+    }
+
     // A text whose font still loads waits for it.
     void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
@@ -54,7 +68,13 @@ namespace {
             }
             services.request_glyphs(*layout);
             rnd::text_run run;
-            run.world = transform.world;
+            const text_placement placement = placement_of(text, transform);
+            run.world = placement.matrix;
+            run.entity = entt::to_integral(entity);
+            run.size = text.size;
+            if (text.overflow == scn::text_overflow::clip) {
+                run.clip_box = placement.box;
+            }
             run.color = text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
             run.pixel_snap = text.pixel_snap;
@@ -122,6 +142,126 @@ namespace {
 
         static constexpr std::uint32_t k_outside = std::numeric_limits<std::uint32_t>::max();
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
+    };
+
+    // The em of a run on the screen of a view; a run behind the camera is not judged.
+    bool too_small_to_draw(const rnd::text_run& run, const rnd::camera_render_data_t& camera,
+        const glm::mat4& clip_from_entity, float min_pixels)
+    {
+        const float w = clip_from_entity[3][3];
+        if (w <= 0.0f) {
+            return false;
+        }
+        const float pixels_per_unit = std::abs(camera.projection_matrix[1][1]) * static_cast<float>(camera.viewport.w) * 0.5f / w;
+        return run.size * glm::length(glm::vec3(run.world[1])) * pixels_per_unit < min_pixels;
+    }
+
+    // The draws of one world's texts. Their quads go to the frame's vertex stream once and serve every camera of the
+    // world, except a run a view snaps to its pixels, which has quads of its own there.
+    class world_text_draws
+    {
+    public:
+        world_text_draws(const rnd::text_frame& frame, const rnd::text_world& world)
+            : m_frame(frame)
+            , m_runs(frame.runs_of(world))
+        {
+            m_shared.resize(m_runs.size());
+            std::size_t glyphs = 0;
+            for (const rnd::text_run& run : m_runs) {
+                glyphs += run.glyph_count != 0 ? 1 : 0;
+            }
+            m_ranges.reserve(glyphs);
+        }
+
+        std::size_t runs() const { return m_runs.size(); }
+
+        void add(rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
+            const hierarchy_places* places)
+        {
+            auto& stream = context.data.require<rnd::frame_stream>();
+            const rnd::camera_render_data_t& camera = packet.camera;
+            const glm::mat4 clip_from_world = camera.projection_matrix * camera.view_matrix;
+            for (std::size_t index = 0; index < m_runs.size(); ++index) {
+                const rnd::text_run& run = m_runs[index];
+                if (run.glyph_count == 0) {
+                    continue;
+                }
+                const glm::mat4 clip_from_entity = clip_from_world * run.world;
+                if (too_small_to_draw(run, camera, clip_from_entity, services.min_pixels())) {
+                    continue;
+                }
+                const std::shared_ptr<rnd::material_desc> desc = services.text_material(run.render_mode);
+                if (!desc) {
+                    continue;
+                }
+                std::optional<rnd::pixel_grid> grid;
+                if (run.pixel_snap) {
+                    grid = rnd::pixel_grid_of(clip_from_entity, { camera.viewport.z, camera.viewport.w });
+                }
+                const std::span<const rnd::text_page_range> ranges = ranges_of(stream, index, grid);
+                const rnd::material_instance_id material = context.materials->acquire(desc, false, false);
+                const bool cutout = run.render_mode == rnd::text_render_mode::cutout;
+                const rnd::variant_id variant = cutout ? context.materials->get(material).opaque
+                    : context.materials->get(material).base;
+                const float view_depth = -(camera.view_matrix * run.world[3]).z;
+                for (const rnd::text_page_range& range : ranges) {
+                    rnd::per_draw_params own;
+                    own.texture = services.page_texture(range.page);
+                    if (!own.texture.is_valid()) {
+                        continue;
+                    }
+                    rnd::draw_call_t dc;
+                    dc.geometry = rnd::frame_stream_geometry;
+                    dc.ind_begin = range.range.ind_begin;
+                    dc.indices_count = range.range.indices_count;
+                    dc.transform = run.world;
+                    dc.material = material;
+                    dc.variant = variant;
+                    dc.sort_key = rnd::make_sort_key(cutout ? rnd::draw_pass::opaque : rnd::draw_pass::transparent,
+                        variant.value, material.index, view_depth);
+                    if (places) {
+                        dc.hierarchy_order = places->order(static_cast<entt::entity>(run.entity), rnd::hierarchy_place::text);
+                    }
+                    dc.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
+                    packet.per_draw.push_back(own);
+                    (cutout ? packet.opaque_draws : packet.transparent_draws).push_back(dc);
+                }
+            }
+        }
+
+    private:
+        struct built_run
+        {
+            bool built = false;
+            std::uint32_t first = 0;
+            std::uint32_t count = 0;
+        };
+
+        std::span<const rnd::text_page_range> ranges_of(rnd::frame_stream& stream, std::size_t index,
+            const std::optional<rnd::pixel_grid>& grid)
+        {
+            const rnd::text_run& run = m_runs[index];
+            const rnd::text_geometry_style style{ run.color, run.render_mode, run.clip_box };
+            if (grid) {
+                m_snapped.clear();
+                rnd::append_text_quads(stream, m_frame.glyphs_of(run), style, grid, m_snapped);
+                return m_snapped;
+            }
+            built_run& shared = m_shared[index];
+            if (!shared.built) {
+                shared.built = true;
+                shared.first = static_cast<std::uint32_t>(m_ranges.size());
+                rnd::append_text_quads(stream, m_frame.glyphs_of(run), style, std::nullopt, m_ranges);
+                shared.count = static_cast<std::uint32_t>(m_ranges.size()) - shared.first;
+            }
+            return std::span<const rnd::text_page_range>(m_ranges).subspan(shared.first, shared.count);
+        }
+
+        const rnd::text_frame& m_frame;
+        std::span<const rnd::text_run> m_runs;
+        std::pmr::vector<built_run> m_shared{ ds::frame_allocator() };
+        std::pmr::vector<rnd::text_page_range> m_ranges{ ds::frame_allocator() };
+        std::pmr::vector<rnd::text_page_range> m_snapped{ ds::frame_allocator() };
     };
 
     // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
@@ -196,6 +336,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             places.emplace(reg);
         }
 
+        std::optional<world_text_draws> texts;
+        if (text_frame && context.data.has_value<rnd::frame_stream>() && !text_frame->worlds.empty()
+            && text_frame->worlds.back().world == w.get_id()) {
+            texts.emplace(*text_frame, text_frame->worlds.back());
+        }
+
         for (auto [ent, cam] : reg.view<scn::camera_component>().each()) {
             const auto camera_viewport = rnd::effective_camera_viewport(
                 cam.m_viewport, rnd::targets_backbuffer(cam.color_targets), context.backbuffer_size);
@@ -232,8 +378,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();
-            packet.opaque_draws.reserve(mesh_count);
-            packet.transparent_draws.reserve(mesh_count);
+            const std::size_t text_runs = texts ? texts->runs() : 0;
+            packet.opaque_draws.reserve(mesh_count + text_runs);
+            packet.transparent_draws.reserve(mesh_count + text_runs);
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
             std::size_t skeleton_estimate = 0;
@@ -357,6 +504,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         packet.transparent_draws.push_back(std::move(dc));
                     }
                 }
+            }
+
+            if (texts) {
+                PROFILE_SCOPE("Extract.TextDraws");
+                packet.per_draw.reserve(packet.per_draw.size() + text_runs);
+                texts->add(packet, context, *m_text, places ? &*places : nullptr);
             }
 
             {

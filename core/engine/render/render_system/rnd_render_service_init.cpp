@@ -158,6 +158,8 @@ namespace {
 	CFG_VAR_DEF_INT(cfg_texture_evict_grace_frames, "render/texture_evict_grace_frames", 2);
 	// The video memory of the glyph atlas (#1653): as many whole pages as fit, at least one.
 	CFG_VAR_DEF_INT(cfg_fonts_atlas_max_bytes, "fonts/atlas_max_bytes", 16 * 1024 * 1024);
+	// A text whose em is below this many screen pixels in a view is not drawn there (EPIC-68 section 4.7).
+	CFG_VAR_DEF_INT(cfg_fonts_text_min_px, "fonts/text_min_px", static_cast<int>(rnd::k_default_text_min_px));
 
 	// Whether a task_system was there when text_services was made: its worker port may run on it until the services go.
 	struct text_services_pin
@@ -395,7 +397,8 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 		placeholder_color(*cfg_texture_placeholder_failed, "render/texture_placeholder_failed", { 255, 0, 255, 255 }));
 	auto& glyph_pages = data.construct<rnd::glyph_atlas_gpu_pages>(render_system.get_texture_manager());
 	data.construct<text_services_pin>().task_system_at_init = data.has_value<ds::task_system>();
-	data.construct<rnd::text_services>(res_sys, rnd::k_layout_cache_entries, glyph_atlas_options_from_cfg(), glyph_pages.ports());
+	auto& text = data.construct<rnd::text_services>(res_sys, rnd::k_layout_cache_entries, glyph_atlas_options_from_cfg(), glyph_pages.ports());
+	text.set_min_pixels(static_cast<float>(*cfg_fonts_text_min_px));
 	// Views are named by their owners (the editor registers "scene" and "game"); the command is there for the
 	// game without an editor too.
 	auto& capture = data.construct<rnd::capture_service>(*render_system.get_driver());
