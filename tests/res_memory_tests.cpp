@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // #1816: the rows of the resource cache in the memory report.
@@ -128,10 +129,59 @@ BOOST_AUTO_TEST_CASE(ThePicturesOfALayer_AreInTheRowsOfItsBase)
 	BOOST_TEST(picture_bytes() == 20u);
 }
 
+// As a font and its file, both in the cache.
+BOOST_AUTO_TEST_CASE(APartThatIsInTheCacheToo_IsCountedOnce)
+{
+	using block = res::resource_system::resource_handle;
+	const auto ready = [](std::shared_ptr<res::resource_entry> resource) {
+		auto made = std::make_shared<block>();
+		made->set_ready(std::move(resource));
+		return made;
+	};
+	const auto binary = std::make_shared<res::binary_resource>(tag_of("font.ttf"), std::vector<std::byte>(100));
+	const auto first = std::make_shared<holder_resource>();
+	const auto second = std::make_shared<holder_resource>();
+	first->file = binary;
+	second->file = binary;
+	const std::vector<std::shared_ptr<block>> alive{ ready(first), ready(binary), ready(second) };
+	res::resource_system::live_blocks blocks;
+	// The first one under two keys.
+	blocks.cached = { alive[0], alive[0], alive[1], alive[2] };
+	// Displaced here, but still in the cache of another layer.
+	blocks.displaced = { alive[1] };
+	sizes.add(&size_of_holder);
+
+	const auto rows_of = [&] {
+		ds::frame_metrics metrics;
+		const auto owner = metrics.memory().add("resource", [&](ds::memory_rows& rows) { res::report_memory(blocks, sizes, rows); });
+		metrics.watch();
+		metrics.begin_frame();
+		return metrics.memory().snapshot()->cpu;
+	};
+	const std::vector<ds::memory_row> rows = rows_of();
+	BOOST_REQUIRE_EQUAL(rows.size(), 2u);
+	BOOST_TEST(rows[0].what == "binary files");
+	BOOST_TEST(rows[0].count == 1u);
+	BOOST_TEST(rows[0].bytes.value() == 100u);
+	BOOST_TEST(rows[1].what == "holders");
+	BOOST_TEST(rows[1].count == 2u);
+
+	blocks.cached = { alive[0] };
+	blocks.displaced = { alive[2] };
+	const std::vector<ds::memory_row> replaced = rows_of();
+	BOOST_REQUIRE_EQUAL(replaced.size(), 3u);
+	BOOST_TEST(replaced[2].what == "replaced resources still held");
+	BOOST_TEST(replaced[2].count == 1u);
+	BOOST_TEST(replaced[2].bytes.value() == 1u);
+}
+
 // For the thread sanitizer: the cache changes on another thread while the list is copied and read.
 BOOST_AUTO_TEST_CASE(TheCacheMayChange_WhileItIsMeasured)
 {
-	ds::task_system threads{ ds::task_system_config{ .compute_threads = 2, .io_threads = 1 } };
+	ds::task_system_config config;
+	config.compute_threads = 2;
+	config.io_threads = 1;
+	ds::task_system threads{ config };
 	res::resource_system resources(threads);
 	resources.unregistrate_resolver(res::tag::memory);
 	auto& files = resources.registrate_resolver<test_util::ram_resolver>(res::tag::memory);

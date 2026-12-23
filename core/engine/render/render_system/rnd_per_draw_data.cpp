@@ -124,7 +124,7 @@ void rnd::per_draw_data::upload(std::span<const object_data> objects, std::span<
 void rnd::per_draw_data::report_memory(ds::memory_rows& rows) const
 {
 	rows.video("objects and bones of the frame", std::uint64_t{ driver::frames_in_flight }
-		* (m_object_capacity * m_stride + m_bone_capacity * sizeof(glm::mat4)), 2);
+		* (m_object_capacity * m_stride + m_bone_capacity * sizeof(glm::mat4)), std::uint64_t{ 2 } * driver::frames_in_flight);
 	std::uint64_t skins = 0;
 	std::uint64_t count = 0;
 	for (const auto& [tag, slot] : m_skins) {

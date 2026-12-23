@@ -100,9 +100,9 @@ namespace {
 		auto& own = data.construct<core_memory>();
 		own.common = report.add("common", [](ds::memory_rows& rows) {
 			const ds::frame_allocator_buffers frame = ds::frame_allocator_held();
-			rows.cpu("frame allocators", frame.bytes, frame.threads);
+			rows.cpu("frame allocators (without overflow blocks)", frame.bytes, frame.threads);
 			const engine::log_journal_size journal = engine::log_journal_held();
-			rows.cpu("log journal", journal.bytes, journal.entries);
+			rows.cpu("log journal (estimate)", journal.bytes, journal.entries);
 		});
 		auto& resources = data.require<::res::resource_system>();
 		const auto& sizes = data.construct<::res::resource_sizes>();

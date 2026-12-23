@@ -1010,15 +1010,21 @@ void res::resource_system::collect_cached_tags(std::string_view protocol, std::v
   }
 }
 
-std::vector<res::resource_system::cache_entry> res::resource_system::cached_blocks() {
-  std::vector<cache_entry> out;
+res::resource_system::live_blocks res::resource_system::blocks() {
+  live_blocks out;
   {
     std::shared_lock lock(m_cache_mutex);
-    m_cache.for_each([&out](const cache_entry &entry) { out.push_back(entry); });
+    out.cached.reserve(m_cache.size());
+    m_cache.for_each([&out](const cache_entry &entry) { out.cached.push_back(entry); });
+    for (const auto &[key, displaced] : m_displaced) {
+      out.displaced.insert(out.displaced.end(), displaced.begin(), displaced.end());
+    }
   }
   std::lock_guard layers_lock(m_layers_mutex);
   for (resource_system *layer : m_layers) {
-    std::ranges::copy(layer->cached_blocks(), std::back_inserter(out));
+    const live_blocks of_layer = layer->blocks();
+    out.cached.insert(out.cached.end(), of_layer.cached.begin(), of_layer.cached.end());
+    out.displaced.insert(out.displaced.end(), of_layer.displaced.begin(), of_layer.displaced.end());
   }
   return out;
 }
