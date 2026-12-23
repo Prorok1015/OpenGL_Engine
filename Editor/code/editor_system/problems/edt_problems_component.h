@@ -1,4 +1,5 @@
 #pragma once
+#include "../controller/edt_render_pipeline_problems.h"
 #include "edt_anim_problems.h"
 #include "edt_atlas_problems.h"
 #include "edt_desc_location.h"
@@ -79,6 +80,8 @@ namespace edt
 		// The shader programs that did not build are problems of the source "shader" (the frame hook; only when the renderer's
 		// problems changed).
 		void follow_shaders();
+		// What the renderer says of the pipelines the views draw with.
+		void follow_pipelines();
 		// The timeline players of every world that cannot play are problems of the source "anim" (the frame hook; only when
 		// the game layer's scene_layer::timeline_problems_generation moved).
 		void follow_timelines();
@@ -114,6 +117,7 @@ namespace edt
 		play_preflight_publisher m_play_preflight;
 		// The source "shader" (#1201).
 		shader_problem_publisher m_shader;
+		pipeline_problem_publisher m_pipelines;
 		// The source "anim" (#1472 PR 3a).
 		anim_problem_publisher m_anim;
 		// The source "fonts.files" (#1652).

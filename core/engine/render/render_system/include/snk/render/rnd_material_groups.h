@@ -16,13 +16,13 @@
 
 namespace rnd
 {
-	// What draws read from set 2 (material): the MaterialParams block and the maps, in one bind group per
-	// compiled material.
+	// What draws read from set 2 (material): the MaterialParams block, the maps and the part of each map to read (MaterialUv),
+	// in one bind group per compiled material.
 	//
 	// A group is built the first time a material with its contents is drawn: the params bytes go into a buffer
 	// once, the textures the material resolved (a placeholder for a map it does not have, or one that is still
-	// loading) into the group. Nothing is written after that. The cache key is the contents (the params bytes
-	// and the three texture slots, each as (texture_id, generation of the slot), placeholders included),
+	// loading) into the group. Nothing is written after that. The cache key is the contents (the params bytes,
+	// the uv rects and the three texture slots, each as (texture_id, generation of the slot), placeholders included),
 	// compared in full: materials that are equal share one buffer and group however many entities have them,
 	// and a compiled_material rebuilt with the same contents allocates nothing. A change of params, or a slot
 	// whose texture changed (it finished loading, was reloaded, a render target was resized: the generation of the
@@ -47,6 +47,9 @@ namespace rnd
 
 		// Binds set 2 for `material`, inside a render pass.
 		void bind(const compiled_material& material);
+		// The same with `sampler0` in place of the material's texture there (per_draw_params::texture). Draws that take the
+		// same one share a group.
+		void bind(const compiled_material& material, texture_id sampler0);
 
 		// Persistent groups made so far; grows only with contents that were not cached.
 		std::size_t groups_created() const { return m_groups_created; }
@@ -61,6 +64,7 @@ namespace rnd
 			std::vector<std::byte> block;
 			// (texture_id index << 32) | slot generation; 0 for the placeholder.
 			std::array<std::uint64_t, bindings::material_texture_count> textures{};
+			std::array<glm::vec4, bindings::material_texture_count> uv_rects{};
 
 			bool operator==(const content_key&) const = default;
 		};
@@ -73,20 +77,25 @@ namespace rnd
 		struct entry
 		{
 			driver::buffer_handle params;
+			// Null when the group has m_whole_uv.
+			driver::buffer_handle uv;
 			driver::bind_group_handle group;
 			std::uint64_t last_used = 0;
 		};
 
-		entry& acquire(const compiled_material& material);
+		entry& acquire(const compiled_material& material, texture_id sampler0);
+		driver::buffer_handle make_uv_buffer(const material_uv& uv);
 		using texture_set = std::array<driver::texture_handle, bindings::material_texture_count>;
 		// The textures the group binds (placeholders for the missing ones); the key they and the params make goes to m_key.
-		void make_key(const compiled_material& material, texture_set& textures);
+		void make_key(const compiled_material& material, texture_id sampler0, texture_set& textures);
 		void destroy(entry& e);
 
 		driver::driver_interface& m_drv;
 		const texture_resolver& m_textures;
 		driver::bind_group_layout_handle m_layout;
 		std::array<driver::texture_owner, bindings::material_texture_count> m_placeholders;
+		// The MaterialUv of every material that reads its maps whole.
+		driver::buffer_handle m_whole_uv;
 		std::unordered_map<content_key, entry, content_hash> m_entries;
 		// Reused by every bind: a key of its own would take the heap once per draw.
 		content_key m_key;

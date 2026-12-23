@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <limits>
 #include <memory_resource>
+#include <optional>
 #include <unordered_map>
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/render/rnd_gpu_blocks.h>
@@ -38,7 +39,7 @@ namespace {
     void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
-        const auto texts = reg.view<scn::text_component, scn::world_transform>();
+        const auto texts = reg.view<scn::text_component, scn::world_transform>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const int page_size = services.atlas().options().page_size;
         for (const entt::entity entity : texts) {
@@ -67,7 +68,7 @@ namespace {
                     continue;
                 }
                 frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
-                    cell->page, quad.line });
+                    cell->page, quad.line, quad.baseline });
             }
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);
@@ -77,6 +78,52 @@ namespace {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
         }
     }
+
+    // The place of each entity in a walk of its world's nodes, by entity index: depth first, a parent before its children,
+    // siblings in their order.
+    class hierarchy_places
+    {
+    public:
+        explicit hierarchy_places(entt::registry& reg)
+        {
+            m_places.assign(reg.storage<entt::entity>().size(), k_outside);
+            std::pmr::vector<entt::entity> stack(ds::frame_allocator());
+            stack.reserve(64);
+            for (const entt::entity root : reg.view<scn::world_root_component>()) stack.push_back(root);
+            std::reverse(stack.begin(), stack.end());
+            std::uint32_t next = 0;
+            while (!stack.empty()) {
+                const entt::entity e = stack.back();
+                stack.pop_back();
+                // Visited already: a children list that is no tree does not walk forever.
+                if (!reg.valid(e) || of(e) != k_outside) continue;
+                const std::size_t index = entt::to_entity(e);
+                // An entity made with an id of its own may have an index past the count.
+                if (index >= m_places.size()) m_places.resize(index + 1, k_outside);
+                m_places[index] = next++;
+                if (const auto* kids = reg.try_get<scn::children_component>(e)) {
+                    stack.insert(stack.end(), kids->children.rbegin(), kids->children.rend());
+                }
+            }
+        }
+
+        // The draw_call_t::hierarchy_order of what `e` draws at `in_node` (rnd::hierarchy_place).
+        std::uint32_t order(entt::entity e, std::uint32_t in_node) const
+        {
+            const std::uint32_t node = of(e);
+            return node == k_outside ? rnd::hierarchy_place::after_tree : node * rnd::hierarchy_place::per_node + in_node;
+        }
+
+    private:
+        std::uint32_t of(entt::entity e) const
+        {
+            const std::size_t index = entt::to_entity(e);
+            return index < m_places.size() ? m_places[index] : k_outside;
+        }
+
+        static constexpr std::uint32_t k_outside = std::numeric_limits<std::uint32_t>::max();
+        std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
+    };
 
     // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
     // block. A text has at most one glyph per byte, and an ellipsis adds three.
@@ -147,6 +194,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             dl.ambient   = light.ambient;
             dl.specular  = light.specular;
             world_lights.directional.push_back(dl);
+        }
+
+        std::optional<hierarchy_places> places;
+        if (context.hierarchy_order && !reg.view<scn::camera_component>().empty()) {
+            PROFILE_SCOPE("Extract.Hierarchy");
+            places.emplace(reg);
         }
 
         for (auto [ent, cam] : reg.view<scn::camera_component>().each()) {
@@ -243,6 +296,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     dc.vx_begin = static_cast<uint32_t>(mesh.mesh.vx_begin);
                     dc.ind_begin = static_cast<uint32_t>(mesh.mesh.ind_begin);
                     dc.transform = m_trans.world;
+                    if (places) dc.hierarchy_order = places->order(m_ent, rnd::hierarchy_place::mesh);
                 }
                 if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
                     rnd::object_params params;
