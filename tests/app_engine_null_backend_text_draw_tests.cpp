@@ -6,8 +6,11 @@
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_frame.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/render/shader/rnd_shader_config_cache.h>
 #include <snk/resource/res_system.h>
@@ -22,9 +25,6 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 
 #include <algorithm>
-#include <snk/render/text/rnd_text_frame.h>
-#include <snk/scene/ui/scn_ui_state.h>
-#include <snk/scene/ui/scn_ui_style.h>
 #include <memory>
 #include <optional>
 #include <stop_token>
