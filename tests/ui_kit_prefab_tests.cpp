@@ -82,7 +82,39 @@ BOOST_AUTO_TEST_CASE(EveryPrefabOfTheKit_IsBuiltThroughTheEngineProtocol_AndLaid
 		BOOST_TEST((scn::find_node(reg, dialog, part) != entt::entity{ entt::null }), part);
 	}
 	const entt::entity ok = scn::find_node(reg, dialog, "ok");
+	const auto text_on = [&](std::string_view button) {
+		return reg.get<scn::text_component>(scn::find_node(reg, scn::find_node(reg, dialog, button), "label")).text;
+	};
+	BOOST_TEST(text_on("ok") == "OK");
+	BOOST_TEST(text_on("cancel") == "Cancel");
 	BOOST_TEST((reg.get<scn::ui_rect>(ok).max - reg.get<scn::ui_rect>(ok).min == glm::vec2{ 200.f, 56.f }));
+}
+
+BOOST_AUTO_TEST_CASE(FindNode_WalksDepthFirstInChildOrder_AtAnyDepth)
+{
+	entt::registry reg;
+	const auto add = [&reg](entt::entity parent, std::string name) {
+		const entt::entity e = reg.create();
+		reg.emplace<scn::name_component>(e, scn::name_component{ std::move(name) });
+		if (parent != entt::entity{ entt::null }) {
+			reg.emplace<scn::parent_component>(e, scn::parent_component{ parent });
+			reg.get_or_emplace<scn::children_component>(parent).children.push_back(e);
+		}
+		return e;
+	};
+	const entt::entity root = add(entt::null, "root");
+	const entt::entity first = add(root, "branch");
+	const entt::entity second = add(root, "branch");
+	const entt::entity deep = add(add(first, "a"), "twice");
+	add(second, "twice");
+	entt::entity bottom = second;
+	for (int i = 0; i < 100; ++i) bottom = add(bottom, "step");
+	const entt::entity last = add(bottom, "bottom");
+
+	BOOST_CHECK(scn::find_node(reg, root, "branch") == first);
+	BOOST_CHECK(scn::find_node(reg, root, "twice") == deep);
+	BOOST_CHECK(scn::find_node(reg, root, "bottom") == last);
+	BOOST_CHECK(scn::find_node(reg, first, "bottom") == entt::entity{ entt::null });
 }
 
 BOOST_AUTO_TEST_CASE(FindNode_LooksUnderTheGivenNodeOnly)

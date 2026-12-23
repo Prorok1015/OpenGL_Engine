@@ -95,7 +95,16 @@
                             "offset_min" : [-224.0, -80.0],
                             "offset_max" : [-24.0, -24.0]
                         }
-                    }
+                    },
+                    "overrides" : [
+                        {
+                            "target" : ["00000000000000b1"],
+                            "component" : "text",
+                            "path" : "/text",
+                            "value" : "OK",
+                            "op" : "set"
+                        }
+                    ]
                 },
                 {
                     "__id" : "00000000000000d5",
@@ -110,7 +119,16 @@
                             "offset_min" : [24.0, -80.0],
                             "offset_max" : [224.0, -24.0]
                         }
-                    }
+                    },
+                    "overrides" : [
+                        {
+                            "target" : ["00000000000000b1"],
+                            "component" : "text",
+                            "path" : "/text",
+                            "value" : "Cancel",
+                            "op" : "set"
+                        }
+                    ]
                 }
             ]
         }

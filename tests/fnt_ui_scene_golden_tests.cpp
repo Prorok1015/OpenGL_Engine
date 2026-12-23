@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -26,13 +27,14 @@ namespace
 {
 	namespace tt = boost::unit_test;
 	namespace golden = test_util::text_golden;
+	using test_util::k_settle_frames;
 
 	// The textures, the fonts and the glyphs of the first screen are all in after these.
 	constexpr int k_frames = 60;
 
-	struct ui_scene_picture_fixture : test_util::ui_scene_fixture
+	struct ui_scene_picture_fixture : test_util::ui_scene_input_fixture
 	{
-		ui_scene_picture_fixture() : ui_scene_fixture(test_util::fixture_window::real)
+		ui_scene_picture_fixture() : ui_scene_input_fixture(test_util::fixture_window::real)
 		{
 			const auto window = storage.require<wnd::window_system>().get_active_window();
 			BOOST_REQUIRE_MESSAGE(window && window->gl_surface_ptr(), "no window with a GL surface: run under a display");
@@ -49,28 +51,43 @@ namespace
 			fnt::unregister_font_support(storage.require<res::resource_system>());
 		}
 
-		void check(glm::ivec2 size, float player_scale, const std::string& name)
+		const res::tag target{ res::tag::memory, "ui_scene_picture" };
+
+		void show(glm::ivec2 size, float player_scale)
 		{
-			const res::tag target{ res::tag::memory, "ui_scene_picture" };
-			load_scene(size, player_scale, target);
-			for (int i = 0; i < k_frames; ++i) {
-				test_util::pump(tasks);
-				BOOST_REQUIRE_EQUAL(run_frames(1), 1);
-			}
+			open(size, player_scale, target);
+			frames(k_frames);
+		}
+
+		golden::picture picture()
+		{
 			BOOST_TEST(validating_driver()->state().total() == 0u);
 			auto& textures = storage.require<rnd::render_system>().get_texture_manager();
 			const rnd::driver::texture_handle handle = textures.binding(textures.id_of(target)).handle;
 			BOOST_REQUIRE(static_cast<bool>(handle));
-			const std::vector<std::byte> rows = storage.require<rnd::render_system>().get_driver()->read_texture(handle, { 0, 0, size });
-			const std::size_t row = static_cast<std::size_t>(size.x) * 4;
-			BOOST_REQUIRE_EQUAL(rows.size(), row * size.y);
-			golden::picture picture;
-			picture.size = size;
-			picture.rgba.resize(rows.size());
-			for (int y = 0; y < size.y; ++y) {
-				std::memcpy(picture.rgba.data() + row * y, rows.data() + row * (size.y - 1 - y), row);
+			const std::vector<std::byte> rows = storage.require<rnd::render_system>().get_driver()->read_texture(handle, { 0, 0, window });
+			const std::size_t row = static_cast<std::size_t>(window.x) * 4;
+			BOOST_REQUIRE_EQUAL(rows.size(), row * window.y);
+			golden::picture out;
+			out.size = window;
+			out.rgba.resize(rows.size());
+			for (int y = 0; y < window.y; ++y) {
+				std::memcpy(out.rgba.data() + row * y, rows.data() + row * (window.y - 1 - y), row);
 			}
-			golden::check(name, picture);
+			return out;
+		}
+
+		void check(glm::ivec2 size, float player_scale, const std::string& name)
+		{
+			show(size, player_scale);
+			golden::check(name, picture());
+		}
+
+		// A picture for a person to look at, compared with nothing: CI uploads ui_scene_review/.
+		void keep_for_review(const std::string& name)
+		{
+			frames(k_settle_frames);
+			golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), picture());
 		}
 	};
 }
@@ -95,6 +112,27 @@ BOOST_AUTO_TEST_CASE(UiScene_1280x800_100, * tt::disabled())
 BOOST_AUTO_TEST_CASE(UiScene_1280x800_150, * tt::disabled())
 {
 	check({ 1280, 800 }, 1.5f, "ui_scene_1280x800_150");
+}
+
+BOOST_AUTO_TEST_CASE(UiScene_ReviewFrames, * tt::disabled())
+{
+	show({ 1920, 1080 }, 1.f);
+	keep_for_review("01_grid");
+
+	move_to(middle(hud_node("cards")));
+	frames(2);
+	for (int i = 0; i < 12; ++i) {
+		send(core::inp::scroll_move_event{ glm::vec2{ 0.f, -1.f } });
+		frames(1);
+	}
+	// A card that is whole under the cursor after the scroll.
+	left(core::inp::KEY_ACTION::DOWN);
+	frames(1);
+	left(core::inp::KEY_ACTION::UP);
+	keep_for_review("02_scrolled_with_a_chosen_card");
+
+	click(hud_node("open_dialog"));
+	keep_for_review("03_dialog");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

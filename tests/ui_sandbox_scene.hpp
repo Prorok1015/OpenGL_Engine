@@ -6,13 +6,22 @@
 #include "null_engine_fixture.hpp"
 #include "ui_scene.h"
 #include <snk/ecs/ecs_system.h>
+#include <snk/input/inp_ecs_input_manager.h>
+#include <snk/input/inp_events.hpp>
+#include <snk/input/inp_input_router.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_fit.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_grid.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
 
+#include <memory>
+#include <string>
 #include <string_view>
 
 namespace test_util
@@ -61,5 +70,89 @@ namespace test_util
 			BOOST_REQUIRE_MESSAGE(found != entt::entity{ entt::null }, "no node " << name);
 			return found;
 		}
+	};
+
+	inline constexpr int k_settle_frames = 8;
+
+	// The scene with input through its screen display, as a player gives it.
+	struct ui_scene_input_fixture : ui_scene_fixture
+	{
+		explicit ui_scene_input_fixture(fixture_window shown = fixture_window::null)
+			: ui_scene_fixture(shown)
+			, source(std::make_shared<inp::ecs_input_manager>())
+			, router(storage.construct<inp::input_router>(source))
+		{}
+
+		void open(glm::ivec2 window_size, float player_scale, const res::tag& target = {})
+		{
+			window = window_size;
+			scale = window_size.y / 1080.f * player_scale;
+			load_scene(window_size, player_scale, target);
+			frames(k_settle_frames);
+		}
+
+		void frames(int count)
+		{
+			for (int i = 0; i < count; ++i) {
+				router.bind_game_view({ "level", "room" }, { 0, 0, window.x, window.y });
+				pump(tasks);
+				BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+				source->reset_frame_deltas();
+			}
+		}
+
+		const scn::ui_rect& rect_of(entt::entity e) { return state_of("hud").get<scn::ui_rect>(e); }
+
+		// The middle of a HUD element, in window pixels.
+		glm::vec2 middle(entt::entity e) { return (rect_of(e).min + rect_of(e).max) * 0.5f * scale; }
+
+		template<class Event>
+		void send(Event event)
+		{
+			inp::input_event out;
+			out.construct_payload<Event>(event);
+			source->on_handle_event(nullptr, out);
+		}
+
+		void move_to(glm::vec2 at) { send(core::inp::cursor_move_event{ at }); }
+		void left(core::inp::KEY_ACTION action) { send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, action }); }
+
+		void click(entt::entity e)
+		{
+			move_to(middle(e));
+			frames(2);
+			left(core::inp::KEY_ACTION::DOWN);
+			frames(1);
+			left(core::inp::KEY_ACTION::UP);
+			frames(k_settle_frames);
+		}
+
+		std::string text_of(entt::entity e) { return state_of("hud").get<scn::text_component>(e).text; }
+		entt::entity focused()
+		{
+			const auto* focus = state_of("hud").ctx().find<scn::ui_focus>();
+			return focus ? focus->element : entt::entity{ entt::null };
+		}
+
+		// The live card that shows item `index`.
+		entt::entity card(int index)
+		{
+			for (const auto [e, item] : state_of("hud").view<const scn::ui_item>().each()) {
+				if (item.index == index) return e;
+			}
+			BOOST_REQUIRE_MESSAGE(false, "no card for item " << index);
+			return entt::null;
+		}
+
+		bool dialog_open()
+		{
+			const auto* state = state_of("hud").ctx().find<sandbox::ui_scene_state>();
+			return state && state_of("hud").valid(state->dialog);
+		}
+
+		std::shared_ptr<inp::ecs_input_manager> source;
+		inp::input_router& router;
+		glm::ivec2 window{ 0 };
+		float scale = 1.f;
 	};
 }
