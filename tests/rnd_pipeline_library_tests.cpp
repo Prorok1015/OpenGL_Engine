@@ -607,6 +607,10 @@ BOOST_AUTO_TEST_CASE(ACameraDrawsWithItsPipeline_AndFallsBackToTheProjectsAndThe
 	name_pipeline(res::tag{ res::tag::memory, "missing.pipeline.desc" });
 	BOOST_TEST(passes_of_a_frame() == engine);
 
+	// A level file may say any path: one above the root fails to load like a missing file.
+	name_pipeline(res::tag{ "engine://../x.pipeline.desc" });
+	BOOST_TEST(passes_of_a_frame() == engine);
+
 	storage.require<rnd::render_system>().set_default_pipeline(empty);
 	BOOST_TEST(passes_of_a_frame() == 0u);
 }

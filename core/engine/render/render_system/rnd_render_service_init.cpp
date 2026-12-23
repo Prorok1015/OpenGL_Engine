@@ -399,7 +399,7 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	{
 		// Loaded now and built by set_default_pipeline, so that the first frame draws with it.
 		const res::tag project = project_pipeline_of(data);
-		const res::tag file = project.protocol() == res::tag::engine ? res_sys.engine_file(project.relative()) : project;
+		const res::tag file = rnd::resolve_pass_tag(res_sys, project);
 		const auto held = project.is_valid() ? res_sys.require_sync<rnd::pipeline_desc>(file) : res::res_handle<rnd::pipeline_desc>{};
 		render_system.set_default_pipeline(project);
 	}

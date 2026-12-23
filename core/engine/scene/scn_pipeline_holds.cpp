@@ -41,7 +41,7 @@ void scn::pipeline_holds::hold(entt::entity entity, const res::tag& pipeline)
 		release(entity);
 		return;
 	}
-	const res::tag file = pipeline.protocol() == res::tag::engine ? m_resources->engine_file(pipeline.relative()) : pipeline;
+	const res::tag file = rnd::resolve_pass_tag(*m_resources, pipeline);
 	if (const auto* held = find(entity); held && held->get_tag() == file) {
 		return;
 	}
