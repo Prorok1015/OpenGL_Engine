@@ -1318,6 +1318,25 @@ BOOST_AUTO_TEST_CASE(AClickOnAMonitor_GoesToItsWorldWhereTheRayMeetsIt)
 	BOOST_TEST(input("hud").mouse_pos.y == 22.5f, boost::test_tools::tolerance(0.01f));
 }
 
+BOOST_AUTO_TEST_CASE(AButtonOnAMonitor_HearsThePressTheReleaseAndTheClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	monitor("hud");
+	move_to(on_button());
+	frame();
+	frame();
+	heard_in("hud");
+
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::press) }));
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
+}
+
 BOOST_AUTO_TEST_CASE(AMeshInFront_AndTheBackOfAMonitor_TakeNoInputForIt)
 {
 	hud("hud");

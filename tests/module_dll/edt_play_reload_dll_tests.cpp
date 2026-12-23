@@ -504,10 +504,22 @@ BOOST_AUTO_TEST_CASE(a_click_on_a_monitor_reaches_the_module)
 	}
 	const int before = heard();
 	BOOST_REQUIRE(before >= 0);
+	const auto check_cursor = [this](const char* when) {
+		scn::world_context* menu = contexts().find_set(edt::k_play_set)->find("menu");
+		const auto* cursor = menu->state().ctx().find<scn::display_cursor>();
+		BOOST_REQUIRE_MESSAGE(cursor && cursor->inside, std::format("the menu has no cursor after the {}", when));
+		const glm::vec2 at = menu->state().ctx().get<inp::input_state>().mouse_pos;
+		BOOST_REQUIRE_MESSAGE(glm::distance(at, glm::vec2{ 50.f, 25.f }) < 0.1f,
+			std::format("after the {} the menu's cursor is at {}, {}", when, at.x, at.y));
+	};
 	send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::DOWN });
 	frame();
+	check_cursor("press");
+	BOOST_REQUIRE_MESSAGE(contexts().find_set(edt::k_play_set)->find("menu")->state().ctx()
+		.get<inp::input_state>().mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)], "the menu did not get the button");
 	send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::UP });
 	frame();
+	check_cursor("release");
 	frame();
 	BOOST_TEST(heard() == before + 1);
 
