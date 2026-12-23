@@ -3,6 +3,7 @@
 #include "edt_toolchain.h"
 #include <snk/project/prj_project.h>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -20,6 +21,22 @@ namespace edt
 
 	// cfg build/sdk_dir, build/cmake, build/vs_path, build/vs_min_version, as Build Game reads them.
 	package_tools configured_package_tools();
+
+	// While it lives, Ctrl+C and SIGTERM ask token() to stop instead of ending this process alone: what it started (CMake,
+	// the trial run) is stopped with the run, not left running. A kill that cannot be caught still leaves them.
+	class interrupt_stop
+	{
+	public:
+		interrupt_stop();
+		~interrupt_stop();
+		interrupt_stop(const interrupt_stop&) = delete;
+		interrupt_stop& operator=(const interrupt_stop&) = delete;
+		std::stop_token token() const;
+
+	private:
+		struct state;
+		std::unique_ptr<state> m_state;
+	};
 
 	// `cmake --preset` and `cmake --build --preset` in <root>/code against `tools.sdk_dir`; why it failed, or empty.
 	std::string build_preset(const std::filesystem::path& root, const std::string& preset, const package_tools& tools,

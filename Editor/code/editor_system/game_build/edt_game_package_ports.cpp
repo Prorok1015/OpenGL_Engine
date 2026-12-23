@@ -12,6 +12,8 @@
 #include <boost/json.hpp>
 #include <atomic>
 #include <condition_variable>
+#include <csignal>
+#include <random>
 #include <deque>
 #include <format>
 #include <fstream>
@@ -38,6 +40,13 @@ namespace
 {
 	constexpr std::size_t k_tail_lines = 40;
 
+	volatile std::sig_atomic_t g_interrupted = 0;
+
+	extern "C" void on_interrupt(int)
+	{
+		g_interrupted = 1;
+	}
+
 	std::string joined(const std::deque<std::string>& lines)
 	{
 		std::string out;
@@ -61,7 +70,12 @@ namespace
 	{
 		std::vector<std::string> out;
 		const auto keep = [&out](std::string entry) {
-			if (!entry.starts_with("SNAKE_SDK_DIR=")) out.push_back(std::move(entry));
+			std::string name = entry.substr(0, entry.find('='));
+#ifdef _WIN32
+			// Windows ignores the case of a variable's name.
+			for (char& c : name) c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+#endif
+			if (name != "SNAKE_SDK_DIR") out.push_back(std::move(entry));
 		};
 #ifdef _WIN32
 		if (wchar_t* block = GetEnvironmentStringsW()) {
@@ -91,6 +105,44 @@ namespace
 #endif
 		return false;
 	}
+}
+
+struct edt::interrupt_stop::state
+{
+	std::stop_source stop;
+	void (*on_int)(int) = SIG_DFL;
+	void (*on_term)(int) = SIG_DFL;
+	std::jthread watch;
+};
+
+edt::interrupt_stop::interrupt_stop()
+	: m_state(std::make_unique<state>())
+{
+	g_interrupted = 0;
+	m_state->on_int = std::signal(SIGINT, on_interrupt);
+	m_state->on_term = std::signal(SIGTERM, on_interrupt);
+	m_state->watch = std::jthread([stop = m_state->stop](std::stop_token done) mutable {
+		while (!done.stop_requested()) {
+			if (g_interrupted != 0) {
+				stop.request_stop();
+				return;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
+	});
+}
+
+edt::interrupt_stop::~interrupt_stop()
+{
+	m_state->watch.request_stop();
+	m_state->watch.join();
+	std::signal(SIGINT, m_state->on_int);
+	std::signal(SIGTERM, m_state->on_term);
+}
+
+std::stop_token edt::interrupt_stop::token() const
+{
+	return m_state->stop.get_token();
 }
 
 std::string edt::build_preset(const fs::path& root, const std::string& preset, const package_tools& tools, std::stop_token stop)
@@ -192,9 +244,8 @@ std::variant<edt::package_request, std::string> edt::make_package_request(const 
 
 std::string edt::trial_run_game(const fs::path& exe, std::stop_token stop, std::chrono::seconds limit)
 {
-	const fs::path user = exe.parent_path().parent_path() / "trial_user";
 	std::error_code ec;
-	fs::remove_all(user, ec);
+	const fs::path user = fs::temp_directory_path(ec) / std::format("snk_trial_user_{:08x}", std::random_device{}());
 	fs::create_directories(user, ec);
 
 	// Stops the run for the caller's cancel and for the limit; run_process ends the whole process tree.

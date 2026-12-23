@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_game_package.h"
+#include "edt_game_package_ports.h"
 #include <snk/resource/res_pack_writer.h>
 #include <filesystem>
 #include <format>
@@ -11,6 +12,10 @@
 #include <string>
 #include <system_error>
 #include <vector>
+#ifndef _WIN32
+#include <stdlib.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -126,7 +131,7 @@ BOOST_AUTO_TEST_CASE(APackageIsTheGameItsPackAndWhatGoesBesideIt)
 	BOOST_TEST(fs::is_regular_file(folder() / "My Game.pak"));
 	BOOST_TEST(read(folder() / "THIRD_PARTY_NOTICES.md") == "notices");
 	BOOST_TEST(fs::is_regular_file(request.output / "report.json"));
-	BOOST_TEST(!fs::exists(request.output / ".staging"));
+	BOOST_TEST(!fs::exists(request.output / ".snk-package-staging"));
 
 	// Again: the earlier package is replaced.
 	write(root / "built" / "game", "executable 2");
@@ -147,7 +152,7 @@ BOOST_AUTO_TEST_CASE(AFailureOrACancelAtAnyStepKeepsThePreviousPackage)
 		const edt::package_result result = package();
 		BOOST_TEST(result.code == code, step << ": " << result.message);
 		BOOST_TEST((contents(folder()) == before), step);
-		BOOST_TEST(!fs::exists(request.output / ".staging"));
+		BOOST_TEST(!fs::exists(request.output / ".snk-package-staging"));
 	}
 	fail_at.clear();
 	for (const auto stage : { edt::package_stage::module_build, edt::package_stage::host_build, edt::package_stage::cook,
@@ -228,6 +233,120 @@ BOOST_AUTO_TEST_CASE(RefusalsBeforeAnythingIsBuilt)
 	fs::create_directories(folder());
 	refused("running");
 }
+
+BOOST_AUTO_TEST_CASE(WhatIsNotThisCommandsOwnInTheOutputIsNeverTouched)
+{
+	const auto refused_keeping = [this](const fs::path& file) {
+		write(file, "mine");
+		const edt::package_result result = package();
+		BOOST_TEST(result.code == edt::k_package_refused, result.message);
+		BOOST_TEST(steps.empty());
+		BOOST_TEST(read(file) == "mine");
+		fs::remove_all(file);
+	};
+	refused_keeping(request.output / ".snk-package-staging" / "notes.txt");
+	refused_keeping(request.output / "report.md");
+	refused_keeping(request.output / "report.json");
+	// Its own reports of an earlier run are replaced.
+	BOOST_TEST(package().code == edt::k_package_done);
+	BOOST_TEST(package().code == edt::k_package_done);
+
+	for (const char* name : { "report.json", "Report.MD", ".previous" }) {
+		request.project_name = name;
+		BOOST_TEST(package().code == edt::k_package_refused, name);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(WhatAnInterruptedRemovalLeftDoesNotBlockTheNextRun)
+{
+	BOOST_REQUIRE_EQUAL(package().code, edt::k_package_done);
+	// Some files of the earlier package, without its executable or pack.
+	write(request.output / ".previous-My Game" / "THIRD_PARTY_NOTICES.md", "old");
+	const edt::package_result result = package();
+	BOOST_TEST(result.code == edt::k_package_done, result.message);
+	BOOST_TEST(!fs::exists(request.output / ".previous-My Game"));
+
+	// An empty folder beside the package that was set aside: the package comes back.
+	const auto before = contents(folder());
+	fs::rename(folder(), request.output / ".previous-My Game");
+	fs::create_directories(folder());
+	fail_at = "module";
+	BOOST_TEST(package().code == edt::k_package_build);
+	BOOST_TEST((contents(folder()) == before));
+
+	// A file of the person's in what was set aside stays.
+	fail_at.clear();
+	write(request.output / ".previous-My Game" / "mine.txt", "mine");
+	BOOST_TEST(package().code == edt::k_package_refused);
+	BOOST_TEST(read(request.output / ".previous-My Game" / "mine.txt") == "mine");
+}
+
+BOOST_AUTO_TEST_CASE(AStagingFolderLeftByAKilledRunIsFinishedOff)
+{
+	const fs::path staging = request.output / ".snk-package-staging";
+	write(staging / "made-by-package-game", "");
+	write(staging / "My Game" / "half.pak", "half");
+	const edt::package_result result = package();
+	BOOST_TEST(result.code == edt::k_package_done, result.message);
+	BOOST_TEST(!fs::exists(staging));
+
+#ifndef _WIN32
+	// A removal that stops half way: the folder stays known as ours, and the run after it goes through.
+	if (::getuid() == 0) return;
+	write(staging / "made-by-package-game", "");
+	write(staging / "held" / "file", "x");
+	fs::permissions(staging / "held", fs::perms::owner_read | fs::perms::owner_exec);
+	BOOST_TEST(package().code == edt::k_package_refused);
+	BOOST_TEST(fs::is_regular_file(staging / "made-by-package-game"));
+	fs::permissions(staging / "held", fs::perms::owner_all);
+	BOOST_TEST(package().code == edt::k_package_done);
+#endif
+}
+
+BOOST_AUTO_TEST_CASE(ARefusedCookKeepsItsOwnExitCode)
+{
+	ports.cook = [](const fs::path&, std::stop_token) {
+		gck::cook_report report;
+		report.problems.push_back({ gck::severity::error, gck::problem_kind::project, "", "", "no project", {} });
+		return report;
+	};
+	BOOST_TEST(package().code == edt::k_package_refused);
+}
+
+BOOST_AUTO_TEST_CASE(OnePackagingOfAProjectAtATime)
+{
+	fs::create_directories(request.root);
+	std::string why;
+	{
+		const auto first = edt::lock_packaging(request.root, why);
+		BOOST_REQUIRE_MESSAGE(first.has_value(), why);
+		BOOST_TEST(!edt::lock_packaging(request.root, why).has_value());
+		BOOST_TEST(!why.empty());
+	}
+	BOOST_TEST(edt::lock_packaging(request.root, why).has_value());
+}
+
+#ifndef _WIN32
+// A shell script stands for the packaged game: a real process with its real limit and environment.
+BOOST_AUTO_TEST_CASE(TheTrialRunHasALimitAndNoSdkVariable)
+{
+	const auto game = [this](const std::string& body) {
+		const fs::path script = root / "staged" / "game" / "game.sh";
+		write(script, "#!/bin/sh\n" + body + "\n");
+		fs::permissions(script, fs::perms::owner_all);
+		return script;
+	};
+	BOOST_TEST(edt::trial_run_game(game("test \"$1\" = --headless"), {}) == "");
+	::setenv("SNAKE_SDK_DIR", "/somewhere", 1);
+	BOOST_TEST(edt::trial_run_game(game("test -z \"$SNAKE_SDK_DIR\""), {}) == "");
+	::unsetenv("SNAKE_SDK_DIR");
+	const std::string slow = edt::trial_run_game(game("sleep 30"), {}, std::chrono::seconds(1));
+	BOOST_TEST(slow.find("within 1 s") != std::string::npos, slow);
+	const std::string failed = edt::trial_run_game(game("echo broken; exit 3"), {});
+	BOOST_TEST(failed.find("exited with 3") != std::string::npos, failed);
+	BOOST_TEST(failed.find("broken") != std::string::npos, failed);
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(SourcesThatMovedWhileTheGameWasBuiltAreRefused)
 {

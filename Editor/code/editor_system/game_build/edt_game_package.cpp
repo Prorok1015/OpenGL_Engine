@@ -5,10 +5,12 @@
 #include <snk/game_cook/gck_command.h>
 #include <snk/platform/plt_file_lock.h>
 #include <snk/resource/res_pack.h>
+#include <boost/json.hpp>
 #include <algorithm>
 #include <array>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <string_view>
 #include <system_error>
 
@@ -24,22 +26,22 @@ namespace
 	// What a package of any run may hold beside its executable and pack.
 	constexpr std::array<std::string_view, 4> k_shipped_beside{ "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
 		"THIRD_PARTY_NOTICES.md" };
+	// Inside the output, so the renames stay on one volume; the file in it says the folder is this command's to empty.
+	constexpr std::string_view k_staging_name = ".snk-package-staging";
+	constexpr std::string_view k_staging_mark = "made-by-package-game";
 
 	fs::path named(const std::string& name)
 	{
 		return fs_paths::path_from_utf8(name);
 	}
 
-	// Only an earlier package of this project, or an empty folder, is ever replaced: the output may be a folder the person
-	// chose, with files of their own.
-	bool replaceable(const fs::path& folder, const std::string& name)
+	// Nothing but files a package of this game holds.
+	bool only_package_files(const fs::path& folder, const std::string& name)
 	{
 		std::error_code ec;
 		if (!fs::is_directory(fs::symlink_status(folder, ec))) return false;
-		if (fs::is_empty(folder, ec)) return !ec;
 		const fs::path exe = named(name + std::string(k_exe_suffix));
 		const fs::path pack = named(name + ".pak");
-		if (!fs::is_regular_file(folder / exe, ec) || !res::pack_file::open(folder / pack).file) return false;
 		for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
 			const fs::path file = it->path().filename();
 			const bool shipped = file == exe || file == pack
@@ -49,9 +51,78 @@ namespace
 		return !ec;
 	}
 
+	// Only an earlier package of this project, or an empty folder, is ever replaced: the output may be a folder the person
+	// chose, with files of their own.
+	bool replaceable(const fs::path& folder, const std::string& name)
+	{
+		std::error_code ec;
+		if (!fs::is_directory(fs::symlink_status(folder, ec))) return false;
+		if (fs::is_empty(folder, ec)) return !ec;
+		return only_package_files(folder, name) && fs::is_regular_file(folder / named(name + std::string(k_exe_suffix)), ec)
+			&& res::pack_file::open(folder / named(name + ".pak")).file != nullptr;
+	}
+
+	std::string read_start(const fs::path& file, std::size_t limit)
+	{
+		std::ifstream in(file, std::ios::binary);
+		std::string text(limit, '\0');
+		in.read(text.data(), static_cast<std::streamsize>(limit));
+		text.resize(static_cast<std::size_t>(in.gcount()));
+		return text;
+	}
+
+	// report.json and report.md are replaced only when a cook wrote them.
+	std::string foreign_report(const fs::path& output)
+	{
+		std::error_code ec;
+		const fs::path json_file = output / "report.json";
+		if (fs::exists(json_file, ec)) {
+			std::ifstream in(json_file, std::ios::binary);
+			const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			boost::system::error_code parse_ec;
+			const boost::json::value document = boost::json::parse(text, parse_ec);
+			if (parse_ec || !document.is_object() || !document.as_object().contains("report_format")) {
+				return std::format("'{}' is not a report of a cook: it is left as it is", edt::utf8_of(json_file));
+			}
+		}
+		const fs::path text_file = output / "report.md";
+		if (fs::exists(text_file, ec) && !read_start(text_file, 10).starts_with("# Cook of ")) {
+			return std::format("'{}' is not a report of a cook: it is left as it is", edt::utf8_of(text_file));
+		}
+		return {};
+	}
+
+	// A name whose folder would be one of this command's own in the output.
+	bool reserved_name(std::string name)
+	{
+		std::ranges::transform(name, name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		return name.empty() || name.starts_with('.') || name == "report.json" || name == "report.md";
+	}
+
 	void write_text(const fs::path& file, std::string_view text)
 	{
 		std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+	}
+
+	// The mark goes last: what an interrupted removal leaves (a kill, a file another program holds) is still known as ours,
+	// and the next run finishes it.
+	std::error_code remove_staging(const fs::path& staging)
+	{
+		std::error_code ec;
+		if (!fs::exists(staging, ec)) return {};
+		std::vector<fs::path> entries;
+		for (fs::directory_iterator it(staging, ec), end; !ec && it != end; it.increment(ec)) {
+			if (it->path().filename() != fs::path(k_staging_mark)) entries.push_back(it->path());
+		}
+		if (ec) return ec;
+		for (const fs::path& entry : entries) {
+			fs::remove_all(entry, ec);
+			if (ec) return ec;
+		}
+		fs::remove(staging / k_staging_mark, ec);
+		if (ec) return ec;
+		fs::remove(staging, ec);
+		return ec;
 	}
 
 	// Removes the staging folder however the pass ends.
@@ -60,8 +131,7 @@ namespace
 		fs::path path;
 		~staging_folder()
 		{
-			std::error_code ec;
-			fs::remove_all(path, ec);
+			static_cast<void>(remove_staging(path));
 		}
 	};
 }
@@ -93,6 +163,63 @@ std::string edt::source_stamp(const fs::path& code_dir)
 	return out;
 }
 
+std::optional<platform::file_lock> edt::lock_packaging(const fs::path& root, std::string& why)
+{
+	std::string error;
+	auto lock = platform::file_lock::try_acquire(root, fs::path(".snk") / "package.lock", &error);
+	if (!lock) why = error.empty() ? "this project is being packaged already" : error;
+	return lock;
+}
+
+std::string edt::package_refusal(const package_request& request, const std::function<bool(const fs::path& exe)>& is_running)
+{
+	std::error_code ec;
+	const std::string platform = package_platform();
+	if (!request.platforms.empty() && std::ranges::find(request.platforms, platform) == request.platforms.end()) {
+		return std::format("\"platforms\" of project.snkproj does not name '{}'", platform);
+	}
+	if (request.runtime_modules.size() != 1) {
+		return std::format("a packaged game has one runtime module compiled in; the project has {}", request.runtime_modules.size());
+	}
+	const std::string name = gck::package_file_name(request.project_name);
+	if (reserved_name(name)) return std::format("the project's name '{}' cannot name a package", name);
+	if (!fs::is_regular_file(request.sdk_dir / "snake_sdk_staticTargets.cmake", ec)) {
+		return std::format("the SDK in '{}' has no static engine (snake_sdk_staticTargets.cmake)", utf8_of(request.sdk_dir));
+	}
+	for (const fs::path& file : request.beside_exe) {
+		if (!fs::is_regular_file(file, ec)) return std::format("'{}', which a package carries, is not there", utf8_of(file));
+	}
+	if (request.icon) {
+		if (!fs::is_regular_file(*request.icon, ec)) return std::format("\"package.icon\": no file '{}'", utf8_of(*request.icon));
+		const std::string bytes = read_start(*request.icon, k_max_icon_file + 1);
+		if (!parse_icon(std::as_bytes(std::span(bytes)))) {
+			return std::format("\"package.icon\": '{}' is not an .ico file this takes", utf8_of(*request.icon));
+		}
+	}
+	if (!request.version.empty() && !parse_exe_version(request.version)) {
+		return std::format("\"package.version\" is '{}', not a.b.c or a.b.c.d", request.version);
+	}
+	if (std::string why = gck::place_problem(request.output, request.content_roots, request.engine_resources); !why.empty()) {
+		return why;
+	}
+	const fs::path staging = request.output / k_staging_name;
+	if (fs::exists(staging, ec) && !fs::is_regular_file(staging / k_staging_mark, ec)
+		&& !(fs::is_directory(staging, ec) && fs::is_empty(staging, ec))) {
+		return std::format("'{}' is not a folder this made: it is left as it is", utf8_of(staging));
+	}
+	if (std::string why = foreign_report(request.output); !why.empty()) return why;
+	const fs::path folder = request.output / named(name);
+	if (fs::exists(folder, ec)) {
+		if (is_running && is_running(folder / named(name + std::string(k_exe_suffix)))) {
+			return "the packaged game is running: close it and package again";
+		}
+		if (!replaceable(folder, name)) {
+			return std::format("'{}' holds something that is not an earlier package of this game: it is left as it is", utf8_of(folder));
+		}
+	}
+	return {};
+}
+
 edt::package_result edt::package_game(const package_request& request, const package_ports& ports, std::stop_token stop)
 {
 	package_result result;
@@ -110,32 +237,7 @@ edt::package_result edt::package_game(const package_request& request, const pack
 	};
 
 	std::error_code ec;
-	const std::string platform = package_platform();
-	if (!request.platforms.empty() && std::ranges::find(request.platforms, platform) == request.platforms.end()) {
-		return fail(k_package_refused, std::format("\"platforms\" of project.snkproj does not name '{}'", platform));
-	}
-	if (request.runtime_modules.size() != 1) {
-		return fail(k_package_refused, std::format("a packaged game has one runtime module compiled in; the project has {}",
-			request.runtime_modules.size()));
-	}
-	if (!fs::is_regular_file(request.sdk_dir / "snake_sdk_staticTargets.cmake", ec)) {
-		return fail(k_package_refused, std::format("the SDK in '{}' has no static engine (snake_sdk_staticTargets.cmake)",
-			utf8_of(request.sdk_dir)));
-	}
-	for (const fs::path& file : request.beside_exe) {
-		if (!fs::is_regular_file(file, ec)) {
-			return fail(k_package_refused, std::format("'{}', which a package carries, is not there", utf8_of(file)));
-		}
-	}
-	if (request.icon && !fs::is_regular_file(*request.icon, ec)) {
-		return fail(k_package_refused, std::format("\"package.icon\": no file '{}'", utf8_of(*request.icon)));
-	}
-	if (!request.version.empty() && !parse_exe_version(request.version)) {
-		return fail(k_package_refused, std::format("\"package.version\" is '{}', not a.b.c or a.b.c.d", request.version));
-	}
-	if (const std::string why = gck::place_problem(request.output, request.content_roots, request.engine_resources); !why.empty()) {
-		return fail(k_package_refused, why);
-	}
+	if (std::string why = package_refusal(request, ports.is_running); !why.empty()) return fail(k_package_refused, std::move(why));
 	fs::create_directories(request.output, ec);
 	if (ec) return fail(k_package_refused, std::format("'{}' cannot be made: {}", utf8_of(request.output), ec.message()));
 	std::string lock_error;
@@ -149,13 +251,16 @@ edt::package_result edt::package_game(const package_request& request, const pack
 	const fs::path previous = request.output / named(".previous-" + name);
 	const fs::path exe_name = named(name + std::string(k_exe_suffix));
 	result.folder = folder;
-	// A run that ended between the two renames of the replacement left the package aside.
+	// A run that ended between the two renames of the replacement left the package aside; one that ended while removing it,
+	// some of its files.
 	if (fs::exists(previous, ec)) {
-		if (!fs::exists(folder, ec)) {
+		if (!fs::exists(folder, ec) || (fs::is_directory(folder, ec) && fs::is_empty(folder, ec))) {
+			fs::remove(folder, ec);
 			fs::rename(previous, folder, ec);
 			if (ec) return fail(k_package_refused, std::format("'{}' cannot be put back: {}", utf8_of(previous), ec.message()));
-		} else if (replaceable(previous, name)) {
+		} else if (only_package_files(previous, name)) {
 			fs::remove_all(previous, ec);
+			if (ec) return fail(k_package_refused, std::format("'{}' cannot be removed: {}", utf8_of(previous), ec.message()));
 		} else {
 			return fail(k_package_refused, std::format("'{}' is in the way", utf8_of(previous)));
 		}
@@ -171,11 +276,15 @@ edt::package_result edt::package_game(const package_request& request, const pack
 		}
 		return {};
 	};
-	if (const std::string why = folder_problem(); !why.empty()) return fail(k_package_refused, why);
+	if (std::string why = folder_problem(); !why.empty()) return fail(k_package_refused, std::move(why));
 
-	// Inside the output, so the renames stay on one volume.
-	const staging_folder staging{ request.output / ".staging" };
-	fs::remove_all(staging.path, ec);
+	const fs::path staging_path = request.output / k_staging_name;
+	ec = remove_staging(staging_path);
+	if (ec) return fail(k_package_refused, std::format("'{}' cannot be emptied: {}", utf8_of(staging_path), ec.message()));
+	fs::create_directories(staging_path, ec);
+	if (ec) return fail(k_package_refused, std::format("'{}' cannot be made: {}", utf8_of(staging_path), ec.message()));
+	write_text(staging_path / k_staging_mark, "");
+	const staging_folder staging{ staging_path };
 	const fs::path staged = staging.path / named(name);
 	fs::create_directories(staged, ec);
 	if (ec) return fail(k_package_refused, std::format("'{}' cannot be made: {}", utf8_of(staged), ec.message()));
@@ -203,7 +312,8 @@ edt::package_result edt::package_game(const package_request& request, const pack
 	write_text(request.output / "report.md", gck::report_markdown(*result.report));
 	if (stop.stop_requested() || result.report->status == gck::cook_status::cancelled) return cancelled();
 	if (result.report->status != gck::cook_status::ok) {
-		return fail(k_package_data, std::format("the data has {} error(s): see '{}'", result.report->count(gck::severity::error),
+		const int code = gck::exit_code_of(*result.report);
+		return fail(code != 0 ? code : k_package_data, std::format("the data has {} error(s): see '{}'", result.report->count(gck::severity::error),
 			utf8_of(request.output / "report.md")));
 	}
 
@@ -238,8 +348,9 @@ edt::package_result edt::package_game(const package_request& request, const pack
 		if (had_previous) fs::rename(previous, folder, ec);
 		return fail(k_package_refused, std::format("the new package cannot be put at '{}': {}", utf8_of(folder), why));
 	}
-	fs::remove_all(previous, ec);
 	result.code = k_package_done;
 	result.message = std::format("the game is packaged in '{}'", utf8_of(folder));
+	fs::remove_all(previous, ec);
+	if (ec) result.message += std::format("; the previous package was not removed from '{}': {}", utf8_of(previous), ec.message());
 	return result;
 }

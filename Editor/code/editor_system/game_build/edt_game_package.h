@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/game_cook/gck_cook.h>
+#include <snk/platform/plt_file_lock.h>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -73,6 +74,12 @@ namespace edt
 	std::string package_platform();
 	// The files of <code_dir> with their sizes and times: what tells that the sources moved between two builds.
 	std::string source_stamp(const std::filesystem::path& code_dir);
+
+	// One packaging of a project at a time, whatever its output: they share build/. Held from before the module is built.
+	std::optional<platform::file_lock> lock_packaging(const std::filesystem::path& root, std::string& why);
+	// Why the request is refused before anything is built or written, or empty. package_game asks it first; a caller that
+	// builds the module itself asks before that build.
+	std::string package_refusal(const package_request& request, const std::function<bool(const std::filesystem::path& exe)>& is_running);
 
 	// Blocks; any thread. A failure or a cancel at any step leaves the previous package as it was.
 	package_result package_game(const package_request& request, const package_ports& ports, std::stop_token stop);
