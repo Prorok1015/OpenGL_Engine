@@ -1,0 +1,58 @@
+#include <boost/test/unit_test.hpp>
+#include "edt_template_ids.h"
+#include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
+#include <snk/desc/desc_schema_desc.h>
+#include <snk/game_cook/gck_cook.h>
+#include <snk/gui/gui_gui_service_init.h>
+#include <snk/project/prj_create.h>
+#include <snk/render/rnd_render_service_init.h>
+#include <filesystem>
+#include <string>
+#include <string_view>
+
+// What a person gets from File > New Project is packaged as it is: the engine's version and ids of its own are there, so
+// the cook asks for no migration (#224).
+namespace {
+
+namespace fs = std::filesystem;
+
+// The template module's config type: the module itself is not built into the tests.
+class template_config final : public desc::schema_desc<template_config>
+{
+public:
+	static constexpr std::string_view __type = "game.config";
+	using base_type = desc::desc_base;
+
+	float player_speed = 4.0f;
+	int goal = 10;
+
+	BOOST_DESCRIBE_CLASS(template_config, (), (player_speed, goal), (), ())
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtNewProjectCookTests, test_util::scene_env)
+
+BOOST_AUTO_TEST_CASE(ANewProjectCooksWithoutAMigration)
+{
+	engine::render::register_render_descs(*descs);
+	engine::gui::register_gui_descs(*descs);
+	descs->register_document<template_config>("game.config");
+	test_util::temp_dir dir{ "new_project_cook" };
+	const fs::path project = dir.path() / "game";
+	const auto created = prj::create_project(fs::path{ SNK_EDITOR_DATA_DIR } / "templates" / "projects" / "empty", project, "Game",
+		[](const fs::path& staging) { return edt::give_template_fresh_ids(staging); });
+	BOOST_REQUIRE_MESSAGE(created.error.empty(), created.error);
+
+	gck::cook_request request;
+	request.project = project;
+	request.engine_resources = SNK_CORE_RES_DIR;
+	request.output = dir.path() / "out" / "Game.pak";
+	const gck::cook_report report = gck::cook_project(request, { *descs, {}, {} });
+	std::string problems;
+	for (const gck::problem& found : report.problems) problems += gck::to_text(found) + "\n";
+	BOOST_TEST((report.status == gck::cook_status::ok), problems);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
