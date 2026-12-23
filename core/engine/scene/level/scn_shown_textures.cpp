@@ -1,4 +1,5 @@
 #include "scn_shown_textures.h"
+#include "scn_own_targets.h"
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_source.h>
@@ -39,7 +40,7 @@ namespace
 
 	// Fills `out` from the camera, or says why it shows nothing.
 	std::string show_camera(shown_texture& out, const scn::world_display& display, const scn::display_source& source,
-		const std::pmr::vector<scn::detail::texture_view>& views, rnd::texture_manager& textures)
+		const scn::detail::own_targets& targets, const std::pmr::vector<scn::detail::texture_view>& views, rnd::texture_manager& textures)
 	{
 		if (source.camera == entt::null || scn::detail::is_left_out(views, *source.world, source.camera)) {
 			return source.problem;
@@ -48,7 +49,7 @@ namespace
 		if (camera.m_viewport.size.x < 1 || camera.m_viewport.size.y < 1) {
 			return std::string{ "its camera has no viewport, so it draws nothing" };
 		}
-		out.target = &camera.color_targets[0];
+		out.target = &targets.of(source.world->state(), source.camera, camera.color_targets[0]);
 		out.texture = textures.reserve(*out.target);
 		out.uv_rect = display.uv_rect ? *display.uv_rect : region_of(camera, out.texture, textures);
 		return source.problem;
@@ -84,7 +85,7 @@ rnd::texture_id scn::detail::empty_slot(rnd::texture_manager& textures)
 }
 
 std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures(context_manager& contexts, rnd::texture_manager& textures,
-	const std::pmr::vector<texture_view>& views, const rnd::shader_object_params* reads, display_shader_problems& shaders,
+	const own_targets& targets, const std::pmr::vector<texture_view>& views, const rnd::shader_object_params* reads, display_shader_problems& shaders,
 	std::vector<view_row>& rows)
 {
 	std::pmr::vector<shown_texture> shown(ds::frame_allocator());
@@ -100,20 +101,24 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 		set.for_each([&](world_context& world) {
 			if (!world.extract()) return;
 			auto& reg = world.state();
+			const auto first = static_cast<std::ptrdiff_t>(shown.size());
 			for (auto [entity, display] : reg.view<world_display>(entt::exclude<hidden_component>).each()) {
-				if (display.output != display_output::object) continue;
 				shown_texture& out = shown.emplace_back();
+				out.set = &set;
 				out.world = &world;
 				out.entity = entity;
+				out.display = &display;
 				out.texture = empty_slot(textures);
 				const auto say = [&](const std::string& problem) {
 					if (!problem.empty()) rows.push_back({ &world, std::format("{}: {}", display_text(world, entity), problem) });
 				};
-				say(show_camera(out, display, find_display_source(set, world, entity, display), views, textures));
-				if (const auto* material = reads ? reg.try_get<material_desc_component>(entity) : nullptr) {
+				say(show_camera(out, display, find_display_source(set, world, entity, display), targets, views, textures));
+				if (const auto* material = reads && display.output == display_output::object ? reg.try_get<material_desc_component>(entity) : nullptr) {
 					say(shaders.of(*material, *reads));
 				}
 			}
+			// A storage's own order changes when another display goes.
+			std::ranges::sort(shown.begin() + first, shown.end(), {}, [](const shown_texture& known) { return entt::to_entity(known.entity); });
 		});
 	});
 	return shown;
@@ -121,6 +126,8 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 
 const scn::detail::shown_texture* scn::detail::find_shown(const std::pmr::vector<shown_texture>& shown, const world_context& world, entt::entity entity)
 {
-	const auto found = std::ranges::find_if(shown, [&](const shown_texture& known) { return known.entity == entity && known.world == &world; });
+	const auto found = std::ranges::find_if(shown, [&](const shown_texture& known) {
+		return known.entity == entity && known.world == &world && known.display->output == display_output::object;
+	});
 	return found == shown.end() ? nullptr : &*found;
 }

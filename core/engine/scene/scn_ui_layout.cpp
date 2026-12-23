@@ -7,6 +7,7 @@
 #include <snk/common/mem_allocator.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_time.h>
@@ -311,6 +312,7 @@ namespace
 			auto* state = reg.ctx().find<scn::ui_layout_state>();
 			if (!state) state = &reg.ctx().emplace<scn::ui_layout_state>();
 			++state->generation;
+			for (auto [e, camera, view] : reg.view<const scn::camera_component, scn::camera_pipeline>().each()) view.redraw = true;
 		}
 
 		// Edit only previews the layout: the Scene View draws and routes no input to the world (UI_SURFACES 5.3).

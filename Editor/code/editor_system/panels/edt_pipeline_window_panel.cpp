@@ -5,11 +5,15 @@
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/gui/gui_theme.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/resource/res_system.h>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 #include <format>
+#include <iterator>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -33,10 +37,26 @@ namespace
 		return pointer.starts_with("/passes/");
 	}
 
-	std::string_view condition_label(std::optional<bool> value)
+	struct view_flag_labels
 	{
-		if (!value) return "every view";
-		return *value ? "texture views" : "screen views";
+		std::string_view flag;
+		const char* any;
+		const char* no;
+		const char* yes;
+	};
+
+	constexpr view_flag_labels k_view_flags[] = {
+		{ "target_is_texture", "every view", "screen views", "texture views" },
+		{ "editor_camera", "every camera", "cameras of the game", "cameras of the editor" },
+		{ "has_overlays", "with overlays or not", "views without overlays", "views with overlays" },
+		{ "main_view", "main view or not", "all but the main view", "the main view" },
+	};
+	static_assert(std::size(k_view_flags) == std::size(rnd::k_view_conditions));
+
+	const char* label_of(const view_flag_labels& labels, std::optional<bool> value)
+	{
+		if (!value) return labels.any;
+		return *value ? labels.yes : labels.no;
 	}
 }
 
@@ -187,16 +207,28 @@ bool edt::pipeline_window_panel::draw_link(json::array& links, std::size_t index
 	if (ImGui::Checkbox("enabled", &enabled)) changed = links_edit::set_enabled(links, index, enabled) || changed;
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(em(120.f));
-	const std::optional<bool> condition = links_edit::target_is_texture(link);
-	if (ImGui::BeginCombo("##when", std::string(condition_label(condition)).c_str())) {
-		for (const std::optional<bool> option : { std::optional<bool>{}, std::optional<bool>{ false }, std::optional<bool>{ true } }) {
-			if (ImGui::Selectable(std::string(condition_label(option)).c_str(), option == condition)) {
-				changed = links_edit::set_target_is_texture(links, index, option) || changed;
+	const auto conditions = std::ranges::count_if(k_view_flags, [&](const view_flag_labels& labels) {
+		return links_edit::view_flag(link, labels.flag).has_value();
+	});
+	const auto asked = std::ranges::find_if(k_view_flags, [&](const view_flag_labels& labels) {
+		return links_edit::view_flag(link, labels.flag).has_value();
+	});
+	const std::string summary = conditions == 0 ? std::string("every view")
+		: conditions == 1 ? std::string(label_of(*asked, links_edit::view_flag(link, asked->flag)))
+		: std::format("{} conditions", conditions);
+	if (ImGui::BeginCombo("##when", summary.c_str(), ImGuiComboFlags_HeightLargest)) {
+		for (const view_flag_labels& labels : k_view_flags) {
+			ImGui::SeparatorText(std::string(labels.flag).c_str());
+			const std::optional<bool> condition = links_edit::view_flag(link, labels.flag);
+			for (const std::optional<bool> option : { std::optional<bool>{}, std::optional<bool>{ false }, std::optional<bool>{ true } }) {
+				if (ImGui::Selectable(label_of(labels, option), option == condition)) {
+					changed = links_edit::set_view_flag(links, index, labels.flag, option) || changed;
+				}
 			}
 		}
 		ImGui::EndCombo();
 	}
-	if (ImGui::IsItemHovered()) ImGui::SetTooltip("The views the pass runs in: when.view.target_is_texture.");
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("The views the pass runs in: when.view.");
 
 	ImGui::SameLine();
 	ImGui::BeginDisabled(index == 0);

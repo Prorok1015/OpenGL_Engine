@@ -1,3 +1,4 @@
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include "scn_timeline_binding_detail.h"
 #include <snk/common/engine_assert.h>
@@ -1679,6 +1680,8 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 	if (!ctx.registry || !ctx.timeline) {
 		return;
 	}
+	// The tracks write into the components in place: no observer sees it.
+	request_redraw(*ctx.registry);
 	if (ctx.timeline != bound.timeline || ctx.layer_generation != bound.layer_generation || ctx.catalog != bound.catalog
 		|| (ctx.catalog && ctx.catalog->version() != bound.catalog_version) || (bound.has_material && material_generation_of(ctx.registry) != bound.material_generation)) {
 		// A reloaded desc, another game layer or a catalog entry that came or went: no slot of the old bind may be used,
@@ -1850,8 +1853,9 @@ void scn::keep_originals(bound_timeline& bound, bool keep)
 	bound.keep_originals = keep;
 }
 
-void scn::restore_originals(bound_timeline& bound, entt::registry&)
+void scn::restore_originals(bound_timeline& bound, entt::registry& reg)
 {
+	request_redraw(reg);
 	release_all_kept(bound);
 }
 

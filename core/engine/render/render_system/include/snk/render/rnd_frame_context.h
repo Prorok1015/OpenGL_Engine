@@ -1,12 +1,16 @@
 #pragma once
 #include <glm/vec2.hpp>
 #include <snk/common/ds/ds_store.hpp>
+#include <snk/model_codec/res_tag.h>
+#include <functional>
 
 namespace rnd {
 	class texture_manager;
 	class shader_config_cache;
 	class material_instance_cache;
 	class shader_object_params;
+	class view_content;
+	struct compiled_pipeline;
 	struct material_compiler_interface;
 
 	// Not module API and not in gs::module_layout_key: no module reaches it (#1318). Before handing it to a module, see
@@ -37,5 +41,11 @@ namespace rnd {
 
 		// What the shader programs built so far read of a draw's own texture (per_draw_texture_problem).
 		const shader_object_params* shader_reads = nullptr;
+
+		// What a view drawn on request compares; null draws every view every frame.
+		view_content* content = nullptr;
+		// The pipeline that draws a camera which names `own` (its camera_pipeline) as far as it is built now: its own, else the
+		// project's, else the engine's; null while there is none. It builds nothing.
+		std::function<const compiled_pipeline*(const res::tag& own)> built_pipeline;
 	};
 }

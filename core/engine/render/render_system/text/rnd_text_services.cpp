@@ -210,6 +210,7 @@ rnd::font_state rnd::text_services::require_font(const res::tag& tag)
 
 void rnd::text_services::forget_font(const res::tag& tag)
 {
+	m_font_changes.fetch_add(1, std::memory_order_relaxed);
 	{
 		std::lock_guard lock(m_fonts_mutex);
 		m_fonts.erase(tag);
@@ -574,6 +575,21 @@ const rnd::glyph_cell* rnd::text_services::glyph(const text_layout& layout, cons
 	}
 	const std::uint64_t id = current_glyph_font_id(*layout.fonts[quad.font_index]);
 	return id != 0 ? m_atlas->find(glyph_key{ .font = id, .glyph = quad.glyph_index }) : nullptr;
+}
+
+bool rnd::text_services::glyph_is_coming(const text_layout& layout, const glyph_quad& quad) const
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::glyph_is_coming: the owner thread only");
+	if (!m_feeder || quad.font_index >= layout.fonts.size()) {
+		return false;
+	}
+	const std::uint64_t id = current_glyph_font_id(*layout.fonts[quad.font_index]);
+	return id != 0 && !m_atlas->is_refused(glyph_key{ .font = id, .glyph = quad.glyph_index });
+}
+
+bool rnd::text_services::materials_are_loading() const
+{
+	return std::ranges::any_of(m_materials, [](const std::unique_ptr<engine_material>& material) { return material && material->is_loading(); });
 }
 
 void rnd::text_services::tick()

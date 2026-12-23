@@ -105,6 +105,11 @@ rnd::driver::vertex_array_interface* rnd::geom_manager::require_geometry(const r
 	return nullptr;
 }
 
+std::uint64_t rnd::geom_manager::version_of(const res::tag& geom_tag)
+{
+	return require_geometry(geom_tag) ? cache.at(geom_tag).version : 0;
+}
+
 std::optional<rnd::geom_manager::built_geometry> rnd::geom_manager::build(rnd::geometry_desc& desc)
 {
 	// Built aside and moved in last: a failure or an exception leaves no half-made record in the cache.
@@ -115,6 +120,7 @@ std::optional<rnd::geom_manager::built_geometry> rnd::geom_manager::build(rnd::g
 	}
 	geometry.indices.assign(desc.indices.begin(), desc.indices.end());
 	const std::uint32_t stride = desc.layout.get_stride();
+	geometry.version = ++m_built;
 	geometry.vertex_count = stride == 0 ? std::uint64_t{ 0 } : std::uint64_t{ desc.vertices.size() / stride };
 	return geometry;
 }
