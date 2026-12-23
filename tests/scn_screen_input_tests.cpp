@@ -46,12 +46,17 @@ using core::inp::MOUSE_BUTTONS;
 struct heard
 {
 	std::vector<std::pair<entt::entity, scn::ui_pointer_kind>> events;
+	// The target of the last drag event.
+	entt::entity target = entt::null;
 };
 
 void hear_pointer(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
 {
 	if (auto* out = reg.ctx().find<heard>()) {
-		for (const auto& e : events.events()) out->events.emplace_back(e.payload.element, e.payload.kind);
+		for (const auto& e : events.events()) {
+			out->events.emplace_back(e.payload.element, e.payload.kind);
+			if (e.payload.kind >= scn::ui_pointer_kind::drag_start) out->target = e.payload.target;
+		}
 	}
 }
 
@@ -1035,6 +1040,154 @@ BOOST_AUTO_TEST_CASE(APressDroppedByARecycledElement_CanStillDragTheList)
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave) }));
 }
 
+// #1789: the hud's button at {30, 15, 60, 30} is dragged, a second one at {100, 50, 140, 80} is what it is dragged onto.
+BOOST_AUTO_TEST_CASE(ADraggableElement_SaysStartMoveAndDropOnATarget_AndGivesNoClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	made.state().get<scn::ui_capture>(button).draggable = true;
+	const entt::entity slot = add_button(made, { 100, 50, 140, 80 });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+
+	move_to({ 110.f, 45.f });
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::drag_start) }));
+	BOOST_CHECK(made.state().ctx().get<heard>().target == entt::entity{ entt::null });
+	BOOST_TEST(made.state().get<scn::ui_state>(button).has(scn::ui_state_flag::pressed));
+
+	move_to({ 240.f, 130.f });
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(slot, kind::enter), said(button, kind::drag_move) }));
+	BOOST_CHECK(made.state().ctx().get<heard>().target == slot);
+	BOOST_TEST(made.state().get<scn::ui_state>(slot).has(scn::ui_state_flag::hovered));
+
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::drop), said(button, kind::release) }));
+	BOOST_CHECK(made.state().ctx().get<heard>().target == slot);
+	BOOST_TEST(!made.state().ctx().contains<scn::ui_drag>());
+}
+
+BOOST_AUTO_TEST_CASE(ADragIsCancelled_ByEscapeWhichNoWorldSees_AndByItsElementOrItsItemGoing)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	auto& reg = made.state();
+	reg.get<scn::ui_capture>(button).draggable = true;
+	reg.emplace<scn::ui_item>(button, scn::ui_item{ 3 });
+	show("hud");
+	const auto start = [&] {
+		move_to({ 80.f, 45.f });
+		frame();
+		left(KEY_ACTION::DOWN);
+		frame();
+		move_to({ 110.f, 45.f });
+		frame();
+		BOOST_REQUIRE(reg.ctx().contains<scn::ui_drag>());
+		heard_in("hud");
+	};
+	// An element that still takes the pointer is under it again once it is not dragged.
+	const auto cancelled = [&](bool entered) {
+		auto expected = std::vector{ said(button, kind::drag_cancel), said(button, kind::release) };
+		if (entered) expected.push_back(said(button, kind::enter));
+		BOOST_TEST((heard_in("hud") == expected));
+		BOOST_TEST(!reg.ctx().contains<scn::ui_drag>());
+		left(KEY_ACTION::UP);
+		frame();
+		BOOST_TEST(heard_in("hud").empty());
+	};
+
+	start();
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::ESCAPE));
+	BOOST_TEST(!holds_key("hud", KEYBOARD_BUTTONS::ESCAPE));
+	cancelled(true);
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::UP);
+	frame();
+
+	start();
+	reg.replace<scn::ui_item>(button, scn::ui_item{ 4 });
+	frame();
+	cancelled(true);
+
+	start();
+	reg.get<scn::ui_capture>(button).disabled = true;
+	frame();
+	cancelled(false);
+	reg.get<scn::ui_capture>(button).disabled = false;
+
+	start();
+	reg.destroy(button);
+	frame();
+	cancelled(false);
+}
+
+BOOST_AUTO_TEST_CASE(InAList_ADraggableElementIsDragged_ADisabledOneIsNot_AndTheWheelStillScrolls)
+{
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	made.state().get<scn::ui_capture>(button).draggable = true;
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 80.f, 5.f });
+	frame();
+	BOOST_TEST(made.state().ctx().contains<scn::ui_drag>());
+	BOOST_TEST(offset_of(made, list) == 0.f);
+	left(KEY_ACTION::UP);
+	frame();
+
+	made.state().get<scn::ui_capture>(button).disabled = true;
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 80.f, 25.f });
+	frame();
+	BOOST_TEST(!made.state().ctx().contains<scn::ui_drag>());
+	BOOST_TEST(offset_of(made, list) == 10.f);
+	left(KEY_ACTION::UP);
+	frame();
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 90.f);
+}
+
+BOOST_AUTO_TEST_CASE(ADragDoesNotOutliveEdit)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	made.state().get<scn::ui_capture>(button).draggable = true;
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 110.f, 45.f });
+	frame();
+	heard_in("hud");
+
+	mgr.find_set("level")->set_mode(ecs::run_mode::edit);
+	frame();
+	BOOST_TEST(!made.state().ctx().contains<scn::ui_drag>());
+	mgr.find_set("level")->set_mode(ecs::run_mode::play);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::drag_cancel), said(button, kind::release),
+		said(button, kind::enter) }));
+}
+
 #if SNK_TEST_COUNTS_HEAP
 BOOST_AUTO_TEST_CASE(HoverWheelAndDragOfAWarmFrame_AllocateNothingInThePointer)
 {
@@ -1064,6 +1217,14 @@ BOOST_AUTO_TEST_CASE(HoverWheelAndDragOfAWarmFrame_AllocateNothingInThePointer)
 		next({ 80.f, 45.f });
 		left(KEY_ACTION::UP);
 		next({ 80.f, 45.f });
+		made.state().get<scn::ui_capture>(button).draggable = true;
+		left(KEY_ACTION::DOWN);
+		next({ 80.f, 45.f });
+		next({ 80.f, 5.f });
+		next({ 80.f, 45.f });
+		left(KEY_ACTION::UP);
+		next({ 80.f, 45.f });
+		made.state().get<scn::ui_capture>(button).draggable = false;
 	};
 	gesture();
 	gesture();

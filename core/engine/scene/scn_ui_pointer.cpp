@@ -13,6 +13,7 @@
 
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +48,11 @@ namespace
 		// The container a drag of the pointer moves, and its offset when the drag began.
 		entt::entity scrolling = entt::null;
 		float scroll_from = 0.f;
+		// The element a move from this press would drag, the item it then showed, and whether the drag is on.
+		entt::entity drag_source = entt::null;
+		std::int32_t source_item = -1;
+		bool dragging = false;
+		glm::vec2 dragged_at{ 0.f };
 	};
 
 	std::string_view name_of(scn::ui_pointer_kind kind)
@@ -57,6 +63,10 @@ namespace
 		case scn::ui_pointer_kind::press: return "press";
 		case scn::ui_pointer_kind::release: return "release";
 		case scn::ui_pointer_kind::click: return "click";
+		case scn::ui_pointer_kind::drag_start: return "drag_start";
+		case scn::ui_pointer_kind::drag_move: return "drag_move";
+		case scn::ui_pointer_kind::drop: return "drop";
+		case scn::ui_pointer_kind::drag_cancel: return "drag_cancel";
 		}
 		return "";
 	}
@@ -90,8 +100,9 @@ namespace
 	enum class hit : std::uint8_t { elements, elements_and_scrolls };
 
 	// The topmost element that takes the pointer at `at`, or with it the scroll containers: a later one of the tree is drawn
-	// over an earlier one.
-	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at, std::size_t nodes, hit what = hit::elements)
+	// over an earlier one. `aside` and what is under it do not count.
+	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at, std::size_t nodes, hit what = hit::elements,
+		entt::entity aside = entt::null)
 	{
 		entt::entity found = entt::null;
 		std::pmr::vector<std::pair<entt::entity, std::size_t>> stack(ds::frame_allocator());
@@ -100,7 +111,7 @@ namespace
 		while (!stack.empty()) {
 			const auto [entity, depth] = stack.back();
 			stack.pop_back();
-			if (!reg.valid(entity)) continue;
+			if (!reg.valid(entity) || entity == aside) continue;
 			if (const auto* rect = reg.try_get<scn::ui_rect>(entity); rect
 				&& (reg.all_of<scn::ui_capture>(entity) || (what == hit::elements_and_scrolls && reg.all_of<scn::ui_scroll>(entity)))
 				&& !reg.all_of<scn::hidden_component>(entity) && holds(rect->min, rect->max, at)) {
@@ -128,6 +139,20 @@ namespace
 	bool holds_press(const entt::registry& reg, entt::entity element)
 	{
 		return takes_pointer(reg, element) && !reg.all_of<scn::hidden_component>(element) && !is_disabled(reg, element);
+	}
+
+	// The nearest element from `from` up that a move of the pointer drags.
+	entt::entity draggable_of(const entt::registry& reg, entt::entity from)
+	{
+		for (std::size_t depth = 0; from != entt::null && reg.valid(from) && depth < k_max_depth; ++depth) {
+			if (const auto* capture = reg.try_get<scn::ui_capture>(from);
+				capture && capture->draggable && holds_press(reg, from)) {
+				return from;
+			}
+			const auto* parent = reg.try_get<scn::parent_component>(from);
+			from = parent ? parent->parent : entt::entity{ entt::null };
+		}
+		return entt::null;
 	}
 
 	// The nearest container from `from` up whose offset can move by the sign of `by`; a disabled one does not scroll.
@@ -181,6 +206,28 @@ namespace
 		if (!memory) memory = &reg.ctx().emplace<pointer_memory>();
 		const auto* input = reg.ctx().find<inp::input_state>();
 
+		// Also for an element that is gone: whoever shows what is dragged has to hear the end.
+		const auto say_drag = [&](entt::entity element, scn::ui_pointer_kind kind, entt::entity target) {
+			if (!events.bound()) return;
+			const auto* rect = reg.valid(element) ? reg.try_get<scn::ui_rect>(element) : nullptr;
+			events.emit(scn::ui_pointer_event{ element, kind, rect ? memory->at - rect->min : glm::vec2{ 0.f }, target });
+		};
+		const auto end_drag = [&] {
+			memory->dragging = false;
+			memory->pressed = entt::null;
+			memory->press_node = entt::null;
+			memory->drag_source = entt::null;
+			reg.ctx().erase<scn::ui_drag>();
+		};
+		if (memory->dragging && (!cursor || !input || !reg.ctx().contains<scn::ui_drag>() || !holds_press(reg, memory->drag_source)
+			|| item_of(reg, memory->drag_source) != memory->source_item)) {
+			const entt::entity source = memory->drag_source;
+			say_drag(source, scn::ui_pointer_kind::drag_cancel, entt::null);
+			say_drag(source, scn::ui_pointer_kind::release, entt::null);
+			end_drag();
+		}
+		const entt::entity aside = memory->dragging ? memory->drag_source : entt::entity{ entt::null };
+
 		entt::entity hovered = entt::null;
 		// What a wheel or a drag starts from, disabled elements too: the list under one still scrolls.
 		entt::entity under = entt::null;
@@ -191,11 +238,11 @@ namespace
 				if (const auto point = ui_point(reg, *cursor, input->mouse_pos, base->size)) {
 					at = memory->at = *point;
 					if (cursor->inside) {
-						hovered = element_at(reg, base->root, at, order.nodes);
+						hovered = element_at(reg, base->root, at, order.nodes, hit::elements, aside);
 						// It is still the one on top: what lies under it hears nothing either.
 						if (is_disabled(reg, hovered)) hovered = entt::null;
 						const bool starts = input->scroll.y != 0.f || (cursor->may_press && !memory->down);
-						if (starts) under = element_at(reg, base->root, at, order.nodes, hit::elements_and_scrolls);
+						if (starts) under = element_at(reg, base->root, at, order.nodes, hit::elements_and_scrolls, aside);
 					}
 				}
 			}
@@ -218,11 +265,40 @@ namespace
 			memory->hovered = hovered;
 		}
 		const bool down = cursor && input && input->mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)];
-		if (memory->pressed != entt::null && (!holds_press(reg, memory->pressed) || item_of(reg, memory->pressed) != memory->item)) {
+		if (!memory->dragging && memory->pressed != entt::null && (!holds_press(reg, memory->pressed) || item_of(reg, memory->pressed) != memory->item)) {
 			say(memory->pressed, scn::ui_pointer_kind::release);
 			memory->pressed = entt::null;
 		}
-		if (down && memory->down && memory->press_node != entt::null) {
+		if (down && memory->down && memory->dragging) {
+			if (at != memory->dragged_at) {
+				say_drag(memory->drag_source, scn::ui_pointer_kind::drag_move, hovered);
+				memory->dragged_at = at;
+			}
+		} else if (down && memory->down && memory->drag_source != entt::null) {
+			const entt::entity source = memory->drag_source;
+			if (glm::distance(at, memory->press_at) > std::max(*cfg_ui_drag_threshold, 0.f) && holds_press(reg, source)
+				&& item_of(reg, source) == memory->source_item) {
+				// The press was on something inside the source: that one lets go, and the source is what is held.
+				if (memory->pressed != source) say(memory->pressed, scn::ui_pointer_kind::release);
+				memory->pressed = source;
+				memory->item = memory->source_item;
+				memory->dragging = true;
+				memory->dragged_at = at;
+				reg.ctx().insert_or_assign(scn::ui_drag{ source });
+				// The source was under the pointer until now, and is not a target.
+				const scn::detail::ui_world_order order = scn::detail::walk_ui_world(reg);
+				if (const auto base = scn::detail::ui_layout_base_of(reg, order); base && cursor->inside) {
+					hovered = element_at(reg, base->root, at, order.nodes, hit::elements, source);
+					if (is_disabled(reg, hovered)) hovered = entt::null;
+					if (hovered != memory->hovered) {
+						say(memory->hovered, scn::ui_pointer_kind::leave);
+						say(hovered, scn::ui_pointer_kind::enter);
+						memory->hovered = hovered;
+					}
+				}
+				say_drag(source, scn::ui_pointer_kind::drag_start, hovered);
+			}
+		} else if (down && memory->down && memory->press_node != entt::null) {
 			const float by = memory->press_at.y - at.y;
 			if (memory->scrolling == entt::null && std::abs(by) > std::max(*cfg_ui_drag_threshold, 0.f)) {
 				memory->scrolling = scroller_of(reg, memory->press_node, by);
@@ -242,6 +318,8 @@ namespace
 			memory->scrolling = entt::null;
 			memory->press_node = cursor->may_press ? under : entt::entity{ entt::null };
 			memory->press_at = at;
+			memory->drag_source = cursor->may_press ? draggable_of(reg, hovered) : entt::entity{ entt::null };
+			memory->source_item = item_of(reg, memory->drag_source);
 			// Only a button that went down over what takes it: not one that was held when the cursor came.
 			if (cursor->may_press) {
 				memory->pressed = hovered;
@@ -255,11 +333,16 @@ namespace
 					drop_focus(reg);
 				}
 			}
+		} else if (!down && memory->down && memory->dragging) {
+			say_drag(memory->drag_source, scn::ui_pointer_kind::drop, hovered);
+			say_drag(memory->drag_source, scn::ui_pointer_kind::release, entt::null);
+			end_drag();
 		} else if (!down && memory->down) {
 			say(memory->pressed, scn::ui_pointer_kind::release);
 			if (memory->pressed == hovered) say(hovered, scn::ui_pointer_kind::click);
 			memory->pressed = entt::null;
 			memory->press_node = entt::null;
+			memory->drag_source = entt::null;
 			memory->scrolling = entt::null;
 		}
 		memory->down = down;
@@ -273,6 +356,9 @@ std::string scn::ui_pointer_event_json(const ui_pointer_event& event)
 	out["element"] = event.element == entt::null ? boost::json::value{} : boost::json::value(entt::to_integral(event.element));
 	out["kind"] = name_of(event.kind);
 	out["local"] = boost::json::array{ event.local.x, event.local.y };
+	if (event.kind >= ui_pointer_kind::drag_start) {
+		out["target"] = event.target == entt::null ? boost::json::value{} : boost::json::value(entt::to_integral(event.target));
+	}
 	return boost::json::serialize(out);
 }
 

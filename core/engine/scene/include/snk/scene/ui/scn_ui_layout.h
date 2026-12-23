@@ -42,7 +42,8 @@ namespace desc
 	inline constexpr auto field_attrs<scn::ui_capture_desc> = attrs(
 		f("keyboard").tooltip("The world takes the keyboard while this element is laid out"),
 		f("disabled").tooltip("The element and what is under it take the pointer and do not react to it"),
-		f("focusable").write_if_not_default().tooltip("A press on the element gives its world the focus and the keyboard"));
+		f("focusable").write_if_not_default().tooltip("A press on the element gives its world the focus and the keyboard"),
+		f("draggable").write_if_not_default().tooltip("A move of the pointer drags the element instead of scrolling the list it is in"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::ui_image_desc> = attrs(
@@ -88,6 +89,9 @@ namespace scn
 		bool disabled = false;
 		// A press on it gives its world the focus (scn::ui_focus), and with it the keyboard.
 		bool focusable = false;
+		// A move of the pointer past ui/drag_threshold from a press on it, or on what is under it, drags it (scn::ui_drag)
+		// instead of scrolling the list it is in.
+		bool draggable = false;
 
 		bool operator==(const ui_capture&) const = default;
 	};
@@ -206,8 +210,9 @@ namespace scn
 		bool keyboard = false;
 		bool disabled = false;
 		bool focusable = false;
+		bool draggable = false;
 
-		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard, disabled, focusable), (), ())
+		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard, disabled, focusable, draggable), (), ())
 	};
 
 	class SNK_API ui_clip_desc : public desc::schema_desc<ui_clip_desc, desc::schema_kind::component>

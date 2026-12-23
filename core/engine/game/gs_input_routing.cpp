@@ -502,9 +502,10 @@ namespace
 		shown.push_back(now);
 	}
 
-	// `escape_takes`: Escape was just pressed while a world of some set had the focus.
+	// `escape_takes`: Escape was just pressed while a world of some set had the focus. `escape_cancels`: while one dragged an
+	// element; that press ends the drag alone and no world sees it.
 	void route_set(inp::input_router& router, scn::context_set& set, const std::shared_ptr<const inp::action_map>& actions,
-		const gs::display_routing& routing, bool escape_takes)
+		const gs::display_routing& routing, bool escape_takes, bool escape_cancels)
 	{
 		const inp::input_state& raw = router.raw_state();
 		const glm::vec2 cursor = raw.mouse_pos;
@@ -524,6 +525,7 @@ namespace
 			for (const entry& e : entries) {
 				e.context->state().ctx().erase<scn::ui_focus>();
 				e.context->state().ctx().erase<scn::dropped_keys>();
+				e.context->state().ctx().erase<scn::ui_drag>();
 				scn::clear_ui_states(e.context->state());
 			}
 		}
@@ -682,11 +684,14 @@ namespace
 				if (auto* dropped = e.context->state().ctx().find<scn::dropped_keys>()) dropped->keys.reset(escape);
 			}
 		}
+		if (escape_cancels) {
+			for (const entry& e : entries) e.context->state().ctx().erase<scn::ui_drag>();
+		}
 		for (const entry& e : entries) {
 			inp::world_input* in = resolved.find(e.context->get_name());
 			hide_dropped_keys(*e.context, in, raw);
 			const bool had_it = std::ranges::find(focused, e.context) != focused.end();
-			if (in && (router.escape_is_eaten() || (escape_takes && !had_it))) hide_key(*in, escape);
+			if (in && (router.escape_is_eaten() || escape_cancels || (escape_takes && !had_it))) hide_key(*in, escape);
 		}
 
 		// A Pause does not run inp::update_actions: the edges wait for it, like the commands of the stack.
@@ -751,16 +756,22 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 	// Asked of every set before the first is routed: the key that ends a focus is for none of the other worlds.
 	const bool escape_down = router.raw_state().keyboard[static_cast<std::size_t>(core::inp::KEYBOARD_BUTTONS::ESCAPE)];
 	bool focus_somewhere = false;
-	contexts.for_each_set([&focus_somewhere](scn::context_set& set) {
+	bool drag_somewhere = false;
+	contexts.for_each_set([&](scn::context_set& set) {
 		if (set.mode() == ecs::run_mode::edit) return;
-		set.for_each([&focus_somewhere](scn::world_context& world) { focus_somewhere = focus_somewhere || has_focus(world); });
+		set.for_each([&](scn::world_context& world) {
+			focus_somewhere = focus_somewhere || has_focus(world);
+			drag_somewhere = drag_somewhere || world.state().ctx().contains<scn::ui_drag>();
+		});
 	});
-	const bool escape_takes = escape_down && !router.escape_was_down() && focus_somewhere;
+	const bool escape_pressed = escape_down && !router.escape_was_down();
+	const bool escape_cancels = escape_pressed && drag_somewhere;
+	const bool escape_takes = escape_pressed && !drag_somewhere && focus_somewhere;
 	contexts.for_each_set([&](scn::context_set& set) {
 		sets.emplace_back(set.name());
-		route_set(router, set, actions, displays, escape_takes);
+		route_set(router, set, actions, displays, escape_takes, escape_cancels);
 	});
-	router.set_escape(escape_down, router.escape_is_eaten() || escape_takes);
+	router.set_escape(escape_down, router.escape_is_eaten() || escape_takes || escape_cancels);
 	for (const auto& dropped : router.drop_commands_except(sets)) {
 		if (router.warn_once(dropped.set, "#command-set")) {
 			egLOG_WARN("input", "input stack commands for set '{}', which is not there: {} command(s) dropped", dropped.set, dropped.edges);

@@ -392,7 +392,8 @@ void scn::assemble_ui_anchor(entt::registry& reg, entt::entity e, const ui_ancho
 
 void scn::assemble_ui_capture(entt::registry& reg, entt::entity e, const ui_capture_desc& desc, std::string_view)
 {
-	reg.emplace_or_replace<ui_capture>(e, ui_capture{ .keyboard = desc.keyboard, .disabled = desc.disabled, .focusable = desc.focusable });
+	reg.emplace_or_replace<ui_capture>(e, ui_capture{ .keyboard = desc.keyboard, .disabled = desc.disabled, .focusable = desc.focusable,
+		.draggable = desc.draggable });
 }
 
 void scn::assemble_ui_clip(entt::registry& reg, entt::entity e, const ui_clip_desc&, std::string_view)
