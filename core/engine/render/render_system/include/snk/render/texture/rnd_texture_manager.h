@@ -145,7 +145,7 @@ namespace rnd
 		// sampled by a material instance asked for in the frame, or bound. An unloaded texture keeps its id; it is drawn with
 		// the loading placeholder and loads again when its material asks. The budget holds only once render frames run.
 		void set_texture_budget(std::uint64_t bytes, std::uint32_t grace_frames);
-		std::uint64_t texture_budget() const noexcept { return m_budget_bytes; }
+		std::uint64_t texture_budget() const noexcept;
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
 

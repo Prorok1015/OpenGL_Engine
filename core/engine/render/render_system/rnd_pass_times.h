@@ -29,7 +29,8 @@ namespace rnd
 		void begin_frame(ds::frame_metrics* metrics);
 
 		// Times one pass of a view; passes do not nest.
-		class scope
+		// MSVC does not export a nested class with its owner.
+		class SNK_API scope
 		{
 		public:
 			scope(pass_times* times, std::string_view pipeline, std::string_view pass);
