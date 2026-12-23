@@ -25,7 +25,7 @@
                     "__id" : "3000000000000001",
                     "name" : "camera",
                     "transform" : {
-                        "position" : [0.0, 0.0, 2.1]
+                        "position" : [0.0, 0.0, 2.0]
                     },
                     "components" : {
                         "camera" : {
@@ -38,9 +38,9 @@
                     "__id" : "3000000000000002",
                     "name" : "screen",
                     "transform" : {
-                        "position" : [0.0, 0.3, 0.0],
+                        "position" : [0.0, 0.3125, 0.0],
                         "rotation" : [0.0, 25.0, 0.0],
-                        "scale" : [3.2, 1.8, 1.0]
+                        "scale" : [3.0, 1.6875, 1.0]
                     },
                     "components" : {
                         "display" : {
@@ -417,10 +417,7 @@
                                     "offset_min" : [48.0, 200.0],
                                     "offset_max" : [248.0, 388.0]
                                 },
-                                "ref" : {
-                                    "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
-                                    "path" : "res://ui/card.prefab.desc"
-                                }
+                                "ref" : "res://ui/card.prefab.desc"
                             }
                         },
                         {
@@ -433,10 +430,7 @@
                                     "offset_min" : [272.0, 200.0],
                                     "offset_max" : [472.0, 388.0]
                                 },
-                                "ref" : {
-                                    "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
-                                    "path" : "res://ui/card.prefab.desc"
-                                }
+                                "ref" : "res://ui/card.prefab.desc"
                             }
                         },
                         {
@@ -449,10 +443,7 @@
                                     "offset_min" : [496.0, 200.0],
                                     "offset_max" : [696.0, 388.0]
                                 },
-                                "ref" : {
-                                    "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
-                                    "path" : "res://ui/card.prefab.desc"
-                                }
+                                "ref" : "res://ui/card.prefab.desc"
                             }
                         }
                     ]
