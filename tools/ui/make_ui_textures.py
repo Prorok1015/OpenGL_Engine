@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The generated pictures of the UI kit and of the sandbox's UI scene (#1638). Run from the repository root; a picture
-that is there already is written again with the same bytes, a .txm.desc keeps its __guid."""
+that is there already is written again with the same bytes. An engine .txm.desc keeps its __guid; a project's has none
+and names its picture by {guid, path}, as a project needs no migration (#1638)."""
 import json
 import struct
 import uuid
@@ -62,11 +63,21 @@ def write_texture(folder, name, data_root, side, pixel):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f'{name}.png').write_bytes(png(side, side, pixel))
     desc = folder / f'{name}.txm.desc'
-    guid = json.loads(desc.read_text(encoding='utf-8'))['__guid'] if desc.exists() else str(uuid.uuid4())
+    path = f'{data_root}/{name}.png'
+    if data_root.startswith('res://'):
+        meta = json.loads((folder / f'{name}.png.resource').read_text(encoding='utf-8'))
+        own_id = ''
+        data = f'''{{
+        "guid" : "{meta['__guid']}",
+        "path" : "{path}"
+    }}'''
+    else:
+        guid = json.loads(desc.read_text(encoding='utf-8'))['__guid'] if desc.exists() else str(uuid.uuid4())
+        own_id = f'\n    "__guid" : "{guid}",'
+        data = f'"{path}"'
     desc.write_text(f'''{{
     "__type" : "texture_2d_desc",
-    "__version" : 1,
-    "__guid" : "{guid}",
+    "__version" : 1,{own_id}
     "name" : "{name}",
     "header" : {{
         "type" : "texture_2d",
@@ -84,7 +95,7 @@ def write_texture(folder, name, data_root, side, pixel):
             "format" : "RGBA8"
         }}
     }},
-    "data" : "{data_root}/{name}.png"
+    "data" : {data}
 }}
 ''', encoding='utf-8', newline='\n')
 

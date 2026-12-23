@@ -1,7 +1,6 @@
 {
     "__type" : "texture_2d_desc",
     "__version" : 1,
-    "__guid" : "bebf1f13-cfab-4352-b45e-2001366fe60d",
     "name" : "art_08",
     "header" : {
         "type" : "texture_2d",
@@ -19,5 +18,8 @@
             "format" : "RGBA8"
         }
     },
-    "data" : "res://ui/textures/art_08.png"
+    "data" : {
+        "guid" : "fe763226-a937-496c-a167-23884d8b8978",
+        "path" : "res://ui/textures/art_08.png"
+    }
 }
