@@ -1,4 +1,5 @@
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/rnd_view_content.h>
 #include <snk/render/rnd_view_order.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/driver/rnd_driver_interface.h>
@@ -325,6 +326,28 @@ struct rnd::render_system::pipeline_parts
 		return runtime.get();
 	}
 
+	struct content_source final : view_content
+	{
+		content_source(pipeline_parts& parts, geom_manager& geometries, const ShaderManager& shaders)
+			: m_parts(parts), m_geometries(geometries), m_shaders(shaders) {}
+
+		std::uint64_t geometry(const res::tag& tag) override { return tag.is_valid() ? m_geometries.version_of(tag) : 0; }
+		std::uint64_t pipeline(const res::tag& tag) override
+		{
+			(void)m_parts.runtime_of(tag);
+			return m_parts.library.generation() + m_parts.replaced;
+		}
+		std::uint64_t shader_files() const override { return m_shaders.file_changes(); }
+
+	private:
+		pipeline_parts& m_parts;
+		geom_manager& m_geometries;
+		const ShaderManager& m_shaders;
+	};
+
+	std::optional<content_source> content;
+	// Times set_pipeline or set_default_pipeline put another pipeline behind the cameras that name none.
+	std::uint64_t replaced = 0;
 	// runtime_of without asking the library for anything.
 	const compiled_pipeline* built_pipeline(const res::tag& own) const
 	{
@@ -552,6 +575,10 @@ void rnd::render_system::begin_frame(frame_context& context)
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;
 	context.shader_reads = &m_shaders->object_params();
+	if (!m_pipeline->content) {
+		m_pipeline->content.emplace(*m_pipeline, *m_geometry, *m_shaders);
+	}
+	context.content = &*m_pipeline->content;
 	context.built_pipeline = [parts = m_pipeline.get()](const res::tag& own) { return parts->built_pipeline(own); };
 
 	// A frame that was extracted and not dropped left its stream here.
@@ -608,7 +635,9 @@ void rnd::render_system::render_frame(frame_context& context) const
 		}
 	}
 	// Between the passes of a view's pipeline or after them, once: the picture is what the view has so far, without its overlays.
+	// Whether something may have drawn into the view's output: what an added pass does is not known.
 	const auto draw_view = [&](rnd::render_packet_t& packet, std::span<rnd::render_packet_t> group) {
+		bool drew = false;
 		bool added_left = rnd::is_window_view(packet);
 		const auto run_added = [&] {
 			if (!std::exchange(added_left, false)) return;
@@ -616,14 +645,17 @@ void rnd::render_system::render_frame(frame_context& context) const
 			for (auto& pass : render_passes) {
 				if (!pass->once_per_frame()) {
 					pass->execute(pass_context, *drv);
+					drew = true;
 				}
 			}
 			pass_context.use_group(group);
 		};
 		if (pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline)) {
-			built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added));
+			const bool pipeline_drew = built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added));
+			drew = drew || pipeline_drew;
 		}
 		run_added();
+		return drew;
 	};
 	rnd::view_order order(all_packets, *m_textures);
 	std::size_t first_of_group = 0;
@@ -631,7 +663,12 @@ void rnd::render_system::render_frame(frame_context& context) const
 		pass_context.use_group(group);
 		// A view another one shows is drawn before it, from whatever group.
 		for (std::size_t i = 0; i < group.size(); ++i) {
-			order.draw(first_of_group + i, [&](std::size_t view) { draw_view(all_packets[view], group); });
+			order.draw(first_of_group + i, [&](std::size_t view) {
+				if (draw_view(all_packets[view], group)) {
+					order.set_drawn(view);
+				}
+				m_textures->build_target_mips(order.finished_texture(view));
+			});
 		}
 		first_of_group += group.size();
 	});
@@ -696,6 +733,7 @@ rnd::pipeline_pass_registry& rnd::render_system::pass_registry()
 std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipeline& pipeline)
 {
 	m_pipeline->runtime.reset();
+	++m_pipeline->replaced;
 	std::vector<std::string> problems;
 	problems.reserve(pipeline.problems.size());
 	for (const pipeline_problem& problem : pipeline.problems) {
@@ -777,6 +815,7 @@ bool rnd::render_system::draws_pipeline(const res::tag& pipeline) const
 void rnd::render_system::set_default_pipeline(const res::tag& pipeline)
 {
 	m_pipeline->project = pipeline;
+	++m_pipeline->replaced;
 	m_pipeline->library.keep(pipeline);
 	if (pipeline.is_valid()) {
 		(void)m_pipeline->library.find(pipeline);

@@ -31,6 +31,17 @@ namespace {
 		}
 	}
 
+	bool is_filterable(rnd::driver::texture_header::TYPE format)
+	{
+		using type = rnd::driver::texture_header::TYPE;
+		switch (format) {
+		case type::R8: case type::RGB8: case type::RGBA8: case type::RGBA12: case type::RGBA16: case type::RGBA16F: case type::RGBA32F: case type::R32F:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	std::uint32_t mip_extent(std::uint32_t size, std::uint32_t mip)
 	{
 		return std::max<std::uint32_t>(size >> std::min<std::uint32_t>(mip, 31), 1u);
@@ -469,6 +480,23 @@ void rnd::driver::validation::driver::update_texture(texture_handle handle, cons
 		return;
 	}
 	found->update_data(data, region.x, region.y, region.z, region.width, region.height, region.depth, region.level, region.layer, region.face);
+}
+
+void rnd::driver::validation::driver::generate_mipmaps(texture_handle handle)
+{
+	const validation::texture* const found = live_texture(handle, "generate_mipmaps");
+	if (!found) {
+		return;
+	}
+	if (m_state->in_pass()) {
+		m_state->report(rule::mipmaps_inside_pass, std::format("generate_mipmaps inside the pass '{}'", m_state->pass_name()));
+		return;
+	}
+	if (!is_filterable(info(handle).data.format)) {
+		m_state->report(rule::mipmaps_of_format, "generate_mipmaps of a depth, stencil or integer texture");
+		return;
+	}
+	m_inner->generate_mipmaps(found->handle_in_inner());
 }
 
 rnd::driver::texture_handle rnd::driver::validation::driver::inner_handle(texture_handle handle) const

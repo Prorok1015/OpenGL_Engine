@@ -132,9 +132,18 @@ namespace test_util
 		bool operator==(const recorded_pass&) const = default;
 	};
 
+	struct recorded_mipmaps
+	{
+		rnd::driver::texture_handle texture;
+		std::size_t passes_before = 0;
+
+		bool operator==(const recorded_mipmaps&) const = default;
+	};
+
 	struct recorded_frame
 	{
 		std::vector<recorded_pass> passes;
+		std::vector<recorded_mipmaps> mipmaps;
 
 		bool operator==(const recorded_frame&) const = default;
 	};
@@ -438,6 +447,15 @@ namespace test_util
 		void update_texture(rnd::driver::texture_handle texture, const void* data, const rnd::driver::texture_region& region) override
 		{
 			m_inner->update_texture(texture, data, region);
+		}
+
+		void generate_mipmaps(rnd::driver::texture_handle texture) override
+		{
+			if (m_recording) {
+				if (m_frames.empty()) m_frames.emplace_back();
+				m_frames.back().mipmaps.push_back({ texture, m_frames.back().passes.size() });
+			}
+			m_inner->generate_mipmaps(texture);
 		}
 
 		std::uint64_t native_texture_name(rnd::driver::texture_handle texture) const override { return m_inner->native_texture_name(texture); }

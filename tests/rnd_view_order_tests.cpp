@@ -4,6 +4,7 @@
 #include <snk/render/rnd_view_order.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <memory_resource>
 #include <string_view>
@@ -39,8 +40,13 @@ namespace
 		{
 			rnd::view_order order(packets, textures());
 			std::vector<std::size_t> out;
+			finished.clear();
 			for (std::size_t i = 0; i < packets.size(); ++i) {
-				order.draw(i, [&](std::size_t packet) { out.push_back(packet); });
+				order.draw(i, [&](std::size_t packet) {
+					out.push_back(packet);
+					if (std::ranges::find(broken, packet) == broken.end()) order.set_drawn(packet);
+					if (order.finished_texture(packet).is_valid()) finished.push_back(packet);
+				});
 			}
 			cycles.assign(order.cycles().begin(), order.cycles().end());
 			return out;
@@ -53,6 +59,10 @@ namespace
 
 		std::pmr::vector<rnd::render_packet_t> packets;
 		std::vector<rnd::view_order::cycle> cycles;
+		// The packets after which a texture is finished.
+		std::vector<std::size_t> finished;
+		// The packets that draw nothing.
+		std::vector<std::size_t> broken;
 	};
 }
 
@@ -127,6 +137,27 @@ BOOST_AUTO_TEST_CASE(ATextureThatShowsItself_IsNoReasonToWait)
 	add(0, "a", { "a" });
 	expect({ 0 });
 	BOOST_TEST(cycles.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ATextureIsFinished_AfterTheLastViewThatDrawsIntoIt)
+{
+	add(0, "", { "a" });
+	add(1, "a");
+	add(2, "b");
+	add(3, "a");
+	add(4, "");
+	expect({ 1, 3, 0, 2, 4 });
+	std::vector<std::size_t> wanted{ 3, 2 };
+	BOOST_TEST(finished == wanted, boost::test_tools::per_element());
+
+	// The last view of 'a' draws nothing, the one before it did; nothing draws into 'b'.
+	broken = { 3, 2 };
+	expect({ 1, 3, 0, 2, 4 });
+	wanted = { 3 };
+	BOOST_TEST(finished == wanted, boost::test_tools::per_element());
+	broken = { 1, 2, 3 };
+	expect({ 1, 3, 0, 2, 4 });
+	BOOST_TEST(finished.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

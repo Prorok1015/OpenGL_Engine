@@ -122,6 +122,17 @@ void rnd::driver::null::driver::update_texture(texture_handle handle, const void
 	}
 }
 
+void rnd::driver::null::driver::generate_mipmaps(texture_handle handle)
+{
+	texture* found = texture_of(handle);
+	if (!ENGINE_VERIFY(found, "null driver: generate_mipmaps with a handle of no texture (index {}, generation {})", handle.index, handle.gen)) {
+		return;
+	}
+	if (found->mip_levels() > 1) {
+		found->generate_mipmaps();
+	}
+}
+
 std::uint64_t rnd::driver::null::driver::native_texture_name(texture_handle handle) const
 {
 	const texture* found = texture_of(handle);
