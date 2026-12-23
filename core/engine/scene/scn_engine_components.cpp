@@ -8,6 +8,8 @@
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
 
@@ -37,7 +39,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(embedded_world, (), (content, name, systems, input_layer, time))
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
-	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard))
+	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled, focusable, draggable))
+	BOOST_DESCRIBE_STRUCT(ui_style, (), (disabled, pressed, hovered, focused))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_grid, (), (item_prefab, item_size, spacing, count, columns))
@@ -80,6 +83,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_grid>(catalog, "scn.ui_grid");
 	add_engine_component<ui_scroll>(catalog, "scn.ui_scroll");
 	add_engine_component<ui_item>(catalog, "scn.ui_item");
+	add_engine_component<ui_style>(catalog, "scn.ui_style");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
@@ -87,6 +91,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_derived<bone_matrices_component>(catalog, "scn.bone_matrices");
 	add_engine_derived<ui_rect>(catalog, "scn.ui_rect");
 	add_engine_derived<ui_clip_rect>(catalog, "scn.ui_clip_rect");
+	add_engine_derived<ui_state>(catalog, "scn.ui_state");
 
 	detail::register_render_components(catalog);
 	detail::register_animation_components(catalog);

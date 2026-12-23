@@ -10,6 +10,7 @@
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/driver/rnd_swapchain_interface.h>
 #include <snk/application/app_loop_service_interface.h>
@@ -28,7 +29,22 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 				project_actions.update(c.storage);
 				actions = project_actions.map();
 			}
-			gs::route_input(router, contexts, actions);
+			gs::display_routing displays;
+			if (c.storage.has_value<wnd::window_system>()) {
+				if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
+					displays.window_size = window->get_backbuffer_size();
+				}
+			}
+			if (c.storage.has_value<rnd::render_system>()) {
+				auto& textures = c.storage.require<rnd::render_system>().get_texture_manager();
+				displays.target_size = [&textures](const res::tag& target) -> std::optional<glm::ivec2> {
+					const rnd::texture_id id = textures.id_of(target);
+					if (!id.is_valid() || !textures.is_described_target(id) || !textures.is_ready(id)) return std::nullopt;
+					const auto& extent = textures.info(id).data.extent;
+					return glm::ivec2{ static_cast<int>(extent.width), static_cast<int>(extent.height) };
+				};
+			}
+			gs::route_input(router, contexts, actions, displays);
 			router.clear_bindings();
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);

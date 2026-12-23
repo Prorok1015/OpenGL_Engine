@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -269,11 +270,21 @@ namespace inp
 		}
 	};
 
+	// A world that reads the cursor in coordinates of its own (one shown by a display); none: the cursor is not over it, so no
+	// region of its layers holds it. The other worlds take the cursor the walk is given.
+	struct world_cursor
+	{
+		std::string_view world;
+		std::optional<glm::vec2> at;
+	};
+
 	// The world of the top layer that takes a click at `cursor`: a layer with `block_below` or one whose regions hold it.
 	// Only layers of the `fed` worlds count.
 	SNK_API std::optional<std::string> mouse_taker(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor);
 	// The same layer as an entry (its world and name); null when none takes it.
 	SNK_API const stack_entry* mouse_taker_entry(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor);
+	SNK_API const stack_entry* mouse_taker_entry(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor,
+		std::span<const world_cursor> own);
 
 	// `engaged`: a button is down or the wheel moved this frame. `actions`: the map that gives the names a layer declares their
 	// bindings (#624); a layer takes the keyboard keys of its actions like its `keys`, and the world gets an action when
@@ -282,6 +293,8 @@ namespace inp
 	// ones of the same world, or all above when it blocks); a modal layer of a world hides the mouse actions of the layers below it.
 	SNK_API stack_resolution resolve(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor, bool engaged, const drag_hold& hold,
 		const action_map* actions = nullptr);
+	SNK_API stack_resolution resolve(const input_stack& stack, const std::vector<std::string>& fed, glm::vec2 cursor, bool engaged, const drag_hold& hold,
+		const action_map* actions, std::span<const world_cursor> own);
 
 	// After resolve: the memory of fronts of every layer of the stack follows what is physically held (`physical`: the raw
 	// state, not what a world receives), and each action of the resolution learns which of its reached bindings are armed.

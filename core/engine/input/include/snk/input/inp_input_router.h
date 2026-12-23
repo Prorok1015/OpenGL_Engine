@@ -57,6 +57,40 @@ namespace inp
 		// Rect is {x0, y0, x1, y1} in framebuffer pixels, bounds included. Panels bind every frame;
 		// bindings live until clear_bindings(). Overlapping rects: the one bound last wins.
 		void bind(input_target target, const glm::ivec4& rect);
+		// A binding of the image of a game's view: the worlds its set shows by screen displays take input through it too.
+		// The default target is such a view.
+		void bind_game_view(input_target target, const glm::ivec4& rect);
+		struct game_view
+		{
+			// Where the view is in the window; none: the default target, over the whole window.
+			std::optional<glm::ivec4> rect;
+		};
+		// The game view of `set` the cursor is over; none when another binding or nothing wins it.
+		std::optional<game_view> game_view_of(std::string_view set) const;
+		// The display a held button keeps the cursor of a world with, until every button is released.
+		struct display_hold
+		{
+			std::string world;
+			// The display: the world it is in and its entity.
+			std::string holder;
+			std::uint32_t entity = 0;
+			// The game view the press was on: it stands while the button is held, wherever the cursor goes.
+			std::optional<glm::ivec4> view;
+			// The display, its world or its cursor went away: the world gets no pointer until the button is released.
+			bool lost = false;
+		};
+		// Whether a button was down at the end of the last gs::route_input: a press is one only when none was.
+		bool buttons_were_down() const { return m_buttons_were_down; }
+		void set_buttons_were_down(bool down) { m_buttons_were_down = down; }
+		// Escape as gs::route_input saw it last, and whether it took a focus away: then nobody sees it until it is let go.
+		bool escape_was_down() const { return m_escape_was_down; }
+		bool escape_is_eaten() const { return m_escape_eaten; }
+		void set_escape(bool down, bool eaten) { m_escape_was_down = down; m_escape_eaten = down && eaten; }
+		const display_hold* held_display(std::string_view set) const {
+			const auto it = m_display_holds.find(set);
+			return it == m_display_holds.end() ? nullptr : &it->second;
+		}
+		void hold_display(std::string_view set, display_hold hold) { m_display_holds.insert_or_assign(std::string{ set }, std::move(hold)); }
 		void clear_bindings();
 		std::size_t binding_count() const { return m_bindings.size(); }
 
@@ -87,7 +121,7 @@ namespace inp
 			return it == m_holds.end() ? mouse_hold{} : it->second;
 		}
 		void set_hold(std::string_view set, mouse_hold hold) { m_holds.insert_or_assign(std::string{ set }, std::move(hold)); }
-		void clear_holds() { m_holds.clear(); }
+		void clear_holds() { m_holds.clear(); m_display_holds.clear(); }
 		// The layers of a set (INPUT_STACK.md); gs::route_input keeps the base layer of every world in it.
 		input_stack& stack(std::string_view set);
 		// The live layers of the set's last gs::route_input, top first, with what reached each (MCP's input.actions); null
@@ -152,6 +186,7 @@ namespace inp
 		{
 			input_target target;
 			glm::ivec4 rect;
+			bool game_view = false;
 		};
 
 		std::shared_ptr<const ecs_input_manager> m_source;
@@ -165,5 +200,9 @@ namespace inp
 		std::shared_ptr<input_router*> m_self;
 		// Last: input_router is made by the engine, but keep the older members where they were.
 		std::map<std::string, std::vector<layer_reach>, std::less<>> m_last_layers;
+		std::map<std::string, display_hold, std::less<>> m_display_holds;
+		bool m_buttons_were_down = false;
+		bool m_escape_was_down = false;
+		bool m_escape_eaten = false;
 	};
 }
