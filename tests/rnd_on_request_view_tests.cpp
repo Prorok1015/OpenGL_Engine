@@ -259,6 +259,45 @@ BOOST_AUTO_TEST_CASE(AGeometryThatIsReadAgain_WakesTheView)
 	BOOST_TEST(count().empty());
 }
 
+BOOST_AUTO_TEST_CASE(AMeshWhoseMaterialStillLoads_IsDrawnWhenItIsThere)
+{
+	struct mesh_probe final : rnd::extractor_interface
+	{
+		std::size_t meshes = 0;
+		void extract(rnd::frame_context& context) override
+		{
+			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				meshes = packet.opaque_draws.size();
+			}
+		}
+	};
+	const auto last_drawn = std::make_shared<mesh_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(last_drawn);
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag late = res::tag::make("materials/__late__.material.desc");
+	BOOST_REQUIRE(resources.store(late, to_bytes(std::string{
+		R"({"__type":"material_desc","__version":1,"shader":"res://shaders/scene.shader.desc"})" })));
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	BOOST_TEST(last_drawn->meshes == 1u);
+
+	add_mesh(world, "late", k_box, 24, 36, resources.require<scn::material_desc>(late));
+	scn::request_redraw(world.state());
+	settle();
+	BOOST_TEST(last_drawn->meshes == 2u);
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialThatDoesNotLoad_KeepsNoViewAwake)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	add_mesh(world, "broken", k_box, 24, 36,
+		storage.require<res::resource_system>().require<scn::material_desc>(res::tag::make("materials/__none__.material.desc")));
+	settle();
+	BOOST_TEST(count().empty());
+	BOOST_TEST(!pipeline_of(world).redraw);
+}
+
 BOOST_AUTO_TEST_CASE(AMovedCamera_AndItsOwnSettings_WakeIt)
 {
 	auto& world = add_view("ui", 1, k_screen);
