@@ -18,6 +18,22 @@ namespace
 		return glm::packUnorm4x8(glm::vec4(glm::vec3(color) * color.a, color.a));
 	}
 
+	// Moves the end of [from, to] that `by` points at outwards, and the texture coordinates with it.
+	void extend(float& from, float& to, float& uv_from, float& uv_to, float by)
+	{
+		if (by == 0.0f || to <= from) {
+			return;
+		}
+		const float uv_by = by * (uv_to - uv_from) / (to - from);
+		if (by > 0.0f) {
+			to += by;
+			uv_to += uv_by;
+		} else {
+			from += by;
+			uv_from += uv_by;
+		}
+	}
+
 	// Cuts [from, to] to [0, limit] and moves the texture coordinates with it; false when nothing is left.
 	bool cut(float& from, float& to, float& uv_from, float& uv_to, float limit)
 	{
@@ -56,6 +72,8 @@ namespace
 		float top = glyph.position.y;
 		float bottom = glyph.position.y + glyph.extent.y;
 		glm::vec4 uv = glyph.uv_rect;
+		extend(left, right, uv.x, uv.z, style.shadow_offset.x);
+		extend(top, bottom, uv.y, uv.w, style.shadow_offset.y);
 		if (!cut(left, right, uv.x, uv.z, style.clip_box.x) || !cut(top, bottom, uv.y, uv.w, style.clip_box.y)) {
 			return false;
 		}

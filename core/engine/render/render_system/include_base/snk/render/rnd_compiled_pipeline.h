@@ -75,6 +75,13 @@ namespace rnd
 			const auto it = std::ranges::find_if(passes, [&](const compiled_pipeline_pass& p) { return p.name == name; });
 			return it == passes.end() ? nullptr : &*it;
 		}
+
+		bool sorts_by_hierarchy() const
+		{
+			return std::ranges::any_of(passes, [](const compiled_pipeline_pass& p) {
+				return p.enabled && p.pass.filter && p.pass.filter->sort == pass_sort_mode::hierarchy;
+			});
+		}
 	};
 
 	// The loaded pass_desc a link's `__parent` names, or null with `failure` set to why.

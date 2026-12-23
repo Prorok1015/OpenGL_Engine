@@ -8,7 +8,10 @@
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_frame.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/render/text/rnd_text_effects.h>
+#include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/config/cfg_variables.h>
@@ -61,6 +64,18 @@ struct seen_packet
 	std::vector<rnd::draw_call_t> opaque;
 	std::vector<rnd::draw_call_t> transparent;
 	std::vector<rnd::per_draw_params> per_draw;
+	std::vector<rnd::object_params> params;
+
+	// What each of the texts' draws draws, in the packet's order.
+	std::vector<rnd::text_layer> layers(const std::vector<rnd::draw_call_t>& draws) const
+	{
+		std::vector<rnd::text_layer> out;
+		for (const rnd::draw_call_t& draw : texts(draws)) {
+			out.push_back(draw.params.is_valid() ? static_cast<rnd::text_layer>(static_cast<int>(params.at(draw.params.index).values[3].w))
+				: rnd::text_layer::letters);
+		}
+		return out;
+	}
 
 	static bool of_text(const rnd::draw_call_t& draw) { return draw.geometry == rnd::frame_stream_geometry; }
 	std::vector<rnd::draw_call_t> texts(const std::vector<rnd::draw_call_t>& draws) const
@@ -84,6 +99,7 @@ struct packet_probe final : rnd::extractor_interface
 			seen.opaque.assign(packet.opaque_draws.begin(), packet.opaque_draws.end());
 			seen.transparent.assign(packet.transparent_draws.begin(), packet.transparent_draws.end());
 			seen.per_draw.assign(packet.per_draw.begin(), packet.per_draw.end());
+			seen.params.assign(packet.params.begin(), packet.params.end());
 			packets.push_back(std::move(seen));
 		}
 	}
@@ -200,6 +216,19 @@ BOOST_FIXTURE_TEST_CASE(TheSmallestSize_IsTheCfgKey, large_min_px_fixture)
 	const auto& packets = settled();
 	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
 	BOOST_TEST(packets[0].texts(packets[0].transparent).empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(AnOrthographicView_DrawsATextBelowTheSmallestSize, large_min_px_fixture)
+{
+	fx.add_camera(*world, 0, k_view);
+	auto& ortho = fx.add_camera(*world, 1, k_view);
+	ortho.projection = scn::camera_projection::ortho;
+	ortho.ortho_size = 10.f;
+	spawn("A");
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 2u);
+	BOOST_TEST(packets[0].texts(packets[0].transparent).empty());
+	BOOST_TEST(packets[1].texts(packets[1].transparent).size() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -465,6 +494,114 @@ BOOST_AUTO_TEST_CASE(ANodesMeshImageAndText_AreDrawnInThatOrder_UnderASortByHier
 	constexpr unsigned int glyph = 6;
 	const std::vector<unsigned int> expected{ k_box_indices, nine_slice, glyph, k_box_indices, nine_slice, glyph };
 	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
+// #1660: outline, glow and shadow.
+constexpr scn::text_effects k_all_effects{ .outline_width = 0.05f, .glow_radius = 0.05f, .shadow_offset = { 0.05f, 0.05f } };
+using layer = rnd::text_layer;
+
+BOOST_AUTO_TEST_CASE(TheEffectsOfAText_AreWholeLayersUnderItsLetters_InAUiView)
+{
+	test_util::use_ui_pipeline(fx.storage);
+	fx.add_camera(*world, 0, k_view);
+	rasterize_at(1500);	// one glyph fills a 2048 px atlas page
+	world->state().emplace<scn::text_effects>(spawn("AB"), k_all_effects);
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
+	const std::vector<layer> expected{ layer::shadow, layer::shadow, layer::glow, layer::glow, layer::outline, layer::outline,
+		layer::letters, layer::letters };
+	BOOST_TEST((packets[0].layers(packets[0].transparent) == expected));
+	const auto draws = packets[0].texts(packets[0].transparent);
+	BOOST_REQUIRE_EQUAL(draws.size(), expected.size());
+	for (std::size_t i = 0; i < draws.size(); ++i) {
+		BOOST_TEST(draws[i].ind_begin == draws[i % 2].ind_begin);
+		BOOST_TEST(draws[i].hierarchy_order == draws[0].hierarchy_order);
+		const rnd::per_draw_params& own = packets[0].per_draw.at(draws[i].per_draw.index);
+		BOOST_CHECK(own.texture == packets[0].per_draw.at(draws[i % 2].per_draw.index).texture);
+		BOOST_TEST((own.slice == glm::vec4{ 0.f }) == (expected[i] == layer::letters));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheEffectsOfABlendText_AreOneDraw_InAViewWithoutAnOrder)
+{
+	fx.add_camera(*world, 0, k_view);
+	world->state().emplace<scn::text_effects>(spawn("AB"), k_all_effects);
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
+	BOOST_TEST((packets[0].layers(packets[0].transparent) == std::vector<layer>{ layer::all }));
+}
+
+BOOST_AUTO_TEST_CASE(TheEffectsOfACutoutText_AreLayers_InThePrepassToo_WithoutAGlow)
+{
+	fx.add_camera(*world, 0, k_view);
+	world->state().emplace<scn::text_effects>(spawn("AB", scn::text_render_mode::cutout), k_all_effects);
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 1u);
+	const std::vector<layer> expected{ layer::shadow, layer::outline, layer::letters };
+	BOOST_TEST((packets[0].layers(packets[0].opaque) == expected));
+	BOOST_TEST(pass_named(fx.capture_frame(), "prepass").draws.size() == expected.size());
+}
+
+BOOST_AUTO_TEST_CASE(EffectsThatShowNothing_LeaveTheDrawOfThePlainText)
+{
+	test_util::use_ui_pipeline(fx.storage);
+	fx.add_camera(*world, 0, k_view);
+	const entt::entity text = spawn("AB");
+	scn::text_effects unseen = k_all_effects;
+	unseen.outline_color.a = unseen.glow_color.a = unseen.shadow_color.a = 0.f;
+	for (const scn::text_effects& effects : { scn::text_effects{}, unseen }) {
+		world->state().emplace_or_replace<scn::text_effects>(text, effects);
+		const auto& packets = settled();
+		BOOST_REQUIRE_EQUAL(packets.size(), 1u);
+		const auto draws = packets[0].texts(packets[0].transparent);
+		BOOST_REQUIRE_EQUAL(draws.size(), 1u);
+		BOOST_TEST(!draws[0].params.is_valid());
+		BOOST_TEST((packets[0].per_draw.at(draws[0].per_draw.index).slice == glm::vec4{ 0.f }));
+	}
+}
+
+// #1786: a look of the state gives the text its colour, and with it the opacity of the effects.
+BOOST_AUTO_TEST_CASE(TheEffectsOfAStyledText_FadeWithTheColourOfItsState)
+{
+	fx.add_camera(*world, 0, k_view);
+	auto& reg = world->state();
+	const entt::entity button = spawn("A");
+	reg.emplace<scn::ui_capture>(button);
+	reg.emplace<scn::text_effects>(button, k_all_effects);
+	scn::ui_style style;
+	style.hovered = scn::ui_state_look{ .color = glm::vec4{ 1.f, 1.f, 1.f, 0.25f }, .texture = {}, .uv_rect = {} };
+	reg.emplace<scn::ui_style>(button, style);
+	const auto outline_alpha = [&] {
+		const seen_packet& packet = probe->packets.at(0);
+		const auto draws = packet.texts(packet.transparent);
+		BOOST_REQUIRE_EQUAL(draws.size(), 1u);
+		return packet.params.at(draws[0].params.index).values[0].a;
+	};
+	settled();
+	BOOST_TEST(outline_alpha() == 1.f);
+
+	reg.emplace<scn::ui_state>(button, scn::ui_state{ static_cast<std::uint8_t>(scn::ui_state_flag::hovered) });
+	settled(1);
+	BOOST_TEST(outline_alpha() == 0.25f);
+}
+
+BOOST_AUTO_TEST_CASE(EffectsThatAreCut_GiveARow_UntilTheyFit)
+{
+	fx.add_camera(*world, 0, k_view);
+	auto& reg = world->state();
+	const entt::entity text = spawn("A");
+	reg.emplace<scn::name_component>(text, scn::name_component{ "title" });
+	reg.emplace<scn::text_effects>(text, scn::text_effects{ .shadow_offset = { 0.5f, 0.f } });
+	settled(1);
+	const auto* problems = reg.ctx().find<scn::view_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_REQUIRE_EQUAL(problems->rows.size(), 1u);
+	BOOST_TEST(problems->rows[0].find("'title'") != std::string::npos, problems->rows[0]);
+	BOOST_TEST(problems->rows[0].find("shadow_offset") != std::string::npos, problems->rows[0]);
+
+	reg.replace<scn::text_effects>(text, k_all_effects);
+	settled(1);
+	BOOST_TEST(problems->rows.empty());
 }
 
 // #1786: the label of a button follows the button; the text itself is not written.

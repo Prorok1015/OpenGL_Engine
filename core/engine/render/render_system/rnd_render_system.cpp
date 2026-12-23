@@ -269,19 +269,12 @@ struct rnd::render_system::pipeline_parts
 		instances.set_pass_modes(modes);
 	}
 
-	static bool sorts_by_hierarchy(const compiled_pipeline& pipeline)
-	{
-		return std::ranges::any_of(pipeline.passes, [](const compiled_pipeline_pass& pass) {
-			return pass.enabled && pass.pass.filter && pass.pass.filter->sort == pass_sort_mode::hierarchy;
-		});
-	}
-
 	void refresh_live_modes()
 	{
 		std::vector<bool> live(modes.size(), false);
 		bool sorted = false;
 		const auto mark = [&](const pipeline_runtime& built) {
-			sorted = sorted || sorts_by_hierarchy(built.pipeline());
+			sorted = sorted || built.pipeline().sorts_by_hierarchy();
 			for (const std::string& name : mode_names(built.pipeline())) {
 				const auto found = std::ranges::find(modes, name, &shader_pass_mode::name);
 				if (found != modes.end()) {

@@ -37,6 +37,8 @@ namespace rnd
 		text_render_mode render_mode = text_render_mode::blend;
 		// overflow: clip. Quads and their uv are cut to the box on every axis it is positive on; 0: no limit there.
 		glm::vec2 clip_box{ 0.0f };
+		// Each quad is made larger by this, x right and y down, so that the shadow of its glyph fits in it.
+		glm::vec2 shadow_offset{ 0.0f };
 	};
 
 	// pixel = entity.xy * scale + offset, for a view that keeps the text's plane square to the pixels.
