@@ -589,6 +589,7 @@ edt::autosave_snapshot edt::level_controller::capture_autosave() const
 		if (!stem.empty()) name = stem;
 	}
 	out.tree = level_file_json(worlds, name, m_state.level_guid, target);
+	if (m_state.level_tag.is_valid()) out.file_version = m_disk_version;
 	return out;
 }
 
@@ -919,10 +920,11 @@ std::optional<std::string> edt::level_controller::disk_conflict()
 
 void edt::level_controller::raise_conflict()
 {
+	if (!m_state.level_tag.is_valid()) return;
+	// A file that cannot be read now (another program writes it) is flagged too: Overwrite looks at it again.
 	const std::optional<std::vector<std::byte>> bytes = read_level_file();
-	if (!bytes) return;
 	m_disk_version = disk_state::unknown_version;
-	flag_disk_version(code_version_of(*bytes));
+	flag_disk_version(bytes ? code_version_of(*bytes) : m_disk_version);
 }
 
 void edt::level_controller::on_play_stopped(bool for_module_reload)

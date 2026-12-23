@@ -79,7 +79,8 @@ namespace edt
 		save_result save() override;
 		// The source's bytes Save would write (#1186): the poly file only, the geometry pair is derived from it.
 		autosave_snapshot autosave_capture() const override;
-		bool autosave_over_changed_file() const override { return changed_on_disk(); }
+		// code_version_of the file as the document read or wrote it; disk_state::unknown_version after raise_conflict.
+		const std::string& disk_version() const { return m_disk_version; }
 		bool edits_locked() const override { return m_locked && m_locked(); }
 		void bind_events(editor_events* events) override { m_events = events; }
 

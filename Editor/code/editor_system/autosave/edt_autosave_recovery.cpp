@@ -1,4 +1,5 @@
 #include "edt_autosave_recovery.h"
+#include "edt_code_commands.h"
 #include "edt_file_identity.h"
 #include "edt_shader_problems.h"
 #include <snk/common/fs_paths.h>
@@ -78,14 +79,6 @@ namespace
 		return out;
 	}
 
-	std::string hex_of(const edt::content_digest& digest)
-	{
-		std::string out;
-		out.reserve(digest.size() * 2);
-		for (const std::uint8_t byte : digest) out += std::format("{:02x}", static_cast<unsigned>(byte));
-		return out;
-	}
-
 	// Whether the bytes are a JSON object whose root __type is the level desc type.
 	bool is_level_text(std::span<const std::byte> bytes)
 	{
@@ -105,6 +98,8 @@ namespace
 		bool changed = false;
 		// The hash was not compared: the scan's byte budget was used up, the autosave names none, or the file cannot be read.
 		bool not_checked = false;
+		// code_version_of the bytes compared, when they are the ones the meta recorded.
+		std::string version;
 	};
 
 	// Whether the source is there and differs from what the meta recorded: by size first (no read), then by a hash read
@@ -141,12 +136,15 @@ namespace
 			used += size;
 			request.stamp_only = false;
 			edt::content_hasher hasher;
-			const pb::read_result read = pb::read_beneath_stream(request, [&hasher](std::span<const std::byte> chunk) {
+			edt::code_version_hasher version;
+			const pb::read_result read = pb::read_beneath_stream(request, [&hasher, &version](std::span<const std::byte> chunk) {
 				hasher.update(chunk);
+				version.update(chunk);
 				return true;
 			});
 			if (read.status == pb::read_status::ok) {
-				out.changed = hex_of(hasher.finish()) != meta.source_sha256;
+				out.changed = edt::hex_of(hasher.finish()) != meta.source_sha256;
+				if (!out.changed) out.version = version.finish();
 			} else {
 				out.not_checked = true;
 			}
@@ -406,6 +404,7 @@ namespace
 				record.source_exists = now.exists;
 				record.source_changed = now.changed;
 				record.source_not_checked = now.not_checked;
+				record.source_version = now.version;
 				if (!now.exists && record.not_restorable.empty()) record.not_restorable = "source missing: can only be discarded";
 			}
 			if (kind == edt::k_autosave_kind_scene && record.not_restorable.empty()) {
@@ -914,7 +913,7 @@ void edt::autosave_recovery::restore_next()
 	request.kind = found.meta.kind;
 	if (!found.meta.source.empty()) request.source = autosave_source_tag(found.meta.source).value_or(res::tag{});
 	request.bytes = found.bytes;
-	request.source_changed = found.source_changed || found.source_not_checked;
+	request.source_version = found.source_version;
 	if (request.source.is_valid() && m_ports.res_roots) {
 		// The question may have stood open for long: the file is looked at again.
 		std::uint64_t used = 0;
@@ -923,7 +922,7 @@ void edt::autosave_recovery::restore_next()
 			finish_record(session, record, restore_outcome{ "its file is gone from the project", {}, 0 });
 			return;
 		}
-		request.source_changed = now.changed || now.not_checked;
+		request.source_version = now.version;
 	}
 	request.leaf = std::string(autosave_leaf_of(found.file));
 	request.working_name = recovery_working_name(request.kind, request.leaf);

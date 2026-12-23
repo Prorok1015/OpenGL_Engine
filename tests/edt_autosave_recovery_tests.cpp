@@ -5,8 +5,10 @@
 #include "autosave/edt_autosave_files.h"
 #include "autosave/edt_autosave_recovery.h"
 #include "autosave/edt_autosave_restore.h"
+#include "autosave/edt_autosave_restore_ports.h"
 #include "autosave/edt_autosave_source.h"
 #include "edt_data_document.h"
+#include "edt_file_menu.h"
 #include "edt_level_controller.h"
 #include "edt_mesh_document.h"
 #include "edt_mesh_shape_asset.h"
@@ -19,6 +21,8 @@
 #include <snk/common/hash/sha256.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_system.h>
+#include <snk/editor/edt_action_registry.h>
+#include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
@@ -263,6 +267,17 @@ struct recovery_fixture : test_util::scene_env
 		put_raw(session, kind, edt::autosave_leaf_of(file), text, edt::autosave_meta_text(meta));
 	}
 
+	// An autosave made over `source_text`.
+	void put_record_over(const std::string& session, std::string_view kind, std::string_view source, std::string_view payload,
+		std::string_view source_text)
+	{
+		edt::autosave_meta meta = meta_of(session, kind, source, bytes_of(payload));
+		meta.source_size = source_text.size();
+		meta.source_sha256 = cmn::sha256_hex(bytes_of(source_text));
+		const std::string file = edt::autosave_file_of(session, kind, res::tag::make(source));
+		put_raw(session, kind, edt::autosave_leaf_of(file), payload, edt::autosave_meta_text(meta));
+	}
+
 	bool session_exists(const std::string& session) const { return fs::exists(cache / edt::autosave_session_folder(session)); }
 
 	edt::recovery_scan_options scan_options() const
@@ -289,6 +304,7 @@ struct recovery_fixture : test_util::scene_env
 		ports.own_session = [this] { return autosave->session(); };
 		ports.ensure_own_session = [this] { return autosave->ensure_session(); };
 		ports.adopt = [this](edt::document_id id, std::uint64_t generation) { autosave->adopt(id, generation); };
+		ports.register_frame = [this](std::string_view, std::function<bool()> poll) { frames.push_back(std::move(poll)); };
 		ports.headless = false;
 		ports.choose = [this](std::string title, std::string text, std::vector<std::string> options, std::function<void(std::optional<std::size_t>)> answer) {
 			asked.push_back({ std::move(title), std::move(text), std::move(options), std::move(answer) });
@@ -300,65 +316,62 @@ struct recovery_fixture : test_util::scene_env
 			}
 			return false;
 		};
-		ports.restore_scene = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
-			++scene_restores;
+		edt::restore_openers openers;
+		openers.load_level = [this](const edt::autosave_recovery::restore_request& request, std::function<void(std::string error)> loaded) {
+			before_open();
 			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
 			rs->store(copy, *request.bytes);
 			auto handle = rs->require_sync<scn::level_desc>(copy);
-			if (!level_ctrl.take_loaded_level(handle, request.source, copy)) {
-				done({ "the level did not load", {}, 0 });
-				return;
-			}
-			state.commit("Recovered autosave", edt::commit_mode::state_only);
-			if (request.source_changed) level_ctrl.raise_conflict();
-			done({ {}, state.id(), state.generation() });
+			loaded(level_ctrl.take_loaded_level(handle, request.source, copy) ? std::string{} : std::string{ "the level did not load" });
 		};
-		ports.restore_prefab = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
-			++other_restores;
+		openers.open_prefab = [this](const res::tag& tag) {
+			before_open();
 			prefab = std::make_unique<edt::prefab_document>(services);
 			prefab->assign_id(70);
 			prefab->set_files(layout());
-			prefab->open(request.source);
-			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
-			const std::string error = edt::restore_prefab_bytes(*rs, *rs, *prefab, copy, *request.bytes, request.source_changed);
-			done({ error, {}, prefab->generation() });
+			prefab->open(tag);
 		};
-		ports.restore_mesh = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
-			++other_restores;
+		openers.prefab_opening = [this](const res::tag&) { return prefab_frames > 0 && prefab_frames-- > 0; };
+		openers.prefab = [this](const res::tag&) { return prefab.get(); };
+		openers.open_mesh = [this](const res::tag& tag) {
+			before_open();
 			mesh = std::make_unique<edt::mesh_document>(mesh_services);
 			mesh->assign_id(90);
 			mesh->set_files(layout());
-			mesh->open(request.source);
-			const std::string error = edt::restore_mesh_bytes(*mesh, *request.bytes, request.source_changed);
-			done({ error, {}, mesh->generation() });
+			mesh->open(tag);
+			return mesh.get();
 		};
-		ports.restore_data = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
-			++other_restores;
+		openers.open_data = [this](const res::tag& tag) -> edt::data_document* {
+			before_open();
 			auto made = std::make_unique<edt::data_document>(services, layout());
-			const edt::open_result opened = made->open(request.source);
-			if (!opened.opened) {
-				done({ opened.error, {}, 0 });
-				return;
+			if (!made->open(tag).opened) return nullptr;
+			return &dynamic_cast<edt::data_document&>(documents.adopt(std::move(made)));
+		};
+		openers.open_shader = [this](const res::tag& tag) {
+			before_open();
+			for (edt::shader_source_document* open : shaders_open()) {
+				if (open->source() == tag) return true;
 			}
-			auto& data = dynamic_cast<edt::data_document&>(documents.adopt(std::move(made)));
-			const std::string error = edt::restore_data_bytes(data, *request.bytes, request.source_changed);
-			done({ error, data.id(), data.generation() });
+			auto made = std::make_unique<edt::shader_source_document>(services);
+			made->set_files(shader_layout());
+			made->open(tag);
+			if (!made->is_open()) return false;
+			documents.adopt(std::move(made));
+			return true;
 		};
-		ports.restore_shader_source = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
-			++other_restores;
-			const edt::shader_restore_result restored = edt::restore_shader_source(documents, [this](const res::tag& tag) {
-				for (edt::shader_source_document* open : shaders_open()) {
-					if (open->source() == tag) return true;
-				}
-				auto made = std::make_unique<edt::shader_source_document>(services);
-				made->set_files(shader_layout());
-				made->open(tag);
-				if (!made->is_open()) return false;
-				documents.adopt(std::move(made));
-				return true;
-			}, request.source, *request.bytes, request.source_changed);
-			done({ restored.error, restored.document, restored.generation });
+		edt::install_restore_ports(ports, state, level_ctrl, documents, services, std::move(openers), alive);
+		const auto counted = [](edt::autosave_recovery::restore_port port, int& count) {
+			return [port = std::move(port), &count](const edt::autosave_recovery::restore_request& request,
+				std::function<void(edt::autosave_recovery::restore_outcome)> done) {
+				++count;
+				port(request, std::move(done));
+			};
 		};
+		ports.restore_scene = counted(std::move(ports.restore_scene), scene_restores);
+		ports.restore_prefab = counted(std::move(ports.restore_prefab), other_restores);
+		ports.restore_mesh = counted(std::move(ports.restore_mesh), other_restores);
+		ports.restore_data = counted(std::move(ports.restore_data), other_restores);
+		ports.restore_shader_source = counted(std::move(ports.restore_shader_source), other_restores);
 		return ports;
 	}
 
@@ -466,6 +479,11 @@ struct recovery_fixture : test_util::scene_env
 	std::vector<std::string> messages;
 	int scene_restores = 0;
 	int other_restores = 0;
+	// Runs between the recovery's look at the file and the document's own read of it.
+	std::function<void()> before_open = [] {};
+	int prefab_frames = 0;
+	std::vector<std::function<bool()>> frames;
+	std::shared_ptr<int> alive = std::make_shared<int>(0);
 };
 
 }
@@ -1013,6 +1031,173 @@ BOOST_AUTO_TEST_CASE(ALevel_WhoseFileIsTheOneOfTheAutosave_IsSavedWithoutAQuesti
 	BOOST_TEST(read_file(content / "levels" / "a.desc").find("Barrel") != std::string::npos);
 }
 
+// The file is written between the last look of the recovery and the document's own read of it: what the document read is not
+// the file the autosave was made over.
+BOOST_AUTO_TEST_CASE(ALevel_WhoseFileIsWrittenWhileItOpens_IsAConflictToo)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	put_record_over(other_session(), "scene", "levels/a.desc", level_text("Barrel"), level_text("Crate"));
+	before_open = [this] { write_file(content / "levels" / "a.desc", level_text("Somebody")); };
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_TEST(state.changed_on_disk());
+	BOOST_TEST(!level_ctrl.quick_save_level());
+	BOOST_TEST(read_file(content / "levels" / "a.desc") == level_text("Somebody"));
+}
+
+BOOST_AUTO_TEST_CASE(APrefab_WhoseFileIsWrittenWhileItOpensOverFrames_IsAConflictToo)
+{
+	const auto with_child = [](std::string_view name) {
+		std::string text = k_prefab;
+		text.replace(text.find("arm"), 3, name);
+		return text;
+	};
+	const fs::path file = content / "prefabs" / "a.prefab.desc";
+	write_file(file, k_prefab);
+	put_record_over(other_session(), "prefab", "prefabs/a.prefab.desc", with_child("leg"), k_prefab);
+	before_open = [&] { write_file(file, with_child("eye")); };
+	prefab_frames = 2;
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(prefab != nullptr);
+	BOOST_TEST(!prefab->is_dirty());
+	BOOST_REQUIRE_EQUAL(frames.size(), 1u);
+	BOOST_TEST(frames[0]());
+	BOOST_TEST(!frames[0]());
+
+	BOOST_TEST(messages.empty());
+	BOOST_TEST(prefab->is_dirty());
+	BOOST_TEST(prefab->changed_on_disk());
+	BOOST_TEST(!prefab->save().saved);
+	BOOST_TEST(read_file(file) == with_child("eye"));
+}
+
+BOOST_AUTO_TEST_CASE(ADataDocument_WhoseFileIsWrittenWhileItOpens_IsAConflictToo)
+{
+	const auto with_speed = [](int speed) { return std::format(R"({{"__type":"test.recovery_settings","speed":{}.0}})", speed); };
+	write_file(content / "settings.desc", with_speed(2));
+	put_record_over(other_session(), "data", "settings.desc", with_speed(5), with_speed(2));
+	before_open = [&] { write_file(content / "settings.desc", with_speed(3)); };
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_REQUIRE(data_open() != nullptr);
+	BOOST_TEST(data_open()->is_dirty());
+	BOOST_TEST(data_open()->changed_on_disk());
+	BOOST_TEST(!data_open()->save().saved);
+	BOOST_TEST(read_file(content / "settings.desc") == with_speed(3));
+}
+
+// A document that read its file from the autosave's own version is restored without a question, whatever its kind.
+BOOST_AUTO_TEST_CASE(ADataDocument_WhoseFileIsTheOneOfTheAutosave_IsSavedWithoutAQuestion)
+{
+	const std::string on_disk = R"({"__type":"test.recovery_settings","speed":2.0})";
+	write_file(content / "settings.desc", on_disk);
+	put_record_over(other_session(), "data", "settings.desc", R"({"__type":"test.recovery_settings","speed":5.0})", on_disk);
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(data_open() != nullptr);
+	BOOST_TEST(!data_open()->changed_on_disk());
+	const edt::save_result saved = data_open()->save();
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_TEST(read_file(content / "settings.desc") != on_disk);
+}
+
+// Another program holds the file at the moment of the restore: the level is flagged all the same.
+BOOST_AUTO_TEST_CASE(ALevel_WhoseFileCannotBeReadWhenTheConflictIsRaised_IsFlaggedAllTheSame)
+{
+	const fs::path file = content / "levels" / "a.desc";
+	write_file(file, level_text("Crate"));
+	put_record_over(other_session(), "scene", "levels/a.desc", level_text("Barrel"), level_text("Crate"));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(state.is_dirty());
+	BOOST_REQUIRE(!state.changed_on_disk());
+
+	fs::remove(file);
+	level_ctrl.raise_conflict();
+	BOOST_TEST(state.changed_on_disk());
+	write_file(file, level_text("Crate"));
+	signal("levels/a.desc");
+	BOOST_TEST(state.changed_on_disk());
+	BOOST_TEST(!level_ctrl.quick_save_level());
+	BOOST_TEST(read_file(file) == level_text("Crate"));
+}
+
+// The file was changed and the watcher has not said so (or never will): the autosave must not name that file as its own.
+BOOST_AUTO_TEST_CASE(AnAutosave_OverAFileChangedWithoutASignal_NamesNoHash_AndItsRestoreIsAConflict)
+{
+	const fs::path file = content / "settings.desc";
+	write_file(file, R"({"__type":"test.recovery_settings","speed":2.0})");
+	auto made = std::make_unique<edt::data_document>(services, layout());
+	BOOST_REQUIRE(made->open(res::tag::make("settings.desc")).opened);
+	auto& edited = dynamic_cast<edt::data_document&>(documents.adopt(std::move(made)));
+	BOOST_REQUIRE(edited.edit([](json::value& shown) {
+		shown.as_object()["speed"] = 5.0;
+		return true;
+	}));
+	const std::string by_somebody = R"({"__type":"test.recovery_settings","speed":3.0})";
+	write_file(file, by_somebody);
+	autosave->tick();
+	now += 61s;
+	autosave->tick();
+	std::optional<edt::autosave_meta> written = own_meta("data", "settings.desc");
+	BOOST_REQUIRE(written.has_value());
+	BOOST_TEST(written->source_sha256.empty());
+	BOOST_TEST(!written->source_size.has_value());
+	const std::vector<std::byte> payload = own_payload("data", "settings.desc");
+	documents.close(edited.id());
+
+	const std::string crashed = other_session();
+	written->session = crashed;
+	put_raw(crashed, "data", "settings.desc", std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
+		edt::autosave_meta_text(*written));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_REQUIRE(data_open() != nullptr);
+	BOOST_TEST(data_open()->changed_on_disk());
+	BOOST_TEST(!data_open()->save().saved);
+	BOOST_TEST(read_file(file) == by_somebody);
+}
+
+BOOST_AUTO_TEST_CASE(AnAgent_IsRefusedTheSaveOfARestoredLevel_WhoseFileChanged)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	const std::string on_disk = read_file(content / "levels" / "a.desc");
+	put_record_of_a_changed_source(other_session(), "scene", "levels/a.desc", bytes_of(level_text("Barrel")));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(state.is_dirty());
+
+	edt::dialog_service dialogs;
+	edt::action_registry actions;
+	edt::save_all_scene_ports scene;
+	scene.level_path = [this] { return std::string(state.level_tag.relative()); };
+	scene.quick_save = [this] { return level_ctrl.quick_save_level(); };
+	scene.disk_conflict = [this] { return level_ctrl.disk_conflict(); };
+	edt::file_menu_hooks hooks;
+	hooks.has_scene = [] { return true; };
+	hooks.is_dirty = [this] { return state.is_dirty(); };
+	hooks.level_path = scene.level_path;
+	hooks.quick_save = scene.quick_save;
+	hooks.save_level_as = [this](const std::string& path) { return level_ctrl.save_level_as(path); };
+	hooks.level_disk_conflict = scene.disk_conflict;
+	hooks.save_all = [this, scene] { return edt::save_all_write(documents, scene); };
+	edt::file_menu menu(dialogs, actions, std::move(hooks));
+	menu.register_actions();
+
+	const cmd::result saved = actions.commands().invoke("file.save", json::object{}, cmd::origin::agent("s1"));
+	BOOST_TEST(!saved.ok);
+	BOOST_TEST(saved.code == cmd::codes::needs_input, saved.error);
+	const cmd::result all = actions.commands().invoke("file.save_all", json::object{}, cmd::origin::agent("s1"));
+	BOOST_TEST(!all.ok);
+	BOOST_TEST(all.code == cmd::codes::needs_input, all.error);
+	BOOST_TEST(state.is_dirty());
+	BOOST_TEST(read_file(content / "levels" / "a.desc") == on_disk);
+}
+
 BOOST_AUTO_TEST_CASE(OnlyTheNewestLevel_IsRestored_TheOthersAreKept)
 {
 	write_file(content / "levels" / "a.desc", level_text("Crate"));
@@ -1300,10 +1485,10 @@ BOOST_AUTO_TEST_CASE(AShaderSource_AlreadyOpenWithUnsavedChanges_IsNotRestoredOv
 BOOST_AUTO_TEST_CASE(RestoreShaderSource_WhenTheShaderDoesNotOpen_SaysSo)
 {
 	const edt::shader_restore_result result = edt::restore_shader_source(documents, [](const res::tag&) { return false; },
-		res::tag::make("shaders/a.frag"), bytes_of("x"), false);
+		res::tag::make("shaders/a.frag"), bytes_of("x"), {});
 	BOOST_TEST(result.error == "the shader did not open");
 	const edt::shader_restore_result unfound = edt::restore_shader_source(documents, [](const res::tag&) { return true; },
-		res::tag::make("shaders/a.frag"), bytes_of("x"), false);
+		res::tag::make("shaders/a.frag"), bytes_of("x"), {});
 	BOOST_TEST(unfound.error == "the shader did not open");
 }
 

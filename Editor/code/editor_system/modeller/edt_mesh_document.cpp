@@ -194,6 +194,7 @@ edt::autosave_snapshot edt::mesh_document::autosave_capture() const
 		return out;
 	}
 	out.bytes = bytes_of(text);
+	out.file_version = m_disk_version;
 	return out;
 }
 

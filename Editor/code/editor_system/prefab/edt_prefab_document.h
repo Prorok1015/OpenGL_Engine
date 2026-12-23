@@ -90,7 +90,8 @@ namespace edt
 
 		// The bytes Apply would write for the working copy (#1186); nothing is written, nothing changes.
 		autosave_snapshot autosave_capture() const override;
-		bool autosave_over_changed_file() const override { return changed_on_disk(); }
+		// code_version_of the file as the document read or wrote it; disk_state::unknown_version after raise_conflict.
+		const std::string& disk_version() const { return m_disk_version; }
 
 		// Where the project's desc files are (the checks of an Apply); without it nothing can be written.
 		void set_files(desc_file_layout files) { m_files = std::move(files); }

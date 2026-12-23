@@ -1,6 +1,8 @@
 #include "edt_autosave_component.h"
 #include "edt_autosave_files.h"
 #include "edt_autosave_source.h"
+#include "edt_code_commands.h"
+#include "edt_file_identity.h"
 #include <snk/common/hash/sha256.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_document_manager.h>
@@ -12,7 +14,10 @@
 #include <snk/platform/plt_process.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <exception>
+#include <fstream>
 #include <mutex>
 #include <format>
 #include <system_error>
@@ -36,6 +41,36 @@ namespace
 		std::optional<fs::path> source_file;
 	};
 
+	struct source_hashes
+	{
+		std::uint64_t size = 0;
+		std::string sha256;
+		std::string version;
+	};
+
+	// Both hashes of one read, so they are of the same bytes. nullopt: it cannot be read or is over the limit.
+	std::optional<source_hashes> hashes_of(const fs::path& file)
+	{
+		std::ifstream in(file, std::ios::binary);
+		if (!in) return std::nullopt;
+		edt::content_hasher sha256;
+		edt::code_version_hasher version;
+		source_hashes out;
+		std::vector<char> chunk(std::size_t{ 64 } << 10);
+		while (in) {
+			in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+			const std::span<const std::byte> read = std::as_bytes(std::span(chunk.data(), static_cast<std::size_t>(in.gcount())));
+			out.size += read.size();
+			if (out.size > k_hashed_source_limit) return std::nullopt;
+			sha256.update(read);
+			version.update(read);
+		}
+		if (in.bad()) return std::nullopt;
+		out.sha256 = edt::hex_of(sha256.finish());
+		out.version = version.finish();
+		return out;
+	}
+
 	std::string write_now(write_order& order)
 	{
 		const std::vector<std::byte> bytes = edt::autosave_bytes(order.snapshot);
@@ -45,13 +80,10 @@ namespace
 		order.meta.payload_size = bytes.size();
 		order.meta.payload_sha256 = cmn::sha256_hex(bytes);
 		if (order.source_file) {
-			std::error_code ec;
-			const std::uintmax_t size = fs::file_size(*order.source_file, ec);
-			if (!ec && size <= k_hashed_source_limit) {
-				if (std::optional<std::string> sha = cmn::sha256_file_hex(*order.source_file)) {
-					order.meta.source_size = static_cast<std::uint64_t>(size);
-					order.meta.source_sha256 = std::move(*sha);
-				}
+			std::optional<source_hashes> on_disk = hashes_of(*order.source_file);
+			if (on_disk && on_disk->version == order.snapshot.file_version) {
+				order.meta.source_size = on_disk->size;
+				order.meta.source_sha256 = std::move(on_disk->sha256);
 			}
 		}
 		order.meta.saved_at = edt::autosave_time_now();
@@ -212,7 +244,7 @@ void edt::autosave_component::write(document& doc, tracked& record, document_id 
 	order.meta.source = autosave_source_text(doc.source());
 	order.meta.kind = std::string(doc.kind());
 	order.meta.generation = generation;
-	if (doc.source().is_valid() && !source->autosave_over_changed_file()) {
+	if (doc.source().is_valid() && !order.snapshot.file_version.empty()) {
 		if (const std::optional<res::disk_file> disk = m_ports.resources.disk_file_of(doc.source())) {
 			order.source_file = disk->file;
 		}

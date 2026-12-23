@@ -1064,6 +1064,7 @@ edt::autosave_snapshot edt::data_document::autosave_capture() const
 	save_form form = save_bytes();
 	out.bytes = std::move(form.bytes);
 	out.error = std::move(form.error);
+	out.file_version = m_version;
 	return out;
 }
 

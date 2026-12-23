@@ -116,7 +116,7 @@
 #include "../autosave/edt_autosave_settings.h"
 #include "../autosave/edt_autosave_recovery.h"
 #include "../modeller/edt_modeller_settings.h"
-#include "../autosave/edt_autosave_restore.h"
+#include "../autosave/edt_autosave_restore_ports.h"
 #include "edt_data_document.h"
 #include "edt_mesh_documents.h"
 #include <snk/gui/gui_theme_service.h>
@@ -1067,88 +1067,50 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 		return false;
 	};
 	ports.host_name = [] { return this_host_name(); };
-	ports.restore_scene = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
+	restore_openers openers;
+	openers.load_level = [this](const autosave_recovery::restore_request& request, std::function<void(std::string error)> loaded) {
 		if (m_state.is_dirty()) {
-			done({ "the open level has unsaved changes: save or discard them, then restore again at the next start", {}, 0 });
+			loaded("the open level has unsaved changes: save or discard them, then restore again at the next start");
 			return;
 		}
 		// Another load's watch would take our `ended` (a taken implicit id is not registered again).
 		if (m_level_load->in_progress() || editor_layer->has_implicit_prefix("edt/load_level")) {
-			done({ "another level is loading", {}, 0 });
+			loaded("another level is loading");
 			return;
 		}
 		auto copy = std::make_shared<res::tag>();
-		auto ended = [this, done, copy, source = request.source, source_changed = request.source_changed](bool loaded) {
-			if (!loaded) {
-				done({ "the level did not load", {}, 0 });
-				return;
+		auto ended = [this, loaded, copy, source = request.source](bool done) {
+			if (!done) {
+				loaded("the level did not load");
+			} else if (!(m_state.editor_tag == *copy) || !(m_state.level_tag == source)) {
+				loaded("another level was loaded instead");
+			} else {
+				loaded({});
 			}
-			if (!(m_state.editor_tag == *copy) || !(m_state.level_tag == source)) {
-				done({ "another level was loaded instead", {}, 0 });
-				return;
-			}
-			m_state.commit("Recovered autosave", commit_mode::state_only);
-			if (source_changed) m_level_ctrl.raise_conflict();
-			done({ {}, m_state.id(), m_state.generation() });
 		};
 		if (!m_level_load->begin_and_watch(request.source, std::move(ended), std::vector<std::byte>(*request.bytes))) {
-			done({ "it is not a level file", {}, 0 });
+			loaded("it is not a level file");
 			return;
 		}
 		*copy = m_level_load->loading_copy();
 	};
-	ports.restore_prefab = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		m_prefab->open(request.source);
-		auto settle = [this, request, done, alive = std::weak_ptr<int>(m_recovery_alive)]() {
-			if (!alive.lock()) return false;
-			if (m_prefab->opening(request.source)) return true;
-			prefab_document* prefab = m_prefab->open_document(request.source);
-			if (!prefab) {
-				done({ "the prefab did not open", {}, 0 });
-				return false;
-			}
-			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
-			const std::string error = restore_prefab_bytes(*m_services.writable_resources(), *m_services.resources(), *prefab, copy, *request.bytes, request.source_changed);
-			done(error.empty() ? autosave_recovery::restore_outcome{ {}, prefab->id(), prefab->generation() }
-				: autosave_recovery::restore_outcome{ error, {}, 0 });
-			return false;
-		};
-		if (!m_prefab->opening(request.source)) {
-			settle();
-			return;
-		}
-		editor_layer->register_implicit(std::format("edt/autosave_recovery/prefab/{}", request.serial), std::move(settle));
+	openers.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); };
+	openers.prefab_opening = [this](const res::tag& tag) { return m_prefab->opening(tag); };
+	openers.prefab = [this](const res::tag& tag) { return m_prefab->open_document(tag); };
+	openers.open_mesh = [this](const res::tag& tag) {
+		m_modeller->open(tag);
+		return mesh_of_source(m_context->documents(), tag);
 	};
-	ports.restore_mesh = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		m_modeller->open(request.source);
-		mesh_document* mesh = mesh_of_source(m_context->documents(), request.source);
-		if (!mesh) {
-			done({ "the mesh did not open", {}, 0 });
-			return;
-		}
-		const std::string error = restore_mesh_bytes(*mesh, *request.bytes, request.source_changed);
-		done(error.empty() ? autosave_recovery::restore_outcome{ {}, mesh->id(), mesh->generation() } : autosave_recovery::restore_outcome{ error, {}, 0 });
-	};
-	ports.restore_shader_source = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		const shader_restore_result restored = restore_shader_source(m_context->documents(),
-			[this](const res::tag& tag) { return m_shader_editor && m_shader_editor->open(tag, 0, true); },
-			request.source, *request.bytes, request.source_changed);
-		done(restored.error.empty() ? autosave_recovery::restore_outcome{ {}, restored.document, restored.generation }
-			: autosave_recovery::restore_outcome{ restored.error, {}, 0 });
-	};
-	ports.restore_data = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		m_asset_open->data_documents().open(request.source, true);
+	openers.open_data = [this](const res::tag& tag) {
+		m_asset_open->data_documents().open(tag, true);
 		data_document* data = nullptr;
-		m_context->documents().for_each([&data, &request](document& open) {
-			if (auto* found = dynamic_cast<data_document*>(&open); found && found->source() == request.source) data = found;
+		m_context->documents().for_each([&data, &tag](document& open) {
+			if (auto* found = dynamic_cast<data_document*>(&open); found && found->source() == tag) data = found;
 		});
-		if (!data) {
-			done({ "it did not open as a data document", {}, 0 });
-			return;
-		}
-		const std::string error = restore_data_bytes(*data, *request.bytes, request.source_changed);
-		done(error.empty() ? autosave_recovery::restore_outcome{ {}, data->id(), data->generation() } : autosave_recovery::restore_outcome{ error, {}, 0 });
+		return data;
 	};
+	openers.open_shader = [this](const res::tag& tag) { return m_shader_editor && m_shader_editor->open(tag, 0, true); };
+	install_restore_ports(ports, m_state, m_level_ctrl, m_context->documents(), m_services, std::move(openers), m_recovery_alive);
 	m_recovery = std::make_unique<autosave_recovery>(std::move(ports));
 	m_recovery->install();
 }

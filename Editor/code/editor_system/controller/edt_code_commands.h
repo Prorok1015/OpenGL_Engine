@@ -41,6 +41,18 @@ namespace edt
 	// "<fnv1a-64 hex>-<size>" of a file's bytes: what code.read gives and code.write/code.delete expect back.
 	std::string code_version_of(std::span<const std::byte> bytes);
 
+	// code_version_of a file read in chunks.
+	class code_version_hasher
+	{
+	public:
+		void update(std::span<const std::byte> bytes);
+		std::string finish() const;
+
+	private:
+		std::uint64_t m_hash = 14695981039346656037ull;
+		std::uint64_t m_size = 0;
+	};
+
 	// The policy's category of a call on `relative`: cmake_presets for a CMake file (CMakeLists.txt, *.cmake,
 	// CMake*Presets.json, whatever the case), else `otherwise`. A path the commands refuse anyway gets `otherwise`.
 	cmd::agent_category code_call_category(std::string_view relative, cmd::agent_category otherwise);

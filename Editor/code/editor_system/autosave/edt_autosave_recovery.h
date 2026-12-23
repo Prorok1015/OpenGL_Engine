@@ -56,6 +56,8 @@ namespace edt
 		// Whether the source changed was not checked (the scan's byte budget was used up, the autosave names no hash of it, it
 		// cannot be read); it can still be restored, as one whose source changed.
 		bool source_not_checked = false;
+		// code_version_of the source file while it is the one the meta recorded; empty: it changed or was not checked.
+		std::string source_version;
 		// Why it cannot be restored (it can be discarded); empty: it can.
 		std::string not_restorable;
 		// Set by a restore: its files left this session.
@@ -157,8 +159,9 @@ namespace edt
 			// system reads it with the kind's adapter (recovery_working_name).
 			std::string working_name;
 			std::uint64_t serial = 0;
-			// The source file differs from the one the autosave was made over, or that was not checked (see recovery_record::source_changed).
-			bool source_changed = false;
+			// code_version_of the file the autosave was made over, when it still was on disk just now; empty: the file changed or
+			// was not checked. A document that read another version comes back with a disk conflict (#1823).
+			std::string source_version;
 		};
 		struct restore_outcome
 		{

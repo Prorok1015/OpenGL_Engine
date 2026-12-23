@@ -126,7 +126,8 @@ namespace edt
 		// The same over the file as it is on disk now.
 		save_form save_bytes() const;
 		autosave_snapshot autosave_capture() const override;
-		bool autosave_over_changed_file() const override { return changed_on_disk(); }
+		// code_version_of the file as the document read or wrote it; disk_state::unknown_version after raise_conflict.
+		const std::string& disk_version() const { return m_version; }
 		// Where document_changed goes (set by the document_manager): announced when what the document shows changed
 		// without an edit of its own (a parent file was written, the file itself was changed by someone else).
 		void bind_events(editor_events* events) override { m_events = events; }

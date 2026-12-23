@@ -214,6 +214,7 @@ edt::autosave_snapshot edt::prefab_document::autosave_capture() const
 		out.error = "the prefab is not open";
 		return out;
 	}
+	out.file_version = m_disk_version;
 	std::string why;
 	out.bytes = prefab_file_bytes(m_services, *m_working, m_source_tag, &why);
 	if (out.bytes.empty()) {

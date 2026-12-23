@@ -69,5 +69,7 @@ namespace edt {
 	};
 
 	content_digest digest_of(std::span<const std::byte> bytes);
+	// Lowercase.
+	std::string hex_of(const content_digest& digest);
 
 } // namespace edt
