@@ -59,7 +59,8 @@ jobs:
   #   abi  - Windows MSVC Shared+PCH and Linux GCC Shared, the builds of the engine as a shared library. On a PR that is
   #          not a draft (as the PR is when Plan runs, not as the event saw it: #1268) and
   #          touches any header (.h, .hpp, .inl: SNK_API headers live outside include/ too), CMake
-  #          (CMakeLists.txt, *.cmake, *.cmake.in, cmake/**, CMakePresets.json) or a workflow (.github/**); always on a
+  #          (CMakeLists.txt, *.cmake, *.cmake.in, cmake/**, CMakePresets.json), a workflow (.github/**) or the project template
+  #          and its two-editors check (which only this build runs); always on a
   #          push and by hand. A PR whose file list is cut off at GitHub's 3000 files counts as touching them.
   # The changed files are read here, not through `paths:` on the trigger, so the workflow always starts and a required
   # check never waits for a run that does not come. The slow jobs (TSan, the packages, the benchmark) are nightly.yml.
@@ -83,7 +84,7 @@ jobs:
             const FAST = ['Windows MSVC Debug', 'Linux Clang Debug', 'Linux ASan+UBSan', 'Linux GCC no Assimp',
               'Coverage (Linux GCC Debug)', 'Editor visual smoke (Linux)'];
             const ABI_PATHS = [/\.(h|hpp|inl)$/, /(^|\/)CMakeLists\.txt$/, /\.cmake(\.in)?$/, /^cmake\//, /^CMakePresets\.json$/,
-              /^\.github\//];
+              /^\.github\//, /^Editor\/data\/templates\//, /^tools\/ci\/check_two_editors\.py$/];
             const LIST_FILES_LIMIT = 3000;
             let fast = true;
             let abi = true;
@@ -778,6 +779,26 @@ jobs:
           grep -q "config: .*/config/editor.cfg" "$log"
           grep -q "level loaded: .*smoke_level.desc" "$log"
           if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the installed editor's log"; exit 1; fi
+
+      # PRJ06 (#1813): a new project from the template, its module built by each editor against the SDK it finds, run in
+      # Play and saved by the installed editor and by the build tree's: the same state and the same files.
+      - name: One project in the installed editor and in the build tree's editor
+        timeout-minutes: 40
+        run: |
+          unset LD_LIBRARY_PATH SNAKE_SDK_DIR
+          tools/ci/check_two_editors.py --installed-prefix "${RUNNER_TEMP}/editor_prefix" \
+            --build-editor build/ci-linux-gcc-debug/Editor/editor --build-config Editor/config/editor.cfg \
+            --work "${RUNNER_TEMP}/two_editors"
+
+      - name: Upload the two editors' logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: two-editors-log
+          path: |
+            ${{ runner.temp }}/two_editors/*/play.log
+            ${{ runner.temp }}/two_editors/*/build/
+          if-no-files-found: ignore
 
       - name: Upload the template run log
         if: failure()

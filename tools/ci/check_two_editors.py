@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""One project, the installed editor and the build tree's editor (PRJ06, #1813).
+
+Each editor gets its own copy of the same project, made from the project template. It builds the game module itself
+(Build Game, Ctrl+B, against the SDK it finds by itself), then runs headless over MCP: Play, a fixed number of frames of a
+fixed step, the state of the template's `game.spin` component, Stop and Save. Both must succeed without an error in the
+log, and give the same component state and the same project files, byte for byte.
+
+    tools/ci/check_two_editors.py --installed-prefix PREFIX --build-editor PATH --build-config PATH --work DIR
+
+Needs a display-less Linux with what tools/run_headless.sh needs, and cmake, ninja and the engine's compiler on PATH.
+"""
+import argparse
+import filecmp
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from headless_mcp_smoke import PROTOCOL_VERSION, EditorSession, SmokeFailure, call_tool  # noqa: E402
+
+TEMPLATE = os.path.join(ROOT, "Editor", "data", "templates", "projects", "empty")
+FRAME_DT = 1.0 / 60.0
+SPIN_SPEED = 90.0
+# What the editor and the build write for this machine; the rest of a project is what its team shares.
+PERSONAL = {"build", ".cache", ".snk", "logs", "layout_settings.ini"}
+BUILD_ENDED = "game module built:|the game module was not built|The game build failed"
+
+
+def read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def require(condition, message):
+    if not condition:
+        raise SmokeFailure(message)
+
+
+def build_module(editor, config, project, scratch):
+    actions = os.path.join(scratch, "build_actions.txt")
+    with open(actions, "w", encoding="utf-8") as handle:
+        handle.write(f"key ctrl+b\nwait_log 900 {BUILD_ENDED}\n")
+    shot = os.path.join(scratch, "build", "final.png")
+    subprocess.run(
+        [os.path.join(ROOT, "tools", "run_headless.sh"), "--editor", editor, "--config", config, "--frames", "5",
+         "--actions", actions, "--shot", shot, "--",
+         "--project", project, "--allow-engine-version-mismatch", "--trust-project"],
+        check=True, timeout=1500, env={**os.environ, "HEADLESS_USER_DIR": os.path.join(scratch, "user")})
+    log = read_text(os.path.join(scratch, "build", "editor.log"))
+    require("game module built:" in log, f"{editor} did not build the game module, see its log in {scratch}/build")
+    require(os.path.isfile(os.path.join(project, "build", "bin", "libgame.so")), f"no build/bin/libgame.so in {project}")
+
+
+def tool(session, request_id, name, args=None):
+    is_error, structured, text = call_tool(session, request_id, name, args)
+    require(not is_error, f"{name}: {text}")
+    return structured
+
+
+def wait_until(what, seconds, probe):
+    deadline = time.monotonic() + seconds
+    while True:
+        found = probe()
+        if found is not None:
+            return found
+        require(time.monotonic() < deadline, f"{what} did not happen within {seconds} s")
+        time.sleep(0.2)
+
+
+def play_and_save(editor, config, project, scratch, frames):
+    log_path = os.path.join(scratch, "play.log")
+    command = [editor, "--headless", "--mcp-stdio", "--config", config, "--project", project,
+               "--allow-engine-version-mismatch", "--trust-project", "--set", "app/fixed_frame_dt", f"{FRAME_DT:.7f}",
+               "app/freeze_after_frames", "1", "editor/user_data_path", os.path.join(scratch, "user")]
+    print("$ " + " ".join(command))
+    session = EditorSession(command, log_path, request_timeout=60, overall_timeout=600)
+    ids = iter(range(1, 100000))
+    try:
+        session.request(next(ids), "initialize", {
+            "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+            "clientInfo": {"name": "check_two_editors", "version": "1"}})
+        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        wait_until("the level did not settle", 240, lambda: "deterministic scene settled" in read_text(log_path) or None)
+
+        tool(session, next(ids), "play_start")
+        tool(session, next(ids), "app_advance", {"frames": frames})
+        items = tool(session, next(ids), "runtime_query", {"filter": {"has_component": ["game.spin"]}})["items"]
+        require(len(items) == 1, f"expected one entity with game.spin, found {items!r}")
+
+        def advanced():
+            got = tool(session, next(ids), "runtime_get", {"entity": items[0]["entity"], "components": ["game.spin"]})
+            return got if got["world_time"] >= frames * FRAME_DT - 1e-4 else None
+
+        got = wait_until(f"Play did not run {frames} frames", 60, advanced)
+        state = {"world_time": round(got["world_time"], 4), "name": got["name"], "components": got["components"]}
+        angle = got["components"]["game.spin"]["angle"]
+        require(abs(angle - SPIN_SPEED * frames * FRAME_DT) < 0.01, f"game.spin turned {angle} degrees in {frames} frames")
+
+        tool(session, next(ids), "play_stop")
+        tool(session, next(ids), "file_save")
+        code = session.close_and_wait(exit_timeout=120)
+        require(code == 0, f"{editor} exited with {code}")
+    finally:
+        session.kill()
+        session.close_files()
+    log = read_text(log_path)
+    require("module 'game' loaded" in log, f"the game module was not loaded, see {log_path}")
+    errors = [line for line in log.splitlines() if "[error]" in line or "[critical]" in line]
+    require(not errors, f"errors in {log_path}:\n" + "\n".join(errors[:20]))
+    return state
+
+
+def shared_files(project):
+    found = []
+    for folder, names, files in os.walk(project):
+        if folder == project:
+            names[:] = [name for name in names if name not in PERSONAL]
+            files = [name for name in files if name not in PERSONAL]
+        found += [os.path.relpath(os.path.join(folder, name), project) for name in files]
+    return sorted(found)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--installed-prefix", required=True, help="cmake --install prefix with the editor and snake_sdk")
+    parser.add_argument("--build-editor", required=True)
+    parser.add_argument("--build-config", required=True)
+    parser.add_argument("--work", required=True, help="an empty folder outside the repository")
+    parser.add_argument("--frames", type=int, default=60)
+    arguments = parser.parse_args()
+
+    prefix = os.path.abspath(arguments.installed_prefix)
+    editors = {
+        "installed": (os.path.join(prefix, "bin", "editor"), os.path.join(prefix, "config", "editor.cfg")),
+        "build": (os.path.abspath(arguments.build_editor), os.path.abspath(arguments.build_config)),
+    }
+    work = os.path.abspath(arguments.work)
+    pristine = os.path.join(work, "pristine")
+    shutil.copytree(TEMPLATE, pristine)
+    states, projects = {}, {}
+    try:
+        for name, (editor, config) in editors.items():
+            scratch = os.path.join(work, name)
+            projects[name] = os.path.join(scratch, "project")
+            shutil.copytree(pristine, projects[name])
+            print(f"== the {name} editor: {editor}")
+            build_module(editor, config, projects[name], scratch)
+            states[name] = play_and_save(editor, config, projects[name], scratch, arguments.frames)
+            print(f"{name}: {states[name]}")
+
+        require(states["installed"] == states["build"], f"the worlds differ: {states}")
+        files = shared_files(projects["installed"])
+        require(files == shared_files(projects["build"]),
+                f"the projects have other files: {files} / {shared_files(projects['build'])}")
+        _, different, errors = filecmp.cmpfiles(projects["installed"], projects["build"], files, shallow=False)
+        require(not different and not errors, f"the saved files differ: {different + errors}")
+    except (SmokeFailure, subprocess.SubprocessError) as failure:
+        print(f"::error::check_two_editors: {failure}")
+        return 1
+    print(f"check_two_editors: the same state and the same {len(files)} files")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
