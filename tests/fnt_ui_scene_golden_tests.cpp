@@ -1,0 +1,220 @@
+#include <boost/test/unit_test.hpp>
+
+#include "ui_sandbox_scene.hpp"
+#include "text_golden.hpp"
+#include <snk/desc/desc_system.h>
+#include <snk/driver/rnd_driver_interface.h>
+#include <snk/font_rasterizer/fnt_font_support.h>
+#include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
+#include <snk/render/rnd_frame_context.h>
+#include <snk/render/rnd_pipeline_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_render_system.h>
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_text_services.h>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_display_resize.h>
+#include <snk/scene/level/scn_view_problems.h>
+#include <snk/window/wnd_window_system.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <memory>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+// #1638: the sandbox's UI scene on a real GL driver against reference pictures, at both acceptance resolutions and UI
+// scales. Off by default, with the other GL pictures; CI runs them under Xvfb.
+
+namespace
+{
+	namespace tt = boost::unit_test;
+	namespace golden = test_util::text_golden;
+	using test_util::k_settle_frames;
+
+	// The textures, the fonts and the glyphs of the first screen are all in after these.
+	constexpr int k_frames = 60;
+
+	struct ui_scene_picture_fixture : test_util::ui_scene_input_fixture
+	{
+		ui_scene_picture_fixture() : ui_scene_input_fixture(test_util::fixture_window::real)
+		{
+			const auto window = storage.require<wnd::window_system>().get_active_window();
+			BOOST_REQUIRE_MESSAGE(window && window->gl_surface_ptr(), "no window with a GL surface: run under a display");
+			fnt::register_font_support(storage.require<res::resource_system>(), storage.require<desc::desc_system>());
+			storage.require<rnd::text_services>().set_glyph_rasterizer(std::make_shared<fnt::freetype_glyph_rasterizer>(),
+				[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+					done(work(std::stop_token{}));
+				});
+			storage.require<app::frame_stage_registry>().add_stage("ui_scene_draw_count", app::builtin_stage::extract,
+				app::stage_side::after, [this](app::stage_context&) {
+					for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+						if (!packet.camera.color_targets.empty() && packet.camera.color_targets[0] == hud_target) {
+							hud_draws = packet.opaque_draws.size() + packet.transparent_draws.size();
+						}
+					}
+				});
+		}
+
+		~ui_scene_picture_fixture()
+		{
+			storage.require<rnd::text_services>().set_glyph_rasterizer(nullptr, {});
+			fnt::unregister_font_support(storage.require<res::resource_system>());
+		}
+
+		const res::tag target{ res::tag::memory, "ui_scene_picture" };
+		res::tag hud_target{ res::tag::memory, "__ui_scene_hud" };
+		std::size_t hud_draws = 0;
+
+		void show(glm::ivec2 size, float player_scale)
+		{
+			open(size, player_scale, target);
+			frames(k_frames);
+		}
+
+		golden::picture read(const res::tag& tag, glm::ivec2 size)
+		{
+			auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+			const rnd::driver::texture_handle handle = textures.binding(textures.id_of(tag)).handle;
+			BOOST_REQUIRE_MESSAGE(static_cast<bool>(handle), "no texture " << tag.view());
+			const std::vector<std::byte> rows = storage.require<rnd::render_system>().get_driver()->read_texture(handle, { 0, 0, size });
+			const std::size_t row = static_cast<std::size_t>(size.x) * 4;
+			BOOST_REQUIRE_EQUAL(rows.size(), row * size.y);
+			golden::picture out;
+			out.size = size;
+			out.rgba.resize(rows.size());
+			for (int y = 0; y < size.y; ++y) {
+				std::memcpy(out.rgba.data() + row * y, rows.data() + row * (size.y - 1 - y), row);
+			}
+			return out;
+		}
+
+		static bool one_colour(const golden::picture& shown)
+		{
+			return std::ranges::equal(std::span(shown.rgba).subspan(4), std::span(shown.rgba).first(shown.rgba.size() - 4));
+		}
+
+		// What a person needs to tell where the picture was lost: the world's own target, its draws and what was refused.
+		std::string where_lost(const golden::picture& shown)
+		{
+			auto& hud = state_of("hud");
+			const entt::entity camera = hud.view<const scn::camera_component>().front();
+			const glm::ivec2 size = hud.get<scn::camera_component>(camera).m_viewport.size;
+			const golden::picture own = read(hud_target, size);
+			golden::write_png(std::filesystem::path("ui_scene_review") / "hud_target_blank.png", own);
+			std::string out = "window pixel";
+			for (int i = 0; i < 4; ++i) out += " " + std::to_string(static_cast<int>(static_cast<std::uint8_t>(shown.rgba[i])));
+			out += std::format("; hud target {}x{} {}, {} draws of its view", size.x, size.y,
+				one_colour(own) ? "of one colour" : "has a picture", hud_draws);
+			for (const char* world : { "room", "hud" }) {
+				const auto& reg = state_of(world);
+				if (const auto* view = reg.ctx().find<scn::view_problems>()) {
+					for (const std::string& row : view->rows) out += std::format("\n  {} view: {}", world, row);
+				}
+				if (const auto* fit = reg.ctx().find<scn::display_fit_problems>()) {
+					for (const std::string& row : fit->rows) out += std::format("\n  {} display fit: {}", world, row);
+				}
+			}
+			for (const auto& problem : storage.require<rnd::render_system>().pipeline_problems()) out += "\n  pipeline: " + problem.message;
+			return out;
+		}
+
+		golden::picture picture(const std::string& name)
+		{
+			BOOST_TEST(validating_driver()->state().total() == 0u);
+			golden::picture out = read(target, window);
+			// Nothing was drawn: not a picture to compare with, nor one to take as a reference.
+			if (one_colour(out)) {
+				golden::write_png(std::filesystem::path("ui_scene_review") / (name + "_blank.png"), out);
+				BOOST_FAIL("the frame is of one colour: " << where_lost(out));
+			}
+			return out;
+		}
+
+		void check(glm::ivec2 size, float player_scale, const std::string& name)
+		{
+			show(size, player_scale);
+			golden::check(name, picture(name));
+		}
+
+		// A picture for a person to look at, compared with nothing: CI uploads ui_scene_review/.
+		void keep_for_review(const std::string& name)
+		{
+			frames(k_settle_frames);
+			golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), picture(name));
+		}
+	};
+}
+
+BOOST_FIXTURE_TEST_SUITE(AppEngineGlPictureTests, ui_scene_picture_fixture)
+
+BOOST_AUTO_TEST_CASE(UiScene_1920x1080_100, * tt::disabled())
+{
+	check({ 1920, 1080 }, 1.f, "ui_scene_1920x1080_100");
+}
+
+BOOST_AUTO_TEST_CASE(UiScene_1920x1080_150, * tt::disabled())
+{
+	check({ 1920, 1080 }, 1.5f, "ui_scene_1920x1080_150");
+}
+
+BOOST_AUTO_TEST_CASE(UiScene_1280x800_100, * tt::disabled())
+{
+	check({ 1280, 800 }, 1.f, "ui_scene_1280x800_100");
+}
+
+BOOST_AUTO_TEST_CASE(UiScene_1280x800_150, * tt::disabled())
+{
+	check({ 1280, 800 }, 1.5f, "ui_scene_1280x800_150");
+}
+
+BOOST_AUTO_TEST_CASE(UiScene_ReviewFrames, * tt::disabled())
+{
+	show({ 1920, 1080 }, 1.f);
+
+	move_to(middle(hud_node("cards")));
+	frames(2);
+	for (int i = 0; i < 12; ++i) {
+		send(core::inp::scroll_move_event{ glm::vec2{ 0.f, -1.f } });
+		frames(1);
+	}
+	// A card that is whole under the cursor after the scroll.
+	left(core::inp::KEY_ACTION::DOWN);
+	frames(1);
+	left(core::inp::KEY_ACTION::UP);
+	keep_for_review("01_scrolled_with_a_chosen_card");
+
+	click(hud_node("open_dialog"));
+	keep_for_review("02_dialog");
+}
+
+BOOST_AUTO_TEST_CASE(UiRoom_1920x1080_100, * tt::disabled())
+{
+	level_path = "levels/ui_room.desc";
+	hud_target = res::tag{ res::tag::memory, "__ui_room_hud" };
+	check({ 1920, 1080 }, 1.f, "ui_room_1920x1080_100");
+}
+
+BOOST_AUTO_TEST_CASE(UiRoom_ReviewFrames, * tt::disabled())
+{
+	level_path = "levels/ui_room.desc";
+	hud_target = res::tag{ res::tag::memory, "__ui_room_hud" };
+	show({ 1920, 1080 }, 1.f);
+	keep_for_review("03_room");
+
+	drag(on_monitor_node("hand_1"), on_monitor({ 640.f, 400.f }), false);
+	keep_for_review("04_room_dragging_on_the_monitor");
+	left(core::inp::KEY_ACTION::UP);
+	frames(k_settle_frames);
+
+	click(card(3));
+	click_at(on_monitor_node("slot"));
+	keep_for_review("05_room_hud_card_in_the_slot");
+}
+
+BOOST_AUTO_TEST_SUITE_END()

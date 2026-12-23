@@ -31,7 +31,7 @@ namespace desc {
 
 	template<>
 	inline constexpr auto field_attrs<scn::camera_pipeline_desc> = attrs(
-		f("pipeline").filter("pipeline.desc").write_if_not_default().tooltip("A res:// pipeline desc that draws this camera; empty: the project's default"),
+		f("pipeline").filter("pipeline.desc").write_if_not_default().tooltip("A res:// or engine:// pipeline desc that draws this camera; empty: the project's default"),
 		f("cull_mask").write_if_not_default().tooltip("Layers the camera draws, bit i is layer i. The sky and the lights are not cut"),
 		f("refresh").write_if_not_default().tooltip("Draw every frame, or only on request: then the camera's target texture keeps its picture. A camera of the window draws every frame"),
 		f("rect").ref("ortho_rect").tooltip("What the camera sees, in world units from its place, y down, instead of ortho_size. Only with \"projection\": \"ortho\" of the camera_desc"));
@@ -63,6 +63,6 @@ namespace scn {
 		BOOST_DESCRIBE_CLASS(camera_pipeline_desc, (), (pipeline, cull_mask, refresh, rect), (), ())
 	};
 
-	// A pipeline that is not a res:// tag and an empty or non-finite rect are dropped with a warning.
+	// A pipeline that is not a res:// or engine:// tag and an empty or non-finite rect are dropped with a warning.
 	SNK_API void assemble_camera_pipeline(entt::registry& reg, entt::entity e, const camera_pipeline_desc& desc, const std::string_view name);
 }

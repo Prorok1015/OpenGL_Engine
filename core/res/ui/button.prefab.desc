@@ -1,0 +1,62 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "__id" : "cbf29ce484222325",
+    "components" : {
+        "anchor" : {
+            "__type" : "ui_anchor_desc",
+            "__version" : 1,
+            "offset_max" : [200.0, 56.0]
+        },
+        "capture" : {
+            "__type" : "ui_capture_desc",
+            "__version" : 1,
+            "focusable" : true
+        },
+        "image" : {
+            "__type" : "ui_image_desc",
+            "__version" : 1,
+            "color" : [0.22, 0.36, 0.62, 1.0],
+            "texture" : "engine://ui/textures/frame.txm.desc",
+            "border" : [8.0, 8.0, 8.0, 8.0],
+            "uv_border" : [0.25, 0.25, 0.25, 0.25]
+        },
+        "style" : {
+            "__type" : "ui_style_desc",
+            "__version" : 1,
+            "disabled" : {
+                "color" : [0.25, 0.26, 0.28, 1.0]
+            },
+            "pressed" : {
+                "color" : [0.14, 0.24, 0.45, 1.0]
+            },
+            "hovered" : {
+                "color" : [0.3, 0.47, 0.78, 1.0]
+            },
+            "focused" : {
+                "color" : [0.36, 0.42, 0.7, 1.0]
+            }
+        }
+    },
+    "children" : [
+        {
+            "__id" : "00000000000000b1",
+            "name" : "label",
+            "components" : {
+                "anchor" : {
+                    "__type" : "ui_anchor_desc",
+                    "__version" : 1,
+                    "max" : [1.0, 1.0]
+                },
+                "text" : {
+                    "__type" : "text_desc",
+                    "__version" : 1,
+                    "text" : "Button",
+                    "size" : 24.0,
+                    "align_h" : "center",
+                    "align_v" : "middle"
+                }
+            }
+        }
+    ]
+}
