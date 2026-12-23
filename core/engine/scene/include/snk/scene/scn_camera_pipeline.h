@@ -12,7 +12,8 @@ namespace scn
 	enum class camera_refresh : std::uint8_t { every_frame, on_request };
 
 	// What an orthographic camera sees, in units from its place, y down: the point (x, y) of a UI lies at (x, -y, 0) of its
-	// world. The viewport is filled whatever its aspect.
+	// world. The viewport is filled whatever its aspect. It sees far_distance before and behind its place; near_distance does
+	// not act.
 	struct ortho_rect
 	{
 		float left = 0.f;

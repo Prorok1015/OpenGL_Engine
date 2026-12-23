@@ -55,7 +55,8 @@ glm::mat4 scn::camera_projection_matrix(const entt::registry& reg, entt::entity 
 	const auto* view = reg.try_get<camera_pipeline>(camera);
 	if (cam.projection == camera_projection::ortho && view && view->rect && has_area(*view->rect)) {
 		const ortho_rect& rect = *view->rect;
-		return glm::ortho(rect.left, rect.right, -rect.bottom, -rect.top, cam.near_distance, cam.far_distance);
+		// The plane of the UI is the camera's own (z = 0 from its place): the depth goes both ways, near_distance does not act.
+		return glm::ortho(rect.left, rect.right, -rect.bottom, -rect.top, -cam.far_distance, cam.far_distance);
 	}
 	return camera_projection_matrix(cam, viewport);
 }

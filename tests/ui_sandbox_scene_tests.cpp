@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "ui_sandbox_scene.hpp"
+#include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_grid.h>
@@ -86,6 +87,27 @@ BOOST_AUTO_TEST_CASE(TheHudCamera_DrawsWithTheUiPipelineOfTheSdk)
 	const auto cameras = reg.view<scn::camera_pipeline>();
 	BOOST_REQUIRE_EQUAL(cameras.size(), 1u);
 	BOOST_TEST(reg.get<scn::camera_pipeline>(cameras.front()).pipeline.view() == "engine://pipelines/ui.pipeline.desc");
+}
+
+BOOST_AUTO_TEST_CASE(EveryElementOnTheScreen_IsInsideTheClipOfTheHudCamera)
+{
+	open({ 1920, 1080 }, 1.f);
+	auto& reg = state_of("hud");
+	const entt::entity eye = reg.view<scn::camera_component>().front();
+	const glm::ivec4 viewport{ 0, 0, reg.get<scn::camera_component>(eye).m_viewport.size };
+	const glm::mat4 clip_from_world = scn::camera_projection_matrix(reg, eye, viewport)
+		* glm::inverse(reg.get<scn::world_transform>(eye).world);
+	const glm::vec2 units = reg.get<scn::ui_root>(reg.view<scn::ui_root>().front()).size;
+	std::size_t seen = 0;
+	for (const auto [element, rect] : reg.view<const scn::ui_rect>().each()) {
+		const glm::vec2 centre = (rect.min + rect.max) * 0.5f;
+		if (centre.x < 0.f || centre.y < 0.f || centre.x > units.x || centre.y > units.y) continue;
+		const glm::vec2 half = (rect.max - rect.min) * 0.5f;
+		const glm::vec4 clip = clip_from_world * scn::ui_element_matrix(rect) * glm::vec4(half.x, -half.y, 0.f, 1.f);
+		BOOST_TEST((std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w && std::abs(clip.z) <= clip.w));
+		++seen;
+	}
+	BOOST_TEST(seen > 10u);
 }
 
 BOOST_AUTO_TEST_CASE(ButtonStates_FocusMovesByPresses_AndEscapeTakesItAway)

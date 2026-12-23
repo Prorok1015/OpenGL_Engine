@@ -6,17 +6,22 @@
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/font_rasterizer/fnt_font_support.h>
 #include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
+#include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_pipeline_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_display_resize.h>
+#include <snk/scene/level/scn_view_problems.h>
 #include <snk/window/wnd_window_system.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <span>
 #include <stop_token>
@@ -46,6 +51,15 @@ namespace
 				[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
 					done(work(std::stop_token{}));
 				});
+			storage.require<app::frame_stage_registry>().add_stage("ui_scene_draw_count", app::builtin_stage::extract,
+				app::stage_side::after, [this](app::stage_context&) {
+					const res::tag hud{ res::tag::memory, "__ui_scene_hud" };
+					for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+						if (!packet.camera.color_targets.empty() && packet.camera.color_targets[0] == hud) {
+							hud_draws = packet.opaque_draws.size() + packet.transparent_draws.size();
+						}
+					}
+				});
 		}
 
 		~ui_scene_picture_fixture()
@@ -55,6 +69,7 @@ namespace
 		}
 
 		const res::tag target{ res::tag::memory, "ui_scene_picture" };
+		std::size_t hud_draws = 0;
 
 		void show(glm::ivec2 size, float player_scale)
 		{
@@ -84,31 +99,39 @@ namespace
 			return std::ranges::equal(std::span(shown.rgba).subspan(4), std::span(shown.rgba).first(shown.rgba.size() - 4));
 		}
 
-		// What a person needs to tell where the picture was lost: the world's own target, and what the renderer refused.
-		void report_empty_frame(const golden::picture& shown)
+		// What a person needs to tell where the picture was lost: the world's own target, its draws and what was refused.
+		std::string where_lost(const golden::picture& shown)
 		{
-			const auto& hud = state_of("hud");
+			auto& hud = state_of("hud");
 			const entt::entity camera = hud.view<const scn::camera_component>().front();
 			const glm::ivec2 size = hud.get<scn::camera_component>(camera).m_viewport.size;
 			const golden::picture own = read(res::tag{ res::tag::memory, "__ui_scene_hud" }, size);
-			golden::write_png(std::filesystem::path("ui_scene_review") / "empty_window.png", shown);
-			golden::write_png(std::filesystem::path("ui_scene_review") / "empty_hud_target.png", own);
-			std::string problems;
-			for (const auto& problem : storage.require<rnd::render_system>().pipeline_problems()) problems += "\n  " + problem.message;
-			BOOST_TEST_MESSAGE("window pixel " << +static_cast<std::uint8_t>(shown.rgba[0]) << ' ' << +static_cast<std::uint8_t>(shown.rgba[1])
-				<< ' ' << +static_cast<std::uint8_t>(shown.rgba[2]) << ' ' << +static_cast<std::uint8_t>(shown.rgba[3])
-				<< "; hud target " << size.x << 'x' << size.y << (one_colour(own) ? " of one colour" : " has a picture")
-				<< "; ui rects " << hud.view<const scn::ui_rect>().size() << problems);
+			golden::write_png(std::filesystem::path("ui_scene_review") / "hud_target_blank.png", own);
+			std::string out = "window pixel";
+			for (int i = 0; i < 4; ++i) out += " " + std::to_string(static_cast<int>(static_cast<std::uint8_t>(shown.rgba[i])));
+			out += std::format("; hud target {}x{} {}, {} draws of its view", size.x, size.y,
+				one_colour(own) ? "of one colour" : "has a picture", hud_draws);
+			for (const char* world : { "room", "hud" }) {
+				const auto& reg = state_of(world);
+				if (const auto* view = reg.ctx().find<scn::view_problems>()) {
+					for (const std::string& row : view->rows) out += std::format("\n  {} view: {}", world, row);
+				}
+				if (const auto* fit = reg.ctx().find<scn::display_fit_problems>()) {
+					for (const std::string& row : fit->rows) out += std::format("\n  {} display fit: {}", world, row);
+				}
+			}
+			for (const auto& problem : storage.require<rnd::render_system>().pipeline_problems()) out += "\n  pipeline: " + problem.message;
+			return out;
 		}
 
-		golden::picture picture()
+		golden::picture picture(const std::string& name)
 		{
 			BOOST_TEST(validating_driver()->state().total() == 0u);
 			golden::picture out = read(target, window);
 			// Nothing was drawn: not a picture to compare with, nor one to take as a reference.
 			if (one_colour(out)) {
-				report_empty_frame(out);
-				BOOST_FAIL("the frame is of one colour");
+				golden::write_png(std::filesystem::path("ui_scene_review") / (name + "_blank.png"), out);
+				BOOST_FAIL("the frame is of one colour: " << where_lost(out));
 			}
 			return out;
 		}
@@ -116,14 +139,14 @@ namespace
 		void check(glm::ivec2 size, float player_scale, const std::string& name)
 		{
 			show(size, player_scale);
-			golden::check(name, picture());
+			golden::check(name, picture(name));
 		}
 
 		// A picture for a person to look at, compared with nothing: CI uploads ui_scene_review/.
 		void keep_for_review(const std::string& name)
 		{
 			frames(k_settle_frames);
-			golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), picture());
+			golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), picture(name));
 		}
 	};
 }
