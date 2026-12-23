@@ -11,6 +11,8 @@
 #include "edt_world_controller.h"
 #include <snk/common/logger/engine_log.h>
 #include <format>
+#include <snk/editor/edt_asset_kind_registry.h>
+#include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_editor_services.h>
@@ -272,6 +274,8 @@ void edt::problems_component::follow_texts()
 	};
 	// The names and the paths of the nodes are in the rows too: any edit asks again.
 	mix(m_ports.state.generation());
+	// Save As moves the level to another file without an edit.
+	mix(std::hash<std::string_view>{}(m_ports.state.level_tag.view()));
 	if (level) {
 		level->for_each([&](const scn::world_context& world) {
 			mix(std::hash<std::string_view>{}(world.get_name()));
@@ -380,6 +384,14 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 	}
 }
 
+bool edt::problems_component::opens_in_prefab_editor(const res::tag& resource) const
+{
+	if (dynamic_cast<const prefab_document*>(m_ports.context.documents().find_by_source(resource))) return true;
+	// The content of an embedded world may be a world's file, which the Prefab Editor refuses.
+	const asset_kind_desc* kind = m_ports.context.asset_kinds().kind_for_open(resource.relative());
+	return kind && kind->id == "prefab";
+}
+
 void edt::problems_component::go_to(const desc_target& target)
 {
 	scene_document& state = m_ports.state;
@@ -431,11 +443,12 @@ void edt::problems_component::go_to(const desc_target& target)
 		return;
 	}
 	if (target.resource.empty()) return;
-	if (!target.path.empty() && m_ports.open_prefab_node) {
-		m_ports.open_prefab_node(res::tag{ target.resource }, target.path);
+	const res::tag resource{ target.resource };
+	if (!target.path.empty() && m_ports.open_prefab_node && opens_in_prefab_editor(resource)) {
+		m_ports.open_prefab_node(resource, target.path);
 		return;
 	}
-	if (!m_ports.open_asset(res::tag{ target.resource }, true)) {
+	if (!m_ports.open_asset(resource, true)) {
 		egLOG_INFO("editor", "nothing in the editor opens '{}'", target.resource);
 	}
 }

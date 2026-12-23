@@ -1204,14 +1204,16 @@ struct desc_problems_fixture : agent_editor_fixture
 		BOOST_REQUIRE(!editor().level_load_in_progress());
 	}
 
-	std::vector<edt::problem> desc_rows()
+	std::vector<edt::problem> rows_of(std::string_view source)
 	{
 		std::vector<edt::problem> rows;
 		for (const auto& entry : editor().context()->problems().list()) {
-			if (entry.source == "desc") rows.push_back(entry.item);
+			if (entry.source == source) rows.push_back(entry.item);
 		}
 		return rows;
 	}
+
+	std::vector<edt::problem> desc_rows() { return rows_of("desc"); }
 
 	void store(const res::tag& tag, std::string_view text)
 	{
@@ -1427,10 +1429,7 @@ BOOST_FIXTURE_TEST_CASE(GoingToATextRow_SelectsTheNodeInsideItsInstance, desc_pr
 	problems.generation = 1;
 	editor().problems().follow_texts();
 
-	std::vector<edt::problem> rows;
-	for (const auto& entry : editor().context()->problems().list()) {
-		if (entry.source == "fonts.texts") rows.push_back(entry.item);
-	}
+	const auto rows = rows_of("fonts.texts");
 	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
 	BOOST_TEST(rows[0].code == "text_overflows");
 	BOOST_TEST(rows[0].message.find("inst/label") != std::string::npos);
@@ -1446,6 +1445,82 @@ BOOST_FIXTURE_TEST_CASE(GoingToATextRow_SelectsTheNodeInsideItsInstance, desc_pr
 	editor().problems().follow_texts();
 	const auto sources = editor().context()->problems().sources();
 	BOOST_TEST((std::ranges::find(sources, std::string{ "fonts.texts" }) == sources.end()));
+}
+
+BOOST_FIXTURE_TEST_CASE(ATextRow_FollowsTheLevelToTheFileOfSaveAs, desc_problems_fixture)
+{
+	open_level(R"json({"__type":"level_desc","__version":2,"name":"desc_problems","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+			{"__id":"00000000000000d1","name":"label","components":{"text":{"__type":"text_desc","text":"Hi"}}}]}]})json");
+	scn::world_context* world = storage.require<scn::context_manager>().level_set().find("w0");
+	BOOST_REQUIRE(world);
+	const std::vector<std::uint64_t> path{ 0xd1 };
+	const entt::entity label = scn::node_index::get(world->state()).find(path);
+	BOOST_REQUIRE((label != entt::null));
+	auto& problems = world->state().ctx().emplace<scn::text_problems>();
+	problems.rows.push_back(scn::text_problem{ .entity = label, .sticks_out = true });
+	problems.generation = 1;
+	editor().problems().follow_texts();
+	BOOST_REQUIRE_EQUAL(rows_of("fonts.texts").size(), 1u);
+
+	const res::tag copy = res::tag::make("levels/desc_problems_copy.desc");
+	const cmd::result saved = invoke_as_agent("file.save_as", boost::json::object{ { "path", std::string(copy.relative()) } });
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	BOOST_REQUIRE((editor().current_level_tag() == copy));
+	editor().problems().follow_texts();
+
+	const auto rows = rows_of("fonts.texts");
+	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
+	BOOST_TEST(rows[0].file == copy.string());
+	auto& selection = editor().context()->selection();
+	selection.clear();
+	gui().run_without_drawing([&] { editor().go_to_problem("fonts.texts", rows[0]); });
+	BOOST_TEST(selection.current().path == path, boost::test_tools::per_element());
+}
+
+// The content of an embedded world may be a world's own file: the Prefab Editor would write it back as a prefab.
+BOOST_FIXTURE_TEST_CASE(GoingToATextRow_OfAnEmbeddedWorldsFile_OpensNoPrefab, desc_problems_fixture)
+{
+	const res::tag content = res::tag::make("worlds/screen.desc");
+	store(content, R"json({"__type":"world_desc","__version":5,"name":"screen","systems":[],"children":[
+		{"__id":"00000000000000e1","name":"label","components":{"text":{"__type":"text_desc","text":"Hi"}}}]})json");
+	open_level(R"json({"__type":"level_desc","__version":2,"name":"desc_problems","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+			{"__id":"00000000000000d1","name":"tv","components":{"embed":{"__type":"embedded_world_desc","content":"res://worlds/screen.desc"}}}]}]})json");
+	auto& contexts = storage.require<scn::context_manager>();
+	const std::vector<std::uint64_t> holder_path{ 0xd1 };
+	const auto embedded = [&]() -> const scn::world_context* {
+		scn::world_context* holder = contexts.level_set().find("w0");
+		if (!holder) return nullptr;
+		const entt::entity tv = scn::node_index::get(holder->state()).find(holder_path);
+		return tv == entt::null ? nullptr : contexts.level_set().embedded_world_of(*holder, tv);
+	};
+	for (int i = 0; i < 3000 && !embedded(); ++i) {
+		test_util::pump(tasks);
+		contexts.update(std::chrono::duration<float>(0.001f));
+	}
+	BOOST_REQUIRE(embedded());
+	scn::world_context* screen = contexts.level_set().find(embedded()->get_name());
+	BOOST_REQUIRE(screen);
+	const std::vector<std::uint64_t> path{ 0xe1 };
+	const entt::entity label = scn::node_index::get(screen->state()).find(path);
+	BOOST_REQUIRE((label != entt::null));
+	auto& problems = screen->state().ctx().emplace<scn::text_problems>();
+	problems.rows.push_back(scn::text_problem{ .entity = label, .sticks_out = true });
+	problems.generation = 1;
+	editor().problems().follow_texts();
+	const auto rows = rows_of("fonts.texts");
+	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
+	BOOST_TEST(rows[0].file == content.string());
+
+	gui().run_without_drawing([&] { editor().go_to_problem("fonts.texts", rows[0]); });
+	const auto* window = dynamic_cast<const edt::prefab_editor_panel*>(editor().context()->panels().find("prefab_editor"));
+	BOOST_REQUIRE(window);
+	BOOST_TEST(!window->loading());
+	BOOST_TEST(test_util::prefab_of(editor().context()->documents()) == nullptr);
+	const edt::document* opened = editor().context()->documents().find_by_source(content);
+	BOOST_REQUIRE(opened);
+	BOOST_TEST(opened->kind() != "prefab");
 }
 #endif
 
@@ -2605,6 +2680,20 @@ edt::document_id document_in(const cmd::result& answer)
 	return answer.value.at("document").to_number<edt::document_id>();
 }
 
+}
+
+BOOST_FIXTURE_TEST_CASE(AWorldsFileNamedAsAPrefab_OpensForNobody_AndSaysWhy, multi_prefab_fixture)
+{
+	const res::tag file = res::tag::make("prefabs/world.prefab.desc");
+	project.write("res/prefabs/world.prefab.desc",
+		R"json({"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[{"__id":"00000000000000e1","name":"plain"}]})json");
+
+	const cmd::result answer = open_for_agent_until_done(*this, file);
+	BOOST_TEST(!answer.ok);
+	BOOST_TEST(answer.error.find("world_desc") != std::string::npos, answer.error);
+
+	open_prefab(file);
+	BOOST_TEST(documents().find_by_source(file) == nullptr);
 }
 
 BOOST_FIXTURE_TEST_CASE(AnAgentOpensAPrefab_AsATab_TheWindowAndTheActiveDocumentStayThePersons, multi_prefab_fixture)

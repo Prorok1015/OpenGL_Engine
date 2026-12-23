@@ -437,6 +437,49 @@ BOOST_AUTO_TEST_CASE(Revert_TakesTheFileAsItIsNow_NotTheCachedRead)
 	BOOST_TEST(document->save().saved);
 }
 
+// A world is a prefab_desc by type: Apply would write it back as a prefab, without its systems (#1658).
+constexpr const char* WORLD_FILE = R"({"__type":"world_desc","__version":5,"name":"w","systems":["s"],"input_layer":1,
+	"children":[{"__id":"00000000000000a1","name":"arm"}]})";
+
+BOOST_AUTO_TEST_CASE(Open_OfAWorldsFile_IsRefused_AndTheFileStays)
+{
+	write(res_root, "prefabs/w.prefab.desc", WORLD_FILE);
+	const res::tag world = res::tag::make("prefabs/w.prefab.desc");
+	const auto loaded = rs->require_sync<scn::prefab_desc>(world);
+	BOOST_REQUIRE(loaded.is_ready());
+	BOOST_TEST(edt::prefab_document::open_refusal(*loaded).find("world_desc") != std::string::npos);
+
+	document->open(world);
+
+	BOOST_TEST(!document->is_open());
+	BOOST_TEST(document->working() == nullptr);
+	BOOST_TEST(!document->save().saved);
+	BOOST_TEST(text_of(res_root, "prefabs/w.prefab.desc") == WORLD_FILE);
+}
+
+BOOST_AUTO_TEST_CASE(Open_OfAVariant_IsNotRefused)
+{
+	write(res_root, "prefabs/variant.prefab.desc", R"({"__type":"prefab_desc","__version":5,"__parent":"res://prefabs/a.prefab.desc"})");
+	document->open(res::tag::make("prefabs/variant.prefab.desc"));
+	BOOST_REQUIRE(document->is_open());
+	BOOST_TEST(arm_name() == "arm");
+}
+
+BOOST_AUTO_TEST_CASE(Revert_ToAFileThatBecameAWorld_IsRefused_AndTheEditsStay)
+{
+	document->open(tag);
+	BOOST_REQUIRE(document->is_open());
+	BOOST_REQUIRE(rename_arm("arm2"));
+	write(res_root, "prefabs/a.prefab.desc", WORLD_FILE);
+
+	const std::string error = document->revert();
+
+	BOOST_TEST(error.find("world_desc") != std::string::npos);
+	BOOST_TEST(document->is_dirty());
+	BOOST_TEST(arm_name() == "arm2");
+	BOOST_TEST(text_of(res_root, "prefabs/a.prefab.desc") == WORLD_FILE);
+}
+
 BOOST_AUTO_TEST_CASE(DisplayTitle_MarksUnappliedEdits)
 {
 	document->open(tag);

@@ -1,6 +1,7 @@
 #include "scn_text_problem_rows.h"
 #include <snk/common/mem_allocator.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/scene/scn_text.h>
 #include <entt/entity/registry.hpp>
 #include <algorithm>
 
@@ -16,13 +17,13 @@ void scn::detail::text_problem_rows::add(entt::entity entity, const rnd::text_la
 	if (layout.run.status != rnd::layout_status::ok) {
 		if (!m_known) return;
 		const auto before = std::ranges::find(m_known->rows, entity, &text_problem::entity);
-		if (before != m_known->rows.end()) m_rows.push_back(*before);
+		if (before != m_known->rows.end()) push(*before);
 		return;
 	}
 	if (!layout.fonts.empty() && !layout.run.sticks_out && layout.run.missing_glyphs == 0) {
 		return;
 	}
-	text_problem& row = m_rows.emplace_back();
+	text_problem row;
 	row.entity = entity;
 	row.font_missing = layout.fonts.empty();
 	if (!row.font_missing) {
@@ -30,6 +31,14 @@ void scn::detail::text_problem_rows::add(entt::entity entity, const rnd::text_la
 		row.missing_glyphs = layout.run.missing_glyphs;
 		row.missing_examples = layout.run.missing_examples;
 	}
+	push(row);
+}
+
+void scn::detail::text_problem_rows::push(const text_problem& row)
+{
+	// At most one row a text, a row kept from the frame before included.
+	if (m_rows.capacity() == 0) m_rows.reserve(m_world.view<const text_component>().size());
+	m_rows.push_back(row);
 }
 
 void scn::detail::text_problem_rows::publish()

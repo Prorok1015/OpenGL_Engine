@@ -196,7 +196,7 @@ namespace edt
 		bool person_is_working_in_shown() const;
 		// One poll of the wait: false while it is still loading; true when it ended (opened, failed or timed out) or is not running.
 		bool settle_open();
-		void report_failed_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& handle, bool timed_out);
+		void report_failed_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& handle, const std::string& reason);
 		void finish_quiet_open(const res::tag& tag, const res::res_handle<scn::prefab_desc>& loaded);
 		void keep_polling();
 		// What editor.open of the tag answers now: opened, loading, a failure kept for it (given once), else not_found.

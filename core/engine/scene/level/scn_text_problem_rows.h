@@ -20,6 +20,8 @@ namespace scn::detail
 		void publish();
 
 	private:
+		void push(const text_problem& row);
+
 		entt::registry& m_world;
 		const text_problems* m_known = nullptr;
 		std::pmr::vector<text_problem> m_rows;

@@ -118,6 +118,8 @@ namespace edt
 		void go_to(const desc_target& target);
 
 	private:
+		bool opens_in_prefab_editor(const res::tag& resource) const;
+
 		ports m_ports;
 		world_problem_publisher m_world;
 		// The source "desc" (#596): the scopes "level" (load and hot reload), "drop" and "prefab" (the open preview).
