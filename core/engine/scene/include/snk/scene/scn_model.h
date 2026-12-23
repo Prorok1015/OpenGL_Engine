@@ -111,6 +111,11 @@ namespace scn {
 
     };
 
+    // What set_visible(false) leaves on a node: its ui_image and text are drawn while it has none, with or without
+    // renderable, so one that code emplaces shows at once and an edit of its fields does not show a hidden one (#1636).
+    struct hidden_component {};
+
+    // Of a mesh or the sky; a node with only a ui_image or a text shows unless it has hidden_component.
     inline bool is_visible(const entt::registry& reg, entt::entity e)
     {
         return reg.all_of<renderable>(e);
@@ -120,8 +125,10 @@ namespace scn {
     {
         if (visible) {
             reg.emplace_or_replace<renderable>(e);
+            reg.remove<hidden_component>(e);
         } else {
             reg.remove<renderable>(e);
+            reg.emplace_or_replace<hidden_component>(e);
         }
     }
 
