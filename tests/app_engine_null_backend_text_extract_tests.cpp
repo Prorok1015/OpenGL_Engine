@@ -382,7 +382,6 @@ BOOST_AUTO_TEST_CASE(a_text_of_a_ui_layout_takes_its_rect)
 	BOOST_TEST((settled(1).empty() || settled(1).front().runs.empty()));
 }
 
-// #1636: one rule for a text and a ui_image: shown as emplaced, hidden by set_visible(false).
 // #1626: a view drawn on request is drawn until its texts are whole, and then costs its world no layout.
 BOOST_AUTO_TEST_CASE(AViewOnRequest_WaitsForItsGlyphs_AndNoticesAChangedFont)
 {
@@ -424,8 +423,16 @@ BOOST_AUTO_TEST_CASE(AViewOnRequest_WaitsForItsGlyphs_AndNoticesAChangedFont)
 	finish();
 	laid_out(8);
 	BOOST_TEST(laid_out(4) == 0u);
+
+	// Its glyphs are never asked for: the view does not wait for them.
+	const entt::entity inside_out = spawn(w, "CD");
+	reg.emplace<scn::ui_rect>(inside_out, scn::ui_rect{ { 30.f, 40.f }, { 20.f, 140.f } });
+	laid_out(4);
+	BOOST_TEST(batches.empty());
+	BOOST_TEST(!reg.get<scn::camera_pipeline>(camera).redraw);
 }
 
+// #1636: one rule for a text and a ui_image: shown as emplaced, hidden by set_visible(false).
 BOOST_AUTO_TEST_CASE(a_hidden_text_is_not_extracted)
 {
 	auto& ui = world("ui");
