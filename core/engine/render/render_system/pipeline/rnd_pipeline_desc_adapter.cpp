@@ -211,6 +211,10 @@ std::shared_ptr<::res::resource_entry> rnd::pass_desc_adapter::deserialize(const
 	}
 
 	instance->deserialize(m_desc_system, json_body);
+	// Merged, so also for a file whose type is its parent's.
+	if (const auto bad = check_pass_params(*instance)) {
+		throw ::res::load_error(::res::diagnostic_kind::schema, bad->first, std::format("desc '{}': {}", tag.view(), bad->second));
+	}
 
 	if (auto guid_it = json_body.find("__guid"); guid_it != json_body.end() && guid_it->value().is_string()) {
 		instance->set_guid(json::value_to<std::string>(guid_it->value()));

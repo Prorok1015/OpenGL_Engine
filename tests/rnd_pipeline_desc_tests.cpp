@@ -339,6 +339,121 @@ BOOST_AUTO_TEST_CASE(ViewDepth_IsRefusedUnlessTheViewIsNoTexture)
 	BOOST_TEST(screen_only.ok());
 }
 
+// A pass over the window has only the window's colour and depth (#1725): the driver takes no texture beside them.
+BOOST_AUTO_TEST_CASE(APassOverTheWindow_MayNotAttachATargetOfThePipeline)
+{
+	constexpr std::string_view depth = R"("z":{"format":"D32","size":"view"})";
+	const auto drawn_with = [](std::string_view when, std::string_view targets) {
+		return std::format(R"({{"name":"d","primitive":"draw",{}"targets":{{{}}}}})", when, targets);
+	};
+	constexpr std::string_view over_z = R"("color":[{"name":"view.color"}],"depth":{"name":"z","load":"clear"})";
+	constexpr std::string_view on_window = R"("when":{"view":{"target_is_texture":false}},)";
+	constexpr std::string_view on_texture = R"("when":{"view":{"target_is_texture":true}},)";
+	expect(pipeline("both.pipeline.desc", drawn_with("", over_z), depth), "/passes/0/targets", "pipeline/screen_with_texture");
+	expect(pipeline("window.pipeline.desc", drawn_with(on_window, over_z), depth), "/passes/0/targets", "pipeline/screen_with_texture");
+	expect(pipeline("colours.pipeline.desc", drawn_with(on_window, R"("color":[{"name":"accum","load":"clear"}],"depth":{"name":"view.depth"})"),
+		k_accum), "/passes/0/targets", "pipeline/screen_with_texture");
+	BOOST_TEST(compile(pipeline("texture.pipeline.desc", drawn_with(on_texture, over_z), depth)).ok());
+}
+
+// A type with a dot is a game module's, which may be loaded later: the file is good, and checked as if the type were there.
+BOOST_AUTO_TEST_CASE(APassOfAModulesType_IsNoProblemOfTheFile_AMisspeltEngineTypeIs)
+{
+	expect(pipeline("typo.pipeline.desc", R"({"name":"d","primitive":"drow","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/primitive", "pipeline/unknown_primitive");
+	BOOST_TEST(compile(pipeline("module.pipeline.desc",
+		R"({"name":"m","primitive":"game.outline","params":{"mode":"soft","on":true},"targets":{"color":[{"name":"accum","load":"clear"}]}},
+		   {"name":"r","primitive":"draw","inputs":["accum"],"targets":{"color":[{"name":"view.color"}]}})", k_accum)).ok());
+	expect(pipeline("ghost_of_module.pipeline.desc", R"({"name":"m","primitive":"game.outline","inputs":["ghost"]})"),
+		"/passes/0/inputs/0/name", "pipeline/unknown_target");
+}
+
+// The parent alone knows the type when the link has the params.
+BOOST_AUTO_TEST_CASE(AParamOfALink_IsJudgedByTheTypeOfItsParent)
+{
+	const res::tag blur = put("blur.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"fullscreen",
+		"shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"},"targets":{"color":[{"name":"view.color"}]}})");
+	expect(pipeline("blurred.pipeline.desc", std::format(R"({{"name":"b","__parent":"{}","params":{{"radius":"wide"}}}})", blur.view())),
+		"/passes/0/params/radius", "pipeline/invalid_param");
+	const res::tag outline = put("outline.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"game.outline"})");
+	BOOST_TEST(compile(pipeline("outlined.pipeline.desc",
+		std::format(R"({{"name":"o","__parent":"{}","params":{{"radius":"wide"}}}})", outline.view()))).ok());
+}
+
+// The file of a pass is judged with its parent too, not only where a pipeline uses it.
+BOOST_AUTO_TEST_CASE(AParamOfAPassFile_IsJudgedByTheTypeOfItsParent)
+{
+	const res::tag blur = put("blur.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"fullscreen",
+		"shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"},"targets":{"color":[{"name":"view.color"}]}})");
+	const auto child_of = [this](std::string_view name, const res::tag& parent) {
+		auto handle = resources().require_sync<rnd::pass_desc>(put(name,
+			std::format(R"({{"__type":"pass_desc","__version":1,"__parent":"{}","params":{{"radius":"wide"}}}})", parent.view())));
+		test_util::pump(tasks);
+		return handle;
+	};
+	const auto wide = child_of("wide.pass.desc", blur);
+	BOOST_REQUIRE(wide.has_error());
+	BOOST_TEST(wide.error_text().find("param 'radius' is a number or a list of 1 to 4 numbers") != std::string::npos, wide.error_text());
+
+	const auto outline = child_of("wide_outline.pass.desc", put("outline.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"game.outline"})"));
+	BOOST_TEST(!outline.has_error(), outline.error_text());
+}
+
+BOOST_AUTO_TEST_CASE(TheParamsOfAPass_AreSavedAsTheyWereWritten)
+{
+	const boost::json::value params = boost::json::parse(R"({"count":2,"ratio":0.5,"mode":"soft","on":true,"list":[1,0.25],"names":["a","b"]})");
+	const res::tag written = put("params.pass.desc", std::format(R"({{"__type":"pass_desc","__version":1,"primitive":"game.outline","params":{}}})",
+		boost::json::serialize(params)));
+	const boost::json::value saved = saved_json<rnd::pass_desc>(written);
+	BOOST_TEST((saved.at("params") == params), boost::json::serialize(saved));
+	BOOST_TEST(saved.at("params").at("count").is_int64());
+	const std::string first = boost::json::serialize(saved);
+	BOOST_TEST(boost::json::serialize(saved_json<rnd::pass_desc>(put("again.pass.desc", first))) == first);
+}
+
+BOOST_AUTO_TEST_CASE(AReaderOfALeftOutPass_IsLeftOutOnlyInTheViewsNobodyElseWritesFor)
+{
+	const rnd::compiled_pipeline compiled = compile(pipeline("partly.pipeline.desc", R"(
+		{"name":"w","primitive":"clear","when":{"view":{"target_is_texture":false}},"targets":{"color":[{"name":"accum","load":"clear"}]}},
+		{"name":"m","primitive":"game.fill","when":{"view":{"target_is_texture":true}},"targets":{"color":[{"name":"accum","load":"clear"}]}},
+		{"name":"over","primitive":"draw","targets":{"color":[{"name":"accum","load":"load"}]}},
+		{"name":"r","primitive":"draw","inputs":["accum"],"targets":{"color":[{"name":"view.color"}]}})", k_accum));
+	BOOST_REQUIRE(compiled.ok());
+	const std::uint32_t window = rnd::views_of(compiled.passes[0]);
+	const std::uint32_t both = window | rnd::views_of(compiled.passes[1]);
+	BOOST_TEST(rnd::views_of(compiled.passes[2]) == both);
+	std::vector<std::uint32_t> views{ window, 0u, both, both };
+	const std::vector<rnd::pipeline_problem> problems = rnd::leave_out_readers(compiled, views);
+	BOOST_TEST(views == (std::vector<std::uint32_t>{ window, 0u, window, window }), boost::test_tools::per_element());
+	BOOST_REQUIRE_EQUAL(problems.size(), 2u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/2/targets/color/0/name");
+	BOOST_TEST(problems[0].message.find("in the views into a texture") != std::string::npos);
+	BOOST_TEST(problems[1].json_pointer == "/passes/3/inputs/0/name");
+
+	std::vector<std::uint32_t> whole;
+	for (const rnd::compiled_pipeline_pass& pass : compiled.passes) whole.push_back(rnd::views_of(pass));
+	BOOST_TEST(rnd::leave_out_readers(compiled, whole).empty());
+}
+
+// The window has its depth whoever wrote it; the depth of a view into a texture is a target like any other, bound to the camera or not.
+BOOST_AUTO_TEST_CASE(TheDepthOfALeftOutPass_TakesItsReaderOutInTheViewsIntoATexture_NotInTheWindow)
+{
+	const rnd::compiled_pipeline compiled = compile(pipeline("depths.pipeline.desc", R"(
+		{"name":"m","primitive":"game.fill","when":{"view":{"target_is_texture":true}},"targets":{"depth":{"name":"z","load":"clear"}}},
+		{"name":"mw","primitive":"game.fill","when":{"view":{"target_is_texture":false}},"targets":{"depth":{"name":"view.depth","load":"clear"}}},
+		{"name":"r","primitive":"draw","when":{"view":{"target_is_texture":true}},"targets":{"color":[{"name":"view.color"}],"depth":{"name":"z"}}},
+		{"name":"rw","primitive":"draw","when":{"view":{"target_is_texture":false}},"targets":{"color":[{"name":"view.color"}],"depth":{"name":"view.depth"}}})",
+		R"("z":{"format":"D32","size":"view","camera":"depth_target"})"));
+	BOOST_REQUIRE(compiled.ok());
+	const std::uint32_t texture = rnd::views_of(compiled.passes[2]);
+	const std::uint32_t window = rnd::views_of(compiled.passes[3]);
+	std::vector<std::uint32_t> views{ 0u, 0u, texture, window };
+	const std::vector<rnd::pipeline_problem> problems = rnd::leave_out_readers(compiled, views);
+	BOOST_TEST(views == (std::vector<std::uint32_t>{ 0u, 0u, 0u, window }), boost::test_tools::per_element());
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/2/targets/depth/name");
+}
+
 // A reader that runs on a view none of its writers runs on would read nothing.
 BOOST_AUTO_TEST_CASE(AReader_MayNotRunUnderBroaderConditionsThanItsWriters)
 {

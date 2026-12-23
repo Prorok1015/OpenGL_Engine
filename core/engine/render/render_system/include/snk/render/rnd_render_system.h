@@ -77,9 +77,11 @@ namespace rnd
 		// The pass types a pipeline's passes name (#1620); its type is base-only (include_base/), not a module API. A
 		// pass_type_registration it hands out must not outlive this render system.
 		SNK_API pipeline_pass_registry& pass_registry();
+		// Whether a frame is drawn or a pipeline is built now: code of a pass type may be on the stack, so none may go (#1627).
+		SNK_API bool running_passes() const;
 		// The frame the pipeline describes replaces the one drawn now; between frames. Returns its problems, each also logged:
 		// with any, no pipeline pass runs (there is no other frame), while the frame's upload and the passes added with
-		// add_render_pass still do.
+		// add_render_pass still do. It is not built again when a module's pass type it misses is registered: set it again.
 		SNK_API std::vector<std::string> set_pipeline(const compiled_pipeline& pipeline);
 		// The project's pipeline, for the cameras that name none or whose own never built; empty: the one of set_pipeline.
 		SNK_API void set_default_pipeline(const res::tag& pipeline);
@@ -89,6 +91,16 @@ namespace rnd
 		SNK_API std::uint64_t pipeline_problems_generation() const;
 		// Whether `pipeline` is one a view asked for: its problems are among pipeline_problems().
 		SNK_API bool draws_pipeline(const res::tag& pipeline) const;
+
+		// The views that draw `file` draw `copy` instead, the editor's unsaved edit (#1628): the last build of the copy that
+		// worked, and the file while there is none. The project's pipeline and a camera's are matched by the file they name,
+		// however they spell it. A second call for a file replaces its copy. Main thread.
+		SNK_API void set_live_pipeline(const res::tag& file, const res::tag& copy);
+		SNK_API void clear_live_pipeline(const res::tag& file);
+		// Whether the copy of `file` has a change that is not built yet.
+		SNK_API bool live_pipeline_building(const res::tag& file) const;
+		// What the last build of the copy of `file` says, under `file`; empty without a copy or while no view draws it.
+		SNK_API std::vector<pipeline_problem> live_pipeline_problems(const res::tag& file) const;
 
 		SNK_API rnd::driver::driver_interface* get_driver() const;
 

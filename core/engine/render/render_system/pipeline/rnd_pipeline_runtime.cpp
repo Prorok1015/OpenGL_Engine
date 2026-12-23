@@ -7,8 +7,8 @@
 #include <boost/json.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <format>
-#include <iterator>
 #include <utility>
 
 namespace
@@ -50,22 +50,6 @@ namespace
 		case rnd::pass_load_op::load: break;
 		}
 		return rnd::driver::load_op::load;
-	}
-
-	std::uint32_t flags_of(const rnd::render_packet_t& packet)
-	{
-		const rnd::pass_view_condition_desc view{
-			.target_is_texture = !rnd::targets_backbuffer(packet.camera.color_targets),
-			.editor_camera = packet.editor_camera,
-			// Only the kinds of views a pipeline is checked for (view_combos).
-			.has_overlays = !packet.editor_camera && !packet.overlays.empty(),
-			.main_view = !packet.editor_camera && packet.main_view,
-		};
-		std::uint32_t flags = 0;
-		for (std::uint32_t i = 0; i < std::size(rnd::k_view_conditions); ++i) {
-			flags |= *(view.*rnd::k_view_conditions[i].value) ? 1u << i : 0u;
-		}
-		return flags;
 	}
 }
 
@@ -304,19 +288,15 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 	for (const compiled_pipeline_pass& pass : m_pipeline.passes) {
 		pass_entry& entry = m_passes.emplace_back();
 		entry.pass = &pass;
-		if (pass.when && pass.when->view) {
-			for (std::uint32_t i = 0; i < std::size(k_view_conditions); ++i) {
-				if (const std::optional<bool>& wanted = *pass.when->view.*k_view_conditions[i].value) {
-					entry.asked_flags |= 1u << i;
-					entry.wanted_flags |= *wanted ? 1u << i : 0u;
-				}
-			}
-		}
 		// A disabled pass never runs: its type is not asked, so a missing shader or type of it fails nothing.
 		if (!pass.enabled) {
 			continue;
 		}
 		const std::string primitive = pass.pass.primitive.value_or(std::string{});
+		if (is_module_pass_type(primitive)) {
+			entry.instance = make_module_pass(pass, registry);
+			continue;
+		}
 		entry.lays_overlays = primitive == "composite" && pass.pass.source == pass_composite_source::overlays;
 		const pipeline_pass_type* type = registry.find(primitive);
 		if (!type) {
@@ -335,9 +315,90 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 			m_problems.push_back(std::format("pass '{}': its type '{}' made no pass", pass.name, primitive));
 		}
 	}
+
+	choose_views();
 }
 
 rnd::pipeline_runtime::~pipeline_runtime() = default;
+
+std::unique_ptr<rnd::pass_instance> rnd::pipeline_runtime::make_module_pass(const compiled_pipeline_pass& pass,
+	const pipeline_pass_registry& registry)
+{
+	const std::string& primitive = *pass.pass.primitive;
+	const pipeline_pass_type* type = registry.find(primitive);
+	if (!type && std::ranges::find(m_missing_types, primitive) == m_missing_types.end()) {
+		m_missing_types.push_back(primitive);
+	}
+	std::vector<pipeline_problem> problems = module_pass_problems(m_pipeline.source, pass, registry);
+	std::unique_ptr<pass_instance> made;
+	if (type && problems.empty()) {
+		std::string why = std::format("its type '{}' made no pass", primitive);
+		// Only the text leaves the handlers: the type of the exception may be the module's.
+		try {
+			json::object merged;
+			pass.pass.serialize(merged);
+			const pipeline_pass_registry::running_scope asking(registry);
+			made = type->create(merged);
+		} catch (const std::exception& error) {
+			why = std::format("its type '{}' threw: {}", primitive, error.what());
+		} catch (...) {
+			why = std::format("its type '{}' threw", primitive);
+		}
+		if (!made) {
+			pipeline_problem& problem = problems.emplace_back();
+			problem.scope = m_pipeline.source;
+			problem.code = "pipeline/pass";
+			problem.json_pointer = pass.pointer;
+			problem.message = std::format("pass '{}' is left out: {}", pass.link_name, why);
+		}
+	}
+	for (pipeline_problem& problem : problems) {
+		add_left_out(std::move(problem));
+	}
+	return made;
+}
+
+bool rnd::pipeline_runtime::drop_passes(std::string_view type)
+{
+	bool named = false;
+	for (pass_entry& entry : m_passes) {
+		if (entry.pass->enabled && entry.pass->pass.primitive == type) {
+			entry.instance.reset();
+			named = true;
+		}
+	}
+	if (named) {
+		if (std::ranges::find(m_missing_types, type) == m_missing_types.end()) {
+			m_missing_types.emplace_back(type);
+		}
+		choose_views();
+	}
+	return named;
+}
+
+void rnd::pipeline_runtime::choose_views()
+{
+	std::vector<std::uint32_t> views;
+	views.reserve(m_passes.size());
+	for (const pass_entry& entry : m_passes) {
+		views.push_back(entry.instance ? views_of(*entry.pass) : 0u);
+	}
+	for (pipeline_problem& problem : leave_out_readers(m_pipeline, views)) {
+		add_left_out(std::move(problem));
+	}
+	for (std::size_t i = 0; i < m_passes.size(); ++i) {
+		m_passes[i].views = views[i];
+		m_pipeline.passes[i].left_out = views_of(m_pipeline.passes[i]) & ~views[i];
+	}
+}
+
+void rnd::pipeline_runtime::add_left_out(pipeline_problem problem)
+{
+	// The runs of a repeated pass say the same thing of one place in the file.
+	if (std::ranges::find(m_left_out, problem) == m_left_out.end()) {
+		m_left_out.push_back(std::move(problem));
+	}
+}
 
 const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::string_view name) const
 {
@@ -380,10 +441,10 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		target_size = { static_cast<int>(extent.width), static_cast<int>(extent.height) };
 	}
 	bool drew = false;
-	const std::uint32_t flags = flags_of(packet);
+	const std::uint32_t this_view = view_of(packet);
 	bool overlays_begun = false;
 	for (pass_entry& entry : m_passes) {
-		if (!entry.instance || (flags & entry.asked_flags) != entry.wanted_flags) {
+		if ((entry.views & this_view) == 0u) {
 			continue;
 		}
 		if (entry.lays_overlays && !overlays_begun) {

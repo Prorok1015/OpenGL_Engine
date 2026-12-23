@@ -95,7 +95,7 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 	return static_cast<std::size_t>(h);
 }
 
-void rnd::material_groups::make_key(const compiled_material& material, texture_id sampler0, texture_set& textures)
+void rnd::material_groups::make_key(const compiled_material& material, const draw_texture* sampler0, texture_set& textures)
 {
 	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
 	// empty and its size a multiple of 16, as std140 and the driver ask.
@@ -111,8 +111,9 @@ void rnd::material_groups::make_key(const compiled_material& material, texture_i
 	}
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
 		const texture_id own = slot < material.runtime.samplers.size() ? material.runtime.samplers[slot] : texture_id{};
-		const texture_id id = slot == 0 && sampler0.is_valid() ? sampler0 : own;
-		const texture_binding bound = m_textures.binding(id);
+		const bool of_the_draw = slot == 0 && sampler0;
+		const texture_id id = of_the_draw ? sampler0->id : own;
+		const texture_binding bound = of_the_draw ? sampler0->bound : m_textures.binding(id);
 		if (bound.handle) {
 			textures[slot] = bound.handle;
 			key.textures[slot] = (std::uint64_t{ id.index } << 32) | bound.generation;
@@ -127,7 +128,7 @@ void rnd::material_groups::make_key(const compiled_material& material, texture_i
 	}
 }
 
-rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_material& material, texture_id sampler0)
+rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_material& material, const draw_texture* sampler0)
 {
 	texture_set textures{};
 	make_key(material, sampler0, textures);
@@ -169,10 +170,16 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 
 void rnd::material_groups::bind(const compiled_material& material)
 {
-	bind(material, texture_id{});
+	bind(material, nullptr);
 }
 
-void rnd::material_groups::bind(const compiled_material& material, texture_id sampler0)
+void rnd::material_groups::bind(const compiled_material& material, texture_id sampler0, const texture_binding& bound)
+{
+	const draw_texture own{ sampler0, bound };
+	bind(material, sampler0.is_valid() ? &own : nullptr);
+}
+
+void rnd::material_groups::bind(const compiled_material& material, const draw_texture* sampler0)
 {
 	entry& e = acquire(material, sampler0);
 	e.last_used = m_frame;

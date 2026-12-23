@@ -6,6 +6,8 @@
 #include <snk/game/gs_settings.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/input/inp_input_router.h>
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/text/rnd_text_services.h>
@@ -56,7 +58,8 @@ namespace {
 			cfg::reset_unused_warnings();
 			m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr);
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
-				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts);
+				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts,
+				root.has_value<rnd::render_system>() ? &root.require<rnd::render_system>() : nullptr);
 			if (root.has_value<gs::setting_delivery>()) {
 				m_delivery = &root.require<gs::setting_delivery>();
 				m_delivery->bind(m_storage.require<gs::game_settings>(), *m_layer, m_contexts);
@@ -91,6 +94,8 @@ namespace {
 			// without): they run now, while the layer is there, so none of them holds the module's code past its unload
 			// (#406). Only those: the rest of the main queue waits for its frame.
 			ds::detail::run_pending_main(m_layer->tasks());
+			// Already gone, unless the module's shutdown threw before that.
+			m_storage.require<gs::module_context>().release_pass_types();
 			// Before destroy_layer like the registry's remove() above; the two do not depend on each other.
 			restore_material_compiler();
 			if (m_active) {
@@ -113,6 +118,10 @@ namespace {
 			if (m_contexts.any_updating()) {
 				return "called during the scene's update (a system or a bus subscriber); unload from a main-queue item of "
 					"the engine (task_system::post_main) instead";
+			}
+			if (m_render && m_render->running_passes()) {
+				return "called while a frame is drawn or a pipeline is built (a render pass of the module may be running); unload from "
+					"a main-queue item of the engine (task_system::post_main) instead";
 			}
 			return {};
 		}
@@ -228,8 +237,8 @@ namespace {
 }
 
 gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
-	inp::input_router* input, scn::context_manager* contexts)
-	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts)
+	inp::input_router* input, scn::context_manager* contexts, rnd::render_system* render)
+	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts), m_render(render)
 {
 	if (m_input) m_layer.keep(module_input_cleanup{ m_input->liveness() });
 }
@@ -256,6 +265,38 @@ bool gs::module_context::register_component(desc::type_schema schema, const json
 bool gs::module_context::mark_document(std::string_view type_name)
 {
 	return m_layer.descs().mark_document(type_name);
+}
+
+bool gs::module_context::register_pass_type(std::unique_ptr<rnd::pipeline_pass_type> type)
+{
+	ASSERT_MSG(type, "module_context::register_pass_type: no type");
+	if (!type) {
+		return false;
+	}
+	if (!m_render) {
+		egLOG_ERROR("render", "module_context::register_pass_type: the engine draws nothing, the module's pass type is not registered");
+		return false;
+	}
+	// The control block is made here: one of the module's would outlive its code (#406).
+	auto registration = std::make_shared<rnd::pass_type_registration>(
+		m_render->pass_registry().add(std::shared_ptr<rnd::pipeline_pass_type>(std::move(type))));
+	if (!registration->active()) {
+		return false;
+	}
+	m_pass_types.push_back(std::move(registration));
+	return true;
+}
+
+void gs::module_context::release_pass_types()
+{
+	if (m_render && m_render->running_passes()) {
+		egLOG_ERROR("render", "module_context::release_pass_types: called while a frame is drawn or a pipeline is built, the pass types stay "
+			"until the module is unloaded");
+		return;
+	}
+	while (!m_pass_types.empty()) {
+		m_pass_types.pop_back();
+	}
 }
 
 gs::input_stack_handle gs::module_context::input_stack(std::string_view set) const

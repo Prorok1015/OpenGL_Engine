@@ -5,12 +5,16 @@
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_check.h"
 #include "edt_pipeline_links.h"
+#include "edt_pipeline_live.h"
 #include "edt_pipeline_window_panel.h"
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/render/rnd_pass_desc.h>
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -250,6 +254,67 @@ BOOST_AUTO_TEST_CASE(APassThatDoesNotLoad_IsAProblemAtItsLinkAndTheOthersStayChe
 	BOOST_REQUIRE(!check.problems.empty());
 	BOOST_TEST(std::ranges::any_of(check.problems, [](const rnd::pipeline_problem& p) { return p.json_pointer.starts_with("/passes/0"); }));
 	BOOST_TEST(check.merged.size() == value.at("passes").as_array().size());
+}
+
+// With the renderer's types the window says what the renderer would: the module that has the type is not loaded.
+BOOST_AUTO_TEST_CASE(APassOfAModuleThatIsNotLoaded_IsAProblemOfTheWindow_OnlyWithTheRenderersTypes)
+{
+	const json::object value = json::parse(R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"repeat":{"count":2},"passes":[{"__type":"pass_desc","name":"o","primitive":"game.outline"}]}]})").as_object();
+	const res::tag scope{ "res://main.pipeline.desc" };
+	BOOST_TEST(edt::check_pipeline_value(*descs, scope, value, engine_passes()).problems.empty());
+	const rnd::pipeline_pass_registry types;
+	const edt::pipeline_check check = edt::check_pipeline_value(*descs, scope, value, engine_passes(), &types);
+	BOOST_REQUIRE_EQUAL(check.problems.size(), 1u);
+	BOOST_TEST(check.problems.front().json_pointer == "/passes/0/passes/0/primitive");
+	BOOST_TEST(check.problems.front().code == "pipeline/unknown_primitive");
+}
+
+BOOST_AUTO_TEST_CASE(TheWindowSaysWhatThePassTypeSays_AndLeavesOutAPassTheSettingsTurnOff)
+{
+	struct outline_type final : rnd::pipeline_pass_type
+	{
+		std::string_view name() const override { return "game.outline"; }
+		std::string_view params_schema() const override
+		{
+			return R"({"name":"game.outline","version":1,"kind":"component","fields":[{"name":"width","key":"/width","kind":"f32","default":1}]})";
+		}
+		void validate(const json::object&, std::vector<std::string>& problems) const override
+		{
+			if (!refusal.empty()) problems.push_back(refusal);
+		}
+		std::unique_ptr<rnd::pass_instance> create(const json::object&) const override { return nullptr; }
+
+		std::string refusal;
+	};
+	CFG_VAR_DEF_BOOL(cfg_outlines, "test/window_outlines", true);
+	const res::tag scope{ "res://main.pipeline.desc" };
+	const auto pointers = [&](std::string_view width, const rnd::pipeline_pass_registry& types) {
+		const json::object value = json::parse(std::format(R"({{"__type":"pipeline_desc","__version":1,
+			"targets":{{"glow":{{"format":"RGBA8","size":"view"}}}},"passes":[
+			{{"__type":"pass_desc","__version":1,"name":"o","primitive":"game.outline","params":{{"width":{}}},
+				"when":{{"settings":[{{"key":"test/window_outlines","equals":true}}]}},"targets":{{"color":[{{"name":"glow","load":"clear"}}]}}}},
+			{{"__type":"pass_desc","__version":1,"name":"r","primitive":"draw","inputs":["glow"],
+				"when":{{"settings":[{{"key":"test/window_outlines","equals":true}}]}},"targets":{{"color":[{{"name":"view.color"}}]}}}}]}})", width)).as_object();
+		std::vector<std::string> out;
+		for (const rnd::pipeline_problem& problem : edt::check_pipeline_value(*descs, scope, value, engine_passes(), &types).problems) {
+			out.push_back(problem.json_pointer);
+		}
+		return out;
+	};
+	using rows = std::vector<std::string>;
+	const std::string reader = "/passes/1/inputs/0/name";
+	rnd::pipeline_pass_registry types;
+	BOOST_TEST(pointers("2", types) == (rows{ "/passes/0/primitive", reader }), boost::test_tools::per_element());
+	const auto type = std::make_shared<outline_type>();
+	const rnd::pass_type_registration registration = types.add(type);
+	BOOST_TEST(pointers("2", types).empty());
+	BOOST_TEST(pointers("\"wide\"", types) == (rows{ "/passes/0/params/width", reader }), boost::test_tools::per_element());
+	type->refusal = "not today";
+	BOOST_TEST(pointers("2", types) == (rows{ "/passes/0", reader }), boost::test_tools::per_element());
+
+	*cfg_outlines = false;
+	BOOST_TEST(pointers("2", types).empty());
 }
 
 BOOST_AUTO_TEST_CASE(AFileWithAKeyThePipelineDoesNotHave_IsAProblemOfTheValue)
@@ -572,6 +637,28 @@ BOOST_AUTO_TEST_CASE(EnabledAndTheViewCondition_AreWrittenOnlyWhenTheyDiffer_And
 	BOOST_TEST(!links_edit::set_parent(links, 1, "res://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, "engine://passes/sky_screen.pass.desc"));
 	BOOST_TEST(!links_edit::set_parent(links, 1, ""));
+}
+
+// #1628: the copy a view draws is what Save would write, unsaved edits included, and no asset of its own.
+BOOST_AUTO_TEST_CASE(TheLiveCopy_HoldsTheUnsavedEdit_WithoutTheFilesId)
+{
+	put("depth.pass.desc", read(fs::path(SNK_CORE_RES_DIR) / "passes" / "depth_prepass.pass.desc"));
+	const res::tag tag = put("main.pipeline.desc", R"({"__type":"pipeline_desc","__version":1,"__guid":"6c3f1d2e-9a4b-4c7d-8e1f-2a3b4c5d6e7f",
+		"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"first","__parent":"res://depth.pass.desc"}]})");
+	edt::data_document document(services, layout());
+	const edt::open_result opened = document.open(tag);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_REQUIRE(document.edit([](json::value& shown) { return links_edit::rename(shown.as_object()["passes"].as_array(), 0, "edited"); }));
+	document.commit_pending();
+
+	const auto bytes = edt::live_pipeline_bytes(document, *descs);
+	BOOST_REQUIRE(bytes);
+	const json::value copy = json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+	BOOST_TEST(copy.at("__type").as_string() == "pipeline_desc");
+	BOOST_TEST(copy.at("passes").at(0).at("name").as_string() == "edited");
+	BOOST_TEST(!copy.as_object().contains("__guid"));
+	BOOST_TEST(read(res_root / "main.pipeline.desc").find("edited") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(ARepeatGroup_StaysAsItIs_ThroughAnEditAnUndoAndASave)

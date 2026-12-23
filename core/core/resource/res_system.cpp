@@ -1189,6 +1189,12 @@ res::resource_system::require_block(const res::tag &tag, std::span<const ds::typ
                 "No adapter found for '{}' (extension '{}'): the importer for this format is not registered or not built in",
                 tag.view(), tag.extension());
   }
+  if (auto pinned = unwritten_parent_pin(tag, type)) {
+    if (sync) {
+      wait_for_block(pinned);
+    }
+    return pinned;
+  }
 
   auto [block, is_new] = find_or_insert_cache(tag, type);
   if (is_new) {
@@ -3841,6 +3847,24 @@ std::shared_ptr<res::resource_system::resource_handle> res::resource_system::fin
 	std::shared_lock lock(m_cache_mutex);
 	const cache_entry* slot = m_cache.find(key);
 	return slot ? slot->lock() : nullptr;
+}
+
+std::shared_ptr<res::resource_system::resource_handle> res::resource_system::unwritten_parent_pin(const res::tag& tag, ds::type_id type)
+{
+	for (resource_system* parent = m_parent; parent; parent = parent->m_parent) {
+		const cache_key key{ parent->node_of(tag), type };
+		{
+			std::shared_lock lock(parent->m_pinning_mutex);
+			if (!parent->m_pinned_resources.find(key)) {
+				continue;
+			}
+		}
+		if (exists(tag) || find_cached(cache_key{ node_of(tag), type })) {
+			return nullptr;
+		}
+		return parent->find_cached(key);
+	}
+	return nullptr;
 }
 
 void res::resource_system::add_resolver(protocol prt, resolver added)

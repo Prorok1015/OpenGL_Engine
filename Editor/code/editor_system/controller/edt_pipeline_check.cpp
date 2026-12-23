@@ -2,8 +2,10 @@
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <set>
+#include <utility>
 
 namespace
 {
@@ -26,6 +28,26 @@ namespace
 		case rnd::pass_load_op::camera: return "camera";
 		}
 		return {};
+	}
+
+	// What the renderer would draw without, for a pipeline compiled with the project's settings as it does: a pass they turn off is
+	// not left out.
+	void add_left_out(const rnd::compiled_pipeline& pipeline, const rnd::pipeline_pass_registry& types, std::vector<rnd::pipeline_problem>& problems)
+	{
+		const auto add = [&problems](std::vector<rnd::pipeline_problem> found) {
+			for (rnd::pipeline_problem& problem : found) {
+				// The runs of a repeated pass are one place of the file.
+				if (std::ranges::find(problems, problem) == problems.end()) problems.push_back(std::move(problem));
+			}
+		};
+		std::vector<std::uint32_t> views;
+		views.reserve(pipeline.passes.size());
+		for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+			std::vector<rnd::pipeline_problem> found = rnd::module_pass_problems(pipeline.source, pass, types);
+			views.push_back(found.empty() ? rnd::views_of(pass) : 0u);
+			add(std::move(found));
+		}
+		if (pipeline.ok()) add(rnd::leave_out_readers(pipeline, views));
 	}
 }
 
@@ -51,7 +73,7 @@ std::string edt::merged_pass_text(const rnd::pass_desc& pass)
 }
 
 edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const res::tag& scope, const boost::json::object& value,
-	const rnd::pass_lookup_fn& pass_of)
+	const rnd::pass_lookup_fn& pass_of, const rnd::pipeline_pass_registry* types)
 {
 	pipeline_check out;
 	out.problems = rnd::check_pipeline_json(descs, scope, value);
@@ -65,6 +87,9 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 	pipeline->deserialize(descs, value);
 	const rnd::compiled_pipeline compiled = rnd::compile_pipeline(descs, *pipeline, pass_of);
 	out.problems = compiled.problems;
+	if (types) {
+		add_left_out(rnd::compile_pipeline(descs, *pipeline, pass_of, &rnd::setting_matches), *types, out.problems);
+	}
 	out.merged.reserve(pipeline->passes.size());
 	for (std::size_t i = 0; i < pipeline->passes.size(); ++i) {
 		const rnd::pipeline_pass_link& link = pipeline->passes[i];
@@ -98,7 +123,7 @@ edt::pipeline_check edt::check_pipeline_value(desc::desc_system& descs, const re
 }
 
 edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources, desc::desc_system& descs, const res::tag& scope,
-	const boost::json::object& value)
+	const boost::json::object& value, const rnd::pipeline_pass_registry* types)
 {
 	std::set<std::string> asked;
 	bool pending = false;
@@ -135,5 +160,5 @@ edt::pipeline_check edt::pipeline_checker::check(res::resource_system& resources
 			return nullptr;
 		}
 		return it->second.get().get();
-	});
+	}, types);
 }

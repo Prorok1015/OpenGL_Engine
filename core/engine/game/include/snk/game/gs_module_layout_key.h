@@ -15,8 +15,11 @@
 #include <snk/desc/desc_dynamic.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_schema_ops.h>
+#include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_buffer_interface.h>
+#include <snk/driver/rnd_buffer_layout.h>
 #include <snk/driver/rnd_driver_interface.h>
+#include <snk/driver/rnd_render_pass.h>
 #include <snk/driver/rnd_shader_interface.h>
 #include <snk/driver/rnd_texture_interface.h>
 #include <snk/driver/rnd_vertex_array_interface.h>
@@ -44,6 +47,8 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/model_codec/rnd_geometry_encode.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/render/rnd_bindings.h>
+#include <snk/render/rnd_gpu_blocks.h>
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_render_context.h>
@@ -53,6 +58,7 @@
 #include <snk/render/rnd_shader_problem.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/shader/rnd_shader_config_cache.h>
+#include <snk/render/texture/rnd_render_targets.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/texture/rnd_texture_id.h>
 #include <snk/render/texture/rnd_texture_manager.h>
@@ -283,6 +289,13 @@ namespace gs
 			rnd::view_overlay,
 			// A module's render pass builds it for driver_interface::create_pipeline.
 			rnd::driver::pipeline_desc,
+			// #1627: what a module's code pass builds for the driver and the renderer or reads from them by value.
+			rnd::driver::shader_ref, rnd::driver::render_pass_desc, rnd::driver::attachment_desc, rnd::driver::buffer_desc,
+			rnd::driver::bind_group_layout_desc, rnd::driver::binding_decl, rnd::driver::bind_group_desc, rnd::driver::binding_res,
+			rnd::driver::binding_table, rnd::driver::texture_region, rnd::driver::shader_header, rnd::driver::shader_build_log,
+			rnd::driver::shader_stage_log, rnd::driver::BufferLayout, rnd::driver::BufferElement,
+			rnd::global_params, rnd::lights_params, rnd::set_layouts, rnd::render_targets::sampling,
+			rnd::shader_config::shader_program_data, rnd::variant_id,
 			// find_stale_records returns a vector of them; set_spawn_limits takes and returns the limits by value.
 			scn::stale_override, scn::spawn_limits,
 			// Passed by value or reference through render_system's exports and the pinned render interfaces (#1312):

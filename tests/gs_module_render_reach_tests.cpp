@@ -15,7 +15,8 @@
 
 // #1318: rnd::frame_context (and the frame assembler that hands it to extractors) is not in gs::module_layout_key
 // because no game module can reach it: the module's storage is isolated and exposes nothing of the base, and
-// gs::module_context registers no extract stage or render pass. A module loaded on the null engine, whose base has
+// gs::module_context registers no extract stage; a render pass of a module (register_pass_type, #1627) gets a view_context,
+// which hands out the packet and the render_context, not the frame_context. A module loaded on the null engine, whose base has
 // all of them, asks for each. When this fails a path was opened: frame_context and what it carries go into the layout
 // key in that same PR (MODULE_LAYER.md sec. 5).
 namespace {
