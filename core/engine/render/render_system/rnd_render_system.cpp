@@ -220,6 +220,13 @@ struct rnd::render_system::pipeline_parts
 		return names;
 	}
 
+	// The modes of the engine's own pipelines that have no program in `fallbacks` on purpose: only the shaders can say what
+	// they draw there (`ui`: one premultiplied output).
+	static bool is_declared_by_shaders(std::string_view mode)
+	{
+		return mode == "ui";
+	}
+
 	// A mode keeps its index while the renderer lives, since the draw passes of every built pipeline hold theirs: the list
 	// only grows, by the distinct names met. Before the passes of `pipeline` are made.
 	void add_modes(const compiled_pipeline& pipeline)
@@ -232,7 +239,7 @@ struct rnd::render_system::pipeline_parts
 			mode.name = name;
 			if (const auto fallback = fallbacks.find(name); fallback != fallbacks.end()) {
 				mode.fallback = fallback->second;
-			} else {
+			} else if (!is_declared_by_shaders(name)) {
 				// Fine when the shaders declare it; a misspelt mode would otherwise only show as an empty pass.
 				const auto first = std::ranges::find_if(pipeline.passes, [&name](const compiled_pipeline_pass& pass) {
 					return pass.enabled && pass.pass.shader && pass.pass.shader->shader_pass == name;
@@ -283,7 +290,7 @@ struct rnd::render_system::pipeline_parts
 				continue;
 			}
 			const std::string name = shader->shader_pass.value_or(std::string{});
-			if (fallbacks.contains(name)) {
+			if (fallbacks.contains(name) || is_declared_by_shaders(name)) {
 				continue;
 			}
 			pipeline_problem& warning = out.emplace_back();
