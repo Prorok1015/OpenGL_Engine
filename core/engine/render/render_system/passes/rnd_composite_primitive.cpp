@@ -2,6 +2,7 @@
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/driver/rnd_buffer_interface.h>
 #include <snk/driver/rnd_buffer_layout.h>
 #include <snk/driver/rnd_vertex_array_interface.h>
@@ -44,7 +45,8 @@ namespace
 	class composite_pass final : public rnd::pass_instance
 	{
 	public:
-		composite_pass(const rnd::pass_desc& desc, const res::resource_system& resources) : m_program(overlay_program(resources))
+		composite_pass(const rnd::pass_desc& desc, const res::resource_system& resources, const rnd::texture_manager& textures)
+			: m_textures(textures), m_program(overlay_program(resources))
 		{
 			m_state.depth.enabled = false;
 			m_state.depth.write_mask = false;
@@ -88,8 +90,8 @@ namespace
 			}
 			if (pipelines.bind(m_variant)) {
 				for (std::size_t i = 0; i < overlays.size(); ++i) {
-					const rnd::driver::texture_handle texture = context.texture(overlays[i].texture);
-					if (!texture || overlays[i].rect_px.z < 1 || overlays[i].rect_px.w < 1) continue;
+					if (!overlays[i].texture.is_valid() || overlays[i].rect_px.z < 1 || overlays[i].rect_px.w < 1) continue;
+					const rnd::driver::texture_handle texture = m_textures.binding_or_placeholder(overlays[i].texture).handle;
 					rnd::driver::bind_group_desc group;
 					group.layout = m_layout;
 					group.entries.push_back({ rnd::driver::binding_type::texture, k_overlay_slot, {}, 0, 0, texture });
@@ -151,6 +153,7 @@ namespace
 			m_layout = drv.create_bind_group_layout(layout);
 		}
 
+		const rnd::texture_manager& m_textures;
 		rnd::shader_config::shader_program_data m_program;
 		rnd::variant_id m_variant;
 		rnd::driver::pipeline_desc m_state;
@@ -165,7 +168,10 @@ namespace
 	class composite_pass_type final : public rnd::pipeline_pass_type
 	{
 	public:
-		composite_pass_type(desc::desc_system& descs, const res::resource_system& resources) : m_descs(descs), m_resources(resources) {}
+		composite_pass_type(desc::desc_system& descs, const res::resource_system& resources, const rnd::texture_manager& textures)
+			: m_descs(descs), m_resources(resources), m_textures(textures)
+		{
+		}
 
 		std::string_view name() const override { return "composite"; }
 		std::string_view params_schema() const override { return {}; }
@@ -184,7 +190,7 @@ namespace
 
 		std::unique_ptr<rnd::pass_instance> create(const boost::json::object& pass) const override
 		{
-			return std::make_unique<composite_pass>(read(pass), m_resources);
+			return std::make_unique<composite_pass>(read(pass), m_resources, m_textures);
 		}
 
 	private:
@@ -197,10 +203,12 @@ namespace
 
 		desc::desc_system& m_descs;
 		const res::resource_system& m_resources;
+		const rnd::texture_manager& m_textures;
 	};
 }
 
-std::shared_ptr<rnd::pipeline_pass_type> rnd::make_composite_pass_type(desc::desc_system& descs, const res::resource_system& resources)
+std::shared_ptr<rnd::pipeline_pass_type> rnd::make_composite_pass_type(desc::desc_system& descs, const res::resource_system& resources,
+	const texture_manager& textures)
 {
-	return std::make_shared<composite_pass_type>(descs, resources);
+	return std::make_shared<composite_pass_type>(descs, resources, textures);
 }

@@ -3,6 +3,7 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
@@ -355,6 +356,52 @@ BOOST_AUTO_TEST_CASE(Camera_ACameraThatDrawsNowhereIsNotUsed)
 	const auto r = result_for(ui, marker);
 	BOOST_TEST(r.resolved);
 	BOOST_TEST(close_to(r.position, { 100, 50 }));
+}
+
+// The camera of the picture on the screen (#1625): one that draws into a texture on a lower layer is not it, nor is the editor's.
+BOOST_AUTO_TEST_CASE(Camera_TheWindowsCameraWinsOverTexturesAndToolsOfALowerLayer)
+{
+	auto& world = add_context("level", "world").state();
+	auto& ui = add_context("level", "ui").state();
+	scn::camera_component texture;
+	texture.layer = -2;
+	texture.color_targets.push_back(res::tag(res::tag::memory, "__anchor_test_rt"));
+	texture.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 200, 100 } };
+	add_camera(world, {}, texture);
+	texture.layer = -1;
+	world.emplace<scn::tool_camera>(add_camera(world, {}, texture));
+	const auto window = add_camera(world);
+	add_node(world, { 7 }, { 0, 0, -5 });
+	const auto marker = add_marker(ui, "world", { 7 });
+
+	scn::resolve_screen_anchors(mgr, screen);
+	BOOST_TEST(close_to(result_for(ui, marker).position, { 400, 300 }));
+
+	// The editor gives the window's camera a texture: it stays the window's.
+	auto& camera = world.get<scn::camera_component>(window);
+	camera.color_targets.push_back(res::tag(res::tag::memory, "__anchor_game_rt"));
+	camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 400, 200 } };
+	world.emplace<scn::window_camera>(window);
+	scn::resolve_screen_anchors(mgr, screen);
+	BOOST_TEST(close_to(result_for(ui, marker).position, { 200, 100 }));
+}
+
+// A world the host shows by itself (the editor's view of a mesh): its set has no camera of the window.
+BOOST_AUTO_TEST_CASE(Camera_InASetWithoutTheWindowsCameraAnyCameraCounts)
+{
+	mgr.create_set("mesh");
+	auto& world = add_context("mesh", "world").state();
+	scn::camera_component tool;
+	tool.color_targets.push_back(res::tag(res::tag::memory, "__anchor_mesh_rt"));
+	tool.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 200, 100 } };
+	world.emplace<scn::tool_camera>(add_camera(world, {}, tool));
+	add_node(world, { 7 }, { 0, 0, -5 });
+	const auto marker = add_marker(world, "", { 7 });
+	// Another set has one: it is no camera of this set.
+	add_camera(add_context("level", "world").state());
+
+	scn::resolve_screen_anchors(mgr, screen);
+	BOOST_TEST(close_to(result_for(world, marker).position, { 100, 50 }));
 }
 
 // ---------------------------------------------------------------- what resolves and what does not

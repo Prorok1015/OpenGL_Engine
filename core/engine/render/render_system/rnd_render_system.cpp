@@ -203,7 +203,7 @@ struct rnd::render_system::pipeline_parts
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
 		types.push_back(registry.add(make_clear_pass_type()));
-		types.push_back(registry.add(make_composite_pass_type(descs, resources)));
+		types.push_back(registry.add(make_composite_pass_type(descs, resources, textures)));
 	}
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.
@@ -323,6 +323,17 @@ struct rnd::render_system::pipeline_parts
 			}
 		}
 		return runtime.get();
+	}
+
+	// runtime_of without asking the library for anything.
+	const compiled_pipeline* built_pipeline(const res::tag& own) const
+	{
+		for (const res::tag* tag : { &own, &project }) {
+			if (const pipeline_runtime* built = tag->is_valid() ? library.built(*tag) : nullptr) {
+				return &built->pipeline();
+			}
+		}
+		return runtime ? &runtime->pipeline() : nullptr;
 	}
 
 	// Declared before the registrations and the runtimes, which refer to them.
@@ -541,6 +552,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;
 	context.shader_reads = &m_shaders->object_params();
+	context.built_pipeline = [parts = m_pipeline.get()](const res::tag& own) { return parts->built_pipeline(own); };
 
 	// A frame that was extracted and not dropped left its stream here.
 	if (context.data.has_value<frame_stream>()) {

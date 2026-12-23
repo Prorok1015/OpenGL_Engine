@@ -21,16 +21,21 @@ namespace rnd
 namespace scn
 {
 	class context_manager;
+	class context_set;
 	struct material_desc_component;
+	struct world_display;
 }
 
 namespace scn::detail
 {
-	// What the mesh of a world_display{object} shows this frame.
+	// What a world_display shows this frame.
 	struct shown_texture
 	{
+		const context_set* set = nullptr;
 		const world_context* world = nullptr;
 		entt::entity entity = entt::null;
+		// The component.
+		const world_display* display = nullptr;
 		rnd::texture_id texture;
 		glm::vec4 uv_rect{ 0.f, 0.f, 1.f, 1.f };
 		// The target of the shown camera; null when nothing is shown. Points into its component.
@@ -63,6 +68,7 @@ namespace scn::detail
 		const std::pmr::vector<texture_view>& views, const rnd::shader_object_params* reads, display_shader_problems& shaders,
 		std::vector<view_row>& rows);
 
+	// What the mesh of the entity shows; null for one without a display{object}.
 	const shown_texture* find_shown(const std::pmr::vector<shown_texture>& shown, const world_context& world, entt::entity entity);
 
 	// A slot that never gets a texture: whoever draws with it gets the manager's placeholder.

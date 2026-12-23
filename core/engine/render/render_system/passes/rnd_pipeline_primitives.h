@@ -19,6 +19,7 @@ namespace rnd
 {
 	class frame_stream_buffer;
 	class material_instance_cache;
+	class texture_manager;
 	struct compiled_material;
 
 	// Binds set 2 of a material with a texture in place of its own at sampler 0. A function: a pass does not reach the cache
@@ -44,5 +45,7 @@ namespace rnd
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_debug_lines_pass_type(desc::desc_system& descs, res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_clear_pass_type();
-	std::shared_ptr<pipeline_pass_type> make_composite_pass_type(desc::desc_system& descs, const res::resource_system& resources);
+	// `textures` gives the placeholder of an overlay whose texture is not there; it must outlive the type and its passes.
+	std::shared_ptr<pipeline_pass_type> make_composite_pass_type(desc::desc_system& descs, const res::resource_system& resources,
+		const texture_manager& textures);
 }

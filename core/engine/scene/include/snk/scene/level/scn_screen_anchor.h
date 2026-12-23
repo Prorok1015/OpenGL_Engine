@@ -49,9 +49,10 @@ namespace scn
 												   const glm::ivec4& viewport, const glm::vec3& world_position);
 
 	// Fills a screen_anchor_result on every element with a screen_anchor_component in the contexts of
-	// the set that are extracted. The camera is the one of the target's context that has a viewport
+	// the set that are extracted. The camera is the window's one of the target's context that has a viewport
 	// (`backbuffer_size` stands in for the viewport of backbuffer cameras): the lowest layer first,
-	// then the first in storage order. Runs outside the phases, after all updates of the frame.
+	// then the first in storage order. In a set without a camera of the window every camera counts.
+	// Runs outside the phases, after all updates of the frame.
 	SNK_API void resolve_screen_anchors(context_set& set, const glm::ivec2& backbuffer_size);
 	SNK_API void resolve_screen_anchors(context_manager& contexts, const glm::ivec2& backbuffer_size);
 }

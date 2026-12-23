@@ -1,6 +1,7 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -10,31 +11,25 @@
 #include <entt/entt.hpp>
 
 namespace {
-	struct camera_pick
+	// For a set without a window's camera (the editor's view of a mesh): any camera of the registry with a viewport, picked as
+	// scn::find_window_view does.
+	scn::camera_view find_any_view(const entt::registry& reg, const glm::ivec2& backbuffer_size)
 	{
-		const scn::camera_component* camera = nullptr;
-		entt::entity entity = entt::null;
-		glm::ivec4 viewport{ 0 };
-	};
-
-	// The camera of a registry that renders this frame: it has a viewport (its own, or the backbuffer for a
-	// backbuffer camera). Lowest layer first; equal layers keep the storage order.
-	camera_pick pick_camera(entt::registry& reg, const glm::ivec2& backbuffer_size)
-	{
-		camera_pick best;
-		for (auto [ent, cam] : reg.view<scn::camera_component>().each()) {
+		scn::camera_view best;
+		for (auto [ent, cam] : reg.view<const scn::camera_component>().each()) {
 			const auto viewport = rnd::effective_camera_viewport(
 				cam.m_viewport, rnd::targets_backbuffer(cam.color_targets), backbuffer_size);
 			if (!viewport) continue;
-			if (!best.camera || cam.layer < best.camera->layer) {
-				best = { &cam, ent, *viewport };
+			if (best.camera == entt::null || cam.layer < best.layer) {
+				best = { ent, *viewport, cam.layer };
 			}
 		}
 		return best;
 	}
 
 	scn::screen_anchor_result resolve_one(scn::context_set& set, scn::world_context& holder,
-										  const scn::screen_anchor_component& anchor, const glm::ivec2& backbuffer_size)
+										  const scn::screen_anchor_component& anchor, const glm::ivec2& backbuffer_size,
+										  bool window_only)
 	{
 		scn::world_context* target_context = anchor.target.context.empty() ? &holder : set.find(anchor.target.context);
 		if (!target_context || anchor.target.path.empty()) return {};
@@ -45,16 +40,17 @@ namespace {
 		const auto* transform = target_reg.try_get<scn::world_transform>(target);
 		if (!transform) return {};
 
-		const camera_pick pick = pick_camera(target_reg, backbuffer_size);
-		if (!pick.camera) return {};
+		const scn::camera_view pick = window_only ? scn::find_window_view(target_reg, backbuffer_size)
+			: find_any_view(target_reg, backbuffer_size);
+		if (pick.camera == entt::null) return {};
 
 		// The same view the extractor gives the camera's packet: the inverse of its world transform.
 		glm::mat4 view{ 1.f };
-		if (const auto* camera_transform = target_reg.try_get<scn::world_transform>(pick.entity)) {
+		if (const auto* camera_transform = target_reg.try_get<scn::world_transform>(pick.camera)) {
 			view = glm::inverse(camera_transform->world);
 		}
 		const glm::vec3 position = glm::vec3(transform->world[3]) + anchor.offset;
-		return scn::project_to_screen(view, scn::camera_projection_matrix(target_reg, pick.entity, pick.viewport), pick.viewport, position);
+		return scn::project_to_screen(view, scn::camera_projection_matrix(target_reg, pick.camera, pick.viewport), pick.viewport, position);
 	}
 }
 
@@ -106,11 +102,12 @@ scn::screen_anchor_result scn::project_to_screen(const glm::mat4& view, const gl
 
 void scn::resolve_screen_anchors(context_set& set, const glm::ivec2& backbuffer_size)
 {
+	const bool window_only = has_window_camera(set);
 	set.for_each([&](world_context& holder) {
 		if (!holder.extract()) return;
 		auto& reg = holder.state();
 		for (auto [ent, anchor] : reg.view<screen_anchor_component>().each()) {
-			reg.emplace_or_replace<screen_anchor_result>(ent, resolve_one(set, holder, anchor, backbuffer_size));
+			reg.emplace_or_replace<screen_anchor_result>(ent, resolve_one(set, holder, anchor, backbuffer_size, window_only));
 		}
 	});
 }

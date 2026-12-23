@@ -14,6 +14,7 @@
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -33,6 +34,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The engine's shaders on a real GL driver, checked by the colours of the picture (#1623). The null backend runs no GLSL, so
@@ -433,6 +435,56 @@ BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disab
 }
 
 // A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.
+// The HUD is laid over the scene upright, where its anchors say; where it is clear the scene shows through as it was.
+BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesUprightOverTheScene, * tt::disabled())
+{
+	scn::material_desc scene = material({ "USE_TXM_AS_DIFFUSE" });
+	scene.samplers_textures.push_back(one_colour("gl_picture/scene", { 40, 80, 120, 255 }));
+	const res::tag flat = pin_material(std::move(scene));
+	for (const glm::vec3& corner : { k_bottom_left, k_bottom_right, k_top_left, k_top_right }) add_quad(corner, flat);
+	auto& reg = world->state();
+	// As the editor marks the camera it gave a texture.
+	reg.emplace<scn::window_camera>(reg.view<scn::camera_component>().front());
+
+	const res::tag hud{ res::tag::memory, "gl_picture/hud" };
+	auto& shown = add_shown_world("hud", hud, { 0, 0, 64, 64 });
+	{
+		scn::material_desc picture = material({ "USE_TXM_AS_DIFFUSE" });
+		picture.samplers_textures.push_back(one_colour("gl_picture/hud_top", { 200, 20, 20, 255 }));
+		// The upper half of the HUD; the rest keeps the clear alpha of its target.
+		scn::world_context* const room = std::exchange(world, &shown);
+		add_quad(k_top_left, pin_material(picture));
+		add_quad(k_top_right, pin_material(picture));
+		world = room;
+	}
+	auto& shown_reg = shown.state();
+	scn::camera_pipeline clear;
+	clear.pipeline = res::tag::make("pipelines/__clear_hud__.pipeline.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(clear.pipeline, test_util::to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},"passes":[)"
+		R"({"__type":"pass_desc","__version":1,"name":"hud","primitive":"draw","filter":{"queue":"opaque"},)"
+		R"("state":{"depth":{"test":true,"write":true,"func":"less"}},)"
+		R"("targets":{"color":[{"name":"view.color","load":"clear","clear_value":[0.0,0.0,0.0,0.0]}],"depth":{"name":"depth","load":"clear"}}}]})" })));
+	shown_reg.emplace<scn::camera_pipeline>(shown_reg.view<scn::camera_component>().front(), clear);
+
+	scn::world_display display;
+	display.world = "hud";
+	display.output = scn::display_output::screen;
+	// The right half of the picture, down to its middle.
+	display.anchors = scn::display_anchors{ .min = { 0.5f, 0.f }, .max = { 1.f, 0.5f } };
+	reg.emplace<scn::world_display>(reg.create(), std::move(display));
+
+	draw();
+	const color scene_color = pixel_at({ -0.5f, -0.5f });
+	check_point({ 0.5f, 0.9f }, { 200, 20, 20 });
+	check_point({ 0.5f, 0.6f }, { 200, 20, 20 });
+	check_point({ 0.5f, 0.4f }, scene_color);
+	check_point({ 0.5f, 0.1f }, scene_color);
+	check_point({ -0.5f, 0.9f }, scene_color);
+	check_point({ 0.5f, -0.5f }, scene_color);
+	BOOST_TEST(scene_color[2] > 0);
+}
+
 BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsAnOrthoRectWithYDown_Premultiplied, * tt::disabled())
 {
 	auto& rs = storage.require<res::resource_system>();

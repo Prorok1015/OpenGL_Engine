@@ -101,16 +101,17 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 			if (!world.extract()) return;
 			auto& reg = world.state();
 			for (auto [entity, display] : reg.view<world_display>(entt::exclude<hidden_component>).each()) {
-				if (display.output != display_output::object) continue;
 				shown_texture& out = shown.emplace_back();
+				out.set = &set;
 				out.world = &world;
 				out.entity = entity;
+				out.display = &display;
 				out.texture = empty_slot(textures);
 				const auto say = [&](const std::string& problem) {
 					if (!problem.empty()) rows.push_back({ &world, std::format("{}: {}", display_text(world, entity), problem) });
 				};
 				say(show_camera(out, display, find_display_source(set, world, entity, display), views, textures));
-				if (const auto* material = reads ? reg.try_get<material_desc_component>(entity) : nullptr) {
+				if (const auto* material = reads && display.output == display_output::object ? reg.try_get<material_desc_component>(entity) : nullptr) {
 					say(shaders.of(*material, *reads));
 				}
 			}
@@ -121,6 +122,8 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 
 const scn::detail::shown_texture* scn::detail::find_shown(const std::pmr::vector<shown_texture>& shown, const world_context& world, entt::entity entity)
 {
-	const auto found = std::ranges::find_if(shown, [&](const shown_texture& known) { return known.entity == entity && known.world == &world; });
+	const auto found = std::ranges::find_if(shown, [&](const shown_texture& known) {
+		return known.entity == entity && known.world == &world && known.display->output == display_output::object;
+	});
 	return found == shown.end() ? nullptr : &*found;
 }

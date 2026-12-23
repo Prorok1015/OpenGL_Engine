@@ -594,7 +594,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 		names.push_back(pass.name);
 	}
 	const std::vector<std::string> expected{ "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
-		"debug_screen", "debug_texture", "compose" };
+		"debug_screen", "debug_texture", "compose", "overlays" };
 	BOOST_TEST(names == expected, boost::test_tools::per_element());
 
 	const auto texture_only = [&](std::string_view name) {
