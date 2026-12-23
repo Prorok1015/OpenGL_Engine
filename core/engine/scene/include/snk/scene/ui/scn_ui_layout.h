@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_schema_desc.h>
+#include <snk/model_codec/res_tag.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/common/snk_api.h>
 #include <boost/describe.hpp>
@@ -12,13 +13,15 @@
 #include <vector>
 
 // UI layout of a world (UI_SURFACES 6, #1635): anchors and offsets in UI units, origin at the top-left corner of the
-// ui_root, y down. One UI unit is viewport / ui_root.size pixels of the world's layout camera.
+// ui_root, y down. One UI unit is viewport / ui_root.size pixels of the world's layout camera. In the world the plane has
+// y up: the UI point (x, y) is at (x, -y, 0) (#1636).
 
 namespace scn
 {
 	class ui_root_desc;
 	class ui_anchor_desc;
 	class ui_capture_desc;
+	class ui_image_desc;
 }
 
 namespace desc
@@ -38,6 +41,16 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<scn::ui_capture_desc> = attrs(
 		f("keyboard").tooltip("The world takes the keyboard while this element is laid out"));
+
+	template<>
+	inline constexpr auto field_attrs<scn::ui_image_desc> = attrs(
+		f("texture").filter("txm.desc").write_if_valid().tooltip("A .txm.desc tag; empty: a plain fill"),
+		f("uv_rect").tooltip("The part of the texture to show: offset x, y from the bottom left, then scale x, y"),
+		f("color").color().tooltip("Multiplies the texture"),
+		f("border").tooltip("Nine-slice borders in UI units: left, top, right, bottom; all 0: a plain image"),
+		f("uv_border").tooltip("The same borders in the texture, as fractions of uv_rect"),
+		f("premultiplied").tooltip("The texture's colour is multiplied by its alpha already, as in a camera's target"),
+		f("size").tooltip("Width and height of a node outside a UI layout; a node with a ui_anchor takes its rect, and its own position, rotation and scale have no effect"));
 }
 
 namespace scn
@@ -81,7 +94,46 @@ namespace scn
 		bool operator==(const ui_rect&) const = default;
 	};
 
-	// World ctx: grows when a ui_rect, the root's size or the camera's viewport size changed since the layout's last run.
+	// Cuts what is under this node to the node's rect, with an anchor or without: a scroll container. The node's own image and text are not cut by it.
+	// On a node without a ui_anchor the rect is its parent's; on the ui_root it is the whole layout.
+	struct ui_clip
+	{
+	};
+
+	// Written by the layout: the common part of the rects of every ui_clip above the node, in UI units. Every node under one
+	// has it, with a ui_rect or without; max == min on an axis where nothing is left to show. Derived, never saved.
+	struct ui_clip_rect
+	{
+		glm::vec2 min{ 0.f };
+		glm::vec2 max{ 0.f };
+
+		bool empty() const { return !(max.x > min.x && max.y > min.y); }
+
+		bool operator==(const ui_clip_rect&) const = default;
+	};
+
+	// A picture or a panel. Laid out, it covers the element's ui_rect; on a node without one (a 3D world) it covers `size`
+	// right and down from the node's origin, in the node's space. It shows, as a text does, until set_visible(false) puts
+	// hidden_component on the node.
+	struct ui_image
+	{
+		// Empty: a plain fill.
+		res::tag texture{};
+		// {offset.xy, scale.xy} in the texture, v up as in a material's sampler_uv_rects: the picture's top row is at v = 1.
+		glm::vec4 uv_rect{ 0.f, 0.f, 1.f, 1.f };
+		glm::vec4 color{ 1.f };
+		// Nine-slice borders {left, top, right, bottom}: in UI units (in units of `size` without a layout) and as fractions
+		// of uv_rect.
+		glm::vec4 border{ 0.f };
+		glm::vec4 uv_border{ 0.f };
+		// The texture's colour is multiplied by its alpha already.
+		bool premultiplied = false;
+		glm::vec2 size{ 1.f };
+
+		bool operator==(const ui_image&) const = default;
+	};
+
+	// World ctx: grows when a ui_rect, a ui_clip_rect, the root's size or the camera's viewport size changed since the layout's last run.
 	struct ui_layout_state
 	{
 		std::uint64_t generation = 0;
@@ -149,9 +201,53 @@ namespace scn
 		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard), (), ())
 	};
 
+	class SNK_API ui_clip_desc : public desc::schema_desc<ui_clip_desc, desc::schema_kind::component>
+	{
+	public:
+		static constexpr std::string_view __type = "ui_clip_desc";
+		using base_type = desc::desc_base;
+		ui_clip_desc() = default;
+		~ui_clip_desc() = default;
+		ui_clip_desc(const ui_clip_desc&) = default;
+		ui_clip_desc(ui_clip_desc&&) = default;
+		ui_clip_desc& operator=(const ui_clip_desc&) = default;
+		ui_clip_desc& operator=(ui_clip_desc&&) = default;
+
+		BOOST_DESCRIBE_CLASS(ui_clip_desc, (), (), (), ())
+	};
+
+	class SNK_API ui_image_desc : public desc::schema_desc<ui_image_desc, desc::schema_kind::component>
+	{
+	public:
+		static constexpr std::string_view __type = "ui_image_desc";
+		using base_type = desc::desc_base;
+		ui_image_desc() = default;
+		~ui_image_desc() = default;
+		ui_image_desc(const ui_image_desc&) = default;
+		ui_image_desc(ui_image_desc&&) = default;
+		ui_image_desc& operator=(const ui_image_desc&) = default;
+		ui_image_desc& operator=(ui_image_desc&&) = default;
+
+		res::tag texture{};
+		glm::vec4 uv_rect{ 0.f, 0.f, 1.f, 1.f };
+		glm::vec4 color{ 1.f };
+		glm::vec4 border{ 0.f };
+		glm::vec4 uv_border{ 0.f };
+		bool premultiplied = false;
+		glm::vec2 size{ 1.f };
+
+		BOOST_DESCRIBE_CLASS(ui_image_desc, (), (texture, uv_rect, color, border, uv_border, premultiplied, size), (), ())
+	};
+
 	SNK_API void assemble_ui_root(entt::registry& reg, entt::entity e, const ui_root_desc& desc, std::string_view name);
 	SNK_API void assemble_ui_anchor(entt::registry& reg, entt::entity e, const ui_anchor_desc& desc, std::string_view name);
 	SNK_API void assemble_ui_capture(entt::registry& reg, entt::entity e, const ui_capture_desc& desc, std::string_view name);
+	SNK_API void assemble_ui_clip(entt::registry& reg, entt::entity e, const ui_clip_desc& desc, std::string_view name);
+	SNK_API void assemble_ui_image(entt::registry& reg, entt::entity e, const ui_image_desc& desc, std::string_view name);
+
+	// The element's space in the world: the origin at the rect's top-left corner, x right, y up, one UI unit long. What a
+	// laid element draws goes through this matrix, not its world_transform; the transform of the ui_root's node is not applied.
+	SNK_API glm::mat4 ui_element_matrix(const ui_rect& rect);
 
 	// frame_height / reference_height * player_scale: how many pixels one UI unit takes.
 	SNK_API float ui_scale(float frame_height, float reference_height = 1080.f, float player_scale = 1.f);
@@ -159,9 +255,10 @@ namespace scn
 	SNK_API glm::vec2 ui_root_size_for(glm::ivec2 viewport_px, float scale);
 
 	// Registers "scn::ui_layout" (post_update, runs in Edit): lays out the world's ui_root through its first camera in
-	// node order (only the node tree under the world root counts, for both), writes ui_rect, ui_layout_state and
-	// ui_layout_problems. Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
-	// rewrites it every frame; its regions are pixels of that camera's viewport with its top-left corner as the origin.
+	// node order (only the node tree under the world root counts, for both), writes ui_rect, ui_clip_rect, ui_layout_state
+	// and ui_layout_problems (a laid ui_image with a transform of its own is one). Outside Edit, once an element captures, the layout owns the world's inp::input_capture whole and
+	// rewrites it every frame; its regions are pixels of that camera's viewport with its top-left corner as the origin,
+	// without what a ui_clip hides.
 	// In Edit the layout is a preview: the capture it wrote is cleared.
 	SNK_API void init_ui_layout_system(ecs::system_factory& factory);
 }
