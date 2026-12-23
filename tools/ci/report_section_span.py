@@ -15,6 +15,8 @@ catch of a type with internal linkage (an anonymous namespace); it has 32 bits a
 reach (cmake/Sanitizers.cmake). Give the type a named namespace.
 """
 import collections
+import concurrent.futures
+import os
 import pathlib
 import re
 import subprocess
@@ -125,21 +127,19 @@ def report_objects(paths):
 		print(f"    {size / MIB:10.1f} MiB  {name}")
 
 
-def refers_into_ldata(relocations):
-	in_except_table = False
-	for line in relocations.splitlines():
-		if line.startswith("Relocation section"):
-			in_except_table = ".gcc_except_table" in line
-		elif in_except_table:
-			parts = line.split()
-			if len(parts) > 4 and parts[4].startswith(".ldata"):
-				return True
-	return False
+def refers_into_ldata(path):
+	# Only the except tables' relocations are printed: a Debug object has gigabytes of them for .debug_* all together.
+	tables = [name for name in run(["objdump", "-h", str(path)]).split() if name.startswith(".gcc_except_table")]
+	if not tables:
+		return False
+	relocations = run(["objdump", "-r", *(arg for name in tables for arg in ("-j", name)), str(path)])
+	return any(len(parts) == 3 and parts[2].startswith(".ldata") for parts in map(str.split, relocations.splitlines()))
 
 
 def report_catches(build_dir):
-	found = [str(path) for path in sorted(pathlib.Path(build_dir).rglob("*.o"))
-		if refers_into_ldata(run(["readelf", "-rW", str(path)]))]
+	objects = sorted(pathlib.Path(build_dir).rglob("*.o"))
+	with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+		found = [str(path) for path, refers in zip(objects, pool.map(refers_into_ldata, objects)) if refers]
 	if not found:
 		print("no catch of a TU-local type reaches into .ldata")
 		return
