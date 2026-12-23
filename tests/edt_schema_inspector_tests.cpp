@@ -92,6 +92,15 @@ namespace
 	};
 	BOOST_DESCRIBE_STRUCT(weights_component, (), (weights, labels, zones, speeds, extra, bonus))
 
+	struct controls_component
+	{
+		std::string label;
+		speed_value mode = speed_value::fast;
+		std::vector<int> ids = { 1, 2 };
+		std::map<std::string, float> weights;
+	};
+	BOOST_DESCRIBE_STRUCT(controls_component, (), (label, mode, ids, weights))
+
 	// #861: a std::optional member reads a null as nullopt; a plain member marked optional reads it as its default.
 	struct nullable_inner
 	{
@@ -112,6 +121,8 @@ namespace desc
 {
 	template<>
 	inline constexpr auto field_attrs<weights_component> = attrs(f("zones").ref("edt.limits"), f("speeds").ref("edt_mode"));
+	template<>
+	inline constexpr auto field_attrs<controls_component> = attrs(f("mode").ref("edt_mode"));
 	template<>
 	inline constexpr auto field_attrs<unset_component> = attrs(f("level").optional(), f("inner").ref("edt.nullable_inner"));
 }
@@ -1486,19 +1497,9 @@ BOOST_AUTO_TEST_CASE(TheRowsButtons_MoveAnItem_AsOneEdit)
 
 namespace
 {
-	const desc::type_schema& register_controls(desc::desc_system& registered)
+	desc::type_schema controls_schema()
 	{
-		auto& registry = registered.schemas();
-		registered.register_schema(desc::parse_type_schema(parse(R"({
-			"name": "edt.controls", "kind": "component",
-			"fields": [
-				{ "name": "label", "kind": "string" },
-				{ "name": "mode", "kind": "enumeration", "ref_type": "edt_mode", "default": "fast" },
-				{ "name": "ids", "kind": "array", "element": "i32", "default": [1, 2] },
-				{ "name": "weights", "kind": "map", "element": "f32" }
-			]
-		})"), &registry));
-		return *registered.find_schema("edt.controls");
+		return desc::schema_generator<controls_component>::make("edt.controls", 1, desc::schema_kind::component);
 	}
 
 	std::vector<std::string> keys_of(const json::object& overrides, std::string_view field)
@@ -1513,7 +1514,8 @@ namespace
 
 BOOST_AUTO_TEST_CASE(TheListsButtons_AddAnItemAtTheEnd_AndRemoveTheOneOfTheRow)
 {
-	mark_driver driver(register_controls(*descs), descs->schemas(), {}, {});
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, {});
 	driver.frames(3);
 	driver.click("/ids#add");
 	BOOST_CHECK(driver.overrides == parse(R"({ "ids": [1, 2, 0] })"));
@@ -1524,7 +1526,8 @@ BOOST_AUTO_TEST_CASE(TheListsButtons_AddAnItemAtTheEnd_AndRemoveTheOneOfTheRow)
 
 BOOST_AUTO_TEST_CASE(TheMapsRow_AddsAKeyByEnterAndByTheButton_RefusesATakenOne_RenamesAndRemoves)
 {
-	mark_driver driver(register_controls(*descs), descs->schemas(), {}, {});
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, {});
 	driver.frames(3);
 	driver.type_into("/weights#new_key", "speed");
 	driver.press(ImGuiKey_Enter);
@@ -1550,7 +1553,8 @@ BOOST_AUTO_TEST_CASE(TheMapsRow_AddsAKeyByEnterAndByTheButton_RefusesATakenOne_R
 
 BOOST_AUTO_TEST_CASE(ATypedString_AndATypedNumber_AreWritten)
 {
-	mark_driver driver(register_controls(*descs), descs->schemas(), {}, parse(R"({ "label": "old" })"));
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, parse(R"({ "label": "old" })"));
 	driver.frames(3);
 	driver.type_into("/label#value", "Ace of spades");
 	driver.press(ImGuiKey_Enter);
@@ -1561,7 +1565,8 @@ BOOST_AUTO_TEST_CASE(ATypedString_AndATypedNumber_AreWritten)
 
 BOOST_AUTO_TEST_CASE(AnItemOfTheEnumsList_IsPickedByAClick)
 {
-	mark_driver driver(register_controls(*descs), descs->schemas(), {}, {});
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, {});
 	driver.frames(3);
 	BOOST_CHECK(!driver.targets.contains("/mode#value/slow"));
 	driver.click("/mode#value");

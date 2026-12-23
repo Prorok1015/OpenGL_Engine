@@ -105,10 +105,6 @@ namespace dll_game {
 		"name": "dll.pack", "kind": "desc",
 		"fields": [ { "name": "cards", "kind": "array", "element": "desc_ref", "ref_type": "dll.card" } ]
 	})json";
-	inline constexpr const char* rules_schema_json = R"json({
-		"name": "dll.rules", "kind": "desc",
-		"fields": [ { "name": "hand", "kind": "i32", "default": 5 }, { "name": "limits", "kind": "map", "element": "i32" } ]
-	})json";
 	// An event type of the module with a payload writer of the module's code (#605): the bus journal reaches the writer
 	// through ecs::detail::bus_journal_source, which only a type made by a module built for 3.14 has.
 	struct dll_event
