@@ -77,9 +77,11 @@ namespace rnd
 		// The pass types a pipeline's passes name (#1620); its type is base-only (include_base/), not a module API. A
 		// pass_type_registration it hands out must not outlive this render system.
 		SNK_API pipeline_pass_registry& pass_registry();
+		// Whether a frame is drawn or a pipeline is built now: code of a pass type may be on the stack, so none may go (#1627).
+		SNK_API bool running_passes() const;
 		// The frame the pipeline describes replaces the one drawn now; between frames. Returns its problems, each also logged:
 		// with any, no pipeline pass runs (there is no other frame), while the frame's upload and the passes added with
-		// add_render_pass still do.
+		// add_render_pass still do. It is not built again when a module's pass type it misses is registered: set it again.
 		SNK_API std::vector<std::string> set_pipeline(const compiled_pipeline& pipeline);
 		// The project's pipeline, for the cameras that name none or whose own never built; empty: the one of set_pipeline.
 		SNK_API void set_default_pipeline(const res::tag& pipeline);

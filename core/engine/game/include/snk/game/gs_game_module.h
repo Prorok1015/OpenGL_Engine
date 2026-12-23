@@ -25,6 +25,7 @@
 namespace scn { class context_manager; }
 namespace cmd { class command_registry; }
 namespace inp { class input_router; }
+namespace rnd { class pipeline_pass_type; class render_system; }
 
 namespace gs
 {
@@ -49,13 +50,7 @@ namespace gs
 
 		void register_services(ds::app_data_storage& data) final { register_content(data.require<scn::scene_layer>(), data); }
 		void initialize_services(ds::app_data_storage& data) override { initialize_content(data.require<scn::scene_layer>(), data); }
-		void shutdown_services(ds::app_data_storage& data) final
-		{
-			auto& layer = data.require<scn::scene_layer>();
-			layer.stop_tasks();
-			ds::detail::run_pending_main(layer.tasks());
-			shutdown_content(layer, data);
-		}
+		void shutdown_services(ds::app_data_storage& data) final;
 
 	protected:
 		virtual void register_content(scn::scene_layer& layer, ds::app_data_storage& data) = 0;
@@ -80,7 +75,7 @@ namespace gs
 		// With an input router, the layer keeps a cleanup that takes every input stack layer of the module away when the layer goes
 		// (unload, code reload): a module's layers never outlive it in a set that survives it.
 		module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
-			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr);
+			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr, rnd::render_system* render = nullptr);
 
 		// A command in the process-wide registry; false when there is none or it refused the command (logged).
 		bool add_command(cmd::command_desc desc);
@@ -138,6 +133,15 @@ namespace gs
 		// handle and an error in the log: the stack lives and dies with its set, the file of the level holds the defaults.
 		input_stack_handle input_stack(std::string_view set) const;
 
+		// A code pass of the module (EPIC-85 section 4, #1627), which a pipeline names as `primitive`: call it in register_content. The
+		// name has a dot ("game.outline"). False, logged, when it is refused: a name without a dot or taken, a params_schema() that is
+		// no schema, an engine that draws nothing. On unload the passes and the type are destroyed before shutdown_content, so a
+		// pass may use the module's services to its end; a pipeline draws without them until the type is back.
+		bool register_pass_type(std::unique_ptr<rnd::pipeline_pass_type> type);
+		// The engine calls it on shutdown. Destroys every pass the engine made of the module's types, and the types. Refused (logged) from
+		// a pass, a frame or a pipeline build: the unload releases them then.
+		void release_pass_types();
+
 	private:
 		scn::scene_layer& m_layer;
 		cmd::command_registry* m_commands = nullptr;
@@ -145,7 +149,21 @@ namespace gs
 		cfg::config_view m_config;
 		inp::input_router* m_input = nullptr;
 		scn::context_manager* m_contexts = nullptr;
+		rnd::render_system* m_render = nullptr;
+		// rnd::pass_type_registration, which a module does not see.
+		std::vector<std::shared_ptr<void>> m_pass_types;
 	};
+
+	inline void game_module::shutdown_services(ds::app_data_storage& data)
+	{
+		auto& layer = data.require<scn::scene_layer>();
+		layer.stop_tasks();
+		ds::detail::run_pending_main(layer.tasks());
+		if (data.has_value<module_context>()) {
+			data.require<module_context>().release_pass_types();
+		}
+		shutdown_content(layer, data);
+	}
 
 	// The engine's module_layer_factory: while a game module is loaded its layer is the game layer, and a fresh empty
 	// one replaces it afterwards. One game module at a time: a second one is refused (std::logic_error) until layers

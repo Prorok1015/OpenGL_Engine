@@ -200,15 +200,25 @@ struct rnd::render_system::pipeline_parts
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
 			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
 			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
-		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances,
+		types.push_back(registry.add_engine_type(make_draw_pass_type(descs, resources, fallbacks, instances,
 			[&groups, &textures](const compiled_material& material, texture_id sampler0) {
 				groups.bind(material, sampler0, textures.binding_or_placeholder(sampler0));
 			}, stream)));
-		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
-		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
-		types.push_back(registry.add(make_clear_pass_type()));
-		types.push_back(registry.add(make_composite_pass_type(descs, resources)));
+		types.push_back(registry.add_engine_type(make_fullscreen_pass_type(descs, resources)));
+		types.push_back(registry.add_engine_type(make_debug_lines_pass_type(descs, resources)));
+		types.push_back(registry.add_engine_type(make_clear_pass_type()));
+		types.push_back(registry.add_engine_type(make_composite_pass_type(descs, resources)));
+		registry.set_before_remove([this](std::string_view type) {
+			ASSERT_MSG(!registry.running(), "pass type '{}' goes while a frame is drawn or a pipeline is built", type);
+			library.drop_type(type);
+			if (runtime && runtime->drop_passes(type)) {
+				++replaced;
+			}
+		});
 	}
+
+	// The engine's types go after the library and the runtime.
+	~pipeline_parts() { registry.set_before_remove({}); }
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.
 	static std::vector<std::string> mode_names(const compiled_pipeline& pipeline)
@@ -380,6 +390,8 @@ struct rnd::render_system::pipeline_parts
 	// when none of them built.
 	pipeline_runtime* runtime_of(const res::tag& own)
 	{
+		// The first ask builds it, during extraction too.
+		const pipeline_pass_registry::running_scope building(registry);
 		if (own.is_valid()) {
 			if (pipeline_runtime* built = built_of(own)) {
 				return built;
@@ -632,7 +644,10 @@ rnd::render_system::~render_system() = default;
 void rnd::render_system::begin_frame(frame_context& context)
 {
 	// Between frames: the pipelines that changed or finished loading are built here.
-	m_pipeline->library.update();
+	{
+		const pipeline_pass_registry::running_scope building(m_pipeline->registry);
+		m_pipeline->library.update();
+	}
 	if (m_pipeline->seen_generation != m_pipeline->library.generation()) {
 		m_pipeline->refresh_live_modes();
 	}
@@ -664,6 +679,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 {
 	PROFILE_SCOPE("RenderFrame");
 	if (!drv) return;
+	const pipeline_pass_registry::running_scope drawing(m_pipeline->registry);
 	// After build_frame: the materials have asked for their textures, the runtime images take what is left (EPIC-65 4.2).
 	m_textures->end_upload_frame();
 
@@ -801,8 +817,14 @@ rnd::pipeline_pass_registry& rnd::render_system::pass_registry()
 	return m_pipeline->registry;
 }
 
+bool rnd::render_system::running_passes() const
+{
+	return m_pipeline->registry.running();
+}
+
 std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipeline& pipeline)
 {
+	const pipeline_pass_registry::running_scope building(m_pipeline->registry);
 	m_pipeline->runtime.reset();
 	++m_pipeline->replaced;
 	std::vector<std::string> problems;
@@ -816,6 +838,9 @@ std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipelin
 		auto runtime = std::make_unique<pipeline_runtime>(pipeline, m_pipeline->registry, m_pipeline->stream);
 		problems = runtime->problems();
 		if (problems.empty()) {
+			for (const pipeline_problem& problem : runtime->left_out()) {
+				egLOG_ERROR("render", "pipeline {} {}: {}", pipeline.source.view(), problem.json_pointer, problem.message);
+			}
 			m_pipeline->runtime = std::move(runtime);
 			m_pipeline->refresh_live_modes();
 			return problems;
@@ -868,8 +893,8 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 			out.push_back(problem);
 			out.back().scope = tag;
 		}
-		// With problems of its own the runtime is of an earlier version of the file, and its pointers may name other passes.
-		if (built && problems.empty()) {
+		// With problems that stopped its build the runtime is of an earlier version of the file, and its pointers may name other passes.
+		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
 		}
@@ -923,7 +948,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::live_pipeline_problems(co
 			return;
 		}
 		out = problems;
-		if (built && problems.empty()) {
+		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
 		}
@@ -944,6 +969,7 @@ void rnd::render_system::set_default_pipeline(const res::tag& pipeline)
 	++m_pipeline->replaced;
 	m_pipeline->library.keep(pipeline);
 	if (pipeline.is_valid()) {
+		const pipeline_pass_registry::running_scope building(m_pipeline->registry);
 		(void)m_pipeline->library.find(pipeline);
 	}
 }

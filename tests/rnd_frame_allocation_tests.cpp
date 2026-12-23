@@ -3,6 +3,7 @@
 
 #if SNK_TEST_COUNTS_HEAP
 
+#include "module_pass_type.hpp"
 #include "rnd_pipeline_call_fixture.hpp"
 #include "rnd_test_fonts.hpp"
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
@@ -18,10 +19,13 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_style.h>
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include "pipeline/rnd_pipeline_library.h"
 #include "rnd_frame_stream_buffer.h"
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
+#include <boost/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string_view>
 
@@ -263,11 +267,15 @@ namespace
 		return counter;
 	}
 
-	// The camera of the texture draws with a pipeline of its own, a copy of the engine's.
-	void name_own_pipeline(frame_allocation_fixture& fx, scn::world_context& world)
+	std::string engine_pipeline_text()
 	{
 		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
-		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		return std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	}
+
+	// The camera of the texture draws with a pipeline of its own.
+	void name_own_pipeline(frame_allocation_fixture& fx, scn::world_context& world, const std::string& text = engine_pipeline_text())
+	{
 		const res::tag own{ res::tag::memory, "__frame_allocation.pipeline.desc" };
 		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
 		BOOST_REQUIRE(fx.memory_files->store(own, std::vector<std::byte>(data, data + text.size())));
@@ -366,6 +374,20 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRende
 
 	add_bone(world);
 	check_no_allocations(fx.frames(1));
+}
+
+BOOST_AUTO_TEST_CASE(AWarmFrameWithAPassOfAModule_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	const rnd::pass_type_registration registration = fx.storage.require<rnd::render_system>().pass_registry().add(std::make_shared<test_util::fill_pass_type>());
+	scn::world_context& world = populate(fx);
+	boost::json::object pipeline = boost::json::parse(engine_pipeline_text()).as_object();
+	pipeline.at("passes").as_array().push_back(boost::json::parse(R"({"__type":"pass_desc","__version":1,"name":"outline",
+		"primitive":"game.fill","targets":{"color":[{"name":"view.color","load":"load"}]}})"));
+	name_own_pipeline(fx, world, boost::json::serialize(pipeline));
+	fx.frames(k_warm_up_frames);
+	BOOST_TEST(fx.storage.require<rnd::render_system>().pipeline_problems().empty());
+	check_no_allocations(fx.frames(k_counted_frames), 19);
 }
 
 // The library checks the settings its pipelines were built by at every frame.

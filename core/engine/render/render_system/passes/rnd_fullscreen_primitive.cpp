@@ -66,7 +66,9 @@ namespace
 				const std::size_t slot = m_defines.size();
 				if (slot >= rnd::k_max_pass_params) break;
 				m_defines.push_back(std::format("PASS_PARAM_{} {}", name, slot));
-				m_params[slot] = glm::vec4{ value.values[0], value.values[1], value.values[2], value.values[3] };
+				// The pipeline is checked: every param of a fullscreen pass is numbers.
+				const std::array<float, 4> numbers = value.numbers().value_or(std::array<float, 4>{});
+				m_params[slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
 			}
 			if (desc.state) {
 				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();

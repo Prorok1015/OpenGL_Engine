@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -22,7 +23,8 @@ namespace rnd
 
 	// The runtimes of the pipelines cameras name (EPIC-85 section 5, #1622): each follows its file and its passes, and keeps
 	// the last one that built when a change does not. A pipeline not asked for in k_unused_frames updates is dropped, the kept
-	// one excepted. Main thread; update() between frames.
+	// one excepted. A pass of a module's type is left out while there is no such type, and is back when it is registered. Main
+	// thread; update() between frames.
 	class SNK_API pipeline_library
 	{
 	public:
@@ -51,10 +53,14 @@ namespace rnd
 		bool pending(const res::tag& tag) const;
 		// The next update() builds `tag` again from what is loaded; an unknown tag is ignored.
 		void rebuild(const res::tag& tag);
-		// Every runtime held, a last good one included (a pass type that goes away must leave all of them, #1627).
+		// Before a pass type goes (a module unloads): its passes leave every runtime, a last good one included, and the pipelines
+		// that had them are built again at the next update(). Nothing is built here.
+		void drop_type(std::string_view type);
+		// Every runtime held, a last good one included.
 		void for_each_runtime(const std::function<void(const res::tag&, pipeline_runtime&)>& visit);
 
-		// The problems of the last build of `tag`; empty for one that built or is not known.
+		// The problems of the last build of `tag`: why it did not build, or the module passes left out of one that did
+		// (pipeline_runtime::left_out). Empty for one that built whole or is not known.
 		const std::vector<pipeline_problem>& problems(const res::tag& tag) const;
 		// Every tag held, with the problems of its last build and the runtime it has (null: none).
 		void for_each(const std::function<void(const res::tag&, const std::vector<pipeline_problem>&, const pipeline_runtime*)>& visit) const;
@@ -76,6 +82,8 @@ namespace rnd
 		};
 
 		void build(entry& pipeline);
+		// Whether a module type the runtime lacks is registered now.
+		bool can_be_completed(const entry& pipeline) const;
 		void watch_overrides(entry& pipeline, const compiled_pipeline& compiled);
 		void unwatch(const res::tag& tag, entry& pipeline);
 		void on_changed(const res::tag& tag);
@@ -87,6 +95,7 @@ namespace rnd
 		std::function<void(const compiled_pipeline&)> m_prepare;
 		std::unordered_map<res::tag, entry> m_entries;
 		std::uint64_t m_generation = 0;
+		std::uint64_t m_types_seen = 0;
 		std::uint64_t m_frame = 0;
 		res::tag m_kept;
 	};

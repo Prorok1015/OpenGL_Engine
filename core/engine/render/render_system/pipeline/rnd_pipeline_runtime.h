@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // A compiled pipeline made runnable (EPIC-85, #1620): one pass_instance per pass, the pipeline's targets resolved
@@ -21,7 +22,8 @@ namespace rnd
 	class pipeline_runtime
 	{
 	public:
-		// The types come from `registry` once, here; a pass whose type is missing or makes no instance is a problem.
+		// The types come from `registry` once, here; a pass whose type is missing or makes no instance is a problem, except a
+		// module's: that one is left out and the others draw.
 		// `stream`: what view_context::frame_stream gives the passes; it must outlive the runtime.
 		pipeline_runtime(compiled_pipeline pipeline, const pipeline_pass_registry& registry, const frame_stream_buffer& stream);
 		~pipeline_runtime();
@@ -30,6 +32,13 @@ namespace rnd
 
 		bool ok() const noexcept { return m_problems.empty(); }
 		const std::vector<std::string>& problems() const noexcept { return m_problems; }
+		// Why passes are left out, those of a module and the ones that read what they write; a place of the file once.
+		const std::vector<pipeline_problem>& left_out() const noexcept { return m_left_out; }
+		// The module types the pipeline names and that were not there when it was built, or went since (drop_passes).
+		const std::vector<std::string>& missing_types() const noexcept { return m_missing_types; }
+		// Destroys the passes of the module type `type`, which goes away; the others draw on. False when no pass that runs names it,
+		// one the type refused included: the next version of the type may take it.
+		bool drop_passes(std::string_view type);
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
 		// Draws a view through all the passes. It takes the pipeline's targets from `pool` and gives them back at its end, so no
@@ -56,9 +65,8 @@ namespace rnd
 		{
 			const compiled_pipeline_pass* pass = nullptr;
 			std::unique_ptr<pass_instance> instance;
-			// Of the flags of a view, by k_view_conditions: those the pass asks for, and what they must be.
-			std::uint32_t asked_flags = 0;
-			std::uint32_t wanted_flags = 0;
+			// The views it is drawn in (bits of view_of); none when it is off or left out.
+			std::uint32_t views = 0;
 			bool lays_overlays = false;
 		};
 
@@ -69,6 +77,11 @@ namespace rnd
 			bool written = false;
 		};
 
+		std::unique_ptr<pass_instance> make_module_pass(const compiled_pipeline_pass& pass, const pipeline_pass_registry& registry);
+		// By the passes there are now: which views each is drawn in.
+		void choose_views();
+		void add_left_out(pipeline_problem problem);
+
 		const target* find_target(std::string_view name) const;
 
 		compiled_pipeline m_pipeline;
@@ -76,6 +89,8 @@ namespace rnd
 		std::vector<target> m_targets;
 		std::vector<pass_entry> m_passes;
 		std::vector<std::string> m_problems;
+		std::vector<pipeline_problem> m_left_out;
+		std::vector<std::string> m_missing_types;
 		// One per m_targets; as it is made between two views.
 		std::vector<view_target> m_view_targets;
 	};

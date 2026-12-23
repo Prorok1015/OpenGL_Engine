@@ -14,7 +14,7 @@
 #include <vector>
 
 // The pass types of a render pipeline (EPIC-85 section 4, #1620). The engine's primitives (draw, fullscreen) and code
-// passes (debug_lines) implement them; a module will register its own code passes (EPIC-85 step 6), so the three
+// passes (debug_lines) implement them, and a module its own code passes (gs::module_context::register_pass_type, #1627). The three
 // interfaces are pinned from the first step: +1 on any change to their bases or virtual functions, the module layout key
 // mixes the revisions in and tools/ci/vtable_pins.json pins them (#922).
 namespace rnd
@@ -54,6 +54,8 @@ namespace rnd
 	// One pass of a built pipeline. Made once when the pipeline is built, run in the frame for each view the pass draws.
 	// It draws view.packet() only: view.renderer().packets() is the layer group of whichever view is due, and a view that
 	// another one shows is drawn while that is a group of its consumer (view_order, #1624).
+	// A module's is destroyed when the module unloads, between frames, with the driver still there: what it made of the driver
+	// goes in its destructor (destroy_pipelines_of before a shader).
 	class pass_instance
 	{
 	public:

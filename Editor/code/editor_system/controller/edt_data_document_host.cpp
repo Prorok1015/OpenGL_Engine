@@ -366,6 +366,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 		panel = std::make_shared<texture_window_panel>(data, m_services, id, quiet, view);
 	} else if (kind == data_window_kind::by_type && data.type() == k_pipeline_type) {
 		auto pipeline = std::make_shared<pipeline_window_panel>(data, m_services, id, quiet);
+		pipeline->set_pass_types(m_context.render().pass_registry());
 		pipeline->set_problem_sink([this](const res::tag& file, std::vector<problem> rows) { publish_pipeline_rows(file, std::move(rows)); });
 		panel = std::move(pipeline);
 	} else if (kind == data_window_kind::by_type && data.type() == k_font_type) {
