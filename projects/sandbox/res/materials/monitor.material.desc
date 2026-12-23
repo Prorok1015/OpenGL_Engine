@@ -1,7 +1,6 @@
 {
     "__type" : "material_desc",
     "__version" : 3,
-    "__guid" : "f7ee56df-7b36-4113-9fd5-39a2b997a1a2",
     "__parent" : "res://base_material.desc",
     "defines" : ["USE_TXM_AS_DIFFUSE"],
     "samplers" : ["res://textures/white.txm.desc"]
