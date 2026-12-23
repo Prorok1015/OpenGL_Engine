@@ -5,6 +5,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
@@ -39,6 +40,6 @@ void scn::detail::attach_redraw_observers(entt::registry& world)
 	world.on_construct<camera_pipeline>().connect<&ask_itself>();
 	world.on_update<camera_pipeline>().connect<&ask_itself>();
 	observe<renderable, hidden_component, spatial_layers, mesh_component, geometry_component, material_desc_component,
-		material_params_override, sky_component, directional_light, ui_image, text_component, world_display,
+		material_params_override, sky_component, directional_light, ui_image, text_component, text_effects, world_display,
 		ui_capture, ui_state, ui_style>(world);
 }

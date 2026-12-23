@@ -4,7 +4,10 @@
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_component_schema.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <algorithm>
@@ -101,6 +104,43 @@ BOOST_AUTO_TEST_CASE(TheDefaults_OfTheDescAndTheComponent_AreTheSame_AndRoundTri
 	BOOST_TEST((back.wrap == scn::text_wrap::none));
 	BOOST_TEST((back.align_v == scn::text_align_v::middle));
 	BOOST_TEST(back.pixel_snap);
+}
+
+BOOST_AUTO_TEST_CASE(TheEffectsDesc_SpawnsTheComponent_WithEveryField)
+{
+	const auto tag = put("effects.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000e1","name":"label","components":{
+			"text":{"__type":"text_desc","text":"Hi"},
+			"effects":{"__type":"text_effects_desc","outline_width":0.05,"outline_color":[1,0,0,1],"glow_radius":0.0625,
+				"glow_color":[0,1,0,0.5],"shadow_offset":[0.0625,-0.03125],"shadow_softness":0.03125,"shadow_color":[0,0,1,0.25]}}}]})");
+	entt::registry world;
+	scn::assemble_prefab(*assembler, world, world.create(), *load<scn::prefab_desc>(tag), "text", tag);
+	const auto labels = world.view<scn::text_component, scn::text_effects>();
+	BOOST_REQUIRE(labels.begin() != labels.end());
+	const scn::text_effects expected{ .outline_width = 0.05f, .outline_color = { 1.f, 0.f, 0.f, 1.f }, .glow_radius = 0.0625f,
+		.glow_color = { 0.f, 1.f, 0.f, 0.5f }, .shadow_offset = { 0.0625f, -0.03125f }, .shadow_softness = 0.03125f,
+		.shadow_color = { 0.f, 0.f, 1.f, 0.25f } };
+	const scn::text_effects& effects = world.get<scn::text_effects>(*labels.begin());
+	BOOST_TEST((effects == expected));
+
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	const scn::component_entry* entry = catalog.find("scn.text_effects");
+	BOOST_REQUIRE(entry && entry->schema);
+	boost::json::object data;
+	BOOST_REQUIRE(entry->write(*entry->schema, world, *labels.begin(), data));
+	entt::registry target;
+	const entt::entity restored = target.create();
+	BOOST_REQUIRE(entry->read(*entry->schema, target, restored, data, desc::read_context{}));
+	BOOST_TEST((target.get<scn::text_effects>(restored) == expected));
+}
+
+BOOST_AUTO_TEST_CASE(TheDefaultEffects_OfTheDescAndTheComponent_AreTheSame)
+{
+	entt::registry world;
+	const entt::entity e = world.create();
+	scn::assemble_text_effects(world, e, scn::text_effects_desc{}, "text");
+	BOOST_TEST((world.get<scn::text_effects>(e) == scn::text_effects{}));
 }
 
 BOOST_AUTO_TEST_CASE(MeasureText_IsNotReadyWhileTheFontLoads_ThenGivesItsSize)

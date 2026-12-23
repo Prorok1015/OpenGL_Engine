@@ -47,7 +47,8 @@ namespace rnd
 	class engine_material;
 	class material_desc;
 
-	// Below this many screen pixels of em a text is not drawn (EPIC-68 section 4.7); cfg fonts/text_min_px.
+	// A perspective view does not draw a text whose em is below this many pixels of its viewport, as judged by distance,
+	// not by the angle; an orthographic view draws any size (EPIC-68 section 4.7). cfg fonts/text_min_px.
 	inline constexpr float k_default_text_min_px = 8.0f;
 
 	// What to lay out: text_layout_params with one font in place of the chain, which the services walk from its

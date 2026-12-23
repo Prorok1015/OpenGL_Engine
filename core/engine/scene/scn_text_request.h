@@ -4,6 +4,7 @@
 #include <snk/render/text/rnd_text_layout.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 
 // The public text types to the layout's (EPIC-68 sections 4.3, 4.4): scn::measure_text and the render extractor read
 // a text_component the same way.
@@ -35,6 +36,19 @@ namespace scn::detail
 		out.line_spacing = request.line_spacing;
 		out.align_h = static_cast<rnd::text_align_h>(request.align_h);
 		out.align_v = static_cast<rnd::text_align_v>(request.align_v);
+		return out;
+	}
+
+	inline rnd::text_effects effects_of(const scn::text_effects& effects)
+	{
+		rnd::text_effects out;
+		out.outline_width = effects.outline_width;
+		out.glow_radius = effects.glow_radius;
+		out.shadow_offset = effects.shadow_offset;
+		out.shadow_softness = effects.shadow_softness;
+		out.outline_color = effects.outline_color;
+		out.glow_color = effects.glow_color;
+		out.shadow_color = effects.shadow_color;
 		return out;
 	}
 
