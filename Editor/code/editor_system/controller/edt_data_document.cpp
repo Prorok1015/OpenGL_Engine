@@ -646,6 +646,14 @@ edt::open_result edt::data_document::reload()
 	return open_result::ok();
 }
 
+void edt::data_document::raise_conflict()
+{
+	if (!m_open || m_embedded) return;
+	const std::string on_disk = std::exchange(m_version, std::string(disk_state::unknown_version));
+	m_disk.flag(on_disk);
+	announce();
+}
+
 edt::save_result edt::data_document::save_over()
 {
 	return write(true);

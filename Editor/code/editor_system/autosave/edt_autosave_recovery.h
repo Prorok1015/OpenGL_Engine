@@ -53,7 +53,8 @@ namespace edt
 		bool source_exists = false;
 		// The source file's size or SHA-256 now differs from what the meta recorded.
 		bool source_changed = false;
-		// Whether the source changed was not checked (the scan's byte budget was used up); it can still be restored.
+		// Whether the source changed was not checked (the scan's byte budget was used up, the autosave names no hash of it, it
+		// cannot be read); it can still be restored, as one whose source changed.
 		bool source_not_checked = false;
 		// Why it cannot be restored (it can be discarded); empty: it can.
 		std::string not_restorable;

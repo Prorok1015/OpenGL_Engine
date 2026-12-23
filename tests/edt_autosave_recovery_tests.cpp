@@ -11,6 +11,7 @@
 #include "edt_mesh_document.h"
 #include "edt_mesh_shape_asset.h"
 #include "edt_prefab_document.h"
+#include "edt_save_all.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_shader_source_document.h"
@@ -309,6 +310,7 @@ struct recovery_fixture : test_util::scene_env
 				return;
 			}
 			state.commit("Recovered autosave", edt::commit_mode::state_only);
+			if (request.source_changed) level_ctrl.raise_conflict();
 			done({ {}, state.id(), state.generation() });
 		};
 		ports.restore_prefab = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
@@ -318,7 +320,7 @@ struct recovery_fixture : test_util::scene_env
 			prefab->set_files(layout());
 			prefab->open(request.source);
 			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
-			const std::string error = edt::restore_prefab_bytes(*rs, *rs, *prefab, copy, *request.bytes);
+			const std::string error = edt::restore_prefab_bytes(*rs, *rs, *prefab, copy, *request.bytes, request.source_changed);
 			done({ error, {}, prefab->generation() });
 		};
 		ports.restore_mesh = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
@@ -327,7 +329,7 @@ struct recovery_fixture : test_util::scene_env
 			mesh->assign_id(90);
 			mesh->set_files(layout());
 			mesh->open(request.source);
-			const std::string error = edt::restore_mesh_bytes(*mesh, *request.bytes);
+			const std::string error = edt::restore_mesh_bytes(*mesh, *request.bytes, request.source_changed);
 			done({ error, {}, mesh->generation() });
 		};
 		ports.restore_data = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
@@ -339,7 +341,7 @@ struct recovery_fixture : test_util::scene_env
 				return;
 			}
 			auto& data = dynamic_cast<edt::data_document&>(documents.adopt(std::move(made)));
-			const std::string error = edt::restore_data_bytes(data, *request.bytes);
+			const std::string error = edt::restore_data_bytes(data, *request.bytes, request.source_changed);
 			done({ error, data.id(), data.generation() });
 		};
 		ports.restore_shader_source = [this](const edt::autosave_recovery::restore_request& request, std::function<void(edt::autosave_recovery::restore_outcome)> done) {
@@ -367,6 +369,22 @@ struct recovery_fixture : test_util::scene_env
 			if (auto* found = dynamic_cast<edt::shader_source_document*>(&open)) out.push_back(found);
 		});
 		return out;
+	}
+
+	edt::data_document* data_open()
+	{
+		edt::data_document* found = nullptr;
+		documents.for_each([&found](edt::document& open) {
+			if (auto* data = dynamic_cast<edt::data_document*>(&open)) found = data;
+		});
+		return found;
+	}
+
+	// What a file watcher does when the file was touched, whatever it holds.
+	void signal(std::string_view source)
+	{
+		rs->signal_changed(res::tag::make(source));
+		pump();
 	}
 
 	edt::shader_source_document* shader_open()
@@ -849,6 +867,131 @@ BOOST_AUTO_TEST_CASE(ALevel_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
 	BOOST_TEST(state.changed_on_disk());
 	BOOST_TEST(state.is_dirty());
 	BOOST_TEST(read_file(content / "levels" / "a.desc") == on_disk);
+
+	signal("levels/a.desc");
+	BOOST_TEST(state.changed_on_disk());
+	BOOST_TEST(!level_ctrl.quick_save_level());
+
+	const edt::save_result overwritten = level_ctrl.overwrite_disk_change();
+	BOOST_REQUIRE_MESSAGE(overwritten.saved, overwritten.error);
+	BOOST_TEST(!state.changed_on_disk());
+	BOOST_TEST(read_file(content / "levels" / "a.desc").find("Barrel") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ALevel_WhoseFileChangedSinceTheAutosave_TakesTheFileOnReload)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	put_record_of_a_changed_source(other_session(), "scene", "levels/a.desc", bytes_of(level_text("Barrel")));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(state.is_dirty());
+	const std::string error = level_ctrl.reload_from_disk();
+	BOOST_REQUIRE_MESSAGE(error.empty(), error);
+	BOOST_TEST(!state.changed_on_disk());
+	BOOST_TEST(!state.is_dirty());
+	BOOST_REQUIRE(!state.world_descs.empty());
+	BOOST_TEST(state.world_descs[0].get_root().children[0].name == "Crate");
+}
+
+BOOST_AUTO_TEST_CASE(SaveAll_AsksAboutTheRestoredDocuments_WhoseFilesChanged_AndWritesNone)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	write_file(content / "settings.desc", R"({"__type":"test.recovery_settings","speed":2.0})");
+	const std::string level_on_disk = read_file(content / "levels" / "a.desc");
+	const std::string data_on_disk = read_file(content / "settings.desc");
+	const std::string other = other_session();
+	put_record_of_a_changed_source(other, "scene", "levels/a.desc", bytes_of(level_text("Barrel")));
+	put_record_of_a_changed_source(other, "data", "settings.desc", bytes_of(R"({"__type":"test.recovery_settings","speed":5.0})"));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+
+	edt::save_all_scene_ports ports;
+	ports.level_path = [this] { return std::string(state.level_tag.relative()); };
+	ports.quick_save = [this] { return level_ctrl.quick_save_level(); };
+	ports.disk_conflict = [this] { return level_ctrl.disk_conflict(); };
+	const edt::save_all_report report = edt::save_all_write(documents, ports);
+
+	BOOST_TEST(report.saved.empty());
+	BOOST_TEST(report.failed.empty());
+	BOOST_REQUIRE_EQUAL(report.asked.size(), 2u);
+	for (const edt::save_all_ask& ask : report.asked) BOOST_TEST((ask.question == edt::save_all_question::disk_changed));
+	BOOST_TEST(read_file(content / "levels" / "a.desc") == level_on_disk);
+	BOOST_TEST(read_file(content / "settings.desc") == data_on_disk);
+}
+
+// The autosave of the restored level must not name the changed file as the one its edits were made over.
+BOOST_AUTO_TEST_CASE(ASecondCrash_AfterARestoreOverAChangedFile_RestoresTheConflictAgain)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	const std::string on_disk = read_file(content / "levels" / "a.desc");
+	put_record_of_a_changed_source(other_session(), "scene", "levels/a.desc", bytes_of(level_text("Barrel")));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(state.changed_on_disk());
+
+	state.commit("Edit after the restore", edt::commit_mode::state_only);
+	autosave->tick();
+	now += 61s;
+	autosave->tick();
+	std::optional<edt::autosave_meta> written = own_meta("scene", "levels/a.desc");
+	BOOST_REQUIRE(written.has_value());
+	BOOST_TEST(written->generation == state.generation());
+	BOOST_TEST(written->source_sha256.empty());
+
+	const std::vector<std::byte> payload = own_payload("scene", "levels/a.desc");
+	const std::string crashed = other_session();
+	written->session = crashed;
+	const std::string file = edt::autosave_file_of(crashed, "scene", res::tag::make("levels/a.desc"));
+	put_raw(crashed, "scene", edt::autosave_leaf_of(file), std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
+		edt::autosave_meta_text(*written));
+	run();
+	BOOST_REQUIRE(!asked.empty());
+	BOOST_TEST(asked[0].text.find("not checked whether the file changed on disk") != std::string::npos);
+	answer(edt::autosave_recovery::k_restore);
+
+	BOOST_TEST(messages.empty());
+	BOOST_TEST(scene_restores == 2);
+	BOOST_TEST(state.changed_on_disk());
+	BOOST_TEST(!level_ctrl.quick_save_level());
+	BOOST_TEST(read_file(content / "levels" / "a.desc") == on_disk);
+}
+
+BOOST_AUTO_TEST_CASE(AFileChangedWhileTheQuestionStoodOpen_IsAConflictToo)
+{
+	const std::string first = level_text("Crate");
+	write_file(content / "levels" / "a.desc", first);
+	const std::string other = other_session();
+	const std::vector<std::byte> payload = bytes_of(level_text("Barrel"));
+	edt::autosave_meta meta = meta_of(other, "scene", "levels/a.desc", payload);
+	meta.source_size = first.size();
+	meta.source_sha256 = cmn::sha256_hex(bytes_of(first));
+	const std::string file = edt::autosave_file_of(other, "scene", res::tag::make("levels/a.desc"));
+	put_raw(other, "scene", edt::autosave_leaf_of(file), level_text("Barrel"), edt::autosave_meta_text(meta));
+	run();
+	BOOST_REQUIRE(asked.size() == 1u);
+	BOOST_TEST(asked[0].text.find("changed on disk") == std::string::npos);
+	write_file(content / "levels" / "a.desc", level_text("Somebody"));
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(state.changed_on_disk());
+	BOOST_TEST(!level_ctrl.quick_save_level());
+	BOOST_TEST(read_file(content / "levels" / "a.desc") == level_text("Somebody"));
+}
+
+BOOST_AUTO_TEST_CASE(AFileGoneWhileTheQuestionStoodOpen_IsNotMadeAgain_AndTheAutosaveIsKept)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	const std::string other = other_session();
+	const std::string kept = put_record(other, "scene", "levels/a.desc", bytes_of(level_text("Barrel")));
+	run();
+	BOOST_REQUIRE(asked.size() == 1u);
+	fs::remove(content / "levels" / "a.desc");
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(scene_restores == 0);
+	BOOST_REQUIRE_EQUAL(messages.size(), 1u);
+	BOOST_TEST(messages[0].find("its file is gone") != std::string::npos);
+	BOOST_TEST(!fs::exists(content / "levels" / "a.desc"));
+	BOOST_TEST(fs::exists(cache / kept));
 }
 
 BOOST_AUTO_TEST_CASE(ALevel_WhoseFileIsTheOneOfTheAutosave_IsSavedWithoutAQuestion)
@@ -971,6 +1114,13 @@ BOOST_AUTO_TEST_CASE(APrefab_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
 	BOOST_TEST(prefab->changed_on_disk());
 	BOOST_TEST(prefab->is_dirty());
 	BOOST_TEST(read_file(content / "prefabs" / "a.prefab.desc") == on_disk);
+
+	signal("prefabs/a.prefab.desc");
+	BOOST_TEST(prefab->changed_on_disk());
+	const edt::save_result overwritten = prefab->overwrite();
+	BOOST_REQUIRE_MESSAGE(overwritten.saved, overwritten.error);
+	BOOST_TEST(!prefab->changed_on_disk());
+	BOOST_TEST(read_file(content / "prefabs" / "a.prefab.desc").find("leg") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(AMesh_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
@@ -993,6 +1143,13 @@ BOOST_AUTO_TEST_CASE(AMesh_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
 	BOOST_TEST(mesh->changed_on_disk());
 	BOOST_TEST(mesh->is_dirty());
 	BOOST_TEST(read_file(content / "shapes" / "crate.poly.desc") == on_disk);
+
+	signal("shapes/crate.poly.desc");
+	BOOST_TEST(mesh->changed_on_disk());
+	const std::string error = mesh->revert();
+	BOOST_REQUIRE_MESSAGE(error.empty(), error);
+	BOOST_TEST(!mesh->changed_on_disk());
+	BOOST_TEST(!mesh->is_dirty());
 }
 
 BOOST_AUTO_TEST_CASE(AMesh_IsRestoredDirty_ItsFileUnchanged)
@@ -1079,6 +1236,8 @@ BOOST_AUTO_TEST_CASE(AShaderSource_WhoseFileChangedSinceTheAutosave_IsRestoredAs
 	BOOST_TEST(shader->changed_on_disk());
 	BOOST_TEST(read_file(content / "shaders" / "a.frag") == "void main() {}\n");
 	BOOST_TEST(shader->save().saved == false);
+	signal("shaders/a.frag");
+	BOOST_TEST(shader->changed_on_disk());
 	BOOST_TEST(shader->revert().empty());
 	BOOST_TEST(!shader->is_dirty());
 	BOOST_TEST(shader->text() == "void main() {}\n");
@@ -1253,16 +1412,20 @@ BOOST_AUTO_TEST_CASE(ADataDocument_WhoseFileChangedSinceTheAutosave_IsNotSavedOv
 	run();
 	answer(edt::autosave_recovery::k_restore);
 	BOOST_TEST(messages.empty());
-	edt::data_document* restored = nullptr;
-	documents.for_each([&restored](edt::document& open) {
-		if (auto* data = dynamic_cast<edt::data_document*>(&open)) restored = data;
-	});
+	edt::data_document* restored = data_open();
 	BOOST_REQUIRE(restored != nullptr);
 	BOOST_REQUIRE(restored->is_dirty());
 	BOOST_TEST(!restored->save().saved);
 	BOOST_TEST(restored->changed_on_disk());
 	BOOST_TEST(restored->is_dirty());
 	BOOST_TEST(read_file(content / "settings.desc") == on_disk);
+
+	signal("settings.desc");
+	BOOST_TEST(restored->changed_on_disk());
+	const edt::save_result overwritten = restored->save_over();
+	BOOST_REQUIRE_MESSAGE(overwritten.saved, overwritten.error);
+	BOOST_TEST(!restored->changed_on_disk());
+	BOOST_TEST(read_file(content / "settings.desc") != on_disk);
 }
 
 BOOST_AUTO_TEST_CASE(AnOwnLockTakenByAnotherEditor_MakesItUseAnotherFolder_AndLeavesThatOneAlone)

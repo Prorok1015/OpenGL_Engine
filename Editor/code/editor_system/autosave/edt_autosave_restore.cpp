@@ -36,7 +36,7 @@ namespace
 }
 
 std::string edt::restore_prefab_bytes(res::resource_system& writable, res::resource_system& resources, prefab_document& prefab,
-	const res::tag& copy, std::span<const std::byte> bytes)
+	const res::tag& copy, std::span<const std::byte> bytes, bool source_changed)
 {
 	if (!prefab.is_open()) return "the prefab is not open";
 	if (!writable.store_sync(copy, std::vector<std::byte>(bytes.begin(), bytes.end()))) return "the working copy could not be stored";
@@ -54,10 +54,11 @@ std::string edt::restore_prefab_bytes(res::resource_system& writable, res::resou
 		}
 	}
 	static_cast<void>(writable.erase(copy));
+	if (error.empty() && source_changed && prefab.is_dirty()) prefab.raise_conflict();
 	return error;
 }
 
-std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::byte> bytes)
+std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::byte> bytes, bool source_changed)
 {
 	if (!mesh.is_open()) return "the mesh is not open";
 	std::string error;
@@ -75,10 +76,11 @@ std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::by
 		}, "Restore autosave")) {
 		return "the mesh cannot be edited now";
 	}
+	if (source_changed && mesh.is_dirty()) mesh.raise_conflict();
 	return {};
 }
 
-std::string edt::restore_data_bytes(data_document& data, std::span<const std::byte> bytes)
+std::string edt::restore_data_bytes(data_document& data, std::span<const std::byte> bytes, bool source_changed)
 {
 	if (!data.is_open()) return "the document is not open";
 	if (std::string reason = data.read_only_reason(); !reason.empty()) return reason;
@@ -86,6 +88,7 @@ std::string edt::restore_data_bytes(data_document& data, std::span<const std::by
 	std::optional<boost::json::object> object = object_of(bytes, error);
 	if (!object) return error;
 	if (!data.restore_own(std::move(*object))) return "the autosave is of another __type or __parent than the file";
+	if (source_changed && data.is_dirty()) data.raise_conflict();
 	return {};
 }
 

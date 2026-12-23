@@ -157,6 +157,7 @@ namespace edt
 		// What the level controller would write for the level as it is (#1186); empty with an error until the editor sets it.
 		void set_autosave_capture(std::function<autosave_snapshot()> capture) { m_autosave_capture = std::move(capture); }
 		autosave_snapshot autosave_capture() const override;
+		bool autosave_over_changed_file() const override { return changed_on_disk(); }
 
 	private:
 		scene_history_index::diff_result record_edit(std::string_view label);

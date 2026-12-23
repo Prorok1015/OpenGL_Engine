@@ -34,6 +34,10 @@ namespace edt
 	class disk_state
 	{
 	public:
+		// The version a document takes for its file when it was restored over another one than its edits were made over: no file
+		// has it, so the flag stays through every check until a reload or an overwrite.
+		static constexpr std::string_view unknown_version = "unknown";
+
 		explicit disk_state(disk_serial serial = disk_serial::none) : m_serial_policy(serial) {}
 
 		bool changed() const { return m_changed; }

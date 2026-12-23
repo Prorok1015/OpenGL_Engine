@@ -103,7 +103,7 @@ namespace
 	{
 		bool exists = false;
 		bool changed = false;
-		// The hash was not compared: the scan's byte budget was used up.
+		// The hash was not compared: the scan's byte budget was used up, the autosave names none, or the file cannot be read.
 		bool not_checked = false;
 	};
 
@@ -125,7 +125,10 @@ namespace
 			const pb::read_result stamped = pb::read_beneath(request, none);
 			if (stamped.status == pb::read_status::missing) continue;
 			out.exists = true;
-			if (stamped.status != pb::read_status::ok || !stamped.stamp || meta.source_sha256.empty()) return out;
+			if (stamped.status != pb::read_status::ok || !stamped.stamp || meta.source_sha256.empty()) {
+				out.not_checked = true;
+				return out;
+			}
 			const std::uint64_t size = stamped.stamp->size;
 			if (meta.source_size && *meta.source_size != size) {
 				out.changed = true;
@@ -142,7 +145,11 @@ namespace
 				hasher.update(chunk);
 				return true;
 			});
-			if (read.status == pb::read_status::ok) out.changed = hex_of(hasher.finish()) != meta.source_sha256;
+			if (read.status == pb::read_status::ok) {
+				out.changed = hex_of(hasher.finish()) != meta.source_sha256;
+			} else {
+				out.not_checked = true;
+			}
 			return out;
 		}
 		return out;
@@ -565,7 +572,7 @@ std::string edt::recovery_question_text(const std::vector<const recovery_session
 				record.meta.source.empty() ? std::string{ "(untitled level)" } : recovery_shown_text(record.meta.source),
 				recovery_shown_text(record.meta.saved_at));
 			if (record.source_changed) text += " - file changed on disk since the autosave";
-			if (record.source_not_checked) text += " - not checked whether the file changed on disk (limit)";
+			if (record.source_not_checked) text += " - not checked whether the file changed on disk";
 			if (!record.not_restorable.empty()) text += " - " + record.not_restorable;
 			line(text);
 		}
@@ -907,7 +914,17 @@ void edt::autosave_recovery::restore_next()
 	request.kind = found.meta.kind;
 	if (!found.meta.source.empty()) request.source = autosave_source_tag(found.meta.source).value_or(res::tag{});
 	request.bytes = found.bytes;
-	request.source_changed = found.source_changed || found.source_not_checked || found.meta.source_sha256.empty();
+	request.source_changed = found.source_changed || found.source_not_checked;
+	if (request.source.is_valid() && m_ports.res_roots) {
+		// The question may have stood open for long: the file is looked at again.
+		std::uint64_t used = 0;
+		const source_state now = source_now(m_ports.res_roots(), request.source, found.meta, used);
+		if (!now.exists) {
+			finish_record(session, record, restore_outcome{ "its file is gone from the project", {}, 0 });
+			return;
+		}
+		request.source_changed = now.changed || now.not_checked;
+	}
 	request.leaf = std::string(autosave_leaf_of(found.file));
 	request.working_name = recovery_working_name(request.kind, request.leaf);
 	request.serial = ++m_serial;

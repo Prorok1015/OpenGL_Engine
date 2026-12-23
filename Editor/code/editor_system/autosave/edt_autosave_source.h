@@ -26,6 +26,9 @@ namespace edt
 		virtual ~autosave_source() = default;
 		// The bytes Save would write for the document as it is now.
 		virtual autosave_snapshot autosave_capture() const = 0;
+		// The file differs from the one the edits were made over. The autosave then names no source hash, so a restore of it
+		// does not take the file for a known one (#1823).
+		virtual bool autosave_over_changed_file() const = 0;
 	};
 
 	// The bytes of a snapshot; any thread (printing a tree reads no schema).

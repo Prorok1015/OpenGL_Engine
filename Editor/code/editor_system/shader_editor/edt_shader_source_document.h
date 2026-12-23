@@ -53,6 +53,7 @@ namespace edt
 		save_result save() override;
 		save_result save_as(const res::tag&) override { return save_result::failure("a shader source is saved over its own file"); }
 		autosave_snapshot autosave_capture() const override;
+		bool autosave_over_changed_file() const override { return changed_on_disk(); }
 		bool edits_locked() const override { return m_locked && m_locked(); }
 		void bind_events(editor_events* events) override { m_events = events; }
 

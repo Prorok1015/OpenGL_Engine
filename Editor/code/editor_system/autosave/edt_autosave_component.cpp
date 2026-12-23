@@ -212,7 +212,7 @@ void edt::autosave_component::write(document& doc, tracked& record, document_id 
 	order.meta.source = autosave_source_text(doc.source());
 	order.meta.kind = std::string(doc.kind());
 	order.meta.generation = generation;
-	if (doc.source().is_valid()) {
+	if (doc.source().is_valid() && !source->autosave_over_changed_file()) {
 		if (const std::optional<res::disk_file> disk = m_ports.resources.disk_file_of(doc.source())) {
 			order.source_file = disk->file;
 		}

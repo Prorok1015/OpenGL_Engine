@@ -1078,7 +1078,7 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 			return;
 		}
 		auto copy = std::make_shared<res::tag>();
-		auto ended = [this, done, copy, source = request.source](bool loaded) {
+		auto ended = [this, done, copy, source = request.source, source_changed = request.source_changed](bool loaded) {
 			if (!loaded) {
 				done({ "the level did not load", {}, 0 });
 				return;
@@ -1088,6 +1088,7 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 				return;
 			}
 			m_state.commit("Recovered autosave", commit_mode::state_only);
+			if (source_changed) m_level_ctrl.raise_conflict();
 			done({ {}, m_state.id(), m_state.generation() });
 		};
 		if (!m_level_load->begin_and_watch(request.source, std::move(ended), std::vector<std::byte>(*request.bytes))) {
@@ -1107,7 +1108,7 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 				return false;
 			}
 			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
-			const std::string error = restore_prefab_bytes(*m_services.writable_resources(), *m_services.resources(), *prefab, copy, *request.bytes);
+			const std::string error = restore_prefab_bytes(*m_services.writable_resources(), *m_services.resources(), *prefab, copy, *request.bytes, request.source_changed);
 			done(error.empty() ? autosave_recovery::restore_outcome{ {}, prefab->id(), prefab->generation() }
 				: autosave_recovery::restore_outcome{ error, {}, 0 });
 			return false;
@@ -1125,7 +1126,7 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 			done({ "the mesh did not open", {}, 0 });
 			return;
 		}
-		const std::string error = restore_mesh_bytes(*mesh, *request.bytes);
+		const std::string error = restore_mesh_bytes(*mesh, *request.bytes, request.source_changed);
 		done(error.empty() ? autosave_recovery::restore_outcome{ {}, mesh->id(), mesh->generation() } : autosave_recovery::restore_outcome{ error, {}, 0 });
 	};
 	ports.restore_shader_source = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
@@ -1145,7 +1146,7 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 			done({ "it did not open as a data document", {}, 0 });
 			return;
 		}
-		const std::string error = restore_data_bytes(*data, *request.bytes);
+		const std::string error = restore_data_bytes(*data, *request.bytes, request.source_changed);
 		done(error.empty() ? autosave_recovery::restore_outcome{ {}, data->id(), data->generation() } : autosave_recovery::restore_outcome{ error, {}, 0 });
 	};
 	m_recovery = std::make_unique<autosave_recovery>(std::move(ports));

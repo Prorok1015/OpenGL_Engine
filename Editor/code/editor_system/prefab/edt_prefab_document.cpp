@@ -490,6 +490,13 @@ void edt::prefab_document::on_source_changed(const res::tag& changed)
 		[this] { announce(); });
 }
 
+void edt::prefab_document::raise_conflict()
+{
+	if (!m_open) return;
+	m_disk_version = disk_state::unknown_version;
+	m_disk.raise([this] { announce(); });
+}
+
 std::string edt::prefab_document::revert()
 {
 	if (!m_open || !m_working) {

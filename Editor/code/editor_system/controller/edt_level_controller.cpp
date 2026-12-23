@@ -1,6 +1,7 @@
 #include "edt_level_controller.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
+#include "edt_document_parts.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
 #include "edt_version_notice.h"
@@ -914,6 +915,14 @@ std::optional<std::string> edt::level_controller::disk_conflict()
 		flag_disk_version(version);
 	}
 	return std::format("the level file '{}' changed on disk: reload it or overwrite it", m_state.level_tag.view());
+}
+
+void edt::level_controller::raise_conflict()
+{
+	const std::optional<std::vector<std::byte>> bytes = read_level_file();
+	if (!bytes) return;
+	m_disk_version = disk_state::unknown_version;
+	flag_disk_version(code_version_of(*bytes));
 }
 
 void edt::level_controller::on_play_stopped(bool for_module_reload)
