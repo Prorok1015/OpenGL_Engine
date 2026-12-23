@@ -4,10 +4,16 @@
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
+#include <boost/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -306,6 +312,56 @@ BOOST_AUTO_TEST_CASE(a_styled_image_shows_the_look_of_its_elements_state_and_kee
 	reg.remove<scn::ui_state>(button);
 	capture_frame(0);
 	BOOST_TEST(std::ranges::count(probe->seen, changed, &rnd::per_draw_params::tint) == 1);
+}
+
+// Edit shows a disabled button as the game will; what is saved is what the author wrote.
+BOOST_AUTO_TEST_CASE(the_disabled_look_shows_in_edit_and_leaves_the_level_as_written)
+{
+	auto& rs = storage.require<res::resource_system>();
+	auto& contexts = storage.require<scn::context_manager>();
+	const auto& descs = storage.require<desc::desc_system>();
+	const res::tag tag{ res::tag::memory, "ui_style/level.desc" };
+	BOOST_REQUIRE(memory_files->store(tag, to_bytes(std::string{ R"({"__type":"level_desc","__version":2,"name":"styled","worlds":[
+		{"__type":"world_desc","__version":5,"name":"menu","children":[{"__id":"00000000000000b1","name":"button","components":{
+			"takes":{"__type":"ui_capture_desc","disabled":true},"look":{"__type":"ui_image_desc","color":[0.25,0.5,0.75,1],"size":[2,1]},
+			"style":{"__type":"ui_style_desc","disabled":{"color":[0.5,0.5,0.5,1]}}}}]}]})" })));
+	BOOST_REQUIRE(contexts.load_level(tag));
+	pump(tasks);
+	contexts.level_set().set_mode(ecs::run_mode::edit);
+	auto* menu = contexts.level_set().find("menu");
+	BOOST_REQUIRE(menu);
+	auto& reg = menu->state();
+	const auto images = reg.view<scn::ui_image>();
+	BOOST_REQUIRE_EQUAL(images.size(), 1u);
+	const entt::entity button = images.front();
+	reg.emplace_or_replace<scn::world_transform>(button, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+	add_camera(*menu, 0, k_view);
+	const auto handle = rs.require<scn::level_desc>(tag);
+	const auto level_text = [&] {
+		std::vector<scn::world_desc> worlds;
+		for (const auto& world_of_level : handle.get()->get_worlds()) worlds.push_back(*world_of_level.get());
+		return boost::json::serialize(scn::level_desc::build_json("styled", worlds, descs));
+	};
+	BOOST_REQUIRE(handle.is_ready());
+	const std::string before = level_text();
+	const auto probe = std::make_shared<look_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(probe);
+
+	capture_frame();
+	const glm::vec4 off{ 0.5f, 0.5f, 0.5f, 1.f };
+	BOOST_REQUIRE_EQUAL(probe->seen.size(), 1u);
+	BOOST_TEST((probe->seen.front().tint == off));
+
+	BOOST_TEST(level_text() == before);
+	const boost::json::array own{ 0.25, 0.5, 0.75, 1.0 };
+	BOOST_TEST((boost::json::parse(before).at_pointer("/worlds/0/children/0/components/look/color") == own), before);
+	// What a snapshot of the world or a component copied back takes.
+	const scn::component_entry* entry = contexts.catalog().find("scn.ui_image");
+	BOOST_REQUIRE(entry && entry->saved());
+	boost::json::object written;
+	BOOST_REQUIRE(entry->write(*entry->schema, reg, button, written));
+	BOOST_TEST((written.at("color") == own), boost::json::serialize(written));
+	BOOST_TEST(!reg.all_of<scn::ui_state>(button));
 }
 
 BOOST_AUTO_TEST_CASE(the_pictures_of_every_state_load_with_the_node)
