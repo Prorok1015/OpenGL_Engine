@@ -1464,7 +1464,9 @@ BOOST_AUTO_TEST_CASE(TheRayAtAMonitorOfAWarmFrame_AllocatesNothing)
 
 BOOST_AUTO_TEST_CASE(AWorldShownOnTheScreenAndOnAMonitor_TakesTheCursorFromTheOneItIsOver)
 {
-	hud("hud");
+	auto& made = hud("hud");
+	// Under the pixel the monitor is pressed at: off every region the click would go on to the scene.
+	add_button(made, { 120, 45, 150, 65 });
 	monitor("hud");
 	show("hud");
 	// On the monitor, beside the screen display of the top left quarter.
@@ -1869,6 +1871,7 @@ BOOST_AUTO_TEST_CASE(EscapeThatEndsAFocusInOneSet_IsForNoWorldOfAnother)
 	const auto made = [this](const char* name) -> scn::world_context& {
 		return mgr.create_context("other", name, scn::context_kind::level, {});
 	};
+	mgr.create_set("other");
 	auto& holder = made("holder");
 	auto& menu = made("menu");
 	mgr.find_set("other")->set_mode(ecs::run_mode::play);
@@ -1892,9 +1895,13 @@ BOOST_AUTO_TEST_CASE(EscapeThatEndsAFocusInOneSet_IsForNoWorldOfAnother)
 
 BOOST_AUTO_TEST_CASE(ADisabledElement_GetsNoFocus_LosesItWhenAPanelAboveIsDisabled_AndTakesNoKeyboard)
 {
+	// The layout writes the capture, whose keyboard is asked here.
+	scn::init_ui_layout_system(sf);
+	systems = { "scn::ui_layout", "scn::ui_pointer", "test::hear" };
 	entt::entity field = entt::null;
 	auto& made = hud("hud", &field);
 	auto& reg = made.state();
+	reg.emplace<scn::ui_anchor>(field, scn::ui_anchor{ .offset_min = { 30.f, 15.f }, .offset_max = { 60.f, 30.f } });
 	const entt::entity layout = reg.view<scn::ui_root>().front();
 	const entt::entity panel = reg.create();
 	reg.emplace<scn::ui_capture>(panel);
