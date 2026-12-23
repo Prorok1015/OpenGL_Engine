@@ -46,6 +46,7 @@
 
 namespace dll_game {
 	BOOST_DESCRIBE_STRUCT(dll_component, (), (value))
+	BOOST_DESCRIBE_STRUCT(dll_clicks, (), (count))
 }
 
 namespace {
@@ -365,6 +366,9 @@ private:
 		// Its functions and schema live in this library: the layer drops them before the library goes.
 		layer.catalog().add<dll_game::dll_component>(std::string{ dll_game::component_name },
 			desc::bind_described<dll_game::dll_component>(dll_game::component_name, 1, desc::schema_kind::component));
+		// A world that holds a component outside the catalog cannot be saved for a reload in Play.
+		layer.catalog().add<dll_game::dll_clicks>(std::string{ dll_game::clicks_component_name },
+			desc::bind_described<dll_game::dll_clicks>(dll_game::clicks_component_name, 1, desc::schema_kind::component));
 		ecs::register_component<dll_game::dll_component>(layer.meta());
 		{
 			using namespace entt::literals;

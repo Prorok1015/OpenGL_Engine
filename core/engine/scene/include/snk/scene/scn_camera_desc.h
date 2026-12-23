@@ -78,7 +78,7 @@ namespace scn {
 }
 
 namespace desc {
-	// [x, y, width, height]. Anything else, a negative origin or an empty size reads as not said, with a warning.
+	// [x, y, width, height], null when not said. Anything else, a negative origin or an empty size reads as not said, with a warning.
 	template<>
 	struct SNK_API json_codec<scn::camera_viewport>
 	{
@@ -99,7 +99,7 @@ namespace desc {
 		f("m_clear").key("/clear").write_if_not_default().tooltip("What the camera clears first: all (colour and depth), depth (keeps the colour of lower layers) or none"),
 		f("m_projection").key("/projection").write_if_not_default(),
 		f("m_ortho_size").key("/ortho_size").range(0.01, 100000, 0.1).write_if_not_default().tooltip("Orthographic projection: height of the visible volume in world units"),
-		f("m_viewport").key("/viewport").write_if_not_default().tooltip("[x, y, width, height] in pixels of the target; a window camera draws into that part of the window, which does not follow the window's size. Not said: the whole window; a camera with a texture target draws nothing"));
+		f("m_viewport").key("/viewport").tooltip("[x, y, width, height] in pixels of the target; a window camera draws into that part of the window, which does not follow the window's size. Not said: the whole window; a camera with a texture target draws nothing"));
 
 	// Written as lower-case words in the desc ("clear": "depth", "projection": "ortho"). No fallback: an unknown word keeps
 	// the value the camera has.
