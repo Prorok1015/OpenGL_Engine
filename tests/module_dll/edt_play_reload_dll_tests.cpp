@@ -20,6 +20,7 @@
 #include <snk/input/inp_events.hpp>
 #include <snk/input/inp_input_router.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/scene/scn_spatial.h>
@@ -452,9 +453,13 @@ BOOST_AUTO_TEST_CASE(a_click_on_a_monitor_reaches_the_module)
 	const auto geometry = require_loaded<rnd::geometry_desc>(put("monitor.geom.desc",
 		R"({"__type":"geometry_desc","layout":{"position":"vec3","uv":"vec2"},"indices":[0,1,2,0,2,3],"vertices":)"
 		+ test_util::bytes_json(corners) + "}"));
+	entt::entity lens = entt::null;
 	{
 		auto& room = contexts().find_set(edt::k_play_set)->find("w0")->state();
-		const entt::entity lens = room.view<scn::camera_component>().front();
+		// Play puts the editor's camera into the active world beside the level's: the level's is the one that sees a display.
+		const auto cameras = room.view<scn::camera_component>(entt::exclude<scn::tool_camera>);
+		BOOST_REQUIRE(std::distance(cameras.begin(), cameras.end()) == 1);
+		lens = cameras.front();
 		room.get<scn::camera_component>(lens).projection = scn::camera_projection::ortho;
 		room.get<scn::camera_component>(lens).ortho_size = 2.f;
 		room.emplace_or_replace<scn::world_transform>(lens,
@@ -494,8 +499,10 @@ BOOST_AUTO_TEST_CASE(a_click_on_a_monitor_reaches_the_module)
 		const entt::entity shown = room.view<scn::world_display>().front();
 		const auto* held = scn::geometry_holds::of(room).find(shown);
 		BOOST_REQUIRE_MESSAGE(held && held->is_ready(), "the monitor's geometry is not held and ready");
-		const auto hit = scn::raycast_closest(room, scn::ray{ { -0.4219f, 0.4306f, 10.f }, { 0.f, 0.f, -1.f } });
-		BOOST_REQUIRE_MESSAGE(hit && hit->entity == shown, "a ray along the camera's misses the monitor");
+		const auto line = scn::ray_from_screen(room, lens, glm::vec2{ 244.0625f, 102.5f }, glm::vec2{ 640.f, 360.f });
+		BOOST_REQUIRE(line);
+		const auto hit = scn::raycast_closest(room, *line);
+		BOOST_REQUIRE_MESSAGE(hit && hit->entity == shown, "the camera's ray under the cursor misses the monitor");
 		BOOST_REQUIRE_MESSAGE(scn::uv_at(room, *hit).has_value(), "the hit on the monitor has no uv");
 		const auto* cursor = set.find("menu")->state().ctx().find<scn::display_cursor>();
 		BOOST_REQUIRE_MESSAGE(cursor && cursor->inside, "the menu has no cursor from the monitor");
