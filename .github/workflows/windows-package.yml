@@ -69,6 +69,12 @@ jobs:
 
       - name: Version
         run: |
+          sdk="$(sed -n 's/^set(SNK_SDK_VERSION \([0-9.]*\)).*/\1/p' cmake/SnkInstall.cmake)"
+          test -n "${sdk}" || { echo "::error::no SNK_SDK_VERSION in cmake/SnkInstall.cmake"; exit 1; }
+          # One version (#1814): what a project is compared with is the SDK version, so a release is tagged with it.
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${sdk}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} is not v${sdk} (SNK_SDK_VERSION in cmake/SnkInstall.cmake)"; exit 1
+          fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then ver="${GITHUB_REF_NAME}"; else ver="${GITHUB_SHA::8}"; fi
           echo "SNK_VERSION=${ver}" >> "$GITHUB_ENV"
 
