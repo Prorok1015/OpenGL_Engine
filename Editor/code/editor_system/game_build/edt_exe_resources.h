@@ -23,7 +23,8 @@ namespace edt
 		std::vector<std::byte> group;
 		std::vector<std::vector<std::byte>> images;
 	};
-	// Nullopt: not an .ico file, or its entries lie outside it.
+	inline constexpr std::size_t k_max_icon_file = 8 * 1024 * 1024;
+	// Nullopt: not an .ico file, its entries lie outside it, or it or its images together are too large.
 	std::optional<icon_resources> parse_icon(std::span<const std::byte> ico);
 
 	// The VS_VERSION_INFO resource of an executable named `product`.

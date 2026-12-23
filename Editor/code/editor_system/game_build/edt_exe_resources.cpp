@@ -102,17 +102,21 @@ std::optional<edt::exe_version> edt::parse_exe_version(std::string_view text)
 
 std::optional<edt::icon_resources> edt::parse_icon(std::span<const std::byte> ico)
 {
-	if (ico.size() < k_ico_header || read_le(ico, 0, 2) != 0 || read_le(ico, 2, 2) != 1) return std::nullopt;
+	if (ico.size() > k_max_icon_file || ico.size() < k_ico_header || read_le(ico, 0, 2) != 0 || read_le(ico, 2, 2) != 1) return std::nullopt;
 	const std::size_t count = read_le(ico, 4, 2);
 	if (count == 0 || ico.size() < k_ico_header + count * k_ico_entry) return std::nullopt;
 	icon_resources out;
 	out.group.assign(ico.begin(), ico.begin() + k_ico_header);
 	out.group.reserve(k_ico_header + count * k_group_entry);
+	// Entries may share bytes: what they add up to is bounded too.
+	std::size_t total = 0;
 	for (std::size_t i = 0; i < count; ++i) {
 		const std::size_t entry = k_ico_header + i * k_ico_entry;
 		const std::size_t size = read_le(ico, entry + 8, 4);
 		const std::size_t offset = read_le(ico, entry + 12, 4);
 		if (size == 0 || offset > ico.size() || size > ico.size() - offset) return std::nullopt;
+		total += size;
+		if (total > 2 * k_max_icon_file) return std::nullopt;
 		out.group.insert(out.group.end(), ico.begin() + entry, ico.begin() + entry + 12);
 		put16(out.group, static_cast<std::uint16_t>(i + 1));
 		out.images.emplace_back(ico.begin() + offset, ico.begin() + offset + size);
@@ -154,8 +158,11 @@ std::string edt::stamp_executable(const std::filesystem::path& exe, const std::o
 	const HANDLE update = BeginUpdateResourceW(exe.c_str(), FALSE);
 	if (update == nullptr) return std::format("the resources of the executable cannot be written (error {})", GetLastError());
 	const WORD neutral = MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
+	DWORD failure = 0;
 	const auto put = [&](LPCWSTR type, std::size_t id, std::vector<std::byte> data) {
-		return UpdateResourceW(update, type, MAKEINTRESOURCEW(id), neutral, data.data(), static_cast<DWORD>(data.size())) != FALSE;
+		if (UpdateResourceW(update, type, MAKEINTRESOURCEW(id), neutral, data.data(), static_cast<DWORD>(data.size()))) return true;
+		failure = GetLastError();
+		return false;
 	};
 	// 3 is RT_ICON, 14 RT_GROUP_ICON, 16 RT_VERSION.
 	bool ok = put(MAKEINTRESOURCEW(16), 1, version_resource(version, product));
@@ -163,9 +170,11 @@ std::string edt::stamp_executable(const std::filesystem::path& exe, const std::o
 		for (std::size_t i = 0; ok && i < images->images.size(); ++i) ok = put(MAKEINTRESOURCEW(3), i + 1, images->images[i]);
 		ok = ok && put(MAKEINTRESOURCEW(14), 1, images->group);
 	}
-	if (!EndUpdateResourceW(update, ok ? FALSE : TRUE) || !ok) {
-		return std::format("the resources of the executable were not written (error {})", GetLastError());
+	if (!EndUpdateResourceW(update, ok ? FALSE : TRUE) && ok) {
+		failure = GetLastError();
+		ok = false;
 	}
+	if (!ok) return std::format("the resources of the executable were not written (error {})", failure);
 	return {};
 #else
 	static_cast<void>(exe);
