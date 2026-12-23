@@ -24,7 +24,7 @@
 #include <vector>
 
 // US-68-H (#1657): the screen's text across player_scale. A screen display with display_fit sizes a HUD world, whose
-// camera is orthographic in UI units. Null render backend, an 8x8 fake rasterizer on a synchronous port.
+// camera is orthographic in UI units. Null render backend, a fake rasterizer on a synchronous port.
 namespace
 {
 	using test_util::pipeline_call_fixture;
@@ -32,6 +32,18 @@ namespace
 	constexpr int k_room_layer = 0;
 	constexpr int k_hud_layer = 5;
 	constexpr int k_settle_frames = 12;
+	constexpr float k_text_size = 37.f;
+	// The cell the fake rasterizer gives has a field left of the letter, so the quad's edge is not the letter's.
+	constexpr glm::ivec2 k_cell_size{ 20, 30 };
+	constexpr glm::ivec2 k_cell_offset{ -4, 30 };
+	// The test font's left bearing, 50 of its 1000 units per em.
+	constexpr float k_bearing_em = 0.05f;
+	// Of the rasterizer's bitmaps.
+	constexpr float k_atlas_em_px = 48.f;
+
+	// From a quad's left edge to its letter's, in the text's units.
+	constexpr float k_letter_inset = k_bearing_em * k_text_size
+		- static_cast<float>(k_cell_offset.x) * k_text_size / k_atlas_em_px;
 
 	struct counting_rasterizer : rnd::glyph_rasterizer_interface
 	{
@@ -44,8 +56,9 @@ namespace
 			for (const rnd::glyph_request& request : requests) {
 				rnd::glyph_raster raster;
 				raster.request = request;
-				raster.size = { 8, 8 };
-				raster.pixels.assign(64, std::uint8_t{ 255 });
+				raster.size = k_cell_size;
+				raster.offset = k_cell_offset;
+				raster.pixels.assign(static_cast<std::size_t>(k_cell_size.x) * k_cell_size.y, std::uint8_t{ 255 });
 				result.rasters.push_back(std::move(raster));
 				++rasterized;
 			}
@@ -53,7 +66,7 @@ namespace
 		}
 	};
 
-	// What the HUD's view got in the last frame: whether it was drawn, and where the left edges of its glyphs lie, in pixels
+	// What the HUD's view got in the last frame: whether it was drawn, and where the left edges of its letters lie, in pixels
 	// of its viewport.
 	struct hud_probe final : rnd::extractor_interface
 	{
@@ -73,7 +86,8 @@ namespace
 					const auto& stream = context.data.require<rnd::frame_stream>();
 					for (std::uint32_t quad = 0; quad < draw.indices_count; quad += 6) {
 						const rnd::stream_vertex& corner = stream.vertices()[stream.indices()[draw.ind_begin + quad]];
-						const glm::vec4 clip = view_projection * draw.transform * glm::vec4(corner.position, 1.f);
+						const glm::vec3 letter = corner.position + glm::vec3(k_letter_inset, 0.f, 0.f);
+						const glm::vec4 clip = view_projection * draw.transform * glm::vec4(letter, 1.f);
 						left_edges.push_back((clip.x / clip.w + 1.f) * 0.5f * static_cast<float>(packet.camera.viewport.z));
 					}
 				}
@@ -133,7 +147,7 @@ namespace
 			scn::text_component component;
 			component.text = "ABAB";
 			component.font = font;
-			component.size = 37.f;
+			component.size = k_text_size;
 			component.pixel_snap = pixel_snap;
 			reg.emplace<scn::text_component>(e, std::move(component));
 			// A fraction of a pixel at every scale of the test.
@@ -191,7 +205,7 @@ BOOST_AUTO_TEST_CASE(APlayerScale_KeepsTheAtlas)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(AResizedScreenText_StartsItsGlyphsOnWholePixels_AtEveryPlayerScale)
+BOOST_AUTO_TEST_CASE(AResizedScreenText_StartsItsLettersOnWholePixels_AtEveryPlayerScale)
 {
 	spawn_text();
 	for (const float scale : { 1.f, 1.5f }) {
@@ -204,7 +218,7 @@ BOOST_AUTO_TEST_CASE(AResizedScreenText_StartsItsGlyphsOnWholePixels_AtEveryPlay
 	}
 }
 
-BOOST_AUTO_TEST_CASE(WithoutPixelSnap_TheGlyphsStayBetweenPixels)
+BOOST_AUTO_TEST_CASE(WithoutPixelSnap_TheLettersStayBetweenPixels)
 {
 	spawn_text(false);
 	settle();
