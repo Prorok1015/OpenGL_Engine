@@ -4,6 +4,7 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_engine_component_list.h>
 #include <snk/scene/scn_scene_layer.h>
+#include <snk/scene/scn_schema_components.h>
 #include <entt/entity/registry.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -49,24 +50,36 @@ namespace
 		return out;
 	}
 
-	std::uint64_t module_components(const entt::registry& reg, const scn::component_catalog& engine, const scn::component_catalog& layer)
+	struct module_pools
 	{
-		std::uint64_t count = 0;
+		pools typed;
+		// Without a C++ type: each value has a size of its own.
+		std::uint64_t untyped = 0;
+	};
+
+	void add_module_pools(const entt::registry& reg, const scn::component_catalog& engine, const scn::component_catalog& layer, module_pools& to)
+	{
 		layer.for_each([&](const scn::component_entry& entry) {
 			if (entry.category == scn::component_category::ctx || engine.find(entry.id)) {
 				return;
 			}
 			if (const auto* pool = reg.storage(entry.id)) {
-				count += live_count(*pool);
+				const std::uint64_t count = live_count(*pool);
+				if (scn::is_schema_component(entry)) {
+					to.untyped += count;
+				} else {
+					to.typed.count += count;
+					// The places in use: a pool without its type does not tell how many it holds.
+					to.typed.bytes += pool->size() * entry.object_size;
+				}
 			}
 		});
-		return count;
 	}
 }
 
 void scn::report_component_memory(context_manager& contexts, ds::memory_rows& rows)
 {
-	std::uint64_t of_module = 0;
+	module_pools of_module;
 	contexts.for_each_set([&](context_set& set) {
 		set.for_each([&](world_context& world) {
 			const entt::registry& reg = world.state();
@@ -75,11 +88,14 @@ void scn::report_component_memory(context_manager& contexts, ds::memory_rows& ro
 				rows.cpu(std::format("components of {}/{}", set.name(), world.get_name()), engine.bytes, engine.count);
 			}
 			if (scene_layer* layer = set.layer()) {
-				of_module += module_components(reg, contexts.catalog(), layer->catalog());
+				add_module_pools(reg, contexts.catalog(), layer->catalog(), of_module);
 			}
 		});
 	});
-	if (of_module > 0) {
-		rows.cpu("components of the game module", std::nullopt, of_module);
+	if (of_module.typed.count > 0) {
+		rows.cpu("components of the game module", of_module.typed.bytes, of_module.typed.count);
+	}
+	if (of_module.untyped > 0) {
+		rows.cpu("components of the game module without a C++ type", std::nullopt, of_module.untyped);
 	}
 }
