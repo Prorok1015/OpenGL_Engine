@@ -67,6 +67,22 @@ Rendering Pipeline:
   → core/engine/scene/include/snk/scene/level/scn_render_data_extractor.h (geometry→render_packet)
   → core/engine/scene/level/scn_render_data_extractor.cpp (also extracts lights→packet)
 
+Text & Fonts (EPIC-68, docs/epics/runtime/EPIC-68.md):
+  → core/engine/scene/include/snk/scene/scn_text.h (scn::text_component, text_desc, measure_text)
+  → core/engine/render/render_system/include_base/snk/render/text/ (base-only; sources in render_system/text/):
+    rnd_font_desc.h + rnd_font_resource.h (*.font.desc and what it loads into), rnd_font_chain.h (fallback),
+    rnd_text_services.h (layout cache, atlas, default font, rasterizer registration), rnd_basic_shaper.h, rnd_text_layout.h,
+    rnd_glyph_atlas.h + rnd_glyph_atlas_feeder.h (SDF pages, glyphs made in the background),
+    rnd_text_frame.h (the texts of a frame), rnd_text_geometry.h (their quads in the frame stream)
+  → core/engine/scene/level/scn_render_data_extractor.cpp (extract_world_text, world_text_draws: a draw per text and atlas page)
+  → core/font_rasterizer/ (snk::font_rasterizer_freetype, namespace fnt: the font adapter, metrics, kerning, SDF; the only FreeType
+    user; its options in ftconfig/)
+  → core/res/fonts/ (Noto Sans with OFL.txt, Lucide icons), core/res/shaders/text_sdf.*, core/res/materials/text_sdf*.material.desc
+  → Editor/code/editor_system/import/edt_font_import.h, panels/edt_font_window_panel.h, controller/edt_font_*.h (import, font window,
+    Problems source `fonts.files`); the editor's own ImGui font: core/edt_ui_fonts.h
+  → tests: fnt_* (FreeType), rnd_font_*, rnd_glyph_atlas_*, scn_text_*, app_engine_null_backend_text_*; rnd_test_fonts.hpp (fonts by
+    hand); TextBench (nightly)
+
 Load diagnostics (#595):
   → core/core/resource/include/snk/resource/res_diagnostics.h: res::diagnostic (resource + JSON pointer + reason),
     recorded on the control block by adapters (res::load_error, report_load_warning) and the dependency graph;
