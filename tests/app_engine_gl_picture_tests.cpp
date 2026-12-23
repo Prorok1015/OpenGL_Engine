@@ -1,0 +1,257 @@
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include <snk/driver/rnd_driver_interface.h>
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
+#include <snk/render/rnd_material_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_model.h>
+#include <snk/window/wnd_window_system.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <memory_resource>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The engine's shaders on a real GL driver, checked by the colours of the picture (#1623). The null backend runs no GLSL, so
+// a uv rect with its offset and scale swapped would pass everywhere else. Needs a display with GL 4.5, so it is off by
+// default: CI runs it by name under Xvfb and Mesa's software renderer (job Linux Clang Debug).
+
+namespace {
+
+namespace tt = boost::unit_test;
+using color = std::array<int, 3>;
+
+constexpr int k_side = 128;
+constexpr int k_cells = 4;
+constexpr int k_cell_pixels = 16;
+
+// An atlas of 4x4 cells: red grows with the column, green with the row, blue names the atlas.
+color cell_color(int column, int row, int blue)
+{
+	return { 40 + column * 60, 40 + row * 60, blue };
+}
+
+struct gl_picture_fixture : test_util::null_engine_fixture
+{
+	using quad_edit = std::function<void(rnd::per_draw_params&)>;
+
+	struct per_draw_extractor final : rnd::extractor_interface
+	{
+		struct edit
+		{
+			glm::vec3 position;
+			quad_edit apply;
+		};
+		std::vector<edit> edits;
+
+		void extract(rnd::frame_context& context) override
+		{
+			for (rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				for (rnd::draw_call_t& draw : packet.opaque_draws) {
+					for (const edit& wanted : edits) {
+						if (glm::vec3{ draw.transform[3] } != wanted.position) continue;
+						rnd::per_draw_params own;
+						wanted.apply(own);
+						draw.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
+						packet.per_draw.push_back(own);
+					}
+				}
+			}
+		}
+	};
+
+	gl_picture_fixture() : null_engine_fixture(true, {}, {}, test_util::fixture_window::real)
+	{
+		const auto window = storage.require<wnd::window_system>().get_active_window();
+		BOOST_REQUIRE_MESSAGE(window && window->gl_surface_ptr(), "no window with a GL surface: run under a display");
+		world = &storage.require<scn::context_manager>().create_context("level", "picture", scn::context_kind::level);
+		auto& reg = world->state();
+		const entt::entity camera = reg.create();
+		reg.emplace<scn::local_transform>(camera);
+		reg.emplace<scn::world_transform>(camera);
+		auto& cam = reg.emplace<scn::camera_component>(camera);
+		cam.projection = scn::camera_projection::ortho;
+		cam.ortho_size = 2.f;
+		cam.near_distance = 0.1f;
+		cam.far_distance = 10.f;
+		cam.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side, k_side } };
+		cam.color_targets.push_back(target);
+		storage.require<rnd::frame_assembler>().add_extractor(per_draw);
+	}
+
+	rnd::texture_manager& textures() { return storage.require<rnd::render_system>().get_texture_manager(); }
+
+	res::tag atlas(std::string_view name, int blue, const std::function<int(int column, int row)>& alpha = {})
+	{
+		constexpr int side = k_cells * k_cell_pixels;
+		std::vector<unsigned char> pixels;
+		pixels.reserve(static_cast<std::size_t>(side) * side * 4);
+		for (int y = 0; y < side; ++y) {
+			for (int x = 0; x < side; ++x) {
+				const int column = x / k_cell_pixels;
+				const int row = y / k_cell_pixels;
+				for (const int channel : cell_color(column, row, blue)) pixels.push_back(static_cast<unsigned char>(channel));
+				pixels.push_back(static_cast<unsigned char>(alpha ? alpha(column, row) : 255));
+			}
+		}
+		const res::tag tag{ res::tag::memory, name };
+		BOOST_REQUIRE(textures().generate(tag, { side, side }, rnd::driver::texture_header::TYPE::RGBA8, std::move(pixels)).is_valid());
+		return tag;
+	}
+
+	scn::material_desc material(std::vector<std::string> defines, std::string_view shader = "shaders/scene.shader.desc")
+	{
+		scn::material_desc out;
+		out.queue = scn::pass_queue::OPAQUE;
+		out.defines = std::move(defines);
+		out.shader = storage.require<res::resource_system>().require<rnd::shader_desc>(res::tag::make(shader));
+		return out;
+	}
+
+	// A quad that fills a quarter of the picture, its uv from the bottom left to the top right corner.
+	void add_quad(glm::vec3 position, scn::material_desc desc)
+	{
+		auto& rs = storage.require<res::resource_system>();
+		const res::tag tag{ res::tag::memory, "gl_picture/material" + std::to_string(m_materials++) + ".desc" };
+		rs.pin_resource(tag, std::move(desc));
+		// plane.geom.desc lies in xz with v along z.
+		const glm::mat4 transform{ glm::vec4{ 1.f, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, -1.f, 0.f }, glm::vec4{ 0.f, 1.f, 0.f, 0.f },
+			glm::vec4{ position, 1.f } };
+		auto& reg = world->state();
+		const entt::entity e = reg.create();
+		reg.emplace<scn::name_component>(e, scn::name_component{ "quad" });
+		reg.emplace<scn::local_transform>(e, scn::local_transform{ transform });
+		reg.emplace<scn::world_transform>(e, scn::world_transform{ transform });
+		reg.emplace<scn::renderable>(e);
+		reg.emplace<scn::geometry_component>(e, scn::geometry_component{ res::tag::make("shapes/plane.geom.desc") });
+		reg.emplace<scn::mesh_component>(e, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
+		reg.emplace<scn::material_desc_component>(e, scn::material_desc_component{ rs.require<scn::material_desc>(tag), true });
+	}
+
+	void draw()
+	{
+		constexpr int frames = 8;
+		BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
+		BOOST_TEST(validating_driver()->state().total() == 0u);
+		const rnd::driver::texture_handle picture = textures().binding(textures().id_of(target)).handle;
+		BOOST_REQUIRE(static_cast<bool>(picture));
+		m_pixels = storage.require<rnd::render_system>().get_driver()->read_texture(picture, { 0, 0, k_side, k_side });
+		BOOST_REQUIRE_EQUAL(m_pixels.size(), static_cast<std::size_t>(k_side) * k_side * 4);
+	}
+
+	// The picture at `uv` of the quad at `position`.
+	void check_at(glm::vec3 position, glm::vec2 uv, color expected)
+	{
+		const glm::vec2 at = (glm::vec2{ position } + uv - 0.5f + 1.f) * 0.5f * static_cast<float>(k_side);
+		const std::size_t pixel = (static_cast<std::size_t>(at.y) * k_side + static_cast<std::size_t>(at.x)) * 4;
+		color found{};
+		for (std::size_t i = 0; i < found.size(); ++i) found[i] = std::to_integer<int>(m_pixels[pixel + i]);
+		constexpr int tolerance = 2;
+		const bool same = std::ranges::equal(found, expected, [](int a, int b) { return std::abs(a - b) <= tolerance; });
+		BOOST_TEST(same, "uv " << uv.x << ", " << uv.y << ": " << found[0] << ' ' << found[1] << ' ' << found[2] << ", expected "
+			<< expected[0] << ' ' << expected[1] << ' ' << expected[2]);
+	}
+
+	const res::tag target{ res::tag::memory, "gl_picture/target" };
+	scn::world_context* world = nullptr;
+	std::shared_ptr<per_draw_extractor> per_draw = std::make_shared<per_draw_extractor>();
+
+private:
+	std::vector<std::byte> m_pixels;
+	int m_materials = 0;
+};
+
+// Two columns from 1 and one row from 2: no other reading of the four numbers gives these cells.
+constexpr glm::vec4 k_two_by_one{ 0.25f, 0.5f, 0.5f, 0.25f };
+// One column from 3 and two rows from 0.
+constexpr glm::vec4 k_one_by_two{ 0.75f, 0.f, 0.25f, 0.5f };
+
+constexpr glm::vec3 k_bottom_left{ -0.5f, -0.5f, -2.f };
+constexpr glm::vec3 k_bottom_right{ 0.5f, -0.5f, -2.f };
+constexpr glm::vec3 k_top_left{ -0.5f, 0.5f, -2.f };
+constexpr glm::vec3 k_top_right{ 0.5f, 0.5f, -2.f };
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(AppEngineGlPictureTests, gl_picture_fixture)
+
+BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersReadThem, * tt::disabled())
+{
+	const res::tag first = atlas("gl_picture/first", 20);
+	const res::tag second = atlas("gl_picture/second", 220);
+	const res::tag holed = atlas("gl_picture/holed", 120, [](int column, int) { return column == 2 ? 0 : 255; });
+
+	// The material's own region of slot 0.
+	scn::material_desc region = material({ "USE_TXM_AS_DIFFUSE" });
+	region.samplers_textures.push_back(first);
+	region.sampler_uv_rects.push_back(k_two_by_one);
+	add_quad(k_bottom_left, region);
+
+	// The same material with another texture, region and tint for the draw.
+	add_quad(k_bottom_right, region);
+	per_draw->edits.push_back({ k_bottom_right, [&](rnd::per_draw_params& own) {
+		own.texture = textures().id_of(second);
+		own.uv_rect = k_one_by_two;
+		own.tint = { 0.5f, 1.f, 0.25f, 1.f };
+	} });
+
+	// Slots 1 and 2, which only light would show: a shader that draws them, the left half slot 1, the right half slot 2.
+	auto& rs = storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__maps__.frag"), test_util::to_bytes(std::string{
+		"#version 450 core\n#include \"pipline_struct_lib.glsl\"\n#include \"phong_model_lib.frag\"\nin PiplineStruct PS;\n"
+		"SNK_TEX(2, 2) uniform sampler2D normalTxm;\nout vec4 fragColor;\nvoid main()\n{\n"
+		"    vec4 normal = texture(normalTxm, samplerUv(2, PS.UV));\n"
+		"    fragColor = vec4(PS.UV.x < 0.5 ? getMaterialSpecular(PS.UV).rgb : normal.rgb, 1.0);\n}\n" })));
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__maps__.shader.desc"), test_util::to_bytes(std::string{
+		R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/__maps__.frag"})" })));
+	scn::material_desc maps = material({ "USE_SPECULAR_MAP" }, "shaders/__maps__.shader.desc");
+	for (const res::tag& map : { first, first, second }) maps.samplers_textures.push_back(map);
+	for (const glm::vec4& rect : { rnd::whole_uv_rect, k_two_by_one, k_one_by_two }) maps.sampler_uv_rects.push_back(rect);
+	add_quad(k_top_left, maps);
+
+	// A cutout by the draw's texture before a green quad: the material's own map has no hole, so a prepass that read it
+	// would keep the green out.
+	scn::material_desc cutout = material({ "USE_TXM_AS_DIFFUSE" });
+	cutout.samplers_textures.push_back(first);
+	cutout.set_uniform("alpha_cutoff", json::value(0.5f));
+	add_quad(k_top_right, cutout);
+	per_draw->edits.push_back({ k_top_right, [&](rnd::per_draw_params& own) {
+		own.texture = textures().id_of(holed);
+		own.uv_rect = k_two_by_one;
+	} });
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_top_right + glm::vec3{ 0.f, 0.f, -1.f }, green);
+
+	draw();
+	BOOST_TEST_CONTEXT("the material's region of slot 0") {
+		check_at(k_bottom_left, { 0.25f, 0.5f }, cell_color(1, 2, 20));
+		check_at(k_bottom_left, { 0.75f, 0.5f }, cell_color(2, 2, 20));
+	}
+	BOOST_TEST_CONTEXT("the draw's texture, region and tint") {
+		const color low = cell_color(3, 0, 220);
+		const color high = cell_color(3, 1, 220);
+		check_at(k_bottom_right, { 0.5f, 0.25f }, { low[0] / 2, low[1], low[2] / 4 });
+		check_at(k_bottom_right, { 0.5f, 0.75f }, { high[0] / 2, high[1], high[2] / 4 });
+	}
+	BOOST_TEST_CONTEXT("the regions of slots 1 and 2") {
+		check_at(k_top_left, { 0.25f, 0.5f }, cell_color(1, 2, 20));
+		check_at(k_top_left, { 0.75f, 0.25f }, cell_color(3, 0, 220));
+		check_at(k_top_left, { 0.75f, 0.75f }, cell_color(3, 1, 220));
+	}
+	BOOST_TEST_CONTEXT("the cutout") {
+		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
+		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
