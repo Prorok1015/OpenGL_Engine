@@ -1093,6 +1093,28 @@ BOOST_AUTO_TEST_CASE(UpdatingADestroyedTextureIsReportedAndNotForwarded)
 	BOOST_TEST(inner().native_texture_name(inner_handle) == 0u);
 }
 
+BOOST_AUTO_TEST_CASE(GenerateMipmaps_OutsideAPassAndForALiveTextureOnly)
+{
+	texture_header header = texture_of(8, 8, texture_usage::sampled);
+	header.data.mip_levels = 4;
+	auto mipped = make_texture(*drv, header);
+	const texture_handle handle = mipped.handle();
+	const null::texture* const inner_texture = inner().texture_of(inner_handle_of(handle));
+	drv->generate_mipmaps(handle);
+	BOOST_TEST(state().total() == 0u);
+	BOOST_TEST(inner_texture->mipmap_calls() == 1u);
+
+	open_pass();
+	drv->generate_mipmaps(handle);
+	expect_only(state(), vl::rule::mipmaps_inside_pass);
+	BOOST_TEST(inner_texture->mipmap_calls() == 1u);
+	drv->end_render_pass();
+
+	mipped.reset();
+	drv->generate_mipmaps(handle);
+	BOOST_TEST(state().count(vl::rule::stale_handle) == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(BindingATextureWithoutSampledUsageIsReported)
 {
 	auto color = make_texture(*drv, texture_of(8, 8, texture_usage::color_target));

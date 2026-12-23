@@ -25,11 +25,12 @@ namespace
 
 	struct sized_target_fixture : pipeline_call_fixture
 	{
-		void store_target(glm::ivec2 size, std::string_view format = "RGBA8", std::string_view usage = R"(["color_target","sampled"])")
+		void store_target(glm::ivec2 size, std::string_view format = "RGBA8", std::string_view usage = R"(["color_target","sampled"])",
+			std::uint32_t mip_levels = 1)
 		{
 			auto& resources = storage.require<res::resource_system>();
 			BOOST_REQUIRE(resources.store(k_atlas, to_bytes(std::format(R"({{"__type":"texture_2d_desc","name":"atlas","header":{{"usage":{},)"
-				R"("data":{{"extent":{{"width":{},"height":{}}},"format":"{}"}}}}}})", usage, size.x, size.y, format))));
+				R"("data":{{"extent":{{"width":{},"height":{}}},"format":"{}","mip_levels":{}}}}}}})", usage, size.x, size.y, format, mip_levels))));
 			resources.signal_changed(k_atlas);
 		}
 
@@ -133,6 +134,54 @@ BOOST_AUTO_TEST_CASE(ATargetIsClearedOnceWhenItIsMade_AndKeptAfter)
 	const std::uint64_t generation = textures.generation();
 	capture_frame(3);
 	BOOST_TEST(textures.generation() == generation);
+}
+
+// #1626: the levels are made from the picture of every view of the target.
+BOOST_AUTO_TEST_CASE(TheMipsOfATarget_AreBuiltOnceAFrame_AfterItsLastView)
+{
+	constexpr std::uint32_t more_than_the_chain = 99;
+	store_target({ 512, 256 }, "RGBA8", R"(["color_target","sampled"])", more_than_the_chain);
+	add_view("left", 0, k_left, k_atlas);
+	auto& right = add_view("right", 1, k_right, k_atlas);
+
+	recorded_frame frame = capture_frame(6);
+	const auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	const rnd::texture_id atlas = textures.id_of(k_atlas);
+	BOOST_TEST(textures.info(atlas).data.mip_levels == 10u);
+	BOOST_TEST(views_of(frame) == 2u);
+	BOOST_REQUIRE_EQUAL(frame.mipmaps.size(), 1u);
+	BOOST_CHECK(frame.mipmaps[0].texture == textures.binding(atlas).handle);
+	BOOST_TEST(frame.mipmaps[0].passes_before == frame.passes.size());
+
+	right.set_extract(false);
+	BOOST_TEST(capture_frame().mipmaps.size() == 1u);
+	storage.require<scn::context_manager>().for_each([](scn::world_context& world) { world.set_extract(false); });
+	BOOST_TEST(capture_frame().mipmaps.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ANewTargetWithMips_HasThemFromItsClearOn)
+{
+	store_target({ 512, 256 }, "RGBA8", R"(["color_target","sampled"])", 2);
+	add_view("left", 0, k_left, k_atlas);
+	for (int i = 0; i < 10; ++i) {
+		const recorded_frame frame = capture_frame(0);
+		const auto cleared = std::ranges::find(frame.passes, std::string{ k_clear_pass }, &recorded_pass::name);
+		if (cleared == frame.passes.end()) continue;
+		BOOST_REQUIRE(!frame.mipmaps.empty());
+		BOOST_TEST(frame.mipmaps[0].passes_before == static_cast<std::size_t>(cleared - frame.passes.begin()) + 1);
+		return;
+	}
+	BOOST_ERROR("the target was not made");
+}
+
+BOOST_AUTO_TEST_CASE(ATargetOfOneLevel_OrWithoutADesc_GetsNoMips)
+{
+	store_target({ 512, 256 });
+	add_view("described", 0, k_left, k_atlas);
+	add_view("plain", 1, k_left, res::tag(res::tag::memory, "__plain_rt"));
+	const recorded_frame frame = capture_frame(6);
+	BOOST_TEST(views_of(frame) == 2u);
+	BOOST_TEST(frame.mipmaps.empty());
 }
 
 BOOST_AUTO_TEST_CASE(ANewSizeInTheFile_MakesTheTargetAgain)
