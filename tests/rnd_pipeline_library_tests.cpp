@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/resource/res_asset_index.h>
 #include "null_engine_fixture.hpp"
 #include "rnd_null_driver.h"
 #include "rnd_pipeline_call_fixture.hpp"
@@ -762,6 +763,129 @@ BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears
 	CFG_VAR_DEF_BOOL(cfg_late, "test/late_pipeline_setting", true);
 	BOOST_TEST(passes_of_a_frame() == 1u);
 	BOOST_TEST(!warned());
+}
+
+namespace
+{
+	struct one_id_index final : res::asset_index
+	{
+		explicit one_id_index(res::tag file) : file(std::move(file)) {}
+		std::optional<res::asset_id> id_of(const res::tag& tag) const override
+		{
+			return tag == file ? std::optional{ id } : std::nullopt;
+		}
+		std::optional<res::tag> path_of(const res::asset_id& wanted) const override
+		{
+			return wanted == id ? std::optional{ file } : std::nullopt;
+		}
+
+		res::tag file;
+		res::asset_id id = *res::asset_id_from_text("6c3f1d2e-9a4b-4c7d-8e1f-2a3b4c5d6e7f");
+	};
+
+	constexpr std::string_view k_one_clear = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"depth":{"name":"depth","load":"clear"}}}]})";
+
+	void write_copy(per_camera_fixture& fx, const res::tag& copy, std::string_view text)
+	{
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(fx.memory_files->store(copy, std::vector<std::byte>(data, data + text.size())));
+		fx.storage.require<res::resource_system>().signal_changed(copy);
+	}
+}
+
+// #1628: the copy stands for the file while it is set, and keeps its last good build through a broken edit.
+BOOST_AUTO_TEST_CASE(ALiveCopy_DrawsInPlaceOfTheFile_UntilItIsCleared)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!renderer.live_pipeline_building(empty));
+
+	write_copy(*this, copy, "{ not json");
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!renderer.live_pipeline_problems(empty).empty());
+
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	BOOST_TEST(renderer.live_pipeline_problems(empty).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ACopyThatNeverBuilt_LeavesTheFile_AndSaysWhyUnderTheFile)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, "{ not json");
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	const std::vector<rnd::pipeline_problem> rows = renderer.live_pipeline_problems(empty);
+	BOOST_REQUIRE(!rows.empty());
+	BOOST_TEST(rows.front().scope.view() == empty.view());
+	BOOST_TEST(std::ranges::none_of(renderer.pipeline_problems(), [&copy](const rnd::pipeline_problem& p) { return p.scope == copy; }));
+
+	write_copy(*this, copy, k_one_clear);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(renderer.live_pipeline_problems(empty).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ALiveCopyOfTheProjectsPipeline_IsFoundHoweverTheFileIsSpelled)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	renderer.set_default_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(res::tag{ res::tag::memory, "./empty.pipeline.desc" }, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+}
+
+// The asset index may move between set and clear: the file gets an ID, loses it, is renamed or deleted.
+BOOST_AUTO_TEST_CASE(ALiveCopy_FollowsItsFileThroughAChangeOfTheAssetIndex_AndIsStillCleared)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	const auto index = std::make_shared<one_id_index>(empty);
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, k_one_clear);
+
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	resources.set_asset_index(index);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+
+	write_copy(*this, copy, k_one_clear);
+	renderer.set_live_pipeline(empty, copy);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	resources.set_asset_index(nullptr);
+	renderer.clear_live_pipeline(empty);
+	BOOST_TEST(passes_of_a_frame() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AModeNamedOnlyByALiveCopy_IsWarnedOfUnderTheFile)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+		"shader":{"source":"shader_pass","shader_pass":"depht_only"}}]})");
+	renderer.set_live_pipeline(empty, copy);
+	(void)passes_of_a_frame();
+	BOOST_TEST(std::ranges::any_of(renderer.live_pipeline_problems(empty), [](const rnd::pipeline_problem& p) {
+		return p.code == rnd::k_mode_without_program_code;
+	}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -367,6 +367,18 @@ jobs:
             --run_test=TextureBudgetBench --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_texture_budget.log"
 
+      # A grid of 1000 cards (#1637, UI_SURFACES section 8): the frame of a UI world at rest, scrolled, jumped and first shown.
+      # The target is 1 ms, 8 ms for the first show; report-only.
+      - name: Run UI grid benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_ui_grid.json" ./unit_tests \
+            --run_test=UiGridBench/AThousandCards --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_ui_grid.log"
+
       - name: Summary
         if: always()
         run: |
@@ -393,6 +405,9 @@ jobs:
           tools/ci/bench_texture_budget_summary.sh "$BENCH_DIR/bench_texture_budget.json" \
             | tee -a "$GITHUB_STEP_SUMMARY" \
             || echo "::warning::the texture budget benchmark report could not be read"
+          tools/ci/bench_ui_grid_summary.sh "$BENCH_DIR/bench_ui_grid.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::the UI grid benchmark report could not be read"
 
       - name: Upload benchmark report
         if: always()

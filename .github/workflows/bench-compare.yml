@@ -1,0 +1,139 @@
+name: Benchmark comparison
+
+# The benchmarks of nightly.yml for two commits on one machine, taking turns (Actions > Benchmark comparison > Run
+# workflow). Two nightly runs land on two machines, which differ by more than the change in question (#1623).
+# Report-only: the numbers never fail the run, a commit that does not build does.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Full SHA of the commit to compare with (before)
+        type: string
+        required: true
+      head:
+        description: Full SHA of the commit to measure (after)
+        type: string
+        required: true
+      tests:
+        description: Test filters, <Suite> or <Suite>/<Case>, separated by spaces (empty - the nightly benchmarks)
+        type: string
+        default: ''
+
+concurrency:
+  group: bench-compare
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare benchmarks (Linux, report-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    env:
+      BENCH_DIR: ${{ github.workspace }}/bench_out
+
+    steps:
+      - name: Check the inputs
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          for sha in "$BASE" "$HEAD"; do
+            if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::base and head must be full commit SHAs (40 hex digits)"
+              exit 1
+            fi
+          done
+
+      # The actions and the script of this workflow: the commits compared may be older than they are.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Benchmark comparison self-test
+        run: python3 tools/ci/bench_compare.py --self-test
+
+      # Each commit has a tree of its own: unit_tests reads core/res of the tree it was built from.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base }}
+          path: base
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head }}
+          path: head
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      # Read only: what is built here may be of any commit and must not reach the cache of the nightly.
+      - name: Restore the compiler cache of the nightly benchmarks
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: cc-ci-linux-gcc-release-${{ github.sha }}
+          restore-keys: |
+            cc-ci-linux-gcc-release-
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      # CCACHE_BASEDIR and CCACHE_NOHASHDIR let the second build take from the first what is the same in both trees.
+      - name: Build unit_tests of both commits
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPILERCHECK: content
+          CCACHE_NOHASHDIR: '1'
+        run: |
+          for side in base head; do
+            echo "::group::$side"
+            (
+              export CCACHE_BASEDIR="$GITHUB_WORKSPACE/$side"
+              cd "$side"
+              cmake --preset ci-linux-gcc-release
+              cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+              # Two builds with their objects may not fit the runner's disk.
+              find build/ci-linux-gcc-release \( -name '*.o' -o -name '*.a' -o -name '*.gch' \) -delete
+            )
+            ccache -s
+            df -h "$GITHUB_WORKSPACE"
+            echo "::endgroup::"
+          done
+
+      - name: Run the benchmarks in turns
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          python3 tools/ci/bench_compare.py run --base base/build/ci-linux-gcc-release \
+            --head head/build/ci-linux-gcc-release --out "$BENCH_DIR" --rounds 11 --tests "$TESTS"
+
+      - name: Summary
+        env:
+          BASE: ${{ inputs.base }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "base \`$BASE\`, head \`$HEAD\`, $(lscpu | sed -n 's/^Model name: *//p')"
+            echo
+            python3 tools/ci/bench_compare.py report "$BENCH_DIR"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-compare
+          path: bench_out
+          if-no-files-found: warn

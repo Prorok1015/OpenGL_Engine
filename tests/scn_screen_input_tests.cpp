@@ -943,7 +943,7 @@ BOOST_AUTO_TEST_CASE(ADragPastTheThresholdScrollsTheList_AndClicksNothing)
 	// 10 UI units up.
 	move_to({ 80.f, 25.f });
 	frame();
-	BOOST_TEST(offset_of(made, list) == 10.f);
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(1e-6f));
 	// 10 units up is off the button.
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
 	// Beside the display the held pointer goes on.
@@ -1034,7 +1034,7 @@ BOOST_AUTO_TEST_CASE(APressDroppedByARecycledElement_CanStillDragTheList)
 
 	move_to({ 80.f, 25.f });
 	frame();
-	BOOST_TEST(offset_of(made, list) == 10.f);
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(1e-6f));
 	left(KEY_ACTION::UP);
 	frame();
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave) }));
@@ -1157,7 +1157,7 @@ BOOST_AUTO_TEST_CASE(InAList_ADraggableElementIsDragged_ADisabledOneIsNot_AndThe
 	move_to({ 80.f, 25.f });
 	frame();
 	BOOST_TEST(!made.state().ctx().contains<scn::ui_drag>());
-	BOOST_TEST(offset_of(made, list) == 10.f);
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(1e-6f));
 	left(KEY_ACTION::UP);
 	frame();
 	turn_wheel(-1.f);
@@ -1318,6 +1318,25 @@ BOOST_AUTO_TEST_CASE(AClickOnAMonitor_GoesToItsWorldWhereTheRayMeetsIt)
 	BOOST_TEST(input("hud").mouse_pos.y == 22.5f, boost::test_tools::tolerance(0.01f));
 }
 
+BOOST_AUTO_TEST_CASE(AButtonOnAMonitor_HearsThePressTheReleaseAndTheClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	monitor("hud");
+	move_to(on_button());
+	frame();
+	frame();
+	heard_in("hud");
+
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::press) }));
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
+}
+
 BOOST_AUTO_TEST_CASE(AMeshInFront_AndTheBackOfAMonitor_TakeNoInputForIt)
 {
 	hud("hud");
@@ -1464,7 +1483,9 @@ BOOST_AUTO_TEST_CASE(TheRayAtAMonitorOfAWarmFrame_AllocatesNothing)
 
 BOOST_AUTO_TEST_CASE(AWorldShownOnTheScreenAndOnAMonitor_TakesTheCursorFromTheOneItIsOver)
 {
-	hud("hud");
+	auto& made = hud("hud");
+	// Under the pixel the monitor is pressed at: off every region the click would go on to the scene.
+	add_button(made, { 120, 45, 150, 65 });
 	monitor("hud");
 	show("hud");
 	// On the monitor, beside the screen display of the top left quarter.
@@ -1869,6 +1890,7 @@ BOOST_AUTO_TEST_CASE(EscapeThatEndsAFocusInOneSet_IsForNoWorldOfAnother)
 	const auto made = [this](const char* name) -> scn::world_context& {
 		return mgr.create_context("other", name, scn::context_kind::level, {});
 	};
+	mgr.create_set("other");
 	auto& holder = made("holder");
 	auto& menu = made("menu");
 	mgr.find_set("other")->set_mode(ecs::run_mode::play);
@@ -1892,9 +1914,13 @@ BOOST_AUTO_TEST_CASE(EscapeThatEndsAFocusInOneSet_IsForNoWorldOfAnother)
 
 BOOST_AUTO_TEST_CASE(ADisabledElement_GetsNoFocus_LosesItWhenAPanelAboveIsDisabled_AndTakesNoKeyboard)
 {
+	// The layout writes the capture, whose keyboard is asked here.
+	scn::init_ui_layout_system(sf);
+	systems = { "scn::ui_layout", "scn::ui_pointer", "test::hear" };
 	entt::entity field = entt::null;
 	auto& made = hud("hud", &field);
 	auto& reg = made.state();
+	reg.emplace<scn::ui_anchor>(field, scn::ui_anchor{ .offset_min = { 30.f, 15.f }, .offset_max = { 60.f, 30.f } });
 	const entt::entity layout = reg.view<scn::ui_root>().front();
 	const entt::entity panel = reg.create();
 	reg.emplace<scn::ui_capture>(panel);

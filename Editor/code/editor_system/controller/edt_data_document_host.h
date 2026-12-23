@@ -1,6 +1,7 @@
 #pragma once
 #include "edt_data_document.h"
 #include "edt_desc_file_commands.h"
+#include "edt_pipeline_live.h"
 #include "edt_window_host.h"
 #include "edt_asset_usages.h"
 #include "edt_document_toolbar_model.h"
@@ -198,6 +199,10 @@ namespace edt
 		// The window of an adopted data document: the panel by its type, the header of its link, the callbacks; the link is recorded by the caller.
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		void publish_pipeline_rows(const res::tag& file, std::vector<problem> rows);
+		pipeline_live_publisher::ports live_pipeline_ports();
+		void follow_live_pipeline(document_id id, const data_document& data);
+		// What the renderer alone says about the unsaved copies (a pass that cannot be made), under their files.
+		void append_live_pipeline_rows(std::vector<problem>& rows) const;
 		// The windows' rows but those the renderer says already: of a saved file a view draws with (#1622).
 		void refresh_pipeline_problems();
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
@@ -250,6 +255,7 @@ namespace edt
 		// The rows of each open pipeline window's check, by its file: together they are the source "render.pipeline" of Problems (#1628).
 		std::map<std::string, std::vector<problem>> m_pipeline_rows;
 		std::string m_published_pipeline_rows;
+		pipeline_live_publisher m_live_pipelines;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;

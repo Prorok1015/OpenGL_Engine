@@ -1,7 +1,9 @@
 #include "edt_viewport_picker.h"
+#include "edt_ui_elements.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entity/registry.hpp>
 #include <algorithm>
 #include <cmath>
@@ -74,13 +76,18 @@ std::optional<edt::picked_node> edt::pick_node(entt::registry& world, const pick
 	filter.mask = ~scn::spatial_mask{ k_editor_helper_layer };
 	std::vector<scn::ray_hit> hits;
 	scn::raycast_all(world, line, filter, hits);
+	const std::optional<picked_element> element = pick_ui_element(world, point);
 	for (const scn::ray_hit& hit : hits) {
+		// An element of a layout is where its rect is, not where its node stands.
+		if (world.all_of<scn::ui_rect>(hit.entity)) continue;
+		// At one distance the element wins: it is what is seen.
+		if (element && element->drawn && element->distance <= hit.distance) break;
 		const entt::entity owner = node_owner(world, hit.entity);
 		if (owner != entt::null) {
 			return picked_node{ owner, world.get<scn::node_id_component>(owner).path };
 		}
 	}
-	return std::nullopt;
+	return element ? std::optional{ element->node } : std::nullopt;
 }
 
 std::optional<std::vector<edt::picked_node>> edt::pick_nodes_in_box(entt::registry& world, const pick_box& box)
@@ -107,9 +114,19 @@ std::optional<std::vector<edt::picked_node>> edt::pick_nodes_in_box(entt::regist
 	std::vector<entt::entity> owners;
 	owners.reserve(found.size());
 	for (const entt::entity entity : found) {
+		if (world.all_of<scn::ui_rect>(entity)) continue;
 		const entt::entity owner = node_owner(world, entity);
 		if (owner != entt::null) {
 			owners.push_back(owner);
+		}
+	}
+	const box_elements elements = pick_ui_elements_in_box(world, box);
+	for (const picked_node& element : elements.drawn) {
+		owners.push_back(element.entity);
+	}
+	if (owners.empty()) {
+		for (const picked_node& element : elements.containers) {
+			owners.push_back(element.entity);
 		}
 	}
 	std::sort(owners.begin(), owners.end());

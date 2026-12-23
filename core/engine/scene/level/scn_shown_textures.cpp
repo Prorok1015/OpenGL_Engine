@@ -39,7 +39,7 @@ namespace
 	}
 
 	// Fills `out` from the camera, or says why it shows nothing.
-	std::string show_camera(shown_texture& out, const scn::world_display& display, const scn::display_source& source,
+	std::optional<std::string> show_camera(shown_texture& out, const scn::world_display& display, const scn::display_source& source,
 		const scn::detail::own_targets& targets, const std::pmr::vector<scn::detail::texture_view>& views, rnd::texture_manager& textures)
 	{
 		if (source.camera == entt::null || scn::detail::is_left_out(views, *source.world, source.camera)) {
@@ -109,10 +109,12 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 				out.entity = entity;
 				out.display = &display;
 				out.texture = empty_slot(textures);
-				const auto say = [&](const std::string& problem) {
+				const auto say = [&](std::string_view problem) {
 					if (!problem.empty()) rows.push_back({ &world, std::format("{}: {}", display_text(world, entity), problem) });
 				};
-				say(show_camera(out, display, find_display_source(set, world, entity, display), targets, views, textures));
+				if (const auto problem = show_camera(out, display, find_display_source(set, world, entity, display), targets, views, textures)) {
+					say(*problem);
+				}
 				if (const auto* material = reads && display.output == display_output::object ? reg.try_get<material_desc_component>(entity) : nullptr) {
 					say(shaders.of(*material, *reads));
 				}

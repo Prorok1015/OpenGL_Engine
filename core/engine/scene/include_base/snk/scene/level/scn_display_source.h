@@ -2,6 +2,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/common/snk_api.h>
 #include <entt/entity/registry.hpp>
+#include <optional>
 #include <string>
 
 namespace scn
@@ -15,8 +16,9 @@ namespace scn
 	{
 		world_context* world = nullptr;
 		entt::entity camera = entt::null;
-		// Why there is none, or why it may not be the one meant, for Problems; empty when all is well.
-		std::string problem;
+		// Why there is none, or why it may not be the one meant, for Problems. None when all is well: a warm frame makes no
+		// string, which allocates even when empty in an MSVC Debug build.
+		std::optional<std::string> problem;
 	};
 
 	// Looked up anew each time: worlds and cameras come and go. `holder` is the world of `set` that has the display on `entity`.

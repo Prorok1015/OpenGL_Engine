@@ -21,7 +21,7 @@ CI runs are free: push as often as needed, run many PRs in parallel.
 4. Red CI: download the failing job's log, find the root cause, fix, push again (CI re-runs on push)
 5. Green CI: every check finished and passed — partial green is not green
 6. Review: an independent reviewer (not the author) reads the diff; findings are fixed by the author on the same branch
-7. Merge: the orchestrator (or the owner) marks the PR ready and squash-merges it; the author agent never merges
+7. Merge: the orchestrator (or the owner) marks the PR ready and merges it with a merge commit, never a squash (owner, 2026-12-23: a squash made every PR stacked on the merged one be checked again); the author agent never merges
 8. Close: close the issue if the merge did not, unsubscribe from the PR
 
 [RULES]
@@ -54,6 +54,7 @@ This project:
 - Required checks (branch protection, set by the owner): `Plan`, `CI summary` and the 6 fast jobs. A job skipped by `if` counts as passed, so a failed `Plan` would leave everything green: `CI summary` (`if: always()`, last job) fails when `Plan` did not succeed or a job the plan asked for did not pass; skipped is accepted only where the plan skipped it
 - Nightly (`nightly.yml`, 23:37 UTC, or Actions > Nightly > Run workflow): Linux TSan, SDK package (Linux), SDK package (Linux, no Assimp), Windows package (Release, Debug, check), Extract, skeleton, material override, instance material and text benchmarks (their build must pass, the measurements are report-only); a night with no new commit since the last green one runs nothing
 - Nightly on main (owner, 2026-11-17: the work moved from aibranch to main): GitHub fires `schedule` from the workflow file on the default branch, main, so the night runs on its own; by hand (Actions > Nightly > Run workflow, ref main by default) before a release or to check another ref. A red run is the same P0 issue "Nightly CI red"
+- Compare the benchmarks of two commits: Actions > Benchmark comparison (`bench-compare.yml`, by hand, two full SHAs), one job builds both and lets them take turns on one machine; report-only. Do not judge a difference of a few percent from two nightly runs: their machines differ by more (#1623)
 - Red night (a failed nightly plan counts as red): the `Report (nightly)` job opens the issue "Nightly CI red" (labels bug, ci, P0) with the run and the commits since the last green night, or comments on the open one; the next green night closes it. A red night comes before new work: find the commit, fix it in a PR with `closes #<issue>`
 - Merge after a green run on the non-draft head: green draft checks plus whatever ready_for_review added
 - Migration CLI (#757, EPIC-58 S6): the step "Migration from the command line" of Linux GCC Shared runs `editor --headless --migrate --dry-run` on projects/sandbox (must be 0: no migration needed) and migrates, checks with desc_resave and rolls back a copy of tests/data/projects/migration_v1. Linux GCC Shared runs only for PRs that touch headers/CMake/workflows and on pushes to main, so for any other PR the check of the repository's projects happens after the merge; tests/static_game/project is not checked (its module is not built for the editor there). The exit codes themselves are covered by unit_tests (`PmgCommandTests`) in every fast job

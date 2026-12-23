@@ -48,8 +48,8 @@ namespace rnd
 		// Binds set 2 for `material`, inside a render pass.
 		void bind(const compiled_material& material);
 		// The same with `sampler0` in place of the material's texture there (per_draw_params::texture). Draws that take the
-		// same one share a group.
-		void bind(const compiled_material& material, texture_id sampler0);
+		// same one share a group. `bound`: what the slot of `sampler0` binds now, the texture or the caller's placeholder.
+		void bind(const compiled_material& material, texture_id sampler0, const texture_binding& bound);
 
 		// Persistent groups made so far; grows only with contents that were not cached.
 		std::size_t groups_created() const { return m_groups_created; }
@@ -62,7 +62,7 @@ namespace rnd
 		{
 			// The MaterialParams bytes as the shader declares them (#1461): a multiple of 16, at least 16.
 			std::vector<std::byte> block;
-			// (texture_id index << 32) | slot generation; 0 for the placeholder.
+			// (texture_id index << 32) | slot generation; 0 for the placeholder of the material.
 			std::array<std::uint64_t, bindings::material_texture_count> textures{};
 			std::array<glm::vec4, bindings::material_texture_count> uv_rects{};
 
@@ -83,11 +83,19 @@ namespace rnd
 			std::uint64_t last_used = 0;
 		};
 
-		entry& acquire(const compiled_material& material, texture_id sampler0);
+		// A texture of the draw in place of sampler 0.
+		struct draw_texture
+		{
+			texture_id id;
+			texture_binding bound;
+		};
+
+		void bind(const compiled_material& material, const draw_texture* sampler0);
+		entry& acquire(const compiled_material& material, const draw_texture* sampler0);
 		driver::buffer_handle make_uv_buffer(const material_uv& uv);
 		using texture_set = std::array<driver::texture_handle, bindings::material_texture_count>;
 		// The textures the group binds (placeholders for the missing ones); the key they and the params make goes to m_key.
-		void make_key(const compiled_material& material, texture_id sampler0, texture_set& textures);
+		void make_key(const compiled_material& material, const draw_texture* sampler0, texture_set& textures);
 		void destroy(entry& e);
 
 		driver::driver_interface& m_drv;

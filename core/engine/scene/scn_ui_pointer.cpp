@@ -53,6 +53,8 @@ namespace
 		std::int32_t source_item = -1;
 		bool dragging = false;
 		glm::vec2 dragged_at{ 0.f };
+		// The ctx holds a reference to it: an owned ctx value is a heap allocation at every start of a drag.
+		scn::ui_drag drag{ entt::null };
 	};
 
 	std::string_view name_of(scn::ui_pointer_kind kind)
@@ -284,7 +286,8 @@ namespace
 				memory->item = memory->source_item;
 				memory->dragging = true;
 				memory->dragged_at = at;
-				reg.ctx().insert_or_assign(scn::ui_drag{ source });
+				memory->drag.element = source;
+				reg.ctx().emplace<scn::ui_drag&>(memory->drag);
 				// The source was under the pointer until now, and is not a target.
 				const scn::detail::ui_world_order order = scn::detail::walk_ui_world(reg);
 				if (const auto base = scn::detail::ui_layout_base_of(reg, order); base && cursor->inside) {
