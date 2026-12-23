@@ -3,6 +3,7 @@
 **Status:** planned
 **Issue:** [#49](https://github.com/Prorok1015/OpenGL_Engine/issues/49)
 **Theme:** infrastructure
+**Этап А:** делается только часть под критерий «потребление памяти видно по модулям», план в [EPIC-73](EPIC-73.md) §3; остальное заморожено
 **Dependencies:** EPIC-43 (Memory Allocators)
 
 ---
