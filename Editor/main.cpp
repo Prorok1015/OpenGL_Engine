@@ -64,22 +64,49 @@ namespace
 		return gck::run_cook(command, { layer ? layer->descs() : storage.require<desc::desc_system>(), {}, {} });
 	}
 
-	// `editor --headless --package` without --cook-only (#224): the module was built from `sources` before it was loaded.
-	int run_game_package(ds::app_data_storage& storage, const std::string& sources)
+	// A whole package of `editor --headless --package` (#224), from its refusals to the replacement.
+	struct console_package
+	{
+		edt::interrupt_stop interrupt;
+		std::optional<platform::file_lock> lock;
+		edt::package_tools tools;
+		edt::package_request request;
+	};
+
+	// Everything that refuses comes before the module is built; then it is, before it is loaded. 0, or the exit code.
+	int prepare_game_package(ds::app_data_storage& storage, console_package& out)
 	{
 		const auto& project = storage.require<prj::project_context>();
+		const auto refused = [](const std::string& why) {
+			egLOG_ERROR("project/package", "refused: {}", why);
+			return edt::k_package_refused;
+		};
+		if (!trust_project_flag()) return refused("packaging runs the project's CMake code: pass --trust-project");
+		std::string why;
+		out.lock = edt::lock_packaging(project.root, why);
+		if (!out.lock) return refused(why);
+		out.tools = edt::configured_package_tools();
+		auto made = edt::make_package_request(project, res::resource_system::configured_engine_base(), out.tools.sdk_dir,
+			fs_paths::path_from_utf8(*cfg_package_output));
+		if (const std::string* error = std::get_if<std::string>(&made)) return refused(*error);
+		out.request = std::get<edt::package_request>(std::move(made));
+		if (why = edt::package_refusal(out.request, edt::make_package_ports(out.request, out.tools).is_running); !why.empty()) {
+			return refused(why);
+		}
+		out.request.sources_before = edt::source_stamp(project.root / "code");
+		if (why = edt::build_preset(project.root, edt::module_preset(project), out.tools, out.interrupt.token()); !why.empty()) {
+			egLOG_ERROR("project/package", "{}", why);
+			return out.interrupt.token().stop_requested() ? edt::k_package_refused : edt::k_package_build;
+		}
+		return 0;
+	}
+
+	int run_game_package(ds::app_data_storage& storage, const console_package& prepared)
+	{
 		scn::scene_layer* layer = storage.require<scn::context_manager>().game_layer();
 		const desc::desc_system& descs = layer ? layer->descs() : storage.require<desc::desc_system>();
-		const edt::package_tools tools = edt::configured_package_tools();
-		auto made = edt::make_package_request(project, res::resource_system::configured_engine_base(), tools.sdk_dir,
-			fs_paths::path_from_utf8(*cfg_package_output));
-		if (const std::string* why = std::get_if<std::string>(&made)) {
-			egLOG_ERROR("project/package", "refused: {}", *why);
-			return edt::k_package_refused;
-		}
-		edt::package_request request = std::get<edt::package_request>(std::move(made));
-		request.sources_before = sources;
-		edt::package_ports ports = edt::make_package_ports(request, tools);
+		const edt::package_request& request = prepared.request;
+		edt::package_ports ports = edt::make_package_ports(request, prepared.tools);
 		std::vector<gck::declared_asset> declared;
 		for (const gs::package_assets::entry& entry : storage.require<gs::package_assets>().all()) {
 			declared.push_back({ entry.module, entry.tag });
@@ -87,7 +114,7 @@ namespace
 		ports.cook = [&](const std::filesystem::path& pack, std::stop_token stop) {
 			return gck::cook_project({ request.root, request.engine_resources, pack, declared, false, {} }, { descs, {}, stop });
 		};
-		const edt::package_result result = edt::package_game(request, ports, {});
+		const edt::package_result result = edt::package_game(request, ports, prepared.interrupt.token());
 		if (result.report) {
 			for (const gck::problem& found : result.report->problems) egLOG_WARN("project/package", "{}", gck::to_text(found));
 		}
@@ -258,21 +285,11 @@ int main(int argc, char* argv[])
 		auto& project_host = app_storage.construct<core::project_module_host>(module_loader, app_storage, std::move(project_modules));
 		// A full package builds the module the cook reads the types of, so before it is loaded.
 		const bool full_package = cook && *cfg_package_command == "package";
-		std::string sources;
+		std::optional<console_package> package;
 		int package_refusal = 0;
 		if (full_package) {
-			const auto& project = app_storage.require<prj::project_context>();
-			if (!trust_project_flag()) {
-				egLOG_ERROR("project/package", "refused: packaging runs the project's CMake code: pass --trust-project");
-				package_refusal = edt::k_package_refused;
-			} else {
-				sources = edt::source_stamp(project.root / "code");
-				if (const std::string why = edt::build_preset(project.root, edt::module_preset(project),
-					edt::configured_package_tools(), {}); !why.empty()) {
-					egLOG_ERROR("project/package", "{}", why);
-					package_refusal = edt::k_package_build;
-				}
-			}
+			package.emplace();
+			package_refusal = prepare_game_package(app_storage, *package);
 		}
 		const core::project_modules_report modules = prune || package_refusal != 0 ? core::project_modules_report{}
 			: project_host.load_all();
@@ -292,7 +309,7 @@ int main(int argc, char* argv[])
 					"build it first", cfg::format_list(modules.missing_required), cfg::format_list(modules.refused));
 				result = prj::migration::k_exit_refused;
 			} else {
-				result = full_package ? run_game_package(app_storage, sources)
+				result = full_package ? run_game_package(app_storage, *package)
 					: cook ? run_package_command(app_storage) : run_migration_command(app_storage);
 			}
 		} else {

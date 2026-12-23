@@ -73,7 +73,7 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	bin/snk_model_import_assimp.dll bin/snk_model_import_assimp.pdb bin/snk_font_rasterizer_freetype.dll bin/snk_font_rasterizer_freetype.pdb bin/snk_engine.dll bin/snk_engine.pdb bin/snk_engined.dll bin/snk_engined.pdb \
 	bin/snk_editor_api.dll bin/snk_editor_api.pdb bin/snk_editor_apid.dll bin/snk_editor_apid.pdb \
 	lib/snk/snk_editor_api.lib lib/snk/snk_editor_apid.lib include/snk/editor/edt_api.h \
-	bin/vcruntime140.dll bin/msvcp140.dll lib/snk/snk_engine.lib lib/snk/snk_engined.lib \
+	bin/vcruntime140.dll bin/vcruntime140_1.dll bin/msvcp140.dll lib/snk/snk_engine.lib lib/snk/snk_engined.lib \
 	lib/snk/static/snk_font_rasterizer_freetype.lib lib/snk/static/snk_font_rasterizer_freetyped.lib \
 	lib/snk/static/freetype.lib lib/snk/static/freetyped.lib \
 	lib/cmake/snake_sdk/snake_sdkConfig.cmake lib/cmake/snake_sdk/snake_sdk_sharedTargets.cmake \
@@ -238,6 +238,14 @@ if grep -E '\[(error|critical)\]' "${log}_no_config.stderr"; then echo "::error:
 # but its own and Windows'.
 game_project="${work}/package_project"
 cp -r Editor/data/templates/projects/empty "$game_project"
+"$python" - "$game_project/project.snkproj" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    manifest = json.load(handle)
+manifest["package"] = {"version": "1.2.3"}
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=4)
+PY
 rc=0
 (cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
 	--allow-engine-version-mismatch --trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
@@ -247,6 +255,10 @@ packaged="${work}/clean/game"
 mkdir -p "${work}/clean"
 cp -r "${game_project}/build/package/Empty Project" "$packaged"
 ls -l "$packaged"
+test -f "${packaged}/Empty Project.pak"
+if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi
+version="$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "${packaged}/Empty Project.exe")').VersionInfo.FileVersion" | tr -d '\r')"
+if [[ "$version" != "1.2.3.0" ]]; then echo "::error::the packaged exe says version '${version}', not 1.2.3.0"; exit 1; fi
 if find "$packaged" -iname 'snk_*.dll' -o -iname 'game*.dll' | grep -q .; then
 	echo "::error::the packaged game carries the engine or a module as a DLL"; exit 1
 fi
