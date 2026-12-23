@@ -41,59 +41,6 @@ namespace {
         }
     }
 
-    constexpr std::uint32_t k_nine_slice_indices = 54;
-
-    const res::tag& nine_slice_mesh()
-    {
-        static const res::tag mesh{ "res://shapes/nine_slice.geom.desc" };
-        return mesh;
-    }
-
-    // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
-    using ui_material_ids = std::array<rnd::material_instance_id, 2>;
-
-    // Every ui_image of the world as a transparent draw of the shared nine-slice mesh: an element of a layout over its
-    // ui_rect, any other over its size where its node stands, both cut to their ui_clip_rect. Before the packet's sort.
-    void add_ui_images(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, const ui_material_ids& materials,
-        const rnd::material_instance_cache& instances, rnd::texture_manager& textures)
-    {
-        const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
-        for (const auto [entity, image] : reg.view<const scn::ui_image>(entt::exclude<scn::hidden_component>).each()) {
-            const rnd::material_instance_id material = materials[image.premultiplied ? 1 : 0];
-            if (!material.is_valid()) continue;
-            const auto* rect = reg.try_get<scn::ui_rect>(entity);
-            const auto* node = reg.try_get<scn::world_transform>(entity);
-            if (!rect && !node) continue;
-            const glm::vec2 size = rect ? rect->max - rect->min : image.size;
-            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
-            if (!own) continue;
-            if (const auto* clip = reg.try_get<scn::ui_clip_rect>(entity)) {
-                if (clip->empty()) continue;
-                if (rect && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) continue;
-                if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, packet.camera.viewport)) {
-                    own->clipped = 1;
-                    own->clip_rect = *pixels;
-                }
-            }
-            if (image.texture.is_valid()) {
-                own->texture = textures.require(image.texture);
-                textures.use(own->texture);
-            }
-
-            rnd::draw_call_t draw;
-            draw.geometry = mesh;
-            draw.indices_count = k_nine_slice_indices;
-            draw.material = material;
-            draw.variant = instances.get(material).base;
-            draw.transform = glm::scale(rect ? scn::ui_element_matrix(*rect) : node->world, glm::vec3{ size, 1.f });
-            const float view_depth = -(packet.camera.view_matrix * draw.transform[3]).z;
-            draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
-            draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
-            packet.per_draw.push_back(*own);
-            packet.transparent_draws.push_back(draw);
-        }
-    }
-
     // A text whose font still loads waits for it.
     void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
@@ -183,6 +130,64 @@ namespace {
         static constexpr std::uint32_t k_outside = std::numeric_limits<std::uint32_t>::max();
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
     };
+
+    constexpr std::uint32_t k_nine_slice_indices = 54;
+
+    const res::tag& nine_slice_mesh()
+    {
+        static const res::tag mesh{ "res://shapes/nine_slice.geom.desc" };
+        return mesh;
+    }
+
+    // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
+    using ui_material_ids = std::array<rnd::material_instance_id, 2>;
+
+    // Every ui_image of the world as a transparent draw of the shared nine-slice mesh: an element of a layout over its
+    // ui_rect, any other over its size where its node stands, both cut to their ui_clip_rect. Before the packet's sort.
+    void add_ui_images(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, const ui_material_ids& materials,
+        const rnd::material_instance_cache& instances, rnd::texture_manager& textures, const hierarchy_places* places)
+    {
+        const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
+        for (const auto [entity, image] : reg.view<const scn::ui_image>(entt::exclude<scn::hidden_component>).each()) {
+            const rnd::material_instance_id material = materials[image.premultiplied ? 1 : 0];
+            if (!material.is_valid()) continue;
+            const auto* rect = reg.try_get<scn::ui_rect>(entity);
+            const auto* node = reg.try_get<scn::world_transform>(entity);
+            if (!rect && !node) continue;
+            const auto* own_layers = reg.try_get<scn::spatial_layers>(entity);
+            const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
+            if (!layers) continue;
+            const glm::vec2 size = rect ? rect->max - rect->min : image.size;
+            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
+            if (!own) continue;
+            if (const auto* clip = reg.try_get<scn::ui_clip_rect>(entity)) {
+                if (clip->empty()) continue;
+                if (rect && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) continue;
+                if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, packet.camera.viewport)) {
+                    own->clipped = 1;
+                    own->clip_rect = *pixels;
+                }
+            }
+            if (image.texture.is_valid()) {
+                own->texture = textures.require(image.texture);
+                textures.use(own->texture);
+            }
+
+            rnd::draw_call_t draw;
+            draw.geometry = mesh;
+            draw.indices_count = k_nine_slice_indices;
+            draw.material = material;
+            draw.variant = instances.get(material).base;
+            draw.transform = glm::scale(rect ? scn::ui_element_matrix(*rect) : node->world, glm::vec3{ size, 1.f });
+            const float view_depth = -(packet.camera.view_matrix * draw.transform[3]).z;
+            draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
+            if (places) draw.hierarchy_order = places->order(entity, rnd::hierarchy_place::mesh);
+            draw.layers = *layers;
+            draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
+            packet.per_draw.push_back(*own);
+            packet.transparent_draws.push_back(draw);
+        }
+    }
 
     // Sized from every extracted world's texts before any is laid out, so the frame allocator gives each list one
     // block. A text has at most one glyph per byte, and an ellipsis adds three.
@@ -445,7 +450,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (images != 0) {
                 PROFILE_SCOPE("Extract.UiImages");
                 add_ui_images(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, nine_slice_mesh()) }, ui_materials,
-                    *context.materials, *context.textures);
+                    *context.materials, *context.textures, places ? &*places : nullptr);
             }
 
             {

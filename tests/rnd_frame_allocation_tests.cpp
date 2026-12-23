@@ -9,6 +9,8 @@
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -110,6 +112,7 @@ namespace
 				own.uv_rect = { 0.5f, 0.f, 0.5f, 1.f };
 				own.clipped = 1;
 				own.clip_rect = { 10, 10, 50, 50 };
+				const auto block = static_cast<std::uint32_t>(packet.per_draw.size());
 				packet.per_draw.push_back(own);
 
 				rnd::draw_call_t draw;
@@ -117,9 +120,9 @@ namespace
 				draw.material = context.materials->acquire(material.get_sync(), false, false);
 				draw.ind_begin = range.ind_begin;
 				draw.indices_count = range.indices_count;
-				draw.per_draw.index = 0;
+				draw.per_draw.index = block;
 				packet.transparent_draws.push_back(draw);
-				packet.opaque_draws.at(0).per_draw.index = 0;
+				packet.opaque_draws.at(0).per_draw.index = block;
 			}
 		}
 	};
@@ -143,6 +146,15 @@ namespace
 		const auto per_draw = std::make_shared<per_draw_extractor>();
 		per_draw->material = transparent;
 		fx.storage.require<rnd::frame_assembler>().add_extractor(per_draw);
+		// Panels of both materials, one with a texture and a clip rect (#1636).
+		for (const bool premultiplied : { false, true }) {
+			auto& reg = world.state();
+			const entt::entity panel = reg.create();
+			reg.emplace<scn::world_transform>(panel, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+			reg.emplace<scn::ui_image>(panel, scn::ui_image{ .texture = premultiplied ? res::tag{ res::tag::memory, "frame_allocation/card" } : res::tag{},
+				.border = glm::vec4{ 0.1f }, .uv_border = glm::vec4{ 0.25f }, .premultiplied = premultiplied });
+			if (premultiplied) reg.emplace<scn::ui_clip_rect>(panel, scn::ui_clip_rect{ { -1.f, -1.f }, { 1.f, 0.5f } });
+		}
 		fx.add_skybox(world);
 		fx.add_skeleton_debug_line(world, { 0.f, 0.f, -5.f }, { 0.f, 2.f, -5.f });
 		return world;

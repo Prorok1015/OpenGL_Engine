@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
+#include "ui_image_scene.hpp"
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -9,6 +10,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -161,6 +163,37 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 			<< expected[0] << ' ' << expected[1] << ' ' << expected[2]);
 	}
 
+	// The colour and the alpha `x` pixels from the left and `y` from the top.
+	void check_pixel(int x, int y, const std::array<int, 4>& expected)
+	{
+		const std::size_t pixel = (static_cast<std::size_t>(k_side - 1 - y) * k_side + static_cast<std::size_t>(x)) * 4;
+		std::array<int, 4> found{};
+		for (std::size_t i = 0; i < found.size(); ++i) found[i] = std::to_integer<int>(m_pixels[pixel + i]);
+		constexpr int tolerance = 2;
+		const bool same = std::ranges::equal(found, expected, [](int a, int b) { return std::abs(a - b) <= tolerance; });
+		BOOST_TEST(same, "pixel " << x << ", " << y << ": " << found[0] << ' ' << found[1] << ' ' << found[2] << ' ' << found[3]
+			<< ", expected " << expected[0] << ' ' << expected[1] << ' ' << expected[2] << ' ' << expected[3]);
+	}
+
+	// The camera covers a layout of the picture's size, one unit a pixel, and the UI pipeline draws it.
+	void show_ui()
+	{
+		test_util::use_ui_pipeline(storage);
+		auto& reg = world->state();
+		const entt::entity camera = reg.view<scn::camera_component>().front();
+		reg.get<scn::camera_component>(camera).ortho_size = static_cast<float>(k_side);
+		reg.get<scn::world_transform>(camera).world = glm::translate(glm::mat4{ 1.f }, glm::vec3{ k_side * 0.5f, k_side * -0.5f, 1.f });
+	}
+
+	res::tag one_colour(std::string_view name, const std::array<unsigned char, 4>& colour)
+	{
+		const res::tag tag{ res::tag::memory, name };
+		std::vector<unsigned char> pixels;
+		for (int i = 0; i < 4; ++i) pixels.insert(pixels.end(), colour.begin(), colour.end());
+		BOOST_REQUIRE(textures().generate(tag, { 2, 2 }, rnd::driver::texture_header::TYPE::RGBA8, std::move(pixels)).is_valid());
+		return tag;
+	}
+
 	const res::tag target{ res::tag::memory, "gl_picture/target" };
 	scn::world_context* world = nullptr;
 	std::shared_ptr<per_draw_extractor> per_draw = std::make_shared<per_draw_extractor>();
@@ -251,6 +284,114 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	BOOST_TEST_CONTEXT("the cutout") {
 		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
 		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
+	}
+}
+
+// #1636: the first scissor of the engine on a real driver. The rect is in the upper part and off centre: counted from the wrong
+// corner it would show elsewhere.
+BOOST_AUTO_TEST_CASE(AClipRect_CutsAPanelFromTheTopLeft, * tt::disabled())
+{
+	show_ui();
+	test_util::ui_elements ui(world->state());
+	ui.add({ 0.f, 0.f, 128.f, 128.f }, { .color = { 1.f, 0.f, 0.f, 1.f } }, scn::ui_clip_rect{ { 16.f, 8.f }, { 48.f, 40.f } });
+	draw();
+	const std::array<int, 4> red{ 255, 0, 0, 255 };
+	const std::array<int, 4> none{ 0, 0, 0, 0 };
+	check_pixel(16, 8, red);
+	check_pixel(47, 39, red);
+	check_pixel(15, 20, none);
+	check_pixel(48, 20, none);
+	check_pixel(30, 7, none);
+	check_pixel(30, 40, none);
+	check_pixel(30, 100, none);
+}
+
+// The corners keep their size in pixels whatever the element's; each shows its own corner cell of the picture.
+BOOST_AUTO_TEST_CASE(ANineSlice_KeepsItsCorners_AndStretchesTheRest, * tt::disabled())
+{
+	show_ui();
+	const res::tag picture = atlas("gl_picture/panel", 20);
+	const scn::ui_image panel{ .texture = picture, .border = glm::vec4{ 8.f }, .uv_border = glm::vec4{ 0.25f } };
+	test_util::ui_elements ui(world->state());
+	ui.add({ 10.f, 20.f, 110.f, 90.f }, panel);
+	// Narrower than its borders: they shrink to half each.
+	ui.add({ 10.f, 100.f, 20.f, 110.f }, panel);
+	// The picture's own left half, uncut.
+	ui.add({ 60.f, 96.f, 124.f, 128.f }, { .texture = picture, .uv_rect = { 0.f, 0.f, 0.5f, 1.f } });
+	draw();
+	const auto cell = [](int column, int row) {
+		const color c = cell_color(column, row, 20);
+		return std::array<int, 4>{ c[0], c[1], c[2], 255 };
+	};
+	BOOST_TEST_CONTEXT("the corners") {
+		check_pixel(12, 22, cell(0, 3));
+		check_pixel(107, 22, cell(3, 3));
+		check_pixel(12, 87, cell(0, 0));
+		check_pixel(107, 87, cell(3, 0));
+	}
+	BOOST_TEST_CONTEXT("the sides and the middle") {
+		check_pixel(30, 22, cell(1, 3));
+		check_pixel(90, 22, cell(2, 3));
+		check_pixel(12, 40, cell(0, 2));
+		check_pixel(107, 75, cell(3, 1));
+		check_pixel(30, 40, cell(1, 2));
+		check_pixel(90, 75, cell(2, 1));
+	}
+	BOOST_TEST_CONTEXT("the small element") {
+		check_pixel(11, 101, cell(0, 3));
+		check_pixel(18, 108, cell(3, 0));
+	}
+	BOOST_TEST_CONTEXT("the region") {
+		check_pixel(70, 100, cell(0, 3));
+		check_pixel(110, 124, cell(1, 0));
+	}
+}
+
+// One colour in three ways, over an opaque panel and over nothing: a tint, a picture with straight alpha and a premultiplied one.
+BOOST_AUTO_TEST_CASE(Alpha_IsPremultipliedOnTheTarget_WhereverItComesFrom, * tt::disabled())
+{
+	show_ui();
+	const res::tag straight = one_colour("gl_picture/straight", { 255, 0, 0, 128 });
+	const res::tag multiplied = one_colour("gl_picture/multiplied", { 128, 0, 0, 128 });
+	test_util::ui_elements ui(world->state());
+	const entt::entity back = ui.add({ 0.f, 0.f, 128.f, 64.f }, { .color = { 0.f, 0.f, 1.f, 1.f } });
+	for (const float y : { 0.f, 64.f }) {
+		const auto add = [&](float x, scn::ui_image image) { ui.add({ x, y, x + 20.f, y + 20.f }, std::move(image), {}, back); };
+		add(0.f, { .color = { 1.f, 0.f, 0.f, 0.5f } });
+		add(30.f, { .texture = straight });
+		add(60.f, { .texture = multiplied, .premultiplied = true });
+	}
+	draw();
+	for (const int x : { 10, 40, 70 }) {
+		check_pixel(x, 10, { 128, 0, 127, 255 });
+		check_pixel(x, 74, { 128, 0, 0, 128 });
+	}
+	check_pixel(100, 10, { 0, 0, 255, 255 });
+	check_pixel(100, 74, { 0, 0, 0, 0 });
+}
+
+// The same images in the default pipeline, over a mesh: the weighted transparency gives the same blend.
+BOOST_AUTO_TEST_CASE(ImagesOnAMesh_BlendAsInTheUi, * tt::disabled())
+{
+	const res::tag straight = one_colour("gl_picture/straight", { 255, 0, 0, 128 });
+	const res::tag multiplied = one_colour("gl_picture/multiplied", { 128, 0, 0, 128 });
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left, green);
+	add_quad(k_bottom_right, green);
+	auto& reg = world->state();
+	const auto add_image = [&](glm::vec3 centre, const res::tag& texture, bool premultiplied) {
+		const entt::entity e = reg.create();
+		// From the node's origin right and down.
+		reg.emplace<scn::world_transform>(e, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, centre + glm::vec3{ -0.5f, 0.5f, 0.5f }) });
+		reg.emplace<scn::ui_image>(e, scn::ui_image{ .texture = texture, .premultiplied = premultiplied, .size = { 1.f, 0.5f } });
+	};
+	add_image(k_bottom_left, straight, false);
+	add_image(k_bottom_right, multiplied, true);
+	draw();
+	for (const glm::vec3 quad : { k_bottom_left, k_bottom_right }) {
+		check_at(quad, { 0.5f, 0.75f }, { 128, 127, 0 });
+		check_at(quad, { 0.5f, 0.25f }, { 0, 255, 0 });
 	}
 }
 
