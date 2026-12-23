@@ -15,23 +15,24 @@ namespace
 {
 	constexpr std::size_t k_sha256_bytes = 32;
 
-	// Stops a parse that would take more than `limit` bytes.
+	// Stops a parse that would take more than `limit` bytes. The alignment asked for is ignored: Boost.JSON 1.84 frees the key
+	// of an object with another one than it allocated it with, and never asks for more than plain new gives.
 	class limited_memory final : public json::memory_resource
 	{
 	public:
 		explicit limited_memory(std::size_t limit) : m_left(limit) {}
 
 	private:
-		void* do_allocate(std::size_t bytes, std::size_t alignment) override
+		void* do_allocate(std::size_t bytes, std::size_t) override
 		{
 			if (bytes > m_left) throw std::bad_alloc{};
-			void* memory = ::operator new(bytes, std::align_val_t{ alignment });
+			void* memory = ::operator new(bytes);
 			m_left -= bytes;
 			return memory;
 		}
-		void do_deallocate(void* memory, std::size_t bytes, std::size_t alignment) override
+		void do_deallocate(void* memory, std::size_t bytes, std::size_t) override
 		{
-			::operator delete(memory, std::align_val_t{ alignment });
+			::operator delete(memory);
 			m_left += bytes;
 		}
 		bool do_is_equal(const json::memory_resource& other) const noexcept override { return this == &other; }
