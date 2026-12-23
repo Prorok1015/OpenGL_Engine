@@ -17,7 +17,32 @@ edt::font_window_panel::font_window_panel(data_document& document, editor_servic
 	, m_model(document.source())
 	, m_resources(services.resources())
 	, m_view(view)
+	, m_samples(document.source())
+	, m_stage(services, m_samples, view)
 {
+	m_stage.set_sky(false);
+}
+
+void edt::font_window_panel::on_hidden()
+{
+	m_stage.park();
+	data_document_panel::on_hidden();
+}
+
+void edt::font_window_panel::draw_before_fields()
+{
+	const ImVec4& text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+	m_samples.set_color({ text.x, text.y, text.z, text.w });
+	m_stage.update();
+	// Resizable from its bottom edge; the fields scroll under it.
+	if (ImGui::BeginChild("##preview", ImVec2(0.f, em(220.f)), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY,
+			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+		m_stage.draw_image();
+	} else {
+		m_stage.park();
+	}
+	ImGui::EndChild();
+	ImGui::TextDisabled("The saved file. A letter no font of the chain has is drawn as a box.");
 }
 
 std::shared_ptr<const rnd::font_resource> edt::font_window_panel::lookup(const res::tag& tag)
