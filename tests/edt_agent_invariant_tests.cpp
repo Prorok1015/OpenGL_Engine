@@ -59,7 +59,10 @@
 #include "edt_data_document.h"
 #include "edt_data_document_host.h"
 #include "edt_instance_material.h"
+#include "problems/edt_problems_component.h"
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_text_problems.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/editor/edt_dialog_service.h>
 #include <boost/json.hpp>
@@ -1404,6 +1407,48 @@ BOOST_FIXTURE_TEST_CASE(DuringPlay_GoingToARowSelectsNothing, desc_problems_fixt
 	BOOST_REQUIRE(invoke_as_agent("play.stop", boost::json::object{}).ok);
 }
 
+#if SNK_HAS_FREETYPE
+// #1658: a text below a prefab instance is selected as the Hierarchy selects it.
+BOOST_FIXTURE_TEST_CASE(GoingToATextRow_SelectsTheNodeInsideItsInstance, desc_problems_fixture)
+{
+	store(res::tag::make("prefabs/label.prefab.desc"), R"json({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000e1","name":"label","components":{"text":{"__type":"text_desc","text":"Hi"}}}]})json");
+	open_level(R"json({"__type":"level_desc","__version":2,"name":"desc_problems","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+			{"__id":"00000000000000d1","name":"inst","components":{"p":{"__type":"prefab_desc","__parent":"res://prefabs/label.prefab.desc"}}}]}]})json");
+	scn::world_context* world = storage.require<scn::context_manager>().level_set().find("w0");
+	BOOST_REQUIRE(world);
+	const std::vector<std::uint64_t> path{ 0xd1, 0xe1 };
+	const entt::entity label = scn::node_index::get(world->state()).find(path);
+	BOOST_REQUIRE((label != entt::null));
+	// No frame is extracted here: the row is written as the extractor does.
+	auto& problems = world->state().ctx().emplace<scn::text_problems>();
+	problems.rows.push_back(scn::text_problem{ .entity = label, .sticks_out = true });
+	problems.generation = 1;
+	editor().problems().follow_texts();
+
+	std::vector<edt::problem> rows;
+	for (const auto& entry : editor().context()->problems().list()) {
+		if (entry.source == "fonts.texts") rows.push_back(entry.item);
+	}
+	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
+	BOOST_TEST(rows[0].code == "text_overflows");
+	BOOST_TEST(rows[0].message.find("inst/label") != std::string::npos);
+
+	auto& selection = editor().context()->selection();
+	selection.clear();
+	gui().run_without_drawing([&] { editor().go_to_problem("fonts.texts", rows[0]); });
+	BOOST_TEST(selection.current().path == path, boost::test_tools::per_element());
+	BOOST_TEST(selection.current().target == (std::vector<std::uint64_t>{ 0xe1 }), boost::test_tools::per_element());
+
+	problems.rows.clear();
+	++problems.generation;
+	editor().problems().follow_texts();
+	const auto sources = editor().context()->problems().sources();
+	BOOST_TEST((std::ranges::find(sources, std::string{ "fonts.texts" }) == sources.end()));
+}
+#endif
+
 BOOST_FIXTURE_TEST_CASE(GoingToAWorldRow_MakesItsWorldActive, desc_problems_fixture)
 {
 	open_level(k_level_with_unknown_system);
@@ -1469,6 +1514,31 @@ BOOST_FIXTURE_TEST_CASE(ApplyingAPrefab_ReloadsItsInstanceInTheLevel_AndTheLevel
 	BOOST_TEST(!world_has("plain"));
 	BOOST_TEST(scene.is_dirty() == dirty_before);
 	BOOST_TEST(scene.generation() == generation_before);
+}
+
+// #1658: a text problem of a prefab leads to its node in the Prefab Editor, open or not.
+BOOST_FIXTURE_TEST_CASE(OpeningANodeOfAPrefab_SelectsItThere_OnceThePrefabIsLoaded, desc_problems_fixture)
+{
+	const res::tag prefab = res::tag::make("prefabs/open_node.prefab.desc");
+	store(prefab, R"json({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000e1","name":"box","children":[{"__id":"00000000000000e2","name":"label"}]},{"__id":"00000000000000e3","name":"other"}]})json");
+	open_level(k_clean_level);
+	const auto* window = dynamic_cast<edt::prefab_editor_panel*>(editor().context()->panels().find("prefab_editor"));
+	const auto* inspector = dynamic_cast<edt::inspector_panel*>(editor().context()->panels().find("inspector"));
+	BOOST_REQUIRE(window && inspector);
+	const auto selected_name = [&] { return inspector->selected_node() ? inspector->selected_node()->name : std::string{}; };
+
+	gui().run_without_drawing([&] { editor().prefab_editor().open_node(prefab, { 0xe1, 0xe2 }); });
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (selected_name() != "label" && std::chrono::steady_clock::now() < deadline) {
+		test_util::pump(tasks);
+		gui().run_without_drawing([this] { editor().run_implicit_callbacks(); });
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	BOOST_TEST(selected_name() == "label");
+
+	gui().run_without_drawing([&] { editor().prefab_editor().open_node(prefab, { 0xe3 }); });
+	BOOST_TEST(selected_name() == "other");
 }
 
 // #147: an edit that waits for its widget to go idle belongs to the prefab it was made in, whatever takes the Inspector next.

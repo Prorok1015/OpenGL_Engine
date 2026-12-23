@@ -3,6 +3,7 @@
 #include "edt_asset_problems.h"
 #include "edt_input_actions_view.h"
 #include "edt_instance_problems.h"
+#include "edt_prefab_document.h"
 #include "edt_problems_panel.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
@@ -21,6 +22,8 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/level/scn_embedded_world.h>
+#include <snk/scene/level/scn_text_problems.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <imgui.h>
 #include <algorithm>
@@ -256,9 +259,64 @@ void edt::problems_component::follow_atlas(const rnd::text_services& text)
 		[&text](std::uint64_t id) { return text.glyph_font_tag(id); });
 }
 
+void edt::problems_component::follow_texts()
+{
+#if SNK_HAS_FREETYPE
+	const scn::context_set* level = m_ports.services.level_set();
+	std::uint64_t key = 14695981039346656037ull;
+	const auto mix = [&key](std::uint64_t value) { key = (key ^ value) * 1099511628211ull; };
+	const auto mix_world = [&mix](const entt::registry& world) {
+		mix(reinterpret_cast<std::uintptr_t>(&world));
+		const auto* texts = world.ctx().find<scn::text_problems>();
+		mix(texts ? texts->generation : 0);
+	};
+	// The names and the paths of the nodes are in the rows too: any edit asks again.
+	mix(m_ports.state.generation());
+	if (level) {
+		level->for_each([&](const scn::world_context& world) {
+			mix(std::hash<std::string_view>{}(world.get_name()));
+			mix_world(world.state());
+		});
+	}
+	const auto for_each_prefab = [this](const auto& visit) {
+		m_ports.context.documents().for_each([&visit](document& open) {
+			auto* prefab = dynamic_cast<prefab_document*>(&open);
+			const entt::registry* world = prefab && prefab->is_open() ? prefab->get_registry() : nullptr;
+			if (world) visit(*prefab, *world);
+		});
+	};
+	for_each_prefab([&](const prefab_document& prefab, const entt::registry& world) {
+		mix(prefab.id());
+		mix(prefab.generation());
+		mix_world(world);
+	});
+	if (!m_texts.moved(key)) return;
+	std::vector<text_problem_world> worlds;
+	if (level) {
+		level->for_each([&](const scn::world_context& world) {
+			worlds.push_back({ &world.state(), std::string(world.get_name()), m_ports.state.level_tag.string(), {} });
+		});
+		// The nodes of an embedded world are those of its prefab, not of the level.
+		level->for_each([&](const scn::world_context& holder) {
+			for (const auto [entity, asked] : holder.state().view<const scn::embedded_world>().each()) {
+				const scn::world_context* made = level->embedded_world_of(holder, entity);
+				if (!made) continue;
+				const auto listed = std::ranges::find(worlds, &made->state(), &text_problem_world::state);
+				if (listed != worlds.end()) listed->prefab = asked.content.string();
+			}
+		});
+	}
+	for_each_prefab([&](const prefab_document& prefab, const entt::registry& world) {
+		worlds.push_back({ &world, prefab.prefab_name(), {}, prefab.source_tag().string() });
+	});
+	m_texts.publish(m_ports.context.problems(), key, worlds);
+#endif
+}
+
 void edt::problems_component::forget_fonts(bool context_alive)
 {
 	if (context_alive) {
+		m_texts.clear(m_ports.context.problems());
 		m_atlas.clear(m_ports.context.problems());
 		m_fonts.clear(m_ports.context.problems());
 	} else {
@@ -273,6 +331,10 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 		desc_target target;
 		target.resource = item.file;
 		go_to(target);
+		return;
+	}
+	if (source == text_problem_publisher::source) {
+		if (const auto target = m_texts.target_of(item)) go_to(*target);
 		return;
 	}
 	if (source == shader_problem_publisher::source) {
@@ -336,9 +398,12 @@ void edt::problems_component::go_to(const desc_target& target)
 			egLOG_INFO("editor", "the world '{}' is no longer in the level", target.world);
 			return;
 		}
+		// The tail of the path below a prefab instance.
+		std::vector<std::uint64_t> inside;
 		if (!target.path.empty()) {
-			const auto address = scene_editor::resolve_node_path(state.world_descs[index].get_root().children, target.path);
-			if (!address.owner || !address.target.empty()) {
+			auto address = scene_editor::resolve_node_path(state.world_descs[index].get_root().children, target.path);
+			inside = std::move(address.target);
+			if (!address.owner || (!inside.empty() && !m_ports.select_node)) {
 				egLOG_INFO("editor", "the node of this problem is no longer in the world '{}'", target.world);
 				return;
 			}
@@ -352,6 +417,12 @@ void edt::problems_component::go_to(const desc_target& target)
 			}
 		}
 		if (target.path.empty()) return;
+		if (!inside.empty()) {
+			if (!m_ports.select_node(target.path, inside)) {
+				egLOG_INFO("editor", "the node of this problem is no longer in the prefab of its instance in the world '{}'", target.world);
+			}
+			return;
+		}
 		selection value;
 		value.document = state.id();
 		value.world = target.world;
@@ -360,6 +431,10 @@ void edt::problems_component::go_to(const desc_target& target)
 		return;
 	}
 	if (target.resource.empty()) return;
+	if (!target.path.empty() && m_ports.open_prefab_node) {
+		m_ports.open_prefab_node(res::tag{ target.resource }, target.path);
+		return;
+	}
 	if (!m_ports.open_asset(res::tag{ target.resource }, true)) {
 		egLOG_INFO("editor", "nothing in the editor opens '{}'", target.resource);
 	}

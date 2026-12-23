@@ -176,6 +176,7 @@ cmd::result edt::prefab_editor_component::create_variant(const cmd::call& call)
 
 void edt::prefab_editor_component::open(const res::tag& tag)
 {
+	m_wanted.reset();
 	m_ports.desc_problems.clear(m_ports.context.problems(), k_failed_open_scope);
 	if (prefab_document* open = prefab_for(tag)) {
 		m_ports.context.documents().set_active(open->id());
@@ -185,6 +186,40 @@ void edt::prefab_editor_component::open(const res::tag& tag)
 		return;
 	}
 	open_now(tag);
+}
+
+void edt::prefab_editor_component::open_node(const res::tag& tag, const std::vector<std::uint64_t>& path)
+{
+	open(tag);
+	m_wanted = wanted_node{ tag, path };
+	if (!opening(tag)) select_wanted();
+}
+
+void edt::prefab_editor_component::select_wanted()
+{
+	const std::optional<wanted_node> wanted = std::exchange(m_wanted, std::nullopt);
+	const prefab_document* prefab = shown();
+	if (!wanted || !prefab || !(prefab->source_tag() == wanted->prefab) || !prefab->working()) return;
+	const scn::prefab_desc::prefab_node* node = &prefab->working()->get_root();
+	std::size_t own = 0;
+	for (; own < wanted->path.size(); ++own) {
+		const auto child = std::ranges::find(node->children, wanted->path[own], &scn::prefab_desc::prefab_node::node_id);
+		if (child == node->children.end()) break;
+		node = &*child;
+	}
+	if (own == wanted->path.size()) {
+		m_panel->select_node(wanted->path);
+		return;
+	}
+	const auto split = wanted->path.begin() + static_cast<std::ptrdiff_t>(own);
+	const std::vector<std::uint64_t> owner(wanted->path.begin(), split);
+	const std::vector<std::uint64_t> inside(split, wanted->path.end());
+	const auto listed = m_shown_view ? m_shown_view->base(*node, inside) : nullptr;
+	if (!listed || !listed->has_value()) {
+		egLOG_INFO("editor", "the node of this problem is no longer in the prefab '{}'", wanted->prefab.view());
+		return;
+	}
+	m_panel->select_instance_node(owner, inside, **listed);
 }
 
 bool edt::prefab_editor_component::opening(const res::tag& tag) const
@@ -493,6 +528,7 @@ bool edt::prefab_editor_component::settle_open()
 				{ open_outcome::code::failed, failed_open_reason(diagnostics_of(done.handle), timed_out) });
 		} else if (done.outcome == prefab_open_watch::state::ready) {
 			finish_open(done.tag, done.handle);
+			if (m_wanted && m_wanted->prefab == done.tag) select_wanted();
 		} else {
 			report_failed_open(done.tag, done.handle, timed_out);
 		}

@@ -4,6 +4,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/text/rnd_text_shaper.h>
 
+#include <array>
 #include <cstdint>
 #include <memory_resource>
 #include <span>
@@ -85,6 +86,11 @@ namespace rnd
 		std::uint32_t lines = 0;
 		// Lines were dropped or a line was cut to the box.
 		bool truncated = false;
+		// overflow: visible, and the text is wider or higher than the box by more than a rounding.
+		bool sticks_out = false;
+		// Characters of the text no font of the chain has a glyph for, each time one comes, and the first different ones (0: no more).
+		std::uint32_t missing_glyphs = 0;
+		std::array<char32_t, 4> missing_examples{};
 	};
 
 	// Lays out text from the shaper's output (EPIC-68 section 4.4): UTF-8 with one U+FFFD per maximal invalid subpart

@@ -72,6 +72,9 @@ namespace edt
 		// Opens the prefab for editing next to the ones already open (#1185): an open one is brought to the front, a prefab still
 		// loading is not asked for twice. Every prefab loads on its own, so opening a second does not cancel the first.
 		void open(const res::tag& tag);
+		// open(), and the node (ids from the root of the prefab) is selected as a click in the tree does: now, or once the prefab is loaded.
+		// Dropped when another prefab is opened meanwhile, or the window stays with the prefab the person works in.
+		void open_node(const res::tag& tag, const std::vector<std::uint64_t>& path);
 		// editor.open of an agent (#1499): starts the load with no window, no dialog and no new active document, and
 		// answers `loading` until the prefab is open; a load that failed answers `failed` once, at the next call.
 		open_outcome open_quietly(const res::tag& tag);
@@ -127,6 +130,13 @@ namespace edt
 		prefab_inspector_handover m_handover;
 		// Made with the shown prefab and dropped with it (it reads the document): the tree's listing and the Inspector's bases under the prefab.
 		std::shared_ptr<override_edit::view_cache> m_shown_view;
+		struct wanted_node
+		{
+			res::tag prefab;
+			std::vector<std::uint64_t> path;
+		};
+		void select_wanted();
+		std::optional<wanted_node> m_wanted;
 		document_id m_history_prefab = 0;
 		// A prefab being opened: its own wait (several may load at once).
 		struct pending_open

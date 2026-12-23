@@ -2,6 +2,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/text/rnd_text_layout.h>
 #include <snk/render/text/rnd_text_shaper.h>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -630,6 +631,58 @@ BOOST_AUTO_TEST_CASE(AWideLine_StickOutOfTheBoxByItsAlignment)
 	BOOST_TEST(same(lay_out(with).quads[0].position.x, -0.5f));
 	with.align_h = rnd::text_align_h::right;
 	BOOST_TEST(same(lay_out(with).quads[0].position.x, -1.0f));
+}
+
+// #1658: what the editor says of a text comes from its layout.
+BOOST_AUTO_TEST_CASE(ATextLargerThanItsBox_SticksOut_OnlyWhenItsOverflowIsVisible)
+{
+	auto with = params("abcd", 1.0f);
+	with.wrap = rnd::text_wrap::none;
+	BOOST_TEST(lay_out(with).sticks_out);
+	with.overflow = rnd::text_overflow::clip;
+	BOOST_TEST(!lay_out(with).sticks_out);
+	with.overflow = rnd::text_overflow::ellipsis;
+	BOOST_TEST(!lay_out(with).sticks_out);
+
+	auto high = params("aaa bbb", 1.6f);
+	high.box.y = 1.5f;
+	BOOST_TEST(lay_out(high).lines == 2u);
+	BOOST_TEST(lay_out(high).sticks_out);
+	high.box.y = 2.0f;
+	BOOST_TEST(!lay_out(high).sticks_out);
+	BOOST_TEST(!lay_out(params("abcd")).sticks_out);
+}
+
+BOOST_AUTO_TEST_CASE(ATextInABoxOfItsMeasuredSize_Fits)
+{
+	for (const float size : { 0.013f, 0.1f, 1.0f, 7.3f, 33.3f, 1000.0f }) {
+		for (const std::string_view text : { std::string_view{ "a" }, std::string_view{ "The quick brown fox jumps over the lazy dog" },
+				std::string_view{ "one\ntwo three\nfour" } }) {
+			auto with = params(text);
+			with.size = size;
+			const rnd::glyph_run measured = lay_out(with);
+			with.box = measured.bounds;
+			const rnd::glyph_run placed = lay_out(with);
+			BOOST_TEST_CONTEXT(text << " at " << size) {
+				BOOST_TEST(placed.lines == measured.lines);
+				BOOST_TEST(!placed.sticks_out);
+			}
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(CharactersWithoutAGlyph_AreCounted_WithTheFirstDifferentOnes)
+{
+	BOOST_TEST(lay_out(params("ab cd")).missing_glyphs == 0u);
+	shaper.missing = { U'x', U'y', U' ' };
+	const rnd::glyph_run run = lay_out(params("xa y\tx\nx"));
+	BOOST_TEST(run.missing_glyphs == 4u);
+	BOOST_TEST((run.missing_examples == std::array<char32_t, 4>{ U'x', U'y', 0, 0 }));
+
+	shaper.missing = { U'a', U'b', U'c', U'd', U'e' };
+	const rnd::glyph_run many = lay_out(params("abcde", 1.1f));
+	BOOST_TEST(many.missing_glyphs == 5u);
+	BOOST_TEST((many.missing_examples == std::array<char32_t, 4>{ U'a', U'b', U'c', U'd' }));
 }
 
 BOOST_AUTO_TEST_CASE(EmptyText_NoLines)
