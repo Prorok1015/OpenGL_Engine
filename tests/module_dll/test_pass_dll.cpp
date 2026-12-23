@@ -10,7 +10,8 @@
 #include <vector>
 
 // A game module with a code pass of its own (#1627): its type, its instances and their vtables are in this library.
-// gs_pass_dll_tests.cpp loads it, draws with it and unloads it. The build TEST_PASS_DLL_FAILING throws once the type is registered.
+// gs_pass_dll_tests.cpp loads it, draws with it and unloads it. The build TEST_PASS_DLL_FAILING throws once the type is registered,
+// TEST_PASS_DLL_OTHER_SCHEMA takes the param "thickness" in place of "width".
 
 namespace {
 
@@ -32,7 +33,11 @@ public:
 	std::string_view name() const override { return "game.outline"; }
 	std::string_view params_schema() const override
 	{
+#if defined(TEST_PASS_DLL_OTHER_SCHEMA)
+		return R"({"name":"game.outline","version":1,"kind":"component","fields":[{"name":"thickness","key":"/thickness","kind":"f32","default":1}]})";
+#else
 		return R"({"name":"game.outline","version":1,"kind":"component","fields":[{"name":"width","key":"/width","kind":"f32","default":1}]})";
+#endif
 	}
 	void validate(const boost::json::object& pass, std::vector<std::string>& problems) const override
 	{

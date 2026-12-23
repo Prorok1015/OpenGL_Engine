@@ -337,6 +337,7 @@ std::unique_ptr<rnd::pass_instance> rnd::pipeline_runtime::make_module_pass(cons
 		try {
 			json::object merged;
 			pass.pass.serialize(merged);
+			const pipeline_pass_registry::running_scope asking(registry);
 			made = type->create(merged);
 		} catch (const std::exception& error) {
 			why = std::format("its type '{}' threw: {}", primitive, error.what());

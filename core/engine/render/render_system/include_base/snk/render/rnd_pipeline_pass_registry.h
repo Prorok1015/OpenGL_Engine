@@ -61,6 +61,21 @@ namespace rnd
 		// Moves when a type comes or goes.
 		std::uint64_t generation() const noexcept { return m_generation; }
 
+		// While one lives, code of a pass type may be on the stack: a type that goes now would take that code with it. Around every call
+		// into a type or its passes, whoever makes it.
+		class running_scope
+		{
+		public:
+			explicit running_scope(const pipeline_pass_registry& registry) : m_count(registry.m_running) { ++m_count; }
+			~running_scope() { --m_count; }
+			running_scope(const running_scope&) = delete;
+			running_scope& operator=(const running_scope&) = delete;
+
+		private:
+			int& m_count;
+		};
+		bool running() const noexcept { return m_running != 0; }
+
 	private:
 		struct registered
 		{
@@ -78,5 +93,6 @@ namespace rnd
 		std::vector<registered> m_types;
 		std::function<void(std::string_view)> m_before_remove;
 		std::uint64_t m_generation = 0;
+		mutable int m_running = 0;
 	};
 }

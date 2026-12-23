@@ -435,6 +435,25 @@ BOOST_AUTO_TEST_CASE(AReaderOfALeftOutPass_IsLeftOutOnlyInTheViewsNobodyElseWrit
 	BOOST_TEST(rnd::leave_out_readers(compiled, whole).empty());
 }
 
+// The window has its depth whoever wrote it; the depth of a view into a texture is a target like any other, bound to the camera or not.
+BOOST_AUTO_TEST_CASE(TheDepthOfALeftOutPass_TakesItsReaderOutInTheViewsIntoATexture_NotInTheWindow)
+{
+	const rnd::compiled_pipeline compiled = compile(pipeline("depths.pipeline.desc", R"(
+		{"name":"m","primitive":"game.fill","when":{"view":{"target_is_texture":true}},"targets":{"depth":{"name":"z","load":"clear"}}},
+		{"name":"mw","primitive":"game.fill","when":{"view":{"target_is_texture":false}},"targets":{"depth":{"name":"view.depth","load":"clear"}}},
+		{"name":"r","primitive":"draw","when":{"view":{"target_is_texture":true}},"targets":{"color":[{"name":"view.color"}],"depth":{"name":"z"}}},
+		{"name":"rw","primitive":"draw","when":{"view":{"target_is_texture":false}},"targets":{"color":[{"name":"view.color"}],"depth":{"name":"view.depth"}}})",
+		R"("z":{"format":"D32","size":"view","camera":"depth_target"})"));
+	BOOST_REQUIRE(compiled.ok());
+	const std::uint32_t texture = rnd::views_of(compiled.passes[2]);
+	const std::uint32_t window = rnd::views_of(compiled.passes[3]);
+	std::vector<std::uint32_t> views{ 0u, 0u, texture, window };
+	const std::vector<rnd::pipeline_problem> problems = rnd::leave_out_readers(compiled, views);
+	BOOST_TEST(views == (std::vector<std::uint32_t>{ 0u, 0u, 0u, window }), boost::test_tools::per_element());
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/2/targets/depth/name");
+}
+
 // A reader that runs on a view none of its writers runs on would read nothing.
 BOOST_AUTO_TEST_CASE(AReader_MayNotRunUnderBroaderConditionsThanItsWriters)
 {

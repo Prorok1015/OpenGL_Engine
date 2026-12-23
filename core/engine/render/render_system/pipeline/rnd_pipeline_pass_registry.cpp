@@ -70,6 +70,7 @@ rnd::pass_type_registration rnd::pipeline_pass_registry::insert(std::shared_ptr<
 	// Only the text leaves the handlers: the type of the exception may be the module's.
 	std::string why;
 	try {
+		const running_scope asking(*this);
 		added.name = type->name();
 		if (is_module_pass_type(added.name) != of_module) {
 			why = of_module ? "the name of a module's pass type has a dot, as 'game.outline'" : "the name of an engine's pass type has no dot";

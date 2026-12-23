@@ -89,8 +89,9 @@ target_sources(unit_tests PRIVATE ${_saves_dll_tests})
 set_source_files_properties(${_saves_dll_tests} TARGET_DIRECTORY unit_tests
 	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_SAVES_DLL_PATH=\"$<TARGET_FILE:test_saves_dll>\"" SKIP_PRECOMPILE_HEADERS ON)
 
-# #1627: a module with a code pass, and a build of it that throws after it registered the pass's type, loaded by gs_pass_dll_tests.
-foreach(_target IN ITEMS test_pass_dll test_pass_dll_failing)
+# #1627: a module with a code pass, a build of it that throws after it registered the pass's type and one whose pass takes another
+# param, loaded by gs_pass_dll_tests.
+foreach(_target IN ITEMS test_pass_dll test_pass_dll_failing test_pass_dll_other_schema)
 	add_library(${_target} SHARED test_pass_dll.cpp)
 	target_link_libraries(${_target} PRIVATE snk::engine snk::engine_api snk::sanitizers)
 	if(MSVC)
@@ -100,7 +101,8 @@ foreach(_target IN ITEMS test_pass_dll test_pass_dll_failing)
 	add_dependencies(unit_tests ${_target})
 endforeach()
 target_compile_definitions(test_pass_dll_failing PRIVATE TEST_PASS_DLL_FAILING)
+target_compile_definitions(test_pass_dll_other_schema PRIVATE TEST_PASS_DLL_OTHER_SCHEMA)
 set(_pass_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_pass_dll_tests.cpp")
 target_sources(unit_tests PRIVATE ${_pass_dll_tests})
 set_source_files_properties(${_pass_dll_tests} TARGET_DIRECTORY unit_tests
-	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_PASS_DLL_PATH=\"$<TARGET_FILE:test_pass_dll>\";SNK_TEST_PASS_DLL_FAILING_PATH=\"$<TARGET_FILE:test_pass_dll_failing>\"" SKIP_PRECOMPILE_HEADERS ON)
+	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_PASS_DLL_PATH=\"$<TARGET_FILE:test_pass_dll>\";SNK_TEST_PASS_DLL_FAILING_PATH=\"$<TARGET_FILE:test_pass_dll_failing>\";SNK_TEST_PASS_DLL_OTHER_SCHEMA_PATH=\"$<TARGET_FILE:test_pass_dll_other_schema>\"" SKIP_PRECOMPILE_HEADERS ON)

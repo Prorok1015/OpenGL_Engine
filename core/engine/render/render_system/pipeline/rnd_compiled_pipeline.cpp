@@ -702,6 +702,7 @@ std::vector<rnd::pipeline_problem> rnd::module_pass_problems(const res::tag& pip
 	pass.pass.serialize(merged);
 	std::vector<std::string> refused;
 	try {
+		const pipeline_pass_registry::running_scope asking(types);
 		type->validate(merged, refused);
 	} catch (const std::exception& error) {
 		refused.push_back(std::format("its type threw: {}", error.what()));

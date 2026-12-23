@@ -209,7 +209,7 @@ struct rnd::render_system::pipeline_parts
 		types.push_back(registry.add_engine_type(make_clear_pass_type()));
 		types.push_back(registry.add_engine_type(make_composite_pass_type(descs, resources)));
 		registry.set_before_remove([this](std::string_view type) {
-			ASSERT_MSG(running == 0, "pass type '{}' goes while a frame is drawn or a pipeline is built", type);
+			ASSERT_MSG(!registry.running(), "pass type '{}' goes while a frame is drawn or a pipeline is built", type);
 			library.drop_type(type);
 			if (runtime && runtime->drop_passes(type)) {
 				++replaced;
@@ -219,16 +219,6 @@ struct rnd::render_system::pipeline_parts
 
 	// The engine's types go after the library and the runtime.
 	~pipeline_parts() { registry.set_before_remove({}); }
-
-	// While it lives, code of a pass type may run.
-	struct running_scope
-	{
-		explicit running_scope(pipeline_parts& parts) : count(parts.running) { ++count; }
-		~running_scope() { --count; }
-		running_scope(const running_scope&) = delete;
-		running_scope& operator=(const running_scope&) = delete;
-		int& count;
-	};
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.
 	static std::vector<std::string> mode_names(const compiled_pipeline& pipeline)
@@ -401,7 +391,7 @@ struct rnd::render_system::pipeline_parts
 	pipeline_runtime* runtime_of(const res::tag& own)
 	{
 		// The first ask builds it, during extraction too.
-		const running_scope building(*this);
+		const pipeline_pass_registry::running_scope building(registry);
 		if (own.is_valid()) {
 			if (pipeline_runtime* built = built_of(own)) {
 				return built;
@@ -467,7 +457,6 @@ struct rnd::render_system::pipeline_parts
 	res::tag project;
 	pipeline_library library;
 	std::uint64_t seen_generation = 0;
-	int running = 0;
 	// Whether a built pipeline sorts its draws by hierarchy: the extractors then give each draw its place.
 	bool hierarchy_order = false;
 };
@@ -656,7 +645,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 {
 	// Between frames: the pipelines that changed or finished loading are built here.
 	{
-		const pipeline_parts::running_scope building(*m_pipeline);
+		const pipeline_pass_registry::running_scope building(m_pipeline->registry);
 		m_pipeline->library.update();
 	}
 	if (m_pipeline->seen_generation != m_pipeline->library.generation()) {
@@ -690,7 +679,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 {
 	PROFILE_SCOPE("RenderFrame");
 	if (!drv) return;
-	const pipeline_parts::running_scope drawing(*m_pipeline);
+	const pipeline_pass_registry::running_scope drawing(m_pipeline->registry);
 	// After build_frame: the materials have asked for their textures, the runtime images take what is left (EPIC-65 4.2).
 	m_textures->end_upload_frame();
 
@@ -830,12 +819,12 @@ rnd::pipeline_pass_registry& rnd::render_system::pass_registry()
 
 bool rnd::render_system::running_passes() const
 {
-	return m_pipeline->running != 0;
+	return m_pipeline->registry.running();
 }
 
 std::vector<std::string> rnd::render_system::set_pipeline(const compiled_pipeline& pipeline)
 {
-	const pipeline_parts::running_scope building(*m_pipeline);
+	const pipeline_pass_registry::running_scope building(m_pipeline->registry);
 	m_pipeline->runtime.reset();
 	++m_pipeline->replaced;
 	std::vector<std::string> problems;
@@ -959,7 +948,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::live_pipeline_problems(co
 			return;
 		}
 		out = problems;
-		if (built && problems.empty()) {
+		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
 		}
@@ -980,7 +969,7 @@ void rnd::render_system::set_default_pipeline(const res::tag& pipeline)
 	++m_pipeline->replaced;
 	m_pipeline->library.keep(pipeline);
 	if (pipeline.is_valid()) {
-		const pipeline_parts::running_scope building(*m_pipeline);
+		const pipeline_pass_registry::running_scope building(m_pipeline->registry);
 		(void)m_pipeline->library.find(pipeline);
 	}
 }

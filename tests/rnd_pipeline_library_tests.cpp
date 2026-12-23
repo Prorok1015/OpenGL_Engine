@@ -1084,6 +1084,28 @@ BOOST_AUTO_TEST_CASE(AModeNamedOnlyByALiveCopy_IsWarnedOfUnderTheFile)
 	}));
 }
 
+// A pass left out for its missing type does not stop the copy's build, so it silences no warning either (#1725).
+BOOST_AUTO_TEST_CASE(ALiveCopyWithALeftOutPass_StillWarnsOfItsModesAndSettings)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "editor/pipeline/1.pipeline.desc" };
+	name_pipeline(empty);
+	(void)passes_of_a_frame();
+	write_copy(*this, copy, R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"},"glow":{"format":"RGBA8","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline","targets":{"color":[{"name":"glow","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
+			"shader":{"source":"shader_pass","shader_pass":"depht_only"}},
+		{"__type":"pass_desc","__version":1,"name":"b","primitive":"clear","targets":{"depth":{"name":"depth","load":"clear"}},
+			"when":{"settings":[{"key":"test/no_such_setting","equals":true}]}}]})");
+	renderer.set_live_pipeline(empty, copy);
+	(void)passes_of_a_frame();
+	const std::vector<rnd::pipeline_problem> rows = renderer.live_pipeline_problems(empty);
+	for (const std::string_view code : { std::string_view{ "pipeline/unknown_primitive" }, std::string_view{ rnd::k_mode_without_program_code },
+			std::string_view{ rnd::k_unknown_setting_code } }) {
+		BOOST_TEST(std::ranges::count(rows, code, &rnd::pipeline_problem::code) == 1, code);
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 // #1725: what a left out pass writes is not there, so the passes that read it are left out too, each with a row of its own.

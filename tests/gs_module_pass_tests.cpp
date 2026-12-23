@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "module_pass_scene.hpp"
+#include "edt_pipeline_check.h"
 #include <snk/game/gs_game_module.h>
 #include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
@@ -25,6 +26,7 @@ struct pass_log
 	std::vector<bool> registered;
 	std::function<void()> on_execute;
 	std::function<void()> on_create;
+	std::function<void()> on_validate;
 	gs::module_context* context = nullptr;
 };
 
@@ -67,6 +69,7 @@ public:
 	std::string_view params_schema() const override { return m_schema; }
 	void validate(const boost::json::object&, std::vector<std::string>& problems) const override
 	{
+		if (m_log.on_validate) m_log.on_validate();
 		if (!m_refusal.empty()) problems.push_back(m_refusal);
 	}
 	std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override
@@ -120,7 +123,9 @@ struct module_pass_fixture : test_util::module_pass_scene
 		return [this, &refused] {
 			try {
 				unload();
-			} catch (const std::logic_error&) {
+			} catch (const std::logic_error& error) {
+				const std::string_view why = error.what();
+				BOOST_TEST(why.find("a frame is drawn or a pipeline is built") != std::string_view::npos, why);
 				++refused;
 			}
 		};
@@ -225,6 +230,24 @@ BOOST_AUTO_TEST_CASE(TheUnloadWhileAPipelineIsBuilt_IsRefused)
 	BOOST_TEST(refused == 1);
 	BOOST_TEST(!render().running_passes());
 	log.on_create = {};
+	unload();
+	check_drawn_without_the_module();
+}
+
+// The editor's pipeline window asks the type outside a frame and a build of the renderer.
+BOOST_AUTO_TEST_CASE(TheUnloadWhileTheEditorChecksAPipeline_IsRefused)
+{
+	load();
+	int refused = 0;
+	log.on_validate = refused_unload(refused);
+	const auto no_parents = [](const res::tag&, std::string&) -> const rnd::pass_desc* { return nullptr; };
+	const edt::pipeline_check checked = edt::check_pipeline_value(storage.require<desc::desc_system>(), pipeline,
+		boost::json::parse(outlined).as_object(), no_parents, &render().pass_registry());
+	BOOST_TEST(checked.problems.empty());
+	BOOST_TEST(refused == 1);
+	BOOST_TEST(log.types == 1);
+	BOOST_TEST(!render().running_passes());
+	log.on_validate = {};
 	unload();
 	check_drawn_without_the_module();
 }
