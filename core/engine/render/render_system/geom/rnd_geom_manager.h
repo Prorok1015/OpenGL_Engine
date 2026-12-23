@@ -40,7 +40,7 @@ namespace rnd
 
 		// Main thread only. A geometry whose desc changed draws its previous vertex array until the new one is built
 		// (#1009): no frame goes without the mesh, and one that fails to load keeps the previous geometry.
-		rnd::driver::vertex_array_interface* require_geometry(res::tag geom_tag);
+		rnd::driver::vertex_array_interface* require_geometry(const res::tag& geom_tag);
 		rnd::driver::vertex_array_interface* find_geometry(res::tag geom_tag);
 		// Once a frame, before the passes: drops the geometry not drawn for k_unused_frames_kept frames.
 		void begin_frame();

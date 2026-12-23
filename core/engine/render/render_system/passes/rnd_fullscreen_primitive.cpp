@@ -11,6 +11,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 #include "pipeline/rnd_pipeline_desc_adapter.h"
+#include "pipeline/rnd_view_rect.h"
 #include "rnd_gpu_profiler.h"
 
 #include <boost/json.hpp>
@@ -27,7 +28,9 @@ namespace
 	{
 		glm::vec3 position;
 		glm::vec3 normal;
-		glm::vec2 uv;
+		// In texels of the inputs, not 0..1: the shader reads the input at the fragment's place in the view, whatever the
+		// view's offset in the output is (#1688).
+		glm::vec2 texel;
 	};
 
 	// The composition slots the inputs fill in order when they name none (EPIC-85 section 4, step 1).
@@ -80,20 +83,29 @@ namespace
 			rnd::driver::set_target_formats(drv, state, pass);
 			state.set_layouts = context.layouts().composite();
 			rnd::pass_pipelines pipelines(drv, context, state);
-			drv.set_viewport(view.packet().camera.viewport);
+			drv.set_viewport(view.render_area());
 
 			screen_vertex screen[4]{};
 			screen[0].position = glm::vec3{ -1.f, -1.f, 0.f };
 			screen[1].position = glm::vec3{ -1.f, 1.f, 0.f };
 			screen[2].position = glm::vec3{ 1.f, 1.f, 0.f };
 			screen[3].position = glm::vec3{ 1.f, -1.f, 0.f };
+			const glm::vec4 input = input_rect(view, drv, inputs[0]);
+			for (screen_vertex& corner : screen) {
+				const glm::vec2 at = (glm::vec2{ corner.position } + 1.f) * 0.5f;
+				corner.texel = glm::vec2{ input.x, input.y } + at * glm::vec2{ input.z, input.w };
+			}
 			m_vertices->set_data_ptr(screen, 4);
 			const unsigned int indices[]{ 0, 1, 2, 0, 3, 2 };
 			m_indices->set_data_ptr(indices, std::size(indices));
 
-			rnd::shader_config config;
-			config.cdata.program = m_program;
-			if (pipelines.bind(context.variants().intern(config.cdata))) {
+			// Once: the variant names the program, and a changed shader file rebuilds the program under the same variant.
+			if (!m_variant.is_valid()) {
+				rnd::shader_config config;
+				config.cdata.program = m_program;
+				m_variant = context.variants().intern(config.cdata);
+			}
+			if (pipelines.bind(m_variant)) {
 				rnd::driver::bind_group_desc group;
 				group.layout = context.layouts().composition;
 				for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
@@ -106,6 +118,17 @@ namespace
 		}
 
 	private:
+		// The view's rectangle in its inputs; they are all made at one size.
+		static glm::vec4 input_rect(const rnd::view_context& view, const rnd::driver::driver_interface& drv, rnd::driver::texture_handle input)
+		{
+			const glm::ivec4& viewport = view.packet().camera.viewport;
+			if (!input) {
+				return { 0.f, 0.f, static_cast<float>(viewport.z), static_cast<float>(viewport.w) };
+			}
+			const auto& extent = drv.info(input).data.extent;
+			return glm::vec4{ rnd::view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, viewport) };
+		}
+
 		void ensure_quad(rnd::driver::driver_interface& drv)
 		{
 			if (m_quad) return;
@@ -123,6 +146,7 @@ namespace
 		}
 
 		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
+		rnd::variant_id m_variant;
 		std::vector<std::uint32_t> m_slots;
 		rnd::driver::pipeline_desc m_state;
 

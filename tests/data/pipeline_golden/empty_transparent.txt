@@ -1,6 +1,6 @@
-pass 0 backbuffer=false area=0,0,0,0 ended=true
+pass 0 backbuffer=false area=0,0,320,200 ended=true
   textures ['<format=2 size=1x1>';]
-  depth 'memory://__z_prepass_rt' format=11 size=320x200 load=1 clear=1
+  depth '<depth#0>' format=11 size=320x200 load=1 clear=1
   bind topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_TEST | OPAQUE }.vert' fs='z_prepass{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
   draw viewport=0,0,320,200 count=36 base_vertex=0 base_index=0 geometry=56/[3;3;2;3;3;]/1344/144 topology=0 polygon=0 depth=true/true/0 cull=false/1 blend=[] colors=[] depth_format=11 vs='z_prepass{ ALPHA_TEST | OPAQUE }.vert' fs='z_prepass{ ALPHA_TEST | OPAQUE }.frag' gs='' defines=[ALPHA_TEST;OPAQUE;SNK_FRAGMENT_SHADER;SNK_VERTEX_SHADER;]
 pass 1 backbuffer=true area=0,0,320,200 ended=true
