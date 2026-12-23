@@ -1072,7 +1072,8 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 	};
 	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
 	fx.capture_frame();
-	BOOST_TEST(packets == 2u);
+	// Two cameras in each of the warm-up frames and the recorded one.
+	BOOST_TEST(packets == 6u);
 }
 
 // #1623: a clipped draw sets its rect cut to the view, the others the view's; one with nothing left is not drawn. Without a
