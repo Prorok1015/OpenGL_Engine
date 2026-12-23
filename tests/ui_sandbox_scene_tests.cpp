@@ -266,6 +266,18 @@ namespace
 
 BOOST_FIXTURE_TEST_SUITE(UiSandboxRoomTests, ui_room_fixture)
 
+BOOST_AUTO_TEST_CASE(TheWholeMonitor_IsInTheWindowAboveTheHudBar)
+{
+	const float bar_top = rect_of(hud_node("bar")).min.y * scale;
+	const glm::vec2 size = state_of("monitor").get<scn::ui_root>(state_of("monitor").view<scn::ui_root>().front()).size;
+	for (const glm::vec2 corner : { glm::vec2{ 0.f }, glm::vec2{ size.x, 0.f }, glm::vec2{ 0.f, size.y }, size }) {
+		const glm::vec2 at = on_monitor(corner);
+		BOOST_TEST_CONTEXT("corner " << corner.x << " " << corner.y << " at " << at.x << " " << at.y) {
+			BOOST_TEST((at.x >= 0.f && at.x <= window.x && at.y >= 0.f && at.y < bar_top));
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(APressOnTheMonitorsSlot_PutsTheCardChosenInTheHudThere)
 {
 	const std::string empty = name_on_monitor("slot");
