@@ -81,7 +81,8 @@ void scn::detail::lay_screen_displays(context_manager& contexts, const rnd::fram
 		rnd::render_packet_t& packet = packets[top];
 		packet.overlays.reserve(count);
 		for (const shown_texture& display : shown) {
-			if (!is_ours(display)) continue;
+			// A display that shows nothing (its world still loads) leaves the picture as it is: a placeholder would hide the game.
+			if (!is_ours(display) || !display.target) continue;
 			const rnd::view_overlay overlay = overlay_of(display, { main.view.viewport.z, main.view.viewport.w });
 			if (overlay.rect_px.z > 0 && overlay.rect_px.w > 0) packet.overlays.push_back(overlay);
 		}

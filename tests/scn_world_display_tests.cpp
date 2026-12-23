@@ -517,7 +517,7 @@ BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverEveryLayerOfItsPicture)
 	BOOST_TEST(order == (std::vector<std::string>{ "opaque_screen", "opaque_screen", "overlays", "opaque_screen" }), boost::test_tools::per_element());
 }
 
-BOOST_AUTO_TEST_CASE(AHiddenScreenDisplay_IsNotDrawn_AndOneWithoutAWorldTakesThePlaceholder)
+BOOST_AUTO_TEST_CASE(AHiddenScreenDisplay_IsNotDrawn)
 {
 	add_view("hud", 5, k_screen);
 	auto& room = add_view("room", 0, {});
@@ -527,13 +527,25 @@ BOOST_AUTO_TEST_CASE(AHiddenScreenDisplay_IsNotDrawn_AndOneWithoutAWorldTakesThe
 	BOOST_TEST(packet_of(0).overlays.empty());
 
 	room.state().remove<scn::hidden_component>(screen);
-	room.state().get<scn::world_display>(screen).world = "nowhere";
-	const recorded_frame frame = capture_frame();
-	expect_row(room, "there is no world 'nowhere'");
-	const auto drawn = passes_named(frame, "overlays");
-	BOOST_REQUIRE_EQUAL(drawn.size(), 1u);
-	BOOST_TEST(drawn[0]->draws.size() == 1u);
-	BOOST_TEST(std::ranges::count(drawn[0]->bound_textures, std::string{ k_screen.view() }) == 0);
+	BOOST_TEST(passes_named(capture_frame(), "overlays").size() == 1u);
+}
+
+// A placeholder would hide the game, also while the world of the UI loads (#1625).
+BOOST_AUTO_TEST_CASE(AScreenDisplayWhoseWorldStillLoads_LeavesTheFrameAsWithoutIt)
+{
+	auto& room = add_view("room", 0, {});
+	const recorded_frame without = capture_frame(6);
+	add_screen(room, "hud");
+	BOOST_CHECK(capture_frame() == without);
+	expect_row(room, "there is no world 'hud'");
+
+	auto& hud = add_world("hud");
+	BOOST_CHECK(capture_frame() == without);
+	expect_row(room, "world 'hud' has no camera");
+
+	add_camera(hud, 5, k_view, k_screen);
+	BOOST_TEST(passes_named(capture_frame(), "overlays").size() == 1u);
+	BOOST_TEST(rows(room).empty());
 }
 
 BOOST_AUTO_TEST_CASE(AMeshWithAScreenDisplay_KeepsItsOwnTexture)
