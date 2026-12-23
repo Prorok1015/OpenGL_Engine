@@ -314,16 +314,32 @@ struct rnd::render_system::pipeline_parts
 		return std::format("{}://{}", tag.protocol(), std::filesystem::path(tag.relative()).lexically_normal().generic_string());
 	}
 
+	// By the tag the copy was set with first: the file may have been renamed, deleted or given an ID since.
 	const live_pipeline* live_of(const res::tag& file) const
 	{
-		const std::string key = file_key(file);
-		const auto found = std::ranges::find(live, key, &live_pipeline::key);
+		auto found = std::ranges::find(live, file, &live_pipeline::file);
+		if (found == live.end()) {
+			found = std::ranges::find(live, file_key(file), &live_pipeline::key);
+		}
 		return found == live.end() ? nullptr : &*found;
+	}
+
+	// The keys and the kept answers hold for one state of the asset index.
+	void follow_asset_index()
+	{
+		if (const std::uint64_t epoch = resources.asset_index_epoch(); epoch != live_index_epoch) {
+			live_index_epoch = epoch;
+			for (live_pipeline& shadow : live) {
+				shadow.key = file_key(shadow.file);
+			}
+			live_by_asked.clear();
+		}
 	}
 
 	// The copy that stands for the tag a view asks with, or an empty one. The answer is kept, so a frame allocates nothing.
 	const res::tag& live_copy_of(const res::tag& asked)
 	{
+		follow_asset_index();
 		auto found = live_by_asked.find(asked);
 		if (found == live_by_asked.end()) {
 			const live_pipeline* shadow = live_of(asked);
@@ -368,6 +384,7 @@ struct rnd::render_system::pipeline_parts
 	res::resource_system& resources;
 	std::vector<live_pipeline> live;
 	std::unordered_map<res::tag, res::tag> live_by_asked;
+	std::uint64_t live_index_epoch = 0;
 	std::vector<shader_pass_mode> modes;
 	shader_pass_fallbacks fallbacks;
 	frame_stream_buffer stream;
