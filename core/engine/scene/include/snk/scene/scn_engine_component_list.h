@@ -35,5 +35,6 @@ namespace scn
 		bone_component, sky_component, camera_component,
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
 		component_tracker, animated_trs, timeline_player, material_params_override, embedded_world,
-		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline>;
+		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline,
+		ui_clip, ui_clip_rect, ui_image, hidden_component>;
 }

@@ -232,6 +232,8 @@ namespace gs
 			scn::embedded_world_desc, scn::embedded_world_problem, scn::world_time_scale,
 			// #1635: the UI layout descs and the world ctx a module reads (the components come with engine_component_types).
 			scn::ui_root_desc, scn::ui_anchor_desc, scn::ui_capture_desc, scn::ui_layout_state, scn::ui_layout_problems,
+			// #1636: a UI picture or panel and the clip of a scroll container.
+			scn::ui_clip_desc, scn::ui_image_desc,
 			// #1655: the text desc, its enums and what scn::measure_text takes and returns by value or reference (the
 			// component comes with engine_component_types).
 			scn::text_desc, scn::text_wrap, scn::text_overflow, scn::text_align_h, scn::text_align_v,
