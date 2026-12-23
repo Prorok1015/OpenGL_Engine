@@ -19,8 +19,10 @@ namespace scn
 	};
 
 	// The window's camera of the lowest layer that has a viewport (`backbuffer_size` stands in for a missing one of a backbuffer
-	// camera), equal layers in the storage's order; a null camera when there is none.
+	// camera), the lowest entity index of equal layers; a null camera when there is none.
 	SNK_API camera_view find_window_view(const entt::registry& reg, const glm::ivec2& backbuffer_size);
+	// The same among all the cameras, those of a texture and of the host too.
+	SNK_API camera_view find_any_view(const entt::registry& reg, const glm::ivec2& backbuffer_size);
 
 	// The view the screen displays of a set are laid out by (EPIC-85 section 3.1): the find_window_view of the lowest layer among
 	// the worlds of the set that are extracted, the first world of equal ones; a null world when there is none.

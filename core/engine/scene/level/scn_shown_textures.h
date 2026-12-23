@@ -61,7 +61,7 @@ namespace scn::detail
 		std::uint64_t m_generation = 0;
 	};
 
-	// The displays of the extracted worlds, on the frame allocator; why one shows nothing, or the wrong thing, goes to `rows`.
+	// The displays of the extracted worlds, in the order of the worlds and in each by the index of the entity, on the frame allocator; why one shows nothing, or the wrong thing, goes to `rows`.
 	// `views`: a camera that is left out of the frame is not shown, and has a row of its own. `reads`: what the shader programs
 	// read of a draw's own texture; null leaves that unchecked.
 	std::pmr::vector<shown_texture> collect_shown_textures(context_manager& contexts, rnd::texture_manager& textures,

@@ -5,6 +5,25 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/render/rnd_render_packet.hpp>
 
+namespace
+{
+	template<class Counts>
+	scn::camera_view find_view(const entt::registry& reg, const glm::ivec2& backbuffer_size, Counts&& counts)
+	{
+		scn::camera_view best;
+		for (auto [entity, camera] : reg.view<const scn::camera_component>().each()) {
+			if (!counts(entity)) continue;
+			const auto viewport = rnd::effective_camera_viewport(
+				camera.m_viewport, rnd::targets_backbuffer(camera.color_targets), backbuffer_size);
+			if (!viewport) continue;
+			const bool first = best.camera == entt::null || camera.layer < best.layer
+				|| (camera.layer == best.layer && entt::to_entity(entity) < entt::to_entity(best.camera));
+			if (first) best = { entity, *viewport, camera.layer };
+		}
+		return best;
+	}
+}
+
 bool scn::is_window_camera(const entt::registry& reg, entt::entity camera)
 {
 	return !reg.all_of<tool_camera>(camera)
@@ -13,16 +32,12 @@ bool scn::is_window_camera(const entt::registry& reg, entt::entity camera)
 
 scn::camera_view scn::find_window_view(const entt::registry& reg, const glm::ivec2& backbuffer_size)
 {
-	camera_view best;
-	for (auto [entity, camera] : reg.view<const camera_component>().each()) {
-		if (!is_window_camera(reg, entity)) continue;
-		const auto viewport = rnd::effective_camera_viewport(
-			camera.m_viewport, rnd::targets_backbuffer(camera.color_targets), backbuffer_size);
-		if (viewport && (best.camera == entt::null || camera.layer < best.layer)) {
-			best = { entity, *viewport, camera.layer };
-		}
-	}
-	return best;
+	return find_view(reg, backbuffer_size, [&reg](entt::entity camera) { return is_window_camera(reg, camera); });
+}
+
+scn::camera_view scn::find_any_view(const entt::registry& reg, const glm::ivec2& backbuffer_size)
+{
+	return find_view(reg, backbuffer_size, [](entt::entity) { return true; });
 }
 
 scn::main_view scn::find_main_view(context_set& set, const glm::ivec2& backbuffer_size)

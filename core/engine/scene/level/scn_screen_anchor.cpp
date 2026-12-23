@@ -11,22 +11,6 @@
 #include <entt/entt.hpp>
 
 namespace {
-	// For a set without a window's camera (the editor's view of a mesh): any camera of the registry with a viewport, picked as
-	// scn::find_window_view does.
-	scn::camera_view find_any_view(const entt::registry& reg, const glm::ivec2& backbuffer_size)
-	{
-		scn::camera_view best;
-		for (auto [ent, cam] : reg.view<const scn::camera_component>().each()) {
-			const auto viewport = rnd::effective_camera_viewport(
-				cam.m_viewport, rnd::targets_backbuffer(cam.color_targets), backbuffer_size);
-			if (!viewport) continue;
-			if (best.camera == entt::null || cam.layer < best.layer) {
-				best = { ent, *viewport, cam.layer };
-			}
-		}
-		return best;
-	}
-
 	scn::screen_anchor_result resolve_one(scn::context_set& set, scn::world_context& holder,
 										  const scn::screen_anchor_component& anchor, const glm::ivec2& backbuffer_size,
 										  bool window_only)
@@ -41,7 +25,7 @@ namespace {
 		if (!transform) return {};
 
 		const scn::camera_view pick = window_only ? scn::find_window_view(target_reg, backbuffer_size)
-			: find_any_view(target_reg, backbuffer_size);
+			: scn::find_any_view(target_reg, backbuffer_size);
 		if (pick.camera == entt::null) return {};
 
 		// The same view the extractor gives the camera's packet: the inverse of its world transform.

@@ -434,7 +434,6 @@ BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disab
 	}
 }
 
-// A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.
 // The HUD is laid over the scene upright, where its anchors say; where it is clear the scene shows through as it was.
 BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesUprightOverTheScene, * tt::disabled())
 {
@@ -485,6 +484,7 @@ BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesUprightOverTheScene, * tt::disabled())
 	BOOST_TEST(scene_color[2] > 0);
 }
 
+// A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.
 BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsAnOrthoRectWithYDown_Premultiplied, * tt::disabled())
 {
 	auto& rs = storage.require<res::resource_system>();

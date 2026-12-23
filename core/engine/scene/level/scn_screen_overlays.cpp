@@ -24,11 +24,11 @@ namespace
 		return rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0];
 	}
 
-	// A pass that a condition leaves out counts: it was meant.
+	// A pass that a condition leaves out counts: it was meant. One switched off in the file does not.
 	bool lays_overlays(const rnd::compiled_pipeline& pipeline)
 	{
 		return std::ranges::any_of(pipeline.passes, [](const rnd::compiled_pipeline_pass& pass) {
-			return pass.pass.primitive == "composite" && pass.pass.source == rnd::pass_composite_source::overlays;
+			return !pass.off_in_file && pass.pass.primitive == "composite" && pass.pass.source == rnd::pass_composite_source::overlays;
 		});
 	}
 

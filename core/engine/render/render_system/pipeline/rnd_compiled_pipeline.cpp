@@ -457,6 +457,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		pass.link_name = link.name;
 		pass.pointer = std::move(pointer);
 		pass.enabled = link.enabled;
+		pass.off_in_file = !link.enabled;
 		pass.when = link.when;
 		// Without a lookup every condition holds: a load checks the pipeline with all its passes.
 		if (setting && link.when) {

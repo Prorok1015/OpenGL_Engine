@@ -100,6 +100,7 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 		set.for_each([&](world_context& world) {
 			if (!world.extract()) return;
 			auto& reg = world.state();
+			const auto first = static_cast<std::ptrdiff_t>(shown.size());
 			for (auto [entity, display] : reg.view<world_display>(entt::exclude<hidden_component>).each()) {
 				shown_texture& out = shown.emplace_back();
 				out.set = &set;
@@ -115,6 +116,8 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 					say(shaders.of(*material, *reads));
 				}
 			}
+			// A storage's own order changes when another display goes.
+			std::ranges::sort(shown.begin() + first, shown.end(), {}, [](const shown_texture& known) { return entt::to_entity(known.entity); });
 		});
 	});
 	return shown;

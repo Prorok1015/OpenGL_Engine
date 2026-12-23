@@ -469,6 +469,28 @@ BOOST_AUTO_TEST_CASE(TheMainView_IsTheWindowsCameraOfTheLowestLayerInTheSet)
 	BOOST_TEST(!scn::is_window_camera(hud.state(), hud.state().view<scn::camera_component>().front()));
 }
 
+BOOST_AUTO_TEST_CASE(TheMainViewOfEqualLayers_IsTheCameraOfTheLowestIndex)
+{
+	auto& room = add_world("room");
+	auto& reg = room.state();
+	const auto camera = [&](int width) {
+		add_camera(room, 0, { 0, 0, width, 100 });
+		for (const auto [entity, component] : reg.view<scn::camera_component>().each()) {
+			if (component.m_viewport.size.x == width) return entity;
+		}
+		return entt::entity{ entt::null };
+	};
+	const entt::entity gone = camera(100);
+	const entt::entity first = camera(200);
+	camera(300);
+	camera(400);
+	auto& set = storage.require<scn::context_manager>().get_set("level");
+	BOOST_TEST((scn::find_main_view(set, {}).view.camera == gone));
+	// The last of the storage takes the place of the one that goes.
+	reg.destroy(gone);
+	BOOST_TEST((scn::find_main_view(set, {}).view.camera == first));
+}
+
 BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverTheWindow_WhereItsAnchorsSay)
 {
 	add_view("hud", 5, k_atlas, { 256, 0, 256, 256 });
@@ -515,6 +537,47 @@ BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverEveryLayerOfItsPicture)
 		if (pass.name == "overlays" || pass.name == "opaque_screen") order.push_back(pass.name);
 	}
 	BOOST_TEST(order == (std::vector<std::string>{ "opaque_screen", "opaque_screen", "overlays", "opaque_screen" }), boost::test_tools::per_element());
+}
+
+// The UI of the game may be a second camera of the window with the engine's UI pipeline: the displays lie over it.
+BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesOverALayerOfTheUiPipeline)
+{
+	add_view("hud", 9, k_screen);
+	auto& room = add_view("room", 0, {});
+	auto& ui = add_view("ui", 1, {}, k_view, scn::camera_clear::none);
+	scn::camera_pipeline view;
+	view.pipeline = res::tag{ "res://pipelines/ui.pipeline.desc" };
+	ui.state().emplace<scn::camera_pipeline>(ui.state().view<scn::camera_component>().front(), view);
+	add_screen(room, "hud");
+
+	const recorded_frame frame = capture_frame(6);
+	BOOST_TEST(packet_of(1).overlays.size() == 1u);
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_TEST(frame.passes.back().name == "overlays");
+	BOOST_TEST(frame.passes.back().draws.size() == 1u);
+	BOOST_TEST(rows(ui).empty());
+	BOOST_TEST(rows(room).empty());
+}
+
+// Of equal z the one made later is on top, whatever other displays come and go.
+BOOST_AUTO_TEST_CASE(ScreenDisplaysOfEqualZ_LieInTheOrderOfTheirEntities)
+{
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 0, {});
+	const auto wide = [](float width) { return scn::display_anchors{ .min = { 0.f, 0.f }, .max = { width, 1.f } }; };
+	const entt::entity gone = add_screen(room, "hud", wide(1.f));
+	add_screen(room, "hud", wide(0.25f));
+	add_screen(room, "hud", wide(0.5f));
+	add_screen(room, "hud", wide(0.75f));
+	const auto widths = [&] {
+		capture_frame();
+		std::vector<int> out;
+		for (const rnd::view_overlay& overlay : packet_of(0).overlays) out.push_back(overlay.rect_px.z);
+		return out;
+	};
+	BOOST_TEST(widths() == (std::vector<int>{ 256, 64, 128, 192 }), boost::test_tools::per_element());
+	room.state().destroy(gone);
+	BOOST_TEST(widths() == (std::vector<int>{ 64, 128, 192 }), boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(AHiddenScreenDisplay_IsNotDrawn)
@@ -576,6 +639,15 @@ BOOST_AUTO_TEST_CASE(APipelineThatLaysNoOverlays_IsReportedForItsCamera)
 	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front(), view);
 	capture_frame(6);
 	expect_row(room, "__no_overlays__.pipeline.desc");
+
+	// Switched off in the file is as good as not there.
+	const res::tag off = res::tag::make("pipelines/__overlays_off__.pipeline.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(off, to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"overlays","enabled":false,"__parent":"res://passes/overlays.pass.desc"}]})" })));
+	reg.get<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = off;
+	capture_frame(6);
+	expect_row(room, "__overlays_off__.pipeline.desc");
 }
 
 BOOST_AUTO_TEST_CASE(AScreenDisplayInASetWithoutTheWindow_SaysSo)
