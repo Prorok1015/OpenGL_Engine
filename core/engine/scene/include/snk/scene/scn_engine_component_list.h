@@ -14,6 +14,7 @@
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 
 namespace scn
@@ -36,5 +37,5 @@ namespace scn
 		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
 		component_tracker, animated_trs, timeline_player, material_params_override, embedded_world,
 		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline,
-		ui_clip, ui_clip_rect, ui_image, hidden_component>;
+		ui_clip, ui_clip_rect, ui_image, hidden_component, ui_grid, ui_scroll, ui_item>;
 }

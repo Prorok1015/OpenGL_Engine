@@ -1,4 +1,7 @@
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_grid.h>
+#include "level/scn_prefab_spawning.h"
+#include "scn_ui_rects.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/mem_allocator.h>
@@ -19,8 +22,7 @@
 
 namespace
 {
-	// Children lists form a tree; a deeper or cyclic one stops here instead of a visited set per frame.
-	constexpr std::size_t max_depth = 64;
+	using scn::detail::max_ui_depth;
 
 	// What the previous run of the layout saw in this world, to tell a change from a repeat.
 	struct ui_layout_memory
@@ -39,47 +41,17 @@ namespace
 		bool no_camera = false;
 		bool bad_size = false;
 		std::vector<entt::entity> transformed;
+		std::uint64_t grid_rows = 0;
+		bool grid_without_system = false;
 	};
 
-	struct world_order
-	{
-		std::pmr::vector<entt::entity> roots{ ds::frame_allocator() };
-		entt::entity camera = entt::null;
-	};
+	using world_order = scn::detail::ui_world_order;
 
-	std::string node_name(const entt::registry& reg, entt::entity e)
-	{
-		if (const auto* named = reg.try_get<scn::name_component>(e); named && !named->name.empty()) return named->name;
-		return std::format("entity {}", entt::to_integral(e));
-	}
+	using scn::detail::ui_node_name;
 
 	bool finite(glm::vec2 v)
 	{
 		return std::isfinite(v.x) && std::isfinite(v.y);
-	}
-
-	// The ui_roots and the first camera in node order: depth first from the world's roots, children in their order. Only
-	// the node tree counts: the editor's camera is a parentless entity in the same world.
-	world_order walk_world(entt::registry& reg)
-	{
-		world_order out;
-		out.roots.reserve(4);
-		std::pmr::vector<std::pair<entt::entity, std::size_t>> stack(ds::frame_allocator());
-		stack.reserve(64);
-		for (const entt::entity world_root : reg.view<scn::world_root_component>()) stack.emplace_back(world_root, 0);
-		std::reverse(stack.begin(), stack.end());
-		while (!stack.empty()) {
-			const auto [e, depth] = stack.back();
-			stack.pop_back();
-			if (!reg.valid(e)) continue;
-			if (reg.all_of<scn::ui_root>(e)) out.roots.push_back(e);
-			if (out.camera == entt::null && reg.all_of<scn::camera_component>(e)) out.camera = e;
-			if (depth + 1 >= max_depth) continue;
-			if (const auto* kids = reg.try_get<scn::children_component>(e)) {
-				for (auto it = kids->children.rbegin(); it != kids->children.rend(); ++it) stack.emplace_back(*it, depth + 1);
-			}
-		}
-		return out;
 	}
 
 	struct laid_element
@@ -120,8 +92,14 @@ namespace
 		if (!reg.view<scn::ui_clip>().empty()) out.clips.reserve(reg.view<scn::parent_component>().size());
 		std::pmr::vector<pending_element> stack(ds::frame_allocator());
 		stack.reserve(64);
+		// Queued by despawn in this phase: gone before the frame is drawn, so they take no rect and catch no pointer.
+		std::pmr::vector<entt::entity> leaving(ds::frame_allocator());
+		if (const auto* queue = reg.ctx().find<scn::despawn_queue>(); queue && !queue->roots.empty()) {
+			leaving.assign(queue->roots.begin(), queue->roots.end());
+			std::ranges::sort(leaving);
+		}
 		const auto push_children = [&](entt::entity parent, const scn::ui_rect& rect, std::optional<scn::ui_clip_rect> clip, std::size_t depth) {
-			if (depth >= max_depth) return;
+			if (depth >= max_ui_depth) return;
 			if (reg.all_of<scn::ui_clip>(parent)) clip = cut_clip(clip, rect);
 			if (const auto* kids = reg.try_get<scn::children_component>(parent)) {
 				for (auto it = kids->children.rbegin(); it != kids->children.rend(); ++it) stack.push_back({ *it, rect, clip, depth });
@@ -133,11 +111,10 @@ namespace
 			stack.pop_back();
 			// Another ui_root's tree belongs to that root, which is not laid out.
 			if (!reg.valid(next.entity) || reg.all_of<scn::ui_root>(next.entity)) continue;
+			if (!leaving.empty() && std::ranges::binary_search(leaving, next.entity)) continue;
 			scn::ui_rect rect = next.parent;
 			if (const auto* anchor = reg.try_get<scn::ui_anchor>(next.entity)) {
-				const glm::vec2 size = next.parent.max - next.parent.min;
-				rect.min = next.parent.min + size * anchor->min + anchor->offset_min;
-				rect.max = next.parent.min + size * anchor->max + anchor->offset_max;
+				rect = scn::detail::anchored_rect(next.parent, *anchor);
 				if (!finite(rect.min) || !finite(rect.max)) continue;
 				out.elements.push_back({ next.entity, rect, next.clip });
 			}
@@ -201,32 +178,43 @@ namespace
 	void update_problems(entt::registry& reg, ui_layout_memory& memory, const world_order& order, bool no_camera, bool bad_size,
 		std::span<const entt::entity> transformed)
 	{
+		const auto* grids = reg.ctx().find<scn::detail::ui_grid_rows>();
+		const std::uint64_t grid_rows = grids ? grids->generation : 0;
+		const auto* run = reg.ctx().find<scn::world_run_mode>();
+		const bool playing = run && (run->mode == ecs::run_mode::play || run->mode == ecs::run_mode::step);
+		// Pause runs no grid system: what was so when the world last played still holds.
+		const bool grid_without_system = playing ? !grids && !reg.view<scn::ui_grid>().empty() : memory.grid_without_system;
 		const std::size_t extra = order.roots.empty() ? 0 : order.roots.size() - 1;
 		const bool same = memory.problems_known && memory.no_camera == no_camera && memory.bad_size == bad_size
 			&& std::ranges::equal(memory.extra_roots, std::span{ order.roots }.subspan(order.roots.empty() ? 0 : 1))
-			&& std::ranges::equal(memory.transformed, transformed);
+			&& std::ranges::equal(memory.transformed, transformed) && memory.grid_rows == grid_rows
+			&& memory.grid_without_system == grid_without_system;
 		if (same) return;
 		memory.problems_known = true;
 		memory.no_camera = no_camera;
 		memory.bad_size = bad_size;
 		memory.extra_roots.assign(order.roots.begin() + (order.roots.empty() ? 0 : 1), order.roots.end());
 		memory.transformed.assign(transformed.begin(), transformed.end());
+		memory.grid_rows = grid_rows;
+		memory.grid_without_system = grid_without_system;
 
 		std::vector<std::string> rows;
-		rows.reserve(extra + 3);
+		rows.reserve(extra + 4 + (grids ? grids->rows.size() : 0));
 		for (const entt::entity root : memory.extra_roots) {
-			rows.push_back(std::format("a second ui_root '{}': only one ui_root per world is laid out", node_name(reg, root)));
+			rows.push_back(std::format("a second ui_root '{}': only one ui_root per world is laid out", ui_node_name(reg, root)));
 		}
 		if (no_camera) rows.push_back("ui_root without a camera: the world's node tree has no camera_component");
 		if (bad_size) {
-			rows.push_back(std::format("ui_root '{}' size is not positive: nothing is laid out", node_name(reg, order.roots.front())));
+			rows.push_back(std::format("ui_root '{}' size is not positive: nothing is laid out", ui_node_name(reg, order.roots.front())));
 		}
 		if (!transformed.empty()) {
 			std::string row = std::format("position, rotation and scale of UI element '{}' do not move its image: the layout places it by its ui_anchor",
-				node_name(reg, transformed.front()));
+				ui_node_name(reg, transformed.front()));
 			if (transformed.size() > 1) row += std::format(" (and {} more)", transformed.size() - 1);
 			rows.push_back(std::move(row));
 		}
+		if (grid_without_system) rows.push_back("the world has a ui_grid but not the system 'scn::ui_grid': its grids stay empty");
+		if (grids) rows.insert(rows.end(), grids->rows.begin(), grids->rows.end());
 		publish_problems(reg, std::move(rows));
 	}
 
@@ -275,9 +263,11 @@ namespace
 	void ui_layout_system(entt::registry& reg)
 	{
 		auto* memory = reg.ctx().find<ui_layout_memory>();
-		if (!memory && reg.view<scn::ui_root>().empty()) return;
-		const world_order order = walk_world(reg);
-		if (!memory && order.roots.empty()) return;
+		const auto* grids = reg.ctx().find<scn::detail::ui_grid_rows>();
+		const bool grid_problems = grids && !grids->rows.empty();
+		if (!memory && !grid_problems && reg.view<scn::ui_root>().empty()) return;
+		const world_order order = scn::detail::walk_ui_world(reg);
+		if (!memory && !grid_problems && order.roots.empty()) return;
 		if (!memory) memory = &reg.ctx().emplace<ui_layout_memory>();
 
 		const bool has_root = !order.roots.empty();
@@ -285,11 +275,12 @@ namespace
 		const glm::vec2 root_size = has_root ? reg.get<scn::ui_root>(order.roots.front()).size : glm::vec2{ 0.f };
 		const bool root_valid = has_root && finite(root_size) && root_size.x > 0.f && root_size.y > 0.f;
 
-		const bool laid_out = root_valid && has_camera;
+		const auto base = scn::detail::ui_layout_base_of(reg, order);
+		const bool laid_out = base.has_value();
 		const glm::ivec2 viewport_size = laid_out ? reg.get<scn::camera_component>(order.camera).m_viewport.size : glm::ivec2{ -1 };
 
 		laid_tree tree;
-		if (laid_out) tree = lay_out(reg, order.roots.front(), root_size);
+		if (laid_out) tree = lay_out(reg, base->root, base->size);
 		const std::pmr::vector<laid_element>& laid = tree.elements;
 
 		std::pmr::vector<std::pair<entt::entity, scn::ui_rect>> rects(ds::frame_allocator());
@@ -330,6 +321,36 @@ namespace
 			clear_capture(reg, *memory);
 		}
 	}
+}
+
+scn::detail::ui_world_order scn::detail::walk_ui_world(entt::registry& reg)
+{
+	ui_world_order out;
+	out.roots.reserve(4);
+	std::pmr::vector<std::pair<entt::entity, std::size_t>> stack(ds::frame_allocator());
+	stack.reserve(64);
+	for (const entt::entity world_root : reg.view<world_root_component>()) stack.emplace_back(world_root, 0);
+	std::reverse(stack.begin(), stack.end());
+	while (!stack.empty()) {
+		const auto [e, depth] = stack.back();
+		stack.pop_back();
+		if (!reg.valid(e)) continue;
+		if (reg.all_of<ui_root>(e)) out.roots.push_back(e);
+		if (out.camera == entt::null && reg.all_of<camera_component>(e)) out.camera = e;
+		if (depth + 1 >= max_ui_depth) continue;
+		if (const auto* kids = reg.try_get<children_component>(e)) {
+			for (auto it = kids->children.rbegin(); it != kids->children.rend(); ++it) stack.emplace_back(*it, depth + 1);
+		}
+	}
+	return out;
+}
+
+std::optional<scn::detail::ui_layout_base> scn::detail::ui_layout_base_of(const entt::registry& reg, const ui_world_order& order)
+{
+	if (order.roots.empty() || order.camera == entt::null) return std::nullopt;
+	const glm::vec2 size = reg.get<ui_root>(order.roots.front()).size;
+	if (!finite(size) || size.x <= 0.f || size.y <= 0.f) return std::nullopt;
+	return ui_layout_base{ order.roots.front(), size };
 }
 
 void scn::assemble_ui_root(entt::registry& reg, entt::entity e, const ui_root_desc& desc, std::string_view)
