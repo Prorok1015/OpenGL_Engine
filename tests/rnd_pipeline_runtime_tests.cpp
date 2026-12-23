@@ -156,7 +156,7 @@ BOOST_FIXTURE_TEST_SUITE(PipelineEngineTypesTests, runtime_fixture)
 
 BOOST_AUTO_TEST_CASE(TheEngineRegistersItsPrimitives)
 {
-	BOOST_TEST(names_of(render().pass_registry()) == (std::vector<std::string>{ "draw", "fullscreen", "debug_lines", "clear" }),
+	BOOST_TEST(names_of(render().pass_registry()) == (std::vector<std::string>{ "draw", "fullscreen", "debug_lines", "clear", "composite" }),
 		boost::test_tools::per_element());
 }
 
@@ -245,6 +245,17 @@ BOOST_AUTO_TEST_CASE(AFullscreenPassWhoseShaderFileIsMissing_IsAProblemOfItsType
 	fullscreen->validate(params, problems);
 	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
 	BOOST_TEST(problems[0].find("res://shaders/no_such.vert") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ACompositePassWithoutItsShaderFile_IsAProblemOfItsType)
+{
+	remove_engine_files({ "shaders/overlay.frag" });
+	rnd::pass_desc pass;
+	pass.primitive = "composite";
+	pass.source = rnd::pass_composite_source::overlays;
+	const std::vector<std::string> problems = problems_of("composite", pass);
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].find("overlay.frag") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(TheDepthOnlyFallbackWhoseShaderFileIsMissing_IsAProblemOfADrawPass)

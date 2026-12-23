@@ -77,6 +77,15 @@ BOOST_AUTO_TEST_CASE(ATextureOfAnUnknownFormat_FailsItsLoad_AndNamesTheValue)
 	BOOST_TEST(texture.error_text().find("unknown texture format 'RGBA99\\nline two'") != std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(ATextureWithANegativeNumberOfMips_FailsItsLoad)
+{
+	const auto texture = load<rnd::texture_desc>("mips.desc",
+		R"({"__type":"texture_2d_desc","header":{"type":"texture_2d","data":{"mip_levels":-3}}})");
+
+	BOOST_TEST(texture.has_error());
+	BOOST_TEST(texture.error_text().find("mip_levels is -3") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(AnUnknownValue_WithABidiOverrideAndACutMultiByteChar_IsShownWithoutRawControlBytes)
 {
 	// "ab\\u{202E}cd" (12 bytes) + 48 'x' = 60: the 2-byte char that follows would end past the 61 bytes that leave room

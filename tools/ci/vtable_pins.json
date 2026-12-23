@@ -1,5 +1,5 @@
 {
-  "layout_revision": 61,
+  "layout_revision": 65,
   "editor_layout_revision": 2,
   "interfaces": [
     {
@@ -372,7 +372,7 @@
       "class": "driver_interface",
       "header": "core/core/video/drivers/interface/include/snk/driver/rnd_driver_interface.h",
       "constant": "driver_interface_abi_revision",
-      "revision": 2,
+      "revision": 3,
       "bases": [],
       "virtuals": [
         "~driver_interface()",
@@ -406,6 +406,7 @@
         "texture_handle create_texture(const texture_header&)",
         "void destroy(texture_handle)",
         "void update_texture(texture_handle, const void*, const texture_region&)",
+        "void generate_mipmaps(texture_handle)",
         "std::uint64_t native_texture_name(texture_handle) const",
         "const texture_header& info(texture_handle) const",
         "bool is_alive(texture_handle) const",

@@ -16,6 +16,7 @@
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
@@ -37,6 +38,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The engine's shaders on a real GL driver, checked by the colours of the picture (#1623). The null backend runs no GLSL, so
@@ -439,6 +441,94 @@ BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disab
 		check_at(k_top_right, { 0.75f, 0.25f }, { 0, 0, 255 });
 		check_at(k_top_right, { 0.25f, 0.25f }, black);
 	}
+}
+
+// A monitor four times smaller than its target (#1626). Of every four columns of the shown picture the middle two are red:
+// linear filtering of level 0 would read those two and give full red, a lower level holds their average with the black ones.
+BOOST_AUTO_TEST_CASE(ASmallMonitor_ReadsTheMipsOfItsTarget, * tt::disabled())
+{
+	const res::tag screen = res::tag::make("gl_picture/mipped.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(screen, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"mipped","header":{"usage":["color_target","sampled"],"min":"linear_mipmap_nearest",)"
+		R"("mag":"linear","data":{"extent":{"width":256,"height":256},"format":"RGBA8","mip_levels":9}}})" })));
+	constexpr int side = 128;
+	std::vector<unsigned char> stripes;
+	stripes.reserve(static_cast<std::size_t>(side) * side * 4);
+	for (int y = 0; y < side; ++y) {
+		for (int x = 0; x < side; ++x) {
+			const bool red = x % 4 == 1 || x % 4 == 2;
+			for (const int channel : { red ? 255 : 0, 0, 0, 255 }) stripes.push_back(static_cast<unsigned char>(channel));
+		}
+	}
+	const res::tag striped{ res::tag::memory, "gl_picture/stripes" };
+	BOOST_REQUIRE(textures().generate(striped, { side, side }, rnd::driver::texture_header::TYPE::RGBA8, std::move(stripes)).is_valid());
+
+	scn::world_context* const picture = world;
+	world = &add_shown_world("striped", screen, { 0, 0, 256, 256 });
+	scn::material_desc one_to_one = material({ "USE_TXM_AS_DIFFUSE" });
+	one_to_one.samplers_textures.push_back(striped);
+	add_quad(k_bottom_left, one_to_one);
+	world = picture;
+
+	scn::material_desc monitor = material({ "USE_TXM_AS_DIFFUSE" });
+	monitor.samplers_textures.push_back(atlas("gl_picture/off", 20));
+	scn::world_display display;
+	display.world = "striped";
+	world->state().emplace<scn::world_display>(add_quad(k_bottom_left, monitor), std::move(display));
+
+	draw();
+	check_at(k_bottom_left, { 0.25f, 0.25f }, { 128, 0, 0 });
+	check_at(k_bottom_left, { 0.75f, 0.75f }, { 0, 0, 0 });
+}
+
+// The HUD is laid over the scene upright, where its anchors say; where it is clear the scene shows through as it was.
+BOOST_AUTO_TEST_CASE(AScreenDisplay_LiesUprightOverTheScene, * tt::disabled())
+{
+	scn::material_desc scene = material({ "USE_TXM_AS_DIFFUSE" });
+	scene.samplers_textures.push_back(one_colour("gl_picture/scene", { 40, 80, 120, 255 }));
+	const res::tag flat = pin_material(std::move(scene));
+	for (const glm::vec3& corner : { k_bottom_left, k_bottom_right, k_top_left, k_top_right }) add_quad(corner, flat);
+	auto& reg = world->state();
+	// As the editor marks the camera it gave a texture.
+	reg.emplace<scn::window_camera>(reg.view<scn::camera_component>().front());
+
+	const res::tag hud{ res::tag::memory, "gl_picture/hud" };
+	auto& shown = add_shown_world("hud", hud, { 0, 0, 64, 64 });
+	{
+		scn::material_desc picture = material({ "USE_TXM_AS_DIFFUSE" });
+		picture.samplers_textures.push_back(one_colour("gl_picture/hud_top", { 200, 20, 20, 255 }));
+		// The upper half of the HUD; the rest keeps the clear alpha of its target.
+		scn::world_context* const room = std::exchange(world, &shown);
+		add_quad(k_top_left, pin_material(picture));
+		add_quad(k_top_right, pin_material(picture));
+		world = room;
+	}
+	auto& shown_reg = shown.state();
+	scn::camera_pipeline clear;
+	clear.pipeline = res::tag::make("pipelines/__clear_hud__.pipeline.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(clear.pipeline, test_util::to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},"passes":[)"
+		R"({"__type":"pass_desc","__version":1,"name":"hud","primitive":"draw","filter":{"queue":"opaque"},)"
+		R"("state":{"depth":{"test":true,"write":true,"func":"less"}},)"
+		R"("targets":{"color":[{"name":"view.color","load":"clear","clear_value":[0.0,0.0,0.0,0.0]}],"depth":{"name":"depth","load":"clear"}}}]})" })));
+	shown_reg.emplace<scn::camera_pipeline>(shown_reg.view<scn::camera_component>().front(), clear);
+
+	scn::world_display display;
+	display.world = "hud";
+	display.output = scn::display_output::screen;
+	// The right half of the picture, down to its middle.
+	display.anchors = scn::display_anchors{ .min = { 0.5f, 0.f }, .max = { 1.f, 0.5f } };
+	reg.emplace<scn::world_display>(reg.create(), std::move(display));
+
+	draw();
+	const color scene_color = pixel_at({ -0.5f, -0.5f });
+	check_point({ 0.5f, 0.9f }, { 200, 20, 20 });
+	check_point({ 0.5f, 0.6f }, { 200, 20, 20 });
+	check_point({ 0.5f, 0.4f }, scene_color);
+	check_point({ 0.5f, 0.1f }, scene_color);
+	check_point({ -0.5f, 0.9f }, scene_color);
+	check_point({ 0.5f, -0.5f }, scene_color);
+	BOOST_TEST(scene_color[2] > 0);
 }
 
 // A UI camera (#1624): y runs down from the top of its rect, and a half transparent premultiplied colour lies over an opaque one.

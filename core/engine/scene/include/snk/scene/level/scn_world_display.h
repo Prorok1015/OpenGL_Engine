@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/common/snk_api.h>
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <optional>
@@ -23,7 +24,7 @@ namespace scn
 
 	// Shows what a camera of another world of the set draws into its texture (EPIC-85 section 3.1): on the mesh of this
 	// entity, whose shared material does not change, or over the window's main view. Any number of displays may show one
-	// camera, which draws once a frame. `screen` has no effect yet (#1625).
+	// camera, which draws once a frame.
 	struct world_display
 	{
 		// The world's name in the set; empty: the embedded_world of this entity.
@@ -41,4 +42,9 @@ namespace scn
 
 		bool operator==(const world_display&) const = default;
 	};
+
+	// Where a screen display with `anchors` is in a main view of `main_view_size` pixels: {left, top, width, height} in whole
+	// pixels from its top left corner, y down; a rectangle turned inside out has no size. `scale`: the pixels of one UI unit.
+	// The picture and the input take the same one.
+	SNK_API glm::ivec4 display_rect(const display_anchors& anchors, const glm::ivec2& main_view_size, float scale);
 }

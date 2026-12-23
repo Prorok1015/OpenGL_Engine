@@ -63,6 +63,29 @@ namespace desc {
 		}
 	};
 
+}
+
+namespace scn {
+	// Where a camera draws in its target, {x, y, width, height} in pixels; all zeros: not said.
+	struct camera_viewport
+	{
+		glm::ivec4 rect{ 0 };
+
+		bool operator==(const camera_viewport&) const = default;
+	};
+
+	class camera_desc;
+}
+
+namespace desc {
+	// [x, y, width, height]. Anything else, a negative origin or an empty size reads as not said, with a warning.
+	template<>
+	struct SNK_API json_codec<scn::camera_viewport>
+	{
+		static json::value to_json(const scn::camera_viewport& viewport);
+		static bool from_json(scn::camera_viewport& viewport, const json::value& in, const read_context& ctx);
+	};
+
 	template<>
 	inline constexpr auto field_attrs<scn::camera_desc> = attrs(
 		f("m_fov").key("/fov").range(1, 179, 0.5).degrees().tooltip("Vertical field of view"),
@@ -75,7 +98,8 @@ namespace desc {
 		f("m_layer").key("/layer").range(-16, 16, 1).write_if_not_default().tooltip("Render layer: lower layers draw first, a higher one lands on top"),
 		f("m_clear").key("/clear").write_if_not_default().tooltip("What the camera clears first: all (colour and depth), depth (keeps the colour of lower layers) or none"),
 		f("m_projection").key("/projection").write_if_not_default(),
-		f("m_ortho_size").key("/ortho_size").range(0.01, 100000, 0.1).write_if_not_default().tooltip("Orthographic projection: height of the visible volume in world units"));
+		f("m_ortho_size").key("/ortho_size").range(0.01, 100000, 0.1).write_if_not_default().tooltip("Orthographic projection: height of the visible volume in world units"),
+		f("m_viewport").key("/viewport").write_if_not_default().tooltip("[x, y, width, height] in pixels of the target; a window camera draws into that part of the window, which does not follow the window's size. Not said: the whole window; a camera with a texture target draws nothing"));
 
 	// Written as lower-case words in the desc ("clear": "depth", "projection": "ortho"). No fallback: an unknown word keeps
 	// the value the camera has.
@@ -121,6 +145,7 @@ namespace scn {
 		camera_clear clear() const { return m_clear; }
 		camera_projection projection() const { return m_projection; }
 		float ortho_size() const { return m_ortho_size; }
+		glm::ivec4 viewport_rect() const { return m_viewport.rect; }
 
 	private:
 		float m_fov = 90.f;
@@ -134,10 +159,11 @@ namespace scn {
 		camera_clear m_clear = camera_clear::all;
 		camera_projection m_projection = camera_projection::perspective;
 		float m_ortho_size = default_camera_ortho_size;
+		camera_viewport m_viewport;
 
 		BOOST_DESCRIBE_CLASS(camera_desc, (), (), (), (m_fov, m_near_distance, m_far_distance,
 			m_color_targets, m_depth_target, m_tp_accum_target, m_tp_reveal_target,
-			m_layer, m_clear, m_projection, m_ortho_size))
+			m_layer, m_clear, m_projection, m_ortho_size, m_viewport))
 	};
 
 	// The camera takes the transform of its node, as every component does; assemble_camera leaves local_transform alone.

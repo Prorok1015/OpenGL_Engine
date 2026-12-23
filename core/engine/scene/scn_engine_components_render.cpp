@@ -5,6 +5,7 @@
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_world_display_desc.h>
+#include <snk/scene/level/scn_display_input_desc.h>
 #include <boost/json/array.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,7 @@ namespace scn
 	// `redraw` is left out: a request made at run time.
 	BOOST_DESCRIBE_STRUCT(camera_pipeline, (), (pipeline, cull_mask, refresh, rect))
 	BOOST_DESCRIBE_STRUCT(world_display, (), (world, camera, output, z, anchors, uv_rect))
+	BOOST_DESCRIBE_STRUCT(display_input, (), (mode, modal_to_world))
 }
 
 namespace desc
@@ -76,4 +78,5 @@ void scn::detail::register_render_components(component_catalog& catalog)
 	add_engine_component<camera_component>(catalog, "scn.camera");
 	add_engine_component<camera_pipeline>(catalog, "scn.camera_pipeline");
 	add_engine_component<world_display>(catalog, "scn.world_display");
+	add_engine_component<display_input>(catalog, "scn.display_input");
 }

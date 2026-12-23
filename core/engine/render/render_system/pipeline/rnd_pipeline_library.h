@@ -40,6 +40,8 @@ namespace rnd
 		// The runtime that draws `tag`, or null while it has none (still loading, or never built): the caller draws with its
 		// fallback. The first call for a tag asks for it and builds it at once when it is loaded; later calls allocate nothing.
 		pipeline_runtime* find(const res::tag& tag);
+		// The runtime `tag` has now, or null; unlike find() it asks for nothing.
+		const pipeline_runtime* built(const res::tag& tag) const;
 		// Once a frame: drops what nothing asks for any more, builds what has loaded since a change or the first ask.
 		void update();
 		// `tag` is never dropped; one tag at a time, an empty one keeps none.

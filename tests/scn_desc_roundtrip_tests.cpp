@@ -407,6 +407,28 @@ BOOST_AUTO_TEST_CASE(CameraDesc_DeserializeReadsAllFields)
 	BOOST_TEST(c.tp_reveal_target() == res::tag{ "memory://rt/rev.tex" });
 }
 
+// #1631: a viewport is optional, and a file without one is written without one.
+BOOST_AUTO_TEST_CASE(CameraDesc_ViewportIsOptionalAndChecked)
+{
+	const auto read = [this](const char* text) {
+		scn::camera_desc c;
+		c.deserialize(*descs, parse(text));
+		return c;
+	};
+	const scn::camera_desc given = read(R"({"viewport":[0,8,256,128]})");
+	BOOST_TEST((given.viewport_rect() == glm::ivec4{ 0, 8, 256, 128 }));
+	BOOST_TEST((reload(*descs, given).viewport_rect() == given.viewport_rect()));
+
+	for (const char* wrong : { R"({"viewport":[0,0,0,128]})", R"({"viewport":[0,0,256,-1]})", R"({"viewport":[-1,0,256,128]})",
+			R"({"viewport":[0,0,256]})", R"({"viewport":[0,0,256.5,128]})", R"({"viewport":"all"})", R"({"viewport":null})", R"({"fov":45.0})" }) {
+		BOOST_TEST_CONTEXT(wrong) {
+			const scn::camera_desc c = read(wrong);
+			BOOST_TEST((c.viewport_rect() == glm::ivec4{ 0 }));
+			BOOST_TEST(!ser(c).contains("viewport"));
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(CameraDesc_LegacySingleTextureBecomesFirstColorTarget)
 {
 	scn::camera_desc c;

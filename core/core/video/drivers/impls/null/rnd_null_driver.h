@@ -101,6 +101,7 @@ namespace rnd::driver::null
 		// Immediate: the null backend has no GPU to wait for.
 		void destroy(texture_handle texture) override;
 		void update_texture(texture_handle texture, const void* data, const texture_region& region) override;
+		void generate_mipmaps(texture_handle texture) override;
 		// A stand-in for the API name: the serial of the texture (never 0, never handed out twice).
 		std::uint64_t native_texture_name(texture_handle texture) const override;
 		texture_interface* texture_object(texture_handle texture) const override { return m_textures.find(texture); }

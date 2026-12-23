@@ -23,6 +23,7 @@ namespace res { class resource_system; }
 namespace rnd
 {
 	class pipeline_pass_registry;
+	struct render_packet_t;
 
 	struct compiled_pipeline_pass
 	{
@@ -34,16 +35,19 @@ namespace rnd
 		// Where the link is in the file: "/passes/2", "/passes/2/passes/0".
 		std::string pointer;
 		bool enabled = true;
+		// The link itself says `enabled: false`; without it a pass that is not enabled has a setting that does not match.
+		bool off_in_file = false;
 		std::optional<pass_when_desc> when;
 		pass_desc pass;
+		// Of a pipeline the renderer built: the views of views_of() it is left out of (leave_out_readers).
+		std::uint32_t left_out = 0;
 	};
 
-	// Whether the camera of a view draws into the window or into a texture; a mask of both.
-	inline constexpr std::uint32_t k_screen_view = 1u << 0;
-	inline constexpr std::uint32_t k_texture_view = 1u << 1;
-
-	// The views the pass runs in by its `when.view`; none when it is off.
+	// The kinds of views the pass runs in by its `when.view`, a bit for each set of flags a view can have (k_view_conditions); none
+	// when it is off.
 	SNK_API std::uint32_t views_of(const compiled_pipeline_pass& pass);
+	// The one bit of the kind of view a packet is.
+	SNK_API std::uint32_t view_of(const render_packet_t& packet);
 
 	// A `when.settings` condition and how it came out: nullopt while there is no variable `key`.
 	struct setting_condition

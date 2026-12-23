@@ -5,6 +5,7 @@
 #include "rnd_target_pool.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -41,8 +42,12 @@ namespace rnd
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
 		// Draws a view through all the passes. It takes the pipeline's targets from `pool` and gives them back at its end, so no
-		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order).
-		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
+		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order). False when no
+		// pass drew into the camera's own colour target.
+		// `under_overlays` (it may be empty) is called right before the first pass that lays the view's overlays over it; not
+		// in a view without one, or where it has none to draw.
+		bool execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
+			const std::function<void()>& under_overlays = {});
 
 	private:
 		friend class frame_view_context;
@@ -60,8 +65,9 @@ namespace rnd
 		{
 			const compiled_pipeline_pass* pass = nullptr;
 			std::unique_ptr<pass_instance> instance;
-			// The views it is drawn in (k_screen_view, k_texture_view); none when it is off or left out.
+			// The views it is drawn in (bits of view_of); none when it is off or left out.
 			std::uint32_t views = 0;
+			bool lays_overlays = false;
 		};
 
 		// A target of m_targets in the view being drawn.

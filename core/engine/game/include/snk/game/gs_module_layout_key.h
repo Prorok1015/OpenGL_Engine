@@ -93,6 +93,7 @@
 #include <snk/scene/scn_screen_anchor_desc.h>
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_world_display_desc.h>
+#include <snk/scene/level/scn_display_input_desc.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -231,8 +232,9 @@ namespace gs
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.
 			rnd::material_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
-			scn::mesh_node_desc, scn::camera_desc, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
+			scn::mesh_node_desc, scn::camera_desc, scn::camera_viewport, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
 			scn::camera_refresh, scn::ortho_rect, scn::world_display_desc, scn::display_output, scn::display_anchors, scn::display_camera_path,
+			scn::display_input_desc, scn::display_input_mode,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
@@ -276,6 +278,8 @@ namespace gs
 			rnd::bone_palette_t,
 			// #1623: the elements of the packet's per_draw table and of the frame's vertex stream.
 			rnd::per_draw_params, rnd::stream_vertex,
+			// #1625: the elements of the packet's overlays.
+			rnd::view_overlay,
 			// A module's render pass builds it for driver_interface::create_pipeline.
 			rnd::driver::pipeline_desc,
 			// #1627: what a module's code pass builds for the driver and the renderer or reads from them by value.

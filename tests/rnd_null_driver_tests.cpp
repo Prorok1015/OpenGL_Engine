@@ -257,6 +257,21 @@ BOOST_AUTO_TEST_CASE(UpdateTextureWritesThroughTheHandle)
 	BOOST_TEST(driver.texture_of(texture.handle())->update_calls() == 2u);
 }
 
+BOOST_AUTO_TEST_CASE(GenerateMipmaps_IsForATextureOfSeveralLevels)
+{
+	null::driver driver;
+	texture_header header;
+	header.data.extent = { .width = 8, .height = 8 };
+	auto flat = make_texture(driver, header);
+	header.data.mip_levels = 4;
+	auto mipped = make_texture(driver, header);
+
+	driver.generate_mipmaps(flat.handle());
+	driver.generate_mipmaps(mipped.handle());
+	BOOST_TEST(driver.texture_of(flat.handle())->mipmap_calls() == 0u);
+	BOOST_TEST(driver.texture_of(mipped.handle())->mipmap_calls() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(TheNativeNameOfATextureIsOneOfAKindAndGoneWithTheTexture)
 {
 	null::driver driver;

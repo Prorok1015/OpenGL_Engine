@@ -51,6 +51,12 @@ rnd::pipeline_runtime* rnd::pipeline_library::find(const res::tag& tag)
 	return found->second.runtime.get();
 }
 
+const rnd::pipeline_runtime* rnd::pipeline_library::built(const res::tag& tag) const
+{
+	const auto found = m_entries.find(tag);
+	return found == m_entries.end() ? nullptr : found->second.runtime.get();
+}
+
 void rnd::pipeline_library::on_changed(const res::tag& tag)
 {
 	const auto found = m_entries.find(tag);

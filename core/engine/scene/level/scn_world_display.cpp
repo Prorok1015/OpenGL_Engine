@@ -4,6 +4,7 @@
 #include <snk/resource/res_diagnostics.h>
 #include <boost/json/array.hpp>
 #include <entt/entt.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -66,6 +67,21 @@ bool desc::json_codec<scn::display_camera_path>::from_json(scn::display_camera_p
 		path.ids.push_back(id.value_or(invalid_node_id));
 	}
 	return true;
+}
+
+glm::ivec4 scn::display_rect(const display_anchors& anchors, const glm::ivec2& main_view_size, float scale)
+{
+	// The pixels whose centres are inside, so displays that share an edge neither overlap nor leave a gap.
+	const auto edge = [](float at) {
+		constexpr float limit = 1 << 20;
+		return std::isnan(at) ? 0 : static_cast<int>(std::ceil(std::clamp(at, -limit, limit) - 0.5f));
+	};
+	const glm::vec2 size{ main_view_size };
+	const glm::vec2 low = anchors.min * size + anchors.offset_min * scale;
+	const glm::vec2 high = anchors.max * size + anchors.offset_max * scale;
+	const glm::ivec2 from{ edge(low.x), edge(low.y) };
+	const glm::ivec2 to{ edge(high.x), edge(high.y) };
+	return { from.x, from.y, std::max(to.x - from.x, 0), std::max(to.y - from.y, 0) };
 }
 
 void scn::assemble_world_display(entt::registry& reg, entt::entity e, const world_display_desc& desc, std::string_view name)
