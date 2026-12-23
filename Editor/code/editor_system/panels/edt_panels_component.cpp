@@ -276,6 +276,10 @@ void edt::panels_component::wire_scene_callbacks()
 	m_viewport->set_on_pick([this](const viewport_pick& pick) {
 		apply_viewport_pick(*m_hierarchy, m_ports.context.selection(), pick);
 	});
+	m_viewport->set_selected_nodes([this] { return m_hierarchy->selected_node_ids(); });
+	m_viewport->set_on_ui_moved([this](std::vector<moved_element> moved) {
+		m_ports.scene.on_ui_moved(moved);
+	});
 	m_viewport->set_on_transform_committed(
 		[this](std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale) {
 			m_ports.scene.on_transform_committed(path, pos, rot, scale);

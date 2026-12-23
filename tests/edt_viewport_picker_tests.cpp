@@ -7,6 +7,7 @@
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <entt/entt.hpp>
 #include <cmath>
@@ -95,6 +96,24 @@ BOOST_AUTO_TEST_CASE(OfTwoOverlappingNodes_TheNearerToTheCameraWins)
 	BOOST_REQUIRE(picked);
 	BOOST_TEST((picked->entity == near_node));
 	BOOST_TEST(picked->path == std::vector<std::uint64_t>{ 2 });
+}
+
+BOOST_AUTO_TEST_CASE(AUiElement_IsPickedOverWhatIsBehindItsPlane_NotOverWhatIsInFront)
+{
+	const auto element = reg.create();
+	reg.emplace<scn::world_root_component>(element);
+	reg.emplace<scn::node_id_component>(element, scn::node_id_component{ { 3 } });
+	reg.emplace<scn::ui_rect>(element, scn::ui_rect{ { -2.f, -2.f }, { 2.f, 2.f } });
+	node_mesh_at({ 0.f, 0.f, -3.f }, 1);
+
+	const auto over_far = edt::pick_node(reg, at_pixel({ 50.f, 25.f }));
+	BOOST_REQUIRE(over_far);
+	BOOST_TEST((over_far->entity == element));
+
+	const auto near_node = node_mesh_at({ 0.f, 0.f, 3.f }, 2);
+	const auto under_near = edt::pick_node(reg, at_pixel({ 50.f, 25.f }));
+	BOOST_REQUIRE(under_near);
+	BOOST_TEST((under_near->entity == near_node));
 }
 
 BOOST_AUTO_TEST_CASE(AHiddenMesh_IsNotPicked_TheOneBehindItIs)

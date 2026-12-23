@@ -5,6 +5,7 @@
 
 #include "edt_input_binding.h"
 #include "edt_transform_gizmo.hpp"
+#include "edt_ui_elements.h"
 #include "edt_viewport_click.h"
 #include <glm/glm.hpp>
 #include <functional>
@@ -53,6 +54,10 @@ namespace edt
 		// Argument: absolute filesystem path of the dropped asset.
 		void set_on_asset_dropped(std::function<void(const std::string&)> cb) { m_on_asset_dropped = std::move(cb); }
 
+		// A drag of a UI element's gizmo, to be written to the file as one edit (#1768).
+		void set_on_ui_moved(std::function<void(std::vector<moved_element>)> cb) { m_on_ui_moved = std::move(cb); }
+		// The ids of the selected nodes (several in a multi-selection), for the outlines and the drag of UI elements.
+		void set_selected_nodes(std::function<std::vector<std::uint64_t>()> nodes) { m_selected_nodes = std::move(nodes); }
 		void set_on_transform_committed(std::function<void(std::span<const uint64_t>, glm::vec3, glm::vec3, glm::vec3)> cb) { m_on_transform_committed = std::move(cb); }
 		// A click on the image: the path of the node under it, or nullopt for empty space. Not called in Play.
 		// A click or a box on the image (#1327): the nodes under it and what to do with the selection (Shift adds, Ctrl removes).
@@ -74,7 +79,7 @@ namespace edt
 		glm::vec2 get_viewport_size() const { return m_viewport_size; }
 		bool is_focused() const { return m_focused; }
 		// A rotate ring of the gizmo is being dragged (translate and scale handles are active ImGui items).
-		bool is_dragging_gizmo() const { return m_rotate.ring >= 0; }
+		bool is_dragging_gizmo() const { return m_rotate.ring >= 0 || m_ui_move.active(); }
 
 		// Wireframe view of the editor camera. A state of this viewport, not of the level: it is not saved.
 		bool wireframe() const { return m_wireframe; }
@@ -92,6 +97,12 @@ namespace edt
 		void render_fps_overlay();
 		void render_orientation_gizmo(entt::registry& reg);
 		void render_transform_gizmo(entt::registry& reg, const glm::mat4& view, const glm::mat4& proj);
+		// The outlines of the selected UI elements and, when the primary one is an element, its translate gizmo in place of the
+		// node's: a layout applies no rotation and no scale.
+		void render_ui_selection(entt::registry& reg, const glm::mat4& view, const glm::mat4& proj, bool editable);
+		void render_ui_gizmo(entt::registry& reg, std::span<const entt::entity> selected, const glm::mat4& view, const glm::mat4& proj);
+		void cancel_ui_move(entt::registry* reg);
+		bool is_ui_element_selected() const;
 		scn::skeleton_component* find_skeleton_for_selected(entt::registry& reg);
 
 
@@ -117,6 +128,13 @@ namespace edt
 		float m_fps = 0.f;
 		float m_fps_timer = 0.f;
 		int m_frame_count = 0;
+		ui_move m_ui_move;
+		// The world the drag started in: its entities are gone with it.
+		entt::registry* m_ui_move_world = nullptr;
+		ecs::entity m_ui_move_primary = entt::null;
+		glm::vec2 m_ui_move_start{ 0.f };
+		std::function<void(std::vector<moved_element>)> m_on_ui_moved;
+		std::function<std::vector<std::uint64_t>()> m_selected_nodes;
 		std::optional<viewport_click> m_click;
 		std::function<void(const viewport_pick&)> m_on_pick;
 		std::function<void(const std::string&)> m_on_asset_dropped;
