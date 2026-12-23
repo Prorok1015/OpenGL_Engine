@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_document_creator.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_registration.h>
 #include <entt/entity/entity.hpp>
@@ -12,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-namespace scn { struct timeline_player; class context_set; }
+namespace scn { struct timeline_player; class context_set; class prefab_desc; }
 
 namespace edt
 {
@@ -31,12 +32,16 @@ namespace edt
 		// Why the asset index cannot judge a guid now: an agent's edit whose references hold a guid gets `busy` with it
 		// instead of a verdict from that index (#968). Null or nullopt: judged now.
 		std::function<std::optional<std::string>()> asset_index_wait = {};
+		// Writes a new prefab file for prefab.create_from_node (prefab_editor_component::create_file). Null: no project is open.
+		std::function<document_creation(std::string_view folder, std::string_view name, const scn::prefab_desc& content, const cmd::call& call)> create_prefab = {};
 	};
 
 	// scene.node.create/delete/duplicate/reparent/rename, component.add/remove/set, transform.set. A node is named by a
 	// ref as in node.get; every edit is one commit of the scene, recorded under the caller's origin. An optional
 	// `expected_generation` (the argument, else cmd::call::expected_generation) that is not the scene's gives `stale`.
 	// Inside a prefab instance only component.set and transform.set work: they write override records.
+	// prefab.create_from_node {ref, folder?, name} writes the node into a new prefab file and leaves an instance of it in its
+	// place, under the same ids (#1824); an undo brings the node back and the file stays in the project.
 	// timeline.preview {ref, on} sets the live player's preview in Edit and changes nothing of the document.
 	[[nodiscard]] std::vector<registration> register_scene_commands(cmd::command_registry& commands, scene_command_sources sources);
 

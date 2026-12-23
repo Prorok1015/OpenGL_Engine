@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/editor/edt_panel_base.h>
 #include <snk/scene/level/scn_world_desc.h>
+#include "edt_prefab_create_window.h"
 #include "edt_shape_menu.h"
 #include "edt_viewport_click.h"
 #include <functional>
@@ -32,6 +33,14 @@ namespace edt
 		void set_on_create_node(std::function<void(const std::string& type_name)> cb);
 		// A shape picked in "Add shape" (the request names the parent); called after the frame's tree is drawn, so the edit may rebuild the world.
 		void set_on_add_shape(std::function<void(const shape_request&)> cb) { m_on_add_shape = std::move(cb); }
+		// "Create Prefab from Node..." on a node of the world (#1824): `check` says why a name cannot be taken, `create` gets the path of the
+		// node from the world root and returns why it was not made. Called after the frame's tree is drawn. Null: no item.
+		using create_prefab_fn = std::function<std::string(const std::vector<uint64_t>& path, const std::string& folder, const std::string& name)>;
+		void set_prefab_creator(prefab_create_form::check_fn check, create_prefab_fn create)
+		{
+			m_check_prefab = std::move(check);
+			m_create_prefab = std::move(create);
+		}
 		void set_on_rename_node(std::function<void(const std::string& old_name, const std::string& new_name)> cb);
 		void set_on_duplicate_node(std::function<void(uint64_t node_id)> cb);
 		void set_on_duplicate_nodes(std::function<void(const std::vector<uint64_t>&)> cb);
@@ -131,6 +140,9 @@ namespace edt
 		shape_menu m_shape_menu;
 		std::function<void(const shape_request&)> m_on_add_shape;
 		std::optional<shape_request> m_pending_shape;
+		prefab_create_form::check_fn m_check_prefab;
+		create_prefab_fn m_create_prefab;
+		prefab_create_window m_prefab_window{ "Create Prefab from Node", "An undo brings the node back; the file stays in the project." };
 
 		std::vector<std::string> m_world_names;
 		int                      m_world_idx        = 0;
