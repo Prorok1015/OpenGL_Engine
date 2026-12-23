@@ -37,8 +37,9 @@ if(SNK_SANITIZE AND NOT SNK_SANITIZE STREQUAL "none")
 			# The data the sanitizers add to unit_tests (a record per UBSan check, a descriptor per ASan global) outgrew
 			# the 2 GB that 32-bit PC-relative references reach (#1600). The medium code model puts every data object
 			# in large sections, which GNU ld places after .bss and code reaches with 64-bit references. mold 2.30
-			# places them before .bss, inside that reach.
-			target_compile_options(snk_sanitizers INTERFACE -mcmodel=medium -mlarge-data-threshold=0)
+			# places them before .bss, inside that reach. The threshold keeps the 8-byte DW.ref pointers out of them:
+			# .gcc_except_table reaches those with 32 bits only.
+			target_compile_options(snk_sanitizers INTERFACE -mcmodel=medium -mlarge-data-threshold=8)
 		endif()
 	endif()
 	message(STATUS "Sanitizer build: ${SNK_SANITIZE}")
