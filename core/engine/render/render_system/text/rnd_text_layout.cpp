@@ -667,10 +667,10 @@ namespace
 					if (box.extent.x <= 0.0f || box.extent.y <= 0.0f) {
 						continue;
 					}
-					const glm::vec2 corner{ left + glyph.x + glyph.offset.x + box.bearing.x,
-						baseline - (box.bearing.y + glyph.offset.y) };
+					const glm::vec2 origin{ left + glyph.x + glyph.offset.x, baseline - glyph.offset.y };
+					const glm::vec2 corner{ origin.x + box.bearing.x, origin.y - box.bearing.y };
 					result.quads.push_back(rnd::glyph_quad{ glyph.font_index, glyph.glyph_index, corner * size,
-						box.extent * size, glyph.source, static_cast<std::uint32_t>(index), baseline * size });
+						box.extent * size, glyph.source, static_cast<std::uint32_t>(index), baseline * size, origin * size });
 				}
 			}
 			result.bounds = glm::vec2{ widest, content_height } * size;
