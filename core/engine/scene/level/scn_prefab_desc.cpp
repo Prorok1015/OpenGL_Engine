@@ -1,6 +1,7 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include "scn_hierarchy_destroy.h"
+#include "../scn_ui_rects.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_manifest.h>
 #include <snk/scene/scn_model.h>
@@ -2034,43 +2035,49 @@ void scn::trigger_hot_reload(scn::ecs_assembler& assembler, entt::registry& reg,
 		}
 	}
 
-	// One walk for the whole call: the live instances of a prefab share one node budget, however many there are.
-	const walk_scope scope;
-	spawn_walk& walk = scope.walk();
+	std::vector<entt::entity> rebuilt;
+	{
+		// One walk for the whole call: the live instances of a prefab share one node budget, however many there are.
+		const walk_scope scope;
+		spawn_walk& walk = scope.walk();
 
-	for (auto root_entity : roots_to_reload) {
-		// The reload of an instance above it may have destroyed this one, or refused the reference that made it one.
-		if (!reg.valid(root_entity)) continue;
-		const auto* instance = reg.try_get<scn::prefab_instance>(root_entity);
-		if (!instance || instance->source_prefab != desc->get_tag()) continue;
-		// Out of budget: a tree not started keeps all its live children, as the rest of a tree cut short does.
-		if (walk.over_budget) break; // the cut inside a tree already reported it, with this outcome
-		if (walk.nodes >= g_spawn_limits.nodes_per_spawn) {
-			egLOG_ERROR("desc", "a hot reload builds more than {} nodes "
-				"(project setting prefab_limits.nodes_per_spawn): "
-				"the other live instances of {} are left as they are",
-				g_spawn_limits.nodes_per_spawn, desc->get_tag().view());
-			walk.over_budget = true;
-			break;
+		for (auto root_entity : roots_to_reload) {
+			// The reload of an instance above it may have destroyed this one, or refused the reference that made it one.
+			if (!reg.valid(root_entity)) continue;
+			const auto* instance = reg.try_get<scn::prefab_instance>(root_entity);
+			if (!instance || instance->source_prefab != desc->get_tag()) continue;
+			// Out of budget: a tree not started keeps all its live children, as the rest of a tree cut short does.
+			if (walk.over_budget) break; // the cut inside a tree already reported it, with this outcome
+			if (walk.nodes >= g_spawn_limits.nodes_per_spawn) {
+				egLOG_ERROR("desc", "a hot reload builds more than {} nodes "
+					"(project setting prefab_limits.nodes_per_spawn): "
+					"the other live instances of {} are left as they are",
+					g_spawn_limits.nodes_per_spawn, desc->get_tag().view());
+				walk.over_budget = true;
+				break;
+			}
+			// An instance node keeps itself (it names the prefab again, so the changed one is picked up); a plain
+			// prefab root is rebuilt from the changed desc. A copy: reconcile replaces the prefab_instance it came from.
+			const scn::prefab_desc::prefab_node& remembered = instance->local_overrides;
+			const bool plain_root = remembered.components.empty();
+			const scn::prefab_desc::prefab_node node = plain_root ? desc->get_root() : remembered;
+			// An instance node is content of the file it was built in: open again, its records may instantiate the prefab (#993).
+			const res::tag content_of = plain_root ? res::tag{} : instance->content_of;
+			const bool file_known = !content_of.string().empty();
+			if (file_known && refuses_to_open(walk, content_of)) continue;
+
+			// A plain root is the changed prefab's own content, as in assemble_prefab; an instance node opens it itself.
+			std::vector<res::tag> inside(walk.open.begin(), walk.open.end());
+			if (plain_root) inside.push_back(desc->get_tag());
+			if (file_known) inside.push_back(content_of);
+			if (scope.outermost()) walk.roots = (plain_root || file_known) ? 1 : 0;
+			const open_scope opened(walk, inside);
+			reconcile_node(assembler, reg, root_entity, node, scn::reconcile_mode::reload, walk, {});
+			rebuilt.push_back(root_entity);
 		}
-		// An instance node keeps itself (it names the prefab again, so the changed one is picked up); a plain
-		// prefab root is rebuilt from the changed desc. A copy: reconcile replaces the prefab_instance it came from.
-		const scn::prefab_desc::prefab_node& remembered = instance->local_overrides;
-		const bool plain_root = remembered.components.empty();
-		const scn::prefab_desc::prefab_node node = plain_root ? desc->get_root() : remembered;
-		// An instance node is content of the file it was built in: open again, its records may instantiate the prefab (#993).
-		const res::tag content_of = plain_root ? res::tag{} : instance->content_of;
-		const bool file_known = !content_of.string().empty();
-		if (file_known && refuses_to_open(walk, content_of)) continue;
-
-		// A plain root is the changed prefab's own content, as in assemble_prefab; an instance node opens it itself.
-		std::vector<res::tag> inside(walk.open.begin(), walk.open.end());
-		if (plain_root) inside.push_back(desc->get_tag());
-		if (file_known) inside.push_back(content_of);
-		if (scope.outermost()) walk.roots = (plain_root || file_known) ? 1 : 0;
-		const open_scope opened(walk, inside);
-		reconcile_node(assembler, reg, root_entity, node, scn::reconcile_mode::reload, walk, {});
 	}
+	// After the walk: what an observer spawns has a budget of its own.
+	scn::detail::refill_ui_items(reg, rebuilt);
 }
 
 // Declared by hand in tests/scn_prefab_merge_tests.cpp, so it needs its own export.
