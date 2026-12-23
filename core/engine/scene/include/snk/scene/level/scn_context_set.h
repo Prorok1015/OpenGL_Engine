@@ -30,6 +30,7 @@
 
 namespace ds { class frame_metrics; }
 namespace rnd { class shader_object_params; }
+namespace gs { class module_images; }
 
 namespace scn
 {
@@ -93,8 +94,6 @@ namespace scn
 		// Cancels the set's tasks and waits for them on the layer's task system. Main thread, not from inside one of
 		// the set's tasks or their continuations. Idempotent; the set does it before its contexts go.
 		void stop_tasks();
-		// Holds `object` until the set ends, after its tasks and worlds; clear() (a level load) leaves it.
-		void keep_until_end(std::shared_ptr<void> object);
 		// The set whose contexts are being built, updated or loaded now on this thread (the main thread); null outside
 		// and on every other thread.
 		static context_set* current();
@@ -311,6 +310,9 @@ namespace scn
 		void set_base_services(ecs::system_factory& systems, scn::ecs_assembler& assembler, res::resource_system& resources);
 
 	private:
+		friend class gs::module_images;
+		// Holds `object` until clear() (a level load or switch, the set's end) has dropped the worlds.
+		void keep_until_clear(std::shared_ptr<void> object);
 		void rebuild_context_plan(uint32_t id, ecs::system_factory& sf);
 		// Takes the phase order from sf and re-resolves every context's phases against it.
 		void refresh_plan_slots(const ecs::system_factory& sf);

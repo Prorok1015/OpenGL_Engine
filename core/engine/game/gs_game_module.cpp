@@ -246,13 +246,31 @@ gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registr
 	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts), m_render(render)
 {
 	if (m_input) m_layer.keep(module_input_cleanup{ m_input->liveness() });
-	if (m_render) {
-		const res::tag root{ m_layer.resources().write_prefix() };
-		std::string_view module = root.relative();
-		module.remove_prefix(std::min(module.size(), std::string_view{ "modules/" }.size()));
-		if (module.ends_with('/')) module.remove_suffix(1);
-		m_images = std::make_shared<module_images>(m_render->get_texture_manager(), module.empty() ? "module" : module);
+	if (!m_render) {
+		m_no_images = "the engine draws nothing";
+		return;
 	}
+	const res::tag root{ m_layer.resources().write_prefix() };
+	std::string_view module = root.relative();
+	if (constexpr std::string_view folder = "modules/"; module.starts_with(folder)) module.remove_prefix(folder.size());
+	if (module.ends_with('/')) module.remove_suffix(1);
+	if (const std::string why = module_images::name_problem(module); !why.empty()) {
+		m_no_images = std::format("the module's name cannot be a part of a tag: {}", why);
+		return;
+	}
+	m_images = std::make_shared<module_images>(m_render->get_texture_manager(), module);
+}
+
+gs::module_images* gs::module_context::images_here(std::string_view call) const
+{
+	if (!m_images) {
+		return nullptr;
+	}
+	if (!m_images->textures().on_owner_thread()) {
+		egLOG_ERROR("render/texture", "module_context::{}: main thread only, use then_main", call);
+		return nullptr;
+	}
+	return m_images.get();
 }
 
 scn::context_set* gs::module_context::running_set() const
@@ -271,21 +289,24 @@ scn::context_set* gs::module_context::running_set() const
 
 res::tag gs::module_context::register_runtime(std::string_view name, const std::function<rnd::texture_id(const res::tag&)>& add)
 {
-	ASSERT_MSG(!ds::task_system::on_worker(), "module_context: an image is registered on the main thread, use then_main");
-	if (ds::task_system::on_worker()) {
+	if (!m_images) {
+		if (!m_no_images_said.exchange(true)) egLOG_ERROR("render/texture", "the module registers no images: {}", m_no_images);
 		return {};
 	}
-	if (!m_images || m_images->closed()) {
-		egLOG_ERROR("render/texture", "the module's image is not registered: {}",
-			m_images ? "the module is being unloaded" : "the engine draws nothing");
+	module_images* images = images_here("register_image");
+	if (!images) {
+		return {};
+	}
+	if (images->closed()) {
+		egLOG_ERROR("render/texture", "the module's image is not registered: the module is being unloaded");
 		return {};
 	}
 	scn::context_set* set = running_set();
-	const res::tag image = m_images->tag_for(set, name);
-	if (!image.is_valid() || !add(image).is_valid()) {
+	const res::tag image = images->tag_for(set, name);
+	if (!image.is_valid() || !images->has_room_for(image) || !add(image).is_valid()) {
 		return {};
 	}
-	m_images->add(m_images, image, set);
+	images->add(m_images, image, set);
 	return image;
 }
 
@@ -302,18 +323,21 @@ res::tag gs::module_context::register_pixels(std::string_view name, std::span<co
 
 bool gs::module_context::release_image(const res::tag& image)
 {
-	return m_images && m_images->release(image);
+	module_images* images = images_here("release_image");
+	return images && images->release(image);
 }
 
 bool gs::module_context::image_ready(const res::tag& image) const
 {
-	return m_images && m_images->contains(image) && m_images->textures().is_ready(m_images->textures().id_of(image));
+	const module_images* images = images_here("image_ready");
+	return images && images->contains(image) && images->textures().is_ready(images->textures().id_of(image));
 }
 
 bool gs::module_context::image_failed(const res::tag& image) const
 {
-	return m_images && m_images->contains(image)
-		&& (m_images->textures().registration_failed(image) || m_images->textures().has_failed(m_images->textures().id_of(image)));
+	const module_images* images = images_here("image_failed");
+	return images && images->contains(image)
+		&& (images->textures().registration_failed(image) || images->textures().has_failed(images->textures().id_of(image)));
 }
 
 void gs::module_context::release_images()

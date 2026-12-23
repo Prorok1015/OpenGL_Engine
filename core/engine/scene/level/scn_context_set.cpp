@@ -44,12 +44,9 @@ scn::context_set::~context_set()
 {
 	stop_tasks();
 	clear();
-	while (!m_kept.empty()) {
-		m_kept.pop_back();
-	}
 }
 
-void scn::context_set::keep_until_end(std::shared_ptr<void> object)
+void scn::context_set::keep_until_clear(std::shared_ptr<void> object)
 {
 	m_kept.push_back(std::move(object));
 }
@@ -453,6 +450,9 @@ void scn::context_set::clear()
 		m_embedded->problems.clear();
 		m_embedded->problem_rows.clear();
 		++m_embedded->generation;
+	}
+	while (!m_kept.empty()) {
+		m_kept.pop_back();
 	}
 }
 
