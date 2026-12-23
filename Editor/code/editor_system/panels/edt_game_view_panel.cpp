@@ -113,7 +113,7 @@ namespace edt
 
 		const ImVec2 avail = ImGui::GetContentRegionAvail();
 		if (draw_picked_camera(*reg, { avail.x, avail.y }) && m_input_target)
-			bind_item_input(m_router, m_input_target());
+			bind_item_game_view(m_router, m_input_target());
 	}
 
 	void game_view_panel::render_fullscreen()
@@ -135,12 +135,17 @@ namespace edt
 		ImGui::PopStyleColor();
 		ImGui::PopStyleVar(3);
 		m_input_rect.reset();
+		m_image_rect.reset();
 		if (shown) {
 			m_target.reset();
 			const char* why = nullptr;
 			if (entt::registry* reg = pick_registry(why)) {
 				const ImVec2 avail = ImGui::GetContentRegionAvail();
-				draw_picked_camera(*reg, { avail.x, avail.y });
+				if (draw_picked_camera(*reg, { avail.x, avail.y })) {
+					const ImVec2 min = ImGui::GetItemRectMin();
+					const ImVec2 max = ImGui::GetItemRectMax();
+					m_image_rect = glm::vec4{ min.x, min.y, max.x - min.x, max.y - min.y };
+				}
 			} else {
 				ImGui::TextDisabled("%s", why);
 			}
@@ -156,7 +161,14 @@ namespace edt
 		// Bindings are cleared every frame; the whole window is the game's, hovered or not.
 		const std::optional<glm::vec4> rect = std::exchange(m_input_rect, std::nullopt);
 		if (!rect || !m_router || !m_input_target) return;
-		bind_game_window_input(m_router, m_input_target(), { rect->x, rect->y }, { rect->z, rect->w },
+		const auto target = m_input_target();
+		const bool bound = bind_game_window_input(m_router, target, { rect->x, rect->y }, { rect->z, rect->w },
 			m_input_blocked && m_input_blocked());
+		// Over the image the binding of the view wins: what the game shows by screen displays takes input there.
+		if (bound && m_image_rect) {
+			const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;
+			m_router->bind_game_view(*target, make_input_area({ m_image_rect->x, m_image_rect->y },
+				{ m_image_rect->z, m_image_rect->w }, { fb_scale.x, fb_scale.y }));
+		}
 	}
 }

@@ -14,6 +14,12 @@
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/editor/edt_selection_service.h>
+#include <snk/game/gs_input_routing.h>
+#include <snk/input/inp_ecs_input_manager.h>
+#include <snk/input/inp_events.hpp>
+#include <snk/input/inp_input_router.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -74,6 +80,19 @@ constexpr const char* HUD_LEVEL = R"json({"__type":"level_desc","name":"lv","wor
 constexpr const char* HUD_DISPLAY = R"json({"__type":"prefab_desc","__version":5,
 	"components":{"display":{"__type":"world_display_desc","world":"hud","output":"screen"}},
 	"children":[{"__id":"00000000000000b1","name":"scale"}]})json";
+
+// #1634: a menu on the screen whose clicks a system of the module hears.
+constexpr const char* CLICK_LEVEL = R"json({"__type":"level_desc","name":"lv","worlds":[
+	{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[
+		{"__id":"00000000000000e1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,"viewport":[0,0,640,360]}}},
+		{"__id":"00000000000000e2","name":"screen","components":{
+			"display":{"__type":"world_display_desc","world":"menu","output":"screen"},"input":{"__type":"display_input_desc"}}}]},
+	{"__type":"world_desc","__version":5,"name":"menu","systems":["scn::ui_layout","scn::ui_pointer","dll::menu_clicks"],"children":[
+		{"__id":"00000000000000f1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,
+			"color_targets":["memory://__menu_rt"],"viewport":[0,0,640,360]}}},
+		{"__id":"00000000000000f2","name":"layout","components":{"root":{"__type":"ui_root_desc","size":[640,360]}},"children":[
+			{"__id":"00000000000000f3","name":"button","components":{
+				"at":{"__type":"ui_anchor_desc","offset_max":[100,50]},"takes":{"__type":"ui_capture_desc"}}}]}]}]})json";
 
 struct dll_play_fixture : test_util::module_env
 {
@@ -344,6 +363,60 @@ BOOST_AUTO_TEST_CASE(a_hud_of_a_module_and_its_worlds_are_made_again_by_the_buil
 	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
 	frames();
 	check_hud();
+}
+
+BOOST_AUTO_TEST_CASE(a_click_on_a_menu_reaches_the_module_and_again_after_a_reload_in_play)
+{
+	scn::init_ui_layout_system(sf);
+	scn::init_ui_pointer_system(sf);
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(CLICK_LEVEL);
+	BOOST_REQUIRE(play.start());
+
+	auto source = std::make_shared<inp::ecs_input_manager>();
+	inp::input_router router(source);
+	const auto send = [&source](auto payload) {
+		inp::input_event e;
+		e.construct_payload<decltype(payload)>(payload);
+		source->on_handle_event(nullptr, e);
+	};
+	const auto frame = [this, &router] {
+		router.clear_bindings();
+		router.bind_game_view({ std::string{ edt::k_play_set }, "w0" }, { 0, 0, 640, 360 });
+		gs::route_input(router, contexts());
+		run_frame();
+		pump();
+	};
+	const auto click = [&] {
+		send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::DOWN });
+		frame();
+		send(core::inp::mouse_click_event{ core::inp::MOUSE_BUTTONS::LEFT, core::inp::KEY_ACTION::UP });
+		frame();
+		frame();
+	};
+	const auto heard = [this] {
+		scn::context_set* set = contexts().find_set(edt::k_play_set);
+		scn::world_context* menu = set ? set->find("menu") : nullptr;
+		if (!menu) return -1;
+		auto view = menu->state().view<dll_game::dll_clicks>();
+		return view.size() == 1u ? view.get<dll_game::dll_clicks>(view.front()).count : -1;
+	};
+	send(core::inp::cursor_move_event{ glm::vec2{ 50.f, 25.f } });
+	for (int i = 0; i < 3; ++i) frame();
+	const int before = heard();
+	BOOST_REQUIRE(before >= 0);
+	click();
+	BOOST_TEST(heard() == before + 1);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	for (int i = 0; i < 3; ++i) frame();
+	const int after = heard();
+	BOOST_REQUIRE(after >= 0);
+	click();
+	BOOST_TEST(heard() == after + 1);
 }
 
 // #551: a despawn asked for between two frames is carried out before Play's snapshot, not lost in it.

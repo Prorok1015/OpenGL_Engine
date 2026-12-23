@@ -5,7 +5,12 @@
 #include <snk/input/inp_input_stack.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_input_displays.h>
+#include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
+#include <snk/common/mem_allocator.h>
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -270,7 +275,112 @@ namespace
 		inp::apply_commands(stack, commands, worlds);
 	}
 
-	void route_set(inp::input_router& router, scn::context_set& set, const std::shared_ptr<const inp::action_map>& actions)
+	// A world shown by screen displays, with the one that gives it the cursor this frame.
+	struct shown_world
+	{
+		const scn::input_display* display = nullptr;
+		// The cursor and where it was, in the viewport pixels of the display's camera.
+		glm::vec2 at{ 0.f };
+		glm::vec2 before{ 0.f };
+		bool inside = false;
+		bool held = false;
+		bool modal = false;
+	};
+
+	struct view_frame
+	{
+		// The main view in the window and its own size.
+		glm::vec2 origin{ 0.f };
+		glm::vec2 size{ 0.f };
+		glm::ivec2 view{ 0 };
+
+		glm::vec2 to_display(const scn::input_display& display, glm::vec2 cursor) const
+		{
+			const glm::vec2 in_view = (cursor - origin) * glm::vec2{ view } / size;
+			return (in_view - glm::vec2{ display.rect.x, display.rect.y }) / glm::vec2{ display.rect.z, display.rect.w };
+		}
+	};
+
+	std::optional<view_frame> frame_of(inp::input_router& router, scn::context_set& set, const gs::display_routing& routing)
+	{
+		const auto view = router.game_view_of(set.name());
+		if (!view) return std::nullopt;
+		const glm::ivec2 window = view->rect ? glm::ivec2{ view->rect->z - view->rect->x, view->rect->w - view->rect->y } : routing.window_size;
+		const scn::main_view main = scn::find_main_view(set, window);
+		if (!main.world) return std::nullopt;
+		view_frame out;
+		out.view = { main.view.viewport.z, main.view.viewport.w };
+		out.origin = view->rect ? glm::vec2{ view->rect->x, view->rect->y } : glm::vec2{ main.view.viewport.x, main.view.viewport.y };
+		out.size = view->rect ? glm::vec2{ window } : glm::vec2{ out.view };
+		if (out.view.x < 1 || out.view.y < 1 || out.size.x <= 0.f || out.size.y <= 0.f) return std::nullopt;
+		return out;
+	}
+
+	bool region_holds(const inp::input_capture* capture, glm::vec2 at)
+	{
+		return capture && std::ranges::any_of(capture->regions, [at](const glm::ivec4& r) {
+			return at.x >= r.x && at.x <= r.z && at.y >= r.y && at.y <= r.w;
+		});
+	}
+
+	// One entry per shown world, the top display's world first. A held button keeps the display it was pressed on.
+	std::pmr::vector<shown_world> shown_worlds(const inp::input_router& router, std::string_view set,
+		const std::pmr::vector<scn::input_display>& displays, const view_frame& frame, const inp::input_state& raw)
+	{
+		std::pmr::vector<shown_world> out(ds::frame_allocator());
+		out.reserve(displays.size());
+		const auto* hold = router.held_display(set);
+		const auto is_held = [hold](const scn::input_display& display) {
+			return hold && hold->entity == entt::to_integral(display.entity) && hold->holder == display.holder->get_name()
+				&& hold->world == display.world->get_name();
+		};
+		for (auto it = displays.rbegin(); it != displays.rend(); ++it) {
+			const scn::input_display& display = *it;
+			shown_world now{ &display };
+			now.modal = display.modal;
+			if (display.pointer && display.rect.z > 0 && display.rect.w > 0) {
+				const glm::vec2 frac = frame.to_display(display, raw.mouse_pos);
+				now.at = display.origin + frac * display.extent;
+				now.before = display.origin + frame.to_display(display, raw.mouse_prev) * display.extent;
+				now.inside = frac.x >= 0.f && frac.y >= 0.f && frac.x < 1.f && frac.y < 1.f && now.at.x >= 0.f && now.at.y >= 0.f
+					&& now.at.x < display.viewport.x && now.at.y < display.viewport.y;
+				now.held = is_held(display);
+			}
+			const auto known = std::ranges::find_if(out, [&](const shown_world& other) { return other.display->world == display.world; });
+			if (known == out.end()) {
+				out.push_back(now);
+				continue;
+			}
+			const bool modal = known->modal || now.modal;
+			const bool better = now.held || (!known->held && now.display->pointer && (!known->display->pointer || (now.inside && !known->inside)));
+			if (better) *known = now;
+			known->modal = modal;
+		}
+		return out;
+	}
+
+	// What a display above has taken is not under the cursor of the ones below.
+	void cover_lower_displays(std::pmr::vector<shown_world>& shown, const std::vector<entry>& entries)
+	{
+		bool covered = false;
+		for (shown_world& world : shown) {
+			world.inside = world.inside && !covered;
+			const auto e = std::ranges::find(entries, world.display->world, &entry::context);
+			covered = covered || world.modal || (world.inside && e != entries.end() && region_holds(e->capture, world.at));
+		}
+	}
+
+	inp::routed_input routed_to(const shown_world& world, const inp::input_state& raw)
+	{
+		inp::routed_input out{ raw, true };
+		out.state.mouse_pos = world.at;
+		out.state.mouse_prev = world.before;
+		out.state.mouse_dir = (world.before - world.at) / (glm::vec2{ world.display->viewport } * 0.5f);
+		return out;
+	}
+
+	void route_set(inp::input_router& router, scn::context_set& set, const std::shared_ptr<const inp::action_map>& actions,
+		const gs::display_routing& routing)
 	{
 		const inp::input_state& raw = router.raw_state();
 		const glm::vec2 cursor = raw.mouse_pos;
@@ -285,6 +395,32 @@ namespace
 		});
 
 		const std::string_view set_name = set.name();
+		std::pmr::vector<scn::input_display> displays(ds::frame_allocator());
+		std::pmr::vector<shown_world> shown(ds::frame_allocator());
+		if (const auto frame = frame_of(router, set, routing)) {
+			displays.reserve(entries.size() * 2);
+			scn::collect_input_displays(set, frame->view, routing.target_size, displays);
+			shown = shown_worlds(router, set_name, displays, *frame, raw);
+			cover_lower_displays(shown, entries);
+		}
+		std::pmr::vector<inp::world_cursor> cursors(ds::frame_allocator());
+		cursors.reserve(shown.size());
+		for (const shown_world& world : shown) {
+			const auto e = std::ranges::find(entries, world.display->world, &entry::context);
+			if (e == entries.end()) continue;
+			if (world.display->pointer) e->routed = routed_to(world, raw);
+			else e->routed.focused = true;
+			cursors.push_back({ world.display->world->get_name(), world.inside || world.held ? std::optional{ world.at } : std::nullopt });
+		}
+		const auto shown_of = [&shown](const scn::world_context* context) {
+			return std::ranges::find_if(shown, [context](const shown_world& world) { return world.display->world == context; });
+		};
+		// The displays' worlds lie over the others, the higher display on top.
+		int above_others = 0;
+		for (const auto& e : entries) {
+			if (shown_of(e.context) == shown.end()) above_others = std::max(above_others, base_order(*e.context) + 1);
+		}
+
 		// Actions exist in Play and Step (INPUT_STACK.md 3.4): an Edit set keeps every raw key.
 		static const std::shared_ptr<const inp::action_map> no_actions;
 		const std::shared_ptr<const inp::action_map>& live_actions = set.mode() == ecs::run_mode::edit ? no_actions : actions;
@@ -295,7 +431,13 @@ namespace
 		std::vector<std::string> fed;
 		for (const auto& e : entries) {
 			const std::string name{ e.context->get_name() };
-			stack.put(name, e.context->desc_index(), base_layer(e, &e == reader));
+			inp::stack_layer_desc layer = base_layer(e, &e == reader);
+			if (const auto world = shown_of(e.context); world != shown.end()) {
+				const auto& defaults = e.context->input_stack();
+				if (!defaults || !defaults->order) layer.order = above_others + static_cast<int>(shown.end() - world) - 1;
+				layer.block_below = layer.block_below || world->modal;
+			}
+			stack.put(name, e.context->desc_index(), std::move(layer));
 			present.push_back(name);
 			// Contexts the router handed the full state to; the rest stay neutral as before.
 			if (e.routed.focused) fed.push_back(name);
@@ -310,15 +452,20 @@ namespace
 		inp::input_router::mouse_hold hold = router.hold(set_name);
 		if (!fed.empty() && button_down && !hold.active) {
 			// The press (or the first sight of an already pressed button) decides who owns the drag.
-			const inp::stack_entry* taker = inp::mouse_taker_entry(stack, fed, cursor);
+			const inp::stack_entry* taker = inp::mouse_taker_entry(stack, fed, cursor, cursors);
 			hold = { true, taker != nullptr, taker ? target_of(set_name, taker->world) : inp::input_target{}, taker ? taker->layer.name : std::string{} };
 			router.set_hold(set_name, hold);
+			for (const shown_world& world : shown) {
+				if (!taker || !world.inside || world.display->world->get_name() != taker->world) continue;
+				router.hold_display(set_name, { taker->world, std::string{ world.display->holder->get_name() },
+					entt::to_integral(world.display->entity) });
+			}
 		}
 
 		// An owner that is gone (destroyed, or no longer fed by the target) leaves the held
 		// button with nobody until it is released: it must not fall through to the others.
 		const inp::drag_hold drag{ hold.active, hold.captured, hold.owner.set == set_name ? hold.owner.context : std::string{}, hold.layer };
-		inp::stack_resolution resolved = inp::resolve(stack, fed, cursor, engaged, drag, live_actions.get());
+		inp::stack_resolution resolved = inp::resolve(stack, fed, cursor, engaged, drag, live_actions.get(), cursors);
 		// The memory of fronts of every layer follows the physical state; the actions learn what is armed (INPUT_STACK.md 5).
 		inp::arm_actions(stack, resolved, raw, live_actions.get());
 
@@ -336,6 +483,12 @@ namespace
 				injection = injection_for(router, e, read, set_name, injected);
 			}
 			write(e, resolved.find(e.context->get_name()), bound, read, std::move(injection));
+			const auto world = shown_of(e.context);
+			if (world != shown.end() && world->display->pointer) {
+				e.context->state().ctx().insert_or_assign(scn::display_cursor{ world->display->camera, world->inside || world->held });
+			} else {
+				e.context->state().ctx().erase<scn::display_cursor>();
+			}
 		}
 		// The worlds' input is written: the layers are not needed any more this frame.
 		router.set_last_layers(set_name, std::move(resolved.layers));
@@ -349,10 +502,16 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts)
 
 void gs::route_input(inp::input_router& router, scn::context_manager& contexts, const std::shared_ptr<const inp::action_map>& actions)
 {
+	route_input(router, contexts, actions, display_routing{});
+}
+
+void gs::route_input(inp::input_router& router, scn::context_manager& contexts, const std::shared_ptr<const inp::action_map>& actions,
+	const display_routing& displays)
+{
 	std::vector<std::string> sets;
-	contexts.for_each_set([&router, &actions, &sets](scn::context_set& set) {
+	contexts.for_each_set([&router, &actions, &sets, &displays](scn::context_set& set) {
 		sets.emplace_back(set.name());
-		route_set(router, set, actions);
+		route_set(router, set, actions, displays);
 	});
 	for (const auto& dropped : router.drop_commands_except(sets)) {
 		if (router.warn_once(dropped.set, "#command-set")) {

@@ -16,6 +16,7 @@
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/scn_animation.h>
 #include <snk/scene/level/scn_prefab_spawn.h>
 #include <snk/scene/level/scn_scene_switch.h>
@@ -154,6 +155,16 @@ constexpr bool k_keeper_traps = true;
 #else
 constexpr bool k_keeper_traps = false;
 #endif
+
+void dll_menu_clicks(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
+{
+	auto counted = reg.view<dll_game::dll_clicks>();
+	if (counted.empty()) reg.emplace<dll_game::dll_clicks>(reg.create());
+	auto& clicks = reg.get<dll_game::dll_clicks>(reg.view<dll_game::dll_clicks>().front());
+	for (const auto& event : events.events()) {
+		if (event.payload.kind == scn::ui_pointer_kind::click) ++clicks.count;
+	}
+}
 
 struct dll_keeper : ecs::system_interface
 {
@@ -334,6 +345,8 @@ private:
 		layer.systems().register_system<&dll_back_to_idle>(std::string{ dll_game::back_to_idle_system_name },
 			{ .phase = ecs::phase::post_update });
 		layer.systems().register_system<&dll_timeline_heard>(std::string{ dll_game::timeline_heard_system_name },
+			{ .phase = ecs::phase::post_update });
+		layer.systems().register_system<&dll_menu_clicks>(std::string{ dll_game::menu_click_system_name },
 			{ .phase = ecs::phase::post_update });
 		layer.systems().register_system<&dll_timeline_start>(std::string{ dll_game::timeline_start_system_name },
 			{ .phase = ecs::phase::pre_update });

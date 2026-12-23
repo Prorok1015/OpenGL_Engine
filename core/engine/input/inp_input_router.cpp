@@ -40,6 +40,23 @@ void inp::input_router::bind(input_target target, const glm::ivec4& rect)
 	m_bindings.push_back(binding{ std::move(target), rect });
 }
 
+void inp::input_router::bind_game_view(input_target target, const glm::ivec4& rect)
+{
+	m_bindings.push_back(binding{ std::move(target), rect, true });
+}
+
+std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std::string_view set) const
+{
+	const glm::vec2 cursor = m_source->raw().mouse_pos;
+	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
+		if (!contains(it->rect, cursor)) continue;
+		if (!it->game_view || it->target.set != set) return std::nullopt;
+		return game_view{ it->rect };
+	}
+	if (!m_default || m_default->set != set) return std::nullopt;
+	return game_view{};
+}
+
 void inp::input_router::clear_bindings()
 {
 	m_bindings.clear();
@@ -67,6 +84,9 @@ void inp::input_router::forget_set(std::string_view set)
 	}
 	if (const auto it = m_last_layers.find(set); it != m_last_layers.end()) {
 		m_last_layers.erase(it);
+	}
+	if (const auto it = m_display_holds.find(set); it != m_display_holds.end()) {
+		m_display_holds.erase(it);
 	}
 	if (const auto it = m_commands.find(set); it != m_commands.end()) {
 		m_commands.erase(it);

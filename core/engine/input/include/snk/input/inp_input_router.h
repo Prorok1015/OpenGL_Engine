@@ -57,6 +57,29 @@ namespace inp
 		// Rect is {x0, y0, x1, y1} in framebuffer pixels, bounds included. Panels bind every frame;
 		// bindings live until clear_bindings(). Overlapping rects: the one bound last wins.
 		void bind(input_target target, const glm::ivec4& rect);
+		// A binding of the image of a game's view: the worlds its set shows by screen displays take input through it too.
+		// The default target is such a view.
+		void bind_game_view(input_target target, const glm::ivec4& rect);
+		struct game_view
+		{
+			// Where the view is in the window; none: the default target, over the whole window.
+			std::optional<glm::ivec4> rect;
+		};
+		// The game view of `set` the cursor is over; none when another binding or nothing wins it.
+		std::optional<game_view> game_view_of(std::string_view set) const;
+		// The display a held button keeps the cursor of a world with, until every button is released.
+		struct display_hold
+		{
+			std::string world;
+			// The display: the world it is in and its entity.
+			std::string holder;
+			std::uint32_t entity = 0;
+		};
+		const display_hold* held_display(std::string_view set) const {
+			const auto it = m_display_holds.find(set);
+			return it == m_display_holds.end() ? nullptr : &it->second;
+		}
+		void hold_display(std::string_view set, display_hold hold) { m_display_holds.insert_or_assign(std::string{ set }, std::move(hold)); }
 		void clear_bindings();
 		std::size_t binding_count() const { return m_bindings.size(); }
 
@@ -87,7 +110,7 @@ namespace inp
 			return it == m_holds.end() ? mouse_hold{} : it->second;
 		}
 		void set_hold(std::string_view set, mouse_hold hold) { m_holds.insert_or_assign(std::string{ set }, std::move(hold)); }
-		void clear_holds() { m_holds.clear(); }
+		void clear_holds() { m_holds.clear(); m_display_holds.clear(); }
 		// The layers of a set (INPUT_STACK.md); gs::route_input keeps the base layer of every world in it.
 		input_stack& stack(std::string_view set);
 		// The live layers of the set's last gs::route_input, top first, with what reached each (MCP's input.actions); null
@@ -152,6 +175,7 @@ namespace inp
 		{
 			input_target target;
 			glm::ivec4 rect;
+			bool game_view = false;
 		};
 
 		std::shared_ptr<const ecs_input_manager> m_source;
@@ -165,5 +189,6 @@ namespace inp
 		std::shared_ptr<input_router*> m_self;
 		// Last: input_router is made by the engine, but keep the older members where they were.
 		std::map<std::string, std::vector<layer_reach>, std::less<>> m_last_layers;
+		std::map<std::string, display_hold, std::less<>> m_display_holds;
 	};
 }

@@ -89,6 +89,7 @@
 #include <snk/scene/level/scn_world_display_desc.h>
 #include <snk/scene/level/scn_display_input_desc.h>
 #include <snk/scene/level/scn_display_fit_desc.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -185,6 +186,8 @@ namespace gs
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,
 			// Engine events a module's event_reader<T> copies out of the bus.
 			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
+			// #1634: the pointer events of UI elements and the ctx of a world a screen display gives input.
+			scn::ui_pointer_event, scn::ui_pointer_kind, scn::display_cursor,
 			// The module constructs and moves it, so its size stays in the key; its logic is behind exports since #922 PR 3.
 			ds::app_data_storage,
 			// register_desc_spawner builds the pair and inserts it into the assembler's map in module code;

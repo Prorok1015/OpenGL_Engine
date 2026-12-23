@@ -1,0 +1,144 @@
+#include <snk/scene/ui/scn_ui_pointer.h>
+#include "scn_ui_rects.h"
+#include <snk/common/mem_allocator.h>
+#include <snk/input/inp_events.hpp>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+
+#include <boost/json.hpp>
+#include <entt/entt.hpp>
+
+#include <cstddef>
+#include <memory_resource>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+namespace
+{
+	constexpr std::size_t k_max_depth = 256;
+
+	struct pointer_memory
+	{
+		entt::entity hovered = entt::null;
+		entt::entity pressed = entt::null;
+		bool down = false;
+	};
+
+	std::string_view name_of(scn::ui_pointer_kind kind)
+	{
+		switch (kind) {
+		case scn::ui_pointer_kind::enter: return "enter";
+		case scn::ui_pointer_kind::leave: return "leave";
+		case scn::ui_pointer_kind::press: return "press";
+		case scn::ui_pointer_kind::release: return "release";
+		case scn::ui_pointer_kind::click: return "click";
+		}
+		return "";
+	}
+
+	// The cursor in UI units, as the camera of the display sees the layout.
+	std::optional<glm::vec2> ui_point(const entt::registry& reg, const scn::display_cursor& cursor, glm::vec2 pixels, glm::vec2 root_size)
+	{
+		if (!cursor.inside || !reg.valid(cursor.camera)) return std::nullopt;
+		const auto* camera = reg.try_get<scn::camera_component>(cursor.camera);
+		if (!camera || camera->m_viewport.size.x < 1 || camera->m_viewport.size.y < 1) return std::nullopt;
+		const glm::vec2 frac = pixels / glm::vec2{ camera->m_viewport.size };
+		const auto* view = reg.try_get<scn::camera_pipeline>(cursor.camera);
+		if (view && view->rect && has_area(*view->rect)) {
+			return glm::vec2{ view->rect->left, view->rect->top }
+				+ frac * glm::vec2{ view->rect->right - view->rect->left, view->rect->bottom - view->rect->top };
+		}
+		return frac * root_size;
+	}
+
+	bool holds(glm::vec2 min, glm::vec2 max, glm::vec2 at)
+	{
+		return at.x >= min.x && at.y >= min.y && at.x < max.x && at.y < max.y;
+	}
+
+	// The topmost element that takes the pointer at `at`: a later one of the tree is drawn over an earlier one.
+	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at)
+	{
+		entt::entity found = entt::null;
+		std::pmr::vector<std::pair<entt::entity, std::size_t>> stack(ds::frame_allocator());
+		stack.reserve(64);
+		stack.emplace_back(root, 0);
+		while (!stack.empty()) {
+			const auto [entity, depth] = stack.back();
+			stack.pop_back();
+			if (!reg.valid(entity)) continue;
+			if (const auto* rect = reg.try_get<scn::ui_rect>(entity); rect && reg.all_of<scn::ui_capture>(entity)
+				&& !reg.all_of<scn::hidden_component>(entity) && holds(rect->min, rect->max, at)) {
+				const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
+				if (!clip || holds(clip->min, clip->max, at)) found = entity;
+			}
+			const auto* kids = depth < k_max_depth ? reg.try_get<scn::children_component>(entity) : nullptr;
+			if (!kids) continue;
+			for (auto it = kids->children.rbegin(); it != kids->children.rend(); ++it) stack.emplace_back(*it, depth + 1);
+		}
+		return found;
+	}
+
+	bool takes_pointer(const entt::registry& reg, entt::entity element)
+	{
+		return element != entt::null && reg.valid(element) && reg.all_of<scn::ui_capture, scn::ui_rect>(element);
+	}
+
+	void ui_pointer_system(entt::registry& reg, ecs::event_writer<scn::ui_pointer_event>& events)
+	{
+		const auto* cursor = reg.ctx().find<scn::display_cursor>();
+		auto* memory = reg.ctx().find<pointer_memory>();
+		if (!cursor && !memory) return;
+		if (!memory) memory = &reg.ctx().emplace<pointer_memory>();
+		const auto* input = reg.ctx().find<inp::input_state>();
+
+		entt::entity hovered = entt::null;
+		glm::vec2 at{ 0.f };
+		if (cursor && input) {
+			const scn::detail::ui_world_order order = scn::detail::walk_ui_world(reg);
+			if (const auto base = scn::detail::ui_layout_base_of(reg, order)) {
+				if (const auto point = ui_point(reg, *cursor, input->mouse_pos, base->size)) {
+					at = *point;
+					hovered = element_at(reg, base->root, at);
+				}
+			}
+		}
+		const auto say = [&](entt::entity element, scn::ui_pointer_kind kind) {
+			if (!events.bound() || !takes_pointer(reg, element)) return;
+			const auto& rect = reg.get<scn::ui_rect>(element);
+			events.emit(scn::ui_pointer_event{ element, kind, at - rect.min });
+		};
+		if (hovered != memory->hovered) {
+			say(memory->hovered, scn::ui_pointer_kind::leave);
+			say(hovered, scn::ui_pointer_kind::enter);
+			memory->hovered = hovered;
+		}
+		const bool down = cursor && input && input->mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)];
+		if (down && !memory->down) {
+			memory->pressed = hovered;
+			say(hovered, scn::ui_pointer_kind::press);
+		} else if (!down && memory->down) {
+			say(memory->pressed, scn::ui_pointer_kind::release);
+			if (memory->pressed == hovered) say(hovered, scn::ui_pointer_kind::click);
+			memory->pressed = entt::null;
+		}
+		memory->down = down;
+	}
+}
+
+std::string scn::ui_pointer_event_json(const ui_pointer_event& event)
+{
+	boost::json::object out;
+	out["element"] = event.element == entt::null ? boost::json::value{} : boost::json::value(entt::to_integral(event.element));
+	out["kind"] = name_of(event.kind);
+	out["local"] = boost::json::array{ event.local.x, event.local.y };
+	return boost::json::serialize(out);
+}
+
+void scn::init_ui_pointer_system(ecs::system_factory& factory)
+{
+	factory.register_system<&ui_pointer_system>("scn::ui_pointer", { .phase = ecs::phase::pre_update });
+}
