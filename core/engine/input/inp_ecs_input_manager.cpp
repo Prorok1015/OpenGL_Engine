@@ -29,7 +29,8 @@ bool inp::ecs_input_manager::on_handle_event(wnd::handle win, const inp::input_e
 		m_raw.mouse_pos = payload->pos;
 		m_raw.mouse_dir = m_raw.mouse_prev - m_raw.mouse_pos;
 	} else if (const auto* payload = evt.get_payload<core::inp::scroll_move_event>()) {
-		m_raw.scroll = payload->direction;
+		// A fast wheel sends several events before the frame reads them.
+		m_raw.scroll += payload->direction;
 	}
 	return false;
 }

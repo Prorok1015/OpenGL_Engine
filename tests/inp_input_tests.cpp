@@ -194,6 +194,19 @@ BOOST_AUTO_TEST_CASE(EcsManager_ScrollIsLatchedUntilFrameDeltasReset)
 	BOOST_TEST((state.mouse_dir == glm::vec2{ 0 }));
 }
 
+BOOST_AUTO_TEST_CASE(EcsManager_ScrollEventsOfOneFrameAddUp)
+{
+	inp::ecs_input_manager mgr;
+	mgr.on_handle_event(nullptr, scroll_event({ 0, 1 }));
+	mgr.on_handle_event(nullptr, scroll_event({ 0.5f, 1 }));
+	mgr.on_handle_event(nullptr, scroll_event({ 0, 1 }));
+	BOOST_TEST((mgr.raw().scroll == glm::vec2{ 0.5f, 3 }));
+
+	mgr.reset_frame_deltas();
+	mgr.on_handle_event(nullptr, scroll_event({ 0, -1 }));
+	BOOST_TEST((mgr.raw().scroll == glm::vec2{ 0, -1 }));
+}
+
 // ---------------------------------------------------------------- input_system routing
 
 BOOST_AUTO_TEST_CASE(System_ConsumableListenerCanSwallowEventBeforeLayers)
