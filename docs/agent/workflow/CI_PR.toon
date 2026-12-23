@@ -21,7 +21,7 @@ CI runs are free: push as often as needed, run many PRs in parallel.
 4. Red CI: download the failing job's log, find the root cause, fix, push again (CI re-runs on push)
 5. Green CI: every check finished and passed — partial green is not green
 6. Review: an independent reviewer (not the author) reads the diff; findings are fixed by the author on the same branch
-7. Merge: the orchestrator (or the owner) marks the PR ready and squash-merges it; the author agent never merges
+7. Merge: the orchestrator (or the owner) marks the PR ready and merges it with a merge commit, never a squash (owner, 2026-12-23: a squash made every PR stacked on the merged one be checked again); the author agent never merges
 8. Close: close the issue if the merge did not, unsubscribe from the PR
 
 [RULES]
