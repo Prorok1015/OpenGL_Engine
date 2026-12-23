@@ -6,6 +6,7 @@
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/font_rasterizer/fnt_font_support.h>
 #include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_text_services.h>
@@ -61,24 +62,54 @@ namespace
 			frames(k_frames);
 		}
 
+		golden::picture read(const res::tag& tag, glm::ivec2 size)
+		{
+			auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+			const rnd::driver::texture_handle handle = textures.binding(textures.id_of(tag)).handle;
+			BOOST_REQUIRE_MESSAGE(static_cast<bool>(handle), "no texture " << tag.view());
+			const std::vector<std::byte> rows = storage.require<rnd::render_system>().get_driver()->read_texture(handle, { 0, 0, size });
+			const std::size_t row = static_cast<std::size_t>(size.x) * 4;
+			BOOST_REQUIRE_EQUAL(rows.size(), row * size.y);
+			golden::picture out;
+			out.size = size;
+			out.rgba.resize(rows.size());
+			for (int y = 0; y < size.y; ++y) {
+				std::memcpy(out.rgba.data() + row * y, rows.data() + row * (size.y - 1 - y), row);
+			}
+			return out;
+		}
+
+		static bool one_colour(const golden::picture& shown)
+		{
+			return std::ranges::equal(std::span(shown.rgba).subspan(4), std::span(shown.rgba).first(shown.rgba.size() - 4));
+		}
+
+		// What a person needs to tell where the picture was lost: the world's own target, and what the renderer refused.
+		void report_empty_frame(const golden::picture& shown)
+		{
+			const auto& hud = state_of("hud");
+			const entt::entity camera = hud.view<const scn::camera_component>().front();
+			const glm::ivec2 size = hud.get<scn::camera_component>(camera).m_viewport.size;
+			const golden::picture own = read(res::tag{ res::tag::memory, "__ui_scene_hud" }, size);
+			golden::write_png(std::filesystem::path("ui_scene_review") / "empty_window.png", shown);
+			golden::write_png(std::filesystem::path("ui_scene_review") / "empty_hud_target.png", own);
+			std::string problems;
+			for (const auto& problem : storage.require<rnd::render_system>().pipeline_problems()) problems += "\n  " + problem.message;
+			BOOST_TEST_MESSAGE("window pixel " << +static_cast<std::uint8_t>(shown.rgba[0]) << ' ' << +static_cast<std::uint8_t>(shown.rgba[1])
+				<< ' ' << +static_cast<std::uint8_t>(shown.rgba[2]) << ' ' << +static_cast<std::uint8_t>(shown.rgba[3])
+				<< "; hud target " << size.x << 'x' << size.y << (one_colour(own) ? " of one colour" : " has a picture")
+				<< "; ui rects " << hud.view<const scn::ui_rect>().size() << problems);
+		}
+
 		golden::picture picture()
 		{
 			BOOST_TEST(validating_driver()->state().total() == 0u);
-			auto& textures = storage.require<rnd::render_system>().get_texture_manager();
-			const rnd::driver::texture_handle handle = textures.binding(textures.id_of(target)).handle;
-			BOOST_REQUIRE(static_cast<bool>(handle));
-			const std::vector<std::byte> rows = storage.require<rnd::render_system>().get_driver()->read_texture(handle, { 0, 0, window });
-			const std::size_t row = static_cast<std::size_t>(window.x) * 4;
-			BOOST_REQUIRE_EQUAL(rows.size(), row * window.y);
-			golden::picture out;
-			out.size = window;
-			out.rgba.resize(rows.size());
-			for (int y = 0; y < window.y; ++y) {
-				std::memcpy(out.rgba.data() + row * y, rows.data() + row * (window.y - 1 - y), row);
-			}
+			golden::picture out = read(target, window);
 			// Nothing was drawn: not a picture to compare with, nor one to take as a reference.
-			const bool one_colour = std::ranges::equal(std::span(out.rgba).subspan(4), std::span(out.rgba).first(out.rgba.size() - 4));
-			BOOST_REQUIRE_MESSAGE(!one_colour, "the frame is of one colour");
+			if (one_colour(out)) {
+				report_empty_frame(out);
+				BOOST_FAIL("the frame is of one colour");
+			}
 			return out;
 		}
 
