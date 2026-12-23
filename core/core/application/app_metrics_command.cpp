@@ -46,7 +46,7 @@ namespace
 
 	json::object tasks_json(const ds::task_system& tasks, const cmd::log_read_filter* filter, const cmd::origin& from)
 	{
-		const auto shown = [&](const std::string& text) { 
+		const auto shown = [&](const std::string& text) {
 			return json::string(filter && filter->redact ? filter->redact(text, from) : text);
 		};
 		json::array list;
@@ -130,7 +130,8 @@ cmd::registration app::register_metrics_command(cmd::command_registry& registry,
 	desc.id = "metrics.get";
 	desc.summary = "What a frame costs, in ms a frame over the last half second: the CPU by frame stage and world system, the GPU by pipeline pass, "
 		"the draws, and the background tasks now. The first call starts the measuring (state: measuring), ask again in a second; it stops 5 seconds "
-		"after the last call. The stage `present` includes the wait for vertical sync";
+		"after the last call. The stage `present` includes the wait for vertical sync; gpu and draws are the pipelines' and leave out the editor's own "
+		"interface, and gpu the frame's uploads too, so its sum is less than the frame";
 	desc.category = cmd::agent_category::read;
 	desc.args_schema = json::parse(k_args_schema);
 	desc.result_schema = result_schema();

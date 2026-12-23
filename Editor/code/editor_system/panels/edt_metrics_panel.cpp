@@ -71,7 +71,7 @@ namespace
 		if (state == "unsupported") {
 			ImGui::TextDisabled("The graphics driver has no timer queries");
 		} else if (const json::object* gpu = object_of(answer, "gpu")) {
-			ImGui::TextDisabled("Of frames drawn three frames earlier");
+			ImGui::TextDisabled("Of frames drawn three frames earlier. Without the editor's interface and the frame's uploads");
 			draw_rows("##gpu_passes", "Pass", *gpu, "passes");
 		} else {
 			ImGui::TextDisabled("Measuring...");
@@ -124,6 +124,8 @@ void edt::metrics_panel::on_render()
 		}
 		if (const json::object* draws = object_of(answer, "draws")) {
 			ImGui::Text("Draws: %.0f, triangles: %.0f", number_of(*draws, "calls"), number_of(*draws, "triangles"));
+			ImGui::SameLine();
+			ImGui::TextDisabled("(without the editor's interface)");
 		}
 	} else {
 		ImGui::TextDisabled("Measuring...");
