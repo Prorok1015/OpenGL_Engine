@@ -17,6 +17,10 @@
 
 json::value desc::json_codec<scn::camera_viewport>::to_json(const scn::camera_viewport& viewport)
 {
+	// Null, which no key is written for: the schema keeps no default of a custom field, so write_if_not_default would write the zeros.
+	if (viewport == scn::camera_viewport{}) {
+		return json::value();
+	}
 	return json::value(json::array{ viewport.rect.x, viewport.rect.y, viewport.rect.z, viewport.rect.w });
 }
 
