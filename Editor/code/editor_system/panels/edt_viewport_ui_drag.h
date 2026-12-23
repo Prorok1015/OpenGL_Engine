@@ -4,6 +4,7 @@
 #include <entt/fwd.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -35,8 +36,9 @@ namespace edt
 	{
 	public:
 		void begin(entt::registry& world, std::span<const entt::entity> selected, entt::entity primary, ui_drag_axis axis, glm::vec2 point);
-		// The elements to write to the file: only on the release of a drag that moved them.
-		std::vector<moved_element> update(const ui_drag_frame& frame);
+		// On the release of a drag that moved something, `write` gets what to put in the file; when it says it wrote nothing,
+		// the elements go back.
+		void update(const ui_drag_frame& frame, const std::function<bool(std::span<const moved_element>)>& write);
 		void cancel(entt::registry* world);
 		bool active() const { return m_move.active(); }
 		ui_drag_axis axis() const { return m_axis; }

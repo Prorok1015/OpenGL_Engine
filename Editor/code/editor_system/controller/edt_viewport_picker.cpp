@@ -81,7 +81,7 @@ std::optional<edt::picked_node> edt::pick_node(entt::registry& world, const pick
 		// An element of a layout is where its rect is, not where its node stands.
 		if (world.all_of<scn::ui_rect>(hit.entity)) continue;
 		// At one distance the element wins: it is what is seen.
-		if (element && element->distance <= hit.distance) break;
+		if (element && element->drawn && element->distance <= hit.distance) break;
 		const entt::entity owner = node_owner(world, hit.entity);
 		if (owner != entt::null) {
 			return picked_node{ owner, world.get<scn::node_id_component>(owner).path };
@@ -120,8 +120,14 @@ std::optional<std::vector<edt::picked_node>> edt::pick_nodes_in_box(entt::regist
 			owners.push_back(owner);
 		}
 	}
-	for (const picked_node& element : pick_ui_elements_in_box(world, box)) {
+	const box_elements elements = pick_ui_elements_in_box(world, box);
+	for (const picked_node& element : elements.drawn) {
 		owners.push_back(element.entity);
+	}
+	if (owners.empty()) {
+		for (const picked_node& element : elements.containers) {
+			owners.push_back(element.entity);
+		}
 	}
 	std::sort(owners.begin(), owners.end());
 	owners.erase(std::unique(owners.begin(), owners.end()), owners.end());

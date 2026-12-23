@@ -232,15 +232,19 @@ namespace
 
 	using prefab_node = scn::prefab_desc::prefab_node;
 
-	// The node's ui_anchor component: its key and value as composed over the desc it refers to.
-	std::optional<std::pair<std::string, json::object>> anchor_component(const prefab_node& node)
+	// A parsed component keeps its type aside, not in its data; one written as a reference has only the parent's.
+	bool is_anchor(const scn::prefab_desc::prefab_comp_node& component)
+	{
+		if (!component.type_name.empty()) return component.type_name == scn::ui_anchor_desc::__type;
+		if (!component.parent_desc.is_valid()) return false;
+		component.parent_desc.wait();
+		return component.parent_desc.is_ready() && component.parent_desc->get_type() == scn::ui_anchor_desc::__type;
+	}
+
+	std::optional<std::string> anchor_key(const prefab_node& node)
 	{
 		for (const auto& [key, component] : node.components) {
-			json::object value = edt::override_edit::component_json(component);
-			const json::value* type = value.if_contains("__type");
-			if (type && type->is_string() && type->get_string() == scn::ui_anchor_desc::__type) {
-				return std::pair{ key, std::move(value) };
-			}
+			if (is_anchor(component)) return key;
 		}
 		return std::nullopt;
 	}
@@ -252,20 +256,19 @@ namespace
 	}
 }
 
-void edt::scene_editor::on_ui_moved(std::span<const moved_element> moved)
+bool edt::scene_editor::on_ui_moved(std::span<const moved_element> moved)
 {
-	if (edits_locked()) return;
+	if (edits_locked()) return false;
 	auto* world = m_state.active_world_desc();
-	if (!world) return;
+	if (!world) return false;
 	const desc::desc_system* descs = m_services.descs();
 	bool changed = false;
 	for (const moved_element& element : moved) {
 		const auto address = resolve_node_path(world->get_root().children, element.path);
 		if (!address.owner) continue;
 		if (address.target.empty()) {
-			const auto own = anchor_component(*address.owner);
-			if (own) {
-				set_offsets(address.owner->components.at(own->first).overrides, element);
+			if (const auto own = anchor_key(*address.owner)) {
+				set_offsets(address.owner->components.at(*own).overrides, element);
 				changed = true;
 				continue;
 			}
@@ -273,18 +276,20 @@ void edt::scene_editor::on_ui_moved(std::span<const moved_element> moved)
 		// The anchor comes from the prefab the node instantiates: override records on the instance.
 		if (!m_services.assembler() || !descs) continue;
 		const auto base = override_edit::find_base_node(*m_services.assembler(), *address.owner, address.target, m_state.active_world_tag());
-		const auto anchor = base ? anchor_component(*base) : std::nullopt;
+		const auto anchor = base ? anchor_key(*base) : std::nullopt;
 		if (!anchor) {
 			egLOG_WARN("editor", "no ui_anchor to move below '{}'", address.owner->name);
 			continue;
 		}
-		json::object edited = override_edit::effective_component(*address.owner, address.target, anchor->first, anchor->second);
+		const json::object value = override_edit::component_json(base->components.at(*anchor));
+		json::object edited = override_edit::effective_component(*address.owner, address.target, *anchor, value);
 		set_offsets(edited, element);
-		override_edit::write_component(*address.owner, address.target, anchor->first, anchor->second, edited, descs,
+		override_edit::write_component(*address.owner, address.target, *anchor, value, edited, descs,
 			descs->find_schema(scn::ui_anchor_desc::__type));
 		changed = true;
 	}
 	if (changed) m_state.commit("Move UI element");
+	return changed;
 }
 
 // ─── Desc ↔ ECS sync ────────────────────────────────────────────────────────

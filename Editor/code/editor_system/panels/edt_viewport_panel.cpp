@@ -475,11 +475,10 @@ namespace edt
 	{
 		if (!m_ui_drag.active())
 			return;
-		std::vector<moved_element> moved = m_ui_drag.update({ reg, m_selection.get(), locked, ImGui::IsMouseDown(ImGuiMouseButton_Left),
-			ImGui::IsKeyPressed(ImGuiKey_Escape), ui_point_under_mouse(view, proj) });
-		// The callback may trigger reload_world(): `reg` is dangling from here on.
-		if (!moved.empty() && m_on_ui_moved)
-			m_on_ui_moved(std::move(moved));
+		// The write may trigger reload_world(): `reg` is dangling from here on.
+		m_ui_drag.update({ reg, m_selection.get(), locked, ImGui::IsMouseDown(ImGuiMouseButton_Left),
+			ImGui::IsKeyPressed(ImGuiKey_Escape), ui_point_under_mouse(view, proj) },
+			[this](std::span<const moved_element> moved) { return m_on_ui_moved && m_on_ui_moved(moved); });
 	}
 
 	void viewport_panel::render_ui_selection(entt::registry& reg, const glm::mat4& view, const glm::mat4& proj, bool editable)
@@ -513,7 +512,9 @@ namespace edt
 	void viewport_panel::render_ui_gizmo(entt::registry& reg, std::span<const entt::entity> selected, const glm::mat4& view, const glm::mat4& proj)
 	{
 		const ecs::entity primary = m_selection.get();
-		const auto* rect = reg.try_get<scn::ui_rect>(primary);
+		// A primary that cannot be moved gives the gizmo to one that can.
+		const entt::entity movable = ui_gizmo_element(reg, selected);
+		const auto* rect = reg.try_get<scn::ui_rect>(movable != entt::null ? movable : entt::entity{ primary });
 		if (!rect)
 			return;
 		const glm::mat4 space = scn::ui_element_matrix(*rect);
@@ -533,8 +534,8 @@ namespace edt
 
 		ImDrawList* draw = ImGui::GetWindowDrawList();
 		const float handle = GIZMO_HANDLE_R;
-		const std::string blocker = ui_move_blocker(reg, primary);
-		if (!blocker.empty()) {
+		if (movable == entt::null) {
+			const std::string blocker = ui_move_blocker(reg, primary);
 			ImGui::SetCursorScreenPos({ origin.x - handle, origin.y - handle });
 			ImGui::InvisibleButton("##ui_fixed", { handle * 2.f, handle * 2.f });
 			draw->AddRectFilled({ origin.x - handle, origin.y - handle }, { origin.x + handle, origin.y + handle },

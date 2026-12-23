@@ -19,6 +19,14 @@ namespace edt
 		picked_node node;
 		// Along the ray through the pixel, as scn::ray_hit::distance.
 		float distance = 0.f;
+		// It draws something; else it is a container, which gives way to anything that does, a mesh included.
+		bool drawn = false;
+	};
+
+	struct box_elements
+	{
+		std::vector<picked_node> drawn;
+		std::vector<picked_node> containers;
 	};
 
 	// Where `line` meets the plane of the layout, in UI units (y down); nullopt when it runs along it or away from it.
@@ -27,8 +35,8 @@ namespace edt
 	// The element under the pixel: of those that draw something (ui_image, text) the last in tree order, else the last of the
 	// others, so that an empty container over a picture does not take the click. Cut by ui_clip_rect, hidden ones skipped.
 	std::optional<picked_element> pick_ui_element(entt::registry& world, const pick_point& point);
-	// The elements whose shown part touches the box, containers only when nothing that draws does.
-	std::vector<picked_node> pick_ui_elements_in_box(entt::registry& world, const pick_box& box);
+	// The elements whose shown part touches the box.
+	box_elements pick_ui_elements_in_box(entt::registry& world, const pick_box& box);
 
 	// The shown part of an element's rect in the world, clockwise from its top-left corner; nullopt without a rect or when a clip
 	// leaves nothing.
@@ -44,8 +52,11 @@ namespace edt
 		glm::vec2 offset_max{ 0.f };
 	};
 
-	// A drag of the translate gizmo over several elements: it moves their ui_anchor offsets by one delta in UI units. An
-	// element below another of the set moves with it and is left alone, as one that cannot be moved.
+	// The first of `selected` the gizmo can stand on and move; null when none.
+	entt::entity ui_gizmo_element(const entt::registry& world, std::span<const entt::entity> selected);
+
+	// A drag of the translate gizmo over several elements: it moves their ui_anchor offsets by one delta in UI units. One that
+	// cannot be moved is left alone, as one below another that moves.
 	class ui_move
 	{
 	public:
@@ -53,8 +64,8 @@ namespace edt
 		void update(entt::registry& world, glm::vec2 delta);
 		// Puts the offsets of begin() back.
 		void cancel(entt::registry& world);
-		// What to write to the file; empty when nothing moved. Ends the drag.
-		std::vector<moved_element> finish(const entt::registry& world);
+		// What to write to the file; empty when nothing moved.
+		std::vector<moved_element> changes(const entt::registry& world) const;
 		bool active() const { return !m_elements.empty(); }
 
 	private:
@@ -67,6 +78,6 @@ namespace edt
 		std::vector<element> m_elements;
 	};
 
-	// The entities of the desc nodes `ids` name (ids of the shown world's file), plus `primary` when it is valid.
+	// `primary` when it is valid, then the entities of the desc nodes `ids` name (ids of the shown world's file).
 	std::vector<entt::entity> ui_selection(const entt::registry& world, std::span<const std::uint64_t> ids, entt::entity primary);
 }

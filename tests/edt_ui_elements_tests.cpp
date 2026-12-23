@@ -78,8 +78,9 @@ struct ui_world
 
 	std::vector<std::uint64_t> boxed(glm::vec2 a, glm::vec2 b)
 	{
+		const edt::box_elements found = edt::pick_ui_elements_in_box(registry, box(a, b));
 		std::vector<std::uint64_t> out;
-		for (const edt::picked_node& node : edt::pick_ui_elements_in_box(registry, box(a, b))) out.push_back(node.path.back());
+		for (const edt::picked_node& node : found.drawn.empty() ? found.containers : found.drawn) out.push_back(node.path.back());
 		std::ranges::sort(out);
 		return out;
 	}
@@ -102,6 +103,15 @@ struct drag_world : ui_world
 		BOOST_REQUIRE(drag.active());
 	}
 
+	// Updates the drag; what it was told to write is `written`.
+	void update(const edt::ui_drag_frame& at)
+	{
+		drag.update(at, [this](std::span<const edt::moved_element> moved) {
+			written.insert(written.end(), moved.begin(), moved.end());
+			return writes;
+		});
+	}
+
 	edt::ui_drag_frame frame(glm::vec2 point, bool button_down = true)
 	{
 		return { .world = &registry, .primary = panel, .button_down = button_down, .point = point };
@@ -111,6 +121,8 @@ struct drag_world : ui_world
 
 	entt::entity panel = entt::null;
 	edt::viewport_ui_drag drag;
+	std::vector<edt::moved_element> written;
+	bool writes = true;
 };
 
 constexpr const char* BUTTON = R"({
@@ -255,26 +267,60 @@ BOOST_FIXTURE_TEST_CASE(ABox_TakesWhatTouchesIt_ContainersOnlyWithoutPictures, u
 	BOOST_TEST(boxed({ 600.f, 600.f }, { 700.f, 700.f }).empty());
 }
 
-BOOST_FIXTURE_TEST_CASE(TheGizmo_DoesNotMoveWhatALayoutOrAGridPlaces, ui_world)
+BOOST_FIXTURE_TEST_CASE(TheGizmo_DoesNotMoveARowOfAGrid_ButMovesWhatTheFilePutsInIt, ui_world)
 {
 	const auto grid = node(root, 1, { 0.f, 0.f }, { 100.f, 100.f }, "cards");
 	registry.emplace<scn::ui_grid>(grid);
-	const auto in_grid = node(grid, 2, { 0.f, 0.f }, { 10.f, 10.f });
-	const auto row = node(root, 0, { 0.f, 0.f }, { 10.f, 10.f });
+	const auto header = node(grid, 2, { 0.f, 0.f }, { 10.f, 10.f });
+	const auto row = node(grid, 0, { 0.f, 0.f }, { 10.f, 10.f });
 	registry.emplace<scn::ui_item>(row);
+	const auto in_row = node(row, 3, { 0.f, 0.f }, { 5.f, 5.f });
 	const auto plain = node(root, 0, { 0.f, 0.f }, { 10.f, 10.f });
 	const auto no_ui = registry.create();
 
 	BOOST_TEST(edt::ui_move_blocker(registry, grid).empty());
-	BOOST_TEST(edt::ui_move_blocker(registry, in_grid) == "'cards' places it");
-	BOOST_TEST(!edt::ui_move_blocker(registry, row).empty());
+	BOOST_TEST(edt::ui_move_blocker(registry, header).empty());
+	BOOST_TEST(edt::ui_move_blocker(registry, row) == "'cards' places it");
+	BOOST_TEST(edt::ui_move_blocker(registry, in_row) == "'cards' places it");
 	BOOST_TEST(edt::ui_move_blocker(registry, plain) == "made at run time: its place is not in the file");
 	BOOST_TEST(edt::ui_move_blocker(registry, no_ui) == "not a UI element");
 
 	edt::ui_move move;
-	const std::vector<entt::entity> blocked{ in_grid, row, plain, no_ui };
+	const std::vector<entt::entity> blocked{ row, in_row, plain, no_ui };
 	move.begin(registry, blocked);
 	BOOST_TEST(!move.active());
+	BOOST_TEST((edt::ui_gizmo_element(registry, blocked) == entt::entity{ entt::null }));
+}
+
+BOOST_FIXTURE_TEST_CASE(ABlockedPrimary_GivesTheGizmoToTheFirstThatCanMove, ui_world)
+{
+	const auto row = node(root, 1, { 0.f, 0.f }, { 10.f, 10.f });
+	registry.emplace<scn::ui_item>(row);
+	const auto first = node(root, 2, { 0.f, 0.f }, { 10.f, 10.f });
+	const auto second = node(root, 3, { 0.f, 0.f }, { 10.f, 10.f });
+
+	const std::vector<entt::entity> selected{ row, first, second };
+	BOOST_TEST((edt::ui_gizmo_element(registry, selected) == first));
+	edt::ui_move move;
+	move.begin(registry, selected);
+	move.update(registry, { 1.f, 1.f });
+	BOOST_TEST(move.changes(registry).size() == 2u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASelectedAncestorThatCannotMove_DoesNotHoldItsDescendant, ui_world)
+{
+	const auto group = registry.create();
+	registry.emplace<scn::parent_component>(group, root);
+	registry.get_or_emplace<scn::children_component>(root).children.push_back(group);
+	registry.emplace<scn::node_id_component>(group, scn::node_id_component{ { 1 } });
+	const auto inner = node(group, 2, { 0.f, 0.f }, { 10.f, 10.f });
+
+	edt::ui_move move;
+	const std::vector<entt::entity> both{ group, inner };
+	move.begin(registry, both);
+	move.update(registry, { 3.f, 4.f });
+	BOOST_TEST(registry.get<scn::ui_anchor>(inner).offset_min == glm::vec2(3.f, 4.f));
+	BOOST_TEST(move.changes(registry).size() == 1u);
 }
 
 BOOST_FIXTURE_TEST_CASE(AMove_ShiftsTheOffsetsAndLeavesTheAnchors_DescendantsFollowTheirParent, ui_world)
@@ -294,11 +340,10 @@ BOOST_FIXTURE_TEST_CASE(AMove_ShiftsTheOffsetsAndLeavesTheAnchors_DescendantsFol
 	BOOST_TEST(registry.get<scn::ui_anchor>(panel).max == glm::vec2(1.f, 1.f));
 	BOOST_TEST(registry.get<scn::ui_anchor>(inner).offset_min == glm::vec2(1.f, 1.f));
 
-	const std::vector<edt::moved_element> moved = move.finish(registry);
+	const std::vector<edt::moved_element> moved = move.changes(registry);
 	BOOST_REQUIRE(moved.size() == 1u);
 	BOOST_TEST(moved[0].path == std::vector<std::uint64_t>{ 1 }, boost::test_tools::per_element());
 	BOOST_TEST(moved[0].offset_min == glm::vec2(17.f, 28.f));
-	BOOST_TEST(!move.active());
 }
 
 BOOST_FIXTURE_TEST_CASE(ACancelledMove_PutsTheOffsetsBack_AndAStillOneWritesNothing, ui_world)
@@ -314,59 +359,79 @@ BOOST_FIXTURE_TEST_CASE(ACancelledMove_PutsTheOffsetsBack_AndAStillOneWritesNoth
 	BOOST_TEST(!move.active());
 
 	move.begin(registry, selected);
-	BOOST_TEST(move.finish(registry).empty());
+	BOOST_TEST(move.changes(registry).empty());
 }
 
-BOOST_FIXTURE_TEST_CASE(TheSelection_IsThePrimaryAndTheFilesOwnNodes_NotOnesInsideAnInstance, ui_world)
+BOOST_FIXTURE_TEST_CASE(TheSelection_TakesTheFilesNodes_AlsoUnderAnInstance_NotThePrefabs, ui_world)
 {
 	const auto first = node(root, 1, { 0.f, 0.f }, { 10.f, 10.f });
 	const auto instance = node(root, 2, { 0.f, 0.f }, { 10.f, 10.f });
-	registry.emplace<scn::prefab_instance>(instance);
-	const auto inside = node(instance, 1, { 0.f, 0.f }, { 10.f, 10.f });
+	scn::prefab_desc::prefab_node own_file_node;
+	scn::prefab_desc::prefab_node listed;
+	listed.node_id = 4;
+	own_file_node.children.push_back(listed);
+	registry.emplace<scn::prefab_instance>(instance, res::tag{}, own_file_node, res::tag{});
+	const auto from_prefab = node(instance, 1, { 0.f, 0.f }, { 10.f, 10.f });
+	const auto written_here = node(instance, 4, { 0.f, 0.f }, { 10.f, 10.f });
+	registry.replace<scn::node_id_component>(from_prefab, scn::node_id_component{ { 2, 1 } });
+	registry.replace<scn::node_id_component>(written_here, scn::node_id_component{ { 2, 4 } });
 
-	const std::vector<std::uint64_t> ids{ 1, 2 };
+	const std::vector<std::uint64_t> ids{ 1, 2, 4 };
 	const auto selected = edt::ui_selection(registry, ids, instance);
-	BOOST_TEST(selected.size() == 2u);
+	BOOST_TEST(selected.size() == 3u);
 	BOOST_TEST((selected.front() == instance));
 	BOOST_TEST((std::ranges::find(selected, first) != selected.end()));
-	BOOST_TEST((std::ranges::find(selected, inside) == selected.end()));
+	BOOST_TEST((std::ranges::find(selected, written_here) != selected.end()));
+	BOOST_TEST((std::ranges::find(selected, from_prefab) == selected.end()));
 }
 
-BOOST_FIXTURE_TEST_CASE(ADrag_MovesWhileTheButtonIsDown_AndGivesTheMoveOnceOnRelease, drag_world)
+BOOST_FIXTURE_TEST_CASE(ADrag_MovesWhileTheButtonIsDown_AndWritesTheMoveOnceOnRelease, drag_world)
 {
 	press();
-	BOOST_TEST(drag.update(frame({ 53.f, 54.f })).empty());
+	update(frame({ 53.f, 54.f }));
+	BOOST_TEST(written.empty());
 	BOOST_TEST(offset() == glm::vec2(13.f, 24.f));
 
 	edt::ui_drag_frame nowhere = frame({});
 	nowhere.point.reset();
-	BOOST_TEST(drag.update(nowhere).empty());
+	update(nowhere);
 	BOOST_TEST(offset() == glm::vec2(13.f, 24.f));
 
-	const std::vector<edt::moved_element> moved = drag.update(frame({ 60.f, 70.f }, false));
-	BOOST_REQUIRE(moved.size() == 1u);
-	BOOST_TEST(moved[0].offset_min == glm::vec2(20.f, 40.f));
+	update(frame({ 60.f, 70.f }, false));
+	BOOST_REQUIRE(written.size() == 1u);
+	BOOST_TEST(written[0].offset_min == glm::vec2(20.f, 40.f));
 	BOOST_TEST(!drag.active());
-	BOOST_TEST(drag.update(frame({ 90.f, 90.f })).empty());
+	update(frame({ 90.f, 90.f }));
+	BOOST_TEST(written.size() == 1u);
 	BOOST_TEST(offset() == glm::vec2(20.f, 40.f));
+}
+
+BOOST_FIXTURE_TEST_CASE(AMoveThatIsNotWritten_PutsTheElementsBack, drag_world)
+{
+	writes = false;
+	press();
+	update(frame({ 60.f, 70.f }, false));
+	BOOST_TEST(written.size() == 1u);
+	BOOST_TEST(offset() == glm::vec2(10.f, 20.f));
 }
 
 BOOST_FIXTURE_TEST_CASE(ADragOfAnAxis_KeepsTheOtherCoordinate, drag_world)
 {
 	press(edt::ui_drag_axis::x);
-	drag.update(frame({ 60.f, 70.f }));
+	update(frame({ 60.f, 70.f }));
 	BOOST_TEST(offset() == glm::vec2(20.f, 20.f));
 	drag.cancel(&registry);
 
 	press(edt::ui_drag_axis::y);
-	drag.update(frame({ 60.f, 70.f }));
+	update(frame({ 60.f, 70.f }));
 	BOOST_TEST(offset() == glm::vec2(10.f, 40.f));
 }
 
 BOOST_FIXTURE_TEST_CASE(APressAndReleaseInPlace_WritesNothing, drag_world)
 {
 	press();
-	BOOST_TEST(drag.update(frame({ 50.f, 50.f }, false)).empty());
+	update(frame({ 50.f, 50.f }, false));
+	BOOST_TEST(written.empty());
 	BOOST_TEST(!drag.active());
 }
 
@@ -374,14 +439,15 @@ BOOST_FIXTURE_TEST_CASE(EscALockOrAnotherPrimary_EndTheDragWithTheOffsetsItBegan
 {
 	for (int why = 0; why < 3; ++why) {
 		press();
-		drag.update(frame({ 60.f, 70.f }));
+		update(frame({ 60.f, 70.f }));
 		BOOST_REQUIRE(offset() == glm::vec2(20.f, 40.f));
 
 		edt::ui_drag_frame stop = frame({ 80.f, 80.f }, false);
 		stop.escape = why == 0;
 		stop.locked = why == 1;
 		if (why == 2) stop.primary = root;
-		BOOST_TEST(drag.update(stop).empty());
+		update(stop);
+		BOOST_TEST(written.empty());
 		BOOST_TEST(!drag.active());
 		BOOST_TEST(offset() == glm::vec2(10.f, 20.f));
 	}
@@ -396,13 +462,15 @@ BOOST_FIXTURE_TEST_CASE(AnotherDocumentMidDrag_EndsItWithoutTouchingTheNewWorld,
 	edt::ui_drag_frame stop = frame({ 60.f, 70.f }, false);
 	stop.world = &other;
 
-	BOOST_TEST(drag.update(stop).empty());
+	update(stop);
+	BOOST_TEST(written.empty());
 	BOOST_TEST(!drag.active());
 	BOOST_TEST(other.get<scn::ui_anchor>(same_id).offset_min == glm::vec2(0.f, 0.f));
 
 	press();
 	stop.world = nullptr;
-	BOOST_TEST(drag.update(stop).empty());
+	update(stop);
+	BOOST_TEST(written.empty());
 	BOOST_TEST(!drag.active());
 }
 
@@ -416,14 +484,15 @@ BOOST_FIXTURE_TEST_CASE(AWorldRebuiltInPlace_IsAnotherWorld, drag_world)
 	edt::ui_drag_frame stop = frame({ 60.f, 70.f }, false);
 	stop.primary = panel;
 
-	BOOST_TEST(drag.update(stop).empty());
+	update(stop);
+	BOOST_TEST(written.empty());
 	BOOST_TEST(!drag.active());
 	BOOST_TEST(registry.get<scn::ui_anchor>(rebuilt).offset_min == glm::vec2(0.f, 0.f));
 }
 
 BOOST_FIXTURE_TEST_CASE(AMovedElement_IsOneUndoStepInTheFile, move_fixture)
 {
-	editor->on_ui_moved(std::vector<edt::moved_element>{ { { 0xa5 }, { 5.f, 6.f }, { 105.f, 56.f } } });
+	BOOST_TEST(editor->on_ui_moved(std::vector<edt::moved_element>{ { { 0xa5 }, { 5.f, 6.f }, { 105.f, 56.f } } }));
 
 	const json::object& own = child(0).components.at("a").overrides;
 	BOOST_TEST(vec(own, "offset_min") == glm::vec2(5.f, 6.f));
@@ -455,10 +524,16 @@ BOOST_FIXTURE_TEST_CASE(AMoveInsideAnInstance_WritesAnOverrideOnTheInstance, mov
 	BOOST_TEST(child(1).overrides.empty());
 }
 
+BOOST_FIXTURE_TEST_CASE(AMoveThatFindsNoAnchor_SaysItWroteNothing, move_fixture)
+{
+	BOOST_TEST(!editor->on_ui_moved(std::vector<edt::moved_element>{ { { 0x99 }, { 5.f, 6.f }, { 7.f, 8.f } } }));
+	BOOST_TEST(!scene.is_dirty());
+}
+
 BOOST_FIXTURE_TEST_CASE(AMoveWhileEditsAreLocked_WritesNothing, move_fixture)
 {
 	scene.set_edits_locked(true);
-	editor->on_ui_moved(std::vector<edt::moved_element>{ { { 0xa5 }, { 5.f, 6.f }, { 7.f, 8.f } } });
+	BOOST_TEST(!editor->on_ui_moved(std::vector<edt::moved_element>{ { { 0xa5 }, { 5.f, 6.f }, { 7.f, 8.f } } }));
 
 	BOOST_TEST(!child(0).components.at("a").overrides.contains("offset_min"));
 	BOOST_TEST(!scene.is_dirty());

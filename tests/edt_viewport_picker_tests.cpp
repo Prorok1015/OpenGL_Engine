@@ -116,6 +116,40 @@ BOOST_AUTO_TEST_CASE(AUiElement_IsPickedOverWhatIsBehindItsPlane_NotOverWhatIsIn
 	BOOST_TEST((under_near->entity == near_node));
 }
 
+BOOST_AUTO_TEST_CASE(AContainer_GivesWayToAMesh_UnderTheCursorAndInTheBox)
+{
+	const auto container = reg.create();
+	reg.emplace<scn::world_root_component>(container);
+	reg.emplace<scn::node_id_component>(container, scn::node_id_component{ { 3 } });
+	reg.emplace<scn::ui_rect>(container, scn::ui_rect{ { -2.f, -2.f }, { 2.f, 2.f } });
+	const auto nothing_behind = edt::pick_node(reg, at_pixel({ 50.f, 25.f }));
+	BOOST_REQUIRE(nothing_behind);
+	BOOST_TEST((nothing_behind->entity == container));
+
+	const auto mesh = node_mesh_at({ 0.f, 0.f, -3.f }, 1);
+	const auto clicked = edt::pick_node(reg, at_pixel({ 50.f, 25.f }));
+	BOOST_REQUIRE(clicked);
+	BOOST_TEST((clicked->entity == mesh));
+	const auto boxed = edt::pick_nodes_in_box(reg, box_of({ 30.f, 10.f }, { 70.f, 40.f }));
+	BOOST_REQUIRE(boxed);
+	BOOST_REQUIRE(boxed->size() == 1u);
+	BOOST_TEST(((*boxed)[0].entity == mesh));
+}
+
+BOOST_AUTO_TEST_CASE(ABox_TakesMeshesAndDrawnElementsTogether)
+{
+	const auto picture = reg.create();
+	reg.emplace<scn::world_root_component>(picture);
+	reg.emplace<scn::node_id_component>(picture, scn::node_id_component{ { 3 } });
+	reg.emplace<scn::ui_rect>(picture, scn::ui_rect{ { -2.f, -2.f }, { 2.f, 2.f } });
+	reg.emplace<scn::ui_image>(picture);
+	node_mesh_at({ 0.f, 0.f, -3.f }, 1);
+
+	const auto boxed = edt::pick_nodes_in_box(reg, box_of({ 30.f, 10.f }, { 70.f, 40.f }));
+	BOOST_REQUIRE(boxed);
+	BOOST_TEST(boxed->size() == 2u);
+}
+
 BOOST_AUTO_TEST_CASE(AHiddenMesh_IsNotPicked_TheOneBehindItIs)
 {
 	const auto behind = node_mesh_at({ 0.f, 0.f, -3.f }, 1);

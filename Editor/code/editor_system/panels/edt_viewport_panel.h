@@ -56,7 +56,7 @@ namespace edt
 		void set_on_asset_dropped(std::function<void(const std::string&)> cb) { m_on_asset_dropped = std::move(cb); }
 
 		// A drag of a UI element's gizmo, to be written to the file as one edit (#1768).
-		void set_on_ui_moved(std::function<void(std::vector<moved_element>)> cb) { m_on_ui_moved = std::move(cb); }
+		void set_on_ui_moved(std::function<bool(std::span<const moved_element>)> cb) { m_on_ui_moved = std::move(cb); }
 		// The ids of the selected nodes (several in a multi-selection), for the outlines and the drag of UI elements.
 		void set_selected_nodes(std::function<std::vector<std::uint64_t>()> nodes) { m_selected_nodes = std::move(nodes); }
 		void set_on_transform_committed(std::function<void(std::span<const uint64_t>, glm::vec3, glm::vec3, glm::vec3)> cb) { m_on_transform_committed = std::move(cb); }
@@ -131,7 +131,7 @@ namespace edt
 		float m_fps_timer = 0.f;
 		int m_frame_count = 0;
 		viewport_ui_drag m_ui_drag;
-		std::function<void(std::vector<moved_element>)> m_on_ui_moved;
+		std::function<bool(std::span<const moved_element>)> m_on_ui_moved;
 		std::function<std::vector<std::uint64_t>()> m_selected_nodes;
 		std::optional<viewport_click> m_click;
 		std::function<void(const viewport_pick&)> m_on_pick;

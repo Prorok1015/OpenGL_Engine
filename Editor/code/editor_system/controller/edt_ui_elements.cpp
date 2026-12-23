@@ -113,6 +113,26 @@ namespace
 		return false;
 	}
 
+	// Below a prefab instance only the nodes its own node lists are the world file's; the others have the prefab's ids.
+	bool of_the_worlds_file(const entt::registry& world, entt::entity entity, std::span<const std::uint64_t> path)
+	{
+		entt::entity instance = entt::null;
+		entt::entity at = parent_of(world, entity);
+		for (int hops = 0; at != entt::null && hops < k_max_depth; ++hops, at = parent_of(world, at)) {
+			if (world.all_of<scn::prefab_instance>(at)) instance = at;
+		}
+		if (instance == entt::null) return true;
+		const auto* id = world.try_get<scn::node_id_component>(instance);
+		if (!id || id->path.size() >= path.size()) return false;
+		const scn::prefab_desc::prefab_node* node = &world.get<scn::prefab_instance>(instance).local_overrides;
+		for (const std::uint64_t step : path.subspan(id->path.size())) {
+			const auto child = std::ranges::find(node->children, step, &scn::prefab_desc::prefab_node::node_id);
+			if (child == node->children.end()) return false;
+			node = &*child;
+		}
+		return true;
+	}
+
 	std::string name_of(const entt::registry& world, entt::entity entity)
 	{
 		const auto* name = world.try_get<scn::name_component>(entity);
@@ -154,14 +174,13 @@ std::optional<edt::picked_element> edt::pick_ui_element(entt::registry& world, c
 	}
 	const entt::entity owner = node_of(world, drawn != entt::null ? drawn : container);
 	if (owner == entt::null) return std::nullopt;
-	return picked_element{ { owner, world.get<scn::node_id_component>(owner).path }, distance };
+	return picked_element{ { owner, world.get<scn::node_id_component>(owner).path }, distance, drawn != entt::null };
 }
 
-std::vector<edt::picked_node> edt::pick_ui_elements_in_box(entt::registry& world, const pick_box& box)
+edt::box_elements edt::pick_ui_elements_in_box(entt::registry& world, const pick_box& box)
 {
-	std::vector<picked_node> drawn;
-	std::vector<picked_node> containers;
-	if (world.view<scn::ui_rect>().empty()) return drawn;
+	box_elements out;
+	if (world.view<scn::ui_rect>().empty()) return out;
 	const glm::vec2 low = glm::min(box.corner_a, box.corner_b);
 	const glm::vec2 high = glm::max(box.corner_a, box.corner_b);
 	const glm::mat4 view_projection = box.projection * box.view;
@@ -179,12 +198,12 @@ std::vector<edt::picked_node> edt::pick_ui_elements_in_box(entt::registry& world
 		if (!in_front || !touches(quad, low, high)) continue;
 		const entt::entity owner = node_of(world, element);
 		if (owner == entt::null) continue;
-		std::vector<picked_node>& into = draws(world, element) ? drawn : containers;
+		std::vector<picked_node>& into = draws(world, element) ? out.drawn : out.containers;
 		if (std::ranges::find(into, owner, &picked_node::entity) == into.end()) {
 			into.push_back({ owner, world.get<scn::node_id_component>(owner).path });
 		}
 	}
-	return drawn.empty() ? containers : drawn;
+	return out;
 }
 
 std::optional<std::array<glm::vec3, 4>> edt::ui_element_outline(const entt::registry& world, entt::entity element)
@@ -200,8 +219,8 @@ std::string edt::ui_move_blocker(const entt::registry& world, entt::entity eleme
 	// A grid places its rows itself and does not read their offsets; what is inside a row is not in this file.
 	entt::entity at = element;
 	for (int hops = 0; at != entt::null && hops < k_max_depth; ++hops, at = parent_of(world, at)) {
-		const entt::entity parent = parent_of(world, at);
-		if (world.all_of<scn::ui_item>(at) || (parent != entt::null && world.all_of<scn::ui_grid>(parent))) {
+		if (world.all_of<scn::ui_item>(at)) {
+			const entt::entity parent = parent_of(world, at);
 			return std::format("'{}' places it", parent != entt::null ? name_of(world, parent) : std::string{ "its grid" });
 		}
 	}
@@ -210,11 +229,24 @@ std::string edt::ui_move_blocker(const entt::registry& world, entt::entity eleme
 	return {};
 }
 
+entt::entity edt::ui_gizmo_element(const entt::registry& world, std::span<const entt::entity> selected)
+{
+	const auto found = std::ranges::find_if(selected, [&world](entt::entity entity) {
+		return ui_move_blocker(world, entity).empty() && world.all_of<scn::ui_rect>(entity);
+	});
+	return found != selected.end() ? *found : entt::entity{ entt::null };
+}
+
 void edt::ui_move::begin(const entt::registry& world, std::span<const entt::entity> selected)
 {
-	m_elements.clear();
+	std::vector<entt::entity> movable;
+	movable.reserve(selected.size());
 	for (const entt::entity entity : selected) {
-		if (!ui_move_blocker(world, entity).empty() || below(world, entity, selected)) continue;
+		if (ui_move_blocker(world, entity).empty()) movable.push_back(entity);
+	}
+	m_elements.clear();
+	for (const entt::entity entity : movable) {
+		if (below(world, entity, movable)) continue;
 		const auto& anchor = world.get<scn::ui_anchor>(entity);
 		m_elements.push_back({ entity, anchor.offset_min, anchor.offset_max });
 	}
@@ -237,7 +269,7 @@ void edt::ui_move::cancel(entt::registry& world)
 	m_elements.clear();
 }
 
-std::vector<edt::moved_element> edt::ui_move::finish(const entt::registry& world)
+std::vector<edt::moved_element> edt::ui_move::changes(const entt::registry& world) const
 {
 	std::vector<moved_element> out;
 	out.reserve(m_elements.size());
@@ -248,7 +280,6 @@ std::vector<edt::moved_element> edt::ui_move::finish(const entt::registry& world
 		if (!anchor || !id || (anchor->offset_min == moved.offset_min && anchor->offset_max == moved.offset_max)) continue;
 		out.push_back({ id->path, anchor->offset_min, anchor->offset_max });
 	}
-	m_elements.clear();
 	return out;
 }
 
@@ -258,13 +289,7 @@ std::vector<entt::entity> edt::ui_selection(const entt::registry& world, std::sp
 	if (primary != entt::null && world.valid(primary)) out.push_back(primary);
 	for (const auto [entity, id] : world.view<const scn::node_id_component>().each()) {
 		if (id.path.empty() || entity == primary || std::ranges::find(ids, id.path.back()) == ids.end()) continue;
-		// Inside a prefab instance the ids are the prefab file's, not this file's.
-		bool inside = false;
-		entt::entity at = parent_of(world, entity);
-		for (int hops = 0; at != entt::null && hops < k_max_depth && !inside; ++hops, at = parent_of(world, at)) {
-			inside = world.all_of<scn::prefab_instance>(at);
-		}
-		if (!inside) out.push_back(entity);
+		if (of_the_worlds_file(world, entity, id.path)) out.push_back(entity);
 	}
 	return out;
 }

@@ -44,7 +44,7 @@ namespace edt
 		void reparent_entity(uint64_t node_id, uint64_t new_parent_id, int insert_index);
 		void on_transform_committed(std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale);
 		// Writes the ui_anchor offsets of the dragged elements, one undo step for all.
-		void on_ui_moved(std::span<const moved_element> moved);
+		bool on_ui_moved(std::span<const moved_element> moved);
 
 		// Reloads the active world from its desc. False when there is nothing to push to (no level, no such world).
 		// Edits do not call this directly: scene_document::commit does.
