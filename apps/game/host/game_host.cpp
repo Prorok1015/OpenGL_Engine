@@ -38,7 +38,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 			log_to_stderr = true;
 		}
 	}
-	detail::shipping_session shipping{ options, log_to_stderr };
+	detail::shipping_session shipping{ options, log_to_stderr, argc > 0 ? argv[0] : "game" };
 	engine::init_logger(shipping.console());
 	shipping.start();
 
@@ -134,6 +134,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	}
 
 	if (initialized) {
+		if (app_storage.require<run_outcome>().started) shipping.game_started();
 		try {
 			// It refers to the loader, which goes after the storage.
 			if (app_storage.has_value<core::project_module_host>()) {

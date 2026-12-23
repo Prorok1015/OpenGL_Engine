@@ -4,6 +4,7 @@
 #include <snk/core/core_log_location.h>
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <string>
@@ -42,9 +43,14 @@ namespace
 
 namespace snk::game_host::detail
 {
-	shipping_session::shipping_session(const host_options& options, bool headless)
-		: m_shipping(options.shipping), m_headless(headless)
+	shipping_session::shipping_session(const host_options& options, bool headless, const char* program)
+		: m_shipping(options.shipping), m_headless(headless), m_program(program)
 	{}
+
+	void shipping_session::game_started()
+	{
+		m_started = true;
+	}
 
 	engine::console_target shipping_session::console() const
 	{
@@ -56,7 +62,7 @@ namespace snk::game_host::detail
 	{
 		if (!m_shipping) return;
 		engine::set_log_flush_interval(std::chrono::seconds(1));
-		install_crash_handler(in_user_log_root("crash.log"));
+		install_crash_handler(in_user_log_root("crash.log"), m_program);
 	}
 
 	void shipping_session::log_is_chosen()
@@ -66,10 +72,17 @@ namespace snk::game_host::detail
 		if (!log.empty()) move_crash_file(std::filesystem::path(log).parent_path() / "crash.log");
 	}
 
-	int shipping_session::finish(int exit_code)
+	int shipping_session::finish(int exit_code) noexcept
 	{
 		if (!m_shipping) return exit_code;
-		if (exit_code != 0) tell_the_player(exit_code);
+		if (exit_code != 0 && !m_started) {
+			// A path the code page cannot name, or no memory: the run still ends with its own code.
+			try {
+				tell_the_player(exit_code);
+			} catch (const std::exception& e) {
+				egLOG_ERROR("app", "the failed start could not be told: {}", e.what());
+			}
+		}
 		remove_crash_handler();
 		engine::set_log_flush_interval(std::chrono::seconds(0));
 		return exit_code;
@@ -86,8 +99,10 @@ namespace snk::game_host::detail
 		engine::flush_log();
 #ifdef _WIN32
 		if (!m_headless) {
-			const std::string text = std::format("The game could not run.\n\n{}\n\nLog: {}", reason, engine::log_file_path());
-			MessageBoxW(nullptr, wide(text).c_str(), L"Error", MB_OK | MB_ICONERROR);
+			// The log's path is in the code page the logger opens files with; the reason is UTF-8.
+			const std::wstring text = L"The game could not run.\n\n" + wide(reason) + L"\n\nLog: "
+				+ std::filesystem::path(engine::log_file_path()).wstring();
+			MessageBoxW(nullptr, text.c_str(), L"Error", MB_OK | MB_ICONERROR);
 		}
 #endif
 	}

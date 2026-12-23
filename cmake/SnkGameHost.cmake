@@ -17,16 +17,30 @@
 function(_snk_shipping_executable target module)
 	if(MSVC)
 		set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
-		# The generated main() stays the entry point of the windowed program.
-		target_link_options(${target} PRIVATE /ENTRY:mainCRTStartup /DEBUG /OPT:REF /OPT:ICF)
-		target_compile_options(${target} PRIVATE /Zi)
-		target_compile_options(${module} PRIVATE /Zi)
+		# The generated main() stays the entry point of the windowed program; the PDB is named without the build's path.
+		target_link_options(${target} PRIVATE /ENTRY:mainCRTStartup /PDBALTPATH:%_PDB%
+			"$<$<NOT:$<CONFIG:Debug>>:/DEBUG;/OPT:REF;/OPT:ICF>")
+		# The format SnkBuildCache.cmake picks: a compiler cache stores no shared PDB. Under CMake's old policy (CMP0141)
+		# the flags hold /Zi and the property is ignored.
+		set(_format ProgramDatabase)
+		if(CMAKE_CXX_COMPILER_LAUNCHER MATCHES "ccache")
+			set(_format Embedded)
+		endif()
+		foreach(_compiled IN ITEMS ${target} ${module})
+			if(CMAKE_CXX_FLAGS_DEBUG MATCHES "[-/]Z[7iI]")
+				target_compile_options(${_compiled} PRIVATE /Z7)
+			else()
+				set_property(TARGET ${_compiled} PROPERTY MSVC_DEBUG_INFORMATION_FORMAT ${_format})
+			endif()
+		endforeach()
 	elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_OBJCOPY)
 		target_compile_options(${target} PRIVATE -g)
 		target_compile_options(${module} PRIVATE -g)
 		add_custom_command(TARGET ${target} POST_BUILD VERBATIM
 			COMMAND ${CMAKE_OBJCOPY} --only-keep-debug $<TARGET_FILE:${target}> $<TARGET_FILE:${target}>.debug
 			COMMAND ${CMAKE_OBJCOPY} --strip-debug --add-gnu-debuglink=$<TARGET_FILE:${target}>.debug $<TARGET_FILE:${target}>)
+	else()
+		message(WARNING "snk_add_game_host(${target}): no symbol file beside the executable on this platform or without objcopy")
 	endif()
 endfunction()
 

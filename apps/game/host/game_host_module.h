@@ -12,6 +12,8 @@ namespace snk::game_host
 	struct run_outcome
 	{
 		int exit_code = 0;
+		// The start level loaded: the game ran.
+		bool started = false;
 	};
 
 	class game_host_module final : public app::modules::module_interface

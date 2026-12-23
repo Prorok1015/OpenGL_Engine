@@ -9,7 +9,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 // A game module compiled into its host (#592, snk_add_game_host in CMakeLists.txt): the CI run of
@@ -26,6 +25,17 @@ struct static_game_state {
 	int frames = 0;
 };
 
+void throw_crash_test()
+{
+	throw std::runtime_error("static_game crash test");
+}
+
+// An exception that reaches a noexcept boundary ends the process on the thread that threw it.
+void throw_past_a_boundary() noexcept
+{
+	throw_crash_test();
+}
+
 void crash(const std::string& how)
 {
 	if (how == "segv") {
@@ -34,7 +44,7 @@ void crash(const std::string& how)
 	} else if (how == "abort") {
 		std::abort();
 	} else if (how == "throw") {
-		std::thread([] { throw std::runtime_error("static_game crash test"); }).join();
+		throw_past_a_boundary();
 	}
 }
 

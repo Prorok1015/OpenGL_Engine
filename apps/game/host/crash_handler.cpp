@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <system_error>
 #include <thread>
@@ -36,6 +37,13 @@ namespace
 	std::atomic_flag s_reported = ATOMIC_FLAG_INIT;
 	std::filesystem::path s_path;
 	std::terminate_handler s_previous_terminate = nullptr;
+	char s_header[256] = {};
+#ifdef _WIN32
+	// Still open while the handlers may write to it: a filter running on another thread has read the old handle.
+	native_file s_retired = k_no_file;
+	LPTOP_LEVEL_EXCEPTION_FILTER s_previous_filter = nullptr;
+	constexpr DWORD k_cpp_exception = 0xE06D7363;
+#endif
 
 	void write_raw(const char* text, std::size_t size)
 	{
@@ -55,6 +63,33 @@ namespace
 	}
 
 	void write_raw(const char* text) { write_raw(text, std::strlen(text)); }
+
+	// True once: the first one to die tells the run and writes its reason.
+	bool claim_report()
+	{
+		if (s_reported.test_and_set()) return false;
+		write_raw(s_header);
+		return true;
+	}
+
+	void prepare_header(const char* program)
+	{
+#ifdef _WIN32
+		const unsigned long process = GetCurrentProcessId();
+#else
+		const unsigned long process = static_cast<unsigned long>(::getpid());
+#endif
+		const std::time_t now = std::time(nullptr);
+		std::tm utc{};
+#ifdef _WIN32
+		gmtime_s(&utc, &now);
+#else
+		gmtime_r(&now, &utc);
+#endif
+		char started[32] = {};
+		std::strftime(started, sizeof(started), "%Y-%m-%d %H:%M:%S", &utc);
+		std::snprintf(s_header, sizeof(s_header), "run: %.160s, process %lu, started %s UTC\n", program, process, started);
+	}
 
 	native_file open_for_append(const std::filesystem::path& path)
 	{
@@ -87,18 +122,23 @@ namespace
 #ifdef _WIN32
 	LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info)
 	{
-		if (!s_reported.test_and_set()) {
-			static char line[64];
-			const int size = std::snprintf(line, sizeof(line), "crash: exception 0x%08lx\n",
-				static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode));
-			write_raw(line, static_cast<std::size_t>(size));
+		const DWORD code = info->ExceptionRecord->ExceptionCode;
+		// The C runtime's filter turns a C++ exception into std::terminate, where what() is known.
+		if (code == k_cpp_exception && s_previous_filter) return s_previous_filter(info);
+		if (claim_report()) {
+			char line[] = "crash: exception 0x00000000\n";
+			constexpr std::size_t last_digit = sizeof(line) - 3;
+			for (int digit = 0; digit < 8; ++digit) {
+				line[last_digit - digit] = "0123456789abcdef"[(code >> (4 * digit)) & 0xF];
+			}
+			write_raw(line, sizeof(line) - 1);
 		}
-		return EXCEPTION_CONTINUE_SEARCH;
+		return s_previous_filter ? s_previous_filter(info) : EXCEPTION_CONTINUE_SEARCH;
 	}
 
 	void on_abort(int)
 	{
-		if (!s_reported.test_and_set()) write_raw("crash: abort\n");
+		if (claim_report()) write_raw("crash: abort\n");
 	}
 #else
 	const char* name_of(int signal)
@@ -115,7 +155,7 @@ namespace
 	// SA_RESETHAND has put the default action back: raised again, the signal ends the process as it would have.
 	void on_signal(int signal)
 	{
-		if (!s_reported.test_and_set()) write_raw(name_of(signal));
+		if (claim_report()) write_raw(name_of(signal));
 		::raise(signal);
 	}
 #endif
@@ -147,23 +187,25 @@ namespace
 				std::snprintf(reason, sizeof(reason), "std::terminate: unknown exception");
 			}
 		}
-		write_raw("crash: ");
-		write_raw(reason);
-		write_raw("\n");
-		s_reported.test_and_set();
+		if (claim_report()) {
+			write_raw("crash: ");
+			write_raw(reason);
+			write_raw("\n");
+		}
 		log_and_flush_bounded(reason);
 		std::abort();
 	}
 }
 
-void snk::game_host::detail::install_crash_handler(const std::filesystem::path& file)
+void snk::game_host::detail::install_crash_handler(const std::filesystem::path& file, const char* program)
 {
+	prepare_header(program);
 	move_crash_file(file);
 	s_previous_terminate = std::set_terminate(&on_terminate);
 #ifdef _WIN32
 	ULONG reserved = sizeof(char) * 64 * 1024;
 	SetThreadStackGuarantee(&reserved);
-	SetUnhandledExceptionFilter(&on_unhandled_exception);
+	s_previous_filter = SetUnhandledExceptionFilter(&on_unhandled_exception);
 	std::signal(SIGABRT, &on_abort);
 #else
 	stack_t stack{};
@@ -188,7 +230,18 @@ void snk::game_host::detail::move_crash_file(const std::filesystem::path& file)
 		egLOG_WARN("app", "no crash log: '{}' cannot be opened", fs_paths::utf8_of(file));
 		return;
 	}
-	close_file(s_file.exchange(opened));
+#ifdef _WIN32
+	close_file(s_retired);
+	s_retired = s_file.exchange(opened);
+#else
+	// dup2 swaps the file under the descriptor the handler already holds.
+	if (const native_file current = s_file.load(); current != k_no_file) {
+		::dup2(opened, current);
+		close_file(opened);
+	} else {
+		s_file = opened;
+	}
+#endif
 	remove_if_empty(s_path);
 	s_path = file;
 }
@@ -197,7 +250,7 @@ void snk::game_host::detail::remove_crash_handler()
 {
 	std::set_terminate(s_previous_terminate);
 #ifdef _WIN32
-	SetUnhandledExceptionFilter(nullptr);
+	SetUnhandledExceptionFilter(s_previous_filter);
 	std::signal(SIGABRT, SIG_DFL);
 #else
 	for (const int signal : k_signals) std::signal(signal, SIG_DFL);
@@ -206,6 +259,10 @@ void snk::game_host::detail::remove_crash_handler()
 	sigaltstack(&disabled, nullptr);
 #endif
 	close_file(s_file.exchange(k_no_file));
+#ifdef _WIN32
+	close_file(s_retired);
+	s_retired = k_no_file;
+#endif
 	remove_if_empty(s_path);
 	s_path.clear();
 }
