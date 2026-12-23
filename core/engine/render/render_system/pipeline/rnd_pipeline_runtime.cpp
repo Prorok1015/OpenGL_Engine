@@ -280,9 +280,6 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 	for (const compiled_pipeline_pass& pass : m_pipeline.passes) {
 		pass_entry& entry = m_passes.emplace_back();
 		entry.pass = &pass;
-		if (pass.when && pass.when->view) {
-			entry.target_is_texture = pass.when->view->target_is_texture;
-		}
 		// A disabled pass never runs: its type is not asked, so a missing shader or type of it fails nothing.
 		if (!pass.enabled) {
 			continue;
@@ -308,6 +305,18 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		if (!entry.instance && type_problems.empty()) {
 			m_problems.push_back(std::format("pass '{}': its type '{}' made no pass", pass.name, primitive));
 		}
+	}
+
+	std::vector<std::uint32_t> views;
+	views.reserve(m_passes.size());
+	for (const pass_entry& entry : m_passes) {
+		views.push_back(entry.instance ? views_of(*entry.pass) : 0u);
+	}
+	for (pipeline_problem& problem : leave_out_readers(m_pipeline, views)) {
+		add_left_out(std::move(problem));
+	}
+	for (std::size_t i = 0; i < m_passes.size(); ++i) {
+		m_passes[i].views = views[i];
 	}
 }
 
@@ -344,12 +353,17 @@ std::unique_ptr<rnd::pass_instance> rnd::pipeline_runtime::make_module_pass(cons
 		}
 	}
 	for (pipeline_problem& problem : problems) {
-		// The runs of a repeated pass say the same thing of one place in the file.
-		if (std::ranges::find(m_left_out, problem) == m_left_out.end()) {
-			m_left_out.push_back(std::move(problem));
-		}
+		add_left_out(std::move(problem));
 	}
 	return made;
+}
+
+void rnd::pipeline_runtime::add_left_out(pipeline_problem problem)
+{
+	// The runs of a repeated pass say the same thing of one place in the file.
+	if (std::ranges::find(m_left_out, problem) == m_left_out.end()) {
+		m_left_out.push_back(std::move(problem));
+	}
 }
 
 const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::string_view name) const
@@ -392,7 +406,7 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		target_size = { static_cast<int>(extent.width), static_cast<int>(extent.height) };
 	}
 	for (pass_entry& entry : m_passes) {
-		if (!entry.instance || (entry.target_is_texture && *entry.target_is_texture != target_is_texture)) {
+		if ((entry.views & (target_is_texture ? k_texture_view : k_screen_view)) == 0u) {
 			continue;
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);

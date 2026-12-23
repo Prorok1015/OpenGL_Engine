@@ -30,7 +30,7 @@ namespace rnd
 
 		bool ok() const noexcept { return m_problems.empty(); }
 		const std::vector<std::string>& problems() const noexcept { return m_problems; }
-		// Why passes of a module are left out; a place of the file once.
+		// Why passes are left out, those of a module and the ones that read what they write; a place of the file once.
 		const std::vector<pipeline_problem>& left_out() const noexcept { return m_left_out; }
 		// The module types the pipeline names and the registry had not.
 		const std::vector<std::string>& missing_types() const noexcept { return m_missing_types; }
@@ -56,7 +56,8 @@ namespace rnd
 		{
 			const compiled_pipeline_pass* pass = nullptr;
 			std::unique_ptr<pass_instance> instance;
-			std::optional<bool> target_is_texture;
+			// The views it is drawn in (k_screen_view, k_texture_view); none when it is off or left out.
+			std::uint32_t views = 0;
 		};
 
 		// A target of m_targets in the view being drawn.
@@ -67,6 +68,7 @@ namespace rnd
 		};
 
 		std::unique_ptr<pass_instance> make_module_pass(const compiled_pipeline_pass& pass, const pipeline_pass_registry& registry);
+		void add_left_out(pipeline_problem problem);
 
 		const target* find_target(std::string_view name) const;
 

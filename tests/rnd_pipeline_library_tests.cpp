@@ -20,6 +20,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <entt/entt.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <format>
 #include <fstream>
@@ -94,7 +95,13 @@ struct outline_type final : rnd::pipeline_pass_type
 {
 	struct pass final : rnd::pass_instance
 	{
-		void execute(rnd::view_context&, rnd::driver::driver_interface&) override {}
+		void execute(rnd::view_context& view, rnd::driver::driver_interface& driver) override
+		{
+			rnd::driver::render_pass_desc desc;
+			if (!view.attachments(desc)) return;
+			driver.begin_render_pass(desc);
+			driver.end_render_pass();
+		}
 	};
 
 	std::string_view name() const override { return "game.outline"; }
@@ -315,6 +322,29 @@ BOOST_AUTO_TEST_CASE(APassOfAModule_IsLeftOutWithoutItsType_AndBackWhenTheTypeIs
 	BOOST_TEST(library.generation() == built + 1);
 }
 
+BOOST_AUTO_TEST_CASE(ANewType_RebuildsOnlyThePipelineThatMissedIt)
+{
+	put(outlined({}));
+	const res::tag other{ "res://other.pipeline.desc" };
+	const std::string text = default_pipeline_text();
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(ram->store(other, std::vector<std::byte>(data, data + text.size())));
+	rnd::pipeline_library library = make_library();
+	(void)library.find(other);
+	build(library);
+	rnd::pipeline_runtime* const untouched = library.find(other);
+	BOOST_REQUIRE(untouched);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	const std::uint64_t built = library.generation();
+
+	auto& registry = storage.require<rnd::render_system>().pass_registry();
+	const rnd::pass_type_registration registration = registry.add(std::make_shared<outline_type>());
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+	BOOST_TEST(library.problems(tag).empty());
+	BOOST_TEST(library.find(other) == untouched);
+}
+
 BOOST_AUTO_TEST_CASE(APassItsModuleRefuses_IsLeftOutOnce_WhateverTheModuleDoes)
 {
 	auto& registry = storage.require<rnd::render_system>().pass_registry();
@@ -482,10 +512,14 @@ BOOST_AUTO_TEST_CASE(PassParams_AreMergedByName_AndKeepTheirForm)
 	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":2,"direction":[1,0],"gone":1}})").as_object());
 	pass.deserialize(descs, boost::json::parse(R"({"params":{"radius":3,"gone":null}})").as_object());
 	BOOST_REQUIRE_EQUAL(pass.params.size(), 2u);
-	BOOST_TEST(pass.params.at("radius").values[0] == 3.f);
-	BOOST_TEST(!pass.params.at("radius").array);
-	BOOST_TEST(pass.params.at("direction").array);
-	BOOST_TEST(pass.params.at("direction").count == 2);
+	BOOST_TEST((pass.params.at("radius").json == boost::json::value(3)));
+	BOOST_TEST((pass.params.at("direction").json == boost::json::array{ 1, 0 }));
+	BOOST_TEST((pass.params.at("radius").numbers() == std::array<float, 4>{ 3.f, 0.f, 0.f, 0.f }));
+	BOOST_TEST((pass.params.at("direction").numbers() == std::array<float, 4>{ 1.f, 0.f, 0.f, 0.f }));
+	for (const boost::json::value& other : { boost::json::value("wide"), boost::json::value(true), boost::json::value(boost::json::array{}),
+		boost::json::value(boost::json::array{ 1, 2, 3, 4, 5 }), boost::json::value(boost::json::array{ 1, "x" }) }) {
+		BOOST_TEST(!rnd::pass_param_value{ other }.numbers());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(PassParams_AreRefusedOutsideAFullscreenPass_AndByABadName)
@@ -924,6 +958,54 @@ BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears
 	CFG_VAR_DEF_BOOL(cfg_late, "test/late_pipeline_setting", true);
 	BOOST_TEST(passes_of_a_frame() == 1u);
 	BOOST_TEST(!warned());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #1725: what a left out pass writes is not there, so the passes that read it are left out too, each with a row of its own.
+BOOST_AUTO_TEST_SUITE(RndLeftOutPassesTests)
+
+BOOST_AUTO_TEST_CASE(ThePassesThatReadALeftOutOnesTarget_AreLeftOutToo_AndAllDrawOnceTheTypeIsThere)
+{
+	test_util::pipeline_call_fixture fx;
+	const res::tag pipeline{ res::tag::memory, "chain.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{
+			"scene":{"format":"RGBA8","size":"view"},"outlined":{"format":"RGBA8","size":"view"},"composed":{"format":"RGBA8","size":"view"}},
+		"passes":[
+		{"__type":"pass_desc","__version":1,"name":"scene","primitive":"clear","targets":{"color":[{"name":"scene","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline","inputs":["scene"],"targets":{"color":[{"name":"outlined","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"compose","primitive":"clear","inputs":["scene","outlined"],"targets":{"color":[{"name":"composed","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"grade","primitive":"clear","inputs":["composed"],"targets":{"color":[{"name":"view.color","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"again","primitive":"clear","inputs":["scene"],"targets":{"color":[{"name":"view.color","load":"clear"}]}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(fx.memory_files->store(pipeline, std::vector<std::byte>(data, data + text.size())));
+	auto& world = fx.add_world("main");
+	fx.add_camera(world, 0, { 0, 0, 64, 64 });
+	auto& reg = world.state();
+	for (const entt::entity camera : reg.view<scn::camera_component>()) {
+		scn::camera_pipeline view;
+		view.pipeline = pipeline;
+		reg.emplace<scn::camera_pipeline>(camera, view);
+	}
+	const auto drawn = [&fx] {
+		std::vector<std::string> names;
+		for (const test_util::recorded_pass& pass : fx.capture_frame().passes) names.push_back(pass.name);
+		return names;
+	};
+	auto& renderer = fx.storage.require<rnd::render_system>();
+
+	BOOST_TEST(drawn() == (std::vector<std::string>{ "scene", "again" }), boost::test_tools::per_element());
+	const std::vector<rnd::pipeline_problem> problems = renderer.pipeline_problems();
+	BOOST_REQUIRE_EQUAL(problems.size(), 3u);
+	BOOST_TEST(problems[0].json_pointer == "/passes/1/primitive");
+	BOOST_TEST(problems[1].json_pointer == "/passes/2/inputs/1/name");
+	BOOST_TEST(problems[1].message == "pass 'compose' is left out: it reads 'outlined', which the left out pass 'outline' writes");
+	BOOST_TEST(problems[2].json_pointer == "/passes/3/inputs/0/name");
+	BOOST_TEST(problems[2].message == "pass 'grade' is left out: it reads 'composed', which the left out pass 'compose' writes");
+
+	const rnd::pass_type_registration registration = renderer.pass_registry().add(std::make_shared<outline_type>());
+	BOOST_TEST(drawn() == (std::vector<std::string>{ "scene", "outline", "compose", "grade", "again" }), boost::test_tools::per_element());
+	BOOST_TEST(renderer.pipeline_problems().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

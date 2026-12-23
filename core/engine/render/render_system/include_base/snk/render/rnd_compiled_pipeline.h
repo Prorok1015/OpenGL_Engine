@@ -6,6 +6,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -36,6 +37,13 @@ namespace rnd
 		std::optional<pass_when_desc> when;
 		pass_desc pass;
 	};
+
+	// Whether the camera of a view draws into the window or into a texture; a mask of both.
+	inline constexpr std::uint32_t k_screen_view = 1u << 0;
+	inline constexpr std::uint32_t k_texture_view = 1u << 1;
+
+	// The views the pass runs in by its `when.view`; none when it is off.
+	SNK_API std::uint32_t views_of(const compiled_pipeline_pass& pass);
 
 	// A `when.settings` condition and how it came out: nullopt while there is no variable `key`.
 	struct setting_condition
@@ -85,6 +93,11 @@ namespace rnd
 	// that is of an engine type: what is wrong with that one stops the pipeline.
 	SNK_API std::vector<pipeline_problem> module_pass_problems(const res::tag& pipeline, const compiled_pipeline_pass& pass,
 		const pipeline_pass_registry& types);
+
+	// What the passes left out (module_pass_problems) take with them: a pass that samples or loads a target nobody else wrote before
+	// it is left out too, and so on along the pipeline. `views`, one per pass of a pipeline without problems: the views the pass is
+	// drawn in, 0 for one left out; the views a reader loses are taken out of it. A problem for each such pass, at what it reads.
+	SNK_API std::vector<pipeline_problem> leave_out_readers(const compiled_pipeline& pipeline, std::span<std::uint32_t> views);
 
 	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them, and
 	// its `when.settings` conditions are judged by the configuration. Main thread. A handle that is not loaded gives its pipeline_problems_of.

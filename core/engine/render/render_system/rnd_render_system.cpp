@@ -197,11 +197,11 @@ struct rnd::render_system::pipeline_parts
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
 			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
 			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
-		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances,
+		types.push_back(registry.add_engine_type(make_draw_pass_type(descs, resources, fallbacks, instances,
 			[&groups](const compiled_material& material, texture_id sampler0) { groups.bind(material, sampler0); }, stream)));
-		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
-		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
-		types.push_back(registry.add(make_clear_pass_type()));
+		types.push_back(registry.add_engine_type(make_fullscreen_pass_type(descs, resources)));
+		types.push_back(registry.add_engine_type(make_debug_lines_pass_type(descs, resources)));
+		types.push_back(registry.add_engine_type(make_clear_pass_type()));
 	}
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.

@@ -17,6 +17,16 @@ namespace
 	{
 		return v.is_number() && std::isfinite(v.to_number<double>());
 	}
+
+	// What is wrong with a param of a pass of an engine type: the pointer and the message. The schema of a module's type judges its own.
+	std::optional<std::pair<std::string, std::string>> param_problem(std::string_view primitive, std::string_view name,
+		const rnd::pass_param_value& value)
+	{
+		if (rnd::is_module_pass_type(primitive) || value.numbers()) {
+			return std::nullopt;
+		}
+		return std::pair{ "/params/" + res::json_pointer_token(name), std::format("param '{}' is a number or a list of 1 to 4 numbers", name) };
+	}
 }
 
 json::object rnd::normalize_pass_json(const json::object& data)
@@ -104,9 +114,6 @@ std::optional<std::pair<std::string, std::string>> rnd::check_pass_fields(const 
 			? std::format("the value of '{}' does not fit", failure.pointer)
 			: std::format("the value of '{}' does not fit: expected {}", failure.pointer, expected) };
 	}
-	// The type of the pass says what a param is. Without a `primitive` here it comes from the parent, and compile_pipeline checks.
-	const json::value* primitive = fields.if_contains("primitive");
-	const bool own_type = primitive && primitive->is_string() && !is_module_pass_type(primitive->get_string());
 	if (const json::value* params = fields.if_contains("params"); params && !params->is_null()) {
 		if (!params->is_object()) {
 			return std::pair{ std::string{ "/params" }, std::string{ "'params' is an object of values by name" } };
@@ -115,16 +122,50 @@ std::optional<std::pair<std::string, std::string>> rnd::check_pass_fields(const 
 			if (member.key().empty()) {
 				return std::pair{ std::string{ "/params" }, std::string{ "a param has a name" } };
 			}
-			pass_param_value read;
-			desc::json_codec<pass_param_value>::from_json(read, member.value());
-			if (own_type && !member.value().is_null() && !read.numbers) {
-				const std::string_view name{ member.key() };
-				return std::pair{ "/params/" + res::json_pointer_token(name),
-					std::format("param '{}' is a number or a list of 1 to 4 numbers", name) };
+			// The type of the pass says what a param is; without a `primitive` here it is the parent's, see check_pass_params.
+			const json::value* primitive = fields.if_contains("primitive");
+			if (primitive && primitive->is_string() && !member.value().is_null()) {
+				if (auto bad = param_problem(primitive->get_string(), member.key(), pass_param_value{ member.value() })) {
+					return bad;
+				}
 			}
 		}
 	}
 	return std::nullopt;
+}
+
+std::optional<std::pair<std::string, std::string>> rnd::check_pass_params(const pass_desc& pass)
+{
+	if (!pass.primitive) {
+		return std::nullopt;
+	}
+	for (const auto& [name, value] : pass.params) {
+		if (auto bad = param_problem(*pass.primitive, name, value)) {
+			return bad;
+		}
+	}
+	return std::nullopt;
+}
+
+std::optional<std::array<float, 4>> rnd::pass_param_value::numbers() const
+{
+	std::array<float, 4> out{};
+	const auto read = [](const json::value& item, float& number) {
+		if (!item.is_number()) return false;
+		number = static_cast<float>(item.to_number<double>());
+		return std::isfinite(number);
+	};
+	const json::array* items = json.if_array();
+	if (!items) {
+		return read(json, out[0]) ? std::optional{ out } : std::nullopt;
+	}
+	if (items->empty() || items->size() > out.size()) {
+		return std::nullopt;
+	}
+	for (std::size_t i = 0; i < items->size(); ++i) {
+		if (!read((*items)[i], out[i])) return std::nullopt;
+	}
+	return out;
 }
 
 void rnd::pass_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
