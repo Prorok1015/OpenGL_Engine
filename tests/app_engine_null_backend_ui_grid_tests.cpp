@@ -27,8 +27,9 @@ res::tag art_of(int index)
 	return res::tag{ std::format("memory://ui_grid_art/art{}.txm.desc", index) };
 }
 
-// How the recorder names the texture manager's loading placeholder.
+// How the recorder names the placeholders of the texture manager.
 const res::tag k_loading{ "memory://ui_grid_art/loading" };
+const res::tag k_failed{ "memory://ui_grid_art/failed" };
 const std::string k_art = R"({"__type":"texture_2d_desc","pixels":{"format":"RGBA8","width":2,"height":2,"base64":"/////////////////////w=="}})";
 
 void serve_level(res::resource_system& rs)
@@ -72,9 +73,10 @@ struct ui_grid_art_fixture : pipeline_call_fixture
 		const auto is = [&](const rnd::texture_binding& bound) { return validating_driver()->inner_handle(bound.handle) == inner; };
 		for (int i = 0; i < k_cards; ++i) {
 			const rnd::texture_id art = textures.id_of(art_of(i));
-			if (textures.is_ready(art) && is(textures.binding(art))) return art_of(i);
+			if (!is(textures.binding_or_placeholder(art))) continue;
+			return textures.is_ready(art) ? art_of(i) : textures.has_failed(art) ? k_failed : k_loading;
 		}
-		return is(textures.binding_or_placeholder(rnd::texture_id{})) ? k_loading : res::tag{};
+		return {};
 	}
 
 	void finish_slow_art()
@@ -117,6 +119,27 @@ BOOST_AUTO_TEST_CASE(a_card_is_drawn_with_the_placeholder_until_its_picture_is_t
 	const std::vector<std::string> loaded = textures_of_cards();
 	for (int i = 0; i < k_cards; ++i) BOOST_TEST(binds(loaded, art_of(i)));
 	BOOST_TEST(!binds(loaded, k_loading));
+}
+
+BOOST_AUTO_TEST_CASE(a_card_whose_picture_failed_says_so_until_the_file_is_asked_for_again)
+{
+	memory_files->release(art_of(k_slow));
+	const std::vector<std::string> failed = textures_of_cards();
+	BOOST_TEST(binds(failed, k_failed));
+	BOOST_TEST(!binds(failed, k_loading));
+	BOOST_TEST(binds(failed, art_of(0)));
+
+	memory_files->hold(art_of(k_slow));
+	storage.require<res::resource_system>().signal_changed(art_of(k_slow));
+	const std::vector<std::string> again = textures_of_cards();
+	BOOST_TEST(binds(again, k_loading));
+	BOOST_TEST(!binds(again, k_failed));
+
+	finish_slow_art();
+	const std::vector<std::string> loaded = textures_of_cards();
+	BOOST_TEST(binds(loaded, art_of(k_slow)));
+	BOOST_TEST(!binds(loaded, k_loading));
+	BOOST_TEST(!binds(loaded, k_failed));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
