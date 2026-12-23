@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_scene_history.h"
+#include "edt_ui_elements.h"
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +43,8 @@ namespace edt
 		// new_parent_id 0 = the root. insert_index: -1 = as last child of the parent, 0 / 1 = before / after the node new_parent_id.
 		void reparent_entity(uint64_t node_id, uint64_t new_parent_id, int insert_index);
 		void on_transform_committed(std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale);
+		// Writes the ui_anchor offsets of the dragged elements, one undo step for all.
+		bool on_ui_moved(std::span<const moved_element> moved);
 
 		// Reloads the active world from its desc. False when there is nothing to push to (no level, no such world).
 		// Edits do not call this directly: scene_document::commit does.

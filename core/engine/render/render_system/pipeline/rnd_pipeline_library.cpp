@@ -67,6 +67,21 @@ void rnd::pipeline_library::on_changed(const res::tag& tag)
 	found->second.pending = true;
 }
 
+void rnd::pipeline_library::drop(const res::tag& tag)
+{
+	if (const auto found = m_entries.find(tag); found != m_entries.end()) {
+		unwatch(found->first, found->second);
+		m_entries.erase(found);
+		++m_generation;
+	}
+}
+
+bool rnd::pipeline_library::pending(const res::tag& tag) const
+{
+	const auto found = m_entries.find(tag);
+	return found != m_entries.end() && found->second.pending;
+}
+
 void rnd::pipeline_library::rebuild(const res::tag& tag)
 {
 	if (const auto found = m_entries.find(tag); found != m_entries.end()) {

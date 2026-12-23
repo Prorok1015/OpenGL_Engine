@@ -1,4 +1,5 @@
 #include "edt_data_document_host.h"
+#include "edt_render_pipeline_problems.h"
 #include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
 #include "edt_data_document_panel.h"
@@ -32,10 +33,12 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 	, m_services(services)
 	, m_layout(std::move(layout))
 	, m_focus_other(std::move(focus_other))
+	, m_live_pipelines(live_pipeline_ports())
 {
 	m_closed = m_context.events().document_closed.subscribe([this](document_id id) {
 		const auto found = m_windows.find(id);
 		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
+		m_live_pipelines.forget(id);
 		m_windows.erase(id);
 		m_asset_questions.erase(id);
 		m_waiting_count.erase(id);
@@ -89,6 +92,7 @@ edt::data_document_host::~data_document_host()
 void edt::data_document_host::shutdown()
 {
 	m_closed.disconnect();
+	m_live_pipelines.clear();
 	m_windows.clear();
 }
 
@@ -280,6 +284,48 @@ void edt::data_document_host::publish_pipeline_rows(const res::tag& file, std::v
 	refresh_pipeline_problems();
 }
 
+edt::pipeline_live_publisher::ports edt::data_document_host::live_pipeline_ports()
+{
+	return {
+		.write = [this](const res::tag& copy, const std::vector<std::byte>& bytes) {
+			res::resource_system* writer = m_services.writable_resources();
+			if (!writer || !writer->store(copy, bytes)) return false;
+			writer->signal_changed(copy);
+			return true;
+		},
+		.erase = [this](const res::tag& copy) {
+			if (res::resource_system* writer = m_services.writable_resources()) writer->erase(copy);
+		},
+		.set_live = [this](const res::tag& file, const res::tag& copy) { m_context.render().set_live_pipeline(file, copy); },
+		.clear_live = [this](const res::tag& file) { m_context.render().clear_live_pipeline(file); },
+		.building = [this](const res::tag& file) { return m_context.render().live_pipeline_building(file); },
+	};
+}
+
+void edt::data_document_host::follow_live_pipeline(document_id id, const data_document& data)
+{
+	m_live_pipelines.follow(id, data.source(), data.generation(), data.is_dirty(), [this, &data]() -> std::optional<std::vector<std::byte>> {
+		desc::desc_system* descs = m_services.descs();
+		return descs ? live_pipeline_bytes(data, *descs) : std::nullopt;
+	});
+}
+
+void edt::data_document_host::append_live_pipeline_rows(std::vector<problem>& rows) const
+{
+	// A row is one code at one pointer, which its message starts with.
+	const auto place = [](const problem& row) { return row.file + '\n' + row.code + '\n' + row.message.substr(0, row.message.find(": ")); };
+	m_live_pipelines.for_each_file([&](const res::tag& file) {
+		// The copy of a saved file is that file: the renderer's own rows of it are shown already.
+		const document* open = m_context.documents().find_by_source(file);
+		if (!open || !open->is_dirty()) return;
+		for (problem& row : pipeline_problem_publisher::to_problems(m_context.render().live_pipeline_problems(file))) {
+			if (std::ranges::none_of(rows, [&](const problem& told) { return place(told) == place(row); })) {
+				rows.push_back(std::move(row));
+			}
+		}
+	});
+}
+
 void edt::data_document_host::refresh_pipeline_problems()
 {
 	std::vector<problem> all;
@@ -294,6 +340,11 @@ void edt::data_document_host::refresh_pipeline_problems()
 			signature += row.file + '\n' + row.code + '\n' + row.message + '\n';
 		}
 		all.insert(all.end(), items.begin(), items.end());
+	}
+	const std::size_t from_windows = all.size();
+	append_live_pipeline_rows(all);
+	for (std::size_t i = from_windows; i < all.size(); ++i) {
+		signature += all[i].file + '\n' + all[i].code + '\n' + all[i].message + '\n';
 	}
 	if (signature == m_published_pipeline_rows) {
 		return;
@@ -535,7 +586,10 @@ void edt::data_document_host::tick()
 	refresh_pipeline_problems();
 	// The pipeline windows' checks follow their documents drawn or not: a window in a hidden tab keeps its Problems rows right.
 	for (const auto& [id, shown] : m_windows) {
-		if (auto* pipeline = dynamic_cast<pipeline_window_panel*>(shown.panel.get())) pipeline->update();
+		auto* pipeline = dynamic_cast<pipeline_window_panel*>(shown.panel.get());
+		if (!pipeline) continue;
+		pipeline->update();
+		follow_live_pipeline(id, *shown.data);
 	}
 	if (m_waiting_count.empty()) return;
 	const auto now = std::chrono::steady_clock::now();

@@ -340,13 +340,17 @@ BOOST_AUTO_TEST_CASE(the_disabled_look_shows_in_edit_and_leaves_the_level_as_wri
 	const entt::entity button = images.front();
 	reg.emplace_or_replace<scn::world_transform>(button, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
 	add_camera(*menu, 0, k_view);
-	const auto handle = rs.require<scn::level_desc>(tag);
+	const auto handle = rs.require_sync<scn::level_desc>(tag);
+	BOOST_REQUIRE(handle.is_ready());
+	// The worlds are resources of their own, which the level does not wait for.
+	pump(tasks);
+	BOOST_REQUIRE_EQUAL(handle.get()->get_worlds().size(), 1u);
+	for (const auto& world_of_level : handle.get()->get_worlds()) BOOST_REQUIRE(world_of_level.is_ready());
 	const auto level_text = [&] {
 		std::vector<scn::world_desc> worlds;
 		for (const auto& world_of_level : handle.get()->get_worlds()) worlds.push_back(*world_of_level.get());
 		return boost::json::serialize(scn::level_desc::build_json("styled", worlds, descs));
 	};
-	BOOST_REQUIRE(handle.is_ready());
 	const std::string before = level_text();
 	const auto probe = std::make_shared<look_probe>();
 	storage.require<rnd::frame_assembler>().add_extractor(probe);
@@ -357,14 +361,14 @@ BOOST_AUTO_TEST_CASE(the_disabled_look_shows_in_edit_and_leaves_the_level_as_wri
 	BOOST_TEST((probe->seen.front().tint == off));
 
 	BOOST_TEST(level_text() == before);
-	const boost::json::array own{ 0.25, 0.5, 0.75, 1.0 };
-	BOOST_TEST((boost::json::parse(before).at_pointer("/worlds/0/children/0/components/look/color") == own), before);
+	const boost::json::value as_written = boost::json::parse("[0.25,0.5,0.75,1]");
+	BOOST_TEST((boost::json::parse(before).at_pointer("/worlds/0/children/0/components/look/color") == as_written), before);
 	// What a snapshot of the world or a component copied back takes.
 	const scn::component_entry* entry = contexts.catalog().find("scn.ui_image");
 	BOOST_REQUIRE(entry && entry->saved());
 	boost::json::object written;
 	BOOST_REQUIRE(entry->write(*entry->schema, reg, button, written));
-	BOOST_TEST((written.at("color") == own), boost::json::serialize(written));
+	BOOST_TEST((written.at("color") == boost::json::value{ 0.25, 0.5, 0.75, 1.0 }), boost::json::serialize(written));
 	BOOST_TEST(!reg.all_of<scn::ui_state>(button));
 }
 

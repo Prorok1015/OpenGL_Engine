@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include <snk/scene/scn_registration_scope.h>
+#include <algorithm>
 
 namespace {
 
@@ -52,7 +53,10 @@ BOOST_FIXTURE_TEST_CASE(register_scene_types_registers_everything, scope_fixture
 	BOOST_CHECK_EQUAL(descs.current_version("material_desc"), 3);
 	for (auto type : scene_descs) BOOST_CHECK_MESSAGE(descs.is_registered(type), type);
 	for (auto type : scene_spawners) BOOST_CHECK_MESSAGE(assembler.has_spawner(type), type);
-	BOOST_CHECK_EQUAL(descs.get_component_type_names().size(), 16u);
+	auto component_types = descs.get_component_type_names();
+	BOOST_CHECK_EQUAL(component_types.size(), 18u);
+	std::ranges::sort(component_types);
+	BOOST_CHECK(std::ranges::adjacent_find(component_types) == component_types.end());
 }
 
 BOOST_FIXTURE_TEST_CASE(destroying_scope_restores_registries, scope_fixture)

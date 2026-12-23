@@ -2098,4 +2098,40 @@ BOOST_AUTO_TEST_CASE(SaveToAsset_WaitingForACountThatCanNoLongerBeTaken_RunsTheC
 	BOOST_TEST(opened.window->error() == *calls.to_asset_refusal);
 }
 
+// #1628: the host follows its pipeline windows each frame, and a closed or shut down window takes its copy with it.
+BOOST_AUTO_TEST_CASE(AnEditedPipeline_HasALiveCopyFromTheNextTick_UntilItIsClosedWithoutSavingOrTheHostShutsDown)
+{
+	const res::tag copy{ "memory://editor/pipeline/1.pipeline.desc" };
+	const res::tag file = put("main.pipeline.desc", R"({"__type":"pipeline_desc","__version":1,"passes":[]})");
+	auto& resources = storage.require<res::resource_system>();
+	const auto edit = [this, &file] {
+		host->open(file, false);
+		edt::document* document = context->documents().find_by_source(file);
+		BOOST_REQUIRE(document != nullptr);
+		BOOST_REQUIRE(static_cast<edt::data_document&>(*document).edit([](json::value& shown) {
+			shown.as_object()["targets"] = json::parse(R"({"depth":{"format":"D32","size":"view"}})");
+			return true;
+		}));
+		return document->id();
+	};
+
+	const edt::document_id id = edit();
+	BOOST_TEST(!resources.exists(copy));
+	host->tick();
+	BOOST_TEST(resources.exists(copy));
+
+	host->request_close(id);
+	answer_unsaved("discard");
+	BOOST_TEST(!host->owns(id));
+	BOOST_TEST(!resources.exists(copy));
+	BOOST_TEST(read_text("main.pipeline.desc").find("depth") == std::string::npos);
+
+	(void)edit();
+	host->tick();
+	const res::tag second{ "memory://editor/pipeline/2.pipeline.desc" };
+	BOOST_TEST(resources.exists(second));
+	host->shutdown();
+	BOOST_TEST(!resources.exists(second));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

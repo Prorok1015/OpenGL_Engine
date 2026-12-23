@@ -139,7 +139,8 @@ BOOST_AUTO_TEST_CASE(a_display_without_a_world_finds_the_one_of_its_node)
 			const scn::display_source source = scn::find_display_source(set, set.get("w"), node(name), display);
 			BOOST_REQUIRE(source.world);
 			BOOST_TEST(source.world->get_name() == std::format("w/{}", name));
-			BOOST_TEST(source.problem.find("no camera") != std::string::npos);
+			BOOST_REQUIRE(source.problem);
+			BOOST_TEST(source.problem->find("no camera") != std::string::npos);
 		}
 	}
 }

@@ -47,6 +47,10 @@ namespace rnd
 		// `tag` is never dropped; one tag at a time, an empty one keeps none.
 		void keep(const res::tag& tag) { m_kept = tag; }
 		bool holds(const res::tag& tag) const { return m_entries.contains(tag); }
+		// Forgets `tag` and its runtime, the kept one too; the next find() starts afresh.
+		void drop(const res::tag& tag);
+		// Whether `tag` is held and a change of it is not built yet.
+		bool pending(const res::tag& tag) const;
 		// The next update() builds `tag` again from what is loaded; an unknown tag is ignored.
 		void rebuild(const res::tag& tag);
 		// Before a pass type goes (a module unloads): its passes leave every runtime, a last good one included, and the pipelines
