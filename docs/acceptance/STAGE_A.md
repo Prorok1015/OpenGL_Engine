@@ -8,12 +8,12 @@
 
 | Критерий | Статус | Что осталось |
 |---|---|---|
-| AC01 внешний проект, модуль, стартовая сцена | частично | одного прогона «редактор + внешний проект + система модуля работает в стартовой сцене» нет |
-| AC02 карты, пак, правила без ручного JSON | частично | сценарий не проверен целиком, типов карты, пака и правил в тестах нет |
-| AC03 стол, камера, префаб карты, два экземпляра | частично | базовый префаб в редакторе создать нечем; сценарий не проверен целиком |
+| AC01 внешний проект, модуль, стартовая сцена | частично | одного прогона «редактор + внешний проект + система модуля работает в стартовой сцене» нет (#1826) |
+| AC02 карты, пак, правила без ручного JSON | частично | сценарий не проверен целиком, типов карты, пака и правил в тестах нет (#1826) |
+| AC03 стол, камера, префаб карты, два экземпляра | частично | базовый префаб в редакторе создать нечем (#1824); сценарий не проверен целиком (#1826) |
 | AC04 набор UI-префабов и тестовая сцена в sandbox | нет на main | #1638, PR #1798 открыт |
-| AC05 игровая сессия с генератором | частично | нет тестового генератора, ожидания, ошибки и повтора; игра не может показать созданную картинку; сети нет (#571) |
-| AC06 упакованная игра в чистом каталоге | нет | упаковки игры нет (#46, #224) |
+| AC05 игровая сессия с генератором | частично | нет тестового генератора, ожидания, ошибки и повтора; игра не может показать созданную картинку (#1825) |
+| AC06 упакованная игра в чистом каталоге | нет | упаковки игры нет (#46, #224, #1819–#1821) |
 
 Требования этапа А: 39. Закрыто 25, частично 13, нет 1.
 
@@ -45,7 +45,7 @@
 - Модуль, манифест и стартовая сцена вместе, система модуля отработала: `build.yml:563` «Static game module headless run», PR. Модуль вкомпилирован в хост игры, а не загружен редактором.
 - Модуль из папки проекта и его системы в мире: `module_dll/app_module_dll_tests.cpp:708` a_project_module_runs_from_a_copy_and_its_build_output_stays_free, `module_dll/app_module_dll_tests.cpp:230` a_module_library_fills_its_layer_and_its_worlds_run.
 
-**Осталось:** один прогон, где редактор открывает внешний проект, загружает `game` и в журнале есть и загрузка стартового уровня, и работа системы модуля. Стартовый уровень шаблона не называет ни одной системы модуля. Такого прогона нет и на Windows.
+**Осталось:** один прогон, где редактор открывает внешний проект, загружает `game` и в журнале есть и загрузка стартового уровня, и работа системы модуля. Стартовый уровень шаблона не называет ни одной системы модуля. Такого прогона нет и на Windows. Задача: #1826.
 
 ### AC02. Карты, пак и правила как данные — частично
 
@@ -53,7 +53,7 @@
 - Файл документа создаёт редактор: `edt_data_document_tests.cpp:1932` DocumentCreator_Create_WritesTheTypeAndTheVersionOnly_AndTheFileOpensAsADocument.
 - Правка мышью в инспекторе: `edt_schema_inspector_tests.cpp:1524` TheRowsButtons_MoveAnItem_AsOneEdit, `edt_schema_inspector_tests.cpp:1633` ThePickerButton_ListsTheFilesTheFieldAccepts_APickWritesTheReference. На диск эти тесты не пишут.
 
-**Осталось:** тест «создать → править в инспекторе → сохранить → открыть заново» для типов модуля: карта, пак (список ссылок на карты), правила. Кнопки «+ Add» и «x» списка не проверены (DSC03).
+**Осталось:** тест «создать → править в инспекторе → сохранить → открыть заново» для типов модуля: карта, пак (список ссылок на карты), правила. Кнопки «+ Add» и «x» списка не проверены (DSC03). Задача: #1826.
 
 ### AC03. Стол, камера, префаб карты, два экземпляра — частично
 
@@ -68,7 +68,7 @@
 | Отмена и повтор | `edt_document_history_tests.cpp:434` every_kind_of_edit_undoes_and_redoes |
 | Сохранение и чтение | `edt_instance_material_tests.cpp:848` Acceptance_ALevelSavedWithAnInstanceMaterial_IsReadBackToTheSameBytesAndTheSameMaterial |
 
-**Осталось:** создание базового префаба человеком; один тест или прогон через MCP, который проходит всю цепочку, сохраняет уровень командой `file.save` и открывает его снова.
+**Осталось:** создание базового префаба человеком (#1824); один тест или прогон через MCP, который проходит всю цепочку, сохраняет уровень командой `file.save` и открывает его снова (#1826).
 
 ### AC04. Набор UI-префабов и тестовая сцена в sandbox — нет на main
 
@@ -85,13 +85,13 @@
 - Документ после Play прежний: `edt_play_session_tests.cpp:605` stop_brings_the_editor_back_as_it_was_before_play. Файлы проекта сверяются по хешу только у хоста игры, не вокруг Play: `build.yml:456` «Game host headless run», PR.
 - Долгая операция модуля: `module_context::run` даёт прогресс, ошибку и отмену (TSK01).
 
-**Осталось:** пример с тестовым генератором (ожидание, ошибка, повтор); вызов, которым модуль показывает созданную картинку (IMG01); проверка файлов проекта вокруг Play. Сетевого клиента для игры нет, его интерфейс — #571; тестовый генератор может работать и без сети.
+**Осталось:** пример с тестовым генератором (ожидание, ошибка, повтор); вызов, которым модуль показывает созданную картинку (IMG01); проверка файлов проекта вокруг Play. Задача: #1825. Сети в этапе А нет: AC05 проходит с тестовым генератором без неё, сетевой слой #571 — после этапа А (решение ведущего 2026-12-23).
 
 ### AC06. Упакованная игра в чистом каталоге — нет
 
 Проверить нечего: команды упаковки и cook нет (BLD02). «Пакет» в CI — это zip редактора и SDK. Ближайшее: zip распаковывается в новую папку, `editor.exe` открывает из неё sandbox (`tools/ci/check_windows_package.sh`, шаг `windows-package.yml:212` «Unpack and check the package», ночь). На машинах CI стоит Visual Studio, поэтому работа без неё не доказана и для редактора.
 
-**Осталось:** #46, #224, #594, #771.
+**Осталось:** #46 (#1819–#1821), #224, #594, #771.
 
 ## 4. Требования
 
@@ -105,7 +105,7 @@
 
 **PRJ02 манифест — частично**
 - Все поля: `prj_manifest_tests.cpp:49` Parse_FullManifest. Стартовая сцена: `prj_manifest_tests.cpp:261` Parse_StartSceneMustBeAResTagInsideTheProject. Корни: `prj_manifest_tests.cpp:168` Parse_ContentRootsMustStayInsideTheProject. Версия движка: `prj_project_tests.cpp:129` Open_ComparesTheEngineVersion. Модули: `core_project_modules_tests.cpp:448` a_compiled_in_module_named_by_the_manifest_is_loaded.
-- Осталось: поле `platforms` читается, но нигде не используется.
+- Осталось: поле `platforms` читается, но нигде не используется (#224).
 
 **PRJ03 каталоги user, cache, build, save — закрыто**
 - `res_mount_tests.cpp:153` ProjectMountTable_EngineUnderTheContentRootsFirstOnTop, `res_mount_tests.cpp:210` CacheAndUser_ResolveAndStoreInTheirDirectories, `res_mount_tests.cpp:262` ShippingMounts_RefuseWritesToTheProjectAndTheEngine_AcceptUserAndMemory, `edt_data_protocol_tests.cpp:97` ShippedEditorData_HoldsIconsAndTemplates_ResRootDoesNot.
@@ -124,16 +124,16 @@
 
 **PRJ06 один проект в готовом и локальном редакторе — частично**
 - Sandbox открывает и установленный редактор (`build.yml:745` «The installed editor opens a project without --config», ABI; Windows — `check_windows_package.sh`, ночь), и собранный из исходников (`build.yml:1246` «Headless run (no display)», PR).
-- Осталось: проект со своим игровым модулем в обоих редакторах; две версии SDK рядом (#47).
+- Осталось: проект со своим игровым модулем в обоих редакторах (US-72-3, план в #1808); две версии SDK рядом (#47).
 
 **BLD01 игра без редактора — частично**
 - Хост запускает стартовую сцену: `build.yml:456` «Game host headless run», PR; Windows — `windows-package.yml:85` «Game host headless run (static engine)», ночь. Модуль внутри хоста: `build.yml:563` «Static game module headless run», PR.
 - Кода редактора в нём нет: `build.yml:547` «Game host dependency check», PR.
-- Осталось: `game.exe` шаблона собирается, но не запускается ни разу; хосту нужны `--config` и `--project`, двойным щелчком игра не запустится; все прогоны без окна; профиль Shipping — #594.
+- Осталось: `game.exe` шаблона собирается, но не запускается ни разу; хосту нужны `--config` и `--project`, двойным щелчком игра не запустится (US-71-A #1819, US-71-E #1821); все прогоны без окна; профиль Shipping — #594.
 
 **BLD02 проверка, cook, упаковка — нет**
 - Кода нет. Есть заготовки: флаги `editor_only` и `no_pack` хранятся (`res_asset_meta_tests.cpp:120` read_fills_every_field), но на них никто не смотрит.
-- Осталось: #46, #224, #771.
+- Осталось: #46 (#1819–#1821), #224, #771.
 
 ### Данные и расширения
 
@@ -146,7 +146,7 @@
 
 **DSC03 схема и инспектор — частично**
 - Чтение и запись по схеме: `desc_schema_ops_tests.cpp:385` RoundTripNeedsNoHandwrittenCode. Поля: `edt_schema_inspector_tests.cpp:341` Draw_ShowsTheFieldsOfTheSchema. Порядок списка: `edt_schema_inspector_tests.cpp:1524` TheRowsButtons_MoveAnItem_AsOneEdit. Необязательное поле: `edt_schema_inspector_tests.cpp:1208` TheMarksMenu_Unset_WritesANullOverAnInheritedValue.
-- Осталось: добавление и удаление элементов списка и словаря кнопками, ввод строки, выбор значения enum — код есть (`edt_schema_inspector.cpp`), теста на сами элементы управления нет.
+- Осталось: добавление и удаление элементов списка и словаря кнопками, ввод строки, выбор значения enum — код есть (`edt_schema_inspector.cpp`), теста на сами элементы управления нет (#1826).
 
 **DSC04 ссылки, наследование, сброс — закрыто**
 - `edt_asset_picker_tests.cpp:92` Judge_AskedForADescType_AcceptsThatTypeOnly_AndSaysWhy, `edt_schema_inspector_tests.cpp:1633` ThePickerButton_ListsTheFilesTheFieldAccepts_APickWritesTheReference, `edt_data_document_tests.cpp:1645` TheSourceOfAnInheritedValue_IsTheLevelOfTheChainThatSetsIt, `edt_schema_inspector_tests.cpp:1134` TheMarksMenu_Reset_TakesTheRecordOutOfTheOwnData, `edt_data_document_tests.cpp:1546` AReset_TakesTheRecordsOut_InOneRecord_AndAnUndoPutsThemBack.
@@ -175,7 +175,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **EDT03 автосохранение, восстановление, внешние правки — частично**
 - Внешняя правка: `edt_level_disk_change_tests.cpp:204` F28_AnOutsideEditOfTheOpenCleanLevel_IsTaken, `edt_level_disk_change_tests.cpp:337` SaveWithTheFlag_AsksAPerson_AndRefusesAnAgent. Автосохранение: `edt_autosave_tests.cpp:186` ADirtyDocument_IsWrittenAfterTheInterval_ACleanOneNever. Восстановление: `edt_autosave_recovery_tests.cpp:494` AnUnheldLock_IsDead_AndOffered, `edt_autosave_recovery_tests.cpp:807` ALevelWithASource_IsRestoredDirty_ItsFileUnchanged.
-- Осталось: если файл уровня изменился после автосохранения, восстановление принимает новый файл за известный (`edt_level_load_component.cpp`, `begin`), и следующий Save затрёт чужую правку без вопроса. Предупреждает только текст вопроса о восстановлении. Вывод из чтения кода, не воспроизведено. Для шейдера такой случай обработан: `edt_autosave_recovery_tests.cpp:974` AShaderSource_WhoseFileChangedSinceTheAutosave_IsRestoredAsADiskConflict. Настоящее падение процесса ни один тест не проверяет.
+- Осталось: если файл уровня изменился после автосохранения, восстановление принимает новый файл за известный (`edt_level_load_component.cpp`, `begin`), и следующий Save затрёт чужую правку без вопроса. Предупреждает только текст вопроса о восстановлении. Вывод из чтения кода, не воспроизведено: #1823. Для шейдера такой случай обработан: `edt_autosave_recovery_tests.cpp:974` AShaderSource_WhoseFileChangedSinceTheAutosave_IsRestoredAsADiskConflict. Настоящее падение процесса ни один тест не проверяет.
 
 **AST01 браузер ассетов — частично**
 - Виды и фильтры: `edt_asset_filter_tests.cpp:27` AFileHasOneKind_ByItsSuffix, `edt_asset_filter_tests.cpp:373` OneOrSeveralKinds_FilterTheFiles_FoldersStayVisible. Миниатюры: `edt_thumbnail_tests.cpp:343` AFileIsAskedFor_DecodedOnAWorker_UploadedOnTheMainThread_AndThenShown. Создание: `edt_data_document_tests.cpp:2142` DocumentCreator_TheForm_CreatesWhenTheNameIsGood_AndSaysWhatIsWrongBefore. Поиск и перетаскивание мышью: `build.yml:1448` «Smoke run (drag-drop from the Asset Browser)», PR.
@@ -194,7 +194,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **SCN02 редактирование префаба — частично**
 - `edt_prefab_preview_tests.cpp:229` Open_CreatesASetOfItsOwnAndLeavesTheLevelAlone, `edt_prefab_document_edit_tests.cpp:288` Apply_WritesTheFile_AndTheDocumentIsCleanAgain, `edt_prefab_document_edit_tests.cpp:406` Revert_PutsWhatTheFileHoldsBack_AndNothingIsWritten, `edt_agent_invariant_tests.cpp:1545` ApplyingAPrefab_ReloadsItsInstanceInTheLevel_AndTheLevelStaysClean, `edt_prefab_document_edit_tests.cpp:1168` CreateVariant_WritesOnlyTheParent_NextToTheBase.
-- Осталось: человек не может создать новый базовый префаб или сделать префаб из узлов сцены. Есть вариант существующего префаба, импорт модели и команда агента `desc.create`.
+- Осталось: человек не может создать новый базовый префаб или сделать префаб из узлов сцены. Есть вариант существующего префаба, импорт модели и команда агента `desc.create`. Задача: #1824.
 
 **SCN03 экземпляры и overrides — закрыто**
 - `scn_node_id_tests.cpp:444` Override_ComponentEditIsOneRecordAndResetRemovesIt, `scn_node_id_tests.cpp:476` Override_RecordsSurviveSaveAndLoad, `scn_prefab_merge_tests.cpp:726` HotReload_InstanceKeepsItsRecordsWhenTheBaseChanges, `edt_prefab_document_edit_tests.cpp:1138` ApplyOverrideRecords_IsAllOrNone_AFailingRecordLeavesTheFileAlone.
@@ -225,11 +225,11 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **TSK01 задачи — частично**
 - `ds_task_system_tests.cpp:100` ProgressAndTextAreReported, `ds_task_system_tests.cpp:119` ExceptionBecomesErrorValue, `ds_task_system_tests.cpp:539` CallbackIsSkippedAfterOwnerDestroyed, `ds_task_system_tests.cpp:967` ThenMainRunsOnTheMainThreadAfterCompletion, `edt_job_service_tests.cpp:105` Cancel_DuringRun_StopsTheBodyAndDiscardsTheResult, `edt_job_service_tests.cpp:512` FailedJob_IsShownAsAnErrorDialogWithItsLabelAndError, `app_game_module_tests.cpp:862` a_task_started_by_a_system_of_a_set_stops_with_that_set_and_not_with_another.
-- Осталось: обещанной EPIC-64 панели задач нет. `task_system::snapshot()` в редакторе никто не вызывает; список есть только командой `job.list`.
+- Осталось: обещанной EPIC-64 панели задач нет. `task_system::snapshot()` в редакторе никто не вызывает; список есть только командой `job.list`. Задача: #1815.
 
 **IMG01 картинки в игре — частично**
 - Замена на месте: `rnd_runtime_image_tests.cpp:118` TheSameTagAgain_KeepsItsId_AndItsGenerationGrows. Декодирование в задачах: `rnd_runtime_image_tests.cpp:138` AnEncodedPicture_DecodesOnTheTasks_AndIsUploadedInAFrame. Бюджет: `rnd_texture_budget_tests.cpp:118` OverBudget_TheTexturesDrawnLongestAgoGo_TheTotalFits. Заглушка: `rnd_texture_placeholder_tests.cpp:66` ASlotWithoutATexture_BindsTheLoadingPlaceholder. Лимит загрузок: `rnd_texture_upload_limit_tests.cpp:82` AFrameUploadsAtMostTheCountOfItsLimit_TheRestComeLater.
-- Осталось: `register_image` и `register_pixels` вызывают только тесты. Модуль игры `render_system` не видит (`gs_module_render_reach_tests.cpp:99` AGameModule_ReachesNoFrameContext_NorWhatHandsItOut), а в `gs::module_context` вызова для картинки нет. Обходной путь через файл в `memory://` не проверялся.
+- Осталось: `register_image` и `register_pixels` вызывают только тесты. Модуль игры `render_system` не видит (`gs_module_render_reach_tests.cpp:99` AGameModule_ReachesNoFrameContext_NorWhatHandsItOut), а в `gs::module_context` вызова для картинки нет. Обходной путь через файл в `memory://` не проверялся. Задача: #1825.
 
 **SAV01 сохранения — закрыто**
 - `res_save_service_tests.cpp:177` AWriteThatStopsAtAnyStage_LeavesTheSlotOrItsBackupWhole_AndTheBackupIsNeverTheNewestCopy, `res_save_service_tests.cpp:416` ADamagedSlotFile_IsSetAside_AndTheBackupIsRead, `res_save_service_tests.cpp:275` ARefusedWriteIsAValue_AndWritesNothing, `res_save_service_tests.cpp:240` EachWriteOfASlot_HasATempFileOfItsOwn_AndLeavesNone. Из DLL: `module_dll/gs_saves_dll_tests.cpp:157` AModuleSavesAndLoadsThroughTheExportsIntoItsOwnBuffer.
@@ -238,10 +238,10 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 **DIA01 диагностика — частично**
 - Problems: `edt_problem_list_tests.cpp:55` Set_ReplacesTheProblemsOfOneSourceOnly, `edt_problems_panel_tests.cpp:110` ADoubleClickOnARow_HandsItOverWithItsSource. Журнал: `engine_log_tests.cpp:470` Journal_FiltersByLevelAndCategoryBranch. Откат при ошибке запуска: `app_module_loader_tests.cpp:44` ThrowingInitializeRollsBackInReverseAndRethrows. Проверки в Release: `eng_assert_tests.cpp:6` VerifyEvaluatesConditionExactlyOnce.
 - Осталось:
-  - контекста операции в журнале нет: в записи только время, уровень, категория и текст;
-  - время кадра и FPS в редакторе есть, теста нет; профайлер в пресете `release` выключен;
-  - памяти и задач в интерфейсе редактора нет (#49, TSK01);
-  - обработчика падений и дампа нет.
+  - контекста операции в журнале нет: в записи только время, уровень, категория и текст (#1817);
+  - время кадра и FPS в редакторе есть, теста нет; профайлер в пресете `release` выключен (#1815);
+  - памяти и задач в интерфейсе редактора нет (#1815, #1816);
+  - обработчика падений нет (#594).
 
 ### Игровой UI
 
@@ -250,7 +250,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **GUI02 раскладка и масштаб — закрыто**
 - `scn_ui_layout_tests.cpp:192` anchors_hold_across_aspect_ratios_and_scales, `scn_world_display_tests.cpp:908` AResizingDisplay_SizesItsCameraAndLayoutOnceAndFollowsTheView.
-- Замечание: масштаб интерфейса игры задаёт поле `player_scale`. С масштабом Windows его ничто не связывает.
+- Замечание: масштаб интерфейса игры задаёт поле `player_scale`. С масштабом Windows его ничто не связывает: #1827.
 
 **GUI03 текст — закрыто**
 - Кириллица и латиница: `fnt_sdf_tests.cpp:328` RasterizeSdf_MakesTheGlyphsOfNotoSans. Перенос: `rnd_text_layout_tests.cpp:210` WordWrap_BreaksAtSpaces_TrailingSpacesDoNotCount. Многоточие: `rnd_text_layout_tests.cpp:318` EllipsisByWidth_CutsWholeClusters_DropsTheSpacesBeforeIt. Эталоны на GL: `fnt_text_golden_tests.cpp:446` TextGolden_Screen150, `fnt_text_golden_tests.cpp:516` TextGolden_Monitor150.
@@ -273,14 +273,14 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 | 2 | рабочая | File → New Project..., указать пустую папку | Открылся редактор с новым проектом, прежний закрылся |
 | 3 | рабочая | В меню Build собрать игру, согласиться доверять проекту, нажать Play | Сборка прошла, модуль загружен, игра идёт; Stop возвращает сцену как была |
 | 4 | рабочая | В браузере ассетов Create Document..., заполнить строку, список (добавить, удалить, переставить), ссылку; сохранить, перезапустить редактор, открыть файл | Все значения на месте, JSON руками не правился |
-| 5 | рабочая | Собрать сцену AC03: стол, камера, префаб карты, два экземпляра, у каждого своя правка; Ctrl+Z и Ctrl+Y; сохранить, перезапустить. Ждёт создания префаба, пока взять импортированную модель | Правки не смешались, отмена вернула всё по шагам, после перезапуска сцена та же |
+| 5 | рабочая | Собрать сцену AC03: стол, камера, префаб карты, два экземпляра, у каждого своя правка; Ctrl+Z и Ctrl+Y; сохранить, перезапустить. Ждёт #1824, пока взять импортированную модель | Правки не смешались, отмена вернула всё по шагам, после перезапуска сцена та же |
 | 6 | рабочая | Щёлкать по объектам и выделять рамкой при масштабе Windows 100 и 150 %, двигать гизмо | Выделяется то, что под курсором; одно перетаскивание отменяется одним Ctrl+Z |
-| 7 | рабочая | Изменить уровень, подождать автосохранения, снять редактор через Диспетчер задач, запустить снова | Предложено восстановление, правки вернулись, файл на диске прежний |
+| 7 | рабочая | Изменить уровень, подождать автосохранения, снять редактор через Диспетчер задач, запустить снова | Предложено восстановление, правки вернулись, файл на диске прежний. Если до запуска изменить файл другой программой, Save должен спросить (#1823) |
 | 8 | рабочая | Импортировать PNG и glTF, изменить исходник, сделать Re-import... | Картинка и модель обновились, ссылки в сцене целы |
 | 9 | рабочая | Сделать ошибку в шейдере проекта | Объект рисуется прежним шейдером, в Problems строка с файлом и номером строки, щелчок ведёт к ней |
 | 10 | рабочая | Десять раз Play и Stop на своём проекте, смотреть память в Диспетчере задач | После первых циклов память не растёт |
 | 11 | рабочая | Тестовая UI-сцена: прокрутить 1000 карт, перетащить карту, открыть диалог, навести на монитор; 100 и 150 %, два разрешения. Ждёт #1638 | Рывков нет, текст читается, ввод идёт туда, куда смотрит курсор |
-| 12 | чистая | Запустить упакованную игру из новой папки, поиграть, закрыть, запустить снова. Ждёт #46, #224 | Игра идёт без редактора и Visual Studio, сохранение на месте, в папке игры ничего не изменилось |
+| 12 | чистая | Запустить упакованную игру из новой папки, поиграть, закрыть, запустить снова. Ждёт #224, #1821 | Игра идёт без редактора и Visual Studio, сохранение на месте, в папке игры ничего не изменилось |
 
 ## 6. Какой документации не хватает
 
