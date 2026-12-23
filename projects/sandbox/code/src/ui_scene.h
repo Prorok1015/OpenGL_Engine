@@ -4,20 +4,25 @@
 
 #include <snk/ecs/ecs_bus.hpp>
 #include <snk/scene/ui/scn_ui_pointer.h>
-#include <entt/fwd.hpp>
+#include <entt/entity/fwd.hpp>
+
+#include <unordered_map>
 
 namespace sandbox
 {
 	inline constexpr const char* k_ui_scene_system = "sandbox::ui_scene";
 	inline constexpr int k_card_art_count = 12;
 
-	// World ctx.
+	// World ctx, lost when the world is made again (a module reload in Play): only what can be found or filled anew.
 	struct ui_scene_state
 	{
 		int selected = -1;
-		entt::entity dialog{ entt::null };
-		bool greeted = false;
+		// The item each card was last filled with. Not a component: a reload refuses a world with one it cannot save.
+		std::unordered_map<entt::entity, int> shown;
 	};
+
+	// The dialog the scene has open, entt::null when none: found in the world, which a reload keeps.
+	entt::entity open_dialog_of(const entt::registry& reg);
 
 	// Register under k_ui_scene_system (post_update), after "scn::ui_grid" and before "scn::ui_layout": the elements the grid
 	// makes are filled and laid out in the same frame.
