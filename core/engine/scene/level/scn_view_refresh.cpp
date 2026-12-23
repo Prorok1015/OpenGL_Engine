@@ -54,25 +54,19 @@ namespace
 		return std::static_pointer_cast<rnd::material_desc>(std::const_pointer_cast<void>(source));
 	}
 
-	// Tells registries apart: a world that is loaded again may have the id, the address and the entities of the one before.
-	struct registry_token
-	{
-		std::shared_ptr<const void> id = std::make_shared<char>();
-	};
-
 	const void* token_of(const scn::world_context& world)
 	{
-		const auto* token = world.state().ctx().find<registry_token>();
+		const auto* token = world.state().ctx().find<scn::detail::view_registry_token>();
 		return token ? token->id.get() : nullptr;
 	}
 
 	std::shared_ptr<const void> make_token(scn::world_context& world)
 	{
 		auto& values = world.state().ctx();
-		if (const auto* token = values.find<registry_token>()) {
+		if (const auto* token = values.find<scn::detail::view_registry_token>()) {
 			return token->id;
 		}
-		return values.emplace<registry_token>().id;
+		return values.emplace<scn::detail::view_registry_token>().id;
 	}
 
 	template<class T>

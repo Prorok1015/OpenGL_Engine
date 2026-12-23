@@ -19,6 +19,13 @@ namespace rnd
 
 namespace scn::detail
 {
+	// In a registry's ctx: tells registries apart. A world that is loaded again may have the id, the address and the entities of
+	// the one before.
+	struct view_registry_token
+	{
+		std::shared_ptr<const void> id = std::make_shared<char>();
+	};
+
 	// Which of the views that are drawn on request (camera_refresh::on_request, EPIC-85 section 3.1, #1626) this frame draws, kept
 	// between frames by the extractor. A view that is not drawn gives no packet, and its target keeps the last picture. Such a
 	// view only compares numbers: it walks no entity and takes nothing from the heap.
@@ -92,7 +99,7 @@ namespace scn::detail
 
 		struct view_state
 		{
-			// registry_token::id of its world.
+			// view_registry_token::id of its world.
 			std::shared_ptr<const void> registry;
 			entt::entity entity = entt::null;
 			camera_state camera;
