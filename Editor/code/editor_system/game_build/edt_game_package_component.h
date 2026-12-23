@@ -3,12 +3,17 @@
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_job_service.h>
 #include <snk/editor/edt_problem_list.h>
+#include <boost/json/value.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
+#include <vector>
 #include <variant>
 
 namespace edt
@@ -17,11 +22,20 @@ namespace edt
 
 	// The rows of a cook's report: the file is the tag, the message starts with the JSON pointer.
 	std::vector<problem> package_problems(const gck::cook_report& report);
+	// The JSON pointer a row of package_problems starts with, or empty.
+	std::string_view package_pointer(const problem& row);
+	// The node a pointer into a level, world or prefab file passes through: the world's index in a level and the node ids.
+	struct package_node
+	{
+		std::optional<std::size_t> world;
+		std::vector<std::uint64_t> path;
+	};
+	package_node package_node_of(const boost::json::value& document, std::string_view pointer);
 	// Whether `path` lies inside `project`, both as the file system resolves them.
 	bool inside_project(const std::filesystem::path& path, const std::filesystem::path& project);
 
-	// Build > Package Game... and project.package (#224): the module is built and loaded first, then package_game runs in a
-	// job. The agent's call starts it only for a trusted project with nothing unsaved and an output inside the project.
+	// Build > Package Game... and project.package (#224): one job builds the module, has it loaded on the main thread and
+	// runs package_game, so its progress and its cancel are the whole pass's. The agent's call starts it only for a trusted project with nothing unsaved and an output inside the project.
 	class game_package_component
 	{
 	public:
@@ -46,13 +60,20 @@ namespace edt
 			std::function<std::optional<std::string>()> unsaved_reason{};
 			// Why nothing may be built now (a build, a migration, a load); nullopt: it may.
 			std::function<std::optional<std::string>()> busy_reason{};
-			// Builds the module the editor loads and loads it; `done` gets why it failed, or nullopt.
-			std::function<void(std::function<void(std::optional<std::string>)> done)> build_module{};
+			// The refusals that need no build, on the main thread; what it returns is held until the job ends (the lock of
+			// the project).
+			std::function<std::variant<std::shared_ptr<void>, std::string>(const std::filesystem::path& output)> precheck{};
 			// source_stamp of code/.
 			std::function<std::string()> sources{};
-			// Main thread, after the module is loaded: the work of the job, or why there is none.
+			// The job's thread: builds the module the editor loads; why it failed, or empty.
+			std::function<std::string(std::stop_token)> build_module{};
+			// Runs `fn` on the main thread; safe from the job's thread.
+			std::function<void(std::function<void()> fn)> post_main{};
+			// Main thread, after the module is built: loads it and gathers the work of the rest, or says why there is none.
 			std::function<std::variant<package_work, std::string>(const std::filesystem::path& output,
 				const std::string& sources_before)> prepare{};
+			// Save All, for the person's "Save All and Package".
+			std::function<void()> save_all{};
 			// The window, drawn every frame while it returns true; null: none.
 			std::function<void(std::string_view id, std::function<bool()> draw)> show_window{};
 		};
@@ -64,24 +85,25 @@ namespace edt
 
 		// Starts the pass; `output` empty: <project>/build/package. `person`: questions and dialogs are allowed.
 		action_result start(std::filesystem::path output, bool person);
-		// While the job runs the module may not be built or reloaded: the cook reads its types on another thread.
+		// While the job runs the module may not be built or reloaded, but by the job itself: the cook reads its types on
+		// another thread.
 		std::optional<std::string> blocker() const;
-		// From the start to the end of the pass.
 		bool running() const;
+		std::uint64_t job() const { return running() ? m_job : 0; }
 		void cancel();
 
 	private:
-		void module_ready(const std::filesystem::path& output, const std::string& sources, bool person,
-			const std::optional<std::string>& failed);
 		void finished(const package_result& result, bool person);
 		void fail(const std::string& why, bool person);
+		// The person pressed Package: asks to save first when something is unsaved, and about trust.
+		void package_by_person(const std::filesystem::path& folder);
 		void open_window();
 		bool draw();
 
 		ports m_ports;
 		registration m_action;
-		// The module of the pass is being built.
-		bool m_building = false;
+		// The job is loading the module it built: the reload is its own.
+		bool m_loading = false;
 		std::uint64_t m_job = 0;
 		std::stop_source m_stop;
 		bool m_window_open = false;

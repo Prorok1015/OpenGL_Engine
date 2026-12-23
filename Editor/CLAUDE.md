@@ -104,7 +104,7 @@ Editor/
     │   ├── edt_build_settings_panel.cpp/h # build_settings_panel: "Build Settings" window (Build > Build Settings...)
     │   ├── edt_game_package.cpp/h    # package_game (#224, EPIC-71 7): module -> shipping host -> cook -> assemble -> trial run -> replace; replaces only an earlier package of the game or an empty folder; no ImGui, ports faked in `EdtGamePackageTests`
     │   ├── edt_game_package_ports.cpp/h # its real ports: CMake, the trial run (no SNAKE_SDK_DIR, k_package_trial_limit), the request from the manifest ("package.icon", "package.version"); `editor --headless --package` in main.cpp
-    │   ├── edt_game_package_component.cpp/h # Build > Package Game... and project.package (deny_by_default): builds and loads the module, then package_game in a job; blocks module builds and reloads while the job runs; Problems source `package` (the cook's rows, a double click opens the file). Tests: `EdtGamePackageComponentTests`
+    │   ├── edt_game_package_component.cpp/h # Build > Package Game... and project.package (deny_by_default): one job: builds the module, has it loaded on the main thread (post_main), then package_game; blocks other module builds and reloads meanwhile; asks Save All first; Problems source `package` (the cook's rows: the field in a data document, else the node or file, #1840). Tests: `EdtGamePackageComponentTests`
     │   ├── edt_exe_resources.cpp/h   # icon and version of the packaged exe (UpdateResourceW, Windows), pure .ico / VERSIONINFO builders
     │   ├── edt_path_text.h           # utf8_of(path), shared by the game_build files
     │   ├── edt_toolchain.cpp/h       # find_toolchain: cmake + ninja + environment (vswhere/vcvars64 on Windows), pure parsers

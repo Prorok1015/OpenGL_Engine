@@ -221,6 +221,12 @@ void edt::data_document_panel::on_render()
 			context.assets = m_asset_source ? m_asset_source() : nullptr;
 			context.colors = &colors();
 			context.named_hint = [this](std::string_view name) { return value_hint(name); };
+			bool revealed = false;
+			if (!m_reveal.empty()) {
+				context.reveal = m_reveal;
+				context.revealed = &revealed;
+				context.scroll = &m_scroll_to_reveal;
+			}
 			ImGui::BeginDisabled(!m_document.read_only_reason().empty());
 			m_document.edit_marked([&](boost::json::value& shown, const schema_ui::field_origin& origin) {
 				context.origin = &origin;

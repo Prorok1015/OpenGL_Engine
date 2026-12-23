@@ -8,6 +8,9 @@
 #include <boost/json/object.hpp>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <boost/json/parse.hpp>
+#include <charconv>
+#include <chrono>
+#include <future>
 #include <imgui.h>
 #include <algorithm>
 #include <cstddef>
@@ -44,6 +47,48 @@ std::vector<edt::problem> edt::package_problems(const gck::cook_report& report)
 	return out;
 }
 
+std::string_view edt::package_pointer(const problem& row)
+{
+	const std::string_view message = row.message;
+	const std::size_t end = message.find(": ");
+	return message.starts_with('/') && end != std::string_view::npos ? message.substr(0, end) : std::string_view{};
+}
+
+edt::package_node edt::package_node_of(const json::value& document, std::string_view pointer)
+{
+	package_node out;
+	const json::value* node = &document;
+	const auto token = [&pointer]() -> std::string_view {
+		if (!pointer.starts_with('/')) return {};
+		const std::size_t end = pointer.find('/', 1);
+		const std::string_view found = pointer.substr(1, end == std::string_view::npos ? std::string_view::npos : end - 1);
+		pointer.remove_prefix(end == std::string_view::npos ? pointer.size() : end);
+		return found;
+	};
+	for (std::string_view name = token(); name == "worlds" || name == "children"; name = token()) {
+		const std::string_view number = token();
+		std::size_t index = 0;
+		const auto parsed = std::from_chars(number.data(), number.data() + number.size(), index);
+		if (parsed.ec != std::errc{} || parsed.ptr != number.data() + number.size()) break;
+		const json::object* object = node->if_object();
+		const json::value* list = object ? object->if_contains(name) : nullptr;
+		if (!list || !list->is_array() || index >= list->as_array().size()) break;
+		node = &list->as_array()[index];
+		if (name == "worlds") {
+			out.world = index;
+			continue;
+		}
+		const json::object* child = node->if_object();
+		const json::value* id = child ? child->if_contains("__id") : nullptr;
+		if (!id || !id->is_string()) break;
+		const std::string_view text = id->as_string();
+		std::uint64_t value = 0;
+		if (std::from_chars(text.data(), text.data() + text.size(), value, 16).ec != std::errc{}) break;
+		out.path.push_back(value);
+	}
+	return out;
+}
+
 bool edt::inside_project(const fs::path& path, const fs::path& project)
 {
 	std::error_code ec;
@@ -63,7 +108,8 @@ edt::game_package_component::game_package_component(ports from)
 	command.summary = "Package Game";
 	command.category = cmd::agent_category::build;
 	command.args_schema = json::parse(R"({"type":"object","properties":{"output":{"type":"string","description":"a folder inside the project; <project>/build/package by default"}},"additionalProperties":false})");
-	command.result_schema = json::parse(R"({"type":"object","properties":{"started":{"type":"boolean"}},"required":["started"],"additionalProperties":false})");
+	command.result_schema = json::parse(R"({"type":"object","properties":{"started":{"type":"boolean"},"job":{"type":"integer"}},"required":["started","job"],"additionalProperties":false})");
+	command.starts_job = true;
 	command.expose_as_tool = true;
 	command.mutates = true;
 	// Runs the project's CMake code and the built game: as build.game_module.
@@ -93,13 +139,13 @@ edt::game_package_component::~game_package_component()
 
 std::optional<std::string> edt::game_package_component::blocker() const
 {
-	if (m_job != 0 && m_ports.jobs.is_running(m_job)) return "a game is being packaged";
+	if (running() && !m_loading) return "a game is being packaged";
 	return std::nullopt;
 }
 
 bool edt::game_package_component::running() const
 {
-	return m_building || blocker().has_value();
+	return m_job != 0 && m_ports.jobs.is_running(m_job);
 }
 
 void edt::game_package_component::cancel()
@@ -119,48 +165,62 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 		}
 	}
 	if (auto why = m_ports.unsaved_reason()) return action_result::failure(cmd::codes::needs_input, *why);
+	auto checked = m_ports.precheck(output);
+	if (const std::string* why = std::get_if<std::string>(&checked)) return action_result::failure("refused", *why);
 
 	m_stop = std::stop_source{};
-	m_building = true;
 	m_ports.problems.clear(k_problem_source);
 	// Taken before the module is built: the shipping build must see the same sources.
 	const std::string sources = m_ports.sources();
-	m_ports.build_module([this, alive = std::weak_ptr<int>(m_alive), output = std::move(output), sources, person](
-		const std::optional<std::string>& failed) {
-		if (alive.expired()) return;
-		module_ready(output, sources, person, failed);
-	});
-	return action_result::success(json::object{ { "started", true } });
-}
-
-void edt::game_package_component::module_ready(const fs::path& output, const std::string& sources, bool person,
-	const std::optional<std::string>& failed)
-{
-	m_building = false;
-	if (failed) {
-		fail(std::format("the game module was not built or loaded: {}", *failed), person);
-		return;
-	}
-	if (m_stop.stop_requested()) return;
-	// An edit made while the module was built would not be in the pack.
-	if (auto why = m_ports.unsaved_reason()) {
-		fail(*why, person);
-		return;
-	}
-	auto prepared = m_ports.prepare(output, sources);
-	if (const std::string* why = std::get_if<std::string>(&prepared)) {
-		fail(*why, person);
-		return;
-	}
+	// What the job asks of the main thread; `alive` there, for this component may be gone by then.
+	const auto load = [this, alive = std::weak_ptr<int>(m_alive), output, sources](std::stop_token stop,
+		const std::shared_ptr<std::promise<std::variant<package_work, std::string>>>& answer) {
+		if (alive.expired() || stop.stop_requested()) {
+			answer->set_value(std::string("cancelled"));
+			return;
+		}
+		// An edit made while the module was built would not be in the pack.
+		if (auto why = m_ports.unsaved_reason()) {
+			answer->set_value(*why);
+			return;
+		}
+		m_loading = true;
+		answer->set_value(m_ports.prepare(output, sources));
+		m_loading = false;
+	};
 	m_job = m_ports.jobs.start(ds::lane::io, { "Package game", "build" }, m_lifetime,
-		[work = std::get<package_work>(std::move(prepared)), stop = m_stop](ds::task_context& ctx) {
+		[build = m_ports.build_module, post_main = m_ports.post_main, load, stop = m_stop,
+			held = std::get<std::shared_ptr<void>>(std::move(checked))](ds::task_context& ctx) {
 			// The job's cancel and the window's both stop the pass.
 			std::stop_source both = stop;
 			const std::stop_callback forward(ctx.stop, [both]() mutable { both.request_stop(); });
-			return work(both.get_token(), [&ctx](package_stage stage) {
+			const std::stop_token token = both.get_token();
+			const auto progress = [&ctx](package_stage stage) {
 				const auto index = static_cast<int>(stage);
 				ctx.set_progress(static_cast<float>(index) / k_stages, k_stage_names[index]);
-			});
+			};
+			const auto ended = [&token](int code, std::string why) {
+				package_result result;
+				result.code = code;
+				result.cancelled = token.stop_requested();
+				result.message = std::move(why);
+				return result;
+			};
+			progress(package_stage::module_build);
+			const std::string failed = build(token);
+			if (token.stop_requested()) return ended(k_package_refused, "the packaging was cancelled");
+			if (!failed.empty()) return ended(k_package_build, failed);
+
+			auto answer = std::make_shared<std::promise<std::variant<package_work, std::string>>>();
+			auto ready = answer->get_future();
+			post_main([load, token, answer] { load(token, answer); });
+			// The editor going away cancels the job and waits for it: the main thread does not run what was posted then.
+			while (ready.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
+				if (token.stop_requested()) return ended(k_package_refused, "the packaging was cancelled");
+			}
+			auto prepared = ready.get();
+			if (const std::string* why = std::get_if<std::string>(&prepared)) return ended(k_package_build, *why);
+			return std::get<package_work>(prepared)(token, progress);
 		},
 		[this, person](ds::task_result<package_result>& result) {
 			if (!result.ok()) {
@@ -169,6 +229,34 @@ void edt::game_package_component::module_ready(const fs::path& output, const std
 			}
 			finished(*result.value, person);
 		});
+	return action_result::success(json::object{ { "started", true }, { "job", m_job } });
+}
+
+void edt::game_package_component::package_by_person(const fs::path& folder)
+{
+	const auto package = [this, folder, alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired()) return;
+		if (const auto outcome = start(folder, true); !outcome.ok) {
+			m_ports.dialogs.message(message_level::warning, std::format("The game was not packaged: {}", outcome.error));
+		}
+	};
+	const auto trusted_then_package = [this, package, alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired()) return;
+		if (!m_ports.trusted() && m_ports.ask_trust) m_ports.ask_trust(package);
+		else package();
+	};
+	if (const auto unsaved = m_ports.unsaved_reason()) {
+		m_ports.dialogs.choose("Package Game", std::format("The package is made from the saved files: {}.", *unsaved),
+			{ "Save All and Package", "Cancel" },
+			[this, trusted_then_package, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> picked) {
+				if (alive.expired() || !picked || *picked != 0) return;
+				m_ports.save_all();
+				// What could not be saved without a question stays unsaved: start() says what.
+				trusted_then_package();
+			});
+		return;
+	}
+	trusted_then_package();
 }
 
 void edt::game_package_component::finished(const package_result& result, bool person)
@@ -226,18 +314,7 @@ bool edt::game_package_component::draw()
 		if (ImGui::Button("Package")) {
 			fs::path folder = m_output_text.empty() ? fs::path{} : fs_paths::path_from_utf8(m_output_text);
 			if (!folder.empty() && folder.is_relative()) folder = m_ports.project_root / folder;
-			const auto package = [this, folder, alive = std::weak_ptr<int>(m_alive)] {
-				if (alive.expired()) return;
-				const auto build = [this, folder, alive] {
-					if (alive.expired()) return;
-					if (const auto outcome = start(folder, true); !outcome.ok) {
-						m_ports.dialogs.message(message_level::warning, std::format("The game was not packaged: {}", outcome.error));
-					}
-				};
-				if (!m_ports.trusted() && m_ports.ask_trust) m_ports.ask_trust(build);
-				else build();
-			};
-			package();
+			package_by_person(folder);
 		}
 		ImGui::EndDisabled();
 		if (busy) {

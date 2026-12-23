@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_game_package_component.h"
 #include <snk/editor/edt_dialog_service.h>
+#include <boost/json/parse.hpp>
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -31,8 +32,21 @@ struct component_fixture
 		ports.trusted = [this] { return trusted; };
 		ports.unsaved_reason = [this] { return unsaved; };
 		ports.busy_reason = [] { return std::optional<std::string>{}; };
-		ports.build_module = [this](std::function<void(std::optional<std::string>)> done) { module_built = std::move(done); };
+		ports.precheck = [this](const fs::path&) -> std::variant<std::shared_ptr<void>, std::string> {
+			if (!refusal.empty()) return refusal;
+			return std::shared_ptr<void>{};
+		};
 		ports.sources = [] { return std::string("sources"); };
+		ports.build_module = [this](std::stop_token) {
+			++module_builds;
+			return module_error;
+		};
+		// The test's thread is both: the job's work runs on it.
+		ports.post_main = [](std::function<void()> fn) { fn(); };
+		ports.save_all = [this] {
+			++saves;
+			unsaved.reset();
+		};
 		ports.prepare = [this](const fs::path& output, const std::string& sources)
 			-> std::variant<edt::game_package_component::package_work, std::string> {
 			prepared_output = output;
@@ -80,7 +94,10 @@ struct component_fixture
 	fs::path root;
 	bool trusted = true;
 	std::optional<std::string> unsaved;
-	std::function<void(std::optional<std::string>)> module_built;
+	std::string refusal;
+	std::string module_error;
+	int module_builds = 0;
+	int saves = 0;
 	fs::path prepared_output;
 	edt::package_result outcome;
 	std::unique_ptr<edt::game_package_component> component;
@@ -108,44 +125,59 @@ BOOST_AUTO_TEST_CASE(AnAgentIsRefusedWithoutTrustWithUnsavedChangesOrOutsideTheP
 	unsaved.reset();
 	BOOST_TEST(agent({ { "output", "../outside" } }).code == "invalid_args");
 	BOOST_TEST(agent({ { "output", "." } }).code == "invalid_args");
-	BOOST_TEST(!module_built);
+	refusal = "the game is running";
+	BOOST_TEST(agent().code == "refused");
+	BOOST_TEST(module_builds == 0);
 }
 
-BOOST_AUTO_TEST_CASE(TheModuleIsBuiltBeforeTheJob_AndNothingElseBuildsWhileItRuns)
+BOOST_AUTO_TEST_CASE(OneJobBuildsTheModuleAndPackages_AndTheAnswerNamesIt)
 {
-	BOOST_REQUIRE(agent({ { "output", "dist" } }).ok);
-	BOOST_TEST(component->running());
-	BOOST_TEST(!component->blocker().has_value());
+	const edt::action_result started = agent({ { "output", "dist" } });
+	BOOST_REQUIRE_MESSAGE(started.ok, started.error);
+	BOOST_TEST(started.value.as_object().at("job").to_number<std::uint64_t>() == component->job());
+	BOOST_TEST(component->job() != 0u);
+	BOOST_TEST(component->blocker().has_value());
 	BOOST_TEST(agent().code == "busy");
 
-	module_built(std::nullopt);
-	BOOST_TEST((prepared_output == root / "dist"));
-	BOOST_TEST(component->blocker().has_value());
 	run_to_end();
+	BOOST_TEST(module_builds == 1);
+	BOOST_TEST((prepared_output == root / "dist"));
 	BOOST_TEST(!component->running());
 	BOOST_TEST(rows().empty());
 }
 
 BOOST_AUTO_TEST_CASE(AFailedModuleOrPackageIsARowInProblems)
 {
+	module_error = "1 error";
 	BOOST_REQUIRE(agent().ok);
-	module_built("1 error");
-	BOOST_TEST(!component->running());
+	run_to_end();
 	BOOST_REQUIRE_EQUAL(rows().size(), 1u);
 	BOOST_TEST(rows()[0].message.find("1 error") != std::string::npos);
 
 	// The cook's errors lead to their files, not to one row that says it failed.
+	module_error.clear();
 	outcome.code = edt::k_package_data;
 	outcome.report.emplace();
 	outcome.report->problems.push_back({ gck::severity::error, gck::problem_kind::missing_reference, "res://a.desc", "/mesh",
 		"no file", { "res://main.desc", "res://a.desc" } });
 	BOOST_REQUIRE(agent().ok);
-	module_built(std::nullopt);
 	run_to_end();
 	BOOST_REQUIRE_EQUAL(rows().size(), 1u);
 	BOOST_TEST(rows()[0].file == "res://a.desc");
 	BOOST_TEST(rows()[0].message == "/mesh: no file");
+	BOOST_TEST(edt::package_pointer(rows()[0]) == "/mesh");
 	BOOST_TEST((rows()[0].notes == std::vector<std::string>{ "res://main.desc -> res://a.desc" }));
+}
+
+BOOST_AUTO_TEST_CASE(APointerLeadsThroughWorldsAndChildrenToTheNode)
+{
+	const boost::json::value level = boost::json::parse(
+		R"({"worlds":[{},{"children":[{"__id":"a1","children":[{},{"__id":"ff"}]}]}]})");
+	const edt::package_node node = edt::package_node_of(level, "/worlds/1/children/0/children/1/components/mesh");
+	BOOST_CHECK(node.world == std::optional<std::size_t>{ 1 });
+	BOOST_TEST((node.path == std::vector<std::uint64_t>{ 0xa1, 0xff }));
+	BOOST_TEST(edt::package_node_of(level, "/worlds/9/children/0").path.empty());
+	BOOST_TEST(edt::package_node_of(level, "/name").path.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -48,6 +48,7 @@ namespace inp  { class input_router; }
 namespace cmd  { class command_registry; }
 
 namespace prj { struct project_context; }
+namespace core { class project_module_host; }
 
 namespace edt {
 	class asset_component;
@@ -278,9 +279,9 @@ namespace edt {
 		std::optional<std::string> package_or_migration_blocker() const;
 		void create_game_package(ds::app_data_storage& data, edt::editor_layer& layer,
 			std::function<std::optional<std::string>()> unsaved_reason);
-		void build_and_load_module(const prj::project_context& project, std::function<void(std::optional<std::string>)> done);
-		void reload_built_modules(std::shared_ptr<const std::vector<std::string>> modules, std::size_t index,
-			std::function<void(std::optional<std::string>)> done);
+		// Loads the builds in build/bin of the project's modules; why one was not loaded, or empty.
+		std::string load_built_modules(const prj::project_context& project);
+		std::function<core::project_module_host*()> m_module_host;
 		// Version control and the code host (#458, #1004): git, the repository watcher, pull requests, the tokens and the Git
 		// Account window; its commands are in m_registrations, removed before it. Before the asset database, whose callbacks ask it
 		// whether a git write runs, so the database goes first.

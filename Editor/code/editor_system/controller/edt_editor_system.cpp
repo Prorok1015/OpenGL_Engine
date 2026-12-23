@@ -478,6 +478,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.open_prefab_node = [this](const res::tag& tag, const std::vector<std::uint64_t>& path) {
 			if (m_prefab) m_prefab->open_node(tag, path);
+		},
+		.open_field = [this](const res::tag& tag, std::string pointer) {
+			return m_asset_open && m_asset_open->open(tag, false) && m_asset_open->data_documents().reveal(tag, std::move(pointer));
 		} });
 
 	// A link in code/ that leaves the project: the project opens, the person is told (#1300).
@@ -846,6 +849,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.live_mode_enabled = [this] { return m_live && m_live->enabled(); },
 		.play = [this] { return m_play; } };
 	m_build = std::make_unique<game_build_component>(std::move(build_ports));
+	m_module_host = [&data]() -> core::project_module_host* {
+		return data.has_value<core::project_module_host>() ? &data.require<core::project_module_host>() : nullptr;
+	};
 	create_game_package(data, *editor_layer, unsaved_reason);
 
 	m_live = std::make_unique<live_mode_component>(live_mode_component::ports{
@@ -1407,15 +1413,33 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		if (auto migrating = migration_blocker()) return migrating;
 		return load_in_progress();
 	};
-	ports.build_module = [this, project](std::function<void(std::optional<std::string>)> done) {
-		build_and_load_module(*project, std::move(done));
+	ports.precheck = [project](const std::filesystem::path& output) -> std::variant<std::shared_ptr<void>, std::string> {
+		std::string why;
+		auto lock = lock_packaging(project->root, why);
+		if (!lock) return why;
+		const package_tools tools = configured_package_tools();
+		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
+		if (const std::string* error = std::get_if<std::string>(&made)) return *error;
+		const package_request request = std::get<package_request>(std::move(made));
+		if (why = package_refusal(request, make_package_ports(request, tools).is_running); !why.empty()) return why;
+		return std::shared_ptr<void>(std::make_shared<platform::file_lock>(std::move(*lock)));
 	};
 	ports.sources = [project] { return source_stamp(project->root / "code"); };
+	ports.build_module = [project](std::stop_token stop) {
+		return build_preset(project->root, module_preset(*project), configured_package_tools(), stop);
+	};
+	ports.post_main = [&tasks = data.require<ds::task_system>()](std::function<void()> fn) { tasks.post_main(std::move(fn)); };
+	ports.save_all = [this] {
+		if (const auto outcome = m_context->actions().invoke("file.save_all", boost::json::object{}); !outcome.ok) {
+			egLOG_WARN("project/package", "Save All: {}", outcome.error);
+		}
+	};
 	ports.prepare = [this, &data, project](const std::filesystem::path& output, const std::string& sources)
 		-> std::variant<game_package_component::package_work, std::string> {
 		const package_tools tools = configured_package_tools();
 		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
 		if (const std::string* why = std::get_if<std::string>(&made)) return *why;
+		if (std::string why = load_built_modules(*project); !why.empty()) return why;
 		package_request request = std::get<package_request>(std::move(made));
 		request.sources_before = sources;
 		package_ports ports = make_package_ports(request, tools);
@@ -1442,41 +1466,16 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 	m_package = std::make_unique<game_package_component>(std::move(ports));
 }
 
-void edt::editor_system::build_and_load_module(const prj::project_context& project,
-	std::function<void(std::optional<std::string>)> done)
+std::string edt::editor_system::load_built_modules(const prj::project_context& project)
 {
-	build_request request;
-	request.configuration = load_build_settings(project.snk_dir()).configuration.value_or(*cfg_build_configuration);
-	request.preset = preset_for_configuration(project.root / "code", request.configuration);
-	request.reload_after = false;
-	request.on_finished = [this, done](const build_outcome& outcome) {
-		if (outcome.kind != build_outcome::succeeded) {
-			done(outcome.message.empty() ? std::string("the build did not finish") : outcome.message);
-			return;
-		}
-		auto modules = std::make_shared<std::vector<std::string>>();
-		for (const auto& built : outcome.modules) modules->push_back(built.module);
-		reload_built_modules(std::move(modules), 0, done);
-	};
-	if (const auto started = m_build->builder().start(std::move(request)); !started.ok) done(started.error);
-}
-
-void edt::editor_system::reload_built_modules(std::shared_ptr<const std::vector<std::string>> modules, std::size_t index,
-	std::function<void(std::optional<std::string>)> done)
-{
-	if (index == modules->size()) {
-		done(std::nullopt);
-		return;
+	core::project_module_host* host = m_module_host ? m_module_host() : nullptr;
+	if (!host) return "the editor did not load the project's modules";
+	for (const auto& module : project.data.modules) {
+		if (!host->build_output(module.name)) continue;
+		const core::reload_report report = m_build->reloader().reload_quiet(module.name);
+		if (report.status != core::reload_status::reloaded) return std::format("'{}' was not loaded: {}", module.name, report.message);
 	}
-	const std::string module = (*modules)[index];
-	m_build->reloader().reload_quiet_when_ready(module,
-		[this, modules = std::move(modules), index, done = std::move(done)](const core::reload_report& report) {
-			if (report.status != core::reload_status::reloaded) {
-				done(std::format("'{}' was not loaded: {}", (*modules)[index], report.message));
-				return;
-			}
-			reload_built_modules(modules, index + 1, done);
-		});
+	return {};
 }
 
 std::optional<std::string> edt::editor_system::migration_blocker() const

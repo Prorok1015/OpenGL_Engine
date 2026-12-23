@@ -31,6 +31,12 @@ namespace edt
 		void set_on_close(std::function<void()> on_close) { m_on_close = std::move(on_close); }
 		// What the window's buttons ask the editor for: Save (a version conflict becomes a question), and the two answers of
 		// the "changed on disk" banner. Unset: Save writes at once and the banner has no buttons (tests).
+		// Scrolls to the field at `pointer` and keeps it outlined (a problem of the file leads here).
+		void reveal(std::string pointer)
+		{
+			m_reveal = std::move(pointer);
+			m_scroll_to_reveal = true;
+		}
 		void set_on_save(std::function<void()> on_save) { m_on_save = std::move(on_save); }
 		void set_on_reload(std::function<void()> on_reload) { m_on_reload = std::move(on_reload); }
 		void set_on_overwrite(std::function<void()> on_overwrite) { m_on_overwrite = std::move(on_overwrite); }
@@ -97,6 +103,8 @@ namespace edt
 		// What the map rows of this window keep between frames (the text of a "new key" field, a refused rename). Its own,
 		// not the inspector's: it is dropped when the document changes under the window (a reload, a parent that changed).
 		schema_ui::map_edit_state& map_state() { return m_map_state; }
+		std::string m_reveal;
+		bool m_scroll_to_reveal = false;
 
 	protected:
 		void on_before_begin() override;

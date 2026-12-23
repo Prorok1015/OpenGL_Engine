@@ -421,6 +421,12 @@ namespace
 			const std::string pointer = prefix + field.key;
 			ImGui::PushID(field.key.c_str());
 			json::value* slot = const_cast<json::value*>(desc::json_pointer_get(object, field.key));
+			const bool on_the_way = ctx.revealed != nullptr && ctx.reveal.starts_with(pointer)
+				&& (ctx.reveal.size() == pointer.size() || ctx.reveal[pointer.size()] == '/');
+			if (on_the_way) {
+				ImGui::SetNextItemOpen(true);
+				ImGui::BeginGroup();
+			}
 			if (slot) {
 				changed |= draw_field(field, *slot, pointer, ctx, depth, schema.name);
 			} else {
@@ -440,6 +446,21 @@ namespace
 					if (ImGui::SmallButton("Set")) {
 						desc::json_pointer_set(object, field.key, std::move(initial));
 						changed = true;
+					}
+				}
+			}
+			if (on_the_way) {
+				ImGui::EndGroup();
+				// A field nested in this one has taken it already.
+				if (!*ctx.revealed) {
+					*ctx.revealed = true;
+					const gui::theme_semantic_colors defaults;
+					const auto& colors = ctx.colors ? *ctx.colors : defaults;
+					ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+						ImGui::ColorConvertFloat4ToU32(colors.warning));
+					if (ctx.scroll && *ctx.scroll) {
+						ImGui::SetScrollHereY();
+						*ctx.scroll = false;
 					}
 				}
 			}
