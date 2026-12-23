@@ -37,9 +37,20 @@
 namespace fs = std::filesystem;
 namespace json = boost::json;
 
+// Not in the anonymous namespace: the ASan unit_tests does not link with a catch of a TU-local type (cmake/Sanitizers.cmake).
+namespace pmg_apply_detail
+{
+	// apply_context::on_main refused: the migration fails (rolled back), never falls back to the migrated JSON.
+	struct main_thread_refused : std::runtime_error
+	{
+		using std::runtime_error::runtime_error;
+	};
+}
+
 namespace
 {
 	using namespace prj::migration;
+	using pmg_apply_detail::main_thread_refused;
 
 	constexpr std::uint64_t k_max_file_bytes = std::uint64_t{ 64 } << 20;
 	constexpr std::string_view k_migrations_dir = ".snk/migrations";
@@ -90,12 +101,6 @@ namespace
 			throw std::runtime_error("the migration was cancelled before it was committed");
 		}
 	}
-
-	// apply_context::on_main refused: the migration fails (rolled back), never falls back to the migrated JSON.
-	struct main_thread_refused : std::runtime_error
-	{
-		using std::runtime_error::runtime_error;
-	};
 
 	std::string text_of(const std::vector<std::byte>& bytes)
 	{
