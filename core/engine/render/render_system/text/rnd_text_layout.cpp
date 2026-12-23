@@ -653,6 +653,9 @@ namespace
 					: m_params.align_v == rnd::text_align_v::bottom ? spare : 0.0f;
 			}
 			result.quads.reserve(glyphs);
+			// Of the letters, in em from the top of the box.
+			float letters_top = std::numeric_limits<float>::max();
+			float letters_bottom = std::numeric_limits<float>::lowest();
 			for (std::size_t index = 0; index < count; ++index) {
 				const line& each = m_lines[index];
 				const float spare = area_width - each.width;
@@ -669,15 +672,19 @@ namespace
 					}
 					const glm::vec2 origin{ left + glyph.x + glyph.offset.x, baseline - glyph.offset.y };
 					const glm::vec2 corner{ origin.x + box.bearing.x, origin.y - box.bearing.y };
+					letters_top = std::min(letters_top, corner.y);
+					letters_bottom = std::max(letters_bottom, corner.y + box.extent.y);
 					result.quads.push_back(rnd::glyph_quad{ glyph.font_index, glyph.glyph_index, corner * size,
 						box.extent * size, glyph.source, static_cast<std::uint32_t>(index), baseline * size, origin * size });
 				}
 			}
 			result.bounds = glm::vec2{ widest, content_height } * size;
 			result.lines = static_cast<std::uint32_t>(count);
-			result.sticks_out = m_params.overflow == rnd::text_overflow::visible
-				&& ((m_max_width > 0.0f && widest > m_max_width + k_fit_slack)
-					|| (m_max_height > 0.0f && content_height > m_max_height + k_fit_slack));
+			const bool too_wide = m_max_width > 0.0f && widest > m_max_width + k_fit_slack;
+			// A box lower than the font's line is common in a UI, and fine while the letters are inside.
+			const bool too_high = m_max_height > 0.0f && content_height > m_max_height + k_fit_slack
+				&& (letters_top < -k_fit_slack || letters_bottom > m_max_height + k_fit_slack);
+			result.sticks_out = m_params.overflow == rnd::text_overflow::visible && (too_wide || too_high);
 			result.missing_glyphs = m_missing;
 			result.missing_examples = m_missing_examples;
 		}

@@ -88,7 +88,7 @@ namespace rnd
 		std::uint32_t lines = 0;
 		// Lines were dropped or a line was cut to the box.
 		bool truncated = false;
-		// overflow: visible, and the text is wider or higher than the box by more than a rounding.
+		// overflow: visible, and a line is wider than the box, or letters are above or below it, by more than a rounding.
 		bool sticks_out = false;
 		// Characters of the text no font of the chain has a glyph for, each time one comes, and the first different ones (0: no more).
 		std::uint32_t missing_glyphs = 0;

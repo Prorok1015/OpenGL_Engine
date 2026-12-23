@@ -91,7 +91,7 @@ public:
 		if (!ready) {
 			return rnd::shape_status::not_ready;
 		}
-		out = rnd::font_line_metrics{ k_ascent, k_descent, 0.0f };
+		out = metrics;
 		return rnd::shape_status::ok;
 	}
 
@@ -113,6 +113,7 @@ public:
 	}
 
 	bool ready = true;
+	rnd::font_line_metrics metrics{ k_ascent, k_descent, 0.0f };
 	// Strings this shaper is not ready for: a fallback font of the hyphen or the ellipsis still loading.
 	std::set<std::string> pending;
 	bool split_marks = false;
@@ -651,6 +652,35 @@ BOOST_AUTO_TEST_CASE(ATextLargerThanItsBox_SticksOut_OnlyWhenItsOverflowIsVisibl
 	high.box.y = 2.0f;
 	BOOST_TEST(!lay_out(high).sticks_out);
 	BOOST_TEST(!lay_out(params("abcd")).sticks_out);
+}
+
+// The line of a real font is higher than its em (Noto Sans: 1.36), a button is often not.
+BOOST_AUTO_TEST_CASE(ABoxLowerThanTheLine_IsFine_WhileTheLettersAreInside)
+{
+	shaper.metrics = rnd::font_line_metrics{ 1.07f, 0.29f, 0.0f };
+	auto with = params("abcd");
+	with.box.y = 1.0f;
+	with.align_v = rnd::text_align_v::middle;
+	BOOST_TEST(lay_out(with).bounds.y > with.box.y);
+	BOOST_TEST(!lay_out(with).sticks_out);
+	with.align_v = rnd::text_align_v::bottom;
+	BOOST_TEST(!lay_out(with).sticks_out);
+	// The baseline is below the box.
+	with.align_v = rnd::text_align_v::top;
+	BOOST_TEST(lay_out(with).sticks_out);
+
+	with.text = "abcd\nabcd";
+	for (const rnd::text_align_v align : { rnd::text_align_v::top, rnd::text_align_v::middle, rnd::text_align_v::bottom }) {
+		with.align_v = align;
+		BOOST_TEST_CONTEXT("alignment " << static_cast<int>(align)) {
+			BOOST_TEST(lay_out(with).sticks_out);
+		}
+	}
+	// The second line has no letters.
+	with.text = "abcd\n";
+	with.box.y = 1.5f;
+	with.align_v = rnd::text_align_v::top;
+	BOOST_TEST(!lay_out(with).sticks_out);
 }
 
 BOOST_AUTO_TEST_CASE(ATextInABoxOfItsMeasuredSize_Fits)
