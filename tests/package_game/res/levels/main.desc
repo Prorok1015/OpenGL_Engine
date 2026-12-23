@@ -1,0 +1,86 @@
+{
+    "__type" : "level_desc",
+    "__version" : 2,
+    "name" : "main",
+    "worlds" : [
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "3d_scene",
+            "systems" : [
+                "package_game::show",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "cbf29ce484222325",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "3b7c1d9e5f2a4801",
+                    "name" : "Camera",
+                    "transform" : {
+                        "position" : [0.0, 0.0, 6.0]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2
+                        }
+                    }
+                },
+                {
+                    "__id" : "3b7c1d9e5f2a4802",
+                    "name" : "Directional Light",
+                    "components" : {
+                        "light" : {
+                            "__type" : "directional_light_desc",
+                            "__version" : 1
+                        }
+                    }
+                },
+                {
+                    "__id" : "3b7c1d9e5f2a4803",
+                    "name" : "Cube",
+                    "transform" : {
+                        "position" : [-2.0, 0.0, 0.0],
+                        "scale" : [1.5, 1.5, 1.5]
+                    },
+                    "components" : {
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : "res://shapes/box.geom.desc",
+                            "vx_begin" : 0,
+                            "vx_end" : 24,
+                            "ind_begin" : 0,
+                            "ind_end" : 36,
+                            "material" : "res://materials/package_cube.desc"
+                        }
+                    }
+                },
+                {
+                    "__id" : "3b7c1d9e5f2a4804",
+                    "name" : "Text",
+                    "transform" : {
+                        "position" : [0.4, 0.3, 0.0]
+                    },
+                    "components" : {
+                        "text" : {
+                            "__type" : "text_desc",
+                            "__version" : 1,
+                            "text" : "START",
+                            "size" : 0.4,
+                            "color" : [1.0, 1.0, 0.2, 1.0]
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

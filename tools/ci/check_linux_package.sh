@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Packages a game with an installed editor and runs it as a player has it (US-71-E, #1821):
+#
+#   tools/ci/check_linux_package.sh <prefix> <work dir> <out dir> [<folder to hide>...]
+#
+# <prefix> holds the editor and both engines of the SDK (components editor and snake_sdk); <work dir> must not exist; logs and
+# pictures go to <out dir>. The game is the project template with tests/package_game laid over it.
+#
+# 1. `editor --headless --package` makes the package, finding the SDK by itself.
+# 2. The folder holds the executable, its pack and the notices, nothing else, and needs no library but the system's.
+# 3. A copy of it runs from an empty folder with an environment of its own, while the project, the prefix and the folders to
+#    hide have other names: a path built into the executable leads nowhere. Headless, then with OpenGL (Xvfb, Mesa).
+# 4. The two pictures the game shows have the cube on the left and the text on the right, and both differ between them: the
+#    game's code runs, and a file only the code names is in the pack.
+# 5. A pack with a changed byte is refused, with a line that says why.
+# 6. The runs changed no file of the package.
+# Needs Xvfb, xdotool, ImageMagick and jq. Every run has a time limit.
+set -euo pipefail
+
+prefix="$(realpath "${1:?prefix}")"
+work="$(realpath -m "${2:?work dir}")"
+out="$(realpath -m "${3:?out dir}")"
+shift 3
+hidden=("$prefix")
+for folder in "$@"; do hidden+=("$(realpath "$folder")"); done
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+name="Empty Project"
+start_limit=120
+gl_limit=300
+
+fail() { echo "::error::$*"; exit 1; }
+
+[[ ! -e "$work" ]] || fail "$work exists already"
+mkdir -p "$work" "$out"
+
+xvfb_pid=""
+game_pid=""
+moved=()
+cleanup() {
+	[[ -z "$game_pid" ]] || kill "$game_pid" 2>/dev/null || true
+	[[ -z "$xvfb_pid" ]] || kill "$xvfb_pid" 2>/dev/null || true
+	for folder in "${moved[@]}"; do mv "$folder.hidden" "$folder"; done
+}
+trap cleanup EXIT
+
+# ---- the package ----
+project="$work/project"
+cp -r "$repo/Editor/data/templates/projects/empty" "$project"
+rm -rf "$project/res/config"
+cp -r "$repo/tests/package_game/." "$project/"
+
+# New Project stamps the engine's version and the editor gives the files their IDs; a copy of the template gets both from the
+# migration, which reads the types of the built module.
+(cd "$project/code" && export SNAKE_SDK_DIR="$prefix/lib/cmake/snake_sdk" \
+	&& cmake --preset debuggame && cmake --build --preset debuggame)
+
+run_editor() {
+	local log="$1" limit="$2" rc=0
+	shift 2
+	(cd "$work" && env -u SNAKE_SDK_DIR -u DISPLAY -u WAYLAND_DISPLAY timeout --kill-after=10 "$limit" "$prefix/bin/editor" \
+		--headless --project "$project" --trust-project "$@" > "$out/$log.stdout" 2> "$out/$log.log") || rc=$?
+	tail -40 "$out/$log.log"
+	[[ $rc -eq 0 ]] || fail "editor --headless $* exited with $rc (124 = timed out)"
+}
+run_editor migrate 300 --migrate
+run_editor package 1800 --package
+
+cp "$project/build/package/report.json" "$project/build/package/report.md" "$out/"
+jq -e '.files[] | select(.path == "res://package/message.desc" and .reached_by == "module game")' \
+	"$out/report.json" > /dev/null || fail "the report does not say that the module named res://package/message.desc"
+
+package="$project/build/package/$name"
+ls -l "$package"
+expected="$(printf '%s\n' "$name" "$name.pak" THIRD_PARTY_NOTICES.md | LC_ALL=C sort)"
+[[ "$(find "$package" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" == "$expected" ]] || fail "the package holds other files than: $expected"
+"$repo/tools/ci/check_game_deps.sh" "$package/$name"
+libraries="$(ldd "$package/$name")"
+if grep -q "not found" <<< "$libraries"; then echo "$libraries"; fail "the game needs a library that is not there"; fi
+
+# ---- a player's machine ----
+clean="$work/clean/game"
+mkdir -p "$work/clean" "$work/broken" "$work/home" "$work/elsewhere"
+cp -r "$package" "$clean"
+cp -r "$package" "$work/broken/game"
+tree_hash() {
+	(cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum && find . | LC_ALL=C sort) | sha256sum
+}
+before="$(tree_hash "$clean")"
+for folder in "$project" "${hidden[@]}"; do
+	mv "$folder" "$folder.hidden"
+	moved+=("$folder")
+done
+
+# The game from another folder, with none of this shell's variables.
+player() {
+	(cd "$work/elsewhere" && exec env -i HOME="$work/home" PATH=/usr/bin:/bin LANG=C.UTF-8 "$@")
+}
+check_log() {
+	grep -q "level loaded: .*main.desc" "$1" || fail "$2: the start level did not load"
+	if grep -E '\[(error|critical)\]' "$1"; then fail "$2: errors in the log"; fi
+	if grep -F "are still referenced:" "$1"; then fail "$2: resources outlived their layer at shutdown (#657)"; fi
+}
+
+rc=0
+player timeout --kill-after=10 "$start_limit" "$clean/$name" --headless --set game/exit_after_level_loaded true \
+	resource/user_path "$work/user_headless" > "$out/game_headless.log" 2>&1 || rc=$?
+tail -20 "$out/game_headless.log"
+[[ $rc -eq 0 ]] || fail "the packaged game exited with $rc without a display (124 = timed out)"
+check_log "$out/game_headless.log" "headless run"
+
+display_file="$work/display"
+Xvfb -displayfd 3 -noreset -screen 0 1280x720x24 -nolisten tcp 3> "$display_file" > "$out/xvfb.log" 2>&1 &
+xvfb_pid=$!
+for _ in $(seq 1 200); do
+	[[ ! -s "$display_file" ]] || break
+	kill -0 "$xvfb_pid" 2>/dev/null || fail "Xvfb exited before it was ready"
+	sleep 0.1
+done
+[[ -s "$display_file" ]] || fail "Xvfb gave no display number after 20 s"
+display=":$(head -n 1 "$display_file")"
+
+log="$out/game_gl.log"
+player DISPLAY="$display" LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 timeout --kill-after=10 "$gl_limit" "$clean/$name" \
+	--set resource/user_path "$work/user_gl" > "$log" 2>&1 &
+game_pid=$!
+
+# The game holds each picture for 8 s of its own time and names it in the log.
+take_picture() {
+	local number="$1" window
+	while ! grep -q "picture $number" "$log"; do
+		kill -0 "$game_pid" 2>/dev/null || { tail -40 "$log"; fail "the game ended before picture $number"; }
+		sleep 0.2
+	done
+	sleep 3
+	window="$(DISPLAY="$display" xdotool search --onlyvisible --name . | head -n 1 || true)"
+	[[ -n "$window" ]] || fail "the game has no window"
+	DISPLAY="$display" import -window "$window" "$out/picture_$number.png"
+}
+take_picture 1
+take_picture 2
+rc=0
+wait "$game_pid" || rc=$?
+game_pid=""
+tail -20 "$log"
+[[ $rc -eq 0 ]] || fail "the packaged game exited with $rc with OpenGL (124 = timed out)"
+check_log "$log" "OpenGL run"
+grep -q "picture 2: 'FROM THE PACK'" "$log" || fail "the file only the code names was not read"
+
+size="$(identify -format '%w %h' "$out/picture_1.png")"
+read -r width height <<< "$size"
+half=$((width / 2))
+for side in left right; do
+	x=0
+	[[ $side == left ]] || x=$half
+	for number in 1 2; do
+		convert "$out/picture_$number.png" -crop "${half}x${height}+${x}+0" +repage "$out/${side}_$number.png"
+		background="$(convert "$out/${side}_$number.png" -format '%[pixel:p{2,2}]' info:)"
+		drawn="$(convert "$out/${side}_$number.png" -alpha off -fuzz 5% -fill white +opaque "$background" \
+			-fill black -opaque "$background" -format '%[fx:int(mean*w*h)]' info:)"
+		echo "$side half of picture $number: $drawn pixels drawn over $background"
+		[[ "$drawn" -ge 500 ]] || fail "nothing is drawn in the $side half of picture $number"
+	done
+	# compare exits with 1 when the pictures differ.
+	changed="$(compare -metric AE -fuzz 5% "$out/${side}_1.png" "$out/${side}_2.png" null: 2>&1 || true)"
+	echo "$side half: $changed pixels changed"
+	awk -v n="$changed" 'BEGIN { exit !(n + 0 >= 300) }' || fail "the $side half of the two pictures is the same"
+done
+
+# ---- a damaged pack ----
+pack="$work/broken/game/$name.pak"
+last=$(($(stat -c %s "$pack") - 1))
+byte="$(tail -c 1 "$pack" | od -An -tu1 | tr -d ' ')"
+printf "\\$(printf '%03o' $((byte ^ 1)))" | dd of="$pack" bs=1 seek="$last" conv=notrunc status=none
+rc=0
+player timeout --kill-after=10 "$start_limit" "$work/broken/game/$name" --headless --set game/exit_after_level_loaded true \
+	resource/user_path "$work/user_broken" > "$out/game_broken.log" 2>&1 || rc=$?
+tail -5 "$out/game_broken.log"
+# prj::k_exit_project_error.
+[[ $rc -eq 2 ]] || fail "the game with a damaged pack exited with $rc, expected 2"
+grep -q "resource pack '.*': the manifest does not match its hash" "$out/game_broken.log" || fail "the log does not say that the pack is damaged"
+
+[[ "$(tree_hash "$clean")" == "$before" ]] || fail "a run changed the files of the package"
+echo "the packaged game runs from an empty folder and draws"
