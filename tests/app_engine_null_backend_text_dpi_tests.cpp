@@ -6,6 +6,7 @@
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/text/rnd_glyph_atlas.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
@@ -38,12 +39,10 @@ namespace
 	constexpr glm::ivec2 k_cell_offset{ -4, 30 };
 	// The test font's left bearing, 50 of its 1000 units per em.
 	constexpr float k_bearing_em = 0.05f;
-	// Of the rasterizer's bitmaps.
-	constexpr float k_atlas_em_px = 48.f;
 
 	// From a quad's left edge to its letter's, in the text's units.
 	constexpr float k_letter_inset = k_bearing_em * k_text_size
-		- static_cast<float>(k_cell_offset.x) * k_text_size / k_atlas_em_px;
+		- static_cast<float>(k_cell_offset.x) * k_text_size / static_cast<float>(rnd::sdf_em_px);
 
 	struct counting_rasterizer : rnd::glyph_rasterizer_interface
 	{
