@@ -36,6 +36,12 @@
 #include <snk/common/mem_allocator.h>
 
 namespace {
+    // Whether an object drawn later will have this material: one that did not load will not.
+    bool is_loading(const res::res_handle<scn::material_desc>& material)
+    {
+        return material.is_valid() && !material.is_ready() && !material.has_error();
+    }
+
     rnd::clear_mode clear_mode_of(scn::camera_clear clear)
     {
         switch (clear) {
@@ -289,8 +295,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
-            if (auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
-                view->redraw = false;
+            auto* const view = reg.try_get<scn::camera_pipeline>(ent);
+            // Left out of this packet because it still loads: the view asks again until it is there.
+            bool waits = false;
+            if (view) {
                 packet.camera.pipeline = view->pipeline;
                 packet.camera.cull_mask = view->cull_mask.raw();
             }
@@ -338,6 +346,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
                 const auto mlt_ptr = mat.mlt_desc.get();
                 if (!mlt_ptr) {
+                    waits = waits || is_loading(mat.mlt_desc);
                     continue;
                 }
 
@@ -466,6 +475,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     mat.dirty = false;
                     sky_draw.variant = context.materials->get(sky_draw.material).base;
                     packet.skybox_material = std::move(sky_draw);
+                } else {
+                    waits = waits || is_loading(mat.mlt_desc);
                 }
             }
 
@@ -491,6 +502,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
             }
 
+            if (view) {
+                view->redraw = waits;
+            }
             if (context.content) {
                 m_view_refresh->remember(w, ent, packet, context);
             }
