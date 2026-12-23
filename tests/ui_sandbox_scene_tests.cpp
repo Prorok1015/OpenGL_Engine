@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "ui_sandbox_scene.hpp"
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -76,6 +77,15 @@ BOOST_AUTO_TEST_CASE(TheScene_FitsBothResolutions_AtBothScales)
 			}
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE(TheHudCamera_DrawsWithTheUiPipelineOfTheSdk)
+{
+	load_scene({ 1920, 1080 }, 1.f);
+	auto& reg = state_of("hud");
+	const auto cameras = reg.view<scn::camera_pipeline>();
+	BOOST_REQUIRE_EQUAL(cameras.size(), 1u);
+	BOOST_TEST(reg.get<scn::camera_pipeline>(cameras.front()).pipeline.view() == "engine://pipelines/ui.pipeline.desc");
 }
 
 BOOST_AUTO_TEST_CASE(ButtonStates_FocusMovesByPresses_AndEscapeTakesItAway)

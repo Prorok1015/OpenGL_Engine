@@ -41,7 +41,7 @@ namespace scn
 	// whose viewports overlap are layers of one picture and are drawn together. A camera of the window is drawn every frame.
 	struct camera_pipeline
 	{
-		// A res:// pipeline desc; empty: the project's default.
+		// A res:// or engine:// pipeline desc; empty: the project's default.
 		res::tag pipeline;
 		// Of the draws alone: the sky and the lights stay.
 		spatial_mask cull_mask = spatial_mask::all();

@@ -12,10 +12,12 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/window/wnd_window_system.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -74,6 +76,9 @@ namespace
 			for (int y = 0; y < window.y; ++y) {
 				std::memcpy(out.rgba.data() + row * y, rows.data() + row * (window.y - 1 - y), row);
 			}
+			// Nothing was drawn: not a picture to compare with, nor one to take as a reference.
+			const bool one_colour = std::ranges::equal(std::span(out.rgba).subspan(4), std::span(out.rgba).first(out.rgba.size() - 4));
+			BOOST_REQUIRE_MESSAGE(!one_colour, "the frame is of one colour");
 			return out;
 		}
 

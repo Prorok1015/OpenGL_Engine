@@ -180,12 +180,13 @@ BOOST_AUTO_TEST_CASE(AMissingFileThatAppearsLater_IsBuilt)
 	BOOST_TEST(library.find(late) != nullptr);
 }
 
-BOOST_AUTO_TEST_CASE(TheConfiguredDefaultPipeline_GoesOverTheManifests_AndOnlyResTagsCount)
+BOOST_AUTO_TEST_CASE(TheConfiguredDefaultPipeline_GoesOverTheManifests_AndOnlyResAndEngineTagsCount)
 {
 	BOOST_TEST(rnd::default_pipeline_of("res://a.pipeline.desc", "res://b.pipeline.desc").view() == "res://a.pipeline.desc");
 	BOOST_TEST(rnd::default_pipeline_of("", "res://b.pipeline.desc").view() == "res://b.pipeline.desc");
 	BOOST_TEST(!rnd::default_pipeline_of("", "").is_valid());
-	BOOST_TEST(!rnd::default_pipeline_of("engine://pipelines/default.pipeline.desc", "res://b.pipeline.desc").is_valid());
+	BOOST_TEST(rnd::default_pipeline_of("engine://pipelines/default.pipeline.desc", "res://b.pipeline.desc").view() == "engine://pipelines/default.pipeline.desc");
+	BOOST_TEST(!rnd::default_pipeline_of("memory://a.pipeline.desc", "res://b.pipeline.desc").is_valid());
 }
 
 BOOST_AUTO_TEST_CASE(ABrokenChangeKeepsTheLastRuntime_AndAGoodOneReplacesIt)
