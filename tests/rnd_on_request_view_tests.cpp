@@ -1,0 +1,362 @@
+#include <boost/test/unit_test.hpp>
+#include "heap_allocation_counter.hpp"
+#include "rnd_pipeline_call_fixture.hpp"
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
+#include <snk/render/rnd_render_pass_interface.h>
+#include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_camera_marks.h>
+#include <snk/scene/level/scn_world_display.h>
+#include <snk/scene/scn_camera_pipeline.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Views drawn on request (camera_refresh::on_request, EPIC-85 section 3.1, #1626). A view is told by the layer of its camera.
+
+namespace
+{
+	namespace drv = rnd::driver;
+	using namespace test_util;
+	using layers = std::vector<int>;
+
+	const res::tag k_atlas = res::tag::make("targets/on_request.desc");
+	const res::tag k_screen(res::tag::memory, "__on_request_rt");
+	const res::tag k_box = res::tag::make("shapes/box.geom.desc");
+	constexpr glm::ivec4 k_left{ 0, 0, 256, 256 };
+	constexpr glm::ivec4 k_right{ 256, 0, 256, 256 };
+	constexpr int k_settle_frames = 12;
+
+	struct layer_probe final : rnd::extractor_interface
+	{
+		layers drawn;
+		void extract(rnd::frame_context& context) override
+		{
+			drawn.clear();
+			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				drawn.push_back(packet.camera.render_priority);
+			}
+		}
+	};
+
+	struct on_request_fixture : pipeline_call_fixture
+	{
+		on_request_fixture() { storage.require<rnd::frame_assembler>().add_extractor(probe); }
+
+		void store_atlas(glm::ivec2 size)
+		{
+			auto& resources = storage.require<res::resource_system>();
+			BOOST_REQUIRE(resources.store(k_atlas, to_bytes(std::format(R"({{"__type":"texture_2d_desc","name":"on_request",)"
+				R"("header":{{"usage":["color_target","sampled"],"data":{{"extent":{{"width":{},"height":{}}},"format":"RGBA8"}}}}}})", size.x, size.y))));
+			resources.signal_changed(k_atlas);
+		}
+
+		scn::world_context& add_view(std::string_view name, int layer, const res::tag& target, const glm::ivec4& viewport = k_left,
+			scn::camera_refresh refresh = scn::camera_refresh::on_request, scn::camera_clear clear = scn::camera_clear::all)
+		{
+			auto& world = add_world(name);
+			add_camera(world, layer, viewport, target, clear);
+			world.state().emplace<scn::camera_pipeline>(camera_of(world)).refresh = refresh;
+			add_mesh(world, "box", k_box, 24, 36, make_material("box", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"));
+			return world;
+		}
+
+		static entt::entity camera_of(scn::world_context& world) { return world.state().view<scn::camera_component>().front(); }
+		static scn::camera_pipeline& pipeline_of(scn::world_context& world) { return world.state().get<scn::camera_pipeline>(camera_of(world)); }
+
+		// A mesh of `world` that shows what the camera of the world `shown` draws.
+		void add_monitor(scn::world_context& world, std::string shown)
+		{
+			auto& resources = storage.require<res::resource_system>();
+			const res::tag tag(res::tag::memory, "on_request/monitor.desc");
+			scn::material_desc material;
+			material.queue = scn::pass_queue::OPAQUE;
+			material.defines = { "USE_TXM_AS_DIFFUSE" };
+			material.shader = resources.require<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+			resources.pin_resource(tag, std::move(material));
+			const entt::entity monitor = add_mesh(world, "monitor", k_box, 24, 36, resources.require<scn::material_desc>(tag));
+			scn::world_display display;
+			display.world = std::move(shown);
+			world.state().emplace<scn::world_display>(monitor, std::move(display));
+		}
+
+		// The views the next frame draws.
+		layers next()
+		{
+			test_util::pump(tasks);
+			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+			return probe->drawn;
+		}
+
+		// How often each view is drawn in the next `frames`.
+		std::map<int, int> count(int frames = k_settle_frames)
+		{
+			std::map<int, int> times;
+			for (int i = 0; i < frames; ++i) {
+				for (const int layer : next()) ++times[layer];
+			}
+			return times;
+		}
+
+		// What is loaded is loaded, and every view was drawn with it.
+		void settle()
+		{
+			count();
+			BOOST_TEST_REQUIRE(validating_driver()->state().total() == 0u);
+		}
+
+		rnd::texture_manager& textures() { return storage.require<rnd::render_system>().get_texture_manager(); }
+
+		std::shared_ptr<layer_probe> probe = std::make_shared<layer_probe>();
+	};
+
+	using times = std::map<int, int>;
+}
+
+BOOST_FIXTURE_TEST_SUITE(RndOnRequestViewTests, on_request_fixture)
+
+BOOST_AUTO_TEST_CASE(AView_IsDrawnOnceWhenAsked_AndItsTargetIsLeftAloneOtherwise)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	const recorded_frame idle = capture_frame();
+	BOOST_TEST(idle.passes.empty());
+
+	scn::request_redraw(world.state());
+	BOOST_TEST(pipeline_of(world).redraw);
+	BOOST_TEST((next() == layers{ 1 }));
+	BOOST_TEST(!pipeline_of(world).redraw);
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ANewTarget_IsDrawnByEachOfItsViewsOnce)
+{
+	store_atlas({ 512, 256 });
+	add_view("left", 1, k_atlas, k_left);
+	add_view("right", 2, k_atlas, k_right);
+	settle();
+	BOOST_TEST(count().empty());
+
+	store_atlas({ 1024, 256 });
+	BOOST_TEST((count() == times{ { 1, 1 }, { 2, 1 } }));
+	BOOST_TEST(textures().info(textures().id_of(k_atlas)).data.extent.width == 1024u);
+}
+
+BOOST_AUTO_TEST_CASE(ATargetWithoutADesc_IsDrawnOnceAfterAResize)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	world.state().get<scn::camera_component>(camera_of(world)).m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 128, 64 } };
+	BOOST_TEST((next() == layers{ 1 }));
+	BOOST_TEST(textures().info(textures().id_of(k_screen)).data.extent.width == 128u);
+	BOOST_TEST(count().empty());
+
+	textures().remove(k_screen);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AViewBesideTheAskedOne_KeepsItsPicture)
+{
+	store_atlas({ 512, 256 });
+	auto& left = add_view("left", 1, k_atlas, k_left);
+	add_view("right", 2, k_atlas, k_right);
+	settle();
+	scn::request_redraw(left.state());
+	BOOST_TEST((next() == layers{ 1 }));
+}
+
+BOOST_AUTO_TEST_CASE(LayersOfOnePicture_AreDrawnTogether)
+{
+	auto& below = add_view("below", 1, k_screen);
+	auto& above = add_view("above", 2, k_screen, k_left, scn::camera_refresh::on_request, scn::camera_clear::none);
+	settle();
+	BOOST_TEST(count().empty());
+	scn::request_redraw(below.state());
+	BOOST_TEST((next() == layers{ 1, 2 }));
+	scn::request_redraw(above.state());
+	BOOST_TEST((next() == layers{ 1, 2 }));
+	BOOST_TEST(count().empty());
+
+	pipeline_of(above).refresh = scn::camera_refresh::every_frame;
+	BOOST_TEST((count(3) == times{ { 1, 3 }, { 2, 3 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AViewThatShowsAnother_IsDrawnWithIt)
+{
+	const res::tag room_target(res::tag::memory, "__on_request_room");
+	auto& hud = add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 1, room_target);
+	add_monitor(room, "hud");
+	settle();
+	BOOST_TEST(count().empty());
+	scn::request_redraw(room.state());
+	BOOST_TEST((next() == layers{ 1 }));
+	scn::request_redraw(hud.state());
+	BOOST_TEST((next() == layers{ 1, 5 }));
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(TwoViewsThatShowEachOther_DoNotWakeEachOtherForever)
+{
+	const res::tag other(res::tag::memory, "__on_request_other");
+	auto& a = add_view("a", 1, k_screen);
+	auto& b = add_view("b", 2, other);
+	add_monitor(a, "b");
+	add_monitor(b, "a");
+	settle();
+	BOOST_TEST(count().empty());
+	scn::request_redraw(a.state());
+	BOOST_TEST((count() == times{ { 1, 1 }, { 2, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ATextureOfTheView_WakesIt_AndNoOtherDoes)
+{
+	const res::tag picture(res::tag::memory, "on_request/picture");
+	const res::tag unrelated(res::tag::memory, "on_request/unrelated");
+	const auto generate = [&](const res::tag& tag, unsigned char value) {
+		textures().generate(tag, { 2, 2 }, drv::texture_header::TYPE::RGBA8, std::vector<unsigned char>(16, value));
+	};
+	generate(picture, 10);
+	generate(unrelated, 10);
+
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag tag(res::tag::memory, "on_request/pictured.desc");
+	scn::material_desc pictured;
+	pictured.queue = scn::pass_queue::OPAQUE;
+	pictured.defines = { "USE_TXM_AS_DIFFUSE" };
+	pictured.shader = resources.require<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+	pictured.samplers_textures.push_back(picture);
+	resources.pin_resource(tag, std::move(pictured));
+	auto& world = add_view("ui", 1, k_screen);
+	add_mesh(world, "picture", k_box, 24, 36, resources.require<scn::material_desc>(tag));
+	settle();
+	BOOST_TEST(count().empty());
+
+	textures().remove(unrelated);
+	BOOST_TEST(count().empty());
+
+	textures().remove(picture);
+	generate(picture, 200);
+	BOOST_TEST((next() == layers{ 1 }));
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryThatIsReadAgain_WakesTheView)
+{
+	add_view("ui", 1, k_screen);
+	settle();
+	BOOST_TEST(count().empty());
+	storage.require<res::resource_system>().signal_changed(k_box);
+	BOOST_TEST(count()[1] == 1);
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMovedCamera_AndItsOwnSettings_WakeIt)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	auto& reg = world.state();
+	const entt::entity camera = camera_of(world);
+	reg.get<scn::world_transform>(camera).world[3].x += 1.f;
+	reg.get<scn::local_transform>(camera).local[3].x += 1.f;
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+	reg.get<scn::camera_component>(camera).fov += 5.f;
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+	pipeline_of(world).cull_mask = scn::spatial_mask::from_raw(1u);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ACameraOfTheWindow_IsDrawnEveryFrame)
+{
+	add_view("window", 1, {});
+	auto& redirected = add_view("redirected", 2, k_screen);
+	redirected.state().emplace<scn::window_camera>(camera_of(redirected));
+	settle();
+	BOOST_TEST((count(3) == times{ { 1, 3 }, { 2, 3 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ARequest_WaitsForTheTargetToLoad)
+{
+	auto& world = add_view("ui", 1, k_atlas);
+	scn::request_redraw(world.state());
+	BOOST_TEST(count(4).empty());
+	BOOST_TEST(pipeline_of(world).redraw);
+
+	store_atlas({ 512, 256 });
+	// Again when its mesh, first asked for now, is loaded.
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(!pipeline_of(world).redraw);
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AWorldThatWasNotExtracted_IsDrawnWhenItComesBack)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	world.set_extract(false);
+	BOOST_TEST(count(3).empty());
+	world.set_extract(true);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(APassOfAModule_DoesNotRunForALayerThatIsNotDrawn)
+{
+	struct layer_pass final : rnd::render_pass_interface
+	{
+		layers seen;
+		void execute(rnd::render_context& context, drv::driver_interface&) override
+		{
+			for (const rnd::render_packet_t& packet : context.packets()) seen.push_back(packet.camera.render_priority);
+		}
+		bool once_per_frame() const override { return false; }
+	};
+	add_view("game", 0, {}, k_left, scn::camera_refresh::every_frame);
+	auto& ui = add_view("ui", 5, k_screen);
+	settle();
+	const auto pass = std::make_shared<layer_pass>();
+	auto& render = storage.require<rnd::render_system>();
+	render.add_render_pass(pass);
+	next();
+	BOOST_TEST((pass->seen == layers{ 0 }));
+	pass->seen.clear();
+	scn::request_redraw(ui.state());
+	next();
+	BOOST_TEST((pass->seen == layers{ 0, 5 }));
+	render.remove_render_pass(pass);
+}
+
+#if SNK_TEST_COUNTS_HEAP
+// Against the same world without its camera: extraction has allocations of its own, the same every frame.
+BOOST_AUTO_TEST_CASE(AViewThatIsNotDrawn_TakesNothingFromTheHeap)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	std::optional<heap_allocation_counter> heap;
+	std::size_t allocations = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	BOOST_REQUIRE(stages.add_stage("test_count_begin", app::builtin_stage::extract, app::stage_side::before,
+		[&](app::stage_context&) { heap.emplace(); }));
+	BOOST_REQUIRE(stages.add_stage("test_count_end", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		heap->stop();
+		allocations = heap->count();
+		heap.reset();
+	}));
+	BOOST_TEST(count(3).empty());
+	const std::size_t with_the_view = allocations;
+	world.state().destroy(camera_of(world));
+	BOOST_TEST(count(3).empty());
+	BOOST_TEST(with_the_view == allocations);
+	stages.remove_stage("test_count_begin");
+	stages.remove_stage("test_count_end");
+}
+#endif
+
+BOOST_AUTO_TEST_SUITE_END()
