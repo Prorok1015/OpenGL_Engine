@@ -702,18 +702,22 @@ BOOST_AUTO_TEST_CASE(AViewThatIsNotDrawn_TakesNothingFromTheHeap)
 }
 #endif
 
-// Two instances of one prefab name one memory:// target and draw into textures of their own (#1785): neither shares pixels with
-// the other, nor shows the other's picture.
+// Two instances of one prefab, each with a world of another one inside, name one memory:// target and draw into
+// textures of their own (#1785): none shares pixels with another, nor shows the picture of the other instance.
 BOOST_AUTO_TEST_CASE(InstancesOfOnePrefab_WakeOnlyWhatShowsThem)
 {
 	const res::tag cell = res::tag::make("levels/on_request_cell.prefab.desc");
-	BOOST_REQUIRE(storage.require<res::resource_system>().store(cell, to_bytes(std::string{ R"({"__type":"prefab_desc","__version":5,"children":[
-		{"__id":"00000000000000c1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,
-		 "color_targets":["memory://__cell_rt"],"viewport":[0,0,256,256]}}}]})" })));
+	// A file of its own: a world may not embed the content it is made from.
+	const res::tag inner_cell = res::tag::make("levels/on_request_inner_cell.prefab.desc");
+	for (const res::tag& file : { cell, inner_cell }) {
+		BOOST_REQUIRE(storage.require<res::resource_system>().store(file, to_bytes(std::string{ R"({"__type":"prefab_desc","__version":5,"children":[
+			{"__id":"00000000000000c1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,
+			 "color_targets":["memory://__cell_rt"],"viewport":[0,0,256,256]}}}]})" })));
+	}
 	auto& room = add_view("room", 0, {}, k_left, scn::camera_refresh::every_frame);
-	const auto embed = [&](scn::world_context& holder, std::string name, int layer) -> scn::world_context& {
+	const auto embed = [&](scn::world_context& holder, const res::tag& content, std::string name, int layer) -> scn::world_context& {
 		scn::embedded_world embedded;
-		embedded.content = cell;
+		embedded.content = content;
 		embedded.name = name;
 		holder.state().emplace<scn::embedded_world>(holder.state().create(), std::move(embedded));
 		count();
@@ -724,10 +728,10 @@ BOOST_AUTO_TEST_CASE(InstancesOfOnePrefab_WakeOnlyWhatShowsThem)
 		reg.emplace_or_replace<scn::camera_pipeline>(camera_of(*made)).refresh = scn::camera_refresh::on_request;
 		return *made;
 	};
-	auto& left = embed(room, "left", 5);
-	auto& right = embed(room, "right", 6);
-	auto& left_inner = embed(left, "left_inner", 7);
-	auto& right_inner = embed(right, "right_inner", 8);
+	auto& left = embed(room, cell, "left", 5);
+	auto& right = embed(room, cell, "right", 6);
+	auto& left_inner = embed(left, inner_cell, "left_inner", 7);
+	auto& right_inner = embed(right, inner_cell, "right_inner", 8);
 	add_monitor(left, "left_inner");
 	add_monitor(right, "right_inner");
 	settle();
