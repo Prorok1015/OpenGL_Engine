@@ -8,6 +8,7 @@
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/scn_text.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
@@ -36,7 +37,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(embedded_world, (), (content, name, systems, input_layer, time))
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
-	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, focusable))
+	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled, focusable))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_grid, (), (item_prefab, item_size, spacing, count, columns))
@@ -83,6 +84,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_derived<bone_matrices_component>(catalog, "scn.bone_matrices");
 	add_engine_derived<ui_rect>(catalog, "scn.ui_rect");
 	add_engine_derived<ui_clip_rect>(catalog, "scn.ui_clip_rect");
+	add_engine_derived<ui_state>(catalog, "scn.ui_state");
 
 	detail::register_render_components(catalog);
 	detail::register_animation_components(catalog);

@@ -64,6 +64,10 @@ namespace scn::detail
 		std::uint64_t generation = 0;
 	};
 
+	// Brings every ui_state of the world to these two elements (null: none), which are one and the same or not. An element whose
+	// state stays gives no signal.
+	void write_ui_states(entt::registry& reg, entt::entity hovered, entt::entity pressed);
+
 	// A hot reload wrote the values of the file into `rebuilt`: signals the ui_item of the elements they are in, each once, so
 	// the game fills them again.
 	void refill_ui_items(entt::registry& reg, std::span<const entt::entity> rebuilt);

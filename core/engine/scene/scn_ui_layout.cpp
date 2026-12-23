@@ -1,4 +1,5 @@
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include "level/scn_prefab_spawning.h"
 #include "scn_ui_rects.h"
@@ -237,7 +238,8 @@ namespace
 		for (const laid_element& element : laid) {
 			const auto* takes = reg.try_get<scn::ui_capture>(element.entity);
 			if (!takes) continue;
-			capture->keyboard = capture->keyboard || takes->keyboard;
+			capture->keyboard = capture->keyboard
+				|| (takes->keyboard && !scn::ui_states_of(reg, element.entity).has(scn::ui_state_flag::disabled));
 			if (!sized) continue;
 			if (element.clip && cut_clip(element.clip, element.rect).empty()) continue;
 			glm::ivec4 region{ glm::ivec2{ glm::floor((element.rect.min - view.origin) * to_px) },
@@ -381,7 +383,7 @@ void scn::assemble_ui_anchor(entt::registry& reg, entt::entity e, const ui_ancho
 
 void scn::assemble_ui_capture(entt::registry& reg, entt::entity e, const ui_capture_desc& desc, std::string_view)
 {
-	reg.emplace_or_replace<ui_capture>(e, ui_capture{ .keyboard = desc.keyboard, .focusable = desc.focusable });
+	reg.emplace_or_replace<ui_capture>(e, ui_capture{ .keyboard = desc.keyboard, .disabled = desc.disabled, .focusable = desc.focusable });
 }
 
 void scn::assemble_ui_clip(entt::registry& reg, entt::entity e, const ui_clip_desc&, std::string_view)

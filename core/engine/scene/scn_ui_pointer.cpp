@@ -8,6 +8,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_state.h>
 
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -100,9 +101,20 @@ namespace
 		return element != entt::null && reg.valid(element) && reg.all_of<scn::ui_capture, scn::ui_rect>(element);
 	}
 
+	bool is_disabled(const entt::registry& reg, entt::entity element)
+	{
+		return element != entt::null && scn::ui_states_of(reg, element).has(scn::ui_state_flag::disabled);
+	}
+
+	// Whether a press on the element goes on.
+	bool holds_press(const entt::registry& reg, entt::entity element)
+	{
+		return takes_pointer(reg, element) && !reg.all_of<scn::hidden_component>(element) && !is_disabled(reg, element);
+	}
+
 	bool keeps_focus(const entt::registry& reg, entt::entity element, std::int32_t item)
 	{
-		if (!reg.valid(element) || reg.all_of<scn::hidden_component>(element)) return false;
+		if (!reg.valid(element) || reg.all_of<scn::hidden_component>(element) || is_disabled(reg, element)) return false;
 		const auto* capture = reg.try_get<scn::ui_capture>(element);
 		return capture && capture->focusable && item_of(reg, element) == item;
 	}
@@ -138,6 +150,8 @@ namespace
 				if (const auto point = ui_point(reg, *cursor, input->mouse_pos, base->size)) {
 					at = memory->at = *point;
 					hovered = element_at(reg, base->root, at, order.nodes);
+					// It is still the one on top: what lies under it hears nothing either.
+					if (is_disabled(reg, hovered)) hovered = entt::null;
 				}
 			}
 		}
@@ -152,7 +166,7 @@ namespace
 			memory->hovered = hovered;
 		}
 		const bool down = cursor && input && input->mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)];
-		if (memory->pressed != entt::null && item_of(reg, memory->pressed) != memory->item) {
+		if (memory->pressed != entt::null && (!holds_press(reg, memory->pressed) || item_of(reg, memory->pressed) != memory->item)) {
 			say(memory->pressed, scn::ui_pointer_kind::release);
 			memory->pressed = entt::null;
 		}
@@ -176,6 +190,7 @@ namespace
 			memory->pressed = entt::null;
 		}
 		memory->down = down;
+		scn::detail::write_ui_states(reg, hovered, memory->pressed);
 	}
 }
 
