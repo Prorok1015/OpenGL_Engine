@@ -1,17 +1,21 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "edt_camera_redirect.h"
+#include "edt_game_view_logic.h"
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_camera_marks.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -153,12 +157,148 @@ namespace
 			return out;
 		}
 
+		// Everything below comes from files: the cameras and their viewports, the meshes and the displays.
+		void load_level(const std::string& worlds)
+		{
+			const res::tag tag = res::tag::make("levels/displays.desc");
+			BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, to_bytes(std::format(
+				R"({{"__type":"level_desc","__version":2,"name":"displays","worlds":[{}]}})", worlds))));
+			BOOST_REQUIRE(storage.require<scn::context_manager>().load_level(tag));
+			test_util::pump(tasks);
+		}
+
+		scn::world_context& world_of(std::string_view name) const
+		{
+			scn::world_context* found = storage.require<scn::context_manager>().find("level", name);
+			BOOST_REQUIRE(found);
+			return *found;
+		}
+
+		std::vector<std::string> rows_of_all_worlds() const
+		{
+			std::vector<std::string> out;
+			storage.require<scn::context_manager>().for_each([&](scn::world_context& world) {
+				for (std::string& row : rows(world)) out.push_back(std::move(row));
+			});
+			return out;
+		}
+
+		// A prefab whose node is a monitor of its own embedded world.
+		res::tag store_monitor_prefab();
+
 		std::shared_ptr<packet_probe> probe = std::make_shared<packet_probe>();
 		res::res_handle<scn::material_desc> monitor_material;
 	};
 }
 
+namespace
+{
+	std::string file_world(std::string_view name, std::string_view children)
+	{
+		return std::format(R"({{"__type":"world_desc","__version":5,"name":"{}",)"
+			R"("systems":["scn::depth_system","scn::transform_system","scn::update_camera_matrix_system"],"children":[{}]}})", name, children);
+	}
+
+	std::string file_camera(int layer, std::string_view target, std::string_view viewport)
+	{
+		return std::format(R"({{"__id":"00000000000000c1","name":"cam","components":{{"camera":{{"__type":"camera_desc","__version":2,)"
+			R"("layer":{},"color_targets":["{}"],"viewport":{}}}}}}})", layer, target, viewport);
+	}
+
+	std::string file_monitor(std::string_view id, std::string_view display)
+	{
+		return std::format(R"({{"__id":"{}","name":"m{}","transform":{{"position":[0,0,-5]}},"components":{{)"
+			R"("mesh":{{"__type":"mesh_node_desc","geometry":"res://shapes/box.geom.desc","vx_end":24,"ind_end":36,)"
+			R"("material":"memory://display_material.desc"}},{}}}}})", id, id, display);
+	}
+
+	std::string file_room(std::string_view nodes)
+	{
+		return file_world("room", std::format(R"({{"__id":"00000000000000c0","name":"cam","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},{})", nodes));
+	}
+	std::string file_instance(std::string_view id, std::string_view name, const res::tag& prefab)
+	{
+		return std::format(R"({{"__id":"{}","name":"{}","components":{{"ref":"{}"}}}})", id, name, prefab.view());
+	}
+
+	res::tag display_fixture::store_monitor_prefab()
+	{
+		auto& resources = storage.require<res::resource_system>();
+		const res::tag content = res::tag::make("levels/screen.prefab.desc");
+		BOOST_REQUIRE(resources.store(content, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
+			file_camera(5, "memory://__monitor_rt", "[0,0,256,256]")))));
+		const res::tag monitor = res::tag::make("levels/monitor.prefab.desc");
+		BOOST_REQUIRE(resources.store(monitor, to_bytes(std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{}]}})",
+			file_monitor("00000000000000a1", std::format(R"("embed":{{"__type":"embedded_world_desc","content":"{}",)"
+				R"("systems":["scn::depth_system","scn::transform_system","scn::update_camera_matrix_system"]}},)"
+				R"("display":{{"__type":"world_display_desc"}})", content.view()))))));
+		return monitor;
+	}
+}
+
 BOOST_FIXTURE_TEST_SUITE(ScnWorldDisplayTests, display_fixture)
+
+BOOST_AUTO_TEST_CASE(AnAtlasFromFiles_ShowsTheRegionOfEachWorldOnItsMonitor)
+{
+	load_level(file_world("left", file_camera(5, "res://targets/screens.desc", "[0,0,256,256]")) + ","
+		+ file_world("right", file_camera(6, "res://targets/screens.desc", "[256,0,256,256]")) + ","
+		+ file_room(file_monitor("00000000000000a1", R"("display":{"__type":"world_display_desc","world":"left"},"input":{"__type":"display_input_desc"})") + ","
+			+ file_monitor("00000000000000a2", R"("display":{"__type":"world_display_desc","world":"right"})")));
+
+	capture_frame(6);
+	const packet_probe::seen& packet = packet_of(0);
+	BOOST_REQUIRE_EQUAL(packet.per_draw.size(), 2u);
+	BOOST_CHECK(packet.materials[0] == packet.materials[1]);
+	std::vector<glm::vec4> regions{ packet.per_draw[0].uv_rect, packet.per_draw[1].uv_rect };
+	std::ranges::sort(regions, {}, [](const glm::vec4& region) { return region.x; });
+	BOOST_CHECK((regions[0] == glm::vec4{ 0.f, 0.f, 0.5f, 1.f }));
+	BOOST_CHECK((regions[1] == glm::vec4{ 0.5f, 0.f, 0.5f, 1.f }));
+	for (const std::string_view name : { "left", "right", "room" }) BOOST_TEST(rows(world_of(name)).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMonitorOfAPrefab_ShowsTheCameraOfItsEmbeddedWorld)
+{
+	const res::tag monitor = store_monitor_prefab();
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor)));
+
+	capture_frame(8);
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 1u);
+	const rnd::texture_id shown = packet_of(0).per_draw[0].texture;
+	BOOST_CHECK(shown == textures().id_of(res::tag(res::tag::memory, "__monitor_rt")));
+	BOOST_CHECK(textures().is_ready(shown));
+	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+// The camera's target is a tag in the prefab, so both instances draw into one texture (#1785).
+BOOST_AUTO_TEST_CASE(TwoInstancesOfAMonitorPrefab_ShareOneTargetAndAreReported)
+{
+	const res::tag monitor = store_monitor_prefab();
+	load_level(file_room(file_instance("00000000000000b1", "one", monitor) + "," + file_instance("00000000000000b2", "two", monitor)));
+
+	capture_frame(8);
+	BOOST_REQUIRE_EQUAL(packet_of(0).per_draw.size(), 2u);
+	BOOST_CHECK(packet_of(0).per_draw[0].texture == packet_of(0).per_draw[1].texture);
+	const std::vector<std::string> found = rows_of_all_worlds();
+	BOOST_REQUIRE_EQUAL(found.size(), 1u);
+	BOOST_TEST(found[0].find("overlap") != std::string::npos);
+}
+
+// The editor's views size only the cameras they redirected into their own targets.
+BOOST_AUTO_TEST_CASE(TheGameViewOfTheEditor_KeepsTheViewportAFileGaveAMonitorsCamera)
+{
+	load_level(file_world("hud", file_camera(5, "res://targets/screens.desc", "[256,0,256,256]")) + ","
+		+ file_room(file_monitor("00000000000000a1", R"("display":{"__type":"world_display_desc","world":"hud"})")));
+	auto& reg = world_of("hud").state();
+	edt::camera_redirector redirector;
+	redirector.begin_frame();
+	redirector.redirect(reg, "level");
+	edt::game_view::apply_target_viewports(reg, res::tag(res::tag::memory, "__game_camera_rt_level"), { 800, 600 });
+	edt::game_view::apply_target_viewports(reg, {}, { 0, 0 });
+
+	for (auto [entity, camera] : reg.view<scn::camera_component>().each()) {
+		BOOST_TEST((static_cast<glm::ivec4>(camera.m_viewport) == glm::ivec4{ 256, 0, 256, 256 }));
+	}
+}
 
 BOOST_AUTO_TEST_CASE(TwoMonitorsOfOneMaterial_ShowTheRegionsOfTheirWorlds)
 {
