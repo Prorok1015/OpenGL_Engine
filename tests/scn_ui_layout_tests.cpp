@@ -543,7 +543,7 @@ BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
 		{"__id":"00000000000000d1","name":"n","components":{
 			"root":{"__type":"ui_root_desc","size":[800,600]},
 			"a":{"__type":"ui_anchor_desc","min":[0.25,0.5],"max":[1,1],"offset_min":[1,2],"offset_max":[3,4],"pivot":[0,1]},
-			"cap":{"__type":"ui_capture_desc","keyboard":true}}}]})");
+			"cap":{"__type":"ui_capture_desc","keyboard":true,"disabled":true}}}]})");
 	entt::registry world;
 	scn::assemble_prefab(*assembler, world, world.create(), *load<scn::prefab_desc>(tag), "ui", tag);
 	const auto roots = world.view<scn::ui_root>();
@@ -557,6 +557,7 @@ BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
 	BOOST_TEST((a.offset_max == glm::vec2{ 3.f, 4.f }));
 	BOOST_TEST((a.pivot == glm::vec2{ 0.f, 1.f }));
 	BOOST_TEST(world.get<scn::ui_capture>(e).keyboard);
+	BOOST_TEST(world.get<scn::ui_capture>(e).disabled);
 
 	// Written and read back, a desc keeps its values; the defaults come back as the defaults.
 	const auto anchor_desc = load<scn::ui_anchor_desc>(put("a.desc",

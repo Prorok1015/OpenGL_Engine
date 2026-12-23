@@ -40,7 +40,8 @@ namespace desc
 
 	template<>
 	inline constexpr auto field_attrs<scn::ui_capture_desc> = attrs(
-		f("keyboard").tooltip("The world takes the keyboard while this element is laid out"));
+		f("keyboard").tooltip("The world takes the keyboard while this element is laid out"),
+		f("disabled").tooltip("The element and what is under it take the pointer and do not react to it"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::ui_image_desc> = attrs(
@@ -78,9 +79,12 @@ namespace scn
 
 	// The element takes the pointer over its rect (inp::input_capture of its world); `keyboard` takes the keyboard too.
 	// Only an element with a ui_anchor has a rect: on a node without one, or on the ui_root itself, it is ignored.
+	// `disabled`, for the elements under this one too: the pointer stops here as before, but no element hears a
+	// ui_pointer_event or gets a ui_state (ui_states_of). Written by the prefab and the game.
 	struct ui_capture
 	{
 		bool keyboard = false;
+		bool disabled = false;
 
 		bool operator==(const ui_capture&) const = default;
 	};
@@ -197,8 +201,9 @@ namespace scn
 		ui_capture_desc& operator=(ui_capture_desc&&) = default;
 
 		bool keyboard = false;
+		bool disabled = false;
 
-		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard), (), ())
+		BOOST_DESCRIBE_CLASS(ui_capture_desc, (), (keyboard, disabled), (), ())
 	};
 
 	class SNK_API ui_clip_desc : public desc::schema_desc<ui_clip_desc, desc::schema_kind::component>

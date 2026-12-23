@@ -10,7 +10,8 @@ namespace scn
 {
 	enum class ui_pointer_kind : std::uint8_t { enter, leave, press, release, click };
 
-	// What the pointer did to an element with a ui_capture, on the bus of its world. From "scn::ui_pointer".
+	// What the pointer did to an element with a ui_capture, on the bus of its world. From "scn::ui_pointer". An element that becomes
+	// disabled under the pointer hears the leave and the release it is owed, no click, and nothing more.
 	struct ui_pointer_event
 	{
 		entt::entity element = entt::null;
@@ -32,6 +33,6 @@ namespace scn
 	SNK_API std::string ui_pointer_event_json(const ui_pointer_event& event);
 
 	// Registers "scn::ui_pointer" (pre_update, not in Edit): a world that reads its pointer events lists it next to
-	// "scn::ui_layout". Only a world with a display_cursor has a pointer.
+	// "scn::ui_layout". Only a world with a display_cursor has a pointer. It writes the ui_state of the elements too.
 	SNK_API void init_ui_pointer_system(ecs::system_factory& factory);
 }

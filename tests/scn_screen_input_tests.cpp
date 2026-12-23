@@ -19,6 +19,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
+#include <snk/scene/ui/scn_ui_state.h>
 #include <chrono>
 #include <memory_resource>
 #include <string>
@@ -554,6 +555,186 @@ BOOST_AUTO_TEST_CASE(APausedSetHearsNothing_AndAReleaseDuringThePauseArrivesAfte
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
 }
 
+namespace {
+
+// How often the ui_state of a world gave a signal since the last call.
+struct state_signals
+{
+	explicit state_signals(entt::registry& reg)
+	{
+		reg.on_construct<scn::ui_state>().connect<&state_signals::count>(*this);
+		reg.on_update<scn::ui_state>().connect<&state_signals::count>(*this);
+		reg.on_destroy<scn::ui_state>().connect<&state_signals::count>(*this);
+	}
+	void count(entt::registry&, entt::entity) { ++signals; }
+	int taken() { return std::exchange(signals, 0); }
+
+	int signals = 0;
+};
+
+bool has(const entt::registry& reg, entt::entity node, scn::ui_state_flag flag) { return scn::ui_states_of(reg, node).has(flag); }
+
+}
+
+// #1786
+BOOST_AUTO_TEST_CASE(TheStatesOfAnElement_ComeAndGoWithItsEvents_AndGiveASignalOnlyWhenTheyChange)
+{
+	using flag = scn::ui_state_flag;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	auto& reg = made.state();
+	const entt::entity label = reg.create();
+	reg.emplace<scn::parent_component>(label, button);
+	show("hud");
+	state_signals signals(reg);
+	move_to({ 300.f, 170.f });
+	frame();
+	BOOST_TEST(reg.view<scn::ui_state>().size() == 0u);
+
+	move_to({ 80.f, 45.f });
+	frame();
+	BOOST_TEST(has(reg, button, flag::hovered));
+	BOOST_TEST(!has(reg, button, flag::pressed));
+	BOOST_TEST(has(reg, label, flag::hovered));
+	BOOST_TEST(signals.taken() == 1);
+	move_to({ 84.f, 47.f });
+	frame();
+	frame();
+	BOOST_TEST(signals.taken() == 0);
+
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(has(reg, button, flag::pressed));
+	BOOST_TEST(signals.taken() == 1);
+	// The press holds the pointer beside the button.
+	move_to({ 300.f, 170.f });
+	frame();
+	BOOST_TEST(!has(reg, button, flag::hovered));
+	BOOST_TEST(has(reg, button, flag::pressed));
+	frame();
+	BOOST_TEST(signals.taken() == 1);
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(signals.taken() == 1);
+	BOOST_TEST(reg.view<scn::ui_state>().size() == 0u);
+}
+
+// A button that was down before it came over the display presses nothing.
+BOOST_AUTO_TEST_CASE(AHeldButtonThatComesOverAnElement_OnlyHoversIt_AndAHiddenDisplayTakesTheStatesAway)
+{
+	using flag = scn::ui_state_flag;
+	entt::entity button = entt::null;
+	auto& reg = hud("hud", &button).state();
+	const entt::entity display = show("hud");
+	move_to({ 500.f, 300.f });
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 80.f, 45.f });
+	frame();
+	BOOST_TEST(!has(reg, button, flag::pressed));
+	left(KEY_ACTION::UP);
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(has(reg, button, flag::hovered));
+	BOOST_TEST(has(reg, button, flag::pressed));
+
+	mgr.find("level", "room")->state().destroy(display);
+	frame();
+	BOOST_TEST(reg.view<scn::ui_state>().size() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ADisabledElement_StopsThePointerAndHearsNothing_AlsoUnderADisabledPanel)
+{
+	using flag = scn::ui_state_flag;
+	entt::entity under = entt::null;
+	auto& made = hud("hud", &under);
+	auto& reg = made.state();
+	const entt::entity button = add_button(made, { 30, 15, 60, 30 });
+	show("hud");
+	const auto check_deaf = [&] {
+		move_to({ 80.f, 45.f });
+		frame();
+		left(KEY_ACTION::DOWN);
+		frame();
+		BOOST_TEST(clicks("hud"));
+		BOOST_TEST(!clicks("room"));
+		left(KEY_ACTION::UP);
+		frame();
+		BOOST_TEST(heard_in("hud").empty());
+		BOOST_TEST(reg.view<scn::ui_state>().size() == 0u);
+		BOOST_TEST(has(reg, button, flag::disabled));
+		BOOST_TEST(!has(reg, under, flag::disabled));
+	};
+	reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = true; });
+	check_deaf();
+
+	// The button itself is not disabled, a panel two levels above it is, as the elements of a grid in a scroll container.
+	reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = false; });
+	const entt::entity layout = reg.view<scn::ui_root>().front();
+	const entt::entity panel = reg.create();
+	const entt::entity content = reg.create();
+	reg.emplace<scn::ui_capture>(panel).disabled = true;
+	reg.emplace<scn::parent_component>(panel, layout);
+	reg.emplace<scn::parent_component>(content, panel);
+	reg.emplace<scn::children_component>(panel).children.push_back(content);
+	reg.emplace<scn::children_component>(content).children.push_back(button);
+	reg.replace<scn::parent_component>(button, content);
+	std::erase(reg.get<scn::children_component>(layout).children, button);
+	reg.get<scn::children_component>(layout).children.push_back(panel);
+	check_deaf();
+
+	reg.patch<scn::ui_capture>(panel, [](scn::ui_capture& capture) { capture.disabled = false; });
+	frame();
+	BOOST_TEST(has(reg, button, flag::hovered));
+}
+
+BOOST_AUTO_TEST_CASE(AnElementDisabledOrHiddenUnderAPress_IsReleasedWithoutAClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& reg = hud("hud", &button).state();
+	show("hud");
+	for (const bool hide : { false, true }) {
+		BOOST_TEST_INFO_SCOPE("hidden: " << hide);
+		move_to({ 80.f, 45.f });
+		frame();
+		left(KEY_ACTION::DOWN);
+		frame();
+		heard_in("hud");
+		if (hide) reg.emplace<scn::hidden_component>(button);
+		else reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = true; });
+		frame();
+		BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
+		BOOST_TEST(reg.view<scn::ui_state>().size() == 0u);
+		left(KEY_ACTION::UP);
+		frame();
+		BOOST_TEST(heard_in("hud").empty());
+		reg.remove<scn::hidden_component>(button);
+		reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = false; });
+		move_to({ 300.f, 170.f });
+		frame();
+		heard_in("hud");
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AGridElementThatTakesAnotherItemUnderAPress_IsHoveredAndNotPressed)
+{
+	using flag = scn::ui_state_flag;
+	entt::entity row = entt::null;
+	auto& reg = hud("hud", &row).state();
+	reg.emplace<scn::ui_item>(row, scn::ui_item{ 3 });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(has(reg, row, flag::pressed));
+	reg.replace<scn::ui_item>(row, scn::ui_item{ 4 });
+	frame();
+	BOOST_TEST(has(reg, row, flag::hovered));
+	BOOST_TEST(!has(reg, row, flag::pressed));
+}
+
 // The layout writes its capture regions for the first camera of the world only.
 BOOST_AUTO_TEST_CASE(ADisplayOfAnotherCameraOfTheLayout_GetsNoPointerAndSaysWhy)
 {
@@ -592,6 +773,20 @@ BOOST_AUTO_TEST_CASE(CollectingTheDisplaysOfAWarmFrame_AllocatesNothing)
 	test_util::heap_allocation_counter heap;
 	scn::collect_input_displays(set, { 640, 360 }, none, out);
 	heap.stop();
+	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
+}
+
+BOOST_AUTO_TEST_CASE(TheStatesOfANode_AreFoundWithoutAnAllocation)
+{
+	entt::entity button = entt::null;
+	auto& reg = hud("hud", &button).state();
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	test_util::heap_allocation_counter heap;
+	const scn::ui_state found = scn::ui_states_of(reg, button);
+	heap.stop();
+	BOOST_TEST(found.has(scn::ui_state_flag::hovered));
 	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
 }
 #endif
