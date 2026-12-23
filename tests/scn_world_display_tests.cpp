@@ -295,7 +295,7 @@ BOOST_AUTO_TEST_CASE(WhatAMonitorInAnUpperLayerShows_IsDrawnBeforeTheLowestLayer
 	BOOST_TEST(views == expected, boost::test_tools::per_element());
 }
 
-BOOST_AUTO_TEST_CASE(APassOfAModule_SeesEachLayerOnce)
+BOOST_AUTO_TEST_CASE(APassOfAModule_SeesTheWindowsViewsOnly)
 {
 	struct counting_pass final : rnd::render_pass_interface
 	{
@@ -315,7 +315,7 @@ BOOST_AUTO_TEST_CASE(APassOfAModule_SeesEachLayerOnce)
 	render.add_render_pass(pass);
 	BOOST_TEST(run_frames(1) == 1);
 	render.remove_render_pass(pass);
-	BOOST_TEST((pass->groups == std::vector<std::pair<int, std::size_t>>{ { 0, 1 }, { 5, 1 } }));
+	BOOST_TEST((pass->groups == std::vector<std::pair<int, std::size_t>>{ { 0, 1 } }));
 }
 
 // The Scene View and the agent look into the world too, and are none of its cameras.

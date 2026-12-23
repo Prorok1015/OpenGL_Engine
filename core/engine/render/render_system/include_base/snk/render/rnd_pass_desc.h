@@ -125,6 +125,12 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_ENUM(pass_when_empty, run, skip)
 
+	enum class pass_composite_source : std::uint8_t
+	{
+		overlays,
+	};
+	BOOST_DESCRIBE_ENUM(pass_composite_source, overlays)
+
 	constexpr driver::blend_state::factor to_driver_blend_factor(pass_blend_factor factor) noexcept
 	{
 		switch (factor) {
@@ -455,6 +461,12 @@ namespace desc
 	};
 
 	template<>
+	struct enum_names<rnd::pass_composite_source>
+	{
+		static constexpr std::string_view name = "pass_composite_source";
+	};
+
+	template<>
 	inline constexpr auto field_attrs<rnd::pass_filter_desc> = attrs(
 		f("queue").tooltip("Draw queue: opaque, transparent, all or sky"),
 		f("layers").tooltip("Layers the pass draws: 'all', or layer numbers 0 to 31 with commas between, as '0,5'"),
@@ -518,6 +530,7 @@ namespace desc
 		f("state").ref("pass_state_desc").tooltip("Fixed-function pipeline state"),
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
 		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
+		f("source").tooltip("What a composite pass lays over the view: overlays (the screen displays, by their z)"),
 		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
 }
 
@@ -552,6 +565,7 @@ namespace rnd
 				&& state == other.state
 				&& targets == other.targets
 				&& when_empty == other.when_empty
+				&& source == other.source
 				&& params == other.params;
 		}
 
@@ -562,10 +576,11 @@ namespace rnd
 		std::optional<pass_state_desc> state;
 		std::optional<pass_targets_desc> targets;
 		std::optional<pass_when_empty> when_empty;
+		std::optional<pass_composite_source> source;
 		// By name, merged by name over a __parent's; the shader's slot of each is its place in this order.
 		std::map<std::string, pass_param_value, std::less<>> params;
 
-		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty, params), (), ())
+		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty, source, params), (), ())
 	};
 
 	// Expands the shorthands the schema has no form for: "inputs": ["accum"] (and "target" for "name"), "blend": "none"

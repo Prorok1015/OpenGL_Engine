@@ -41,8 +41,10 @@ namespace
 		rnd::pass_when_desc out;
 		if (const json::value* view = in.as_object().if_contains("view"); view && view->is_object()) {
 			rnd::pass_view_condition_desc condition;
-			if (const json::value* flag = view->as_object().if_contains("target_is_texture"); flag && flag->is_bool()) {
-				condition.target_is_texture = flag->as_bool();
+			for (const rnd::view_condition_field& field : rnd::k_view_conditions) {
+				if (const json::value* flag = view->as_object().if_contains(field.name); flag && flag->is_bool()) {
+					condition.*field.value = flag->as_bool();
+				}
 			}
 			out.view = condition;
 		}
@@ -92,10 +94,16 @@ namespace
 		}
 		if (link.when) {
 			json::object when_obj;
-			if (link.when->view && link.when->view->target_is_texture.has_value()) {
+			if (link.when->view) {
 				json::object view_obj;
-				view_obj["target_is_texture"] = *link.when->view->target_is_texture;
-				when_obj["view"] = std::move(view_obj);
+				for (const rnd::view_condition_field& field : rnd::k_view_conditions) {
+					if (const std::optional<bool>& wanted = *link.when->view.*field.value) {
+						view_obj[field.name] = *wanted;
+					}
+				}
+				if (!view_obj.empty()) {
+					when_obj["view"] = std::move(view_obj);
+				}
 			}
 			if (!link.when->settings.empty()) {
 				json::array settings;

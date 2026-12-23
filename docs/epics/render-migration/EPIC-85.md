@@ -249,7 +249,9 @@
     переменные позже), проход выключен. Проход-читатель при выключенном настройкой писателе проваливает сборку, хотя проверка при
     загрузке (все проходы включены) этого не видит.
   - **По флагам вида** — `"when": { "view": { "target_is_texture": true } }`: фиксированный набор флагов (перечисление в C++), в кадре —
-    `(flags & mask) == value`, без аллокаций и поиска. **[ревью]** (ревизия 8) Флаги — в пер-видовом массиве рендера, не в
+    `(flags & mask) == value`, без аллокаций и поиска. **Как сделано** (#1625): флаги считает рендер из полей в конце `render_packet_t`
+    (`editor_camera`, `main_view`, `overlays`), их пишет экстрактор. При сборке проверяются все сочетания флагов, кроме невозможных: камера
+    редактора не бывает ни основным видом, ни видом с оверлеями; `has_overlays` без `main_view` возможно. **[ревью]** (ревизия 8) Флаги — в пер-видовом массиве рендера, не в
     `camera_render_data_t` (она в ключе раскладки, `gs_module_layout_key.h:243`). Набор: `target_is_texture` (шаг 1); `editor_camera`,
     `has_overlays` и **[решение ведущего]** `main_view` (основной вид окна, правило `screen_anchor`, §3.1) — шаг 5b. Новый флаг — правка
     перечисления и схемы, не данные.
@@ -424,7 +426,7 @@
 | `draw` | 1 | рисует рисования пакета вида | `filter`: `queue` (`opaque` / `transparent` / `all` / `sky`), `layers` (маска, §3.3, шаг 4), `sort` (`state` / `front_to_back` / `back_to_front` / `hierarchy`); `shader` (ниже); `state`: `blend` (на цель MRT: `none` или фактор/фактор), `depth` (`test`, `write`, `func`), `cull` (`none` / `back` / `front`), `polygon` (`camera` / `fill`); цели MRT (`targets.color` — список) и глубина; `when_empty` |
 | `fullscreen` | 1 | полноэкранная геометрия по прямоугольнику вида | `shader` (`vertex`, `fragment`; всегда свой, обязателен), `inputs` (имена целей → слоты сэмплеров), `params` (значения uniform, шаг 3), `state` (`blend`, `depth`) |
 | `clear` | 3 | очищает цели в прямоугольнике вида | `targets` с `clear_value` (цвет с альфой, глубина) |
-| `composite` | 5b | накладывает текстуры в прямоугольники цели (blit со смешиванием) | `source`: `overlays` (экранные связки `world_display` вида по `z`, §3.1) или список `{ texture, rect }`; `state.blend` (по умолчанию premultiplied `ONE, ONE_MINUS_SRC_ALPHA`) |
+| `composite` | 5b | накладывает текстуры в прямоугольники цели (blit со смешиванием) | `source`: `overlays` (экранные связки `world_display` вида по `z`, §3.1) или список `{ texture, rect }` — **[решение ведущего]** (#1625) список отложен до первого потребителя, пока другой `source` — ошибка сборки; `state.blend` (по умолчанию premultiplied `ONE, ONE_MINUS_SRC_ALPHA`) |
 
 - **Чего нет в v1** — **[ревью]** (ревизия 8): маски записи цвета — в `driver::pipeline_desc` её нет (`rnd_pipeline.h:112-132`), из v1 убрана.
   `blend` / `cull: material` — у материалов таких полей нет; `cull` по умолчанию `none` (сегодня проходы отсечение не включают). Scissor
@@ -514,7 +516,9 @@
   нет глубины, она не подключается; `clear` и `camera` создают цель, если её нет. `render_area` ставится только у проходов на экран, где есть
   вложение не `load` (очистка прямоугольника вида в общем backbuffer).
 - **Старые `render_pass_interface` / `add_render_pass`** — **[ревью]** выполняются только в основных видах окна (камеры с целью «экран»),
-  после пайплайна — а если в нём есть `composite` { `source: overlays` }, то прямо перед ним; в видах с целью-текстурой — нет. Это изменение
+  после пайплайна — а если в нём есть `composite` { `source: overlays` }, то прямо перед ним; в видах с целью-текстурой — нет.
+  **[решение ведущего]** (#1625) Камера, которой редактор подменил экран текстурой (`scn::window_camera`), — вид окна. Проход идёт раз на
+  вид, `packets()` — один этот вид. Это изменение
   поведения записывается в `docs/abi/changes/1615.md`. Удаление — отдельный шаг.
 - **[решение ведущего]** Модуль (`game.dll`) регистрирует свои типы проходов — **да, после миграции, отдельной историей** (шаг 6, §7);
   только проходы-код, новые примитивы добавляет только движок. Интерфейсы `pipeline_pass_type` и `pass_instance` с первого шага
@@ -591,7 +595,7 @@
 | 3 | `scn::camera_pipeline` + пайплайн проекта по умолчанию (манифест, cfg) + горячая перезагрузка + Problems + запасной пайплайн; `repeat` (группы), `when.settings`, `shader_override`, примитив `clear`, `params` у `fullscreen` | новый компонент движка → ключ раскладки (`docs/abi/changes/1622.md`) |
 | 4 | Маска слоёв рисования, `hierarchy_order`, блок пер-draw параметров (clip rect, tint, текстура с UV-областью, 9-slice), `uv_rect` сэмплера материала; `draw` с `sort: hierarchy` / `front_to_back` / `back_to_front` и пер-draw блоком (UI); поток вершин кадра (сентинел `frame_stream`, загрузка render system до проходов с осиротлением буфера, атрибут `VEC4_U8_NORM`, проверка в `geometry_of`); Problems для шейдера без общего include под `world_display{object}`; scissor в `driver::pipeline_desc` | одно изменение ключа: `draw_call_t` (диапазон потока — те же поля, сентинел `geometry_id`), пакет, `material_desc`, `object_data`, `compiled_material`, тип вершины потока; `SHADER_DATA_TYPE::VEC4_U8_NORM` (не в ключе и пинах), `render_context` и `buffer_interface` не меняются, `view_context::frame_stream()` — с шага 1; scissor — подъём `driver_interface_abi_revision`, пин, `docs/abi/changes/1615.md` |
 | 5a | Цель камеры — закреплённый слот; цель с размером из `res://` texture desc (`usage` с `color_target`), без desc — вьюпорт; Problems при пересечении `viewport` (D1); `ortho_rect`, `ui.pipeline.desc` SDK, `scn::world_display` с `output: object` (текстура и UV-область пер-draw), порядок по зависимостям | новый компонент `world_display` → ключ (`texture_desc` не меняется: размер, `usage` и мипы уже в заголовке); ← #1608. Разблокирует UI-историю C |
-| 5b | `world_display` с `output: screen` + примитив `composite` + флаги вида `editor_camera`, `has_overlays`, `main_view` + правило основного вида (`screen_anchor`); старые проходы только в основных видах окна; проход оверлеев в пайплайне по умолчанию, Scene View без оверлеев (условие `editor_camera: false`) | поведение `add_render_pass` → `docs/abi/changes/1615.md`; компонент уже в 5a. Разблокирует UI-историю D |
+| 5b | `world_display` с `output: screen` + примитив `composite` + флаги вида `editor_camera`, `has_overlays`, `main_view` + правило основного вида (`screen_anchor`); старые проходы только в основных видах окна; проход оверлеев в пайплайне по умолчанию, Scene View без оверлеев (условие `editor_camera: false`) | поведение `add_render_pass` и новые поля в конце `render_packet_t` (ключ раскладки, `layout_revision`) → `docs/abi/changes/1625.md`; компонент уже в 5a. Разблокирует UI-историю D |
 | 5c | `refresh: on_request` + флаг `redraw` (перерисовка всех писателей при новом `generation` цели, D6), мипы цели (`data.mip_levels` заголовка `texture_desc`) | — (поля уже есть) |
 | 6 | Проходы-код модуля (типы в реестре; примитивы — только движка); компиляция `primitive` по реестру, `params_schema()`, проверка экранного вида с глубиной-текстурой — #1725 | регистрация модуля (интерфейсы уже закреплены в шаге 1) |
 | 7 | Редактор: `.pipeline.desc` и `.pass.desc` как data document, живая правка вида Scene; просмотр целей прохода | редакторский ключ, если затронет |

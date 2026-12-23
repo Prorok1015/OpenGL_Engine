@@ -100,6 +100,17 @@ BOOST_AUTO_TEST_CASE(WhatAHigherLayerOfTheWindowShows_IsDrawnBeforeItsLowestLaye
 	expect({ 2, 0, 1 });
 }
 
+// A picture laid over a view is shown by it as the texture of a draw is (#1625).
+BOOST_AUTO_TEST_CASE(TheTextureOfAnOverlay_IsDrawnBeforeTheViewItLiesOver)
+{
+	add(0, "");
+	add(5, "hud");
+	rnd::view_overlay overlay;
+	overlay.texture = textures().id_of(texture("hud"));
+	packets[0].overlays.push_back(overlay);
+	expect({ 1, 0 });
+}
+
 BOOST_AUTO_TEST_CASE(TexturesThatShowEachOther_AreDrawnOnceAndReported)
 {
 	add(0, "a", { "b" });

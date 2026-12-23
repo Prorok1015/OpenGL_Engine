@@ -27,6 +27,7 @@
 #include "rnd_gpu_profiler.h"
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -202,6 +203,7 @@ struct rnd::render_system::pipeline_parts
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
 		types.push_back(registry.add(make_clear_pass_type()));
+		types.push_back(registry.add(make_composite_pass_type(descs, resources)));
 	}
 
 	// The `shader_pass` modes the passes of `pipeline` that run name, each once, in pass order.
@@ -575,7 +577,8 @@ void rnd::render_system::render_frame(frame_context& context) const
 	const auto all_packets = pass_context.packets();
 	rnd::sort_packets_by_priority(all_packets);
 	// A pipeline met for the first time is built here, before the frame's first pass.
-	for (const rnd::render_packet_t& packet : all_packets) {
+	for (rnd::render_packet_t& packet : all_packets) {
+		rnd::sort_overlays_by_z(packet.overlays);
 		(void)m_pipeline->runtime_of(packet.camera.pipeline);
 		if (!rnd::clears_depth(packet.camera.clear)) {
 			m_pipeline->targets.keep_depth_of(rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0],
@@ -592,24 +595,33 @@ void rnd::render_system::render_frame(frame_context& context) const
 			pass->execute(pass_context, *drv);
 		}
 	}
+	// Between the passes of a view's pipeline or after them, once: the picture is what the view has so far, without its overlays.
+	const auto draw_view = [&](rnd::render_packet_t& packet, std::span<rnd::render_packet_t> group) {
+		bool added_left = rnd::is_window_view(packet);
+		const auto run_added = [&] {
+			if (!std::exchange(added_left, false)) return;
+			pass_context.use_group({ &packet, 1 });
+			for (auto& pass : render_passes) {
+				if (!pass->once_per_frame()) {
+					pass->execute(pass_context, *drv);
+				}
+			}
+			pass_context.use_group(group);
+		};
+		if (pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline)) {
+			built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added));
+		}
+		run_added();
+	};
 	rnd::view_order order(all_packets, *m_textures);
 	std::size_t first_of_group = 0;
 	rnd::for_each_priority_group(all_packets, [&](std::span<rnd::render_packet_t> group) {
 		pass_context.use_group(group);
-		// A view another one shows is drawn before it, from whatever group; the passes of modules still get each group once.
+		// A view another one shows is drawn before it, from whatever group.
 		for (std::size_t i = 0; i < group.size(); ++i) {
-			order.draw(first_of_group + i, [&](std::size_t view) {
-				if (pipeline_runtime* built = m_pipeline->runtime_of(all_packets[view].camera.pipeline)) {
-					built->execute_view(all_packets[view], pass_context, *drv, m_pipeline->targets);
-				}
-			});
+			order.draw(first_of_group + i, [&](std::size_t view) { draw_view(all_packets[view], group); });
 		}
 		first_of_group += group.size();
-		for (auto& pass : render_passes) {
-			if (!pass->once_per_frame()) {
-				pass->execute(pass_context, *drv);
-			}
-		}
 	});
 	pass_context.use_all_packets();
 
