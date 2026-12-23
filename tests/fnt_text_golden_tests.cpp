@@ -299,7 +299,7 @@ namespace
 			const res::tag screen = res::tag::make("text_golden/monitor.desc");
 			BOOST_REQUIRE(resources.store(screen, test_util::to_bytes(std::string{
 				R"({"__type":"texture_2d_desc","name":"monitor","header":{"usage":["color_target","sampled"],)"
-				R"("min":"linear_mipmap_linear","mag":"linear","data":{"extent":{"width":200,"height":224},"format":"RGBA8","mip_levels":8}}})" })));
+				R"("min":"linear_mipmap_nearest","mag":"linear","data":{"extent":{"width":200,"height":224},"format":"RGBA8","mip_levels":8}}})" })));
 
 			auto& ui = add_world("screen_ui");
 			auto& camera = add_camera(ui, monitor, screen, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, 10.f }));
