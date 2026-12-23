@@ -1,6 +1,7 @@
 #include <snk/resource/res_resource_service_init.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_pack.h>
 #include <snk/resource/res_shipping_dirs.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/common/fs_paths.h>
@@ -10,6 +11,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <system_error>
 #include <utility>
 
@@ -30,8 +32,9 @@ namespace {
 	}
 
 	// A shipped game (#593): nothing is created or written in the project; user:// and memory:// live outside it.
+	// `pack`: res:// and engine:// come from it (EPIC-71) and the project has no folders; null: from the folders.
 	void mount_read_only_project(ds::app_data_storage& data, const prj::project_context& project,
-		const std::filesystem::path& engine_base)
+		const std::filesystem::path& engine_base, const std::shared_ptr<const ::res::pack_file>& pack)
 	{
 		std::filesystem::path user_dir = cfg_res_user_path->empty()
 			? core::res::player_data_dir(project.data.name)
@@ -50,8 +53,16 @@ namespace {
 		}
 		const std::filesystem::path& scratch = scratch_dir.path;
 		data.construct<scratch_folder>(scratch);
-		data.construct<::res::resource_system>(std::ref(data.require<ds::task_system>()),
-			::res::resource_system::shipping_mount_table(engine_base, project.content_roots, user_dir, scratch));
+		if (pack) {
+			::res::mount_table writable{
+				::res::mount{ ::res::tag::memory, { scratch }, ::res::mount_access::read_write },
+				::res::mount{ ::res::tag::user, { user_dir }, ::res::mount_access::read_write } };
+			auto& resources = data.construct<::res::resource_system>(std::ref(data.require<ds::task_system>()), std::move(writable));
+			::res::mount_pack(resources, pack);
+		} else {
+			data.construct<::res::resource_system>(std::ref(data.require<ds::task_system>()),
+				::res::resource_system::shipping_mount_table(engine_base, project.content_roots, user_dir, scratch));
+		}
 		egLOG_INFO("resource", "project '{}' mounted read-only; user:// in {}", project.data.name, fs_paths::utf8_of(user_dir));
 	}
 }
@@ -64,6 +75,11 @@ void core::res::resource_init(ds::app_data_storage& data)
 	}
 	if (data.has_value<prj::project_context>()) {
 		const auto& project = data.require<prj::project_context>();
+		if (data.has_value<::res::mounted_pack>()) {
+			mount_read_only_project(data, project, {}, data.require<::res::mounted_pack>().file);
+			data.construct<::res::save_service>(std::ref(tasks), std::ref(data.require<::res::resource_system>()));
+			return;
+		}
 		const auto engine_base = ::res::resource_system::configured_engine_base();
 		std::error_code ec;
 		if (!engine_base.empty() && !std::filesystem::is_directory(engine_base, ec)) {
@@ -104,7 +120,7 @@ void core::res::resource_init(ds::app_data_storage& data)
 		if (::res::resource_system::read_only_project()) {
 			refuse_cache_links();
 			refuse_snk_links();
-			mount_read_only_project(data, project, engine_base);
+			mount_read_only_project(data, project, engine_base, nullptr);
 			data.construct<::res::save_service>(std::ref(tasks), std::ref(data.require<::res::resource_system>()));
 			return;
 		}

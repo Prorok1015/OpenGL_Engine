@@ -17,6 +17,8 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_log_location.h>
+#include <snk/project/prj_packed_project.h>
+#include <snk/resource/res_pack.h>
 #include <snk/resource/res_shipping_dirs.h>
 #include <snk/project/prj_project.h>
 
@@ -49,6 +51,8 @@ namespace {
 
 	// --project <project.snkproj or its directory>; empty: no project, res:// comes from resource/path.
 	CFG_VAR_DEF_PATH(cfg_project_file, "project/file", "");
+	// A shipped game (EPIC-71): the resource pack to run from instead of a project folder. The game host sets it.
+	CFG_VAR_DEF_PATH(cfg_project_pack, "project/pack", "");
 	// --allow-engine-version-mismatch: open a project of an older engine MAJOR.MINOR without asking (never a newer one).
 	CFG_VAR_DEF_BOOL(cfg_allow_engine_version_mismatch, "project/allow_engine_version_mismatch", false);
 	// --non-interactive / -n: nobody can answer a question, so none is asked and each takes its safe answer. Today
@@ -146,10 +150,37 @@ namespace {
 }
 
 namespace {
+	void open_packed_game(ds::app_data_storage& data, const std::filesystem::path& file)
+	{
+		if (!::res::resource_system::read_only_project()) {
+			throw prj::project_error("project/pack: only a shipped game runs from a resource pack");
+		}
+		::res::pack_open_result opened = ::res::pack_file::open(file);
+		if (!opened.file) {
+			throw prj::project_error(opened.error);
+		}
+		const ::res::pack_manifest& pack = opened.file->manifest();
+		if (const std::string engine = prj::to_string(prj::current_engine_version()); pack.engine != engine) {
+			throw prj::engine_version_error(std::format("resource pack '{}' was made for engine {}, this is engine {}: package "
+				"the game again", fs_paths::utf8_of(file), pack.engine, engine));
+		}
+		auto project = prj::open_packed_project(pack.project, file);
+		if (!project.context) {
+			throw prj::project_error(project.error);
+		}
+		egLOG_INFO("project", "opened project '{}' from the pack {}", project.context->data.name, fs_paths::utf8_of(file));
+		data.construct<::res::mounted_pack>(::res::mounted_pack{ std::move(opened.file) });
+		data.construct<prj::project_context>(std::move(*project.context));
+	}
+
 	// Before resource_init, which mounts the project's content roots.
 	void open_cli_project(ds::app_data_storage& data)
 	{
 		const std::filesystem::path file = *cfg_project_file;
+		if (const std::filesystem::path pack = *cfg_project_pack; file.empty() && !pack.empty()) {
+			open_packed_game(data, pack);
+			return;
+		}
 		if (file.empty()) {
 			if (cfg_project_required) {
 				throw prj::project_error("no project given: --headless needs --project <project.snkproj or its directory>");

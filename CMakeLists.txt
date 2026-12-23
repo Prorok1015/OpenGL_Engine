@@ -284,6 +284,7 @@ if(SNK_ENGINE_SHARED)
 else()
     # A game module compiled into a static host (snk_add_game_host, #592), run headless by CI.
     add_subdirectory(tests/static_game)
+    add_subdirectory(tests/pack_folder)
 endif()
 
 snk_pch_create_owner()

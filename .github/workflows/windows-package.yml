@@ -78,7 +78,7 @@ jobs:
       # #591: the shipping host `game` on the static engine, the Windows counterpart of the Linux Clang Debug steps
       # (build.yml). The package step above built this static tree (snk_sdk), so only the host is left to compile.
       - name: Build the game host (static engine)
-        run: cmake --build "build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}" --target game test_static_game_host --parallel
+        run: cmake --build "build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}" --target game test_static_game_host test_pack_folder --parallel
 
       # No display and no GPU: --headless selects the null window and the null renderer. The same checks as on Linux:
       # the start level loads, file watching and hot reload stay off, nothing is logged as an error.
@@ -109,6 +109,36 @@ jobs:
           if grep -q "watched for hot reload" "$log"; then echo "::error::the level is watched for hot reload"; exit 1; fi
           if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the game host log"; exit 1; fi
           if grep -F "are still referenced:" "$log"; then echo "::error::resources outlived their layer at shutdown (#657)"; exit 1; fi
+          trap - EXIT
+
+      # US-71-A (#1819): the same game from one .pak next to a copy of the host, alone in a folder: no --project, no
+      # --config, so nothing of the repository is read. The pack holds every file of the project and of core/res.
+      - name: Packed game headless run (static engine)
+        timeout-minutes: 5
+        run: |
+          static_tree="$PWD/build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}"
+          mkdir -p game_out
+          log=game_out/packed_game.log
+          package="$RUNNER_TEMP/packed_game"
+          user_dir="$RUNNER_TEMP/packed_game_user"
+          rm -rf "$package" "$user_dir"
+          mkdir -p "$package"
+          cp "${static_tree}/apps/game/game.exe" "$package/SandboxGame.exe"
+          "${static_tree}/tests/pack_folder/test_pack_folder.exe" projects/sandbox core/res "$package/SandboxGame.pak"
+          before=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
+          rc=0
+          (cd "$RUNNER_TEMP" && timeout 120 "$package/SandboxGame.exe" --headless \
+            --set resource/user_path "$user_dir" game/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000) \
+            >game_out/packed_game_stdout.txt 2>"$log" || rc=$?
+          tail -20 "$log"
+          trap 'if [ -s game_out/packed_game_stdout.txt ]; then echo "stdout:"; tail -20 game_out/packed_game_stdout.txt; fi' EXIT
+          if [ "$rc" -ne 0 ]; then echo "::error::expected exit code 0, got $rc (124 = timed out)"; exit 1; fi
+          if ! grep -q "are served from a pack of" "$log"; then echo "::error::the game did not run from its pack"; exit 1; fi
+          if ! grep -q "level loaded: .*editor_level.desc" "$log"; then echo "::error::the start level did not load"; exit 1; fi
+          if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the packed game's log"; exit 1; fi
+          if grep -F "is not in the pack" "$log"; then echo "::error::the game asked for a file the pack lacks"; exit 1; fi
+          after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
+          if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
           trap - EXIT
 
       # The host imports no snk_engine.dll (it is the static engine) and no DLL beyond Windows: an editor or git library
