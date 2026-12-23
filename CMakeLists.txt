@@ -173,6 +173,7 @@ add_subdirectory(Editor)
 # The shipping host `game` (#591): static engine only, the counterpart of the editor's shared-only executable.
 add_subdirectory(apps/game)
 add_subdirectory(tools/project_migration)
+add_subdirectory(tools/game_cook)
 add_subdirectory(tools/desc_resave)
 add_subdirectory(tools/model_decoder)
 # The editor loads the models descs refer to through the decoder, which it starts from its own folder (#925): so in the
@@ -205,6 +206,7 @@ add_executable(unit_tests tests/unit_tests.cpp ${TEST_SOURCES})
 
 target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_edit PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE Boost::unit_test_framework PRIVATE snk::sanitizers)
 target_link_libraries(unit_tests PRIVATE snk::project_migration)
+target_link_libraries(unit_tests PRIVATE snk::game_cook)
 # The model import library (#1108): the engine's model adapter and the editor's importer run in the tests.
 if(TARGET snk::model_import_assimp)
 	target_link_libraries(unit_tests PRIVATE snk::model_import_assimp)
