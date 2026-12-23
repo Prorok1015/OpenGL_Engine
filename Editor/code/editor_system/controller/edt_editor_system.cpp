@@ -78,6 +78,7 @@
 #include "edt_mesh_shape_commands.h"
 #include "edt_migration_commands.h"
 #include "edt_migration_component.h"
+#include "edt_project_upgrade.h"
 #include "edt_migration_window_model.h"
 #include "edt_migration_panel.h"
 #include "edt_migration_startup.h"
@@ -919,7 +920,19 @@ void edt::editor_system::init(ds::app_data_storage& data)
 
 	m_startup->install_trust_check();
 
-	m_migration->install_open_on_start();
+	project_upgrade::ports upgrade_ports;
+	upgrade_ports.can_build = [this] { return m_build->builder().disabled_reason().empty(); };
+	upgrade_ports.build = [this](std::function<void(const build_outcome&)> done) { m_build->builder().build_for_upgrade(std::move(done)); };
+	upgrade_ports.reload = [this](const std::string& module, std::function<void(const core::reload_report&)> done) {
+		m_build->reloader().reload_quiet_when_ready(module, std::move(done));
+	};
+	upgrade_ports.open_migration = [this] { m_migration->open_window(); };
+	upgrade_ports.stopped = [this](const std::string& why) {
+		m_context->dialogs().message(message_level::warning, std::format("The upgrade stopped before the migration: {}.\n"
+			"No data file of the project was changed; the errors of the build are in Problems.", why));
+	};
+	m_upgrade = std::make_unique<project_upgrade>(std::move(upgrade_ports));
+	m_migration->install_open_on_start([this] { m_upgrade->start(); });
 
 	{
 		agent_component::ports agent_ports{ .context = *m_context, .resources = m_res, .commands = data.require<cmd::command_registry>(),

@@ -219,6 +219,9 @@ namespace edt
 		// Fails with `disabled`, `busy` (a build runs and neither the request's cancel_on_restart nor the running build's
 		// preemptible lets it through) or `invalid_args`.
 		action_result start(build_request request);
+		// The person's build of the upgrade of a project (#1814): asks about trust as Build Game does and leaves the reload
+		// to the caller. A question about trust left unanswered never reports.
+		void build_for_upgrade(std::function<void(const build_outcome&)> on_finished);
 		// Also drops a request waiting for the running build to stop.
 		void cancel();
 		// Stops a running preemptible (live) build the way a preempting request does: its on_done still comes, with

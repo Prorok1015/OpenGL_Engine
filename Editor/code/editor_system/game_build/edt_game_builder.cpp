@@ -429,6 +429,27 @@ edt::action_result edt::game_builder::start(build_request request)
 	return action_result::success(json::object{ { "started", true }, { "job", m_job } });
 }
 
+void edt::game_builder::build_for_upgrade(std::function<void(const build_outcome&)> on_finished)
+{
+	const auto build = [this, on_finished = std::move(on_finished), alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired()) return;
+		build_request request = make_manual_build_request(m_options.settings(), {}, m_options);
+		request.reload_after = false;
+		request.on_finished = on_finished;
+		if (const auto started = start(std::move(request)); !started.ok) {
+			build_outcome refused;
+			refused.not_started = true;
+			refused.message = started.error;
+			on_finished(refused);
+		}
+	};
+	if (m_options.trusted && !m_options.trusted() && m_options.ask_trust) {
+		m_options.ask_trust(build);
+		return;
+	}
+	build();
+}
+
 void edt::game_builder::launch(build_request request)
 {
 	// Only a request that meets a running build waits; one left by a job cancelled from outside is stale.

@@ -79,8 +79,9 @@ namespace edt
 		void install(std::vector<registration>& out, const std::function<void(const std::shared_ptr<panel_base>&)>& add_panel);
 		// The offer to roll back an unfinished migration, once the start level settled (headless: the warning only, at once).
 		void install_startup();
-		// --open-migration: the window opens once the project is open and the start level settled.
-		void install_open_on_start();
+		// --open-migration: once the project is open and the start level settled, `then` runs (the upgrade of the project,
+		// which ends in open_window).
+		void install_open_on_start(std::function<void()> then);
 
 		// Project > Migrate Project... and --open-migration: the window, with a fresh plan.
 		void open_window();
