@@ -12,7 +12,7 @@
 | AC02 карты, пак, правила без ручного JSON | частично | сценарий не проверен целиком, типов карты, пака и правил в тестах нет (#1826) |
 | AC03 стол, камера, префаб карты, два экземпляра | частично | базовый префаб в редакторе создать нечем (#1824); сценарий не проверен целиком (#1826) |
 | AC04 набор UI-префабов и тестовая сцена в sandbox | нет на main | #1638, PR #1798 открыт |
-| AC05 игровая сессия с генератором | частично | нет тестового генератора, ожидания, ошибки и повтора; игра не может показать созданную картинку (#1825) |
+| AC05 игровая сессия с генератором | частично | пример есть (`levels/generator.desc`, #1825), руками в редакторе не пройден |
 | AC06 упакованная игра в чистом каталоге | нет | упаковки игры нет (#46, #224, #1819–#1821) |
 
 Требования этапа А: 39. Закрыто 25, частично 13, нет 1.
@@ -84,8 +84,10 @@
 - Профиль игрока не тронут: `edt_play_session_tests.cpp:1850` user_is_a_fresh_play_profile_while_playing, `edt_play_session_tests.cpp:1929` a_save_made_through_gs_saves_in_play_stays_in_the_play_profile_and_its_tickets_end_with_the_session.
 - Документ после Play прежний: `edt_play_session_tests.cpp:605` stop_brings_the_editor_back_as_it_was_before_play. Файлы проекта сверяются по хешу только у хоста игры, не вокруг Play: `build.yml:456` «Game host headless run», PR.
 - Долгая операция модуля: `module_context::run` даёт прогресс, ошибку и отмену (TSK01).
+- Пример с тестовым генератором: уровень `projects/sandbox/res/levels/generator.desc`, где взять настоящий генератор — `projects/sandbox/README.md`. Ожидание, результат, ошибка, повтор: `ui_sandbox_generator_tests.cpp`. Конец уровня посреди запроса: там же, TheEndOfTheLevelWhileItWaits_DropsTheRequestAndThePicture.
+- Файлы проекта и профиль игрока прежние после Play с генератором, сверка по хешу: `build.yml`, «A Play session with the generator changes no project file and no profile», job Linux GCC Shared.
 
-**Осталось:** пример с тестовым генератором (ожидание, ошибка, повтор); вызов, которым модуль показывает созданную картинку (IMG01); проверка файлов проекта вокруг Play. Задача: #1825. Сети в этапе А нет: AC05 проходит с тестовым генератором без неё, сетевой слой #571 — после этапа А (решение ведущего 2026-12-23).
+**Осталось:** пройти уровень руками в редакторе: картинка, отказ, повтор, Stop посреди ожидания. Сети в этапе А нет: AC05 проходит с тестовым генератором без неё, сетевой слой #571 — после этапа А (решение ведущего 2026-12-23).
 
 ### AC06. Упакованная игра в чистом каталоге — нет
 
@@ -229,7 +231,9 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **IMG01 картинки в игре — частично**
 - Замена на месте: `rnd_runtime_image_tests.cpp:118` TheSameTagAgain_KeepsItsId_AndItsGenerationGrows. Декодирование в задачах: `rnd_runtime_image_tests.cpp:138` AnEncodedPicture_DecodesOnTheTasks_AndIsUploadedInAFrame. Бюджет: `rnd_texture_budget_tests.cpp:118` OverBudget_TheTexturesDrawnLongestAgoGo_TheTotalFits. Заглушка: `rnd_texture_placeholder_tests.cpp:66` ASlotWithoutATexture_BindsTheLoadingPlaceholder. Лимит загрузок: `rnd_texture_upload_limit_tests.cpp:82` AFrameUploadsAtMostTheCountOfItsLimit_TheRestComeLater.
-- Осталось: `register_image` и `register_pixels` вызывают только тесты. Модуль игры `render_system` не видит (`gs_module_render_reach_tests.cpp:99` AGameModule_ReachesNoFrameContext_NorWhatHandsItOut), а в `gs::module_context` вызова для картинки нет. Обходной путь через файл в `memory://` не проверялся. Задача: #1825.
+- Из модуля игры: `gs::module_context::register_image` и `register_pixels` (`gs_module_images_tests.cpp`, `module_dll/gs_image_dll_tests.cpp`), пример — `projects/sandbox/res/levels/generator.desc`.
+- `render_system` от модуля скрыт намеренно: `gs_module_render_reach_tests.cpp:99` AGameModule_ReachesNoFrameContext_NorWhatHandsItOut.
+- Осталось: пройти пример руками вместе с AC05.
 
 **SAV01 сохранения — закрыто**
 - `res_save_service_tests.cpp:177` AWriteThatStopsAtAnyStage_LeavesTheSlotOrItsBackupWhole_AndTheBackupIsNeverTheNewestCopy, `res_save_service_tests.cpp:416` ADamagedSlotFile_IsSetAside_AndTheBackupIsRead, `res_save_service_tests.cpp:275` ARefusedWriteIsAValue_AndWritesNothing, `res_save_service_tests.cpp:240` EachWriteOfASlot_HasATempFileOfItsOwn_AndLeavesNone. Из DLL: `module_dll/gs_saves_dll_tests.cpp:157` AModuleSavesAndLoadsThroughTheExportsIntoItsOwnBuffer.

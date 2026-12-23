@@ -718,6 +718,30 @@ jobs:
           level_loaded sandbox_with_module
           if errors sandbox_with_module; then exit 1; fi
 
+      # #1825 (AC05): Play of the generator level from the module's library, from the request to the shown picture. The files
+      # of the project and the player's profile are the same after it: only the rest of .cache is the editor's to write.
+      - name: A Play session with the generator changes no project file and no profile
+        run: |
+          proj="${RUNNER_TEMP}/sandbox_project"
+          profile="$proj/.cache/user_profile"
+          mkdir -p "$profile/saves" headless_out/sandbox_generator
+          echo "the player's" > "$profile/saves/slot1.sav"
+          kept_hash() { (cd "$proj" && find . -type f \( -not -path './.cache/*' -o -path './.cache/user_profile/*' \) -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); }
+          kept_hash > "${RUNNER_TEMP}/before_play"
+          grep -q 'user_profile/saves/slot1.sav' "${RUNNER_TEMP}/before_play"
+          err=headless_out/sandbox_generator/editor.log
+          rc=0
+          env -u DISPLAY -u WAYLAND_DISPLAY timeout 240 python3 tools/headless_mcp_smoke.py --editor build/ci-linux-gcc-debug/Editor/editor \
+            --stderr "$err" --play --play-until-log 'generator: picture 1 is shown' \
+            -- --config Editor/config/editor.cfg --project "$proj" --trust-project --set editor/startup_level levels/generator.desc || rc=$?
+          tail -20 "$err" || true
+          if [ "$rc" -ne 0 ]; then echo "::error::Play of the generator level failed (rc $rc, 124 = timed out)"; exit 1; fi
+          if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the log of the generator level"; exit 1; fi
+          kept_hash > "${RUNNER_TEMP}/after_play"
+          if ! diff "${RUNNER_TEMP}/before_play" "${RUNNER_TEMP}/after_play"; then
+            echo "::error::Play changed the files of the project or the player's profile (listed above)"; exit 1
+          fi
+
       # EPIC-58 S6 (#757): the migration command line. The repository's sandbox needs no migration: a check that names
       # the file, never a rewrite. tests/static_game/project is left out: its module is compiled into the static host
       # and is not built for the editor here, so its own types would be unknown_type. The template project (its module
