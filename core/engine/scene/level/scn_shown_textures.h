@@ -15,7 +15,6 @@ namespace rnd
 {
 	class shader_object_params;
 	class texture_manager;
-	class material_desc;
 	class shader_desc;
 }
 
@@ -39,7 +38,7 @@ namespace scn::detail
 	};
 
 	// rnd::per_draw_texture_problem of the displays' materials, kept between frames: it puts a shader's defines together, and
-	// logs where they conflict.
+	// logs where they conflict. By the defines, which are all it reads of a material: an edit in place gives other ones.
 	class display_shader_problems
 	{
 	public:
@@ -49,8 +48,8 @@ namespace scn::detail
 	private:
 		struct known
 		{
-			std::weak_ptr<const rnd::material_desc> material;
 			std::weak_ptr<const rnd::shader_desc> shader;
+			std::vector<std::string> defines;
 			std::string problem;
 		};
 		std::vector<known> m_known;

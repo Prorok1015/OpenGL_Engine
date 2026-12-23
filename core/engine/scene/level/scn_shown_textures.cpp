@@ -19,7 +19,6 @@
 #include <format>
 #include <optional>
 #include <string>
-#include <utility>
 
 namespace
 {
@@ -69,18 +68,13 @@ const std::string& scn::detail::display_shader_problems::of(const material_desc_
 		return none;
 	}
 	const auto found = std::ranges::find_if(m_known, [&](const known& entry) {
-		return entry.material.lock() == desc && entry.shader.lock() == shader;
+		return entry.defines == desc->defines && entry.shader.lock() == shader;
 	});
-	if (found != m_known.end() && !material.dirty) {
-		return found->problem;
-	}
-	std::string problem = rnd::per_draw_texture_problem(*desc, *shader, reads).value_or(std::string{});
 	if (found != m_known.end()) {
-		found->problem = std::move(problem);
 		return found->problem;
 	}
-	std::erase_if(m_known, [](const known& entry) { return entry.material.expired() || entry.shader.expired(); });
-	return m_known.emplace_back(known{ desc, shader, std::move(problem) }).problem;
+	std::erase_if(m_known, [](const known& entry) { return entry.shader.expired(); });
+	return m_known.emplace_back(known{ shader, desc->defines, rnd::per_draw_texture_problem(*desc, *shader, reads).value_or(std::string{}) }).problem;
 }
 
 rnd::texture_id scn::detail::empty_slot(rnd::texture_manager& textures)
@@ -106,7 +100,7 @@ std::pmr::vector<scn::detail::shown_texture> scn::detail::collect_shown_textures
 		set.for_each([&](world_context& world) {
 			if (!world.extract()) return;
 			auto& reg = world.state();
-			for (auto [entity, display] : reg.view<world_display>().each()) {
+			for (auto [entity, display] : reg.view<world_display>(entt::exclude<hidden_component>).each()) {
 				if (display.output != display_output::object) continue;
 				shown_texture& out = shown.emplace_back();
 				out.world = &world;
