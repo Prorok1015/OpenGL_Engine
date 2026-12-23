@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include "heap_allocation_counter.hpp"
+#include <snk/common/mem_allocator.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/scene/level/scn_context_set.h>
@@ -10,10 +12,12 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <format>
 #include <string>
 #include <string_view>
@@ -23,6 +27,9 @@
 namespace {
 
 constexpr auto one_frame = std::chrono::duration<float>(0.016f);
+
+constexpr const char* k_image = R"({"__type":"ui_image_desc","texture":"res://ui/panel.txm.desc","uv_rect":[0.5,0,0.5,1],
+	"color":[1,0.5,0.25,0.75],"border":[1,2,3,4],"uv_border":[0.1,0.2,0.3,0.4],"premultiplied":true,"size":[5,6]})";
 
 constexpr const char* k_camera = R"({"name":"cam","components":{"camera":{"__type":"camera_desc","__version":2}}})";
 
@@ -44,6 +51,21 @@ std::string ui_tree(std::string_view root_name = "layout")
 		anchor("[0,0]", "[0.5,1]", "[10,10]", "[-10,-10]"), anchor("[0.5,0.5]", "[0.5,0.5]", "[-300,-200]", "[300,200]"));
 }
 
+std::string clip_tree()
+{
+	constexpr std::string_view clip = R"("clip":{"__type":"ui_clip_desc"})";
+	return std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[1000,1000]}}}},"children":[
+		{{"name":"beside","components":{{{}}}}},
+		{{"name":"list","components":{{{},{}}},"children":[
+			{{"name":"row","components":{{{}}}}},
+			{{"name":"gone","components":{{{},{}}},"children":[{{"name":"lost","components":{{{}}}}}]}},
+			{{"name":"inner","components":{{{},{}}},"children":[{{"name":"cell","components":{{{}}}}}]}}]}}]}})", k_camera,
+		anchor("[0,0]", "[1,1]", "[0,0]", "[0,0]"), anchor("[0,0]", "[0,0]", "[100,200]", "[500,600]"), clip,
+		anchor("[0,0]", "[1,0]", "[0,300]", "[0,500]"), anchor("[0,0]", "[1,0]", "[0,900]", "[0,950]"),
+		clip, anchor("[0,0]", "[1,1]", "[0,0]", "[0,0]"),
+		anchor("[0,0]", "[0,0]", "[200,-100]", "[600,200]"), clip, anchor("[0,0]", "[1,1]", "[-50,-50]", "[50,50]"));
+}
+
 std::string level_with(std::string_view nodes)
 {
 	return std::format(R"({{"__type":"level_desc","__version":2,"name":"lv","worlds":[
@@ -54,6 +76,26 @@ bool near(float a, float b)
 {
 	return std::abs(a - b) < 0.05f;
 }
+
+#if SNK_TEST_COUNTS_HEAP
+std::optional<test_util::heap_allocation_counter> layout_heap;
+std::size_t layout_allocations = 0;
+std::string layout_report;
+int layout_runs = 0;
+
+void count_begin(entt::registry&) { layout_heap.emplace(); }
+
+// The first frames warm up: storages, the remembered rows.
+void count_end(entt::registry&)
+{
+	layout_heap->stop();
+	if (++layout_runs > 3) {
+		layout_allocations += layout_heap->count();
+		if (layout_heap->count() != 0) layout_report = test_util::heap_allocation_report();
+	}
+	layout_heap.reset();
+}
+#endif
 
 struct layout_fixture : test_util::scene_env
 {
@@ -112,6 +154,8 @@ struct layout_fixture : test_util::scene_env
 			BOOST_TEST(near(px.max.y, max.y));
 		}
 	}
+
+	const scn::ui_clip_rect& clip(std::string_view name) { return reg().get<scn::ui_clip_rect>(node(name)); }
 
 	const std::vector<std::string>* problem_rows()
 	{
@@ -508,6 +552,275 @@ BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
 	scn::ui_root_desc{}.serialize(root_out);
 	root_back.deserialize(*descs, root_out);
 	BOOST_TEST((root_back.size == glm::vec2{ 1920.f, 1080.f }));
+}
+
+// #1636: a scroll container with two others inside it: "row" and "inner" hang out of "list", "gone" is wholly outside.
+BOOST_AUTO_TEST_CASE(a_clip_cuts_what_is_under_it_and_not_the_container)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_clip_rect>(node("list")));
+	BOOST_TEST(!reg().all_of<scn::ui_clip_rect>(node("beside")));
+	BOOST_TEST((clip("row") == scn::ui_clip_rect{ { 100.f, 200.f }, { 500.f, 600.f } }));
+	BOOST_TEST((clip("inner") == scn::ui_clip_rect{ { 100.f, 200.f }, { 500.f, 600.f } }));
+	BOOST_TEST((clip("cell") == scn::ui_clip_rect{ { 300.f, 200.f }, { 500.f, 400.f } }));
+	// "gone" is below its container: nothing of what is in it shows.
+	BOOST_TEST(clip("lost").empty());
+	BOOST_TEST(clip("lost").max.y == clip("lost").min.y);
+
+	const std::uint64_t seen = generation();
+	frames(3);
+	BOOST_TEST(generation() == seen);
+
+	// The rects stay as they are: only what is shown of them is cut.
+	check_px("row", { 100.f, 500.f }, { 500.f, 700.f });
+}
+
+BOOST_AUTO_TEST_CASE(a_clip_follows_its_container_and_goes_with_it)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	frames(1);
+	std::uint64_t seen = generation();
+
+	reg().get<scn::ui_anchor>(node("list")).offset_max.y = 550.f;
+	frames(1);
+	BOOST_TEST((clip("row") == scn::ui_clip_rect{ { 100.f, 200.f }, { 500.f, 550.f } }));
+	BOOST_TEST(generation() > seen);
+
+	seen = generation();
+	reg().remove<scn::ui_clip>(node("list"));
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_clip_rect>(node("row")));
+	BOOST_TEST((clip("cell") == scn::ui_clip_rect{ { 300.f, 100.f }, { 700.f, 400.f } }));
+	BOOST_TEST(generation() > seen);
+
+	reg().remove<scn::ui_root>(node("layout"));
+	frames(1);
+	BOOST_TEST(reg().view<scn::ui_clip_rect>().empty());
+}
+
+BOOST_AUTO_TEST_CASE(a_clip_on_the_root_and_on_a_node_without_an_anchor)
+{
+	load_level(level_with(std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[100,100]}},
+		"clip":{{"__type":"ui_clip_desc"}}}},"children":[{{"name":"panel","components":{{{}}},"children":[
+			{{"name":"plain","components":{{"clip":{{"__type":"ui_clip_desc"}}}},"children":[{{"name":"leaf","components":{{{}}}}}]}}]}}]}})",
+		k_camera, anchor("[0,0]", "[0,0]", "[50,50]", "[150,80]"), anchor("[0,0]", "[1,1]", "[-20,-20]", "[20,20]"))));
+	viewport().size = { 100, 100 };
+	frames(1);
+	BOOST_TEST((clip("panel") == scn::ui_clip_rect{ { 0.f, 0.f }, { 100.f, 100.f } }));
+	BOOST_TEST((clip("leaf") == scn::ui_clip_rect{ { 50.f, 50.f }, { 100.f, 80.f } }));
+}
+
+BOOST_AUTO_TEST_CASE(a_node_without_an_anchor_is_cut_too)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	reg().remove<scn::ui_anchor>(node("row"));
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_rect>(node("row")));
+	BOOST_TEST((clip("row") == scn::ui_clip_rect{ { 100.f, 200.f }, { 500.f, 600.f } }));
+}
+
+BOOST_AUTO_TEST_CASE(a_clip_alone_is_a_change)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	reg().remove<scn::ui_clip>(node("list"));
+	reg().remove<scn::ui_clip>(node("gone"));
+	frames(1);
+	// "lost" gets a clip and "cell" loses one: as many as before, and no rect moves.
+	reg().remove<scn::ui_clip>(node("inner"));
+	reg().emplace<scn::ui_clip>(node("gone"));
+	const std::uint64_t seen = generation();
+	frames(1);
+	BOOST_TEST(generation() == seen + 1);
+	BOOST_TEST(!reg().all_of<scn::ui_clip_rect>(node("cell")));
+	BOOST_TEST(reg().all_of<scn::ui_clip_rect>(node("lost")));
+	frames(2);
+	BOOST_TEST(generation() == seen + 1);
+}
+
+BOOST_AUTO_TEST_CASE(a_node_moved_to_another_container_takes_its_clip)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	frames(1);
+	const entt::entity cell = node("cell");
+	const entt::entity list = node("list");
+	std::erase(reg().get<scn::children_component>(node("inner")).children, cell);
+	reg().get<scn::children_component>(list).children.push_back(cell);
+	reg().get<scn::parent_component>(cell).parent = list;
+	frames(1);
+	BOOST_TEST((clip("cell") == scn::ui_clip_rect{ { 100.f, 200.f }, { 500.f, 600.f } }));
+
+	const entt::entity root = node("layout");
+	std::erase(reg().get<scn::children_component>(list).children, cell);
+	reg().get<scn::children_component>(root).children.push_back(cell);
+	reg().get<scn::parent_component>(cell).parent = root;
+	frames(1);
+	BOOST_TEST(!reg().all_of<scn::ui_clip_rect>(cell));
+}
+
+#if SNK_TEST_COUNTS_HEAP
+BOOST_AUTO_TEST_CASE(a_warm_layout_with_clips_takes_nothing_from_the_heap)
+{
+	sf.register_system<&count_begin>("test::count_begin", { .phase = ecs::phase::post_update, .before = { "scn::ui_layout" } });
+	sf.register_system<&count_end>("test::count_end", { .phase = ecs::phase::post_update, .after = { "scn::ui_layout" } });
+	std::string level_text = level_with(clip_tree());
+	const std::string systems = R"("systems":["scn::ui_layout"])";
+	const std::size_t at = level_text.find(systems);
+	BOOST_REQUIRE(at != std::string::npos);
+	level_text.replace(at, systems.size(), R"("systems":["test::count_begin","scn::ui_layout","test::count_end"])");
+	load_level(level_text);
+	viewport().size = { 1000, 1000 };
+	reg().emplace<scn::ui_capture>(node("row"));
+	reg().emplace<scn::ui_image>(node("cell"));
+	reg().get_or_emplace<scn::local_transform>(node("cell")).local = glm::scale(glm::mat4{ 1.f }, glm::vec3{ 2.f });
+	for (int i = 0; i < 6; ++i) {
+		ds::frame_allocator_reset();
+		frames(1);
+	}
+	BOOST_TEST(layout_runs == 6);
+	BOOST_TEST(layout_allocations == 0u, layout_report);
+}
+#endif
+
+BOOST_AUTO_TEST_CASE(a_capture_takes_only_the_part_a_clip_shows)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	for (const std::string_view name : { "row", "gone" }) reg().emplace<scn::ui_capture>(node(name));
+	frames(1);
+	const auto& regions = reg().ctx().get<inp::input_capture>().regions;
+	BOOST_REQUIRE_EQUAL(regions.size(), 1u);
+	BOOST_TEST((regions[0] == glm::ivec4{ 100, 500, 499, 599 }));
+}
+
+BOOST_AUTO_TEST_CASE(a_clipped_capture_ends_at_the_scissors_pixels)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1500, 1500 };
+	auto& list = reg().get<scn::ui_anchor>(node("list"));
+	// In pixels the container is 151.65..750.15 by 300..900.3: the first and the last column and the last row are not drawn.
+	list.offset_min.x = 101.1f;
+	list.offset_max = { 500.1f, 600.2f };
+	reg().emplace<scn::ui_capture>(node("row"));
+	reg().emplace<scn::ui_capture>(node("list"));
+	frames(1);
+	const auto& regions = reg().ctx().get<inp::input_capture>().regions;
+	BOOST_REQUIRE_EQUAL(regions.size(), 2u);
+	// The container itself is not cut: its region holds every pixel it touches.
+	BOOST_TEST((regions[0] == glm::ivec4{ 151, 300, 750, 900 }));
+	BOOST_TEST((regions[1] == glm::ivec4{ 152, 750, 749, 899 }));
+}
+
+BOOST_AUTO_TEST_CASE(an_element_with_a_transform_of_its_own_is_a_problem)
+{
+	load_level(level_with(clip_tree()));
+	viewport().size = { 1000, 1000 };
+	const entt::entity row = node("row");
+	for (const std::string_view name : { "layout", "row", "cell" }) reg().emplace<scn::ui_image>(node(name));
+	// The ui_root and the camera are not laid out: they stand where their transforms say.
+	// "beside" has no image: what stands under it by its transform still does.
+	const glm::mat4 moved = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f });
+	reg().get_or_emplace<scn::local_transform>(node("layout")).local = moved;
+	reg().get_or_emplace<scn::local_transform>(node("cam")).local = moved;
+	reg().get_or_emplace<scn::local_transform>(node("beside")).local = moved;
+	frames(1);
+	BOOST_TEST((!problem_rows() || problem_rows()->empty()));
+
+	reg().get_or_emplace<scn::local_transform>(row).local = moved;
+	frames(1);
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("UI element 'row'") != std::string::npos);
+
+	reg().get<scn::local_transform>(row).local = glm::scale(glm::mat4{ 1.f }, glm::vec3{ 2.f });
+	reg().get_or_emplace<scn::local_transform>(node("cell")).local = glm::rotate(glm::mat4{ 1.f }, 0.5f, glm::vec3{ 0.f, 0.f, 1.f });
+	frames(1);
+	BOOST_REQUIRE(problem_rows());
+	BOOST_REQUIRE_EQUAL(problem_rows()->size(), 1u);
+	BOOST_TEST(problem_rows()->front().find("UI element 'row'") != std::string::npos);
+	BOOST_TEST(problem_rows()->front().find("and 1 more") != std::string::npos);
+	const std::uint64_t seen = reg().ctx().get<scn::ui_layout_problems>().generation;
+	frames(3);
+	BOOST_TEST(reg().ctx().get<scn::ui_layout_problems>().generation == seen);
+
+	reg().get<scn::local_transform>(row).local = glm::mat4{ 1.f };
+	reg().get<scn::local_transform>(node("cell")).local = glm::mat4{ 1.f };
+	frames(1);
+	BOOST_TEST(problem_rows()->empty());
+}
+
+BOOST_AUTO_TEST_CASE(an_element_stands_y_up_in_its_world)
+{
+	const glm::mat4 matrix = scn::ui_element_matrix({ { 30.f, 40.f }, { 130.f, 90.f } });
+	BOOST_TEST((matrix * glm::vec4{ 0.f, 0.f, 0.f, 1.f } == glm::vec4{ 30.f, -40.f, 0.f, 1.f }));
+	BOOST_TEST((matrix * glm::vec4{ 100.f, -50.f, 0.f, 1.f } == glm::vec4{ 130.f, -90.f, 0.f, 1.f }));
+}
+
+BOOST_AUTO_TEST_CASE(image_and_clip_descs_spawn_their_components_and_round_trip)
+{
+	const auto tag = put("image.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000d2","name":"n","components":{
+			"clip":{"__type":"ui_clip_desc"},
+			"image":)" + std::string{ k_image } + "}}]}");
+	entt::registry world;
+	scn::assemble_prefab(*assembler, world, world.create(), *load<scn::prefab_desc>(tag), "ui", tag);
+	const auto images = world.view<scn::ui_image>();
+	BOOST_REQUIRE_EQUAL(images.size(), 1u);
+	const entt::entity e = images.front();
+	BOOST_TEST(world.all_of<scn::ui_clip>(e));
+	BOOST_TEST(!world.all_of<scn::hidden_component>(e));
+
+	// An edit of a field does not show a hidden node again.
+	scn::set_visible(world, e, false);
+	scn::assemble_ui_image(world, e, scn::ui_image_desc{}, "image");
+	BOOST_TEST(world.all_of<scn::hidden_component>(e));
+	scn::set_visible(world, e, true);
+	BOOST_TEST(!world.all_of<scn::hidden_component>(e));
+	scn::assemble_ui_image(world, e, *load<scn::ui_image_desc>(put("image.desc", k_image)), "image");
+	const scn::ui_image expected{ .texture = res::tag{ "res://ui/panel.txm.desc" }, .uv_rect = { 0.5f, 0.f, 0.5f, 1.f },
+		.color = { 1.f, 0.5f, 0.25f, 0.75f }, .border = { 1.f, 2.f, 3.f, 4.f }, .uv_border = { 0.1f, 0.2f, 0.3f, 0.4f },
+		.premultiplied = true, .size = { 5.f, 6.f } };
+	BOOST_TEST((world.get<scn::ui_image>(e) == expected));
+
+	scn::ui_image_desc written;
+	written.texture = expected.texture;
+	written.uv_rect = expected.uv_rect;
+	written.color = expected.color;
+	written.border = expected.border;
+	written.uv_border = expected.uv_border;
+	written.premultiplied = expected.premultiplied;
+	written.size = expected.size;
+	boost::json::object out;
+	written.serialize(out);
+	scn::ui_image_desc back;
+	back.deserialize(*descs, out);
+	entt::registry again;
+	const entt::entity copy = again.create();
+	scn::assemble_ui_image(again, copy, back, "image");
+	BOOST_TEST((again.get<scn::ui_image>(copy) == expected));
+
+	scn::assemble_ui_image(again, copy, scn::ui_image_desc{}, "image");
+	BOOST_TEST((again.get<scn::ui_image>(copy) == scn::ui_image{}));
+
+	// A desc with no fields of its own.
+	const auto clip = load<scn::ui_clip_desc>(put("clip.desc", R"({"__type":"ui_clip_desc"})"));
+	boost::json::object clip_out;
+	clip->serialize(clip_out);
+	boost::json::object clip_default;
+	const auto created = descs->create_instance(scn::ui_clip_desc::__type, res::tag{});
+	BOOST_REQUIRE(created);
+	created->serialize(clip_default);
+	BOOST_TEST(boost::json::serialize(clip_out) == boost::json::serialize(clip_default));
+	scn::ui_clip_desc clip_back;
+	clip_back.deserialize(*descs, clip_out);
+	boost::json::object clip_again;
+	clip_back.serialize(clip_again);
+	BOOST_TEST(boost::json::serialize(clip_again) == boost::json::serialize(clip_out));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
