@@ -233,4 +233,26 @@ if ! grep -q "level loaded: .*smoke_level.desc" "${log}_no_config.stderr"; then
 	echo "::error::the packaged editor without --config did not load the startup level"; exit 1
 fi
 if grep -E '\[(error|critical)\]' "${log}_no_config.stderr"; then echo "::error::errors in the log of editor.exe without --config"; exit 1; fi
+# ---- packaged game (#224) ----
+# The unpacked editor makes a game of the template; its folder must run from anywhere, with no SDK variable and no DLL
+# but its own and Windows'.
+game_project="${work}/package_project"
+cp -r Editor/data/templates/projects/empty "$game_project"
+rc=0
+(cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+	--allow-engine-version-mismatch --trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
+tail -60 "${work}/package.stderr"
+if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc}"; exit 1; fi
+packaged="${work}/clean/game"
+mkdir -p "${work}/clean"
+cp -r "${game_project}/build/package/Empty Project" "$packaged"
+ls -l "$packaged"
+if find "$packaged" -iname 'snk_*.dll' -o -iname 'game*.dll' | grep -q .; then
+	echo "::error::the packaged game carries the engine or a module as a DLL"; exit 1
+fi
+bash tools/ci/check_windows_deps.sh "$packaged" "Empty Project.exe"
+rc=0
+(cd "$packaged" && unset SNAKE_SDK_DIR && timeout 180 "./Empty Project.exe" --headless \
+	--set game/exit_after_level_loaded true resource/user_path "${work}/clean/user") || rc=$?
+if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a clean folder"; exit 1; fi
 echo "the package is complete"

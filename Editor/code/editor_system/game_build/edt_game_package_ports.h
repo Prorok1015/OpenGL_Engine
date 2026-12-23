@@ -1,0 +1,42 @@
+#pragma once
+#include "edt_game_package.h"
+#include "edt_toolchain.h"
+#include <snk/project/prj_project.h>
+#include <filesystem>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <variant>
+#include <vector>
+
+// The real ports of package_game (#224): CMake, the packaged game, the files of this editor.
+namespace edt
+{
+	struct package_tools
+	{
+		std::filesystem::path sdk_dir;
+		toolchain_settings toolchain;
+	};
+
+	// cfg build/sdk_dir, build/cmake, build/vs_path, build/vs_min_version, as Build Game reads them.
+	package_tools configured_package_tools();
+
+	// `cmake --preset` and `cmake --build --preset` in <root>/code against `tools.sdk_dir`; why it failed, or empty.
+	std::string build_preset(const std::filesystem::path& root, const std::string& preset, const package_tools& tools,
+		std::stop_token stop);
+	// The preset of the module the editor loads.
+	std::string module_preset(const prj::project_context& project);
+	std::variant<std::filesystem::path, std::string> build_shipping_host(const std::filesystem::path& root,
+		const std::string& module, const package_tools& tools, std::stop_token stop);
+
+	// The request for `project`; `output` empty: <root>/build/package. An error names the field of the manifest.
+	std::variant<package_request, std::string> make_package_request(const prj::project_context& project,
+		const std::filesystem::path& engine_resources, const std::filesystem::path& sdk_dir, std::filesystem::path output);
+
+	// Runs the packaged game headless, without SNAKE_SDK_DIR, until its start level loaded; why it failed, or empty.
+	std::string trial_run_game(const std::filesystem::path& exe, std::stop_token stop,
+		std::chrono::seconds limit = k_package_trial_limit);
+
+	// Everything but build_module, cook and on_stage.
+	package_ports make_package_ports(const package_request& request, const package_tools& tools);
+}

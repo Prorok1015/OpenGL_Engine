@@ -1,0 +1,253 @@
+#include "edt_game_package_ports.h"
+#include "edt_build_settings.h"
+#include "edt_build_settings_model.h"
+#include "edt_exe_resources.h"
+#include "edt_path_text.h"
+#include <snk/common/fs_paths.h>
+#include <snk/common/logger/engine_log.h>
+#include <snk/config/cfg_variables.h>
+#include <snk/game_cook/gck_command.h>
+#include <snk/platform/plt_process.h>
+#include <snk/project/prj_json_text.h>
+#include <boost/json.hpp>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <format>
+#include <fstream>
+#include <mutex>
+#include <system_error>
+#include <thread>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+extern char** environ;
+#endif
+
+namespace fs = std::filesystem;
+namespace json = boost::json;
+
+namespace
+{
+	constexpr std::size_t k_tail_lines = 40;
+
+	std::string joined(const std::deque<std::string>& lines)
+	{
+		std::string out;
+		for (const std::string& line : lines) {
+			out += '\n';
+			out += line;
+		}
+		return out;
+	}
+
+	auto keep_tail(std::deque<std::string>& tail)
+	{
+		return [&tail](std::string_view line) {
+			tail.emplace_back(line);
+			if (tail.size() > k_tail_lines) tail.pop_front();
+		};
+	}
+
+	// The environment of this process without the folder of the SDK: a player's machine has none.
+	std::vector<std::string> player_environment()
+	{
+		std::vector<std::string> out;
+		const auto keep = [&out](std::string entry) {
+			if (!entry.starts_with("SNAKE_SDK_DIR=")) out.push_back(std::move(entry));
+		};
+#ifdef _WIN32
+		if (wchar_t* block = GetEnvironmentStringsW()) {
+			for (const wchar_t* at = block; *at != L'\0'; at += wcslen(at) + 1) {
+				keep(fs_paths::utf8_of(fs::path(at)));
+			}
+			FreeEnvironmentStringsW(block);
+		}
+#else
+		for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) keep(*entry);
+#endif
+		return out;
+	}
+
+	bool running(const fs::path& exe)
+	{
+#ifdef _WIN32
+		std::error_code ec;
+		if (!fs::is_regular_file(exe, ec)) return false;
+		// The image of a running program cannot be opened for writing.
+		const HANDLE file = CreateFileW(exe.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+		if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
+		CloseHandle(file);
+#else
+		// Replacing the files of a running game is harmless here.
+		static_cast<void>(exe);
+#endif
+		return false;
+	}
+}
+
+std::string edt::build_preset(const fs::path& root, const std::string& preset, const package_tools& tools, std::stop_token stop)
+{
+	const process_runner run = [](const fs::path& program, const std::vector<std::string>& args,
+		const platform::process_options& options, const std::function<void(std::string_view)>& on_line, std::stop_token token) {
+		return platform::run_process(program, args, options, on_line, token);
+	};
+	auto found = find_toolchain(tools.toolchain, run, stop);
+	if (const std::string* why = std::get_if<std::string>(&found)) return *why;
+	const toolchain& chain = std::get<toolchain>(found);
+
+	std::error_code ec;
+	const fs::path sdk = fs::absolute(tools.sdk_dir, ec);
+	platform::process_options options;
+	options.working_dir = root / "code";
+	options.environment = chain.environment;
+	set_variable(*options.environment, "SNAKE_SDK_DIR", utf8_of(sdk));
+	const std::u8string sdk_text = sdk.generic_u8string();
+	const std::vector<std::string> configure{ "--preset", preset,
+		"-Dsnake_sdk_DIR:PATH=" + std::string(sdk_text.begin(), sdk_text.end()) };
+	const std::vector<std::string> build{ "--build", "--preset", preset };
+	for (const auto* args : { &configure, &build }) {
+		std::deque<std::string> tail;
+		const auto outcome = run(chain.cmake, *args, options, keep_tail(tail), stop);
+		if (outcome.cancelled) return "cancelled";
+		if (!outcome.error.empty() || outcome.exit_code != 0) {
+			egLOG_WARN("project/package", "build of preset '{}' (last {} lines):{}", preset, tail.size(), joined(tail));
+			return std::format("the preset '{}' did not build ({}): see the log", preset,
+				outcome.error.empty() ? std::format("exit code {}", outcome.exit_code) : outcome.error);
+		}
+	}
+	return {};
+}
+
+std::string edt::module_preset(const prj::project_context& project)
+{
+	const std::string configuration = load_build_settings(project.snk_dir()).configuration.value_or("debuggame");
+	return preset_for_configuration(project.root / "code", configuration);
+}
+
+std::variant<fs::path, std::string> edt::build_shipping_host(const fs::path& root, const std::string& module,
+	const package_tools& tools, std::stop_token stop)
+{
+	if (std::string why = build_preset(root, "shipping", tools, stop); !why.empty()) return why;
+	fs::path exe = root / "build" / "shipping" / fs_paths::path_from_utf8(module);
+#ifdef _WIN32
+	exe += ".exe";
+#endif
+	std::error_code ec;
+	if (!fs::is_regular_file(exe, ec)) return std::format("the preset 'shipping' made no '{}'", utf8_of(exe));
+	return exe;
+}
+
+std::variant<edt::package_request, std::string> edt::make_package_request(const prj::project_context& project,
+	const fs::path& engine_resources, const fs::path& sdk_dir, fs::path output)
+{
+	package_request out;
+	out.root = project.root;
+	out.project_name = project.data.name;
+	out.platforms = project.data.platforms;
+	for (const auto& module : project.data.modules) {
+		if (module.kind == prj::module_kind::runtime) out.runtime_modules.push_back(module.name);
+	}
+	std::error_code ec;
+	out.output = fs::absolute(output.empty() ? project.root / "build" / "package" : std::move(output), ec).lexically_normal();
+	out.content_roots = project.content_roots;
+	out.engine_resources = engine_resources;
+	out.sdk_dir = sdk_dir;
+
+	const fs::path program = platform::current_executable();
+	const fs::path bin = program.parent_path();
+#ifdef _WIN32
+	for (const char* library : { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" }) out.beside_exe.push_back(bin / library);
+#endif
+	out.beside_exe.push_back((bin / ".." / "THIRD_PARTY_NOTICES.md").lexically_normal());
+
+	const auto manifest = prj::read_project_file(project.root, project.manifest_file.filename());
+	boost::system::error_code parse_ec;
+	const json::value document = json::parse(manifest.text, parse_ec);
+	const json::object* root = parse_ec ? nullptr : document.if_object();
+	if (!root) return std::string("project.snkproj cannot be read");
+	if (const json::value* package = root->if_contains("package")) {
+		if (!package->is_object()) return std::string("\"package\" of project.snkproj is not an object");
+		const auto text = [&](const char* key) -> std::optional<std::string> {
+			const json::value* value = package->as_object().if_contains(key);
+			if (!value) return std::string{};
+			if (!value->is_string()) return std::nullopt;
+			return std::string(value->as_string());
+		};
+		const auto icon = text("icon");
+		const auto version = text("version");
+		if (!icon || !version) return std::string("\"package.icon\" and \"package.version\" are strings");
+		if (!icon->empty()) out.icon = project.root / fs_paths::path_from_utf8(*icon);
+		out.version = *version;
+	}
+	return out;
+}
+
+std::string edt::trial_run_game(const fs::path& exe, std::stop_token stop, std::chrono::seconds limit)
+{
+	const fs::path user = exe.parent_path().parent_path() / "trial_user";
+	std::error_code ec;
+	fs::remove_all(user, ec);
+	fs::create_directories(user, ec);
+
+	// Stops the run for the caller's cancel and for the limit; run_process ends the whole process tree.
+	std::stop_source ended;
+	const std::stop_callback cancel(stop, [ended]() mutable { ended.request_stop(); });
+	std::atomic<bool> timed_out = false;
+	std::jthread watchdog([&](std::stop_token done) {
+		std::mutex mutex;
+		std::condition_variable_any wake;
+		std::unique_lock lock(mutex);
+		if (!wake.wait_for(lock, done, limit, [] { return false; }) && !done.stop_requested()) {
+			timed_out = true;
+			ended.request_stop();
+		}
+	});
+
+	platform::process_options options;
+	options.working_dir = exe.parent_path();
+	options.environment = player_environment();
+	std::deque<std::string> tail;
+	const auto outcome = platform::run_process(exe, { "--headless", "--set", "game/exit_after_level_loaded", "true",
+		"resource/user_path", utf8_of(user) }, options, keep_tail(tail), ended.get_token());
+	watchdog.request_stop();
+	watchdog.join();
+	fs::remove_all(user, ec);
+
+	if (stop.stop_requested()) return "cancelled";
+	if (timed_out) {
+		return std::format("the packaged game did not load its start level within {} s:{}", limit.count(), joined(tail));
+	}
+	if (!outcome.error.empty()) return std::format("the packaged game did not start: {}", outcome.error);
+	if (outcome.exit_code != 0) return std::format("the packaged game exited with {}:{}", outcome.exit_code, joined(tail));
+	return {};
+}
+
+edt::package_ports edt::make_package_ports(const package_request& request, const package_tools& tools)
+{
+	package_ports out;
+	out.build_host = [root = request.root, modules = request.runtime_modules, tools](std::stop_token stop) {
+		return build_shipping_host(root, modules.front(), tools, stop);
+	};
+#ifdef _WIN32
+	out.stamp = [](const fs::path& exe, const package_request& of) {
+		const exe_version version = parse_exe_version(of.version.empty() ? "0.0.0" : of.version).value_or(exe_version{});
+		return stamp_executable(exe, of.icon, version, exe.stem().u16string());
+	};
+#endif
+	out.trial_run = [](const fs::path& exe, std::stop_token stop) { return trial_run_game(exe, stop); };
+	out.is_running = running;
+	out.on_stage = [](package_stage stage) {
+		constexpr const char* k_names[] = { "building the game module", "building the game", "cooking the resources",
+			"putting the package together", "trying the packaged game", "replacing the previous package" };
+		egLOG_INFO("project/package", "{}", k_names[static_cast<int>(stage)]);
+	};
+	return out;
+}

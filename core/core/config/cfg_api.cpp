@@ -597,10 +597,11 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		("migrate-prune", "editor only, with --headless: delete the folders of finished migrations in .snk/migrations "
 			"but the newest --keep <N> (by when they ran) and exit; unfinished ones and unreadable journals stay")
 		("keep", po::value<int>(), "with --migrate-prune: how many finished migrations stay")
-		("package", "editor only, with --headless and --cook-only: check the project's data and write the resource pack of the game "
-			"and exit (EPIC-71). Exit code: 0 done, 2 refused, 4 errors in the data (see report.md), -1 (255) an unexpected error")
+		("package", "editor only, with --headless: build the game and its resource pack into a folder that runs on its own, try it "
+			"and exit (EPIC-71; needs --trust-project). Exit code: 0 done, 2 refused, 4 errors in the data (see report.md), "
+			"5 the build failed, 6 the packaged game did not run, -1 (255) an unexpected error")
 		("cook-only", "with --package: write only the resource pack, build no executable")
-		("output", po::value<std::string>(), "with --package: the folder for the pack and its report, outside the content roots; "
+		("output", po::value<std::string>(), "with --package: the folder for the package and its report, outside the content roots; "
 			"<project>/build/package by default")
 		("open-migration", "editor only: once the project is open, open the Project Migration window with its plan (what "
 			"Migrate... of the engine version question restarts the editor with); ignored with --headless");
@@ -709,13 +710,10 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		if (!vm.count("headless")) {
 			throw std::invalid_argument("--package runs with --headless");
 		}
-		if (!vm.count("cook-only")) {
-			throw std::invalid_argument("--package needs --cook-only: building the game's executable is not there yet (#224)");
-		}
 		if (migrate || rollback || prune || vm.count("mcp-stdio") || vm.count("game")) {
 			throw std::invalid_argument("--package is a run of its own: no --migrate, --mcp-stdio or --game");
 		}
-		set_registered("package/command", "cook");
+		set_registered("package/command", vm.count("cook-only") ? "cook" : "package");
 		if (vm.count("output")) set_registered("package/output", vm["output"].as<std::string>());
 		// Only <output> is written: the project itself is mounted as a shipped game mounts it.
 		set_registered("logger/file", "");
