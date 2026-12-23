@@ -690,6 +690,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_stop_after_level_loaded = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 	}
 
+	m_state.set_file_exists([this](const res::tag& tag) { return m_res.exists(tag); });
 	m_state.set_save_handlers(
 		[this] { return m_level_ctrl.quick_save_level(); },
 		[this](const res::tag& target) { return m_level_ctrl.save_level_as(std::string(target.relative())); });
@@ -768,7 +769,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 				[this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
 				[this](std::string_view folder, std::string_view name, const scn::prefab_desc& content, const cmd::call& call) {
 					return m_prefab->create_file(folder, name, content, call.from.kind != cmd::origin_kind::ui);
-				} })) {
+				},
+				data.has_value<prj::project_context>() ? data.require<prj::project_context>().prefab_limits.nesting_depth
+					: scn::spawn_limits{}.nesting_depth })) {
 		m_registrations.push_back(std::move(command));
 	}
 	// A7 (#451): the agent's edits of code/ through code://; without a code folder they answer no_project.

@@ -34,6 +34,8 @@ namespace edt
 		std::function<std::optional<std::string>()> asset_index_wait = {};
 		// Writes a new prefab file for prefab.create_from_node (prefab_editor_component::create_file). Null: no project is open.
 		std::function<document_creation(std::string_view folder, std::string_view name, const scn::prefab_desc& content, const cmd::call& call)> create_prefab = {};
+		// The project's prefab_limits.nesting_depth: the new prefab is one level more.
+		std::size_t prefab_nesting_limit = 16;
 	};
 
 	// scene.node.create/delete/duplicate/reparent/rename, component.add/remove/set, transform.set. A node is named by a

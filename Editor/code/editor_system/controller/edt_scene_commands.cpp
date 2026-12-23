@@ -857,12 +857,16 @@ namespace {
 			if (!ctx.locate(scene, args.at("ref"), at, error)) return error;
 			if (!at.target.empty()) return failure(cmd::codes::failed, "the node is inside a prefab instance: it belongs to that prefab");
 			if (at.is_root) return failure(cmd::codes::invalid_args, "the root of a world cannot become a prefab");
-			const desc::desc_system* descs = ctx.sources.services.descs();
+			const scn::ecs_assembler* assembler = ctx.sources.services.assembler();
 			res::resource_system* resources = ctx.sources.services.resources();
-			if (!ctx.sources.create_prefab || !descs || !resources) return failure(cmd::codes::failed, "no project is open");
-			if (std::string why = edt::prefab_from_node::refusal(*descs, *at.owner, at.path); !why.empty()) {
-				return failure(cmd::codes::invalid_args, std::move(why));
+			if (!ctx.sources.create_prefab || !assembler || !resources) return failure(cmd::codes::failed, "no project is open");
+			std::string why = edt::prefab_from_node::refusal(*assembler, *at.owner, ctx.sources.prefab_nesting_limit);
+			const auto world = std::ranges::find(scene.world_names, at.world_name);
+			if (why.empty() && world != scene.world_names.end()) {
+				const auto index = static_cast<std::size_t>(world - scene.world_names.begin());
+				why = edt::prefab_from_node::outer_record_refusal(scene.world_descs[index].get_root(), at.path);
 			}
+			if (!why.empty()) return failure(cmd::codes::invalid_args, std::move(why));
 
 			const json::value* folder = args.if_contains("folder");
 			const edt::document_creation made = ctx.sources.create_prefab(folder ? std::string_view(folder->as_string()) : std::string_view{},
@@ -874,7 +878,7 @@ namespace {
 			}
 
 			std::string key{ made.tag.pure_name() };
-			key = key.substr(0, key.find('.'));
+			key.resize(std::min(key.size(), key.find('.')));
 			prefab_node instance = edt::prefab_from_node::instance_of(*at.owner, std::move(prefab), key);
 			changing();
 			*at.owner = std::move(instance);

@@ -1920,6 +1920,23 @@ struct multi_prefab_fixture : desc_problems_fixture
 	edt::prefab_editor_panel* window = nullptr;
 };
 
+// #1824: an agent's new prefab is a file; a person's opens in the prefab window.
+BOOST_FIXTURE_TEST_CASE(PrefabCreate_ByAnAgent_OpensNoPrefab_ByAPersonItDoes, multi_prefab_fixture)
+{
+	const auto args_of = [](std::string_view name) { return boost::json::object{ { "folder", "prefabs" }, { "name", name } }; };
+	const cmd::result by_agent = invoke_as_agent("prefab.create", args_of("by_agent"));
+	BOOST_REQUIRE_MESSAGE(by_agent.ok, by_agent.error);
+	BOOST_TEST(by_agent.value.at("tag").as_string() == "res://prefabs/by_agent.prefab.desc");
+	BOOST_TEST(fs::exists(project.path() / "res" / "prefabs" / "by_agent.prefab.desc"));
+	run_frames(20);
+	BOOST_TEST(edt::prefabs_of(documents()).empty());
+
+	cmd::result by_person;
+	gui().run_without_drawing([&] { by_person = registry().invoke("prefab.create", args_of("by_person"), cmd::origin::ui()); });
+	BOOST_REQUIRE_MESSAGE(by_person.ok, by_person.error);
+	BOOST_TEST(pump_until([this] { return !edt::prefabs_of(documents()).empty(); }));
+}
+
 BOOST_FIXTURE_TEST_CASE(CloseDirty_ClosesEveryPrefabWithUnappliedEdits_AndKeepsTheCleanOne, multi_prefab_fixture)
 {
 	edt::prefab_document& a = open('a');

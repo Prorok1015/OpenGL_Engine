@@ -354,7 +354,8 @@ BOOST_AUTO_TEST_CASE(ANodeThatCannotBecomeAPrefab_IsRefusedWithTheReason_AndNoFi
 	BOOST_TEST(!scene.is_dirty());
 }
 
-BOOST_AUTO_TEST_CASE(AComponentThatNamesANodeOutside_IsRefused_OneThatNamesANodeInsideIsNot)
+// An absolute path names the same node for every instance: the second marker would follow the unit of the first.
+BOOST_AUTO_TEST_CASE(AnAnchorWithAPath_IsRefused_WhereverItLeads_AndAnEmptyOneIsNot)
 {
 	const auto with_target = [](std::string_view path, std::string_view context) {
 		return std::format(R"({{"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[
@@ -363,37 +364,189 @@ BOOST_AUTO_TEST_CASE(AComponentThatNamesANodeOutside_IsRefused_OneThatNamesANode
 				{{"__id":"00000000000000a3","name":"Unit"}}]}},
 			{{"__id":"00000000000000a5","name":"Other"}}]}})", context, path);
 	};
-	for (const auto& [path, context] : { std::pair{ "[165]", "" }, std::pair{ "[161,163]", "arena" } }) {
+	for (const auto& [path, context] : { std::pair{ "[165]", "" }, std::pair{ "[161,163]", "" }, std::pair{ "[161,163]", "arena" } }) {
 		take_world(with_target(path, context));
 		const cmd::result made = make({ "a1" });
 		BOOST_TEST(!made.ok);
 		BOOST_TEST(made.error.find("'follow' of 'Marker'") != std::string::npos, made.error);
-		BOOST_TEST(made.error.find("target_path") != std::string::npos, made.error);
+		BOOST_TEST(made.error.find(std::format("target_path = {}", path)) != std::string::npos, made.error);
 	}
 	BOOST_TEST(files_asked == 0);
-	take_world(with_target("[161,163]", ""));
+	take_world(with_target("[]", ""));
 	const cmd::result made = make({ "a1" });
 	BOOST_TEST(made.ok, made.error);
 }
 
-BOOST_AUTO_TEST_CASE(ANodeReferenceOfAModulesComponent_IsCheckedByItsSchema)
+BOOST_AUTO_TEST_CASE(ACameraOfANamedWorld_IsRefused_OneOfTheEmbeddedWorldIsNot)
 {
-	const desc::type_schema schema = desc::parse_type_schema(json::parse(R"({"name":"test.link","kind":"component","fields":[
-		{"name":"to","kind":"node_ref","optional":true}]})").as_object());
+	const auto with_display = [](std::string_view world) {
+		return std::format(R"({{"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[
+			{{"__id":"00000000000000a1","name":"Card","components":{{"show":{{"__type":"world_display_desc","world":"{}",
+				"camera":["00000000000000c1"]}}}}}}]}})", world);
+	};
+	take_world(with_display("arena"));
+	const cmd::result refused = make({ "a1" });
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.error.find("'show' of 'Card'") != std::string::npos, refused.error);
+	BOOST_TEST(refused.error.find("camera") != std::string::npos, refused.error);
+	BOOST_TEST(refused.error.find("'arena'") != std::string::npos, refused.error);
+	take_world(with_display(""));
+	const cmd::result made = make({ "a1" });
+	BOOST_TEST(made.ok, made.error);
+}
+
+BOOST_AUTO_TEST_CASE(ReferencesOfAModulesComponent_AreCheckedByItsSchema)
+{
+	const auto schema_of = [](std::string_view text) { return desc::parse_type_schema(json::parse(text).as_object()); };
+	BOOST_REQUIRE(descs->register_schema(schema_of(R"({"name":"test.link","kind":"component","fields":[
+		{"name":"to","kind":"node_ref","optional":true}]})")));
+	BOOST_REQUIRE(descs->register_schema(schema_of(R"({"name":"test.aim","kind":"component","fields":[
+		{"name":"targets","kind":"custom","default":[]}]})")));
 	prefab_node card;
 	card.name = "Card";
 	card.node_id = 0xa1;
 	card.children.emplace_back().node_id = 0xa2;
-	card.components["link"].type_name = "test.link";
-	BOOST_REQUIRE(descs->register_schema(schema));
-	const std::vector<std::uint64_t> path{ 0xa1 };
+	const auto refusal = [&] { return edt::prefab_from_node::refusal(*assembler, card); };
 
+	card.components["link"].type_name = "test.link";
 	card.components["link"].overrides["to"] = "00000000000000a2";
-	BOOST_TEST(edt::prefab_from_node::refusal(*descs, card, path).empty());
+	BOOST_TEST(refusal().empty(), refusal());
 	card.components["link"].overrides["to"] = "00000000000000a5";
-	const std::string why = edt::prefab_from_node::refusal(*descs, card, path);
-	BOOST_TEST(why.find("'link' of 'Card'") != std::string::npos, why);
-	BOOST_TEST(why.find("to = 00000000000000a5") != std::string::npos, why);
+	BOOST_TEST(refusal().find("'link' of 'Card'") != std::string::npos, refusal());
+	BOOST_TEST(refusal().find("to = 00000000000000a5") != std::string::npos, refusal());
+	card.components.clear();
+
+	card.components["aim"].type_name = "test.aim";
+	card.components["aim"].overrides["targets"] = json::parse(R"([{"context":"","path":[]}])");
+	BOOST_TEST(refusal().empty(), refusal());
+	card.components["aim"].overrides["targets"] = json::parse(R"([{"context":"","path":[]},{"context":"","path":[161,162]}])");
+	BOOST_TEST(refusal().find("'aim' of 'Card'") != std::string::npos, refusal());
+	BOOST_TEST(refusal().find("targets[1].path = [161,162]") != std::string::npos, refusal());
+}
+
+// The records of a nested instance, a node a record adds and the content of the nested prefab are what the file would build.
+BOOST_AUTO_TEST_CASE(AReferenceThatComesFromARecordOrANestedPrefab_IsRefusedToo)
+{
+	write("prefabs/marker.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000f1","name":"pin","components":{"follow":{"__type":"screen_anchor_desc"}}}]})");
+	write("prefabs/aimed.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000f1","name":"pin","components":{"follow":{"__type":"screen_anchor_desc","target_path":[165]}}}]})");
+	const auto with_instance = [](std::string_view prefab, std::string_view records) {
+		return std::format(R"({{"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[
+			{{"__id":"00000000000000a1","name":"Card","children":[
+				{{"__id":"00000000000000a2","name":"Slot","components":{{"p":{{"__type":"prefab_desc","__parent":"res://prefabs/{}.prefab.desc"}}}},
+				 "overrides":[{}]}}]}}]}})", prefab, records);
+	};
+	const auto refused = [&](std::string_view prefab, std::string_view records, std::string_view node) {
+		take_world(with_instance(prefab, records));
+		const cmd::result made = make({ "a1" });
+		BOOST_TEST(!made.ok);
+		BOOST_TEST(made.error.find(std::format("'follow' of '{}'", node)) != std::string::npos, made.error);
+	};
+	refused("marker", R"({"target":["00000000000000f1"],"component":"follow","path":"/target_path","value":[165]})", "pin");
+	refused("marker", R"({"target":[],"op":"add_node","value":{"__id":"00000000000000f2","name":"added",
+		"components":{"follow":{"__type":"screen_anchor_desc","target_path":[165]}}}})", "added");
+	refused("aimed", "", "pin");
+	BOOST_TEST(files_asked == 0);
+	take_world(with_instance("marker", ""));
+	const cmd::result made = make({ "a1" });
+	BOOST_TEST(made.ok, made.error);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordAboveTheNode_ThatAnInstanceWouldLose_IsRefused_OneOfItsPlaceOrOfAChildIsNot)
+{
+	const auto with_record = [](std::string_view record) {
+		return std::format(R"({{"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[
+			{{"__id":"00000000000000a1","name":"Holder","overrides":[{}],"children":[
+				{{"__id":"00000000000000a2","name":"Card","components":{{"stat":{{"__type":"stat_desc","hp":7}}}},"children":[
+					{{"__id":"00000000000000a3","name":"Face","components":{{"stat":{{"__type":"stat_desc","hp":3}}}}}}]}}]}}]}})", record);
+	};
+	for (const std::string_view record : {
+			R"({"target":["00000000000000a2"],"component":"stat","path":"/hp","value":42})",
+			R"({"target":["00000000000000a2"],"component":"stat","op":"remove"})",
+			R"({"target":["00000000000000a2"],"op":"add_node","value":{"__id":"00000000000000a3","name":"Other"}})" }) {
+		take_world(with_record(record));
+		const cmd::result made = make({ "a1", "a2" });
+		BOOST_TEST(!made.ok, record);
+		BOOST_TEST(made.error.find("an override of 'Holder'") != std::string::npos, made.error);
+		BOOST_TEST(made.error.find("on 'Card'") != std::string::npos, made.error);
+	}
+	BOOST_TEST(files_asked == 0);
+	int number = 0;
+	for (const std::string_view record : {
+			R"({"target":["00000000000000a2"],"component":"transform","path":"/position","value":[4,5,6]})",
+			R"({"target":["00000000000000a2","00000000000000a3"],"component":"stat","path":"/hp","value":42})" }) {
+		take_world(with_record(record));
+		ecs::system_factory systems;
+		const auto before = spawned(systems);
+		const auto expected = nodes_of(before->get("w").state());
+		const cmd::result made = make({ "a1", "a2" }, std::format("kept{}", ++number));
+		BOOST_REQUIRE_MESSAGE(made.ok, made.error);
+		const auto after = spawned(systems);
+		const auto actual = nodes_of(after->get("w").state());
+		for (const auto& [path, text] : expected) {
+			BOOST_REQUIRE(actual.contains(path));
+			BOOST_TEST(actual.at(path) == text);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ANodeWhosePrefabsAreAsDeepAsTheLimit_IsRefused)
+{
+	write("prefabs/outer.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000e1","name":"in","components":{"p":{"__type":"prefab_desc","__parent":"res://prefabs/inner.prefab.desc"}}}]})");
+	take_world(R"({"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[
+		{"__id":"00000000000000a1","name":"Card","children":[
+			{"__id":"00000000000000a2","name":"Slot","components":{"p":{"__type":"prefab_desc","__parent":"res://prefabs/outer.prefab.desc"}}}]}]})");
+	const std::string why = edt::prefab_from_node::refusal(*assembler, node({ 0xa1 }), 2);
+	BOOST_TEST(why.find("nested deeper than 2") != std::string::npos, why);
+	const std::string fits = edt::prefab_from_node::refusal(*assembler, node({ 0xa1 }), 3);
+	BOOST_TEST(fits.empty(), fits);
+}
+
+BOOST_AUTO_TEST_CASE(ThePrefabPlacedTwice_BuildsTwoCardsOfTheirOwn)
+{
+	BOOST_REQUIRE(make({ "a1", "a2" }).ok);
+	const cmd::result copied = commands.invoke("scene.node.duplicate", json::object{ { "ref", json::object{ { "context", "w" },
+		{ "path", json::array{ "00000000000000a1", "00000000000000a2" } } } } }, cmd::origin::agent("s1"));
+	BOOST_REQUIRE_MESSAGE(copied.ok, copied.error);
+	BOOST_REQUIRE_EQUAL(node({ 0xa1 }).children.size(), 2u);
+	const std::uint64_t second = node({ 0xa1 }).children[1].node_id;
+	BOOST_REQUIRE(second != 0xa2u);
+	ecs::system_factory systems;
+	const auto set = spawned(systems);
+	const auto nodes = nodes_of(set->get("w").state());
+	BOOST_TEST(nodes.size() == 10u);
+	for (const std::vector<std::uint64_t>& below : { std::vector<std::uint64_t>{ 0xa3 }, { 0xa4 }, { 0xa4, 0xf1 } }) {
+		std::vector<std::uint64_t> in_first{ 0xa1, 0xa2 };
+		std::vector<std::uint64_t> in_second{ 0xa1, second };
+		in_first.insert(in_first.end(), below.begin(), below.end());
+		in_second.insert(in_second.end(), below.begin(), below.end());
+		BOOST_REQUIRE(nodes.contains(in_first) && nodes.contains(in_second));
+		BOOST_TEST(nodes.at(in_first) == nodes.at(in_second));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheKeyOfTheReference_IsNoneTheNodeHad)
+{
+	BOOST_REQUIRE(make({ "a1", "a2" }, "stat").ok);
+	const prefab_node& instance = node({ 0xa1, 0xa2 });
+	BOOST_REQUIRE_EQUAL(instance.components.size(), 1u);
+	BOOST_TEST(instance.components.begin()->first == "stat_2");
+	BOOST_TEST(instance.components.begin()->second.type_name == "prefab_desc");
+}
+
+BOOST_AUTO_TEST_CASE(ARedoWhosePrefabIsGone_NamesTheFile)
+{
+	scene.set_file_exists([this](const res::tag& tag) { return rs->exists(tag); });
+	BOOST_REQUIRE(make({ "a1", "a2" }).ok);
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(scene.redo());
+	BOOST_TEST(scene.missing_prefabs().empty());
+	BOOST_REQUIRE(scene.undo());
+	fs::remove(content / "prefabs" / "card.prefab.desc");
+	BOOST_REQUIRE(scene.redo());
+	BOOST_TEST(scene.missing_prefabs() == std::vector<std::string>{ "res://prefabs/card.prefab.desc" }, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(AReferenceToAMemoryFile_IsRefused)
