@@ -64,6 +64,9 @@ constexpr const char* PLAY_LEVEL = R"json({"__type":"level_desc","name":"lv","wo
 	{"__type":"world_desc","name":"w0","systems":["dll::move","dll::keeper"],
 	 "components":{"g":{"__type":"dll_desc","value":2}}}]})json";
 
+constexpr const char* EMPTY_LEVEL = R"json({"__type":"level_desc","name":"lv","worlds":[
+	{"__type":"world_desc","name":"w0","systems":[]}]})json";
+
 // #551: the module's snake, alone in the world.
 // #564: the module's rounds, one level each.
 constexpr const char* MENU_LEVEL = R"json({"__type":"level_desc","name":"menu","worlds":[
@@ -139,7 +142,10 @@ struct dll_play_fixture : test_util::module_env
 	~dll_play_fixture()
 	{
 		play.stop();
-		loader.unload(dll_game::module_name, root);
+		// A test whose module was refused gets here without one: unload would throw out of the destructor.
+		if (loader.state(dll_game::module_name) == app::modules::module_state::initialized) {
+			loader.unload(dll_game::module_name, root);
+		}
 		contexts().set_on_game_layer_change(nullptr);
 		contexts().set_on_reload(nullptr);
 		root.destruct<prj::project_context>();
@@ -627,6 +633,20 @@ BOOST_AUTO_TEST_CASE(a_build_play_cannot_be_restored_in_is_taken_back_and_play_g
 	BOOST_TEST((again.status == core::reload_status::refused));
 	BOOST_TEST(play.active());
 	BOOST_TEST(value_in_play() == 4);
+}
+
+// The level, Play and the swap gate are then destroyed by the fixture, with no module to unload.
+BOOST_AUTO_TEST_CASE(a_refused_build_leaves_an_editor_that_plays_a_level_without_it_and_goes_away)
+{
+	project.build(g_failing_path);
+	BOOST_REQUIRE(host.load_all().refused.size() == 1u);
+	BOOST_TEST(!test_util::resident(project.copy(0)));
+
+	open_level(EMPTY_LEVEL);
+	BOOST_REQUIRE(play.start());
+	run_frame();
+	BOOST_TEST((play.state() == edt::play_state::playing));
+	BOOST_TEST(play_world() != nullptr);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
