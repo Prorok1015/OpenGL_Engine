@@ -24,6 +24,8 @@ namespace rnd
 {
 	// Distance field range of the SDF rasterizer, px at its em size (EPIC-68 section 4.2).
 	inline constexpr int sdf_spread_px = 6;
+	// The em the SDF rasterizer makes its bitmaps at (EPIC-68 section 4.2).
+	inline constexpr int sdf_em_px = 48;
 
 	// A cell of the atlas is keyed by the glyph index, not the codepoint (EPIC-68 section 4.2). `font` is the caller's
 	// opaque id of a font.
@@ -100,6 +102,8 @@ namespace rnd
 		// R8 pages of page_size x page_size texels.
 		int page_size = 2048;
 		int spread = sdf_spread_px;
+		// Of the rasters put into this atlas: a text of size S draws a cell at S / em_px of its pixels.
+		int em_px = sdf_em_px;
 		// Free texels between two glyphs, at least `spread`. Each glyph is uploaded with a zero border this wide, so
 		// texels left on a page by a glyph of before a clear never touch a new one.
 		int padding = sdf_spread_px;

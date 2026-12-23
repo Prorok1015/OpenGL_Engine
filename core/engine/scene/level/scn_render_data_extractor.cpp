@@ -100,7 +100,7 @@ namespace {
     {
         const auto texts = reg.view<scn::text_component>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
-        const int page_size = services.atlas().options().page_size;
+        const rnd::glyph_atlas_options& atlas = services.atlas().options();
         for (const entt::entity entity : texts) {
             const auto& text = texts.get<scn::text_component>(entity);
             if (text.text.empty()) {
@@ -138,8 +138,7 @@ namespace {
                 if (!cell || !cell->ready) {
                     continue;
                 }
-                frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
-                    cell->page, quad.line, quad.baseline });
+                frame.glyphs.push_back(rnd::glyph_over_cell(quad, *cell, text.size, atlas));
             }
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);

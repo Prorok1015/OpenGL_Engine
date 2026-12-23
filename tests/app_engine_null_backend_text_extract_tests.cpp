@@ -142,7 +142,8 @@ struct text_extract_fixture : test_util::null_engine_fixture
 
 bool same_place(const rnd::text_glyph& glyph, const rnd::glyph_quad& quad)
 {
-	return glyph.position == quad.position && glyph.extent == quad.extent;
+	// The fake cell is 8x8 with its corner at the pen.
+	return glyph.position == quad.origin && glyph.ink_left == quad.position.x && glyph.baseline == quad.baseline;
 }
 
 }

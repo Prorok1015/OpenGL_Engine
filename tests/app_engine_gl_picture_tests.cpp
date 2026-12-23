@@ -203,8 +203,10 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 			for (const rnd::glyph_request& request : requests) {
 				rnd::glyph_raster raster;
 				raster.request = request;
-				raster.size = { 8, 8 };
-				raster.pixels.assign(64, std::uint8_t{ 255 });
+				// The box of the test font's "A" at the atlas's 48 px em, without a field around it.
+				raster.size = { 19, 34 };
+				raster.offset = { 2, 34 };
+				raster.pixels.assign(19 * 34, std::uint8_t{ 255 });
 				result.rasters.push_back(std::move(raster));
 			}
 			return result;
