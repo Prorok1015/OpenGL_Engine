@@ -53,7 +53,7 @@ BOOST_AUTO_TEST_CASE(DefaultDrawNamesNothing)
 	BOOST_TEST(!draw.variant.is_valid());
 	BOOST_TEST(draw.bone_count == 0u);
 	BOOST_TEST(!draw.per_draw.is_valid());
-	BOOST_TEST(draw.hierarchy_order == 0u);
+	BOOST_TEST(draw.hierarchy_order == rnd::hierarchy_place::after_tree);
 	BOOST_TEST(draw.layers == 1u);	// layer 0, as an entity without scn::spatial_layers
 }
 
