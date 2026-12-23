@@ -340,7 +340,7 @@ BOOST_AUTO_TEST_CASE(the_disabled_look_shows_in_edit_and_leaves_the_level_as_wri
 	const entt::entity button = images.front();
 	reg.emplace_or_replace<scn::world_transform>(button, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
 	add_camera(*menu, 0, k_view);
-	const auto handle = rs.require<scn::level_desc>(tag);
+	const auto handle = rs.require_sync<scn::level_desc>(tag);
 	const auto level_text = [&] {
 		std::vector<scn::world_desc> worlds;
 		for (const auto& world_of_level : handle.get()->get_worlds()) worlds.push_back(*world_of_level.get());
