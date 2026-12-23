@@ -427,7 +427,7 @@ BOOST_AUTO_TEST_CASE(TheRendererSaysWhyACamerasPipelineDidNotBuild_AndWarnsOfAMo
 	BOOST_TEST(failed.front().scope.view() == missing.view());
 
 	const res::tag misspelt{ res::tag::memory, "misspelt.pipeline.desc" };
-	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"passes":[
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},"passes":[
 		{"__type":"pass_desc","__version":1,"name":"a","__parent":"res://passes/depth_prepass.pass.desc",
 		"shader":{"source":"shader_pass","shader_pass":"depht_only"}}]})";
 	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
