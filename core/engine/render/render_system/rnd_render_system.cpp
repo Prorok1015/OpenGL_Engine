@@ -600,7 +600,9 @@ void rnd::render_system::render_frame(frame_context& context) const
 		for (std::size_t i = 0; i < group.size(); ++i) {
 			order.draw(first_of_group + i, [&](std::size_t view) {
 				if (pipeline_runtime* built = m_pipeline->runtime_of(all_packets[view].camera.pipeline)) {
-					built->execute_view(all_packets[view], pass_context, *drv, m_pipeline->targets);
+					if (built->execute_view(all_packets[view], pass_context, *drv, m_pipeline->targets)) {
+						order.set_drawn(view);
+					}
 				}
 				m_textures->build_target_mips(order.finished_texture(view));
 			});

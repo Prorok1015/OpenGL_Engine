@@ -360,6 +360,10 @@ void rnd::texture_manager::make_render_target(texture_id id, const texture_desc&
 	driver::texture_header header = description.get_header();
 	const auto full_chain = static_cast<std::uint32_t>(std::bit_width(std::max(header.data.extent.width, header.data.extent.height)));
 	header.data.mip_levels = std::clamp(header.data.mip_levels, 1u, full_chain);
+	if (header.data.mip_levels > 1 && header.min != driver::texture_header::FILTERING::LINEAR_MIPMAP) {
+		egLOG_WARN("render/texture", "the render target '{}' has {} mip levels and never reads them: its min filter is not linear_mipmap_nearest",
+			target.tag.view(), header.data.mip_levels);
+	}
 	header.data.initial_data = nullptr;
 	fill(target, driver::make_texture(*drv, header));
 	target.origin = texture_origin::target;

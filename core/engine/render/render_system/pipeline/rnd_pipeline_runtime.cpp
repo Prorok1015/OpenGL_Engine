@@ -136,7 +136,10 @@ namespace rnd
 				out.render_area = m_area;
 			}
 			if (targets.color) {
-				for (const pass_color_target_desc& color : *targets.color) set_written(color.name, color.load);
+				for (const pass_color_target_desc& color : *targets.color) {
+					set_written(color.name, color.load);
+					m_drew_output = m_drew_output || color.name == k_view_color;
+				}
 			}
 			if (targets.depth && targets.depth->name) {
 				set_written(*targets.depth->name, targets.depth->load.value_or(pass_load_op::load));
@@ -152,6 +155,9 @@ namespace rnd
 			const auto* target = m_runtime.find_target((*m_pass.pass.inputs)[index].name);
 			return target ? target_texture(*target, pass_load_op::load) : driver::texture_handle{};
 		}
+
+		// Whether the pass began with the camera's colour target attached.
+		bool drew_output() const { return m_drew_output; }
 
 		driver::vertex_array_interface* frame_stream() override { return m_runtime.m_stream.vertex_array(); }
 
@@ -252,6 +258,7 @@ namespace rnd
 		target_pool& m_pool;
 		std::span<pipeline_runtime::view_target> m_targets;
 		bool m_target_is_texture;
+		bool m_drew_output = false;
 		// Of the targets made for the view: all attachments of a pass are of one size, that of the view's output.
 		glm::ivec2 m_target_size;
 		// The view's rectangle in the targets of the pass; the camera's viewport until attachments() knows them.
@@ -314,11 +321,11 @@ const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::str
 	return it == m_targets.end() ? nullptr : &*it;
 }
 
-void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool)
+bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool)
 {
 	PROFILE_SCOPE("Pipeline.View");
 	if (packet.camera.viewport.z < 1 || packet.camera.viewport.w < 1) {
-		return;
+		return false;
 	}
 	// The view gives back what it took whatever its passes did.
 	struct taken_targets
@@ -342,16 +349,19 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 	if (target_is_texture && render_targets::sized_by_desc(packet.camera.color_targets[0])) {
 		const driver::texture_handle output = context.find_texture(packet.camera.color_targets[0]);
 		if (!output) {
-			return;
+			return false;
 		}
 		const auto& extent = drv.info(output).data.extent;
 		target_size = { static_cast<int>(extent.width), static_cast<int>(extent.height) };
 	}
+	bool drew = false;
 	for (pass_entry& entry : m_passes) {
 		if (!entry.instance || (entry.target_is_texture && *entry.target_is_texture != target_is_texture)) {
 			continue;
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
 		entry.instance->execute(view, drv);
+		drew = drew || view.drew_output();
 	}
+	return drew;
 }

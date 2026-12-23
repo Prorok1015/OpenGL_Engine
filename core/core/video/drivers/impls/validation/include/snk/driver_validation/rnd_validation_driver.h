@@ -66,8 +66,9 @@ namespace rnd::driver::validation
 		void destroy(texture_handle texture) override;
 		// Reports (stale_handle or dead_object) a handle of no live texture; otherwise writes through the wrapper.
 		void update_texture(texture_handle texture, const void* data, const texture_region& region) override;
-		// Reports (stale_handle or dead_object) a handle of no live texture and (mipmaps_inside_pass) a call inside a render
-		// pass, which may be writing the texture; otherwise forwards.
+		// Reports (stale_handle or dead_object) a handle of no live texture, (mipmaps_inside_pass) a call inside a render pass,
+		// which may be writing the texture, and (mipmaps_of_format) a depth, stencil or integer texture, whose levels GL does
+		// not filter; otherwise forwards.
 		void generate_mipmaps(texture_handle texture) override;
 		// The name the wrapped driver gives the texture; 0 for a handle of no live texture of this driver (silent).
 		std::uint64_t native_texture_name(texture_handle texture) const override { return m_inner->native_texture_name(inner_handle(texture)); }

@@ -1115,6 +1115,20 @@ BOOST_AUTO_TEST_CASE(GenerateMipmaps_OutsideAPassAndForALiveTextureOnly)
 	BOOST_TEST(state().count(vl::rule::stale_handle) == 1u);
 }
 
+BOOST_AUTO_TEST_CASE(GenerateMipmaps_OfAFormatThatIsNotFiltered_IsReportedAndDropped)
+{
+	std::size_t reported = 0;
+	for (const texture_header::TYPE format : { texture_header::TYPE::R32I, texture_header::TYPE::D24, texture_header::TYPE::D24_S8 }) {
+		texture_header header = texture_of(8, 8, texture_usage::sampled);
+		header.data.format = format;
+		header.data.mip_levels = 4;
+		auto texture = make_texture(*drv, header);
+		drv->generate_mipmaps(texture.handle());
+		BOOST_TEST(state().count(vl::rule::mipmaps_of_format) == ++reported);
+		BOOST_TEST(inner().texture_of(inner_handle_of(texture.handle()))->mipmap_calls() == 0u);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(BindingATextureWithoutSampledUsageIsReported)
 {
 	auto color = make_texture(*drv, texture_of(8, 8, texture_usage::color_target));

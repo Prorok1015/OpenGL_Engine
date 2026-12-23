@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <boost/json.hpp>
@@ -257,8 +258,14 @@ namespace rnd::driver
 				c.data.extent.depth = static_cast<uint32_t>(extent.at("depth").as_int64());
 		}
 
-		if (data.contains("mip_levels"))
-			c.data.mip_levels = static_cast<uint32_t>(data.at("mip_levels").as_int64());
+		if (data.contains("mip_levels")) {
+			const std::int64_t levels = data.at("mip_levels").as_int64();
+			// More than the picture has is cut to its chain; a negative one would wrap into that.
+			if (levels < 0 || levels > std::numeric_limits<std::uint32_t>::max()) {
+				throw res::load_error(res::diagnostic_kind::load, "/header/data/mip_levels", std::format("mip_levels is {}: give a number of levels", levels));
+			}
+			c.data.mip_levels = static_cast<std::uint32_t>(levels);
+		}
 		if (data.contains("format"))
 			c.data.format = txm_data_type_from_string(data.at("format").as_string());
 
