@@ -1,6 +1,6 @@
 #version 450 core
 
-in vec2 uv;
+in vec2 texel;
 // shader outputs
 layout (location = 0) out vec4 frag;
 
@@ -27,8 +27,8 @@ float max3(vec3 v)
 
 void main()
 {
-    // fragment coordination
-    ivec2 coords = ivec2(gl_FragCoord.xy);
+    // the fragment's place in accum and reveal: gl_FragCoord is the one in the output, where the view may have an offset
+    ivec2 coords = ivec2(texel);
 
     // fragment revealage
     float revealage = texelFetch(reveal, coords, 0).r;

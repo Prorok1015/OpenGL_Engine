@@ -98,6 +98,11 @@ namespace rnd
 		// not found when compiling: the sky's material, say, has no such mode and no pass that wants it. A frame that says it
 		// again does nothing. For the engine's draw pass only, as set_pass_modes.
 		void report_left_out(material_instance_id id, std::uint32_t mode);
+		// Whether the instance's shader declares the mode itself. A draw of the frame's vertex stream needs that: the engine's
+		// program of a mode reads the vertex of a scene mesh. A pass that leaves such a draw out says so with
+		// report_stream_left_out, as report_left_out in a row of its own; the material's meshes are still drawn.
+		bool declares_pass_mode(material_instance_id id, std::uint32_t mode) const;
+		void report_stream_left_out(material_instance_id id, std::uint32_t mode);
 
 		// Instances alive now.
 		std::size_t size() const noexcept;
@@ -158,7 +163,9 @@ namespace rnd
 		{
 			variant_id opaque;
 			variant_id base;
+			bool declared = false;
 			bool reported = false;
+			bool stream_reported = false;
 		};
 
 		void compile(slot& s, const std::shared_ptr<material_desc>& desc, bool skinned);
@@ -177,6 +184,9 @@ namespace rnd
 		void check_transparent_path(const slot& s, const material_desc& desc, const material_shader_state& shader);
 		// Fills the row of `index` in m_pass_mode_variants and drops the problems of the modes the material has now.
 		void resolve_pass_modes(std::uint32_t index);
+		// Adds the k_no_pass_mode_code row `message` of the slot, unless `reported` or its shader is still loading.
+		void report_mode_problem(const slot& s, bool& reported, std::string (*message)(std::string_view mode, bool engine_compiled),
+			std::string_view mode);
 		// Whether a live slot compiles `material` with `shader` (and, with reload_failed_only, its last reload failed).
 		bool any_slot(const res::tag& shader, std::string_view material, bool reload_failed_only) const;
 

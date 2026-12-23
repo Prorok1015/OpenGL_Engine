@@ -48,6 +48,10 @@ namespace rnd {
 		bool wireframe = false;
 		// The `time` of the camera's world as the shaders see it (rnd::shader_time); every scene pass writes it.
 		float time = 0.0f;
+		// The res:// pipeline desc that draws this camera (scn::camera_pipeline); empty: the project's default.
+		res::tag pipeline;
+		// Layers the camera draws, bit i is layer i.
+		std::uint32_t cull_mask = ~std::uint32_t{ 0 };
 	};
 
 	// Where a camera's main color goes: straight to the window's default framebuffer, or into a texture.

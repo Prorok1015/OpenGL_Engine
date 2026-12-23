@@ -73,7 +73,7 @@ namespace
 			params.time = packet.camera.time;
 			context.write_view(params);
 			context.bind_frame();
-			drv.set_viewport(packet.camera.viewport);
+			drv.set_viewport(view.render_area());
 
 			std::pmr::vector<debug_vertex_t> vertices(ds::frame_allocator());
 			vertices.reserve(lines.size() * 2);

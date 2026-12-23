@@ -18,6 +18,7 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -244,6 +245,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
+            if (const auto* view = reg.try_get<scn::camera_pipeline>(ent)) {
+                packet.camera.pipeline = view->pipeline;
+                packet.camera.cull_mask = view->cull_mask.raw();
+            }
 
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();

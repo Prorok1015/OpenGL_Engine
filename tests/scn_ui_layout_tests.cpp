@@ -782,7 +782,7 @@ BOOST_AUTO_TEST_CASE(image_and_clip_descs_spawn_their_components_and_round_trip)
 	scn::set_visible(world, e, true);
 	BOOST_TEST(!world.all_of<scn::hidden_component>(e));
 	scn::assemble_ui_image(world, e, *load<scn::ui_image_desc>(put("image.desc", k_image)), "image");
-	const scn::ui_image expected{ .texture = res::tag::make("res://ui/panel.txm.desc"), .uv_rect = { 0.5f, 0.f, 0.5f, 1.f },
+	const scn::ui_image expected{ .texture = res::tag{ "res://ui/panel.txm.desc" }, .uv_rect = { 0.5f, 0.f, 0.5f, 1.f },
 		.color = { 1.f, 0.5f, 0.25f, 0.75f }, .border = { 1.f, 2.f, 3.f, 4.f }, .uv_border = { 0.1f, 0.2f, 0.3f, 0.4f },
 		.premultiplied = true, .size = { 5.f, 6.f } };
 	BOOST_TEST((world.get<scn::ui_image>(e) == expected));

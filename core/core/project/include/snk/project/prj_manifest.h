@@ -75,6 +75,8 @@ namespace prj
 		// "prefab_limits" of the manifest. Not in struct manifest: a module reads project_context, whose fields after
 		// the manifest would move (#1031).
 		prefab_spawn_limits prefab_limits;
+		// "default_pipeline" of the manifest: a res:// tag of the pipeline desc cameras draw with, or empty.
+		std::string default_pipeline;
 	};
 
 	// Strict JSON (no comments, no trailing commas).
