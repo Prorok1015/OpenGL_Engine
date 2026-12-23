@@ -174,10 +174,13 @@ BOOST_AUTO_TEST_CASE(ATextureOfTheDrawTakesSlot0_AndDrawsWithTheSameOneShareAGro
 	const auto normal_id = textures.add(normal);
 	const auto card_id = textures.add(card);
 	const auto loading_id = textures.add({});
+	const auto grey = driver.create_texture(small_texture());
 	const auto m = material(params_of(32.f), { own_id, rnd::texture_id{}, normal_id });
 	const auto bind_with = [&](rnd::texture_id sampler0) {
+		rnd::texture_binding bound = textures.binding(sampler0);
+		if (!bound.handle) bound.handle = grey;
 		driver.begin_render_pass(backbuffer_pass());
-		groups.bind(*m, sampler0);
+		groups.bind(*m, sampler0, bound);
 		const bind_group_handle group = driver.bound(material_set).group;
 		driver.end_render_pass();
 		return group;
@@ -194,10 +197,14 @@ BOOST_AUTO_TEST_CASE(ATextureOfTheDrawTakesSlot0_AndDrawsWithTheSameOneShareAGro
 	BOOST_TEST(groups.groups_created() == created);
 	BOOST_TEST((driver.group_info(bind(*m))->entries[1].texture == own));
 
-	// Not loaded yet: the placeholder, not the material's own map.
-	const auto waiting = driver.group_info(bind_with(loading_id))->entries[1].texture;
-	BOOST_TEST((waiting != own));
-	BOOST_TEST(static_cast<bool>(waiting));
+	// Not loaded yet: the placeholder of the caller; as a map of the material, the material's (#1782).
+	BOOST_TEST((driver.group_info(bind_with(loading_id))->entries[1].texture == grey));
+	const auto of_material = driver.group_info(bind(*material(params_of(32.f), { loading_id })))->entries[1].texture;
+	BOOST_TEST(static_cast<bool>(of_material));
+	BOOST_TEST((of_material != grey));
+	const auto arrived = driver.create_texture(small_texture());
+	textures.replace(loading_id, arrived);
+	BOOST_TEST((driver.group_info(bind_with(loading_id))->entries[1].texture == arrived));
 }
 
 // #1461: the block is as long as the shader declares it, not the phong 48 bytes; two blocks that differ only in a byte past
