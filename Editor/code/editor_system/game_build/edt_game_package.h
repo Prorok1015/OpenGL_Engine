@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/editor/edt_problem_list.h>
 #include <snk/game_cook/gck_cook.h>
 #include <snk/platform/plt_file_lock.h>
 #include <chrono>
@@ -68,6 +69,8 @@ namespace edt
 		std::string message;
 		std::filesystem::path folder;
 		std::optional<gck::cook_report> report;
+		// What the compiler and CMake said about a build that failed, for a caller that asked build_preset for it.
+		std::vector<problem> build_problems;
 	};
 
 	// "windows" or "linux", as "platforms" of the manifest names them.

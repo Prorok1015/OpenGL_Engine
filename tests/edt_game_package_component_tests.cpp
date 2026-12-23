@@ -31,16 +31,18 @@ struct component_fixture
 		ports.disabled_reason = [] { return std::string{}; };
 		ports.trusted = [this] { return trusted; };
 		ports.unsaved_reason = [this] { return unsaved; };
-		ports.busy_reason = [] { return std::optional<std::string>{}; };
 		ports.precheck = [this](const fs::path&) -> std::variant<std::shared_ptr<void>, std::string> {
 			if (!refusal.empty()) return refusal;
 			return std::shared_ptr<void>{};
 		};
 		ports.sources = [] { return std::string("sources"); };
-		ports.build_module = [this](std::stop_token) {
+		ports.build_module = [this](std::stop_token, std::vector<edt::problem>& problems) {
 			++module_builds;
+			problems = compiler_rows;
 			return module_error;
 		};
+		ports.busy_reason = [this] { return busy; };
+		ports.started = [this] { ++starts; };
 		// The test's thread is both: the job's work runs on it.
 		ports.post_main = [](std::function<void()> fn) { fn(); };
 		ports.save_all = [this] {
@@ -96,6 +98,9 @@ struct component_fixture
 	std::optional<std::string> unsaved;
 	std::string refusal;
 	std::string module_error;
+	std::vector<edt::problem> compiler_rows;
+	std::optional<std::string> busy;
+	int starts = 0;
 	int module_builds = 0;
 	int saves = 0;
 	fs::path prepared_output;
@@ -167,6 +172,32 @@ BOOST_AUTO_TEST_CASE(AFailedModuleOrPackageIsARowInProblems)
 	BOOST_TEST(rows()[0].message == "/mesh: no file");
 	BOOST_TEST(edt::package_pointer(rows()[0]) == "/mesh");
 	BOOST_TEST((rows()[0].notes == std::vector<std::string>{ "res://main.desc -> res://a.desc" }));
+}
+
+BOOST_AUTO_TEST_CASE(ABuildOrAReloadThatMustWaitRefusesBeforeAnythingIsBuilt)
+{
+	busy = "a game build is running";
+	const edt::action_result refused = agent();
+	BOOST_TEST(refused.code == "busy");
+	BOOST_TEST(refused.error == "a game build is running");
+	BOOST_TEST(module_builds == 0);
+	BOOST_TEST(starts == 0);
+}
+
+BOOST_AUTO_TEST_CASE(CompilerErrorsAreRowsWithTheirFileAndLine)
+{
+	edt::problem row;
+	row.file = "C:/game/code/src/game_module.cpp";
+	row.line = 12;
+	row.message = "expected ';'";
+	compiler_rows = { row };
+	module_error = "the preset 'debuggame' did not build";
+	BOOST_REQUIRE(agent().ok);
+	run_to_end();
+	BOOST_TEST(starts == 1);
+	BOOST_REQUIRE_EQUAL(rows().size(), 1u);
+	BOOST_TEST(rows()[0].file == row.file);
+	BOOST_TEST(rows()[0].line == 12);
 }
 
 BOOST_AUTO_TEST_CASE(APointerLeadsThroughWorldsAndChildrenToTheNode)

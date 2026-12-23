@@ -66,7 +66,7 @@ namespace edt
 			// source_stamp of code/.
 			std::function<std::string()> sources{};
 			// The job's thread: builds the module the editor loads; why it failed, or empty.
-			std::function<std::string(std::stop_token)> build_module{};
+			std::function<std::string(std::stop_token, std::vector<problem>& problems)> build_module{};
 			// Runs `fn` on the main thread; safe from the job's thread.
 			std::function<void(std::function<void()> fn)> post_main{};
 			// Main thread, after the module is built: loads it and gathers the work of the rest, or says why there is none.
@@ -74,6 +74,8 @@ namespace edt
 				const std::string& sources_before)> prepare{};
 			// Save All, for the person's "Save All and Package".
 			std::function<void()> save_all{};
+			// A new pass starts: what the last one showed goes (the outlined fields). Null: nothing.
+			std::function<void()> started{};
 			// The window, drawn every frame while it returns true; null: none.
 			std::function<void(std::string_view id, std::function<bool()> draw)> show_window{};
 		};

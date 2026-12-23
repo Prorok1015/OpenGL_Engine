@@ -402,7 +402,8 @@ bool edt::problems_component::opens_in_prefab_editor(const res::tag& resource) c
 
 void edt::problems_component::go_to_package_problem(const problem& item)
 {
-	if (item.file.empty()) return;
+	// A compiler's row names a file on the disk, not a resource: it leads nowhere, as a row of the source "build".
+	if (item.file.find("://") == std::string::npos) return;
 	desc_target target;
 	target.resource = item.file;
 	const std::string_view pointer = package_pointer(item);

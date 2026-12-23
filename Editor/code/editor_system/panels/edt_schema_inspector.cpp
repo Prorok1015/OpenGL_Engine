@@ -424,7 +424,8 @@ namespace
 			const bool on_the_way = ctx.revealed != nullptr && ctx.reveal.starts_with(pointer)
 				&& (ctx.reveal.size() == pointer.size() || ctx.reveal[pointer.size()] == '/');
 			if (on_the_way) {
-				ImGui::SetNextItemOpen(true);
+				// Once: afterwards the person opens and closes the sections as ever.
+				if (ctx.scroll && *ctx.scroll) ImGui::SetNextItemOpen(true);
 				ImGui::BeginGroup();
 			}
 			if (slot) {

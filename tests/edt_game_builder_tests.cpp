@@ -564,6 +564,20 @@ BOOST_AUTO_TEST_CASE(FreshConfigure_HandsOverTheGenerationTheRequestStartedWith)
 	BOOST_CHECK_EQUAL(edt::make_live_build_request(settings, options()).fresh_generation, 8u);
 }
 
+// The packaging blocks builds through start_blocker (#224): a live build asked meanwhile does not start either.
+BOOST_AUTO_TEST_CASE(ALiveBuildDoesNotStartWhileSomethingBlocksIt)
+{
+	auto opts = options();
+	opts.start_blocker = [] { return std::optional<std::string>{ "a game is being packaged" }; };
+	make(std::move(opts));
+	edt::build_request live = request("debuggame");
+	live.preemptible = true;
+	const edt::action_result refused = builder->start(std::move(live));
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.code == "busy");
+	BOOST_TEST(calls.empty());
+}
+
 BOOST_AUTO_TEST_CASE(FreshConfigure_NotForAnotherConfiguration)
 {
 	settings.fresh_configure = { "release" };

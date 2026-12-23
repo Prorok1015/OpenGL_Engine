@@ -1733,4 +1733,25 @@ BOOST_AUTO_TEST_CASE(ABinaryRef_IsAReadOnlyLabel_ThatSumsTheRangeUp)
 	BOOST_TEST(ui::zero_value(field, desc::schema_registry{}).is_null());
 }
 
+// A problem's field (#224): the section that holds it is opened and it is scrolled to once; the outline stays.
+BOOST_FIXTURE_TEST_CASE(ARevealedFieldIsFoundAndScrolledToOnce, schema_fixture)
+{
+	imgui_ctx imgui;
+	json::value object = json::parse(R"({"limits": {"min": 0.0, "max": 1.0}})");
+	bool scroll = true;
+	for (int frame = 0; frame < 2; ++frame) {
+		bool revealed = false;
+		std::vector<std::string> drawn;
+		ui::context context{ descs->schemas(), {}, {} };
+		context.on_field = [&drawn](std::string_view pointer, ui::widget) { drawn.emplace_back(pointer); };
+		context.reveal = "/limits/max/deeper";
+		context.revealed = &revealed;
+		context.scroll = &scroll;
+		imgui.frame([&] { ui::draw_fields(widget_schema(), object, context); });
+		BOOST_TEST(revealed);
+		BOOST_TEST(!scroll);
+		BOOST_TEST((std::ranges::find(drawn, "/limits/max") != drawn.end()));
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()

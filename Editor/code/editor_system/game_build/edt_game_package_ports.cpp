@@ -1,6 +1,7 @@
 #include "edt_game_package_ports.h"
 #include "edt_build_settings.h"
 #include "edt_build_settings_model.h"
+#include "edt_build_diagnostics.h"
 #include "edt_exe_resources.h"
 #include "edt_path_text.h"
 #include <snk/common/fs_paths.h>
@@ -145,7 +146,8 @@ std::stop_token edt::interrupt_stop::token() const
 	return m_state->stop.get_token();
 }
 
-std::string edt::build_preset(const fs::path& root, const std::string& preset, const package_tools& tools, std::stop_token stop)
+std::string edt::build_preset(const fs::path& root, const std::string& preset, const package_tools& tools, std::stop_token stop,
+	std::vector<problem>* problems)
 {
 	const process_runner run = [](const fs::path& program, const std::vector<std::string>& args,
 		const platform::process_options& options, const std::function<void(std::string_view)>& on_line, std::stop_token token) {
@@ -167,10 +169,15 @@ std::string edt::build_preset(const fs::path& root, const std::string& preset, c
 	const std::vector<std::string> build{ "--build", "--preset", preset };
 	for (const auto* args : { &configure, &build }) {
 		std::deque<std::string> tail;
-		const auto outcome = run(chain.cmake, *args, options, keep_tail(tail), stop);
+		build_output_parser parser;
+		const auto outcome = run(chain.cmake, *args, options, [&parser, keep = keep_tail(tail)](std::string_view line) {
+			parser.feed(line);
+			keep(line);
+		}, stop);
 		if (outcome.cancelled) return "cancelled";
 		if (!outcome.error.empty() || outcome.exit_code != 0) {
 			egLOG_WARN("project/package", "build of preset '{}' (last {} lines):{}", preset, tail.size(), joined(tail));
+			if (problems) *problems = parser.take();
 			return std::format("the preset '{}' did not build ({}): see the log", preset,
 				outcome.error.empty() ? std::format("exit code {}", outcome.exit_code) : outcome.error);
 		}
@@ -185,9 +192,9 @@ std::string edt::module_preset(const prj::project_context& project)
 }
 
 std::variant<fs::path, std::string> edt::build_shipping_host(const fs::path& root, const std::string& module,
-	const package_tools& tools, std::stop_token stop)
+	const package_tools& tools, std::stop_token stop, std::vector<problem>* problems)
 {
-	if (std::string why = build_preset(root, "shipping", tools, stop); !why.empty()) return why;
+	if (std::string why = build_preset(root, "shipping", tools, stop, problems); !why.empty()) return why;
 	fs::path exe = root / "build" / "shipping" / fs_paths::path_from_utf8(module);
 #ifdef _WIN32
 	exe += ".exe";

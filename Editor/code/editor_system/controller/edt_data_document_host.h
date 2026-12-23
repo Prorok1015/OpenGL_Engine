@@ -56,6 +56,7 @@ namespace edt
 		~data_document_host();
 		// Shows the field at `pointer` in the window of the data document of `tag`; false: none of ours is open for it.
 		bool reveal(const res::tag& tag, std::string pointer);
+		void clear_reveals();
 		data_document_host(const data_document_host&) = delete;
 		data_document_host& operator=(const data_document_host&) = delete;
 

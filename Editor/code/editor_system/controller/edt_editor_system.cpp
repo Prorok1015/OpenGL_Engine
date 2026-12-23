@@ -1409,9 +1409,15 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 	ports.ask_trust = [this](std::function<void()> then) { if (m_live) m_live->ask_trust(std::move(then)); };
 	ports.unsaved_reason = std::move(unsaved_reason);
 	ports.busy_reason = [this]() -> std::optional<std::string> {
-		if (m_build->builder().is_building()) return std::string{ "a game build is running" };
+		// Any build, a live one too: two CMake runs would write into one build/.
+		if (m_build->builder().is_building()) {
+			return std::string{ "a game build is running: wait for it, or turn Live mode off, and package again" };
+		}
 		if (auto migrating = migration_blocker()) return migrating;
-		return load_in_progress();
+		if (auto loading = load_in_progress()) return loading;
+		// What would refuse the module's reload after it was built.
+		if (std::string reason = m_build->reloader().defer_reason(); !reason.empty()) return reason;
+		return std::nullopt;
 	};
 	ports.precheck = [project](const std::filesystem::path& output) -> std::variant<std::shared_ptr<void>, std::string> {
 		std::string why;
@@ -1425,8 +1431,11 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		return std::shared_ptr<void>(std::make_shared<platform::file_lock>(std::move(*lock)));
 	};
 	ports.sources = [project] { return source_stamp(project->root / "code"); };
-	ports.build_module = [project](std::stop_token stop) {
-		return build_preset(project->root, module_preset(*project), configured_package_tools(), stop);
+	ports.build_module = [project](std::stop_token stop, std::vector<problem>& problems) {
+		return build_preset(project->root, module_preset(*project), configured_package_tools(), stop, &problems);
+	};
+	ports.started = [this] {
+		if (m_asset_open) m_asset_open->data_documents().clear_reveals();
 	};
 	ports.post_main = [&tasks = data.require<ds::task_system>()](std::function<void()> fn) { tasks.post_main(std::move(fn)); };
 	ports.save_all = [this] {
@@ -1453,13 +1462,19 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 			return gck::cook_project({ request.root, request.engine_resources, pack, declared, false, {} }, { *descs, {}, stop });
 		};
 		return game_package_component::package_work(
-			[request, ports](std::stop_token stop, const std::function<void(package_stage)>& on_stage) mutable {
+			[request, ports, tools](std::stop_token stop, const std::function<void(package_stage)>& on_stage) mutable {
 				const auto log_stage = ports.on_stage;
 				ports.on_stage = [log_stage, &on_stage](package_stage stage) {
 					log_stage(stage);
 					on_stage(stage);
 				};
-				return package_game(request, ports, stop);
+				std::vector<problem> problems;
+				ports.build_host = [&request, &problems, tools](std::stop_token token) {
+					return build_shipping_host(request.root, request.runtime_modules.front(), tools, token, &problems);
+				};
+				package_result result = package_game(request, ports, stop);
+				result.build_problems = std::move(problems);
+				return result;
 			});
 	};
 	ports.show_window = [&layer](std::string_view id, std::function<bool()> draw) { layer.register_implicit(id, std::move(draw)); };
@@ -1473,7 +1488,10 @@ std::string edt::editor_system::load_built_modules(const prj::project_context& p
 	for (const auto& module : project.data.modules) {
 		if (!host->build_output(module.name)) continue;
 		const core::reload_report report = m_build->reloader().reload_quiet(module.name);
-		if (report.status != core::reload_status::reloaded) return std::format("'{}' was not loaded: {}", module.name, report.message);
+		if (report.status != core::reload_status::reloaded) {
+			return std::format("'{}' was not loaded: {}. End what it names (stop Play, apply the prefab) and package again",
+				module.name, report.message);
+		}
 	}
 	return {};
 }

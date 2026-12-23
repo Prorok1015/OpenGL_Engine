@@ -170,6 +170,7 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 
 	m_stop = std::stop_source{};
 	m_ports.problems.clear(k_problem_source);
+	if (m_ports.started) m_ports.started();
 	// Taken before the module is built: the shipping build must see the same sources.
 	const std::string sources = m_ports.sources();
 	// What the job asks of the main thread; `alive` there, for this component may be gone by then.
@@ -207,9 +208,14 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 				return result;
 			};
 			progress(package_stage::module_build);
-			const std::string failed = build(token);
+			std::vector<problem> problems;
+			const std::string failed = build(token, problems);
 			if (token.stop_requested()) return ended(k_package_refused, "the packaging was cancelled");
-			if (!failed.empty()) return ended(k_package_build, failed);
+			if (!failed.empty()) {
+				package_result result = ended(k_package_build, failed);
+				result.build_problems = std::move(problems);
+				return result;
+			}
 
 			auto answer = std::make_shared<std::promise<std::variant<package_work, std::string>>>();
 			auto ready = answer->get_future();
@@ -261,7 +267,11 @@ void edt::game_package_component::package_by_person(const fs::path& folder)
 
 void edt::game_package_component::finished(const package_result& result, bool person)
 {
-	if (result.report) m_ports.problems.set(k_problem_source, package_problems(*result.report));
+	if (result.report || !result.build_problems.empty()) {
+		std::vector<problem> rows = result.report ? package_problems(*result.report) : std::vector<problem>{};
+		rows.insert(rows.end(), result.build_problems.begin(), result.build_problems.end());
+		m_ports.problems.set(k_problem_source, std::move(rows));
+	}
 	if (result.cancelled) {
 		egLOG_INFO("project/package", "{}", result.message);
 		return;

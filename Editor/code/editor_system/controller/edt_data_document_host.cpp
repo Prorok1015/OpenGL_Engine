@@ -107,6 +107,11 @@ bool edt::data_document_host::reveal(const res::tag& tag, std::string pointer)
 	return false;
 }
 
+void edt::data_document_host::clear_reveals()
+{
+	for (auto& [id, shown] : m_windows) shown.panel->clear_reveal();
+}
+
 void edt::data_document_host::focus(document& open)
 {
 	m_context.documents().set_active(open.id());

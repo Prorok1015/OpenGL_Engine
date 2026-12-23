@@ -234,6 +234,9 @@ void edt::data_document_panel::on_render()
 			});
 			ImGui::EndDisabled();
 			draw_after_fields();
+			m_scroll_to_reveal = false;
+			// An edit of this frame: the problem the outline showed is being worked on.
+			if (m_document.generation() != m_state_generation) m_reveal.clear();
 			m_state_generation = m_document.generation();
 		}
 	}
