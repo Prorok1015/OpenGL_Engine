@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_stream_layout.hpp"
+#include <snk/render/text/rnd_glyph_atlas.h>
 #include <snk/render/text/rnd_text_effects.h>
 
 #include <boost/json.hpp>
@@ -83,6 +84,12 @@ BOOST_AUTO_TEST_CASE(TheLayersOfTheShader_AreThoseOfTheEnum)
 	is("TEXT_GLOW", rnd::text_layer::glow);
 	is("TEXT_SHADOW", rnd::text_layer::shadow);
 	is("TEXT_ALL", rnd::text_layer::all);
+}
+
+BOOST_AUTO_TEST_CASE(TheSpreadOfTheShader_IsThatOfTheAtlas)
+{
+	const std::string source = rnd::blank_comments(core_res("shaders/text_sdf.frag"));
+	BOOST_TEST(source.find(std::format("const float TEXT_SPREAD_PX = {}.0;", rnd::sdf_spread_px)) != std::string::npos);
 }
 
 // The material compiler adds ALPHA_TEST to every material with an alpha_cutoff above 0, a blend text's too: the shader
