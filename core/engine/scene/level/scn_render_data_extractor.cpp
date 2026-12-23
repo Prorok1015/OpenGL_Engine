@@ -9,6 +9,7 @@
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/level/scn_input_displays.h>
 #include "scn_shown_textures.h"
+#include "scn_text_problem_rows.h"
 #include "scn_texture_views.h"
 #include "scn_view_refresh.h"
 #include "scn_view_rows.h"
@@ -116,6 +117,7 @@ namespace {
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const rnd::glyph_atlas_options& atlas = services.atlas().options();
         bool waits = false;
+        scn::detail::text_problem_rows problems(reg);
         for (const entt::entity entity : texts) {
             const auto& text = texts.get<scn::text_component>(entity);
             if (text.text.empty()) {
@@ -129,6 +131,7 @@ namespace {
             auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
             request.box = placement->box;
             const auto layout = services.layout(font, request, ds::frame_allocator());
+            problems.add(entity, *layout);
             if (layout->run.status != rnd::layout_status::ok) {
                 waits = true;
                 continue;
@@ -166,6 +169,7 @@ namespace {
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);
         }
+        problems.publish();
         const auto run_count = static_cast<std::uint32_t>(frame.runs.size()) - first_run;
         if (run_count != 0) {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });

@@ -203,6 +203,7 @@ edt::preview_stage* stage_of(edt::data_document_panel& panel)
 {
 	if (auto* material = dynamic_cast<edt::material_window_panel*>(&panel)) return &material->stage();
 	if (auto* texture = dynamic_cast<edt::texture_window_panel*>(&panel)) return &texture->stage();
+	if (auto* font = dynamic_cast<edt::font_window_panel*>(&panel)) return &font->stage();
 	return nullptr;
 }
 

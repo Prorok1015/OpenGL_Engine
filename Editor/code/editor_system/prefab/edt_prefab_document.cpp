@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <typeinfo>
 #include <utility>
 
 edt::prefab_document::prefab_document(editor_services& services)
@@ -38,6 +39,12 @@ edt::prefab_document::prefab_document(editor_services& services)
 edt::prefab_document::~prefab_document()
 {
 	m_watch.unwatch();
+}
+
+std::string edt::prefab_document::open_refusal(const scn::prefab_desc& loaded)
+{
+	if (typeid(loaded) == typeid(scn::prefab_desc)) return {};
+	return std::format("the file holds a '{}', not a prefab: the Prefab Editor would write it back as a prefab", loaded.get_type());
 }
 
 void edt::prefab_document::open(const res::tag& prefab_tag)
@@ -56,6 +63,10 @@ void edt::prefab_document::open(const res::tag& prefab_tag)
 	auto prefab_handle = m_services.resources()->require_sync<scn::prefab_desc>(prefab_tag);
 	if (!prefab_handle.is_ready()) {
 		egLOG_ERROR("Editor/PrefabCtx", "Failed to load prefab '{}'", prefab_tag.view());
+		return;
+	}
+	if (const std::string refusal = open_refusal(*prefab_handle); !refusal.empty()) {
+		egLOG_ERROR("Editor/PrefabCtx", "'{}' was not opened: {}", prefab_tag.view(), refusal);
 		return;
 	}
 
@@ -511,6 +522,9 @@ std::string edt::prefab_document::revert()
 	auto handle = reader->require_sync<scn::prefab_desc>(m_source_tag);
 	if (!handle.is_ready()) {
 		return std::format("{} could not be loaded", m_source_tag.view());
+	}
+	if (const std::string refusal = open_refusal(*handle); !refusal.empty()) {
+		return std::format("{} was not read again: {}", m_source_tag.view(), refusal);
 	}
 	m_saved_form = take_from(*handle);
 	++m_generation;

@@ -44,6 +44,9 @@ namespace edt
 		~prefab_document() override;
 
 		void open(const res::tag& prefab_tag) override;
+		// Why `loaded` cannot be edited here (empty: it can). A world is a prefab_desc by type, but Apply writes a prefab: the file
+		// would lose its systems, its name, its input layer and its time.
+		static std::string open_refusal(const scn::prefab_desc& loaded);
 		void close() override;
 
 		bool is_open() const override { return m_open; }

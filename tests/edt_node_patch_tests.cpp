@@ -21,6 +21,7 @@
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_text.h>
 #include <glm/glm.hpp>
 #include <boost/json/array.hpp>
 #include <cstddef>
@@ -462,6 +463,44 @@ BOOST_AUTO_TEST_CASE(AnEditedComponent_AsksForARedraw)
 	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "light" } };
 	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
 	BOOST_TEST(live_world.get<scn::camera_pipeline>(live(live_world, CAM_ID)).redraw);
+}
+
+// #1658: an edit of the text or its font is seen at once, without a rebuild of the world.
+BOOST_AUTO_TEST_CASE(ATextField_IsPatched_AndGivesWhatARebuildGives)
+{
+	scn::prefab_desc::prefab_comp_node label;
+	label.type_name = "text_desc";
+	label.overrides["text"] = "before";
+	label.overrides["size"] = 2.0;
+	label.overrides["box"] = boost::json::array{ 5.0, 6.0 };
+	node(BOX_ID).components["label"] = label;
+	entt::registry live_world;
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::text_component>(box));
+
+	auto& edited = node(BOX_ID).components["label"].overrides;
+	edited["text"] = "after";
+	edited["font"] = "res://fonts/other.font.desc";
+	// Back to the default: nothing of the old value stays.
+	edited.erase("box");
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "label" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+
+	entt::registry rebuilt;
+	const auto rebuilt_root = rebuilt.create();
+	scn::spawn_world(*assembler, rebuilt, rebuilt_root, scene.world_descs[0], "w0", res::tag{});
+	BOOST_TEST((live(live_world, BOX_ID) == box));
+	const auto& patched = live_world.get<scn::text_component>(box);
+	const auto& fresh = rebuilt.get<scn::text_component>(live(rebuilt, BOX_ID));
+	BOOST_TEST(patched.text == "after");
+	BOOST_TEST(patched.text == fresh.text);
+	BOOST_TEST((patched.font == fresh.font));
+	BOOST_TEST(patched.font.view() == "res://fonts/other.font.desc");
+	BOOST_TEST(patched.size == fresh.size);
+	BOOST_TEST((patched.box == fresh.box));
+	BOOST_TEST((patched.box == glm::vec2{ 0.f }));
 }
 
 BOOST_AUTO_TEST_CASE(AWorldDisplayField_IsPatched)
