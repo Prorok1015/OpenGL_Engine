@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
 #include "text_golden.hpp"
+#include "ui_image_scene.hpp"
 #include <snk/font_rasterizer/fnt_font_support.h>
 #include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
 #include <snk/desc/desc_system.h>
@@ -23,6 +24,8 @@
 #include <snk/window/wnd_window_system.h>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -33,7 +36,7 @@
 #include <vector>
 
 // US-68-H (#1657): the engine's text with the shipped Noto Sans on a real GL driver, against reference pictures, at 100 %
-// and 150 %: on the screen, on planes turned by 0, 45 and 70 degrees, and on a monitor. Needs a display with GL 4.5, so it
+// and 150 %: on the screen, on planes turned from the eye by 0, 45 and 70 degrees, and on a monitor. Needs a display with GL 4.5, so it
 // is off by default and runs with the other GL pictures. The first suite checks the comparison itself and needs no GL.
 
 namespace
@@ -43,7 +46,19 @@ namespace
 
 	constexpr float k_fov = 45.f;
 	constexpr int k_frames = 40;
-	constexpr float k_angles[] = { 0.f, 45.f, 70.f };
+	// The three planes of a room, 0 in the middle, where a unit is a pixel at 100 %.
+	struct plane_place
+	{
+		float x = 0.f;
+		// Between the plane's normal and the direction to the eye, about the vertical axis.
+		float angle = 0.f;
+	};
+	constexpr plane_place k_planes[] = { { -230.f, -45.f }, { 0.f, 0.f }, { 230.f, 70.f } };
+	constexpr glm::ivec2 k_room{ 720, 320 };
+	// Where one plane's part of the picture ends, from its middle.
+	constexpr int k_middle_half = 120;
+	// The panel under the text of a monitor, of 255.
+	constexpr int k_panel = 26;
 	constexpr float k_sizes[] = { 12.f, 16.f, 24.f };
 
 	enum class sample { plain, effects };
@@ -52,6 +67,44 @@ namespace
 	float pixel_distance(int height)
 	{
 		return static_cast<float>(height) * 0.5f / std::tan(glm::radians(k_fov) * 0.5f);
+	}
+
+	glm::mat4 plane_at(const plane_place& place)
+	{
+		const glm::vec3 position{ place.x, 0.f, 0.f };
+		const glm::vec3 to_eye = glm::normalize(glm::vec3{ 0.f, 0.f, pixel_distance(k_room.y) } - position);
+		const float facing = std::atan2(to_eye.x, to_eye.z);
+		const glm::mat4 at = glm::rotate(glm::translate(glm::mat4{ 1.f }, position), facing + glm::radians(place.angle), glm::vec3{ 0.f, 1.f, 0.f });
+		// A plane past 90 degrees shows its back: mirrored text.
+		const float towards_eye = glm::dot(glm::vec3{ at[2] }, to_eye);
+		BOOST_REQUIRE_GT(towards_eye, 0.f);
+		BOOST_TEST(towards_eye == std::cos(glm::radians(place.angle)), boost::test_tools::tolerance(1e-3f));
+		return at;
+	}
+
+	// How much light the text of each plane gives, in whole pixels, and how many pixels it covers in part.
+	struct ink
+	{
+		double light = 0.0;
+		std::size_t edges = 0;
+	};
+
+	std::array<ink, 3> ink_of(const golden::picture& picture, int background)
+	{
+		constexpr int noise = 6;
+		std::array<ink, 3> out;
+		const int half = k_middle_half * picture.size.x / k_room.x;
+		for (int y = 0; y < picture.size.y; ++y) {
+			for (int x = 0; x < picture.size.x; ++x) {
+				const int value = std::to_integer<int>(picture.rgba[(static_cast<std::size_t>(y) * picture.size.x + x) * 4]);
+				if (value <= background + noise) continue;
+				const int from_middle = x - picture.size.x / 2;
+				ink& plane = out[from_middle < -half ? 0 : from_middle < half ? 1 : 2];
+				plane.light += static_cast<double>(value - background) / (255 - background);
+				plane.edges += value < 230 ? 1 : 0;
+			}
+		}
+		return out;
 	}
 
 	struct text_golden_fixture : test_util::null_engine_fixture
@@ -218,16 +271,15 @@ namespace
 			return picture_of(target, size);
 		}
 
-		// Three copies of the sample, each turned about its own vertical axis.
+		// A copy of the sample on each of k_planes.
 		golden::picture planes_picture(int percent, sample shown_sample = sample::plain)
 		{
-			const glm::ivec2 size = glm::ivec2{ 600, 256 } * percent / 100;
+			const glm::ivec2 size = k_room * percent / 100;
 			const res::tag target{ res::tag::memory, "text_golden/planes" };
-			auto& room = add_world("room");
-			add_camera(room, size, target, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, pixel_distance(256) }));
-			for (int i = 0; i < 3; ++i) {
-				const glm::mat4 turned = glm::rotate(glm::translate(glm::mat4{ 1.f }, glm::vec3{ (i - 1) * 200.f, 0.f, 0.f }),
-					glm::radians(k_angles[i]), glm::vec3{ 0.f, 1.f, 0.f });
+			auto& room = add_world("planes");
+			add_camera(room, size, target, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, pixel_distance(k_room.y) }));
+			for (const plane_place& plane : k_planes) {
+				const glm::mat4 turned = plane_at(plane);
 				const auto place = [&](glm::vec2 at) { return glm::translate(turned, glm::vec3{ at, 0.f }); };
 				if (shown_sample == sample::effects) {
 					add_effects_sample(room, { -90.f, 112.f }, place);
@@ -242,7 +294,7 @@ namespace
 		golden::picture monitor_picture(int percent)
 		{
 			constexpr glm::ivec2 monitor{ 200, 224 };
-			const glm::ivec2 size = glm::ivec2{ 624, 256 } * percent / 100;
+			const glm::ivec2 size = k_room * percent / 100;
 			auto& resources = storage.require<res::resource_system>();
 			const res::tag screen = res::tag::make("text_golden/monitor.desc");
 			BOOST_REQUIRE(resources.store(screen, test_util::to_bytes(std::string{
@@ -256,13 +308,16 @@ namespace
 			scn::camera_pipeline view;
 			view.pipeline = res::tag::make("pipelines/ui.pipeline.desc");
 			ui.state().emplace<scn::camera_pipeline>(ui.state().view<scn::camera_component>().front(), view);
-			add_sample(ui, { -95.f, 106.f }, 190.f, [](glm::vec2 at) {
+			// scene.shader drops what is not whole (alpha_cutoff 1): over an empty background the letters would lose their edges.
+			const glm::vec2 half = glm::vec2{ monitor } * 0.5f;
+			test_util::ui_elements(ui.state()).add({ -half.x, -half.y, half.x, half.y }, { .color = glm::vec4{ glm::vec3{ k_panel / 255.f }, 1.f } });
+			add_sample(ui, { -95.f, 100.f }, 190.f, [](glm::vec2 at) {
 				return glm::translate(glm::mat4{ 1.f }, glm::vec3{ at, 0.f });
 			});
 
 			const res::tag target{ res::tag::memory, "text_golden/monitors" };
 			auto& room = add_world("room");
-			add_camera(room, size, target, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, pixel_distance(256) }));
+			add_camera(room, size, target, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, pixel_distance(k_room.y) }));
 			const std::vector<unsigned char> dark(2 * 2 * 4, 20);
 			const res::tag off{ res::tag::memory, "text_golden/off" };
 			BOOST_REQUIRE(textures().generate(off, { 2, 2 }, rnd::driver::texture_header::TYPE::RGBA8, dark).is_valid());
@@ -275,13 +330,11 @@ namespace
 			resources.pin_resource(surface, std::move(material));
 
 			auto& reg = room.state();
-			for (int i = 0; i < 3; ++i) {
+			for (const plane_place& plane : k_planes) {
 				// plane.geom.desc lies in xz with v along z.
 				const glm::mat4 upright{ glm::vec4{ 1.f, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, -1.f, 0.f }, glm::vec4{ 0.f, 1.f, 0.f, 0.f },
 					glm::vec4{ 0.f, 0.f, 0.f, 1.f } };
-				const glm::mat4 at = glm::rotate(glm::translate(glm::mat4{ 1.f }, glm::vec3{ (i - 1) * 208.f, 0.f, 0.f }),
-					glm::radians(k_angles[i]), glm::vec3{ 0.f, 1.f, 0.f })
-					* glm::scale(glm::mat4{ 1.f }, glm::vec3{ monitor, 1.f }) * upright;
+				const glm::mat4 at = plane_at(plane) * glm::scale(glm::mat4{ 1.f }, glm::vec3{ monitor, 1.f }) * upright;
 				const entt::entity e = reg.create();
 				reg.emplace<scn::name_component>(e, scn::name_component{ "monitor" });
 				reg.emplace<scn::local_transform>(e, scn::local_transform{ at });
@@ -298,6 +351,22 @@ namespace
 			return picture_of(target, size);
 		}
 	};
+
+	// A monitor gives the light of the same text drawn on the plane itself, with soft edges: a picture whose half covered pixels
+	// were dropped has neither, and would make a reference of a mistake.
+	void check_monitors(const golden::picture& monitors, const golden::picture& planes)
+	{
+		const std::array<ink, 3> shown = ink_of(monitors, k_panel);
+		const std::array<ink, 3> drawn = ink_of(planes, 0);
+		for (std::size_t i = 0; i < shown.size(); ++i) {
+			BOOST_TEST_CONTEXT("the plane at " << k_planes[i].angle << " degrees: light " << shown[i].light << " of " << drawn[i].light
+				<< ", edges " << shown[i].edges << " of " << drawn[i].edges) {
+				BOOST_TEST(shown[i].light > drawn[i].light * 0.7);
+				BOOST_TEST(shown[i].light < drawn[i].light * 1.3);
+				BOOST_TEST(shown[i].edges * 2 > drawn[i].edges);
+			}
+		}
+	}
 
 	golden::picture blank(glm::ivec2 size)
 	{
@@ -394,12 +463,16 @@ BOOST_AUTO_TEST_CASE(TextGolden_EffectsOnPlanes, * tt::disabled())
 
 BOOST_AUTO_TEST_CASE(TextGolden_Monitor100, * tt::disabled())
 {
-	golden::check("monitor_100", monitor_picture(100));
+	const golden::picture monitors = monitor_picture(100);
+	check_monitors(monitors, planes_picture(100));
+	golden::check("monitor_100", monitors);
 }
 
 BOOST_AUTO_TEST_CASE(TextGolden_Monitor150, * tt::disabled())
 {
-	golden::check("monitor_150", monitor_picture(150));
+	const golden::picture monitors = monitor_picture(150);
+	check_monitors(monitors, planes_picture(150));
+	golden::check("monitor_150", monitors);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
