@@ -186,7 +186,8 @@ namespace {
 
 struct rnd::render_system::pipeline_parts
 {
-	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances, texture_manager& textures)
+	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances,
+		material_groups& groups, texture_manager& textures)
 		: instances(instances)
 		, targets(textures)
 		, library(resources, descs, registry, stream, [this](const compiled_pipeline& pipeline) { add_modes(pipeline); })
@@ -195,7 +196,8 @@ struct rnd::render_system::pipeline_parts
 		fallbacks.emplace("depth_only", shader_config::shader_program_data::build()
 			.set_vertex_shader(resources.engine_file("shaders/z_prepass.vert"))
 			.set_fragment_shader(resources.engine_file("shaders/z_prepass.frag")));
-		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances, stream)));
+		types.push_back(registry.add(make_draw_pass_type(descs, resources, fallbacks, instances,
+			[&groups](const compiled_material& material, texture_id sampler0) { groups.bind(material, sampler0); }, stream)));
 		types.push_back(registry.add(make_fullscreen_pass_type(descs, resources)));
 		types.push_back(registry.add(make_debug_lines_pass_type(descs, resources)));
 		types.push_back(registry.add(make_clear_pass_type()));
@@ -243,10 +245,19 @@ struct rnd::render_system::pipeline_parts
 		instances.set_pass_modes(modes);
 	}
 
+	static bool sorts_by_hierarchy(const compiled_pipeline& pipeline)
+	{
+		return std::ranges::any_of(pipeline.passes, [](const compiled_pipeline_pass& pass) {
+			return pass.enabled && pass.pass.filter && pass.pass.filter->sort == pass_sort_mode::hierarchy;
+		});
+	}
+
 	void refresh_live_modes()
 	{
 		std::vector<bool> live(modes.size(), false);
+		bool sorted = false;
 		const auto mark = [&](const pipeline_runtime& built) {
+			sorted = sorted || sorts_by_hierarchy(built.pipeline());
 			for (const std::string& name : mode_names(built.pipeline())) {
 				const auto found = std::ranges::find(modes, name, &shader_pass_mode::name);
 				if (found != modes.end()) {
@@ -259,6 +270,7 @@ struct rnd::render_system::pipeline_parts
 		}
 		library.for_each_runtime([&](const res::tag&, pipeline_runtime& built) { mark(built); });
 		instances.set_live_pass_modes(std::move(live));
+		hierarchy_order = sorted;
 		seen_generation = library.generation();
 	}
 
@@ -317,6 +329,8 @@ struct rnd::render_system::pipeline_parts
 	res::tag project;
 	pipeline_library library;
 	std::uint64_t seen_generation = 0;
+	// Whether a built pipeline sorts its draws by hierarchy: the extractors then give each draw its place.
+	bool hierarchy_order = false;
 };
 
 rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface> driver, desc::desc_system& d, res::resource_system& res_sys)
@@ -328,7 +342,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_draw_data(std::make_unique<rnd::per_draw_data>(*drv))
 	, m_materials(std::make_unique<rnd::material_groups>(*drv, *m_textures))
 	, m_instances(std::make_unique<rnd::material_instance_cache>(m_shaders->variants(), *m_textures, &res_sys))
-	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_textures))
+	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_materials, *m_textures))
 {
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
@@ -514,6 +528,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	m_textures->evict_to_budget();
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
+	context.hierarchy_order = m_pipeline->hierarchy_order;
 
 	// A frame that was extracted and not dropped left its stream here.
 	if (context.data.has_value<frame_stream>()) {
