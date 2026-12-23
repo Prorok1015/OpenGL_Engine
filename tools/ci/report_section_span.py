@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How close a linked binary is to the 2 GB the x86-64 small code model allows (#1600).
 
-report_section_span.py <binary> [<object dir or archive>...]
+report_section_span.py [--catches <build dir>] <binary> [<object dir or archive>...]
 
 With the binary: the reach of its code (from the start of its first executable or near section to the end of its last
 near one: what 32-bit PC-relative references must span) against 2 GB, the address map, and the large (`l` flag)
@@ -9,6 +9,10 @@ sections that 64-bit references reach instead. Dynamic-linking tables (.rela.dyn
 are not in the reach. With objects and archives: their sections summed, the objects with the most .data, and the kinds
 of .data sections. Without the binary (the link failed) only the objects. Always exits 0: it reports, the build step
 decides.
+
+With --catches: the objects below <build dir> whose .gcc_except_table refers into .ldata. GCC makes such a reference for a
+catch of a type with internal linkage (an anonymous namespace); it has 32 bits and the link fails once .ldata is out of
+reach (cmake/Sanitizers.cmake). Give the type a named namespace.
 """
 import collections
 import pathlib
@@ -121,16 +125,45 @@ def report_objects(paths):
 		print(f"    {size / MIB:10.1f} MiB  {name}")
 
 
+def refers_into_ldata(relocations):
+	in_except_table = False
+	for line in relocations.splitlines():
+		if line.startswith("Relocation section"):
+			in_except_table = ".gcc_except_table" in line
+		elif in_except_table:
+			parts = line.split()
+			if len(parts) > 4 and parts[4].startswith(".ldata"):
+				return True
+	return False
+
+
+def report_catches(build_dir):
+	found = [str(path) for path in sorted(pathlib.Path(build_dir).rglob("*.o"))
+		if refers_into_ldata(run(["readelf", "-rW", str(path)]))]
+	if not found:
+		print("no catch of a TU-local type reaches into .ldata")
+		return
+	print("objects that catch a TU-local type through .ldata (the link fails once it is out of reach; name its namespace):")
+	for name in found:
+		print(f"  {name}")
+
+
 def main():
-	if len(sys.argv) < 2:
+	args = sys.argv[1:]
+	catches = None
+	if args[:1] == ["--catches"] and len(args) > 1:
+		catches, args = args[1], args[2:]
+	if not args:
 		print(__doc__)
 		return 0
-	binary = pathlib.Path(sys.argv[1])
+	binary = pathlib.Path(args[0])
 	if binary.is_file():
 		report_binary(binary)
 	else:
 		print(f"{binary} was not linked: the objects instead")
-	report_objects(sys.argv[2:])
+	report_objects(args[1:])
+	if catches:
+		report_catches(catches)
 	return 0
 
 

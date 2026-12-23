@@ -16,16 +16,22 @@
 
 namespace json = boost::json;
 
-namespace
+// Not in an anonymous namespace: the ASan unit_tests does not link with a catch of a TU-local type (cmake/Sanitizers.cmake).
+namespace prj_manifest_detail
 {
-	constexpr std::uintmax_t k_max_manifest_bytes = 1024 * 1024;
-
 	// Thrown inside parse_manifest only, turned into manifest_result::error before it returns.
 	struct manifest_failure
 	{
 		std::string json_path;
 		std::string reason;
 	};
+}
+
+namespace
+{
+	using prj_manifest_detail::manifest_failure;
+
+	constexpr std::uintmax_t k_max_manifest_bytes = 1024 * 1024;
 
 	[[noreturn]] void fail(std::string json_path, std::string reason)
 	{

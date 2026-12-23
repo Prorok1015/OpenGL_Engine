@@ -120,8 +120,17 @@ namespace
 	}
 }
 
+// Not in an anonymous namespace: the ASan unit_tests does not link with a catch of a TU-local type (cmake/Sanitizers.cmake).
+namespace edt_data_document_detail
+{
+	// Thrown out of a change the document cannot take back (a snapshot of another __type or __parent): the history has not moved.
+	struct restore_refused {};
+}
+
 namespace
 {
+	using edt_data_document_detail::restore_refused;
+
 	// The JSON pointers of the leaves two snapshots of `own` differ at: a changed or added or removed key, or a value that
 	// is not an object on both sides (an array, a scalar) as a whole.
 	void collect_changes(const std::string& prefix, const json::value& before, const json::value& after, std::vector<std::string>& out)
@@ -157,9 +166,6 @@ namespace
 
 	// What one edit of the person did to `own`: put back by restore_own, in either direction. The __guid of the file is
 	// not an edit: a save may add it, and an undo must not take it away again.
-	// Thrown out of a change the document cannot take back (a snapshot of another __type or __parent): the history has not moved.
-	struct restore_refused {};
-
 	class data_change final : public edt::history_change
 	{
 	public:
