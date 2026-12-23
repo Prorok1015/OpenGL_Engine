@@ -13,7 +13,7 @@ out vec4 fragColor;
 
 void main()
 {
-    fragColor = uiColor(texture(image, vUv));
+    fragColor = uiColor(texture(image, samplerUv(0, vUv)));
 }
 
 #else
@@ -24,7 +24,7 @@ layout (location = 1) out float fragWeight;
 // The outputs of the weighted 3D transparency (mix_opaque_trans_scene.frag), for a premultiplied colour.
 void main()
 {
-    vec4 color = uiColor(texture(image, vUv));
+    vec4 color = uiColor(texture(image, samplerUv(0, vUv)));
     float weight = clamp(pow(min(1.0, color.a * 10.0) + 0.01, 3.0) * 1e8 *
                          pow(1.0 - gl_FragCoord.z * 0.9, 3.0), 1e-2, 3e3);
     fragColor = color * weight;

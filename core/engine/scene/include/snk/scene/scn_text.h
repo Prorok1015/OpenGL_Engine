@@ -82,7 +82,7 @@ namespace desc
 		f("align_h").tooltip("Horizontal alignment inside the box"),
 		f("align_v").tooltip("Vertical alignment inside the box"),
 		f("box").range(0, 100000, 1)
-			.tooltip("Width and height in the same units; a width of 0 is one line, a height of 0 has no limit"),
+			.tooltip("Width and height in the same units; a width of 0 is one line, a height of 0 has no limit. Not used in a UI layout: the rect of the element is the box"),
 		f("wrap").tooltip("none: one line; word: at spaces and hyphens; character: anywhere"),
 		f("overflow").tooltip("What happens past max_lines or the box height"),
 		f("max_lines").tooltip("0: no limit"),
@@ -129,6 +129,7 @@ namespace scn
 		glm::vec4 color{ 1.f };
 		text_align_h align_h = text_align_h::left;
 		text_align_v align_v = text_align_v::top;
+		// An element of a UI layout has its ui_rect in place of the box and of the entity's transform.
 		glm::vec2 box{ 0.f };
 		text_wrap wrap = text_wrap::word;
 		text_overflow overflow = text_overflow::visible;
