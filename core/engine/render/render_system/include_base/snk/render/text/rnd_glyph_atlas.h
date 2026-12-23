@@ -116,7 +116,7 @@ namespace rnd
 		std::function<bool(std::uint32_t page, int page_size)> make_page;
 		std::function<void(std::uint32_t page, const atlas_region& region, std::span<const std::uint8_t> pixels)> upload;
 		// The texture a draw reads the page from; no id for a page without one.
-		std::function<texture_id(std::uint32_t page)> page_texture;
+		std::function<texture_id(std::uint32_t page)> page_texture{};
 	};
 
 	struct atlas_problem
