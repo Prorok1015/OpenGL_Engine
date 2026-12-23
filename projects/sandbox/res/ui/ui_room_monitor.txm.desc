@@ -1,0 +1,21 @@
+{
+    "__type" : "texture_2d_desc",
+    "__version" : 1,
+    "name" : "ui_room_monitor",
+    "header" : {
+        "type" : "texture_2d",
+        "usage" : ["sampled", "color_target"],
+        "wrap" : "clamp_to_edge",
+        "mag" : "linear",
+        "min" : "linear_mipmap_nearest",
+        "data" : {
+            "extent" : {
+                "width" : 1024,
+                "height" : 576,
+                "depth" : 1
+            },
+            "mip_levels" : 8,
+            "format" : "RGBA8"
+        }
+    }
+}

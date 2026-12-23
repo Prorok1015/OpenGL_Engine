@@ -300,7 +300,12 @@ BOOST_AUTO_TEST_CASE(ACardDraggedOnTheMonitor_FollowsTheCursor_GoesIntoTheSlot_A
 	const scn::ui_rect slot = monitor_rect("slot");
 	const glm::vec2 to_slot = (slot.min + slot.max - home.min - home.max) * 0.5f;
 
+	const auto order = [this] {
+		return state_of("monitor").get<scn::children_component>(monitor_node("layout")).children;
+	};
+	const std::vector<entt::entity> before = order();
 	drag(on_monitor_node("hand_1"), on_monitor_node("slot"), false);
+	BOOST_CHECK(order().back() == monitor_node("hand_1"));
 	const glm::vec2 moved = monitor_rect("hand_1").min - home.min;
 	BOOST_TEST(moved.x == to_slot.x, boost::test_tools::tolerance(0.02f));
 	BOOST_TEST(std::abs(moved.y - to_slot.y) < 2.f);
@@ -309,6 +314,7 @@ BOOST_AUTO_TEST_CASE(ACardDraggedOnTheMonitor_FollowsTheCursor_GoesIntoTheSlot_A
 	frames(k_settle_frames);
 	BOOST_TEST(name_on_monitor("slot") == name_on_monitor("hand_1"));
 	BOOST_TEST((monitor_rect("hand_1").min == home.min));
+	BOOST_CHECK(order() == before);
 }
 
 BOOST_AUTO_TEST_CASE(ACardDroppedBesideTheSlot_ReturnsHome_AndTheSlotStays)

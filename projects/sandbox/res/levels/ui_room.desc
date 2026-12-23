@@ -267,7 +267,7 @@
                         "camera" : {
                             "__type" : "camera_desc",
                             "__version" : 2,
-                            "color_targets" : ["memory://__ui_room_monitor"],
+                            "color_targets" : ["res://ui/ui_room_monitor.txm.desc"],
                             "projection" : "ortho",
                             "layer" : 1,
                             "viewport" : [0, 0, 1024, 576]

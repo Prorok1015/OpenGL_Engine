@@ -8,8 +8,10 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 
+#include <algorithm>
 #include <array>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -126,7 +128,21 @@ namespace
 		glm::vec2 grabbed_at{ 0.f };
 		entt::entity dragged = entt::null;
 		scn::ui_anchor home;
+		std::ptrdiff_t home_order = 0;
 	};
+
+	// Moves the element among its siblings and returns where it was. The last one is drawn over the others.
+	std::ptrdiff_t move_among_siblings(entt::registry& reg, entt::entity element, std::ptrdiff_t to)
+	{
+		std::ptrdiff_t from = 0;
+		reg.patch<scn::children_component>(reg.get<scn::parent_component>(element).parent, [&](scn::children_component& siblings) {
+			auto& list = siblings.children;
+			from = std::ranges::find(list, element) - list.begin();
+			list.erase(list.begin() + from);
+			list.insert(list.begin() + std::min(to, std::ssize(list)), element);
+		});
+		return from;
+	}
 
 	void deal_hand(entt::registry& reg, ui_room_monitor_state& state)
 	{
@@ -172,6 +188,7 @@ namespace
 		} else if (event.kind == kind::drag_start && in_hand) {
 			state.dragged = event.element;
 			state.home = reg.get<scn::ui_anchor>(event.element);
+			state.home_order = move_among_siblings(reg, event.element, std::numeric_limits<std::ptrdiff_t>::max());
 			drag_card(reg, state, event.local);
 		} else if (event.kind == kind::drag_move && event.element == state.dragged) {
 			drag_card(reg, state, event.local);
@@ -180,6 +197,7 @@ namespace
 				place_in_slot(reg, event.target, state.hand.at(event.element));
 			}
 			reg.replace<scn::ui_anchor>(state.dragged, state.home);
+			move_among_siblings(reg, state.dragged, state.home_order);
 			state.dragged = entt::null;
 		} else if (event.kind == kind::click && is_slot(reg, event.element)) {
 			const auto* board = reg.ctx().find<ecs::blackboard_reader>();
