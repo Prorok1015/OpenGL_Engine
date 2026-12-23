@@ -1,4 +1,6 @@
 #include <snk/scene/level/scn_input_displays.h>
+#include "scn_view_rows.h"
+#include "../scn_ui_rects.h"
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_fit.h>
 #include <snk/scene/level/scn_display_input.h>
@@ -8,12 +10,14 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/render/texture/rnd_render_targets.h>
 
 #include <entt/entt.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <format>
 
 namespace
 {
@@ -41,6 +45,15 @@ namespace
 	}
 }
 
+std::size_t scn::count_input_displays(context_set& set)
+{
+	std::size_t count = 0;
+	set.for_each([&count](world_context& world) {
+		count += world.state().view<const display_input>().size();
+	});
+	return count;
+}
+
 void scn::collect_input_displays(context_set& set, const glm::ivec2& main_view_size, const target_size_fn& target_size,
 	std::pmr::vector<input_display>& out)
 {
@@ -48,6 +61,7 @@ void scn::collect_input_displays(context_set& set, const glm::ivec2& main_view_s
 		if (!holder.extract()) return;
 		auto& reg = holder.state();
 		const auto first = static_cast<std::ptrdiff_t>(out.size());
+		if (auto* problems = reg.ctx().find<display_input_problems>()) problems->rows.clear();
 		for (auto [entity, display, input] : reg.view<const world_display, const display_input>(entt::exclude<hidden_component>).each()) {
 			if (display.output != display_output::screen) continue;
 			const bool pointer = input.mode == display_input_mode::pointer;
@@ -68,6 +82,15 @@ void scn::collect_input_displays(context_set& set, const glm::ivec2& main_view_s
 			found.z = display.z;
 			found.pointer = pointer;
 			found.modal = input.modal_to_world;
+			// The layout writes its capture regions for one camera: through another one the pointer would miss them.
+			auto& shown = source.world->state();
+			if (pointer && !shown.view<ui_root>().empty() && detail::walk_ui_world(shown).camera != source.camera) {
+				found.pointer = false;
+				auto* problems = reg.ctx().find<display_input_problems>();
+				if (!problems) problems = &reg.ctx().emplace<display_input_problems>();
+				problems->rows.push_back(std::format("{} gets no pointer: it shows another camera than the first of world '{}', "
+					"and the layout takes the pointer through that one", detail::display_text(holder, entity), source.world->get_name()));
+			}
 		}
 		// As the overlays of one world are taken: by the index of the entity.
 		std::ranges::sort(out.begin() + first, out.end(), {}, [](const input_display& known) { return entt::to_entity(known.entity); });

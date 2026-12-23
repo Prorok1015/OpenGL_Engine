@@ -74,7 +74,14 @@ namespace inp
 			// The display: the world it is in and its entity.
 			std::string holder;
 			std::uint32_t entity = 0;
+			// The game view the press was on: it stands while the button is held, wherever the cursor goes.
+			std::optional<glm::ivec4> view;
+			// The display, its world or its cursor went away: the world gets no pointer until the button is released.
+			bool lost = false;
 		};
+		// Whether a button was down at the end of the last gs::route_input: a press is one only when none was.
+		bool buttons_were_down() const { return m_buttons_were_down; }
+		void set_buttons_were_down(bool down) { m_buttons_were_down = down; }
 		const display_hold* held_display(std::string_view set) const {
 			const auto it = m_display_holds.find(set);
 			return it == m_display_holds.end() ? nullptr : &it->second;
@@ -190,5 +197,6 @@ namespace inp
 		// Last: input_router is made by the engine, but keep the older members where they were.
 		std::map<std::string, std::vector<layer_reach>, std::less<>> m_last_layers;
 		std::map<std::string, display_hold, std::less<>> m_display_holds;
+		bool m_buttons_were_down = false;
 	};
 }

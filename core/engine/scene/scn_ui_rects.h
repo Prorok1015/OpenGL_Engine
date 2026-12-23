@@ -36,6 +36,8 @@ namespace scn::detail
 	{
 		std::pmr::vector<entt::entity> roots{ ds::frame_allocator() };
 		entt::entity camera = entt::null;
+		// How many entities the walk saw: what a walk of the same tree has to hold at most.
+		std::size_t nodes = 0;
 	};
 	ui_world_order walk_ui_world(entt::registry& reg);
 
@@ -46,6 +48,14 @@ namespace scn::detail
 		glm::vec2 size{ 0.f };
 	};
 	std::optional<ui_layout_base> ui_layout_base_of(const entt::registry& reg, const ui_world_order& order);
+
+	// The rectangle of UI units that `camera` draws into its whole viewport: its camera_pipeline.rect, else the layout.
+	struct ui_view
+	{
+		glm::vec2 origin{ 0.f };
+		glm::vec2 size{ 0.f };
+	};
+	ui_view ui_view_of(const entt::registry& reg, entt::entity camera, glm::vec2 root_size);
 
 	// World ctx: the grids' rows, published by the layout with its own. There once "scn::ui_grid" ran in the world.
 	struct ui_grid_rows

@@ -25,6 +25,8 @@ namespace scn
 	{
 		entt::entity camera = entt::null;
 		bool inside = false;
+		// No button is down, or the one that is went down over this display: a press seen now is one.
+		bool may_press = false;
 	};
 
 	SNK_API std::string ui_pointer_event_json(const ui_pointer_event& event);

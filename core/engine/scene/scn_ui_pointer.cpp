@@ -5,6 +5,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 
 #include <boost/json.hpp>
@@ -24,6 +25,8 @@ namespace
 	{
 		entt::entity hovered = entt::null;
 		entt::entity pressed = entt::null;
+		// The item of a grid element the press was on; a row that takes another item drops the press.
+		std::int32_t item = -1;
 		bool down = false;
 	};
 
@@ -39,19 +42,24 @@ namespace
 		return "";
 	}
 
-	// The cursor in UI units, as the camera of the display sees the layout.
+	// The cursor in UI units: the inverse of what the layout does to write the capture regions.
 	std::optional<glm::vec2> ui_point(const entt::registry& reg, const scn::display_cursor& cursor, glm::vec2 pixels, glm::vec2 root_size)
 	{
 		if (!cursor.inside || !reg.valid(cursor.camera)) return std::nullopt;
 		const auto* camera = reg.try_get<scn::camera_component>(cursor.camera);
 		if (!camera || camera->m_viewport.size.x < 1 || camera->m_viewport.size.y < 1) return std::nullopt;
-		const glm::vec2 frac = pixels / glm::vec2{ camera->m_viewport.size };
-		const auto* view = reg.try_get<scn::camera_pipeline>(cursor.camera);
-		if (view && view->rect && has_area(*view->rect)) {
-			return glm::vec2{ view->rect->left, view->rect->top }
-				+ frac * glm::vec2{ view->rect->right - view->rect->left, view->rect->bottom - view->rect->top };
+		const scn::detail::ui_view view = scn::detail::ui_view_of(reg, cursor.camera, root_size);
+		return view.origin + pixels / glm::vec2{ camera->m_viewport.size } * view.size;
+	}
+
+	std::int32_t item_of(const entt::registry& reg, entt::entity element)
+	{
+		for (std::size_t depth = 0; element != entt::null && reg.valid(element) && depth < k_max_depth; ++depth) {
+			if (const auto* item = reg.try_get<scn::ui_item>(element)) return item->index;
+			const auto* parent = reg.try_get<scn::parent_component>(element);
+			element = parent ? parent->parent : entt::entity{ entt::null };
 		}
-		return frac * root_size;
+		return -1;
 	}
 
 	bool holds(glm::vec2 min, glm::vec2 max, glm::vec2 at)
@@ -60,11 +68,11 @@ namespace
 	}
 
 	// The topmost element that takes the pointer at `at`: a later one of the tree is drawn over an earlier one.
-	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at)
+	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at, std::size_t nodes)
 	{
 		entt::entity found = entt::null;
 		std::pmr::vector<std::pair<entt::entity, std::size_t>> stack(ds::frame_allocator());
-		stack.reserve(64);
+		stack.reserve(nodes);
 		stack.emplace_back(root, 0);
 		while (!stack.empty()) {
 			const auto [entity, depth] = stack.back();
@@ -102,7 +110,7 @@ namespace
 			if (const auto base = scn::detail::ui_layout_base_of(reg, order)) {
 				if (const auto point = ui_point(reg, *cursor, input->mouse_pos, base->size)) {
 					at = *point;
-					hovered = element_at(reg, base->root, at);
+					hovered = element_at(reg, base->root, at, order.nodes);
 				}
 			}
 		}
@@ -117,9 +125,17 @@ namespace
 			memory->hovered = hovered;
 		}
 		const bool down = cursor && input && input->mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)];
+		if (memory->pressed != entt::null && item_of(reg, memory->pressed) != memory->item) {
+			say(memory->pressed, scn::ui_pointer_kind::release);
+			memory->pressed = entt::null;
+		}
 		if (down && !memory->down) {
-			memory->pressed = hovered;
-			say(hovered, scn::ui_pointer_kind::press);
+			// Only a button that went down over what takes it: not one that was held when the cursor came.
+			if (cursor->may_press) {
+				memory->pressed = hovered;
+				memory->item = item_of(reg, hovered);
+				say(hovered, scn::ui_pointer_kind::press);
+			}
 		} else if (!down && memory->down) {
 			say(memory->pressed, scn::ui_pointer_kind::release);
 			if (memory->pressed == hovered) say(hovered, scn::ui_pointer_kind::click);

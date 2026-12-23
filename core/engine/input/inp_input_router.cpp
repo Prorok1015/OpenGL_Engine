@@ -47,6 +47,7 @@ void inp::input_router::bind_game_view(input_target target, const glm::ivec4& re
 
 std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std::string_view set) const
 {
+	if (const display_hold* held = held_display(set)) return game_view{ held->view };
 	const glm::vec2 cursor = m_source->raw().mouse_pos;
 	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
 		if (!contains(it->rect, cursor)) continue;

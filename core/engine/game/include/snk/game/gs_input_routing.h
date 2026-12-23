@@ -41,7 +41,7 @@ namespace gs
 		// The window in framebuffer pixels: the main view of the default target's cameras without a viewport.
 		glm::ivec2 window_size{ 0 };
 		// The extent of a described target, for a display with an authored uv_rect.
-		std::function<std::optional<glm::ivec2>(const res::tag&)> target_size;
+		std::function<std::optional<glm::ivec2>(const res::tag&)> target_size{};
 	};
 
 	// Over a game view (input_router::bind_game_view, the default target) the worlds its set shows by screen displays with a

@@ -309,8 +309,11 @@ namespace
 		const scn::main_view main = scn::find_main_view(set, window);
 		if (!main.world) return std::nullopt;
 		view_frame out;
-		out.view = { main.view.viewport.z, main.view.viewport.w };
-		out.origin = view->rect ? glm::vec2{ view->rect->x, view->rect->y } : glm::vec2{ main.view.viewport.x, main.view.viewport.y };
+		const glm::ivec4 viewport = main.view.viewport;
+		out.view = { viewport.z, viewport.w };
+		// A viewport counts from the bottom of the window, the cursor from its top.
+		const int height = routing.window_size.y > 0 ? routing.window_size.y : viewport.y + viewport.w;
+		out.origin = view->rect ? glm::vec2{ view->rect->x, view->rect->y } : glm::vec2{ viewport.x, height - (viewport.y + viewport.w) };
 		out.size = view->rect ? glm::vec2{ window } : glm::vec2{ out.view };
 		if (out.view.x < 1 || out.view.y < 1 || out.size.x <= 0.f || out.size.y <= 0.f) return std::nullopt;
 		return out;
@@ -331,7 +334,7 @@ namespace
 		out.reserve(displays.size());
 		const auto* hold = router.held_display(set);
 		const auto is_held = [hold](const scn::input_display& display) {
-			return hold && hold->entity == entt::to_integral(display.entity) && hold->holder == display.holder->get_name()
+			return hold && !hold->lost && hold->entity == entt::to_integral(display.entity) && hold->holder == display.holder->get_name()
 				&& hold->world == display.world->get_name();
 		};
 		for (auto it = displays.rbegin(); it != displays.rend(); ++it) {
@@ -397,11 +400,25 @@ namespace
 		const std::string_view set_name = set.name();
 		std::pmr::vector<scn::input_display> displays(ds::frame_allocator());
 		std::pmr::vector<shown_world> shown(ds::frame_allocator());
+		const auto game_view = router.game_view_of(set_name);
 		if (const auto frame = frame_of(router, set, routing)) {
-			displays.reserve(entries.size() * 2);
+			displays.reserve(scn::count_input_displays(set));
 			scn::collect_input_displays(set, frame->view, routing.target_size, displays);
 			shown = shown_worlds(router, set_name, displays, *frame, raw);
 			cover_lower_displays(shown, entries);
+		}
+		// The world of a held display that is gone from the screen: it gets no pointer until the button is released.
+		std::string_view lost;
+		if (const auto* held = router.held_display(set_name); held && button_down) {
+			const bool there = std::ranges::any_of(shown, [](const shown_world& world) { return world.held; });
+			if (held->lost || !there) {
+				lost = held->world;
+				if (!held->lost) {
+					inp::input_router::display_hold gone = *held;
+					gone.lost = true;
+					router.hold_display(set_name, std::move(gone));
+				}
+			}
 		}
 		std::pmr::vector<inp::world_cursor> cursors(ds::frame_allocator());
 		cursors.reserve(shown.size());
@@ -410,7 +427,8 @@ namespace
 			if (e == entries.end()) continue;
 			if (world.display->pointer) e->routed = routed_to(world, raw);
 			else e->routed.focused = true;
-			cursors.push_back({ world.display->world->get_name(), world.inside || world.held ? std::optional{ world.at } : std::nullopt });
+			const bool pointed = (world.inside || world.held) && world.display->world->get_name() != lost;
+			cursors.push_back({ world.display->world->get_name(), pointed ? std::optional{ world.at } : std::nullopt });
 		}
 		const auto shown_of = [&shown](const scn::world_context* context) {
 			return std::ranges::find_if(shown, [context](const shown_world& world) { return world.display->world == context; });
@@ -456,9 +474,9 @@ namespace
 			hold = { true, taker != nullptr, taker ? target_of(set_name, taker->world) : inp::input_target{}, taker ? taker->layer.name : std::string{} };
 			router.set_hold(set_name, hold);
 			for (const shown_world& world : shown) {
-				if (!taker || !world.inside || world.display->world->get_name() != taker->world) continue;
+				if (!taker || !world.inside || world.display->world->get_name() != taker->world || router.buttons_were_down()) continue;
 				router.hold_display(set_name, { taker->world, std::string{ world.display->holder->get_name() },
-					entt::to_integral(world.display->entity) });
+					entt::to_integral(world.display->entity), game_view ? game_view->rect : std::nullopt });
 			}
 		}
 
@@ -483,11 +501,17 @@ namespace
 				injection = injection_for(router, e, read, set_name, injected);
 			}
 			write(e, resolved.find(e.context->get_name()), bound, read, std::move(injection));
+			auto& ctx = e.context->state().ctx();
 			const auto world = shown_of(e.context);
-			if (world != shown.end() && world->display->pointer) {
-				e.context->state().ctx().insert_or_assign(scn::display_cursor{ world->display->camera, world->inside || world->held });
+			if (e.context->get_name() == lost) {
+				ctx.get<inp::input_state>().mouse = {};
+				ctx.erase<scn::display_cursor>();
+			} else if (world != shown.end() && world->display->pointer) {
+				const auto* held = router.held_display(set_name);
+				const bool may_press = !button_down || (held && held->world == e.context->get_name());
+				ctx.insert_or_assign(scn::display_cursor{ world->display->camera, world->inside || world->held, may_press });
 			} else {
-				e.context->state().ctx().erase<scn::display_cursor>();
+				ctx.erase<scn::display_cursor>();
 			}
 		}
 		// The worlds' input is written: the layers are not needed any more this frame.
@@ -523,6 +547,7 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 			egLOG_WARN("input", "inject into set '{}', which is not there: {} edge(s) dropped", dropped.set, dropped.edges);
 		}
 	}
+	router.set_buttons_were_down(any_mouse_button(router.raw_state()));
 	// Cleared after the pass: on the frame the last button goes up the owner still sees it.
 	if (!any_mouse_button(router.raw_state())) {
 		router.clear_holds();

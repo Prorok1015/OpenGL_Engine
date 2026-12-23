@@ -220,7 +220,7 @@ namespace
 		publish_problems(reg, std::move(rows));
 	}
 
-	void write_capture(entt::registry& reg, ui_layout_memory& memory, std::span<const laid_element> laid, glm::vec2 root_size,
+	void write_capture(entt::registry& reg, ui_layout_memory& memory, std::span<const laid_element> laid, scn::detail::ui_view view,
 		glm::ivec2 viewport_size)
 	{
 		if (!memory.wrote_capture
@@ -233,18 +233,19 @@ namespace
 		capture->keyboard = false;
 		memory.wrote_capture = true;
 		const bool sized = viewport_size.x > 0 && viewport_size.y > 0;
-		const glm::vec2 to_px = sized ? glm::vec2{ viewport_size } / root_size : glm::vec2{ 0.f };
+		const glm::vec2 to_px = sized ? glm::vec2{ viewport_size } / view.size : glm::vec2{ 0.f };
 		for (const laid_element& element : laid) {
 			const auto* takes = reg.try_get<scn::ui_capture>(element.entity);
 			if (!takes) continue;
 			capture->keyboard = capture->keyboard || takes->keyboard;
 			if (!sized) continue;
 			if (element.clip && cut_clip(element.clip, element.rect).empty()) continue;
-			glm::ivec4 region{ glm::ivec2{ glm::floor(element.rect.min * to_px) }, glm::ivec2{ glm::ceil(element.rect.max * to_px) } - 1 };
+			glm::ivec4 region{ glm::ivec2{ glm::floor((element.rect.min - view.origin) * to_px) },
+				glm::ivec2{ glm::ceil((element.rect.max - view.origin) * to_px) } - 1 };
 			if (element.clip) {
 				// The scissor's own pixels, those whose centres are inside: one it cuts away does not take the pointer.
-				const glm::ivec2 first{ glm::ceil(element.clip->min * to_px - 0.5f) };
-				const glm::ivec2 last = glm::ivec2{ glm::ceil(element.clip->max * to_px - 0.5f) } - 1;
+				const glm::ivec2 first{ glm::ceil((element.clip->min - view.origin) * to_px - 0.5f) };
+				const glm::ivec2 last = glm::ivec2{ glm::ceil((element.clip->max - view.origin) * to_px - 0.5f) } - 1;
 				region = { glm::max(glm::ivec2{ region }, first), glm::min(glm::ivec2{ region.z, region.w }, last) };
 			}
 			if (region.z < region.x || region.w < region.y) continue;
@@ -319,7 +320,7 @@ namespace
 		const auto* run = reg.ctx().find<scn::world_run_mode>();
 		const bool edit = run && run->mode == ecs::run_mode::edit;
 		if (laid_out && !edit) {
-			write_capture(reg, *memory, laid, root_size, viewport_size);
+			write_capture(reg, *memory, laid, scn::detail::ui_view_of(reg, order.camera, root_size), viewport_size);
 		} else {
 			clear_capture(reg, *memory);
 		}
@@ -338,6 +339,7 @@ scn::detail::ui_world_order scn::detail::walk_ui_world(entt::registry& reg)
 		const auto [e, depth] = stack.back();
 		stack.pop_back();
 		if (!reg.valid(e)) continue;
+		++out.nodes;
 		if (reg.all_of<ui_root>(e)) out.roots.push_back(e);
 		if (out.camera == entt::null && reg.all_of<camera_component>(e)) out.camera = e;
 		if (depth + 1 >= max_ui_depth) continue;
@@ -346,6 +348,16 @@ scn::detail::ui_world_order scn::detail::walk_ui_world(entt::registry& reg)
 		}
 	}
 	return out;
+}
+
+scn::detail::ui_view scn::detail::ui_view_of(const entt::registry& reg, entt::entity camera, glm::vec2 root_size)
+{
+	const auto* drawn = reg.try_get<camera_pipeline>(camera);
+	const auto* shown = reg.try_get<camera_component>(camera);
+	if (drawn && drawn->rect && has_area(*drawn->rect) && shown && shown->projection == camera_projection::ortho) {
+		return { { drawn->rect->left, drawn->rect->top }, { drawn->rect->right - drawn->rect->left, drawn->rect->bottom - drawn->rect->top } };
+	}
+	return { glm::vec2{ 0.f }, root_size };
 }
 
 std::optional<scn::detail::ui_layout_base> scn::detail::ui_layout_base_of(const entt::registry& reg, const ui_world_order& order)

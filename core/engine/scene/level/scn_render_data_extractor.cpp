@@ -7,6 +7,7 @@
 #include "scn_own_targets.h"
 #include "scn_screen_overlays.h"
 #include <snk/scene/level/scn_display_resize.h>
+#include <snk/scene/level/scn_input_displays.h>
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
 #include "scn_view_refresh.h"
@@ -845,6 +846,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         m_contexts.for_each([&](world_context& world) {
             if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
                 for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
+            }
+            if (const auto* pointers = world.state().ctx().find<scn::display_input_problems>()) {
+                for (const std::string& row : pointers->rows) view_rows.push_back({ &world, row });
             }
         });
         detail::publish_view_rows(m_contexts, view_rows);
