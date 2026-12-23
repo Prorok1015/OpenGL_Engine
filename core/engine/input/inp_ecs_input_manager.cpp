@@ -25,7 +25,9 @@ bool inp::ecs_input_manager::on_handle_event(wnd::handle win, const inp::input_e
 	} else if (const auto* payload = evt.get_payload<core::inp::mouse_click_event>()) {
 		m_raw.mouse[(std::underlying_type_t<inp::MOUSE_BUTTONS>)payload->key] = payload->action == core::inp::KEY_ACTION::DOWN;
 	} else if (const auto* payload = evt.get_payload<core::inp::cursor_move_event>()) {
-		m_raw.mouse_prev = m_raw.mouse_pos;
+		// Where the cursor was before its first event is not known: that one is no step.
+		if (!m_cursor_seen) m_raw.mouse_prev = payload->pos;
+		m_cursor_seen = true;
 		m_raw.mouse_pos = payload->pos;
 		m_raw.mouse_dir = m_raw.mouse_prev - m_raw.mouse_pos;
 	} else if (const auto* payload = evt.get_payload<core::inp::scroll_move_event>()) {
