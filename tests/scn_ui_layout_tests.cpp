@@ -12,6 +12,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -543,7 +544,7 @@ BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
 		{"__id":"00000000000000d1","name":"n","components":{
 			"root":{"__type":"ui_root_desc","size":[800,600]},
 			"a":{"__type":"ui_anchor_desc","min":[0.25,0.5],"max":[1,1],"offset_min":[1,2],"offset_max":[3,4],"pivot":[0,1]},
-			"cap":{"__type":"ui_capture_desc","keyboard":true}}}]})");
+			"cap":{"__type":"ui_capture_desc","keyboard":true,"disabled":true}}}]})");
 	entt::registry world;
 	scn::assemble_prefab(*assembler, world, world.create(), *load<scn::prefab_desc>(tag), "ui", tag);
 	const auto roots = world.view<scn::ui_root>();
@@ -557,6 +558,7 @@ BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
 	BOOST_TEST((a.offset_max == glm::vec2{ 3.f, 4.f }));
 	BOOST_TEST((a.pivot == glm::vec2{ 0.f, 1.f }));
 	BOOST_TEST(world.get<scn::ui_capture>(e).keyboard);
+	BOOST_TEST(world.get<scn::ui_capture>(e).disabled);
 
 	// Written and read back, a desc keeps its values; the defaults come back as the defaults.
 	const auto anchor_desc = load<scn::ui_anchor_desc>(put("a.desc",
@@ -587,6 +589,33 @@ BOOST_AUTO_TEST_CASE(descs_spawn_their_components_and_round_trip)
 	scn::ui_root_desc{}.serialize(root_out);
 	root_back.deserialize(*descs, root_out);
 	BOOST_TEST((root_back.size == glm::vec2{ 1920.f, 1080.f }));
+}
+
+// #1786
+BOOST_AUTO_TEST_CASE(a_style_desc_gives_the_looks_it_names_and_round_trips)
+{
+	const auto tag = put("styled.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000d2","name":"n","components":{"style":{"__type":"ui_style_desc",
+			"hovered":{"color":[1,0,0,1]},"pressed":{"texture":"res://textures/pressed.txm.desc","uv_rect":[0,0,0.5,1]},"disabled":{}}}}]})");
+	entt::registry world;
+	scn::assemble_prefab(*assembler, world, world.create(), *load<scn::prefab_desc>(tag), "ui", tag);
+	const auto styles = world.view<scn::ui_style>();
+	BOOST_REQUIRE_EQUAL(styles.size(), 1u);
+	const scn::ui_style& style = world.get<scn::ui_style>(styles.front());
+	scn::ui_style expected;
+	expected.hovered = scn::ui_state_look{ .color = glm::vec4{ 1.f, 0.f, 0.f, 1.f }, .texture = {}, .uv_rect = {} };
+	expected.pressed = scn::ui_state_look{ .color = {}, .texture = res::tag{ "res://textures/pressed.txm.desc" }, .uv_rect = glm::vec4{ 0.f, 0.f, 0.5f, 1.f } };
+	expected.disabled = scn::ui_state_look{};
+	BOOST_TEST((style == expected));
+
+	const auto written = load<scn::ui_style_desc>(put("style.desc", R"({"__type":"ui_style_desc","hovered":{"color":[1,0,0,1]}})"));
+	boost::json::object out;
+	written->serialize(out);
+	scn::ui_style_desc back;
+	back.deserialize(*descs, out);
+	BOOST_TEST((back.hovered == expected.hovered));
+	BOOST_TEST(!back.pressed);
+	BOOST_TEST(!back.disabled);
 }
 
 // #1636: a scroll container with two others inside it: "row" and "inner" hang out of "list", "gone" is wholly outside.

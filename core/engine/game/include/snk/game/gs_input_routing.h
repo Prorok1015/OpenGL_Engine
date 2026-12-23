@@ -1,6 +1,10 @@
 #pragma once
 #include <snk/common/snk_api.h>
+#include <snk/model_codec/res_tag.h>
+#include <glm/glm.hpp>
+#include <functional>
 #include <memory>
+#include <optional>
 
 namespace inp { class input_router; class action_map; }
 namespace scn { class context_manager; }
@@ -30,4 +34,20 @@ namespace gs
 	// world reads actions.
 	SNK_API void route_input(inp::input_router& router, scn::context_manager& contexts,
 		const std::shared_ptr<const inp::action_map>& actions);
+
+	// What routing through screen displays needs of the host (#1634).
+	struct display_routing
+	{
+		// The window in framebuffer pixels: the main view of the default target's cameras without a viewport.
+		glm::ivec2 window_size{ 0 };
+		// The extent of a described target, for a display with an authored uv_rect.
+		std::function<std::optional<glm::ivec2>(const res::tag&)> target_size{};
+	};
+
+	// Over a game view (input_router::bind_game_view, the default target) the worlds its set shows by screen displays with a
+	// display_input are fed too: each gets the cursor in the viewport pixels of the shown camera and a scn::display_cursor.
+	// Their base layers lie over those of the other worlds, the higher z on top, unless the level gives an order;
+	// modal_to_world makes the layer block what is below. The two-argument forms route the same with no window.
+	SNK_API void route_input(inp::input_router& router, scn::context_manager& contexts,
+		const std::shared_ptr<const inp::action_map>& actions, const display_routing& displays);
 }

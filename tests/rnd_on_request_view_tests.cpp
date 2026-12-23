@@ -11,12 +11,15 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_display_fit.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -154,6 +157,32 @@ namespace
 }
 
 BOOST_FIXTURE_TEST_SUITE(RndOnRequestViewTests, on_request_fixture)
+
+// display_fit resize writes the viewport, the ui_root and the camera's rect (#1632): one redraw, and only then.
+BOOST_AUTO_TEST_CASE(AViewThatADisplayResizes_IsDrawnOnceAfterTheResize)
+{
+	auto& room = add_view("room", 0, {}, { 0, 0, 640, 360 }, scn::camera_refresh::every_frame);
+	auto& hud = add_view("hud", 5, k_screen, { 0, 0, 64, 64 });
+	const entt::entity root = hud.state().create();
+	hud.state().emplace<scn::ui_root>(root);
+	pipeline_of(hud).rect = scn::ortho_rect{ 0.f, 64.f, 0.f, 64.f };
+	add_screen_display(room, "hud");
+	auto& reg = room.state();
+	const entt::entity display = reg.view<scn::world_display>().front();
+	reg.get<scn::world_display>(display).anchors = scn::display_anchors{ { 0.f, 0.f }, { 0.5f, 0.5f } };
+	reg.emplace<scn::display_fit>(display, scn::display_fit{ scn::display_fit_mode::resize });
+	settle();
+	BOOST_TEST(count()[5] == 0);
+	const auto size = [&hud] { return hud.state().get<scn::camera_component>(camera_of(hud)).m_viewport.size; };
+	BOOST_TEST((size() == glm::ivec2{ 320, 180 }));
+
+	set_viewport(room, { 0, 0, 800, 600 });
+	BOOST_TEST(count()[5] == 1);
+	BOOST_TEST((size() == glm::ivec2{ 400, 300 }));
+	const glm::vec2 units = hud.state().get<scn::ui_root>(root).size;
+	BOOST_TEST((*pipeline_of(hud).rect == scn::ortho_rect{ 0.f, units.x, 0.f, units.y }));
+	BOOST_TEST(count()[5] == 0);
+}
 
 BOOST_AUTO_TEST_CASE(AView_IsDrawnOnceWhenAsked_AndItsTargetIsLeftAloneOtherwise)
 {
@@ -358,6 +387,9 @@ BOOST_AUTO_TEST_CASE(AComponentThatShows_AsksWhenItIsMade_Changed_AndRemoved)
 	check("hidden_component", scn::hidden_component{});
 	check("spatial_layers", scn::spatial_layers{});
 	check("world_display", scn::world_display{});
+	check("ui_capture", scn::ui_capture{});
+	check("ui_state", scn::ui_state{});
+	check("ui_style", scn::ui_style{});
 	check("renderable", scn::renderable{});
 	check("mesh_component", scn::mesh_component{});
 	check("material_desc_component", scn::material_desc_component{});

@@ -278,6 +278,22 @@ BOOST_AUTO_TEST_CASE(AParentAndAComponentWrittenAsReferenceObjects_KeepTheirPlac
 	BOOST_TEST(nested.guid.has_value());
 }
 
+// #1786: a texture two optionals deep (a look, and what it gives) is a usage of a field, so Used by, a rename and a delete see it.
+BOOST_AUTO_TEST_CASE(TheTexturesOfTheLooksOfAUiStyle_AreFieldUsages)
+{
+	const std::vector<edt::raw_reference> found = edt::collect_raw_references(json::parse(R"({ "__type": "prefab_desc", "children": [ {
+		"__id": "00000000000000a1", "components": { "style": { "__type": "ui_style_desc",
+			"disabled": { "texture": "res://ui/off.txm.desc" }, "pressed": { "color": [1, 0, 0, 1], "texture": "res://ui/down.txm.desc" },
+			"hovered": { "texture": { "guid": "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f", "path": "res://ui/over.txm.desc" } },
+			"focused": { "color": [1, 1, 0, 1] } } } } ] })"));
+	const std::vector<std::string> expected{ "disabled", "pressed", "hovered" };
+	BOOST_REQUIRE_EQUAL(found.size(), expected.size());
+	for (std::size_t i = 0; i < expected.size(); ++i) {
+		BOOST_TEST(found[i].json_pointer == "/children/0/components/style/" + expected[i] + "/texture");
+		BOOST_TEST((edt::classify_reference(found[i], descs.get()) == edt::usage_kind::field), expected[i]);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(WithoutADescSystem_OnlyThePlaceSaysAnything)
 {
 	BOOST_TEST((edt::classify_reference(*at(k_node + "/components/mesh/geometry"), nullptr) == edt::usage_kind::loose));

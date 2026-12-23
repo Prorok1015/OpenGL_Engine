@@ -94,9 +94,12 @@
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_world_display_desc.h>
 #include <snk/scene/level/scn_display_input_desc.h>
+#include <snk/scene/level/scn_display_fit_desc.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
@@ -190,6 +193,8 @@ namespace gs
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,
 			// Engine events a module's event_reader<T> copies out of the bus.
 			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
+			// #1634: the pointer events of UI elements and the ctx of a world a screen display gives input.
+			scn::ui_pointer_event, scn::ui_pointer_kind, scn::display_cursor, scn::ui_focus, scn::ui_drag,
 			// The module constructs and moves it, so its size stays in the key; its logic is behind exports since #922 PR 3.
 			ds::app_data_storage,
 			// register_desc_spawner builds the pair and inserts it into the assembler's map in module code;
@@ -234,7 +239,7 @@ namespace gs
 			rnd::material_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
 			scn::mesh_node_desc, scn::camera_desc, scn::camera_viewport, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
 			scn::camera_refresh, scn::ortho_rect, scn::world_display_desc, scn::display_output, scn::display_anchors, scn::display_camera_path,
-			scn::display_input_desc, scn::display_input_mode,
+			scn::display_input_desc, scn::display_input_mode, scn::display_fit_desc, scn::display_fit_mode,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
 			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
@@ -245,7 +250,7 @@ namespace gs
 			// #1636: a UI picture or panel and the clip of a scroll container.
 			scn::ui_clip_desc, scn::ui_image_desc,
 			// #1637: the desc of a scrolling grid.
-			scn::ui_grid_desc,
+			scn::ui_grid_desc, scn::ui_style_desc, scn::ui_state_look,
 			// #1655: the text desc, its enums and what scn::measure_text takes and returns by value or reference (the
 			// component comes with engine_component_types).
 			scn::text_desc, scn::text_wrap, scn::text_overflow, scn::text_align_h, scn::text_align_v,

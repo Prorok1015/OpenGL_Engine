@@ -1,6 +1,8 @@
 #include "scn_screen_overlays.h"
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_display_fit.h>
+#include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_world_display.h>
@@ -45,7 +47,7 @@ namespace
 		out.uv_rect = shown.uv_rect;
 		out.z = shown.display->z;
 		out.rect_px = scn::display_rect(shown.display->anchors.value_or(scn::display_anchors{}), main_view_size,
-			scn::ui_scale(static_cast<float>(main_view_size.y)));
+			scn::display_scale(shown.world->state().try_get<scn::display_fit>(shown.entity), static_cast<float>(main_view_size.y)));
 		return out;
 	}
 }

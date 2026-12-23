@@ -9,6 +9,7 @@
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/scene/level/scn_world_display_desc.h>
 #include <snk/scene/level/scn_display_input_desc.h>
+#include <snk/scene/level/scn_display_fit_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_engine_component_list.h>
 #include <snk/scene/level/scn_screen_anchor.h>
@@ -41,7 +42,7 @@ namespace
 				{"__id":"00000000000000a1","name":"Cam","components":{"camera":{"__type":"camera_desc","__version":2},
 					"view":{"__type":"camera_pipeline_desc"}}},
 				{"__id":"00000000000000a2","name":"Sun","components":{"light":{"__type":"directional_light_desc"}}},
-				{"__id":"00000000000000a3","name":"Marker","components":{"marker":{"__type":"screen_anchor_desc"},"display":{"__type":"world_display_desc"},"input":{"__type":"display_input_desc"}}},
+				{"__id":"00000000000000a3","name":"Marker","components":{"marker":{"__type":"screen_anchor_desc"},"display":{"__type":"world_display_desc"},"input":{"__type":"display_input_desc"},"fit":{"__type":"display_fit_desc"}}},
 				{"__id":"00000000000000a4","name":"Sky","components":{"sky":{"__type":"skybox_desc"}}},
 				{"__id":"00000000000000a5","name":"Mesh","components":{"mesh":{"__type":"mesh_node_desc"},
 					"skin":{"__type":"skinning_desc","bone_count":2}}},
@@ -575,6 +576,18 @@ BOOST_AUTO_TEST_CASE(ADisplayInputDescReadsAndRoundTrips)
 	const entt::entity restored = target.create();
 	BOOST_REQUIRE(entry->read(*entry->schema, target, restored, data, desc::read_context{}));
 	BOOST_TEST((target.get<scn::display_input>(restored) == shown));
+}
+
+BOOST_AUTO_TEST_CASE(ADisplayFitDescReadsItsFields)
+{
+	auto desc = std::dynamic_pointer_cast<scn::display_fit_desc>(descs->create_instance("display_fit_desc", res::tag{}));
+	BOOST_REQUIRE(desc);
+	desc->deserialize(*descs, boost::json::parse(R"({"mode":"resize","reference_height":720,"player_scale":1.5})").as_object());
+	entt::registry reg;
+	const entt::entity node = reg.create();
+	scn::assemble_display_fit(reg, node, *desc, "monitor");
+	BOOST_TEST((reg.get<scn::display_fit>(node) == scn::display_fit{ scn::display_fit_mode::resize, 720.f, 1.5f }));
+	BOOST_REQUIRE(catalog.find("scn.display_fit"));
 }
 
 BOOST_AUTO_TEST_CASE(AWorldDisplayRoundTrips)

@@ -18,6 +18,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include "pipeline/rnd_pipeline_library.h"
@@ -180,6 +181,10 @@ namespace
 			reg.emplace<scn::world_transform>(panel, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
 			reg.emplace<scn::ui_image>(panel, scn::ui_image{ .texture = premultiplied ? res::tag{ res::tag::memory, "frame_allocation/card" } : res::tag{},
 				.border = glm::vec4{ 0.1f }, .uv_border = glm::vec4{ 0.25f }, .premultiplied = premultiplied });
+			// And a look of its state (#1786).
+			reg.emplace<scn::ui_capture>(panel).disabled = true;
+			reg.emplace<scn::ui_style>(panel).disabled = scn::ui_state_look{ .color = glm::vec4{ 0.5f },
+				.texture = res::tag{ res::tag::memory, "frame_allocation/card" }, .uv_rect = {} };
 			if (premultiplied) reg.emplace<scn::ui_clip_rect>(panel, scn::ui_clip_rect{ { -1.f, -1.f }, { 1.f, 0.5f } });
 		}
 		fx.add_skybox(world);
