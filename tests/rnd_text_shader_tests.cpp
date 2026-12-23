@@ -1,9 +1,11 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_stream_layout.hpp"
+#include <snk/render/text/rnd_text_effects.h>
 
 #include <boost/json.hpp>
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -68,6 +70,19 @@ BOOST_AUTO_TEST_CASE(BothTextShaders_DeclareTheUiMode_WithOneOutputAndNoWeight)
 	BOOST_TEST(branch.find("out ") != std::string::npos);
 	BOOST_TEST(branch.find("out ") == branch.rfind("out "));
 	BOOST_TEST(branch.find("fragWeight") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TheLayersOfTheShader_AreThoseOfTheEnum)
+{
+	const std::string lib = rnd::blank_comments(core_res("shaders/text_effects_lib.glsl"));
+	const auto is = [&](const char* name, rnd::text_layer layer) {
+		BOOST_TEST(lib.find(std::format("const int {} = {};", name, static_cast<int>(layer))) != std::string::npos, name);
+	};
+	is("TEXT_LETTERS", rnd::text_layer::letters);
+	is("TEXT_OUTLINE", rnd::text_layer::outline);
+	is("TEXT_GLOW", rnd::text_layer::glow);
+	is("TEXT_SHADOW", rnd::text_layer::shadow);
+	is("TEXT_ALL", rnd::text_layer::all);
 }
 
 // The material compiler adds ALPHA_TEST to every material with an alpha_cutoff above 0, a blend text's too: the shader

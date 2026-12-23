@@ -9,6 +9,7 @@
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_frame_stream.h>
@@ -220,7 +221,7 @@ namespace
 		}
 	};
 
-	// A blend and a cutout text; the camera of layer 0 is orthographic, so its texts are snapped to its pixels.
+	// A blend and a cutout text, both with an outline and a shadow; the camera of layer 0 is orthographic, so its texts are snapped to its pixels.
 	std::shared_ptr<text_draw_counter> add_texts(frame_allocation_fixture& fx, scn::world_context& world)
 	{
 		auto& resources = fx.storage.require<res::resource_system>();
@@ -248,6 +249,7 @@ namespace
 			// One of them in a container (#1636), which cuts it in every view.
 			if (mode == scn::text_render_mode::cutout) reg.emplace<scn::ui_clip_rect>(e, scn::ui_clip_rect{ { -1.f, -1.f }, { 1.f, 1.f } });
 			reg.emplace<scn::text_component>(e, std::move(text));
+			reg.emplace<scn::text_effects>(e, scn::text_effects{ .outline_width = 0.05f, .shadow_offset = { 0.05f, 0.05f } });
 			glm::mat4 at{ 1.f };
 			at[3] = { -1.f, 1.f, -5.f, 1.f };
 			reg.emplace<scn::world_transform>(e, scn::world_transform{ at });
@@ -347,7 +349,8 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithTexts_TakesNothingFromTheHeapInRender)
 
 	check_no_allocations(fx.frames(k_counted_frames));
 	// Two texts, three cameras.
-	BOOST_TEST(texts->draws == 6u);
+	// In each of the three views one of the blend text and a draw a layer of the cutout one.
+	BOOST_TEST(texts->draws == 12u);
 	fx.storage.require<res::resource_system>().unregistrate_adapter(test_fonts::tfont_adapter::INFO);
 }
 

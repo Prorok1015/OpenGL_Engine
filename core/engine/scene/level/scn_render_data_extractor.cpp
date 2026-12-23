@@ -11,8 +11,10 @@
 #include "scn_view_refresh.h"
 #include "scn_view_rows.h"
 #include "scn_ui_draw.h"
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_engine_material.h>
 #include <snk/render/rnd_frame_stream.h>
+#include <snk/render/text/rnd_text_effects.h>
 #include <snk/render/text/rnd_text_geometry.h>
 #include <array>
 #include <bit>
@@ -143,6 +145,10 @@ namespace {
             run.color = text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
             run.pixel_snap = text.pixel_snap;
+            if (const auto* asked = reg.try_get<scn::text_effects>(entity)) {
+                run.effects = static_cast<std::uint32_t>(frame.effects.size());
+                frame.effects.push_back(rnd::drawable_effects(scn::detail::effects_of(*asked), run.render_mode, text.color.a));
+            }
             run.bounds = layout->run.bounds;
             run.lines = layout->run.lines;
             run.first_glyph = static_cast<std::uint32_t>(frame.glyphs.size());
@@ -163,6 +169,26 @@ namespace {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
         }
         return waits;
+    }
+
+    void report_cut_effects(scn::context_manager& contexts, std::vector<scn::detail::view_row>& rows)
+    {
+        contexts.for_each([&](scn::world_context& w) {
+            if (!w.extract()) return;
+            const entt::registry& reg = w.state();
+            for (const auto [entity, text, effects] : reg.view<const scn::text_component, const scn::text_effects>().each()) {
+                const std::string cut = rnd::cut_effects_text(scn::detail::effects_of(effects), static_cast<rnd::text_render_mode>(text.render_mode));
+                if (!cut.empty()) {
+                    rows.push_back({ &w, std::format("effects of text '{}': {}", scn::detail::node_path_text(reg, entity), cut) });
+                }
+            }
+        });
+    }
+
+    bool draws_by_hierarchy(const rnd::frame_context& context, const res::tag& pipeline)
+    {
+        const rnd::compiled_pipeline* built = context.hierarchy_order && context.built_pipeline ? context.built_pipeline(pipeline) : nullptr;
+        return built && built->sorts_by_hierarchy();
     }
 
     // The place of each entity in a walk of its world's nodes, by entity index: depth first, a parent before its children,
@@ -313,14 +339,23 @@ namespace {
             for (const rnd::text_run& run : m_runs) {
                 const std::size_t pages = page_count(run);
                 m_range_bound += pages;
+                if (const rnd::text_effects* effects = m_frame.effects_of(run)) {
+                    const std::size_t layers = rnd::layers_of(*effects, run.render_mode, true).size();
+                    m_draw_bound += pages * layers;
+                    m_layer_bound += layers;
+                } else {
+                    m_draw_bound += pages;
+                }
                 most = std::max(most, pages);
             }
             m_ranges.reserve(m_range_bound);
             m_snapped.reserve(most);
         }
 
-        // The most draws one camera gets: one for each page of each run.
-        std::size_t ranges() const { return m_range_bound; }
+        // The most draws one camera gets: one for each layer on each page of each run.
+        std::size_t draws() const { return m_draw_bound; }
+        // The most layers with parameters of their own in one camera.
+        std::size_t layers() const { return m_layer_bound; }
 
         void add(const entt::registry& reg, rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
             const hierarchy_places* places)
@@ -328,6 +363,8 @@ namespace {
             auto& stream = context.data.require<rnd::frame_stream>();
             const rnd::camera_render_data_t& camera = packet.camera;
             const glm::mat4 clip_from_world = camera.projection_matrix * camera.view_matrix;
+            const bool by_hierarchy = draws_by_hierarchy(context, camera.pipeline);
+            const int page_size = services.atlas().options().page_size;
             for (std::size_t index = 0; index < m_runs.size(); ++index) {
                 const rnd::text_run& run = m_runs[index];
                 if (run.glyph_count == 0) {
@@ -360,27 +397,47 @@ namespace {
                 const rnd::variant_id variant = cutout ? context.materials->get(material).opaque
                     : context.materials->get(material).base;
                 const float view_depth = -(camera.view_matrix * run.world[3]).z;
-                for (const rnd::text_page_range& range : ranges) {
-                    own.texture = services.page_texture(range.page);
-                    if (!own.texture.is_valid()) {
-                        continue;
+                rnd::draw_call_t dc;
+                dc.geometry = rnd::frame_stream_geometry;
+                dc.transform = run.world;
+                dc.material = material;
+                dc.variant = variant;
+                dc.layers = *visible;
+                dc.sort_key = rnd::make_sort_key(cutout ? rnd::draw_pass::opaque : rnd::draw_pass::transparent,
+                    variant.value, material.index, view_depth);
+                if (places) {
+                    dc.hierarchy_order = places->order(entity, rnd::hierarchy_place::text);
+                }
+                const auto draw_pages = [&] {
+                    for (const rnd::text_page_range& range : ranges) {
+                        own.texture = services.page_texture(range.page);
+                        if (!own.texture.is_valid()) {
+                            continue;
+                        }
+                        dc.ind_begin = range.range.ind_begin;
+                        dc.indices_count = range.range.indices_count;
+                        dc.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
+                        packet.per_draw.push_back(own);
+                        (cutout ? packet.opaque_draws : packet.transparent_draws).push_back(dc);
                     }
-                    rnd::draw_call_t dc;
-                    dc.geometry = rnd::frame_stream_geometry;
-                    dc.ind_begin = range.range.ind_begin;
-                    dc.indices_count = range.range.indices_count;
-                    dc.transform = run.world;
-                    dc.material = material;
-                    dc.variant = variant;
-                    dc.layers = *visible;
-                    dc.sort_key = rnd::make_sort_key(cutout ? rnd::draw_pass::opaque : rnd::draw_pass::transparent,
-                        variant.value, material.index, view_depth);
-                    if (places) {
-                        dc.hierarchy_order = places->order(entity, rnd::hierarchy_place::text);
+                };
+                const rnd::text_effects* effects = m_frame.effects_of(run);
+                if (!effects) {
+                    draw_pages();
+                    continue;
+                }
+                const glm::vec4 slice = rnd::effect_slice(*effects, page_size);
+                // A whole layer before the next one: the outline of a letter does not cover its neighbour, whatever pages they are on.
+                // The draws of a text have one sort key and one place in the hierarchy, and both sorts keep the order of equals.
+                for (const rnd::text_layer layer : rnd::layers_of(*effects, run.render_mode, by_hierarchy)) {
+                    dc.params = {};
+                    own.slice = glm::vec4{ 0.0f };
+                    if (layer != rnd::text_layer::letters) {
+                        own.slice = slice;
+                        dc.params.index = static_cast<std::uint32_t>(packet.params.size());
+                        packet.params.push_back(rnd::effect_params(*effects, layer));
                     }
-                    dc.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
-                    packet.per_draw.push_back(own);
-                    (cutout ? packet.opaque_draws : packet.transparent_draws).push_back(dc);
+                    draw_pages();
                 }
             }
         }
@@ -407,7 +464,10 @@ namespace {
             const std::optional<rnd::pixel_grid>& grid)
         {
             const rnd::text_run& run = m_runs[index];
-            const rnd::text_geometry_style style{ run.color, run.render_mode, run.clip_box };
+            rnd::text_geometry_style style{ run.color, run.render_mode, run.clip_box };
+            if (const rnd::text_effects* effects = m_frame.effects_of(run)) {
+                style.shadow_offset = effects->shadow_offset * run.size;
+            }
             if (grid) {
                 m_snapped.clear();
                 rnd::append_text_quads(stream, m_frame.glyphs_of(run), style, grid, m_snapped);
@@ -426,6 +486,8 @@ namespace {
         const rnd::text_frame& m_frame;
         std::span<const rnd::text_run> m_runs;
         std::size_t m_range_bound = 0;
+        std::size_t m_draw_bound = 0;
+        std::size_t m_layer_bound = 0;
         std::pmr::vector<built_run> m_shared{ ds::frame_allocator() };
         std::pmr::vector<rnd::text_page_range> m_ranges{ ds::frame_allocator() };
         std::pmr::vector<rnd::text_page_range> m_snapped{ ds::frame_allocator() };
@@ -444,9 +506,11 @@ namespace {
         std::size_t worlds = 0;
         std::size_t runs = 0;
         std::size_t glyphs = 0;
+        std::size_t effects = 0;
         contexts.for_each([&](scn::world_context& w) {
             if (!w.extract() || is_left_out(w)) return;
             ++worlds;
+            effects += w.state().view<scn::text_effects>().size();
             w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
                 ++runs;
                 glyphs += text.text.size() + 3;
@@ -455,6 +519,7 @@ namespace {
         frame.worlds.reserve(worlds);
         frame.runs.reserve(runs);
         frame.glyphs.reserve(glyphs);
+        frame.effects.reserve(effects);
         return frame;
     }
 }
@@ -525,6 +590,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     if (m_text) {
         ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
         text_frame = &make_text_frame(context, m_contexts, is_idle_world);
+        report_cut_effects(m_contexts, view_rows);
     }
     // The camera of each packet, in step with the packets.
     std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
@@ -609,7 +675,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             auto meshes_view = reg.view<scn::name_component, scn::mesh_component, scn::geometry_component, scn::material_desc_component, scn::world_transform, scn::renderable>();
             auto mesh_count = meshes_view.size_hint();
-            const std::size_t text_draws = texts ? texts->ranges() : 0;
+            const std::size_t text_draws = texts ? texts->draws() : 0;
             packet.opaque_draws.reserve(mesh_count + text_draws);
             packet.transparent_draws.reserve(mesh_count + images + text_draws);
             packet.per_draw.reserve(images + text_draws + shown_textures.size());
@@ -628,7 +694,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.geometries.reserve(mesh_count + 1);
             packet.skins.reserve(skinned_mesh_estimate);
             const auto own_params = reg.view<scn::material_params_override>();
-            packet.params.reserve(own_params.size());
+            packet.params.reserve(own_params.size() + (texts ? texts->layers() : 0));
             const auto layers = reg.view<scn::spatial_layers>();
             std::pmr::unordered_map<res::tag, uint32_t> geometry_ids(ds::frame_allocator());
             std::pmr::unordered_map<res::tag, uint32_t> skin_ids(ds::frame_allocator());

@@ -24,6 +24,8 @@ namespace rnd
 {
 	// Distance field range of the SDF rasterizer, px at its em size (EPIC-68 section 4.2).
 	inline constexpr int sdf_spread_px = 6;
+	// The em the SDF rasterizer makes its bitmaps at (EPIC-68 section 4.2).
+	inline constexpr int sdf_em_px = 48;
 
 	// A cell of the atlas is keyed by the glyph index, not the codepoint (EPIC-68 section 4.2). `font` is the caller's
 	// opaque id of a font.

@@ -96,6 +96,7 @@
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -245,6 +246,7 @@ namespace gs
 			scn::text_desc, scn::text_wrap, scn::text_overflow, scn::text_align_h, scn::text_align_v,
 			scn::text_render_mode,
 			scn::text_measure_request, scn::text_measure,
+			scn::text_effects_desc,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:

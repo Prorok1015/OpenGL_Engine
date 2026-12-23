@@ -151,6 +151,33 @@ BOOST_AUTO_TEST_CASE(PixelSnap_MovesGlyphsOfOneLineByOneVerticalShift)
 	BOOST_TEST(std::abs(pixel_baseline - std::round(pixel_baseline)) < 1e-3f);
 }
 
+BOOST_AUTO_TEST_CASE(AShadow_MakesTheQuadLargerOnItsSide_TheLetterStaysWhereItWas)
+{
+	rnd::text_geometry_style style;
+	style.shadow_offset = { 2.0f, 4.0f };
+	const built down_right({ glyph_at(2.0f, 3.0f) }, style);
+	BOOST_REQUIRE_EQUAL(down_right.stream.vertices().size(), 4u);
+	check_corner(down_right.stream.vertices()[0], 2.0f, -27.0f, 0.0f, 1.2f);
+	check_corner(down_right.stream.vertices()[2], 14.0f, -3.0f, 0.6f, 0.0f);
+
+	style.shadow_offset = { -2.0f, -4.0f };
+	const built up_left({ glyph_at(2.0f, 3.0f) }, style);
+	BOOST_REQUIRE_EQUAL(up_left.stream.vertices().size(), 4u);
+	check_corner(up_left.stream.vertices()[0], 0.0f, -23.0f, -0.1f, 1.0f);
+	check_corner(up_left.stream.vertices()[2], 12.0f, 1.0f, 0.5f, -0.2f);
+}
+
+BOOST_AUTO_TEST_CASE(AShadow_IsCutToTheBoxOfItsText)
+{
+	rnd::text_geometry_style style;
+	style.shadow_offset = { 4.0f, -4.0f };
+	style.clip_box = { 13.0f, 0.0f };
+	const built text({ glyph_at(1.0f, 3.0f) }, style);
+	BOOST_REQUIRE_EQUAL(text.stream.vertices().size(), 4u);
+	check_corner(text.stream.vertices()[0], 1.0f, -23.0f, 0.0f, 1.0f);
+	check_corner(text.stream.vertices()[2], 13.0f, 1.0f, 0.6f, -0.2f);
+}
+
 BOOST_AUTO_TEST_CASE(PixelGrid_IsThereOnlyForASquareOrthographicView)
 {
 	const glm::mat4 ortho = glm::ortho(0.0f, 100.0f, 0.0f, 50.0f, -1.0f, 1.0f);

@@ -9,6 +9,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
 // to its registration, from outside the component: no member, base or virtual function is added to it. The render and
@@ -45,6 +46,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_image, (), (texture, uv_rect, color, border, uv_border, premultiplied, size))
 	BOOST_DESCRIBE_STRUCT(text_component, (), (text, font, size, color, align_h, align_v, box, wrap, overflow,
 		max_lines, line_spacing, render_mode, pixel_snap))
+	BOOST_DESCRIBE_STRUCT(text_effects, (), (outline_width, outline_color, glow_radius, glow_color, shadow_offset, shadow_softness,
+		shadow_color))
 }
 
 void scn::register_engine_components(component_catalog& catalog)
@@ -70,6 +73,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_anchor>(catalog, "scn.ui_anchor");
 	add_engine_component<ui_capture>(catalog, "scn.ui_capture");
 	add_engine_component<text_component>(catalog, "scn.text");
+	add_engine_component<text_effects>(catalog, "scn.text_effects");
 	add_engine_component<hidden_component>(catalog, "scn.hidden");
 	add_engine_component<ui_clip>(catalog, "scn.ui_clip");
 	add_engine_component<ui_image>(catalog, "scn.ui_image");

@@ -7,6 +7,7 @@
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/driver/rnd_driver_interface.h>
@@ -213,6 +214,35 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		}
 	};
 
+	// The same letters with the distance field around them that a real rasterizer makes.
+	struct field_rasterizer : rnd::glyph_rasterizer_interface
+	{
+		batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
+			std::stop_token) const override
+		{
+			constexpr glm::ivec2 box{ 19, 34 };
+			constexpr int spread = rnd::sdf_spread_px;
+			batch_result result;
+			for (const rnd::glyph_request& request : requests) {
+				rnd::glyph_raster raster;
+				raster.request = request;
+				raster.size = box + 2 * spread;
+				raster.offset = { 2 - spread, 34 + spread };
+				for (int y = 0; y < raster.size.y; ++y) {
+					for (int x = 0; x < raster.size.x; ++x) {
+						const glm::vec2 half = glm::vec2{ box } * 0.5f;
+						const glm::vec2 out = glm::abs(glm::vec2{ x, y } + 0.5f - static_cast<float>(spread) - half) - half;
+						const float distance = glm::length(glm::max(out, 0.f)) + std::min(std::max(out.x, out.y), 0.f);
+						const float field = std::clamp(0.5f - distance * 0.5f / static_cast<float>(spread), 0.f, 1.f);
+						raster.pixels.push_back(static_cast<std::uint8_t>(field * 255.f + 0.5f));
+					}
+				}
+				result.rasters.push_back(std::move(raster));
+			}
+			return result;
+		}
+	};
+
 	res::tag use_square_font()
 	{
 		auto& rs = storage.require<res::resource_system>();
@@ -220,16 +250,18 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		if (!m_fonts) {
 			m_fonts = true;
 			rs.registrate_adapter<test_fonts::tfont_adapter>(test_fonts::tfont_adapter::INFO);
-			storage.require<rnd::text_services>().set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
+			std::shared_ptr<rnd::glyph_rasterizer_interface> rasterizer = std::make_shared<square_rasterizer>();
+			if (letters_with_field) rasterizer = std::make_shared<field_rasterizer>();
+			storage.require<rnd::text_services>().set_glyph_rasterizer(rasterizer,
 				[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
 					done(work(std::stop_token{}));
 				});
-			memory_files->files[font] = test_util::to_bytes("glyph 65 600\n");
+			memory_files->files[font] = test_util::to_bytes("glyph 65 600\nglyph 66 450\n");
 		}
 		return font;
 	}
 
-	void add_text(glm::vec3 origin, scn::text_component text)
+	entt::entity add_text(glm::vec3 origin, scn::text_component text)
 	{
 		text.font = use_square_font();
 		auto& reg = world->state();
@@ -238,6 +270,7 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		glm::mat4 at{ 1.f };
 		at[3] = glm::vec4{ origin, 1.f };
 		reg.emplace<scn::world_transform>(e, scn::world_transform{ at });
+		return e;
 	}
 
 	color pixel_at(glm::vec2 point) const
@@ -303,6 +336,8 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 
 	const res::tag target{ res::tag::memory, "gl_picture/target" };
 	scn::world_context* world = nullptr;
+	// Before the first text.
+	bool letters_with_field = false;
 	std::shared_ptr<per_draw_extractor> per_draw = std::make_shared<per_draw_extractor>();
 
 private:
@@ -848,6 +883,90 @@ BOOST_AUTO_TEST_CASE(Texts_UnderTheUiMode_BlendTheirPremultipliedColour, * tt::d
 	check_point({ -0.65f, 0.45f }, { 0, 128, 128 });
 	check_point({ 0.35f, 0.45f }, { 255, 0, 0 });
 	check_point({ -0.65f, -0.5f }, { 0, 0, 255 });
+}
+
+// #1660. At size 64 the letters are 25 px wide and 45 px high; the "A" at {20, 10} covers x 23..48 and y 16..61. "BA" leaves 3 px
+// between its letters, less than the outline.
+BOOST_AUTO_TEST_CASE(TextEffects_InAUiView_AreUnderEveryLetter_AndCutByTheContainer, * tt::disabled())
+{
+	letters_with_field = true;
+	show_ui();
+	auto& reg = world->state();
+	const auto label = [](std::string value, scn::text_render_mode mode) {
+		scn::text_component text;
+		text.text = std::move(value);
+		text.size = 64.f;
+		text.color = { 0.f, 1.f, 0.f, 1.f };
+		text.render_mode = mode;
+		return text;
+	};
+	const scn::text_effects red_outline{ .outline_width = 0.1f, .outline_color = { 1.f, 0.f, 0.f, 1.f },
+		.shadow_offset = { 0.1f, 0.1f }, .shadow_color = { 0.f, 0.f, 1.f, 1.f } };
+	const std::array<int, 4> letter{ 0, 255, 0, 255 };
+	const std::array<int, 4> outline{ 255, 0, 0, 255 };
+	const std::array<int, 4> shadow{ 0, 0, 255, 255 };
+	const std::array<int, 4> none{ 0, 0, 0, 0 };
+	constexpr int frames_to_load = 12;
+	for (const scn::text_render_mode mode : { scn::text_render_mode::blend, scn::text_render_mode::cutout }) {
+		BOOST_TEST_CONTEXT((mode == scn::text_render_mode::blend ? "blend" : "cutout")) {
+			const entt::entity one = add_text({ 20.f, -10.f, 0.f }, label("A", mode));
+			reg.emplace<scn::text_effects>(one, red_outline);
+			BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+			draw();
+			check_pixel(35, 40, letter);
+			check_pixel(20, 40, outline);
+			check_pixel(51, 40, outline);
+			check_pixel(58, 40, shadow);
+			check_pixel(12, 40, none);
+			check_pixel(66, 40, none);
+
+			reg.emplace<scn::ui_clip_rect>(one, scn::ui_clip_rect{ { 30.f, 0.f }, { 54.f, 100.f } });
+			draw();
+			check_pixel(35, 40, letter);
+			check_pixel(20, 40, none);
+			check_pixel(51, 40, outline);
+			check_pixel(58, 40, none);
+			reg.destroy(one);
+
+			const entt::entity two = add_text({ 20.f, -10.f, 0.f }, label("BA", mode));
+			reg.emplace<scn::text_effects>(two, red_outline);
+			BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+			draw();
+			check_pixel(46, 40, letter);
+			check_pixel(52, 40, letter);
+			reg.destroy(two);
+		}
+	}
+
+	const entt::entity glowing = add_text({ 20.f, -10.f, 0.f }, label("A", scn::text_render_mode::blend));
+	reg.emplace<scn::text_effects>(glowing, scn::text_effects{ .glow_radius = 0.125f, .glow_color = { 0.f, 0.f, 1.f, 1.f } });
+	draw();
+	const int at_letter = pixel_at({ 21.5f / k_side * 2.f - 1.f, 1.f - 40.5f / k_side * 2.f })[2];
+	const int further = pixel_at({ 18.5f / k_side * 2.f - 1.f, 1.f - 40.5f / k_side * 2.f })[2];
+	BOOST_TEST(at_letter > further);
+	BOOST_TEST(further > 0);
+	check_pixel(35, 40, letter);
+	check_pixel(12, 40, none);
+}
+
+// One draw with every layer, through the weighted transparency.
+BOOST_AUTO_TEST_CASE(TextEffects_OfABlendText_InA3dView, * tt::disabled())
+{
+	letters_with_field = true;
+	scn::text_component text;
+	text.text = "A";
+	text.size = 1.f;
+	text.color = { 0.f, 1.f, 0.f, 1.f };
+	const entt::entity label = add_text({ -0.5f, 0.5f, -2.f }, text);
+	world->state().emplace<scn::text_effects>(label, scn::text_effects{ .outline_width = 0.1f, .outline_color = { 1.f, 0.f, 0.f, 1.f },
+		.shadow_offset = { 0.1f, 0.1f }, .shadow_color = { 0.f, 0.f, 1.f, 1.f } });
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	draw();
+	check_point({ -0.25f, 0.05f }, { 0, 255, 0 });
+	check_point({ -0.51f, 0.05f }, { 255, 0, 0 });
+	check_point({ 0.09f, 0.05f }, { 0, 0, 255 });
+	check_point({ -0.7f, 0.05f }, pixel_at({ -0.95f, 0.95f }));
 }
 
 // A fullscreen pass's params reach the shader at the slots PASS_PARAM_<name> names, beside its one input (#1622).

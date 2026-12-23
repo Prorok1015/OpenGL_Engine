@@ -12,6 +12,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 
 #include <algorithm>
@@ -351,6 +352,7 @@ BOOST_AUTO_TEST_CASE(AComponentThatShows_AsksWhenItIsMade_Changed_AndRemoved)
 	};
 	check("ui_image", scn::ui_image{});
 	check("text_component", scn::text_component{});
+	check("text_effects", scn::text_effects{});
 	check("hidden_component", scn::hidden_component{});
 	check("spatial_layers", scn::spatial_layers{});
 	check("world_display", scn::world_display{});

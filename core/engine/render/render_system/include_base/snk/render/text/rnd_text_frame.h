@@ -28,6 +28,19 @@ namespace rnd
 		cutout,
 	};
 
+	// Sizes in ems; an effect of size 0 is off (#1660).
+	struct text_effects
+	{
+		float outline_width = 0.0f;
+		float glow_radius = 0.0f;
+		// y down, as the text goes.
+		glm::vec2 shadow_offset{ 0.0f };
+		float shadow_softness = 0.0f;
+		glm::vec4 outline_color{ 0.0f };
+		glm::vec4 glow_color{ 0.0f };
+		glm::vec4 shadow_color{ 0.0f };
+	};
+
 	// Snapping to the view's pixels and the smallest drawn size are left to the drawing, which knows the view.
 	struct text_run
 	{
@@ -49,6 +62,9 @@ namespace rnd
 		float size = 1.0f;
 		// overflow: clip: the box the glyphs are cut to; 0 on an axis without a limit.
 		glm::vec2 clip_box{ 0.0f };
+		static constexpr std::uint32_t no_effects = ~std::uint32_t{ 0 };
+		// Of text_frame::effects.
+		std::uint32_t effects = no_effects;
 	};
 
 	struct text_world
@@ -68,6 +84,7 @@ namespace rnd
 			: worlds(memory)
 			, runs(memory)
 			, glyphs(memory)
+			, effects(memory)
 		{
 		}
 
@@ -83,6 +100,14 @@ namespace rnd
 
 		std::pmr::vector<text_world> worlds;
 		std::pmr::vector<text_run> runs;
+		// Null for a text without any.
+		const text_effects* effects_of(const text_run& run) const
+		{
+			return run.effects == text_run::no_effects ? nullptr : &effects[run.effects];
+		}
+
 		std::pmr::vector<text_glyph> glyphs;
+		// Already cut to what can be drawn (drawable_effects).
+		std::pmr::vector<text_effects> effects;
 	};
 }
