@@ -78,6 +78,7 @@
 #include "edt_mesh_shape_commands.h"
 #include "edt_migration_commands.h"
 #include "edt_migration_component.h"
+#include "edt_module_problems.h"
 #include "edt_project_upgrade.h"
 #include "edt_migration_window_model.h"
 #include "edt_migration_panel.h"
@@ -476,7 +477,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.open_prefab_node = [this](const res::tag& tag, const std::vector<std::uint64_t>& path) {
 			if (m_prefab) m_prefab->open_node(tag, path);
-		} });
+		},
+		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); } });
 
 	// A link in code/ that leaves the project: the project opens, the person is told (#1300).
 	if (data.has_value<prj::project_context>()) {
@@ -853,7 +855,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.migration_blocker = [this] { return migration_blocker(); },
 		.load_in_progress = [this] { return load_in_progress(); },
 		.play_active = [this] { return m_play && m_play->active(); },
-		.tools_changed = [this] { if (m_agent) m_agent->notify_tools_changed(); } });
+		.tools_changed = [this] { if (m_agent) m_agent->notify_tools_changed(); },
+		.modules_refused = [this](const std::vector<std::string>& modules) { if (m_module_problems) m_module_problems->refused(modules); } });
 	m_live->install();
 	create_play_session(data);
 	// A flagged level that is clean once Play stopped takes its file then (#1188).
@@ -920,19 +923,42 @@ void edt::editor_system::init(ds::app_data_storage& data)
 
 	m_startup->install_trust_check();
 
-	project_upgrade::ports upgrade_ports;
-	upgrade_ports.can_build = [this] { return m_build->builder().disabled_reason().empty(); };
-	upgrade_ports.build = [this](std::function<void(const build_outcome&)> done) { m_build->builder().build_for_upgrade(std::move(done)); };
-	upgrade_ports.reload = [this](const std::string& module, std::function<void(const core::reload_report&)> done) {
-		m_build->reloader().reload_quiet_when_ready(module, std::move(done));
+	const auto upgrade_ports_of = [this] {
+		project_upgrade::ports upgrade_ports;
+		upgrade_ports.can_build = [this] { return m_build->builder().disabled_reason().empty(); };
+		upgrade_ports.build = [this](std::function<void(const build_outcome&)> done) { m_build->builder().build_for_upgrade(std::move(done)); };
+		upgrade_ports.reload = [this](const std::string& module, std::function<void(const core::reload_report&)> done) {
+			m_build->reloader().reload_quiet_when_ready(module, std::move(done));
+		};
+		upgrade_ports.open_migration = [this] { m_migration->open_window(); };
+		upgrade_ports.stopped = [this](const std::string& why) {
+			m_context->dialogs().message(message_level::warning, std::format("The modules of the project were not rebuilt: {}.\n"
+				"No data file of the project was changed; the errors of the build are in Problems.", why));
+		};
+		return upgrade_ports;
 	};
-	upgrade_ports.open_migration = [this] { m_migration->open_window(); };
-	upgrade_ports.stopped = [this](const std::string& why) {
-		m_context->dialogs().message(message_level::warning, std::format("The upgrade stopped before the migration: {}.\n"
-			"No data file of the project was changed; the errors of the build are in Problems.", why));
-	};
-	m_upgrade = std::make_unique<project_upgrade>(std::move(upgrade_ports));
+	m_upgrade = std::make_unique<project_upgrade>(upgrade_ports_of());
 	m_migration->install_open_on_start([this] { m_upgrade->start(); });
+
+	m_module_problems = std::make_unique<module_problem_publisher>(m_context->problems(), [&data](const std::string& module) {
+		return data.has_value<core::project_module_host>() && data.require<core::project_module_host>().is_current(module);
+	});
+	// The host loads the modules after init: its report is there on the first frame.
+	editor_layer->register_implicit("edt/module_problems", [this, &data, taken = false, next = std::chrono::steady_clock::time_point{}]() mutable {
+		if (!taken && data.has_value<core::project_modules_report>()) {
+			taken = true;
+			m_module_problems->refused(data.require<core::project_modules_report>().refused);
+		}
+		// is_current looks at the files.
+		if (const auto now = std::chrono::steady_clock::now(); now >= next) {
+			next = now + std::chrono::seconds(1);
+			m_module_problems->refresh();
+		}
+		return true;
+	});
+	project_upgrade::ports rebuild_ports = upgrade_ports_of();
+	rebuild_ports.open_migration = [] {};
+	m_rebuild = std::make_unique<project_upgrade>(std::move(rebuild_ports));
 
 	{
 		agent_component::ports agent_ports{ .context = *m_context, .resources = m_res, .commands = data.require<cmd::command_registry>(),

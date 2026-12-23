@@ -111,8 +111,9 @@ namespace {
 			return std::format("it was configured with the SDK in '{}', now '{}'", cached, utf8_of(sdk_dir));
 		}
 		const std::string built_with = first_line_with(build_dir / k_sdk_stamp, "");
-		if (built_with.empty() || version.empty() || built_with == version) return {};
-		return std::format("it was configured with SDK {}, now {}", built_with, version);
+		// No note of the version: an editor older than the note configured it.
+		if (version.empty() || built_with == version) return {};
+		return std::format("it was configured with SDK {}, now {}", built_with.empty() ? "of an unknown version" : built_with, version);
 	}
 
 	edt::game_build_result run_build(const build_input& in, ds::task_context& ctx)

@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -624,12 +625,52 @@ BOOST_AUTO_TEST_CASE(SdkPath_ACacheOfThisSdkKeepsTheCache)
 	write_sdk_version("0.3.0");
 	write_cache(sdk);
 	const std::vector<std::string> kept{ "--preset", "debuggame" };
-	BOOST_TEST((configure_after_build() == kept));
+	// No note of the version beside the cache: an older editor made it, so it counts as another SDK.
+	BOOST_TEST((configure_after_build() == std::vector<std::string>{ "--preset", "debuggame", "--fresh" }));
+	write_cache(sdk);
 	// The version of that configure is noted: the same folder with another SDK in it is told apart.
 	BOOST_TEST((configure_after_build() == kept));
 	write_sdk_version("0.4.0");
 	BOOST_TEST((configure_after_build() == std::vector<std::string>{ "--preset", "debuggame", "--fresh" }));
 	BOOST_TEST((configure_after_build() == kept));
+}
+
+BOOST_AUTO_TEST_CASE(BuildForUpgrade_AFailedOrCancelledBuildLeavesTheProjectFiles)
+{
+	std::ofstream(root / "project.snkproj") << R"({"engine_version":"0.1.0"})";
+	const auto snapshot = [this] {
+		std::map<std::string, std::uintmax_t> files;
+		for (const auto& entry : fs::recursive_directory_iterator(root)) {
+			if (entry.is_regular_file()) files[fs::relative(entry.path(), root).generic_string()] = entry.file_size();
+		}
+		return files;
+	};
+	const auto before = snapshot();
+	make();
+	std::vector<edt::build_outcome> outcomes;
+	for (const bool cancelled : { false, true }) {
+		script = [this, cancelled](std::size_t, const std::function<void(std::string_view)>&, std::stop_token) {
+			if (cancelled) builder->cancel();
+			return exited(1);
+		};
+		builder->build_for_upgrade([&outcomes](const edt::build_outcome& outcome) { outcomes.push_back(outcome); });
+		run_to_end();
+		BOOST_TEST((snapshot() == before));
+	}
+	for (const auto& outcome : outcomes) BOOST_CHECK(outcome.kind != edt::build_outcome::succeeded);
+}
+
+BOOST_AUTO_TEST_CASE(BuildForUpgrade_AnUnansweredTrustQuestionBuildsNothing)
+{
+	auto opts = options();
+	opts.trusted = [] { return false; };
+	opts.ask_trust = [](std::function<void()>) {};
+	make(std::move(opts));
+	int reports = 0;
+	builder->build_for_upgrade([&reports](const edt::build_outcome&) { ++reports; });
+	run_to_end();
+	BOOST_TEST(calls.empty());
+	BOOST_TEST(reports == 0);
 }
 
 BOOST_AUTO_TEST_CASE(FreshConfigure_NotForAnotherConfiguration)

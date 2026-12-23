@@ -1,6 +1,16 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_project_upgrade.h"
+#include "test_fixture_project.hpp"
+#include "test_scene_env.hpp"
+#include <snk/project/prj_project.h>
+#include <snk/project_migration/pmg_asset_steps.h>
+#include <snk/project_migration/pmg_command.h>
+#include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,6 +98,87 @@ BOOST_AUTO_TEST_CASE(AModuleThatDoesNotLoadStopsBeforeTheMigration)
 	BOOST_TEST((steps == std::vector<std::string>{ "build", "reload game" }));
 	BOOST_REQUIRE_EQUAL(reasons.size(), 1u);
 	BOOST_TEST(reasons[0].find("no entry") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace pmg = prj::migration;
+
+std::string read_text(const fs::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::map<std::string, std::string> snapshot(const fs::path& root)
+{
+	std::map<std::string, std::string> files;
+	for (const auto& entry : fs::recursive_directory_iterator(root)) {
+		if (entry.is_regular_file()) files[fs::relative(entry.path(), root).generic_string()] = read_text(entry.path());
+	}
+	return files;
+}
+
+// The flow over a copy of the project of old versions, its last step the real migration.
+struct old_project_fixture : upgrade_fixture, test_util::scene_env
+{
+	old_project_fixture()
+	{
+		pmg::register_project_steps(steps_of_project);
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ copy.res() });
+		// What a person fixes before a migration goes through whole.
+		for (const char* name : { "broken.desc", "newer.desc", "module/unknown.desc" }) fs::remove(copy.res() / name);
+	}
+
+	edt::project_upgrade::ports migrating_ports()
+	{
+		edt::project_upgrade::ports out = ports();
+		out.open_migration = [this] {
+			pmg::command_context context{ copy.root(), *descs, *rs, &steps_of_project, {},
+				[] { return std::string{ "upgrade" }; }, {}, {}, {} };
+			context.print = [](std::string_view) {};
+			code = pmg::run_migrate({}, context);
+		};
+		return out;
+	}
+
+	test_util::fixture_copy copy{ "migration_v1" };
+	pmg::project_step_registry steps_of_project;
+	int code = -1;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtProjectUpgradeOfAnOldProjectTests, old_project_fixture)
+
+BOOST_AUTO_TEST_CASE(AFailedStepChangesNothing_AndTheWholeFlowMigratesWithABackup)
+{
+	edt::project_upgrade flow(migrating_ports());
+	const auto before = snapshot(copy.root());
+
+	flow.start();
+	built(edt::build_outcome{});
+	BOOST_TEST((snapshot(copy.root()) == before));
+
+	broken = "game";
+	flow.start();
+	built(succeeded());
+	BOOST_TEST((snapshot(copy.root()) == before));
+	BOOST_TEST(code == -1);
+
+	broken.clear();
+	flow.start();
+	built(succeeded());
+	BOOST_TEST(code == pmg::k_exit_done);
+	const std::string manifest = read_text(copy.root() / "project.snkproj");
+	BOOST_TEST(manifest.find(prj::to_string(prj::current_engine_version())) != std::string::npos);
+	const fs::path migration = copy.root() / ".snk/migrations/upgrade";
+	BOOST_TEST(fs::is_directory(migration / "backup"));
+	BOOST_TEST(fs::is_regular_file(migration / "report.json"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

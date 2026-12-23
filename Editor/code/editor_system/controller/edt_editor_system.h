@@ -66,6 +66,7 @@ namespace edt {
 	class file_menu_component;
 	class game_build_component;
 	class project_upgrade;
+	class module_problem_publisher;
 	class project_trust_service;
 	class startup_component;
 	class vcs_component;
@@ -273,6 +274,9 @@ namespace edt {
 		std::unique_ptr<edt::game_build_component> m_build;
 		// The upgrade of an older project the editor was restarted for (#1814); after the builder and the reloader it calls.
 		std::unique_ptr<project_upgrade> m_upgrade;
+		// The refused modules in Problems, and the same build and reload as their fix.
+		std::unique_ptr<module_problem_publisher> m_module_problems;
+		std::unique_ptr<project_upgrade> m_rebuild;
 		// Version control and the code host (#458, #1004): git, the repository watcher, pull requests, the tokens and the Git
 		// Account window; its commands are in m_registrations, removed before it. Before the asset database, whose callbacks ask it
 		// whether a git write runs, so the database goes first.
