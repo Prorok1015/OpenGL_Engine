@@ -10,10 +10,13 @@
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/scene/level/scn_world_display.h>
+#include <snk/scene/scn_camera_pipeline.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <memory_resource>
 #include <optional>
@@ -158,6 +161,23 @@ namespace
 		return world;
 	}
 
+	// The camera of the texture draws with a pipeline of its own, a copy of the engine's.
+	void name_own_pipeline(frame_allocation_fixture& fx, scn::world_context& world)
+	{
+		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
+		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		const res::tag own{ res::tag::memory, "__frame_allocation.pipeline.desc" };
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(fx.memory_files->store(own, std::vector<std::byte>(data, data + text.size())));
+		auto& reg = world.state();
+		for (const auto [camera, component] : reg.view<scn::camera_component>().each()) {
+			if (component.layer != 2) continue;
+			scn::camera_pipeline view;
+			view.pipeline = own;
+			reg.emplace<scn::camera_pipeline>(camera, view);
+		}
+	}
+
 	void check_no_allocations(const std::vector<counted_frame>& frames)
 	{
 		for (std::size_t i = 0; i < frames.size(); ++i) {
@@ -193,7 +213,8 @@ BOOST_AUTO_TEST_CASE(TheCounterSeesAnAllocationOfTheEngine)
 BOOST_AUTO_TEST_CASE(AWarmFrame_TakesNothingFromTheHeapInRender)
 {
 	frame_allocation_fixture fx;
-	populate(fx);
+	auto& world = populate(fx);
+	name_own_pipeline(fx, world);
 	test_util::pump(fx.tasks);
 	fx.frames(k_warm_up_frames);
 

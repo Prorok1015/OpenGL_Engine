@@ -194,6 +194,17 @@ void rnd::material_instance_cache::set_pass_modes(std::vector<shader_pass_mode> 
 	}
 }
 
+void rnd::material_instance_cache::set_live_pass_modes(std::vector<bool> live)
+{
+	if (live == m_live_pass_modes) {
+		return;
+	}
+	m_live_pass_modes = std::move(live);
+	for (const auto& entry : m_by_key) {
+		resolve_pass_modes(entry.second);
+	}
+}
+
 std::optional<std::uint32_t> rnd::material_instance_cache::pass_mode_index(std::string_view name) const noexcept
 {
 	const auto found = std::ranges::find(m_pass_modes, name, &shader_pass_mode::name);
@@ -223,6 +234,9 @@ void rnd::material_instance_cache::resolve_pass_modes(std::uint32_t index)
 		const shader_pass_mode& wanted = m_pass_modes[mode];
 		pass_mode_variants& out = m_pass_mode_variants[row + mode];
 		out = pass_mode_variants{};
+		if (mode < m_live_pass_modes.size() && !m_live_pass_modes[mode]) {
+			continue;
+		}
 		const shader_pass_entry* declared = s.compiled_shader && s.engine_compiled ? s.compiled_shader->pass(wanted.name) : nullptr;
 		out.declared = declared != nullptr;
 		if (declared) {

@@ -225,8 +225,8 @@ BOOST_AUTO_TEST_CASE(ACamerasOwnDepthOrOitTarget_MayNotNameADesc)
 	BOOST_REQUIRE_EQUAL(rows(window).size(), 1u);
 	BOOST_TEST(rows(window)[0].find("tp_accum_target") != std::string::npos);
 
-	camera_of(texture).depth_target = {};
-	camera_of(window).tp_accum_target = {};
+	camera_of(texture).depth_target = res::tag{};
+	camera_of(window).tp_accum_target = res::tag{};
 	BOOST_TEST(views_of(capture_frame()) == 3u);
 	BOOST_TEST(rows(texture).empty());
 	BOOST_TEST(rows(window).empty());

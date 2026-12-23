@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/shader/rnd_scene_shader_desc.h>
+#include <snk/render/texture/rnd_texture_id.h>
 
 #include <functional>
 #include <map>
@@ -17,8 +18,12 @@ namespace res { class resource_system; }
 namespace rnd
 {
 	class frame_stream_buffer;
-	class material_groups;
 	class material_instance_cache;
+	struct compiled_material;
+
+	// Binds set 2 of a material with a texture in place of its own at sampler 0. A function: a pass does not reach the cache
+	// of the groups (render_context keeps it behind itself too).
+	using material_texture_binder = std::function<void(const compiled_material&, texture_id sampler0)>;
 
 	// The engine's program of a `shader_pass` mode, for a material whose shader declares no such mode: put over the material's
 	// queue variant, as the z-prepass did with its own shaders. A mode may have none.
@@ -29,11 +34,11 @@ namespace rnd
 	void check_shader_files(const res::resource_system& resources, const shader_config::shader_program_data& program,
 		std::string_view what, std::vector<std::string>& problems);
 
-	// `instances` holds the variants of the pipeline's modes (set_pass_modes), `groups` binds the material of a draw with a
-	// texture of its own, `stream` is the frame's vertex stream; they and `fallbacks` must outlive the type and its passes.
+	// `instances` holds the variants of the pipeline's modes (set_pass_modes), `bind_with_texture` serves the draws with
+	// a texture of their own, `stream` is the frame's vertex stream; they and `fallbacks` must outlive the type and its passes.
 	std::shared_ptr<pipeline_pass_type> make_draw_pass_type(desc::desc_system& descs, const res::resource_system& resources,
-		const shader_pass_fallbacks& fallbacks, material_instance_cache& instances, material_groups& groups,
-		const frame_stream_buffer& stream);
+		const shader_pass_fallbacks& fallbacks, material_instance_cache& instances,
+		material_texture_binder bind_with_texture, const frame_stream_buffer& stream);
 	// Attribute 2 of the quad is the place in the inputs in texels, not a uv of 0..1 (#1688).
 	// `resources` maps an engine:// shader to res:// where the engine root is not mounted.
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
