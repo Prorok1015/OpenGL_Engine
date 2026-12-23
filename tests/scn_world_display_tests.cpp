@@ -78,12 +78,10 @@ namespace
 			BOOST_REQUIRE(resources.store(k_atlas, to_bytes(std::string{
 				R"({"__type":"texture_2d_desc","name":"screens","header":{"usage":["color_target","sampled"],)"
 				R"("data":{"extent":{"width":512,"height":256},"format":"RGBA8"}}})" })));
-			scn::material_desc shown;
-			shown.queue = scn::pass_queue::OPAQUE;
-			shown.defines = { "USE_TXM_AS_DIFFUSE" };
-			shown.shader = resources.require<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+			// A file, not a pin: a level refers to it, and a pin is written to its tag only once the main queue runs.
 			const res::tag tag(res::tag::memory, "display_material.desc");
-			resources.pin_resource(tag, std::move(shown));
+			BOOST_REQUIRE(resources.store(tag, to_bytes(std::string{ R"({"__type":"material_desc","__version":3,"queue":"opaque",)"
+				R"("shader":"res://shaders/scene.shader.desc","defines":["USE_TXM_AS_DIFFUSE"]})" })));
 			monitor_material = resources.require<scn::material_desc>(tag);
 		}
 
