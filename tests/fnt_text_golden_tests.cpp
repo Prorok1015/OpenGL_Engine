@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -61,7 +62,7 @@ namespace
 	constexpr int k_panel = 26;
 	constexpr float k_sizes[] = { 12.f, 16.f, 24.f };
 
-	enum class sample { plain, effects };
+	enum class sample { plain, effects, strokes };
 
 	// The distance at which a unit of a plane facing the camera takes one pixel of a viewport `height` high.
 	float pixel_distance(int height)
@@ -211,6 +212,21 @@ namespace
 			line("Hamburg Щит 0O", 16.f, outline);
 		}
 
+		// Rows of one letter a whole number of pixels apart: its bars lie alike on the pixels in every row, so a change of their
+		// light does not average out as it does over a line of different letters.
+		template<class Place>
+		void add_strokes_sample(scn::world_context& world, glm::vec2 top_left, const Place& place)
+		{
+			for (int row = 0; row < 4; ++row) {
+				scn::text_component text;
+				text.text = "EEEEEEEE";
+				text.size = 12.f;
+				text.wrap = scn::text_wrap::none;
+				text.pixel_snap = false;
+				add_text(world, place(glm::vec2{ top_left.x, top_left.y - 20.f * row }), std::move(text));
+			}
+		}
+
 		golden::picture picture_of(const res::tag& target, glm::ivec2 size)
 		{
 			BOOST_REQUIRE_EQUAL(run_frames(k_frames), k_frames);
@@ -258,6 +274,8 @@ namespace
 			const auto place = [](glm::vec2 at) { return glm::translate(glm::mat4{ 1.f }, glm::vec3{ at, -10.f }); };
 			if (shown_sample == sample::effects) {
 				add_effects_sample(hud, { 6.3f, -6.3f }, place);
+			} else if (shown_sample == sample::strokes) {
+				add_strokes_sample(hud, { 6.3f, -6.3f }, place);
 			} else {
 				add_sample(hud, { 6.3f, -6.3f }, 200.f, place);
 			}
@@ -439,6 +457,33 @@ BOOST_AUTO_TEST_CASE(TextGolden_ScreenWithoutPixelSnap_IsAnotherPicture, * tt::d
 		reg.patch<scn::text_component>(entity, [](scn::text_component& text) { text.pixel_snap = false; });
 	}
 	BOOST_TEST(!golden::same(snapped, picture_of(res::tag{ res::tag::memory, "text_golden/screen" }, snapped.size)));
+}
+
+// The horizontal bars of a small letter lost up to a third of their light where two pixels lay on both sides of a bar.
+BOOST_AUTO_TEST_CASE(ASmallTextMovedByPartsOfAPixel_KeepsItsLight, * tt::disabled())
+{
+	constexpr int steps = 8;
+	golden::picture shown = screen_picture(1.f, sample::strokes);
+	auto& reg = storage.require<scn::context_manager>().find("level", "hud")->state();
+	double least = std::numeric_limits<double>::max();
+	double most = 0.0;
+	for (int step = 0; step < steps; ++step) {
+		if (step > 0) {
+			for (const entt::entity entity : reg.view<scn::text_component>()) {
+				reg.patch<scn::world_transform>(entity, [](scn::world_transform& at) {
+					at.world = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 1.f / steps, 0.f }) * at.world;
+				});
+			}
+			shown = picture_of(res::tag{ res::tag::memory, "text_golden/screen" }, shown.size);
+		}
+		double light = 0.0;
+		for (const ink& part : ink_of(shown, 0)) light += part.light;
+		BOOST_TEST_MESSAGE("moved by " << step << "/" << steps << " of a pixel: light " << light);
+		least = std::min(least, light);
+		most = std::max(most, light);
+	}
+	BOOST_TEST(most > least);
+	BOOST_TEST(most <= least * 1.15);
 }
 
 BOOST_AUTO_TEST_CASE(TextGolden_Planes100, * tt::disabled())

@@ -14,15 +14,38 @@ in vec4 vColor;
 
 #include "text_effects_lib.glsl"
 
+// rnd::sdf_spread_px. Not objSlice.z: a text without effects has a zero there.
+const float TEXT_SPREAD_PX = 6.0;
+const float TEXT_FIELD_PER_TEXEL = 0.5 / TEXT_SPREAD_PX;
+
+// Half a screen pixel across the edge, in the units of the field; `texel` is the place on the page. The size comes from
+// the page: the field changes by nothing between two pixels on both sides of a thin stroke, which then lost its edges.
+// The field gives only the direction, for a slanted plane has pixels longer one way than the other.
+float lettersHalfPixel(float d, vec2 texel)
+{
+    vec2 across = dFdx(texel);
+    vec2 down = dFdy(texel);
+    vec2 slope = vec2(dFdx(d), dFdy(d));
+    float steepness = length(slope);
+    float area = abs(across.x * down.y - across.y * down.x);
+    float texels = sqrt(area);
+    if (area > 0.0 && steepness > 0.25 * TEXT_FIELD_PER_TEXEL * texels) {
+        vec2 onPage = vec2(down.y * slope.x - across.y * slope.y, across.x * slope.y - down.x * slope.x);
+        texels = area * steepness / length(onPage);
+    }
+    // Past half of the range a place without a letter would be covered in part.
+    return clamp(0.5 * texels * TEXT_FIELD_PER_TEXEL, 1e-4, 0.5);
+}
+
 float lettersCoverage()
 {
-    float d = texture(atlas, samplerUv(0, vUv)).r;
-    // Half a screen pixel on each side of the outline, at any slant and scale.
-    float w = max(0.5 * fwidth(d), 1e-4);
+    vec2 uv = samplerUv(0, vUv);
+    float d = texture(atlas, uv).r;
+    float w = lettersHalfPixel(d, uv * vec2(textureSize(atlas, 0)));
     return smoothstep(0.5 - w, 0.5 + w, d);
 }
 
-// The coverage of one layer. Not of the letters by the same edge: a text without effects stays as it was.
+// The coverage of one layer.
 float coverage(int layer)
 {
     if (layer == TEXT_LETTERS) {
