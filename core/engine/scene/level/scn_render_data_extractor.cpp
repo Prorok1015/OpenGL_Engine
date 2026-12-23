@@ -5,6 +5,7 @@
 #include <snk/render/rnd_frame_stream.h>
 #include <bit>
 #include <snk/render/text/rnd_text_geometry.h>
+#include "scn_texture_views.h"
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
@@ -335,6 +336,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     // current transforms and cameras, so a marker never lags behind its target.
     scn::resolve_screen_anchors(m_contexts, context.backbuffer_size);
 
+    std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
+    if (context.textures) {
+        texture_views = detail::collect_texture_views(m_contexts, *context.textures);
+    }
+
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         auto& reg = w.state();
@@ -369,7 +375,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         for (auto [ent, cam] : reg.view<scn::camera_component>().each()) {
             const auto camera_viewport = rnd::effective_camera_viewport(
                 cam.m_viewport, rnd::targets_backbuffer(cam.color_targets), context.backbuffer_size);
-            if (!camera_viewport) {
+            if (!camera_viewport || detail::is_left_out(texture_views, w, ent)) {
                 continue;
             }
 

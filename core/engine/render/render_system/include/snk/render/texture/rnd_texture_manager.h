@@ -157,6 +157,13 @@ namespace rnd
 		// What the slot's texture is (size, format, usage); an empty header while the slot has none.
 		const driver::texture_header& info(texture_id id) const;
 
+		// Why the slot of a desc cannot be a camera's target (#1624): the desc did not load, or describes a picture or a target
+		// nobody can draw into. Empty for one that can, and while it loads. A desc describes a render target when its usage has
+		// "color_target" and it names no picture.
+		std::string_view render_target_problem(texture_id id) const;
+		// Whether the slot holds the render target its desc describes; its size is the desc's.
+		bool is_described_target(texture_id id) const;
+
 		// Whether the calling thread is the one the manager belongs to (the one that made it).
 		bool on_owner_thread() const noexcept;
 
@@ -190,6 +197,8 @@ namespace rnd
 			generated,
 			// A runtime image (#1610): made again from its CPU copy, unless pinned.
 			runtime,
+			// A render target of a desc's size (#1624): what was drawn into it is lost with it, so the budget keeps it.
+			target,
 		};
 
 		struct slot
@@ -207,6 +216,8 @@ namespace rnd
 			std::uint32_t max_side = 0;
 			// Why the tag's query is not understood; the slot stays failed.
 			std::string tag_problem;
+			// Why the desc, which asks for a render target, describes none; the slot stays failed.
+			std::string target_problem;
 			// The worker that is shrinking the picture; dropped (its result with it) when the slot is emptied or removed.
 			std::shared_ptr<variant_job> job;
 			texture_origin origin = texture_origin::desc;
@@ -231,6 +242,7 @@ namespace rnd
 		void on_file_changed(const res::tag& file);
 		// The work of a slot that is a ?max=N variant: asks the loader for the work, starts it, takes its pixels and uploads them.
 		void finish_variant(texture_id id, const res::res_handle<rnd::texture_desc>& handle);
+		void make_render_target(texture_id id, const texture_desc& description);
 
 		mutable std::unordered_map<std::string, loader_fn> loaders;
 		std::unordered_map<res::tag, texture_id> m_ids;
@@ -262,6 +274,7 @@ namespace rnd
 		std::uint32_t m_frames_in_budget = 0;
 		bool m_budget_warned = false;
 		std::vector<slot*> m_evict_candidates;
+		std::vector<texture_id> m_new_targets;
 		std::array<std::uint8_t, 4> m_loading_color{ 128, 128, 128, 255 };
 		std::array<std::uint8_t, 4> m_failed_color{ 255, 0, 255, 255 };
 		mutable driver::texture_owner m_loading_placeholder;
@@ -275,6 +288,8 @@ namespace rnd
 		// right after begin_upload_frame.
 		void evict_to_budget();
 		void unload_oldest();
+		// Clears the render targets made since the last call: nobody drew into them yet, and a material may show them.
+		void clear_new_targets();
 		bool evictable(const slot& s) const noexcept;
 		// Whether the frame may make another upload of `bytes` (estimated from the pictures before it is made).
 		bool upload_allowed(std::uint64_t bytes) const noexcept;

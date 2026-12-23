@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,6 +46,16 @@ namespace
 			}
 			out.view = condition;
 		}
+		if (const json::value* settings = in.as_object().if_contains("settings"); settings && settings->is_array()) {
+			for (const json::value& item : settings->as_array()) {
+				const json::object* entry = item.if_object();
+				const json::value* key = entry ? entry->if_contains("key") : nullptr;
+				const json::value* equals = entry ? entry->if_contains("equals") : nullptr;
+				if (key && key->is_string() && equals) {
+					out.settings.push_back({ std::string{ std::string_view{ key->get_string() } }, rnd::setting_value{ *equals } });
+				}
+			}
+		}
 		return out;
 	}
 
@@ -66,16 +77,12 @@ namespace
 				: std::format("the value of '{}' does not fit: expected {}", failure.pointer, expected)));
 		}
 	}
-}
 
-json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& passes)
-{
-	json::array out;
-	out.reserve(passes.size());
-	for (const pipeline_pass_link& link : passes) {
+	json::object link_to_json(const rnd::pipeline_pass_link& link)
+	{
 		json::object obj;
 		obj["__type"] = "pass_desc";
-		obj["__version"] = k_pass_desc_version;
+		obj["__version"] = rnd::k_pass_desc_version;
 		obj["name"] = link.name;
 		if (link.has_parent_key) {
 			obj["__parent"] = link.parent.is_valid() ? std::string_view{ link.parent.view() } : std::string_view{ link.raw_parent };
@@ -83,17 +90,99 @@ json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& 
 		if (!link.enabled) {
 			obj["enabled"] = false;
 		}
-		if (link.when && link.when->view && link.when->view->target_is_texture.has_value()) {
-			json::object view_obj;
-			view_obj["target_is_texture"] = *link.when->view->target_is_texture;
+		if (link.when) {
 			json::object when_obj;
-			when_obj["view"] = std::move(view_obj);
-			obj["when"] = std::move(when_obj);
+			if (link.when->view && link.when->view->target_is_texture.has_value()) {
+				json::object view_obj;
+				view_obj["target_is_texture"] = *link.when->view->target_is_texture;
+				when_obj["view"] = std::move(view_obj);
+			}
+			if (!link.when->settings.empty()) {
+				json::array settings;
+				for (const rnd::pass_setting_condition_desc& condition : link.when->settings) {
+					settings.push_back(json::object{ { "key", condition.key }, { "equals", condition.equals.value } });
+				}
+				when_obj["settings"] = std::move(settings);
+			}
+			if (!when_obj.empty()) {
+				obj["when"] = std::move(when_obj);
+			}
 		}
 		for (const auto& kv : link.overrides) {
 			obj.emplace(kv.key(), kv.value());
 		}
-		out.push_back(std::move(obj));
+		return obj;
+	}
+
+	// parse_when_desc drops a condition it cannot read, which would leave the pass always on.
+	void check_setting_conditions(const res::tag& scope, const json::object& when, const std::string& pointer,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		const json::value* settings = when.if_contains("settings");
+		if (!settings || settings->is_null()) {
+			return;
+		}
+		const auto refuse = [&](std::string at) {
+			problems.push_back(make_problem(scope, "pipeline/invalid_when", std::move(at),
+				"'settings' is a list of {\"key\": name, \"equals\": boolean, number or string}"));
+		};
+		if (!settings->is_array()) {
+			refuse(pointer);
+			return;
+		}
+		for (std::size_t i = 0; i < settings->get_array().size(); ++i) {
+			const json::object* entry = settings->get_array()[i].if_object();
+			const json::value* key = entry ? entry->if_contains("key") : nullptr;
+			const json::value* equals = entry ? entry->if_contains("equals") : nullptr;
+			if (!key || !key->is_string() || key->get_string().empty()
+				|| !equals || !(equals->is_bool() || equals->is_number() || equals->is_string())) {
+				refuse(std::format("{}/{}", pointer, i));
+			}
+		}
+	}
+
+	void check_link(const desc::desc_system& descs, const res::tag& scope, const json::object& link, const std::string& link_ptr,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		json::object fields;
+		for (const auto& kv : link) {
+			if (!is_link_key(std::string_view{ kv.key() })) {
+				fields.emplace(kv.key(), kv.value());
+			}
+		}
+		if (const auto bad = rnd::check_pass_fields(descs, rnd::normalize_pass_json(fields))) {
+			problems.push_back(make_problem(scope, "pipeline/invalid_pass", link_ptr + bad->first, bad->second));
+		}
+		if (const json::value* when = link.if_contains("when"); when && !when->is_null()) {
+			if (!when->is_object()) {
+				problems.push_back(make_problem(scope, "pipeline/invalid_when", link_ptr + "/when", "'when' must be an object"));
+			} else {
+				check_schema_fields(descs, scope, "pass_when_desc", when->as_object(), link_ptr + "/when", problems);
+				check_setting_conditions(scope, when->as_object(), link_ptr + "/when/settings", problems);
+			}
+		}
+	}
+
+}
+
+json::value rnd::pipeline_passes_to_json(const std::vector<pipeline_pass_link>& passes)
+{
+	json::array out;
+	out.reserve(passes.size());
+	for (const pipeline_pass_link& link : passes) {
+		if (link.repeat) {
+			json::object repeat{ { "count", static_cast<std::int64_t>(link.repeat->count) } };
+			if (!link.repeat->swap.empty()) {
+				json::array swap;
+				for (const std::string& name : link.repeat->swap) {
+					swap.emplace_back(name);
+				}
+				repeat["swap"] = std::move(swap);
+			}
+			out.push_back(json::object{ { "repeat", std::move(repeat) }, { "passes", pipeline_passes_to_json(link.group) } });
+			continue;
+		}
+		out.push_back(link_to_json(link));
 	}
 	return json::value(std::move(out));
 }
@@ -126,6 +215,44 @@ bool rnd::pipeline_passes_from_json(std::vector<pipeline_pass_link>& passes, con
 		}
 
 		const json::object& obj = item.as_object();
+		if (obj.contains("repeat")) {
+			pipeline_pass_link group;
+			pass_repeat_desc repeat;
+			const json::object* spec = obj.at("repeat").if_object();
+			const json::value* count = spec ? spec->if_contains("count") : nullptr;
+			const json::value* swap = spec ? spec->if_contains("swap") : nullptr;
+			if (count && count->is_int64() && count->get_int64() >= 0 && count->get_int64() <= std::numeric_limits<std::uint32_t>::max()) {
+				repeat.count = static_cast<std::uint32_t>(count->get_int64());
+			}
+			if (swap && swap->is_array()) {
+				for (const json::value& name : swap->get_array()) {
+					repeat.swap.emplace_back(name.is_string() ? std::string_view{ name.get_string() } : std::string_view{});
+				}
+			}
+			const json::value* inner = obj.if_contains("passes");
+			const std::size_t extra = obj.size() - 1 - (inner ? 1u : 0u);
+			const bool empty_swap = swap && (!swap->is_array() || swap->get_array().empty());
+			if (problems && (extra != 0 || !spec || !count || spec->size() != (swap ? 2u : 1u) || empty_swap || !inner
+				|| !inner->is_array())) {
+				problems->push_back(make_problem({}, "pipeline/invalid_repeat", elem_ptr,
+					"a repeat group is {\"repeat\": {\"count\": n, \"swap\": [\"a\", \"b\"] (optional)}, \"passes\": [...]}"));
+			}
+			if (inner && inner->is_array()) {
+				for (std::size_t j = 0; j < inner->get_array().size(); ++j) {
+					const json::value& element = inner->get_array()[j];
+					if (element.is_object() && element.get_object().contains("repeat") && problems) {
+						problems->push_back(make_problem({}, "pipeline/nested_repeat", std::format("{}/passes/{}", elem_ptr, j),
+							"a repeat group cannot hold another one"));
+					}
+				}
+				if (!pipeline_passes_from_json(group.group, *inner, elem_ptr + "/passes", problems)) {
+					return false;
+				}
+			}
+			group.repeat = std::move(repeat);
+			parsed.push_back(std::move(group));
+			continue;
+		}
 		if (const json::value* type_val = obj.if_contains("__type")) {
 			if (!type_val->is_string() || type_val->as_string() != "pass_desc") {
 				if (problems) {
@@ -234,20 +361,16 @@ std::vector<rnd::pipeline_problem> rnd::check_pipeline_json(const desc::desc_sys
 			}
 			const json::object& link = items[i].as_object();
 			const std::string link_ptr = std::format("/passes/{}", i);
-			json::object fields;
-			for (const auto& kv : link) {
-				if (!is_link_key(std::string_view{ kv.key() })) {
-					fields.emplace(kv.key(), kv.value());
-				}
+			if (!link.contains("repeat")) {
+				check_link(desc_system, scope, link, link_ptr, problems);
+				continue;
 			}
-			if (const auto bad = check_pass_fields(desc_system, normalize_pass_json(fields))) {
-				problems.push_back(make_problem(scope, "pipeline/invalid_pass", link_ptr + bad->first, bad->second));
-			}
-			if (const json::value* when = link.if_contains("when"); when && !when->is_null()) {
-				if (!when->is_object()) {
-					problems.push_back(make_problem(scope, "pipeline/invalid_when", link_ptr + "/when", "'when' must be an object"));
-				} else {
-					check_schema_fields(desc_system, scope, "pass_when_desc", when->as_object(), link_ptr + "/when", problems);
+			const json::value* inner = link.if_contains("passes");
+			if (!inner || !inner->is_array()) continue;
+			for (std::size_t j = 0; j < inner->get_array().size(); ++j) {
+				const json::object* element = inner->get_array()[j].if_object();
+				if (element && !element->contains("repeat")) {
+					check_link(desc_system, scope, *element, std::format("{}/passes/{}", link_ptr, j), problems);
 				}
 			}
 		}

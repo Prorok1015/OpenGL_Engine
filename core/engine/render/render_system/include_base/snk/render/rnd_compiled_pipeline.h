@@ -23,10 +23,24 @@ namespace rnd
 {
 	struct compiled_pipeline_pass
 	{
+		// `<name>#<i>` for the i-th run of a pass of a repeat group.
 		std::string name;
+		// The name in the file, and the file's name of each target a repeat group exchanged, by the one it has here.
+		std::string link_name;
+		std::map<std::string, std::string, std::less<>> file_targets;
+		// Where the link is in the file: "/passes/2", "/passes/2/passes/0".
+		std::string pointer;
 		bool enabled = true;
 		std::optional<pass_when_desc> when;
 		pass_desc pass;
+	};
+
+	// A `when.settings` condition and how it came out: nullopt while there is no variable `key`.
+	struct setting_condition
+	{
+		std::string key;
+		boost::json::value wanted;
+		std::optional<bool> matched;
 	};
 
 	struct compiled_pipeline
@@ -37,6 +51,8 @@ namespace rnd
 		// One per pass link, in file order (an unresolved link keeps an empty pass).
 		std::vector<compiled_pipeline_pass> passes;
 		std::vector<pipeline_problem> problems;
+		// The conditions on settings the passes were built by, each once.
+		std::vector<setting_condition> settings;
 
 		bool ok() const noexcept { return problems.empty(); }
 
@@ -50,13 +66,20 @@ namespace rnd
 	// The loaded pass_desc a link's `__parent` names, or null with `failure` set to why.
 	using pass_lookup_fn = std::function<const pass_desc*(const res::tag& parent, std::string& failure)>;
 
+	// Whether the setting `key` equals `wanted`; nullopt when there is no such variable.
+	using setting_lookup_fn = std::function<std::optional<bool>(const std::string& key, const boost::json::value& wanted)>;
+
+	// The lookup over the configuration. Allocates nothing for a key, a boolean, a number or a string variable. Main thread.
+	SNK_API std::optional<bool> setting_matches(const std::string& key, const boost::json::value& wanted);
+
 	// Merges each link over its parent (a copy of the parent, the link's fields on top: objects per field, arrays whole,
 	// null removes), then validates the result. Each problem is reported once, with a `/passes/N/...` pointer.
 	SNK_API compiled_pipeline compile_pipeline(desc::desc_system& desc_system, const pipeline_desc& pipeline,
-		const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives = k_default_pipeline_primitives);
+		const pass_lookup_fn& find_pass, std::span<const std::string_view> known_primitives = k_default_pipeline_primitives,
+		const setting_lookup_fn& setting = {});
 
-	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them.
-	// Main thread. A handle that is not loaded gives its pipeline_problems_of.
+	// compile_pipeline for a loaded pipeline: its parents come from the resource cache, where its load put them, and
+	// its `when.settings` conditions are judged by the configuration. Main thread. A handle that is not loaded gives its pipeline_problems_of.
 	SNK_API compiled_pipeline compile_pipeline(res::resource_system& resources, desc::desc_system& desc_system,
 		const res::res_handle<pipeline_desc>& pipeline);
 

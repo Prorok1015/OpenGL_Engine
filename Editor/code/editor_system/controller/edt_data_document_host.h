@@ -198,6 +198,8 @@ namespace edt
 		// The window of an adopted data document: the panel by its type, the header of its link, the callbacks; the link is recorded by the caller.
 		void attach_window(document_id id, data_document& data, bool quiet, data_window_kind kind);
 		void publish_pipeline_rows(const res::tag& file, std::vector<problem> rows);
+		// The windows' rows but those the renderer says already: of a saved file a view draws with (#1622).
+		void refresh_pipeline_problems();
 		// Closes the document and everything opened from it after one Save / Discard / Cancel question.
 		void close_chain(document_id id);
 		// The toolbar's Discard of an orphan: its edits have nowhere to go, so its window closes without a question for
@@ -247,6 +249,7 @@ namespace edt
 		// Before m_windows: a window going gives its rows up through the host.
 		// The rows of each open pipeline window's check, by its file: together they are the source "render.pipeline" of Problems (#1628).
 		std::map<std::string, std::vector<problem>> m_pipeline_rows;
+		std::string m_published_pipeline_rows;
 		std::unordered_map<document_id, window> m_windows;
 		// The documents a chain question is open for: a second close click asks nothing more.
 		std::set<document_id> m_chain_questions;
