@@ -1,4 +1,6 @@
 #include "scn_ui_draw.h"
+#include <snk/scene/ui/scn_ui_state.h>
+#include <entt/entity/registry.hpp>
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
@@ -36,16 +38,30 @@ namespace
 	}
 }
 
-std::optional<rnd::per_draw_params> scn::ui_draw::image_params(const ui_image& image, glm::vec2 size)
+std::optional<rnd::per_draw_params> scn::ui_draw::image_params(const ui_image& image, glm::vec2 size, const ui_state_look* look)
 {
 	if (!std::isfinite(size.x) || !std::isfinite(size.y) || size.x <= 0.f || size.y <= 0.f) return std::nullopt;
-	if (!finite(image.uv_rect) || !finite(image.color) || !finite(image.border) || !finite(image.uv_border)) return std::nullopt;
+	const glm::vec4& uv_rect = look && look->uv_rect ? *look->uv_rect : image.uv_rect;
+	const glm::vec4& color = look && look->color ? *look->color : image.color;
+	if (!finite(uv_rect) || !finite(color) || !finite(image.border) || !finite(image.uv_border)) return std::nullopt;
 	rnd::per_draw_params params;
-	params.uv_rect = image.uv_rect;
-	params.tint = image.color;
+	params.uv_rect = uv_rect;
+	params.tint = color;
 	params.slice = slice_of(image.border / glm::vec4{ size, size });
 	params.slice_uv = slice_of(image.uv_border);
 	return params;
+}
+
+const scn::ui_state_look* scn::ui_draw::look_of(const entt::registry& reg, entt::entity node)
+{
+	const auto* style = reg.try_get<ui_style>(node);
+	if (!style) return nullptr;
+	const ui_state states = ui_states_of(reg, node);
+	if (states.has(ui_state_flag::disabled) && style->disabled) return &*style->disabled;
+	if (states.has(ui_state_flag::pressed) && style->pressed) return &*style->pressed;
+	if (states.has(ui_state_flag::hovered) && style->hovered) return &*style->hovered;
+	if (states.has(ui_state_flag::focused) && style->focused) return &*style->focused;
+	return nullptr;
 }
 
 std::optional<glm::ivec4> scn::ui_draw::clip_pixels(const ui_clip_rect& clip, const glm::mat4& view_projection, const glm::ivec4& viewport)

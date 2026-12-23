@@ -194,6 +194,39 @@ BOOST_AUTO_TEST_CASE(EcsManager_ScrollIsLatchedUntilFrameDeltasReset)
 	BOOST_TEST((state.mouse_dir == glm::vec2{ 0 }));
 }
 
+BOOST_AUTO_TEST_CASE(EcsManager_ScrollEventsOfOneFrameAddUp)
+{
+	inp::ecs_input_manager mgr;
+	mgr.on_handle_event(nullptr, scroll_event({ 0, 1 }));
+	mgr.on_handle_event(nullptr, scroll_event({ 0.5f, 1 }));
+	mgr.on_handle_event(nullptr, scroll_event({ 0, 1 }));
+	BOOST_TEST((mgr.raw().scroll == glm::vec2{ 0.5f, 3 }));
+
+	mgr.reset_frame_deltas();
+	mgr.on_handle_event(nullptr, scroll_event({ 0, -1 }));
+	BOOST_TEST((mgr.raw().scroll == glm::vec2{ 0, -1 }));
+}
+
+BOOST_AUTO_TEST_CASE(EcsManager_CursorMovesOfOneFrameAreOneStep)
+{
+	inp::ecs_input_manager mgr;
+	const auto& state = mgr.raw();
+	mgr.on_handle_event(nullptr, move_event({ 100, 50 }));
+	BOOST_TEST((state.mouse_dir == glm::vec2{ 0 }));
+	mgr.reset_frame_deltas();
+
+	mgr.on_handle_event(nullptr, move_event({ 110, 40 }));
+	mgr.on_handle_event(nullptr, move_event({ 130, 45 }));
+	mgr.on_handle_event(nullptr, move_event({ 125, 70 }));
+	BOOST_TEST((state.mouse_prev == glm::vec2{ 100, 50 }));
+	BOOST_TEST((state.mouse_pos == glm::vec2{ 125, 70 }));
+	BOOST_TEST((state.mouse_dir == glm::vec2{ -25, -20 }));
+
+	mgr.reset_frame_deltas();
+	BOOST_TEST((state.mouse_prev == glm::vec2{ 125, 70 }));
+	BOOST_TEST((state.mouse_dir == glm::vec2{ 0 }));
+}
+
 // ---------------------------------------------------------------- input_system routing
 
 BOOST_AUTO_TEST_CASE(System_ConsumableListenerCanSwallowEventBeforeLayers)

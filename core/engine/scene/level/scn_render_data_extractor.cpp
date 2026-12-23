@@ -6,6 +6,8 @@
 #include "../scn_text_request.h"
 #include "scn_own_targets.h"
 #include "scn_screen_overlays.h"
+#include <snk/scene/level/scn_display_resize.h>
+#include <snk/scene/level/scn_input_displays.h>
 #include "scn_shown_textures.h"
 #include "scn_text_problem_rows.h"
 #include "scn_texture_views.h"
@@ -143,7 +145,8 @@ namespace {
             if (text.overflow == scn::text_overflow::clip) {
                 run.clip_box = placement->box;
             }
-            run.color = text.color;
+            const scn::ui_state_look* const look = scn::ui_draw::look_of(reg, entity);
+            run.color = look && look->color ? *look->color : text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
             run.pixel_snap = text.pixel_snap;
             run.bounds = layout->run.bounds;
@@ -245,6 +248,14 @@ namespace {
     // What the images of every view draw with this frame, indexed by ui_image::premultiplied.
     using ui_material_ids = std::array<rnd::material_instance_id, 2>;
 
+    // The pictures of the other states load with the node, so the first change of its state shows no placeholder.
+    void ask_for_textures(const scn::ui_style& style, rnd::texture_manager& textures)
+    {
+        for (const auto* look : { &style.disabled, &style.pressed, &style.hovered, &style.focused }) {
+            if (*look && (*look)->texture && (*look)->texture->is_valid()) textures.use(textures.require(*(*look)->texture));
+        }
+    }
+
     // Every ui_image of the world as a transparent draw of the shared nine-slice mesh: an element of a layout over its
     // ui_rect, any other over its size where its node stands, both cut to their ui_clip_rect. Before the packet's sort.
     void add_ui_images(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, const ui_material_ids& materials,
@@ -261,15 +272,18 @@ namespace {
             const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
             if (!layers) continue;
             const glm::vec2 size = rect ? rect->max - rect->min : image.size;
-            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
+            const scn::ui_state_look* const look = scn::ui_draw::look_of(reg, entity);
+            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size, look);
             if (!own) continue;
             if (const auto* clip = rect ? reg.try_get<scn::ui_clip_rect>(entity) : nullptr;
                 clip && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) {
                 continue;
             }
             if (!cut_to_container(reg, entity, view_projection, packet.camera.viewport, *own)) continue;
-            if (image.texture.is_valid()) {
-                own->texture = textures.require(image.texture);
+            if (const auto* style = reg.try_get<scn::ui_style>(entity)) ask_for_textures(*style, textures);
+            const res::tag& texture = look && look->texture ? *look->texture : image.texture;
+            if (texture.is_valid()) {
+                own->texture = textures.require(texture);
                 // Marks a runtime image too: only a use makes one again that the budget unloaded.
                 textures.use(own->texture);
             }
@@ -844,6 +858,14 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
     }
     if (context.textures) {
+        m_contexts.for_each([&](world_context& world) {
+            if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
+                for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
+            }
+            if (const auto* pointers = world.state().ctx().find<scn::display_input_problems>()) {
+                for (const std::string& row : pointers->rows) view_rows.push_back({ &world, row });
+            }
+        });
         detail::publish_view_rows(m_contexts, view_rows);
     }
 
