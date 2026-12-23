@@ -16,6 +16,7 @@ namespace gck
 		missing_reference, // no file at the path, no asset with the ID
 		wrong_type,        // the file is not what the field takes
 		wrong_case,        // the path differs from the file's name in letter case only
+		bad_name,          // a name the pack refuses: not NFC, or another file's in all but letter case
 		forbidden_scheme,  // edt://, cache://, code://, user:// in the data
 		editor_only,       // the file is marked editor_only in its .resource
 		invalid_file,      // unreadable, no JSON, a type nobody registered, newer than the engine

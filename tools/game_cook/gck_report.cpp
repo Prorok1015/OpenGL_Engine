@@ -52,6 +52,7 @@ std::string_view gck::name_of(problem_kind kind)
 	case problem_kind::missing_reference: return "missing_reference";
 	case problem_kind::wrong_type: return "wrong_type";
 	case problem_kind::wrong_case: return "wrong_case";
+	case problem_kind::bad_name: return "bad_name";
 	case problem_kind::forbidden_scheme: return "forbidden_scheme";
 	case problem_kind::editor_only: return "editor_only";
 	case problem_kind::invalid_file: return "invalid_file";

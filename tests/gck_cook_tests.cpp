@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include <snk/common/fs_paths.h>
 #include <snk/game_cook/gck_command.h>
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
@@ -186,6 +187,28 @@ BOOST_AUTO_TEST_CASE(LetterCaseIsCheckedOnEveryPlatform)
 	const gck::problem& error = only_error(report);
 	BOOST_TEST((error.kind == gck::problem_kind::wrong_case));
 	BOOST_TEST(error.message.find("'res://textures/a.png'") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(NamesThePackRefuses)
+{
+	declared = { { "game", "res://textures/" } };
+	// Not through dir.write: a narrow path is read in the code page on Windows.
+	const fs::path decomposed = dir.path() / fs_paths::path_from_utf8("project/res/textures/caf\x65\xCC\x81.png");
+	std::ofstream(decomposed) << "1";
+	std::ofstream(fs::path(decomposed) += ".resource") << sidecar(id_text(500));
+	{
+		const gck::cook_report report = cook();
+		BOOST_TEST((only_error(report).kind == gck::problem_kind::bad_name));
+	}
+	fs::remove(decomposed);
+	fs::remove(fs::path(decomposed) += ".resource");
+	asset("textures/A.png", "other");
+	if (std::distance(fs::directory_iterator(dir.path() / "project/res/textures"), fs::directory_iterator{}) < 4) {
+		BOOST_TEST_MESSAGE("the file system does not tell letter case apart");
+		return;
+	}
+	const gck::cook_report report = cook();
+	BOOST_TEST((only_error(report).kind == gck::problem_kind::bad_name));
 }
 
 BOOST_AUTO_TEST_CASE(AStalePathFollowsTheId)

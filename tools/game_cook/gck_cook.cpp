@@ -8,6 +8,7 @@
 #include <snk/project_migration/pmg_scan.h>
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
+#include <snk/resource/res_asset_walk.h>
 #include <snk/resource/res_pack_writer.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -89,6 +90,17 @@ namespace
 			if (close != std::string_view::npos) names.emplace_back(line.substr(open + 1, close - open - 1));
 		}
 		return names;
+	}
+
+	// A letter and its mark written apart ("e" and U+0301), as macOS once named files: such a name is not in NFC, and the
+	// same text typed in a desc does not match it. Not a full test of NFC, which needs the tables of Unicode: combining
+	// marks (U+0300 to U+036F), the kana voice marks (U+3099, U+309A) and the Hangul letters (U+1100 to U+11FF).
+	bool is_decomposed(std::string_view path)
+	{
+		const std::u32string text = fs_paths::path_from_utf8(path).u32string();
+		return std::ranges::any_of(text, [](char32_t c) {
+			return (c >= 0x300 && c <= 0x36F) || c == 0x3099 || c == 0x309A || (c >= 0x1100 && c <= 0x11FF);
+		});
 	}
 
 	std::string type_of(const json::value& document)
@@ -283,6 +295,7 @@ namespace
 			const std::size_t index = add_node(std::move(added));
 			m_node_of.emplace(source, index);
 			check_identity(index, file);
+			check_name(index, file);
 			return index;
 		}
 
@@ -308,6 +321,21 @@ namespace
 				if (!first) {
 					problem_in(index, gck::problem_kind::duplicate_id, std::format("the ID {} is also the ID of '{}'", res::to_text(*file.id),
 						m_nodes[holder->second].paths.front()));
+				}
+			}
+		}
+
+		void check_name(std::size_t index, const gck::source_file& file)
+		{
+			if (is_decomposed(file.path())) {
+				problem_in(index, gck::problem_kind::bad_name, "the name of the file has a letter and its accent as two characters (not NFC): "
+					"rename the file and type the name again");
+			}
+			for (const std::string& path : file.paths) {
+				const auto [holder, first] = m_folded_paths.emplace(res::asset_name_key(path, true), path);
+				if (!first && holder->second != path) {
+					problem_in(index, gck::problem_kind::bad_name, std::format("'{}' and '{}' differ in letter case only: they are one file on Windows",
+						path, holder->second));
 				}
 			}
 		}
@@ -624,6 +652,8 @@ namespace
 		std::map<std::size_t, std::size_t> m_node_of;
 		std::map<res::asset_id, std::size_t> m_holder_of_id;
 		std::map<std::string, std::string> m_type_of;
+		// ASCII letters folded -> the path of the pack.
+		std::map<std::string, std::string> m_folded_paths;
 	};
 }
 
