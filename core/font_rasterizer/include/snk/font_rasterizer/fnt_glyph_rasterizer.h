@@ -36,4 +36,5 @@ namespace fnt
 	};
 
 	static_assert(sdf_settings{}.spread_px == rnd::sdf_spread_px, "the default SDF spread is the atlas's");
+	static_assert(sdf_settings{}.em_px == rnd::sdf_em_px, "the default SDF em is the atlas's");
 }
