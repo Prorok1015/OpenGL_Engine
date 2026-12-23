@@ -370,6 +370,15 @@ BOOST_AUTO_TEST_CASE(AReader_IsCheckedForEachFlagOfAView)
 	BOOST_TEST(compile(pair("laid.pipeline.desc", R"({"editor_camera":false})", R"({"has_overlays":true})")).ok());
 }
 
+BOOST_AUTO_TEST_CASE(AConditionNoViewMeets_IsAProblem)
+{
+	for (const std::string_view flag : { "main_view", "has_overlays" }) {
+		expect(pipeline(std::format("never_{}.pipeline.desc", flag), std::format(
+			R"({{"name":"n","primitive":"draw","when":{{"view":{{"editor_camera":true,"{}":true}}}},"targets":{{"color":[{{"name":"view.color"}}]}}}})", flag)),
+			"/passes/0/when/view", "pipeline/impossible_condition");
+	}
+}
+
 BOOST_AUTO_TEST_CASE(TheFlagsOfAView_AreReadAndSaved)
 {
 	const res::tag tag = pipeline("flags.pipeline.desc", R"({"__type":"pass_desc","__version":1,"name":"o","primitive":"composite",
@@ -394,9 +403,12 @@ BOOST_AUTO_TEST_CASE(ACompositePass_NamesASourceTheEngineHas)
 {
 	expect(pipeline("bare_composite.pipeline.desc", R"({"name":"c","primitive":"composite","targets":{"color":[{"name":"view.color"}]}})"),
 		"/passes/0/source", "pipeline/missing_source");
-	const auto problems = problems_of(pipeline("list_composite.pipeline.desc",
-		R"({"name":"c","primitive":"composite","source":"textures","targets":{"color":[{"name":"view.color"}]}})"));
-	BOOST_TEST(at(problems, "/passes/0/source"));
+	expect(pipeline("list_composite.pipeline.desc",
+		R"({"name":"c","primitive":"composite","source":"textures","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/source", "pipeline/invalid_pass");
+	expect(pipeline("draw_source.pipeline.desc",
+		R"({"name":"d","primitive":"draw","source":"overlays","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/source", "pipeline/invalid_source");
 	expect(pipeline("nowhere.pipeline.desc", R"({"name":"c","primitive":"composite","source":"overlays"})"),
 		"/passes/0/targets", "pipeline/missing_target");
 }

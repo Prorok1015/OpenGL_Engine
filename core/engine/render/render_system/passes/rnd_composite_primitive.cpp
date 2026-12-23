@@ -6,6 +6,7 @@
 #include <snk/driver/rnd_buffer_layout.h>
 #include <snk/driver/rnd_vertex_array_interface.h>
 #include "rnd_pass_pipelines.h"
+#include "pipeline/rnd_overlay_texture.h"
 #include <snk/common/eng_profiler.h>
 #include <snk/common/mem_allocator.h>
 #include <snk/desc/desc_system.h>
@@ -87,12 +88,13 @@ namespace
 				m_variant = context.variants().intern(config.cdata);
 			}
 			if (pipelines.bind(m_variant)) {
+				rnd::driver::bind_group_desc group;
+				group.layout = m_layout;
+				group.entries.push_back({ rnd::driver::binding_type::texture, k_overlay_slot, {}, 0, 0, {} });
 				for (std::size_t i = 0; i < overlays.size(); ++i) {
-					const rnd::driver::texture_handle texture = context.texture(overlays[i].texture);
-					if (!texture || overlays[i].rect_px.z < 1 || overlays[i].rect_px.w < 1) continue;
-					rnd::driver::bind_group_desc group;
-					group.layout = m_layout;
-					group.entries.push_back({ rnd::driver::binding_type::texture, k_overlay_slot, {}, 0, 0, texture });
+					const rnd::driver::texture_handle texture = rnd::overlay_texture(context, view.packet(), overlays[i]);
+					if (!texture) continue;
+					group.entries[0].texture = texture;
 					drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(group, rnd::driver::lifetime::transient));
 					drv.draw_indices(m_quads.get(), static_cast<unsigned int>(std::size(k_quad)), static_cast<unsigned int>(i * k_corners), 0);
 				}

@@ -35,7 +35,7 @@ namespace rnd
 		// Draws a view through all the passes. It takes the pipeline's targets from `pool` and gives them back at its end, so no
 		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order).
 		// `under_overlays` (it may be empty) is called right before the first pass that lays the view's overlays over it; not
-		// in a view without one.
+		// in a view without one, or where it has none to draw.
 		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
 			const std::function<void()>& under_overlays = {});
 

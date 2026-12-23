@@ -14,7 +14,7 @@ namespace rnd {
 
 		// A pass that works on the whole frame (it uploads the data of all packets) runs once, over every packet,
 		// before the packets are drawn group by group. Every other pass runs once per view of the window (is_window_view)
-		// and sees only the packet of that view: after its pipeline, or right before the pipeline lays the overlays over it.
+		// and sees only the packet of that view: after its pipeline, or right before the pipeline lays overlays over it.
 		virtual bool once_per_frame() const { return false; }
 	};
 }

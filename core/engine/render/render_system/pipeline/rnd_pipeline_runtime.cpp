@@ -1,5 +1,6 @@
 #include "rnd_pipeline_runtime.h"
 #include "rnd_frame_stream_buffer.h"
+#include "rnd_overlay_texture.h"
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
 
@@ -56,8 +57,9 @@ namespace
 		const rnd::pass_view_condition_desc view{
 			.target_is_texture = !rnd::targets_backbuffer(packet.camera.color_targets),
 			.editor_camera = packet.editor_camera,
-			.has_overlays = !packet.overlays.empty(),
-			.main_view = packet.main_view,
+			// Only the kinds of views a pipeline is checked for (view_combos).
+			.has_overlays = !packet.editor_camera && !packet.overlays.empty(),
+			.main_view = !packet.editor_camera && packet.main_view,
 		};
 		std::uint32_t flags = 0;
 		for (std::uint32_t i = 0; i < std::size(rnd::k_view_conditions); ++i) {
@@ -378,7 +380,10 @@ void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		}
 		if (entry.lays_overlays && !overlays_begun) {
 			overlays_begun = true;
-			if (under_overlays) under_overlays();
+			const bool draws = std::ranges::any_of(packet.overlays, [&](const view_overlay& overlay) {
+				return static_cast<bool>(overlay_texture(context, packet, overlay));
+			});
+			if (draws && under_overlays) under_overlays();
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
 		entry.instance->execute(view, drv);

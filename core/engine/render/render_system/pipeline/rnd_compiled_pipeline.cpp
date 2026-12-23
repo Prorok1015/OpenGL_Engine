@@ -133,6 +133,11 @@ namespace
 				std::format("pass '{}': only a fullscreen pass takes 'params'", name)));
 		}
 
+		if (pass.source && pass.primitive != "composite") {
+			problems.push_back(make_problem(scope, "pipeline/invalid_source", pass_ptr + "/source",
+				std::format("pass '{}': only a composite pass takes 'source'", name)));
+		}
+
 		if (pass.inputs) {
 			// Pass inputs are bound in the pass set, which has only this many texture slots.
 			constexpr std::uint32_t max_slots = rnd::driver::per_type_binding_table.slots(rnd::driver::pass_set,
@@ -235,6 +240,11 @@ namespace
 			}
 
 			const std::uint32_t combos = active_view_combos(cpass.when);
+			if (combos == 0u) {
+				problems.push_back(make_problem(scope, "pipeline/impossible_condition", pass_ptr + "/when/view",
+					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays", name)));
+				continue;
+			}
 
 			if (prim == "fullscreen") {
 				const bool has_stages = pass.shader.has_value()

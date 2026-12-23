@@ -83,6 +83,11 @@ void scn::detail::lay_screen_displays(context_manager& contexts, const rnd::fram
 		for (const shown_texture& display : shown) {
 			// A display that shows nothing (its world still loads) leaves the picture as it is: a placeholder would hide the game.
 			if (!is_ours(display) || !display.target) continue;
+			if (*display.target == output_of(packet)) {
+				rows.push_back({ display.world, std::format("{} shows nothing in {}: that camera draws into the same texture",
+					display_text(*display.world, display.entity), camera_text(*cameras[top].world, cameras[top].entity)) });
+				continue;
+			}
 			const rnd::view_overlay overlay = overlay_of(display, { main.view.viewport.z, main.view.viewport.w });
 			if (overlay.rect_px.z > 0 && overlay.rect_px.w > 0) packet.overlays.push_back(overlay);
 		}
