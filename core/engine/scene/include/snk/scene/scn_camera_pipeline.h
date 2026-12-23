@@ -28,11 +28,12 @@ namespace scn
 	}
 
 	// How a camera's view is drawn (EPIC-85 section 3.4). A camera without it draws with the project's pipeline, every layer,
-	// every frame. `cull_mask`, `refresh` and `redraw` have no effect yet (#1623, #1626).
+	// every frame. `refresh` and `redraw` have no effect yet (#1626).
 	struct camera_pipeline
 	{
 		// A res:// pipeline desc; empty: the project's default.
 		res::tag pipeline;
+		// Of the draws alone: the sky and the lights stay.
 		spatial_mask cull_mask = spatial_mask::all();
 		camera_refresh refresh = camera_refresh::every_frame;
 		// A request made at run time: never saved.
