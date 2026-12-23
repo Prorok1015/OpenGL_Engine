@@ -6,6 +6,7 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_embedded_world.h>
+#include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/scn_text.h>
 
@@ -38,6 +39,9 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
+	BOOST_DESCRIBE_STRUCT(ui_grid, (), (item_prefab, item_size, spacing, count, columns))
+	BOOST_DESCRIBE_STRUCT(ui_scroll, (), (offset, max))
+	BOOST_DESCRIBE_STRUCT(ui_item, (), (index))
 	BOOST_DESCRIBE_STRUCT(ui_image, (), (texture, uv_rect, color, border, uv_border, premultiplied, size))
 	BOOST_DESCRIBE_STRUCT(text_component, (), (text, font, size, color, align_h, align_v, box, wrap, overflow,
 		max_lines, line_spacing, render_mode, pixel_snap))
@@ -69,6 +73,9 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<hidden_component>(catalog, "scn.hidden");
 	add_engine_component<ui_clip>(catalog, "scn.ui_clip");
 	add_engine_component<ui_image>(catalog, "scn.ui_image");
+	add_engine_component<ui_grid>(catalog, "scn.ui_grid");
+	add_engine_component<ui_scroll>(catalog, "scn.ui_scroll");
+	add_engine_component<ui_item>(catalog, "scn.ui_item");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
