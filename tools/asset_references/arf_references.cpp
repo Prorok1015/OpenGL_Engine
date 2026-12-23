@@ -46,6 +46,11 @@ namespace
 		return value.starts_with("res://") || value.starts_with("engine://");
 	}
 
+	bool names_forbidden_file(std::string_view value)
+	{
+		return value.starts_with("edt://") || value.starts_with("cache://") || value.starts_with("code://") || value.starts_with("user://");
+	}
+
 	// A node of a prefab, or a prefab's root: its "components" map names each component by its type.
 	bool is_prefab_node(const json::object& object, std::string_view type)
 	{
@@ -55,6 +60,9 @@ namespace
 	struct collector
 	{
 		std::vector<arf::raw_reference>& out;
+		bool (*names_wanted_file)(std::string_view);
+		// Whether a {guid, path} counts by its guid, whatever its path names.
+		bool guids_count;
 
 		void add(std::string pointer, std::string path, std::optional<res::asset_id> guid, const std::string& owner_type,
 			const std::string& owner_pointer, arf::reference_place place)
@@ -65,7 +73,7 @@ namespace
 		void text(std::string_view value, const std::string& pointer, const std::string& owner_type, const std::string& owner_pointer,
 			arf::reference_place place)
 		{
-			if (!names_project_file(value)) return;
+			if (!names_wanted_file(value)) return;
 			add(pointer, std::string(value), std::nullopt, owner_type, owner_pointer, place);
 		}
 
@@ -76,7 +84,7 @@ namespace
 			const auto read = res::reference_from_json(json::value(object));
 			if (!read) return;
 			const bool has_guid = !read->guid.is_nil();
-			if (has_guid || names_project_file(read->path.view())) {
+			if ((has_guid && guids_count) || names_wanted_file(read->path.view())) {
 				add(pointer, std::string(read->path.view()), has_guid ? std::optional{ read->guid } : std::nullopt, owner_type, owner_pointer, place);
 			}
 		}
@@ -198,7 +206,14 @@ namespace
 std::vector<arf::raw_reference> arf::collect_raw_references(const json::value& document)
 {
 	std::vector<raw_reference> out;
-	collector{ out }.value(document, {}, {}, {}, 0);
+	collector{ out, names_project_file, true }.value(document, {}, {}, {}, 0);
+	return out;
+}
+
+std::vector<arf::raw_reference> arf::collect_forbidden_references(const json::value& document)
+{
+	std::vector<raw_reference> out;
+	collector{ out, names_forbidden_file, false }.value(document, {}, {}, {}, 0);
 	return out;
 }
 

@@ -78,7 +78,7 @@ jobs:
       # #591: the shipping host `game` on the static engine, the Windows counterpart of the Linux Clang Debug steps
       # (build.yml). The package step above built this static tree (snk_sdk), so only the host is left to compile.
       - name: Build the game host (static engine)
-        run: cmake --build "build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}" --target game test_static_game_host test_pack_folder --parallel
+        run: cmake --build "build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}" --target game test_static_game_host test_cook_project --parallel
 
       # No display and no GPU: --headless selects the null window and the null renderer. The same checks as on Linux:
       # the start level loads, file watching and hot reload stay off, nothing is logged as an error.
@@ -112,7 +112,7 @@ jobs:
           trap - EXIT
 
       # US-71-A (#1819): the same game from one .pak next to a copy of the host, alone in a folder: no --project, no
-      # --config, so nothing of the repository is read. The pack holds every file of the project and of core/res.
+      # --config, so nothing of the repository is read. The pack comes from the cook (US-71-B, #1820).
       - name: Packed game headless run (static engine)
         timeout-minutes: 5
         run: |
@@ -124,7 +124,14 @@ jobs:
           rm -rf "$package" "$user_dir"
           mkdir -p "$package"
           cp "${static_tree}/apps/game/game.exe" "$package/SandboxGame.exe"
-          "${static_tree}/tests/pack_folder/test_pack_folder.exe" projects/sandbox core/res "$package/SandboxGame.pak"
+          cooked="$RUNNER_TEMP/cooked"
+          rm -rf "$cooked"
+          if ! timeout 120 "${static_tree}/tests/cook_project/test_cook_project.exe" --config apps/game/config/game.cfg --headless \
+            --project projects/sandbox --set test/cook_output "$cooked" >game_out/cook_stdout.txt 2>game_out/cook.log; then
+            tail -40 game_out/cook.log; echo "::error::the cook of the sandbox failed"; exit 1
+          fi
+          cat "$cooked/report.md"
+          mv "$cooked"/*.pak "$package/SandboxGame.pak"
           before=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           rc=0
           (cd "$RUNNER_TEMP" && timeout 120 "$package/SandboxGame.exe" --headless \

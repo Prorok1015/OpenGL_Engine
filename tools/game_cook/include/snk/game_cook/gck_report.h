@@ -24,7 +24,8 @@ namespace gck
 		outdated,          // a file of an older format version (#771)
 		override_record,   // an override record a person has to decide
 		raw_model,         // a model file that was not imported
-		module,            // the game module: not loaded, or it declared an asset that is not there
+		declared_asset,    // an asset a module or package.include names is not there
+		project,           // project.snkproj itself, or a folder the cook was given
 		output,            // the pack could not be written
 	};
 
@@ -63,6 +64,10 @@ namespace gck
 	{
 		cook_status status = cook_status::failed;
 		std::string project;
+		// Of the engine that cooked, "MAJOR.MINOR.PATCH".
+		std::string engine;
+		// The engine_version of project.snkproj.
+		std::string project_engine;
 		std::uint64_t pack_size = 0;
 		std::chrono::milliseconds elapsed{ 0 };
 		// Sorted by path.

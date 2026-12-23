@@ -60,7 +60,8 @@ std::string_view gck::name_of(problem_kind kind)
 	case problem_kind::outdated: return "outdated";
 	case problem_kind::override_record: return "override_record";
 	case problem_kind::raw_model: return "raw_model";
-	case problem_kind::module: return "module";
+	case problem_kind::declared_asset: return "declared_asset";
+	case problem_kind::project: return "project";
 	case problem_kind::output: return "output";
 	}
 	return "unknown";
@@ -107,6 +108,8 @@ std::string gck::report_json(const cook_report& report)
 	root["report_format"] = 1;
 	root["status"] = name_of(report.status);
 	root["project"] = report.project;
+	root["engine"] = report.engine;
+	root["project_engine"] = report.project_engine;
 	root["pack_size"] = report.pack_size;
 	root["elapsed_ms"] = report.elapsed.count();
 	json::array problems;
@@ -131,8 +134,8 @@ std::string gck::report_json(const cook_report& report)
 
 std::string gck::report_markdown(const cook_report& report)
 {
-	std::string text = std::format("# Cook of {}: {}\n\n- Files: {}\n- Pack: {}\n- Time: {:.1f} s\n- Errors: {}, warnings: {}\n",
-		cell(report.project), name_of(report.status), report.files.size(), megabytes(report.pack_size),
+	std::string text = std::format("# Cook of {}: {}\n\n- Engine: {} (project: {})\n- Files: {}\n- Pack: {}\n- Time: {:.1f} s\n- Errors: {}, warnings: {}\n",
+		cell(report.project), name_of(report.status), cell(report.engine), cell(report.project_engine), report.files.size(), megabytes(report.pack_size),
 		static_cast<double>(report.elapsed.count()) / 1000.0, report.count(severity::error), report.count(severity::warning));
 
 	if (!report.problems.empty()) {

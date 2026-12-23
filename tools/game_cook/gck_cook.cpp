@@ -1,0 +1,633 @@
+#include <snk/game_cook/gck_cook.h>
+#include "gck_source_files.h"
+#include <snk/asset_references/arf_references.h>
+#include <snk/common/fs_paths.h>
+#include <snk/desc/desc_system.h>
+#include <snk/model_codec/res_desc_binary_codec.h>
+#include <snk/project/prj_project.h>
+#include <snk/project_migration/pmg_scan.h>
+#include <snk/render/shader/rnd_material_params.h>
+#include <snk/render/shader/rnd_shader_bindings.h>
+#include <snk/resource/res_pack_writer.h>
+#include <boost/json.hpp>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <deque>
+#include <exception>
+#include <format>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <span>
+#include <system_error>
+#include <utility>
+
+namespace fs = std::filesystem;
+namespace json = boost::json;
+
+namespace
+{
+	// As the desc loader and the migration scan parse a desc.
+	constexpr std::size_t k_max_json_depth = 128;
+	constexpr std::string_view k_geometry_type = "geometry_desc";
+	constexpr std::array<std::string_view, 7> k_shader_extensions{ "vert", "frag", "geom", "comp", "tesc", "tese", "glsl" };
+
+	std::string_view view_of(const json::string& text)
+	{
+		return { text.data(), text.size() };
+	}
+
+	std::optional<std::vector<std::byte>> read_file(const fs::path& path)
+	{
+		std::error_code ec;
+		const auto size = fs::file_size(path, ec);
+		std::ifstream in(path, std::ios::binary);
+		if (ec || !in) return std::nullopt;
+		std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+		in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		if (static_cast<std::uintmax_t>(in.gcount()) != size) return std::nullopt;
+		return bytes;
+	}
+
+	std::string_view text_of(std::span<const std::byte> bytes)
+	{
+		return { reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	}
+
+	std::vector<std::byte> bytes_of(std::string_view text)
+	{
+		const auto bytes = std::as_bytes(std::span{ text });
+		return { bytes.begin(), bytes.end() };
+	}
+
+	std::string lower_extension(std::string_view path)
+	{
+		std::string extension{ res::tag{ path }.extension() };
+		std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		return extension;
+	}
+
+	// The names in the `#include "..."` lines of a shader, comments left out.
+	std::vector<std::string> shader_includes(const std::string& source)
+	{
+		std::vector<std::string> names;
+		const std::string code = rnd::blank_comments(source);
+		std::string_view rest = code;
+		while (!rest.empty()) {
+			const std::size_t end = rest.find('\n');
+			std::string_view line = rest.substr(0, end);
+			rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+			const auto skip_blank = [&line] { line.remove_prefix(std::min(line.find_first_not_of(" \t"), line.size())); };
+			skip_blank();
+			if (!line.starts_with('#')) continue;
+			line.remove_prefix(1);
+			skip_blank();
+			if (!line.starts_with("include")) continue;
+			const std::size_t open = line.find('"');
+			const std::size_t close = open == std::string_view::npos ? open : line.find('"', open + 1);
+			if (close != std::string_view::npos) names.emplace_back(line.substr(open + 1, close - open - 1));
+		}
+		return names;
+	}
+
+	std::string type_of(const json::value& document)
+	{
+		const json::object* root = document.if_object();
+		const json::value* type = root ? root->if_contains("__type") : nullptr;
+		return type && type->is_string() ? std::string{ view_of(type->get_string()) } : std::string{};
+	}
+
+	bool lies_in(const fs::path& folder, const fs::path& path)
+	{
+		std::error_code ec;
+		return fs_paths::is_inside(fs::weakly_canonical(folder, ec), fs::weakly_canonical(path, ec));
+	}
+
+	struct cook_cancelled {};
+
+	class cook
+	{
+	public:
+		cook(const gck::cook_request& request, const gck::cook_context& context) : m_request(request), m_context(context) {}
+
+		gck::cook_report run()
+		{
+			const auto started = std::chrono::steady_clock::now();
+			m_report.engine = prj::to_string(prj::current_engine_version());
+			try {
+				cook_all();
+				m_report.status = m_report.count(gck::severity::error) == 0 ? gck::cook_status::ok : gck::cook_status::failed;
+			} catch (const cook_cancelled&) {
+				m_report.status = gck::cook_status::cancelled;
+			} catch (const std::exception& e) {
+				problem(gck::problem_kind::project, std::format("the cook stopped: {}", e.what()));
+				m_report.status = gck::cook_status::failed;
+			}
+			if (m_report.status != gck::cook_status::ok) {
+				m_report.pack_size = 0;
+			}
+			m_report.elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+			return std::move(m_report);
+		}
+
+	private:
+		// A file of the pack. `source` is empty for the binary file of a desc.
+		struct node
+		{
+			std::vector<std::string> paths;
+			std::optional<res::asset_id> id;
+			std::string type;
+			fs::path file;
+			std::optional<std::size_t> source;
+			// The node that led here first; none for a root, whose name `reached_by` is.
+			std::optional<std::size_t> parent;
+			std::string reached_by;
+			std::vector<std::size_t> dependencies;
+			// What goes into the pack when it is not the file as it is: a desc with its references rewritten.
+			std::optional<std::vector<std::byte>> content;
+		};
+
+		void cook_all()
+		{
+			report_progress(gck::cook_stage::scan, 0, 0);
+			std::optional<prj::project_context> project = open_project();
+			if (!project) return;
+			const auto stopped = [this] { return m_context.stop.stop_requested(); };
+			m_files.emplace(m_request.engine_resources, project->content_roots, stopped);
+			check_cancelled();
+
+			add_roots(*project);
+			walk();
+			// After the walk, so a file the game reaches says how.
+			for (std::size_t i = 0; i < m_files->files().size(); ++i) {
+				if (m_files->files()[i].of_engine) add_source(i, std::nullopt, "engine");
+			}
+			walk();
+			list_unreached();
+			list_files();
+			if (m_report.count(gck::severity::error) == 0) write();
+		}
+
+		std::optional<prj::project_context> open_project()
+		{
+			prj::open_result opened = prj::open_project(m_request.project);
+			if (!opened.context) {
+				problem(gck::problem_kind::project, opened.error);
+				return std::nullopt;
+			}
+			m_report.project = opened.context->data.name;
+			m_report.project_engine = prj::to_string(opened.context->data.engine);
+			std::error_code ec;
+			if (!fs::is_directory(m_request.engine_resources, ec)) {
+				problem(gck::problem_kind::project, std::format("the engine resources '{}' are not a folder",
+					fs_paths::utf8_of(m_request.engine_resources)));
+				return std::nullopt;
+			}
+			for (const fs::path& root : opened.context->content_roots) {
+				for (const fs::path& written : { m_request.output, m_request.staging }) {
+					if (!written.empty() && lies_in(root, written)) {
+						problem(gck::problem_kind::project, std::format("'{}' lies in the content root '{}': the next cook would pack it",
+							fs_paths::utf8_of(written), fs_paths::utf8_of(root)));
+						return std::nullopt;
+					}
+				}
+			}
+			const auto text = read_file(opened.context->manifest_file);
+			boost::system::error_code error;
+			json::value manifest = text ? json::parse(text_of(*text), error) : json::value{};
+			if (error || !manifest.is_object()) {
+				problem(gck::problem_kind::project, "project.snkproj cannot be read");
+				return std::nullopt;
+			}
+			m_manifest = std::move(manifest.get_object());
+			return std::move(opened.context);
+		}
+
+		void add_roots(const prj::project_context& project)
+		{
+			add_manifest_root("start_scene", project.data.start_scene);
+			add_manifest_root("input_actions", project.data.input_actions);
+			add_manifest_root("default_pipeline", project.default_pipeline);
+			for (const gck::declared_asset& declared : m_request.declared) {
+				add_declared(declared.tag, std::format("module {}", declared.module));
+			}
+			const json::value* package = m_manifest.if_contains("package");
+			if (!package) return;
+			const json::object* fields = package->if_object();
+			const json::value* include = fields ? fields->if_contains("include") : nullptr;
+			if (!fields || (include && !include->is_array())) {
+				problem(gck::problem_kind::project, "project.snkproj: \"package\" is an object and its \"include\" a list of res:// tags");
+				return;
+			}
+			if (!include) return;
+			for (const json::value& tag : include->get_array()) {
+				if (!tag.is_string()) {
+					problem(gck::problem_kind::project, "project.snkproj: \"package.include\" holds res:// tags only");
+					continue;
+				}
+				add_declared(std::string{ view_of(tag.get_string()) }, "package.include");
+			}
+		}
+
+		void add_manifest_root(std::string_view field, const std::string& tag)
+		{
+			if (tag.empty()) return;
+			if (const auto found = find_path(tag, [&](gck::problem_kind kind, std::string why) {
+				problem(kind, std::format("project.snkproj: {}: {}", field, why));
+			})) {
+				add_source(*found, std::nullopt, std::string{ field });
+			}
+		}
+
+		void add_declared(const std::string& tag, const std::string& by)
+		{
+			if (tag.ends_with('/')) {
+				const std::vector<std::size_t> found = m_files->below(tag);
+				if (found.empty()) problem(gck::problem_kind::declared_asset, std::format("{}: no file of the project lies below '{}'", by, tag));
+				for (const std::size_t index : found) add_source(index, std::nullopt, by);
+				return;
+			}
+			if (const auto found = find_path(tag, [&](gck::problem_kind kind, const std::string& why) {
+				problem(kind == gck::problem_kind::missing_reference ? gck::problem_kind::declared_asset : kind, std::format("{}: {}", by, why));
+			})) {
+				add_source(*found, std::nullopt, by);
+			}
+		}
+
+		template<class Complain>
+		std::optional<std::size_t> find_path(const std::string& path, Complain&& complain) const
+		{
+			if (const auto found = m_files->find(path)) return found;
+			if (const std::string other = m_files->other_case(path); !other.empty()) {
+				complain(gck::problem_kind::wrong_case, std::format("'{}' is '{}' on the disk: a pack tells letter case apart", path, other));
+			} else {
+				complain(gck::problem_kind::missing_reference, std::format("no file at '{}'", path));
+			}
+			return std::nullopt;
+		}
+
+		// The node of a source file, made on the first call.
+		std::size_t add_source(std::size_t source, std::optional<std::size_t> parent, std::string reached_by)
+		{
+			if (const auto known = m_node_of.find(source); known != m_node_of.end()) return known->second;
+			const gck::source_file& file = m_files->files()[source];
+			node added;
+			added.paths = file.paths;
+			added.id = file.id;
+			added.type = lower_extension(file.path());
+			added.file = file.file;
+			added.source = source;
+			added.parent = parent;
+			added.reached_by = std::move(reached_by);
+			const std::size_t index = add_node(std::move(added));
+			m_node_of.emplace(source, index);
+			check_identity(index, file);
+			return index;
+		}
+
+		std::size_t add_node(node added)
+		{
+			m_nodes.push_back(std::move(added));
+			m_queue.push_back(m_nodes.size() - 1);
+			return m_nodes.size() - 1;
+		}
+
+		void check_identity(std::size_t index, const gck::source_file& file)
+		{
+			if (file.editor_only) {
+				problem_in(index, gck::problem_kind::editor_only, "the file is for the editor only (\"editor_only\" in its .resource) and may not go into a game");
+			}
+			if (!file.id_problem.empty()) {
+				problem_in(index, gck::problem_kind::missing_id, file.id_problem);
+			} else if (!file.id && !file.of_engine) {
+				problem_in(index, gck::problem_kind::missing_id, "the file has no ID (.resource): open the project in the editor, or run --migrate");
+			}
+			if (file.id) {
+				const auto [holder, first] = m_holder_of_id.emplace(*file.id, index);
+				if (!first) {
+					problem_in(index, gck::problem_kind::duplicate_id, std::format("the ID {} is also the ID of '{}'", res::to_text(*file.id),
+						m_nodes[holder->second].paths.front()));
+				}
+			}
+		}
+
+		void walk()
+		{
+			while (!m_queue.empty()) {
+				check_cancelled();
+				const std::size_t index = m_queue.front();
+				m_queue.pop_front();
+				visit(index);
+				report_progress(gck::cook_stage::walk, m_nodes.size() - m_queue.size(), m_nodes.size());
+			}
+		}
+
+		void visit(std::size_t index)
+		{
+			// Adding a node moves the others: nothing here holds a reference into m_nodes over that.
+			if (!m_nodes[index].source) return;
+			const std::string path = m_nodes[index].paths.front();
+			const std::string extension = m_nodes[index].type;
+			if (extension == "desc") {
+				visit_desc(index, path);
+			} else if (std::ranges::find(k_shader_extensions, extension) != k_shader_extensions.end()) {
+				visit_shader(index, path);
+			} else if (extension == "glb") {
+				problem_in(index, gck::problem_kind::raw_model, "a raw model goes into the pack as it is and is converted at every start; import it "
+					"(Import Model) to load faster", gck::severity::warning);
+			} else if (extension == "gltf" || extension == "obj" || extension == "fbx") {
+				problem_in(index, gck::problem_kind::raw_model, "a raw model may need files beside it that a cook cannot see: import it (Import Model)");
+			}
+		}
+
+		void visit_desc(std::size_t index, const std::string& path)
+		{
+			const auto bytes = read_file(m_nodes[index].file);
+			if (!bytes) {
+				problem_in(index, gck::problem_kind::invalid_file, "the file cannot be read");
+				return;
+			}
+			const std::string_view text = text_of(*bytes);
+			if (!check_class(index, prj::migration::classify_desc(path, text, m_context.descs))) return;
+			json::parse_options options;
+			options.max_depth = k_max_json_depth;
+			boost::system::error_code error;
+			json::value document = json::parse(text, error, {}, options);
+			if (error) {
+				problem_in(index, gck::problem_kind::invalid_file, std::format("not JSON: {}", error.message()));
+				return;
+			}
+			const std::string type = type_of(document);
+			if (!type.empty()) m_nodes[index].type = type;
+
+			for (const arf::raw_reference& reference : arf::collect_raw_references(document)) follow(index, reference);
+			for (const arf::raw_reference& reference : arf::collect_forbidden_references(document)) refuse_scheme(index, reference);
+			add_binary(index, path, type, text);
+
+			desc::reference_ids ids;
+			ids.id_of = [this](const res::tag& tag) {
+				const auto found = m_files->find(tag.view());
+				return found ? m_files->files()[*found].id : std::nullopt;
+			};
+			ids.path_of = [this](const res::asset_id& id) {
+				const auto found = m_files->find(id);
+				return found ? std::optional{ res::tag{ m_files->files()[*found].path() } } : std::nullopt;
+			};
+			m_context.descs.write_references_with(document, ids);
+			m_nodes[index].content = bytes_of(json::serialize(document));
+		}
+
+		bool check_class(std::size_t index, const prj::migration::scanned_file& scanned)
+		{
+			using prj::migration::file_class;
+			switch (scanned.kind) {
+			case file_class::current:
+			case file_class::missing_resource:
+				return true;
+			case file_class::outdated:
+				problem_in(index, gck::problem_kind::outdated, std::format("the file is of an older format; migrate the project: editor --headless "
+					"--project \"{}\" --migrate", fs_paths::utf8_of(m_request.project)));
+				return false;
+			case file_class::unknown_type: {
+				std::string types;
+				for (const std::string& type : scanned.unknown_types) types += (types.empty() ? "'" : ", '") + type + "'";
+				problem_in(index, gck::problem_kind::invalid_file, std::format("nothing registers the type {}: is its game module loaded?", types));
+				return false;
+			}
+			case file_class::newer:
+			case file_class::invalid:
+				problem_in(index, gck::problem_kind::invalid_file, scanned.reason);
+				return false;
+			}
+			return false;
+		}
+
+		void follow(std::size_t index, const arf::raw_reference& reference)
+		{
+			const auto kind = arf::classify_reference(reference, &m_context.descs);
+			if (!kind) return;
+			std::optional<std::size_t> target;
+			if (reference.guid) target = m_files->find(*reference.guid);
+			if (!target && reference.path.empty()) {
+				problem_in(index, gck::problem_kind::missing_reference, std::format("no file has the ID {}", res::to_text(*reference.guid)),
+					gck::severity::error, reference.json_pointer);
+				return;
+			}
+			if (!target) {
+				target = find_path(reference.path, [&](gck::problem_kind problem, std::string why) {
+					problem_in(index, problem, std::move(why), gck::severity::error, reference.json_pointer);
+				});
+			}
+			if (!target) return;
+			check_type(index, reference, m_files->files()[*target]);
+			depend(index, add_source(*target, index, m_nodes[index].paths.front()));
+		}
+
+		void check_type(std::size_t index, const arf::raw_reference& reference, const gck::source_file& target)
+		{
+			const std::string expected = arf::expected_type(reference, m_context.descs);
+			if (expected.empty() || lower_extension(target.path()) != "desc") return;
+			const std::string found = root_type(target);
+			if (!found.empty() && found != expected) {
+				problem_in(index, gck::problem_kind::wrong_type, std::format("'{}' is a {}, the field takes a {}", target.path(), found, expected),
+					gck::severity::error, reference.json_pointer);
+			}
+		}
+
+		// The "__type" of a desc file; empty when it has none or cannot be read, which its own visit reports.
+		std::string root_type(const gck::source_file& file)
+		{
+			const auto [known, added] = m_type_of.try_emplace(file.path());
+			if (added) {
+				if (const auto bytes = read_file(file.file)) {
+					json::parse_options options;
+					options.max_depth = k_max_json_depth;
+					boost::system::error_code error;
+					const json::value document = json::parse(text_of(*bytes), error, {}, options);
+					if (!error) known->second = type_of(document);
+				}
+			}
+			return known->second;
+		}
+
+		void refuse_scheme(std::size_t index, const arf::raw_reference& reference)
+		{
+			// A string outside the schema may be the game's own data ("user://slot1"); one that names the editor's or the
+			// project's own files never works in a game.
+			const auto kind = arf::classify_reference(reference, &m_context.descs);
+			if (!kind || (*kind == arf::usage_kind::loose && reference.path.starts_with("user://"))) return;
+			problem_in(index, gck::problem_kind::forbidden_scheme, std::format("'{}' is not there in a game: data refers to res:// and engine://",
+				reference.path), gck::severity::error, reference.json_pointer);
+		}
+
+		// The binary file of a desc (EPIC-79) lies beside it under a name nothing refers to.
+		void add_binary(std::size_t index, const std::string& path, const std::string& type, std::string_view text)
+		{
+			const auto binary = res::desc_binary::binary_tag(res::tag{ path });
+			if (!binary) return;
+			fs::path file = m_nodes[index].file.parent_path() / fs_paths::path_from_utf8(binary->name());
+			std::error_code ec;
+			if (!fs::is_regular_file(file, ec)) {
+				if (type == k_geometry_type && text.find("\"sha256\"") != std::string_view::npos) {
+					problem_in(index, gck::problem_kind::missing_reference, std::format("its data file '{}' is missing", binary->view()));
+				}
+				return;
+			}
+			node added;
+			for (const std::string& owner : m_nodes[index].paths) {
+				if (const auto name = res::desc_binary::binary_tag(res::tag{ owner })) added.paths.emplace_back(name->view());
+			}
+			added.type = "bin";
+			added.file = std::move(file);
+			added.parent = index;
+			added.reached_by = path;
+			depend(index, add_node(std::move(added)));
+		}
+
+		void visit_shader(std::size_t index, const std::string& path)
+		{
+			const auto bytes = read_file(m_nodes[index].file);
+			if (!bytes) {
+				problem_in(index, gck::problem_kind::invalid_file, "the file cannot be read");
+				return;
+			}
+			for (const std::string& name : shader_includes(std::string{ text_of(*bytes) })) {
+				// Made by the engine for each material, not a file (#1461).
+				if (name == rnd::material_params_include) continue;
+				const res::tag included = res::tag{ path } + res::tag::make(name);
+				if (const auto found = find_path(included.string(), [&](gck::problem_kind kind, const std::string& why) {
+					problem_in(index, kind, std::format("#include \"{}\": {}", name, why));
+				})) {
+					depend(index, add_source(*found, index, path));
+				}
+			}
+		}
+
+		void depend(std::size_t index, std::size_t on)
+		{
+			std::vector<std::size_t>& dependencies = m_nodes[index].dependencies;
+			if (on != index && std::ranges::find(dependencies, on) == dependencies.end()) dependencies.push_back(on);
+		}
+
+		void list_unreached()
+		{
+			for (std::size_t i = 0; i < m_files->files().size(); ++i) {
+				const gck::source_file& file = m_files->files()[i];
+				if (!file.of_engine && !m_node_of.contains(i)) m_report.unreached.push_back(file.path());
+			}
+		}
+
+		// The nodes in the order of the pack: by path.
+		std::vector<std::size_t> sorted_nodes() const
+		{
+			std::vector<std::size_t> order(m_nodes.size());
+			for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+			std::ranges::sort(order, {}, [this](std::size_t i) -> const std::string& { return m_nodes[i].paths.front(); });
+			return order;
+		}
+
+		void list_files()
+		{
+			for (const std::size_t i : sorted_nodes()) {
+				const node& listed = m_nodes[i];
+				std::error_code ec;
+				const std::uint64_t size = listed.content ? listed.content->size() : fs::file_size(listed.file, ec);
+				m_report.files.push_back({ listed.paths.front(), listed.type, ec ? 0 : size, listed.reached_by });
+			}
+		}
+
+		void write()
+		{
+			std::error_code ec;
+			fs::create_directories(m_request.output.parent_path(), ec);
+			const std::vector<std::size_t> order = sorted_nodes();
+			std::vector<std::uint32_t> position(m_nodes.size());
+			for (std::size_t i = 0; i < order.size(); ++i) position[order[i]] = static_cast<std::uint32_t>(i);
+
+			res::pack_writer writer(m_request.output);
+			for (std::size_t i = 0; i < order.size(); ++i) {
+				check_cancelled();
+				const node& written = m_nodes[order[i]];
+				res::pack_entry entry;
+				entry.id = written.id;
+				entry.paths = written.paths;
+				entry.type = written.type;
+				for (const std::size_t on : written.dependencies) entry.dependencies.push_back(position[on]);
+				std::ranges::sort(entry.dependencies);
+				const auto bytes = written.content ? written.content : read_file(written.file);
+				if (!bytes) {
+					problem_in(order[i], gck::problem_kind::invalid_file, "the file cannot be read");
+					return;
+				}
+				if (const std::string error = writer.add(std::move(entry), *bytes); !error.empty()) {
+					problem(gck::problem_kind::output, error);
+					return;
+				}
+				report_progress(gck::cook_stage::write, i + 1, order.size());
+			}
+			if (const std::string error = writer.finish(m_report.engine, game_manifest()); !error.empty()) {
+				problem(gck::problem_kind::output, error);
+				return;
+			}
+			m_report.pack_size = fs::file_size(m_request.output, ec);
+		}
+
+		// project.snkproj as the game reads it: without the editor's modules and what only the cook reads.
+		std::string game_manifest() const
+		{
+			json::object manifest = m_manifest;
+			manifest.erase("package");
+			if (json::value* modules = manifest.if_contains("modules"); modules && modules->is_array()) {
+				json::array kept;
+				for (const json::value& module : modules->get_array()) {
+					const json::object* fields = module.if_object();
+					const json::value* kind = fields ? fields->if_contains("kind") : nullptr;
+					if (!kind || *kind != "editor") kept.push_back(module);
+				}
+				*modules = std::move(kept);
+			}
+			return json::serialize(manifest);
+		}
+
+		void problem(gck::problem_kind kind, std::string message)
+		{
+			m_report.problems.push_back({ gck::severity::error, kind, {}, {}, std::move(message), {} });
+		}
+
+		void problem_in(std::size_t index, gck::problem_kind kind, std::string message, gck::severity level = gck::severity::error,
+			std::string json_pointer = {})
+		{
+			std::vector<std::string> chain;
+			for (std::optional<std::size_t> at = index; at; at = m_nodes[*at].parent) chain.push_back(m_nodes[*at].paths.front());
+			std::ranges::reverse(chain);
+			m_report.problems.push_back({ level, kind, m_nodes[index].paths.front(), std::move(json_pointer), std::move(message), std::move(chain) });
+		}
+
+		void report_progress(gck::cook_stage stage, std::size_t done, std::size_t total) const
+		{
+			if (m_context.on_progress) m_context.on_progress({ stage, done, total });
+		}
+
+		void check_cancelled() const
+		{
+			if (m_context.stop.stop_requested()) throw cook_cancelled{};
+		}
+
+		const gck::cook_request& m_request;
+		const gck::cook_context& m_context;
+		gck::cook_report m_report;
+		json::object m_manifest;
+		std::optional<gck::source_files> m_files;
+		std::vector<node> m_nodes;
+		std::deque<std::size_t> m_queue;
+		std::map<std::size_t, std::size_t> m_node_of;
+		std::map<res::asset_id, std::size_t> m_holder_of_id;
+		std::map<std::string, std::string> m_type_of;
+	};
+}
+
+gck::cook_report gck::cook_project(const cook_request& request, const cook_context& context)
+{
+	return cook(request, context).run();
+}

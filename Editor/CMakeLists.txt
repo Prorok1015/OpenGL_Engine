@@ -25,7 +25,7 @@ else()
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::editor_system PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE snk::sanitizers
-	PRIVATE snk::project_migration)
+	PRIVATE snk::project_migration PRIVATE snk::game_cook)
 if(WIN32)
 	# Windows has no rpath: snk_engine.dll must sit next to the executable.
 	add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

@@ -134,7 +134,7 @@ jobs:
             const matrix = [];
             if (fast) {
               matrix.push({ name: 'Windows MSVC Debug', os: 'windows-2025', preset: 'ci-windows-msvc-debug' });
-              matrix.push({ name: 'Linux Clang Debug', os: 'ubuntu-latest', preset: 'ci-linux-clang-debug', targets: 'unit_tests game test_static_game_host test_pack_folder' });
+              matrix.push({ name: 'Linux Clang Debug', os: 'ubuntu-latest', preset: 'ci-linux-clang-debug', targets: 'unit_tests game test_static_game_host test_cook_project' });
             }
             if (abi) {
               matrix.push({ name: 'Windows MSVC Shared+PCH', os: 'windows-2025', preset: 'ci-windows-msvc-pch-debug' });
@@ -558,7 +558,7 @@ jobs:
           bash tools/ci/check_decoder_deps.sh build/ci-linux-clang-debug/tools/model_decoder/snk_model_decoder_selftest
 
       # US-71-A (#1819): the same game from one .pak next to a copy of the host, alone in a folder: no --project, no
-      # --config, so nothing of the repository is read. The pack holds every file of the project and of core/res.
+      # --config, so nothing of the repository is read. The pack comes from the cook (US-71-B, #1820).
       - name: Packed game headless run
         if: matrix.preset == 'ci-linux-clang-debug'
         timeout-minutes: 5
@@ -571,7 +571,14 @@ jobs:
           rm -rf "$package" "$user_dir"
           mkdir -p "$package"
           cp "build/ci-linux-clang-debug/apps/game/game" "$package/SandboxGame"
-          "build/ci-linux-clang-debug/tests/pack_folder/test_pack_folder" projects/sandbox core/res "$package/SandboxGame.pak"
+          cooked="$RUNNER_TEMP/cooked"
+          rm -rf "$cooked"
+          if ! env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "build/ci-linux-clang-debug/tests/cook_project/test_cook_project" --config apps/game/config/game.cfg --headless \
+            --project projects/sandbox --set test/cook_output "$cooked" >game_out/cook_stdout.txt 2>game_out/cook.log; then
+            tail -40 game_out/cook.log; echo "::error::the cook of the sandbox failed"; exit 1
+          fi
+          cat "$cooked/report.md"
+          mv "$cooked"/*.pak "$package/SandboxGame.pak"
           before=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           rc=0
           (cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$package/SandboxGame" --headless \

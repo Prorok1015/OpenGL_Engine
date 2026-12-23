@@ -37,7 +37,8 @@ namespace gck
 		std::filesystem::path project;
 		// The engine's resources (resource/base_path): they go into the pack whole.
 		std::filesystem::path engine_resources;
-		// The pack to write. It is replaced only by a cook that succeeded.
+		// The pack to write. It is replaced only by a cook that succeeded. Neither it nor `staging` may lie in a content root
+		// of the project: the next cook would find it there.
 		std::filesystem::path output;
 		std::vector<declared_asset> declared;
 		// #771: outdated data is migrated in a copy of the project below `staging` instead of refused.
@@ -48,7 +49,9 @@ namespace gck
 
 	struct cook_context
 	{
-		// Of the game layer, so the types of the game module are known. Read only.
+		// Of the game layer, so the types of the game module are known. Read on the cook's thread: the caller neither reloads
+		// nor unloads a game module while a cook runs. The caller also makes sure that every module of the project is loaded;
+		// the cook cannot tell, and reports the types of a missing one as unknown (invalid_file).
 		const desc::desc_system& descs;
 		// Both may be empty. Called on the thread that runs the cook.
 		std::function<void(const cook_progress&)> on_progress;

@@ -42,6 +42,10 @@ namespace arf
 
 	std::vector<raw_reference> collect_raw_references(const boost::json::value& document);
 
+	// The strings and paths of `document` that name edt://, cache://, code:// or user:// instead, which no data may refer to
+	// (res::reference_problem); classify_reference says whether the schema takes a reference there.
+	std::vector<raw_reference> collect_forbidden_references(const boost::json::value& document);
+
 	enum class usage_kind : std::uint8_t
 	{
 		// A res_tag or desc_ref field of the schema.
