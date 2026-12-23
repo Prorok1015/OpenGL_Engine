@@ -67,26 +67,60 @@ namespace {
         glm::vec2 box{ 0.0f };
     };
 
-    text_placement placement_of(const scn::text_component& text, const scn::world_transform& transform)
+    // None for a text that stands nowhere, and for one whose rect the layout left less than nothing.
+    std::optional<text_placement> placement_of(const entt::registry& reg, entt::entity entity, const scn::text_component& text)
     {
-        return { transform.world, text.box };
+        if (const auto* rect = reg.try_get<scn::ui_rect>(entity)) {
+            const glm::vec2 box = rect->max - rect->min;
+            if (box.x < 0.0f || box.y < 0.0f) {
+                return std::nullopt;
+            }
+            return text_placement{ scn::ui_element_matrix(*rect), box };
+        }
+        if (const auto* transform = reg.try_get<scn::world_transform>(entity)) {
+            return text_placement{ transform->world, text.box };
+        }
+        return std::nullopt;
+    }
+
+    // Cuts a draw of `entity` to its container in this view; false when nothing of the container is left.
+    bool cut_to_container(const entt::registry& reg, entt::entity entity, const glm::mat4& view_projection,
+        const glm::ivec4& viewport, rnd::per_draw_params& own)
+    {
+        const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
+        if (!clip) {
+            return true;
+        }
+        if (clip->empty()) {
+            return false;
+        }
+        if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, viewport)) {
+            own.clipped = 1;
+            own.clip_rect = *pixels;
+        }
+        return true;
     }
 
     // A text whose font still loads waits for it. True when something is left out that comes later: a font, a glyph.
     bool extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
-        const auto texts = reg.view<scn::text_component, scn::world_transform>(entt::exclude<scn::hidden_component>);
+        const auto texts = reg.view<scn::text_component>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const int page_size = services.atlas().options().page_size;
         bool waits = false;
         for (const entt::entity entity : texts) {
-            const auto& [text, transform] = texts.get<scn::text_component, scn::world_transform>(entity);
+            const auto& text = texts.get<scn::text_component>(entity);
             if (text.text.empty()) {
                 continue;
             }
+            const std::optional<text_placement> placement = placement_of(reg, entity, text);
+            if (!placement) {
+                continue;
+            }
             const res::tag font = text.font.is_valid() ? text.font : services.default_font();
-            const auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            request.box = placement->box;
             const auto layout = services.layout(font, request, ds::frame_allocator());
             if (layout->run.status != rnd::layout_status::ok) {
                 waits = true;
@@ -95,14 +129,13 @@ namespace {
             waits = waits || layout->stale;
             services.request_glyphs(*layout);
             rnd::text_run run;
-            const text_placement placement = placement_of(text, transform);
-            run.world = placement.matrix;
+            run.world = placement->matrix;
             run.entity = entt::to_integral(entity);
             const auto* spatial = reg.try_get<scn::spatial_layers>(entity);
             run.layers = (spatial ? *spatial : scn::spatial_layers{}).mask.raw();
             run.size = text.size;
             if (text.overflow == scn::text_overflow::clip) {
-                run.clip_box = placement.box;
+                run.clip_box = placement->box;
             }
             run.color = text.color;
             run.render_mode = static_cast<rnd::text_render_mode>(text.render_mode);
@@ -229,14 +262,11 @@ namespace {
             const glm::vec2 size = rect ? rect->max - rect->min : image.size;
             std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(image, size);
             if (!own) continue;
-            if (const auto* clip = reg.try_get<scn::ui_clip_rect>(entity)) {
-                if (clip->empty()) continue;
-                if (rect && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) continue;
-                if (const auto pixels = scn::ui_draw::clip_pixels(*clip, view_projection, packet.camera.viewport)) {
-                    own->clipped = 1;
-                    own->clip_rect = *pixels;
-                }
+            if (const auto* clip = rect ? reg.try_get<scn::ui_clip_rect>(entity) : nullptr;
+                clip && scn::ui_clip_rect{ glm::max(clip->min, rect->min), glm::min(clip->max, rect->max) }.empty()) {
+                continue;
             }
+            if (!cut_to_container(reg, entity, view_projection, packet.camera.viewport, *own)) continue;
             if (image.texture.is_valid()) {
                 own->texture = textures.require(image.texture);
                 // Marks a runtime image too: only a use makes one again that the budget unloaded.
@@ -294,7 +324,7 @@ namespace {
         // The most draws one camera gets: one for each page of each run.
         std::size_t ranges() const { return m_range_bound; }
 
-        void add(rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
+        void add(const entt::registry& reg, rnd::render_packet_t& packet, rnd::frame_context& context, rnd::text_services& services,
             const hierarchy_places* places)
         {
             auto& stream = context.data.require<rnd::frame_stream>();
@@ -313,6 +343,11 @@ namespace {
                 if (too_small_to_draw(run, camera, clip_from_entity, services.min_pixels())) {
                     continue;
                 }
+                const auto entity = static_cast<entt::entity>(run.entity);
+                rnd::per_draw_params own;
+                if (!cut_to_container(reg, entity, clip_from_world, camera.viewport, own)) {
+                    continue;
+                }
                 const std::shared_ptr<rnd::material_desc> desc = services.text_material(run.render_mode);
                 if (!desc) {
                     continue;
@@ -328,7 +363,6 @@ namespace {
                     : context.materials->get(material).base;
                 const float view_depth = -(camera.view_matrix * run.world[3]).z;
                 for (const rnd::text_page_range& range : ranges) {
-                    rnd::per_draw_params own;
                     own.texture = services.page_texture(range.page);
                     if (!own.texture.is_valid()) {
                         continue;
@@ -344,7 +378,7 @@ namespace {
                     dc.sort_key = rnd::make_sort_key(cutout ? rnd::draw_pass::opaque : rnd::draw_pass::transparent,
                         variant.value, material.index, view_depth);
                     if (places) {
-                        dc.hierarchy_order = places->order(static_cast<entt::entity>(run.entity), rnd::hierarchy_place::text);
+                        dc.hierarchy_order = places->order(entity, rnd::hierarchy_place::text);
                     }
                     dc.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
                     packet.per_draw.push_back(own);
@@ -738,7 +772,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");
-                texts->add(packet, context, *m_text, places ? &*places : nullptr);
+                texts->add(reg, packet, context, *m_text, places ? &*places : nullptr);
                 waits = waits || m_text->materials_are_loading();
             }
 

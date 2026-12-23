@@ -10,6 +10,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -755,9 +756,10 @@ BOOST_AUTO_TEST_CASE(an_element_with_a_transform_of_its_own_is_a_problem)
 	load_level(level_with(clip_tree()));
 	viewport().size = { 1000, 1000 };
 	const entt::entity row = node("row");
-	for (const std::string_view name : { "layout", "row", "cell" }) reg().emplace<scn::ui_image>(node(name));
+	for (const std::string_view name : { "layout", "row" }) reg().emplace<scn::ui_image>(node(name));
+	reg().emplace<scn::text_component>(node("cell"));
 	// The ui_root and the camera are not laid out: they stand where their transforms say.
-	// "beside" has no image: what stands under it by its transform still does.
+	// "beside" draws nothing: what stands under it by its transform still does.
 	const glm::mat4 moved = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f });
 	reg().get_or_emplace<scn::local_transform>(node("layout")).local = moved;
 	reg().get_or_emplace<scn::local_transform>(node("cam")).local = moved;

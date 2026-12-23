@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <stop_token>
 #include <vector>
 
@@ -371,6 +372,57 @@ BOOST_AUTO_TEST_CASE(ANodesTextGoesAfterItsMesh_UnderASortByHierarchy)
 		[](const rnd::draw_call_t& draw) { return !seen_packet::of_text(draw); });
 	BOOST_REQUIRE(mesh != packets[0].opaque.end());
 	BOOST_TEST(mesh->hierarchy_order == rnd::hierarchy_place::per_node + rnd::hierarchy_place::mesh);
+}
+
+// #1636: the container cuts a text as it cuts a panel, in the pixels of each view.
+BOOST_AUTO_TEST_CASE(ATextUnderAContainer_IsCutLikeItsPanel_InEachView)
+{
+	const auto add_view = [&](int layer, glm::vec2 from) {
+		auto& cam = fx.add_camera(*world, layer, { 0, 0, 200, 100 });
+		cam.projection = scn::camera_projection::ortho;
+		cam.ortho_size = 100.f;
+		auto& reg = world->state();
+		reg.get<scn::world_transform>(entt::to_entity(reg.storage<scn::camera_component>(), cam)).world =
+			glm::translate(glm::mat4{ 1.f }, glm::vec3{ from.x + 100.f, -(from.y + 50.f), 1.f });
+	};
+	add_view(0, {});
+	add_view(1, { 10.f, 5.f });
+	auto& reg = world->state();
+	test_util::ui_elements ui(reg);
+	const auto add_label = [&](std::optional<scn::ui_clip_rect> clip) {
+		const entt::entity e = ui.add({ 20.f, 0.f, 120.f, 40.f }, {}, clip);
+		scn::text_component label;
+		label.text = "A";
+		label.font = font;
+		label.size = 30.f;
+		reg.emplace<scn::text_component>(e, std::move(label));
+		return e;
+	};
+	const entt::entity cut = add_label(scn::ui_clip_rect{ { 20.f, 10.f }, { 80.f, 40.f } });
+
+	const std::vector<glm::ivec4> expected{ { 20, 60, 60, 30 }, { 10, 65, 60, 30 } };
+	settled();
+	BOOST_REQUIRE_EQUAL(probe->packets.size(), 2u);
+	for (std::size_t view = 0; view < expected.size(); ++view) {
+		const seen_packet& packet = probe->packets[view];
+		BOOST_REQUIRE_EQUAL(packet.transparent.size(), 2u);
+		BOOST_REQUIRE_EQUAL(packet.texts(packet.transparent).size(), 1u);
+		for (const rnd::draw_call_t& draw : packet.transparent) {
+			const rnd::per_draw_params& own = packet.per_draw.at(draw.per_draw.index);
+			BOOST_TEST(own.clipped == 1u);
+			BOOST_TEST((own.clip_rect == expected[view]));
+		}
+	}
+
+	reg.replace<scn::ui_clip_rect>(cut, scn::ui_clip_rect{ { 20.f, 40.f }, { 80.f, 40.f } });
+	settled(1);
+	BOOST_TEST(probe->packets.at(0).transparent.empty());
+
+	reg.remove<scn::ui_clip_rect>(cut);
+	settled(1);
+	const auto whole = probe->packets.at(0).texts(probe->packets.at(0).transparent);
+	BOOST_REQUIRE_EQUAL(whole.size(), 1u);
+	BOOST_TEST(probe->packets.at(0).per_draw.at(whole.front().per_draw.index).clipped == 0u);
 }
 
 // Under the ui mode, in one pass: whatever the queues and the materials.
