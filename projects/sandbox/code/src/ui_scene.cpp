@@ -36,11 +36,12 @@ namespace
 		return res::tag::make(std::format("ui/textures/art_{:02}.txm.desc", index % sandbox::k_card_art_count));
 	}
 
-	void set_text(entt::registry& reg, entt::entity under, std::string_view node, std::string value)
+	bool set_text(entt::registry& reg, entt::entity under, std::string_view node, std::string value)
 	{
 		const entt::entity e = scn::find_node(reg, under, node);
-		if (e == entt::null || !reg.all_of<scn::text_component>(e)) return;
+		if (e == entt::null || !reg.all_of<scn::text_component>(e)) return false;
 		reg.patch<scn::text_component>(e, [&](scn::text_component& text) { text.text = std::move(value); });
+		return true;
 	}
 
 	void set_art(entt::registry& reg, entt::entity under, std::string_view node, int index)
@@ -94,6 +95,11 @@ namespace
 void sandbox::ui_scene_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
 {
 	auto& state = reg.ctx().emplace<ui_scene_state>();
+	if (!state.greeted) {
+		// The level's own text asks to build this module, for a project opened without it.
+		const entt::entity root = reg.view<const scn::ui_root>().front();
+		state.greeted = set_text(reg, root, "selected_name", "Ничего не выбрано");
+	}
 	fill_cards(reg);
 	for (const auto& event : events.events()) {
 		if (event.payload.kind == scn::ui_pointer_kind::click && reg.valid(event.payload.element)) {

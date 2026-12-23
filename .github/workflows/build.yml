@@ -690,6 +690,27 @@ jobs:
           grep -q "module 'game' loaded" headless_out/template/editor.log
           grep -q "editor module 'game_editor' loaded" headless_out/template/editor.log
 
+      # #1638: the sandbox's own module. Without its build the project opens the UI scene with no error; built against
+      # the SDK as Build > Build Game does, the editor loads it.
+      - name: The sandbox's game module against the build tree SDK
+        run: |
+          proj="${RUNNER_TEMP}/sandbox_project"
+          rm -rf "$proj"
+          cp -r projects/sandbox "$proj"
+          open_ui_scene() {
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$1/final.png" \
+              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_scene.desc
+          }
+          open_ui_scene sandbox_without_module
+          if grep -E '\[(error|critical)\]' headless_out/sandbox_without_module/editor.log; then exit 1; fi
+          grep -F "sandbox::ui_scene" headless_out/sandbox_without_module/editor.log || true
+          export SNAKE_SDK_DIR="${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/snake_sdk"
+          (cd "$proj/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+          test -f "$proj/build/bin/libsandbox_ui_scene.so"
+          open_ui_scene sandbox_with_module
+          grep -q "module 'sandbox_ui_scene' loaded" headless_out/sandbox_with_module/editor.log
+          if grep -F "unknown system 'sandbox::ui_scene'" headless_out/sandbox_with_module/editor.log; then exit 1; fi
+
       # EPIC-58 S6 (#757): the migration command line. The repository's sandbox needs no migration: a check that names
       # the file, never a rewrite. tests/static_game/project is left out: its module is compiled into the static host
       # and is not built for the editor here, so its own types would be unknown_type. The template project (its module

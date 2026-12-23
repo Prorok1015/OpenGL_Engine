@@ -16,6 +16,7 @@ namespace sandbox
 	{
 		int selected = -1;
 		entt::entity dialog{ entt::null };
+		bool greeted = false;
 	};
 
 	// Register under k_ui_scene_system (post_update), after "scn::ui_grid" and before "scn::ui_layout": the elements the grid

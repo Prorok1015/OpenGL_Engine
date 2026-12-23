@@ -110,6 +110,7 @@ BOOST_AUTO_TEST_CASE(ButtonStates_FocusMovesByPresses_AndEscapeTakesItAway)
 BOOST_AUTO_TEST_CASE(AClickedCard_IsShownBesideTheGrid)
 {
 	open({ 1280, 800 }, 1.f);
+	BOOST_TEST(text_of(hud_node("selected_name")) == "Ничего не выбрано");
 	click(card(2));
 	BOOST_TEST(text_of(hud_node("selected_name")) == text_of(hud_node("name", card(2))));
 	BOOST_TEST(text_of(hud_node("selected_name")).ends_with("№3"));
