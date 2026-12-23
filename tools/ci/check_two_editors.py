@@ -3,8 +3,9 @@
 
 Each editor gets its own copy of the same project, made from the project template. It builds the game module itself
 (Build Game, Ctrl+B, against the SDK it finds by itself), then runs headless over MCP: Play, a fixed number of frames of a
-fixed step, the state of the template's `game.spin` component, Stop and Save. Both must succeed without an error in the
-log, and give the same component state and the same project files, byte for byte.
+fixed step, the state of the template's `game.spin` component, Stop, an edit of its speed and Save. Both must succeed without
+an error in the log, write the edit and nothing of Play into the level, and give the same component state and the same
+project files, byte for byte.
 
     tools/ci/check_two_editors.py --installed-prefix PREFIX --build-editor PATH --build-config PATH --work DIR
 
@@ -12,6 +13,7 @@ Needs a display-less Linux with what tools/run_headless.sh needs, and cmake, nin
 """
 import argparse
 import filecmp
+import json
 import os
 import shutil
 import subprocess
@@ -25,6 +27,7 @@ from headless_mcp_smoke import PROTOCOL_VERSION, EditorSession, SmokeFailure, ca
 TEMPLATE = os.path.join(ROOT, "Editor", "data", "templates", "projects", "empty")
 FRAME_DT = 1.0 / 60.0
 SPIN_SPEED = 90.0
+EDITED_SPEED = 45.0
 # What the editor and the build write for this machine; the rest of a project is what its team shares.
 PERSONAL = {"build", ".cache", ".snk", "logs", "layout_settings.ini"}
 BUILD_ENDED = "game module built:|the game module was not built|The game build failed"
@@ -101,6 +104,10 @@ def play_and_save(editor, config, project, scratch, frames):
         require(abs(angle - SPIN_SPEED * frames * FRAME_DT) < 0.01, f"game.spin turned {angle} degrees in {frames} frames")
 
         tool(session, next(ids), "play_stop")
+        nodes = tool(session, next(ids), "scene_query", {"filter": {"has_component": ["spin"]}})["items"]
+        require(len(nodes) == 1, f"expected one node with a spin component, found {nodes!r}")
+        tool(session, next(ids), "component_set",
+             {"ref": nodes[0]["ref"], "key": "spin", "patch": {"speed": EDITED_SPEED}})
         tool(session, next(ids), "file_save")
         code = session.close_and_wait(exit_timeout=120)
         require(code == 0, f"{editor} exited with {code}")
@@ -112,6 +119,18 @@ def play_and_save(editor, config, project, scratch, frames):
     errors = [line for line in log.splitlines() if "[error]" in line or "[critical]" in line]
     require(not errors, f"errors in {log_path}:\n" + "\n".join(errors[:20]))
     return state
+
+
+def check_saved_level(project):
+    path = os.path.join(project, "res", "levels", "main.desc")
+    with open(path, encoding="utf-8") as handle:
+        level = json.load(handle)
+    spinners = [node for world in level["worlds"] for node in world.get("children", []) if node.get("name") == "Spinner"]
+    require(len(spinners) == 1, f"{path}: expected one Spinner node, found {len(spinners)}")
+    spin = spinners[0]["components"]["spin"]
+    require(spin.get("speed") == EDITED_SPEED, f"{path}: the saved speed is {spin.get('speed')!r}, not {EDITED_SPEED}")
+    turned = spinners[0].get("transform", {}).get("rotation", [0, 0, 0])
+    require("angle" not in spin and not any(turned), f"{path}: the turn of Play was saved: {spinners[0]!r}")
 
 
 def shared_files(project):
@@ -150,6 +169,7 @@ def main():
             print(f"== the {name} editor: {editor}")
             build_module(editor, config, projects[name], scratch)
             states[name] = play_and_save(editor, config, projects[name], scratch, arguments.frames)
+            check_saved_level(projects[name])
             print(f"{name}: {states[name]}")
 
         require(states["installed"] == states["build"], f"the worlds differ: {states}")
