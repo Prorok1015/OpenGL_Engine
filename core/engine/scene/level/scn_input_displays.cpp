@@ -193,6 +193,7 @@ std::optional<scn::surface_hit> scn::pick_surface(context_set& set, std::span<co
 			problems->rows.push_back(std::format("{} gets no input: its mesh has no uv", detail::display_text(*view.world, hit->entity)));
 			return std::nullopt;
 		}
+		out.surface.at_uv = *uv;
 		out.at = pixel_of(out.display, *uv);
 		const bool inside = uv->x >= 0.f && uv->y >= 0.f && uv->x <= 1.f && uv->y <= 1.f && out.at.x >= 0.f && out.at.y >= 0.f
 			&& out.at.x < out.display.viewport.x && out.at.y < out.display.viewport.y;
@@ -203,8 +204,7 @@ std::optional<scn::surface_hit> scn::pick_surface(context_set& set, std::span<co
 
 void scn::hold_surface(world_context& holder, const surface_point& surface)
 {
-	const glm::vec2 centre = (surface.uv[0] + surface.uv[1] + surface.uv[2]) / 3.f;
-	holder.state().ctx().insert_or_assign(surface_memory{ surface, centre });
+	holder.state().ctx().insert_or_assign(surface_memory{ surface, surface.at_uv });
 }
 
 std::optional<scn::surface_hit> scn::follow_surface(context_set& set, std::span<const input_display> displays, const world_context& holder,

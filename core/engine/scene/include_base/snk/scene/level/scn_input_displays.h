@@ -59,6 +59,8 @@ namespace scn
 		mesh_view view{};
 		glm::vec3 corners[3]{};
 		glm::vec2 uv[3]{};
+		// Where on the mesh the ray met it.
+		glm::vec2 at_uv{ 0.f };
 	};
 
 	struct surface_hit

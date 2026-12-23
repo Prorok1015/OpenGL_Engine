@@ -962,6 +962,77 @@ BOOST_AUTO_TEST_CASE(AHeldButtonGoesOnOverThePlaneOfItsTriangle_AndEndsWhenTheGe
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
 }
 
+BOOST_AUTO_TEST_CASE(TwoMonitorsShowingPartsOfOneAtlas_PointEachIntoItsOwnPart)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity left_button = entt::null;
+	auto& made = hud("hud", &left_button);
+	const entt::entity right_button = add_button(made, { 105, 15, 135, 30 });
+	auto& room = mgr.find("level", "room")->state();
+	const auto part = [&](float x, float from) {
+		const entt::entity shown = monitor("hud", glm::translate(glm::mat4{ 1.f }, glm::vec3{ x, 0.f, 0.f }));
+		room.get<scn::world_display>(shown).uv_rect = glm::vec4{ from, 0.f, 0.5f, 1.f };
+	};
+	part(-0.6f, 0.f);
+	part(0.6f, 0.5f);
+
+	// uv (0.5625, 0.75) of the left monitor, the pixel (45, 22.5).
+	press_at({ 223.25f, 135.f });
+	BOOST_TEST(input("hud").mouse_pos.x == 45.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST((heard_in("hud") == std::vector{ said(left_button, kind::enter), said(left_button, kind::press) }));
+	left(KEY_ACTION::UP);
+	frame();
+	heard_in("hud");
+
+	// The same place of the right one is the pixel (125, 22.5).
+	press_at({ 439.25f, 135.f });
+	BOOST_TEST(input("hud").mouse_pos.x == 125.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST((heard_in("hud")
+		== std::vector{ said(left_button, kind::leave), said(right_button, kind::enter), said(right_button, kind::press) }));
+}
+
+BOOST_AUTO_TEST_CASE(AHeldButtonOverAPlaneSeenAlmostEdgeOn_KeepsTheLastPoint)
+{
+	hud("hud");
+	const entt::entity shown = monitor("hud");
+	press_at(on_button());
+
+	auto& reg = mgr.find("level", "room")->state();
+	reg.replace<scn::world_transform>(shown,
+		scn::world_transform{ glm::rotate(glm::mat4{ 1.f }, glm::radians(89.99f), glm::vec3{ 0.f, 1.f, 0.f }) });
+	move_to({ 400.f, 200.f });
+	frame();
+
+	BOOST_TEST(clicks("hud"));
+	BOOST_TEST(input("hud").mouse_pos.x == 45.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.y == 22.5f, boost::test_tools::tolerance(0.01f));
+}
+
+#if SNK_TEST_COUNTS_HEAP
+BOOST_AUTO_TEST_CASE(TheRayAtAMonitorOfAWarmFrame_AllocatesNothing)
+{
+	hud("hud");
+	monitor("hud");
+	move_to(on_button());
+	frame();
+	frame();
+	auto& set = *mgr.find_set("level");
+	std::pmr::vector<scn::input_display> displays;
+	displays.reserve(4);
+	const scn::target_size_fn none;
+	const glm::ivec4 main_view{ 0, 0, 640, 360 };
+	scn::collect_input_displays(set, { 640, 360 }, none, displays);
+	const glm::vec2 point{ on_button().x, 360.f - on_button().y };
+	BOOST_REQUIRE(scn::pick_surface(set, displays, point, main_view, none));
+
+	test_util::heap_allocation_counter heap;
+	const auto found = scn::pick_surface(set, displays, point, main_view, none);
+	heap.stop();
+	BOOST_TEST(found.has_value());
+	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(UiFocusTests, screen_fixture)
