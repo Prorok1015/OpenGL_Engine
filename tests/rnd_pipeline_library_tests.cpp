@@ -470,7 +470,9 @@ BOOST_AUTO_TEST_CASE(AnEditedPassFileNamedOnlyInARepeatGroup_RebuildsThePipeline
 {
 	const res::tag pass{ "res://inner.pass.desc" };
 	const auto store = [&](std::string_view out) {
-		const std::string text = screen_pass("inner", "ping", out);
+		// A pass file has no 'name': that is the link's.
+		std::string text = screen_pass("inner", "ping", out);
+		text.erase(text.find(R"("name":"inner",)"), std::string_view{ R"("name":"inner",)" }.size());
 		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
 		BOOST_REQUIRE(ram->store(pass, std::vector<std::byte>(data, data + text.size())));
 	};

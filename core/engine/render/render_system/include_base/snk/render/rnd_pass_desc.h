@@ -357,8 +357,10 @@ namespace desc
 	{
 		using params = std::map<std::string, rnd::pass_param_value, std::less<>>;
 
+		// Null when there are none, so that write_if_valid() leaves the key out.
 		static json::value to_json(const params& values)
 		{
+			if (values.empty()) return {};
 			json::object out;
 			for (const auto& [name, value] : values) out[name] = json_codec<rnd::pass_param_value>::to_json(value);
 			return out;
@@ -511,7 +513,7 @@ namespace desc
 		f("state").ref("pass_state_desc").tooltip("Fixed-function pipeline state"),
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
 		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
-		f("params").kind(field_kind::custom).keyed().write_if_not_default().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
+		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
 }
 
 namespace rnd
