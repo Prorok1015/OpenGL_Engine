@@ -5,6 +5,7 @@
 #include <snk/scene/scn_engine_component_list.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <entt/entity/registry.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -17,6 +18,15 @@ namespace
 		std::uint64_t count = 0;
 	};
 
+	// A pool that deletes in place keeps a tombstone where one was removed, and size() counts it. No engine type does; a module's may.
+	std::uint64_t live_count(const entt::sparse_set& pool)
+	{
+		if (pool.policy() != entt::deletion_policy::in_place) {
+			return pool.size();
+		}
+		return static_cast<std::uint64_t>(std::count_if(pool.begin(), pool.end(), [](const entt::entity e) { return e != entt::tombstone; }));
+	}
+
 	template<class T>
 	void add_pool(const entt::registry& reg, pools& to)
 	{
@@ -24,7 +34,7 @@ namespace
 		if (!pool) {
 			return;
 		}
-		to.count += pool->size();
+		to.count += live_count(*pool);
 		// An empty component has no pages: its pool is the list of its entities alone.
 		if constexpr (entt::component_traits<T>::page_size != 0) {
 			to.bytes += pool->capacity() * sizeof(T);
@@ -47,7 +57,7 @@ namespace
 				return;
 			}
 			if (const auto* pool = reg.storage(entry.id)) {
-				count += pool->size();
+				count += live_count(*pool);
 			}
 		});
 		return count;

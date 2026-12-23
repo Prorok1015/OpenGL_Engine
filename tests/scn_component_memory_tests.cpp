@@ -19,6 +19,14 @@ namespace
 		int value = 0;
 	};
 
+	// Its pool keeps the place of a removed one.
+	struct pinned_part
+	{
+		static constexpr auto in_place_delete = true;
+		int value = 0;
+	};
+	static_assert(entt::component_traits<pinned_part>::in_place_delete);
+
 	struct unlisted_part
 	{
 		int value = 0;
@@ -81,6 +89,20 @@ BOOST_AUTO_TEST_CASE(TheComponentsOfTheModule_AreCounted_WithoutBytes)
 	BOOST_REQUIRE(counted.has_value());
 	BOOST_TEST(counted->count == 3u);
 	BOOST_TEST(!counted->bytes.has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ARemovedComponentThatLeavesItsPlace_IsNotCounted)
+{
+	auto& reg = contexts().create_context("level", "main", scn::context_kind::level).state();
+	BOOST_REQUIRE(contexts().game_layer()->catalog().add<pinned_part>("test.pinned_part", nullptr));
+	const entt::entity removed = reg.create();
+	const entt::entity kept = reg.create();
+	reg.emplace<pinned_part>(removed);
+	reg.emplace<pinned_part>(kept);
+	BOOST_TEST(row("components of the game module")->count == 2u);
+	reg.remove<pinned_part>(removed);
+	BOOST_TEST(reg.storage<pinned_part>().size() == 2u);
+	BOOST_TEST(row("components of the game module")->count == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
