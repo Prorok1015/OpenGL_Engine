@@ -557,10 +557,23 @@ BOOST_AUTO_TEST_CASE(removed_elements_leave_no_capture)
 	frames(3);
 	for (const auto& [index, e] : elements()) reg().emplace<scn::ui_capture>(e);
 	frames(1);
-	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 60u);
+	// And the container, which takes the wheel while it has somewhere to scroll.
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 61u);
 	grid().count = 5;
 	frames(1);
 	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.size() == 5u);
+}
+
+// #1789: a list takes the pointer by itself only while it has somewhere to scroll.
+BOOST_AUTO_TEST_CASE(a_scrolling_grid_captures_its_container_one_that_fits_does_not)
+{
+	load(k_thousand);
+	frames(3);
+	BOOST_REQUIRE_EQUAL(reg().ctx().get<inp::input_capture>().regions.size(), 1u);
+	BOOST_TEST((reg().ctx().get<inp::input_capture>().regions.front() == glm::ivec4{ 0, 0, 999, 599 }));
+	grid().count = 60;
+	frames(2);
+	BOOST_TEST(reg().ctx().get<inp::input_capture>().regions.empty());
 }
 
 BOOST_AUTO_TEST_CASE(a_grid_inside_its_own_item_is_not_filled)

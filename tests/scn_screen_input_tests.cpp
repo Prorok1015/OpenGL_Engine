@@ -99,6 +99,40 @@ struct screen_fixture : test_util::scene_env
 		return made;
 	}
 
+	// A list of a hud over `region`, scrolled by up to `max`, with its capture region as the layout writes it.
+	static entt::entity add_list(scn::world_context& in, entt::entity parent, glm::ivec4 region, float max)
+	{
+		auto& reg = in.state();
+		const entt::entity made = reg.create();
+		reg.emplace<scn::parent_component>(made, parent);
+		reg.get_or_emplace<scn::children_component>(parent).children.push_back(made);
+		reg.emplace<scn::ui_rect>(made, scn::ui_rect{ { region.x, region.y }, { region.z, region.w } });
+		reg.emplace<scn::ui_scroll>(made, scn::ui_scroll{ 0.f, max });
+		reg.ctx().get<inp::input_capture>().regions.push_back(region);
+		return made;
+	}
+
+	static entt::entity layout_of(scn::world_context& in) { return in.state().view<scn::ui_root>().front(); }
+
+	static void move_under(scn::world_context& in, entt::entity node, entt::entity parent)
+	{
+		auto& reg = in.state();
+		std::erase(reg.get<scn::children_component>(reg.get<scn::parent_component>(node).parent).children, node);
+		reg.replace<scn::parent_component>(node, parent);
+		reg.get_or_emplace<scn::children_component>(parent).children.push_back(node);
+	}
+
+	static float offset_of(scn::world_context& in, entt::entity list) { return in.state().get<scn::ui_scroll>(list).offset; }
+
+	void turn_wheel(float notches)
+	{
+		inp::input_event e;
+		e.construct_payload<core::inp::scroll_move_event>(core::inp::scroll_move_event{ glm::vec2{ 0.f, notches } });
+		source->on_handle_event(nullptr, e);
+		frame();
+		source->reset_frame_deltas();
+	}
+
 	// A frame in which no panel binds: the cursor is over nothing of the editor.
 	void frame_unbound()
 	{
@@ -813,6 +847,113 @@ BOOST_AUTO_TEST_CASE(TheStatesOfANode_AreFoundWithoutAnAllocation)
 	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
 }
 #endif
+
+// The hud's camera is shown at two window pixels a UI unit.
+BOOST_AUTO_TEST_CASE(TheWheelOverAList_ScrollsItToItsEnds_AndDoesNotReachTheWorldBelow)
+{
+	auto& made = hud("hud");
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 80.f);
+	BOOST_TEST(input("room").scroll.y == 0.f);
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 100.f);
+	turn_wheel(-1.f);
+	BOOST_TEST(input("room").scroll.y == 0.f);
+	turn_wheel(1.f);
+	BOOST_TEST(offset_of(made, list) == 20.f);
+}
+
+BOOST_AUTO_TEST_CASE(AListAtItsEndGivesTheWheelToTheListAroundIt_AlsoFromADisabledElement)
+{
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity outer = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 200.f);
+	const entt::entity inner = add_list(made, outer, { 0, 0, 100, 60 }, 50.f);
+	move_under(made, button, inner);
+	made.state().get<scn::ui_capture>(button).disabled = true;
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, inner) == 50.f);
+	BOOST_TEST(offset_of(made, outer) == 0.f);
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, outer) == 80.f);
+}
+
+BOOST_AUTO_TEST_CASE(AnElementOverAList_KeepsTheWheelFromIt)
+{
+	auto& made = hud("hud");
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	add_button(made, { 0, 0, 160, 90 });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(ADragPastTheThresholdScrollsTheList_AndClicksNothing)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+
+	// 10 UI units up.
+	move_to({ 80.f, 25.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 10.f);
+	// 10 units up is off the button.
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
+	// Beside the display the held pointer goes on.
+	move_to({ 80.f, -55.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 50.f);
+	move_to({ 80.f, 45.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 0.f);
+	heard_in("hud");
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(heard_in("hud").empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMoveWithinTheThreshold_IsStillAClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+
+	// 5 UI units up.
+	move_to({ 80.f, 35.f });
+	frame();
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(offset_of(made, list) == 0.f);
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
+}
 
 BOOST_AUTO_TEST_SUITE_END()
 

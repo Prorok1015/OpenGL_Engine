@@ -221,11 +221,20 @@ namespace
 		publish_problems(reg, std::move(rows));
 	}
 
+	// Takes the pointer: an element with a ui_capture, and a container that has somewhere to scroll, so the wheel over it
+	// does not reach the world below.
+	bool takes_capture_region(const entt::registry& reg, entt::entity e)
+	{
+		if (reg.all_of<scn::ui_capture>(e)) return true;
+		const auto* scroll = reg.try_get<scn::ui_scroll>(e);
+		return scroll && scroll->max > 0.f;
+	}
+
 	void write_capture(entt::registry& reg, ui_layout_memory& memory, std::span<const laid_element> laid, scn::detail::ui_view view,
 		glm::ivec2 viewport_size)
 	{
 		if (!memory.wrote_capture
-			&& std::ranges::none_of(laid, [&](const laid_element& element) { return reg.all_of<scn::ui_capture>(element.entity); })) {
+			&& std::ranges::none_of(laid, [&](const laid_element& element) { return takes_capture_region(reg, element.entity); })) {
 			return;
 		}
 		auto* capture = reg.ctx().find<inp::input_capture>();
@@ -236,10 +245,10 @@ namespace
 		const bool sized = viewport_size.x > 0 && viewport_size.y > 0;
 		const glm::vec2 to_px = sized ? glm::vec2{ viewport_size } / view.size : glm::vec2{ 0.f };
 		for (const laid_element& element : laid) {
+			if (!takes_capture_region(reg, element.entity)) continue;
 			const auto* takes = reg.try_get<scn::ui_capture>(element.entity);
-			if (!takes) continue;
 			capture->keyboard = capture->keyboard
-				|| (takes->keyboard && !scn::ui_states_of(reg, element.entity).has(scn::ui_state_flag::disabled));
+				|| (takes && takes->keyboard && !scn::ui_states_of(reg, element.entity).has(scn::ui_state_flag::disabled));
 			if (!sized) continue;
 			if (element.clip && cut_clip(element.clip, element.rect).empty()) continue;
 			glm::ivec4 region{ glm::ivec2{ glm::floor((element.rect.min - view.origin) * to_px) },
