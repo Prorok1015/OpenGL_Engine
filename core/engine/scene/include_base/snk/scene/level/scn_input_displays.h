@@ -8,11 +8,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <memory_resource>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
+
+namespace rnd
+{
+	class geometry_desc;
+}
 
 namespace scn
 {
@@ -55,7 +61,7 @@ namespace scn
 		entt::entity entity = entt::null;
 		// The camera of the window whose ray it was, in the holder world.
 		entt::entity camera = entt::null;
-		const void* geometry = nullptr;
+		std::weak_ptr<const rnd::geometry_desc> geometry;
 		mesh_view view{};
 		glm::vec3 corners[3]{};
 		glm::vec2 uv[3]{};
@@ -91,6 +97,8 @@ namespace scn
 	struct display_input_problems
 	{
 		std::vector<std::string> rows;
+		// The entities `rows` tells of, so that a warm frame writes no text again.
+		std::vector<entt::entity> without_uv;
 	};
 
 	// At most how many displays collect_input_displays gives.

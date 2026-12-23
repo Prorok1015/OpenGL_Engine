@@ -94,15 +94,26 @@ namespace
 		return point.x >= viewport.x && point.y > viewport.y && point.x < viewport.x + viewport.z && point.y <= viewport.y + viewport.w;
 	}
 
-	// The corners of the triangle a hit names, as scn::uv_at counts them; none without a uv.
-	bool read_triangle(const rnd::geometry_desc& geometry, const scn::mesh_view& view, std::uint32_t triangle, scn::surface_point& out)
+	struct uv_layout
 	{
 		const rnd::driver::BufferElement* position = nullptr;
 		const rnd::driver::BufferElement* uv = nullptr;
+	};
+
+	uv_layout uv_layout_of(const rnd::geometry_desc& geometry)
+	{
+		uv_layout out;
 		for (const auto& element : geometry.layout) {
-			if (element.Name == "position" && element.Type == rnd::driver::SHADER_DATA_TYPE::VEC3_F) position = &element;
-			if (element.Name == "uv" && element.Type == rnd::driver::SHADER_DATA_TYPE::VEC2_F) uv = &element;
+			if (element.Name == "position" && element.Type == rnd::driver::SHADER_DATA_TYPE::VEC3_F) out.position = &element;
+			if (element.Name == "uv" && element.Type == rnd::driver::SHADER_DATA_TYPE::VEC2_F) out.uv = &element;
 		}
+		return out;
+	}
+
+	// The corners of the triangle a hit names, as scn::uv_at counts them; none without a uv.
+	bool read_triangle(const rnd::geometry_desc& geometry, const scn::mesh_view& view, std::uint32_t triangle, scn::surface_point& out)
+	{
+		const auto [position, uv] = uv_layout_of(geometry);
 		const std::size_t stride = geometry.layout.get_stride();
 		const std::size_t first = std::size_t{ triangle } * 3 + view.ind_begin % 3;
 		if (!position || !uv || stride == 0 || first + 3 > geometry.indices.size()) return false;
@@ -120,6 +131,20 @@ namespace
 		const auto* holds = reg.ctx().find<scn::geometry_holds>();
 		const auto* handle = holds ? holds->find(entity) : nullptr;
 		return handle ? handle->get() : nullptr;
+	}
+
+	void report_without_uv(scn::world_context& holder, std::span<const entt::entity> without_uv)
+	{
+		auto& reg = holder.state();
+		auto* problems = reg.ctx().find<scn::display_input_problems>();
+		if (!problems && without_uv.empty()) return;
+		if (!problems) problems = &reg.ctx().emplace<scn::display_input_problems>();
+		if (std::ranges::equal(problems->without_uv, without_uv)) return;
+		problems->without_uv.assign(without_uv.begin(), without_uv.end());
+		problems->rows.clear();
+		for (const entt::entity entity : without_uv) {
+			problems->rows.push_back(std::format("{} gets no input: its mesh has no uv", scn::detail::display_text(holder, entity)));
+		}
 	}
 
 	// The uv where `line` meets the plane of the held triangle, outside it too.
@@ -184,15 +209,10 @@ std::optional<scn::surface_hit> scn::pick_surface(context_set& set, std::span<co
 		const auto geometry = geometry_of(reg, hit->entity);
 		const auto* mesh = reg.try_get<mesh_component>(hit->entity);
 		if (!geometry || !mesh) return std::nullopt;
-		out.surface.geometry = geometry.get();
+		out.surface.geometry = geometry;
 		out.surface.view = mesh->mesh;
 		const std::optional<glm::vec2> uv = uv_at(reg, *hit);
-		if (!uv || !read_triangle(*geometry, mesh->mesh, hit->triangle, out.surface)) {
-			auto* problems = reg.ctx().find<display_input_problems>();
-			if (!problems) problems = &reg.ctx().emplace<display_input_problems>();
-			problems->rows.push_back(std::format("{} gets no input: its mesh has no uv", detail::display_text(*view.world, hit->entity)));
-			return std::nullopt;
-		}
+		if (!uv || !read_triangle(*geometry, mesh->mesh, hit->triangle, out.surface)) return std::nullopt;
 		out.surface.at_uv = *uv;
 		out.at = pixel_of(out.display, *uv);
 		const bool inside = uv->x >= 0.f && uv->y >= 0.f && uv->x <= 1.f && uv->y <= 1.f && out.at.x >= 0.f && out.at.y >= 0.f
@@ -221,7 +241,7 @@ std::optional<scn::surface_hit> scn::follow_surface(context_set& set, std::span<
 	const auto* transform = reg.try_get<world_transform>(entity);
 	const auto viewport = window_viewport(reg, memory->surface.camera, main_viewport);
 	const mesh_view& held = memory->surface.view;
-	if (!geometry || geometry.get() != memory->surface.geometry || !mesh || !transform || !viewport
+	if (!geometry || geometry != memory->surface.geometry.lock() || !mesh || !transform || !viewport
 		|| mesh->mesh.vx_begin != held.vx_begin || mesh->mesh.ind_begin != held.ind_begin || mesh->mesh.ind_end != held.ind_end) {
 		return std::nullopt;
 	}
@@ -264,11 +284,19 @@ void scn::collect_input_displays(context_set& set, const glm::ivec2& main_view_s
 		if (!holder.extract()) return;
 		auto& reg = holder.state();
 		const auto first = static_cast<std::ptrdiff_t>(out.size());
-		if (auto* problems = reg.ctx().find<display_input_problems>()) problems->rows.clear();
+		std::pmr::vector<entt::entity> without_uv(ds::frame_allocator());
+		without_uv.reserve(reg.view<const display_input>().size());
 		for (auto [entity, display, input] : reg.view<const world_display, const display_input>(entt::exclude<hidden_component>).each()) {
 			const bool surface = display.output == display_output::object;
 			const bool pointer = input.mode == display_input_mode::pointer;
 			if (!pointer && (surface || !input.modal_to_world)) continue;
+			if (surface) {
+				const auto geometry = geometry_of(reg, entity);
+				if (geometry && !uv_layout_of(*geometry).uv) {
+					without_uv.push_back(entity);
+					continue;
+				}
+			}
 			const display_source source = find_display_source(set, holder, entity, display);
 			if (!source.world || source.camera == entt::null || !source.world->extract()) continue;
 			const auto& camera = source.world->state().get<camera_component>(source.camera);
@@ -288,6 +316,7 @@ void scn::collect_input_displays(context_set& set, const glm::ivec2& main_view_s
 			found.z = display.z;
 			found.modal = input.modal_to_world;
 		}
+		report_without_uv(holder, without_uv);
 		// As the overlays of one world are taken: by the index of the entity.
 		std::ranges::sort(out.begin() + first, out.end(), {}, [](const input_display& known) { return entt::to_entity(known.entity); });
 	});

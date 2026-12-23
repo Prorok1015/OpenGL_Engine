@@ -1028,10 +1028,151 @@ BOOST_AUTO_TEST_CASE(TheRayAtAMonitorOfAWarmFrame_AllocatesNothing)
 	test_util::heap_allocation_counter heap;
 	const auto found = scn::pick_surface(set, displays, point, main_view, none);
 	heap.stop();
-	BOOST_TEST(found.has_value());
+	BOOST_TEST_REQUIRE(found.has_value());
 	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
+
+	auto& holder = *found->display.holder;
+	scn::hold_surface(*set.find(holder.get_name()), found->surface);
+	test_util::heap_allocation_counter held;
+	const auto followed = scn::follow_surface(set, displays, holder, found->display.entity, point, main_view, none);
+	held.stop();
+	BOOST_TEST(followed.has_value());
+	BOOST_TEST(held.count() == 0u, test_util::heap_allocation_report());
 }
 #endif
+
+BOOST_AUTO_TEST_CASE(AWorldShownOnTheScreenAndOnAMonitor_TakesTheCursorFromTheOneItIsOver)
+{
+	hud("hud");
+	monitor("hud");
+	show("hud");
+	// On the monitor, beside the screen display of the top left quarter.
+	press_at({ 380.f, 200.f });
+	BOOST_TEST(clicks("hud"));
+	BOOST_TEST(!clicks("room"));
+	BOOST_TEST(input("hud").mouse_pos.x == 133.33f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.y == 55.f, boost::test_tools::tolerance(0.01f));
+	left(KEY_ACTION::UP);
+	frame();
+
+	// Over both: the screen display.
+	press_at({ 280.f, 135.f });
+	BOOST_TEST(input("hud").mouse_pos.x == 140.f, boost::test_tools::tolerance(0.01f));
+}
+
+BOOST_AUTO_TEST_CASE(AButtonHeldOnTheSceneOrAScreenDisplay_SendsNoRayAtTheMonitors)
+{
+	hud("hud");
+	hud("menu");
+	monitor("hud");
+	for (const bool over_menu : { false, true }) {
+		BOOST_TEST_INFO_SCOPE("pressed on the menu: " << over_menu);
+		if (over_menu) show("menu");
+		press_at(over_menu ? glm::vec2{ 80.f, 45.f } : glm::vec2{ 500.f, 300.f });
+		move_to({ 380.f, 200.f });
+		frame();
+		BOOST_TEST(!cursor("hud"));
+		left(KEY_ACTION::UP);
+		frame();
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheCursorOnAMonitor_MovesByWhatItMovedSinceTheLastFrame)
+{
+	hud("hud");
+	monitor("hud");
+	move_to(on_button());
+	frame();
+	BOOST_TEST(input("hud").mouse_dir == glm::vec2(0.f));
+
+	move_to({ 290.f, 135.f });
+	frame();
+	BOOST_TEST(input("hud").mouse_prev.x == 45.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.x == 53.33f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_dir.x < 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(AWindowUiDrawnOverTheCameraThatSeesTheMonitor_TakesTheClick)
+{
+	hud("hud");
+	monitor("hud");
+	auto& over = world("overlay");
+	const entt::entity lens = camera(over, {}, { 0, 0, 640, 360 });
+	over.state().get<scn::camera_component>(lens).layer = 1;
+	over.state().ctx().emplace<inp::input_capture>().regions.push_back({ 270, 125, 290, 145 });
+	move_to(on_button());
+	left(KEY_ACTION::DOWN);
+	// Every world of the set is fed, as by the default target of a game.
+	router.clear_bindings();
+	router.bind_game_view({ "level", {} }, { 0, 0, 640, 360 });
+	step();
+
+	BOOST_TEST(clicks("overlay"));
+	BOOST_TEST(!clicks("hud"));
+}
+
+BOOST_AUTO_TEST_CASE(ATurnedAndScaledMonitor_AndAPerspectiveCamera_PointWhereTheRayMeetsThem)
+{
+	hud("hud");
+	const entt::entity shown = monitor("hud",
+		glm::rotate(glm::mat4{ 1.f }, glm::radians(90.f), glm::vec3{ 0.f, 0.f, 1.f }) * glm::scale(glm::mat4{ 1.f }, glm::vec3{ 2.f }));
+	move_to({ 320.f, 90.f });
+	frame();
+	BOOST_TEST(input("hud").mouse_pos.x == 120.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.y == 45.f, boost::test_tools::tolerance(0.01f));
+
+	auto& room = mgr.find("level", "room")->state();
+	room.get<scn::camera_component>(room.view<scn::camera_component>().front()).projection = scn::camera_projection::perspective;
+	room.replace<scn::world_transform>(shown, scn::world_transform{ glm::mat4{ 1.f } });
+	move_to({ 320.f, 180.f });
+	frame();
+	BOOST_TEST(input("hud").mouse_pos.x == 80.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.y == 45.f, boost::test_tools::tolerance(0.01f));
+}
+
+BOOST_AUTO_TEST_CASE(AMonitorSeenInASmallerGameView_PointsTheSame)
+{
+	hud("hud");
+	monitor("hud");
+	move_to({ 240.3125f, 117.5f });
+	router.clear_bindings();
+	router.bind_game_view({ "level", "room" }, { 100, 50, 420, 230 });
+	step();
+
+	BOOST_TEST(input("hud").mouse_pos.x == 45.f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(input("hud").mouse_pos.y == 22.5f, boost::test_tools::tolerance(0.01f));
+}
+
+BOOST_AUTO_TEST_CASE(AMonitorDestroyedUnderAHeldButton_GivesItsWorldARelease)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	const entt::entity shown = monitor("hud");
+	press_at(on_button());
+	heard_in("hud");
+
+	mgr.find("level", "room")->state().destroy(shown);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
+}
+
+BOOST_AUTO_TEST_CASE(AFocusedWorldSeenOnAMonitorOnly_KeepsTheKeyboardWhenTheCursorLeaves)
+{
+	entt::entity field = entt::null;
+	auto& made = hud("hud", &field);
+	made.state().replace<scn::ui_capture>(field, scn::ui_capture{ .focusable = true });
+	monitor("hud");
+	press_at(on_button());
+	left(KEY_ACTION::UP);
+	frame();
+	move_to({ 500.f, 300.f });
+	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
+	frame();
+
+	BOOST_TEST(holds_key("hud", KEYBOARD_BUTTONS::W));
+	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::W));
+}
 
 BOOST_AUTO_TEST_SUITE_END()
 
@@ -1079,6 +1220,100 @@ BOOST_AUTO_TEST_CASE(APressOnAFocusableElement_GivesItsWorldTheKeyboard_AndEscap
 	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
 	frame();
 	BOOST_TEST(holds_key("room", KEYBOARD_BUTTONS::ESCAPE));
+}
+
+BOOST_AUTO_TEST_CASE(TheFocusGoes_WithItsElementDestroyedOrNoLongerCapturing_AndWithItsWorld)
+{
+	for (const int gone : { 0, 1, 2 }) {
+		BOOST_TEST_INFO_SCOPE("gone: " << gone);
+		const std::string name = "hud" + std::to_string(gone);
+		entt::entity field = entt::null;
+		auto& made = hud(name.c_str(), &field);
+		auto& reg = made.state();
+		make_focusable(made, field);
+		const entt::entity display = show(name.c_str());
+		move_to({ 80.f, 45.f });
+		frame();
+		left(KEY_ACTION::DOWN);
+		frame();
+		left(KEY_ACTION::UP);
+		frame();
+		BOOST_REQUIRE(reg.ctx().contains<scn::ui_focus>());
+
+		if (gone == 0) reg.destroy(field);
+		if (gone == 1) reg.remove<scn::ui_capture>(field);
+		if (gone == 2) mgr.destroy_context("level", name);
+		frame();
+		if (gone != 2) BOOST_TEST(!reg.ctx().contains<scn::ui_focus>());
+		key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
+		frame();
+		BOOST_TEST(holds_key("room", KEYBOARD_BUTTONS::W) == true);
+		key(KEYBOARD_BUTTONS::W, KEY_ACTION::UP);
+		mgr.find("level", "room")->state().destroy(display);
+		frame();
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheFocusMovesToAnotherWorld_AndEndsWhenPlayDoes)
+{
+	entt::entity first = entt::null;
+	entt::entity second = entt::null;
+	auto& hud_world = hud("hud", &first);
+	auto& menu_world = hud("menu", &second);
+	make_focusable(hud_world, first);
+	make_focusable(menu_world, second);
+	show("hud");
+	auto& room = mgr.find("level", "room")->state();
+	// The bottom right quarter.
+	room.get<scn::world_display>(show("menu")).anchors = scn::display_anchors{ { 0.5f, 0.5f }, { 1.f, 1.f } };
+	const auto click = [&](glm::vec2 at) {
+		move_to(at);
+		frame();
+		left(KEY_ACTION::DOWN);
+		frame();
+		left(KEY_ACTION::UP);
+		frame();
+	};
+
+	click({ 80.f, 45.f });
+	BOOST_TEST(hud_world.state().ctx().contains<scn::ui_focus>());
+	click({ 410.f, 225.f });
+	BOOST_TEST(!hud_world.state().ctx().contains<scn::ui_focus>());
+	BOOST_TEST(menu_world.state().ctx().contains<scn::ui_focus>());
+
+	mgr.find_set("level")->set_mode(ecs::run_mode::pause);
+	frame();
+	BOOST_TEST(menu_world.state().ctx().contains<scn::ui_focus>());
+	mgr.find_set("level")->set_mode(ecs::run_mode::edit);
+	frame();
+	BOOST_TEST(!menu_world.state().ctx().contains<scn::ui_focus>());
+}
+
+// The set that had the focus may be routed after this one.
+BOOST_AUTO_TEST_CASE(EscapeThatEndsAFocusInOneSet_IsForNoWorldOfAnother)
+{
+	const auto made = [this](const char* name) -> scn::world_context& {
+		return mgr.create_context("other", name, scn::context_kind::level, {});
+	};
+	auto& holder = made("holder");
+	auto& menu = made("menu");
+	mgr.find_set("other")->set_mode(ecs::run_mode::play);
+	camera(menu, res::tag(res::tag::memory, "__other_rt"), { 0, 0, 160, 90 });
+	auto& reg = holder.state();
+	const entt::entity display = reg.create();
+	scn::world_display shown;
+	shown.world = "menu";
+	shown.output = scn::display_output::screen;
+	reg.emplace<scn::world_display>(display, std::move(shown));
+	reg.emplace<scn::display_input>(display);
+	menu.state().ctx().emplace<scn::ui_focus>(menu.state().create());
+
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frame();
+
+	BOOST_TEST(!menu.state().ctx().contains<scn::ui_focus>());
+	BOOST_TEST(menu.state().ctx().get<inp::input_state>().keyboard[static_cast<std::size_t>(KEYBOARD_BUTTONS::ESCAPE)]);
+	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::ESCAPE));
 }
 
 BOOST_AUTO_TEST_CASE(ADisabledElement_GetsNoFocus_LosesItWhenAPanelAboveIsDisabled_AndTakesNoKeyboard)
