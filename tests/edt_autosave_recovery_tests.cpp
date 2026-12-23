@@ -251,6 +251,17 @@ struct recovery_fixture : test_util::scene_env
 		return put_raw(session, kind, edt::autosave_leaf_of(file), text, edt::autosave_meta_text(meta));
 	}
 
+	// An autosave made over other bytes of its source than the file holds now.
+	void put_record_of_a_changed_source(const std::string& session, std::string_view kind, std::string_view source, const std::vector<std::byte>& payload)
+	{
+		edt::autosave_meta meta = meta_of(session, kind, source, payload);
+		meta.source_size = 3;
+		meta.source_sha256 = std::string(64, '0');
+		const std::string file = edt::autosave_file_of(session, kind, res::tag::make(source));
+		const std::string text(reinterpret_cast<const char*>(payload.data()), payload.size());
+		put_raw(session, kind, edt::autosave_leaf_of(file), text, edt::autosave_meta_text(meta));
+	}
+
 	bool session_exists(const std::string& session) const { return fs::exists(cache / edt::autosave_session_folder(session)); }
 
 	edt::recovery_scan_options scan_options() const
@@ -304,6 +315,7 @@ struct recovery_fixture : test_util::scene_env
 			++other_restores;
 			prefab = std::make_unique<edt::prefab_document>(services);
 			prefab->assign_id(70);
+			prefab->set_files(layout());
 			prefab->open(request.source);
 			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
 			const std::string error = edt::restore_prefab_bytes(*rs, *rs, *prefab, copy, *request.bytes);
@@ -823,6 +835,41 @@ BOOST_AUTO_TEST_CASE(ALevelWithASource_IsRestoredDirty_ItsFileUnchanged)
 	BOOST_TEST(!session_exists(other));
 }
 
+// #1823: what somebody else wrote into the file after the autosave is not lost to the first Save after a Restore.
+BOOST_AUTO_TEST_CASE(ALevel_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
+{
+	write_file(content / "levels" / "a.desc", level_text("Crate"));
+	const std::string on_disk = read_file(content / "levels" / "a.desc");
+	put_record_of_a_changed_source(other_session(), "scene", "levels/a.desc", bytes_of(level_text("Barrel")));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_REQUIRE(state.is_dirty());
+	BOOST_TEST(!level_ctrl.quick_save_level());
+	BOOST_TEST(state.changed_on_disk());
+	BOOST_TEST(state.is_dirty());
+	BOOST_TEST(read_file(content / "levels" / "a.desc") == on_disk);
+}
+
+BOOST_AUTO_TEST_CASE(ALevel_WhoseFileIsTheOneOfTheAutosave_IsSavedWithoutAQuestion)
+{
+	const std::string on_disk = level_text("Crate");
+	write_file(content / "levels" / "a.desc", on_disk);
+	const std::string other = other_session();
+	const std::vector<std::byte> payload = bytes_of(level_text("Barrel"));
+	edt::autosave_meta meta = meta_of(other, "scene", "levels/a.desc", payload);
+	meta.source_size = on_disk.size();
+	meta.source_sha256 = cmn::sha256_hex(bytes_of(on_disk));
+	const std::string file = edt::autosave_file_of(other, "scene", res::tag::make("levels/a.desc"));
+	put_raw(other, "scene", edt::autosave_leaf_of(file), level_text("Barrel"), edt::autosave_meta_text(meta));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_REQUIRE(state.is_dirty());
+	BOOST_TEST(!state.changed_on_disk());
+	BOOST_TEST(level_ctrl.quick_save_level());
+	BOOST_TEST(read_file(content / "levels" / "a.desc").find("Barrel") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(OnlyTheNewestLevel_IsRestored_TheOthersAreKept)
 {
 	write_file(content / "levels" / "a.desc", level_text("Crate"));
@@ -904,6 +951,48 @@ BOOST_AUTO_TEST_CASE(APrefab_IsRestoredDirty_ItsFileUnchanged)
 	BOOST_TEST((own_payload("prefab", "prefabs/a.prefab.desc") == payload));
 	BOOST_TEST(own_meta("prefab", "prefabs/a.prefab.desc").value_or(edt::autosave_meta{}).session == autosave->session());
 	BOOST_TEST(!session_exists(other));
+}
+
+BOOST_AUTO_TEST_CASE(APrefab_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
+{
+	write_file(content / "prefabs" / "a.prefab.desc", k_prefab);
+	const std::string on_disk = read_file(content / "prefabs" / "a.prefab.desc");
+	std::string edited = on_disk;
+	const std::size_t name = edited.find("\"arm\"");
+	BOOST_REQUIRE(name != std::string::npos);
+	edited.replace(name, 5, "\"leg\"");
+	put_record_of_a_changed_source(other_session(), "prefab", "prefabs/a.prefab.desc", bytes_of(edited));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_REQUIRE(prefab != nullptr);
+	BOOST_REQUIRE(prefab->is_dirty());
+	BOOST_TEST(!prefab->save().saved);
+	BOOST_TEST(prefab->changed_on_disk());
+	BOOST_TEST(prefab->is_dirty());
+	BOOST_TEST(read_file(content / "prefabs" / "a.prefab.desc") == on_disk);
+}
+
+BOOST_AUTO_TEST_CASE(AMesh_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
+{
+	const res::tag geometry{ "res://shapes/crate.geom.desc" };
+	const edt::mesh::shape_asset_result now_there = edt::mesh::build_shape_asset(edt::mesh::box_params{}, geometry);
+	edt::mesh::box_params larger;
+	larger.size *= 2.f;
+	const edt::mesh::shape_asset_result autosaved = edt::mesh::build_shape_asset(larger, geometry);
+	BOOST_REQUIRE(now_there.files.has_value() && autosaved.files.has_value());
+	write_file(content / "shapes" / "crate.poly.desc", now_there.files->poly);
+	const std::string on_disk = read_file(content / "shapes" / "crate.poly.desc");
+	put_record_of_a_changed_source(other_session(), "mesh", "shapes/crate.poly.desc", bytes_of(autosaved.files->poly));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_REQUIRE(mesh != nullptr);
+	BOOST_REQUIRE(mesh->is_dirty());
+	BOOST_TEST(!mesh->save().saved);
+	BOOST_TEST(mesh->changed_on_disk());
+	BOOST_TEST(mesh->is_dirty());
+	BOOST_TEST(read_file(content / "shapes" / "crate.poly.desc") == on_disk);
 }
 
 BOOST_AUTO_TEST_CASE(AMesh_IsRestoredDirty_ItsFileUnchanged)
@@ -1154,6 +1243,26 @@ BOOST_AUTO_TEST_CASE(ADataDocument_IsRestoredDirty_ItsFileUnchanged)
 	BOOST_TEST((own_payload("data", "settings.desc") == payload));
 	BOOST_TEST(!session_exists(other));
 	BOOST_TEST(autosave->written_file(restored->id()) == edt::autosave_file_of(autosave->session(), "data", res::tag::make("settings.desc")));
+}
+
+BOOST_AUTO_TEST_CASE(ADataDocument_WhoseFileChangedSinceTheAutosave_IsNotSavedOverIt)
+{
+	write_file(content / "settings.desc", R"({"__type":"test.recovery_settings","speed":2.0})");
+	const std::string on_disk = read_file(content / "settings.desc");
+	put_record_of_a_changed_source(other_session(), "data", "settings.desc", bytes_of(R"({"__type":"test.recovery_settings","speed":5.0})"));
+	run();
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	edt::data_document* restored = nullptr;
+	documents.for_each([&restored](edt::document& open) {
+		if (auto* data = dynamic_cast<edt::data_document*>(&open)) restored = data;
+	});
+	BOOST_REQUIRE(restored != nullptr);
+	BOOST_REQUIRE(restored->is_dirty());
+	BOOST_TEST(!restored->save().saved);
+	BOOST_TEST(restored->changed_on_disk());
+	BOOST_TEST(restored->is_dirty());
+	BOOST_TEST(read_file(content / "settings.desc") == on_disk);
 }
 
 BOOST_AUTO_TEST_CASE(AnOwnLockTakenByAnotherEditor_MakesItUseAnotherFolder_AndLeavesThatOneAlone)
