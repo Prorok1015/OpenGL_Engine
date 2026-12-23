@@ -8,6 +8,7 @@
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <boost/json.hpp>
@@ -21,6 +22,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // #1635 US-67-G PR 1: anchors and offsets of a world's UI layout, the scale of its root and the input_capture it writes.
 
@@ -431,6 +433,38 @@ BOOST_AUTO_TEST_CASE(generation_moves_only_on_change)
 
 	frames(1);
 	BOOST_TEST(generation() == last);
+}
+
+// The views of an on_request camera are drawn again only when asked (EPIC-85 section 3.4).
+BOOST_AUTO_TEST_CASE(a_changed_layout_asks_every_camera_of_the_world_to_redraw)
+{
+	load_level(level_with(std::format(R"({},{{"name":"second","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},
+		{{"name":"plain","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},{})", k_camera, ui_tree())));
+	viewport().size = { 1920, 1080 };
+	for (const char* name : { "cam", "second" }) reg().emplace<scn::camera_pipeline>(node(name)).refresh = scn::camera_refresh::on_request;
+	// What the renderer does after it drew the view.
+	const auto asked = [&](std::string_view name) { return std::exchange(reg().get<scn::camera_pipeline>(node(name)).redraw, false); };
+	frames(1);
+	BOOST_TEST(asked("cam"));
+	BOOST_TEST(asked("second"));
+
+	frames(3);
+	BOOST_TEST(!asked("cam"));
+	BOOST_TEST(!asked("second"));
+
+	reg().get<scn::ui_anchor>(node("hud")).offset_min.x -= 10.f;
+	frames(1);
+	BOOST_TEST(asked("cam"));
+	BOOST_TEST(asked("second"));
+
+	viewport().size = { 1280, 720 };
+	frames(1);
+	BOOST_TEST(asked("cam"));
+
+	reg().remove<scn::ui_root>(node("layout"));
+	frames(1);
+	BOOST_TEST(asked("cam"));
+	BOOST_TEST(!reg().all_of<scn::camera_pipeline>(node("plain")));
 }
 
 // Edit previews the layout; only Play routes input to the world (UI_SURFACES 5.3).
