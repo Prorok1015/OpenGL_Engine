@@ -347,4 +347,21 @@ BOOST_AUTO_TEST_CASE(ATextFrameLeftByAFrameThatThrew_IsReplaced)
 	BOOST_TEST(frames[0][0].runs.size() == 1u);
 }
 
+// #1636: one rule for a text and a ui_image: shown as emplaced, hidden by set_visible(false).
+BOOST_AUTO_TEST_CASE(a_hidden_text_is_not_extracted)
+{
+	auto& ui = world("ui");
+	spawn(ui, "A");
+	const entt::entity other = spawn(ui, "B");
+	BOOST_REQUIRE_EQUAL(settled().size(), 1u);
+	BOOST_TEST(settled(1).front().runs.size() == 2u);
+
+	scn::set_visible(ui.state(), other, false);
+	BOOST_REQUIRE_EQUAL(settled(1).size(), 1u);
+	BOOST_TEST(settled(1).front().runs.size() == 1u);
+
+	scn::set_visible(ui.state(), other, true);
+	BOOST_TEST(settled(1).front().runs.size() == 2u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

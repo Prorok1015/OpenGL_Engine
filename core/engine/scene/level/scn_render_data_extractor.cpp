@@ -39,7 +39,7 @@ namespace {
     void extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
     {
-        const auto texts = reg.view<scn::text_component, scn::world_transform>();
+        const auto texts = reg.view<scn::text_component, scn::world_transform>(entt::exclude<scn::hidden_component>);
         const auto first_run = static_cast<std::uint32_t>(frame.runs.size());
         const int page_size = services.atlas().options().page_size;
         for (const entt::entity entity : texts) {
@@ -68,7 +68,7 @@ namespace {
                     continue;
                 }
                 frame.glyphs.push_back(rnd::text_glyph{ quad.position, quad.extent, cell->uv_rect(page_size),
-                    cell->page, quad.line });
+                    cell->page, quad.line, quad.baseline });
             }
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);
