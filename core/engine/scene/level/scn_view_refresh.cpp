@@ -53,6 +53,59 @@ namespace
 	{
 		return std::static_pointer_cast<rnd::material_desc>(std::const_pointer_cast<void>(source));
 	}
+
+	// Tells registries apart: a world that is loaded again may have the id, the address and the entities of the one before.
+	struct registry_token
+	{
+		std::shared_ptr<const void> id = std::make_shared<char>();
+	};
+
+	const void* token_of(const scn::world_context& world)
+	{
+		const auto* token = world.state().ctx().find<registry_token>();
+		return token ? token->id.get() : nullptr;
+	}
+
+	std::shared_ptr<const void> make_token(scn::world_context& world)
+	{
+		auto& values = world.state().ctx();
+		if (const auto* token = values.find<registry_token>()) {
+			return token->id;
+		}
+		return values.emplace<registry_token>().id;
+	}
+
+	template<class T>
+	bool take(T& kept, const T& now)
+	{
+		if (kept == now) {
+			return false;
+		}
+		kept = now;
+		return true;
+	}
+
+	// Whether what the display shows has a pixel of the rectangle.
+	bool shows(const scn::detail::shown_texture& display, const glm::ivec4& viewport, const rnd::texture_manager& textures)
+	{
+		// Without a desc the target is as large as each of its views.
+		if (!textures.is_described_target(display.texture)) {
+			return true;
+		}
+		// The rect comes from pixels through a division and may miss them by a little.
+		constexpr float k_slack = 0.01f;
+		const auto& extent = textures.info(display.texture).data.extent;
+		const glm::vec2 size{ static_cast<float>(extent.width), static_cast<float>(extent.height) };
+		const glm::vec2 from = glm::vec2{ display.uv_rect } * size;
+		const glm::vec2 to = from + glm::vec2{ display.uv_rect.z, display.uv_rect.w } * size;
+		const glm::vec2 low = glm::min(from, to);
+		const glm::vec2 high = glm::max(from, to);
+		// Outside the texture the sampler repeats or clamps it.
+		const bool inside = low.x >= -k_slack && low.y >= -k_slack && high.x <= size.x + k_slack && high.y <= size.y + k_slack;
+		const glm::vec2 first{ static_cast<float>(viewport.x), static_cast<float>(viewport.y) };
+		const glm::vec2 last = first + glm::vec2{ static_cast<float>(viewport.z), static_cast<float>(viewport.w) };
+		return !inside || (low.x < last.x - k_slack && first.x + k_slack < high.x && low.y < last.y - k_slack && first.y + k_slack < high.y);
+	}
 }
 
 struct scn::detail::view_refresh::candidate
@@ -67,42 +120,63 @@ struct scn::detail::view_refresh::candidate
 
 scn::detail::view_refresh::view_state* scn::detail::view_refresh::find(const world_context& world, entt::entity camera)
 {
+	const void* registry = token_of(world);
 	const auto found = std::ranges::find_if(m_views, [&](const view_state& state) {
-		return state.world == &world && state.world_id == world.get_id() && state.entity == camera;
+		return state.registry.get() == registry && state.entity == camera;
 	});
 	return found == m_views.end() ? nullptr : &*found;
 }
 
-scn::detail::view_refresh::camera_state scn::detail::view_refresh::state_of(const texture_view& view)
+bool scn::detail::view_refresh::update_camera(camera_state& state, const texture_view& view)
 {
 	const entt::registry& reg = view.world->state();
-	camera_state out;
+	const camera_component& camera = *view.camera;
+	const auto* pipeline = reg.try_get<camera_pipeline>(view.entity);
+	camera_values out;
 	if (const auto* transform = reg.try_get<world_transform>(view.entity)) {
 		out.world = transform->world;
 	}
 	out.projection = camera_projection_matrix(reg, view.entity, view.viewport);
 	out.viewport = view.viewport;
-	out.target = view.camera->color_targets[0];
-	if (const auto* pipeline = reg.try_get<camera_pipeline>(view.entity)) {
-		out.pipeline = pipeline->pipeline;
+	if (pipeline) {
 		out.cull_mask = pipeline->cull_mask.raw();
 	}
-	out.layer = view.camera->layer;
-	out.clear = static_cast<std::uint8_t>(view.camera->clear);
-	out.wireframe = view.camera->wireframe;
-	return out;
+	out.layer = camera.layer;
+	out.clear = static_cast<std::uint8_t>(camera.clear);
+	out.wireframe = camera.wireframe;
+
+	bool changed = take(state.values, out);
+	changed = take(state.color_targets, camera.color_targets) || changed;
+	changed = take(state.depth_target, camera.depth_target) || changed;
+	changed = take(state.tp_accum_target, camera.tp_accum_target) || changed;
+	changed = take(state.tp_reveal_target, camera.tp_reveal_target) || changed;
+	return (pipeline && take(state.pipeline, pipeline->pipeline)) || changed;
+}
+
+bool scn::detail::view_refresh::displays_changed(const view_state& state, const world_context& world,
+	const std::pmr::vector<shown_texture>& shown)
+{
+	auto kept = state.shown.begin();
+	for (const shown_texture& each : shown) {
+		if (each.world != &world) continue;
+		if (kept == state.shown.end() || kept->entity != each.entity || kept->texture != each.texture || kept->uv_rect != each.uv_rect) {
+			return true;
+		}
+		++kept;
+	}
+	return kept != state.shown.end();
 }
 
 bool scn::detail::view_refresh::target_changed(view_state& state, const rnd::frame_context& context)
 {
-	const rnd::texture_id target = context.textures->id_of(state.camera.target);
+	const rnd::texture_id target = context.textures->id_of(state.camera.target());
 	if (!context.textures->is_ready(target)) {
 		return true;
 	}
 	const std::uint32_t generation = context.textures->generation_of(target);
 	// A target without a desc is made while the frame is drawn. All its views have one viewport and are drawn together, so the
 	// one made in a frame that drew this view has its picture.
-	if (state.drawn && !rnd::render_targets::sized_by_desc(state.camera.target)) {
+	if (state.drawn && !rnd::render_targets::sized_by_desc(state.camera.target())) {
 		state.target_generation = generation;
 	}
 	return generation != state.target_generation;
@@ -132,13 +206,27 @@ bool scn::detail::view_refresh::content_changed(view_state& state, rnd::frame_co
 void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>& views, const std::pmr::vector<shown_texture>& shown,
 	std::uint64_t font_changes, rnd::frame_context& context)
 {
+	if (!context.content) {
+		m_views.clear();
+		return;
+	}
 	for (view_state& state : m_views) state.seen = false;
 
 	std::pmr::vector<candidate> candidates(ds::frame_allocator());
 	candidates.reserve(views.size());
 	bool any_on_request = false;
+	bool any_left_out = false;
 	for (const texture_view& view : views) {
-		if (!view.drawn || rnd::targets_backbuffer(view.camera->color_targets)) {
+		if (rnd::targets_backbuffer(view.camera->color_targets)) {
+			continue;
+		}
+		// Left out of the frame (its target still loads, say): it is known when it comes back.
+		if (!view.drawn) {
+			if (view_state* state = find(*view.world, view.entity)) {
+				state->seen = true;
+				state->drawn = false;
+				any_left_out = true;
+			}
 			continue;
 		}
 		const entt::registry& reg = view.world->state();
@@ -149,7 +237,7 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 		added.on_request = added.pipeline && added.pipeline->refresh == camera_refresh::on_request && !reg.all_of<window_camera>(view.entity);
 		any_on_request = any_on_request || added.on_request;
 	}
-	if (!any_on_request) {
+	if (!any_on_request && !any_left_out) {
 		m_views.clear();
 		return;
 	}
@@ -160,26 +248,24 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 		const bool is_new = !state;
 		if (is_new) {
 			state = &m_views.emplace_back();
-			state->world = each.view->world;
-			state->world_id = each.view->world->get_id();
+			state->registry = make_token(*each.view->world);
 			state->entity = each.view->entity;
 		}
 		state->seen = true;
-		const camera_state camera = state_of(*each.view);
-		const bool moved = is_new || camera != state->camera;
-		if (moved) state->camera = camera;
+		const bool moved = update_camera(state->camera, *each.view) || is_new || displays_changed(*state, *each.view->world, shown);
 		const bool font_changed = state->has_text && state->font_changes != font_changes;
 		each.drawn = each.pipeline->redraw || moved || font_changed || target_changed(*state, context) || content_changed(*state, context);
 	}
 
 	// Views of one target whose rectangles overlap are layers of one picture: drawn alone, a lower one would wipe the upper ones
-	// and an upper one that clears nothing would lie over itself. And a view that shows a texture is old once that one is drawn.
+	// and an upper one that clears nothing would lie over itself. And a view that shows a picture is old once that one is drawn.
 	const auto draws_with = [&](const candidate& idle, const candidate& drawn) {
 		if (idle.target() == drawn.target()) {
 			return overlap(idle.view->viewport, drawn.view->viewport);
 		}
 		return std::ranges::any_of(shown, [&](const shown_texture& each) {
-			return each.world == idle.view->world && each.target && *each.target == drawn.target();
+			return each.world == idle.view->world && each.target && *each.target == drawn.target()
+				&& shows(each, drawn.view->viewport, *context.textures);
 		});
 	};
 	for (bool grew = true; grew;) {
@@ -196,10 +282,26 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 		view_state& state = *find(*each.view->world, each.view->entity);
 		state.drawn = each.drawn;
 		if (each.drawn) {
-			state.target_generation = context.textures->generation_of(context.textures->id_of(state.camera.target));
+			state.target_generation = context.textures->generation_of(context.textures->id_of(state.camera.target()));
 			state.pipeline = context.content->pipeline(state.camera.pipeline);
 			state.shader_files = context.content->shader_files();
 			state.font_changes = font_changes;
+			state.shown.clear();
+			for (const shown_texture& display : shown) {
+				if (display.world == each.view->world) state.shown.push_back({ display.entity, display.texture, display.uv_rect });
+			}
+		}
+	}
+	if (any_left_out) {
+		// Another view drew over the picture of one that is left out: it is a new view when it comes back.
+		for (const texture_view& view : views) {
+			if (view.drawn) continue;
+			view_state* state = find(*view.world, view.entity);
+			if (state && std::ranges::any_of(candidates, [&](const candidate& other) {
+				return other.drawn && other.target() == state->camera.target() && overlap(other.view->viewport, state->camera.values.viewport);
+			})) {
+				state->seen = false;
+			}
 		}
 	}
 	std::erase_if(m_views, [](const view_state& state) { return !state.seen; });
@@ -207,8 +309,9 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 
 bool scn::detail::view_refresh::is_idle(const world_context& world, entt::entity camera) const
 {
+	const void* registry = token_of(world);
 	return std::ranges::any_of(m_views, [&](const view_state& state) {
-		return !state.drawn && state.world == &world && state.entity == camera;
+		return !state.drawn && state.registry.get() == registry && state.entity == camera;
 	});
 }
 

@@ -515,9 +515,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             *m_display_shaders, view_rows);
     }
     if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
-    if (context.content) {
-        m_view_refresh->begin_frame(texture_views, shown_textures, m_text ? m_text->font_changes() : 0, context);
-    }
+    m_view_refresh->begin_frame(texture_views, shown_textures, m_text ? m_text->font_changes() : 0, context);
     // A world all of whose cameras keep their last picture.
     const auto is_idle_world = [&](scn::world_context& w) {
         const auto cameras = w.state().view<scn::camera_component>();

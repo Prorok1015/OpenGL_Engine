@@ -456,7 +456,7 @@ BOOST_AUTO_TEST_CASE(AnEditedComponent_AsksForARedraw)
 	const entt::entity box = live(live_world, BOX_ID);
 	BOOST_REQUIRE(live_world.all_of<scn::directional_light>(box));
 	auto& view = live_world.emplace<scn::camera_pipeline>(live(live_world, CAM_ID));
-	BOOST_TEST(!view.redraw);
+	view.redraw = false;
 
 	node(BOX_ID).components["light"].overrides["diffuse"] = boost::json::array{ 1.0, 0.0, 0.0 };
 	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "light" } };

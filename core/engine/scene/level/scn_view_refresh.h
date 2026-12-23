@@ -1,6 +1,7 @@
 #pragma once
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
+#include <snk/common/ds/ds_fixed_vector.hpp>
 #include <snk/render/texture/rnd_texture_id.h>
 #include <snk/model_codec/res_tag.h>
 #include <entt/entity/entity.hpp>
@@ -24,7 +25,7 @@ namespace scn::detail
 	class view_refresh
 	{
 	public:
-		// Once a frame, before the packets. `views` and `shown`: the ones of this frame; `font_changes`: text_services::font_changes.
+		// Once a frame, before the packets; a context without view_content draws every view. `views` and `shown`: the ones of this frame; `font_changes`: text_services::font_changes.
 		void begin_frame(const std::pmr::vector<texture_view>& views, const std::pmr::vector<shown_texture>& shown,
 			std::uint64_t font_changes, rnd::frame_context& context);
 		// Whether the camera keeps its last picture this frame.
@@ -35,20 +36,38 @@ namespace scn::detail
 			rnd::frame_context& context);
 
 	private:
-		// All a view takes from its own camera.
-		struct camera_state
+		// All a view takes from its own camera but the tags, which are compared where they are: a copy may take from the heap.
+		struct camera_values
 		{
 			glm::mat4 world{ 1.0f };
 			glm::mat4 projection{ 1.0f };
 			glm::ivec4 viewport{ 0 };
-			res::tag target;
-			res::tag pipeline;
 			std::uint32_t cull_mask = 0;
 			int layer = 0;
 			std::uint8_t clear = 0;
 			bool wireframe = false;
 
-			bool operator==(const camera_state&) const = default;
+			bool operator==(const camera_values&) const = default;
+		};
+
+		struct camera_state
+		{
+			camera_values values;
+			ds::fixed_vector<res::tag, 4> color_targets;
+			res::tag depth_target;
+			res::tag tp_accum_target;
+			res::tag tp_reveal_target;
+			res::tag pipeline;
+
+			const res::tag& target() const { return color_targets[0]; }
+		};
+
+		// What a world_display of the view's world showed when the view was drawn.
+		struct shown_binding
+		{
+			entt::entity entity = entt::null;
+			rnd::texture_id texture;
+			glm::vec4 uv_rect{ 0.0f };
 		};
 
 		struct used_material
@@ -73,8 +92,8 @@ namespace scn::detail
 
 		struct view_state
 		{
-			const world_context* world = nullptr;
-			std::uint32_t world_id = 0;
+			// registry_token::id of its world.
+			std::shared_ptr<const void> registry;
 			entt::entity entity = entt::null;
 			camera_state camera;
 			std::uint32_t target_generation = 0;
@@ -85,6 +104,7 @@ namespace scn::detail
 			std::vector<used_material> materials;
 			std::vector<used_texture> textures;
 			std::vector<used_geometry> geometries;
+			std::vector<shown_binding> shown;
 			// In the last begin_frame.
 			bool drawn = false;
 			bool seen = false;
@@ -93,7 +113,9 @@ namespace scn::detail
 		struct candidate;
 
 		view_state* find(const world_context& world, entt::entity camera);
-		static camera_state state_of(const texture_view& view);
+		// Takes what the camera is now into `state`; whether anything of it changed.
+		static bool update_camera(camera_state& state, const texture_view& view);
+		static bool displays_changed(const view_state& state, const world_context& world, const std::pmr::vector<shown_texture>& shown);
 		static bool target_changed(view_state& state, const rnd::frame_context& context);
 		static bool content_changed(view_state& state, rnd::frame_context& context);
 

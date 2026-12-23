@@ -6,6 +6,8 @@
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_camera_marks.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_material_params_override.h>
@@ -15,6 +17,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -36,6 +40,7 @@ namespace
 	const res::tag k_box = res::tag::make("shapes/box.geom.desc");
 	constexpr glm::ivec4 k_left{ 0, 0, 256, 256 };
 	constexpr glm::ivec4 k_right{ 256, 0, 256, 256 };
+	constexpr glm::ivec4 k_outside{ 4096, 0, 256, 256 };
 	constexpr int k_settle_frames = 12;
 
 	struct layer_probe final : rnd::extractor_interface
@@ -70,6 +75,13 @@ namespace
 			world.state().emplace<scn::camera_pipeline>(camera_of(world)).refresh = refresh;
 			add_mesh(world, "box", k_box, 24, 36, make_material("box", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"));
 			return world;
+		}
+
+		scn::context_set& worlds() { return storage.require<scn::context_manager>().get_set("level"); }
+
+		static void set_viewport(scn::world_context& world, const glm::ivec4& viewport)
+		{
+			world.state().get<scn::camera_component>(camera_of(world)).m_viewport = scn::viewport{ viewport };
 		}
 
 		static entt::entity camera_of(scn::world_context& world) { return world.state().view<scn::camera_component>().front(); }
@@ -365,17 +377,184 @@ BOOST_AUTO_TEST_CASE(ACameraOfTheWindow_IsDrawnEveryFrame)
 	BOOST_TEST((count(3) == times{ { 1, 3 }, { 2, 3 } }));
 }
 
-BOOST_AUTO_TEST_CASE(ARequest_WaitsForTheTargetToLoad)
+BOOST_AUTO_TEST_CASE(ARequest_WaitsWhileItsViewIsLeftOut)
 {
+	store_atlas({ 512, 256 });
 	auto& world = add_view("ui", 1, k_atlas);
+	settle();
+	set_viewport(world, k_outside);
+	BOOST_TEST(count(4).empty());
+	set_viewport(world, k_left);
+	// Nothing else draws it when it comes back.
+	BOOST_TEST(count().empty());
+
+	set_viewport(world, k_outside);
 	scn::request_redraw(world.state());
 	BOOST_TEST(count(4).empty());
 	BOOST_TEST(pipeline_of(world).redraw);
-
-	store_atlas({ 512, 256 });
-	// Again when its mesh, first asked for now, is loaded.
-	BOOST_TEST(count()[1] >= 1);
+	set_viewport(world, k_left);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
 	BOOST_TEST(!pipeline_of(world).redraw);
+}
+
+BOOST_AUTO_TEST_CASE(AViewLeftOut_WhosePictureWasDrawnOver_IsDrawnWhenItComesBack)
+{
+	store_atlas({ 512, 256 });
+	auto& below = add_view("below", 1, k_atlas);
+	auto& above = add_view("above", 2, k_atlas, k_left, scn::camera_refresh::on_request, scn::camera_clear::none);
+	settle();
+	set_viewport(below, k_outside);
+	scn::request_redraw(above.state());
+	BOOST_TEST((count() == times{ { 2, 1 } }));
+	set_viewport(below, k_left);
+	BOOST_TEST((count() == times{ { 1, 1 }, { 2, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AWorldReloadedInPlace_IsANewView)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag file = res::tag::make("levels/__on_request__.desc");
+	BOOST_REQUIRE(resources.store(file, to_bytes(std::string{ R"({"__type":"world_desc","__version":5,"name":"ui","children":[{"name":"cam",)"
+		R"("components":{"camera":{"__type":"camera_desc","__version":2},"view":{"__type":"camera_pipeline_desc","refresh":"on_request"}}}]})" })));
+	const auto desc = resources.require_sync<scn::world_desc>(file);
+	BOOST_REQUIRE(desc.is_ready());
+	add_world("ui");
+	const auto reload = [&]() -> scn::world_context& {
+		worlds().reload_context("ui", *desc, storage.require<ecs::system_factory>(), storage.require<scn::ecs_assembler>());
+		scn::world_context& world = worlds().get("ui");
+		auto& camera = world.state().get<scn::camera_component>(camera_of(world));
+		camera.layer = 1;
+		camera.m_viewport = scn::viewport{ k_left };
+		camera.color_targets.push_back(k_screen);
+		return world;
+	};
+	scn::world_context& first = reload();
+	const std::uint32_t id = first.get_id();
+	const entt::entity camera = camera_of(first);
+	BOOST_TEST(pipeline_of(first).redraw);
+	settle();
+	BOOST_TEST(count().empty());
+
+	scn::world_context& second = reload();
+	BOOST_TEST(second.get_id() == id);
+	BOOST_TEST((camera_of(second) == camera));
+	BOOST_TEST(pipeline_of(second).redraw);
+	// Without the request it is still no view that was drawn before.
+	pipeline_of(second).redraw = false;
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ACameraPipelineThatIsReplaced_KeepsTheRequest)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	scn::camera_pipeline same = pipeline_of(world);
+	BOOST_TEST(!same.redraw);
+	world.state().replace<scn::camera_pipeline>(camera_of(world), same);
+	BOOST_TEST(pipeline_of(world).redraw);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ADisplayWhoseSourceGoes_WakesTheViewThatHasIt)
+{
+	const res::tag room_target(res::tag::memory, "__on_request_room");
+	add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 1, room_target);
+	add_monitor(room, "hud");
+	settle();
+	BOOST_TEST(count().empty());
+	worlds().destroy_context("hud");
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(ADisplayOfOneRectOfAnAtlas_SleepsWhenItsNeighbourIsDrawn)
+{
+	const res::tag room_target(res::tag::memory, "__on_request_room");
+	store_atlas({ 512, 256 });
+	auto& left = add_view("left", 2, k_atlas, k_left);
+	auto& right = add_view("right", 3, k_atlas, k_right);
+	auto& room = add_view("room", 1, room_target);
+	add_monitor(room, "left");
+	settle();
+	BOOST_TEST(count().empty());
+	scn::request_redraw(right.state());
+	BOOST_TEST((count() == times{ { 3, 1 } }));
+	scn::request_redraw(left.state());
+	BOOST_TEST((count() == times{ { 1, 1 }, { 2, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AViewOfEveryFrame_DoesNotWakeTheOneItShows)
+{
+	auto& hud = add_view("hud", 5, k_screen);
+	auto& room = add_view("room", 1, res::tag(res::tag::memory, "__on_request_room"), k_left, scn::camera_refresh::every_frame);
+	add_monitor(room, "hud");
+	settle();
+	BOOST_TEST((count(3) == times{ { 1, 3 } }));
+	scn::request_redraw(hud.state());
+	BOOST_TEST((next() == layers{ 1, 5 }));
+	BOOST_TEST((count(3) == times{ { 1, 3 } }));
+}
+
+BOOST_AUTO_TEST_CASE(TheOtherTargetsOfACamera_WakeIt)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	auto& camera = world.state().get<scn::camera_component>(camera_of(world));
+	camera.depth_target = res::tag(res::tag::memory, "__on_request_depth");
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+BOOST_AUTO_TEST_CASE(AMaterialFileThatIsReadAgain_AndADirtyMaterial_WakeTheView)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag file = res::tag::make("materials/__on_request__.material.desc");
+	const auto store = [&](std::string_view defines) {
+		BOOST_REQUIRE(resources.store(file, to_bytes(std::format(
+			R"({{"__type":"material_desc","__version":1,"shader":"res://shaders/scene.shader.desc","defines":[{}]}})", defines))));
+	};
+	store("");
+	auto& world = add_view("ui", 1, k_screen);
+	const entt::entity mesh = add_mesh(world, "filed", k_box, 24, 36, resources.require<scn::material_desc>(file));
+	settle();
+	BOOST_TEST(count().empty());
+
+	store(R"("USE_TXM_AS_DIFFUSE")");
+	resources.signal_changed(file);
+	BOOST_TEST(count()[1] >= 1);
+	const auto& material = world.state().get<scn::material_desc_component>(mesh);
+	BOOST_TEST(!material.dirty);
+	BOOST_TEST(material.mlt_desc->defines.size() == 1u);
+	BOOST_TEST(count().empty());
+
+	world.state().patch<scn::material_desc_component>(mesh, [](scn::material_desc_component& edited) { edited.dirty = true; });
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+	BOOST_TEST(!material.dirty);
+}
+
+BOOST_AUTO_TEST_CASE(AnotherPipelineOfTheProject_WakesTheView)
+{
+	add_view("ui", 1, k_screen);
+	settle();
+	BOOST_TEST(count().empty());
+	storage.require<rnd::render_system>().set_default_pipeline(
+		storage.require<res::resource_system>().engine_file("pipelines/default.pipeline.desc"));
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(count().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AViewDrawnBeforeItsPipelineIsBuilt_IsDrawnAgainWithIt)
+{
+	const res::tag late = res::tag::make("pipelines/__on_request__.pipeline.desc");
+	auto& world = add_view("ui", 1, k_screen);
+	pipeline_of(world).pipeline = late;
+	settle();
+	BOOST_TEST(count().empty());
+
+	std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
+	auto& resources = storage.require<res::resource_system>();
+	BOOST_REQUIRE(resources.store(late, to_bytes(std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() })));
+	resources.signal_changed(late);
+	BOOST_TEST(count()[1] >= 1);
 	BOOST_TEST(count().empty());
 }
 
