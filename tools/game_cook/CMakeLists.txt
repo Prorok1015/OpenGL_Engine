@@ -11,4 +11,4 @@ target_sources(game_cook PRIVATE ${SE_GAME_COOK_SOURCES})
 
 snk_component_headers(game_cook)
 
-target_link_libraries(game_cook PUBLIC snk::engine PUBLIC snk::engine_api PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)
+target_link_libraries(game_cook PUBLIC snk::engine PUBLIC snk::engine_api PRIVATE snk::asset_references PRIVATE snk::project_migration PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)

@@ -1,5 +1,4 @@
-#include "edt_asset_references.h"
-#include "edt_reference.h"
+#include <snk/asset_references/arf_references.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_system.h>
@@ -8,6 +7,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <boost/json.hpp>
 #include <algorithm>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,16 +54,16 @@ namespace
 
 	struct collector
 	{
-		std::vector<edt::raw_reference>& out;
+		std::vector<arf::raw_reference>& out;
 
 		void add(std::string pointer, std::string path, std::optional<res::asset_id> guid, const std::string& owner_type,
-			const std::string& owner_pointer, edt::reference_place place)
+			const std::string& owner_pointer, arf::reference_place place)
 		{
-			out.push_back(edt::raw_reference{ std::move(pointer), std::move(path), guid, owner_type, owner_pointer, place });
+			out.push_back(arf::raw_reference{ std::move(pointer), std::move(path), guid, owner_type, owner_pointer, place });
 		}
 
 		void text(std::string_view value, const std::string& pointer, const std::string& owner_type, const std::string& owner_pointer,
-			edt::reference_place place)
+			arf::reference_place place)
 		{
 			if (!names_project_file(value)) return;
 			add(pointer, std::string(value), std::nullopt, owner_type, owner_pointer, place);
@@ -71,7 +71,7 @@ namespace
 
 		// `object` has no key but "guid" and "path" (is_reference_shaped), so the copy is small.
 		void reference(const json::object& object, const std::string& pointer, const std::string& owner_type, const std::string& owner_pointer,
-			edt::reference_place place)
+			arf::reference_place place)
 		{
 			const auto read = res::reference_from_json(json::value(object));
 			if (!read) return;
@@ -85,7 +85,7 @@ namespace
 		{
 			if (depth > k_max_depth) return;
 			if (const json::string* string = item.if_string()) {
-				text(view_of(*string), pointer, owner_type, owner_pointer, edt::reference_place::value);
+				text(view_of(*string), pointer, owner_type, owner_pointer, arf::reference_place::value);
 			} else if (const json::object* object = item.if_object()) {
 				members(*object, pointer, owner_type, owner_pointer, depth);
 			} else if (const json::array* items = item.if_array()) {
@@ -103,7 +103,7 @@ namespace
 		{
 			const json::value* type = object.if_contains("__type");
 			if (!type && is_reference_shaped(object)) {
-				reference(object, pointer, outer_type, outer_pointer, edt::reference_place::value);
+				reference(object, pointer, outer_type, outer_pointer, arf::reference_place::value);
 				return;
 			}
 			const bool typed = type && type->is_string();
@@ -115,9 +115,9 @@ namespace
 				const std::string at = pointer + "/" + token_of(member.key());
 				if (key == "__parent") {
 					if (const json::string* parent = member.value().if_string()) {
-						text(view_of(*parent), at, owner_type, owner_pointer, edt::reference_place::parent);
+						text(view_of(*parent), at, owner_type, owner_pointer, arf::reference_place::parent);
 					} else if (const json::object* written = member.value().if_object(); written && is_reference_shaped(*written)) {
-						reference(*written, at, owner_type, owner_pointer, edt::reference_place::parent);
+						reference(*written, at, owner_type, owner_pointer, arf::reference_place::parent);
 					}
 					continue;
 				}
@@ -128,9 +128,9 @@ namespace
 					for (const auto& component : member.value().as_object()) {
 						const std::string component_at = at + "/" + token_of(component.key());
 						if (const json::string* tag = component.value().if_string()) {
-							text(view_of(*tag), component_at, owner_type, owner_pointer, edt::reference_place::component);
+							text(view_of(*tag), component_at, owner_type, owner_pointer, arf::reference_place::component);
 						} else if (const json::object* written = component.value().if_object(); written && is_reference_shaped(*written)) {
-							reference(*written, component_at, owner_type, owner_pointer, edt::reference_place::component);
+							reference(*written, component_at, owner_type, owner_pointer, arf::reference_place::component);
 						} else if (component.value().is_object()) {
 							members(component.value().as_object(), component_at, std::string(view_of(component.key())), component_at, depth + 1);
 						} else {
@@ -149,11 +149,11 @@ namespace
 		return kind == desc::field_kind::res_tag || kind == desc::field_kind::desc_ref;
 	}
 
-	// Whether `tokens` (a pointer inside an object of `schema`) name a res_tag or desc_ref value: the field itself, an
-	// element of a list or map of them, or such a field in a structure, by every key a field is read under.
-	bool reference_field_at(const desc::desc_system& descs, const desc::type_schema& schema, std::span<const std::string> tokens, int depth)
+	// The field of a res_tag or desc_ref value that `tokens` (a pointer inside an object of `schema`) name: the field itself,
+	// the list or map it is an element of, or such a field in a structure, by every key a field is read under. Null: none.
+	const desc::field_schema* reference_field_at(const desc::desc_system& descs, const desc::type_schema& schema, std::span<const std::string> tokens, int depth)
 	{
-		if (tokens.empty() || depth > 32) return false;
+		if (tokens.empty() || depth > 32) return nullptr;
 		std::vector<std::string> key_tokens;
 		for (const desc::field_schema& field : schema.fields) {
 			std::vector<std::string_view> keys{ field.key };
@@ -164,35 +164,45 @@ namespace
 					continue;
 				}
 				const std::span<const std::string> rest = tokens.subspan(key_tokens.size());
-				if (rest.empty()) return is_tag_kind(field.kind);
+				if (rest.empty()) return is_tag_kind(field.kind) ? &field : nullptr;
 				// A string inside the person's own JSON is a tag where it names one (#1525): the collector keeps only
 				// those.
-				if (field.kind == desc::field_kind::custom && field.free_json) return true;
+				if (field.kind == desc::field_kind::custom && field.free_json) return &field;
 				if (field.kind == desc::field_kind::array || field.kind == desc::field_kind::map) {
-					if (rest.size() == 1) return is_tag_kind(field.element);
-					if (field.element != desc::field_kind::structure) return false;
+					if (rest.size() == 1) return is_tag_kind(field.element) ? &field : nullptr;
+					if (field.element != desc::field_kind::structure) return nullptr;
 					const desc::type_schema* nested = descs.find_schema(field.ref_type);
-					return nested && reference_field_at(descs, *nested, rest.subspan(1), depth + 1);
+					return nested ? reference_field_at(descs, *nested, rest.subspan(1), depth + 1) : nullptr;
 				}
 				if (field.kind == desc::field_kind::structure) {
 					const desc::type_schema* nested = descs.find_schema(field.ref_type);
-					return nested && reference_field_at(descs, *nested, rest, depth + 1);
+					return nested ? reference_field_at(descs, *nested, rest, depth + 1) : nullptr;
 				}
-				return false;
+				return nullptr;
 			}
 		}
-		return false;
+		return nullptr;
+	}
+
+	// The schema field `reference` stands in; null when no schema knows it.
+	const desc::field_schema* field_of(const arf::raw_reference& reference, const desc::desc_system& descs)
+	{
+		if (reference.owner_type.empty() || !reference.json_pointer.starts_with(reference.owner_pointer)) return nullptr;
+		const desc::type_schema* schema = descs.find_schema(reference.owner_type);
+		std::vector<std::string> tokens;
+		const std::string_view inside = std::string_view(reference.json_pointer).substr(reference.owner_pointer.size());
+		return schema && desc::json_pointer_tokens(inside, tokens) ? reference_field_at(descs, *schema, tokens, 0) : nullptr;
 	}
 }
 
-std::vector<edt::raw_reference> edt::collect_raw_references(const json::value& document)
+std::vector<arf::raw_reference> arf::collect_raw_references(const json::value& document)
 {
 	std::vector<raw_reference> out;
 	collector{ out }.value(document, {}, {}, {}, 0);
 	return out;
 }
 
-std::string_view edt::usage_kind_name(usage_kind kind)
+std::string_view arf::usage_kind_name(usage_kind kind)
 {
 	switch (kind) {
 	case usage_kind::field: return "field";
@@ -204,19 +214,25 @@ std::string_view edt::usage_kind_name(usage_kind kind)
 	return "loose";
 }
 
-std::optional<edt::usage_kind> edt::classify_reference(const raw_reference& reference, const desc::desc_system* descs)
+std::optional<arf::usage_kind> arf::classify_reference(const raw_reference& reference, const desc::desc_system* descs)
 {
 	if (reference.place == reference_place::parent) return usage_kind::parent;
 	if (reference.place == reference_place::component) return usage_kind::component;
-	if (descs && !reference.owner_type.empty() && reference.json_pointer.starts_with(reference.owner_pointer)) {
-		if (const desc::type_schema* schema = descs->find_schema(reference.owner_type)) {
-			std::vector<std::string> tokens;
-			const std::string_view inside = std::string_view(reference.json_pointer).substr(reference.owner_pointer.size());
-			if (desc::json_pointer_tokens(inside, tokens) && reference_field_at(*descs, *schema, tokens, 0)) return usage_kind::field;
-		}
-	}
+	if (descs && field_of(reference, *descs)) return usage_kind::field;
 	if (reference.guid) return usage_kind::loose;
 	const res::tag path{ reference.path };
 	if (is_engine_protocol(path.protocol())) return usage_kind::loose;
 	return std::nullopt;
+}
+
+bool arf::is_engine_protocol(std::string_view protocol)
+{
+	static constexpr std::string_view k_protocols[] = { "res", "engine", "memory", "user", "edt", "code", "cache", "mod" };
+	return std::ranges::find(k_protocols, protocol) != std::end(k_protocols);
+}
+
+std::string arf::expected_type(const raw_reference& reference, const desc::desc_system& descs)
+{
+	const desc::field_schema* field = reference.place == reference_place::value ? field_of(reference, descs) : nullptr;
+	return field ? field->ref_type : std::string{};
 }
