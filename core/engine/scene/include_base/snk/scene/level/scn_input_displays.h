@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/model_codec/res_tag.h>
+#include <snk/common/snk_api.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/scene/scn_model.h>
 #include <entt/entity/entity.hpp>
@@ -80,18 +81,18 @@ namespace scn
 	// The clickable display{object} under `point`: a ray from each camera of the window whose viewport holds it, the upper
 	// layer first, until one hits something. `point` and `main_viewport` count from the bottom of the window. A mesh without
 	// a uv gives a problem row and nothing.
-	std::optional<surface_hit> pick_surface(context_set& set, std::span<const input_display> displays, glm::vec2 point,
+	SNK_API std::optional<surface_hit> pick_surface(context_set& set, std::span<const input_display> displays, glm::vec2 point,
 		const glm::ivec4& main_viewport, const target_size_fn& target_size);
 
 	// Keeps the triangle of a press with its world.
-	void hold_surface(world_context& holder, const surface_point& surface);
+	SNK_API void hold_surface(world_context& holder, const surface_point& surface);
 
 	// Where the held pointer of the display of `entity` is now; none when the display, its world or its triangle is gone.
-	std::optional<surface_hit> follow_surface(context_set& set, std::span<const input_display> displays, const world_context& holder,
+	SNK_API std::optional<surface_hit> follow_surface(context_set& set, std::span<const input_display> displays, const world_context& holder,
 		entt::entity entity, glm::vec2 point, const glm::ivec4& main_viewport, const target_size_fn& target_size);
 
 	// `at`, a viewport pixel of `camera`, as a viewport pixel of the camera the layout writes its capture regions for.
-	glm::vec2 to_layout_pixels(world_context& world, entt::entity camera, glm::vec2 at);
+	SNK_API glm::vec2 to_layout_pixels(world_context& world, entt::entity camera, glm::vec2 at);
 
 	// World ctx of a display's world: why its displays give no pointer. The extractor shows them with the view rows.
 	struct display_input_problems
@@ -102,9 +103,9 @@ namespace scn
 	};
 
 	// At most how many displays collect_input_displays gives.
-	std::size_t count_input_displays(context_set& set);
+	SNK_API std::size_t count_input_displays(context_set& set);
 
 	// The displays of the set that take input, the bottom one first, in the order their overlays are laid (#1634).
-	void collect_input_displays(context_set& set, const glm::ivec2& main_view_size, const target_size_fn& target_size,
+	SNK_API void collect_input_displays(context_set& set, const glm::ivec2& main_view_size, const target_size_fn& target_size,
 		std::pmr::vector<input_display>& out);
 }
