@@ -1,4 +1,5 @@
 #include "edt_problems_component.h"
+#include "edt_game_package_component.h"
 #include "edt_asset_component.h"
 #include "edt_asset_problems.h"
 #include "edt_input_actions_view.h"
@@ -330,7 +331,8 @@ void edt::problems_component::forget_fonts(bool context_alive)
 
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)
 {
-	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source) {
+	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source
+		|| source == game_package_component::k_problem_source) {
 		if (item.file.empty()) return;
 		desc_target target;
 		target.resource = item.file;

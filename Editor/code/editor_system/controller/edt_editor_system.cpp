@@ -82,6 +82,9 @@
 #include "edt_migration_panel.h"
 #include "edt_migration_startup.h"
 #include "edt_game_build_component.h"
+#include "edt_game_package_component.h"
+#include "edt_game_package_ports.h"
+#include <snk/game/gs_package_assets.h>
 #include "edt_game_builder.h"
 #include "edt_game_reloader.h"
 #include "edt_build_jobs.h"
@@ -781,6 +784,15 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	// EPIC-58 (#759, #761): the migration commands, the Project Migration window and the offer to roll an unfinished migration
 	// back. Refused while Play, a load, a build or a module reload, an import, the export dialog or a git write runs, or (not the
 	// rollback) before the asset index is ready (busy), and with an uncommitted edit or any dirty document (needs_input).
+	const auto unsaved_reason = [this]() -> std::optional<std::string> {
+		if (person_is_editing()) return std::string{ "a person is editing a value (an inspector field or a gizmo drag): commit it first" };
+		if (m_state.is_dirty()) return std::string{ "the level has unsaved changes: save or discard them first" };
+		std::optional<std::string> dirty;
+		m_context->documents().for_each([&dirty](document& open) {
+			if (!dirty && open.is_dirty()) dirty = std::format("'{}' has unsaved changes: save or discard them first", open.title());
+		});
+		return dirty;
+	};
 	m_migration = std::make_unique<migration_component>(migration_component::ports{
 		.context = *m_context, .services = m_services, .resources = m_res, .layer = *editor_layer, .level_ctrl = m_level_ctrl,
 		.state = m_state, .prefab = *m_prefab, .asset_open = *m_asset_open, .level_load = *m_level_load,
@@ -793,6 +805,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			if (m_modes && m_modes->startup_pending()) return std::string{ "the start level is loading" };
 			if (auto loading = load_in_progress()) return loading;
 			if (m_build && m_build->builder().is_building()) return std::string{ "a game build is running" };
+			if (m_package && m_package->running()) return std::string{ "a game is being packaged" };
 			if (editor_layer->has_implicit_prefix(game_reloader::k_reload_frame_id) || editor_layer->has_implicit_prefix(live_mode::k_reload_frame_id)) {
 				return std::string{ "a reload of the game module is waiting" };
 			}
@@ -803,15 +816,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return std::nullopt;
 		},
 		.index_wait = [this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
-		.unsaved_reason = [this]() -> std::optional<std::string> {
-			if (person_is_editing()) return std::string{ "a person is editing a value (an inspector field or a gizmo drag): commit it first" };
-			if (m_state.is_dirty()) return std::string{ "the level has unsaved changes: save or discard them first" };
-			std::optional<std::string> dirty;
-			m_context->documents().for_each([&dirty](document& open) {
-				if (!dirty && open.is_dirty()) dirty = std::format("'{}' has unsaved changes: save or discard them first", open.title());
-			});
-			return dirty;
-		},
+		.unsaved_reason = unsaved_reason,
 		.game_layer_generation = [this] { return m_game_layer ? m_game_layer->generation() : std::uint64_t{ 0 }; },
 		.approved_internally = [this](std::string_view ticket) {
 			return m_agent != nullptr && m_agent->access() != nullptr && m_agent->access()->confirmations().approved_internally(ticket);
@@ -831,8 +836,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return data.has_value<core::project_module_host>() ? &data.require<core::project_module_host>() : nullptr;
 		},
 		.ask_trust = [this](std::function<void()> then) { m_live->ask_trust(std::move(then)); },
-		.migration_blocker = [this] { return migration_blocker(); },
-		.load_in_progress = [this] { return load_in_progress(); },
+		.migration_blocker = [this] { return package_or_migration_blocker(); },
+		.load_in_progress = [this] { return m_package && m_package->blocker() ? m_package->blocker() : load_in_progress(); },
 		.level_switch_pending = [this] {
 			const auto contexts = m_services.ctx_manager.lock();
 			return contexts && contexts->level_switch_pending();
@@ -841,6 +846,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.live_mode_enabled = [this] { return m_live && m_live->enabled(); },
 		.play = [this] { return m_play; } };
 	m_build = std::make_unique<game_build_component>(std::move(build_ports));
+	create_game_package(data, *editor_layer, unsaved_reason);
 
 	m_live = std::make_unique<live_mode_component>(live_mode_component::ports{
 		.context = *m_context, .resources = m_res, .layer = *editor_layer, .trust = m_trust, .builder = m_build->builder(),
@@ -1369,6 +1375,108 @@ void edt::editor_system::tick_level_settle()
 void edt::editor_system::go_to_problem(const std::string& source, const problem& item)
 {
 	m_problems->go_to_problem(source, item);
+}
+
+std::optional<std::string> edt::editor_system::package_or_migration_blocker() const
+{
+	if (m_package) {
+		if (auto packaging = m_package->blocker()) return packaging;
+	}
+	return migration_blocker();
+}
+
+void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::editor_layer& layer,
+	std::function<std::optional<std::string>()> unsaved_reason)
+{
+	const prj::project_context* project = data.has_value<prj::project_context>() ? &data.require<prj::project_context>() : nullptr;
+	game_package_component::ports ports{ .jobs = m_context->jobs(), .problems = m_context->problems(),
+		.dialogs = m_context->dialogs(), .actions = m_context->actions() };
+	if (project) ports.project_root = project->root;
+	ports.disabled_reason = [this, project]() -> std::string {
+		if (!project) return "Open a project first";
+		return m_build->builder().disabled_reason();
+	};
+	ports.trusted = [this] {
+		const auto trust = m_trust.lock();
+		return trust && trust->trusted();
+	};
+	ports.ask_trust = [this](std::function<void()> then) { if (m_live) m_live->ask_trust(std::move(then)); };
+	ports.unsaved_reason = std::move(unsaved_reason);
+	ports.busy_reason = [this]() -> std::optional<std::string> {
+		if (m_build->builder().is_building()) return std::string{ "a game build is running" };
+		if (auto migrating = migration_blocker()) return migrating;
+		return load_in_progress();
+	};
+	ports.build_module = [this, project](std::function<void(std::optional<std::string>)> done) {
+		build_and_load_module(*project, std::move(done));
+	};
+	ports.sources = [project] { return source_stamp(project->root / "code"); };
+	ports.prepare = [this, &data, project](const std::filesystem::path& output, const std::string& sources)
+		-> std::variant<game_package_component::package_work, std::string> {
+		const package_tools tools = configured_package_tools();
+		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
+		if (const std::string* why = std::get_if<std::string>(&made)) return *why;
+		package_request request = std::get<package_request>(std::move(made));
+		request.sources_before = sources;
+		package_ports ports = make_package_ports(request, tools);
+		std::vector<gck::declared_asset> declared;
+		for (const gs::package_assets::entry& entry : data.require<gs::package_assets>().all()) {
+			declared.push_back({ entry.module, entry.tag });
+		}
+		// The layer stays while the job runs: no module is built or reloaded meanwhile (blocker).
+		const desc::desc_system* descs = m_services.descs();
+		ports.cook = [request, declared = std::move(declared), descs](const std::filesystem::path& pack, std::stop_token stop) {
+			return gck::cook_project({ request.root, request.engine_resources, pack, declared, false, {} }, { *descs, {}, stop });
+		};
+		return game_package_component::package_work(
+			[request, ports](std::stop_token stop, const std::function<void(package_stage)>& on_stage) mutable {
+				const auto log_stage = ports.on_stage;
+				ports.on_stage = [log_stage, &on_stage](package_stage stage) {
+					log_stage(stage);
+					on_stage(stage);
+				};
+				return package_game(request, ports, stop);
+			});
+	};
+	ports.show_window = [&layer](std::string_view id, std::function<bool()> draw) { layer.register_implicit(id, std::move(draw)); };
+	m_package = std::make_unique<game_package_component>(std::move(ports));
+}
+
+void edt::editor_system::build_and_load_module(const prj::project_context& project,
+	std::function<void(std::optional<std::string>)> done)
+{
+	build_request request;
+	request.configuration = load_build_settings(project.snk_dir()).configuration.value_or(*cfg_build_configuration);
+	request.preset = preset_for_configuration(project.root / "code", request.configuration);
+	request.reload_after = false;
+	request.on_finished = [this, done](const build_outcome& outcome) {
+		if (outcome.kind != build_outcome::succeeded) {
+			done(outcome.message.empty() ? std::string("the build did not finish") : outcome.message);
+			return;
+		}
+		auto modules = std::make_shared<std::vector<std::string>>();
+		for (const auto& built : outcome.modules) modules->push_back(built.module);
+		reload_built_modules(std::move(modules), 0, done);
+	};
+	if (const auto started = m_build->builder().start(std::move(request)); !started.ok) done(started.error);
+}
+
+void edt::editor_system::reload_built_modules(std::shared_ptr<const std::vector<std::string>> modules, std::size_t index,
+	std::function<void(std::optional<std::string>)> done)
+{
+	if (index == modules->size()) {
+		done(std::nullopt);
+		return;
+	}
+	const std::string module = (*modules)[index];
+	m_build->reloader().reload_quiet_when_ready(module,
+		[this, modules = std::move(modules), index, done = std::move(done)](const core::reload_report& report) {
+			if (report.status != core::reload_status::reloaded) {
+				done(std::format("'{}' was not loaded: {}", (*modules)[index], report.message));
+				return;
+			}
+			reload_built_modules(modules, index + 1, done);
+		});
 }
 
 std::optional<std::string> edt::editor_system::migration_blocker() const
