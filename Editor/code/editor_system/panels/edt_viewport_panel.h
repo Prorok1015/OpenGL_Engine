@@ -7,6 +7,7 @@
 #include "edt_transform_gizmo.hpp"
 #include "edt_ui_elements.h"
 #include "edt_viewport_click.h"
+#include "edt_viewport_ui_drag.h"
 #include <glm/glm.hpp>
 #include <functional>
 #include <memory>
@@ -79,7 +80,7 @@ namespace edt
 		glm::vec2 get_viewport_size() const { return m_viewport_size; }
 		bool is_focused() const { return m_focused; }
 		// A rotate ring of the gizmo is being dragged (translate and scale handles are active ImGui items).
-		bool is_dragging_gizmo() const { return m_rotate.ring >= 0 || m_ui_move.active(); }
+		bool is_dragging_gizmo() const { return m_rotate.ring >= 0 || m_ui_drag.active(); }
 
 		// Wireframe view of the editor camera. A state of this viewport, not of the level: it is not saved.
 		bool wireframe() const { return m_wireframe; }
@@ -101,7 +102,8 @@ namespace edt
 		// node's: a layout applies no rotation and no scale.
 		void render_ui_selection(entt::registry& reg, const glm::mat4& view, const glm::mat4& proj, bool editable);
 		void render_ui_gizmo(entt::registry& reg, std::span<const entt::entity> selected, const glm::mat4& view, const glm::mat4& proj);
-		void cancel_ui_move(entt::registry* reg);
+		void step_ui_drag(entt::registry* reg, const glm::mat4& view, const glm::mat4& proj, bool locked);
+		std::optional<glm::vec2> ui_point_under_mouse(const glm::mat4& view, const glm::mat4& proj) const;
 		bool is_ui_element_selected() const;
 		scn::skeleton_component* find_skeleton_for_selected(entt::registry& reg);
 
@@ -128,11 +130,7 @@ namespace edt
 		float m_fps = 0.f;
 		float m_fps_timer = 0.f;
 		int m_frame_count = 0;
-		ui_move m_ui_move;
-		// The world the drag started in: its entities are gone with it.
-		entt::registry* m_ui_move_world = nullptr;
-		ecs::entity m_ui_move_primary = entt::null;
-		glm::vec2 m_ui_move_start{ 0.f };
+		viewport_ui_drag m_ui_drag;
 		std::function<void(std::vector<moved_element>)> m_on_ui_moved;
 		std::function<std::vector<std::uint64_t>()> m_selected_nodes;
 		std::optional<viewport_click> m_click;

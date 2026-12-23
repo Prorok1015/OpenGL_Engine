@@ -4,6 +4,7 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_ui_elements.h"
+#include "edt_viewport_ui_drag.h"
 #include <snk/editor/edt_editor_services.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -85,6 +86,31 @@ struct ui_world
 
 	entt::registry registry;
 	entt::entity root;
+};
+
+struct drag_world : ui_world
+{
+	drag_world()
+	{
+		panel = node(root, 1, { 10.f, 20.f }, { 110.f, 120.f });
+	}
+
+	void press(edt::ui_drag_axis axis = edt::ui_drag_axis::both)
+	{
+		const std::vector<entt::entity> selected{ panel };
+		drag.begin(registry, selected, panel, axis, { 50.f, 50.f });
+		BOOST_REQUIRE(drag.active());
+	}
+
+	edt::ui_drag_frame frame(glm::vec2 point, bool button_down = true)
+	{
+		return { .world = &registry, .primary = panel, .button_down = button_down, .point = point };
+	}
+
+	glm::vec2 offset() const { return registry.get<scn::ui_anchor>(panel).offset_min; }
+
+	entt::entity panel = entt::null;
+	edt::viewport_ui_drag drag;
 };
 
 constexpr const char* BUTTON = R"({
@@ -304,6 +330,95 @@ BOOST_FIXTURE_TEST_CASE(TheSelection_IsThePrimaryAndTheFilesOwnNodes_NotOnesInsi
 	BOOST_TEST((selected.front() == instance));
 	BOOST_TEST((std::ranges::find(selected, first) != selected.end()));
 	BOOST_TEST((std::ranges::find(selected, inside) == selected.end()));
+}
+
+BOOST_FIXTURE_TEST_CASE(ADrag_MovesWhileTheButtonIsDown_AndGivesTheMoveOnceOnRelease, drag_world)
+{
+	press();
+	BOOST_TEST(drag.update(frame({ 53.f, 54.f })).empty());
+	BOOST_TEST(offset() == glm::vec2(13.f, 24.f));
+
+	edt::ui_drag_frame nowhere = frame({});
+	nowhere.point.reset();
+	BOOST_TEST(drag.update(nowhere).empty());
+	BOOST_TEST(offset() == glm::vec2(13.f, 24.f));
+
+	const std::vector<edt::moved_element> moved = drag.update(frame({ 60.f, 70.f }, false));
+	BOOST_REQUIRE(moved.size() == 1u);
+	BOOST_TEST(moved[0].offset_min == glm::vec2(20.f, 40.f));
+	BOOST_TEST(!drag.active());
+	BOOST_TEST(drag.update(frame({ 90.f, 90.f })).empty());
+	BOOST_TEST(offset() == glm::vec2(20.f, 40.f));
+}
+
+BOOST_FIXTURE_TEST_CASE(ADragOfAnAxis_KeepsTheOtherCoordinate, drag_world)
+{
+	press(edt::ui_drag_axis::x);
+	drag.update(frame({ 60.f, 70.f }));
+	BOOST_TEST(offset() == glm::vec2(20.f, 20.f));
+	drag.cancel(&registry);
+
+	press(edt::ui_drag_axis::y);
+	drag.update(frame({ 60.f, 70.f }));
+	BOOST_TEST(offset() == glm::vec2(10.f, 40.f));
+}
+
+BOOST_FIXTURE_TEST_CASE(APressAndReleaseInPlace_WritesNothing, drag_world)
+{
+	press();
+	BOOST_TEST(drag.update(frame({ 50.f, 50.f }, false)).empty());
+	BOOST_TEST(!drag.active());
+}
+
+BOOST_FIXTURE_TEST_CASE(EscALockOrAnotherPrimary_EndTheDragWithTheOffsetsItBeganWith, drag_world)
+{
+	for (int why = 0; why < 3; ++why) {
+		press();
+		drag.update(frame({ 60.f, 70.f }));
+		BOOST_REQUIRE(offset() == glm::vec2(20.f, 40.f));
+
+		edt::ui_drag_frame stop = frame({ 80.f, 80.f }, false);
+		stop.escape = why == 0;
+		stop.locked = why == 1;
+		if (why == 2) stop.primary = root;
+		BOOST_TEST(drag.update(stop).empty());
+		BOOST_TEST(!drag.active());
+		BOOST_TEST(offset() == glm::vec2(10.f, 20.f));
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AnotherDocumentMidDrag_EndsItWithoutTouchingTheNewWorld, drag_world)
+{
+	press();
+	entt::registry other;
+	const entt::entity same_id = other.create();
+	other.emplace<scn::ui_anchor>(same_id);
+	edt::ui_drag_frame stop = frame({ 60.f, 70.f }, false);
+	stop.world = &other;
+
+	BOOST_TEST(drag.update(stop).empty());
+	BOOST_TEST(!drag.active());
+	BOOST_TEST(other.get<scn::ui_anchor>(same_id).offset_min == glm::vec2(0.f, 0.f));
+
+	press();
+	stop.world = nullptr;
+	BOOST_TEST(drag.update(stop).empty());
+	BOOST_TEST(!drag.active());
+}
+
+BOOST_FIXTURE_TEST_CASE(AWorldRebuiltInPlace_IsAnotherWorld, drag_world)
+{
+	press();
+	// A rebuild at the same address: only the stamp in the ctx tells.
+	registry = entt::registry{};
+	const entt::entity rebuilt = registry.create();
+	registry.emplace<scn::ui_anchor>(rebuilt);
+	edt::ui_drag_frame stop = frame({ 60.f, 70.f }, false);
+	stop.primary = panel;
+
+	BOOST_TEST(drag.update(stop).empty());
+	BOOST_TEST(!drag.active());
+	BOOST_TEST(registry.get<scn::ui_anchor>(rebuilt).offset_min == glm::vec2(0.f, 0.f));
 }
 
 BOOST_FIXTURE_TEST_CASE(AMovedElement_IsOneUndoStepInTheFile, move_fixture)

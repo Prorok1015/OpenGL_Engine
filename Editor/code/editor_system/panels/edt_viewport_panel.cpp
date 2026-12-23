@@ -48,8 +48,7 @@ namespace edt
 
 	void viewport_panel::on_hidden()
 	{
-		if (m_ui_move.active())
-			cancel_ui_move(m_get_registry ? m_get_registry() : nullptr);
+		m_ui_drag.cancel(m_get_registry ? m_get_registry() : nullptr);
 		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"viewport_toolbar"});
 		if (m_click) m_click->cancel();
 		if (entt::registry* reg = m_get_registry ? m_get_registry() : nullptr)
@@ -199,12 +198,11 @@ namespace edt
 		const view_item view = capture_view_item();
 
 		// Interactive transform gizmo (drawn on top of scene image)
-		if (m_ui_move.active() && (locked || reg != m_ui_move_world || m_selection.get() != m_ui_move_primary))
-			cancel_ui_move(reg);
-		if (reg)
-			render_ui_selection(*reg, cam_view, cam_proj, !locked);
+		step_ui_drag(reg, cam_view, cam_proj, locked);
 		// The UI commit may have reloaded the world.
 		reg = m_get_registry ? m_get_registry() : nullptr;
+		if (reg)
+			render_ui_selection(*reg, cam_view, cam_proj, !locked);
 		if (!locked && reg && m_selection.get() != entt::null && reg->valid(m_selection.get()) && !is_ui_element_selected())
 			render_transform_gizmo(*reg, cam_view, cam_proj);
 
@@ -464,11 +462,24 @@ namespace edt
 		return reg && selected != entt::null && reg->valid(selected) && reg->all_of<scn::ui_anchor>(selected);
 	}
 
-	void viewport_panel::cancel_ui_move(entt::registry* reg)
+	std::optional<glm::vec2> viewport_panel::ui_point_under_mouse(const glm::mat4& view, const glm::mat4& proj) const
 	{
-		if (reg && reg == m_ui_move_world)
-			m_ui_move.cancel(*reg);
-		m_ui_move = {};
+		if (!ImGui::IsMousePosValid())
+			return std::nullopt;
+		const ImVec2 mouse = ImGui::GetIO().MousePos;
+		const scn::ray line = scn::ray_from_screen(view, proj, { mouse.x - m_image_pos.x, mouse.y - m_image_pos.y }, m_viewport_size);
+		return ui_point_of(line.origin, line.direction);
+	}
+
+	void viewport_panel::step_ui_drag(entt::registry* reg, const glm::mat4& view, const glm::mat4& proj, bool locked)
+	{
+		if (!m_ui_drag.active())
+			return;
+		std::vector<moved_element> moved = m_ui_drag.update({ reg, m_selection.get(), locked, ImGui::IsMouseDown(ImGuiMouseButton_Left),
+			ImGui::IsKeyPressed(ImGuiKey_Escape), ui_point_under_mouse(view, proj) });
+		// The callback may trigger reload_world(): `reg` is dangling from here on.
+		if (!moved.empty() && m_on_ui_moved)
+			m_on_ui_moved(std::move(moved));
 	}
 
 	void viewport_panel::render_ui_selection(entt::registry& reg, const glm::mat4& view, const glm::mat4& proj, bool editable)
@@ -533,24 +544,17 @@ namespace edt
 			return;
 		}
 
-		const auto ui_point_under_mouse = [&]() -> std::optional<glm::vec2> {
-			const ImVec2 mouse = ImGui::GetIO().MousePos;
-			const scn::ray line = scn::ray_from_screen(view, proj, { mouse.x - m_image_pos.x, mouse.y - m_image_pos.y }, m_viewport_size);
-			return ui_point_of(line.origin, line.direction);
-		};
-		// 0: along x, 1: along y, 2: both.
-		const auto drag = [&](int axis, ImVec2 at, ImU32 color) {
+		const auto handle_of = [&](ui_drag_axis axis, ImVec2 at, ImU32 color) {
 			ImGui::SetCursorScreenPos({ at.x - handle, at.y - handle });
-			ImGui::PushID(400 + axis);
+			ImGui::PushID(400 + static_cast<int>(axis));
 			ImGui::InvisibleButton("##ui_move", { handle * 2.f, handle * 2.f });
 			const bool activated = ImGui::IsItemActivated();
-			const bool held = ImGui::IsItemActive();
-			const bool released = ImGui::IsItemDeactivated();
 			const bool hovered = ImGui::IsItemHovered();
 			ImGui::PopID();
 
-			const ImU32 shown = hovered || held ? GIZMO_HOVER : color;
-			if (axis == 2) {
+			const bool dragged = m_ui_drag.active() && m_ui_drag.axis() == axis;
+			const ImU32 shown = hovered || dragged ? GIZMO_HOVER : color;
+			if (axis == ui_drag_axis::both) {
 				draw->AddRectFilled({ at.x - handle, at.y - handle }, { at.x + handle, at.y + handle }, shown);
 			} else {
 				draw->AddLine(origin, at, shown, GIZMO_LINE_W);
@@ -558,44 +562,17 @@ namespace edt
 			}
 
 			if (activated) {
-				if (const auto start = ui_point_under_mouse()) {
-					m_ui_move.begin(reg, selected);
-					m_ui_move_world = &reg;
-					m_ui_move_primary = primary;
-					m_ui_move_start = *start;
-				}
+				if (const auto start = ui_point_under_mouse(view, proj))
+					m_ui_drag.begin(reg, selected, primary, axis, *start);
 			}
-			if (!m_ui_move.active() || !(held || released))
-				return false;
-			if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-				m_ui_move.cancel(reg);
-				return false;
-			}
-			if (const auto now = ui_point_under_mouse()) {
-				glm::vec2 delta = *now - m_ui_move_start;
-				if (axis == 0) delta.y = 0.f;
-				if (axis == 1) delta.x = 0.f;
-				m_ui_move.update(reg, delta);
-			}
-			if (!released)
-				return false;
-			std::vector<moved_element> moved = m_ui_move.finish(reg);
-			if (!moved.empty() && m_on_ui_moved) {
-				// The callback may trigger reload_world() — `reg` is dangling from here on.
-				m_on_ui_moved(std::move(moved));
-				return true;
-			}
-			return false;
 		};
 		const auto tip = [&origin](ImVec2 along) {
 			const axis_screen_info axis = compute_axis(origin, along, GIZMO_ARROW_PX);
 			return axis.valid ? axis.tip : origin;
 		};
-		if (drag(0, tip(along_x), GIZMO_X))
-			return;
-		if (drag(1, tip(along_y), GIZMO_Y))
-			return;
-		(void)drag(2, origin, GIZMO_Z);
+		handle_of(ui_drag_axis::x, tip(along_x), GIZMO_X);
+		handle_of(ui_drag_axis::y, tip(along_y), GIZMO_Y);
+		handle_of(ui_drag_axis::both, origin, GIZMO_Z);
 	}
 
 	void viewport_panel::render_fps_overlay()
