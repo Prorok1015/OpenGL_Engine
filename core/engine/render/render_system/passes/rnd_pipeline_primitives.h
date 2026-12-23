@@ -13,7 +13,7 @@
 namespace desc { class desc_system; }
 namespace res { class resource_system; }
 
-// The engine's pass types (EPIC-85 section 4, #1620): the primitives `draw`, `fullscreen` and `clear` and the code pass
+// The engine's pass types (EPIC-85 section 4, #1620): the primitives `draw`, `fullscreen`, `clear` and `composite` and the code pass
 // `debug_lines`. Each reads its pass as the pipeline merged it and keeps no state of a view.
 namespace rnd
 {
@@ -44,4 +44,5 @@ namespace rnd
 	std::shared_ptr<pipeline_pass_type> make_fullscreen_pass_type(desc::desc_system& descs, const res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_debug_lines_pass_type(desc::desc_system& descs, res::resource_system& resources);
 	std::shared_ptr<pipeline_pass_type> make_clear_pass_type();
+	std::shared_ptr<pipeline_pass_type> make_composite_pass_type(desc::desc_system& descs, const res::resource_system& resources);
 }

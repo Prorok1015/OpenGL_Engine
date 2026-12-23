@@ -348,6 +348,71 @@ BOOST_AUTO_TEST_CASE(AReader_MayNotRunUnderBroaderConditionsThanItsWriters)
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
 }
 
+// Every flag of a view counts, not only the first (#1625).
+BOOST_AUTO_TEST_CASE(AReader_IsCheckedForEachFlagOfAView)
+{
+	const auto pair = [&](std::string_view name, std::string_view writer, std::string_view reader) {
+		return pipeline(name, std::format(
+			R"({{"name":"w","primitive":"draw","when":{{"view":{}}},"targets":{{"color":[{{"name":"accum","load":"clear"}}]}}}},
+			   {{"name":"r","primitive":"draw","when":{{"view":{}}},"inputs":["accum"],"targets":{{"color":[{{"name":"view.color"}}]}}}})",
+			writer, reader), k_accum);
+	};
+	expect(pair("overlays.pipeline.desc", R"({"has_overlays":true})", R"({"main_view":true})"),
+		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	expect(pair("main.pipeline.desc", R"({"main_view":true})", R"({"has_overlays":true})"),
+		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	expect(pair("editor.pipeline.desc", R"({"editor_camera":true})", R"({"target_is_texture":true})"),
+		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	BOOST_TEST(compile(pair("narrower.pipeline.desc", R"({"has_overlays":true})",
+		R"({"has_overlays":true,"target_is_texture":false})")).ok());
+	// An editor's camera is no view of the window.
+	BOOST_TEST(compile(pair("game.pipeline.desc", R"({"editor_camera":false})", R"({"main_view":true})")).ok());
+	BOOST_TEST(compile(pair("laid.pipeline.desc", R"({"editor_camera":false})", R"({"has_overlays":true})")).ok());
+}
+
+BOOST_AUTO_TEST_CASE(AConditionNoViewMeets_IsAProblem)
+{
+	for (const std::string_view flag : { "main_view", "has_overlays" }) {
+		expect(pipeline(std::format("never_{}.pipeline.desc", flag), std::format(
+			R"({{"name":"n","primitive":"draw","when":{{"view":{{"editor_camera":true,"{}":true}}}},"targets":{{"color":[{{"name":"view.color"}}]}}}})", flag)),
+			"/passes/0/when/view", "pipeline/impossible_condition");
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheFlagsOfAView_AreReadAndSaved)
+{
+	const res::tag tag = pipeline("flags.pipeline.desc", R"({"__type":"pass_desc","__version":1,"name":"o","primitive":"composite",
+		"source":"overlays","when":{"view":{"editor_camera":false,"has_overlays":true,"main_view":false}},
+		"targets":{"color":[{"name":"view.color"}]}})");
+	const rnd::compiled_pipeline compiled = compile(tag);
+	BOOST_TEST(compiled.ok());
+	BOOST_REQUIRE(compiled.find_pass("o"));
+	rnd::pass_view_condition_desc wanted;
+	wanted.editor_camera = false;
+	wanted.has_overlays = true;
+	wanted.main_view = false;
+	const auto& when = compiled.find_pass("o")->when;
+	BOOST_REQUIRE((when && when->view));
+	BOOST_TEST((*when->view == wanted));
+	const boost::json::value saved = saved_json<rnd::pipeline_desc>(tag);
+	BOOST_TEST((saved.as_object().at("passes").as_array().at(0).as_object().at("when").as_object().at("view")
+		== boost::json::value{ { "editor_camera", false }, { "has_overlays", true }, { "main_view", false } }));
+}
+
+BOOST_AUTO_TEST_CASE(ACompositePass_NamesASourceTheEngineHas)
+{
+	expect(pipeline("bare_composite.pipeline.desc", R"({"name":"c","primitive":"composite","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/source", "pipeline/missing_source");
+	expect(pipeline("list_composite.pipeline.desc",
+		R"({"name":"c","primitive":"composite","source":"textures","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/source", "pipeline/invalid_pass");
+	expect(pipeline("draw_source.pipeline.desc",
+		R"({"name":"d","primitive":"draw","source":"overlays","targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/source", "pipeline/invalid_source");
+	expect(pipeline("nowhere.pipeline.desc", R"({"name":"c","primitive":"composite","source":"overlays"})"),
+		"/passes/0/targets", "pipeline/missing_target");
+}
+
 BOOST_AUTO_TEST_CASE(APass_MayNotAttachOneTargetTwice)
 {
 	expect(pipeline("dup.pipeline.desc", R"({"name":"a","primitive":"draw","targets":{"color":[{"name":"view.color"},{"name":"view.color"}]}})"),
@@ -541,7 +606,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 		names.push_back(pass.name);
 	}
 	const std::vector<std::string> expected{ "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
-		"debug_screen", "debug_texture", "compose" };
+		"debug_screen", "debug_texture", "compose", "overlays" };
 	BOOST_TEST(names == expected, boost::test_tools::per_element());
 
 	const auto texture_only = [&](std::string_view name) {

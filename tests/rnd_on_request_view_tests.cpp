@@ -46,11 +46,15 @@ namespace
 	struct layer_probe final : rnd::extractor_interface
 	{
 		layers drawn;
+		// The textures laid over the views, of all of them.
+		std::vector<rnd::texture_id> overlays;
 		void extract(rnd::frame_context& context) override
 		{
 			drawn.clear();
+			overlays.clear();
 			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
 				drawn.push_back(packet.camera.render_priority);
+				for (const rnd::view_overlay& overlay : packet.overlays) overlays.push_back(overlay.texture);
 			}
 		}
 	};
@@ -101,6 +105,15 @@ namespace
 			scn::world_display display;
 			display.world = std::move(shown);
 			world.state().emplace<scn::world_display>(monitor, std::move(display));
+		}
+
+		// Laid over the window by `world`: what the camera of the world `shown` draws.
+		static void add_screen_display(scn::world_context& world, std::string shown)
+		{
+			scn::world_display display;
+			display.world = std::move(shown);
+			display.output = scn::display_output::screen;
+			world.state().emplace<scn::world_display>(world.state().create(), std::move(display));
 		}
 
 		// The views the next frame draws.
@@ -568,7 +581,7 @@ BOOST_AUTO_TEST_CASE(AWorldThatWasNotExtracted_IsDrawnWhenItComesBack)
 	BOOST_TEST((count() == times{ { 1, 1 } }));
 }
 
-BOOST_AUTO_TEST_CASE(APassOfAModule_DoesNotRunForALayerThatIsNotDrawn)
+BOOST_AUTO_TEST_CASE(APassOfAModule_DoesNotRunForAViewDrawnOnRequest)
 {
 	struct layer_pass final : rnd::render_pass_interface
 	{
@@ -590,8 +603,43 @@ BOOST_AUTO_TEST_CASE(APassOfAModule_DoesNotRunForALayerThatIsNotDrawn)
 	pass->seen.clear();
 	scn::request_redraw(ui.state());
 	next();
-	BOOST_TEST((pass->seen == layers{ 0, 5 }));
+	BOOST_TEST((probe->drawn == layers{ 0, 5 }));
+	BOOST_TEST((pass->seen == layers{ 0 }));
 	render.remove_render_pass(pass);
+}
+
+BOOST_AUTO_TEST_CASE(AScreenDisplayOfAnIdleView_KeepsItsPictureOverTheWindow)
+{
+	auto& game = add_view("game", 0, {}, k_left, scn::camera_refresh::every_frame);
+	auto& hud = add_view("hud", 5, k_screen);
+	add_screen_display(game, "hud");
+	settle();
+	const auto laid = [&] { return std::vector<rnd::texture_id>{ textures().id_of(k_screen) }; };
+	for (int i = 0; i < 3; ++i) {
+		BOOST_TEST((next() == layers{ 0 }));
+		BOOST_TEST((probe->overlays == laid()));
+		BOOST_TEST(textures().is_ready(textures().id_of(k_screen)));
+	}
+	scn::request_redraw(hud.state());
+	BOOST_TEST((next() == layers{ 0, 5 }));
+	BOOST_TEST((probe->overlays == laid()));
+}
+
+BOOST_AUTO_TEST_CASE(AScreenDisplayInAnIdleWorld_StaysOverTheWindow_AndDoesNotWakeItsWorld)
+{
+	add_view("game", 0, {}, k_left, scn::camera_refresh::every_frame);
+	auto& hud = add_view("hud", 5, k_screen);
+	auto& host = add_view("host", 3, res::tag(res::tag::memory, "__on_request_host"));
+	add_screen_display(host, "hud");
+	settle();
+	const auto laid = [&] { return std::vector<rnd::texture_id>{ textures().id_of(k_screen) }; };
+	for (int i = 0; i < 3; ++i) {
+		BOOST_TEST((next() == layers{ 0 }));
+		BOOST_TEST((probe->overlays == laid()));
+	}
+	scn::request_redraw(hud.state());
+	BOOST_TEST((next() == layers{ 0, 5 }));
+	BOOST_TEST((probe->overlays == laid()));
 }
 
 #if SNK_TEST_COUNTS_HEAP

@@ -275,12 +275,12 @@ namespace
 		}
 	}
 
-	void check_no_allocations(const std::vector<counted_frame>& frames)
+	// `passes`: prepass, opaque, sky, transparent, debug lines and composition of each of the three cameras.
+	void check_no_allocations(const std::vector<counted_frame>& frames, std::size_t passes = 18u)
 	{
 		for (std::size_t i = 0; i < frames.size(); ++i) {
 			const counted_frame& frame = frames[i];
-			// Prepass, opaque, sky, transparent, debug lines and composition of each of the three cameras.
-			BOOST_TEST(frame.passes == 18u, "frame " << i << " began " << frame.passes << " passes");
+			BOOST_TEST(frame.passes == passes, "frame " << i << " began " << frame.passes << " passes");
 			BOOST_TEST(frame.lines == 3u, "frame " << i << " drew the lines of " << frame.lines << " cameras");
 			BOOST_TEST(frame.draws > frame.lines);
 			BOOST_TEST(frame.allocations == 0u, "frame " << i << " made " << frame.allocations << " heap allocations ("
@@ -316,6 +316,25 @@ BOOST_AUTO_TEST_CASE(AWarmFrame_TakesNothingFromTheHeapInRender)
 	fx.frames(k_warm_up_frames);
 
 	check_no_allocations(fx.frames(k_counted_frames));
+}
+
+BOOST_AUTO_TEST_CASE(AWarmFrameWithAScreenDisplay_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	auto& world = populate(fx);
+	auto& reg = world.state();
+	for (const int z : { 1, 0 }) {
+		scn::world_display display;
+		display.world = "main";
+		display.output = scn::display_output::screen;
+		display.z = z;
+		reg.emplace<scn::world_display>(reg.create(), std::move(display));
+	}
+	test_util::pump(fx.tasks);
+	fx.frames(k_warm_up_frames);
+
+	// The overlays over the upper camera of the window.
+	check_no_allocations(fx.frames(k_counted_frames), 19u);
 }
 
 BOOST_AUTO_TEST_CASE(AWarmFrameWithTexts_TakesNothingFromTheHeapInRender)

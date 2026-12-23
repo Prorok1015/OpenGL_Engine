@@ -161,10 +161,27 @@ namespace rnd
 	struct pass_view_condition_desc
 	{
 		std::optional<bool> target_is_texture;
+		std::optional<bool> editor_camera;
+		std::optional<bool> has_overlays;
+		std::optional<bool> main_view;
 
 		bool operator==(const pass_view_condition_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture))
+	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture, editor_camera, has_overlays, main_view))
+
+	struct view_condition_field
+	{
+		std::string_view name;
+		std::optional<bool> pass_view_condition_desc::* value;
+	};
+
+	// The flags of a view a pass may ask for; the place of each is its bit in a view's flags.
+	inline constexpr view_condition_field k_view_conditions[] = {
+		{ "target_is_texture", &pass_view_condition_desc::target_is_texture },
+		{ "editor_camera", &pass_view_condition_desc::editor_camera },
+		{ "has_overlays", &pass_view_condition_desc::has_overlays },
+		{ "main_view", &pass_view_condition_desc::main_view },
+	};
 
 	// What a setting is compared with: a boolean, a number or a string.
 	struct setting_value
@@ -320,7 +337,10 @@ namespace desc
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_view_condition_desc> = attrs(
-		f("target_is_texture").tooltip("Run only when the camera renders to a texture (true) or backbuffer (false)"));
+		f("target_is_texture").tooltip("Run only when the camera renders to a texture (true) or backbuffer (false)"),
+		f("editor_camera").tooltip("Run only for the editor's own cameras, as the Scene View (true), or only for the game's (false)"),
+		f("has_overlays").tooltip("Run only for the view the screen displays are laid over (true), or only for the others (false)"),
+		f("main_view").tooltip("Run only for the window's camera of the lowest layer (true), or only for the others (false)"));
 
 	template<>
 	struct json_codec<rnd::setting_value>
@@ -363,6 +383,7 @@ namespace rnd
 		"fullscreen",
 		"debug_lines",
 		"clear",
+		"composite",
 	};
 
 	class SNK_API pipeline_desc : public desc::schema_desc<pipeline_desc, desc::schema_kind::desc>

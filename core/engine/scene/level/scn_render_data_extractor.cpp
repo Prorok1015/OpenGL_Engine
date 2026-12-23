@@ -2,7 +2,9 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include "../scn_text_request.h"
+#include "scn_screen_overlays.h"
 #include "scn_shown_textures.h"
 #include "scn_texture_views.h"
 #include "scn_view_refresh.h"
@@ -208,12 +210,7 @@ namespace {
         std::pmr::vector<std::uint32_t> m_places{ ds::frame_allocator() };
     };
 
-    struct packet_camera
-    {
-        const scn::world_context* world = nullptr;
-        entt::entity entity = entt::null;
-        int layer = 0;
-    };
+    using scn::detail::packet_camera;
 
     // The order rnd::sort_packets_by_priority gives the packets themselves: both keep the order of equal layers.
     void sort_like_packets(std::span<packet_camera> cameras)
@@ -526,17 +523,15 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         ASSERT_MSG(m_text->on_owner_thread(), "render_data_extractor: the text services' thread only");
         text_frame = &make_text_frame(context, m_contexts, is_idle_world);
     }
-    // The camera of each packet, for the rows about the order of the views.
+    // The camera of each packet, in step with the packets.
     std::pmr::vector<packet_camera> packet_cameras(ds::frame_allocator());
-    if (!shown_textures.empty()) {
-        std::size_t cameras = 0;
-        m_contexts.for_each([&](scn::world_context& w) {
-            if (w.extract()) cameras += w.state().view<scn::camera_component>().size();
-        });
-        packet_cameras.reserve(cameras);
-    }
-
+    std::size_t cameras = 0;
     m_contexts.for_each([&](scn::world_context& w) {
+        if (w.extract()) cameras += w.state().view<scn::camera_component>().size();
+    });
+    packet_cameras.reserve(cameras);
+
+    const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
         if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
         bool text_waits = false;
@@ -598,6 +593,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.render_priority = cam.layer;
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
+            packet.editor_camera = reg.all_of<scn::tool_camera>(ent);
+            packet.window_camera = reg.all_of<scn::window_camera>(ent);
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
             auto* const view = reg.try_get<scn::camera_pipeline>(ent);
             // Left out of this packet because it still loads: the view asks again until it is there.
@@ -826,16 +823,18 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), context);
             }
             packets.push_back(std::move(packet));
-            if (!shown_textures.empty()) {
-                packet_cameras.push_back({ &w, ent, cam.layer });
-            }
+            packet_cameras.push_back({ &set, &w, ent, cam.layer });
         }
+    };
+    m_contexts.for_each_set([&](scn::context_set& set) {
+        set.for_each([&](scn::world_context& w) { extract_world(set, w); });
     });
 
     // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
     rnd::sort_packets_by_priority(packets);
+    sort_like_packets(packet_cameras);
+    detail::lay_screen_displays(m_contexts, context, packets, packet_cameras, shown_textures, view_rows);
     if (!shown_textures.empty()) {
-        sort_like_packets(packet_cameras);
         report_view_cycles(packets, packet_cameras, *context.textures, view_rows);
     }
     if (context.textures) {

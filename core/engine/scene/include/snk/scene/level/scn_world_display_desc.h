@@ -55,9 +55,9 @@ namespace desc {
 	inline constexpr auto field_attrs<scn::world_display_desc> = attrs(
 		f("world").write_if_not_default().tooltip("Name of the shown world in the same set; empty: the embedded world of this node"),
 		f("camera").write_if_valid().tooltip("Node ids (16 hex digits, as \"__id\") from the root of that world to its camera; empty: its first camera with a texture target"),
-		f("output").write_if_not_default().tooltip("object: on the mesh of this node; screen: over the window's main view (no effect yet)"),
-		f("z").write_if_not_default().tooltip("screen: a higher one lies over a lower one. No effect yet"),
-		f("anchors").ref("display_anchors").tooltip("screen: where it is; none: the whole main view. No effect yet"),
+		f("output").write_if_not_default().tooltip("object: on the mesh of this node; screen: over the window's main view"),
+		f("z").write_if_not_default().tooltip("screen: a higher one lies over a lower one"),
+		f("anchors").ref("display_anchors").tooltip("screen: where it is; none: the whole main view"),
 		f("uv_rect").tooltip("The part of the texture shown, {offset x, y, scale x, y} from its bottom left; none: the viewport of the camera"));
 }
 

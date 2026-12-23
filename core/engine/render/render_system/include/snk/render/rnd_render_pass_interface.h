@@ -13,8 +13,8 @@ namespace rnd {
 		virtual void execute(render_context& context, driver::driver_interface& driver) = 0;
 
 		// A pass that works on the whole frame (it uploads the data of all packets) runs once, over every packet,
-		// before the packets are drawn group by group. Every other pass runs once per group of equal render
-		// priority and sees only the packets of that group (render_system::render_frame).
+		// before the packets are drawn group by group. Every other pass runs once per view of the window (is_window_view)
+		// and sees only the packet of that view: after its pipeline, or right before the pipeline lays overlays over it.
 		virtual bool once_per_frame() const { return false; }
 	};
 }

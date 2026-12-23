@@ -14,7 +14,7 @@ namespace rnd
 
 	// The order the views of a frame are drawn in (EPIC-85 section 3.1, #1624). The packets keep their places, by layer. Before
 	// the first view of an output (the window or a texture) come the views that draw into the textures any view of that output
-	// shows (per_draw_params::texture), whatever their layers: never between two layers of one picture, whose depth they
+	// shows (per_draw_params::texture, view_overlay::texture), whatever their layers: never between two layers of one picture, whose depth they
 	// would take. Without such textures it is the order of the packets. One frame only: it lives on the frame allocator.
 	class view_order
 	{

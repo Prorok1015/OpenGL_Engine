@@ -351,6 +351,19 @@ namespace rnd {
 		std::optional<glm::mat4> world;
 	};
 
+	// A picture laid over a view: what a `composite` pass with the source `overlays` draws (#1625).
+	struct view_overlay
+	{
+		texture_id texture;
+		// A higher one lies over a lower one; equal ones keep their order.
+		std::int32_t z = 0;
+		// {left, top, width, height} in pixels of the view, from its top left corner.
+		glm::ivec4 rect_px{ 0 };
+		// The part of the texture shown, as per_draw_params::uv_rect.
+		glm::vec4 uv_rect = whole_uv_rect;
+	};
+	static_assert(std::is_trivially_copyable_v<view_overlay> && std::is_standard_layout_v<view_overlay>);
+
 	struct render_packet_t {
 		camera_render_data_t     camera;
 		scene_lights_t           lights;
@@ -395,7 +408,34 @@ namespace rnd {
 		{
 			return draw.per_draw.is_valid() ? &per_draw[draw.per_draw.index] : nullptr;
 		}
+
+		// Appended (#1625).
+		std::pmr::vector<view_overlay> overlays{ds::frame_allocator()};
+		// A camera of the host's own (scn::tool_camera), not of the game.
+		bool editor_camera = false;
+		// The window's camera of the lowest layer: what is laid out on the screen is laid out by its viewport.
+		bool main_view = false;
+		// It draws into the window in the game, into a texture here (scn::window_camera).
+		bool window_camera = false;
 	};
+
+	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.
+	inline bool is_window_view(const render_packet_t& packet)
+	{
+		return !packet.editor_camera && (packet.window_camera || targets_backbuffer(packet.camera.color_targets));
+	}
+
+	// In place, as sort_packets_by_priority.
+	inline void sort_overlays_by_z(std::span<view_overlay> overlays)
+	{
+		for (auto it = overlays.begin(); it != overlays.end(); ++it) {
+			const auto place = std::upper_bound(overlays.begin(), it, it->z,
+				[](std::int32_t z, const view_overlay& overlay) { return z < overlay.z; });
+			if (place != it) {
+				std::rotate(place, it, it + 1);
+			}
+		}
+	}
 
 	// Puts the packets in render order: ascending render_priority, packets of one priority in the order they were
 	// extracted in (stable). An insertion in place: std::stable_sort takes a buffer from the heap, and a frame has few cameras.

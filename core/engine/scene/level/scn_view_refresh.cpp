@@ -2,6 +2,7 @@
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/common/mem_allocator.h>
@@ -62,11 +63,16 @@ namespace
 
 	std::shared_ptr<const void> make_token(scn::world_context& world)
 	{
-		auto& values = world.state().ctx();
-		if (const auto* token = values.find<scn::detail::view_registry_token>()) {
+		if (const auto* token = world.state().ctx().find<scn::detail::view_registry_token>()) {
 			return token->id;
 		}
-		return values.emplace<scn::detail::view_registry_token>().id;
+		return world.state().ctx().emplace<scn::detail::view_registry_token>().id;
+	}
+
+	// A display{screen} lies over a view of the window, which is drawn every frame.
+	bool is_in_view_of(const scn::detail::shown_texture& display, const scn::world_context& world)
+	{
+		return display.world == &world && display.display->output == scn::display_output::object;
 	}
 
 	template<class T>
@@ -152,7 +158,7 @@ bool scn::detail::view_refresh::displays_changed(const view_state& state, const 
 {
 	auto kept = state.shown.begin();
 	for (const shown_texture& each : shown) {
-		if (each.world != &world) continue;
+		if (!is_in_view_of(each, world)) continue;
 		if (kept == state.shown.end() || kept->entity != each.entity || kept->texture != each.texture || kept->uv_rect != each.uv_rect) {
 			return true;
 		}
@@ -258,7 +264,7 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 			return overlap(idle.view->viewport, drawn.view->viewport);
 		}
 		return std::ranges::any_of(shown, [&](const shown_texture& each) {
-			return each.world == idle.view->world && each.target && *each.target == drawn.target()
+			return is_in_view_of(each, *idle.view->world) && each.target && *each.target == drawn.target()
 				&& shows(each, drawn.view->viewport, *context.textures);
 		});
 	};
@@ -282,7 +288,7 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 			state.font_changes = font_changes;
 			state.shown.clear();
 			for (const shown_texture& display : shown) {
-				if (display.world == each.view->world) state.shown.push_back({ display.entity, display.texture, display.uv_rect });
+				if (is_in_view_of(display, *each.view->world)) state.shown.push_back({ display.entity, display.texture, display.uv_rect });
 			}
 		}
 	}

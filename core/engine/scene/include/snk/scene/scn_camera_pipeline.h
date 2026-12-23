@@ -39,7 +39,6 @@ namespace scn
 	// a timeline writes. Whoever writes into a component in place calls request_redraw, and so does the owner of a material that
 	// names another camera's target itself and of a shader that moves with the time. Cameras of one target
 	// whose viewports overlap are layers of one picture and are drawn together. A camera of the window is drawn every frame.
-	// In a frame that draws no camera of a layer, a pass of a module (add_render_pass) does not run for that layer.
 	struct camera_pipeline
 	{
 		// A res:// pipeline desc; empty: the project's default.
