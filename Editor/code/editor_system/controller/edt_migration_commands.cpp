@@ -1096,7 +1096,6 @@ namespace {
 			return false;
 		}
 
-		// Frame 2 of a run, before anything is written: why it ends now; nullopt when it goes on.
 		std::string refusal_of(const std::vector<std::string>& unfinished, const pmg::migration_plan& plan) const
 		{
 			if (!unfinished.empty()) return unfinished_refusal(unfinished);
@@ -1108,6 +1107,7 @@ namespace {
 			return pmg::plan_refusal(plan);
 		}
 
+		// Frame 2 of a run, before anything is written: why it ends now; nullopt when it goes on.
 		std::optional<json::value> refusal_now(const migration_run& run) const
 		{
 			if (run.abandoned->load()) return error_value(cmd::codes::failed, "the job was cancelled: nothing was written");
