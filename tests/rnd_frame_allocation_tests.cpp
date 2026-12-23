@@ -245,6 +245,8 @@ namespace
 			text.font = font;
 			text.size = 2.f;
 			text.render_mode = mode;
+			// One of them in a container (#1636), which cuts it in every view.
+			if (mode == scn::text_render_mode::cutout) reg.emplace<scn::ui_clip_rect>(e, scn::ui_clip_rect{ { -1.f, -1.f }, { 1.f, 1.f } });
 			reg.emplace<scn::text_component>(e, std::move(text));
 			glm::mat4 at{ 1.f };
 			at[3] = { -1.f, 1.f, -5.f, 1.f };

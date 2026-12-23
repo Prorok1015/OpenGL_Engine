@@ -12,15 +12,19 @@
 #include <cstddef>
 #include <format>
 
-namespace
+namespace scn::detail
 {
-	// In the ctx of an embedded world, so that it goes with the world: one made again has none.
+	// In the ctx of an embedded world, so that it goes with the world: one made again has none. The ctx knows a type by its name,
+	// so this one is in no unnamed namespace, where another file or module could have its like.
 	struct own_target_number
 	{
-		const scn::detail::own_targets* owner = nullptr;
+		const own_targets* owner = nullptr;
 		std::uint32_t value = 0;
 	};
+}
 
+namespace
+{
 	bool is_of_the_host(const entt::registry& world, entt::entity camera)
 	{
 		return world.any_of<scn::window_camera, scn::tool_camera>(camera);

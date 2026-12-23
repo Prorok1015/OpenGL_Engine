@@ -233,6 +233,7 @@ void rnd::ShaderManager::on_file_changed(const res::tag& file) const
 		return;
 	}
 	egLOG_INFO("shader/reload", "'{}' changed: {} program(s) will be compiled again", file.view(), users->second.size());
+	++m_file_changes;
 	for (const std::uint32_t variant : users->second) {
 		m_programs[variant].stale = true;
 	}

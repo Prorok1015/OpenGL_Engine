@@ -56,9 +56,11 @@ namespace rnd::driver::validation
 		scissor_outside_pass,
 		invalid_scissor,
 		draw_without_scissor,
+		mipmaps_inside_pass,
+		mipmaps_of_format,
 	};
 
-	inline constexpr std::size_t rule_count = static_cast<std::size_t>(rule::draw_without_scissor) + 1;
+	inline constexpr std::size_t rule_count = static_cast<std::size_t>(rule::mipmaps_of_format) + 1;
 
 	SNK_API const char* rule_name(rule r);
 

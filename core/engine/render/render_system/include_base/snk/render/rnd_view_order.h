@@ -37,6 +37,17 @@ namespace rnd
 			draw_once(packet, draw);
 		}
 
+		// Inside the call for `packet`: it drew into its output. A view whose pipeline did not build, say, does not.
+		void set_drawn(std::size_t packet) { m_outputs[m_output_of[packet]].drawn = true; }
+
+		// Inside the call for `packet`, after set_drawn: the texture it draws into, when views of the frame did draw into it
+		// (set_drawn) and none comes after this one.
+		texture_id finished_texture(std::size_t packet) const
+		{
+			const output& drawn_into = m_outputs[m_output_of[packet]];
+			return drawn_into.views_left == 0 && drawn_into.drawn ? drawn_into.texture : texture_id{};
+		}
+
 		// Those met so far.
 		std::span<const cycle> cycles() const noexcept { return m_cycles; }
 
@@ -47,6 +58,8 @@ namespace rnd
 		{
 			std::uint32_t first = 0;
 			texture_id texture;
+			std::uint32_t views_left = 0;
+			bool drawn = false;
 			state now = state::untouched;
 		};
 
@@ -80,6 +93,7 @@ namespace rnd
 		{
 			if (!m_drawn[packet]) {
 				m_drawn[packet] = 1;
+				--m_outputs[m_output_of[packet]].views_left;
 				draw(packet);
 			}
 		}

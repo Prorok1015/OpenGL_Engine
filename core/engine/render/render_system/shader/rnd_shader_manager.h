@@ -60,6 +60,8 @@ namespace rnd
 		std::vector<shader_problem> problems() const;
 		// Changes whenever problems() does.
 		std::uint64_t problems_generation() const { return m_problems_generation; }
+		// Grows with every change of a file a program is made of.
+		std::uint64_t file_changes() const { return m_file_changes; }
 		// What the fragment stages of the programs built so far read of an object's own material parameters (#1556).
 		const shader_object_params& object_params() const { return m_object_params; }
 
@@ -116,6 +118,7 @@ namespace rnd
 		// A replaced program waits here for begin_frame: a pass may still draw with it in the frame it was replaced in.
 		mutable std::vector<std::unique_ptr<rnd::driver::shader_interface>> m_retired;
 		mutable std::uint64_t m_problems_generation = 0;
+		mutable std::uint64_t m_file_changes = 0;
 		mutable std::uint64_t m_frame = 0;
 		const std::thread::id m_owner_thread = std::this_thread::get_id();
 		mutable shader_object_params m_object_params;

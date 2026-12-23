@@ -9,17 +9,22 @@
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <memory_resource>
 #include <span>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The texts the render extractor finds each frame (US-68-F #1655 PR 2, EPIC-68 section 4.5), in the frame's
@@ -345,6 +350,86 @@ BOOST_AUTO_TEST_CASE(ATextFrameLeftByAFrameThatThrew_IsReplaced)
 	BOOST_REQUIRE(frames.size() == 1u);
 	BOOST_REQUIRE(frames[0].size() == 1u);
 	BOOST_TEST(frames[0][0].runs.size() == 1u);
+}
+
+// #1636: laid out in its rect and drawn there, whatever its own box and transform; a rect needs no transform.
+BOOST_AUTO_TEST_CASE(a_text_of_a_ui_layout_takes_its_rect)
+{
+	auto& ui = world("ui");
+	auto& reg = ui.state();
+	const entt::entity label = spawn(ui, "AB");
+	auto& text = reg.get<scn::text_component>(label);
+	text.box = { 1000.f, 1000.f };
+	text.overflow = scn::text_overflow::clip;
+	reg.get<scn::world_transform>(label).world = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 7.f });
+	BOOST_REQUIRE_EQUAL(settled().size(), 1u);
+	BOOST_REQUIRE_EQUAL(settled(1).front().runs.size(), 1u);
+	BOOST_TEST(settled(1).front().runs.front().lines == 1u);
+
+	// As wide as one of the letters.
+	reg.emplace<scn::ui_rect>(label, scn::ui_rect{ { 30.f, 40.f }, { 38.f, 140.f } });
+	reg.remove<scn::world_transform>(label);
+	const std::vector<seen_world> laid = settled(2);
+	BOOST_REQUIRE_EQUAL(laid.size(), 1u);
+	BOOST_REQUIRE_EQUAL(laid.front().runs.size(), 1u);
+	const rnd::text_run& run = laid.front().runs.front();
+	BOOST_TEST(run.lines == 2u);
+	BOOST_TEST((run.clip_box == glm::vec2{ 8.f, 100.f }));
+	BOOST_TEST((run.world == glm::translate(glm::mat4{ 1.f }, glm::vec3{ 30.f, -40.f, 0.f })));
+
+	// Offsets larger than the parent leave a rect inside out.
+	reg.replace<scn::ui_rect>(label, scn::ui_rect{ { 30.f, 40.f }, { 20.f, 140.f } });
+	BOOST_TEST((settled(1).empty() || settled(1).front().runs.empty()));
+}
+
+// #1626: a view drawn on request is drawn until its texts are whole, and then costs its world no layout.
+BOOST_AUTO_TEST_CASE(AViewOnRequest_WaitsForItsGlyphs_AndNoticesAChangedFont)
+{
+	std::vector<std::function<void()>> batches;
+	text().set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
+		[&batches](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			batches.push_back([work = std::move(work), done = std::move(done)]() mutable { done(work(std::stop_token{})); });
+		});
+	scn::world_context& w = world("ui");
+	auto& reg = w.state();
+	const entt::entity camera = reg.create();
+	reg.emplace<scn::world_transform>(camera);
+	auto& component = reg.emplace<scn::camera_component>(camera);
+	component.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 64, 64 } };
+	component.color_targets.push_back(res::tag{ res::tag::memory, "text_extract/ui" });
+	reg.emplace<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
+	spawn(w, "AB");
+
+	const auto laid_out = [&](int frames) {
+		std::size_t with_text = 0;
+		for (const std::vector<seen_world>& frame : frames_seen(frames)) with_text += frame.empty() ? 0u : 1u;
+		return with_text;
+	};
+	laid_out(6);
+	BOOST_TEST(laid_out(4) == 4u);
+	BOOST_TEST(reg.get<scn::camera_pipeline>(camera).redraw);
+
+	BOOST_REQUIRE(!batches.empty());
+	const auto finish = [&] {
+		for (const auto& batch : std::exchange(batches, {})) batch();
+	};
+	finish();
+	laid_out(8);
+	BOOST_TEST(laid_out(4) == 0u);
+	BOOST_TEST(!reg.get<scn::camera_pipeline>(camera).redraw);
+
+	storage.require<res::resource_system>().signal_changed(font);
+	BOOST_TEST(laid_out(6) >= 1u);
+	finish();
+	laid_out(8);
+	BOOST_TEST(laid_out(4) == 0u);
+
+	// Its glyphs are never asked for: the view does not wait for them.
+	const entt::entity inside_out = spawn(w, "CD");
+	reg.emplace<scn::ui_rect>(inside_out, scn::ui_rect{ { 30.f, 40.f }, { 20.f, 140.f } });
+	laid_out(4);
+	BOOST_TEST(batches.empty());
+	BOOST_TEST(!reg.get<scn::camera_pipeline>(camera).redraw);
 }
 
 // #1636: one rule for a text and a ui_image: shown as emplaced, hidden by set_visible(false).

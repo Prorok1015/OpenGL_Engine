@@ -24,7 +24,7 @@ namespace rnd::driver
 
 	// Module code calls this vtable through render_system::get_driver() (#1298): raised with any change of its bases or
 	// virtual functions (check_vtable_pins.py).
-	inline constexpr std::uint32_t driver_interface_abi_revision = 2;
+	inline constexpr std::uint32_t driver_interface_abi_revision = 3;
 
 	// A box of a texture to write to: texels {x, y, z} .. +{width, height, depth} of one mip level, layer and cube face.
 	struct texture_region
@@ -151,6 +151,9 @@ namespace rnd::driver
 		// Writes `data` (texels in the format of the texture, row after row) into `region`. A handle that names no
 		// live texture is reported by the validation layer and ignored.
 		virtual void update_texture(texture_handle texture, const void* data, const texture_region& region) = 0;
+		// Fills the levels below level 0 of the texture from level 0, between render passes; nothing to do for a texture of one
+		// level. A handle that names no live texture is reported by the validation layer and ignored.
+		virtual void generate_mipmaps(texture_handle texture) = 0;
 		// The name the backend's API calls the texture by (the GL texture name), for code that talks to that API
 		// itself: the ImGui renderer. 0 for a handle that names no live texture. The name is not an identity: it is
 		// only good while the texture lives.

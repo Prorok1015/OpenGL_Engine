@@ -19,6 +19,8 @@ namespace rnd
 
 		// Asked for on the first call; null until loaded.
 		std::shared_ptr<material_desc> get();
+		// Whether get() may give another one later: the file is being read.
+		bool is_loading() const { return m_next.is_valid() && !m_next.is_ready() && !m_next.has_error(); }
 
 	private:
 		res::resource_system& m_resources;

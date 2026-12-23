@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "edt_node_patch.h"
 #include "edt_scene_document.h"
+#include "scn_redraw_observers.h"
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -440,6 +441,27 @@ BOOST_AUTO_TEST_CASE(ACameraPipelineField_IsPatched)
 	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
 	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).cull_mask.raw() == 9u);
 	BOOST_TEST(live_world.get<scn::camera_pipeline>(box).pipeline.view() == "res://p.pipeline.desc");
+}
+
+// #1626: an edit of the Inspector, and its undo, which push the same patch, wake a camera drawn on request.
+BOOST_AUTO_TEST_CASE(AnEditedComponent_AsksForARedraw)
+{
+	scn::prefab_desc::prefab_comp_node light;
+	light.type_name = "directional_light_desc";
+	node(BOX_ID).components["light"] = light;
+	entt::registry live_world;
+	scn::detail::attach_redraw_observers(live_world);
+	const auto root = live_world.create();
+	scn::spawn_world(*assembler, live_world, root, scene.world_descs[0], "w0", res::tag{});
+	const entt::entity box = live(live_world, BOX_ID);
+	BOOST_REQUIRE(live_world.all_of<scn::directional_light>(box));
+	auto& view = live_world.emplace<scn::camera_pipeline>(live(live_world, CAM_ID));
+	view.redraw = false;
+
+	node(BOX_ID).components["light"].overrides["diffuse"] = boost::json::array{ 1.0, 0.0, 0.0 };
+	const edt::scene_node_edit edit{ 0, BOX_ID, false, false, { "light" } };
+	BOOST_REQUIRE(edt::patch_live_nodes(scene.world_descs[0], live_world, *assembler, std::span(&edit, 1)));
+	BOOST_TEST(live_world.get<scn::camera_pipeline>(live(live_world, CAM_ID)).redraw);
 }
 
 BOOST_AUTO_TEST_CASE(AWorldDisplayField_IsPatched)

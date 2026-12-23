@@ -753,6 +753,18 @@ void rnd::driver::gl::driver::update_texture(texture_handle handle, const void* 
 	found->update_data(data, region.x, region.y, region.z, region.width, region.height, region.depth, region.level, region.layer, region.face);
 }
 
+void rnd::driver::gl::driver::generate_mipmaps(texture_handle handle)
+{
+	texture* found = texture_of(handle);
+	if (!found) {
+		egLOG_ERROR("render", "generate_mipmaps: the handle (index {}, generation {}) names no live texture", handle.index, handle.gen);
+		return;
+	}
+	if (found->mip_levels() > 1) {
+		found->generate_mipmaps();
+	}
+}
+
 std::uint64_t rnd::driver::gl::driver::native_texture_name(texture_handle handle) const
 {
 	const texture* found = texture_of(handle);
