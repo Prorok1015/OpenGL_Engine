@@ -1,4 +1,5 @@
 #include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include "scn_ui_rects.h"
 #include <snk/scene/scn_model.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -6,6 +7,7 @@
 
 #include <cstddef>
 #include <memory_resource>
+#include <string_view>
 #include <vector>
 
 scn::ui_state scn::ui_states_of(const entt::registry& reg, entt::entity node)
@@ -26,6 +28,12 @@ scn::ui_state scn::ui_states_of(const entt::registry& reg, entt::entity node)
 		at = parent->parent;
 	}
 	return out;
+}
+
+void scn::assemble_ui_style(entt::registry& reg, entt::entity e, const ui_style_desc& desc, std::string_view)
+{
+	reg.emplace_or_replace<ui_style>(e, ui_style{ .disabled = desc.disabled, .pressed = desc.pressed, .hovered = desc.hovered,
+		.focused = desc.focused });
 }
 
 void scn::detail::write_ui_states(entt::registry& reg, entt::entity hovered, entt::entity pressed)

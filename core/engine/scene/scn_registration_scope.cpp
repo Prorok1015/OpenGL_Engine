@@ -31,6 +31,7 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/scene/ui/scn_ui_grid.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 
 scn::registration_scope::registration_scope(desc::desc_system& desc_sys, ecs_assembler& assembler)
@@ -147,6 +148,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<ui_clip_desc>(ui_clip_desc::__type, true);
 	scope.desc<ui_image_desc>(ui_image_desc::__type, true);
 	scope.desc<ui_grid_desc>(ui_grid_desc::__type, true);
+	scope.desc<ui_style_desc>(ui_style_desc::__type, true);
 	scope.desc<text_desc>(text_desc::__type, true);
 	scope.desc<skybox_desc>(skybox_desc::__type, true);
 	scope.desc<mesh_node_desc>(mesh_node_desc::__type);
@@ -166,6 +168,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.schema(desc::schema_generator<timeline_marker>::make("timeline_marker", 1, desc::schema_kind::structure));
 	scope.schema(desc::schema_generator<ortho_rect>::make("ortho_rect", 1, desc::schema_kind::structure));
 	scope.schema(desc::schema_generator<display_anchors>::make("display_anchors", 1, desc::schema_kind::structure));
+	scope.schema(desc::schema_generator<ui_state_look>::make("ui_state_look", 1, desc::schema_kind::structure));
 	scope.desc<timeline_desc>(timeline_desc::__type);
 	desc_sys.mark_document(timeline_desc::__type, k_timeline_codec_fields);
 	scope.desc<timeline_player_desc>(timeline_player_desc::__type, true);
@@ -230,6 +233,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<ui_clip_desc>(scope, ui_clip_desc::__type, assemble_ui_clip);
 	simple_spawner<ui_image_desc>(scope, ui_image_desc::__type, assemble_ui_image);
 	simple_spawner<ui_grid_desc>(scope, ui_grid_desc::__type, assemble_ui_grid);
+	simple_spawner<ui_style_desc>(scope, ui_style_desc::__type, assemble_ui_style);
 	simple_spawner<text_desc>(scope, text_desc::__type, assemble_text);
 	simple_spawner<skybox_desc>(scope, skybox_desc::__type, assemble_skybox);
 	simple_spawner<mesh_node_desc>(scope, mesh_node_desc::__type, assemble_mesh_node);

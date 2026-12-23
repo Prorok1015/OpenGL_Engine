@@ -22,6 +22,9 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 
 #include <algorithm>
+#include <snk/render/text/rnd_text_frame.h>
+#include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -462,6 +465,47 @@ BOOST_AUTO_TEST_CASE(ANodesMeshImageAndText_AreDrawnInThatOrder_UnderASortByHier
 	constexpr unsigned int glyph = 6;
 	const std::vector<unsigned int> expected{ k_box_indices, nine_slice, glyph, k_box_indices, nine_slice, glyph };
 	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
+}
+
+// #1786: the label of a button follows the button; the text itself is not written.
+BOOST_AUTO_TEST_CASE(AStyledText_TakesTheColourOfTheStateOfItsElement)
+{
+	struct color_probe final : rnd::extractor_interface
+	{
+		std::vector<glm::vec4> colors;
+		void extract(rnd::frame_context& context) override
+		{
+			colors.clear();
+			for (const rnd::text_run& run : context.data.require<rnd::text_frame>().runs) colors.push_back(run.color);
+		}
+	};
+	const auto colors = std::make_shared<color_probe>();
+	fx.storage.require<rnd::frame_assembler>().add_extractor(colors);
+	auto& cam = fx.add_camera(*world, 0, { 0, 0, 200, 100 });
+	cam.projection = scn::camera_projection::ortho;
+	cam.ortho_size = 100.f;
+	auto& reg = world->state();
+	test_util::ui_elements ui(reg);
+	const entt::entity button = ui.add({ 0.f, 0.f, 100.f, 40.f }, {});
+	reg.emplace<scn::ui_capture>(button);
+	const entt::entity node = ui.add({ 0.f, 0.f, 100.f, 40.f }, {}, {}, button);
+	reg.emplace<scn::parent_component>(node, button);
+	scn::text_component label;
+	label.text = "A";
+	label.font = font;
+	label.size = 30.f;
+	reg.emplace<scn::text_component>(node, std::move(label));
+	const glm::vec4 hover{ 1.f, 0.f, 0.f, 1.f };
+	scn::ui_style style;
+	style.hovered = scn::ui_state_look{ .color = hover, .texture = {}, .uv_rect = {} };
+	reg.emplace<scn::ui_style>(node, style);
+	settled();
+	BOOST_TEST((colors->colors == std::vector{ glm::vec4{ 1.f } }));
+
+	reg.emplace<scn::ui_state>(button, scn::ui_state{ static_cast<std::uint8_t>(scn::ui_state_flag::hovered) });
+	settled(1);
+	BOOST_TEST((colors->colors == std::vector{ hover }));
+	BOOST_TEST((reg.get<scn::text_component>(node).color == glm::vec4{ 1.f }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

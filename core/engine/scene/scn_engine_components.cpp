@@ -9,6 +9,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_text.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
@@ -38,6 +39,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
 	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled))
+	BOOST_DESCRIBE_STRUCT(ui_style, (), (disabled, pressed, hovered, focused))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_grid, (), (item_prefab, item_size, spacing, count, columns))
@@ -77,6 +79,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_grid>(catalog, "scn.ui_grid");
 	add_engine_component<ui_scroll>(catalog, "scn.ui_scroll");
 	add_engine_component<ui_item>(catalog, "scn.ui_item");
+	add_engine_component<ui_style>(catalog, "scn.ui_style");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");

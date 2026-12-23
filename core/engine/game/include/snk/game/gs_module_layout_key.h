@@ -93,6 +93,7 @@
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_skin_weights_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
@@ -243,7 +244,7 @@ namespace gs
 			// #1636: a UI picture or panel and the clip of a scroll container.
 			scn::ui_clip_desc, scn::ui_image_desc,
 			// #1637: the desc of a scrolling grid.
-			scn::ui_grid_desc,
+			scn::ui_grid_desc, scn::ui_style_desc, scn::ui_state_look,
 			// #1655: the text desc, its enums and what scn::measure_text takes and returns by value or reference (the
 			// component comes with engine_component_types).
 			scn::text_desc, scn::text_wrap, scn::text_overflow, scn::text_align_h, scn::text_align_v,

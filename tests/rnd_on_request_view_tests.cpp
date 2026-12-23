@@ -15,6 +15,7 @@
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_style.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -384,6 +385,7 @@ BOOST_AUTO_TEST_CASE(AComponentThatShows_AsksWhenItIsMade_Changed_AndRemoved)
 	check("world_display", scn::world_display{});
 	check("ui_capture", scn::ui_capture{});
 	check("ui_state", scn::ui_state{});
+	check("ui_style", scn::ui_style{});
 	check("renderable", scn::renderable{});
 	check("mesh_component", scn::mesh_component{});
 	check("material_desc_component", scn::material_desc_component{});
