@@ -2,11 +2,13 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace
@@ -109,4 +111,32 @@ void rnd::pass_desc::deserialize(desc::desc_system& desc_system, const json::obj
 {
 	const json::object normalized = normalize_pass_json(data);
 	desc::schema_desc<pass_desc, desc::schema_kind::desc>::deserialize(desc_system, normalized);
+}
+
+std::optional<std::uint32_t> rnd::layer_mask_of(std::string_view layers)
+{
+	if (layers == "all") {
+		return k_all_layers;
+	}
+	std::uint32_t mask = 0;
+	const char* at = layers.data();
+	const char* const end = at + layers.size();
+	const auto skip_spaces = [&] { while (at != end && *at == ' ') ++at; };
+	for (;;) {
+		skip_spaces();
+		std::uint32_t layer = 0;
+		const auto [next, error] = std::from_chars(at, end, layer);
+		if (error != std::errc{} || layer > 31) {
+			return std::nullopt;
+		}
+		mask |= 1u << layer;
+		at = next;
+		skip_spaces();
+		if (at == end) {
+			return mask;
+		}
+		if (*at++ != ',') {
+			return std::nullopt;
+		}
+	}
 }
