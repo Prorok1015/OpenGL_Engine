@@ -314,18 +314,12 @@ const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::str
 	return it == m_targets.end() ? nullptr : &*it;
 }
 
-void rnd::pipeline_runtime::execute_group(std::span<render_packet_t> group, render_context& context, driver::driver_interface& drv, target_pool& pool)
-{
-	PROFILE_SCOPE("Pipeline.Group");
-	for (const render_packet_t& packet : group) {
-		if (packet.camera.viewport.z >= 1 && packet.camera.viewport.w >= 1) {
-			execute_view(packet, context, drv, pool);
-		}
-	}
-}
-
 void rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool)
 {
+	PROFILE_SCOPE("Pipeline.View");
+	if (packet.camera.viewport.z < 1 || packet.camera.viewport.w < 1) {
+		return;
+	}
 	// The view gives back what it took whatever its passes did.
 	struct taken_targets
 	{

@@ -1,4 +1,5 @@
 #include <snk/render/rnd_render_system.h>
+#include <snk/render/rnd_view_order.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_material_groups.h>
@@ -221,6 +222,13 @@ struct rnd::render_system::pipeline_parts
 		return names;
 	}
 
+	// The modes of the engine's own pipelines that have no program in `fallbacks` on purpose: only the shaders can say what
+	// they draw there (`ui`: one premultiplied output).
+	static bool is_declared_by_shaders(std::string_view mode)
+	{
+		return mode == "ui";
+	}
+
 	// A mode keeps its index while the renderer lives, since the draw passes of every built pipeline hold theirs: the list
 	// only grows, by the distinct names met. Before the passes of `pipeline` are made.
 	void add_modes(const compiled_pipeline& pipeline)
@@ -233,7 +241,7 @@ struct rnd::render_system::pipeline_parts
 			mode.name = name;
 			if (const auto fallback = fallbacks.find(name); fallback != fallbacks.end()) {
 				mode.fallback = fallback->second;
-			} else {
+			} else if (!is_declared_by_shaders(name)) {
 				// Fine when the shaders declare it; a misspelt mode would otherwise only show as an empty pass.
 				const auto first = std::ranges::find_if(pipeline.passes, [&name](const compiled_pipeline_pass& pass) {
 					return pass.enabled && pass.pass.shader && pass.pass.shader->shader_pass == name;
@@ -286,7 +294,8 @@ struct rnd::render_system::pipeline_parts
 			const std::string name = shader->shader_pass.value_or(std::string{});
 			// The runs of a repeated pass are one place of the file.
 			const auto earlier = pipeline.passes.begin() + static_cast<std::ptrdiff_t>(i);
-			if (fallbacks.contains(name) || std::ranges::find(pipeline.passes.begin(), earlier, pass.pointer, &compiled_pipeline_pass::pointer) != earlier) {
+			if (fallbacks.contains(name) || is_declared_by_shaders(name)
+				|| std::ranges::find(pipeline.passes.begin(), earlier, pass.pointer, &compiled_pipeline_pass::pointer) != earlier) {
 				continue;
 			}
 			pipeline_problem& warning = out.emplace_back();
@@ -598,6 +607,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;
+	context.shader_reads = &m_shaders->object_params();
 
 	// A frame that was extracted and not dropped left its stream here.
 	if (context.data.has_value<frame_stream>()) {
@@ -651,13 +661,19 @@ void rnd::render_system::render_frame(frame_context& context) const
 			pass->execute(pass_context, *drv);
 		}
 	}
+	rnd::view_order order(all_packets, *m_textures);
+	std::size_t first_of_group = 0;
 	rnd::for_each_priority_group(all_packets, [&](std::span<rnd::render_packet_t> group) {
 		pass_context.use_group(group);
-		for (std::size_t view = 0; view < group.size(); ++view) {
-			if (pipeline_runtime* built = m_pipeline->runtime_of(group[view].camera.pipeline)) {
-				built->execute_group(group.subspan(view, 1), pass_context, *drv, m_pipeline->targets);
-			}
+		// A view another one shows is drawn before it, from whatever group; the passes of modules still get each group once.
+		for (std::size_t i = 0; i < group.size(); ++i) {
+			order.draw(first_of_group + i, [&](std::size_t view) {
+				if (pipeline_runtime* built = m_pipeline->runtime_of(all_packets[view].camera.pipeline)) {
+					built->execute_view(all_packets[view], pass_context, *drv, m_pipeline->targets);
+				}
+			});
 		}
+		first_of_group += group.size();
 		for (auto& pass : render_passes) {
 			if (!pass->once_per_frame()) {
 				pass->execute(pass_context, *drv);

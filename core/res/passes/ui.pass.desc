@@ -1,0 +1,31 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "draw",
+    "filter" : {
+        "queue" : "all",
+        "sort" : "hierarchy"
+    },
+    "shader" : {
+        "source" : "shader_pass",
+        "shader_pass" : "ui"
+    },
+    "state" : {
+        "blend" : [
+            {
+                "src" : "one",
+                "dst" : "one_minus_src_alpha"
+            }
+        ]
+    },
+    "targets" : {
+        "color" : [
+            {
+                "name" : "view.color",
+                "load" : "camera",
+                "clear_value" : [0.0, 0.0, 0.0, 0.0]
+            }
+        ]
+    },
+    "when_empty" : "run"
+}

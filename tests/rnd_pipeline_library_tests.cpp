@@ -6,6 +6,7 @@
 #include "pipeline/rnd_pipeline_library.h"
 #include "rnd_frame_stream_buffer.h"
 #include "scn_pipeline_holds.h"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_material_instance_cache.h>
@@ -18,6 +19,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <entt/entt.hpp>
 #include <algorithm>
+#include <atomic>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -649,6 +651,34 @@ BOOST_AUTO_TEST_CASE(TheRendererSaysWhyACamerasPipelineDidNotBuild_AndWarnsOfAMo
 	BOOST_TEST(std::ranges::none_of(after, [&](const rnd::pipeline_problem& problem) {
 		return problem.scope.view() == misspelt.view() && problem.code == rnd::k_mode_without_program_code;
 	}));
+}
+
+// Its mode has no program of the engine on purpose (#1624); a misspelt one is still told.
+BOOST_AUTO_TEST_CASE(TheEnginesUiPipeline_IsNoProblem)
+{
+	std::atomic<int> warnings = 0;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view, engine::log_level level, std::string_view message) {
+		if (level == engine::log_level::warn && message.find("no program for the shader_pass mode") != std::string_view::npos) ++warnings;
+	});
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag ui{ "res://pipelines/ui.pipeline.desc" };
+	name_pipeline(ui);
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(renderer.draws_pipeline(ui));
+	for (const rnd::pipeline_problem& problem : renderer.pipeline_problems()) BOOST_ERROR(problem.json_pointer << ": " << problem.message);
+	BOOST_TEST(warnings == 0);
+
+	const res::tag misspelt{ res::tag::memory, "uii.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"ui","__parent":"res://passes/ui.pass.desc",
+		"shader":{"source":"shader_pass","shader_pass":"uii"}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(memory_files->store(misspelt, std::vector<std::byte>(data, data + text.size())));
+	name_pipeline(misspelt);
+	(void)passes_of_a_frame();
+	const std::vector<rnd::pipeline_problem> told = renderer.pipeline_problems();
+	BOOST_TEST(std::ranges::count(told, rnd::k_mode_without_program_code, &rnd::pipeline_problem::code) == 1);
+	BOOST_TEST(warnings == 1);
 }
 
 BOOST_AUTO_TEST_CASE(TwoViewsOfOneFrame_DrawEachWithItsOwnPipeline)

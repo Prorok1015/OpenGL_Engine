@@ -1,0 +1,22 @@
+{
+    "__type" : "shader_desc",
+    "__version" : 1,
+    "__guid" : "3eb2108d-a039-466e-9f05-475797ddc36f",
+    "vertex" : "res://shaders/text_sdf.vert",
+    "fragment" : "res://shaders/text_sdf.frag",
+    "defines" : [],
+    "transparent" : true,
+    "name" : "Text (SDF)",
+    "samplers" : [
+        {
+            "slot" : 0,
+            "name" : "atlas",
+            "label" : "Glyph atlas"
+        }
+    ],
+    "passes" : {
+        "ui" : {
+            "defines" : ["UI_PASS"]
+        }
+    }
+}
