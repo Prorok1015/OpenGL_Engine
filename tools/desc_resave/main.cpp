@@ -138,6 +138,8 @@ int main(int argc, char** argv)
 	if (!edt_dir.empty()) {
 		res_sys.registrate_resolver<res::vfs_resolver>("edt", std::vector<fs::path>{ edt_dir });
 	}
+	// The engine's own resources, which a desc may name: the lower layer of a project, else the tree itself (core/res).
+	res_sys.registrate_resolver<res::vfs_resolver>(res::tag::engine, std::vector<fs::path>{ base_dir.empty() ? res_dir : base_dir });
 
 	struct desc_file {
 		fs::path path;
