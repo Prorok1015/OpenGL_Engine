@@ -303,14 +303,23 @@ BOOST_AUTO_TEST_CASE(TheSchema_RefusesAnUnknownKeyAndABadEnumOfALink)
 		"/passes/0/filter/queue", "pipeline/invalid_pass");
 }
 
-// Until layer masks come (step 4), a draw takes every layer: another value would be ignored silently, so it is refused.
-BOOST_AUTO_TEST_CASE(LayersOtherThanAll_AreRefusedUntilStep4)
+BOOST_AUTO_TEST_CASE(LayersAreAllOrNumbers_AnythingElseIsAProblem)
 {
+	BOOST_TEST(rnd::layer_mask_of("all").value() == rnd::k_all_layers);
+	BOOST_TEST(rnd::layer_mask_of("0").value() == 1u);
+	BOOST_TEST(rnd::layer_mask_of("0, 5 ,31").value() == ((1u << 0) | (1u << 5) | (1u << 31)));
+	for (const char* wrong : { "", " ", "ui", "32", "-1", "1,", ",1", "1 2", "1;2", "4294967296", "all,1" }) {
+		BOOST_TEST(!rnd::layer_mask_of(wrong).has_value(), "'" << wrong << "'");
+	}
+
 	expect(pipeline("layers.pipeline.desc",
 		R"({"name":"ui","primitive":"draw","filter":{"queue":"opaque","layers":"ui"},"targets":{"color":[{"name":"view.color"}]}})"),
-		"/passes/0/filter/layers", "pipeline/unsupported_layers");
-	BOOST_TEST(compile(pipeline("all_layers.pipeline.desc",
-		R"({"name":"all","primitive":"draw","filter":{"queue":"opaque","layers":"all"},"targets":{"color":[{"name":"view.color"}]}})")).ok());
+		"/passes/0/filter/layers", "pipeline/invalid_layers");
+	for (const char* layers : { "all", "0,5" }) {
+		BOOST_TEST(compile(pipeline("good_layers.pipeline.desc",
+			std::string{ R"({"name":"all","primitive":"draw","filter":{"queue":"opaque","layers":")" } + layers
+				+ R"("},"targets":{"color":[{"name":"view.color"}]}})")).ok(), layers);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AFullscreenPass_NeedsItsShaderStages)

@@ -178,6 +178,11 @@ namespace rnd
 		return { false, driver::face_culling_state::mode::BACK };
 	}
 
+	inline constexpr std::uint32_t k_all_layers = ~std::uint32_t{ 0 };
+	// The mask of a filter's `layers`: "all", or numbers of scn::spatial_layers (0..31) with commas between, "0,5". nullopt for
+	// anything else.
+	SNK_API std::optional<std::uint32_t> layer_mask_of(std::string_view layers);
+
 	struct pass_filter_desc
 	{
 		std::optional<pass_filter_queue> queue;
@@ -360,7 +365,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_filter_desc> = attrs(
 		f("queue").tooltip("Draw queue: opaque, transparent, all or sky"),
-		f("layers").tooltip("Visibility layer mask; 'all' in Step 1"),
+		f("layers").tooltip("Layers the pass draws: 'all', or layer numbers 0 to 31 with commas between, as '0,5'"),
 		f("sort").tooltip("Draw sort order: state, front_to_back, back_to_front or hierarchy"));
 
 	template<>

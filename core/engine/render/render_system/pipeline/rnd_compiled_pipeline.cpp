@@ -146,10 +146,10 @@ namespace
 					std::format("unknown pass primitive '{}'", prim)));
 				continue;
 			}
-			// Layer masks come with step 4 (EPIC-85 section 3.3): until then any other value would be ignored, so it is refused.
-			if (pass.filter && pass.filter->layers && *pass.filter->layers != "all") {
-				problems.push_back(make_problem(scope, "pipeline/unsupported_layers", pass_ptr + "/filter/layers",
-					std::format("pass '{}': 'layers' is \"all\" until layer masks come (EPIC-85 step 4), not \"{}\"", name, *pass.filter->layers)));
+			if (pass.filter && pass.filter->layers && !rnd::layer_mask_of(*pass.filter->layers)) {
+				problems.push_back(make_problem(scope, "pipeline/invalid_layers", pass_ptr + "/filter/layers",
+					std::format("pass '{}': 'layers' is \"all\" or layer numbers 0 to 31 with commas between (\"0,5\"), not \"{}\"", name,
+						*pass.filter->layers)));
 			}
 			check_pass_limits(pass, pass_ptr, name, scope, problems);
 			if (!cpass.enabled) {
