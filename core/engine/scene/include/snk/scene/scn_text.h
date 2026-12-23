@@ -88,7 +88,7 @@ namespace desc
 		f("max_lines").tooltip("0: no limit"),
 		f("line_spacing").range(0, 100, 0.05).tooltip("Multiplies the font's line height"),
 		f("render_mode").tooltip("blend: smooth edges; cutout: hard edges that write depth"),
-		f("pixel_snap").tooltip("Snaps the glyphs to the screen's pixels"));
+		f("pixel_snap").tooltip("Snaps the glyphs to the pixels the camera draws into: the screen's under display_fit resize"));
 
 	template<>
 	struct enum_names<scn::text_wrap> {

@@ -199,6 +199,19 @@ BOOST_FIXTURE_TEST_CASE(TheSmallestSize_IsTheCfgKey, large_min_px_fixture)
 	BOOST_TEST(packets[0].texts(packets[0].transparent).empty());
 }
 
+BOOST_FIXTURE_TEST_CASE(AnOrthographicView_DrawsATextBelowTheSmallestSize, large_min_px_fixture)
+{
+	fx.add_camera(*world, 0, k_view);
+	auto& ortho = fx.add_camera(*world, 1, k_view);
+	ortho.projection = scn::camera_projection::ortho;
+	ortho.ortho_size = 10.f;
+	spawn("A");
+	const auto& packets = settled();
+	BOOST_REQUIRE_EQUAL(packets.size(), 2u);
+	BOOST_TEST(packets[0].texts(packets[0].transparent).empty());
+	BOOST_TEST(packets[1].texts(packets[1].transparent).size() == 1u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(AppEngineNullBackendTextDraw, text_draw_fixture)
