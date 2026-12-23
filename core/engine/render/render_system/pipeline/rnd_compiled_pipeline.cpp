@@ -728,6 +728,9 @@ std::vector<rnd::pipeline_problem> rnd::leave_out_readers(const compiled_pipelin
 		}
 
 		const auto write = [&](std::string_view target) {
+			// The view's own colour and depth are there whoever wrote them. A target bound to the camera is not: the runtime loads it only
+			// after a pass of the same view wrote it.
+			if (target.starts_with("view.")) return;
 			written[target] |= views[i];
 			if (views[i] != all) lost[target] = &pass;
 		};
