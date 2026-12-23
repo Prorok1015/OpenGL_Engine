@@ -202,6 +202,9 @@ if(NOT TARGET snk::game_host)
 endif()
 
 add_executable(unit_tests tests/unit_tests.cpp ${TEST_SOURCES})
+# #1638: the logic of the sandbox's UI scene, the same source as its game module, so the scene is tested in every build.
+target_sources(unit_tests PRIVATE projects/sandbox/module/ui_scene.cpp)
+target_include_directories(unit_tests PRIVATE projects/sandbox/module)
 
 target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_edit PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE Boost::unit_test_framework PRIVATE snk::sanitizers)
 target_link_libraries(unit_tests PRIVATE snk::project_migration)
@@ -277,6 +280,7 @@ add_test(NAME unit_tests COMMAND unit_tests)
 if(SNK_ENGINE_SHARED)
     # A game module loaded from disk by unit_tests (tests/module_dll).
     add_subdirectory(tests/module_dll)
+    add_subdirectory(projects/sandbox/module)
     # A module that registers into the editor through snk_editor_api (#587).
     add_subdirectory(tests/editor_api_dll)
     # An editor module whose exported editor layout key unit_tests checks across the boundary (#969).
