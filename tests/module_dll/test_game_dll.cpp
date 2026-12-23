@@ -341,6 +341,14 @@ private:
 		layer.descs().register_schema(desc::parse_type_schema(boost::json::parse(dll_game::migrated_schema_json).as_object()));
 		layer.descs().register_schema(desc::parse_type_schema(boost::json::parse(dll_game::schema_document_json).as_object()));
 		data.require<gs::module_context>().mark_document(dll_game::schema_document_type);
+		desc::schema_registry& schemas = layer.descs().schemas();
+		schemas.add_enum(desc::parse_enum_schema(boost::json::parse(dll_game::rarity_enum_json).as_object()));
+		for (const char* schema : { dll_game::card_schema_json, dll_game::pack_schema_json, dll_game::rules_schema_json }) {
+			layer.descs().register_schema(desc::parse_type_schema(boost::json::parse(schema).as_object(), &schemas));
+		}
+		for (const std::string_view type : { dll_game::card_type, dll_game::pack_type, dll_game::rules_type }) {
+			data.require<gs::module_context>().mark_document(type);
+		}
 		layer.systems().register_system<&dll_move>(std::string{ dll_game::system_name });
 		layer.systems().register_system<&dll_animate>(std::string{ dll_game::animate_system_name });
 		layer.systems().register_system<&dll_back_to_idle>(std::string{ dll_game::back_to_idle_system_name },

@@ -90,6 +90,25 @@ namespace dll_game {
 		"name": "dll.settings", "kind": "desc",
 		"fields": [ { "name": "speed", "kind": "f32", "default": 2 }, { "name": "goals", "kind": "array", "element": "i32" } ]
 	})json";
+	// The data of a card game (AC02, #1826): a card, a pack that lists cards, the rules with named numbers.
+	inline constexpr std::string_view card_type = "dll.card";
+	inline constexpr std::string_view pack_type = "dll.pack";
+	inline constexpr std::string_view rules_type = "dll.rules";
+	inline constexpr const char* rarity_enum_json = R"json({
+		"name": "dll.rarity", "items": { "common": 0, "rare": 1, "legendary": 2 }, "fallback": 0 })json";
+	inline constexpr const char* card_schema_json = R"json({
+		"name": "dll.card", "kind": "desc",
+		"fields": [ { "name": "title", "kind": "string" }, { "name": "cost", "kind": "i32", "default": 1 },
+			{ "name": "rarity", "kind": "enumeration", "ref_type": "dll.rarity", "default": "common" } ]
+	})json";
+	inline constexpr const char* pack_schema_json = R"json({
+		"name": "dll.pack", "kind": "desc",
+		"fields": [ { "name": "cards", "kind": "array", "element": "desc_ref", "ref_type": "dll.card" } ]
+	})json";
+	inline constexpr const char* rules_schema_json = R"json({
+		"name": "dll.rules", "kind": "desc",
+		"fields": [ { "name": "hand", "kind": "i32", "default": 5 }, { "name": "limits", "kind": "map", "element": "i32" } ]
+	})json";
 	// An event type of the module with a payload writer of the module's code (#605): the bus journal reaches the writer
 	// through ecs::detail::bus_journal_source, which only a type made by a module built for 3.14 has.
 	struct dll_event
