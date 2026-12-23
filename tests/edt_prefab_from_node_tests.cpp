@@ -107,10 +107,22 @@ struct from_node_fixture : test_util::scene_env
 		return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
 	}
 
+	// The prefabs of the level come from the disk, on the resolver's thread: an open scene has them all.
+	void wait_for_prefabs(const prefab_node& node)
+	{
+		for (const auto& [key, component] : node.components) {
+			if (!component.parent_desc.is_valid()) continue;
+			const auto loaded = rs->require_sync<desc::desc_base>(component.parent_desc.get_tag());
+			BOOST_REQUIRE_MESSAGE(component.parent_desc.is_ready(), "not loaded: " << loaded.get_tag().view());
+		}
+		for (const prefab_node& child : node.children) wait_for_prefabs(child);
+	}
+
 	void take_world(std::string_view text)
 	{
 		world = load<scn::world_desc>(put("w.desc", text));
 		BOOST_REQUIRE(world);
+		wait_for_prefabs(world->get_root());
 		scene.world_descs.assign(1, *world);
 		scene.world_names.assign(1, "w");
 		scene.world_tags.assign(1, world->get_tag());
@@ -141,7 +153,7 @@ struct from_node_fixture : test_util::scene_env
 
 	std::string level_text() const { return json::serialize(scn::level_desc::build_json("lv", scene.world_descs, *descs)); }
 
-	// The level as saved now, read back from its text and spawned: every node by its path.
+	// The level as saved now, read back from its text and spawned.
 	std::unique_ptr<scn::context_set> spawned(ecs::system_factory& systems)
 	{
 		const auto level = load<scn::level_desc>(put(std::format("lv{}.desc", ++levels), level_text()));
@@ -153,6 +165,7 @@ struct from_node_fixture : test_util::scene_env
 		return set;
 	}
 
+	// Every node by its path; the root of the world is there too, with an empty one.
 	static std::map<std::vector<std::uint64_t>, std::string> nodes_of(entt::registry& reg)
 	{
 		std::map<std::vector<std::uint64_t>, std::string> out;
@@ -227,7 +240,7 @@ BOOST_AUTO_TEST_CASE(TheWorldBuiltFromTheLevel_IsTheSame_NodeByNode)
 	ecs::system_factory systems;
 	const auto before = spawned(systems);
 	const auto expected = nodes_of(before->get("w").state());
-	BOOST_REQUIRE_EQUAL(expected.size(), 6u);
+	BOOST_REQUIRE_EQUAL(expected.size(), 7u);
 	BOOST_REQUIRE(expected.at({ 0xa1, 0xa2, 0xa4, 0xf1 }).ends_with("hp 99"));
 	BOOST_REQUIRE(make({ "a1", "a2" }).ok);
 	const auto after = spawned(systems);
@@ -305,6 +318,7 @@ BOOST_AUTO_TEST_CASE(ATimelineOutside_StillMovesAChildOfTheNode)
 BOOST_AUTO_TEST_CASE(ANodeOfAnInterface_KeepsItsLayout)
 {
 	take_world(R"({"__type":"world_desc","__version":5,"name":"w","systems":["scn::ui_layout"],"children":[
+		{"__id":"00000000000000c1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2}}},
 		{"__id":"00000000000000b1","name":"layout","components":{"root":{"__type":"ui_root_desc","size":[1000,500]}},"children":[
 			{"__id":"00000000000000b2","name":"first","components":{"a":{"__type":"ui_anchor_desc","min":[0,0],"max":[0,0],"offset_min":[5,5],"offset_max":[25,25]}}},
 			{"__id":"00000000000000b3","name":"card","components":{
@@ -516,7 +530,7 @@ BOOST_AUTO_TEST_CASE(ThePrefabPlacedTwice_BuildsTwoCardsOfTheirOwn)
 	ecs::system_factory systems;
 	const auto set = spawned(systems);
 	const auto nodes = nodes_of(set->get("w").state());
-	BOOST_TEST(nodes.size() == 10u);
+	BOOST_TEST(nodes.size() == 11u);
 	for (const std::vector<std::uint64_t>& below : { std::vector<std::uint64_t>{ 0xa3 }, { 0xa4 }, { 0xa4, 0xf1 } }) {
 		std::vector<std::uint64_t> in_first{ 0xa1, 0xa2 };
 		std::vector<std::uint64_t> in_second{ 0xa1, second };
