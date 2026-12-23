@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/model_codec/res_tag.h>
+#include <snk/common/snk_api.h>
 #include <entt/entity/entity.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -44,9 +45,9 @@ namespace scn
 	};
 
 	// At most how many displays collect_input_displays gives.
-	std::size_t count_input_displays(context_set& set);
+	SNK_API std::size_t count_input_displays(context_set& set);
 
 	// The displays of the set that take input, the bottom one first, in the order their overlays are laid (#1634).
-	void collect_input_displays(context_set& set, const glm::ivec2& main_view_size, const target_size_fn& target_size,
+	SNK_API void collect_input_displays(context_set& set, const glm::ivec2& main_view_size, const target_size_fn& target_size,
 		std::pmr::vector<input_display>& out);
 }
