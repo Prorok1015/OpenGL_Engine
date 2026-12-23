@@ -57,6 +57,7 @@ namespace dll_game {
 	struct dll_clicks {
 		int count = 0;
 	};
+	inline constexpr std::string_view clicks_component_name = "dll.clicks";
 	inline constexpr std::string_view component_name = "dll.component";
 	// A component without a C++ type (#606), registered from this schema through module_context::register_component.
 	inline constexpr std::string_view schema_component_name = "dll.schema_health";
