@@ -68,7 +68,7 @@
                 "text" : {
                     "__type" : "text_desc",
                     "__version" : 1,
-                    "text" : "\u041a\u0430\u0440\u0442\u0430 Card",
+                    "text" : "Карта Card",
                     "size" : 20.0,
                     "align_h" : "center",
                     "align_v" : "middle",

@@ -7,7 +7,12 @@
             "__type" : "world_desc",
             "__version" : 5,
             "name" : "room",
-            "systems" : ["inp::update_input_state", "scn::depth_system", "scn::transform_system", "scn::update_camera_matrix_system"],
+            "systems" : [
+                "inp::update_input_state",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
             "__id" : "2000000000000001",
             "components" : {
                 "anchor" : {
@@ -53,7 +58,16 @@
             "__type" : "world_desc",
             "__version" : 5,
             "name" : "hud",
-            "systems" : ["inp::update_input_state", "scn::ui_grid", "scn::ui_pointer", "sandbox::ui_scene", "scn::ui_layout", "scn::depth_system", "scn::transform_system", "scn::update_camera_matrix_system"],
+            "systems" : [
+                "inp::update_input_state",
+                "scn::ui_grid",
+                "scn::ui_pointer",
+                "sandbox::ui_scene",
+                "scn::ui_layout",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
             "__id" : "1000000000000000",
             "components" : {
                 "anchor" : {
@@ -123,7 +137,7 @@
                                         "text" : {
                                             "__type" : "text_desc",
                                             "__version" : 1,
-                                            "text" : "\u041d\u0430\u0431\u043e\u0440 UI \u00b7 UI kit",
+                                            "text" : "Набор UI · UI kit",
                                             "size" : 32.0,
                                             "wrap" : "none"
                                         }
@@ -146,7 +160,7 @@
                                             "target" : ["00000000000000b1"],
                                             "component" : "text",
                                             "path" : "/text",
-                                            "value" : "\u0414\u0438\u0430\u043b\u043e\u0433 Dialog"
+                                            "value" : "Диалог Dialog"
                                         }
                                     ]
                                 },
@@ -172,7 +186,7 @@
                                             "target" : ["00000000000000b1"],
                                             "component" : "text",
                                             "path" : "/text",
-                                            "value" : "\u0412\u044b\u043a\u043b\u044e\u0447\u0435\u043d\u0430"
+                                            "value" : "Выключена"
                                         }
                                     ]
                                 },
@@ -193,7 +207,7 @@
                                             "target" : ["00000000000000b1"],
                                             "component" : "text",
                                             "path" : "/text",
-                                            "value" : "\u041a\u043d\u043e\u043f\u043a\u0430 Button"
+                                            "value" : "Кнопка Button"
                                         }
                                     ]
                                 }
@@ -272,7 +286,7 @@
                                         "text" : {
                                             "__type" : "text_desc",
                                             "__version" : 1,
-                                            "text" : "\u0421\u043e\u0431\u0435\u0440\u0438\u0442\u0435 \u043c\u043e\u0434\u0443\u043b\u044c \u0438\u0433\u0440\u044b",
+                                            "text" : "Соберите модуль игры",
                                             "size" : 28.0,
                                             "align_h" : "center",
                                             "wrap" : "none",
@@ -294,7 +308,7 @@
                                         "text" : {
                                             "__type" : "text_desc",
                                             "__version" : 1,
-                                            "text" : "\u041f\u0440\u043e\u0432\u0435\u0440\u043e\u0447\u043d\u044b\u0439 \u0442\u0435\u043a\u0441\u0442: \u043f\u0435\u0440\u0435\u043d\u043e\u0441 \u0441\u0442\u0440\u043e\u043a, \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0430 \u0438 \u043b\u0430\u0442\u0438\u043d\u0438\u0446\u0430, \u043c\u043d\u043e\u0433\u043e\u0442\u043e\u0447\u0438\u0435 \u0432 \u043a\u043e\u043d\u0446\u0435, \u043a\u043e\u0433\u0434\u0430 \u043d\u0435 \u043f\u043e\u043c\u0435\u0449\u0430\u0435\u0442\u0441\u044f. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. \u041f\u0440\u043e\u0432\u0435\u0440\u043e\u0447\u043d\u044b\u0439 \u0442\u0435\u043a\u0441\u0442: \u043f\u0435\u0440\u0435\u043d\u043e\u0441 \u0441\u0442\u0440\u043e\u043a, \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0430 \u0438 \u043b\u0430\u0442\u0438\u043d\u0438\u0446\u0430, \u043c\u043d\u043e\u0433\u043e\u0442\u043e\u0447\u0438\u0435 \u0432 \u043a\u043e\u043d\u0446\u0435, \u043a\u043e\u0433\u0434\u0430 \u043d\u0435 \u043f\u043e\u043c\u0435\u0449\u0430\u0435\u0442\u0441\u044f. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. \u041f\u0440\u043e\u0432\u0435\u0440\u043e\u0447\u043d\u044b\u0439 \u0442\u0435\u043a\u0441\u0442: \u043f\u0435\u0440\u0435\u043d\u043e\u0441 \u0441\u0442\u0440\u043e\u043a, \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0430 \u0438 \u043b\u0430\u0442\u0438\u043d\u0438\u0446\u0430, \u043c\u043d\u043e\u0433\u043e\u0442\u043e\u0447\u0438\u0435 \u0432 \u043a\u043e\u043d\u0446\u0435, \u043a\u043e\u0433\u0434\u0430 \u043d\u0435 \u043f\u043e\u043c\u0435\u0449\u0430\u0435\u0442\u0441\u044f. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. ",
+                                            "text" : "Проверочный текст: перенос строк, кириллица и латиница, многоточие в конце, когда не помещается. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. Проверочный текст: перенос строк, кириллица и латиница, многоточие в конце, когда не помещается. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. Проверочный текст: перенос строк, кириллица и латиница, многоточие в конце, когда не помещается. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. ",
                                             "size" : 20.0,
                                             "overflow" : "ellipsis"
                                         }
@@ -322,7 +336,7 @@
                                         "text" : {
                                             "__type" : "text_desc",
                                             "__version" : 1,
-                                            "text" : "\u041a\u043e\u043d\u0442\u0443\u0440 Outline",
+                                            "text" : "Контур Outline",
                                             "size" : 40.0,
                                             "align_h" : "center",
                                             "wrap" : "none"
