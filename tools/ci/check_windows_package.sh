@@ -246,9 +246,17 @@ manifest["package"] = {"version": "1.2.3"}
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
     json.dump(manifest, handle, indent=4)
 PY
+# New Project stamps the engine's version and the editor gives the files their ids (EdtNewProjectCookTests); a copy of the
+# template gets both from the migration, which reads the types of the built module.
+(cd "${game_project}/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+rc=0
+(cd "$root" && timeout 300 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+	--trust-project --migrate > "${work}/package_migrate.stdout" 2> "${work}/package_migrate.stderr") || rc=$?
+tail -40 "${work}/package_migrate.stderr"
+if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --migrate exited with ${rc}"; exit 1; fi
 rc=0
 (cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
-	--allow-engine-version-mismatch --trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
+	--trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
 tail -60 "${work}/package.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc}"; exit 1; fi
 packaged="${work}/clean/game"

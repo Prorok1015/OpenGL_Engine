@@ -104,14 +104,34 @@ namespace
 		std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
 	}
 
+	// The mark goes last: what an interrupted removal leaves (a kill, a file another program holds) is still known as ours,
+	// and the next run finishes it.
+	std::error_code remove_staging(const fs::path& staging)
+	{
+		std::error_code ec;
+		if (!fs::exists(staging, ec)) return {};
+		std::vector<fs::path> entries;
+		for (fs::directory_iterator it(staging, ec), end; !ec && it != end; it.increment(ec)) {
+			if (it->path().filename() != fs::path(k_staging_mark)) entries.push_back(it->path());
+		}
+		if (ec) return ec;
+		for (const fs::path& entry : entries) {
+			fs::remove_all(entry, ec);
+			if (ec) return ec;
+		}
+		fs::remove(staging / k_staging_mark, ec);
+		if (ec) return ec;
+		fs::remove(staging, ec);
+		return ec;
+	}
+
 	// Removes the staging folder however the pass ends.
 	struct staging_folder
 	{
 		fs::path path;
 		~staging_folder()
 		{
-			std::error_code ec;
-			fs::remove_all(path, ec);
+			static_cast<void>(remove_staging(path));
 		}
 	};
 }
@@ -259,7 +279,7 @@ edt::package_result edt::package_game(const package_request& request, const pack
 	if (std::string why = folder_problem(); !why.empty()) return fail(k_package_refused, std::move(why));
 
 	const fs::path staging_path = request.output / k_staging_name;
-	fs::remove_all(staging_path, ec);
+	ec = remove_staging(staging_path);
 	if (ec) return fail(k_package_refused, std::format("'{}' cannot be emptied: {}", utf8_of(staging_path), ec.message()));
 	fs::create_directories(staging_path, ec);
 	if (ec) return fail(k_package_refused, std::format("'{}' cannot be made: {}", utf8_of(staging_path), ec.message()));

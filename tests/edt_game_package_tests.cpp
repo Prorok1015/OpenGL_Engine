@@ -14,6 +14,7 @@
 #include <vector>
 #ifndef _WIN32
 #include <stdlib.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -278,6 +279,28 @@ BOOST_AUTO_TEST_CASE(WhatAnInterruptedRemovalLeftDoesNotBlockTheNextRun)
 	write(request.output / ".previous-My Game" / "mine.txt", "mine");
 	BOOST_TEST(package().code == edt::k_package_refused);
 	BOOST_TEST(read(request.output / ".previous-My Game" / "mine.txt") == "mine");
+}
+
+BOOST_AUTO_TEST_CASE(AStagingFolderLeftByAKilledRunIsFinishedOff)
+{
+	const fs::path staging = request.output / ".snk-package-staging";
+	write(staging / "made-by-package-game", "");
+	write(staging / "My Game" / "half.pak", "half");
+	const edt::package_result result = package();
+	BOOST_TEST(result.code == edt::k_package_done, result.message);
+	BOOST_TEST(!fs::exists(staging));
+
+#ifndef _WIN32
+	// A removal that stops half way: the folder stays known as ours, and the run after it goes through.
+	if (::getuid() == 0) return;
+	write(staging / "made-by-package-game", "");
+	write(staging / "held" / "file", "x");
+	fs::permissions(staging / "held", fs::perms::owner_read | fs::perms::owner_exec);
+	BOOST_TEST(package().code == edt::k_package_refused);
+	BOOST_TEST(fs::is_regular_file(staging / "made-by-package-game"));
+	fs::permissions(staging / "held", fs::perms::owner_all);
+	BOOST_TEST(package().code == edt::k_package_done);
+#endif
 }
 
 BOOST_AUTO_TEST_CASE(ARefusedCookKeepsItsOwnExitCode)
