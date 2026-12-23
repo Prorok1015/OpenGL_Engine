@@ -433,7 +433,7 @@ BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)
 
 BOOST_AUTO_TEST_CASE(AFieldOfAPrefabTakesARawModelAndOthersDoNot)
 {
-	const json::object schema = json::parse(R"({ "type": "spawner_desc", "version": 1, "fields": [
+	const json::object schema = json::parse(R"({ "name": "spawner_desc", "version": 1, "fields": [
 		{ "name": "prefab", "kind": "desc_ref", "ref_type": "prefab_desc", "default": "" },
 		{ "name": "material", "kind": "desc_ref", "ref_type": "material_desc", "default": "" }] })").as_object();
 	BOOST_REQUIRE(descs->register_schema(desc::parse_type_schema(schema)));
