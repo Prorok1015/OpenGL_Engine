@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/render/rnd_shader_problem.h>
 #include "test_scene_env.hpp"
 #include "rnd_null_driver.h"
 #include <snk/driver_null/rnd_null_swapchain.h>
@@ -595,6 +596,28 @@ BOOST_AUTO_TEST_CASE(TheShippedPrepassLoadsWithThePhongBlockAndWithAnother)
 	const auto other = load(cdata);
 	BOOST_REQUIRE_MESSAGE(other.ok(), other.error);
 	BOOST_TEST(other.headers[1].body.find("float glow;") != std::string::npos);
+}
+
+// #1623: a block of the shader's own where the engine binds MaterialUv builds, with a row that names it; the engine's block
+// and the neighbouring slots give none.
+BOOST_AUTO_TEST_CASE(ABlockAtTheEnginesSlotOfSet2_IsAWarningThatNamesIt)
+{
+	const auto vertex = put("slot.vert", "#version 450 core\nvoid main() {}\n");
+	const auto rows_of = [&](const char* name, const std::string& block) {
+		const auto result = load(program_of(vertex, put(name, "#version 450 core\n" + block + "\nvoid main() {}\n")));
+		BOOST_REQUIRE_MESSAGE(result.ok(), result.error);
+		std::vector<shader_problem> rows = result.problems;
+		std::erase_if(rows, [](const shader_problem& problem) { return problem.code != k_reserved_slot_code; });
+		return rows;
+	};
+	const auto taken = rows_of("taken.frag", "// one\nSNK_UBO( 2 , 1 )\nuniform Mine { vec4 a; };");
+	BOOST_REQUIRE_EQUAL(taken.size(), 1u);
+	BOOST_TEST(taken[0].line == 3);
+	BOOST_TEST(taken[0].file.view().ends_with("taken.frag"));
+	BOOST_TEST(taken[0].message.find("'Mine'") != std::string::npos);
+	BOOST_TEST(rows_of("engine.frag", "SNK_UBO(2, 1) uniform MaterialUv { vec4 samplerUvRects[3]; };").empty());
+	BOOST_TEST(rows_of("other.frag", "SNK_UBO(1, 1) uniform Mine { vec4 a; };").empty());
+	BOOST_TEST(rows_of("comment.frag", "// SNK_UBO(2, 1) uniform Mine { vec4 a; };").empty());
 }
 
 // What the editor's define scan expands (expand_includes, no program) leaves the include empty and reads no file.

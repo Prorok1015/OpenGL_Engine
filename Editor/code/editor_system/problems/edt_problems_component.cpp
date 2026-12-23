@@ -13,6 +13,7 @@
 #include <snk/editor/edt_editor_context.h>
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_editor_services.h>
+#include <snk/render/rnd_render_system.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
@@ -152,6 +153,16 @@ void edt::problems_component::follow_input_actions(const gs::input_actions& acti
 void edt::problems_component::follow_shaders()
 {
 	m_shader.follow(m_ports.context.problems(), m_ports.context.render());
+}
+
+void edt::problems_component::follow_pipelines()
+{
+	const rnd::render_system& renderer = m_ports.context.render();
+	m_pipelines.follow(m_ports.context.problems(), renderer.pipeline_problems_generation(),
+		[&renderer] { return renderer.pipeline_problems(); }, [this](const res::tag& file) {
+			const document* open = m_ports.context.documents().find_by_source(file);
+			return open && open->is_dirty();
+		});
 }
 
 void edt::problems_component::follow_embedded_worlds()

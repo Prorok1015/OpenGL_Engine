@@ -266,6 +266,7 @@ Multi-pass forward renderer (OpenGL 4.5 context):
 
 **Shader library system** — reusable GLSL includes:
 - `phong_model_lib.frag` — Phong shading with directional/point lights, gamma correction
+- `per_draw_lib.glsl` — texture regions (atlas) of a material's slots, the texture region and tint of one draw
 - `skinning_lib.glsl` — skeletal animation via SSBO (bone matrices)
 - `pipline_struct_lib.glsl` — shared vertex output struct (UV, TBN, normals)
 
