@@ -241,12 +241,13 @@ BOOST_AUTO_TEST_CASE(AMissingFileThatAppearsLater_IsBuilt)
 	BOOST_TEST(library.find(late) != nullptr);
 }
 
-BOOST_AUTO_TEST_CASE(TheConfiguredDefaultPipeline_GoesOverTheManifests_AndOnlyResTagsCount)
+BOOST_AUTO_TEST_CASE(TheConfiguredDefaultPipeline_GoesOverTheManifests_AndOnlyResAndEngineTagsCount)
 {
 	BOOST_TEST(rnd::default_pipeline_of("res://a.pipeline.desc", "res://b.pipeline.desc").view() == "res://a.pipeline.desc");
 	BOOST_TEST(rnd::default_pipeline_of("", "res://b.pipeline.desc").view() == "res://b.pipeline.desc");
 	BOOST_TEST(!rnd::default_pipeline_of("", "").is_valid());
-	BOOST_TEST(!rnd::default_pipeline_of("engine://pipelines/default.pipeline.desc", "res://b.pipeline.desc").is_valid());
+	BOOST_TEST(rnd::default_pipeline_of("engine://pipelines/default.pipeline.desc", "res://b.pipeline.desc").view() == "engine://pipelines/default.pipeline.desc");
+	BOOST_TEST(!rnd::default_pipeline_of("memory://a.pipeline.desc", "res://b.pipeline.desc").is_valid());
 }
 
 BOOST_AUTO_TEST_CASE(ABrokenChangeKeepsTheLastRuntime_AndAGoodOneReplacesIt)
@@ -801,6 +802,10 @@ BOOST_AUTO_TEST_CASE(ACameraDrawsWithItsPipeline_AndFallsBackToTheProjectsAndThe
 	BOOST_TEST(passes_of_a_frame() == 0u);
 
 	name_pipeline(res::tag{ res::tag::memory, "missing.pipeline.desc" });
+	BOOST_TEST(passes_of_a_frame() == engine);
+
+	// A level file may say any path: one above the root fails to load like a missing file.
+	name_pipeline(res::tag{ "engine://../x.pipeline.desc" });
 	BOOST_TEST(passes_of_a_frame() == engine);
 
 	storage.require<rnd::render_system>().set_default_pipeline(empty);
