@@ -47,6 +47,7 @@ struct cook_fixture : test_util::scene_env
 	test_util::temp_dir dir{ "gck_cook" };
 	fs::path output = dir.path() / "out" / "game.pak";
 	std::vector<gck::declared_asset> declared;
+	bool allow_outdated = false;
 	int next_id = 1;
 
 	cook_fixture()
@@ -87,6 +88,7 @@ struct cook_fixture : test_util::scene_env
 		request.engine_resources = dir.path() / "engine";
 		request.output = output;
 		request.declared = declared;
+		request.allow_outdated = allow_outdated;
 		return gck::cook_project(request, { *descs, {}, std::move(stop) });
 	}
 
@@ -198,7 +200,10 @@ BOOST_AUTO_TEST_CASE(NamesThePackRefuses)
 	std::ofstream(fs::path(decomposed) += ".resource") << sidecar(id_text(500));
 	{
 		const gck::cook_report report = cook();
-		BOOST_TEST((only_error(report).kind == gck::problem_kind::bad_name));
+		const gck::problem& error = only_error(report);
+		BOOST_TEST((error.kind == gck::problem_kind::bad_name));
+		BOOST_TEST(error.file == "res://textures/caf\x65\xCC\x81.png");
+		BOOST_TEST(error.message.find("rename the file") != std::string::npos);
 	}
 	fs::remove(decomposed);
 	fs::remove(fs::path(decomposed) += ".resource");
@@ -336,6 +341,25 @@ BOOST_AUTO_TEST_CASE(APackInAContentRootIsRefused)
 	output = dir.path() / "project" / "res" / "game.pak";
 	const gck::cook_report report = cook();
 	BOOST_TEST((only_error(report).kind == gck::problem_kind::project));
+}
+
+BOOST_AUTO_TEST_CASE(AllowOutdatedIsRefusedUntilItWorks)
+{
+	allow_outdated = true;
+	const gck::cook_report report = cook();
+	BOOST_TEST(only_error(report).message.find("#771") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AnUnfinishedPackOfAKilledCookIsNamedAndKept)
+{
+	dir.write("out/game.pak.0000.new", "part");
+	dir.write("out/other.pak.0000.new", "part");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_REQUIRE(report.problems.size() == 1u);
+	BOOST_TEST((report.problems.front().level == gck::severity::warning));
+	BOOST_TEST(report.problems.front().message.find("game.pak.0000.new") != std::string::npos);
+	BOOST_TEST(fs::exists(dir.path() / "out" / "game.pak.0000.new"));
 }
 
 BOOST_AUTO_TEST_CASE(ACancelledCookWritesNothing)

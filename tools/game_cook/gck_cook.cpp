@@ -163,6 +163,11 @@ namespace
 		void cook_all()
 		{
 			report_progress(gck::cook_stage::scan, 0, 0);
+			if (m_request.allow_outdated) {
+				problem(gck::problem_kind::project, "cooking outdated data is not supported yet (#771): migrate the project first");
+				return;
+			}
+			warn_about_unfinished_packs();
 			std::optional<prj::project_context> project = open_project();
 			if (!project) return;
 			const auto stopped = [this] { return m_context.stop.stop_requested(); };
@@ -179,6 +184,20 @@ namespace
 			list_unreached();
 			list_files();
 			if (m_report.count(gck::severity::error) == 0) write();
+		}
+
+		// A cook that was killed while it wrote leaves its file (pack_writer: "<pack>.<id>.new"). Only named, never removed: it
+		// may be the file of another cook that is still running.
+		void warn_about_unfinished_packs()
+		{
+			const std::string prefix = fs_paths::utf8_of(m_request.output.filename()) + ".";
+			std::error_code ec;
+			for (fs::directory_iterator it(m_request.output.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+				const std::string name = fs_paths::utf8_of(it->path().filename());
+				if (!name.starts_with(prefix) || !name.ends_with(".new")) continue;
+				m_report.problems.push_back({ gck::severity::warning, gck::problem_kind::output, {}, {}, std::format("'{}' is an unfinished pack: "
+					"delete it unless another cook is writing it now", fs_paths::utf8_of(it->path())), {} });
+			}
 		}
 
 		std::optional<prj::project_context> open_project()

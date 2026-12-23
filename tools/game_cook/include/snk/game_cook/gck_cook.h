@@ -41,7 +41,8 @@ namespace gck
 		// of the project: the next cook would find it there.
 		std::filesystem::path output;
 		std::vector<declared_asset> declared;
-		// #771: outdated data is migrated in a copy of the project below `staging` instead of refused.
+		// #771: outdated data is migrated in a copy of the project below `staging` instead of refused. Not there yet: a cook asked
+		// for it is refused.
 		bool allow_outdated = false;
 		// A folder of the cook's own, emptied before and removed after; used with allow_outdated only.
 		std::filesystem::path staging;

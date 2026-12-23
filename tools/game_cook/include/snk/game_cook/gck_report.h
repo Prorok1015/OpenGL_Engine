@@ -27,7 +27,7 @@ namespace gck
 		raw_model,         // a model file that was not imported
 		declared_asset,    // an asset a module or package.include names is not there
 		project,           // project.snkproj itself, or a folder the cook was given
-		output,            // the pack could not be written
+		output,            // the pack could not be written, or an unfinished one lies beside it
 	};
 
 	struct problem
