@@ -54,7 +54,7 @@ BOOST_FIXTURE_TEST_CASE(register_scene_types_registers_everything, scope_fixture
 	for (auto type : scene_descs) BOOST_CHECK_MESSAGE(descs.is_registered(type), type);
 	for (auto type : scene_spawners) BOOST_CHECK_MESSAGE(assembler.has_spawner(type), type);
 	auto component_types = descs.get_component_type_names();
-	BOOST_CHECK_EQUAL(component_types.size(), 18u);
+	BOOST_CHECK_EQUAL(component_types.size(), 19u);
 	std::ranges::sort(component_types);
 	BOOST_CHECK(std::ranges::adjacent_find(component_types) == component_types.end());
 }
