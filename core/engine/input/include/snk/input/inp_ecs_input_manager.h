@@ -22,8 +22,8 @@ namespace inp
 		// The release events of a window that lost focus never arrive: let go of every button.
 		virtual void on_focus_lost(wnd::handle) override;
 
-		// Raw state. `mouse_dir` is the last cursor step in pixels (previous - current); the router
-		// scales it per binding.
+		// Raw state. `mouse_prev` is where the cursor was when the frame began and `mouse_dir` the frame's whole step in
+		// pixels (previous - current); the router scales it per binding.
 		const inp::input_state& raw() const { return m_raw; }
 
 		// The router writes `inp::input_state` into every context before the update stage; the
@@ -32,10 +32,12 @@ namespace inp
 
 		void reset_frame_deltas() {
 			m_raw.scroll = glm::vec2{};
+			m_raw.mouse_prev = m_raw.mouse_pos;
 			m_raw.mouse_dir = glm::vec2{};
 		}
 	private:
 		inp::input_state m_raw;
+		bool m_cursor_seen = false;
 	};
 
 	// Registers "inp::update_input_state" (phase `input`) for the given manager instance, and "inp::update_actions"

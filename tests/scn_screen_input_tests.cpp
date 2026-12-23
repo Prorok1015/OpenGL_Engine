@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "heap_allocation_counter.hpp"
 #include "test_quad_geometry.hpp"
+#include <snk/common/mem_allocator.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/ecs/ecs_system.h>
@@ -27,6 +28,7 @@
 #include <snk/scene/ui/scn_ui_state.h>
 #include <chrono>
 #include <memory_resource>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -53,6 +55,23 @@ void hear_pointer(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_e
 	}
 }
 
+#if SNK_TEST_COUNTS_HEAP
+// Around "scn::ui_pointer" of a world that lists them.
+std::optional<test_util::heap_allocation_counter> pointer_heap;
+std::size_t pointer_allocations = 0;
+std::string pointer_heap_report;
+
+void count_pointer_begin(entt::registry&) { pointer_heap.emplace(); }
+
+void count_pointer_end(entt::registry&)
+{
+	pointer_heap->stop();
+	pointer_allocations += pointer_heap->count();
+	if (pointer_heap->count() != 0) pointer_heap_report = test_util::heap_allocation_report();
+	pointer_heap.reset();
+}
+#endif
+
 struct screen_fixture : test_util::scene_env
 {
 	screen_fixture()
@@ -70,7 +89,7 @@ struct screen_fixture : test_util::scene_env
 
 	scn::world_context& world(const char* name)
 	{
-		auto& made = mgr.create_context("level", name, scn::context_kind::level, { "scn::ui_pointer", "test::hear" });
+		auto& made = mgr.create_context("level", name, scn::context_kind::level, systems);
 		made.state().ctx().emplace<heard>();
 		mgr.find_set("level")->set_mode(ecs::run_mode::play);
 		return made;
@@ -100,6 +119,39 @@ struct screen_fixture : test_util::scene_env
 		return made;
 	}
 
+	// A list of a hud over `region`, scrolled by up to `max`, with its capture region as the layout writes it.
+	static entt::entity add_list(scn::world_context& in, entt::entity parent, glm::ivec4 region, float max)
+	{
+		auto& reg = in.state();
+		const entt::entity made = reg.create();
+		reg.emplace<scn::parent_component>(made, parent);
+		reg.get_or_emplace<scn::children_component>(parent).children.push_back(made);
+		reg.emplace<scn::ui_rect>(made, scn::ui_rect{ { region.x, region.y }, { region.z, region.w } });
+		reg.emplace<scn::ui_scroll>(made, scn::ui_scroll{ 0.f, max });
+		reg.ctx().get<inp::input_capture>().regions.push_back(region);
+		return made;
+	}
+
+	static entt::entity layout_of(scn::world_context& in) { return in.state().view<scn::ui_root>().front(); }
+
+	static void move_under(scn::world_context& in, entt::entity node, entt::entity parent)
+	{
+		auto& reg = in.state();
+		std::erase(reg.get<scn::children_component>(reg.get<scn::parent_component>(node).parent).children, node);
+		reg.replace<scn::parent_component>(node, parent);
+		reg.get_or_emplace<scn::children_component>(parent).children.push_back(node);
+	}
+
+	static float offset_of(scn::world_context& in, entt::entity list) { return in.state().get<scn::ui_scroll>(list).offset; }
+
+	void turn_wheel(float notches)
+	{
+		inp::input_event e;
+		e.construct_payload<core::inp::scroll_move_event>(core::inp::scroll_move_event{ glm::vec2{ 0.f, notches } });
+		source->on_handle_event(nullptr, e);
+		frame();
+	}
+
 	// A frame in which no panel binds: the cursor is over nothing of the editor.
 	void frame_unbound()
 	{
@@ -111,6 +163,8 @@ struct screen_fixture : test_util::scene_env
 	{
 		gs::route_input(router, mgr);
 		mgr.find_set("level")->update(std::chrono::duration<float>(0.016f));
+		// As the frame's post_update stage does.
+		source->reset_frame_deltas();
 	}
 
 	// Events of `name` since the last call, as {element, kind}.
@@ -201,6 +255,7 @@ struct screen_fixture : test_util::scene_env
 
 	bool holds_key(const char* name, KEYBOARD_BUTTONS button) { return input(name).keyboard[static_cast<std::size_t>(button)]; }
 
+	std::vector<std::string> systems{ "scn::ui_pointer", "test::hear" };
 	std::shared_ptr<inp::ecs_input_manager> source;
 	inp::input_router router;
 	ecs::system_factory sf;
@@ -815,6 +870,210 @@ BOOST_AUTO_TEST_CASE(TheStatesOfANode_AreFoundWithoutAnAllocation)
 }
 #endif
 
+// The hud's camera is shown at two window pixels a UI unit.
+BOOST_AUTO_TEST_CASE(TheWheelOverAList_ScrollsItToItsEnds_AndDoesNotReachTheWorldBelow)
+{
+	auto& made = hud("hud");
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 80.f);
+	BOOST_TEST(input("room").scroll.y == 0.f);
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 100.f);
+	turn_wheel(-1.f);
+	BOOST_TEST(input("room").scroll.y == 0.f);
+	turn_wheel(1.f);
+	BOOST_TEST(offset_of(made, list) == 20.f);
+}
+
+BOOST_AUTO_TEST_CASE(AListAtItsEndGivesTheWheelToTheListAroundIt_AlsoFromADisabledElement)
+{
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity outer = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 200.f);
+	const entt::entity inner = add_list(made, outer, { 0, 0, 100, 60 }, 50.f);
+	move_under(made, button, inner);
+	made.state().get<scn::ui_capture>(button).disabled = true;
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, inner) == 50.f);
+	BOOST_TEST(offset_of(made, outer) == 0.f);
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, outer) == 80.f);
+}
+
+BOOST_AUTO_TEST_CASE(AnElementOverAList_KeepsTheWheelFromIt)
+{
+	auto& made = hud("hud");
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	add_button(made, { 0, 0, 160, 90 });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(ADragPastTheThresholdScrollsTheList_AndClicksNothing)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+
+	// 10 UI units up.
+	move_to({ 80.f, 25.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 10.f);
+	// 10 units up is off the button.
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
+	// Beside the display the held pointer goes on.
+	move_to({ 80.f, -55.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 50.f);
+	move_to({ 80.f, 45.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 0.f);
+	heard_in("hud");
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(heard_in("hud").empty());
+}
+
+BOOST_AUTO_TEST_CASE(AMoveWithinTheThreshold_IsStillAClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+
+	// 5 UI units up.
+	move_to({ 80.f, 35.f });
+	frame();
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(offset_of(made, list) == 0.f);
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
+}
+
+// The grid gives the element the press began on to another item, or puts it away, while the list is dragged.
+BOOST_AUTO_TEST_CASE(ADragScrollGoesOn_WhenTheElementItBeganOnTakesAnotherItemOrIsPutAway)
+{
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	made.state().emplace<scn::ui_item>(button, scn::ui_item{ 3 });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 80.f, 25.f });
+	frame();
+	heard_in("hud");
+
+	made.state().replace<scn::ui_item>(button, scn::ui_item{ 40 });
+	move_to({ 80.f, 5.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 20.f);
+	made.state().emplace<scn::hidden_component>(button);
+	move_to({ 80.f, -15.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 30.f);
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(heard_in("hud").empty());
+}
+
+// Before the threshold the press is still the element's: it is dropped as any press of a row that takes another item
+// (#1786), and the drag scrolls the list all the same.
+BOOST_AUTO_TEST_CASE(APressDroppedByARecycledElement_CanStillDragTheList)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	made.state().emplace<scn::ui_item>(button, scn::ui_item{ 3 });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+	made.state().replace<scn::ui_item>(button, scn::ui_item{ 40 });
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release) }));
+
+	move_to({ 80.f, 25.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 10.f);
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave) }));
+}
+
+#if SNK_TEST_COUNTS_HEAP
+BOOST_AUTO_TEST_CASE(HoverWheelAndDragOfAWarmFrame_AllocateNothingInThePointer)
+{
+	sf.register_system<&count_pointer_begin>("test::heap_begin", { .phase = ecs::phase::pre_update, .before = { "scn::ui_pointer" } });
+	sf.register_system<&count_pointer_end>("test::heap_end", { .phase = ecs::phase::pre_update, .after = { "scn::ui_pointer" } });
+	systems = { "test::heap_begin", "scn::ui_pointer", "test::heap_end", "test::hear" };
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	show("hud");
+	const auto gesture = [&] {
+		const auto next = [&](glm::vec2 at) {
+			ds::frame_allocator_reset();
+			move_to(at);
+			frame();
+			heard_in("hud");
+		};
+		next({ 80.f, 45.f });
+		next({ 20.f, 45.f });
+		next({ 80.f, 45.f });
+		turn_wheel(-1.f);
+		turn_wheel(1.f);
+		left(KEY_ACTION::DOWN);
+		next({ 80.f, 45.f });
+		next({ 80.f, 5.f });
+		next({ 80.f, 45.f });
+		left(KEY_ACTION::UP);
+		next({ 80.f, 45.f });
+	};
+	gesture();
+	gesture();
+	pointer_allocations = 0;
+	gesture();
+	BOOST_TEST(offset_of(made, list) == 0.f);
+	BOOST_TEST(pointer_allocations == 0u, pointer_heap_report);
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()
 
 namespace {
@@ -1173,6 +1432,37 @@ BOOST_AUTO_TEST_CASE(AFocusedWorldSeenOnAMonitorOnly_KeepsTheKeyboardWhenTheCurs
 
 	BOOST_TEST(holds_key("hud", KEYBOARD_BUTTONS::W));
 	BOOST_TEST(!holds_key("room", KEYBOARD_BUTTONS::W));
+}
+
+// The monitor shows the hud's 160 x 90 over 180 x 180 window pixels around (320, 180).
+BOOST_AUTO_TEST_CASE(TheWheelAndADragScrollAListOnAMonitor_AlsoBesideTheMesh)
+{
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	move_under(made, button, list);
+	monitor("hud");
+	move_to(on_button());
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 80.f);
+	BOOST_TEST(input("room").scroll.y == 0.f);
+	turn_wheel(1.f);
+	BOOST_TEST(offset_of(made, list) == 0.f);
+
+	left(KEY_ACTION::DOWN);
+	frame();
+	// 10 UI units up.
+	move_to(on_button() + glm::vec2{ 0.f, -20.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(0.01f));
+	// Above the mesh the held pointer goes on over the plane of the monitor.
+	move_to(on_button() + glm::vec2{ 0.f, -100.f });
+	frame();
+	BOOST_TEST(offset_of(made, list) == 50.f, boost::test_tools::tolerance(0.01f));
+	left(KEY_ACTION::UP);
+	frame();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,6 +1,7 @@
 #include <snk/scene/ui/scn_ui_pointer.h>
 #include "scn_ui_rects.h"
 #include <snk/common/mem_allocator.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/scene/level/scn_input_displays.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -13,6 +14,8 @@
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <memory_resource>
 #include <optional>
@@ -22,6 +25,10 @@
 namespace
 {
 	constexpr std::size_t k_max_depth = 256;
+
+	// UI units, so both keep their size on the interface at any scale and on a monitor in the scene.
+	CFG_VAR_DEF_FLOAT(cfg_ui_wheel_step, "ui/wheel_step", 80.0f);
+	CFG_VAR_DEF_FLOAT(cfg_ui_drag_threshold, "ui/drag_threshold", 8.0f);
 
 	struct pointer_memory
 	{
@@ -34,6 +41,12 @@ namespace
 		// The last point the pointer was at: what `local` counts from once the cursor is gone.
 		glm::vec2 at{ 0.f };
 		bool down = false;
+		// What the press went down on, an element or a scroll container, and where.
+		entt::entity press_node = entt::null;
+		glm::vec2 press_at{ 0.f };
+		// The container a drag of the pointer moves, and its offset when the drag began.
+		entt::entity scrolling = entt::null;
+		float scroll_from = 0.f;
 	};
 
 	std::string_view name_of(scn::ui_pointer_kind kind)
@@ -48,10 +61,11 @@ namespace
 		return "";
 	}
 
-	// The cursor in UI units: the inverse of what the layout does to write the capture regions.
+	// The cursor in UI units, also beside what the display shows: the inverse of what the layout does to write the capture
+	// regions.
 	std::optional<glm::vec2> ui_point(const entt::registry& reg, const scn::display_cursor& cursor, glm::vec2 pixels, glm::vec2 root_size)
 	{
-		if (!cursor.inside || !reg.valid(cursor.camera)) return std::nullopt;
+		if (!reg.valid(cursor.camera)) return std::nullopt;
 		const auto* camera = reg.try_get<scn::camera_component>(cursor.camera);
 		if (!camera || camera->m_viewport.size.x < 1 || camera->m_viewport.size.y < 1) return std::nullopt;
 		const scn::detail::ui_view view = scn::detail::ui_view_of(reg, cursor.camera, root_size);
@@ -73,8 +87,11 @@ namespace
 		return at.x >= min.x && at.y >= min.y && at.x < max.x && at.y < max.y;
 	}
 
-	// The topmost element that takes the pointer at `at`: a later one of the tree is drawn over an earlier one.
-	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at, std::size_t nodes)
+	enum class hit : std::uint8_t { elements, elements_and_scrolls };
+
+	// The topmost element that takes the pointer at `at`, or with it the scroll containers: a later one of the tree is drawn
+	// over an earlier one.
+	entt::entity element_at(const entt::registry& reg, entt::entity root, glm::vec2 at, std::size_t nodes, hit what = hit::elements)
 	{
 		entt::entity found = entt::null;
 		std::pmr::vector<std::pair<entt::entity, std::size_t>> stack(ds::frame_allocator());
@@ -84,7 +101,8 @@ namespace
 			const auto [entity, depth] = stack.back();
 			stack.pop_back();
 			if (!reg.valid(entity)) continue;
-			if (const auto* rect = reg.try_get<scn::ui_rect>(entity); rect && reg.all_of<scn::ui_capture>(entity)
+			if (const auto* rect = reg.try_get<scn::ui_rect>(entity); rect
+				&& (reg.all_of<scn::ui_capture>(entity) || (what == hit::elements_and_scrolls && reg.all_of<scn::ui_scroll>(entity)))
 				&& !reg.all_of<scn::hidden_component>(entity) && holds(rect->min, rect->max, at)) {
 				const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
 				if (!clip || holds(clip->min, clip->max, at)) found = entity;
@@ -110,6 +128,27 @@ namespace
 	bool holds_press(const entt::registry& reg, entt::entity element)
 	{
 		return takes_pointer(reg, element) && !reg.all_of<scn::hidden_component>(element) && !is_disabled(reg, element);
+	}
+
+	// The nearest container from `from` up whose offset can move by the sign of `by`; a disabled one does not scroll.
+	entt::entity scroller_of(const entt::registry& reg, entt::entity from, float by)
+	{
+		for (std::size_t depth = 0; from != entt::null && reg.valid(from) && depth < k_max_depth; ++depth) {
+			if (const auto* scroll = reg.try_get<scn::ui_scroll>(from);
+				scroll && !is_disabled(reg, from) && (by > 0.f ? scroll->offset < scroll->max : scroll->offset > 0.f)) {
+				return from;
+			}
+			const auto* parent = reg.try_get<scn::parent_component>(from);
+			from = parent ? parent->parent : entt::entity{ entt::null };
+		}
+		return entt::null;
+	}
+
+	void scroll_to_offset(entt::registry& reg, entt::entity container, float offset)
+	{
+		const scn::ui_scroll& now = reg.get<scn::ui_scroll>(container);
+		const scn::ui_scroll next{ std::clamp(offset, 0.f, std::max(now.max, 0.f)), now.max };
+		if (next != now) reg.replace<scn::ui_scroll>(container, next);
 	}
 
 	bool keeps_focus(const entt::registry& reg, entt::entity element, std::int32_t item)
@@ -143,16 +182,29 @@ namespace
 		const auto* input = reg.ctx().find<inp::input_state>();
 
 		entt::entity hovered = entt::null;
+		// What a wheel or a drag starts from, disabled elements too: the list under one still scrolls.
+		entt::entity under = entt::null;
 		glm::vec2 at = memory->at;
 		if (cursor && input) {
 			const scn::detail::ui_world_order order = scn::detail::walk_ui_world(reg);
 			if (const auto base = scn::detail::ui_layout_base_of(reg, order)) {
 				if (const auto point = ui_point(reg, *cursor, input->mouse_pos, base->size)) {
 					at = memory->at = *point;
-					hovered = element_at(reg, base->root, at, order.nodes);
-					// It is still the one on top: what lies under it hears nothing either.
-					if (is_disabled(reg, hovered)) hovered = entt::null;
+					if (cursor->inside) {
+						hovered = element_at(reg, base->root, at, order.nodes);
+						// It is still the one on top: what lies under it hears nothing either.
+						if (is_disabled(reg, hovered)) hovered = entt::null;
+						const bool starts = input->scroll.y != 0.f || (cursor->may_press && !memory->down);
+						if (starts) under = element_at(reg, base->root, at, order.nodes, hit::elements_and_scrolls);
+					}
 				}
+			}
+		}
+		if (input && under != entt::null && input->scroll.y != 0.f) {
+			// A turn of the wheel away from the user moves the content down, towards its start.
+			const float by = -input->scroll.y * std::max(*cfg_ui_wheel_step, 0.f);
+			if (const entt::entity container = scroller_of(reg, under, by); container != entt::null) {
+				scroll_to_offset(reg, container, reg.get<scn::ui_scroll>(container).offset + by);
 			}
 		}
 		const auto say = [&](entt::entity element, scn::ui_pointer_kind kind) {
@@ -170,7 +222,26 @@ namespace
 			say(memory->pressed, scn::ui_pointer_kind::release);
 			memory->pressed = entt::null;
 		}
+		if (down && memory->down && memory->press_node != entt::null) {
+			const float by = memory->press_at.y - at.y;
+			if (memory->scrolling == entt::null && std::abs(by) > std::max(*cfg_ui_drag_threshold, 0.f)) {
+				memory->scrolling = scroller_of(reg, memory->press_node, by);
+				if (memory->scrolling != entt::null) {
+					memory->scroll_from = reg.get<scn::ui_scroll>(memory->scrolling).offset;
+					// The press became a scroll: no click.
+					say(memory->pressed, scn::ui_pointer_kind::release);
+					memory->pressed = entt::null;
+				}
+			}
+			if (memory->scrolling != entt::null && reg.valid(memory->scrolling) && reg.all_of<scn::ui_scroll>(memory->scrolling)
+				&& !is_disabled(reg, memory->scrolling)) {
+				scroll_to_offset(reg, memory->scrolling, memory->scroll_from + by);
+			}
+		}
 		if (down && !memory->down) {
+			memory->scrolling = entt::null;
+			memory->press_node = cursor->may_press ? under : entt::entity{ entt::null };
+			memory->press_at = at;
 			// Only a button that went down over what takes it: not one that was held when the cursor came.
 			if (cursor->may_press) {
 				memory->pressed = hovered;
@@ -188,6 +259,8 @@ namespace
 			say(memory->pressed, scn::ui_pointer_kind::release);
 			if (memory->pressed == hovered) say(hovered, scn::ui_pointer_kind::click);
 			memory->pressed = entt::null;
+			memory->press_node = entt::null;
+			memory->scrolling = entt::null;
 		}
 		memory->down = down;
 		scn::detail::write_ui_states(reg, hovered, memory->pressed);
