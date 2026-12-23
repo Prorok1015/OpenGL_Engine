@@ -8,6 +8,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/input/inp_events.hpp>
 #include "edt_guizmo.hpp"
@@ -47,6 +48,7 @@ namespace edt
 
 	void viewport_panel::on_hidden()
 	{
+		m_ui_drag.cancel(m_get_registry ? m_get_registry() : nullptr);
 		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"viewport_toolbar"});
 		if (m_click) m_click->cancel();
 		if (entt::registry* reg = m_get_registry ? m_get_registry() : nullptr)
@@ -196,7 +198,12 @@ namespace edt
 		const view_item view = capture_view_item();
 
 		// Interactive transform gizmo (drawn on top of scene image)
-		if (!locked && reg && m_selection.get() != entt::null && reg->valid(m_selection.get()))
+		step_ui_drag(reg, cam_view, cam_proj, locked);
+		// The UI commit may have reloaded the world.
+		reg = m_get_registry ? m_get_registry() : nullptr;
+		if (reg)
+			render_ui_selection(*reg, cam_view, cam_proj, !locked);
+		if (!locked && reg && m_selection.get() != entt::null && reg->valid(m_selection.get()) && !is_ui_element_selected())
 			render_transform_gizmo(*reg, cam_view, cam_proj);
 
 		// Re-fetch: on_transform_committed inside the gizmo may have triggered
@@ -293,8 +300,12 @@ namespace edt
 		const char* labels[] = {"T", "R", "S"};
 		const char* icons[] = {gui::icon::move, gui::icon::rotate, gui::icon::scale};
 		const bool with_icons = gui::ui_font_has_icons();
+		const bool ui_element = is_ui_element_selected();
 		for (int i = 0; i < 3; ++i) {
-			bool active = (m_gizmo_op == i);
+			bool active = ui_element ? i == 0 : m_gizmo_op == i;
+			// A UI layout applies no rotation and no scale.
+			const bool unavailable = ui_element && i != 0;
+			ImGui::BeginDisabled(unavailable);
 			if (active)
 				ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
 			// The same ID with or without the icon; the probe keeps the letter as the name.
@@ -304,6 +315,9 @@ namespace edt
 			probe_last_item(m_ui_probe.get(), "viewport_toolbar", labels[i]);
 			if (active)
 				ImGui::PopStyleColor();
+			ImGui::EndDisabled();
+			if (unavailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("A UI element is placed by its anchor: it cannot be rotated or scaled");
 			ImGui::SameLine();
 		}
 
@@ -439,6 +453,127 @@ namespace edt
 				return;
 			}
 		}
+	}
+
+	bool viewport_panel::is_ui_element_selected() const
+	{
+		entt::registry* reg = m_get_registry ? m_get_registry() : nullptr;
+		const ecs::entity selected = m_selection.get();
+		return reg && selected != entt::null && reg->valid(selected) && reg->all_of<scn::ui_anchor>(selected);
+	}
+
+	std::optional<glm::vec2> viewport_panel::ui_point_under_mouse(const glm::mat4& view, const glm::mat4& proj) const
+	{
+		if (!ImGui::IsMousePosValid())
+			return std::nullopt;
+		const ImVec2 mouse = ImGui::GetIO().MousePos;
+		const scn::ray line = scn::ray_from_screen(view, proj, { mouse.x - m_image_pos.x, mouse.y - m_image_pos.y }, m_viewport_size);
+		return ui_point_of(line.origin, line.direction);
+	}
+
+	void viewport_panel::step_ui_drag(entt::registry* reg, const glm::mat4& view, const glm::mat4& proj, bool locked)
+	{
+		if (!m_ui_drag.active())
+			return;
+		// The write may trigger reload_world(): `reg` is dangling from here on.
+		m_ui_drag.update({ reg, m_selection.get(), locked, ImGui::IsMouseDown(ImGuiMouseButton_Left),
+			ImGui::IsKeyPressed(ImGuiKey_Escape), ui_point_under_mouse(view, proj) },
+			[this](std::span<const moved_element> moved) { return m_on_ui_moved && m_on_ui_moved(moved); });
+	}
+
+	void viewport_panel::render_ui_selection(entt::registry& reg, const glm::mat4& view, const glm::mat4& proj, bool editable)
+	{
+		if (reg.view<scn::ui_rect>().empty() || m_selection.get() == entt::null)
+			return;
+		const std::vector<std::uint64_t> ids = m_selected_nodes ? m_selected_nodes() : std::vector<std::uint64_t>{};
+		const std::vector<entt::entity> selected = ui_selection(reg, ids, m_selection.get());
+
+		ImDrawList* draw = ImGui::GetWindowDrawList();
+		const ImVec2 origin(m_image_pos.x, m_image_pos.y);
+		draw->PushClipRect(origin, ImVec2(origin.x + m_viewport_size.x, origin.y + m_viewport_size.y), true);
+		const ImU32 color = ImGui::ColorConvertFloat4ToU32(colors().info);
+		for (const entt::entity element : selected) {
+			const auto corners = ui_element_outline(reg, element);
+			if (!corners)
+				continue;
+			ImVec2 at[4];
+			bool in_front = true;
+			for (int i = 0; i < 4; ++i)
+				in_front = world_to_screen((*corners)[i], proj * view, origin.x, origin.y, m_viewport_size.x, m_viewport_size.y, at[i]) && in_front;
+			if (in_front)
+				draw->AddQuad(at[0], at[1], at[2], at[3], color, std::max(1.f, dpi_px(1.f)));
+		}
+		draw->PopClipRect();
+
+		if (editable && is_ui_element_selected())
+			render_ui_gizmo(reg, selected, view, proj);
+	}
+
+	void viewport_panel::render_ui_gizmo(entt::registry& reg, std::span<const entt::entity> selected, const glm::mat4& view, const glm::mat4& proj)
+	{
+		const ecs::entity primary = m_selection.get();
+		// A primary that cannot be moved gives the gizmo to one that can.
+		const entt::entity movable = ui_gizmo_element(reg, selected);
+		const auto* rect = reg.try_get<scn::ui_rect>(movable != entt::null ? movable : entt::entity{ primary });
+		if (!rect)
+			return;
+		const glm::mat4 space = scn::ui_element_matrix(*rect);
+		const glm::vec2 size = rect->max - rect->min;
+		const glm::vec3 center{ space * glm::vec4{ size.x * 0.5f, -size.y * 0.5f, 0.f, 1.f } };
+		// Long enough to have a direction on the screen however far the camera is.
+		constexpr float k_axis_units = 100.f;
+		const glm::mat4 view_projection = proj * view;
+		ImVec2 origin, along_x, along_y;
+		const auto project = [&](const glm::vec3& point, ImVec2& out) {
+			return world_to_screen(point, view_projection, m_image_pos.x, m_image_pos.y, m_viewport_size.x, m_viewport_size.y, out);
+		};
+		if (!project(center, origin)
+			|| !project(center + glm::vec3{ space * glm::vec4{ k_axis_units, 0.f, 0.f, 0.f } }, along_x)
+			|| !project(center + glm::vec3{ space * glm::vec4{ 0.f, -k_axis_units, 0.f, 0.f } }, along_y))
+			return;
+
+		ImDrawList* draw = ImGui::GetWindowDrawList();
+		const float handle = GIZMO_HANDLE_R;
+		if (movable == entt::null) {
+			const std::string blocker = ui_move_blocker(reg, primary);
+			ImGui::SetCursorScreenPos({ origin.x - handle, origin.y - handle });
+			ImGui::InvisibleButton("##ui_fixed", { handle * 2.f, handle * 2.f });
+			draw->AddRectFilled({ origin.x - handle, origin.y - handle }, { origin.x + handle, origin.y + handle },
+				ImGui::GetColorU32(ImGuiCol_TextDisabled));
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Cannot be moved: %s", blocker.c_str());
+			return;
+		}
+
+		const auto handle_of = [&](ui_drag_axis axis, ImVec2 at, ImU32 color) {
+			ImGui::SetCursorScreenPos({ at.x - handle, at.y - handle });
+			ImGui::PushID(400 + static_cast<int>(axis));
+			ImGui::InvisibleButton("##ui_move", { handle * 2.f, handle * 2.f });
+			const bool activated = ImGui::IsItemActivated();
+			const bool hovered = ImGui::IsItemHovered();
+			ImGui::PopID();
+
+			const bool dragged = m_ui_drag.active() && m_ui_drag.axis() == axis;
+			const ImU32 shown = hovered || dragged ? GIZMO_HOVER : color;
+			if (axis == ui_drag_axis::both) {
+				draw->AddRectFilled({ at.x - handle, at.y - handle }, { at.x + handle, at.y + handle }, shown);
+			} else {
+				draw->AddLine(origin, at, shown, GIZMO_LINE_W);
+				draw->AddCircleFilled(at, handle, shown);
+			}
+
+			if (activated) {
+				if (const auto start = ui_point_under_mouse(view, proj))
+					m_ui_drag.begin(reg, selected, primary, axis, *start);
+			}
+		};
+		const auto tip = [&origin](ImVec2 along) {
+			const axis_screen_info axis = compute_axis(origin, along, GIZMO_ARROW_PX);
+			return axis.valid ? axis.tip : origin;
+		};
+		handle_of(ui_drag_axis::x, tip(along_x), GIZMO_X);
+		handle_of(ui_drag_axis::y, tip(along_y), GIZMO_Y);
+		handle_of(ui_drag_axis::both, origin, GIZMO_Z);
 	}
 
 	void viewport_panel::render_fps_overlay()

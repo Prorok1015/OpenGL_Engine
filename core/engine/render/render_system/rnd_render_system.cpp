@@ -190,6 +190,7 @@ struct rnd::render_system::pipeline_parts
 	pipeline_parts(desc::desc_system& descs, res::resource_system& resources, material_instance_cache& instances,
 		material_groups& groups, texture_manager& textures)
 		: instances(instances)
+		, resources(resources)
 		, targets(textures)
 		, library(resources, descs, registry, stream, [this](const compiled_pipeline& pipeline) { add_modes(pipeline); })
 	{
@@ -308,17 +309,81 @@ struct rnd::render_system::pipeline_parts
 		}
 	}
 
+	struct live_pipeline
+	{
+		res::tag file;
+		res::tag copy;
+		std::string key;
+	};
+
+	// The same for two tags of one file: its ID when the asset index knows it, else the path without "." and "//".
+	std::string file_key(const res::tag& tag) const
+	{
+		if (const std::optional<res::asset_id> id = resources.asset_id_of(tag)) {
+			return res::to_text(*id);
+		}
+		return std::format("{}://{}", tag.protocol(), std::filesystem::path(tag.relative()).lexically_normal().generic_string());
+	}
+
+	// By the tag the copy was set with first: the file may have been renamed, deleted or given an ID since.
+	const live_pipeline* live_of(const res::tag& file) const
+	{
+		auto found = std::ranges::find(live, file, &live_pipeline::file);
+		if (found == live.end()) {
+			found = std::ranges::find(live, file_key(file), &live_pipeline::key);
+		}
+		return found == live.end() ? nullptr : &*found;
+	}
+
+	// The keys and the kept answers hold for one state of the asset index.
+	void follow_asset_index()
+	{
+		if (const std::uint64_t epoch = resources.asset_index_epoch(); epoch != live_index_epoch) {
+			live_index_epoch = epoch;
+			for (live_pipeline& shadow : live) {
+				shadow.key = file_key(shadow.file);
+			}
+			live_by_asked.clear();
+		}
+	}
+
+	// The copy that stands for the tag a view asks with, or an empty one. The answer is kept, so a frame allocates nothing.
+	const res::tag& live_copy_of(const res::tag& asked)
+	{
+		follow_asset_index();
+		auto found = live_by_asked.find(asked);
+		if (found == live_by_asked.end()) {
+			const live_pipeline* shadow = live_of(asked);
+			found = live_by_asked.emplace(asked, shadow ? shadow->copy : res::tag{}).first;
+		}
+		return found->second;
+	}
+
+	// The runtime of a pipeline a view names: its live copy's when that has one. Both are asked for, so both are held.
+	pipeline_runtime* built_of(const res::tag& file)
+	{
+		pipeline_runtime* built = library.find(file);
+		if (!live.empty()) {
+			if (const res::tag& copy = live_copy_of(file); copy.is_valid()) {
+				if (pipeline_runtime* edited = library.find(copy)) {
+					return edited;
+				}
+			}
+		}
+		return built;
+	}
+
 	// What draws a view whose camera names `own`: its pipeline, else the project's, else the one of set_pipeline; null
 	// when none of them built.
 	pipeline_runtime* runtime_of(const res::tag& own)
 	{
 		if (own.is_valid()) {
-			if (pipeline_runtime* built = library.find(own)) {
+			if (pipeline_runtime* built = built_of(own)) {
 				return built;
 			}
 		}
 		if (project.is_valid()) {
-			if (pipeline_runtime* built = library.find(project)) {
+			if (pipeline_runtime* built = built_of(project)) {
 				return built;
 			}
 		}
@@ -327,6 +392,10 @@ struct rnd::render_system::pipeline_parts
 
 	// Declared before the registrations and the runtimes, which refer to them.
 	material_instance_cache& instances;
+	res::resource_system& resources;
+	std::vector<live_pipeline> live;
+	std::unordered_map<res::tag, res::tag> live_by_asked;
+	std::uint64_t live_index_epoch = 0;
 	std::vector<shader_pass_mode> modes;
 	shader_pass_fallbacks fallbacks;
 	frame_stream_buffer stream;
@@ -729,6 +798,10 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 {
 	std::vector<pipeline_problem> out;
 	m_pipeline->library.for_each([&](const res::tag& tag, const std::vector<pipeline_problem>& problems, const pipeline_runtime* built) {
+		// A live copy's rows are asked for by its file.
+		if (std::ranges::find(m_pipeline->live, tag, &pipeline_parts::live_pipeline::copy) != m_pipeline->live.end()) {
+			return;
+		}
 		for (const pipeline_problem& problem : problems) {
 			out.push_back(problem);
 			out.back().scope = tag;
@@ -750,6 +823,57 @@ std::uint64_t rnd::render_system::pipeline_problems_generation() const
 bool rnd::render_system::draws_pipeline(const res::tag& pipeline) const
 {
 	return m_pipeline->library.holds(pipeline);
+}
+
+void rnd::render_system::set_live_pipeline(const res::tag& file, const res::tag& copy)
+{
+	clear_live_pipeline(file);
+	m_pipeline->live.push_back({ file, copy, m_pipeline->file_key(file) });
+	m_pipeline->live_by_asked.clear();
+}
+
+void rnd::render_system::clear_live_pipeline(const res::tag& file)
+{
+	const pipeline_parts::live_pipeline* shadow = m_pipeline->live_of(file);
+	if (!shadow) {
+		return;
+	}
+	m_pipeline->library.drop(shadow->copy);
+	m_pipeline->live.erase(m_pipeline->live.begin() + (shadow - m_pipeline->live.data()));
+	m_pipeline->live_by_asked.clear();
+}
+
+bool rnd::render_system::live_pipeline_building(const res::tag& file) const
+{
+	const pipeline_parts::live_pipeline* shadow = m_pipeline->live_of(file);
+	return shadow && m_pipeline->library.pending(shadow->copy);
+}
+
+std::vector<rnd::pipeline_problem> rnd::render_system::live_pipeline_problems(const res::tag& file) const
+{
+	std::vector<pipeline_problem> out;
+	const pipeline_parts::live_pipeline* shadow = m_pipeline->live_of(file);
+	if (!shadow) {
+		return out;
+	}
+	m_pipeline->library.for_each([&](const res::tag& tag, const std::vector<pipeline_problem>& problems, const pipeline_runtime* built) {
+		if (tag != shadow->copy) {
+			return;
+		}
+		out = problems;
+		if (built && problems.empty()) {
+			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
+			append_setting_warnings(tag, built->pipeline(), out);
+		}
+	});
+	for (pipeline_problem& problem : out) {
+		problem.scope = file;
+		for (std::size_t at = problem.message.find(shadow->copy.view()); at != std::string::npos;
+			at = problem.message.find(shadow->copy.view(), at + file.view().size())) {
+			problem.message.replace(at, shadow->copy.view().size(), file.view());
+		}
+	}
+	return out;
 }
 
 void rnd::render_system::set_default_pipeline(const res::tag& pipeline)

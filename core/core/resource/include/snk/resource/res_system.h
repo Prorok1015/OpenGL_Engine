@@ -263,6 +263,8 @@ namespace res
 		// #46, tests) everything is keyed by tag, as before. Setting another index (nullptr detaches it) evicts what waits
 		// for a batch and binds every tag anew: entries move to their new key, none is lost.
 		void set_asset_index(std::shared_ptr<const asset_index> index);
+		// Moves when the index is set or changes: what a caller derived from asset_id_of is derived again.
+		std::uint64_t asset_index_epoch() const { return root().m_rebind_epoch.load(std::memory_order_acquire); }
 		// The number of the batch subscribe_changes listeners are being given now (main thread, inside a listener): the
 		// index owner passes the last one it has taken in to apply_asset_batch. Batches are numbered as the watcher makes
 		// them, so a number names the changes that batch holds, whenever it is delivered.
