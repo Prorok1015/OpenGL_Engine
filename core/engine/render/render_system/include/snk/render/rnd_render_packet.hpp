@@ -50,9 +50,18 @@ namespace rnd {
 		float time = 0.0f;
 		// The res:// pipeline desc that draws this camera (scn::camera_pipeline); empty: the project's default.
 		res::tag pipeline;
-		// Layers the camera draws, bit i is layer i.
+		// Layers the camera draws, bit i is layer i. An extractor applies it (visible_layers): the packet has only what it leaves.
 		std::uint32_t cull_mask = ~std::uint32_t{ 0 };
 	};
+
+	// draw_call_t::layers of a draw on `layers` for a camera with `cull_mask`; none: the camera does not draw it. A mask of all
+	// the layers cuts nothing, a draw on no layer included.
+	inline std::optional<uint32_t> visible_layers(uint32_t layers, uint32_t cull_mask)
+	{
+		const uint32_t visible = layers & cull_mask;
+		if (visible == 0 && cull_mask != ~uint32_t{ 0 }) return std::nullopt;
+		return visible;
+	}
 
 	// Where a camera's main color goes: straight to the window's default framebuffer, or into a texture.
 	enum class render_target_kind : uint8_t { backbuffer, texture };
@@ -196,8 +205,8 @@ namespace rnd {
 		texture_id texture;
 		// 1: `clip_rect` holds, 0: the draw is not clipped.
 		uint32_t clipped = 0;
-		// {left, bottom, width, height}: pixels of the target, the origin at its bottom left, as
-		// driver_interface::set_scissor takes it.
+		// {left, bottom, width, height} in pixels, the origin at the bottom left, in the coordinates of the camera's viewport
+		// (clip_rect_from_top_left makes one). A pass that draws the view elsewhere in its target moves it with the view.
 		glm::ivec4 clip_rect{ 0 };
 		// The part of the texture of sampler 0 to read. With `texture` set it holds as it is; without, a whole_uv_rect leaves
 		// the material's own rect, so a block of only a tint or a clip rect does not lose the material's place in an atlas.
@@ -208,6 +217,13 @@ namespace rnd {
 		glm::vec4 slice_uv{ 0.0f };
 	};
 	static_assert(std::is_trivially_copyable_v<per_draw_params> && std::is_standard_layout_v<per_draw_params>);
+
+	// The clip_rect of `rect`, {left, top, width, height} in pixels of the view counted from its top left corner, as UI lays
+	// out. The one place that turns the axis over.
+	inline glm::ivec4 clip_rect_from_top_left(const glm::ivec4& rect, const glm::ivec4& viewport)
+	{
+		return { viewport.x + rect.x, viewport.y + viewport.w - rect.y - rect.w, rect.z, rect.w };
+	}
 
 	// A vertex of the frame's vertex stream (text, UI quads), in the space of the draw's transform.
 	struct stream_vertex
@@ -256,12 +272,21 @@ namespace rnd {
 		return pass_bits | (pipe << 42) | (mat << sort_key_depth_bits) | depth;
 	}
 
+	// The quantized view depth a sort key was made with.
+	inline uint32_t depth_of_sort_key(uint64_t key)
+	{
+		constexpr uint64_t depth_mask = (uint64_t{1} << sort_key_depth_bits) - 1;
+		const bool transparent = (key >> 62) == static_cast<uint64_t>(draw_pass::transparent);
+		return static_cast<uint32_t>(transparent ? depth_mask - ((key >> 42) & depth_mask) : key & depth_mask);
+	}
+
 	// draw_call_t::hierarchy_order: every node has this many places in a row, so what one node draws has an order of its own
-	// (a panel, then its text), whatever the materials. Draws of one place keep the packet's order.
+	// (a mesh, a panel over it, then its text), whatever the materials. Draws of one place keep the packet's order.
 	namespace hierarchy_place
 	{
 		inline constexpr uint32_t mesh = 0;
-		inline constexpr uint32_t text = 1;
+		inline constexpr uint32_t image = 1;
+		inline constexpr uint32_t text = 2;
 		// The rest is spare.
 		inline constexpr uint32_t per_node = 4;
 		// Of an entity outside the node tree, and while no pass sorts by the hierarchy: after the whole tree.
@@ -294,7 +319,8 @@ namespace rnd {
 		// Appended (#1623). What sort `hierarchy` orders by: the place of the draw's node in the walk of its world, times
 		// hierarchy_place::per_node, plus the place of the draw in the node (hierarchy_place).
 		uint32_t hierarchy_order = hierarchy_place::after_tree;
-		// The bits of the entity's scn::spatial_layers: a pass draws the layers its filter names. Layer 0 by default.
+		// The entity's scn::spatial_layers that the camera draws (visible_layers): a pass draws the layers its
+		// filter names. Layer 0 by default.
 		uint32_t layers = 1u;
 		per_draw_id per_draw;
 	};

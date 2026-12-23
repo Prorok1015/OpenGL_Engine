@@ -1107,6 +1107,13 @@ std::optional<std::vector<std::string>> cfg::config_view::list(std::string_view 
 	return std::nullopt;
 }
 
+const cfg::variable_base* cfg::find_variable(const std::string& name)
+{
+	const auto& vars = cfg::config_manager::instance().registered_variables;
+	const auto it = vars.find(name);
+	return it == vars.end() || it->second.empty() ? nullptr : it->second.front();
+}
+
 std::optional<std::string> cfg::config_view::value(std::string_view name) const
 {
 	const auto& vars = cfg::config_manager::instance().registered_variables;

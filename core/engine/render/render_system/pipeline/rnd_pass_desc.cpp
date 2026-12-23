@@ -2,11 +2,13 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace
@@ -102,6 +104,23 @@ std::optional<std::pair<std::string, std::string>> rnd::check_pass_fields(const 
 			? std::format("the value of '{}' does not fit", failure.pointer)
 			: std::format("the value of '{}' does not fit: expected {}", failure.pointer, expected) };
 	}
+	// The schema takes any value of a custom element, and reading one bad value would drop the whole map.
+	if (const json::value* params = fields.if_contains("params"); params && !params->is_null()) {
+		if (!params->is_object()) {
+			return std::pair{ std::string{ "/params" }, std::string{ "'params' is an object of values by name" } };
+		}
+		for (const auto& member : params->get_object()) {
+			if (member.key().empty()) {
+				return std::pair{ std::string{ "/params" }, std::string{ "a param has a name" } };
+			}
+			pass_param_value read;
+			if (!member.value().is_null() && !desc::json_codec<pass_param_value>::from_json(read, member.value())) {
+				const std::string_view name{ member.key() };
+				return std::pair{ "/params/" + res::json_pointer_token(name),
+					std::format("param '{}' is a number or a list of 1 to 4 numbers", name) };
+			}
+		}
+	}
 	return std::nullopt;
 }
 
@@ -109,4 +128,32 @@ void rnd::pass_desc::deserialize(desc::desc_system& desc_system, const json::obj
 {
 	const json::object normalized = normalize_pass_json(data);
 	desc::schema_desc<pass_desc, desc::schema_kind::desc>::deserialize(desc_system, normalized);
+}
+
+std::optional<std::uint32_t> rnd::layer_mask_of(std::string_view layers)
+{
+	if (layers == "all") {
+		return k_all_layers;
+	}
+	std::uint32_t mask = 0;
+	const char* at = layers.data();
+	const char* const end = at + layers.size();
+	const auto skip_spaces = [&] { while (at != end && *at == ' ') ++at; };
+	for (;;) {
+		skip_spaces();
+		std::uint32_t layer = 0;
+		const auto [next, error] = std::from_chars(at, end, layer);
+		if (error != std::errc{} || layer > 31) {
+			return std::nullopt;
+		}
+		mask |= 1u << layer;
+		at = next;
+		skip_spaces();
+		if (at == end) {
+			return mask;
+		}
+		if (*at++ != ',') {
+			return std::nullopt;
+		}
+	}
 }

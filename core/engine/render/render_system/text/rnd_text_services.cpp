@@ -1,4 +1,6 @@
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/render/rnd_engine_material.h>
+#include <snk/render/rnd_material_desc.h>
 
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/engine_assert.h>
@@ -7,6 +9,8 @@
 #include <snk/resource/res_system.h>
 
 #include <algorithm>
+#include <optional>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -165,6 +169,7 @@ rnd::text_services::text_services(res::resource_system& resources, std::size_t c
 	const glyph_atlas_options& atlas_options, glyph_atlas_ports atlas_ports)
 	: m_resources(resources)
 	, m_cache_entries(cache_entries)
+	, m_page_texture(atlas_ports.page_texture)
 	, m_atlas(std::make_unique<glyph_atlas>(atlas_options, std::move(atlas_ports)))
 	, m_tasks_lifetime(std::make_unique<ds::lifetime>(ds::lifetime_option::cancel_on_destroy))
 	, m_owner_thread(std::this_thread::get_id())
@@ -597,6 +602,22 @@ std::size_t rnd::text_services::flush_glyph_uploads()
 {
 	ASSERT_MSG(on_owner_thread(), "text_services::flush_glyph_uploads: the owner thread only");
 	return m_atlas->flush_uploads();
+}
+
+std::shared_ptr<rnd::material_desc> rnd::text_services::text_material(text_render_mode mode)
+{
+	ASSERT_MSG(on_owner_thread(), "text_services::text_material: the owner thread only");
+	std::unique_ptr<engine_material>& material = m_materials[static_cast<std::size_t>(mode)];
+	if (!material) {
+		material = std::make_unique<engine_material>(m_resources, m_resources.engine_file(mode == text_render_mode::cutout
+			? "materials/text_sdf_cutout.material.desc" : "materials/text_sdf.material.desc"));
+	}
+	return material->get();
+}
+
+rnd::texture_id rnd::text_services::page_texture(std::uint32_t page) const
+{
+	return m_page_texture ? m_page_texture(page) : texture_id{};
 }
 
 const rnd::glyph_atlas& rnd::text_services::atlas() const noexcept

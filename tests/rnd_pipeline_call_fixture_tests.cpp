@@ -11,6 +11,9 @@
 #include <snk/render/rnd_shader_problem.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_material_params_override.h>
+#include <snk/scene/scn_spatial.h>
 #include <memory>
 
 #include <algorithm>
@@ -931,6 +934,228 @@ BOOST_AUTO_TEST_CASE(SortHierarchy_KeepsTheOrderOfDrawsOfOnePlace)
 	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
 }
 
+namespace
+{
+	void set_screen_filter(pipeline_call_fixture& fx, const std::function<void(rnd::pass_filter_desc&)>& change)
+	{
+		rnd::compiled_pipeline pipeline = default_pipeline_with_mode(fx, "depth_only");
+		const auto screen = std::ranges::find(pipeline.passes, "opaque_screen", &rnd::compiled_pipeline_pass::name);
+		BOOST_REQUIRE(screen != pipeline.passes.end());
+		BOOST_REQUIRE(screen->pass.filter.has_value());
+		change(*screen->pass.filter);
+		BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+	}
+
+	std::vector<unsigned int> index_counts(const recorded_pass& pass)
+	{
+		std::vector<unsigned int> out;
+		for (const recorded_draw& draw : pass.draws) out.push_back(draw.index_count);
+		return out;
+	}
+}
+
+// #1623: by depth over both queues, whatever the materials; the index count names the mesh.
+BOOST_AUTO_TEST_CASE(DepthSorts_OrderBothQueuesByDistance)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("depth");
+	fx.add_camera(world, 0, k_vp);
+	const auto opaque = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto other = fx.make_material("other", scn::pass_queue::OPAQUE, "shaders/mix_opaque_trans_scene.shader.desc");
+	const auto blended = fx.make_material("blended", scn::pass_queue::TRANSPARENT, "shaders/mix_opaque_trans_scene.shader.desc");
+	fx.add_mesh(world, "far", k_box_geom, k_box_vertices, 24, opaque, { 0.f, 0.f, -40.f });
+	fx.add_mesh(world, "near", k_box_geom, k_box_vertices, 6, opaque, { 0.f, 0.f, -2.f });
+	fx.add_mesh(world, "third", k_box_geom, k_box_vertices, 18, other, { 0.f, 0.f, -20.f });
+	fx.add_mesh(world, "second", k_box_geom, k_box_vertices, 12, blended, { 0.f, 0.f, -8.f });
+
+	std::vector<unsigned int> expected{ 6, 12, 18, 24 };
+	for (const rnd::pass_sort_mode sort : { rnd::pass_sort_mode::front_to_back, rnd::pass_sort_mode::back_to_front }) {
+		set_screen_filter(fx, [&](rnd::pass_filter_desc& filter) {
+			filter.queue = rnd::pass_filter_queue::all;
+			filter.sort = sort;
+		});
+		BOOST_TEST(index_counts(pass_named(fx.capture_frame(), "opaque_screen")) == expected, boost::test_tools::per_element());
+		std::ranges::reverse(expected);
+	}
+}
+
+// #1623: a pass draws the entities on one of its layers; one without spatial_layers is on layer 0, "all" takes one on none.
+BOOST_AUTO_TEST_CASE(LayersOfAPass_FilterTheDraws)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("layers");
+	fx.add_camera(world, 0, k_vp);
+	const auto material = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto mesh = [&](std::size_t indices) {
+		return fx.add_mesh(world, "m" + std::to_string(indices), k_box_geom, k_box_vertices, indices, material, { 0.f, 0.f, -6.f });
+	};
+	mesh(6);
+	auto& reg = world.state();
+	reg.emplace<scn::spatial_layers>(mesh(12), scn::spatial_layers{ scn::spatial_mask::from_raw(1u << 5) });
+	reg.emplace<scn::spatial_layers>(mesh(18), scn::spatial_layers{ scn::spatial_mask::from_raw((1u << 5) | (1u << 31)) });
+	reg.emplace<scn::spatial_layers>(mesh(24), scn::spatial_layers{ scn::spatial_mask::from_raw(0u) });
+
+	const auto drawn_with = [&](const char* layers) {
+		set_screen_filter(fx, [&](rnd::pass_filter_desc& filter) { filter.layers = layers; });
+		std::vector<unsigned int> drawn = index_counts(pass_named(fx.capture_frame(), "opaque_screen"));
+		std::ranges::sort(drawn);
+		return drawn;
+	};
+	BOOST_TEST((drawn_with("all") == std::vector<unsigned int>{ 6, 12, 18, 24 }));
+	BOOST_TEST((drawn_with("0") == std::vector<unsigned int>{ 6 }));
+	BOOST_TEST((drawn_with("5") == std::vector<unsigned int>{ 12, 18 }));
+	BOOST_TEST((drawn_with("0,31") == std::vector<unsigned int>{ 6, 18 }));
+	BOOST_TEST(drawn_with("7").empty());
+}
+
+// #1623: a draw needs one layer that the entity, the camera's mask and the pass all have.
+BOOST_AUTO_TEST_CASE(CullMaskOfACamera_AndLayersOfAPass_MustShareALayerOfTheDraw)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("cull_mask");
+	fx.add_camera(world, 0, k_vp);
+	auto& reg = world.state();
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	const entt::entity mesh = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	reg.emplace<scn::spatial_layers>(mesh, scn::spatial_layers{ scn::spatial_mask::from_raw((1u << 0) | (1u << 5)) });
+	reg.emplace<scn::camera_pipeline>(camera).cull_mask = scn::spatial_mask::from_raw(1u << 0);
+
+	const auto drawn_with = [&](const char* layers) {
+		set_screen_filter(fx, [&](rnd::pass_filter_desc& filter) { filter.layers = layers; });
+		return pass_named(fx.capture_frame(), "opaque_screen").draws.size();
+	};
+	BOOST_TEST(drawn_with("5") == 0u);
+	BOOST_TEST(drawn_with("0") == 1u);
+	reg.get<scn::camera_pipeline>(camera).cull_mask = scn::spatial_mask::all();
+	BOOST_TEST(drawn_with("5") == 1u);
+}
+
+// #1623: what a camera does not draw is not in its packet at all, and takes no parameters and no geometry there.
+BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("two_masks");
+	auto& reg = world.state();
+	fx.add_camera(world, 0, k_vp);
+	fx.add_camera(world, 1, k_vp);
+	for (auto [entity, camera] : reg.view<scn::camera_component>().each()) {
+		reg.emplace<scn::camera_pipeline>(entity).cull_mask =
+			camera.layer == 0 ? scn::spatial_mask::all() : scn::spatial_mask::from_raw(1u << 0);
+	}
+	fx.add_skybox(world);
+	const auto material = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	const auto mesh = [&](std::size_t indices, const char* geometry) {
+		return fx.add_mesh(world, "m" + std::to_string(indices), res::tag::make(geometry), k_box_vertices, indices, material,
+			{ 0.f, 0.f, -6.f });
+	};
+	mesh(6, "shapes/box.geom.desc");
+	const entt::entity on_layer_5 = mesh(12, "shapes/sphere.geom.desc");
+	reg.emplace<scn::spatial_layers>(on_layer_5, scn::spatial_layers{ scn::spatial_mask::from_raw(1u << 5) });
+	reg.emplace<scn::material_params_override>(on_layer_5).mask = 1u;
+	reg.emplace<scn::spatial_layers>(mesh(18, "shapes/box.geom.desc"), scn::spatial_layers{ scn::spatial_mask::from_raw(0u) });
+
+	std::size_t packets = 0;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		++packets;
+		std::vector<unsigned int> counts;
+		for (const rnd::draw_call_t& draw : packet.opaque_draws) counts.push_back(draw.indices_count);
+		std::ranges::sort(counts);
+		const bool all = packet.camera.render_priority == 0;
+		BOOST_TEST_CONTEXT("camera " << packet.camera.render_priority) {
+			BOOST_TEST((counts == (all ? std::vector<unsigned int>{ 6, 12, 18 } : std::vector<unsigned int>{ 6 })));
+			BOOST_TEST(packet.params.size() == (all ? 1u : 0u));
+			BOOST_TEST(packet.geometries.size() == (all ? 2u : 1u));
+			BOOST_TEST(packet.skybox_material.has_value());
+		}
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	fx.capture_frame();
+	// Two cameras in each of the warm-up frames and the recorded one.
+	BOOST_TEST(packets == 6u);
+}
+
+// #1623: a clipped draw sets its rect cut to the view, the others the view's; one with nothing left is not drawn. Without a
+// clipped draw no pipeline tests the scissor.
+BOOST_AUTO_TEST_CASE(ClipRects_ScissorTheirDraws_AndNoOther)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("clip");
+	fx.add_camera(world, 0, k_vp);
+	const auto material = fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	for (const std::size_t indices : { 6, 12, 18, 24 }) {
+		fx.add_mesh(world, "m" + std::to_string(indices), k_box_geom, k_box_vertices, indices, material, { 0.f, 0.f, -6.f });
+	}
+	const auto editor = std::make_shared<packet_editor>();
+	bool clip = true;
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		if (!clip) return;
+		const auto clip_to = [&](rnd::draw_call_t& draw, const glm::ivec4& rect) {
+			rnd::per_draw_params own;
+			own.clipped = 1;
+			own.clip_rect = rect;
+			draw.per_draw.index = static_cast<std::uint32_t>(packet.per_draw.size());
+			packet.per_draw.push_back(own);
+		};
+		for (rnd::draw_call_t& draw : packet.opaque_draws) {
+			if (draw.indices_count == 12) clip_to(draw, { 10, 20, 100, 50 });
+			if (draw.indices_count == 18) clip_to(draw, { 300, -10, 100, 50 });
+			if (draw.indices_count == 24) clip_to(draw, { 400, 0, 100, 50 });
+		}
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	const recorded_frame frame = fx.capture_frame();
+	for (const std::string_view name : { "prepass", "opaque_screen" }) {
+		BOOST_TEST_CONTEXT("pass " << name) {
+			const recorded_pass& pass = pass_named(frame, name);
+			BOOST_REQUIRE_EQUAL(pass.draws.size(), 3u);
+			for (const recorded_draw& draw : pass.draws) {
+				BOOST_REQUIRE(draw.scissor.has_value());
+				const glm::ivec4 expected = draw.index_count == 12 ? glm::ivec4{ 10, 20, 100, 50 }
+					: draw.index_count == 18 ? glm::ivec4{ 300, 0, 20, 40 } : k_vp;
+				BOOST_TEST((*draw.scissor == expected), "a mesh of " << draw.index_count << " indices");
+			}
+		}
+	}
+
+	clip = false;
+	const recorded_frame plain = fx.capture_frame();
+	BOOST_TEST(pass_named(plain, "opaque_screen").draws.size() == 4u);
+	for (const recorded_draw& draw : pass_named(plain, "opaque_screen").draws) BOOST_TEST(!draw.scissor.has_value());
+}
+
+// #1623: a clip rect moves with the view: from the corner in a target of the view's size, at the camera's offset in the window.
+BOOST_AUTO_TEST_CASE(AClipRectOfAnOffsetCamera_MovesWithTheView)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("offset_clip");
+	const glm::ivec4 vp{ 8, 12, 320, 200 };
+	fx.add_camera(world, 0, vp);
+	fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		fx.make_material("opaque", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		rnd::per_draw_params own;
+		own.clipped = 1;
+		own.clip_rect = rnd::clip_rect_from_top_left({ 10, 130, 100, 50 }, vp);
+		packet.per_draw.push_back(own);
+		packet.opaque_draws.at(0).per_draw.index = 0;
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	const recorded_frame frame = fx.capture_frame();
+	const auto scissor_in = [&](std::string_view name) {
+		const recorded_pass& pass = pass_named(frame, name);
+		BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+		BOOST_REQUIRE(pass.draws[0].scissor.has_value());
+		return *pass.draws[0].scissor;
+	};
+	BOOST_TEST((scissor_in("prepass") == glm::ivec4{ 10, 20, 100, 50 }));
+	BOOST_TEST((scissor_in("opaque_screen") == glm::ivec4{ 18, 32, 100, 50 }));
+}
+
 // The texture camera before the screen camera of one group: the views are drawn one after the other, in this order (#1621).
 BOOST_AUTO_TEST_CASE(TextureThenScreenCameraInOneGroup_RecordsTheGroupsOrder)
 {
@@ -1058,6 +1283,57 @@ BOOST_AUTO_TEST_CASE(ACameraThatClearsNothing_KeepsOnlyTheDepthOfItsOwnPicture)
 	}
 }
 
+// The same between two layers of the window: the view in between takes another depth target.
+BOOST_AUTO_TEST_CASE(ATextureViewBetweenTwoLayersOfTheWindow_LeavesTheLowerLayersDepth)
+{
+	pipeline_call_fixture fx;
+	auto& below = fx.add_world("below");
+	auto& between = fx.add_world("between");
+	auto& above = fx.add_world("above");
+	fx.add_camera(below, 0, k_vp);
+	fx.add_camera(between, 1, k_vp, res::tag(res::tag::memory, "__between_rt"));
+	fx.add_camera(above, 2, k_vp, {}, scn::camera_clear::none);
+	for (scn::world_context* world : { &below, &between, &above }) populate_full_scene(fx, *world);
+
+	const recorded_frame frame = fx.capture_frame();
+	std::vector<const recorded_pass*> prepasses;
+	for (const recorded_pass& pass : frame.passes) {
+		if (pass.name == "prepass") prepasses.push_back(&pass);
+	}
+	BOOST_REQUIRE_EQUAL(prepasses.size(), 3u);
+	for (const recorded_pass* prepass : prepasses) BOOST_REQUIRE(prepass->depth.has_value());
+	BOOST_CHECK(prepasses[0]->depth->target == prepasses[2]->depth->target);
+	BOOST_CHECK(prepasses[0]->depth->target != prepasses[1]->depth->target);
+	BOOST_CHECK((prepasses[1]->depth->load == drv::load_op::clear));
+	BOOST_CHECK((prepasses[2]->depth->load == drv::load_op::load));
+}
+
+// A depth target that cannot be made leaves its writer out, and no later pass loads it as if it were written.
+BOOST_AUTO_TEST_CASE(ADepthTargetThatCannotBeMade_IsNotTakenForWritten)
+{
+	pipeline_call_fixture fx;
+	drv::texture_header other;
+	other.data.extent.width = 1;
+	other.data.extent.height = 1;
+	auto& textures = fx.storage.require<rnd::render_system>().get_texture_manager();
+	// The names the pool would use, whichever of its places the depth gets.
+	for (int place = 0; place < 8; ++place) {
+		textures.generate(res::tag(res::tag::memory, std::format("__pool_{}_depth", place)), other);
+	}
+	auto& world = fx.add_world("no_depth");
+	fx.add_camera(world, 0, k_vp, res::tag(res::tag::memory, "__no_depth_rt"));
+	populate_full_scene(fx, world);
+
+	const recorded_frame frame = fx.capture_frame();	// with no validation error
+	BOOST_TEST(!frame.passes.empty());
+	for (const recorded_pass& pass : frame.passes) {
+		BOOST_TEST_CONTEXT("pass " << pass.name) {
+			BOOST_TEST(pass.name != "prepass");
+			BOOST_TEST(!pass.depth.has_value());
+		}
+	}
+}
+
 // The targets a camera names itself take the place of the pool's.
 BOOST_AUTO_TEST_CASE(ACamerasOwnDepthAndOitTargets_AreUsedInsteadOfThePools)
 {
@@ -1173,6 +1449,108 @@ BOOST_AUTO_TEST_CASE(NoDebugGeometry_RunsNoDebugPass)
 	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "compose" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	BOOST_TEST(!draws_lines(frame));
+}
+
+namespace
+{
+	rnd::compiled_pipeline compiled_from_text(pipeline_call_fixture& fx, const res::tag& tag, std::string_view text)
+	{
+		auto& rs = fx.storage.require<res::resource_system>();
+		BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(std::string{ text })));
+		const auto handle = rs.require_sync<rnd::pipeline_desc>(tag);
+		BOOST_REQUIRE(handle.get_sync());
+		rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, fx.storage.require<desc::desc_system>(), handle);
+		BOOST_REQUIRE(pipeline.ok());
+		return pipeline;
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AClearPass_BeginsOneRenderPassThatClearsItsTargetAndDrawsNothing)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("clear");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world);
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(compiled_from_text(fx,
+		res::tag::make("pipelines/__clear__.pipeline.desc"),
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+			"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+			"targets":{"depth":{"name":"depth","load":"clear"}}}]})")).empty());
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE_EQUAL(frame.passes.size(), 1u);
+	BOOST_TEST(frame.passes[0].draws.empty());
+	BOOST_TEST(frame.passes[0].ended);
+	BOOST_REQUIRE(frame.passes[0].depth.has_value());
+	BOOST_TEST((frame.passes[0].depth->load == drv::load_op::clear));
+}
+
+// The override replaces the program of every object of its pass; each material keeps its defines, and the frame's vertex
+// stream is left out, as the override reads the vertex of a scene mesh.
+BOOST_FIXTURE_TEST_CASE(AShaderOverride_DrawsItsProgramWithTheMaterialsDefines_AndSkipsTheFrameStream, stream_fixture)
+{
+	add_mesh(*world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		make_material("box", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+	const auto draws_of_opaque = [](const recorded_frame& frame) {
+		const auto pass = std::ranges::find(frame.passes, "opaque_screen", &recorded_pass::name);
+		BOOST_REQUIRE(pass != frame.passes.end());
+		return pass->draws;
+	};
+	const std::vector<recorded_draw> own = draws_of_opaque(capture_frame());
+	BOOST_REQUIRE_EQUAL(own.size(), 2u);
+
+	auto& rs = storage.require<res::resource_system>();
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(rs.engine_file("pipelines/default.pipeline.desc"));
+	BOOST_REQUIRE(handle.get_sync());
+	rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle);
+	const auto opaque = std::ranges::find(pipeline.passes, "opaque_screen", &rnd::compiled_pipeline_pass::name);
+	BOOST_REQUIRE(opaque != pipeline.passes.end());
+	BOOST_REQUIRE(opaque->pass.shader.has_value());
+	opaque->pass.shader->shader_override = res::tag::make("shaders/mix_opaque_trans_scene.shader.desc");
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+
+	const recorded_frame frame = capture_frame();
+	BOOST_TEST(stream_draws(frame, "opaque_screen").empty());
+	BOOST_TEST(stream_draws(frame, "prepass").size() == 1u);
+	const std::vector<recorded_draw> overridden = draws_of_opaque(frame);
+	BOOST_REQUIRE_EQUAL(overridden.size(), 1u);
+	BOOST_TEST(overridden[0].index_count == k_box_indices);
+	BOOST_TEST(overridden[0].pipeline.shader.fragment_title.starts_with("mix_opaque_trans_scene"));
+	const auto mesh = std::ranges::find(own, static_cast<unsigned int>(k_box_indices), &recorded_draw::index_count);
+	BOOST_REQUIRE(mesh != own.end());
+	for (const std::string& define : mesh->pipeline.shader.defines) {
+		BOOST_TEST(has_define(overridden[0].pipeline.shader, define), define);
+	}
+}
+
+// A fullscreen pass's bind group follows its own inputs, with the params' block or without, in a repeat group too.
+BOOST_AUTO_TEST_CASE(AFullscreenPassWithOneInput_DrawsUnderTheValidationDriver)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("one_input");
+	fx.add_camera(world, 0, k_vp);
+	const auto screen = [](std::string_view name, std::string_view in, std::string_view out, std::string_view params) {
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"fullscreen",
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"inputs":[{{"name":"{}"}}],"params":{},"targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, in, params, out);
+	};
+	BOOST_TEST(fx.storage.require<rnd::render_system>().set_pipeline(compiled_from_text(fx,
+		res::tag::make("pipelines/__one_input__.pipeline.desc"),
+		std::format(R"({{"__type":"pipeline_desc","__version":1,
+			"targets":{{"ping":{{"format":"RGBA8","size":"view"}},"pong":{{"format":"RGBA8","size":"view"}}}},
+			"passes":[{{"__type":"pass_desc","__version":1,"name":"start","primitive":"clear",
+			"targets":{{"color":[{{"name":"ping","load":"clear"}}]}}}},{},{},
+			{{"repeat":{{"count":2,"swap":["ping","pong"]}},"passes":[{}]}}]}})",
+			screen("plain", "ping", "pong", "{}"), screen("with_params", "pong", "ping", R"({"radius":2})"),
+			screen("blur", "ping", "pong", R"({"radius":3})")))).empty());
+
+	const recorded_frame frame = fx.capture_frame();	// with no validation error
+	const std::vector<std::string> expected{ "plain", "with_params", "blur#0", "blur#1" };
+	std::vector<std::string> drawn;
+	for (const recorded_pass& pass : frame.passes) {
+		if (!pass.draws.empty()) drawn.push_back(pass.name);
+	}
+	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

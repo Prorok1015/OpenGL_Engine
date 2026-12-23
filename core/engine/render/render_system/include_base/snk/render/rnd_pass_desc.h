@@ -11,7 +11,9 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -178,6 +180,11 @@ namespace rnd
 		return { false, driver::face_culling_state::mode::BACK };
 	}
 
+	inline constexpr std::uint32_t k_all_layers = ~std::uint32_t{ 0 };
+	// The mask of a filter's `layers`: "all", or numbers of scn::spatial_layers (0..31) with commas between, "0,5". nullopt for
+	// anything else.
+	SNK_API std::optional<std::uint32_t> layer_mask_of(std::string_view layers);
+
 	struct pass_filter_desc
 	{
 		std::optional<pass_filter_queue> queue;
@@ -194,10 +201,12 @@ namespace rnd
 		std::optional<std::string> shader_pass;
 		std::optional<res::tag> vertex;
 		std::optional<res::tag> fragment;
+		// A .shader.desc whose stages draw every object of a draw pass, with each material's defines and constants.
+		std::optional<res::tag> shader_override;
 
 		bool operator==(const pass_shader_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_shader_desc, (), (source, shader_pass, vertex, fragment))
+	BOOST_DESCRIBE_STRUCT(pass_shader_desc, (), (source, shader_pass, vertex, fragment, shader_override))
 
 	struct pass_input_desc
 	{
@@ -292,11 +301,99 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_targets_desc, (), (color, depth))
 
+	// A uniform value of a fullscreen pass: a number or an array of 1 to 4 numbers, read by the shader as a vec4.
+	struct pass_param_value
+	{
+		std::array<float, 4> values{};
+		std::uint8_t count = 1;
+		// Written as an array, also of one number.
+		bool array = false;
+
+		bool operator==(const pass_param_value&) const = default;
+	};
+
+	inline constexpr std::size_t k_max_pass_params = 16;
+
 	class pass_desc;
 }
 
 namespace desc
 {
+	template<>
+	struct json_codec<rnd::pass_param_value>
+	{
+		static json::value to_json(const rnd::pass_param_value& value)
+		{
+			if (!value.array) {
+				return json::value(static_cast<double>(value.values[0]));
+			}
+			json::array out;
+			for (std::size_t i = 0; i < value.count; ++i) out.emplace_back(static_cast<double>(value.values[i]));
+			return out;
+		}
+
+		static bool from_json(rnd::pass_param_value& value, const json::value& in)
+		{
+			rnd::pass_param_value read;
+			const auto number = [](const json::value& item, float& out) {
+				if (!item.is_number()) return false;
+				out = static_cast<float>(item.to_number<double>());
+				return std::isfinite(out);
+			};
+			if (const json::array* items = in.if_array()) {
+				if (items->empty() || items->size() > read.values.size()) return false;
+				read.array = true;
+				read.count = static_cast<std::uint8_t>(items->size());
+				for (std::size_t i = 0; i < items->size(); ++i) {
+					if (!number((*items)[i], read.values[i])) return false;
+				}
+			} else if (!number(in, read.values[0])) {
+				return false;
+			}
+			value = read;
+			return true;
+		}
+	};
+
+	// By name, as the material's "uniforms": a custom keyed field, since a document cannot hold a map of custom values.
+	// A read merges into the values the desc has (its parent's): a name sets or replaces its value, a null takes it away.
+	template<>
+	struct json_codec<std::map<std::string, rnd::pass_param_value, std::less<>>>
+	{
+		using params = std::map<std::string, rnd::pass_param_value, std::less<>>;
+
+		// Null when there are none, so that write_if_valid() leaves the key out.
+		static json::value to_json(const params& values)
+		{
+			if (values.empty()) return {};
+			json::object out;
+			for (const auto& [name, value] : values) out[name] = json_codec<rnd::pass_param_value>::to_json(value);
+			return out;
+		}
+
+		static bool from_json(params& values, const json::value& in)
+		{
+			if (in.is_null()) {
+				values.clear();
+				return true;
+			}
+			const json::object* object = in.if_object();
+			if (!object) return false;
+			params read = values;
+			for (const auto& member : *object) {
+				const std::string name{ member.key() };
+				if (name.empty()) return false;
+				if (member.value().is_null()) {
+					read.erase(name);
+				} else if (!json_codec<rnd::pass_param_value>::from_json(read[name], member.value())) {
+					return false;
+				}
+			}
+			values = std::move(read);
+			return true;
+		}
+	};
+
 	template<>
 	struct enum_names<rnd::pass_filter_queue>
 	{
@@ -360,7 +457,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_filter_desc> = attrs(
 		f("queue").tooltip("Draw queue: opaque, transparent, all or sky"),
-		f("layers").tooltip("Visibility layer mask; 'all' in Step 1"),
+		f("layers").tooltip("Layers the pass draws: 'all', or layer numbers 0 to 31 with commas between, as '0,5'"),
 		f("sort").tooltip("Draw sort order: state, front_to_back, back_to_front or hierarchy"));
 
 	template<>
@@ -368,7 +465,8 @@ namespace desc
 		f("source").tooltip("Shader source for draw passes: material or shader_pass"),
 		f("shader_pass").tooltip("Named shader pass mode declared in .shader.desc passes"),
 		f("vertex").tooltip("Vertex shader stage for fullscreen passes"),
-		f("fragment").tooltip("Fragment shader stage for fullscreen passes"));
+		f("fragment").tooltip("Fragment shader stage for fullscreen passes"),
+		f("shader_override").filter("shader.desc").tooltip("One shader for every object of a draw pass"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_input_desc> = attrs(
@@ -419,7 +517,8 @@ namespace desc
 		f("inputs").ref("pass_input_desc").tooltip("Pipeline targets sampled as inputs"),
 		f("state").ref("pass_state_desc").tooltip("Fixed-function pipeline state"),
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
-		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"));
+		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
+		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name: vec4 pass_params[16], slot PASS_PARAM_<name>"));
 }
 
 namespace rnd
@@ -452,7 +551,8 @@ namespace rnd
 				&& inputs == other.inputs
 				&& state == other.state
 				&& targets == other.targets
-				&& when_empty == other.when_empty;
+				&& when_empty == other.when_empty
+				&& params == other.params;
 		}
 
 		std::optional<std::string> primitive;
@@ -462,8 +562,10 @@ namespace rnd
 		std::optional<pass_state_desc> state;
 		std::optional<pass_targets_desc> targets;
 		std::optional<pass_when_empty> when_empty;
+		// By name, merged by name over a __parent's; the shader's slot of each is its place in this order.
+		std::map<std::string, pass_param_value, std::less<>> params;
 
-		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty), (), ())
+		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty, params), (), ())
 	};
 
 	// Expands the shorthands the schema has no form for: "inputs": ["accum"] (and "target" for "name"), "blend": "none"

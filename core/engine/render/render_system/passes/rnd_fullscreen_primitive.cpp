@@ -16,9 +16,14 @@
 
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <iterator>
+#include <map>
+#include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -36,10 +41,14 @@ namespace
 	// The composition slots the inputs fill in order when they name none (EPIC-85 section 4, step 1).
 	constexpr std::array<std::uint32_t, 2> k_default_input_slots{ rnd::bindings::accum_slot, rnd::bindings::reveal_slot };
 
+	// The driver keeps a layout as long as it lives, so rebuilt pipelines take the same one for the same slots.
+	using input_layouts = std::map<std::pair<std::vector<std::uint32_t>, bool>, rnd::driver::bind_group_layout_handle>;
+
 	class fullscreen_pass final : public rnd::pass_instance
 	{
 	public:
-		fullscreen_pass(const rnd::pass_desc& desc, const res::resource_system& resources)
+		fullscreen_pass(const rnd::pass_desc& desc, const res::resource_system& resources, std::shared_ptr<input_layouts> layouts)
+			: m_layouts(std::move(layouts))
 		{
 			// An engine:// shader is res:// where the engine root is not mounted, as the pass's __parent is.
 			if (desc.shader) {
@@ -53,12 +62,23 @@ namespace
 					m_slots.push_back(input.slot.value_or(i < k_default_input_slots.size() ? k_default_input_slots[i] : static_cast<std::uint32_t>(i)));
 				}
 			}
+			for (const auto& [name, value] : desc.params) {
+				const std::size_t slot = m_defines.size();
+				if (slot >= rnd::k_max_pass_params) break;
+				m_defines.push_back(std::format("PASS_PARAM_{} {}", name, slot));
+				m_params[slot] = glm::vec4{ value.values[0], value.values[1], value.values[2], value.values[3] };
+			}
 			if (desc.state) {
 				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();
 				if (desc.state->blend) {
 					for (const rnd::pass_blend_desc& blend : *desc.state->blend) m_state.blend.push_back(blend.to_driver());
 				}
 			}
+		}
+
+		~fullscreen_pass() override
+		{
+			if (m_drv) m_drv->destroy_buffer(m_param_buffer);
 		}
 
 		void execute(rnd::view_context& view, rnd::driver::driver_interface& drv) override
@@ -82,6 +102,9 @@ namespace
 			rnd::driver::pipeline_desc state = m_state;
 			rnd::driver::set_target_formats(drv, state, pass);
 			state.set_layouts = context.layouts().composite();
+			const rnd::driver::bind_group_layout_handle inputs_layout = layout_of_inputs(drv, context);
+			state.set_layouts[rnd::driver::pass_set] = inputs_layout;
+			if (!m_defines.empty()) ensure_params(drv);
 			rnd::pass_pipelines pipelines(drv, context, state);
 			drv.set_viewport(view.render_area());
 
@@ -103,11 +126,15 @@ namespace
 			if (!m_variant.is_valid()) {
 				rnd::shader_config config;
 				config.cdata.program = m_program;
+				config.cdata.defines = m_defines;
 				m_variant = context.variants().intern(config.cdata);
 			}
 			if (pipelines.bind(m_variant)) {
 				rnd::driver::bind_group_desc group;
-				group.layout = context.layouts().composition;
+				group.layout = inputs_layout;
+				if (!m_defines.empty()) {
+					group.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, m_param_buffer, 0, sizeof(m_params), {} });
+				}
 				for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
 					group.entries.push_back({ rnd::driver::binding_type::texture, m_slots[i], {}, 0, 0, inputs[i] });
 				}
@@ -129,6 +156,42 @@ namespace
 			return glm::vec4{ rnd::view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, viewport) };
 		}
 
+		rnd::driver::bind_group_layout_handle layout_of_inputs(rnd::driver::driver_interface& drv, rnd::render_context& context)
+		{
+			if (m_layout) return m_layout;
+			const bool has_params = !m_defines.empty();
+			if (!has_params && std::ranges::equal(m_slots, k_default_input_slots)) {
+				return context.layouts().composition;
+			}
+			rnd::driver::bind_group_layout_handle& cached = (*m_layouts)[{ m_slots, has_params }];
+			if (!cached) {
+				rnd::driver::bind_group_layout_desc layout;
+				for (const std::uint32_t slot : m_slots) {
+					layout.entries.push_back({ rnd::driver::binding_type::texture, slot, rnd::driver::shader_stage::fragment, false });
+				}
+				if (has_params) {
+					layout.entries.push_back({ rnd::driver::binding_type::ubo, k_params_slot, rnd::driver::shader_stage::all, false });
+				}
+				cached = drv.create_bind_group_layout(layout);
+			}
+			m_layout = cached;
+			return m_layout;
+		}
+
+		// The block's values, written once.
+		void ensure_params(rnd::driver::driver_interface& drv)
+		{
+			if (m_drv) return;
+			rnd::driver::buffer_desc buffer;
+			buffer.size = sizeof(m_params);
+			buffer.usage = rnd::driver::buffer_usage::uniform;
+			buffer.update = rnd::driver::buffer_update::static_data;
+			buffer.debug_name = "PassParams";
+			m_param_buffer = drv.create_buffer(buffer);
+			drv.update_buffer(m_param_buffer, 0, std::as_bytes(std::span(m_params)));
+			m_drv = &drv;
+		}
+
 		void ensure_quad(rnd::driver::driver_interface& drv)
 		{
 			if (m_quad) return;
@@ -145,6 +208,15 @@ namespace
 			m_quad->set_index_buffer(m_indices);
 		}
 
+		// SNK_UBO(1, 0): `vec4 pass_params[16]`.
+		static constexpr std::uint32_t k_params_slot = 0;
+
+		std::vector<std::string> m_defines;
+		std::array<glm::vec4, rnd::k_max_pass_params> m_params{};
+		rnd::driver::driver_interface* m_drv = nullptr;
+		std::shared_ptr<input_layouts> m_layouts;
+		rnd::driver::bind_group_layout_handle m_layout;
+		rnd::driver::buffer_handle m_param_buffer;
 		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
 		rnd::variant_id m_variant;
 		std::vector<std::uint32_t> m_slots;
@@ -180,7 +252,7 @@ namespace
 
 		std::unique_ptr<rnd::pass_instance> create(const boost::json::object& pass) const override
 		{
-			return std::make_unique<fullscreen_pass>(read(pass), m_resources);
+			return std::make_unique<fullscreen_pass>(read(pass), m_resources, m_layouts);
 		}
 
 	private:
@@ -193,6 +265,7 @@ namespace
 
 		desc::desc_system& m_descs;
 		const res::resource_system& m_resources;
+		std::shared_ptr<input_layouts> m_layouts = std::make_shared<input_layouts>();
 	};
 }
 

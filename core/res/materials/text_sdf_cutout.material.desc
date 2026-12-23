@@ -1,0 +1,10 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__guid" : "3b4a4c87-9cde-46d3-895f-90ece8a3b7b2",
+    "defines" : [],
+    "samplers" : ["res://textures/white.txm.desc"],
+    "shader" : "res://shaders/text_sdf_cutout.shader.desc",
+    "queue" : "opaque",
+    "render_mode" : "TRIANGLE"
+}

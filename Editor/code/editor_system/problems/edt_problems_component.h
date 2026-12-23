@@ -1,4 +1,5 @@
 #pragma once
+#include "../controller/edt_render_pipeline_problems.h"
 #include "edt_anim_problems.h"
 #include "edt_atlas_problems.h"
 #include "edt_desc_location.h"
@@ -79,14 +80,16 @@ namespace edt
 		// The shader programs that did not build are problems of the source "shader" (the frame hook; only when the renderer's
 		// problems changed).
 		void follow_shaders();
+		// What the renderer says of the pipelines the views draw with.
+		void follow_pipelines();
 		// The timeline players of every world that cannot play are problems of the source "anim" (the frame hook; only when
 		// the game layer's scene_layer::timeline_problems_generation moved).
 		void follow_timelines();
 		// The embedded worlds the level set could not make are rows of the source "world" (#1630; the frame hook, only when
 		// the set's embedded_world_generation moved).
 		void follow_embedded_worlds();
-		// The rows of every level world's scn::ui_layout_problems are rows of the source "world" (#1635; the frame hook, only
-		// when one of their generations, or the set's worlds, changed).
+		// The rows of every level world's scn::ui_layout_problems and scn::view_problems are rows of the source "world"
+		// (#1635, #1624; the frame hook, only when one of their generations, or the set's worlds, changed).
 		void follow_ui_layout();
 		// The font files of the project that did not load, and the fallback chains that are cut, are rows of the source "fonts.files" (#1652;
 		// the frame hook, only when the asset database's revision moved or a font was still loading). Nothing without FreeType (no font
@@ -114,6 +117,7 @@ namespace edt
 		play_preflight_publisher m_play_preflight;
 		// The source "shader" (#1201).
 		shader_problem_publisher m_shader;
+		pipeline_problem_publisher m_pipelines;
 		// The source "anim" (#1472 PR 3a).
 		anim_problem_publisher m_anim;
 		// The source "fonts.files" (#1652).

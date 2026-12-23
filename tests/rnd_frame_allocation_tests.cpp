@@ -4,17 +4,34 @@
 #if SNK_TEST_COUNTS_HEAP
 
 #include "rnd_pipeline_call_fixture.hpp"
+#include "rnd_test_fonts.hpp"
+#include <snk/render/text/rnd_glyph_atlas_feeder.h>
+#include <snk/render/text/rnd_glyph_rasterizer.h>
+#include <snk/render/text/rnd_text_services.h>
+#include <snk/scene/scn_text.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include "pipeline/rnd_pipeline_library.h"
+#include "rnd_frame_stream_buffer.h"
+#include <snk/config/cfg_variables.h>
+#include <snk/desc/desc_system.h>
+#include <glm/gtc/matrix_transform.hpp>
+#include <string_view>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <memory_resource>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -110,6 +127,7 @@ namespace
 				own.uv_rect = { 0.5f, 0.f, 0.5f, 1.f };
 				own.clipped = 1;
 				own.clip_rect = { 10, 10, 50, 50 };
+				const auto own_index = static_cast<std::uint32_t>(packet.per_draw.size());
 				packet.per_draw.push_back(own);
 
 				rnd::draw_call_t draw;
@@ -117,9 +135,13 @@ namespace
 				draw.material = context.materials->acquire(material.get_sync(), false, false);
 				draw.ind_begin = range.ind_begin;
 				draw.indices_count = range.indices_count;
-				draw.per_draw.index = 0;
+				draw.per_draw.index = own_index;
 				packet.transparent_draws.push_back(draw);
-				packet.opaque_draws.at(0).per_draw.index = 0;
+				// A mesh: a text's draw already has its own.
+				const auto mesh = std::ranges::find_if(packet.opaque_draws,
+					[](const rnd::draw_call_t& opaque) { return !opaque.per_draw.is_valid(); });
+				BOOST_REQUIRE(mesh != packet.opaque_draws.end());
+				mesh->per_draw.index = own_index;
 			}
 		}
 	};
@@ -143,9 +165,108 @@ namespace
 		const auto per_draw = std::make_shared<per_draw_extractor>();
 		per_draw->material = transparent;
 		fx.storage.require<rnd::frame_assembler>().add_extractor(per_draw);
+		// Panels of both materials, one with a texture and a clip rect (#1636).
+		for (const bool premultiplied : { false, true }) {
+			auto& reg = world.state();
+			const entt::entity panel = reg.create();
+			reg.emplace<scn::world_transform>(panel, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+			reg.emplace<scn::ui_image>(panel, scn::ui_image{ .texture = premultiplied ? res::tag{ res::tag::memory, "frame_allocation/card" } : res::tag{},
+				.border = glm::vec4{ 0.1f }, .uv_border = glm::vec4{ 0.25f }, .premultiplied = premultiplied });
+			if (premultiplied) reg.emplace<scn::ui_clip_rect>(panel, scn::ui_clip_rect{ { -1.f, -1.f }, { 1.f, 0.5f } });
+		}
 		fx.add_skybox(world);
 		fx.add_skeleton_debug_line(world, { 0.f, 0.f, -5.f }, { 0.f, 2.f, -5.f });
 		return world;
+	}
+
+	struct square_rasterizer : rnd::glyph_rasterizer_interface
+	{
+		batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
+			std::stop_token) const override
+		{
+			batch_result result;
+			for (const rnd::glyph_request& request : requests) {
+				rnd::glyph_raster raster;
+				raster.request = request;
+				raster.size = { 8, 8 };
+				raster.pixels.assign(64, std::uint8_t{ 255 });
+				result.rasters.push_back(std::move(raster));
+			}
+			return result;
+		}
+	};
+
+	// The stream draws whose texture of their own is an atlas page.
+	struct text_draw_counter final : rnd::extractor_interface
+	{
+		rnd::text_services* services = nullptr;
+		std::size_t draws = 0;
+
+		void extract(rnd::frame_context& context) override
+		{
+			draws = 0;
+			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				for (const auto* list : { &packet.opaque_draws, &packet.transparent_draws }) {
+					for (const rnd::draw_call_t& draw : *list) {
+						const rnd::per_draw_params* own = packet.per_draw_of(draw);
+						draws += own && own->texture == services->page_texture(0) ? 1 : 0;
+					}
+				}
+			}
+		}
+	};
+
+	// A blend and a cutout text; the camera of layer 0 is orthographic, so its texts are snapped to its pixels.
+	std::shared_ptr<text_draw_counter> add_texts(frame_allocation_fixture& fx, scn::world_context& world)
+	{
+		auto& resources = fx.storage.require<res::resource_system>();
+		resources.registrate_adapter<test_fonts::tfont_adapter>(test_fonts::tfont_adapter::INFO);
+		auto& services = fx.storage.require<rnd::text_services>();
+		services.set_glyph_rasterizer(std::make_shared<square_rasterizer>(),
+			[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+				done(work(std::stop_token{}));
+			});
+		const res::tag font{ "memory://t/a.tfont" };
+		fx.memory_files->files[font] = test_util::to_bytes("glyph 65 600\nglyph 66 700\n");
+		auto& reg = world.state();
+		for (const auto [camera, component] : reg.view<scn::camera_component>().each()) {
+			if (component.layer != 0) continue;
+			component.projection = scn::camera_projection::ortho;
+			component.ortho_size = 10.f;
+		}
+		for (const scn::text_render_mode mode : { scn::text_render_mode::blend, scn::text_render_mode::cutout }) {
+			const entt::entity e = reg.create();
+			scn::text_component text;
+			text.text = "AB";
+			text.font = font;
+			text.size = 2.f;
+			text.render_mode = mode;
+			reg.emplace<scn::text_component>(e, std::move(text));
+			glm::mat4 at{ 1.f };
+			at[3] = { -1.f, 1.f, -5.f, 1.f };
+			reg.emplace<scn::world_transform>(e, scn::world_transform{ at });
+		}
+		auto counter = std::make_shared<text_draw_counter>();
+		counter->services = &services;
+		fx.storage.require<rnd::frame_assembler>().add_extractor(counter);
+		return counter;
+	}
+
+	// The camera of the texture draws with a pipeline of its own, a copy of the engine's.
+	void name_own_pipeline(frame_allocation_fixture& fx, scn::world_context& world)
+	{
+		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
+		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		const res::tag own{ res::tag::memory, "__frame_allocation.pipeline.desc" };
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(fx.memory_files->store(own, std::vector<std::byte>(data, data + text.size())));
+		auto& reg = world.state();
+		for (const auto [camera, component] : reg.view<scn::camera_component>().each()) {
+			if (component.layer != 2) continue;
+			scn::camera_pipeline view;
+			view.pipeline = own;
+			reg.emplace<scn::camera_pipeline>(camera, view);
+		}
 	}
 
 	void check_no_allocations(const std::vector<counted_frame>& frames)
@@ -183,11 +304,26 @@ BOOST_AUTO_TEST_CASE(TheCounterSeesAnAllocationOfTheEngine)
 BOOST_AUTO_TEST_CASE(AWarmFrame_TakesNothingFromTheHeapInRender)
 {
 	frame_allocation_fixture fx;
-	populate(fx);
+	auto& world = populate(fx);
+	name_own_pipeline(fx, world);
 	test_util::pump(fx.tasks);
 	fx.frames(k_warm_up_frames);
 
 	check_no_allocations(fx.frames(k_counted_frames));
+}
+
+BOOST_AUTO_TEST_CASE(AWarmFrameWithTexts_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	auto& world = populate(fx);
+	const auto texts = add_texts(fx, world);
+	test_util::pump(fx.tasks);
+	fx.frames(k_warm_up_frames);
+
+	check_no_allocations(fx.frames(k_counted_frames));
+	// Two texts, three cameras.
+	BOOST_TEST(texts->draws == 6u);
+	fx.storage.require<res::resource_system>().unregistrate_adapter(test_fonts::tfont_adapter::INFO);
 }
 
 // The first frame with more lines than any before it, as long as the vertex buffer has room for them.
@@ -200,6 +336,32 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRende
 
 	add_bone(world);
 	check_no_allocations(fx.frames(1));
+}
+
+// The library checks the settings its pipelines were built by at every frame.
+BOOST_AUTO_TEST_CASE(AWarmUpdateOfAPipelineWithASettingsCondition_TakesNothingFromTheHeap)
+{
+	CFG_VAR_DEF_BOOL(cfg_flag, "test/allocation_pipeline_flag", true);
+	frame_allocation_fixture fx;
+	const res::tag tag{ res::tag::memory, "__gated.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth","load":"clear"}},
+		"when":{"settings":[{"key":"test/allocation_pipeline_flag","equals":true}]}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(fx.memory_files->store(tag, std::vector<std::byte>(data, data + text.size())));
+	rnd::frame_stream_buffer stream;
+	rnd::pipeline_library library(fx.storage.require<res::resource_system>(), fx.storage.require<desc::desc_system>(),
+		fx.storage.require<rnd::render_system>().pass_registry(), stream);
+	(void)library.find(tag);
+	test_util::pump(fx.tasks);
+	library.update();
+	BOOST_REQUIRE(library.find(tag));
+
+	test_util::heap_allocation_counter heap;
+	library.update();
+	heap.stop();
+	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -89,6 +89,8 @@ namespace rnd
 		// The pass modes of the pipeline, in the order of their indices: every instance has the variants of each, resolved
 		// here for the ones alive and with the instance from then on, so the frame only reads them. Between frames.
 		void set_pass_modes(std::vector<shader_pass_mode> modes);
+		// The modes no pipeline in use draws keep their index and get no variants; a mode past the end of `live` is in use.
+		void set_live_pass_modes(std::vector<bool> live);
 		std::optional<std::uint32_t> pass_mode_index(std::string_view name) const noexcept;
 		// The variant a pass of mode `mode` draws the instance with, from its opaque or its base variant: the defines its
 		// shader desc declares for the mode added, else the engine's program of the mode over it. Invalid when there is
@@ -197,6 +199,7 @@ namespace rnd
 		bool m_engine_compiler = false;
 		std::vector<slot> m_slots;
 		std::vector<shader_pass_mode> m_pass_modes;
+		std::vector<bool> m_live_pass_modes;
 		// A row per slot, a column per mode: [slot * m_pass_modes.size() + mode].
 		std::vector<pass_mode_variants> m_pass_mode_variants;
 		std::vector<std::uint32_t> m_free;
