@@ -18,6 +18,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/window/wnd_window_system.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -44,6 +45,8 @@ namespace
 	constexpr int k_frames = 40;
 	constexpr float k_angles[] = { 0.f, 45.f, 70.f };
 	constexpr float k_sizes[] = { 12.f, 16.f, 24.f };
+
+	enum class sample { plain, effects };
 
 	// The distance at which a unit of a plane facing the camera takes one pixel of a viewport `height` high.
 	float pixel_distance(int height)
@@ -93,12 +96,13 @@ namespace
 			return camera;
 		}
 
-		static void add_text(scn::world_context& world, const glm::mat4& at, scn::text_component text)
+		static entt::entity add_text(scn::world_context& world, const glm::mat4& at, scn::text_component text)
 		{
 			auto& reg = world.state();
 			const entt::entity e = reg.create();
 			reg.emplace<scn::text_component>(e, std::move(text));
 			reg.emplace<scn::world_transform>(e, scn::world_transform{ at });
+			return e;
 		}
 
 		// The three sizes, a wrapped line and a cut one, from `top_left` down; `place` puts a point of the block in the world.
@@ -123,6 +127,35 @@ namespace
 			}
 			line("Съешь ещё этих мягких булок, quick brown fox jumps", 12.f, scn::text_wrap::word, scn::text_overflow::visible, 52.f);
 			line("Многоточие: the line does not fit in its box", 16.f, scn::text_wrap::none, scn::text_overflow::ellipsis, 24.f);
+		}
+
+		// The outline, the glow and the shadow alone and together, and an outline on a small text (#1660).
+		template<class Place>
+		void add_effects_sample(scn::world_context& world, glm::vec2 top_left, const Place& place)
+		{
+			const scn::text_effects outline{ .outline_width = 0.06f, .outline_color = { 0.9f, 0.2f, 0.1f, 1.f } };
+			const scn::text_effects glow{ .glow_radius = 0.12f, .glow_color = { 0.1f, 0.6f, 1.f, 1.f } };
+			const scn::text_effects shadow{ .shadow_offset = { 0.08f, 0.08f }, .shadow_softness = 0.03f, .shadow_color = { 0.2f, 0.7f, 0.2f, 1.f } };
+			scn::text_effects all = outline;
+			all.glow_radius = 0.06f;
+			all.glow_color = glow.glow_color;
+			all.shadow_offset = shadow.shadow_offset;
+			all.shadow_color = shadow.shadow_color;
+			float y = top_left.y;
+			const auto line = [&](std::string value, float size, const scn::text_effects& effects) {
+				scn::text_component text;
+				text.text = std::move(value);
+				text.size = size;
+				text.wrap = scn::text_wrap::none;
+				const entt::entity e = add_text(world, place(glm::vec2{ top_left.x, y }), std::move(text));
+				world.state().emplace<scn::text_effects>(e, effects);
+				y -= size * 1.5f;
+			};
+			line("Обводка", 32.f, outline);
+			line("Glow Щит", 32.f, glow);
+			line("Тень AV", 32.f, shadow);
+			line("Hamburg", 32.f, all);
+			line("Hamburg Щит 0O", 16.f, outline);
 		}
 
 		golden::picture picture_of(const res::tag& target, glm::ivec2 size)
@@ -150,7 +183,7 @@ namespace
 		}
 
 		// A HUD over the window's picture, sized by display_fit; 100 % is a unit a pixel.
-		golden::picture screen_picture(float player_scale)
+		golden::picture screen_picture(float player_scale, sample shown_sample = sample::plain)
 		{
 			constexpr glm::ivec2 size{ 320, 256 };
 			const res::tag target{ res::tag::memory, "text_golden/screen" };
@@ -169,9 +202,12 @@ namespace
 			shown.emplace<scn::camera_pipeline>(shown.view<scn::camera_component>().front(), view);
 			shown.emplace<scn::ui_root>(shown.create());
 			// Between the pixels, so snapping has something to do.
-			add_sample(hud, { 6.3f, -6.3f }, 200.f, [](glm::vec2 at) {
-				return glm::translate(glm::mat4{ 1.f }, glm::vec3{ at, -10.f });
-			});
+			const auto place = [](glm::vec2 at) { return glm::translate(glm::mat4{ 1.f }, glm::vec3{ at, -10.f }); };
+			if (shown_sample == sample::effects) {
+				add_effects_sample(hud, { 6.3f, -6.3f }, place);
+			} else {
+				add_sample(hud, { 6.3f, -6.3f }, 200.f, place);
+			}
 
 			scn::world_display display;
 			display.world = "hud";
@@ -183,7 +219,7 @@ namespace
 		}
 
 		// Three copies of the sample, each turned about its own vertical axis.
-		golden::picture planes_picture(int percent)
+		golden::picture planes_picture(int percent, sample shown_sample = sample::plain)
 		{
 			const glm::ivec2 size = glm::ivec2{ 600, 256 } * percent / 100;
 			const res::tag target{ res::tag::memory, "text_golden/planes" };
@@ -192,9 +228,12 @@ namespace
 			for (int i = 0; i < 3; ++i) {
 				const glm::mat4 turned = glm::rotate(glm::translate(glm::mat4{ 1.f }, glm::vec3{ (i - 1) * 200.f, 0.f, 0.f }),
 					glm::radians(k_angles[i]), glm::vec3{ 0.f, 1.f, 0.f });
-				add_sample(room, { -95.f, 100.f }, 190.f, [&](glm::vec2 at) {
-					return glm::translate(turned, glm::vec3{ at, 0.f });
-				});
+				const auto place = [&](glm::vec2 at) { return glm::translate(turned, glm::vec3{ at, 0.f }); };
+				if (shown_sample == sample::effects) {
+					add_effects_sample(room, { -90.f, 112.f }, place);
+				} else {
+					add_sample(room, { -95.f, 100.f }, 190.f, place);
+				}
 			}
 			return picture_of(target, size);
 		}
@@ -341,6 +380,16 @@ BOOST_AUTO_TEST_CASE(TextGolden_Planes100, * tt::disabled())
 BOOST_AUTO_TEST_CASE(TextGolden_Planes150, * tt::disabled())
 {
 	golden::check("planes_150", planes_picture(150));
+}
+
+BOOST_AUTO_TEST_CASE(TextGolden_EffectsOnTheScreen, * tt::disabled())
+{
+	golden::check("effects_screen_100", screen_picture(1.f, sample::effects));
+}
+
+BOOST_AUTO_TEST_CASE(TextGolden_EffectsOnPlanes, * tt::disabled())
+{
+	golden::check("effects_planes_100", planes_picture(100, sample::effects));
 }
 
 BOOST_AUTO_TEST_CASE(TextGolden_Monitor100, * tt::disabled())

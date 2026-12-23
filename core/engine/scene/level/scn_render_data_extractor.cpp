@@ -148,7 +148,7 @@ namespace {
             run.pixel_snap = text.pixel_snap;
             if (const auto* asked = reg.try_get<scn::text_effects>(entity)) {
                 run.effects = static_cast<std::uint32_t>(frame.effects.size());
-                frame.effects.push_back(rnd::drawable_effects(scn::detail::effects_of(*asked), run.render_mode, text.color.a));
+                frame.effects.push_back(rnd::drawable_effects(scn::detail::effects_of(*asked), run.render_mode, run.color.a));
             }
             run.bounds = layout->run.bounds;
             run.lines = layout->run.lines;
