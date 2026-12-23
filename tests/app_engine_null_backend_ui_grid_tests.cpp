@@ -123,6 +123,8 @@ BOOST_AUTO_TEST_CASE(a_card_is_drawn_with_the_placeholder_until_its_picture_is_t
 
 BOOST_AUTO_TEST_CASE(a_card_whose_picture_failed_says_so_until_the_file_is_asked_for_again)
 {
+	// Only a file that was asked for fails on release().
+	BOOST_REQUIRE(binds(textures_of_cards(), k_loading));
 	memory_files->release(art_of(k_slow));
 	const std::vector<std::string> failed = textures_of_cards();
 	BOOST_TEST(binds(failed, k_failed));
