@@ -68,6 +68,21 @@ void rnd::pipeline_library::rebuild(const res::tag& tag)
 	}
 }
 
+bool rnd::pipeline_library::can_be_completed(const entry& pipeline) const
+{
+	return pipeline.runtime && std::ranges::any_of(pipeline.runtime->missing_types(),
+		[this](const std::string& type) { return m_registry.find(type) != nullptr; });
+}
+
+void rnd::pipeline_library::drop_type(std::string_view type)
+{
+	for (auto& [tag, pipeline] : m_entries) {
+		if (pipeline.runtime && pipeline.runtime->drop_passes(type)) {
+			pipeline.pending = true;
+		}
+	}
+}
+
 void rnd::pipeline_library::for_each_runtime(const std::function<void(const res::tag&, pipeline_runtime&)>& visit)
 {
 	for (auto& [tag, pipeline] : m_entries) {
@@ -92,8 +107,7 @@ void rnd::pipeline_library::update()
 	const bool types_changed = m_types_seen != m_registry.generation();
 	m_types_seen = m_registry.generation();
 	for (auto& [tag, pipeline] : m_entries) {
-		pipeline.pending = pipeline.pending || (types_changed && std::ranges::any_of(pipeline.missing_types,
-			[this](const std::string& type) { return m_registry.find(type) != nullptr; }));
+		pipeline.pending = pipeline.pending || (types_changed && can_be_completed(pipeline));
 		for (const setting_condition& condition : pipeline.settings) {
 			pipeline.pending = pipeline.pending || setting_matches(condition.key, condition.wanted) != condition.matched;
 		}
@@ -142,16 +156,16 @@ void rnd::pipeline_library::build(entry& pipeline)
 	pipeline.settings = compiled.settings;
 	watch_overrides(pipeline, compiled);
 	pipeline.problems = compiled.problems;
-	pipeline.missing_types.clear();
+	bool built = false;
 	if (pipeline.problems.empty()) {
 		if (m_prepare) {
 			m_prepare(compiled);
 		}
 		auto runtime = std::make_unique<pipeline_runtime>(std::move(compiled), m_registry, m_stream);
 		if (runtime->ok()) {
-			pipeline.missing_types = runtime->missing_types();
 			pipeline.problems = runtime->left_out();
 			pipeline.runtime = std::move(runtime);
+			built = true;
 		} else {
 			for (const std::string& text : runtime->problems()) {
 				pipeline_problem& problem = pipeline.problems.emplace_back();
@@ -159,6 +173,13 @@ void rnd::pipeline_library::build(entry& pipeline)
 				problem.code = "pipeline/pass";
 				problem.message = text;
 			}
+		}
+	}
+	// The file is broken and a module is back: the last good pipeline gets its passes again.
+	if (!built && can_be_completed(pipeline)) {
+		auto last_good = std::make_unique<pipeline_runtime>(pipeline.runtime->pipeline(), m_registry, m_stream);
+		if (last_good->ok()) {
+			pipeline.runtime = std::move(last_good);
 		}
 	}
 	for (const pipeline_problem& problem : pipeline.problems) {

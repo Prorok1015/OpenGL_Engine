@@ -17,10 +17,14 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/render/rnd_compiled_pipeline.h>
+#include <snk/render/rnd_pipeline_pass.h>
+#include <snk/render/rnd_pipeline_pass_registry.h>
 #include "pipeline/rnd_pipeline_library.h"
 #include "rnd_frame_stream_buffer.h"
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
+#include <boost/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string_view>
 
@@ -258,11 +262,15 @@ namespace
 		return counter;
 	}
 
-	// The camera of the texture draws with a pipeline of its own, a copy of the engine's.
-	void name_own_pipeline(frame_allocation_fixture& fx, scn::world_context& world)
+	std::string engine_pipeline_text()
 	{
 		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
-		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		return std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	}
+
+	// The camera of the texture draws with a pipeline of its own.
+	void name_own_pipeline(frame_allocation_fixture& fx, scn::world_context& world, const std::string& text = engine_pipeline_text())
+	{
 		const res::tag own{ res::tag::memory, "__frame_allocation.pipeline.desc" };
 		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
 		BOOST_REQUIRE(fx.memory_files->store(own, std::vector<std::byte>(data, data + text.size())));
@@ -275,12 +283,32 @@ namespace
 		}
 	}
 
-	void check_no_allocations(const std::vector<counted_frame>& frames)
+	// A code pass as a module registers it (#1627): one more pass of the views that name it.
+	struct module_pass_type final : rnd::pipeline_pass_type
+	{
+		struct pass final : rnd::pass_instance
+		{
+			void execute(rnd::view_context& view, rnd::driver::driver_interface& driver) override
+			{
+				rnd::driver::render_pass_desc desc;
+				if (!view.attachments(desc)) return;
+				driver.begin_render_pass(desc);
+				driver.end_render_pass();
+			}
+		};
+
+		std::string_view name() const override { return "game.outline"; }
+		std::string_view params_schema() const override { return {}; }
+		void validate(const boost::json::object&, std::vector<std::string>&) const override {}
+		std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override { return std::make_unique<pass>(); }
+	};
+
+	void check_no_allocations(const std::vector<counted_frame>& frames, std::size_t passes = 18)
 	{
 		for (std::size_t i = 0; i < frames.size(); ++i) {
 			const counted_frame& frame = frames[i];
 			// Prepass, opaque, sky, transparent, debug lines and composition of each of the three cameras.
-			BOOST_TEST(frame.passes == 18u, "frame " << i << " began " << frame.passes << " passes");
+			BOOST_TEST(frame.passes == passes, "frame " << i << " began " << frame.passes << " passes");
 			BOOST_TEST(frame.lines == 3u, "frame " << i << " drew the lines of " << frame.lines << " cameras");
 			BOOST_TEST(frame.draws > frame.lines);
 			BOOST_TEST(frame.allocations == 0u, "frame " << i << " made " << frame.allocations << " heap allocations ("
@@ -342,6 +370,20 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRende
 
 	add_bone(world);
 	check_no_allocations(fx.frames(1));
+}
+
+BOOST_AUTO_TEST_CASE(AWarmFrameWithAPassOfAModule_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	const rnd::pass_type_registration registration = fx.storage.require<rnd::render_system>().pass_registry().add(std::make_shared<module_pass_type>());
+	scn::world_context& world = populate(fx);
+	boost::json::object pipeline = boost::json::parse(engine_pipeline_text()).as_object();
+	pipeline.at("passes").as_array().push_back(boost::json::parse(R"({"__type":"pass_desc","__version":1,"name":"outline",
+		"primitive":"game.outline","targets":{"color":[{"name":"view.color","load":"load"}]}})"));
+	name_own_pipeline(fx, world, boost::json::serialize(pipeline));
+	fx.frames(k_warm_up_frames);
+	BOOST_TEST(fx.storage.require<rnd::render_system>().pipeline_problems().empty());
+	check_no_allocations(fx.frames(k_counted_frames), 19);
 }
 
 // The library checks the settings its pipelines were built by at every frame.

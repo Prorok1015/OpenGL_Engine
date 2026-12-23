@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -46,7 +47,10 @@ namespace rnd
 		bool holds(const res::tag& tag) const { return m_entries.contains(tag); }
 		// The next update() builds `tag` again from what is loaded; an unknown tag is ignored.
 		void rebuild(const res::tag& tag);
-		// Every runtime held, a last good one included (a pass type that goes away must leave all of them, #1627).
+		// Before a pass type goes (a module unloads): its passes leave every runtime, a last good one included, and the pipelines
+		// that had them are built again at the next update(). Nothing is built here.
+		void drop_type(std::string_view type);
+		// Every runtime held, a last good one included.
 		void for_each_runtime(const std::function<void(const res::tag&, pipeline_runtime&)>& visit);
 
 		// The problems of the last build of `tag`: why it did not build, or the module passes left out of one that did
@@ -67,13 +71,13 @@ namespace rnd
 			std::vector<setting_condition> settings;
 			// The .shader.desc files of the last build's `shader_override`, watched with this entry as the owner.
 			std::vector<res::tag> overrides;
-			// The module types the last build found missing.
-			std::vector<std::string> missing_types;
 			bool pending = true;
 			std::uint64_t asked_at = 0;
 		};
 
 		void build(entry& pipeline);
+		// Whether a module type the runtime lacks is registered now.
+		bool can_be_completed(const entry& pipeline) const;
 		void watch_overrides(entry& pipeline, const compiled_pipeline& compiled);
 		void unwatch(const res::tag& tag, entry& pipeline);
 		void on_changed(const res::tag& tag);

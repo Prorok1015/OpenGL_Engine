@@ -4,14 +4,16 @@
 #include <snk/render/rnd_pipeline_pass.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-// The pass types a pipeline's `primitive` can name (EPIC-85 section 4, #1620): the engine's primitives now, a module's
-// code passes in step 6. Base-only until then: its handle would be a type a module holds by value.
+// The pass types a pipeline's `primitive` can name (EPIC-85 section 4, #1620): the engine's primitives and a module's code
+// passes. Base-only: a module registers through gs::module_context::register_pass_type, which keeps the handle (#1627).
 namespace rnd
 {
 	class pipeline_pass_registry;
@@ -29,6 +31,7 @@ namespace rnd
 		~pass_type_registration();
 
 		void reset();
+		bool active() const noexcept { return m_registry != nullptr; }
 
 	private:
 		pipeline_pass_registry* m_registry = nullptr;
@@ -51,6 +54,8 @@ namespace rnd
 		// The names a pipeline may use as `primitive`, in registration order. The views stay valid while their types
 		// are registered.
 		std::vector<std::string_view> names() const;
+		// Called before a type goes, while it is still there: what its passes made must go first, a module's code goes with them.
+		void set_before_remove(std::function<void(std::string_view name)> callback) { m_before_remove = std::move(callback); }
 		// Moves when a type comes or goes.
 		std::uint64_t generation() const noexcept { return m_generation; }
 
@@ -65,6 +70,7 @@ namespace rnd
 		void remove(std::string_view name);
 
 		std::vector<registered> m_types;
+		std::function<void(std::string_view)> m_before_remove;
 		std::uint64_t m_generation = 0;
 	};
 }

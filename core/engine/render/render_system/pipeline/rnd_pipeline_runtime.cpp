@@ -352,6 +352,21 @@ std::unique_ptr<rnd::pass_instance> rnd::pipeline_runtime::make_module_pass(cons
 	return made;
 }
 
+bool rnd::pipeline_runtime::drop_passes(std::string_view type)
+{
+	bool named = false;
+	for (pass_entry& entry : m_passes) {
+		if (entry.pass->enabled && entry.pass->pass.primitive == type) {
+			entry.instance.reset();
+			named = true;
+		}
+	}
+	if (named && std::ranges::find(m_missing_types, type) == m_missing_types.end()) {
+		m_missing_types.emplace_back(type);
+	}
+	return named;
+}
+
 const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::string_view name) const
 {
 	const auto it = std::ranges::find_if(m_targets, [&](const target& t) { return t.name == name; });

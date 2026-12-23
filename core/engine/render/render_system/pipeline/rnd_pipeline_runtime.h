@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // A compiled pipeline made runnable (EPIC-85, #1620): one pass_instance per pass, the pipeline's targets resolved
@@ -32,8 +33,11 @@ namespace rnd
 		const std::vector<std::string>& problems() const noexcept { return m_problems; }
 		// Why passes of a module are left out; a place of the file once.
 		const std::vector<pipeline_problem>& left_out() const noexcept { return m_left_out; }
-		// The module types the pipeline names and the registry had not.
+		// The module types the pipeline names and that were not there when it was built, or went since (drop_passes).
 		const std::vector<std::string>& missing_types() const noexcept { return m_missing_types; }
+		// Destroys the passes of the module type `type`, which goes away; the others draw on. False when no pass that runs names it,
+		// one the type refused included: the next version of the type may take it.
+		bool drop_passes(std::string_view type);
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
 		// Draws a view through all the passes. It takes the pipeline's targets from `pool` and gives them back at its end, so no

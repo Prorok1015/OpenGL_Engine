@@ -94,7 +94,12 @@ std::vector<std::string_view> rnd::pipeline_pass_registry::names() const
 
 void rnd::pipeline_pass_registry::remove(std::string_view name)
 {
-	if (std::erase_if(m_types, [&](const registered& known) { return known.type->name() == name; }) != 0) {
-		++m_generation;
+	if (!find(name)) {
+		return;
 	}
+	if (m_before_remove) {
+		m_before_remove(name);
+	}
+	std::erase_if(m_types, [&](const registered& known) { return known.type->name() == name; });
+	++m_generation;
 }
