@@ -16,6 +16,7 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -256,6 +257,41 @@ BOOST_AUTO_TEST_CASE(TheSameText_IsLaidOutOnce_FrameAfterFrame)
 	(void)frames_seen(3);
 	BOOST_TEST(text().cached_layouts() == cached);
 	BOOST_TEST(layout_of("AB").get() == before.get());
+}
+
+// #1658: what an edit in the Inspector does to the live entity (edt::patch_live_nodes) is in the picture of the next frame.
+BOOST_AUTO_TEST_CASE(ATextAssembledAgain_IsDrawnWithItsNewLetters)
+{
+	scn::world_context& w = world("text");
+	const entt::entity e = spawn(w, "AB");
+	spawn(w, "C");
+	(void)settled();
+	scn::text_component changed = w.state().get<scn::text_component>(e);
+	changed.text = "CAB";
+	w.state().emplace_or_replace<scn::text_component>(e, std::move(changed));
+	const std::vector<seen_world> next = settled(1);
+	BOOST_REQUIRE(next.size() == 1u);
+	const auto run = std::ranges::find(next[0].runs, entt::to_integral(e), &rnd::text_run::entity);
+	BOOST_REQUIRE(run != next[0].runs.end());
+	BOOST_TEST(run->glyph_count == 3u);
+	BOOST_TEST((run->bounds == layout_of("CAB")->run.bounds));
+}
+
+// #1658: an edit of the font file reaches the texts that name it, without a change of the component.
+BOOST_AUTO_TEST_CASE(AChangedFontFile_ChangesTheTextsThatNameIt)
+{
+	scn::world_context& w = world("text");
+	spawn(w, "AB");
+	const std::vector<seen_world> before = settled();
+	BOOST_REQUIRE(before.size() == 1u);
+	const float width = before[0].runs.at(0).bounds.x;
+
+	memory_files->files[font] = test_util::to_bytes("glyph 65 1200\nglyph 66 1400\n");
+	storage.require<res::resource_system>().signal_changed(font);
+	const std::vector<seen_world> after = settled(8);
+	BOOST_REQUIRE(after.size() == 1u);
+	BOOST_TEST(after[0].runs.at(0).bounds.x > 1.5f * width);
+	BOOST_TEST(after[0].runs.at(0).glyph_count == 2u);
 }
 
 BOOST_AUTO_TEST_CASE(EachWorld_HasItsOwnTexts_UnderItsId)
