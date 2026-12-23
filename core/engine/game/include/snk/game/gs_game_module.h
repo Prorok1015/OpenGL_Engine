@@ -161,8 +161,8 @@ namespace gs
 		// level is registered outside a set (register_content, a command: it stays until the module is unloaded) or from a set of
 		// the game that keeps its level. At most 4096 are registered at a time.
 		// An empty tag, with the reason in the log: a name with an empty part, "..", a control character or another character a
-		// file name cannot hold, no bytes, one image too
-		// many, an engine that draws nothing, a module being unloaded, another thread than the main one (like the four below).
+		// file name cannot hold, no bytes, one image too many, an engine that draws nothing, a module being unloaded, another thread
+		// than the main one (like the four below).
 		res::tag register_image(std::string_view name, std::span<const std::byte> encoded, rnd::runtime_image_options options = {});
 		// `rgba`: size.x * size.y RGBA8 pixels, the top row first.
 		res::tag register_pixels(std::string_view name, std::span<const std::uint8_t> rgba, glm::ivec2 size,

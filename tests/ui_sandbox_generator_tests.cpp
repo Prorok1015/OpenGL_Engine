@@ -1,10 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
-#include "generator.h"
+#include "ui_sandbox_generator.hpp"
 #include "ui_sandbox_scene.hpp"
-#include <snk/application/app_module_layer.h>
-#include <snk/application/app_module_loader.hpp>
-#include <snk/game/gs_game_module.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -12,7 +9,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -22,42 +18,13 @@
 
 namespace
 {
-	// What the test service was asked, across the worlds of a case.
-	std::vector<sandbox::picture_request> g_asked;
-
-	class generator_module final : public gs::game_module
-	{
-	public:
-		std::string_view name() const override { return "generator_game"; }
-		std::vector<std::string_view> depends_on() const override { return {}; }
-
-	protected:
-		void register_content(scn::scene_layer& layer, ds::app_data_storage& data) override
-		{
-			sandbox::register_generator_system(layer.systems(), data.require<gs::module_context>(),
-				[](const sandbox::picture_request& request, ds::task_context& task) {
-					g_asked.push_back(request);
-					return sandbox::draw_test_picture(request, task, std::chrono::milliseconds{ 0 });
-				});
-		}
-	};
-
 	struct generator_fixture : test_util::ui_scene_input_fixture
 	{
 		generator_fixture()
 			: textures(storage.require<rnd::render_system>().get_texture_manager())
 		{
-			g_asked.clear();
-			if (!storage.has_value<ds::task_system>()) {
-				storage.attach(std::shared_ptr<ds::task_system>(std::shared_ptr<void>{}, &tasks));
-			}
-			auto& contexts = storage.require<scn::context_manager>();
-			storage.construct<app::modules::module_layer_factory, gs::game_layer_factory>(contexts, &tasks);
-			loader.load(std::make_unique<generator_module>(), storage);
 			level_path = "levels/generator.desc";
 		}
-
-		~generator_fixture() { loader.shutdown_all_services(storage); }
 
 		std::string status() { return text_of(hud_node("status")); }
 		bool disabled(std::string_view button) { return state_of("hud").get<scn::ui_capture>(hud_node(button)).disabled; }
@@ -81,7 +48,8 @@ namespace
 		void open_level() { open({ 1920, 1080 }, 1.f); }
 
 		rnd::texture_manager& textures;
-		app::modules::module_loader loader;
+		test_util::generator_game game{ storage, tasks };
+		std::vector<sandbox::picture_request>& asked = game.asked;
 	};
 
 	constexpr std::string_view k_waiting = "Ждём";
@@ -95,7 +63,7 @@ BOOST_AUTO_TEST_CASE(TheLevel_AsksForItsFirstPicture_AndShowsIt)
 {
 	open_level();
 	BOOST_TEST(status().starts_with(k_shown));
-	BOOST_REQUIRE_EQUAL(g_asked.size(), 1u);
+	BOOST_REQUIRE_EQUAL(asked.size(), 1u);
 	BOOST_TEST(shown().view() == "memory://runtime/generator_game/level/generated");
 	BOOST_TEST(drawable(shown()));
 	BOOST_TEST(!disabled("create"));
@@ -111,13 +79,13 @@ BOOST_AUTO_TEST_CASE(Create_Waits_ThenPutsTheNewPictureInThePlaceOfTheOld)
 	click_and_wait_for("create", k_waiting);
 	BOOST_TEST(disabled("create"));
 	BOOST_TEST(disabled("retry"));
-	BOOST_TEST(g_asked.size() == 1u);
+	BOOST_TEST(asked.size() == 1u);
 	BOOST_TEST(drawable(shown()));
 
 	frames(2);
 	BOOST_TEST(status().starts_with(k_shown));
-	BOOST_REQUIRE_EQUAL(g_asked.size(), 2u);
-	BOOST_TEST(g_asked[1].seed != g_asked[0].seed);
+	BOOST_REQUIRE_EQUAL(asked.size(), 2u);
+	BOOST_TEST(asked[1].seed != asked[0].seed);
 	BOOST_TEST(shown() == first);
 	BOOST_CHECK(textures.id_of(shown()) == slot);
 	BOOST_TEST(!disabled("create"));
@@ -142,9 +110,9 @@ BOOST_AUTO_TEST_CASE(ARefusal_IsToldAndKeepsThePicture_AndRetryAsksForTheSameOne
 	frames(2);
 	BOOST_TEST(status().starts_with(k_shown));
 	BOOST_TEST(disabled("retry"));
-	BOOST_REQUIRE_EQUAL(g_asked.size(), 4u);
-	BOOST_TEST(g_asked[3].seed == g_asked[1].seed);
-	BOOST_TEST(!g_asked[3].refuse);
+	BOOST_REQUIRE_EQUAL(asked.size(), 4u);
+	BOOST_TEST(asked[3].seed == asked[1].seed);
+	BOOST_TEST(!asked[3].refuse);
 }
 
 // What ends the worlds of a set, Stop of Play among them, with a request still waiting.
@@ -155,7 +123,7 @@ BOOST_AUTO_TEST_CASE(TheEndOfTheLevelWhileItWaits_DropsTheRequestAndThePicture)
 	click_and_wait_for("create", k_waiting);
 	storage.require<scn::context_manager>().level_set().clear();
 	test_util::pump(tasks);
-	BOOST_TEST(g_asked.size() == 1u);
+	BOOST_TEST(asked.size() == 1u);
 	BOOST_TEST(!drawable(picture));
 }
 
