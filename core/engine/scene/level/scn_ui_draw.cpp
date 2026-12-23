@@ -60,6 +60,7 @@ const scn::ui_state_look* scn::ui_draw::look_of(const entt::registry& reg, entt:
 	if (states.has(ui_state_flag::disabled) && style->disabled) return &*style->disabled;
 	if (states.has(ui_state_flag::pressed) && style->pressed) return &*style->pressed;
 	if (states.has(ui_state_flag::hovered) && style->hovered) return &*style->hovered;
+	if (states.has(ui_state_flag::focused) && style->focused) return &*style->focused;
 	return nullptr;
 }
 

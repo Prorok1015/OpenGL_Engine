@@ -38,7 +38,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(embedded_world, (), (content, name, systems, input_layer, time))
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
-	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled))
+	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled, focusable))
 	BOOST_DESCRIBE_STRUCT(ui_style, (), (disabled, pressed, hovered, focused))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())

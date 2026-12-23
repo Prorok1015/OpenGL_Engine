@@ -30,6 +30,13 @@ namespace scn
 		bool may_press = false;
 	};
 
+	// World ctx: the element that has the focus. One world of a set at a time: its base layer takes the whole keyboard.
+	// "scn::ui_pointer" and the input routing take it away (Escape, a press elsewhere, the element or its display gone).
+	struct ui_focus
+	{
+		entt::entity element = entt::null;
+	};
+
 	SNK_API std::string ui_pointer_event_json(const ui_pointer_event& event);
 
 	// Registers "scn::ui_pointer" (pre_update, not in Edit): a world that reads its pointer events lists it next to

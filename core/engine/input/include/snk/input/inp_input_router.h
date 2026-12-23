@@ -82,6 +82,10 @@ namespace inp
 		// Whether a button was down at the end of the last gs::route_input: a press is one only when none was.
 		bool buttons_were_down() const { return m_buttons_were_down; }
 		void set_buttons_were_down(bool down) { m_buttons_were_down = down; }
+		// Escape as gs::route_input saw it last, and whether it took a focus away: then nobody sees it until it is let go.
+		bool escape_was_down() const { return m_escape_was_down; }
+		bool escape_is_eaten() const { return m_escape_eaten; }
+		void set_escape(bool down, bool eaten) { m_escape_was_down = down; m_escape_eaten = down && eaten; }
 		const display_hold* held_display(std::string_view set) const {
 			const auto it = m_display_holds.find(set);
 			return it == m_display_holds.end() ? nullptr : &it->second;
@@ -198,5 +202,7 @@ namespace inp
 		std::map<std::string, std::vector<layer_reach>, std::less<>> m_last_layers;
 		std::map<std::string, display_hold, std::less<>> m_display_holds;
 		bool m_buttons_were_down = false;
+		bool m_escape_was_down = false;
+		bool m_escape_eaten = false;
 	};
 }

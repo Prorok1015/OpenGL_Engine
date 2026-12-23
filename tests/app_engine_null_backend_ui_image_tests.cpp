@@ -259,6 +259,7 @@ BOOST_AUTO_TEST_CASE(a_styled_image_shows_the_look_of_its_elements_state_and_kee
 	const glm::vec4 hover{ 0.2f, 0.2f, 0.2f, 1.f };
 	const glm::vec4 press{ 0.3f, 0.3f, 0.3f, 1.f };
 	const glm::vec4 off{ 0.4f, 0.4f, 0.4f, 1.f };
+	const glm::vec4 focus{ 0.6f, 0.6f, 0.6f, 1.f };
 	add_ui_camera(*this, world, k_view);
 	const auto probe = std::make_shared<look_probe>();
 	storage.require<rnd::frame_assembler>().add_extractor(probe);
@@ -271,6 +272,7 @@ BOOST_AUTO_TEST_CASE(a_styled_image_shows_the_look_of_its_elements_state_and_kee
 	scn::ui_style style;
 	style.hovered = scn::ui_state_look{ .color = hover, .texture = {}, .uv_rect = glm::vec4{ 0.5f, 0.f, 0.5f, 1.f } };
 	style.pressed = scn::ui_state_look{ .color = press, .texture = {}, .uv_rect = {} };
+	style.focused = scn::ui_state_look{ .color = focus, .texture = {}, .uv_rect = {} };
 	reg.emplace<scn::ui_style>(icon, style);
 	const entt::entity beside = ui.add({ 20.f, 0.f, 30.f, 10.f }, { .color = own });
 	reg.emplace<scn::ui_capture>(beside);
@@ -292,10 +294,12 @@ BOOST_AUTO_TEST_CASE(a_styled_image_shows_the_look_of_its_elements_state_and_kee
 	const glm::vec4 whole{ 0.f, 0.f, 1.f, 1.f };
 	capture_frame();
 	check_icon(own, whole);
-	set({ flag::hovered });
+	set({ flag::focused });
+	check_icon(focus, whole);
+	set({ flag::focused, flag::hovered });
 	check_icon(hover, { 0.5f, 0.f, 0.5f, 1.f });
 	// A look says nothing of the uv_rect: the image's own, not that of the state below.
-	set({ flag::hovered, flag::pressed });
+	set({ flag::focused, flag::hovered, flag::pressed });
 	check_icon(press, whole);
 	// Without a look for disabled the node is as it is; with one it goes over the rest.
 	reg.patch<scn::ui_capture>(button, [](scn::ui_capture& capture) { capture.disabled = true; });
