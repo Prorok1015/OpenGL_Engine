@@ -138,7 +138,8 @@ namespace gs
 		// no schema, an engine that draws nothing. On unload the passes and the type are destroyed before shutdown_content, so a
 		// pass may use the module's services to its end; a pipeline draws without them until the type is back.
 		bool register_pass_type(std::unique_ptr<rnd::pipeline_pass_type> type);
-		// The engine calls it on shutdown. Destroys every pass the engine made of the module's types, and the types.
+		// The engine calls it on shutdown. Destroys every pass the engine made of the module's types, and the types. Refused (logged) from
+		// a pass, a frame or a pipeline build: the unload releases them then.
 		void release_pass_types();
 
 	private:

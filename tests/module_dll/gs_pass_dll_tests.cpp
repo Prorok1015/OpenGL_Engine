@@ -52,10 +52,15 @@ BOOST_AUTO_TEST_CASE(ALibraryThatFailsAfterItRegisteredItsPass_LeavesNothingOfIt
 	BOOST_TEST(passes_of_a_frame() == 2u);
 }
 
-BOOST_AUTO_TEST_CASE(TheEngineStopsWithTheLibraryStillLoaded)
+// The first step of a host's exit: the modules shut down in reverse order, the renderer goes later.
+BOOST_AUTO_TEST_CASE(TheShutdownOfAllModules_TakesThePassTypeOutOfTheRenderer_BeforeTheLibraryIsClosed)
 {
 	load(g_pass_path);
 	BOOST_TEST(passes_of_a_frame() == 3u);
+	loader.shutdown_all_services(storage);
+	BOOST_TEST(test_util::resident(g_pass_path));
+	BOOST_TEST(!render().pass_registry().find("game.outline"));
+	BOOST_TEST(passes_of_a_frame() == 2u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

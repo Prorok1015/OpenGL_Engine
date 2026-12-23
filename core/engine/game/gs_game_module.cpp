@@ -289,6 +289,11 @@ bool gs::module_context::register_pass_type(std::unique_ptr<rnd::pipeline_pass_t
 
 void gs::module_context::release_pass_types()
 {
+	if (m_render && m_render->running_passes()) {
+		egLOG_ERROR("render", "module_context::release_pass_types: called while a frame is drawn or a pipeline is built, the pass types stay "
+			"until the module is unloaded");
+		return;
+	}
 	while (!m_pass_types.empty()) {
 		m_pass_types.pop_back();
 	}

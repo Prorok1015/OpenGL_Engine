@@ -24,6 +24,8 @@ struct pass_log
 	int at_shutdown = -1;
 	std::vector<bool> registered;
 	std::function<void()> on_execute;
+	std::function<void()> on_create;
+	gs::module_context* context = nullptr;
 };
 
 struct module_options
@@ -67,7 +69,11 @@ public:
 	{
 		if (!m_refusal.empty()) problems.push_back(m_refusal);
 	}
-	std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override { return std::make_unique<logged_pass>(m_log); }
+	std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override
+	{
+		if (m_log.on_create) m_log.on_create();
+		return std::make_unique<logged_pass>(m_log);
+	}
 
 private:
 	pass_log& m_log;
@@ -87,6 +93,7 @@ protected:
 	void register_content(scn::scene_layer&, ds::app_data_storage& data) override
 	{
 		auto& context = data.require<gs::module_context>();
+		m_log.context = &context;
 		for (const std::string& type : m_options.names) {
 			m_log.registered.push_back(context.register_pass_type(std::make_unique<logged_type>(m_log, type, m_options)));
 		}
@@ -107,6 +114,17 @@ struct module_pass_fixture : test_util::module_pass_scene
 
 	void load(module_options options = {}) { loader.load(std::make_unique<pass_module>(log, std::move(options)), storage); }
 	void unload() { loader.unload("pass_probe", storage); }
+
+	std::function<void()> refused_unload(int& refused)
+	{
+		return [this, &refused] {
+			try {
+				unload();
+			} catch (const std::logic_error&) {
+				++refused;
+			}
+		};
+	}
 
 	void check_drawn_without_the_module()
 	{
@@ -185,13 +203,7 @@ BOOST_AUTO_TEST_CASE(TheUnloadFromAPass_IsRefused_AndTheModuleStays)
 {
 	load();
 	int refused = 0;
-	log.on_execute = [&] {
-		try {
-			unload();
-		} catch (const std::logic_error&) {
-			++refused;
-		}
-	};
+	log.on_execute = refused_unload(refused);
 	BOOST_TEST(passes_of_a_frame() == 3u);
 	BOOST_TEST(refused == log.executed);
 	BOOST_TEST(refused > 0);
@@ -201,6 +213,75 @@ BOOST_AUTO_TEST_CASE(TheUnloadFromAPass_IsRefused_AndTheModuleStays)
 	BOOST_TEST(!render().running_passes());
 	unload();
 	check_drawn_without_the_module();
+}
+
+BOOST_AUTO_TEST_CASE(TheUnloadWhileAPipelineIsBuilt_IsRefused)
+{
+	load();
+	int refused = 0;
+	log.on_create = refused_unload(refused);
+	test_util::pump(tasks);
+	render().set_default_pipeline(pipeline);
+	BOOST_TEST(refused == 1);
+	BOOST_TEST(!render().running_passes());
+	log.on_create = {};
+	unload();
+	check_drawn_without_the_module();
+}
+
+// A view drawn on request asks for its pipeline while the frame is extracted.
+BOOST_AUTO_TEST_CASE(TheUnloadWhileTheExtractionBuildsAPipeline_IsRefused)
+{
+	auto* world = storage.require<scn::context_manager>().get_set("pictures").find("main");
+	BOOST_REQUIRE(world);
+	auto& reg = world->state();
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	reg.get<scn::camera_component>(camera).color_targets.push_back(res::tag{ res::tag::memory, "__module_pass_rt" });
+	reg.get<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
+	load();
+	int refused = 0;
+	log.on_create = refused_unload(refused);
+	test_util::pump(tasks);
+	BOOST_REQUIRE_EQUAL(run_frames(2), 2);
+	BOOST_TEST(refused == 1);
+	BOOST_TEST(log.executed > 0);
+}
+
+BOOST_AUTO_TEST_CASE(TheReleaseOfTheTypesFromAPass_IsRefused_AndTheUnloadStillTakesThem)
+{
+	load();
+	BOOST_REQUIRE(log.context);
+	log.on_execute = [this] { log.context->release_pass_types(); };
+	BOOST_TEST(passes_of_a_frame() == 3u);
+	BOOST_TEST(log.instances == 1);
+	BOOST_TEST(log.types == 1);
+	log.on_execute = {};
+	unload();
+	BOOST_TEST(log.at_shutdown == 0);
+	check_drawn_without_the_module();
+}
+
+BOOST_AUTO_TEST_CASE(ThePassThatReadsTheModulesTarget_GoesAndComesBackWithIt_AlsoInABrokenFile)
+{
+	const std::string_view chain = R"({"__type":"pipeline_desc","__version":1,"targets":{
+			"base":{"format":"RGBA8","size":"view"},"glow":{"format":"RGBA8","size":"view"},"final":{"format":"RGBA8","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"base","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"outline","primitive":"game.outline","inputs":["base"],"targets":{"color":[{"name":"glow","load":"clear"}]}},
+		{"__type":"pass_desc","__version":1,"name":"compose","primitive":"clear","inputs":["glow"],"targets":{"color":[{"name":"final","load":"clear"}]}}]})";
+	for (const bool broken : { false, true }) {
+		BOOST_TEST_CONTEXT("broken file: " << broken) {
+			change(chain);
+			load();
+			BOOST_TEST(passes_of_a_frame() == 3u);
+			if (broken) change("{ not json");
+			BOOST_TEST(passes_of_a_frame() == 3u);
+			unload();
+			BOOST_TEST(passes_of_a_frame() == 1u);
+			load();
+			BOOST_TEST(passes_of_a_frame() == 3u);
+			unload();
+		}
+	}
 }
 
 BOOST_AUTO_TEST_CASE(TheLastGoodPipelineOfABrokenFile_LosesThePass_AndGetsItBack)

@@ -283,7 +283,7 @@ namespace gs
 			// A module's render pass builds it for driver_interface::create_pipeline.
 			rnd::driver::pipeline_desc,
 			// #1627: what a module's code pass builds for the driver and the renderer or reads from them by value.
-			rnd::driver::render_pass_desc, rnd::driver::attachment_desc, rnd::driver::buffer_desc,
+			rnd::driver::shader_ref, rnd::driver::render_pass_desc, rnd::driver::attachment_desc, rnd::driver::buffer_desc,
 			rnd::driver::bind_group_layout_desc, rnd::driver::binding_decl, rnd::driver::bind_group_desc, rnd::driver::binding_res,
 			rnd::driver::binding_table, rnd::driver::texture_region, rnd::driver::shader_header, rnd::driver::shader_build_log,
 			rnd::driver::shader_stage_log, rnd::driver::BufferLayout, rnd::driver::BufferElement,
