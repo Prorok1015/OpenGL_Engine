@@ -4,6 +4,10 @@
 #if SNK_TEST_COUNTS_HEAP
 
 #include "rnd_pipeline_call_fixture.hpp"
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
+#include <snk/render/rnd_frame_stream.h>
+#include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/scene/scn_camera_pipeline.h>
 
@@ -11,6 +15,8 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <memory_resource>
 #include <optional>
 #include <string>
 #include <vector>
@@ -87,6 +93,40 @@ namespace
 		reg.emplace<scn::bone_component>(bone, scn::bone_component{ glm::mat4{ 1.0f }, 0 });
 	}
 
+	// What UI and text add to a packet (#1623): a quad of the frame's vertex stream and a draw with a texture, a region and a
+	// clip rect of its own.
+	struct per_draw_extractor final : rnd::extractor_interface
+	{
+		res::res_handle<scn::material_desc> material;
+
+		void extract(rnd::frame_context& context) override
+		{
+			const res::tag card{ res::tag::memory, "frame_allocation/card" };
+			if (!context.textures->is_ready(context.textures->id_of(card))) {
+				context.textures->generate(card, { 2, 2 }, rnd::driver::texture_header::TYPE::RGBA8, std::vector<unsigned char>(16, 255));
+			}
+			const rnd::stream_quad quad{};
+			for (rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				const rnd::stream_range range = context.data.require<rnd::frame_stream>().append_quads({ &quad, 1 });
+				rnd::per_draw_params own;
+				own.texture = context.textures->id_of(card);
+				own.uv_rect = { 0.5f, 0.f, 0.5f, 1.f };
+				own.clipped = 1;
+				own.clip_rect = { 10, 10, 50, 50 };
+				packet.per_draw.push_back(own);
+
+				rnd::draw_call_t draw;
+				draw.geometry = rnd::frame_stream_geometry;
+				draw.material = context.materials->acquire(material.get_sync(), false, false);
+				draw.ind_begin = range.ind_begin;
+				draw.indices_count = range.indices_count;
+				draw.per_draw.index = 0;
+				packet.transparent_draws.push_back(draw);
+				packet.opaque_draws.at(0).per_draw.index = 0;
+			}
+		}
+	};
+
 	// Opaque, transparent and MIX meshes, a sky and a skeleton line, seen by two cameras of the window and one of a texture.
 	// The layers are out of order whichever way the cameras are walked, so the packets are sorted every frame.
 	scn::world_context& populate(frame_allocation_fixture& fx)
@@ -103,6 +143,9 @@ namespace
 		fx.add_mesh(world, "opaque_box", box, 24, 36, opaque, { 0.f, 0.f, -6.f });
 		fx.add_mesh(world, "transparent_box", box, 24, 36, transparent, { 1.f, 0.f, -8.f });
 		fx.add_mesh(world, "mix_box", box, 24, 36, mix, { -1.f, 0.f, -4.f });
+		const auto per_draw = std::make_shared<per_draw_extractor>();
+		per_draw->material = transparent;
+		fx.storage.require<rnd::frame_assembler>().add_extractor(per_draw);
 		fx.add_skybox(world);
 		fx.add_skeleton_debug_line(world, { 0.f, 0.f, -5.f }, { 0.f, 2.f, -5.f });
 		return world;
