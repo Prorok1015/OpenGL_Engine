@@ -93,6 +93,8 @@ namespace scn
 		// Cancels the set's tasks and waits for them on the layer's task system. Main thread, not from inside one of
 		// the set's tasks or their continuations. Idempotent; the set does it before its contexts go.
 		void stop_tasks();
+		// Holds `object` until the set ends, after its tasks and worlds; clear() (a level load) leaves it.
+		void keep_until_end(std::shared_ptr<void> object);
 		// The set whose contexts are being built, updated or loaded now on this thread (the main thread); null outside
 		// and on every other thread.
 		static context_set* current();
@@ -373,5 +375,6 @@ namespace scn
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		std::unique_ptr<detail::embedded_worlds> m_embedded;
 		ds::frame_metrics* m_metrics = nullptr;
+		std::vector<std::shared_ptr<void>> m_kept;
 	};
 }

@@ -44,6 +44,14 @@ scn::context_set::~context_set()
 {
 	stop_tasks();
 	clear();
+	while (!m_kept.empty()) {
+		m_kept.pop_back();
+	}
+}
+
+void scn::context_set::keep_until_end(std::shared_ptr<void> object)
+{
+	m_kept.push_back(std::move(object));
 }
 
 void scn::context_set::stop_tasks()

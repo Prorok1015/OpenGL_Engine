@@ -1,4 +1,5 @@
 #include <snk/game/gs_game_module.h>
+#include "gs_module_images.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_game_settings_registry.h>
@@ -11,12 +12,14 @@
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
 #include <snk/scene/scn_schema_components.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_sinks.h>
+#include <algorithm>
 #include <format>
 #include <memory>
 #include <stdexcept>
@@ -96,6 +99,8 @@ namespace {
 			ds::detail::run_pending_main(m_layer->tasks());
 			// Already gone, unless the module's shutdown threw before that.
 			m_storage.require<gs::module_context>().release_pass_types();
+			// After the continuations above, which may still register one.
+			m_storage.require<gs::module_context>().release_images();
 			// Before destroy_layer like the registry's remove() above; the two do not depend on each other.
 			restore_material_compiler();
 			if (m_active) {
@@ -241,6 +246,78 @@ gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registr
 	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts), m_render(render)
 {
 	if (m_input) m_layer.keep(module_input_cleanup{ m_input->liveness() });
+	if (m_render) {
+		const res::tag root{ m_layer.resources().write_prefix() };
+		std::string_view module = root.relative();
+		module.remove_prefix(std::min(module.size(), std::string_view{ "modules/" }.size()));
+		if (module.ends_with('/')) module.remove_suffix(1);
+		m_images = std::make_shared<module_images>(m_render->get_texture_manager(), module.empty() ? "module" : module);
+	}
+}
+
+scn::context_set* gs::module_context::running_set() const
+{
+	if (scn::context_set* set = scn::context_set::current()) {
+		return set->layer() == &m_layer ? set : nullptr;
+	}
+	scn::context_set* running = nullptr;
+	if (m_contexts) {
+		m_contexts->for_each_set([&](scn::context_set& set) {
+			if (set.layer() == &m_layer && ds::detail::running_in_group(set.tasks())) running = &set;
+		});
+	}
+	return running;
+}
+
+res::tag gs::module_context::register_runtime(std::string_view name, const std::function<rnd::texture_id(const res::tag&)>& add)
+{
+	ASSERT_MSG(!ds::task_system::on_worker(), "module_context: an image is registered on the main thread, use then_main");
+	if (ds::task_system::on_worker()) {
+		return {};
+	}
+	if (!m_images || m_images->closed()) {
+		egLOG_ERROR("render/texture", "the module's image is not registered: {}",
+			m_images ? "the module is being unloaded" : "the engine draws nothing");
+		return {};
+	}
+	scn::context_set* set = running_set();
+	const res::tag image = m_images->tag_for(set, name);
+	if (!image.is_valid() || !add(image).is_valid()) {
+		return {};
+	}
+	m_images->add(m_images, image, set);
+	return image;
+}
+
+res::tag gs::module_context::register_image(std::string_view name, std::span<const std::byte> encoded, rnd::runtime_image_options options)
+{
+	return register_runtime(name, [&](const res::tag& image) { return m_images->textures().register_image(image, encoded, options); });
+}
+
+res::tag gs::module_context::register_pixels(std::string_view name, std::span<const std::uint8_t> rgba, glm::ivec2 size,
+	rnd::runtime_image_options options)
+{
+	return register_runtime(name, [&](const res::tag& image) { return m_images->textures().register_pixels(image, rgba, size, options); });
+}
+
+bool gs::module_context::release_image(const res::tag& image)
+{
+	return m_images && m_images->release(image);
+}
+
+bool gs::module_context::image_ready(const res::tag& image) const
+{
+	return m_images && m_images->contains(image) && m_images->textures().is_ready(m_images->textures().id_of(image));
+}
+
+bool gs::module_context::image_failed(const res::tag& image) const
+{
+	return m_images && m_images->contains(image) && m_images->textures().has_failed(m_images->textures().id_of(image));
+}
+
+void gs::module_context::release_images()
+{
+	if (m_images) m_images->close();
 }
 
 bool gs::module_context::register_component(desc::type_schema schema)
