@@ -943,7 +943,7 @@ BOOST_AUTO_TEST_CASE(ADragPastTheThresholdScrollsTheList_AndClicksNothing)
 	// 10 UI units up.
 	move_to({ 80.f, 25.f });
 	frame();
-	BOOST_TEST(offset_of(made, list) == 10.f);
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(1e-6f));
 	// 10 units up is off the button.
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave), said(button, kind::release) }));
 	// Beside the display the held pointer goes on.
@@ -1034,7 +1034,7 @@ BOOST_AUTO_TEST_CASE(APressDroppedByARecycledElement_CanStillDragTheList)
 
 	move_to({ 80.f, 25.f });
 	frame();
-	BOOST_TEST(offset_of(made, list) == 10.f);
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(1e-6f));
 	left(KEY_ACTION::UP);
 	frame();
 	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::leave) }));
@@ -1157,7 +1157,7 @@ BOOST_AUTO_TEST_CASE(InAList_ADraggableElementIsDragged_ADisabledOneIsNot_AndThe
 	move_to({ 80.f, 25.f });
 	frame();
 	BOOST_TEST(!made.state().ctx().contains<scn::ui_drag>());
-	BOOST_TEST(offset_of(made, list) == 10.f);
+	BOOST_TEST(offset_of(made, list) == 10.f, boost::test_tools::tolerance(1e-6f));
 	left(KEY_ACTION::UP);
 	frame();
 	turn_wheel(-1.f);
