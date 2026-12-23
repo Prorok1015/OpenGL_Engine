@@ -103,11 +103,11 @@
 | `draw without a bound pipeline is skipped` (`rnd_gl_driver.cpp:459`), `OpenGL Debug Message` (`rnd_gl_swapchain.cpp:23`) | какой проход и пайплайн |
 | `update_texture: the handle … names no live texture` (`rnd_gl_driver.cpp:750`) | чья текстура |
 | `shader not loaded: …` (`rnd_scene_shader_desc.cpp:382`) | для какого ресурса |
-| `frame term hook failed` (`app_frame_stage.cpp:124`) | какой обработчик |
+| `frame term hook failed` (`app_frame_stage.cpp:124`) | какой обработчик. Остаётся как есть: у обработчиков нет имён |
 
 **Небольшой шаг: `engine::log_operation`** — метка на стеке, связанная в список потока. Предупреждение или ошибка внутри
-неё получает хвост: `… [в: проход 'opaque' < pipelines/default.pipeline.desc]`. Ставим её в пяти общих местах: тело задачи и её
-продолжение, загрузка ресурса (`res::load_scope`), проход пайплайна, вызов команды, стадия кадра. Текст метки собирается только при
+неё получает хвост: `… [in: pass 'opaque' of pipeline 'engine://pipelines/default.pipeline.desc']`. Ставим её в пяти общих местах: тело задачи и её
+продолжение, загрузка ресурса (`res::load_scope`), проход пайплайна, вызов команды, система мира. Текст метки собирается только при
 записи сообщения. Хвост идёт в сам текст, а не в новое поле `log_entry`: Console, файл, `log.read` и его фильтр для агентов видят его без
 изменений.
 
