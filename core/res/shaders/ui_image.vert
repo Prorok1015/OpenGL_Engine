@@ -13,6 +13,6 @@ void main()
     vec2 place = nineSlice(cell, objSlice);
     vec2 uv = nineSlice(cell, objSliceUv);
     // A picture's top row is at v = 1.
-    vUv = samplerUv(0, vec2(uv.x, 1.0 - uv.y));
+    vUv = vec2(uv.x, 1.0 - uv.y);
     gl_Position = projection * view * world * vec4(place.x, -place.y, 0.0, 1.0);
 }
