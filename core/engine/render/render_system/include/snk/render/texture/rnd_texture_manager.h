@@ -161,6 +161,8 @@ namespace rnd
 		// nobody can draw into. Empty for one that can, and while it loads. A desc describes a render target when its usage has
 		// "color_target" and it names no picture.
 		std::string_view render_target_problem(texture_id id) const;
+		// The slot of `tag`, made without asking for its texture: for a target that a pass makes later in the frame.
+		texture_id reserve(const res::tag& tag);
 		// Whether the slot holds the render target its desc describes; its size is the desc's.
 		bool is_described_target(texture_id id) const;
 

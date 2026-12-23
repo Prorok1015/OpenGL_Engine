@@ -118,7 +118,7 @@ std::vector<edt::world_problem_publisher::world_problem> edt::world_problem_publ
 			out.push_back({ std::move(item), world });
 		}
 	});
-	// A camera that cannot draw into its texture, or clears what another one drew there (#1624).
+	// A camera that cannot draw into its texture, or clears what another one drew there, and a display that shows nothing (#1624).
 	level->for_each([&](const scn::world_context& context) {
 		const auto* views = context.state().ctx().find<scn::view_problems>();
 		if (!views) return;

@@ -6,6 +6,7 @@ namespace rnd {
 	class texture_manager;
 	class shader_config_cache;
 	class material_instance_cache;
+	class shader_object_params;
 	struct material_compiler_interface;
 
 	// Not module API and not in gs::module_layout_key: no module reaches it (#1318). Before handing it to a module, see
@@ -33,5 +34,8 @@ namespace rnd {
 
 		// Whether a pass of the pipeline sorts by draw_call_t::hierarchy_order: extraction walks the worlds for it only then.
 		bool hierarchy_order = false;
+
+		// What the shader programs built so far read of a draw's own texture (per_draw_texture_problem).
+		const shader_object_params* shader_reads = nullptr;
 	};
 }

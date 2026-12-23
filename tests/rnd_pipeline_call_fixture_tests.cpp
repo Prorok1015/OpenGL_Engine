@@ -866,6 +866,60 @@ BOOST_AUTO_TEST_CASE(SortHierarchy_DrawsInTheOrderOfTheNodes_BothQueuesAsOne)
 	BOOST_TEST(drawn == expected, boost::test_tools::per_element());
 }
 
+// engine://pipelines/ui.pipeline.desc (#1624): one pass of the shaders that declare `ui`, by the order of the nodes, without a depth.
+BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsTheDeclaredShadersPremultipliedByHierarchy)
+{
+	pipeline_call_fixture fx;
+	auto& rs = fx.storage.require<res::resource_system>();
+	auto& render = fx.storage.require<rnd::render_system>();
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(rs.engine_file("pipelines/ui.pipeline.desc"));
+	BOOST_REQUIRE(handle.get_sync());
+	const rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, fx.storage.require<desc::desc_system>(), handle);
+	for (const rnd::pipeline_problem& problem : pipeline.problems) BOOST_ERROR(problem.json_pointer << ": " << problem.message);
+	BOOST_TEST(render.set_pipeline(pipeline).empty());
+
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__with_ui__.shader.desc"), test_util::to_bytes(std::string{
+		R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag",)"
+		R"("passes":{"ui":{"defines":["UI_MODE_1624"]}}})" })));
+	auto& world = fx.add_world("hud");
+	const res::tag target{ res::tag::memory, "fixture/hud" };
+	fx.add_camera(world, 0, k_vp, target);
+	const auto node = [&](std::size_t indices, scn::pass_queue queue, std::string_view shader) {
+		const std::string name = "ui" + std::to_string(indices);
+		return fx.add_mesh(world, name, k_box_geom, k_box_vertices, indices, fx.make_material(name, queue, shader), { 0.f, 0.f, -5.f });
+	};
+	const entt::entity above = node(6, scn::pass_queue::OPAQUE, "shaders/__with_ui__.shader.desc");
+	const entt::entity below = node(12, scn::pass_queue::TRANSPARENT, "shaders/__with_ui__.shader.desc");
+	const entt::entity not_ui = node(18, scn::pass_queue::OPAQUE, "shaders/scene.shader.desc");
+	auto& reg = world.state();
+	const entt::entity root = reg.create();
+	reg.emplace<scn::world_root_component>(root);
+	std::vector<entt::entity> children{ below, not_ui, above };
+	for (const entt::entity child : children) reg.emplace<scn::parent_component>(child, scn::parent_component{ root });
+	reg.emplace<scn::children_component>(root, scn::children_component{ std::move(children) });
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_TEST(pass_names(frame) == std::vector<std::string>{ "ui" }, boost::test_tools::per_element());
+	const recorded_pass& pass = pass_named(frame, "ui");
+	BOOST_TEST(!pass.depth.has_value());
+	BOOST_REQUIRE_EQUAL(pass.colors.size(), 1u);
+	BOOST_TEST((pass.colors[0].load == drv::load_op::clear));
+	BOOST_TEST((pass.colors[0].clear_color == glm::vec4{ 0.f }));
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 2u);
+	BOOST_TEST(pass.draws[0].index_count == 12u);
+	BOOST_TEST(pass.draws[1].index_count == 6u);
+	for (const recorded_draw& draw : pass.draws) {
+		BOOST_TEST(has_define(draw.pipeline.shader, "UI_MODE_1624"));
+		BOOST_TEST(!draw.pipeline.depth.enabled);
+		BOOST_REQUIRE_EQUAL(draw.pipeline.blend.size(), 1u);
+		BOOST_TEST(draw.pipeline.blend[0].enabled);
+		BOOST_TEST((draw.pipeline.blend[0].src_factor == drv::blend_state::factor::ONE));
+		BOOST_TEST((draw.pipeline.blend[0].dst_factor == drv::blend_state::factor::ONE_MINUS_SRC_ALPHA));
+	}
+	const auto problems = render.shader_problems();
+	BOOST_TEST(std::ranges::count(problems, rnd::k_no_pass_mode_code, &rnd::shader_problem::code) == 1);
+}
+
 // #1623: what one node draws in one place keeps the packet's order: a MIX mesh in both queues, the opaque part first.
 BOOST_AUTO_TEST_CASE(SortHierarchy_DrawsBothPartsOfAMixMeshInTheOrderOfTheQueues)
 {

@@ -43,14 +43,17 @@ namespace {
 	// The engine types whose spawner (scn_*_desc.cpp, `assemble_*`) does `emplace_or_replace` of components built from the
 	// desc alone: nothing is read from a sibling or another node, and no field can be cleared into a component the spawner
 	// then leaves behind. A schema component (a module's) registers a patcher, which is the same promise.
+	// world_display is found anew each frame, nothing hooks it or keeps state by its entity (as embedded_world does): once
+	// something does, it leaves this list.
 	// Left out on purpose, each rebuilds the world:
 	//   mesh_node_desc: a cleared geometry or material leaves its geometry_component / material_desc_component (and the
 	//     geometry hold) on the entity, which a rebuild would not have; the one patch of it is the material an instance's
 	//     record gives (plan_material_patches), which never clears anything;
 	//   skinning_desc, skin_weights_desc, bone_desc, animation_*_desc, animated_node_desc: they read the skeleton and the
 	//     nodes around them and register in managers keyed by the entity.
-	constexpr std::array<std::string_view, 7> k_patchable_engine_types{
-		"camera_desc", "directional_light_desc", "screen_anchor_desc", "skybox_desc", "object_desc", "anchor_desc", "camera_pipeline_desc" };
+	constexpr std::array<std::string_view, 8> k_patchable_engine_types{
+		"camera_desc", "directional_light_desc", "screen_anchor_desc", "skybox_desc", "object_desc", "anchor_desc", "camera_pipeline_desc",
+		"world_display_desc" };
 
 	bool patchable_type(const scn::ecs_assembler& assembler, std::string_view type)
 	{

@@ -1,0 +1,12 @@
+{
+    "__type" : "pipeline_desc",
+    "__version" : 1,
+    "passes" : [
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "ui",
+            "__parent" : "engine://passes/ui.pass.desc"
+        }
+    ]
+}

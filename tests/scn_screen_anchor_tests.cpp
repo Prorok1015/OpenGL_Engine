@@ -8,8 +8,10 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_screen_anchor_desc.h>
+#include <snk/scene/scn_spatial.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -268,6 +270,52 @@ BOOST_AUTO_TEST_CASE(Projection_TheRendererAndTheMarkersShareTheMatrix)
 	BOOST_TEST((scn::camera_projection_matrix(persp, viewport) == glm::perspective(glm::radians(persp.fov), 640.f / 480.f, persp.near_distance, persp.far_distance)));
 	const float half_w = 3.f * 640.f / 480.f;
 	BOOST_TEST((scn::camera_projection_matrix(ortho, viewport) == glm::ortho(-half_w, half_w, -3.f, 3.f, ortho.near_distance, ortho.far_distance)));
+}
+
+// #1624: a UI point (x, y), y down, lies at (x, -y, 0) of its world. The renderer's matrix, the markers and the ray agree.
+BOOST_AUTO_TEST_CASE(OrthoRect_IsWhatTheCameraSees_WithYDown)
+{
+	const glm::ivec4 viewport{ 0, 0, 400, 100 };
+	const glm::vec2 image{ 400.f, 100.f };
+	scn::camera_component camera;
+	camera.projection = scn::camera_projection::ortho;
+	entt::registry reg;
+	const entt::entity eye = add_camera(reg, { 0.f, 0.f, 1.f }, camera);
+	const auto& near_far = reg.get<scn::camera_component>(eye);
+	auto& view = reg.emplace<scn::camera_pipeline>(eye);
+	BOOST_TEST((scn::camera_projection_matrix(reg, eye, viewport) == scn::camera_projection_matrix(near_far, viewport)));
+
+	view.rect = scn::ortho_rect{ .left = 10.f, .right = 30.f, .top = 5.f, .bottom = 45.f };
+	const glm::mat4 projection = scn::camera_projection_matrix(reg, eye, viewport);
+	BOOST_TEST((projection == glm::ortho(10.f, 30.f, -45.f, -5.f, near_far.near_distance, near_far.far_distance)));
+	const glm::mat4 from_world = glm::inverse(reg.get<scn::world_transform>(eye).world);
+	const auto pixel_of = [&](glm::vec2 ui) {
+		const auto result = scn::project_to_screen(from_world, projection, viewport, { ui.x, -ui.y, 0.f });
+		BOOST_TEST(!result.behind_camera);
+		return result.position;
+	};
+	BOOST_TEST(close_to(pixel_of({ 10.f, 5.f }), { 0.f, 0.f }));
+	BOOST_TEST(close_to(pixel_of({ 30.f, 45.f }), { 400.f, 100.f }));
+	BOOST_TEST(close_to(pixel_of({ 15.f, 35.f }), { 100.f, 75.f }));
+
+	const auto ray = scn::ray_from_screen(reg, eye, { 100.f, 75.f }, image);
+	BOOST_REQUIRE(ray.has_value());
+	BOOST_TEST(close_to(glm::vec2{ ray->origin }, { 15.f, -35.f }));
+
+	view.rect = scn::ortho_rect{ .left = 1.f, .right = 1.f, .top = 0.f, .bottom = 2.f };
+	BOOST_TEST((scn::camera_projection_matrix(reg, eye, viewport) == scn::camera_projection_matrix(near_far, viewport)));
+	view.rect = scn::ortho_rect{ 0.f, 1.f, 0.f, 1.f };
+	reg.get<scn::camera_component>(eye).projection = scn::camera_projection::perspective;
+	BOOST_TEST((scn::camera_projection_matrix(reg, eye, viewport) == scn::camera_projection_matrix(near_far, viewport)));
+}
+
+BOOST_AUTO_TEST_CASE(OrthoRect_PlacesAMarker)
+{
+	scn::camera_component camera;
+	camera.projection = scn::camera_projection::ortho;
+	const auto s = make_scene({ 200.f, -150.f, -1.f }, {}, camera);
+	(*s.world).emplace<scn::camera_pipeline>(s.camera).rect = scn::ortho_rect{ 0.f, 800.f, 0.f, 600.f };
+	BOOST_TEST(close_to(resolve(s).position, { 200, 150 }));
 }
 
 // ---------------------------------------------------------------- the choice of the camera

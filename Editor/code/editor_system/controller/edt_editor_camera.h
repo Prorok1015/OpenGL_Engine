@@ -3,8 +3,15 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 #include <entt/entity/fwd.hpp>
+#include <string_view>
+
+namespace scn { class component_catalog; }
 
 namespace edt {
+
+	// What the editor puts on the cameras of a world: its own cameras are left out of a snapshot whole, the mark of a window
+	// camera is only not saved. Does nothing for a catalog that has them.
+	void register_camera_components(scn::component_catalog& catalog);
 
 	// Marker component — distinguishes editor camera entity from scene cameras
 	struct editor_camera_tag {};

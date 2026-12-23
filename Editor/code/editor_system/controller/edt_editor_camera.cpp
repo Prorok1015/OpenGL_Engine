@@ -1,15 +1,32 @@
 #include "edt_editor_camera.h"
+#include "edt_agent_camera.h"
+#include "edt_prefab_document.h"
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_world.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
 
 namespace edt {
+
+void register_camera_components(scn::component_catalog& catalog)
+{
+	if (catalog.find("edt.editor_camera")) {
+		return;
+	}
+	catalog.add_editor_only<editor_camera_tag>("edt.editor_camera");
+	catalog.add_editor_only<prefab_camera_tag>("edt.prefab_camera");
+	catalog.add_editor_only<agent_camera_tag>("edt.agent_camera");
+	catalog.add_editor_only<scn::tool_camera>("edt.tool_camera");
+	// The camera is the game's and is saved: the redirector marks it again.
+	catalog.add_derived<scn::window_camera>("edt.window_camera");
+}
 
 void save_camera_state(entt::registry& reg, editor_camera_state& state)
 {
@@ -36,6 +53,7 @@ void inject_camera(entt::registry& reg, const editor_camera_state& state)
 
 	entt::entity cam = reg.create();
 	reg.emplace<editor_camera_tag>(cam);
+	reg.emplace<scn::tool_camera>(cam);
 
 	scn::camera_component cam_comp;
 	cam_comp.fov           = state.fov;

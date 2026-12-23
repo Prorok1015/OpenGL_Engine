@@ -31,9 +31,9 @@ namespace rnd
 		const std::vector<std::string>& problems() const noexcept { return m_problems; }
 		const compiled_pipeline& pipeline() const noexcept { return m_pipeline; }
 
-		// Draws the views of one priority group one after the other, in packet order, each through all the passes. A view takes
-		// the pipeline's targets from `pool` and gives them back at its end, so no view reads what another one left (#1621).
-		void execute_group(std::span<render_packet_t> group, render_context& context, driver::driver_interface& drv, target_pool& pool);
+		// Draws a view through all the passes. It takes the pipeline's targets from `pool` and gives them back at its end, so no
+		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order).
+		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
 
 	private:
 		friend class frame_view_context;
@@ -60,8 +60,6 @@ namespace rnd
 			std::uint32_t pooled = target_pool::none;
 			bool written = false;
 		};
-
-		void execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool);
 
 		const target* find_target(std::string_view name) const;
 

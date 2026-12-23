@@ -275,11 +275,10 @@ std::optional<scn::ray> scn::ray_from_screen(entt::registry& world, entt::entity
 	if (image_size.x <= 0.f || image_size.y <= 0.f || !world.valid(camera)) {
 		return std::nullopt;
 	}
-	const auto* component = world.try_get<camera_component>(camera);
 	const auto* transform = world.try_get<world_transform>(camera);
-	if (!component || !transform) {
+	if (!world.all_of<camera_component>(camera) || !transform) {
 		return std::nullopt;
 	}
 	const glm::ivec4 viewport{ 0, 0, static_cast<int>(image_size.x), static_cast<int>(image_size.y) };
-	return ray_from_screen(glm::inverse(transform->world), camera_projection_matrix(*component, viewport), point, image_size);
+	return ray_from_screen(glm::inverse(transform->world), camera_projection_matrix(world, camera, viewport), point, image_size);
 }

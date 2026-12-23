@@ -1,16 +1,6 @@
 #include <snk/scene/scn_camera_pipeline_desc.h>
 #include <snk/common/logger/engine_log.h>
 #include <entt/entt.hpp>
-#include <cmath>
-
-namespace
-{
-	bool has_area(const scn::ortho_rect& rect)
-	{
-		return std::isfinite(rect.left) && std::isfinite(rect.right) && std::isfinite(rect.top) && std::isfinite(rect.bottom)
-			&& rect.left != rect.right && rect.top != rect.bottom;
-	}
-}
 
 void scn::assemble_camera_pipeline(entt::registry& reg, entt::entity e, const camera_pipeline_desc& desc, const std::string_view name)
 {

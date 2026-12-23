@@ -11,6 +11,7 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -231,6 +232,7 @@ std::string_view edt::preview_stage::open_world()
 	const entt::entity cam = reg.create();
 	m_camera = cam;
 	reg.emplace<prefab_camera_tag>(cam);
+	reg.emplace<scn::tool_camera>(cam);
 	scn::camera_component cam_comp;
 	cam_comp.fov = view.fov;
 	cam_comp.near_distance = view.near_distance;
