@@ -435,7 +435,6 @@ BOOST_AUTO_TEST_CASE(generation_moves_only_on_change)
 	BOOST_TEST(generation() == last);
 }
 
-// Edit previews the layout; only Play routes input to the world (UI_SURFACES 5.3).
 // The views of an on_request camera are drawn again only when asked (EPIC-85 section 3.4).
 BOOST_AUTO_TEST_CASE(a_changed_layout_asks_every_camera_of_the_world_to_redraw)
 {
@@ -468,6 +467,7 @@ BOOST_AUTO_TEST_CASE(a_changed_layout_asks_every_camera_of_the_world_to_redraw)
 	BOOST_TEST(!reg().all_of<scn::camera_pipeline>(node("plain")));
 }
 
+// Edit previews the layout; only Play routes input to the world (UI_SURFACES 5.3).
 BOOST_AUTO_TEST_CASE(edit_lays_out_without_capture)
 {
 	load_level(level_with(std::format("{},{}", k_camera, ui_tree())));
