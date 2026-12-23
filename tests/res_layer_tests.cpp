@@ -680,6 +680,55 @@ BOOST_AUTO_TEST_CASE(erasing_through_a_layer_leaves_the_base_pins)
 	BOOST_TEST(layer->pinned_count() == 0u);
 }
 
+// Before the main queue wrote the pin there is no data the layer's own adapter could load (#1799).
+BOOST_AUTO_TEST_CASE(a_base_pin_that_is_not_written_yet_is_found_by_a_layer_with_its_own_adapter)
+{
+	layer->registrate_adapter<res::text_adapter>(res::text_adapter::INFO);
+	const res::tag tag{ "memory://pinned.txt" };
+	rs->pin_resource(tag, res::text_resource(tag, test_util::to_bytes("pinned")));
+	BOOST_REQUIRE(!rs->exists(tag));
+	{
+		const auto early = layer->require<res::text_resource>(tag);
+		BOOST_REQUIRE(early.is_ready());
+		BOOST_TEST((early.get_control_block() == rs->require<res::text_resource>(tag).get_control_block()));
+	}
+
+	pump();
+	BOOST_REQUIRE(rs->exists(tag));
+	const auto own = load<res::text_resource>(*layer, tag);
+	BOOST_REQUIRE(own.is_ready());
+	BOOST_TEST(own.get()->str() == "pinned");
+	BOOST_TEST((own.get_control_block() != rs->require<res::text_resource>(tag).get_control_block()));
+}
+
+BOOST_AUTO_TEST_CASE(a_dependency_of_a_layers_resource_finds_a_base_pin_that_is_not_written_yet)
+{
+	rs->registrate_adapter<base_node_adapter>(base_node_adapter::INFO);
+	layer->registrate_adapter<base_node_adapter>(base_node_adapter::INFO);
+	layer->registrate_adapter<layer_node_adapter>(layer_node_adapter::INFO);
+	const res::tag x{ "memory://x.node" };
+	rs->pin_resource(x, base_node(x, "x"));
+	const auto l = put("l.lnode", "l\n" + x.string());
+
+	const auto loaded = layer->require_sync<layer_node>(l);
+	BOOST_REQUIRE(!rs->exists(x));
+	BOOST_REQUIRE(loaded.is_ready());
+	BOOST_TEST(loaded.get()->str() == "l(x)");
+}
+
+BOOST_AUTO_TEST_CASE(a_layers_own_pin_wins_over_a_base_pin_that_is_not_written_yet)
+{
+	layer->registrate_adapter<res::text_adapter>(res::text_adapter::INFO);
+	const res::tag tag{ "memory://pinned.txt" };
+	rs->pin_resource(tag, res::text_resource(tag, test_util::to_bytes("base")));
+	layer->pin_resource(tag, res::text_resource(tag, test_util::to_bytes("layer")));
+	BOOST_REQUIRE(!rs->exists(tag));
+
+	const auto found = layer->require<res::text_resource>(tag);
+	BOOST_REQUIRE(found.is_ready());
+	BOOST_TEST(found.get()->str() == "layer");
+}
+
 BOOST_AUTO_TEST_CASE(a_layer_leaves_the_base_cache_as_it_was)
 {
 	const auto a = put("a.txt", "a");
