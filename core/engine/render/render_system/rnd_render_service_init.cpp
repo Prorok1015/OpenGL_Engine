@@ -11,6 +11,7 @@
 #include <snk/driver_null/rnd_null_swapchain.h>
 #include <snk/driver_validation/rnd_validation_driver.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/engine_assert.h>
 #include <algorithm>
@@ -382,6 +383,9 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 	}
 	auto& swapchain = *swapchain_ptr;
 	auto& render_system = data.construct<rnd::render_system>(swapchain.create_driver(), desc_sys, res_sys);
+	if (data.has_value<ds::frame_metrics>()) {
+		render_system.set_metrics(&data.require<ds::frame_metrics>());
+	}
 	// Per-frame render data shared by the extract and render stages; reset at the end of each frame.
 	data.construct<rnd::frame_context>();
 	engine::render::register_render_descs(desc_sys);

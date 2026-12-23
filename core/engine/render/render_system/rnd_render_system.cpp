@@ -23,9 +23,11 @@
 #include "texture/rnd_texture_2d_desc.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 #include "texture/rnd_texture_variant.h"
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/image/img_downscale.h>
 #include "rnd_gpu_profiler.h"
+#include "rnd_pass_times.h"
 #include <algorithm>
 #include <format>
 #include <functional>
@@ -452,6 +454,8 @@ struct rnd::render_system::pipeline_parts
 	std::uint64_t seen_generation = 0;
 	// Whether a built pipeline sorts its draws by hierarchy: the extractors then give each draw its place.
 	bool hierarchy_order = false;
+	std::optional<pass_times> times;
+	ds::frame_metrics* metrics = nullptr;
 };
 
 rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface> driver, desc::desc_system& d, res::resource_system& res_sys)
@@ -465,6 +469,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_instances(std::make_unique<rnd::material_instance_cache>(m_shaders->variants(), *m_textures, &res_sys))
 	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_materials, *m_textures))
 {
+	m_pipeline->times.emplace(*drv);
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
 	const auto told = std::make_shared<std::unordered_set<std::string>>();
@@ -685,6 +690,8 @@ void rnd::render_system::render_frame(frame_context& context) const
 	m_pipeline->targets.begin_frame();
 	m_textures->clear_new_targets();
 
+	m_pipeline->times->begin_frame(m_pipeline->metrics);
+	const driver::draw_totals drawn_before = drv->drawn();
 	auto& gpu = rnd::get_gpu_profiler();
 	gpu.begin_frame(ds::profiler_current_frame());
 
@@ -731,7 +738,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 			pass_context.use_group(group);
 		};
 		if (pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline)) {
-			const bool pipeline_drew = built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added));
+			const bool pipeline_drew = built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added), &*m_pipeline->times);
 			drew = drew || pipeline_drew;
 		}
 		run_added();
@@ -755,6 +762,15 @@ void rnd::render_system::render_frame(frame_context& context) const
 	pass_context.use_all_packets();
 
 	gpu.end_frame();
+	if (m_pipeline->metrics && m_pipeline->metrics->watched()) {
+		const driver::draw_totals drawn = drv->drawn();
+		m_pipeline->metrics->add_draws(drawn.draws - drawn_before.draws, drawn.triangles - drawn_before.triangles);
+	}
+}
+
+void rnd::render_system::set_metrics(ds::frame_metrics* metrics)
+{
+	m_pipeline->metrics = metrics;
 }
 std::uint64_t rnd::render_system::shader_problems_generation() const
 {

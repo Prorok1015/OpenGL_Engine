@@ -153,12 +153,14 @@ BOOST_AUTO_TEST_CASE(TheCommand_AnswersTheSumAndTheLargest)
 	const res::tag tag{ "memory://memory_tests/big" };
 	textures.generate(tag, big);
 
+	textures.set_texture_budget(64u << 20, 2);
 	auto& commands = storage.require<cmd::command_registry>();
 	const auto result = commands.invoke("render.textures", json::parse(R"({"count":1})"), cmd::origin::test());
 	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
 	const json::object& answer = result.value.as_object();
 	BOOST_TEST(answer.at("bytes").to_number<std::uint64_t>() == textures.stats().bytes);
-	BOOST_TEST(answer.at("budget_bytes").to_number<std::uint64_t>() == 0u);
+	// #1809: it answered 0 whatever the budget was.
+	BOOST_TEST(answer.at("budget_bytes").to_number<std::uint64_t>() == 64u << 20);
 	const json::array& largest = answer.at("largest").as_array();
 	BOOST_REQUIRE_EQUAL(largest.size(), 1u);
 	BOOST_TEST(largest[0].as_object().at("tag").as_string() == tag.view());

@@ -70,6 +70,7 @@ void rnd::gpu_profiler::begin_frame(uint64_t frame_number)
 	frame.zones.clear();
 	frame.submitted = false;
 	pool_next_ = 0;
+	dropped_ = 0;
 }
 
 void rnd::gpu_profiler::end_frame()
@@ -93,7 +94,14 @@ void rnd::gpu_profiler::begin_zone(const char* name)
 	if (!available_) return;
 
 	auto& frame = frames_[current_frame_slot_];
-	if (frame.zones.size() >= MAX_ZONES_PER_FRAME) return;
+	if (frame.zones.size() >= MAX_ZONES_PER_FRAME) {
+		++dropped_;
+		if (!told_full_) {
+			told_full_ = true;
+			egLOG_WARN("profiler/gpu", "a frame has more than {} GPU zones: the rest is not measured (the first is '{}')", MAX_ZONES_PER_FRAME, name);
+		}
+		return;
+	}
 
 	uint32_t begin_q = acquire_query();
 	drv_->timestamp_query(begin_q);
@@ -110,6 +118,10 @@ void rnd::gpu_profiler::end_zone()
 {
 	if (!available_) return;
 
+	if (dropped_ > 0) {
+		--dropped_;
+		return;
+	}
 	auto& frame = frames_[current_frame_slot_];
 	if (frame.zones.empty()) return;
 

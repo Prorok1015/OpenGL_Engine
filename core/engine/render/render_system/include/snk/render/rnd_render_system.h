@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace desc { class desc_system; }
+namespace ds { class frame_metrics; }
 namespace res { class resource_system; class tag; }
 
 // The managers are the renderer's own: the header only names them. A caller that needs the texture manager
@@ -103,6 +104,10 @@ namespace rnd
 		SNK_API std::vector<pipeline_problem> live_pipeline_problems(const res::tag& file) const;
 
 		SNK_API rnd::driver::driver_interface* get_driver() const;
+
+		// Where the GPU time of the passes and the draws go while it is watched (#1815); null: nowhere. It must outlive the render
+		// system or be taken back. Its type is base-only (include_base/), not a module API.
+		SNK_API void set_metrics(ds::frame_metrics* metrics);
 
 		SNK_API void set_skinning_manager(rnd::skinning_manager* sm);
 		SNK_API rnd::skinning_manager* get_skinning_manager() const;

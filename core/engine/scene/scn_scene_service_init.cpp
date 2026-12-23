@@ -4,6 +4,7 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/input/inp_action_state.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_animation.h>
@@ -85,6 +86,9 @@ void scn::scene_init(ds::app_data_storage &store) {
   render_system.set_skinning_manager(&store.require<rnd::skinning_manager>());
   contexts.set_material_params(&render_system.material_params());
   contexts.set_shader_object_reads(&render_system.shader_object_reads());
+  if (store.has_value<ds::frame_metrics>()) {
+    contexts.set_metrics(&store.require<ds::frame_metrics>());
+  }
 }
 
 void scn::stop_scene_loads(ds::app_data_storage &store) {
@@ -101,6 +105,7 @@ void scn::scene_term(ds::app_data_storage &store) {
   // Shared (require_shared): a holder may keep the manager past the render system, whose state its worlds point at.
   store.require<scn::context_manager>().set_material_params(nullptr);
   store.require<scn::context_manager>().set_shader_object_reads(nullptr);
+  store.require<scn::context_manager>().set_metrics(nullptr);
   store.destruct<scn::context_manager>();
   [[maybe_unused]] auto &sfactory = store.require<ecs::system_factory>();
   store.destruct<scn::ecs_assembler>();

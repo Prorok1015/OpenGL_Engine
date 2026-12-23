@@ -225,7 +225,7 @@ void scn::context_set::run_context_phase(uint32_t id, world_context& context, si
 	// systems, the editor) are applied on the same schedule, after each phase.
 	if (context.has_phase_work(order_index)) {
 		const ecs::runtime_context ctx = create_runtime_context(id);
-		context.run_phase(order_index, mode, ctx);
+		context.run_phase(order_index, mode, ctx, m_metrics);
 	}
 	context.apply_commands();
 }

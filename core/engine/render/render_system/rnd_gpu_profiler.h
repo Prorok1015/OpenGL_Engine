@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <snk/common/eng_profiler.h>
+#include <snk/common/snk_api.h>
 
 namespace rnd::driver { class driver_interface; }
 
@@ -16,7 +17,8 @@ namespace rnd
 		uint64_t frame_number = 0;
 	};
 
-	class gpu_profiler
+	// Exported for the tests only.
+	class SNK_API gpu_profiler
 	{
 	public:
 		static constexpr uint32_t MAX_ZONES_PER_FRAME = 32;
@@ -70,6 +72,9 @@ namespace rnd
 		// Query object pool
 		std::vector<uint32_t> query_pool_;
 		uint32_t pool_next_ = 0;
+		// Zones open now that the full frame did not take: their end_zone closes nothing.
+		uint32_t dropped_ = 0;
+		bool told_full_ = false;
 
 		uint32_t acquire_query();
 		void ensure_pool_capacity(uint32_t needed);
