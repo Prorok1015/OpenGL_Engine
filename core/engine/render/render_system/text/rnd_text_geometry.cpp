@@ -53,7 +53,7 @@ namespace
 		return true;
 	}
 
-	// `point` is the glyph's left edge and its line's baseline: every glyph of a line moves up or down by the same amount,
+	// `point` is the letter's left edge and its line's baseline: every glyph of a line moves up or down by the same amount,
 	// so letters of different heights keep a common baseline.
 	glm::vec2 snap_shift(const std::optional<rnd::pixel_grid>& grid, glm::vec2 point)
 	{
@@ -77,7 +77,7 @@ namespace
 		if (!cut(left, right, uv.x, uv.z, style.clip_box.x) || !cut(top, bottom, uv.y, uv.w, style.clip_box.y)) {
 			return false;
 		}
-		const glm::vec2 shift = snap_shift(grid, { glyph.position.x, -glyph.baseline });
+		const glm::vec2 shift = snap_shift(grid, { glyph.ink_left, -glyph.baseline });
 		const float x0 = left + shift.x;
 		const float x1 = right + shift.x;
 		const float y_low = -bottom + shift.y;

@@ -2,7 +2,9 @@
 
 #include <snk/common/snk_api.h>
 #include <snk/render/rnd_frame_stream.h>
+#include <snk/render/text/rnd_glyph_atlas.h>
 #include <snk/render/text/rnd_text_frame.h>
+#include <snk/render/text/rnd_text_layout.h>
 
 #include <cstdint>
 #include <memory_resource>
@@ -18,6 +20,17 @@
 // of the text's box, x right, y up, so a glyph's y (down, in the layout) is negated.
 namespace rnd
 {
+	// The quad of a glyph is its whole atlas cell, the letter with the distance field around it, so the letter itself
+	// takes the box the font's metrics give it.
+	inline text_glyph glyph_over_cell(const glyph_quad& quad, const glyph_cell& cell, float size,
+		const glyph_atlas_options& atlas)
+	{
+		const float units_per_px = size / static_cast<float>(atlas.em_px);
+		const glm::vec2 top_left = quad.origin + glm::vec2(cell.offset.x, -cell.offset.y) * units_per_px;
+		return { top_left, glm::vec2(cell.size) * units_per_px, cell.uv_rect(atlas.page_size), cell.page, quad.line,
+			quad.baseline, quad.position.x };
+	}
+
 	struct text_geometry_style
 	{
 		glm::vec4 color{ 1.0f };
@@ -45,7 +58,7 @@ namespace rnd
 	};
 
 	// One range per atlas page the glyphs use, in the order the pages first appear; none when nothing is left to draw.
-	// With `grid` each glyph is moved by what brings its left edge and its line's baseline onto a pixel. It is moved after
+	// With `grid` each glyph is moved by what brings its letter's left edge and its line's baseline onto a pixel. It is moved after
 	// the clipping, so the part of a glyph that is cut does not depend on where the camera stands. Allocates nothing but what `stream` and
 	// `ranges` grow by (at most 4 vertices and 6 indices a glyph).
 	SNK_API void append_text_quads(frame_stream& stream, std::span<const text_glyph> glyphs,

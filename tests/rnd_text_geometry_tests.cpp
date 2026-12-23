@@ -14,6 +14,7 @@ rnd::text_glyph glyph_at(float x, float y, std::uint32_t page = 0)
 {
 	rnd::text_glyph glyph;
 	glyph.position = { x, y };
+	glyph.ink_left = x;
 	glyph.extent = { 10.0f, 20.0f };
 	glyph.uv_rect = { 0.0f, 0.0f, 0.5f, 1.0f };
 	glyph.page = page;

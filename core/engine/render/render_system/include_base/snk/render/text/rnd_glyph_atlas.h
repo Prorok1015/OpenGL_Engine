@@ -102,6 +102,8 @@ namespace rnd
 		// R8 pages of page_size x page_size texels.
 		int page_size = 2048;
 		int spread = sdf_spread_px;
+		// Of the rasters put into this atlas: a text of size S draws a cell at S / em_px of its pixels.
+		int em_px = sdf_em_px;
 		// Free texels between two glyphs, at least `spread`. Each glyph is uploaded with a zero border this wide, so
 		// texels left on a page by a glyph of before a clear never touch a new one.
 		int padding = sdf_spread_px;
