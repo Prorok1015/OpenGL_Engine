@@ -1518,9 +1518,8 @@ BOOST_FIXTURE_TEST_CASE(GoingToATextRow_OfAnEmbeddedWorldsFile_OpensNoPrefab, de
 	BOOST_REQUIRE(window);
 	BOOST_TEST(!window->loading());
 	BOOST_TEST(test_util::prefab_of(editor().context()->documents()) == nullptr);
-	const edt::document* opened = editor().context()->documents().find_by_source(content);
-	BOOST_REQUIRE(opened);
-	BOOST_TEST(opened->kind() != "prefab");
+	// No window edits a world's own file.
+	BOOST_TEST(editor().context()->documents().find_by_source(content) == nullptr);
 }
 #endif
 
