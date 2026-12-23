@@ -104,6 +104,8 @@ BOOST_AUTO_TEST_CASE(AUiElement_IsPickedOverWhatIsBehindItsPlane_NotOverWhatIsIn
 	reg.emplace<scn::world_root_component>(element);
 	reg.emplace<scn::node_id_component>(element, scn::node_id_component{ { 3 } });
 	reg.emplace<scn::ui_rect>(element, scn::ui_rect{ { -2.f, -2.f }, { 2.f, 2.f } });
+	// An element that draws nothing is a container, which gives way to any mesh.
+	reg.emplace<scn::ui_image>(element);
 	node_mesh_at({ 0.f, 0.f, -3.f }, 1);
 
 	const auto over_far = edt::pick_node(reg, at_pixel({ 50.f, 25.f }));
