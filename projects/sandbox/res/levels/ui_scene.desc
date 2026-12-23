@@ -268,7 +268,7 @@
                                         "image" : {
                                             "__type" : "ui_image_desc",
                                             "__version" : 1,
-                                            "color" : [1.0, 1.0, 1.0, 1.0]
+                                            "color" : [0.2, 0.22, 0.28, 1.0]
                                         }
                                     }
                                 },

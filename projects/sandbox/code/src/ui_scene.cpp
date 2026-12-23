@@ -47,6 +47,8 @@ namespace
 		if (e == entt::null || !reg.all_of<scn::ui_image>(e)) return;
 		reg.patch<scn::ui_image>(e, [&](scn::ui_image& image) {
 			image.texture = card_art(index);
+			// The level's placeholder is dim; a picture is shown as it is.
+			image.color = glm::vec4{ 1.f };
 			image.premultiplied = index % sandbox::k_card_art_count % 2 == 1;
 		});
 	}
@@ -68,12 +70,27 @@ namespace
 			shown->second = item.index;
 			set_art(reg, card, "art", item.index);
 			set_text(reg, card, "name", card_name(item.index));
-			if (reg.all_of<scn::ui_image>(card)) {
-				reg.patch<scn::ui_image>(card, [&](scn::ui_image& frame) {
-					frame.color = k_rarity[static_cast<std::size_t>(item.index) % k_rarity.size()];
-				});
-			}
 		}
+	}
+
+	void paint_cards(entt::registry& reg, int selected)
+	{
+		for (const auto [card, item] : reg.view<const scn::ui_item>().each()) {
+			const auto* frame = reg.try_get<scn::ui_image>(card);
+			if (!frame) continue;
+			const glm::vec4 color = item.index == selected ? sandbox::k_selected_card_color
+				: k_rarity[static_cast<std::size_t>(item.index) % k_rarity.size()];
+			if (frame->color == color) continue;
+			reg.patch<scn::ui_image>(card, [&](scn::ui_image& image) { image.color = color; });
+		}
+	}
+
+	void word_dialog(entt::registry& reg, entt::entity dialog)
+	{
+		set_text(reg, dialog, "title", "Выбор карты · Card");
+		set_text(reg, dialog, "body", "Это окно из набора UI SDK.\nThis dialog comes from the UI kit of the SDK.");
+		set_text(reg, scn::find_node(reg, dialog, "ok"), "label", "Да · OK");
+		set_text(reg, scn::find_node(reg, dialog, "cancel"), "label", "Отмена · Cancel");
 	}
 
 	void click(entt::registry& reg, sandbox::ui_scene_state& state, entt::entity element)
@@ -91,7 +108,7 @@ namespace
 		const entt::entity dialog = sandbox::open_dialog_of(reg);
 		if (named->name == "open_dialog" && dialog == entt::null) {
 			const entt::entity layout = reg.view<const scn::ui_root>().front();
-			scn::spawn_prefab(reg, res::tag{ res::tag::engine, "ui/dialog.prefab.desc" }, std::nullopt, layout);
+			word_dialog(reg, scn::spawn_prefab(reg, res::tag{ res::tag::engine, "ui/dialog.prefab.desc" }, std::nullopt, layout));
 		} else if ((named->name == "ok" || named->name == "cancel") && dialog != entt::null) {
 			scn::despawn(reg, dialog);
 		}
@@ -117,4 +134,5 @@ void sandbox::ui_scene_system(entt::registry& reg, const ecs::event_reader<scn::
 			click(reg, state, event.payload.element);
 		}
 	}
+	paint_cards(reg, state.selected);
 }

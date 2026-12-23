@@ -149,6 +149,52 @@ BOOST_AUTO_TEST_CASE(AClickedCard_IsShownBesideTheGrid)
 	BOOST_TEST(text_of(hud_node("selected_name")).ends_with("№3"));
 }
 
+BOOST_AUTO_TEST_CASE(TheDialog_SpeaksOfTheScene_NotInTheKitsPlaceholders)
+{
+	open({ 1920, 1080 }, 1.f);
+	click(hud_node("open_dialog"));
+	BOOST_REQUIRE(dialog_open());
+	const entt::entity dialog = sandbox::open_dialog_of(state_of("hud"));
+	BOOST_TEST(text_of(hud_node("title", dialog)) == "Выбор карты · Card");
+	BOOST_TEST(text_of(hud_node("body", dialog)).find('\n') != std::string::npos);
+	BOOST_TEST(text_of(hud_node("label", hud_node("ok", dialog))) == "Да · OK");
+	BOOST_TEST(text_of(hud_node("label", hud_node("cancel", dialog))) == "Отмена · Cancel");
+}
+
+BOOST_AUTO_TEST_CASE(TheChosenCard_StaysMarkedUnderADialogAndAcrossAScroll)
+{
+	open({ 1920, 1080 }, 1.f);
+	auto& reg = state_of("hud");
+	const auto color_of = [&](entt::entity e) { return reg.get<scn::ui_image>(e).color; };
+	const glm::vec4 placeholder = color_of(hud_node("selected_art"));
+	BOOST_TEST((placeholder != glm::vec4{ 1.f }));
+	const glm::vec4 plain = color_of(card(2));
+
+	click(card(2));
+	BOOST_TEST((color_of(hud_node("selected_art")) == glm::vec4{ 1.f }));
+	BOOST_TEST((color_of(card(2)) == sandbox::k_selected_card_color));
+
+	click(hud_node("open_dialog"));
+	BOOST_REQUIRE(dialog_open());
+	BOOST_TEST((color_of(card(2)) == sandbox::k_selected_card_color));
+	click(hud_node("cancel", sandbox::open_dialog_of(reg)));
+
+	const auto wheel = [&](float notches) {
+		move_to(middle(hud_node("cards")));
+		frames(2);
+		for (int i = 0; i < 20; ++i) {
+			send(core::inp::scroll_move_event{ glm::vec2{ 0.f, notches } });
+			frames(1);
+		}
+	};
+	wheel(-1.f);
+	for (const auto [e, item] : reg.view<const scn::ui_item>().each()) BOOST_TEST((color_of(e) != sandbox::k_selected_card_color), item.index);
+	wheel(1.f);
+	BOOST_TEST((color_of(card(2)) == sandbox::k_selected_card_color));
+	click(card(0));
+	BOOST_TEST((color_of(card(2)) == plain));
+}
+
 BOOST_AUTO_TEST_CASE(TheDialog_OpensFromItsButton_KeepsThePointer_AndCloses)
 {
 	open({ 1920, 1080 }, 1.5f);

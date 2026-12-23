@@ -5,6 +5,7 @@
 #include <snk/ecs/ecs_bus.hpp>
 #include <snk/scene/ui/scn_ui_pointer.h>
 #include <entt/entity/fwd.hpp>
+#include <glm/vec4.hpp>
 
 #include <unordered_map>
 
@@ -12,6 +13,8 @@ namespace sandbox
 {
 	inline constexpr const char* k_ui_scene_system = "sandbox::ui_scene";
 	inline constexpr int k_card_art_count = 12;
+	// The frame of the card shown beside the grid: a colour of its own, not a state, so a dialog over it keeps it.
+	inline constexpr glm::vec4 k_selected_card_color{ 0.36f, 0.42f, 0.7f, 1.f };
 
 	// World ctx, lost when the world is made again (a module reload in Play): only what can be found or filled anew.
 	struct ui_scene_state
