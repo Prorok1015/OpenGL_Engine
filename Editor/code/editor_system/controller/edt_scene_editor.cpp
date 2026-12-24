@@ -16,6 +16,7 @@
 #include <snk/common/eng_transform_3d.hpp>
 #include <entt/entt.hpp>
 #include <algorithm>
+#include <utility>
 
 edt::scene_editor::scene_editor(scene_document& state, editor_services& services)
 	: m_state(state)
@@ -120,28 +121,22 @@ void edt::scene_editor::duplicate_entities(const std::vector<uint64_t>& node_ids
 	if (node_ids.empty() || !world) return;
 	if (on_before_modify) on_before_modify();
 	auto& root_children = world->get_root().children;
-	// Collect copies before any insertions to avoid iterator invalidation
-	struct pending_copy { std::vector<prefab_node>* siblings; std::size_t insert_after_idx; prefab_node node; };
-	std::vector<pending_copy> copies;
+	// All copies first: a copy of a parent must not hold the copies of its children made in the same call.
+	std::vector<std::pair<uint64_t, prefab_node>> copies;
 	for (uint64_t id : node_ids) {
-		auto* siblings = find_parent_children(root_children, id);
-		if (!siblings) continue;
-		auto it = std::find_if(siblings->begin(), siblings->end(),
-			[&](const prefab_node& n) { return n.node_id == id; });
-		if (it == siblings->end()) continue;
-		prefab_node copy = *it;
+		const auto* node = find_node_by_id(root_children, id);
+		if (!node) continue;
+		prefab_node copy = *node;
 		copy.name = make_unique_key(copy.name + "_copy");
 		scn::regenerate_node_ids(copy);
-		std::size_t idx = static_cast<std::size_t>(std::distance(siblings->begin(), it));
-		copies.push_back({ siblings, idx + 1, std::move(copy) });
+		copies.emplace_back(id, std::move(copy));
 	}
-	// Insert from highest index to lowest within each sibling list to preserve indices
-	std::stable_sort(copies.begin(), copies.end(), [](const pending_copy& a, const pending_copy& b) {
-		if (a.siblings != b.siblings) return a.siblings > b.siblings;
-		return a.insert_after_idx > b.insert_after_idx;
-	});
-	for (auto& c : copies)
-		c.siblings->insert(c.siblings->begin() + static_cast<std::ptrdiff_t>(c.insert_after_idx), std::move(c.node));
+	for (auto& [id, copy] : copies) {
+		// Found anew each time: an insertion into the parent's list moves the parent and with it the list of its children.
+		auto* siblings = find_parent_children(root_children, id);
+		const auto original = std::ranges::find(*siblings, id, &prefab_node::node_id);
+		siblings->insert(original + 1, std::move(copy));
+	}
 	m_state.commit("Duplicate entities");
 }
 

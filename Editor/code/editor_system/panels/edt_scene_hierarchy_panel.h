@@ -154,6 +154,8 @@ namespace edt
 		shape_menu m_shape_menu;
 		std::function<void(const shape_request&)> m_on_add_shape;
 		std::optional<shape_request> m_pending_shape;
+		// A delete, a duplicate or a move chosen while the tree is drawn: it changes the vectors the drawing walks through.
+		std::function<void()> m_pending_edit;
 		prefab_create_form::check_fn m_check_prefab;
 		create_prefab_fn m_create_prefab;
 		prefab_create_window m_prefab_window{ "Create Prefab from Node", "An undo brings the node back; the file stays in the project." };

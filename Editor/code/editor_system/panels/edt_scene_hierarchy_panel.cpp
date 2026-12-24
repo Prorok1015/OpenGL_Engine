@@ -15,6 +15,7 @@
 #include <cctype>
 #include <format>
 #include <cstring>
+#include <utility>
 
 namespace
 {
@@ -560,12 +561,12 @@ namespace edt
 
 	void scene_hierarchy_panel::on_hidden()
 	{
-		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs"});
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs", "hierarchy_menu"});
 	}
 
 	void scene_hierarchy_panel::on_render()
 	{
-		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs"});
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs", "hierarchy_menu"});
 		const bool edits_locked = locked();
 		if (edits_locked) {
 			ImGui::TextDisabled("Stop Play to edit");
@@ -665,6 +666,7 @@ namespace edt
 
 		m_prefab_window.draw(colors());
 
+		if (const auto edit = std::exchange(m_pending_edit, nullptr)) edit();
 		if (m_pending_shape) {
 			const shape_request request = std::move(*m_pending_shape);
 			m_pending_shape.reset();
@@ -812,13 +814,10 @@ namespace edt
 				uint64_t dragged_id = 0;
 				std::memcpy(&dragged_id, payload->Data, sizeof(dragged_id));
 				if (dragged_id != node.node_id) {
-					if (fraction < 0.25f) {
-						if (m_on_reparent_node) m_on_reparent_node(dragged_id, node.node_id, 0);
-					} else if (fraction > 0.75f) {
-						if (m_on_reparent_node) m_on_reparent_node(dragged_id, node.node_id, 1);
-					} else {
-						if (m_on_reparent_node) m_on_reparent_node(dragged_id, node.node_id, -1);
-					}
+					const int place = fraction < 0.25f ? 0 : fraction > 0.75f ? 1 : -1;
+					m_pending_edit = [this, dragged_id, target_id = node.node_id, place] {
+						if (m_on_reparent_node) m_on_reparent_node(dragged_id, target_id, place);
+					};
 				}
 			}
 			ImGui::EndDragDropTarget();
@@ -847,29 +846,25 @@ namespace edt
 				}
 			}
 
-			if (ImGui::MenuItem(multi_mode ? "Duplicate Selection" : "Duplicate")) {
-				ImGui::EndPopup();
-				if (opened) ImGui::TreePop();
-				if (multi_mode) {
-					duplicate_selected();
-				} else if (m_on_duplicate_node) {
-					m_on_duplicate_node(node.node_id);
-				}
-				return;
+			const char* const duplicate = multi_mode ? "Duplicate Selection" : "Duplicate";
+			if (ImGui::MenuItem(duplicate)) {
+				m_pending_edit = [this, multi_mode, id = node.node_id] {
+					if (multi_mode) duplicate_selected();
+					else if (m_on_duplicate_node) m_on_duplicate_node(id);
+				};
 			}
+			probe_last_item(m_ui_probe.get(), "hierarchy_menu", duplicate);
 
 			ImGui::Separator();
 
-			if (ImGui::MenuItem(multi_mode ? "Delete Selection" : "Delete")) {
-				ImGui::EndPopup();
-				if (opened) ImGui::TreePop();
-				if (multi_mode) {
-					delete_selected();
-				} else if (m_on_delete_node) {
-					m_on_delete_node(node.node_id);
-				}
-				return;
+			const char* const remove = multi_mode ? "Delete Selection" : "Delete";
+			if (ImGui::MenuItem(remove)) {
+				m_pending_edit = [this, multi_mode, id = node.node_id] {
+					if (multi_mode) delete_selected();
+					else if (m_on_delete_node) m_on_delete_node(id);
+				};
 			}
+			probe_last_item(m_ui_probe.get(), "hierarchy_menu", remove);
 
 			ImGui::EndPopup();
 		}
