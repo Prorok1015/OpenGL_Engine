@@ -22,6 +22,7 @@
 #
 # Action script commands (lines starting with # are comments):
 #   sleep SECONDS            wait (fractions allowed)
+#   wait_log SECONDS REGEX   wait until a line of the editor log matches REGEX (grep -E); fails after SECONDS
 #   click X Y [BUTTON]       move to X,Y and click (BUTTON 1=left default, 3=right)
 #   dclick X Y               double click
 #   drag X1 Y1 X2 Y2         press at X1,Y1, move to X2,Y2, release
@@ -215,6 +216,18 @@ if [[ -n "$ACTIONS" ]]; then
 		alive || { echo "editor exited during actions" >&2; break; }
 		case "$cmd" in
 			sleep) sleep "$a" ;;
+			wait_log)
+				pattern="${line#*"$a"}"; pattern="${pattern#"${pattern%%[![:space:]]*}"}"; pattern="${pattern%"${pattern##*[![:space:]]}"}"
+				for _ in $(seq 1 $((a * 2))); do
+					grep -qE -- "$pattern" "$LOG" && break
+					alive || break
+					sleep 0.5
+				done
+				if ! grep -qE -- "$pattern" "$LOG"; then
+					echo "error: no line matching '$pattern' within $a s; log: $LOG" >&2
+					tail -20 "$LOG" >&2
+					exit 1
+				fi ;;
 			click) xdotool mousemove "$a" "$b"; sleep 0.4; xdotool click "${c:-1}" ;; # hover first: ImGui needs a frame at the new position
 			dclick) xdotool mousemove "$a" "$b"; sleep 0.4; xdotool click --repeat 2 --delay 80 1 ;;
 			click_item|dclick_item)

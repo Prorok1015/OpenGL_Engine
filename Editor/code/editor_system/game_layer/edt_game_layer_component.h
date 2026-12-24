@@ -41,6 +41,8 @@ namespace edt
 
 		// Changes of the game layer reach the editor through it; a reload of the game module holds them (#435).
 		module_swap_gate& swap_gate() { return m_gate; }
+		// The application is leaving: a layer that goes from here on leaves the level detached, never built without the module.
+		void leave() { m_leaving = true; }
 		// Moves with every change of the game layer: project.migrate binds the plan a person approved to the code that runs it.
 		std::uint64_t generation() const { return m_generation; }
 
@@ -53,5 +55,6 @@ namespace edt
 		// The level whose load the change interrupted; loaded again into the new layer.
 		res::tag m_level_after_change;
 		std::uint64_t m_generation = 0;
+		bool m_leaving = false;
 	};
 }

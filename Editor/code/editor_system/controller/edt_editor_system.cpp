@@ -1393,6 +1393,11 @@ void edt::editor_system::go_to_problem(const std::string& source, const problem&
 	m_problems->go_to_problem(source, item);
 }
 
+void edt::editor_system::leave_application()
+{
+	if (m_game_layer) m_game_layer->leave();
+}
+
 std::optional<std::string> edt::editor_system::migration_blocker() const
 {
 	return m_migration ? m_migration->blocker() : std::nullopt;
