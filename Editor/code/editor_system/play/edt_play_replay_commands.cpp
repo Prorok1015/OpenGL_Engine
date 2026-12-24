@@ -49,9 +49,10 @@ namespace
 						"frames_total": { "type": "integer", "minimum": 0 },
 						"checks": { "type": "integer", "minimum": 0, "description": "how many times the state was compared" },
 						"message": { "type": "string" },
-						"warnings": { "type": "array", "items": { "type": "string" } }
+						"warnings": { "type": "array", "items": { "type": "string" } },
+						"problems": { "type": "array", "items": { "type": "object" }, "description": "what the check before Play refused the replay for, as play.start gives it" }
 					},
-					"required": ["state", "file", "frames", "frames_total", "checks", "message", "warnings"],
+					"required": ["state", "file", "frames", "frames_total", "checks", "message", "warnings", "problems"],
 					"additionalProperties": false
 				}
 			},
@@ -78,7 +79,8 @@ namespace
 				{ "frames_total", static_cast<std::int64_t>(state.frames_total) },
 				{ "checks", static_cast<std::int64_t>(state.checks) },
 				{ "message", state.message },
-				{ "warnings", std::move(warnings) } } } };
+				{ "warnings", std::move(warnings) },
+				{ "problems", edt::problems_json(state.problems).at("problems") } } } };
 	}
 
 	cmd::command_desc replay_command(std::string id, std::string summary)
@@ -159,7 +161,7 @@ std::vector<edt::registration> edt::register_play_replay_commands(action_registr
 	cmd::command_desc start = replay_command("play.replay",
 		"Open the level of a recording of the input (a .replay file inside the project), start Play and drive it with the recording instead "
 		"of the live input. The state is compared with the recording's; Play is paused where the replay ends or parts from it. Stop Play "
-		"first. Returns at once: poll play.replay_status until its state is neither loading nor running");
+		"first. Errors of the check before Play refuse it as they refuse play.start. Returns at once: poll play.replay_status until its state is neither loading nor running");
 	start.args_schema = json::parse(R"json({
 		"type": "object",
 		"properties": { "path": { "type": "string", "minLength": 1, "description": "relative to the project" } },
@@ -176,7 +178,7 @@ std::vector<edt::registration> edt::register_play_replay_commands(action_registr
 		if (!replay) return unavailable();
 		std::string error;
 		const fs::path file = recording_in_project(root, path_of(call), error);
-		if (error.empty()) error = replay->start(file);
+		if (error.empty()) error = replay->start(file, call.from.kind != cmd::origin_kind::agent);
 		if (!error.empty()) return cmd::result::failure(cmd::codes::failed, error);
 		return cmd::result::success(status_of(*replay, root));
 	};
@@ -196,7 +198,7 @@ std::vector<edt::registration> edt::register_play_replay_commands(action_registr
 				[of, dialogs](const fs::path& file) {
 					play_replay* replay = of();
 					if (!replay) return;
-					if (const std::string error = replay->start(file); !error.empty()) dialogs->message(message_level::warning, error);
+					if (const std::string error = replay->start(file, true); !error.empty()) dialogs->message(message_level::warning, error);
 				});
 		};
 	}

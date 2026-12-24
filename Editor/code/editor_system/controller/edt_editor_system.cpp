@@ -1236,8 +1236,13 @@ void edt::editor_system::load_level_copy(const res::tag& source, std::optional<s
 
 void edt::editor_system::open_level_of_recording(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string error)> done)
 {
-	if (m_state.is_dirty()) {
-		done("the open level has unsaved changes: save or discard them first");
+	// Any document, not only the level: a replay runs what is in the files, so what is not saved would not be in it either.
+	std::string unsaved;
+	m_context->documents().for_each([&unsaved](document& open) {
+		if (open.is_dirty()) unsaved += (unsaved.empty() ? "'" : ", '") + open.title() + "'";
+	});
+	if (!unsaved.empty()) {
+		done(std::format("there are unsaved changes in {}: save or discard them first", unsaved));
 		return;
 	}
 	const bool a_copy = bytes.has_value();
@@ -1262,7 +1267,7 @@ void edt::editor_system::replay_and_exit(const std::string& file, const std::fun
 		refuse("Play is not available");
 		return;
 	}
-	const std::string error = replay->start(fs_paths::path_from_utf8(file), [this, stop](const play_replay::replay_state& ended) {
+	const std::string error = replay->start(fs_paths::path_from_utf8(file), true, [this, stop](const play_replay::replay_state& ended) {
 		using phase = play_replay::phase;
 		if (ended.at == phase::matched) m_replay_exit_code = k_exit_replay_matched;
 		else if (ended.at == phase::diverged || ended.at == phase::stuck) m_replay_exit_code = k_exit_replay_diverged;

@@ -4246,7 +4246,7 @@ BOOST_AUTO_TEST_CASE(play_is_recorded_from_its_start_to_its_stop_and_replays_wit
 
 	play.set_seed(9);
 	std::optional<edt::play_replay::replay_state> ended;
-	BOOST_TEST(replay.start(file, [&ended](const edt::play_replay::replay_state& state) { ended = state; }) == "");
+	BOOST_TEST(replay.start(file, true, [&ended](const edt::play_replay::replay_state& state) { ended = state; }) == "");
 	BOOST_REQUIRE(opened.size() == 1u);
 	BOOST_TEST(opened.front().first.view() == "res://lv.desc");
 	BOOST_TEST(!opened.front().second.has_value());
@@ -4279,7 +4279,7 @@ BOOST_AUTO_TEST_CASE(a_pause_by_a_person_is_replayed_and_one_during_the_replay_i
 	play.stop();
 	replay.set_recording(false);
 
-	BOOST_TEST(replay.start(replay.recorded_file()) == "");
+	BOOST_TEST(replay.start(replay.recorded_file(), true) == "");
 	frames(2);
 	play.pause();
 	frames(20);
@@ -4293,7 +4293,7 @@ BOOST_AUTO_TEST_CASE(a_pause_by_a_person_is_replayed_and_one_during_the_replay_i
 BOOST_AUTO_TEST_CASE(a_replay_that_parts_is_told_with_the_world)
 {
 	const std::filesystem::path file = record(10);
-	BOOST_TEST(replay.start(file) == "");
+	BOOST_TEST(replay.start(file, true) == "");
 	frames(3);
 	static_cast<void>(play_set()->get("w1").state().create());
 	frames(10);
@@ -4306,8 +4306,8 @@ BOOST_AUTO_TEST_CASE(a_replay_that_parts_is_told_with_the_world)
 BOOST_AUTO_TEST_CASE(stop_ends_a_replay_and_a_level_that_does_not_open_refuses_it)
 {
 	const std::filesystem::path file = record(10);
-	BOOST_TEST(replay.start(file) == "");
-	BOOST_TEST(replay.start(file) == "another replay is running");
+	BOOST_TEST(replay.start(file, true) == "");
+	BOOST_TEST(replay.start(file, true) == "another replay is running");
 	frames(3);
 	play.stop();
 	BOOST_TEST((replay.state().at == phase::stopped));
@@ -4315,7 +4315,7 @@ BOOST_AUTO_TEST_CASE(stop_ends_a_replay_and_a_level_that_does_not_open_refuses_i
 	BOOST_TEST(!tape);
 
 	refuse_level = "it is not a level file";
-	BOOST_TEST(replay.start(file) == "");
+	BOOST_TEST(replay.start(file, true) == "");
 	BOOST_TEST((replay.state().at == phase::refused));
 	BOOST_TEST(replay.state().message.find("it is not a level file") != std::string::npos);
 	BOOST_TEST(!play.active());
@@ -4329,15 +4329,15 @@ BOOST_AUTO_TEST_CASE(a_recording_of_another_project_or_without_its_module_is_ref
 	here.not_recorded.clear();
 
 	here.project = "Other";
-	BOOST_TEST(replay.start(file).find("project 'Game'") != std::string::npos);
+	BOOST_TEST(replay.start(file, true).find("project 'Game'") != std::string::npos);
 	here.project = "Game";
 	here.modules.clear();
-	BOOST_TEST(replay.start(file).find("'game' is not loaded") != std::string::npos);
+	BOOST_TEST(replay.start(file, true).find("'game' is not loaded") != std::string::npos);
 	BOOST_TEST(opened.empty());
 
 	here.modules = { { "game", "b" } };
 	here.engine = "2.0.0";
-	BOOST_TEST(replay.start(file) == "");
+	BOOST_TEST(replay.start(file, true) == "");
 	const std::vector<std::string> warnings = replay.state().warnings;
 	BOOST_TEST(warnings.size() >= 3u);
 	BOOST_TEST(std::ranges::count(warnings, "not in the recording: a texture") == 1);
@@ -4351,11 +4351,60 @@ BOOST_AUTO_TEST_CASE(an_unsaved_level_is_replayed_from_the_copy_in_the_recording
 	const std::filesystem::path file = record(3);
 	here.documents.clear();
 	here.level_hash = "another";
-	BOOST_TEST(replay.start(file) == "");
+	BOOST_TEST(replay.start(file, true) == "");
 	BOOST_REQUIRE(opened.size() == 1u);
 	BOOST_REQUIRE(opened.front().second.has_value());
 	BOOST_TEST(opened.front().second->size() == 8u);
 	for (const std::string& warning : replay.state().warnings) BOOST_TEST(warning.find("changed since") == std::string::npos, warning);
+}
+
+BOOST_AUTO_TEST_CASE(errors_of_the_check_stop_the_replay_of_an_agent_not_of_a_person)
+{
+	const std::filesystem::path file = record(5);
+	preflight_found = { edt::preflight_problem{ .item = { .severity = edt::problem_severity::error, .code = "schema", .message = "bad field" }, .target = {} } };
+	BOOST_TEST(replay.start(file, false) == "");
+	BOOST_TEST((replay.state().at == phase::refused));
+	BOOST_TEST(replay.state().problems.size() == 1u);
+	BOOST_TEST(!play.active());
+
+	BOOST_TEST(replay.start(file, true) == "");
+	BOOST_TEST((replay.state().at == phase::running));
+	frames(8);
+	BOOST_TEST((replay.state().at == phase::matched), replay.state().message);
+}
+
+BOOST_AUTO_TEST_CASE(a_play_stopped_while_it_waits_for_its_loads_leaves_no_file)
+{
+	pending_resources = 1;
+	replay.set_recording(true);
+	BOOST_REQUIRE(play.start());
+	frames(3);
+	play.stop();
+	BOOST_TEST(replay.recorded_file().empty());
+	BOOST_TEST(!std::filesystem::exists(report_root.path() / ".cache" / "replays"));
+}
+
+BOOST_AUTO_TEST_CASE(what_a_recording_that_broke_off_did_not_compare_is_told)
+{
+	replay.set_recording(true);
+	BOOST_REQUIRE(play.start());
+	frames(65);
+	// As a crash leaves it: no last check, no end.
+	std::string text;
+	{
+		std::ifstream in(replay.recorded_file(), std::ios::binary);
+		text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+	play.stop();
+	replay.set_recording(false);
+	const std::filesystem::path cut = report_root.path() / "cut.replay";
+	std::ofstream(cut, std::ios::binary) << text;
+	BOOST_TEST(replay.start(cut, true) == "");
+	frames(70);
+	BOOST_TEST((replay.state().at == phase::matched), replay.state().message);
+	BOOST_TEST(replay.state().message.find("last 5 frame(s)") != std::string::npos, replay.state().message);
+	BOOST_REQUIRE(!told.empty());
+	BOOST_TEST(told.back().find("not compared") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(a_level_without_a_file_is_not_recorded)

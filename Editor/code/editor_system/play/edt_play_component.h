@@ -8,7 +8,9 @@
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -98,7 +100,7 @@ namespace edt
 
 	private:
 		void create_replay();
-		gs::recording_header describe_run() const;
+		gs::recording_header describe_run();
 
 		ports m_ports;
 		// Before m_play: Stop, also of its destructor, ends the recording.
@@ -113,5 +115,7 @@ namespace edt
 		// Gives the Scene view's camera its size back when the editor layout returns.
 		connection m_mode_changed;
 		connection m_replay_follows_play;
+		// A module runs from a copy nobody writes, a new one for each load: hashed once.
+		std::map<std::filesystem::path, std::string> m_module_hashes;
 	};
 }

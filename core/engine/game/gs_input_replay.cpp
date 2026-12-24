@@ -131,12 +131,16 @@ namespace
 	}
 
 	// The first camera that is not there; null: every one got its viewport.
-	const gs::recorded_view* set_views(const std::vector<gs::recorded_view>& views, scn::context_set& set)
+	// A camera of the editor's own is none of the game's, whatever a file says.
+	const gs::recorded_view* set_views(const std::vector<gs::recorded_view>& views, const scn::context_manager& contexts, scn::context_set& set)
 	{
 		const gs::recorded_view* missing = nullptr;
+		const scn::entity_writer writer(catalog_of(contexts, set));
 		for (const gs::recorded_view& view : views) {
 			scn::world_context* world = set.find(view.world);
 			auto* camera = world ? world->state().try_get<scn::camera_component>(entt::entity{ view.camera }) : nullptr;
+			if (camera && writer.editor_only(world->state(), entt::entity{ view.camera })) camera = nullptr;
+			// Not by patch(), as the panels do it.
 			if (camera) camera->m_viewport = scn::viewport{ view.rect };
 			else if (!missing) missing = &view;
 		}
@@ -298,8 +302,7 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	if (m_stage == stage::ended) return;
 
 	// Before the worlds run it: this may be the frame that brings the game down.
-	m_writer.add(m_frame);
-	if (std::string error = m_writer.flush(); !error.empty()) {
+	if (std::string error = m_writer.add(m_frame); !error.empty()) {
 		close(std::move(error));
 		return;
 	}
@@ -320,7 +323,7 @@ void gs::input_recorder::end_frame()
 	m_left_views = views_of(m_contexts, *set);
 	m_edges_left = m_router.injected(m_options.set).size();
 	// What the frame wrote of itself (level_switched) shows its error here.
-	std::string error = m_writer.flush();
+	std::string error = m_writer.error();
 	m_checked = false;
 	if (error.empty() && m_options.check_every > 0 && m_writer.frames() % m_options.check_every == 0) {
 		error = m_writer.check(digest_of(m_contexts, *set));
@@ -357,7 +360,7 @@ void gs::input_recorder::finish(std::string_view reason)
 	if (scn::context_set* set = recorded_set(); set && std::exchange(m_held, false)) set->set_active(true);
 	std::string error;
 	if (m_stage == stage::running) {
-		if (const scn::context_set* set = recorded_set(); set && !m_checked && m_writer.frames() > 0) {
+		if (const scn::context_set* set = recorded_set(); set && !m_checked && !m_in_frame && m_writer.frames() > 0) {
 			error = m_writer.check(digest_of(m_contexts, *set));
 		}
 		if (error.empty()) error = m_writer.end(reason);
@@ -429,7 +432,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	if (!set->active()) return;
 	// What someone injects now is not of the recorded run.
 	m_router.truncate_injected(m_options.set, m_edges_left);
-	set_views(m_left_views, *set);
+	set_views(m_left_views, m_contexts, *set);
 	if (m_left && run_state_of(*set) != *m_left) m_options.set_run(*set, *m_left);
 	switch (ready(*set)) {
 	case readiness::wait:
@@ -445,9 +448,14 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	m_held_since.reset();
 
 	if (m_next->run) m_options.set_run(*set, *m_next->run);
-	if (const recorded_view* missing = set_views(m_next->views, *set)) {
+	if (const recorded_view* missing = set_views(m_next->views, m_contexts, *set)) {
 		finish(replay_status::diverged, std::format("before frame {} the recorded run had a camera (entity {}) in the world '{}', this one has none there",
 			m_report.frames, missing->camera, missing->world));
+		return;
+	}
+	// The cameras add up over the frames.
+	if (!m_next->views.empty() && area_of(views_of(m_contexts, *set).game) > k_recording_max_views_area) {
+		finish(replay_status::diverged, std::format("before frame {} the cameras got larger views than a replay makes", m_report.frames));
 		return;
 	}
 	for (const auto& edge : m_next->injected) m_router.inject({ m_options.set, edge.world }, edge.action, edge.edge);
@@ -516,9 +524,10 @@ void gs::input_replayer::finish(replay_status status, std::string message, bool 
 		if (std::exchange(m_held, false)) set->set_active(true);
 		if (pause) m_options.set_run(*set, { ecs::run_mode::pause, 0, set->time_scale(), set->seed() });
 	}
-	if (status == replay_status::matched) {
-		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks{}{}", m_report.frames, m_report.checks,
-			m_report.message.empty() ? "" : "; ", m_report.message);
+	if (status == replay_status::matched && !m_report.message.empty()) {
+		egLOG_WARN("replay", "the replay matched the recording: {} frames, {} checks; {}", m_report.frames, m_report.checks, m_report.message);
+	} else if (status == replay_status::matched) {
+		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks", m_report.frames, m_report.checks);
 	} else {
 		egLOG_WARN("replay", "the replay ended after {} frames: {}", m_report.frames, m_report.message);
 	}

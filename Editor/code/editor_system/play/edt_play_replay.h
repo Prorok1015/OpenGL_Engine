@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_play_preflight.h"
 #include <snk/editor/edt_editor_events.h>
 #include <snk/game/gs_input_replay.h>
 #include <snk/model_codec/res_tag.h>
@@ -59,10 +60,12 @@ namespace edt
 			std::uint64_t frames = 0;
 			std::uint64_t frames_total = 0;
 			std::uint64_t checks = 0;
-			// Why it is not `matched`.
+			// Why it is not `matched`; of one that is, what was not compared.
 			std::string message{};
 			// Differences between this editor and the recording's, and what the recording says it does not hold.
 			std::vector<std::string> warnings{};
+			// The errors of the check before Play that refused it (nobody allowed them).
+			std::vector<preflight_problem> problems{};
 		};
 
 		explicit play_replay(ports from);
@@ -74,14 +77,18 @@ namespace edt
 		bool recording_on() const { return m_record; }
 		// A file is being written now.
 		bool recording() const { return m_recorder != nullptr; }
-		// The last recording, the one being written included; empty: none yet.
+		// The last recording with a frame in it, the one being written included; empty: none yet.
 		const std::filesystem::path& recorded_file() const { return m_recorded_file; }
 		std::uint64_t recorded_frames() const { return m_recorder ? m_recorder->frames() : m_recorded_frames; }
 
 		// Why the replay cannot start, empty when it does; its end is in `state()` and goes to `ended`, once.
-		std::string start(const std::filesystem::path& file, std::function<void(const replay_state&)> ended = {});
+		// `problems_allowed`: the errors the check before Play finds do not stop it, as a person may decide and an agent may not.
+		std::string start(const std::filesystem::path& file, bool problems_allowed, std::function<void(const replay_state&)> ended = {});
 		bool replaying() const { return m_state.at == phase::loading || m_state.at == phase::running; }
 		replay_state state() const;
+
+		// The run being recorded got what the file does not hold (gs::recorded_mark).
+		void mark(std::string_view what) { if (m_recorder) m_recorder->mark(what); }
 
 		// play_state_changed: Play started, the tape goes in.
 		void on_play_state(play_state state, play_reason reason);
@@ -106,6 +113,7 @@ namespace edt
 		std::shared_ptr<gs::input_recorder> m_recorder;
 		std::filesystem::path m_recorded_file;
 		std::uint64_t m_recorded_frames = 0;
+		bool m_problems_allowed = false;
 
 		replay_state m_state;
 		std::shared_ptr<const gs::recording> m_recording;

@@ -134,7 +134,7 @@ namespace
 	}
 }
 
-gs::recording_header edt::play_component::describe_run() const
+gs::recording_header edt::play_component::describe_run()
 {
 	gs::recording_header out;
 	out.engine = prj::to_string(prj::current_engine_version());
@@ -146,7 +146,11 @@ gs::recording_header edt::play_component::describe_run() const
 	if (const core::project_module_host* host = m_ports.module_host()) {
 		for (const prj::module_ref& module : m_ports.project->data.modules) {
 			if (module.kind != prj::module_kind::runtime) continue;
-			if (const auto library = host->loaded_library(module.name)) out.modules.push_back({ module.name, hash_of_file(*library) });
+			const auto library = host->loaded_library(module.name);
+			if (!library) continue;
+			const auto [hash, fresh] = m_module_hashes.try_emplace(*library);
+			if (fresh) hash->second = hash_of_file(*library);
+			out.modules.push_back({ module.name, hash->second });
 		}
 	}
 	if (!out.level.empty() && m_ports.level.is_dirty()) {
@@ -161,7 +165,7 @@ void edt::play_component::create_replay()
 	if (!m_ports.set_tape || !m_ports.input_router || !m_ports.project) return;
 	play_replay::ports to{ .play = [this] { return m_play.get(); }, .contexts = [this] { return m_ports.services.ctx_manager.lock(); },
 		.router = *m_ports.input_router, .set_tape = m_ports.set_tape, .unfinished = m_ports.unfinished,
-		.person_types = [] { return ImGui::GetIO().WantTextInput; }, .describe = [this] { return describe_run(); }, .open_level = m_ports.open_level,
+		.person_types = [] { return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput; }, .describe = [this] { return describe_run(); }, .open_level = m_ports.open_level,
 		.activate_world = [this](const std::string& world) {
 			const auto& names = m_ports.level.world_names;
 			const auto it = std::ranges::find(names, world);
@@ -182,6 +186,12 @@ void edt::play_component::create_replay()
 		},
 		.project_root = m_ports.project->root };
 	m_replay = std::make_unique<play_replay>(std::move(to));
+	// Play takes a changed file at once (hot reload), and nothing of it is in the recording.
+	m_ports.resources.subscribe_changes(res::tag::default_protocol(), m_replay.get(), [this](std::span<const res::file_change> changes) {
+		for (const res::file_change& change : changes) {
+			if (m_replay && !change.is_directory) m_replay->mark(std::format("'{}' changed on the disk", change.tag.view()));
+		}
+	});
 	m_replay_follows_play = m_ports.context.events().play_state_changed.subscribe([this](play_state state, play_reason reason) {
 		if (m_replay) m_replay->on_play_state(state, reason);
 	});
@@ -264,6 +274,7 @@ void edt::play_component::shutdown(bool context_alive)
 		if (m_replay) m_replay->abandon();
 	}
 	m_replay_follows_play.disconnect();
+	if (m_replay && context_alive) m_ports.resources.unsubscribe_changes(m_replay.get());
 	m_replay.reset();
 }
 

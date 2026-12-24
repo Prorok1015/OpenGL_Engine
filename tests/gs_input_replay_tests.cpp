@@ -321,6 +321,24 @@ BOOST_AUTO_TEST_CASE(ACameraTheReplayDoesNotHave_IsADivergence)
 	BOOST_TEST(report.message.find("'table'") != std::string::npos, report.message);
 }
 
+BOOST_AUTO_TEST_CASE(AFileThatNamesACameraOfTheEditor_DoesNotReachIt)
+{
+	host game;
+	game.mgr.catalog().add_editor_only<editor_mark>("test.editor_mark");
+	auto& reg = game.mgr.get_set("level").get("table").state();
+	const entt::entity camera = reg.create();
+	reg.emplace<editor_mark>(camera);
+	reg.emplace<scn::camera_component>(camera).m_viewport.size = { 300, 200 };
+	std::string text;
+	gs::recording_writer writer(into(text));
+	writer.begin({});
+	writer.add({ .dt = 0.1f, .views = { { "table", entt::to_integral(camera), { 0, 0, 1000, 1000 } } } });
+	writer.end("done");
+	const gs::replay_report report = replay(game, read(text));
+	BOOST_TEST((report.status == gs::replay_status::diverged));
+	BOOST_TEST((reg.get<scn::camera_component>(camera).m_viewport.size == glm::ivec2{ 300, 200 }));
+}
+
 // The game pauses, a person goes on, the game pauses again.
 BOOST_AUTO_TEST_CASE(APauseOfTheGameAfterARecordedResume_HappensAgain)
 {
@@ -798,12 +816,13 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 	BOOST_TEST(refusal(header) == "it has no frames");
 	BOOST_TEST(refusal("{\"format\":\"other\"}\n") == "it is no input recording");
 	BOOST_TEST(refusal("{\"format\":\"snk.input_recording\",\"version\":2}\n").find("newer engine") != std::string::npos);
-	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1,-2]})",
+	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1]})", R"({"dt":-2})",
 			 R"({"f":0,"dt":0.1,"keys":[100000]})", R"({"f":0,"dt":0.1,"buttons":[-100000]})", R"({"f":0,"dt":0.1,"at":[1]})",
 			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"f":0,"dt":0.1,"run":{"mode":"play","time_scale":-1}})",
 			 R"({"f":0,"dt":0.1,"window":[20000,1]})", R"({"f":0,"dt":0.1,"window":[-1,1]})", R"({"switched":0})",
 			 R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[0,0,2147483647,1]}})", R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[5,0,1,1]}})",
-			 R"({"f":0,"dt":0.1,"views":[1]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,100000,1]}]})", R"({"mark":3,"text":"a"})",
+			 R"({"f":0,"dt":0.1,"views":[1]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,100000,1]}]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,16384,16384]}]})",
+			 R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,8192,8192]},{"rect":[0,0,8192,8192]},{"rect":[0,0,1,1]}]})", R"({"mark":3,"text":"a"})",
 			 R"({"check":0,"worlds":{}})" }) {
 		BOOST_TEST_CONTEXT(line) {
 			BOOST_TEST(refusal(header + line + "\n").starts_with("line 2: "));
@@ -820,7 +839,7 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 			BOOST_TEST(refusal(header + "{\"f\":0,\"dt\":0.1," + line + "}\n").starts_with("line 2: "));
 		}
 	}
-	BOOST_TEST(refusal(header + "{\"dt\":[0.1]}\n{\"end\":1}\n{\"dt\":[0.1]}\n").starts_with("line 4: "));
+	BOOST_TEST(refusal(header + "{\"dt\":0.1}\n{\"end\":1}\n{\"dt\":0.1}\n").starts_with("line 4: "));
 }
 
 BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
@@ -855,7 +874,7 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	BOOST_TEST(gs::recording_differences(back, here).size() == 4u);
 }
 
-BOOST_AUTO_TEST_CASE(FramesWithoutAChange_ShareALine_AndTheirTimesAreExact)
+BOOST_AUTO_TEST_CASE(FramesWithoutAChange_HoldTheirTimeAlone_AndItIsExact)
 {
 	std::string text;
 	gs::recording_writer writer(into(text));
@@ -866,7 +885,7 @@ BOOST_AUTO_TEST_CASE(FramesWithoutAChange_ShareALine_AndTheirTimesAreExact)
 		writer.add({ .dt = times.back() });
 	}
 	writer.end("done");
-	BOOST_TEST(std::ranges::count(text, '\n') == 3);
+	BOOST_TEST(text.find("\"f\"") == std::string::npos);
 	const auto recording = read(text);
 	gs::recording::cursor frames(*recording);
 	bool same = true;
@@ -921,12 +940,37 @@ BOOST_AUTO_TEST_CASE(ALineThatDoesNotFit_IsNotWritten_AndTheFileStaysGood)
 	BOOST_TEST(writer.begin({}) == "");
 	std::string error;
 	for (int i = 0; i < 100 && error.empty(); ++i) {
-		writer.add({ .dt = 0.5f });
-		error = writer.flush();
+		error = writer.add({ .dt = 0.5f });
 	}
 	BOOST_TEST(error.find("size limit") != std::string::npos);
 	BOOST_TEST(text.size() <= 300u);
 	BOOST_TEST(gs::recording::read(text, error, 300) != nullptr, error);
+}
+
+BOOST_AUTO_TEST_CASE(WhatTheReaderWouldRefuse_IsNotWritten)
+{
+	std::string text;
+	gs::recording_writer window(into(text));
+	window.begin({});
+	const std::size_t header = text.size();
+	BOOST_TEST(window.add({ .dt = 0.5f, .window = { 20000, 10 } }) != "");
+	gs::recording_writer rect([](std::string_view) { return std::string{}; });
+	BOOST_TEST(rect.add({ .dt = 0.5f, .feed = { .from = inp::input_feed::source::binding, .rect = { 5, 0, 1, 1 } } }) != "");
+	BOOST_TEST(rect.add({ .dt = 0.5f }) != "");
+	BOOST_TEST(text.size() == header);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordingEndedInTheMiddleOfAFrame_HasNoCheckOfIt)
+{
+	std::string text;
+	host game;
+	auto tape = recorder_of(game, text);
+	game.crash_in_a_frame(0.01f, *tape);
+	tape->finish("stopped from inside");
+	const auto recording = read(text);
+	BOOST_TEST(recording->frames() == 1u);
+	BOOST_TEST(!recording->last_check().has_value());
+	BOOST_TEST(recording->end_reason() == "stopped from inside");
 }
 
 BOOST_AUTO_TEST_CASE(TheFolder_KeepsTheNewestRecordings_AndNothingElseIsTouched)

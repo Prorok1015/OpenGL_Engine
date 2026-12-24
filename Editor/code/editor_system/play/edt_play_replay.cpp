@@ -141,15 +141,18 @@ void edt::play_replay::begin_recording()
 		fail("the level has no file yet, save it first");
 		return;
 	}
-	gs::prune_recordings(folder, gs::k_recordings_kept - 1);
 	const fs::path file = new_recording_path(folder);
-	std::string error;
-	gs::recording_writer::sink sink = gs::recording_file(file, error);
-	if (!sink) {
-		fail(error);
-		return;
-	}
-	m_recorded_file = file;
+	// The file is made with its first line: a Play stopped while it still waits for its loads leaves none.
+	auto sink = [this, folder, file, out = gs::recording_writer::sink{}](std::string_view lines) mutable -> std::string {
+		if (!out) {
+			gs::prune_recordings(folder, gs::k_recordings_kept - 1);
+			std::string error;
+			out = gs::recording_file(file, error);
+			if (!out) return error;
+			m_recorded_file = file;
+		}
+		return out(lines);
+	};
 	m_recorder = std::make_shared<gs::input_recorder>(*contexts, m_ports.router,
 		gs::input_recorder::options{ .set = std::string{ k_play_set }, .header = std::move(header), .unfinished = unfinished_of_play(),
 			.host_has_keyboard = m_ports.person_types },
@@ -170,10 +173,14 @@ void edt::play_replay::end_recording()
 		if (m_ports.notify) m_ports.notify(std::format("the recording of the input stopped after {} frames: {}", ended->frames(), ended->error()));
 		return;
 	}
+	if (ended->frames() == 0) {
+		egLOG_INFO("replay", "Play stopped before its first frame: nothing was recorded");
+		return;
+	}
 	egLOG_INFO("replay", "recorded {} frames of input into '{}'", ended->frames(), fs_paths::utf8_of(m_recorded_file));
 }
 
-std::string edt::play_replay::start(const fs::path& file, std::function<void(const replay_state&)> ended)
+std::string edt::play_replay::start(const fs::path& file, bool problems_allowed, std::function<void(const replay_state&)> ended)
 {
 	if (replaying()) return "another replay is running";
 	const play_session* play = m_ports.play();
@@ -193,6 +200,7 @@ std::string edt::play_replay::start(const fs::path& file, std::function<void(con
 
 	m_state = replay_state{ .at = phase::loading, .file = file, .frames_total = recording->frames() };
 	m_recording = std::move(recording);
+	m_problems_allowed = problems_allowed;
 	m_ended = std::move(ended);
 	if (m_ports.notify) m_ports.notify({});
 	const auto copy = std::ranges::find(header.documents, header.level, &gs::recorded_document::tag);
@@ -228,15 +236,19 @@ void edt::play_replay::begin_replay()
 	}
 	m_seed_before = play->seed();
 	play->set_seed(recorded.seed);
-	// What the check before Play finds did not stop the recorded run.
-	play->allow_problems_once();
+	if (m_problems_allowed) play->allow_problems_once();
 	m_starting = true;
 	const std::optional<std::string> refused = play->start_refusal();
-	const bool started = play->start(play_reason::user);
+	const bool started = play->start(m_problems_allowed ? play_reason::user : play_reason::agent);
 	m_starting = false;
 	play->drop_problems_allowance();
 	if (!started || !m_replayer) {
-		end_replay(phase::refused, std::format("Play did not start: {}", refused.value_or("see the log")));
+		if (!refused && has_errors(play->last_check())) {
+			m_state.problems = play->last_check();
+			end_replay(phase::refused, std::format("the check before Play found {} error(s) (Problems, source 'play')", error_count(m_state.problems)));
+		} else {
+			end_replay(phase::refused, std::format("Play did not start: {}", refused.value_or("see the log")));
+		}
 		return;
 	}
 	egLOG_INFO("replay", "replaying {} frames of '{}'", m_state.frames_total, fs_paths::utf8_of(m_state.file));
@@ -277,10 +289,9 @@ void edt::play_replay::end_replay(phase at, std::string message)
 	m_state.at = at;
 	m_state.message = std::move(message);
 	m_recording.reset();
-	if (at != phase::matched) {
-		if (at == phase::refused) egLOG_ERROR("replay", "the replay did not start: {}", m_state.message);
-		if (m_ports.notify && at != phase::stopped) m_ports.notify(std::format("the replay {}: {}", to_string(at), m_state.message));
-	}
+	if (at == phase::refused) egLOG_ERROR("replay", "the replay did not start: {}", m_state.message);
+	// One that matched has a message when the recording broke off.
+	if (m_ports.notify && at != phase::stopped && !m_state.message.empty()) m_ports.notify(std::format("the replay {}: {}", to_string(at), m_state.message));
 	if (const auto ended = std::exchange(m_ended, nullptr)) ended(m_state);
 }
 
@@ -320,7 +331,7 @@ bool edt::play_replay::tick()
 		const gs::replay_report report = m_replayer->report();
 		switch (report.status) {
 		case gs::replay_status::running: break;
-		case gs::replay_status::matched: end_replay(phase::matched, {}); break;
+		case gs::replay_status::matched: end_replay(phase::matched, report.message); break;
 		case gs::replay_status::diverged: end_replay(phase::diverged, report.message); break;
 		case gs::replay_status::stuck: end_replay(phase::stuck, report.message); break;
 		case gs::replay_status::stopped: end_replay(phase::stopped, report.message); break;

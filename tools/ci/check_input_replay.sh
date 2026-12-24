@@ -27,9 +27,9 @@ cp "${recordings[0]}" "$out/recorded.replay"
 grep -q '"buttons":\[0\]' "$out/recorded.replay" || fail "no click is in the recording"
 
 expect() {
-	local want="$1" file="$2" log="$3" rc=0
+	local want="$1" file="$2" log="$3" of="${4:-$project}" rc=0
 	env -u DISPLAY -u WAYLAND_DISPLAY timeout 300 "$editor" --config "$ROOT/Editor/config/editor.cfg" --headless \
-		--project "$project" --trust-project --replay "$file" >/dev/null 2>"$log" || rc=$?
+		--project "$of" --trust-project --replay "$file" >/dev/null 2>"$log" || rc=$?
 	grep -F "[replay]" "$log" || true
 	[[ "$rc" -eq "$want" ]] || { tail -40 "$log"; fail "--replay $file exited with $rc, expected $want"; }
 }
@@ -52,6 +52,17 @@ PY
 expect 1 "$out/changed.replay" "$out/changed.log"
 grep -q "the state differs from the recorded one" "$out/changed.log" || fail "the log does not say where the replay parted"
 
+# The same run without its clicks must end in another state, or the clicks never reached the game.
+sed 's/"buttons":\[0\]/"buttons":[]/' "$out/recorded.replay" > "$out/no_clicks.replay"
+expect 1 "$out/no_clicks.replay" "$out/no_clicks.log"
+
+# A project of an older engine is refused before anything of it runs.
+old="$out/old_project"
+rm -rf "$old"
+mkdir -p "$old/res"
+sed -E 's/("engine_version"[[:space:]]*:[[:space:]]*)"[^"]*"/\1"0.0.1"/' "$project/project.snkproj" > "$old/project.snkproj"
+expect 3 "$out/recorded.replay" "$out/old_project.log" "$old"
+
 echo "not a recording" > "$out/broken.replay"
 expect 2 "$out/broken.replay" "$out/broken.log"
-echo "check_input_replay: recorded, replayed, and two bad files told apart"
+echo "check_input_replay: recorded, replayed, and four bad runs told apart"
