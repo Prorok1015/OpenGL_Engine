@@ -276,6 +276,7 @@ if [[ -n "$ACTIONS" ]]; then
 				answered=""
 				for try in $(seq 1 "$a"); do
 					echo "press $c, try $try of $a"
+					focus_editor "before key $c"
 					xdotool key --delay 50 "$c"
 					for _ in $(seq 1 $((b * 2))); do
 						grep -qE -- "$d" "$LOG" && { answered=1; break 2; }
