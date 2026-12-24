@@ -7,12 +7,12 @@
 #include <snk/resource/res_pack.h>
 #include <boost/json.hpp>
 #include <algorithm>
-#include <array>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -23,9 +23,7 @@ namespace
 #else
 	constexpr std::string_view k_exe_suffix = "";
 #endif
-	// What a package of any run may hold beside its executable and pack.
-	constexpr std::array<std::string_view, 4> k_shipped_beside{ "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
-		"THIRD_PARTY_NOTICES.md" };
+	constexpr std::string_view k_notices_name = "THIRD_PARTY_NOTICES.md";
 	// Inside the output, so the renames stay on one volume; the file in it says the folder is this command's to empty.
 	constexpr std::string_view k_staging_name = ".snk-package-staging";
 	constexpr std::string_view k_staging_mark = "made-by-package-game";
@@ -44,8 +42,8 @@ namespace
 		const fs::path pack = named(name + ".pak");
 		for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
 			const fs::path file = it->path().filename();
-			const bool shipped = file == exe || file == pack
-				|| std::ranges::any_of(k_shipped_beside, [&](std::string_view known) { return file == fs::path(known); });
+			const bool shipped = file == exe || file == pack || file == fs::path(k_notices_name)
+				|| edt::is_cpp_runtime_file(edt::utf8_of(file));
 			if (!shipped || !fs::is_regular_file(it->symlink_status(ec))) return false;
 		}
 		return !ec;
@@ -92,10 +90,16 @@ namespace
 		return {};
 	}
 
+	std::string lowered(std::string name)
+	{
+		std::ranges::transform(name, name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		return name;
+	}
+
 	// A name whose folder would be one of this command's own in the output.
 	bool reserved_name(std::string name)
 	{
-		std::ranges::transform(name, name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		name = lowered(std::move(name));
 		return name.empty() || name.starts_with('.') || name == "report.json" || name == "report.md";
 	}
 
@@ -145,6 +149,35 @@ std::string edt::package_platform()
 #endif
 }
 
+bool edt::is_cpp_runtime_file(std::string_view name)
+{
+	const std::string lower = lowered(std::string(name));
+	constexpr std::string_view k_suffix = ".dll";
+	if (!lower.ends_with(k_suffix)) return false;
+	std::string_view rest = std::string_view(lower).substr(0, lower.size() - k_suffix.size());
+	for (const std::string_view family : { "msvcp140", "vcruntime140", "concrt140" }) {
+		if (!rest.starts_with(family)) continue;
+		rest.remove_prefix(family.size());
+		// msvcp140d, msvcp140d_atomic_wait, vcruntime140_1d.
+		return rest.empty() || (rest.front() == '_' && rest.back() != 'd');
+	}
+	return false;
+}
+
+std::vector<fs::path> edt::cpp_runtime_files(const fs::path& bin)
+{
+	std::vector<fs::path> files{ bin / "msvcp140.dll", bin / "vcruntime140.dll", bin / "vcruntime140_1.dll" };
+	const std::size_t always = files.size();
+	std::error_code ec;
+	for (fs::directory_iterator it(bin, ec), end; !ec && it != end; it.increment(ec)) {
+		const std::string name = utf8_of(it->path().filename());
+		const auto listed = [&](const fs::path& file) { return lowered(utf8_of(file.filename())) == lowered(name); };
+		if (is_cpp_runtime_file(name) && std::ranges::none_of(files, listed)) files.push_back(it->path());
+	}
+	std::ranges::sort(files.begin() + static_cast<std::ptrdiff_t>(always), files.end());
+	return files;
+}
+
 std::string edt::source_stamp(const fs::path& code_dir)
 {
 	std::vector<std::string> files;
@@ -187,7 +220,12 @@ std::string edt::package_refusal(const package_request& request, const std::func
 		return std::format("the SDK in '{}' has no static engine (snake_sdk_staticTargets.cmake)", utf8_of(request.sdk_dir));
 	}
 	for (const fs::path& file : request.beside_exe) {
-		if (!fs::is_regular_file(file, ec)) return std::format("'{}', which a package carries, is not there", utf8_of(file));
+		if (fs::is_regular_file(file, ec)) continue;
+		if (is_cpp_runtime_file(utf8_of(file.filename()))) {
+			return std::format("'{}' is not there: a game needs the release C++ runtime beside it. An installed editor has it; a Debug "
+				"build of the editor has only the debug one, which may not be given to players", utf8_of(file));
+		}
+		return std::format("'{}', which a package carries, is not there", utf8_of(file));
 	}
 	if (request.icon) {
 		if (!fs::is_regular_file(*request.icon, ec)) return std::format("\"package.icon\": no file '{}'", utf8_of(*request.icon));

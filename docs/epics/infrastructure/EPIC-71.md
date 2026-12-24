@@ -272,7 +272,7 @@ editor --headless --project <dir> --package [--cook-only] [--allow-outdated] [--
 1. Собрать модуль игры для редактора. Иначе cook проверит данные по типам старого `game.dll`.
 2. Собрать пресет `shipping`.
 3. Cook в `build/package/.staging/`.
-4. Добавить библиотеки MSVC из `bin/` редактора (`cmake/SnkInstall.cmake:523`) и `THIRD_PARTY_NOTICES.md`. На чистой Windows без `msvcp140.dll` игра не стартует.
+4. Добавить все библиотеки среды MSVC из `bin/` редактора (`cmake/SnkInstall.cmake:523`) и `THIRD_PARTY_NOTICES.md`. На чистой Windows без `msvcp140.dll` игра не стартует.
 5. Запустить результат из этой папки: без дисплея, без `--project`, до конца загрузки стартовой сцены (`game/exit_after_level_loaded`), с временной папкой игрока и пределом времени.
 6. Заменить прежний пакет готовым. При сбое на любом шаге прежний остаётся. Если прежняя игра запущена, Windows не даст её заменить: команда отказывает с понятным текстом.
 
@@ -281,7 +281,7 @@ build/package/
   report.json  report.md
   MyGame/
     MyGame.exe  MyGame.pak
-    msvcp140.dll  vcruntime140.dll  vcruntime140_1.dll
+    msvcp140*.dll  vcruntime140*.dll  concrt140.dll
     THIRD_PARTY_NOTICES.md
 ```
 
