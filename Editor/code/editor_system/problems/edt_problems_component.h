@@ -64,6 +64,8 @@ namespace edt
 			std::function<void(const res::tag&, const std::vector<std::uint64_t>& path)> open_prefab_node = {};
 			// The fix of a row of the source "modules": builds the project's modules and loads them. Late-bound; null: no fix.
 			std::function<void()> rebuild_modules = {};
+			// The project's code/ folder, where the rows of a build lead. Null or nullopt: no project.
+			std::function<std::optional<std::filesystem::path>()> code_dir = {};
 		};
 
 		explicit problems_component(ports from);

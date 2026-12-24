@@ -479,7 +479,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_prefab_node = [this](const res::tag& tag, const std::vector<std::uint64_t>& path) {
 			if (m_prefab) m_prefab->open_node(tag, path);
 		},
-		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); } });
+		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); },
+		.code_dir = [&data]() -> std::optional<std::filesystem::path> {
+			if (!data.has_value<prj::project_context>()) return std::nullopt;
+			return data.require<prj::project_context>().code_dir();
+		} });
 
 	// A link in code/ that leaves the project: the project opens, the person is told (#1300).
 	if (data.has_value<prj::project_context>()) {

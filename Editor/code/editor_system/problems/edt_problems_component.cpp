@@ -1,4 +1,5 @@
 #include "edt_problems_component.h"
+#include "edt_code_location.h"
 #include "edt_module_problems.h"
 #include "edt_asset_component.h"
 #include "edt_asset_problems.h"
@@ -358,6 +359,15 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 			return on_disk ? std::optional<std::filesystem::path>{ on_disk->file } : std::nullopt;
 		};
 		open_shader_problem_file(item, disk_path, m_ports.open_file);
+		return;
+	}
+	// The compiler's and CMake's rows (Build Game, a live reload, Package Game).
+	if (source == "build" || source == "reload" || source == "package") {
+		const std::optional<std::filesystem::path> code = m_ports.code_dir ? m_ports.code_dir() : std::nullopt;
+		if (!code) return;
+		if (const std::string refused = open_code_row(item, *code, m_ports.open_file); !refused.empty()) {
+			m_ports.context.dialogs().message(message_level::info, refused);
+		}
 		return;
 	}
 	if (source == desc_problem_publisher::source) {
