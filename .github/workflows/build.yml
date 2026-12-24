@@ -839,6 +839,12 @@ jobs:
           level_loaded sandbox_with_module
           if errors sandbox_with_module; then exit 1; fi
 
+      # #567: the project and its module of the step before.
+      - name: Input recorded in one editor, replayed in another
+        run: |
+          tools/ci/check_input_replay.sh "${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/Editor/editor" \
+            "${RUNNER_TEMP}/sandbox_project" headless_out/input_replay
+
       # #1825 (AC05): Play of the generator level from the module's library, from the request to the shown picture. The files
       # of the project and the player's profile are the same after it: only the rest of .cache is the editor's to write.
       - name: A Play session with the generator changes no project file and no profile
@@ -1033,6 +1039,7 @@ jobs:
           path: |
             headless_out/template/
             headless_out/sandbox_*/
+            headless_out/input_replay/
           if-no-files-found: warn
 
   # SNK_WITH_ASSIMP=OFF (EPIC-41 US-41-7, #105): assimp is not configured, the model importer and the editor

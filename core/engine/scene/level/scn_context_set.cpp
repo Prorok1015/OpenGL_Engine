@@ -10,6 +10,7 @@
 #include "../scn_redraw_observers.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
@@ -40,6 +41,8 @@ scn::context_set::context_set(std::string name, std::shared_ptr<scn::hot_reload_
 	, m_level_switch(std::make_unique<detail::level_switch_slot>())
 	, m_embedded(std::make_unique<detail::embedded_worlds>())
 {
+	static std::atomic<std::uint64_t> made = 0;
+	m_serial = ++made;
 }
 
 scn::context_set::~context_set()
@@ -82,6 +85,7 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	PROFILE_SCOPE("LevelUpdate");
 	const current_scope as_current(*this);
 	ASSERT_MSG(!m_updating, "set '{}': update re-entered", m_name);
+	dt = std::exchange(m_next_dt, std::nullopt).value_or(dt);
 	// The frame boundary: no context is walked yet, so worlds may come and go.
 	apply_embedded();
 	m_updating = true;

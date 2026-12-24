@@ -37,6 +37,8 @@ namespace edt
 			std::function<void()> exit = {};
 			// Set with editor/exit_after_level_loaded; empty otherwise.
 			std::function<void()> stop_after_level_loaded = {};
+			// --replay (#567): instead of the start level, on the first frame. Empty otherwise.
+			std::function<void()> replay = {};
 		};
 
 		explicit startup_component(ports from);

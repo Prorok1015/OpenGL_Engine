@@ -170,6 +170,8 @@ namespace cfg {
 	SNK_API void reset_layers_for_tests();
 	// Tests only: how many "wrong kind" warnings the log was given.
 	SNK_API std::size_t wrong_kind_warnings_for_tests();
+	// Tests only: the names of the registered variables that keep no layers, sorted.
+	SNK_API std::vector<std::string> unlayered_variable_names_for_tests();
 
 	template<class T>
 	struct variable : public variable_base

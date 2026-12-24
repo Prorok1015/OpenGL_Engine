@@ -359,6 +359,7 @@ int main(int argc, char* argv[])
 
 			app::application editor;
 			result = editor.run(app_storage);
+			if (const int code = editor::replay_exit_code(app_storage); result == 0 && code != 0) result = code;
 			editor::leave_application(app_storage);
 			// Read before shutdown, which removes it.
 			if (app_storage.has_value<prj::held_project>()) {

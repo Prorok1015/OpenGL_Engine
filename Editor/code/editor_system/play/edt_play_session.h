@@ -67,6 +67,13 @@ namespace edt
 		// Runs `poll` on every UI frame under `id` while it returns true (editor_layer::register_implicit). Null: a
 		// restored set runs at once, without waiting for its resources.
 		std::function<void(const std::string& id, std::function<bool()> poll)> each_frame{};
+		// Stop, for that reason, is about to destroy the set "play": what reads its worlds a last time (a recording, #567).
+		// Null: nothing.
+		std::function<void(play_reason)> before_worlds_go{};
+		// A break of the person paused Play, from inside the update: a recording has to say so, a replay has no breaks (#567).
+		std::function<void()> paused_by_break{};
+		// The breaks count and do not pause: a recording drives Play. Null: never.
+		std::function<bool()> breaks_are_off{};
 		// The clock of that wait; null: std::chrono::steady_clock.
 		std::function<std::chrono::steady_clock::time_point()> now{};
 		// What the restored set waits for; null: the loads in flight of the game layer (resource_system::pending_loads).
