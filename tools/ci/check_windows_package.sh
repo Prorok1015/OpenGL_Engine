@@ -20,6 +20,7 @@
 #    run, with import/decoder_sandbox required and the folder readable by AppContainers as Program Files is, decodes the
 #    level's model with the shipped decoder in its container, where it is installed, without a copy (#1099). A last
 #    run, without --config and from another working directory, takes config/editor.cfg next to bin/ (#160).
+# 7. A project made from the template plays and saves in the unpacked editor, with its module (tools/ci/check_two_editors.py).
 # Run from the repository root in an MSVC developer shell (cl, ninja, dumpbin, 7z on PATH).
 set -euo pipefail
 
@@ -233,4 +234,8 @@ if ! grep -q "level loaded: .*smoke_level.desc" "${log}_no_config.stderr"; then
 	echo "::error::the packaged editor without --config did not load the startup level"; exit 1
 fi
 if grep -E '\[(error|critical)\]' "${log}_no_config.stderr"; then echo "::error::errors in the log of editor.exe without --config"; exit 1; fi
+# ---- 7. one project in the installed editor (#1813, PRJ06) ----
+# The template's module built against the package's SDK, then Play, an edit and Save headless over MCP. The build tree's
+# editor is not here: the two editors are compared by the Linux CI job.
+"$python" tools/ci/check_two_editors.py --installed-prefix "$root" --build-with cmake --work "${work}/two_editors"
 echo "the package is complete"
