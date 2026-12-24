@@ -179,6 +179,8 @@ namespace edt
 		std::unique_ptr<texture_viewer_host> m_texture_viewers;
 		// The `quiet` of the open() running now: a kind's open callback has no parameter for it.
 		bool m_open_quiet = false;
+		// Set by the desc kind when a quiet open left the file shown nowhere.
+		bool m_open_refused = false;
 		link_follower m_link_follower;
 		// The rows of Problems about the embedded materials of the level and of each open prefab (EPIC-82 c).
 		std::unique_ptr<instance_material_problem_source> m_material_problems;

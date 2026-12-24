@@ -449,11 +449,19 @@ void edt::problems_component::go_to(const desc_target& target)
 	}
 	if (target.resource.empty()) return;
 	const res::tag resource{ target.resource };
+	// A world's file has no editor of its own: the node of the level that embeds it is where it is changed.
+	if (!opens_in_prefab_editor(resource)) {
+		if (const std::optional<desc_target> node = embedding_node(state, resource)) {
+			go_to(*node);
+			return;
+		}
+	}
 	if (!target.path.empty() && m_ports.open_prefab_node && opens_in_prefab_editor(resource)) {
 		m_ports.open_prefab_node(resource, target.path);
 		return;
 	}
 	if (!m_ports.open_asset(resource, true)) {
-		egLOG_INFO("editor", "nothing in the editor opens '{}'", target.resource);
+		m_ports.context.dialogs().message(message_level::info,
+			std::format("'{}' cannot be opened: the editor does not edit this file, and no node of the open level embeds it", target.resource));
 	}
 }

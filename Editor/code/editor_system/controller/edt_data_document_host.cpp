@@ -224,29 +224,35 @@ bool edt::data_document_host::has_own_window(const res::tag& tag) const
 	return type && type->is_string() && has_window_of_its_own(std::string_view(type->as_string()));
 }
 
-void edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_kind kind)
+bool edt::data_document_host::open(const res::tag& tag, bool quiet, data_window_kind kind)
 {
 	document_manager& documents = m_context.documents();
 	if (document* open = documents.find_by_source(tag)) {
 		focus(*open);
-		return;
+		return true;
 	}
 	auto created = std::make_unique<data_document>(m_services, m_layout());
 	created->set_open_parents([this](const res::tag& file) { return open_parent(file); });
 	if (const open_result opened = created->open(tag); !opened.opened) {
-		if (quiet || opened.unsuitable) {
+		if (quiet) {
 			egLOG_INFO("editor", "'{}' is not opened as a data document: {}", tag.view(), opened.error);
-			return;
+			return !opened.unsuitable;
+		}
+		// Nothing is wrong with such a file: said, not warned about.
+		if (opened.unsuitable) {
+			m_context.dialogs().message(message_level::info, std::format("'{}' is not edited here: {}", tag.view(), opened.error));
+			return true;
 		}
 		egLOG_WARN("editor", "{}", opened.error);
 		m_context.dialogs().message(message_level::warning, std::format("'{}' cannot be opened as a data document:\n{}", tag.view(), opened.error));
-		return;
+		return true;
 	}
 	data_document& data = *created;
 	const document_id id = documents.adopt(std::move(created)).id();
 	if (!quiet) documents.set_active(id);
 	documents.link_asset(id);
 	attach_window(id, data, quiet, kind);
+	return true;
 }
 
 std::optional<edt::document_id> edt::data_document_host::open_instance(data_document::embedded_value value, document_id parent,
