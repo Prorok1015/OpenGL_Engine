@@ -907,6 +907,15 @@ jobs:
             --build-editor build/ci-linux-gcc-debug/Editor/editor --build-config Editor/config/editor.cfg \
             --work "${RUNNER_TEMP}/two_editors" --picture
 
+      # The first screen of a new project in Play (#1837), to look at after every run.
+      - name: Upload the new project's first screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-project-first-screen
+          path: ${{ runner.temp }}/two_editors/*/*.png
+          if-no-files-found: ignore
+
       - name: Upload the two editors' logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -915,7 +924,6 @@ jobs:
           path: |
             ${{ runner.temp }}/two_editors/*/play.log
             ${{ runner.temp }}/two_editors/*/picture.log
-            ${{ runner.temp }}/two_editors/*/*.png
             ${{ runner.temp }}/two_editors/*/build/
           if-no-files-found: ignore
 
