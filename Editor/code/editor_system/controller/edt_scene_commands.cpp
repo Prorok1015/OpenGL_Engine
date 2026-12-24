@@ -560,7 +560,10 @@ namespace {
 			cmd::result outcome = apply(scene, args, out, [&] {
 				if (!changed) {
 					// The panels point into the nodes that are about to move; an edit of a world's systems moves none.
-					if (!keeps_selection) sources.selection.clear();
+					if (!keeps_selection) {
+						scene.about_to_change();
+						if (sources.selection.has_selection()) sources.selection.clear();
+					}
 					changed = true;
 				}
 			});

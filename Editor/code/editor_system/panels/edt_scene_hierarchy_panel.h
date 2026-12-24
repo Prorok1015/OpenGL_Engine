@@ -81,6 +81,19 @@ namespace edt
 		// The ids of the selected nodes of the shown world, ascending: the several of a multi-selection, else the one node (none for a
 		// node inside an instance, which is not a node of the desc).
 		std::vector<uint64_t> selected_node_ids() const;
+		// The selection by ids, for an edit that makes the node pointers stale.
+		struct kept_selection
+		{
+			// The primary node (the Inspector's) from the world root; its first `own` ids are nodes of the desc, the rest lie inside an instance.
+			std::vector<uint64_t> primary;
+			std::size_t own = 0;
+			// The several nodes of a multi-selection in the order of the tree, empty for one node.
+			std::vector<std::vector<uint64_t>> several;
+		};
+		kept_selection keep_selection() const;
+		// Selects what is still there of `kept` as a click would; a node that moved to another parent is found by its id. Nothing is
+		// selected in place of a node that is gone (its parent, say): Delete and the gizmo act on the selection. False when none is left.
+		bool restore_selection(const kept_selection& kept);
 		void set_on_create_world(std::function<void(const std::string&)> cb) { m_on_create_world = std::move(cb); }
 
 	protected:
@@ -93,6 +106,7 @@ namespace edt
 		void draw_node(scn::prefab_desc::prefab_node& node, const std::string& lower_filter, int& flat_index);
 		void draw_instance_children(scn::prefab_desc::prefab_node& owner, std::vector<uint64_t>& target);
 		bool find_path(const std::vector<scn::prefab_desc::prefab_node>& nodes, const scn::prefab_desc::prefab_node* wanted, std::vector<uint64_t>& path) const;
+		std::vector<uint64_t> path_now(const std::vector<uint64_t>& path, std::size_t own) const;
 		void notify_selected();
 		const scn::prefab_desc* get_referenced_prefab(const scn::prefab_desc::prefab_node& node) const;
 		bool may_hold_instance(const scn::prefab_desc::prefab_node& node) const;

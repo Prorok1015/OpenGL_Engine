@@ -165,9 +165,8 @@ void edt::scene_editor::reparent_entity(uint64_t node_id, uint64_t new_parent_id
 		[&](const prefab_node& n) { return n.node_id == node_id; });
 	if (src_it == current_siblings->end()) return;
 
-	prefab_node moved = std::move(*src_it);
-
 	if (on_before_modify) on_before_modify();
+	prefab_node moved = std::move(*src_it);
 	current_siblings->erase(src_it);
 
 	if (insert_index == -1) {

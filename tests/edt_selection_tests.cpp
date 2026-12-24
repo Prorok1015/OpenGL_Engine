@@ -48,6 +48,24 @@ struct selection_fixture : test_util::scene_env
 		return ent;
 	}
 
+	static scn::prefab_desc::prefab_node node_of(uint64_t id, std::vector<scn::prefab_desc::prefab_node> children = {})
+	{
+		scn::prefab_desc::prefab_node node;
+		node.name = "n" + std::to_string(id);
+		node.node_id = id;
+		node.children = std::move(children);
+		return node;
+	}
+
+	std::vector<scn::prefab_desc::prefab_node>& nodes() { return state.world_descs[0].get_root().children; }
+
+	// The world 1 { 10, 11 }, 2 with an empty history.
+	void take_tree()
+	{
+		nodes() = { node_of(1, { node_of(10), node_of(11) }), node_of(2) };
+		state.reset_history();
+	}
+
 	edt::selection at(std::vector<uint64_t> path)
 	{
 		edt::selection value;
@@ -140,7 +158,7 @@ BOOST_AUTO_TEST_CASE(Service_WithoutARegistryProviderHasNoEntity)
 	BOOST_CHECK(bare.entity() == entt::null);
 }
 
-BOOST_AUTO_TEST_CASE(Edit_ClearsTheSelectionBeforeTheDescChanges)
+BOOST_AUTO_TEST_CASE(Edit_ClearsTheSelectionBeforeTheDescChanges_AndSelectsTheNodeAgainAfter)
 {
 	scn::prefab_desc::prefab_node node;
 	node.name = "n";
@@ -151,14 +169,17 @@ BOOST_AUTO_TEST_CASE(Edit_ClearsTheSelectionBeforeTheDescChanges)
 	service.select(at({ 11 }));
 	BOOST_REQUIRE(hierarchy.get_selected_node());
 	viewport.clear();
+	std::vector<std::pair<bool, std::size_t>> seen; // empty, nodes in the world by then
+	auto later = events.selection_changed.subscribe([&](const edt::selection& sel) { seen.emplace_back(sel.empty(), nodes().size()); });
 
 	editor.create_entity("Empty"); // on_before_modify; no level is loaded, so the push itself bails out
 
-	BOOST_TEST(!service.has_selection());
-	BOOST_TEST(hierarchy.get_selected_node() == nullptr);
-	BOOST_REQUIRE(viewport.size() == 1u);
+	BOOST_TEST((seen == std::vector<std::pair<bool, std::size_t>>{ { true, 1u }, { false, 2u } }));
+	BOOST_TEST(service.current().path == std::vector<uint64_t>{ 11 });
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0]);
+	BOOST_REQUIRE(viewport.size() == 2u);
 	BOOST_CHECK(viewport[0] == entt::null);
-	BOOST_CHECK(reg.valid(ent));
+	BOOST_CHECK(viewport[1] == ent);
 }
 
 BOOST_AUTO_TEST_CASE(Undo_ClearsTheSelectionBeforeTheDescChanges)
@@ -184,6 +205,116 @@ BOOST_AUTO_TEST_CASE(Undo_ClearsTheSelectionBeforeTheDescChanges)
 	BOOST_TEST(!service.has_selection());
 	BOOST_TEST(hierarchy.get_selected_node() == nullptr);
 	BOOST_TEST(state.world_descs[0].get_root().children.empty());
+}
+
+BOOST_AUTO_TEST_CASE(UndoAndRedo_KeepTheNodeThatStays)
+{
+	take_tree();
+	editor.create_entity("Empty");
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 11 }, {}));
+
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(nodes().size() == 2u);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0].children[1]);
+	BOOST_TEST(inspector.selected_node() == &nodes()[0].children[1]);
+
+	BOOST_REQUIRE(state.redo());
+	BOOST_TEST(nodes().size() == 3u);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0].children[1]);
+}
+
+BOOST_AUTO_TEST_CASE(AMovedNode_StaysSelectedUnderItsNewParent_AndAfterTheUndo)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+
+	editor.reparent_entity(10, 2, -1);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2, 10 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[1].children[0]);
+
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 10 }));
+
+	hierarchy.select_paths({ { 1, 10 }, { 1, 11 } }, edt::pick_op::replace);
+	editor.reparent_entity(1, 2, -1);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 10, 11 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2, 1, 11 }));
+}
+
+// Not its parent: the next Delete would remove a node nobody selected.
+BOOST_AUTO_TEST_CASE(ANodeThatIsGone_LeavesNothingSelected_AndTheUndoDoesNotGuess)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+
+	editor.delete_entity(10);
+	BOOST_TEST(!service.has_selection());
+	BOOST_TEST(hierarchy.get_selected_node() == nullptr);
+
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(!service.has_selection());
+
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	editor.delete_entity(1);
+	BOOST_TEST(!service.has_selection());
+}
+
+BOOST_AUTO_TEST_CASE(OfSeveralNodes_TheOnesThatStayAreSelected)
+{
+	take_tree();
+	hierarchy.select_paths({ { 1, 10 }, { 2 }, { 1, 11 } }, edt::pick_op::replace);
+
+	editor.create_entity("Empty");
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 2, 10, 11 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+
+	editor.delete_entity(11);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 2, 10 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2 })); // the last one left takes the Inspector
+
+	editor.delete_entity(2);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 10 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 10 }));
+
+	editor.delete_entities({ 10 });
+	BOOST_TEST(hierarchy.selected_node_ids().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ASelectionMadeOrDroppedByAPerson_IsNotBroughtBackByALaterEdit)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	service.clear();
+	editor.create_entity("Empty");
+	BOOST_TEST(!service.has_selection());
+
+	BOOST_REQUIRE(hierarchy.select_path({ 2 }, {}));
+	editor.create_entity("Empty");
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2 }));
+}
+
+BOOST_AUTO_TEST_CASE(ACommitMadeByAListenerOfTheClear_RestoresNothingBeforeTheNodesMove)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 11 }, {}));
+	bool nested = false;
+	bool empty_after_nested = false;
+	auto committing = events.selection_changed.subscribe([&](const edt::selection& sel) {
+		if (!sel.empty() || nested) return;
+		nested = true;
+		nodes()[1].name = "typed";
+		state.commit("Edit node");
+		empty_after_nested = !service.has_selection();
+	});
+
+	editor.delete_entity(10);
+
+	BOOST_TEST(nested);
+	BOOST_TEST(empty_after_nested);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0].children[0]);
 }
 
 BOOST_AUTO_TEST_CASE(Push_FindsTheRespawnedEntityAfterTheListenersOfDocumentChanged)
