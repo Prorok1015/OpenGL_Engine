@@ -1,4 +1,3 @@
-#include <snk/application/app_loop_service_interface.h>
 #include <snk/application/app_module_entry.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/logger/engine_log.h>
@@ -9,6 +8,7 @@
 #include <snk/game/gs_game_module.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_text.h>
@@ -21,7 +21,7 @@
 #include <string_view>
 
 // The game tools/ci/check_linux_package.sh packages (#1821), laid over the project template. It shows two pictures, each held
-// for a while and named in the log, then asks the loop to stop: two different pictures mean the code inside the executable
+// for a while and named in the log, then closes itself: two different pictures mean the code inside the executable
 // runs, the text of the second one that a file only the code names came along in the pack.
 
 namespace {
@@ -50,7 +50,7 @@ struct show_state {
 class show final : public ecs::system_interface
 {
 public:
-	show(res::resource_system& resources, ds::app_data_storage& data) : m_resources(resources), m_data(data) {}
+	explicit show(res::resource_system& resources) : m_resources(resources) {}
 
 	void run(entt::registry& reg, show_state& state, ecs::event<scn::transform_updated>& moved, const scn::delta_time& time)
 	{
@@ -71,7 +71,7 @@ public:
 			state.picture = 2;
 		} else if (state.picture == 2 && state.time >= k_end) {
 			state.picture = 3;
-			m_data.require<app::app_loop_service_interface>().request_stop();
+			scn::request_quit(reg);
 		}
 	}
 
@@ -89,7 +89,6 @@ private:
 	}
 
 	res::resource_system& m_resources;
-	ds::app_data_storage& m_data;
 	res::res_handle<message_desc> m_message;
 };
 
@@ -103,7 +102,7 @@ protected:
 	{
 		layer.descs().register_document<message_desc>(message_desc::__type);
 		data.require<gs::module_context>().package_asset(k_message);
-		layer.systems().register_system<&show::run, show>("package_game::show", {}, std::ref(layer.resources()), std::ref(data));
+		layer.systems().register_system<&show::run, show>("package_game::show", {}, std::ref(layer.resources()));
 	}
 };
 
