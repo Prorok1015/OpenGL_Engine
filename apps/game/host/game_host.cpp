@@ -12,6 +12,7 @@
 #include <snk/platform/plt_process.h>
 #include <snk/project/prj_project.h>
 #include <snk/resource/res_pack.h>
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -101,9 +102,17 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		auto& modules = app_storage.construct<core::project_module_host>(module_loader, app_storage, std::move(project_modules));
 		const core::project_modules_report report = modules.load_all();
 
-		// Missing (not built in) or refused (wrong name, failed to register): either way the game cannot run without it.
-		if (const auto failed = modules.failed_required(report); !failed.empty()) {
-			egLOG_ERROR("app", "the project requires game modules that did not load in this game: {}", join(failed));
+		for (const std::string& name : report.missing_optional) {
+			egLOG_WARN("app", "this game was built without the optional module '{}': nothing it registers is there", name);
+		}
+		// A required module that is not built in, and any compiled-in one that was refused: "optional" is for a project
+		// opened without its module built, and here a refusal means a broken build (#1870).
+		std::vector<std::string> failed = modules.failed_required(report);
+		for (const std::string& name : report.refused) {
+			if (std::ranges::find(failed, name) == failed.end()) failed.push_back(name);
+		}
+		if (!failed.empty()) {
+			egLOG_ERROR("app", "game modules of the project did not load in this game: {}", join(failed));
 			result = k_exit_missing_module;
 		} else {
 			app::application game;

@@ -17,6 +17,8 @@ namespace {
 
 // "segv", "abort" or "throw": how CI makes the shipping host die (#594).
 CFG_VAR_DEF_STRING(cfg_crash, "static_game/crash", "");
+// The module fails to register: how CI makes the host refuse it (#1870).
+CFG_VAR_DEF_BOOL(cfg_refuse, "static_game/refuse", false);
 
 // Two and a half seconds at CI's 60 frames: the lines before the crash are older than the log's flush interval.
 constexpr int k_crash_frame = 150;
@@ -66,6 +68,9 @@ public:
 protected:
 	void register_content(scn::scene_layer& layer, ds::app_data_storage&) override
 	{
+		if (cfg_refuse) {
+			throw std::runtime_error("static_game refuses to register, as asked");
+		}
 		// tests/static_game/project/res/levels/main.desc lists it.
 		layer.systems().register_system<&static_game_tick>(std::string{ "static_game::tick" });
 	}
