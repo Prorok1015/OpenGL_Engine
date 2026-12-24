@@ -246,6 +246,8 @@ namespace edt
 		std::optional<play_pause> m_pause;
 		play_breaks m_breaks;
 		std::uint64_t m_checked_frame = 0;
+		// frames_run() at the last report of the set: what tells a request of a simulated frame from one made standing.
+		std::uint64_t m_seen_frame = 0;
 		play_state m_state = play_state::stopped;
 		float m_time_scale = 1.0f;
 		std::uint64_t m_seed;

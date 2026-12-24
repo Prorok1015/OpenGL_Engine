@@ -184,6 +184,7 @@ bool edt::play_session::start(play_reason reason)
 	m_pause.reset();
 	m_breaks.restart();
 	m_checked_frame = 0;
+	m_seen_frame = 0;
 	// Before the set: what its spawners ask for is heard too.
 	contexts->watch_set(k_play_set, [this](scn::context_set& set, const std::optional<std::string>& pause_reason) {
 		on_play_frame(set, pause_reason);
@@ -338,7 +339,10 @@ void edt::play_session::on_play_frame(scn::context_set& play, const std::optiona
 			return count;
 		});
 	}
-	if (pause_reason) pause_for(play_reason::game, *pause_reason, frame);
+	// A system that runs while Play stands (run_in_edit) may ask every frame: the pause keeps its first reason.
+	const bool standing = m_state == play_state::paused && play.pending_steps() == 0 && frame == m_seen_frame;
+	m_seen_frame = frame;
+	if (pause_reason && !standing) pause_for(play_reason::game, *pause_reason, frame);
 	else if (fired) pause_for(play_reason::condition, std::move(*fired), frame);
 }
 

@@ -141,6 +141,9 @@ namespace dll_game {
 	inline constexpr std::string_view arena_blob_name = "dll.arena_blob";
 	inline constexpr std::string_view arena_blob_text = "from the module's arena";
 	inline constexpr std::string_view result_system_name = "dll::result";
+	// Asks for a pause of Play with scn::request_pause (#565), every frame it runs.
+	inline constexpr std::string_view pause_system_name = "dll::pause";
+	inline constexpr std::string_view pause_reason = "the module asked";
 	inline constexpr std::string_view menu_tag = "memory://t/dll_menu.desc";
 	inline constexpr std::string_view round_tag = "memory://t/dll_round.desc";
 	inline constexpr std::string_view result_tag = "memory://t/dll_result.desc";
