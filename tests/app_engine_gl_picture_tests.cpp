@@ -1085,7 +1085,7 @@ BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHi
 	constexpr color red{ 255, 0, 0 };
 	constexpr color quad{ 0, 255, 0 };
 	// The middle of a pixel, counted from the point: x right, y up.
-	const auto near = [](glm::vec2 point, int x, int y) {
+	const auto beside = [](glm::vec2 point, int x, int y) {
 		return point + (glm::vec2{ x, y } + 0.5f) * 2.f / static_cast<float>(k_side);
 	};
 	const glm::vec2 over{ -0.5f, -0.5f };
@@ -1093,17 +1093,17 @@ BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHi
 	const glm::vec2 in_front{ -0.5f, 0.5f };
 	BOOST_TEST_CONTEXT("over a thing in front of its point, and before the thing with the depth test") {
 		for (const glm::vec2 point : { over, in_front }) {
-			check_point(near(point, -1, 10), red);
-			check_point(near(point, -1, 4), quad);
-			check_point(near(point, -1, -5), quad);
+			check_point(beside(point, -1, 10), red);
+			check_point(beside(point, -1, 4), quad);
+			check_point(beside(point, -1, -5), quad);
 		}
 	}
-	BOOST_TEST_CONTEXT("behind a thing") { check_point(near(hidden, -1, 10), quad); }
+	BOOST_TEST_CONTEXT("behind a thing") { check_point(beside(hidden, -1, 10), quad); }
 
 	// Red that only faded into the green would keep their sum.
 	int darkest = 510;
 	for (int y = 10; y < 18; ++y) {
-		const color found = pixel_at(near(over, -1, y));
+		const color found = pixel_at(beside(over, -1, y));
 		darkest = std::min(darkest, found[0] + found[1]);
 	}
 	BOOST_TEST(darkest < 150);
