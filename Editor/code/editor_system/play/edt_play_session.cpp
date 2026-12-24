@@ -189,6 +189,11 @@ bool edt::play_session::start(play_reason reason)
 	contexts->watch_set(k_play_set, [this](scn::context_set& set, const std::optional<std::string>& pause_reason) {
 		on_play_frame(set, pause_reason);
 	});
+	contexts->set_on_quit_requested([this](scn::context_set& set) {
+		if (!active() || set.name() != k_play_set) return;
+		egLOG_INFO("play", "the game asked to quit");
+		stop(play_reason::game);
+	});
 	scn::context_set& play = contexts->create_set(k_play_set, contexts->game_layer(), scn::set_options{ .hot_reload = false });
 	// Before the contexts: a context takes the mode, seed and time scale of its set when it is created.
 	play.set_mode(ecs::run_mode::play);
@@ -311,7 +316,10 @@ bool edt::play_session::step(std::uint32_t frames, play_reason reason)
 
 void edt::play_session::unwatch_play()
 {
-	if (const auto contexts = m_services.ctx_manager.lock()) contexts->watch_set(k_play_set, {});
+	if (const auto contexts = m_services.ctx_manager.lock()) {
+		contexts->watch_set(k_play_set, {});
+		contexts->set_on_quit_requested({});
+	}
 }
 
 void edt::play_session::on_play_frame(scn::context_set& play, const std::optional<std::string>& pause_reason)
