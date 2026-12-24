@@ -710,6 +710,33 @@ BOOST_AUTO_TEST_CASE(StaleRecords_WithTheFileNamedARecordMayInstantiateTheInstan
 	BOOST_TEST(unjudged.empty());
 }
 
+BOOST_AUTO_TEST_CASE(StaleRecords_AnInstanceAddedInsideANestedInstance_IsJudgedAsASpawnBuildsIt)
+{
+	put("base.prefab.desc", BASE_PREFAB);
+	put("mid.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000b1","name":"holder","components":{"base":"memory://t/base.prefab.desc"}}]})");
+	// Below the arm of holder's base, an instance of that base again, and a record into it.
+	auto outer = parse(R"({"__type":"prefab_desc","__version":3,
+		"components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/mid.prefab.desc"}},
+		"overrides":[
+			{"target":["00000000000000b1","00000000000000a1"],"op":"add_node","value":{"__id":"00000000000000e2","name":"again",
+				"components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/base.prefab.desc"}}}},
+			{"target":["00000000000000b1","00000000000000a1","00000000000000e2","00000000000000a1"],
+				"component":"stat","path":"/hp","value":7}]})");
+	std::vector<scn::stale_override> unjudged;
+
+	const auto stale = scn::find_stale_records(*assembler, outer.get_root(), tag_of("inst.prefab.desc"), unjudged);
+
+	BOOST_TEST(stale.empty());
+	BOOST_TEST(unjudged.empty());
+	entt::registry reg;
+	auto e = reg.create();
+	assemble_prefab_node(*assembler, reg, e, outer.get_root());
+	const auto again = child_named(reg, child_named(reg, child_named(reg, e, "holder"), "arm"), "again");
+	BOOST_REQUIRE(reg.valid(again));
+	BOOST_TEST(reg.get<test_util::stat_component>(child_named(reg, again, "arm")).hp == 7);
+}
+
 BOOST_AUTO_TEST_CASE(StaleRecords_AFieldGoneAndAnUnjudgedRecordOfOneNodeAreToldApart)
 {
 	put("base.prefab.desc", BASE_PREFAB);
