@@ -1153,6 +1153,17 @@ std::optional<std::vector<std::string>> cfg::config_view::list(std::string_view 
 	return std::nullopt;
 }
 
+std::vector<std::string> cfg::unlayered_variable_names_for_tests()
+{
+	const auto& manager = cfg::config_manager::instance();
+	std::vector<std::string> names;
+	for (const auto& [name, vars] : manager.registered_variables) {
+		if (!vars.empty() && !manager.keeps_layers(name)) names.push_back(name);
+	}
+	std::ranges::sort(names);
+	return names;
+}
+
 const cfg::variable_base* cfg::find_variable(const std::string& name)
 {
 	const auto& vars = cfg::config_manager::instance().registered_variables;

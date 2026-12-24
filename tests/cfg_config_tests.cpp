@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
-#include <initializer_list>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -27,29 +26,28 @@ int run_cli(std::vector<std::string> args)
 	return cfg::initialize_configs(static_cast<int>(argv.size()), argv.data()) ? 1 : 0;
 }
 
-// A run of --migrate/--migrate-rollback/--migrate-prune also sets process-wide variables of the engine (a read-only
-// project, no log file, no watching or hot reload): they are put back as they were, or every later test of the binary
-// would run against a read-only project.
+// The options of the command line set process-wide variables of the engine (a read-only project, no log file, no watching or hot
+// reload), some of them before they refuse the others: put back, or every later test of the binary runs with them.
 struct restore_variables
 {
 	std::vector<std::pair<std::string, std::string>> saved;
 
-	explicit restore_variables(std::initializer_list<std::string_view> names)
+	restore_variables()
 	{
 		const cfg::config_view view;
-		for (const std::string_view name : names) {
-			if (auto value = view.value(name)) saved.emplace_back(std::string{ name }, std::move(*value));
+		for (std::string& name : cfg::unlayered_variable_names_for_tests()) {
+			if (auto value = view.value(name)) saved.emplace_back(std::move(name), std::move(*value));
 		}
 	}
+	restore_variables(const restore_variables&) = delete;
+	restore_variables& operator=(const restore_variables&) = delete;
 
 	~restore_variables()
 	{
-		std::vector<std::string> args{ "--set" };
+		const cfg::config_view view;
 		for (const auto& [name, value] : saved) {
-			args.push_back(name);
-			args.push_back(value);
+			if (const auto now = view.value(name); now && *now != value) cfg::set_variable(name, value);
 		}
-		if (args.size() > 1) run_cli(std::move(args));
 	}
 };
 
@@ -149,7 +147,7 @@ BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 {
 	cfg::variable<std::string> command{ "package/command", "" };
 	cfg::variable<std::string> output{ "package/output", "" };
-	const restore_variables restore{ "logger/file", "res/read_only_project", "res/watch_files", "scene/hot_reload", "editor/headless" };
+	const restore_variables restore;
 	BOOST_TEST(run_cli({ "--headless", "--package", "--cook-only", "--output", "out" }) == 1);
 	BOOST_TEST(*command == "cook");
 	BOOST_TEST(*output == "out");
@@ -167,9 +165,7 @@ BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 BOOST_AUTO_TEST_CASE(Cli_ReplayTakesAFileAndRunsAlone)
 {
 	cfg::variable<std::string> file{ "editor/replay_file", "" };
-	// --migrate and --mcp-stdio have set theirs by the time the call throws.
-	const restore_variables restore{ "app/headless_target_fps", "editor/headless", "editor/mcp_stdio", "project/allow_engine_version_mismatch",
-		"logger/file", "res/read_only_project", "res/watch_files", "scene/hot_reload" };
+	const restore_variables restore;
 	BOOST_TEST(run_cli({ "--headless", "--replay", "a.replay" }) == 1);
 	BOOST_TEST(*file == "a.replay");
 
@@ -185,8 +181,7 @@ BOOST_AUTO_TEST_CASE(Cli_MigratePruneTakesKeepAndDryRunOnly)
 	cfg::variable<std::string> command{ "migration/command", "" };
 	cfg::variable<int> keep{ "migration/keep", 0 };
 	cfg::variable<bool> dry_run{ "migration/dry_run", false };
-	const restore_variables restore{ "project/allow_engine_version_mismatch", "logger/file", "res/read_only_project", "res/watch_files",
-		"scene/hot_reload", "editor/headless" };
+	const restore_variables restore;
 	BOOST_TEST(run_cli({ "--headless", "--migrate-prune", "--keep", "3", "--dry-run" }) == 1);
 	BOOST_TEST(*command == "prune");
 	BOOST_TEST(static_cast<int>(keep) == 3);
