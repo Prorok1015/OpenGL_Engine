@@ -4,8 +4,9 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/glm.hpp>
 #include <span>
+#include <string_view>
 
-// Lines and shapes a system draws over the views of its world to see what the game does (#566). Nothing is saved and nothing is
+// Lines, shapes and labels a system draws over the views of its world to see what the game does (#566). Nothing is saved and nothing is
 // to be removed: an item goes by itself. Every camera of the world shows them, the editor's too.
 //
 // Main thread only, though the registry is const: a call from a task or a thread is refused with an error. An item with a NaN or
@@ -33,4 +34,7 @@ namespace scn::debug_draw
 	// `cells.x` by `cells.y` cells from `corner`; `cell_x` and `cell_y` are the sides of one.
 	SNK_API void grid(const entt::registry& world, const glm::vec3& corner, const glm::vec3& cell_x, const glm::vec3& cell_y,
 		const glm::ivec2& cells, const style& look = {});
+	// UTF-8 above the point, facing every view and of one size in its pixels; "\n" starts a line. The bytes past the 256th are cut,
+	// and so are the texts past the 256th of the world. Nothing in a build without FreeType.
+	SNK_API void text(const entt::registry& world, const glm::vec3& at, std::string_view utf8, const style& look = {});
 }

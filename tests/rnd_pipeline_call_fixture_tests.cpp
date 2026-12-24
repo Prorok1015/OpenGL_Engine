@@ -10,6 +10,7 @@
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/rnd_shader_problem.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -1941,6 +1942,59 @@ BOOST_AUTO_TEST_CASE(APipelineWithoutTheDebugPass_SaysOnceThatItsLinesAreNotDraw
 	scn::debug_draw::line(reg, glm::vec3{ 0.f }, glm::vec3{ 1.f }, { .seconds = 1e6f });
 	fx.capture_frame();
 	BOOST_TEST(warnings == 1);
+}
+
+// #566: a draw for each page of the atlas and each kind of depth, blended over the picture.
+BOOST_AUTO_TEST_CASE(DebugLabels_AreDrawnByPage_TheTestedOnesFirst)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("debug_text");
+	fx.add_camera(world, 0, k_vp);
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [](rnd::frame_context& context, rnd::render_packet_t& packet) {
+		const auto page = [&](const char* name) {
+			const res::tag tag{ res::tag::memory, name };
+			if (!context.textures->is_ready(context.textures->id_of(tag))) {
+				context.textures->generate(tag, { 2, 2 }, drv::texture_header::TYPE::RGBA8, std::vector<unsigned char>(16, 255));
+			}
+			return context.textures->id_of(tag);
+		};
+		const auto add = [&](const glm::vec3& at, rnd::texture_id on, bool depth_test) {
+			rnd::debug_glyph_t glyph;
+			glyph.at = at;
+			glyph.rect_px = { 0.f, -8.f, 8.f, 8.f };
+			glyph.uv_rect = { 0.f, 0.f, 1.f, 1.f };
+			glyph.page = on;
+			glyph.depth_test = depth_test;
+			packet.debug_draws.glyphs.push_back(glyph);
+		};
+		const glm::vec3 seen{ 0.f, 0.f, -5.f };
+		const glm::vec3 behind{ 0.f, 0.f, 5.f };
+		const rnd::texture_id first = page("debug_text/first");
+		add(seen, first, false);
+		add(seen, first, false);
+		add(seen, page("debug_text/second"), false);
+		add(behind, first, false);
+		add(seen, first, true);
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	const recorded_frame frame = fx.capture_frame();
+	const recorded_pass& pass = pass_named(frame, "debug_screen");
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 3u);
+	BOOST_TEST(pass.draws[0].pipeline.depth.enabled);
+	BOOST_TEST(pass.draws[0].index_count == 6u);
+	BOOST_TEST(!pass.draws[1].pipeline.depth.enabled);
+	BOOST_TEST(pass.draws[1].index_count == 12u);
+	BOOST_TEST(pass.draws[1].base_index == 6u);
+	BOOST_TEST(pass.draws[2].index_count == 6u);
+	BOOST_TEST(pass.draws[2].base_index == 18u);
+	for (const recorded_draw& draw : pass.draws) {
+		BOOST_TEST(draw.pipeline.shader.vertex_title == "debug_text.vert");
+		BOOST_TEST(!draw.pipeline.depth.write_mask);
+		BOOST_REQUIRE_EQUAL(draw.pipeline.blend.size(), 1u);
+		BOOST_TEST(draw.pipeline.blend[0].enabled);
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

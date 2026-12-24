@@ -284,7 +284,7 @@ namespace gs
 			// element types of its lists are frozen by size. render_system::material_params hands out its state by reference.
 			scn::material_param_slot, rnd::object_params, rnd::object_data, rnd::material_params_state,
 			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
-			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t,
+			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t, rnd::debug_glyph_t,
 			rnd::bone_palette_t,
 			// #1623: the elements of the packet's per_draw table and of the frame's vertex stream.
 			rnd::per_draw_params, rnd::stream_vertex,

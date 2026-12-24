@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 namespace
 {
@@ -56,13 +57,25 @@ namespace
 
 		void line(const glm::vec3& from, const glm::vec3& to)
 		{
-			if (!is_finite(from) || !is_finite(to)) return;
-			const scn::detail::debug_segment segment{ from, to, m_look.color, m_look.depth_test };
-			if (m_timed) {
-				m_list->add_until(segment, m_until);
-			} else {
-				m_list->add(segment);
+			if (is_finite(from) && is_finite(to)) put(scn::detail::debug_segment{ from, to, m_look.color, m_look.depth_test });
+		}
+
+		void text(const glm::vec3& at, std::string_view utf8)
+		{
+			if (!is_finite(at) || utf8.empty()) return;
+			scn::detail::debug_text item;
+			item.at = at;
+			item.color = m_look.color;
+			item.depth_test = m_look.depth_test;
+			std::size_t length = utf8.size();
+			if (length > item.bytes.size()) {
+				length = item.bytes.size();
+				// Not in the middle of a letter.
+				while (length > 0 && (static_cast<unsigned char>(utf8[length]) & 0xc0u) == 0x80u) --length;
 			}
+			std::copy_n(utf8.data(), length, item.bytes.data());
+			item.length = static_cast<std::uint16_t>(length);
+			put(item);
 		}
 
 		// The part of a circle from the end of `x` towards the end of `y`.
@@ -86,6 +99,16 @@ namespace
 		void drop(std::size_t segments) { m_list->drop(segments); }
 
 	private:
+		template<class T>
+		void put(const T& item)
+		{
+			if (m_timed) {
+				m_list->add_until(item, m_until);
+			} else {
+				m_list->add(item);
+			}
+		}
+
 		scn::detail::debug_draw_list* m_list = nullptr;
 		scn::debug_draw::style m_look;
 		bool m_timed = false;
@@ -144,23 +167,21 @@ void scn::detail::debug_draw_list::begin_frame(ecs::run_mode mode, double second
 		clear();
 		return;
 	}
-	m_paused.clear();
-	if (!m_in_pause) m_frame.clear();
-	std::erase_if(m_timed, [seconds](const timed_segment& each) { return each.until <= seconds; });
+	m_segments.begin_frame(m_in_pause, seconds);
+	m_texts.begin_frame(m_in_pause, seconds);
 }
 
 void scn::detail::debug_draw_list::begin_fixed_step()
 {
 	m_in_fixed_step = true;
-	m_fixed.clear();
+	m_segments.fixed.clear();
+	m_texts.fixed.clear();
 }
 
 void scn::detail::debug_draw_list::clear()
 {
-	m_frame.clear();
-	m_paused.clear();
-	m_fixed.clear();
-	m_timed.clear();
+	m_segments.clear();
+	m_texts.clear();
 }
 
 bool scn::detail::debug_draw_list::has_room()
@@ -179,25 +200,40 @@ void scn::detail::debug_draw_list::drop(std::size_t segments)
 
 void scn::detail::debug_draw_list::add(const debug_segment& segment)
 {
-	if (!has_room()) {
+	if (has_room()) {
+		put(m_segments, segment);
+	} else {
 		drop(1);
-		return;
 	}
-	(m_in_fixed_step ? m_fixed : m_in_pause ? m_paused : m_frame).push_back(segment);
 }
 
 void scn::detail::debug_draw_list::add_until(const debug_segment& segment, double until)
 {
-	// The world's time stands: drawn every frame of the pause, timed items would pile up to the limit.
-	if (m_in_pause) {
-		add(segment);
-		return;
-	}
-	if (!has_room()) {
+	if (has_room()) {
+		put_until(m_segments, segment, until);
+	} else {
 		drop(1);
-		return;
 	}
-	m_timed.push_back({ segment, until });
+}
+
+bool scn::detail::debug_draw_list::has_room_for_text()
+{
+	if (m_texts.size() < k_debug_texts) return true;
+	if (!m_text_limit_told) {
+		m_text_limit_told = true;
+		egLOG_WARN("scene", "debug_draw: a world draws more than {} texts, the rest is not shown", k_debug_texts);
+	}
+	return false;
+}
+
+void scn::detail::debug_draw_list::add(const debug_text& text)
+{
+	if (has_room_for_text()) put(m_texts, text);
+}
+
+void scn::detail::debug_draw_list::add_until(const debug_text& text, double until)
+{
+	if (has_room_for_text()) put_until(m_texts, text, until);
 }
 
 bool scn::detail::debug_draw_list::on_owner_thread()
@@ -209,23 +245,14 @@ bool scn::detail::debug_draw_list::on_owner_thread()
 	return false;
 }
 
-template<class Visit>
-void scn::detail::debug_draw_list::visit(Visit&& each) const
-{
-	for (const auto* list : { &m_frame, &m_paused, &m_fixed }) {
-		for (const debug_segment& segment : *list) each(segment);
-	}
-	for (const timed_segment& timed : m_timed) each(timed.segment);
-}
-
 void scn::detail::debug_draw_list::append_to(rnd::debug_draw_data_t& out) const
 {
 	if (size() == 0) return;
 	std::size_t tested = 0;
-	visit([&](const debug_segment& segment) { tested += segment.depth_test ? 1 : 0; });
+	m_segments.visit([&](const debug_segment& segment) { tested += segment.depth_test ? 1 : 0; });
 	out.lines.reserve(out.lines.size() + size() - tested);
 	out.depth_tested.reserve(out.depth_tested.size() + tested);
-	visit([&](const debug_segment& segment) {
+	m_segments.visit([&](const debug_segment& segment) {
 		(segment.depth_test ? out.depth_tested : out.lines).push_back({ segment.from, segment.to, segment.color });
 	});
 }
@@ -239,7 +266,7 @@ scn::detail::debug_draw_list* scn::detail::find_debug_draw(const entt::registry&
 bool scn::detail::shows_debug_draw(const entt::registry& world)
 {
 	const debug_draw_list* list = find_debug_draw(world);
-	return list && cfg_debug_draw.value() && list->size() != 0;
+	return list && cfg_debug_draw.value() && (list->size() != 0 || list->texts().size() != 0);
 }
 
 void scn::detail::extract_debug_draw(const entt::registry& world, rnd::debug_draw_data_t& out)
@@ -312,4 +339,9 @@ void scn::debug_draw::grid(const entt::registry& world, const glm::vec3& corner,
 	};
 	rule(cell_x, cells.x, all_y);
 	rule(cell_y, cells.y, all_x);
+}
+
+void scn::debug_draw::text(const entt::registry& world, const glm::vec3& at, std::string_view utf8, const style& look)
+{
+	if (pen out{ world, look }) out.text(at, utf8);
 }

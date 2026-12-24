@@ -359,4 +359,12 @@ BOOST_AUTO_TEST_CASE(ItemsDrawnEveryFrame_TakeNothingFromTheHeapOnceTheListIsWar
 }
 #endif
 
+// What a label lives by is what a line does; its letters need a font (app_engine_null_backend_text_extract_tests.cpp).
+BOOST_AUTO_TEST_CASE(ALabelAlone_TakesNoLines)
+{
+	g_update = [](const entt::registry& reg) { dd::text(reg, k_from, "label"); };
+	BOOST_TEST(step() == 0u);
+	BOOST_TEST(probe->views[0].tested == 0u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
