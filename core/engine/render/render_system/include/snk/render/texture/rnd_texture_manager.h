@@ -6,6 +6,7 @@
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/driver/rnd_texture_interface.h>
 #include <snk/driver/rnd_texture_owner.h>
+#include <snk/render/texture/rnd_runtime_image_options.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/texture/rnd_texture_id.h>
 #include <array>
@@ -46,19 +47,6 @@ namespace rnd
 		// CPU copies of runtime images; filled by US-65-E (#1610), zero until then.
 		std::uint64_t cpu_copy_bytes = 0;
 	};
-
-	// How a runtime image is registered (#1610): passed by value to register_image / register_pixels, so it is in the module
-	// layout key, frozen by size. A new field takes bytes of `reserved` (the size stays 8): minor. Any other change: major.
-	struct runtime_image_options
-	{
-		// v1: first come, first served; there so an order can come without a change of layout.
-		std::uint8_t priority = 0;
-		// The texture only, no copy on the CPU: never evicted, and lost for good if its slot is emptied.
-		bool pin = false;
-		// Zero; read as the defaults of the fields added later.
-		std::uint8_t reserved[6] = {};
-	};
-	static_assert(sizeof(runtime_image_options) == 8 && alignof(runtime_image_options) == 1);
 
 	struct texture_memory_entry
 	{
@@ -142,6 +130,9 @@ namespace rnd
 		// Drops the runtime image of `tag`, its CPU copy and its texture. The slot stays and shows the failed placeholder until
 		// the tag is registered again. False for a tag with no runtime image.
 		bool release(const res::tag& tag);
+		// Whether the last registration of `tag` gave no picture (its file did not decode, the driver made no texture), also
+		// while the slot shows the picture before it. False while it is under way and for a tag with no runtime image.
+		bool registration_failed(const res::tag& tag) const;
 		// The workers that decode register_image's pictures (lane compute); null decodes them on the calling thread.
 		void set_decode_tasks(ds::task_system* tasks);
 		// The upload frames a runtime image may wait before it goes first in a frame, over its share
@@ -334,6 +325,8 @@ namespace rnd
 			bool waiting = false;
 			std::uint64_t waiting_since = 0;
 			std::uint64_t deferred_frame = 0;
+			// Of the last registration; stays when the picture before it is made again from its copy.
+			bool failed = false;
 		};
 
 		static bool is_runtime_tag(const res::tag& tag) noexcept;

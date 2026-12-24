@@ -1136,6 +1136,7 @@ rnd::texture_id rnd::texture_manager::register_runtime(const res::tag& tag, std:
 	image.decoding_file.reset();
 	image.decoded.reset();
 	image.request = ++m_runtime_requests;
+	image.failed = false;
 	if (encoded) {
 		image.pending_file = std::move(copy);
 	} else {
@@ -1175,6 +1176,12 @@ bool rnd::texture_manager::release(const res::tag& tag)
 	mark_failed(target);
 	++m_generation;
 	return true;
+}
+
+bool rnd::texture_manager::registration_failed(const res::tag& tag) const
+{
+	const auto found = m_runtime_images.find(tag);
+	return found != m_runtime_images.end() && found->second.failed;
 }
 
 void rnd::texture_manager::set_decode_tasks(ds::task_system* tasks)
@@ -1270,6 +1277,7 @@ void rnd::texture_manager::take_decoded(const res::tag& tag, runtime_image& imag
 	slot& target = m_slots[image.id.index - 1];
 	if (!pixels || !pixels->error.empty()) {
 		egLOG_WARN("render/texture", "runtime image '{}' did not decode: {}", tag.view(), pixels ? pixels->error : std::string{ "no result" });
+		image.failed = true;
 		if (replacement && image.copy && !target.owner) {
 			// The picture before it was unloaded meanwhile: it comes back from its copy.
 			reload_runtime(tag, image);
@@ -1418,6 +1426,7 @@ void rnd::texture_manager::upload_runtime(const res::tag& tag, runtime_image& im
 	if (!made) {
 		// The picture before it and its copy stay; only an empty slot fails.
 		egLOG_WARN("render/texture", "runtime image '{}': the driver made no {}x{} texture", tag.view(), size.x, size.y);
+		image.failed = true;
 		mark_failed(target);
 		return;
 	}

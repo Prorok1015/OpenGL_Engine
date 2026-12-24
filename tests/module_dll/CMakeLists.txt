@@ -107,3 +107,16 @@ set(_pass_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_pass_dll_tests.cpp")
 target_sources(unit_tests PRIVATE ${_pass_dll_tests})
 set_source_files_properties(${_pass_dll_tests} TARGET_DIRECTORY unit_tests
 	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_PASS_DLL_PATH=\"$<TARGET_FILE:test_pass_dll>\";SNK_TEST_PASS_DLL_FAILING_PATH=\"$<TARGET_FILE:test_pass_dll_failing>\";SNK_TEST_PASS_DLL_OTHER_SCHEMA_PATH=\"$<TARGET_FILE:test_pass_dll_other_schema>\"" SKIP_PRECOMPILE_HEADERS ON)
+
+# #1825: a module that registers pictures, unloaded by gs_image_dll_tests while one decodes.
+add_library(test_image_dll SHARED test_image_dll.cpp)
+target_link_libraries(test_image_dll PRIVATE snk::engine snk::engine_api snk::sanitizers)
+if(MSVC)
+	target_link_libraries(test_image_dll PRIVATE Boost::json)
+	target_compile_options(test_image_dll PRIVATE /bigobj)
+endif()
+add_dependencies(unit_tests test_image_dll)
+set(_image_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_image_dll_tests.cpp")
+target_sources(unit_tests PRIVATE ${_image_dll_tests})
+set_source_files_properties(${_image_dll_tests} TARGET_DIRECTORY unit_tests
+	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_IMAGE_DLL_PATH=\"$<TARGET_FILE:test_image_dll>\"" SKIP_PRECOMPILE_HEADERS ON)
