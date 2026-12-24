@@ -20,6 +20,8 @@ namespace edt
 		std::function<play_session*()> play{};
 		// A person's gesture is in progress: an agent's play.start gets `busy` (as scene.*). Null: never.
 		std::function<bool()> person_is_editing{};
+		// A recording of the input drives Play (#567): play.pause, play.resume and play.step answer `busy`. Null: never.
+		std::function<bool()> replaying{};
 		// Asks the person whether to play past the errors of the check before Play (#597). Null: the menu only refuses.
 		dialog_service* dialogs = nullptr;
 		// Shows the Problems panel ("Show problems" of that question). Null: the button does nothing.

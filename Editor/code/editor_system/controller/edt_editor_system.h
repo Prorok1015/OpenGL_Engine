@@ -160,8 +160,13 @@ namespace edt {
 		bool person_is_editing() const;
 		// The application's loop has ended (editor::leave_application).
 		void leave_application();
+		// See editor::replay_exit_code.
+		int replay_exit_code() const;
 
 	private:
+		static constexpr int k_exit_replay_matched = 0;
+		static constexpr int k_exit_replay_diverged = 1;
+		static constexpr int k_exit_replay_refused = 2;
 		editor_context* m_context = nullptr;
 		// The context is registered after this system, so a storage that is torn down without editor_term() destroys
 		// it first: the destructor reaches it through this, never through m_context.
@@ -205,6 +210,12 @@ namespace edt {
 		void stop_live_build();
 		// Crash recovery (#1187): the autosaves of other editor runs, asked about once the start level settled.
 		void install_autosave_recovery(bool headless);
+		// Opens `source`, from `bytes` instead of its file when given; `loaded` gets why it did not, empty when it did.
+		void load_level_copy(const res::tag& source, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string error)> loaded);
+		// The level a replay of the input starts from (#567): `bytes`: the unsaved level the recording holds.
+		void open_level_of_recording(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string error)> done);
+		// --replay: replays the file and ends the application.
+		void replay_and_exit(const std::string& file, const std::function<void()>& stop);
 
 	public:
 		agent_server* agent_server_object();
@@ -299,6 +310,7 @@ namespace edt {
 		// Play of the scene document and the editor/game mode (#1004); its commands are in m_registrations, removed before it.
 		// Stopped in the destructor while the context it reports to is still there.
 		std::unique_ptr<edt::play_component> m_play_component;
+		int m_replay_exit_code = k_exit_replay_refused;
 		// The component's session and mode controller, for the areas that ask whether Play runs; null before the component.
 		// Valid only while m_play_component lives: no member destroyed after it may use them.
 		edt::play_session* m_play = nullptr;

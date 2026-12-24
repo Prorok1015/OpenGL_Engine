@@ -161,6 +161,19 @@ BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--package", "--cook-only", "--migrate" }), std::invalid_argument);
 }
 
+// #567: --replay runs alone and headless, without a pace of its own.
+BOOST_AUTO_TEST_CASE(Cli_ReplayTakesAFileAndRunsAlone)
+{
+	cfg::variable<std::string> file{ "editor/replay_file", "" };
+	const restore_variables restore{ "app/headless_target_fps", "editor/headless" };
+	BOOST_TEST(run_cli({ "--headless", "--replay", "a.replay" }) == 1);
+	BOOST_TEST(*file == "a.replay");
+
+	BOOST_CHECK_THROW(run_cli({ "--replay", "a.replay" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--replay", "a.replay", "--migrate" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--replay", "a.replay", "--mcp-stdio" }), std::invalid_argument);
+}
+
 // #767: --migrate-prune runs alone, headless, with --keep <N>; --dry-run goes with it, --force and --report do not.
 BOOST_AUTO_TEST_CASE(Cli_MigratePruneTakesKeepAndDryRunOnly)
 {

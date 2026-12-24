@@ -765,6 +765,12 @@ jobs:
           level_loaded sandbox_with_module
           if errors sandbox_with_module; then exit 1; fi
 
+      # #567: the project and its module of the step before.
+      - name: Input recorded in one editor, replayed in another
+        run: |
+          tools/ci/check_input_replay.sh "${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/Editor/editor" \
+            "${RUNNER_TEMP}/sandbox_project" headless_out/input_replay
+
       # EPIC-58 S6 (#757): the migration command line. The repository's sandbox needs no migration: a check that names
       # the file, never a rewrite. tests/static_game/project is left out: its module is compiled into the static host
       # and is not built for the editor here, so its own types would be unknown_type. The template project (its module
@@ -924,6 +930,7 @@ jobs:
           path: |
             headless_out/template/
             headless_out/sandbox_*/
+            headless_out/input_replay/
           if-no-files-found: warn
 
   # SNK_WITH_ASSIMP=OFF (EPIC-41 US-41-7, #105): assimp is not configured, the model importer and the editor

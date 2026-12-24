@@ -602,6 +602,9 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		("cook-only", "with --package: write only the resource pack, build no executable")
 		("output", po::value<std::string>(), "with --package: the folder for the pack and its report, outside the content roots; "
 			"<project>/build/package by default")
+		("replay", po::value<std::string>(), "editor only, with --headless: replay a recording of the input of Play (a .replay file of "
+			"this project) and exit. Exit code: 0 the state was the recorded one at every check, 1 it was another (the log names the "
+			"frame, the world and the component), 2 the replay did not run to its end, -1 (255) an unexpected error")
 		("open-migration", "editor only: once the project is open, build its game modules and open the Project Migration window (what "
 			"Upgrade Project... of the engine version question restarts the editor with); ignored with --headless");
 	
@@ -722,6 +725,17 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		set_registered("res/read_only_project", "true");
 		set_registered("res/watch_files", "false");
 		set_registered("scene/hot_reload", "false");
+	}
+	if (vm.count("replay")) {
+		if (!vm.count("headless")) {
+			throw std::invalid_argument("--replay runs with --headless (in the editor's window: Play > Replay Input...)");
+		}
+		if (migrate || rollback || prune || package || vm.count("mcp-stdio") || vm.count("game")) {
+			throw std::invalid_argument("--replay is a run of its own: no --migrate, --package, --mcp-stdio or --game");
+		}
+		set_registered("editor/replay_file", vm["replay"].as<std::string>());
+		// Every frame takes the time that was recorded: nothing to wait for.
+		set_registered("app/headless_target_fps", "0");
 	}
 	if (vm.count("headless")) {
 		set_registered("editor/headless", "true");

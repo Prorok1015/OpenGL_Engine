@@ -55,6 +55,11 @@ void editor::leave_application(ds::app_data_storage& data)
 	if (data.has_value<edt::editor_system>()) data.require<edt::editor_system>().leave_application();
 }
 
+int editor::replay_exit_code(ds::app_data_storage& data)
+{
+	return data.has_value<edt::editor_system>() ? data.require<edt::editor_system>().replay_exit_code() : 0;
+}
+
 void editor::editor_module::register_services(ds::app_data_storage& data)
 {
 	using namespace components;

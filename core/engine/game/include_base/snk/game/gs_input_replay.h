@@ -196,6 +196,7 @@ namespace gs
 		void end_frame() override;
 		void abandon() noexcept override { m_report.status = replay_status::stopped; }
 
+		// Before its end; the set runs on as it does.
 		void stop();
 		const replay_report& report() const { return m_report; }
 
@@ -204,7 +205,7 @@ namespace gs
 
 		readiness ready(const scn::context_set& set) const;
 		void hold(scn::context_set& set);
-		void finish(replay_status status, std::string message);
+		void finish(replay_status status, std::string message, bool pause = true);
 
 		scn::context_manager& m_contexts;
 		inp::input_router& m_router;

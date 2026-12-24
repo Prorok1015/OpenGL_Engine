@@ -462,10 +462,10 @@ void gs::input_replayer::end_frame()
 
 void gs::input_replayer::stop()
 {
-	if (m_report.status == replay_status::running) finish(replay_status::stopped, "stopped before the end of the recording");
+	if (m_report.status == replay_status::running) finish(replay_status::stopped, "stopped before the end of the recording", false);
 }
 
-void gs::input_replayer::finish(replay_status status, std::string message)
+void gs::input_replayer::finish(replay_status status, std::string message, bool pause)
 {
 	m_report.status = status;
 	m_report.message = std::move(message);
@@ -478,7 +478,7 @@ void gs::input_replayer::finish(replay_status status, std::string message)
 	m_contexts.set_level_switch_gate(nullptr);
 	if (scn::context_set* set = m_contexts.find_set(m_options.set)) {
 		if (std::exchange(m_held, false)) set->set_active(true);
-		m_options.set_run(*set, { ecs::run_mode::pause, 0, set->time_scale(), set->seed() });
+		if (pause) m_options.set_run(*set, { ecs::run_mode::pause, 0, set->time_scale(), set->seed() });
 	}
 	if (status == replay_status::matched) {
 		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks", m_report.frames, m_report.checks);

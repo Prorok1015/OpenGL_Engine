@@ -1,11 +1,13 @@
 #pragma once
 #include "edt_editor_mode.h"
+#include "edt_play_replay.h"
 #include "edt_play_session.h"
 #include <snk/application/app_frame_commands.h>
 #include <snk/application/app_frame_control.h>
 #include <snk/command/cmd_policy.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -69,6 +71,13 @@ namespace edt
 			std::function<cmd::policy_mode(std::string_view)> agent_mode_of;
 			// Waits for the saves queued to user:// (res::save_service::flush); empty without the service.
 			std::function<void()> finish_user_writes;
+			// The recording and the replay of the input (#567). Null `set_tape`: the application has none.
+			std::function<void(std::shared_ptr<gs::input_tape>)> set_tape;
+			std::function<std::size_t(const scn::context_set&)> unfinished;
+			// The unsaved level as Save would write it.
+			std::function<std::optional<std::string>()> unsaved_level_text;
+			std::function<std::string()> level_hash;
+			std::function<void(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done)> open_level;
 		};
 
 		explicit play_component(ports from);
@@ -84,9 +93,16 @@ namespace edt
 
 		play_session* play() const { return m_play.get(); }
 		editor_mode_controller* modes() const { return m_modes.get(); }
+		// Null without a project or an input router.
+		play_replay* replay() const { return m_replay.get(); }
 
 	private:
+		void create_replay();
+		gs::recording_header describe_run() const;
+
 		ports m_ports;
+		// Before m_play: Stop, also of its destructor, ends the recording.
+		std::unique_ptr<play_replay> m_replay;
 		// Stopped in shutdown() while the context it reports to is still there. Its commands are in the registrations of
 		// editor_system, dropped before this component goes.
 		std::unique_ptr<play_session> m_play;
@@ -96,5 +112,6 @@ namespace edt
 		std::unique_ptr<editor_mode_controller> m_modes;
 		// Gives the Scene view's camera its size back when the editor layout returns.
 		connection m_mode_changed;
+		connection m_replay_follows_play;
 	};
 }

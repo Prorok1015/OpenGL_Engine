@@ -1,0 +1,26 @@
+# The input of the sandbox's UI scene, recorded (#567): used by tools/ci/check_input_replay.sh.
+# Needs --set editor/ui_probe true.
+wait_log 240 level loaded: .*ui_scene\.desc
+sleep 2
+click_item menu Play
+sleep 1
+click_item menu Record Input
+sleep 1
+key F11
+wait_log 60 recording the input of Play into
+sleep 3
+click 420 330
+sleep 1
+click 640 520
+sleep 1
+drag 640 560 640 300
+sleep 1
+key space
+click 1180 420
+sleep 2
+key F11
+sleep 1
+click_item menu Play
+sleep 1
+click_item menu Stop
+wait_log 60 recorded [0-9]+ frames of input
