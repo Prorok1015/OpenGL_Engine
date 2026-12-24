@@ -4,6 +4,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_game_module.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <cstdlib>
 #include <stdexcept>
@@ -50,8 +51,26 @@ void crash(const std::string& how)
 	}
 }
 
-void static_game_tick(static_game_state& state)
+static_assert(SNK_DEBUG_DRAW == 0, "snk_add_game_host(... SHIPPING) builds the module without the debug draw");
+
+// Every call compiles in a game for the player too.
+void draw_debug(const entt::registry& world)
 {
+	namespace draw = scn::debug_draw;
+	if (draw::enabled(world)) egLOG_ERROR("static_game", "the debug draw is on in a shipping game");
+	const glm::vec3 from{ 0.f };
+	const glm::vec3 to{ 1.f };
+	draw::line(world, from, to);
+	draw::arrow(world, from, to, { .seconds = 1.f });
+	draw::path(world, std::vector{ from, to });
+	draw::shape(world, scn::shape::make_sphere(from, 1.f), { .depth_test = true });
+	draw::grid(world, from, to, to, { 2, 2 });
+	draw::text(world, from, "text");
+}
+
+void static_game_tick(const entt::registry& world, static_game_state& state)
+{
+	draw_debug(world);
 	if (state.frames == 0) {
 		egLOG_INFO("static_game", "static game system ran");
 	}
