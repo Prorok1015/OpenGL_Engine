@@ -18,3 +18,10 @@ pass another `sandbox::picture_generator` to `register_generator_system` in `cod
 
 The rest stays as it is. The picture goes with Play (`gs::module_context::register_pixels`), and nothing is written to the
 project or to the player's profile.
+
+## 1000 cards with their own pictures (`res/levels/ui_scene_own_pictures.desc`)
+
+The UI scene again, but every card has a 512 x 512 picture of its own (`code/src/card_pictures.cpp`), made when the card first comes
+into view. It shows what a collection of that size takes: build the module, open the level, press Play, open View > Metrics and
+scroll the list to its end. `ui_scene.desc` is the same list with 12 small shared pictures. The number of cards is `count` of the
+node `cards`.

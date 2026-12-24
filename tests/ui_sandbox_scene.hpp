@@ -5,6 +5,7 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
 #include "ui_scene.h"
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/input/inp_ecs_input_manager.h>
 #include <snk/input/inp_events.hpp>
@@ -29,8 +30,10 @@ namespace test_util
 {
 	struct ui_scene_fixture : null_engine_fixture
 	{
-		explicit ui_scene_fixture(fixture_window window = fixture_window::null)
-			: null_engine_fixture(true, [](res::resource_system& resources) {
+		// `measured`: with the frame metrics, and without the validation of the driver calls, which would be measured too.
+		explicit ui_scene_fixture(fixture_window window = fixture_window::null, bool measured = false)
+			: null_engine_fixture(!measured, [this, measured](res::resource_system& resources) {
+				if (measured) storage.construct<ds::frame_metrics>();
 				mount_dir(resources.registrate_resolver<ram_resolver>(res::tag::engine), SNK_CORE_RES_DIR, res::tag::engine);
 			}, {}, window)
 		{
@@ -80,8 +83,8 @@ namespace test_util
 	// The scene with input through its screen display, as a player gives it.
 	struct ui_scene_input_fixture : ui_scene_fixture
 	{
-		explicit ui_scene_input_fixture(fixture_window shown = fixture_window::null)
-			: ui_scene_fixture(shown)
+		explicit ui_scene_input_fixture(fixture_window shown = fixture_window::null, bool measured = false)
+			: ui_scene_fixture(shown, measured)
 			, source(std::make_shared<inp::ecs_input_manager>())
 			, router(storage.construct<inp::input_router>(source))
 		{}
