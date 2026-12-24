@@ -63,6 +63,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/" DESTINATION data COMPONENT
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/core/res/" DESTINATION res_core COMPONENT editor)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/projects/sandbox/" DESTINATION projects/sandbox COMPONENT editor
 	PATTERN ".cache" EXCLUDE
+	PATTERN "build" EXCLUDE
 	PATTERN ".snk" EXCLUDE)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/package/README.txt" "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT editor)
 # THIRD_PARTY_NOTICES.md and the licence texts of what the package carries (#1390, #1651: FreeType's acknowledgement).

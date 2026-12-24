@@ -119,6 +119,15 @@ edt::game_build_component::game_build_component(ports from)
 		core::reload_report report = modules != nullptr
 			? modules->reload(module, m_ports.swap_gate.hooks(), retry_taken_back)
 			: core::reload_report{ core::reload_status::refused, "the editor did not load the project's modules" };
+		if (modules != nullptr && m_ports.project != nullptr && m_ports.modules_refused) {
+			std::vector<std::string> left_out;
+			for (const auto& ref : m_ports.project->data.modules) {
+				if (ref.kind == prj::module_kind::editor && !modules->is_current(ref.name) && modules->build_output(ref.name)) {
+					left_out.push_back(ref.name);
+				}
+			}
+			m_ports.modules_refused(left_out);
+		}
 		play_session* play = m_ports.play();
 		// A snapshot before_reload took and no swap used goes, whatever the outcome.
 		if (play) play->end_reload();

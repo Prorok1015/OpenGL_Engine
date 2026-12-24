@@ -1,4 +1,5 @@
 #include <snk/application/app_loop_service.h>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 #include <chrono>
@@ -39,6 +40,8 @@ void app::loop_service::on_step(ds::app_data_storage& storage)
 	std::chrono::duration<float> dt = current_time - m_previous_time;
 	m_previous_time = current_time;
 	if (m_control) m_control->begin_frame();
+	ds::frame_metrics* const metrics = storage.has_value<ds::frame_metrics>() ? &storage.require<ds::frame_metrics>() : nullptr;
+	if (metrics) metrics->begin_frame();
 
 	if (m_time.enabled()) {
 		if (!m_ready_frame && (!m_ready_probe || m_ready_probe(storage))) {
@@ -73,11 +76,14 @@ void app::loop_service::on_step(ds::app_data_storage& storage)
 		return;
 	}
 	if (const auto deadline = frame_deadline(current_time, m_frame_limit)) {
+		const bool measured = metrics && metrics->watched();
+		const auto wait_start = measured ? metrics->now() : ds::frame_metrics::time_point{};
 		if (m_sleep_until) {
 			m_sleep_until(*deadline);
 		} else {
 			std::this_thread::sleep_until(*deadline);
 		}
+		if (measured) metrics->add_wait(metrics->now() - wait_start);
 	}
 }
 

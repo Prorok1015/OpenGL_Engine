@@ -126,6 +126,8 @@ namespace edt
 		// The same over the file as it is on disk now.
 		save_form save_bytes() const;
 		autosave_snapshot autosave_capture() const override;
+		// code_version_of the file as the document read or wrote it; disk_state::unknown_version after raise_conflict.
+		const std::string& disk_version() const { return m_version; }
 		// Where document_changed goes (set by the document_manager): announced when what the document shows changed
 		// without an edit of its own (a parent file was written, the file itself was changed by someone else).
 		void bind_events(editor_events* events) override { m_events = events; }
@@ -134,6 +136,9 @@ namespace edt
 		// unsaved edits, or the file is gone: save() refuses until the document is opened again. A clean document
 		// reads the new file by itself.
 		bool changed_on_disk() const { return m_disk.changed(); }
+		// The edits were made over another file than the one on disk (a restored autosave): the flag of changed_on_disk() is set
+		// and stays until a reload or an overwrite.
+		void raise_conflict();
 		// Reads the file again and drops the unsaved edits (the person's choice: the file changed on disk and they take
 		// its version). A failure (the file is gone, no longer a data document...) names the file and leaves the document as
 		// it was.

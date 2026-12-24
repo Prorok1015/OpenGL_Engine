@@ -711,7 +711,7 @@ BOOST_AUTO_TEST_CASE(History_ARestoredAutosave_IsOneRecordThatUndoes_AndKeepsThe
 	BOOST_REQUIRE(document->revert().empty());
 	document->view().selection().apply_vertex(first, select_op::replace);
 
-	BOOST_TEST(edt::restore_mesh_bytes(*document, snapshot.bytes).empty());
+	BOOST_TEST(edt::restore_mesh_bytes(*document, snapshot.bytes, snapshot.file_version).empty());
 	BOOST_TEST(document->history().size() == 1u);
 	BOOST_TEST(document->is_dirty());
 	BOOST_TEST((document->working()->vertices().at(first).position == glm::vec3(5.f)));

@@ -64,6 +64,8 @@ namespace edt
 			std::function<void(const res::tag&, const std::vector<std::uint64_t>& path)> open_prefab_node = {};
 			// Opens a data document and shows the field at `pointer`; false: the file is not one. Late-bound; null: no fields.
 			std::function<bool(const res::tag&, std::string pointer)> open_field = {};
+			// The fix of a row of the source "modules": builds the project's modules and loads them. Late-bound; null: no fix.
+			std::function<void()> rebuild_modules = {};
 		};
 
 		explicit problems_component(ports from);

@@ -205,6 +205,6 @@ namespace rnd::driver::null
 		std::vector<std::vector<shader_header>> m_shader_sources;
 		shader_judge m_shader_judge;
 
-		void count_draw();
+		void count_draw(unsigned int indices);
 	};
 }

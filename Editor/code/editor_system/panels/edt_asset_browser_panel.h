@@ -5,6 +5,7 @@
 #include "edt_asset_operation_form.h"
 #include "edt_asset_selection.h"
 #include "edt_asset_usages.h"
+#include "edt_prefab_create_window.h"
 #include "edt_ui_probe.h"
 #include <filesystem>
 #include <functional>
@@ -96,6 +97,9 @@ namespace edt
 		// "Create Variant" in the context menu of a `*.prefab.desc` file (#151): a window with the suggested name (Enter creates, Esc cancels);
 		// `on_created` gets the new file. Null: no item.
 		void set_variant_creator(std::shared_ptr<prefab_variant_creator> creator, std::function<void(const res::tag&)> on_created);
+		// "New Prefab..." in the menus of a folder (#1824): `check` says why a name cannot be taken, `create` makes and opens the file and
+		// returns why not. Null: no item.
+		void set_prefab_creator(prefab_create_form::check_fn check, prefab_create_form::submit_fn create);
 		void set_on_file_double_clicked(std::function<void(const std::filesystem::path&)> cb) {
 			m_on_file_double_clicked = std::move(cb);
 		}
@@ -184,9 +188,12 @@ namespace edt
 		// The material item of `file`'s context menu (its asset kind; a .desc's `__type` is read when not known yet).
 		material_menu_item material_item_of(const layer_entry& file);
 		void draw_variant_window();
+		prefab_create_form::check_fn m_check_prefab;
+		prefab_create_form::submit_fn m_create_prefab;
+		prefab_create_window m_prefab_window{ "New Prefab" };
 		void draw_image_window();
 		void draw_font_window();
-		bool has_folder_menu() const { return m_create_form || m_image_form || m_font_form; }
+		bool has_folder_menu() const { return m_create_form || m_create_prefab || m_image_form || m_font_form; }
 
 		std::shared_ptr<document_creator> m_creator;
 		std::unique_ptr<document_create_form> m_create_form;

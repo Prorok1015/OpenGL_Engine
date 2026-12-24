@@ -181,6 +181,9 @@ namespace edt
 		// Why the level's own file must not be written now: it is flagged, or it is not the version the editor knows (a missed
 		// signal: the flag is set then). nullopt: it may.
 		std::optional<std::string> disk_conflict();
+		// The level was restored from an autosave made over another file than the one on disk (#1823): the flag stays through
+		// every check until the file is reloaded or overwritten.
+		void raise_conflict();
 		// Play stopped: a clean level flagged meanwhile takes the file at the next tick_disk_change (same checks as
 		// reload_from_disk): Stop may be pressed inside the UI. Not when it stopped for a module reload
 		// (`for_module_reload`): the game layer is being swapped, the check follows the attach.

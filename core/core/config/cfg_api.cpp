@@ -603,8 +603,8 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		("cook-only", "with --package: write only the resource pack, build no executable")
 		("output", po::value<std::string>(), "with --package: the folder for the package and its report, outside the content roots; "
 			"<project>/build/package by default")
-		("open-migration", "editor only: once the project is open, open the Project Migration window with its plan (what "
-			"Migrate... of the engine version question restarts the editor with); ignored with --headless");
+		("open-migration", "editor only: once the project is open, build its game modules and open the Project Migration window (what "
+			"Upgrade Project... of the engine version question restarts the editor with); ignored with --headless");
 	
 	po::variables_map vm;
 	// No abbreviations: main picks the log stream from the exact spellings of --headless/--mcp-stdio before this.

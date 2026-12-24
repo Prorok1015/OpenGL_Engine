@@ -314,7 +314,10 @@ int main(int argc, char* argv[])
 			}
 		} else {
 			// After `game`: a game_editor registers into the editor on top of it (#588).
-			project_host.load_editor_modules();
+			const core::project_modules_report editor_modules = project_host.load_editor_modules();
+			// For the editor's Problems: what was refused, the editor modules included.
+			auto& report = app_storage.construct<core::project_modules_report>(modules);
+			report.refused.insert(report.refused.end(), editor_modules.refused.begin(), editor_modules.refused.end());
 			// The run folders of model decoders whose editor crashed (#647).
 			try {
 				edt::decode_runner::remove_stale_folders();
@@ -324,6 +327,7 @@ int main(int argc, char* argv[])
 
 			app::application editor;
 			result = editor.run(app_storage);
+			editor::leave_application(app_storage);
 			// Read before shutdown, which removes it.
 			if (app_storage.has_value<prj::held_project>()) {
 				const auto& held = app_storage.require<prj::held_project>();

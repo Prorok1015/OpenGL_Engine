@@ -261,8 +261,10 @@ namespace edt::schema_ui
 		std::function<void(std::string_view pointer, widget kind)> on_field;
 		// Null: a map row forgets what was typed at the end of the frame (a test, a one-shot view).
 		map_edit_state* map_state = nullptr;
-		// Called for the mark of a field and for the items of its menu while it is open (tests): what it is
-		// ("<pointer>#mark", "<pointer>#reset", "<pointer>#unset") and the centre of its rectangle on the screen.
+		// Called for what a person clicks or types into (tests): what it is and the centre of its rectangle on the screen. The mark
+		// and its menu ("<pointer>#mark", "#reset", "#unset"), the widget of a value ("#value", an open enum's items
+		// "#value/<item>"), a list's and a map's buttons ("#add", "#remove", "#up", "#down"), a map's keys ("#key", "#new_key"), the
+		// picker ("#pick", "#pick/<path>"), and the error shown under a reference ("#problem/<text>").
 		std::function<void(std::string_view target, float x, float y)> on_target = nullptr;
 		// The files a reference field may point at (S56-9); null: no picker, a drop is checked by its extension only.
 		const edt::picker::catalog* assets = nullptr;

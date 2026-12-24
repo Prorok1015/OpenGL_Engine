@@ -18,6 +18,7 @@
 namespace rnd
 {
 	class frame_stream_buffer;
+	class pass_times;
 
 	class pipeline_runtime
 	{
@@ -45,9 +46,9 @@ namespace rnd
 		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order). False when no
 		// pass drew into the camera's own colour target.
 		// `under_overlays` (it may be empty) is called right before the first pass that lays the view's overlays over it; not
-		// in a view without one, or where it has none to draw.
+		// in a view without one, or where it has none to draw. `times` (null: nobody measures) times each pass on the GPU.
 		bool execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
-			const std::function<void()>& under_overlays = {});
+			const std::function<void()>& under_overlays = {}, pass_times* times = nullptr);
 
 	private:
 		friend class frame_view_context;
