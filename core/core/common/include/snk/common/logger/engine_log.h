@@ -16,7 +16,8 @@ namespace engine
 	enum class log_level { trace, debug, info, warn, error };
 
 	// Where the colored console sink writes. stderr_ keeps stdout free for a protocol (--headless, --mcp-stdio).
-	enum class console_target { stdout_, stderr_ };
+	// none: no console sink at all (a shipped game, #594).
+	enum class console_target { stdout_, stderr_, none };
 
 	// Initialize the logging system. Call once at startup. The first initialization wins; the target is
 	// remembered, so a logger re-created after shutdown_logger() writes to the same stream.
@@ -40,6 +41,13 @@ namespace engine
 	// file attached to a running logger also gets what the journal holds of the process's earlier lines (the newest 2000 /
 	// 256 KiB; a line says how many are missing).
 	SNK_API void set_log_file(std::string_view path);
+	// The path set_log_file last got, empty when the process writes no log file.
+	SNK_API std::string log_file_path();
+
+	// Flushes every logger's sinks now; and on a clock of its own (0: no clock), so that a process that dies has lost at
+	// most that much of its log. Warnings and errors are flushed as they are written.
+	SNK_API void flush_log();
+	SNK_API void set_log_flush_interval(std::chrono::seconds interval);
 
 	// Add a dedicated file sink for a specific category.
 	// Messages from this category will go to both the global sinks and this file.

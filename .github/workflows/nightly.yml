@@ -553,6 +553,13 @@ jobs:
           ls -l "$proj/build/shipping"
           exe="$proj/build/shipping/game"
           test -x "$exe"
+          # #594: its symbols beside it, linked from the stripped executable.
+          test -s "$exe.debug"
+          sections="$(readelf -S "$exe")"
+          if [[ "$sections" != *.gnu_debuglink* || "$sections" == *.debug_info* ]]; then
+            echo "::error::the shipping executable keeps its symbols or does not link to them"
+            exit 1
+          fi
           # No pipe into grep -q: under pipefail an early exit of the reader fails the writer, and the check would pass.
           needed="$(readelf -d "$exe" | grep NEEDED)"
           echo "$needed"

@@ -74,6 +74,7 @@ namespace {
 		switch (state.loader->poll()) {
 		case scn::start_level_loader::state::loaded:
 			state.done = true;
+			data.require<snk::game_host::run_outcome>().started = true;
 			// The level's handle came from the game layer, which may be a module's: let it go now, not when the stage
 			// is removed after that layer is gone (#657).
 			state.loader.reset();
