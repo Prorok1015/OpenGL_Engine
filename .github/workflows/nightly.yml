@@ -508,6 +508,8 @@ jobs:
       SDK_PREFIX_STATIC: ${{ github.workspace }}/sdk-install-static
       SDK_PREFIX_SHARED: ${{ github.workspace }}/sdk-install-shared
       SDK_PREFIX: ${{ github.workspace }}/sdk-install
+      EDITOR_PREFIX: ${{ github.workspace }}/editor-install
+      PACKAGE_OUT: ${{ github.workspace }}/package_out
 
     steps:
       - uses: actions/checkout@v4
@@ -518,7 +520,7 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick jq
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
@@ -549,8 +551,9 @@ jobs:
           cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/ci-linux-gcc-debug" \
             "-DFETCHCONTENT_SOURCE_DIR_BOOST=${FC_DIR}/boost-src"
 
-      - name: Build SDK targets (shared)
-        run: cmake --build build/ci-linux-gcc-debug --target snk_sdk --parallel
+      # The editor packages the game below.
+      - name: Build SDK targets (shared) and the editor
+        run: cmake --build build/ci-linux-gcc-debug --target snk_sdk editor --parallel
 
       - name: Compiler cache statistics
         if: always()
@@ -611,8 +614,10 @@ jobs:
 
       - name: Build and run the consumer against each engine
         run: |
-          for engine in static shared; do
-            cmake -S tests/package_consumer -B "build/consumer-${engine}" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+          # Each as its engine was built: the headers of a Debug engine declare members that a Release one does not have.
+          for built in static:Release shared:Debug; do
+            engine="${built%%:*}"
+            cmake -S tests/package_consumer -B "build/consumer-${engine}" -G Ninja "-DCMAKE_BUILD_TYPE=${built##*:}" \
               "-DCMAKE_PREFIX_PATH=${SDK_PREFIX}" "-DSNK_CONSUMER_ENGINE=${engine}" -DSNK_CONSUMER_HEADER_CHECK=ON
             cmake --build "build/consumer-${engine}"
             "build/consumer-${engine}/package_consumer"
@@ -644,6 +649,26 @@ jobs:
             echo "::error::the shipping executable needs the shared engine"
             exit 1
           fi
+
+      # US-71-E (#1821): an installed editor packages a game, which then runs from an empty folder with the source tree's engine
+      # resources, the build trees and every prefix out of its reach, also with OpenGL. A prefix of its own: the checks above
+      # are about an SDK without the editor.
+      - name: Package a game with the installed editor and run it
+        timeout-minutes: 45
+        run: |
+          cmake --install build/ci-linux-static --prefix "${EDITOR_PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-debug --prefix "${EDITOR_PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-debug --prefix "${EDITOR_PREFIX}" --component editor
+          tools/ci/check_linux_package.sh "${EDITOR_PREFIX}" "${RUNNER_TEMP}/linux_package" "${PACKAGE_OUT}" \
+            core apps Editor build "${SDK_PREFIX}" "${SDK_PREFIX_STATIC}" "${SDK_PREFIX_SHARED}"
+
+      - name: Upload the pictures and logs of the packaged game
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: ${{ env.PACKAGE_OUT }}
+          if-no-files-found: ignore
 
   # The Windows release package (#223): Release and Debug legs and the check job, as release.yml builds it.
   windows-package:
