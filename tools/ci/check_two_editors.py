@@ -42,6 +42,7 @@ SPIN_SPEED = 90.0
 EDITED_SPEED = 45.0
 # What the editor and the build write for this machine; the rest of a project is what its team shares.
 PERSONAL = {"build", ".cache", ".snk", "logs", "layout_settings.ini"}
+BUILD_STARTED = "building the game module"
 BUILD_ENDED = "game module built:|the game module was not built|The game build failed"
 EXE = ".exe" if os.name == "nt" else ""
 MODULE_FILE = "game.dll" if os.name == "nt" else "libgame.so"
@@ -73,7 +74,7 @@ def build_with_cmake(sdk, project):
 def build_in_editor(editor, config, project, scratch):
     actions = os.path.join(scratch, "build_actions.txt")
     with open(actions, "w", encoding="utf-8") as handle:
-        handle.write(f"key ctrl+b\nwait_log 900 {BUILD_ENDED}\n")
+        handle.write(f"press_until 3 15 ctrl+b {BUILD_STARTED}\nwait_log 900 {BUILD_ENDED}\n")
     shot = os.path.join(scratch, "build", "final.png")
     subprocess.run(
         [os.path.join(ROOT, "tools", "run_headless.sh"), "--editor", editor, "--config", config, "--frames", "5",
