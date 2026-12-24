@@ -79,7 +79,7 @@ namespace {
 		"type": "object",
 		"properties": {
 			"breaks": { "type": "array", "maxItems": 64, "items": { "type": "object", "properties": {
-				"component": { "type": "string", "maxLength": 200 }, "count": { "type": "integer", "minimum": 0 }, "enabled": { "type": "boolean" }
+				"component": { "type": "string" }, "count": { "type": "integer", "minimum": 0 }, "enabled": { "type": "boolean" }
 			}, "required": ["component", "count"], "additionalProperties": false } }
 		},
 		"required": ["breaks"],
