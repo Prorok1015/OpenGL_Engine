@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/eng_memory_report.h>
 #include <snk/editor/edt_registration.h>
 #include <filesystem>
 #include <functional>
@@ -91,6 +92,8 @@ namespace edt
 			std::function<bool()> play_active;
 			// The agent's camera (#1513): offered in the viewport's camera list and as the capture view "agent". Not owned; null: neither.
 			agent_camera* agent = nullptr;
+			// Where the editor says what it holds (#1816); null without the engine's metrics.
+			ds::memory_report* memory = nullptr;
 		};
 
 		explicit panels_component(ports from);
@@ -157,5 +160,6 @@ namespace edt
 		std::shared_ptr<std::atomic<bool>> m_thumbnail_prune_running;
 		double m_thumbnail_prune_started = 0;
 		ds::lifetime m_thumbnail_jobs{ ds::lifetime_option::cancel_on_destroy };
+		ds::memory_registration m_memory;
 	};
 }

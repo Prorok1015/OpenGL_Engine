@@ -144,6 +144,25 @@ BOOST_AUTO_TEST_CASE(Cli_TrustProjectSetsItsVariableAndAConfigFileCannot)
 	BOOST_TEST(!static_cast<bool>(trust));
 }
 
+// --package runs alone and headless: the whole package (#224), or with --cook-only the pack alone (US-71-B).
+BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
+{
+	cfg::variable<std::string> command{ "package/command", "" };
+	cfg::variable<std::string> output{ "package/output", "" };
+	const restore_variables restore{ "logger/file", "res/read_only_project", "res/watch_files", "scene/hot_reload", "editor/headless" };
+	BOOST_TEST(run_cli({ "--headless", "--package", "--cook-only", "--output", "out" }) == 1);
+	BOOST_TEST(*command == "cook");
+	BOOST_TEST(*output == "out");
+
+	BOOST_CHECK_THROW(run_cli({ "--package", "--cook-only" }), std::invalid_argument);
+	BOOST_TEST(run_cli({ "--headless", "--package" }) == 1);
+	BOOST_TEST(*command == "package");
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--cook-only" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--allow-outdated" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--output", "out" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--package", "--cook-only", "--migrate" }), std::invalid_argument);
+}
+
 // #767: --migrate-prune runs alone, headless, with --keep <N>; --dry-run goes with it, --force and --report do not.
 BOOST_AUTO_TEST_CASE(Cli_MigratePruneTakesKeepAndDryRunOnly)
 {

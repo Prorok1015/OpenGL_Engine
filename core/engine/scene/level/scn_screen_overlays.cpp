@@ -40,14 +40,14 @@ namespace
 			: std::string{ "which lays no screen displays: give it a pass \"engine://passes/overlays.pass.desc\"" };
 	}
 
-	rnd::view_overlay overlay_of(const shown_texture& shown, const glm::ivec2& main_view_size)
+	rnd::view_overlay overlay_of(const shown_texture& shown, const glm::ivec2& main_view_size, float system_scale)
 	{
 		rnd::view_overlay out;
 		out.texture = shown.texture;
 		out.uv_rect = shown.uv_rect;
 		out.z = shown.display->z;
 		out.rect_px = scn::display_rect(shown.display->anchors.value_or(scn::display_anchors{}), main_view_size,
-			scn::display_scale(shown.world->state().try_get<scn::display_fit>(shown.entity), static_cast<float>(main_view_size.y)));
+			scn::display_scale(shown.world->state().try_get<scn::display_fit>(shown.entity), static_cast<float>(main_view_size.y), system_scale));
 		return out;
 	}
 }
@@ -96,7 +96,7 @@ void scn::detail::lay_screen_displays(context_manager& contexts, const rnd::fram
 					display_text(*display.world, display.entity), camera_text(*cameras[top].world, cameras[top].entity)) });
 				continue;
 			}
-			const rnd::view_overlay overlay = overlay_of(display, { main.view.viewport.z, main.view.viewport.w });
+			const rnd::view_overlay overlay = overlay_of(display, { main.view.viewport.z, main.view.viewport.w }, set.system_ui_scale());
 			if (overlay.rect_px.z > 0 && overlay.rect_px.w > 0) packet.overlays.push_back(overlay);
 		}
 		const rnd::compiled_pipeline* pipeline = context.built_pipeline ? context.built_pipeline(packet.camera.pipeline) : nullptr;

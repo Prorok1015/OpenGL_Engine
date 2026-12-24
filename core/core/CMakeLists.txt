@@ -7,7 +7,7 @@ file(GLOB SE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${SE_SOURCES})
 # PRIVATE: the umbrella provides object code but no longer re-exports its components' headers.
 # Cross-layer consumers compile against snk::core_api instead (EPIC-49 US-49-1/US-49-3).
-target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/include_base)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC snk::common PRIVATE snk::config_system PUBLIC snk::application PRIVATE snk::window PRIVATE snk::resource_system PRIVATE snk::desc_system PRIVATE snk::command PRIVATE snk::ecs PRIVATE snk::project PRIVATE snk::platform)
 

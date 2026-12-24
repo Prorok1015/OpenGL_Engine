@@ -254,6 +254,12 @@ namespace ds::detail {
 		return state ? state->running.load() : 0;
 	}
 
+	bool running_in_group(const lifetime& group)
+	{
+		const auto state = group.token().lock();
+		return state && g_binding && g_binding->group.lock() == state;
+	}
+
 	struct task_system_impl {
 		using work_queue = std::deque<std::function<void()>>;
 

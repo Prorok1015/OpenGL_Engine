@@ -12,6 +12,8 @@ namespace rnd::driver
 	class vertex_array_interface;
 }
 
+namespace ds { class memory_rows; }
+
 namespace rnd
 {
 	class frame_stream;
@@ -36,6 +38,7 @@ namespace rnd
 		// Of the last upload: what the next frame's stream reserves.
 		std::size_t vertex_count() const { return m_vertex_count; }
 		std::size_t index_count() const { return m_index_count; }
+		void report_memory(ds::memory_rows& rows) const;
 
 	private:
 		void ensure_resources(driver::driver_interface& drv);

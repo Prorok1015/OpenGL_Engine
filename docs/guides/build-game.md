@@ -1,0 +1,83 @@
+# Как собрать игру
+
+Код игры — модуль: библиотека `game.dll`, которую редактор загружает и перезагружает на ходу. Исходники лежат в папке `code/` проекта, сборку запускает редактор. Как упаковать готовую игру для игрока, здесь не описано.
+
+## Что установить
+
+**Windows 10/11 x64:**
+
+- Visual Studio 2022 версии **17.14** или новее с набором **Desktop development with C++**. Подойдут и Build Tools.
+- В том же установщике — **C++ CMake tools for Windows**: в нём CMake и Ninja. Можно поставить их отдельно и добавить в `PATH`.
+
+Больше ничего: SDK движка лежит рядом с редактором, и редактор находит его сам.
+
+**Почему такая версия.** Движок собран MSVC 14.44. Модуль можно собрать этой же версией или более новой, но не более старой.
+
+**Linux** (редактор, собранный из исходников): CMake и Ninja в `PATH`, компилятор той же основной версии, что у редактора.
+
+## Собрать и запустить
+
+1. File > New Project... или откройте свой проект.
+2. **Build > Build Game** (Ctrl+B).
+3. Первый раз редактор спросит **Trust this project?**, потому что сборка выполняет код проекта. Соглашайтесь, только если знаете, откуда проект. Ответ меняется в Project > Trust Project Modules...
+4. После сборки модуль перезагружается сам. Нажмите Play.
+
+Ошибки компилятора попадают в Problems, весь вывод сборки — в [лог](crash-recovery.md#где-логи).
+
+**Build > Live Mode** пересобирает игру сам после каждого сохранения исходников.
+
+**Новый файл `.cpp`** добавьте в `add_library(game SHARED ...)` в `code/CMakeLists.txt`, и в `add_library(game_objects OBJECT ...)` там же: по второму списку собирается игра для игрока. Как добавить свой компонент и систему, написано в `README.md` нового проекта.
+
+## Конфигурации
+
+| Пресет | Для чего | Что получится |
+|---|---|---|
+| `debuggame` | обычная работа: код игры без оптимизации, с отладкой; движок обычный, быстрый | `build/bin/game.dll` |
+| `release` | проверить скорость | `build/bin/game.dll` |
+| `shipping` | игра без редактора: движок и код в одном файле | `build/shipping/game.exe` |
+
+По умолчанию собирается `debuggame`. Другую конфигурацию, число потоков и свои `#define` задаёт Build > Build Settings... Пресет `shipping` кнопка Build Game не собирает.
+
+**Из командной строки** — в `x64 Native Tools Command Prompt for VS 2022`, из папки `code`:
+
+```bat
+set SNAKE_SDK_DIR=C:\Snake\v0.3.0\lib\cmake\snake_sdk
+cmake --preset debuggame
+cmake --build --preset debuggame
+```
+
+`SNAKE_SDK_DIR` — папка, где лежит `snake_sdkConfig.cmake`. CMake запоминает её при первой настройке. Чтобы сменить SDK, добавьте к первой команде `--fresh`; редактор делает это сам.
+
+**Сборка с отладочным движком** (`/MDd`) нужна редко: чтобы шагать отладчиком внутри движка. Для неё распакуйте архив `…-windows-x64-debug.zip` поверх основного. Такой модуль загрузится только в отладочную сборку редактора, а в архивах её нет.
+
+## Если не собирается
+
+| Сообщение | Что делать |
+|---|---|
+| `No Visual Studio 2022 17.14 or later with 'Desktop development with C++' was found` | обновить Visual Studio или добавить этот набор в её установщике |
+| `Ninja was not found` или `CMake was not found` | поставить компонент C++ CMake tools for Windows |
+| `this compiler is MSVC …, older than the MSVC … the engine of this SDK was built with` | обновить Visual Studio до 17.14 |
+| `The engine SDK was not found` | папка редактора неполная: нужна `lib/cmake/snake_sdk` рядом с `bin`. Распакуйте архив заново |
+| `This SDK has no Debug engine` | собрать `debuggame` или распаковать отладочный архив |
+| `The project has no code/CMakePresets.json` | в проекте нет кода. Возьмите папку `code` из нового проекта |
+
+**Нестандартные пути** задаются при запуске редактора:
+
+```bat
+bin\editor.exe --project <папка> --set build/vs_path "D:\VS2022" build/cmake "D:\cmake\bin\cmake.exe"
+```
+
+`build/sdk_dir` так же указывает другой SDK.
+
+## Если модуль собрался, но не загрузился
+
+В Problems появится строка `The module '…' of the project was not loaded`. В её меню по правой кнопке есть **Rebuild**. Причина — в [логе](crash-recovery.md#где-логи), после слов `module '…' refused`.
+
+| Сообщение | Что делать |
+|---|---|
+| `the module was built against an older engine` или `whose types have another layout` | модуль от другой версии движка. Build > Build Game. После смены редактора: [Как обновить проект](upgrade-project.md) |
+| `built with the static C runtime (/MT or /MTd)` | вернуть в `code/CMakeLists.txt` строку `set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)` |
+| `build flags differ … debug/release` | модуль собран с отладочной библиотекой, а редактор — нет. Собрать `debuggame` или `release` |
+| `the project is not trusted: its build of '…' is not loaded` | Project > Trust Project Modules... |
+
+Устройство: [DISTRIBUTION.md](../roadmap/design/DISTRIBUTION.md), [MODULE_LAYER.md](../roadmap/design/MODULE_LAYER.md).

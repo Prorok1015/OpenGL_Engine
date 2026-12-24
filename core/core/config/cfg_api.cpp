@@ -597,6 +597,13 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		("migrate-prune", "editor only, with --headless: delete the folders of finished migrations in .snk/migrations "
 			"but the newest --keep <N> (by when they ran) and exit; unfinished ones and unreadable journals stay")
 		("keep", po::value<int>(), "with --migrate-prune: how many finished migrations stay")
+		("package", "editor only, with --headless: build the game and its resource pack into a folder that runs on its own, try it "
+			"and exit (EPIC-71; needs --trust-project). Exit code: 0 done, 2 refused, 4 errors in the data (see report.md), "
+			"5 the build failed, 6 the packaged game did not run, -1 (255) an unexpected error")
+		("cook-only", "with --package: write only the resource pack, build no executable")
+		("allow-outdated", "with --package: migrate outdated data in a copy of the project and pack that; the project is not changed")
+		("output", po::value<std::string>(), "with --package: the folder for the package and its report, outside the content roots; "
+			"<project>/build/package by default")
 		("open-migration", "editor only: once the project is open, build its game modules and open the Project Migration window (what "
 			"Upgrade Project... of the engine version question restarts the editor with); ignored with --headless");
 	
@@ -691,6 +698,30 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		// through its own writer: no log file, no .cache or user folders (mounted read-only, as a shipped game is),
 		// and nothing reloads under it.
 		set_registered("project/allow_engine_version_mismatch", "true");
+		set_registered("logger/file", "");
+		set_registered("res/read_only_project", "true");
+		set_registered("res/watch_files", "false");
+		set_registered("scene/hot_reload", "false");
+	}
+	const bool package = vm.count("package") > 0;
+	if (!package && (vm.count("cook-only") || vm.count("output") || vm.count("allow-outdated"))) {
+		throw std::invalid_argument("--cook-only, --allow-outdated and --output go with --package");
+	}
+	if (package) {
+		if (!vm.count("headless")) {
+			throw std::invalid_argument("--package runs with --headless");
+		}
+		if (migrate || rollback || prune || vm.count("mcp-stdio") || vm.count("game")) {
+			throw std::invalid_argument("--package is a run of its own: no --migrate, --mcp-stdio or --game");
+		}
+		set_registered("package/command", vm.count("cook-only") ? "cook" : "package");
+		if (vm.count("allow-outdated")) {
+			set_registered("package/allow_outdated", "true");
+			// The project of an older engine opens: it is migrated in the copy.
+			set_registered("project/allow_engine_version_mismatch", "true");
+		}
+		if (vm.count("output")) set_registered("package/output", vm["output"].as<std::string>());
+		// Only <output> is written: the project itself is mounted as a shipped game mounts it.
 		set_registered("logger/file", "");
 		set_registered("res/read_only_project", "true");
 		set_registered("res/watch_files", "false");

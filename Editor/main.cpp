@@ -10,6 +10,9 @@
 #include <snk/editor/edt_editor_extension.h>
 #include <snk/editor/editor_module.h>
 #include <snk/game/gs_module_layout.h>
+#include <snk/game/gs_package_assets.h>
+#include <snk/game_cook/gck_command.h>
+#include "edt_game_package_ports.h"
 #include <edt_decode_runner.h>
 #include <snk/common/fs_paths.h>
 #include <snk/platform/plt_process.h>
@@ -22,6 +25,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <string>
+#include <vector>
 #include <string_view>
 #include <utility>
 
@@ -34,6 +38,10 @@ namespace
 	CFG_VAR_DEF_BOOL(cfg_migration_force, "migration/force", false);
 	CFG_VAR_DEF_STRING(cfg_migration_report, "migration/report", "");
 	CFG_VAR_DEF_INT(cfg_migration_keep, "migration/keep", 0);
+	// Set by --package (cfg_api.cpp, EPIC-71).
+	CFG_VAR_DEF_STRING(cfg_package_command, "package/command", "");
+	CFG_VAR_DEF_STRING(cfg_package_output, "package/output", "");
+	CFG_VAR_DEF_BOOL(cfg_package_allow_outdated, "package/allow_outdated", false);
 	// --trust-project (#921): the project's modules load and build without the person's answer, for this run only.
 	// Rewritten from the command line by the core; a config file cannot set it.
 	CFG_VAR_DEF_BOOL(cfg_trust_project, "project/trust", false);
@@ -41,6 +49,113 @@ namespace
 	bool trust_project_flag()
 	{
 		return static_cast<bool>(cfg_trust_project);
+	}
+
+	int run_headless_editor(const std::vector<std::string>& arguments, std::stop_token stop)
+	{
+		std::vector<std::string> args{ "--headless", "--config", fs_paths::utf8_of(cfg::loaded_config_path()) };
+		if (trust_project_flag()) args.push_back("--trust-project");
+		args.insert(args.end(), arguments.begin(), arguments.end());
+		// Last: --set takes every word after it.
+		args.insert(args.end(), { "--set", "resource/base_path", fs_paths::utf8_of(res::resource_system::configured_engine_base()) });
+		const platform::process_result result = platform::run_process(platform::current_executable(), args, {},
+			[](std::string_view line) { egLOG_INFO("project/package", "  {}", line); }, stop);
+		if (!result.error.empty()) egLOG_ERROR("project/package", "the editor did not start: {}", result.error);
+		return result.error.empty() && !result.cancelled ? result.exit_code : -1;
+	}
+
+	// What a cook of the console needs of the opened project: its game layer's types, resources and assembler.
+	gck::cook_context console_cook_context(ds::app_data_storage& storage, std::stop_token stop)
+	{
+		scn::scene_layer* layer = storage.require<scn::context_manager>().game_layer();
+		gck::cook_context context{ layer ? layer->descs() : storage.require<desc::desc_system>(), {}, std::move(stop) };
+		context.resources = layer ? &layer->resources() : &storage.require<res::resource_system>();
+		context.assembler = layer ? &layer->assembler() : &storage.require<scn::ecs_assembler>();
+		context.run_editor = run_headless_editor;
+		return context;
+	}
+
+	int run_package_command(ds::app_data_storage& storage)
+	{
+		const auto& project = storage.require<prj::project_context>();
+		std::string why;
+		const auto lock = edt::lock_packaging(project.root, why);
+		if (!lock) {
+			egLOG_ERROR("project/package", "refused: {}", why);
+			return gck::k_exit_refused;
+		}
+		edt::interrupt_stop interrupt;
+		gck::cook_command command;
+		command.project = project.root;
+		command.project_name = project.data.name;
+		command.engine_resources = res::resource_system::configured_engine_base();
+		command.output = fs_paths::path_from_utf8(*cfg_package_output);
+		for (const gs::package_assets::entry& declared : storage.require<gs::package_assets>().all()) {
+			command.declared.push_back({ declared.module, declared.tag });
+		}
+		command.allow_outdated = cfg_package_allow_outdated;
+		return gck::run_cook(command, console_cook_context(storage, interrupt.token()));
+	}
+
+	// A whole package of `editor --headless --package` (#224), from its refusals to the replacement.
+	struct console_package
+	{
+		edt::interrupt_stop interrupt;
+		std::optional<platform::file_lock> lock;
+		edt::package_tools tools;
+		edt::package_request request;
+	};
+
+	// Everything that refuses comes before the module is built; then it is, before it is loaded. 0, or the exit code.
+	int prepare_game_package(ds::app_data_storage& storage, console_package& out)
+	{
+		const auto& project = storage.require<prj::project_context>();
+		const auto refused = [](const std::string& why) {
+			egLOG_ERROR("project/package", "refused: {}", why);
+			return edt::k_package_refused;
+		};
+		if (!trust_project_flag()) return refused("packaging runs the project's CMake code: pass --trust-project");
+		std::string why;
+		out.lock = edt::lock_packaging(project.root, why);
+		if (!out.lock) return refused(why);
+		out.tools = edt::configured_package_tools();
+		auto made = edt::make_package_request(project, res::resource_system::configured_engine_base(), out.tools.sdk_dir,
+			fs_paths::path_from_utf8(*cfg_package_output));
+		if (const std::string* error = std::get_if<std::string>(&made)) return refused(*error);
+		out.request = std::get<edt::package_request>(std::move(made));
+		if (why = edt::package_refusal(out.request, edt::make_package_ports(out.request, out.tools).is_running); !why.empty()) {
+			return refused(why);
+		}
+		out.request.sources_before = edt::source_stamp(project.root / "code");
+		if (why = edt::build_preset(project.root, edt::module_preset(project), out.tools, out.interrupt.token()); !why.empty()) {
+			egLOG_ERROR("project/package", "{}", why);
+			return out.interrupt.token().stop_requested() ? edt::k_package_refused : edt::k_package_build;
+		}
+		return 0;
+	}
+
+	int run_game_package(ds::app_data_storage& storage, const console_package& prepared)
+	{
+		const edt::package_request& request = prepared.request;
+		edt::package_ports ports = edt::make_package_ports(request, prepared.tools);
+		std::vector<gck::declared_asset> declared;
+		for (const gs::package_assets::entry& entry : storage.require<gs::package_assets>().all()) {
+			declared.push_back({ entry.module, entry.tag });
+		}
+		ports.cook = [&](const std::filesystem::path& pack, std::stop_token stop) {
+			return gck::cook_project({ request.root, request.engine_resources, pack, declared, cfg_package_allow_outdated, {} },
+				console_cook_context(storage, std::move(stop)));
+		};
+		const edt::package_result result = edt::package_game(request, ports, prepared.interrupt.token());
+		if (result.report) {
+			for (const gck::problem& found : result.report->problems) egLOG_WARN("project/package", "{}", gck::to_text(found));
+		}
+		if (result.code == edt::k_package_done) {
+			egLOG_INFO("project/package", "{}", result.message);
+		} else {
+			egLOG_ERROR("project/package", "{}", result.message);
+		}
+		return result.code;
 	}
 
 	// With the game layer of the project's module: its types decide what is unknown and what is outdated.
@@ -157,11 +272,14 @@ int main(int argc, char* argv[])
 	const bool migration = !cfg_migration_command->empty();
 	// Reads only the journals: no code of the project is loaded for it.
 	const bool prune = *cfg_migration_command == "prune";
+	const bool cook = !cfg_package_command->empty();
+	// Runs one command over the project's data, with its game modules but without the editor.
+	const bool data_command = migration || cook;
 
 	app::modules::module_loader module_loader;
 	module_loader.add_module(std::make_unique<core::core_module>());
 	module_loader.add_module(std::make_unique<engine::engine_module>());
-	if (!migration) {
+	if (!data_command) {
 		module_loader.add_module(std::make_unique<editor::editor_module>());
 	}
 
@@ -176,15 +294,15 @@ int main(int argc, char* argv[])
 		initialized = true;
 		// After the host's own modules: initialize_all_services must not see the loader grow.
 		core::project_modules_options project_modules;
-		project_modules.with_editor_modules = !migration;
+		project_modules.with_editor_modules = !data_command;
 		// A game.dll built against other layouts of the engine's types is refused, not loaded (#614).
 		project_modules.layout_key = gs::engine_module_layout_key();
 		project_modules.check_editor_module = [](const app::modules::module_entry& entry) {
 			return edt::check_editor_api_version(entry.editor_api_version, entry.editor_layout_key);
 		};
 		// #921: nothing of build/bin loads unless the person trusts the project, the editor built it, or
-		// --trust-project. A migration runs without the editor: only the flag counts there.
-		if (migration) {
+		// --trust-project. A migration or a cook runs without the editor: only the flag counts there.
+		if (data_command) {
 			const bool trusted = trust_project_flag();
 			project_modules.trust_library = [trusted](std::string_view, const core::library_copy&) {
 				return trusted;
@@ -197,21 +315,34 @@ int main(int argc, char* argv[])
 		};
 		// In the storage, so the editor can reload a module from a new build (#435).
 		auto& project_host = app_storage.construct<core::project_module_host>(module_loader, app_storage, std::move(project_modules));
-		const core::project_modules_report modules = prune ? core::project_modules_report{} : project_host.load_all();
-		if (migration) {
+		// A full package builds the module the cook reads the types of, so before it is loaded.
+		const bool full_package = cook && *cfg_package_command == "package";
+		std::optional<console_package> package;
+		int package_refusal = 0;
+		if (full_package) {
+			package.emplace();
+			package_refusal = prepare_game_package(app_storage, *package);
+		}
+		const core::project_modules_report modules = prune || package_refusal != 0 ? core::project_modules_report{}
+			: project_host.load_all();
+		if (data_command) {
+			const std::string_view log = cook ? "project/package" : "project/migrate";
 			// Without a module it needs, its types would read as unknown_type and the migration as partial (4): refused.
-			if (prune) {
+			if (package_refusal != 0) {
+				result = package_refusal;
+			} else if (prune) {
 				result = run_migration_command(app_storage);
 			} else if (!modules.untrusted.empty()) {
-				egLOG_ERROR("project/migrate", "refused: project modules are not trusted: pass --trust-project "
+				egLOG_ERROR(log, "refused: project modules are not trusted: pass --trust-project "
 					"(not loaded: {})", cfg::format_list(modules.untrusted));
 				result = prj::migration::k_exit_refused;
 			} else if (!modules.missing_required.empty() || !modules.refused.empty()) {
-				egLOG_ERROR("project/migrate", "refused: a game module of the project is not loaded (missing: {}; refused: {}); "
+				egLOG_ERROR(log, "refused: a game module of the project is not loaded (missing: {}; refused: {}); "
 					"build it first", cfg::format_list(modules.missing_required), cfg::format_list(modules.refused));
 				result = prj::migration::k_exit_refused;
 			} else {
-				result = run_migration_command(app_storage);
+				result = full_package ? run_game_package(app_storage, *package)
+					: cook ? run_package_command(app_storage) : run_migration_command(app_storage);
 			}
 		} else {
 			// After `game`: a game_editor registers into the editor on top of it (#588).

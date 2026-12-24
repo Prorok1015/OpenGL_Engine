@@ -157,6 +157,18 @@ void edt::thumbnail_service::finish(const std::string& key, std::uint64_t reques
 	}
 }
 
+edt::thumbnail_service::held_pixels edt::thumbnail_service::waiting_pixels() const
+{
+	held_pixels out;
+	for (const auto& [key, e] : m_entries) {
+		if (e.pixels) {
+			out.bytes += e.pixels->rgba.size();
+			++out.count;
+		}
+	}
+	return out;
+}
+
 void edt::thumbnail_service::tick()
 {
 	++m_tick;

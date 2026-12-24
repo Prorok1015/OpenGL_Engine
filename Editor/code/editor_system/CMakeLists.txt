@@ -103,6 +103,8 @@ if(TARGET snk::font_rasterizer_freetype)
 endif()
 # EPIC-58 S7 (#759): project.migration_plan / project.migrate run the migration library in the editor.
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::project_migration)
+target_link_libraries(${PROJECT_NAME} PRIVATE snk::asset_references)
+target_link_libraries(${PROJECT_NAME} PRIVATE snk::game_cook)
 # The thumbnails (#1192) decode pictures with img::image: exported by snk_engine, headers only here (snk_check_engine_copies).
 snk_usage_only(_edt_image_headers snk::image)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${_edt_image_headers})
