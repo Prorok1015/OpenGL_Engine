@@ -72,6 +72,8 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	cfg::set_variable("scene/hot_reload", "false");
 	cfg::set_variable("app/non_interactive", "true");
 	cfg::set_variable("project/required", "true");
+	// The module draws none (SNK_DEBUG_DRAW=0); a library in it may be built without the macro.
+	if (options.shipping) cfg::set_variable("debug/draw", "false");
 
 	ds::app_data_storage app_storage;
 	// core_module takes it only when no project is given.

@@ -3,7 +3,8 @@
 #   snk_add_game_host(<target> MODULE <module target> NAME <module name> [SHIPPING])
 #
 # SHIPPING (#594): the host runs with host_options::shipping; on Windows it is a windowed program without a console; its
-# symbols go to a file of their own beside it (<exe>.pdb, <exe>.debug), which is not part of the game.
+# symbols go to a file of their own beside it (<exe>.pdb, <exe>.debug), which is not part of the game. The module is compiled
+# without the debug draw (SNK_DEBUG_DRAW=0, #566).
 #
 # <module target> is an OBJECT library (a static archive would drop the translation unit nobody references) whose
 # sources hold the game module and its SNK_DECLARE_MODULE. It is compiled with SNK_GAME_MODULE_STATIC, so the macro
@@ -85,6 +86,7 @@ function(snk_add_game_host target)
 
 	set(_host_options "")
 	if(_arg_SHIPPING)
+		target_compile_definitions(${_arg_MODULE} PRIVATE SNK_DEBUG_DRAW=0)
 		set(_host_options ", { .shipping = true }")
 	endif()
 	set(_main "${CMAKE_CURRENT_BINARY_DIR}/${target}_main.cpp")
