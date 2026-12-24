@@ -726,6 +726,11 @@ void rnd::texture_manager::count_upload(std::uint64_t bytes) noexcept
 	m_upload_bytes_this_frame += bytes;
 }
 
+std::uint64_t rnd::texture_manager::texture_budget() const noexcept
+{
+	return m_budget_bytes;
+}
+
 void rnd::texture_manager::set_texture_budget(std::uint64_t bytes, std::uint32_t grace_frames)
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::set_texture_budget: main thread only");

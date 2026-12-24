@@ -18,7 +18,7 @@ namespace res { class resource_system; }
 namespace rnd
 {
 	// The project's default pipeline: `configured` ("render/default_pipeline") over the manifest's; empty, the engine's,
-	// when neither names a res:// tag.
+	// when neither names a res:// or engine:// tag.
 	SNK_API res::tag default_pipeline_of(const std::string& configured, const std::string& manifest);
 
 	// The runtimes of the pipelines cameras name (EPIC-85 section 5, #1622): each follows its file and its passes, and keeps

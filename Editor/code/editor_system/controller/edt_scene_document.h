@@ -114,6 +114,11 @@ namespace edt
 		void reset_history();
 		// Takes the worlds as they are now without recording a change (the live transforms written back before a save).
 		void rebase_history();
+		// Whether a file of the project is there. With it an undo, a redo or a rollback that brings instances of a prefab back
+		// warns when the prefab's file has gone meanwhile (#1824).
+		void set_file_exists(std::function<bool(const res::tag&)> exists) { m_file_exists = std::move(exists); }
+		// The prefab files the last undo, redo or rollback found missing.
+		const std::vector<std::string>& missing_prefabs() const { return m_missing_prefabs; }
 		// Runs before undo, redo or a rollback changes the worlds: pointers into them (the selection) go stale.
 		void set_before_history_apply(std::function<void()> fn) { m_before_apply = std::move(fn); }
 		// Who makes the edits committed now; edits of an agent are recorded as its (AI_INTEGRATION.md §3.4).
@@ -164,6 +169,9 @@ namespace edt
 		// False when one of them threw: the history was cleared (recover_from_apply).
 		bool apply_history(std::string_view what, const std::function<void()>& apply);
 		void recover_from_apply(std::string_view what, std::string_view error);
+		std::vector<std::string> prefabs_in_use() const;
+		// `before`: prefabs_in_use() of the worlds as they were.
+		void look_for_returned_prefabs(std::string_view what, const std::vector<std::string>& before);
 		void finish_apply();
 		// Rebuilds the contexts of the worlds changed since the last call; document_changed if any was rebuilt.
 		void reload_touched();
@@ -181,6 +189,8 @@ namespace edt
 		scene_commit_stats m_last_stats;
 		cmd::origin m_origin = cmd::origin::ui();
 		std::function<void()> m_before_apply;
+		std::function<bool(const res::tag&)> m_file_exists;
+		std::vector<std::string> m_missing_prefabs;
 		editor_events* m_events = nullptr;
 		std::function<bool()> m_pusher;
 		std::function<bool(std::span<const scene_node_edit>)> m_node_patcher;

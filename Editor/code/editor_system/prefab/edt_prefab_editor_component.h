@@ -3,6 +3,7 @@
 #include "edt_nested_edit_commands.h"
 #include "edt_inspector_target.h"
 #include <snk/command/cmd_types.h>
+#include "edt_prefab_file_creator.h"
 #include "edt_prefab_open_watch.h"
 #include <snk/editor/edt_editor_events.h>
 #include <boost/json/object.hpp>
@@ -72,6 +73,10 @@ namespace edt
 		// Opens the prefab for editing next to the ones already open (#1185): an open one is brought to the front, a prefab still
 		// loading is not asked for twice. Every prefab loads on its own, so opening a second does not cancel the first.
 		void open(const res::tag& tag);
+		// A new base prefab file (#1824): what the action `prefab.create {folder?, name}`, the asset browser's "New Prefab..." and
+		// prefab.create_from_node run. `agent`: whose call it is (open_level_claim).
+		document_creation create_file(std::string_view folder, std::string_view name, const scn::prefab_desc& content, bool agent);
+		std::string check_new_file(std::string_view folder, std::string_view name) const;
 		// open(), and the node (ids from the root of the prefab) is selected as a click in the tree does: now, or once the prefab is loaded.
 		// Dropped when another prefab is opened meanwhile, or the window stays with the prefab the person works in.
 		void open_node(const res::tag& tag, const std::vector<std::uint64_t>& path);
@@ -206,6 +211,8 @@ namespace edt
 		void confirm_close(prefab_document* prefab, std::function<void()> proceed);
 		bool apply(prefab_document& prefab);
 		cmd::result create_variant(const cmd::call& call);
+		cmd::result create_blank(const cmd::call& call);
+		prefab_file_creator file_creator(bool agent) const;
 		void select_node(const std::vector<std::uint64_t>& path);
 		// `blank_inspector` false: the caller sets the Inspector's node itself right after (a level selection).
 		void release_inspector(bool blank_inspector);
