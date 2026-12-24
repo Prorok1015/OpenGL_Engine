@@ -438,8 +438,6 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	}
 }
 
-// Two monitors of one material, each with a region of one atlas, in another row and column (#1624): the right world, the right way up. The null backend
-// cannot tell a picture from its mirror image.
 // #1877: a cube seen from the side of the light and from the side away from it, which gets the ambient light alone.
 BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt::disabled())
 {
@@ -471,6 +469,8 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
 }
 
+// Two monitors of one material, each with a region of one atlas, in another row and column (#1624): the right world, the right way up. The null backend
+// cannot tell a picture from its mirror image.
 BOOST_AUTO_TEST_CASE(TwoMonitors_ShowTheirWorldsUprightFromOneAtlas, * tt::disabled())
 {
 	const res::tag screens = res::tag::make("gl_picture/screens.desc");
