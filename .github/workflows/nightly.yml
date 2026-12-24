@@ -368,9 +368,9 @@ jobs:
             2>&1 | tee "$BENCH_DIR/bench_texture_budget.log"
 
       # A grid of 1000 cards (#1637, UI_SURFACES section 8): the frame of a UI world at rest, scrolled, jumped and first shown.
-      # The target is 1 ms, 8 ms for the first show; report-only.
+      # Not report-only (GUI04 of stage A): a median over its limit in three runs in a row turns the night red. The limits are
+      # about 4 times what the first night measured, so a slow runner does not reach them.
       - name: Run UI grid benchmark
-        continue-on-error: true
         working-directory: build/ci-linux-gcc-release
         run: |
           set -o pipefail
