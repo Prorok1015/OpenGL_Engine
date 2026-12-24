@@ -125,8 +125,12 @@ BOOST_AUTO_TEST_CASE(AnImageOfALevel_GoesWhenTheLevelIsSwitched_AfterItsWorlds)
 	BOOST_TEST(!g_context->image_ready(image));
 	BOOST_TEST(g_context->image_ready(lasting));
 
-	const scn::context_set::current_scope running(level);
-	BOOST_TEST(add("card") == image);
+	{
+		const scn::context_set::current_scope running(level);
+		BOOST_TEST(add("card") == image);
+	}
+	// Once frames run, a picture is uploaded in the next one.
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
 	BOOST_TEST(g_context->image_ready(image));
 }
 
