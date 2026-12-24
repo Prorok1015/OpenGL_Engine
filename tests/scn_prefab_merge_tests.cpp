@@ -679,6 +679,45 @@ BOOST_AUTO_TEST_CASE(StaleRecords_PruneRemovesOnlyThem_AndTheRestStillApplies)
 	BOOST_TEST(reg.get<test_util::stat_component>(child_named(reg, e, "arm")).hp == 12);
 }
 
+BOOST_AUTO_TEST_CASE(StaleRecords_AFieldTheTypeDoesNotHave_IsFoundAndPruned_AndTheOtherFieldsStay)
+{
+	put("base.prefab.desc", BASE_PREFAB);
+	const std::string light = R"({"target":["00000000000000a3"],)";
+	auto inst = parse(instance_with(
+		light + R"("component":"Light","path":"/specular/0","value":0.5},)"
+		+ light + R"("component":"Light","path":"/gone","value":1},)"
+		+ light + R"("component":"Light","path":"","value":{"ambient":[1,1,1,1],"gone":1}},)"
+		+ light + R"("component":"extra","path":"","value":{"__type":"directional_light_desc","gone":1}},)"
+		+ light + R"("component":"transform","path":"/position","value":[1,1,1]})").c_str());
+
+	const auto stale = scn::find_stale_records(*assembler, inst.get_root());
+	BOOST_REQUIRE_EQUAL(stale.size(), 2u);
+	BOOST_TEST(stale[0].index == 1u);
+	BOOST_TEST(stale[1].index == 2u);
+	BOOST_TEST((stale[0].why == scn::stale_override::reason::field_gone));
+	BOOST_TEST(stale[0].what.find("/gone") != std::string::npos, stale[0].what);
+
+	scn::prefab_desc::prefab_node node = inst.get_root();
+	BOOST_TEST(scn::prune_stale_records(*assembler, node) == 2u);
+	BOOST_TEST(node.overrides.size() == 3u);
+	BOOST_TEST(scn::find_stale_records(*assembler, node).empty());
+}
+
+BOOST_AUTO_TEST_CASE(StaleRecords_AFieldGoneBelowANestedInstance_IsReportedOnceUnderTheRecordsNumber)
+{
+	put("base.prefab.desc", BASE_PREFAB);
+	put("mid.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000b1","name":"holder","components":{"base":"memory://t/base.prefab.desc"}}]})");
+	auto outer = parse(R"({"__type":"prefab_desc","__version":3,
+		"components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/mid.prefab.desc"}},
+		"overrides":[{"target":["00000000000000b1","00000000000000a3"],"component":"Light","path":"/gone","value":1}]})");
+
+	const auto stale = scn::find_stale_records(*assembler, outer.get_root());
+	BOOST_REQUIRE_EQUAL(stale.size(), 1u);
+	BOOST_TEST(stale[0].index == 0u);
+	BOOST_TEST((stale[0].why == scn::stale_override::reason::field_gone));
+}
+
 BOOST_AUTO_TEST_CASE(NestedInstance_RecordsReachThroughAnInstanceInsideTheBase)
 {
 	put("base.prefab.desc", BASE_PREFAB);
