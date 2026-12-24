@@ -9,6 +9,8 @@
 #include <vector>
 
 namespace desc { class desc_system; }
+namespace res { class resource_system; }
+namespace scn { class ecs_assembler; }
 
 // The one entry of the cook (EPIC-71 sections 4 to 6): the command line, the editor's "Package Game", MCP and the tests
 // call it.
@@ -41,10 +43,11 @@ namespace gck
 		// of the project or in the engine's resources (place_problem): the next cook would find it there.
 		std::filesystem::path output;
 		std::vector<declared_asset> declared;
-		// #771: outdated data is migrated in a copy of the project below `staging` instead of refused. Not there yet: a cook asked
-		// for it is refused.
+		// Outdated data is migrated in a copy of the project below `staging` instead of refused (#771). `declared` is not
+		// used then: the editor run over the copy takes it from its modules.
 		bool allow_outdated = false;
-		// A folder of the cook's own, emptied before and removed after; used with allow_outdated only.
+		// A folder of the cook's own, emptied before and removed after; used with allow_outdated only. Empty: ".staging"
+		// beside `output`.
 		std::filesystem::path staging;
 	};
 
@@ -57,6 +60,16 @@ namespace gck
 		// Both may be empty. Called on the thread that runs the cook.
 		std::function<void(const cook_progress&)> on_progress;
 		std::stop_token stop;
+		// The game layer's, over the project: stale override records are judged with them. Null: the records go into the
+		// pack unchecked, with a warning.
+		res::resource_system* resources = nullptr;
+		const scn::ecs_assembler* assembler = nullptr;
+		// Runs `fn` on the main thread and returns once it ran; false when the main thread refuses, which fails the file.
+		// Empty: the cook runs on the main thread.
+		std::function<bool(const std::function<void()>& fn)> on_main{};
+		// Runs `editor --headless` of this engine with `arguments` added, the same configuration and the trust the caller
+		// has, and returns its exit code; a stop ends it with its whole process tree. For allow_outdated.
+		std::function<int(const std::vector<std::string>& arguments, std::stop_token stop)> run_editor{};
 	};
 
 	// Why `path` may not be written for the project whose content roots are `content_roots`, or empty.

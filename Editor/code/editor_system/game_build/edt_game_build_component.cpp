@@ -2,6 +2,7 @@
 #include "edt_build_jobs.h"
 #include "edt_build_settings_model.h"
 #include "edt_build_settings_panel.h"
+#include "edt_game_package_ports.h"
 #include "edt_editor_layer.h"
 #include "edt_module_swap_gate.h"
 #include "edt_play_session.h"
@@ -39,6 +40,11 @@ namespace
 		return {};
 #endif
 	}
+}
+
+edt::package_tools edt::configured_package_tools()
+{
+	return { game_build_sdk_dir(), { *cfg_build_cmake, *cfg_build_vs_path, *cfg_build_vs_min_version } };
 }
 
 edt::game_build_component::game_build_component(ports from)

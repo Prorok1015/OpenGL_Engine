@@ -32,7 +32,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(camera_pipeline, (), (pipeline, cull_mask, refresh, rect))
 	BOOST_DESCRIBE_STRUCT(world_display, (), (world, camera, output, z, anchors, uv_rect))
 	BOOST_DESCRIBE_STRUCT(display_input, (), (mode, modal_to_world))
-	BOOST_DESCRIBE_STRUCT(display_fit, (), (mode, reference_height, player_scale))
+	BOOST_DESCRIBE_STRUCT(display_fit, (), (mode, reference_height, player_scale, system_scale))
 }
 
 namespace desc

@@ -1,6 +1,10 @@
 #include "edt_problems_component.h"
 #include "edt_code_location.h"
+#include "edt_game_package_component.h"
 #include "edt_module_problems.h"
+#include <boost/json/parse.hpp>
+#include <fstream>
+#include <iterator>
 #include "edt_asset_component.h"
 #include "edt_asset_problems.h"
 #include "edt_input_actions_view.h"
@@ -336,6 +340,10 @@ void edt::problems_component::forget_fonts(bool context_alive)
 
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)
 {
+	if (source == game_package_component::k_problem_source) {
+		go_to_package_problem(item);
+		return;
+	}
 	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source) {
 		if (item.file.empty()) return;
 		desc_target target;
@@ -361,13 +369,9 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 		open_shader_problem_file(item, disk_path, m_ports.open_file);
 		return;
 	}
-	// The compiler's and CMake's rows (Build Game, a live reload, Package Game).
-	if (source == "build" || source == "reload" || source == "package") {
-		const std::optional<std::filesystem::path> code = m_ports.code_dir ? m_ports.code_dir() : std::nullopt;
-		if (!code) return;
-		if (const std::string refused = open_code_row(item, *code, m_ports.open_file); !refused.empty()) {
-			m_ports.context.dialogs().message(message_level::info, refused);
-		}
+	// The compiler's and CMake's rows (Build Game, a live reload).
+	if (source == "build" || source == "reload") {
+		go_to_code_problem(item);
 		return;
 	}
 	if (source == desc_problem_publisher::source) {
@@ -405,6 +409,50 @@ bool edt::problems_component::opens_in_prefab_editor(const res::tag& resource) c
 	// The content of an embedded world may be a world's file, which the Prefab Editor refuses.
 	const asset_kind_desc* kind = m_ports.context.asset_kinds().kind_for_open(resource.relative());
 	return kind && kind->id == "prefab";
+}
+
+void edt::problems_component::go_to_code_problem(const problem& item)
+{
+	const std::optional<std::filesystem::path> code = m_ports.code_dir ? m_ports.code_dir() : std::nullopt;
+	if (!code) return;
+	if (const std::string refused = open_code_row(item, *code, m_ports.open_file); !refused.empty()) {
+		m_ports.context.dialogs().message(message_level::info, refused);
+	}
+}
+
+void edt::problems_component::go_to_package_problem(const problem& item)
+{
+	// A compiler's row names a file on the disk, not a resource.
+	if (item.file.find("://") == std::string::npos) {
+		go_to_code_problem(item);
+		return;
+	}
+	desc_target target;
+	target.resource = item.file;
+	const std::string_view pointer = package_pointer(item);
+	const res::tag tag{ item.file };
+	const bool prefab = item.file.ends_with(".prefab.desc");
+	const bool level = !prefab && item.file == m_ports.state.level_tag.string();
+	if ((prefab || level) && !pointer.empty()) {
+		const std::optional<res::disk_file> on_disk = m_ports.context.resources().disk_file_of(tag);
+		std::ifstream in(on_disk ? on_disk->file : std::filesystem::path{}, std::ios::binary);
+		const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		boost::system::error_code ec;
+		const boost::json::value document = boost::json::parse(text, ec);
+		if (!ec) {
+			const package_node node = package_node_of(document, pointer);
+			target.path = node.path;
+			if (level && node.world && *node.world < m_ports.state.world_names.size()) {
+				target.level = item.file;
+				target.world = m_ports.state.world_names[*node.world];
+			} else if (level) {
+				target.path.clear();
+			}
+		}
+	} else if (!pointer.empty() && m_ports.open_field && m_ports.open_field(tag, std::string(pointer))) {
+		return;
+	}
+	go_to(target);
 }
 
 void edt::problems_component::go_to(const desc_target& target)

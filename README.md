@@ -82,6 +82,12 @@ build/dev-debug/Editor/editor --config Editor/config/editor.cfg
 build/dev-debug/Editor/editor --config Editor/config/editor.cfg --project projects/sandbox
 ```
 
+### Guides for game authors (in Russian)
+
+- [How to build the game](docs/guides/build-game.md): what to install, configurations, common errors
+- [How to upgrade a project](docs/guides/upgrade-project.md): a newer editor, the backup, the rollback
+- [After a crash](docs/guides/crash-recovery.md): autosaves, player saves, logs
+
 ---
 
 ## Project Structure

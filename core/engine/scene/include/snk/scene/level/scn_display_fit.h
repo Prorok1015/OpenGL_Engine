@@ -14,6 +14,8 @@ namespace scn
 		// The height of the main view in which one UI unit is one pixel.
 		float reference_height = 1080.f;
 		float player_scale = 1.f;
+		// `resize`: the scale of the window's monitor (150 % in Windows) multiplies the size of a UI unit too.
+		bool system_scale = true;
 
 		bool operator==(const display_fit&) const = default;
 	};

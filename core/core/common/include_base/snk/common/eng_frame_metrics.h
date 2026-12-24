@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/common/eng_memory_report.h>
 #include <snk/common/snk_api.h>
 
 #include <array>
@@ -66,6 +67,10 @@ namespace ds
 		// Null until the first window since the measuring began is over.
 		const metrics_window* window() const noexcept { return m_published ? &m_window : nullptr; }
 
+		// The memory by owner, measured for the same watchers.
+		memory_report& memory() noexcept { return m_memory; }
+		const memory_report& memory() const noexcept { return m_memory; }
+
 		// For the places that measure.
 		time_point now() const;
 		void begin_frame();
@@ -113,6 +118,7 @@ namespace ds
 		std::uint64_t m_triangles = 0;
 		std::array<table, 3> m_tables;
 		metrics_window m_window;
+		memory_report m_memory;
 	};
 
 	// Times a block for `metrics` (null: nobody measures). `name` must live as long as the scope.

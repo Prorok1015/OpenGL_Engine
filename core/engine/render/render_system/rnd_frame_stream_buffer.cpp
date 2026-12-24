@@ -4,6 +4,7 @@
 #include <snk/driver/rnd_buffer_layout.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/driver/rnd_vertex_array_interface.h>
+#include <snk/common/eng_memory_report.h>
 #include <snk/common/eng_profiler.h>
 
 #include <span>
@@ -47,6 +48,11 @@ bool rnd::frame_stream_buffer::fits(std::uint32_t count, std::uint32_t base_vert
 {
 	// The stream's indices count from its start: any other base vertex reads past it.
 	return base_vertex == 0 && base_index <= m_index_count && count <= m_index_count - base_index;
+}
+
+void rnd::frame_stream_buffer::report_memory(ds::memory_rows& rows) const
+{
+	rows.video("vertices of the frame", m_vertex_capacity + m_index_capacity, m_vertex_array ? 2 : 0);
 }
 
 void rnd::frame_stream_buffer::ensure_resources(driver::driver_interface& drv)

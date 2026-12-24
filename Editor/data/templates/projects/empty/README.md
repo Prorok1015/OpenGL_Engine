@@ -3,6 +3,12 @@
 `code/src/game_module.cpp` is the game module (what Play runs), `code/src/game_editor.cpp` the editor module (panels and
 inspectors, never shipped). Build both with Build > Build Game.
 
+## What is in the start scene
+
+`res/levels/main.desc` has a camera ("Game Camera"), a light and a cube ("Spinner"). The cube is drawn before the module is
+built; after Build > Build Game, Play turns it. To start your own scene, delete the cube (keep a camera, or Play shows
+nothing) and add your nodes in the Hierarchy, or give "Spinner" your own mesh.
+
 ## A component and its system
 
 The node "Spinner" of `res/levels/main.desc` carries `game.spin_desc`. The module assembles it into `game::spin`, and the

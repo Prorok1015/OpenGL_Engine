@@ -9,6 +9,8 @@
 #include <span>
 #include <unordered_map>
 
+namespace ds { class memory_rows; }
+
 namespace rnd
 {
 	class skinning_manager;
@@ -44,6 +46,7 @@ namespace rnd
 		std::size_t bone_capacity() const { return m_bone_capacity; }
 		// Persistent bind groups made so far; grows with distinct skins and with each growth of a buffer.
 		std::size_t groups_created() const { return m_groups_created; }
+		void report_memory(ds::memory_rows& rows) const;
 
 	private:
 		struct skin_slot
