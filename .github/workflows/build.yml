@@ -908,9 +908,19 @@ jobs:
         timeout-minutes: 40
         run: |
           unset LD_LIBRARY_PATH SNAKE_SDK_DIR
-          tools/ci/check_two_editors.py --installed-prefix "${RUNNER_TEMP}/editor_prefix" \
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            tools/ci/check_two_editors.py --installed-prefix "${RUNNER_TEMP}/editor_prefix" \
             --build-editor build/ci-linux-gcc-debug/Editor/editor --build-config Editor/config/editor.cfg \
-            --work "${RUNNER_TEMP}/two_editors"
+            --work "${RUNNER_TEMP}/two_editors" --picture
+
+      # The first screen of a new project in Play (#1837), to look at after every run.
+      - name: Upload the new project's first screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-project-first-screen
+          path: ${{ runner.temp }}/two_editors/*/*.png
+          if-no-files-found: ignore
 
       - name: Upload the two editors' logs
         if: failure()
@@ -919,6 +929,7 @@ jobs:
           name: two-editors-log
           path: |
             ${{ runner.temp }}/two_editors/*/play.log
+            ${{ runner.temp }}/two_editors/*/picture.log
             ${{ runner.temp }}/two_editors/*/build/
           if-no-files-found: ignore
 

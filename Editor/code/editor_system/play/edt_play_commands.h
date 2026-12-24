@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/command/cmd_log_commands.h>
 #include <snk/application/app_frame_commands.h>
 #include <snk/application/app_frame_control.h>
 #include <snk/command/cmd_registry.h>
@@ -26,12 +27,17 @@ namespace edt
 		dialog_service* dialogs = nullptr;
 		// Shows the Problems panel ("Show problems" of that question). Null: the button does nothing.
 		std::function<void()> show_problems{};
+		// What log.read asks (#935): a caller it does not show everything gets the game's pause reason through its
+		// `redact`. Null: as it is. Must outlive the commands.
+		const cmd::log_read_filter* log_filter = nullptr;
 	};
 
 	// The Play menu as commands for people and agents alike (US-63-C, #491), all of agent category `play`:
 	// play.start (menu Play/Resume, Ctrl+P; while paused it resumes), play.pause, play.step{n?} (menu Step: one frame;
 	// only while paused, while playing it fails "pause first"), play.stop, and without a menu item play.resume and
-	// play.status (read-only). Every one returns the status {state, frame, worlds}: `frame` counts the frames the set
+	// play.status (read-only). play.breaks / play.breaks_set read and replace the Play breakpoints (play_breaks).
+	// The others return the status {state, frame, worlds, pause?}: `pause` while Play stands because the game or a break
+	// paused it; `frame` counts the frames the set
 	// "play" simulated since Start (context_set::frames_run), `worlds` its worlds. A call of an agent origin changes the
 	// state with play_reason::agent, any other with user. Menu items are enabled as before (Play while a person edits:
 	// no; Step: only paused); an agent's call is judged by the command alone and gets the reason of a refusal.

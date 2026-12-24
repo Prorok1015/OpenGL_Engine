@@ -20,6 +20,7 @@
 namespace core { class project_module_host; }
 namespace inp { class input_router; }
 namespace prj { struct project_context; }
+namespace cmd { struct log_read_filter; }
 namespace res { class resource_system; }
 
 namespace edt
@@ -80,6 +81,8 @@ namespace edt
 			std::function<std::optional<std::string>()> unsaved_level_text;
 			std::function<std::string()> level_hash;
 			std::function<void(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done)> open_level;
+			// What log.read asks: play.status hands the game's pause reason through it. Null: as it is.
+			const cmd::log_read_filter* log_filter = nullptr;
 		};
 
 		explicit play_component(ports from);

@@ -408,7 +408,7 @@ struct play_fixture : test_util::module_env
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
 		.before_worlds_go = [this] { if (before_worlds_go) before_worlds_go(); },
 		.now = [this] { return clock; }, .pending_resources = [this] { return pending_resources; },
-		.project_root = report_root.path(), .notify = [this](const std::string& message) { notices.push_back(message); },
+		.project_root = report_root.path(), .breaks_file = report_root.path() / ".snk" / "play_breaks.json", .notify = [this](const std::string& message) { notices.push_back(message); },
 		.preflight = [this] { ++preflight_runs; return preflight_found; } } };
 	// What a restore waits for (the game layer's loads in flight in the editor): the tests decide when it is there.
 	std::size_t pending_resources = 0;
@@ -501,6 +501,156 @@ std::vector<std::string> children_of_named(entt::registry& reg, std::string_view
 }
 
 BOOST_FIXTURE_TEST_SUITE(edt_play_session_tests, play_fixture)
+
+BOOST_AUTO_TEST_CASE(a_pause_asked_by_the_game_stops_play_after_the_frame_and_says_why)
+{
+	open_level();
+	const auto step_frame = [this] { contexts().update(std::chrono::duration<float>(0.016f)); };
+	entt::registry& level_world = contexts().level_set().get("w0").state();
+	BOOST_TEST(!scn::request_pause(level_world, "the edited level is never paused"));
+
+	BOOST_REQUIRE(play.start());
+	step_frame();
+	entt::registry& world = play_set()->get("w0").state();
+	BOOST_TEST(scn::request_pause(world, "boss down"));
+	BOOST_TEST(scn::request_pause(world, "a second one of the same frame"));
+	step_frame();
+
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_REQUIRE(play.paused_by().has_value());
+	BOOST_TEST((play.paused_by()->by == edt::play_reason::game));
+	BOOST_TEST(play.paused_by()->reason == "boss down");
+	const std::uint64_t frames = play.frames_run();
+	step_frame();
+	BOOST_TEST(play.frames_run() == frames);
+
+	BOOST_TEST(play.resume());
+	BOOST_TEST(!play.paused_by().has_value());
+	step_frame();
+	BOOST_TEST((play.state() == edt::play_state::playing));
+	BOOST_TEST(play.frames_run() == frames + 1);
+}
+
+BOOST_AUTO_TEST_CASE(a_break_pauses_when_the_count_goes_over_and_not_again_while_it_stays_over)
+{
+	open_level();
+	const auto step_frame = [this] { contexts().update(std::chrono::duration<float>(0.016f)); };
+	BOOST_REQUIRE(play.start());
+	step_frame();
+	std::uint64_t named = 0;
+	play_set()->for_each([&named](scn::world_context& context) { named += context.state().view<scn::name_component>().size(); });
+	BOOST_REQUIRE(!play.breaks().set({ { "scn.name", named + 1 }, { "no.such", 0 } }).has_value());
+	BOOST_TEST(play.knows_component("scn.name"));
+	BOOST_TEST(!play.knows_component("no.such"));
+	step_frame();
+	BOOST_TEST((play.state() == edt::play_state::playing));
+
+	entt::registry& world = play_set()->get("w0").state();
+	const auto add = [&world] {
+		const entt::entity entity = world.create();
+		world.emplace<scn::name_component>(entity, "one more");
+		return entity;
+	};
+	add();
+	const entt::entity second = add();
+	step_frame();
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_REQUIRE(play.paused_by().has_value());
+	BOOST_TEST((play.paused_by()->by == edt::play_reason::condition));
+	BOOST_TEST(play.paused_by()->reason == std::format("scn.name: {} > {}", named + 2, named + 1));
+
+	BOOST_TEST(play.resume());
+	step_frame();
+	BOOST_TEST((play.state() == edt::play_state::playing));
+	world.destroy(second);
+	step_frame();
+	add();
+	step_frame();
+	BOOST_TEST((play.state() == edt::play_state::paused));
+
+	// A new Play starts at "not more".
+	play.stop();
+	BOOST_REQUIRE(!play.breaks().set({ { "scn.name", 0 } }).has_value());
+	BOOST_REQUIRE(play.start());
+	step_frame();
+	BOOST_TEST((play.state() == edt::play_state::paused));
+}
+
+BOOST_AUTO_TEST_CASE(a_request_while_play_stands_keeps_the_first_reason_and_frame)
+{
+	open_level();
+	const auto step_frame = [this] { contexts().update(std::chrono::duration<float>(0.016f)); };
+	BOOST_REQUIRE(play.start());
+	step_frame();
+	entt::registry& world = play_set()->get("w0").state();
+	BOOST_REQUIRE(scn::request_pause(world, "first"));
+	step_frame();
+	BOOST_REQUIRE(play.paused_by().has_value());
+	const std::uint64_t frame = play.paused_by()->frame;
+	// As a system that runs while Play stands would.
+	for (int i = 0; i < 3; ++i) {
+		scn::request_pause(world, "again");
+		step_frame();
+	}
+	BOOST_TEST(play.paused_by()->reason == "first");
+	BOOST_TEST(play.paused_by()->frame == frame);
+}
+
+BOOST_AUTO_TEST_CASE(a_pause_during_a_step_cancels_the_steps_left_and_says_why)
+{
+	open_level();
+	const auto step_frame = [this] { contexts().update(std::chrono::duration<float>(0.016f)); };
+	BOOST_REQUIRE(play.start());
+	step_frame();
+	BOOST_REQUIRE(play.pause());
+	std::uint64_t named = 0;
+	play_set()->for_each([&named](scn::world_context& context) { named += context.state().view<scn::name_component>().size(); });
+	BOOST_REQUIRE(!play.breaks().set({ { "scn.name", named } }).has_value());
+	entt::registry& world = play_set()->get("w0").state();
+	const std::uint64_t before = play.frames_run();
+
+	BOOST_REQUIRE(play.step(5));
+	step_frame();
+	world.emplace<scn::name_component>(world.create(), "one more");
+	for (int i = 0; i < 5; ++i) step_frame();
+	BOOST_TEST(play.frames_run() == before + 2);
+	BOOST_TEST(play.pending_steps() == 0u);
+	BOOST_REQUIRE(play.paused_by().has_value());
+	BOOST_TEST((play.paused_by()->by == edt::play_reason::condition));
+
+	BOOST_REQUIRE(play.step(5));
+	step_frame();
+	BOOST_REQUIRE(scn::request_pause(world, "mid step"));
+	for (int i = 0; i < 5; ++i) step_frame();
+	BOOST_TEST(play.frames_run() == before + 3);
+	BOOST_TEST(play.pending_steps() == 0u);
+	BOOST_REQUIRE(play.paused_by().has_value());
+	BOOST_TEST(play.paused_by()->reason == "mid step");
+}
+
+BOOST_AUTO_TEST_CASE(a_broken_file_of_breaks_is_off_and_is_written_over_only_by_a_change)
+{
+	test_util::temp_dir dir{ "edt_play_breaks" };
+	const std::filesystem::path file = dir.path() / ".snk" / "play_breaks.json";
+	std::filesystem::create_directories(file.parent_path());
+	const std::string newer = R"({"version":2,"breaks":[]})";
+	std::ofstream(file, std::ios::binary) << newer;
+	const auto read = [&file] {
+		std::ifstream in(file, std::ios::binary);
+		return std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	};
+
+	edt::play_breaks breaks(file);
+	BOOST_TEST(!breaks.problem().empty());
+	BOOST_TEST(!breaks.watching());
+	breaks.restart();
+	BOOST_TEST(read() == newer);
+
+	BOOST_REQUIRE(!breaks.set({ { "game.spin", 100, false } }).has_value());
+	BOOST_TEST(breaks.problem().empty());
+	const edt::play_breaks again(file);
+	BOOST_TEST((again.list() == std::vector<edt::play_break>{ { "game.spin", 100, false } }));
+}
 
 BOOST_AUTO_TEST_CASE(start_builds_the_play_set_from_copies_hides_the_level_and_changes_nothing_of_the_document)
 {
@@ -2211,6 +2361,43 @@ struct play_commands_fixture : play_fixture
 }
 
 BOOST_FIXTURE_TEST_SUITE(edt_play_commands_tests, play_commands_fixture)
+
+BOOST_AUTO_TEST_CASE(play_status_says_why_the_game_paused_until_play_runs_again)
+{
+	open_level();
+	BOOST_REQUIRE(!call_tool("play_start").is_error);
+	BOOST_REQUIRE(scn::request_pause(play_set()->get("w0").state(), "boss down"));
+	run_frames(1);
+	const mcp::call_result paused = call_tool("play_status");
+	BOOST_REQUIRE(!paused.is_error);
+	BOOST_TEST(json::serialize(paused.structured)
+		== R"json({"state":"paused","frame":0,"worlds":["w0","w1"],"pause":{"by":"game","reason":"boss down","frame":0}})json");
+	const mcp::call_result resumed = call_tool("play_start");
+	BOOST_REQUIRE(!resumed.is_error);
+	BOOST_TEST(json::serialize(resumed.structured) == R"json({"state":"playing","frame":0,"worlds":["w0","w1"]})json");
+}
+
+BOOST_AUTO_TEST_CASE(an_agent_does_not_write_over_a_broken_file_of_breaks_and_sees_an_unknown_component)
+{
+	open_level();
+	const std::filesystem::path file = report_root.path() / ".snk" / "play_breaks.json";
+	std::filesystem::create_directories(file.parent_path());
+	std::ofstream(file, std::ios::binary) << "{broken";
+	play.breaks().restart();
+	BOOST_TEST(call_tool("play_breaks_set", R"({"breaks":[]})").is_error);
+	BOOST_TEST(!play.breaks().problem().empty());
+
+	std::filesystem::remove(file);
+	play.breaks().restart();
+	BOOST_REQUIRE(!call_tool("play_breaks_set", R"({"breaks":[{"component":"no.such","count":0}]})").is_error);
+	BOOST_REQUIRE(!call_tool("play_start").is_error);
+	run_frames(2);
+	BOOST_TEST((play.state() == edt::play_state::playing));
+	const mcp::call_result listed = call_tool("play_breaks");
+	BOOST_REQUIRE(!listed.is_error);
+	BOOST_TEST(json::serialize(listed.structured)
+		== R"json({"breaks":[{"component":"no.such","count":0,"enabled":true,"known":false}]})json");
+}
 
 BOOST_AUTO_TEST_CASE(play_commands_answer_busy_while_a_module_reload_waits)
 {

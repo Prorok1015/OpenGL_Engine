@@ -25,6 +25,7 @@
 #include <snk/scene/level/scn_prefab_spawn.h>
 #include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <entt/entt.hpp>
@@ -46,6 +47,7 @@ edt::play_session::play_session(scene_document& document, editor_services& servi
 	, m_selection(selection)
 	, m_events(events)
 	, m_options(std::move(options))
+	, m_breaks(m_options.breaks_file)
 	, m_seed(ecs::rng::default_seed)
 {
 	m_world_changed = m_events.active_world_changed.subscribe([this](document_id) {
@@ -69,6 +71,7 @@ edt::play_session::~play_session()
 
 void edt::play_session::abandon()
 {
+	unwatch_play();
 	m_world_changed.disconnect();
 	m_worlds_copy.clear();
 	m_world_tags_copy.clear();
@@ -139,6 +142,14 @@ bool edt::play_session::start(play_reason reason)
 		m_options.input->forget_injected(k_play_set);
 		m_options.input->forget_commands(k_play_set);
 	}
+	m_pause.reset();
+	m_breaks.restart();
+	m_checked_frame = 0;
+	m_seen_frame = 0;
+	// Before the set: what its spawners ask for is heard too.
+	contexts->watch_set(k_play_set, [this](scn::context_set& set, const std::optional<std::string>& pause_reason) {
+		on_play_frame(set, pause_reason);
+	});
 	scn::context_set& play = contexts->create_set(k_play_set, contexts->game_layer(), scn::set_options{ .hot_reload = false });
 	// Before the contexts: a context takes the mode, seed and time scale of its set when it is created.
 	play.set_mode(ecs::run_mode::play);
@@ -186,6 +197,7 @@ void edt::play_session::stop(play_reason reason)
 	// The state changes (and is announced) last: until then a handler of an event raised here sees Play stopping.
 	m_stopping = true;
 	if (m_options.before_worlds_go) m_options.before_worlds_go();
+	unwatch_play();
 	if (const auto contexts = m_services.ctx_manager.lock()) {
 		if (contexts->find_set(k_play_set)) {
 			// The set stops its own tasks before its registries go; the level's tasks of the same layer go on.
@@ -254,8 +266,63 @@ bool edt::play_session::step(std::uint32_t frames, play_reason reason)
 	scn::context_set* play = contexts && active() && !reloading() ? contexts->find_set(k_play_set) : nullptr;
 	if (!play) return false;
 	play->step(std::max<std::uint32_t>(frames, 1u));
+	m_pause.reset();
 	set_state(play_state::paused, reason);
 	return true;
+}
+
+void edt::play_session::unwatch_play()
+{
+	if (const auto contexts = m_services.ctx_manager.lock()) contexts->watch_set(k_play_set, {});
+}
+
+void edt::play_session::on_play_frame(scn::context_set& play, const std::optional<std::string>& pause_reason)
+{
+	if (!active() || m_stopping || reloading()) return;
+	const std::uint64_t frame = play.frames_run();
+	std::optional<std::string> fired;
+	if (frame != m_checked_frame && m_breaks.watching()) {
+		m_checked_frame = frame;
+		const auto contexts = m_services.ctx_manager.lock();
+		if (!contexts) return;
+		const scn::component_catalog& catalog = play.layer() ? play.layer()->catalog() : contexts->catalog();
+		fired = m_breaks.check([&play, &catalog](const std::string& name) -> std::optional<std::uint64_t> {
+			const scn::component_entry* entry = catalog.find(std::string_view(name));
+			if (!entry || entry->category != scn::component_category::data) return std::nullopt;
+			std::uint64_t count = 0;
+			play.for_each([&](scn::world_context& world) {
+				const entt::registry& reg = world.state();
+				if (const auto* entities = reg.storage<entt::entity>()) {
+					for (auto [entity] : entities->each()) {
+						if (scn::holds(*entry, reg, entity)) ++count;
+					}
+				}
+			});
+			return count;
+		});
+	}
+	// A system that runs while Play stands (run_in_edit) may ask every frame: the pause keeps its first reason.
+	const bool standing = m_state == play_state::paused && play.pending_steps() == 0 && frame == m_seen_frame;
+	m_seen_frame = frame;
+	if (pause_reason && !standing) pause_for(play_reason::game, *pause_reason, frame);
+	else if (fired) pause_for(play_reason::condition, std::move(*fired), frame);
+}
+
+void edt::play_session::pause_for(play_reason by, std::string reason, std::uint64_t frame)
+{
+	egLOG_INFO("play", "paused by the {} at frame {}: {}", play_reason_name(by), frame, reason);
+	// Set first: who hears of the pause reads it. A step that ends on this frame has paused already.
+	m_pause = play_pause{ by, std::move(reason), frame };
+	if (!pause(by) && m_state != play_state::paused) m_pause.reset();
+}
+
+bool edt::play_session::knows_component(std::string_view name) const
+{
+	const auto contexts = m_services.ctx_manager.lock();
+	if (!contexts) return false;
+	const scn::scene_layer* layer = contexts->game_layer();
+	const scn::component_entry* entry = layer ? layer->catalog().find(name) : contexts->catalog().find(name);
+	return entry && entry->category == scn::component_category::data;
 }
 
 std::uint32_t edt::play_session::pending_steps() const
@@ -830,6 +897,7 @@ void edt::play_session::report_reload(const core::reload_report& outcome, const 
 
 void edt::play_session::set_state(play_state state, play_reason reason)
 {
+	if (state != play_state::paused) m_pause.reset();
 	if (m_state == state) return;
 	m_state = state;
 	egLOG("play", "{} ({})", play_state_name(state), play_reason_name(reason));

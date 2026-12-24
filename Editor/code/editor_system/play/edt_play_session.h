@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_editor_camera.h"
+#include "edt_play_breaks.h"
 #include "edt_play_preflight.h"
 #include <snk/editor/edt_editor_events.h>
 #include <snk/core/core_project_modules.h>
@@ -26,6 +27,8 @@
 namespace inp { class input_router; }
 namespace res { class resource_system; class save_service; }
 namespace gs { class saves; }
+
+namespace scn { class context_set; }
 
 namespace edt
 {
@@ -73,6 +76,8 @@ namespace edt
 		// Every module reload that met a running Play writes what it kept and dropped to
 		// <project_root>/.cache/hot_reload/last_play_snapshot.json (HOT_RELOAD_PLAY.md 3.1). Empty: no report.
 		std::filesystem::path project_root{};
+		// <project>/.snk/play_breaks.json (play_breaks). Empty: the breaks are kept in memory.
+		std::filesystem::path breaks_file{};
 		// The report also holds every world's whole state and the blackboard, not only their counts: costly in a big
 		// world, it is written on the main thread.
 		bool report_full_snapshot = false;
@@ -87,6 +92,15 @@ namespace edt
 		// agent with an error in it is refused unless a person allowed it (allow_problems_once); the restarts after a
 		// module reload are not checked. Null: no check.
 		std::function<std::vector<preflight_problem>()> preflight{};
+	};
+
+	// Why Play stands, when the game (scn::request_pause) or a break (play_breaks) paused it (#565).
+	struct play_pause
+	{
+		play_reason by = play_reason::game;
+		std::string reason;
+		// frames_run() when it paused.
+		std::uint64_t frame = 0;
 	};
 
 	// Play of the scene document (ADR-07, WORLD_CONTEXT.md decision 2): a session of the document, not a document. Start
@@ -134,6 +148,11 @@ namespace edt
 		bool resume(play_reason reason = play_reason::user);
 		// `frames` (>= 1) frames of one fixed step each, then Pause (context_set::step). False when not active.
 		bool step(std::uint32_t frames, play_reason reason = play_reason::user);
+		// Nothing once Play runs, steps or stops again.
+		const std::optional<play_pause>& paused_by() const { return m_pause; }
+		play_breaks& breaks() { return m_breaks; }
+		// Whether the catalog of Play (or the one Play would get) has a component of that name.
+		bool knows_component(std::string_view name) const;
 		// Pending frames of a step; 0 when not stepping or stopped.
 		std::uint32_t pending_steps() const;
 		// Frames the set "play" simulated since Start (context_set::frames_run); 0 when stopped.
@@ -199,6 +218,10 @@ namespace edt
 
 	private:
 		void set_state(play_state state, play_reason reason);
+		// After a frame of the set "play", and before one a pause was asked for between frames.
+		void on_play_frame(scn::context_set& play, const std::optional<std::string>& pause_reason);
+		void pause_for(play_reason by, std::string reason, std::uint64_t frame);
+		void unwatch_play();
 		// The editor camera into the play twin of the active world, out of the twin it was in.
 		void follow_active_world();
 		void mount_user(const std::vector<std::filesystem::path>& roots, bool fresh);
@@ -222,6 +245,11 @@ namespace edt
 		editor_events& m_events;
 		play_session_options m_options;
 
+		std::optional<play_pause> m_pause;
+		play_breaks m_breaks;
+		std::uint64_t m_checked_frame = 0;
+		// frames_run() at the last report of the set: what tells a request of a simulated frame from one made standing.
+		std::uint64_t m_seen_frame = 0;
 		play_state m_state = play_state::stopped;
 		float m_time_scale = 1.0f;
 		std::uint64_t m_seed;

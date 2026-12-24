@@ -48,6 +48,7 @@ edt::play_component::play_component(ports from)
 	}
 	if (m_ports.project != nullptr) options.project_root = m_ports.project->root;
 	options.report_full_snapshot = m_ports.report_full_snapshot;
+	if (m_ports.project != nullptr) options.breaks_file = m_ports.project->snk_dir() / "play_breaks.json";
 	// The problems list, not a dialog: live mode reloads on every build, and a dialog each time would be in the way.
 	// Never from inside the swap: the host refuses a revert while a reload runs, so it waits for the next UI frame.
 	options.revert_module = [this](const std::string& module) {
@@ -99,6 +100,11 @@ edt::play_component::play_component(ports from)
 	m_play = std::make_unique<play_session>(m_ports.level, m_ports.services, m_ports.worlds, m_ports.context.selection(), m_ports.context.events(), std::move(options));
 	m_ports.game_view.set_notice([this] {
 		return m_play && m_play->reloading() ? std::format("Reloading... ({} resources)", m_play->reloading_resources()) : std::string{};
+	});
+	m_ports.game_view.set_banner([this] {
+		const auto& pause = m_play ? m_play->paused_by() : std::nullopt;
+		if (!pause) return std::string{};
+		return std::format("Paused by the {} at frame {}: {}", play_reason_name(pause->by), pause->frame, pause->reason);
 	});
 	m_ports.swap_gate.set_play_hooks([this] {
 		if (m_replay) m_replay->before_worlds_go("the game module was reloaded");
@@ -206,7 +212,7 @@ void edt::play_component::install(std::vector<registration>& out)
 				.replaying = [this] { return m_replay && m_replay->replaying(); }, .dialogs = &m_ports.context.dialogs(), .show_problems = [this] {
 					m_ports.context.panels().set_open(m_ports.problems.get_id(), true);
 					ImGui::SetWindowFocus(m_ports.problems.get_title().c_str());
-				} })) {
+				}, .log_filter = m_ports.log_filter })) {
 		out.push_back(std::move(command));
 	}
 	if (m_replay) {

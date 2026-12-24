@@ -167,7 +167,7 @@ namespace edt
 
 	// Why it changed: a person (menu, shortcut, the editor's own UI), an agent's command, the game module was reloaded
 	// (Play started again after the swap) or is about to be (Play stopped for the swap).
-	enum class play_reason : std::uint8_t { user, agent, module_reloaded, stopped_for_reload };
+	enum class play_reason : std::uint8_t { user, agent, module_reloaded, stopped_for_reload, game, condition };
 
 	inline const char* play_state_name(play_state state)
 	{
@@ -186,6 +186,8 @@ namespace edt
 		case play_reason::agent: return "agent";
 		case play_reason::module_reloaded: return "module_reloaded";
 		case play_reason::stopped_for_reload: return "stopped_for_reload";
+		case play_reason::game: return "game";
+		case play_reason::condition: return "condition";
 		}
 		return "user";
 	}
