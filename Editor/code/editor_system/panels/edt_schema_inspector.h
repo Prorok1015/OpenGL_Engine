@@ -278,6 +278,11 @@ namespace edt::schema_ui
 		std::function<void(std::string_view pointer)> open_reference = nullptr;
 		// The hint of a named value of a keyed field (#1461); null: none.
 		std::function<named_value_hint(std::string_view name)> named_hint = nullptr;
+		// The field to show (a JSON pointer from the root): what holds it is opened, the deepest field drawn on the way is
+		// outlined and, while *scroll, scrolled to. `revealed` is set by that field.
+		std::string_view reveal{};
+		bool* revealed = nullptr;
+		bool* scroll = nullptr;
 	};
 
 	// Draws the visible fields of `schema` for `object` (the whole component, or a nested structure) and edits it in
