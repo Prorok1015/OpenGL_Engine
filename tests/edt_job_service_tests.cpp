@@ -733,6 +733,7 @@ BOOST_AUTO_TEST_CASE(JobList_ShowsRunningJobs)
 	BOOST_TEST(job.at("label").as_string().c_str() == std::string("import"));
 	BOOST_TEST(job.at("status").as_string().c_str() == std::string("running"));
 	BOOST_TEST(!job.at("cancel_requested").as_bool());
+	BOOST_TEST(job.at("cancellable").as_bool());
 }
 
 BOOST_AUTO_TEST_CASE(JobGet_ReportsProgressWhileRunningAndTheOutcomeAfterwards)

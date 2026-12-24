@@ -26,11 +26,12 @@ namespace {
 			"fraction": { "type": "number" },
 			"note": { "type": "string" },
 			"cancel_requested": { "type": "boolean" },
+			"cancellable": { "type": "boolean", "description": "job.cancel would be accepted now" },
 			"error": { "type": "string" },
 			"result": { "description": "What a done job produced (vcs.* jobs: their parsed answer); absent otherwise" },
 			"result_dropped": { "type": "boolean", "description": "The result was dropped to bound the memory of the history" }
 		},
-		"required": ["id", "label", "status", "fraction", "note", "cancel_requested"],
+		"required": ["id", "label", "status", "fraction", "note", "cancel_requested", "cancellable"],
 		"additionalProperties": false
 	})";
 	const std::string JOB_LIST_SCHEMA = std::string(R"({"type":"object","properties":{"jobs":{"type":"array","items":)") + JOB_SCHEMA
@@ -71,15 +72,18 @@ namespace {
 		return filter == nullptr || !filter->visible || filter->visible(edt::k_agent_build_category, from);
 	}
 
-	json::value job_json(const edt::job_service::job_info& job, const cmd::log_read_filter* filter, const cmd::origin& from)
+	json::value job_json(const edt::job_service& jobs, const edt::job_service::job_info& job, const cmd::log_read_filter* filter,
+		const cmd::origin& from)
 	{
+		const bool cancellable = job.status == edt::job_status::running && !job.cancel_requested && !jobs.cancel_refusal(job.id);
 		json::object out{
 			{ "id", static_cast<std::int64_t>(job.id) },
 			{ "label", json::string(shown(filter, job.label, from)) },
 			{ "status", json::string(edt::job_status_name(job.status)) },
 			{ "fraction", static_cast<double>(job.fraction) },
 			{ "note", json::string(shown(filter, job.note, from)) },
-			{ "cancel_requested", job.cancel_requested } };
+			{ "cancel_requested", job.cancel_requested },
+			{ "cancellable", cancellable } };
 		if (!job.error.empty()) out["error"] = json::string(shown(filter, job.error, from));
 		if (job.result) out["result"] = edt::agent_job_result(*job.result, filter, from);
 		if (job.result_dropped) out["result_dropped"] = true;
@@ -108,7 +112,7 @@ std::vector<edt::registration> edt::register_job_commands(cmd::command_registry&
 	list.result_schema = json::parse(JOB_LIST_SCHEMA);
 	list.invoke = [&jobs, filter](const cmd::call& request) {
 		json::array entries;
-		for (const auto& job : jobs.list()) entries.push_back(job_json(job, filter, request.from));
+		for (const auto& job : jobs.list()) entries.push_back(job_json(jobs, job, filter, request.from));
 		return cmd::result::success(json::object{ { "jobs", std::move(entries) } });
 	};
 	keep(out, commands.add(std::move(list)));
@@ -125,7 +129,7 @@ std::vector<edt::registration> edt::register_job_commands(cmd::command_registry&
 		const std::uint64_t id = *parsed;
 		const auto job = jobs.info(id);
 		if (!job) return cmd::result::failure(cmd::codes::not_found, std::format("no job {}", id));
-		return cmd::result::success(job_json(*job, filter, request.from));
+		return cmd::result::success(job_json(jobs, *job, filter, request.from));
 	};
 	keep(out, commands.add(std::move(get)));
 
