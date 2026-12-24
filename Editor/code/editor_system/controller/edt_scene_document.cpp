@@ -6,6 +6,14 @@
 
 void edt::scene_document::commit(std::string_view label, commit_mode mode)
 {
+	commit_worlds(label, mode);
+	if (m_after_change) {
+		m_after_change();
+	}
+}
+
+void edt::scene_document::commit_worlds(std::string_view label, commit_mode mode)
+{
 	if (m_edits_locked) {
 		// Every edit path checks edits_locked() before it touches the descs; one that reaches here is a missed check.
 		egLOG_WARN("play", "edit '{}' refused: stop Play to edit", label);
@@ -157,8 +165,8 @@ edt::rollback_result edt::scene_document::rollback_group(std::uint64_t group)
 		return result;
 	}
 	// Rolls nothing back (no group, a conflict at its newest edit): nobody is told the worlds change.
-	auto before = m_before_apply;
-	m_before_apply = nullptr;
+	auto before = m_before_change;
+	m_before_change = nullptr;
 	const bool applied = apply_history("Rollback", [&] {
 		m_history.rollback_group(group, result, [&] {
 			if (before) {
@@ -171,7 +179,7 @@ edt::rollback_result edt::scene_document::rollback_group(std::uint64_t group)
 			m_index.rebuild(world_descs);
 		}
 	});
-	m_before_apply = std::move(before);
+	m_before_change = std::move(before);
 	result.failed = !applied;
 	return result;
 }
@@ -181,8 +189,8 @@ bool edt::scene_document::apply_history(std::string_view what, const std::functi
 	bool ok = true;
 	const std::vector<std::string> prefabs_before = prefabs_in_use();
 	try {
-		if (m_before_apply) {
-			m_before_apply();
+		if (m_before_change) {
+			m_before_change();
 		}
 		m_index.begin_applied();
 		apply();
@@ -204,6 +212,9 @@ bool edt::scene_document::apply_history(std::string_view what, const std::functi
 		ok = false;
 	}
 	look_for_returned_prefabs(what, prefabs_before);
+	if (m_after_change) {
+		m_after_change();
+	}
 	return ok;
 }
 
