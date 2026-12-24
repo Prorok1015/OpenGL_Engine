@@ -181,6 +181,11 @@ namespace
 		}
 	}
 
+	bool is_ui_scale(float scale)
+	{
+		return scale > 0.f && scale <= gs::k_recording_max_ui_scale;
+	}
+
 	bool is_size(glm::ivec2 size)
 	{
 		return size.x >= 0 && size.y >= 0 && size.x <= gs::k_recording_max_pixels && size.y <= gs::k_recording_max_pixels;
@@ -463,6 +468,8 @@ namespace
 		if (const json::object* feed = from.object("feed")) frame.feed = feed_of(*feed, bad);
 		frame.window = ints_of<2>(from, "window", frame.window);
 		if (!is_size(frame.window)) from.fail<int>("window");
+		frame.ui_scale = from.real("ui_scale", frame.ui_scale);
+		if (!is_ui_scale(frame.ui_scale)) from.fail<float>("ui_scale");
 		frame.quiet = from.flag("quiet", frame.quiet);
 		if (const json::value* actions = line.if_contains("actions")) frame.actions = actions->is_null() ? nullptr : actions_of(from, "actions");
 		frame.injected = edges_of(from, "injected");
@@ -611,6 +618,7 @@ std::string gs::recording_writer::begin(const recording_header& header)
 std::string gs::recording_writer::add(const recorded_frame& frame)
 {
 	if (!is_size(frame.window)) return fail(std::format("a window of {}x{} is over the limit of {}", frame.window.x, frame.window.y, k_recording_max_pixels));
+	if (!is_ui_scale(frame.ui_scale)) return fail(std::format("a UI scale of {} is not one a recording can say", frame.ui_scale));
 	if (!is_rect(frame.feed.rect)) return fail("the game view lies outside of what a recording can say");
 	json::object line;
 	if (json::array keys = changes_of(m_last.input.keyboard, frame.input.keyboard); !keys.empty()) line["keys"] = std::move(keys);
@@ -620,6 +628,7 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	if (frame.input.scroll != glm::vec2{ 0.f }) line["wheel"] = json_of(frame.input.scroll);
 	if (frame.feed != m_last.feed) line["feed"] = json_of(frame.feed);
 	if (frame.window != m_last.window) line["window"] = json_of(frame.window);
+	if (frame.ui_scale != m_last.ui_scale) line["ui_scale"] = static_cast<double>(frame.ui_scale);
 	if (frame.quiet != m_last.quiet) line["quiet"] = frame.quiet;
 	if (frame.injected.size() > k_recording_max_injected) return fail(std::format("{} injected actions in one frame", frame.injected.size()));
 	if (!frame.injected.empty()) line["injected"] = json_of(frame.injected);

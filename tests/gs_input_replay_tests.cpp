@@ -304,6 +304,32 @@ BOOST_AUTO_TEST_CASE(ThePanelsOfAnotherSize_DoNotReachTheReplay)
 	BOOST_TEST((seen == std::vector<glm::ivec2>{ { 0, 0 }, { 640, 360 }, { 640, 360 }, { 640, 360 }, { 800, 450 }, { 800, 450 } }));
 }
 
+BOOST_AUTO_TEST_CASE(TheScaleOfTheMonitorOfTheRecording_IsTheOneReplayed)
+{
+	std::string text;
+	host first;
+	auto tape = recorder_of(first, text);
+	for (const float scale : { 1.5f, 1.5f, 1.f }) {
+		gs::tape_frame now{ std::chrono::duration<float>(0.01f), first.actions, { 800, 400 }, scale };
+		tape->begin_frame(now);
+		first.mgr.update(now.dt);
+		tape->end_frame();
+	}
+	tape->finish("done");
+
+	host second;
+	gs::input_replayer replayed(second.mgr, second.router, read(text), { .set = "level" });
+	std::vector<float> seen;
+	for (int i = 0; i < 3; ++i) {
+		gs::tape_frame now{ std::chrono::duration<float>(0.01f), second.actions, { 800, 400 }, 1.f };
+		replayed.begin_frame(now);
+		seen.push_back(now.ui_scale);
+		second.mgr.update(now.dt);
+		replayed.end_frame();
+	}
+	BOOST_TEST((seen == std::vector<float>{ 1.5f, 1.5f, 1.f }));
+}
+
 BOOST_AUTO_TEST_CASE(ACameraTheReplayDoesNotHave_IsADivergence)
 {
 	std::string text;
@@ -819,7 +845,7 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1]})", R"({"dt":-2})",
 			 R"({"f":0,"dt":0.1,"keys":[100000]})", R"({"f":0,"dt":0.1,"buttons":[-100000]})", R"({"f":0,"dt":0.1,"at":[1]})",
 			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"f":0,"dt":0.1,"run":{"mode":"play","time_scale":-1}})",
-			 R"({"f":0,"dt":0.1,"window":[20000,1]})", R"({"f":0,"dt":0.1,"window":[-1,1]})", R"({"switched":0})",
+			 R"({"f":0,"dt":0.1,"window":[20000,1]})", R"({"f":0,"dt":0.1,"window":[-1,1]})", R"({"f":0,"dt":0.1,"ui_scale":0})", R"({"f":0,"dt":0.1,"ui_scale":100})", R"({"switched":0})",
 			 R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[0,0,2147483647,1]}})", R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[5,0,1,1]}})",
 			 R"({"f":0,"dt":0.1,"views":[1]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,100000,1]}]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,16384,16384]}]})",
 			 R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,8192,8192]},{"rect":[0,0,8192,8192]},{"rect":[0,0,1,1]}]})", R"({"mark":3,"text":"a"})",

@@ -29,10 +29,11 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 {
 	registry.set_body(app::builtin_stage::update, [](app::stage_context& c) {
 		auto& contexts = c.storage.require<scn::context_manager>();
+		float ui_scale = 1.f;
 		{
 			const auto window = contexts.follows_monitor_scale() && c.storage.has_value<wnd::window_system>()
 				? c.storage.require<wnd::window_system>().get_active_window() : nullptr;
-			contexts.set_system_ui_scale(scn::system_ui_scale(cfg_ui_system_scale, window ? window->get_content_scale() : 1.f));
+			ui_scale = scn::system_ui_scale(cfg_ui_system_scale, window ? window->get_content_scale() : 1.f);
 		}
 		// Kept for the frame: what ends a recording or a replay may empty the slot meanwhile.
 		const std::shared_ptr<gs::input_tape> tape = c.storage.has_value<gs::input_tape_slot>() ? c.storage.require<gs::input_tape_slot>().tape : nullptr;
@@ -51,11 +52,13 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			}
 			gs::display_routing displays;
 			if (tape) {
-				gs::tape_frame frame{ c.dt, std::move(actions), window_size.value_or(glm::ivec2{ 0 }) };
+				gs::tape_frame frame{ c.dt, std::move(actions), window_size.value_or(glm::ivec2{ 0 }), ui_scale };
 				tape->begin_frame(frame);
 				actions = std::move(frame.actions);
+				ui_scale = frame.ui_scale;
 				if (window_size || frame.window != glm::ivec2{ 0 }) window_size = frame.window;
 			}
+			contexts.set_system_ui_scale(ui_scale);
 			displays.window_size = window_size.value_or(glm::ivec2{ 0 });
 			if (c.storage.has_value<rnd::render_system>()) {
 				auto& textures = c.storage.require<rnd::render_system>().get_texture_manager();
@@ -68,6 +71,8 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			}
 			gs::route_input(router, contexts, actions, displays);
 			router.clear_bindings();
+		} else {
+			contexts.set_system_ui_scale(ui_scale);
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
 		if (window_size) scn::resize_displays(contexts, *window_size);

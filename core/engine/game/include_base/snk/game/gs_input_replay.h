@@ -34,6 +34,8 @@ namespace gs
 		std::chrono::duration<float> dt{ 0.f };
 		std::shared_ptr<const inp::action_map> actions;
 		glm::ivec2 window{ 0 };
+		// context_manager::set_system_ui_scale: the layout of the screen displays depends on it.
+		float ui_scale = 1.f;
 	};
 
 	// Main thread; the update stage calls the two around the frame of the worlds.

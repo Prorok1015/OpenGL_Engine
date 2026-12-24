@@ -283,6 +283,7 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	m_frame = recorded_frame{};
 	m_frame.dt = frame.dt.count();
 	m_frame.window = frame.window;
+	m_frame.ui_scale = frame.ui_scale;
 	m_frame.actions = frame.actions;
 	m_frame.feed = m_router.feed_of(m_options.set);
 	m_frame.input = m_router.raw_state();
@@ -437,6 +438,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	switch (ready(*set)) {
 	case readiness::wait:
 		frame.window = m_next->window;
+		frame.ui_scale = m_next->ui_scale;
 		hold(*set);
 		return;
 	case readiness::never:
@@ -465,6 +467,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	set->set_next_dt(std::chrono::duration<float>(m_next->dt));
 	frame.actions = m_next->actions;
 	frame.window = m_next->window;
+	frame.ui_scale = m_next->ui_scale;
 	m_playing = true;
 }
 

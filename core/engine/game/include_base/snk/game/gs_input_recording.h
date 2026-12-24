@@ -44,6 +44,7 @@ namespace gs
 	inline constexpr std::size_t k_recording_max_marks = 1000;
 	// Of a side of a window or of a viewport (a replay makes a texture of that size), and of a place in it.
 	inline constexpr int k_recording_max_pixels = 16384;
+	inline constexpr float k_recording_max_ui_scale = 16.f;
 	// Pixels of one viewport, and of all the game cameras of the worlds: their targets are made when they draw.
 	inline constexpr std::int64_t k_recording_max_view_area = 64ll * 1024 * 1024;
 	inline constexpr std::int64_t k_recording_max_views_area = 2 * k_recording_max_view_area;
@@ -125,6 +126,7 @@ namespace gs
 		bool cursor_jumped = false;
 		inp::input_feed feed{};
 		glm::ivec2 window{ 0 };
+		float ui_scale = 1.f;
 		// Nothing was loading and no task of the set ran.
 		bool quiet = true;
 		// The worlds were replaced by the level the set had asked for.
