@@ -82,6 +82,7 @@
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_engine_component_list.h>
@@ -192,6 +193,8 @@ namespace gs
 			// Passed by value to and from the exports of scn::spatial_world and the raycast functions; a module builds a shape for
 			// overlap_shape (#1328).
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,
+			// By reference into the exports of scn::debug_draw (#566).
+			scn::debug_draw::style,
 			// Engine events a module's event_reader<T> copies out of the bus.
 			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
 			// #1634: the pointer events of UI elements and the ctx of a world a screen display gives input.

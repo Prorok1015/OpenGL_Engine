@@ -525,8 +525,8 @@
   - `transparent` → `draw` { `queue: transparent`, MRT `accum` (`ONE, ONE`, `clear` 0) + `reveal` (`ZERO, ONE_MINUS_SRC_COLOR`, `clear` 1),
     глубина `depth` (`load`), `lequal` без записи, `polygon: camera`, `when_empty: skip` } — у обоих видов глубина prepass
     (`rnd_transparent_pass.cpp:48-75`).
-  - `debug_screen` / `debug_texture` → проход-код `debug_lines` (бэкбуфер / текстура вида с глубиной `depth`, глубина выключена,
-    `rnd_debug_pass.cpp:79-97`).
+  - `debug_screen` / `debug_texture` → проход-код `debug_lines` (бэкбуфер / текстура вида с глубиной `depth`, глубина выключена). С #566
+    проход идёт после `compose`, линии с проверкой глубины рисуются в нём же первой порцией.
   - `composition` → `fullscreen` { `inputs: accum, reveal`, цель `view.color`, `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, глубина `always` без
     записи }; пропускается, если вход не «записан» (шаг 1 — не создан, выше). **[ревью]** Шаг 1 сохраняет квад 4 вершины / 6 индексов и
     фиксированные слоты композиции (`rnd_composition_pass.cpp:90-113`): `inputs` привязываются к ним по порядку.

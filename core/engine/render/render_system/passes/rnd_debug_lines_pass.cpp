@@ -50,8 +50,8 @@ namespace
 		{
 			PROFILE_SCOPE("Pass.Debug");
 			const rnd::render_packet_t& packet = view.packet();
-			const auto& lines = packet.debug_draws.lines;
-			if (lines.empty()) return;
+			const rnd::debug_draw_data_t& debug = packet.debug_draws;
+			if (debug.empty()) return;
 
 			ensure_resources(drv);
 			if (!m_shader) return;
@@ -64,7 +64,6 @@ namespace
 			rnd::driver::pipeline_desc state = m_state;
 			rnd::driver::set_target_formats(drv, state, pass);
 			state.set_layouts = context.layouts().frame_only();
-			rnd::pass_pipelines pipelines(drv, context, state);
 
 			rnd::global_params params;
 			params.view = packet.camera.view_matrix;
@@ -76,15 +75,17 @@ namespace
 			drv.set_viewport(view.render_area());
 
 			std::pmr::vector<debug_vertex_t> vertices(ds::frame_allocator());
-			vertices.reserve(lines.size() * 2);
+			vertices.reserve((debug.depth_tested.size() + debug.lines.size()) * 2);
 			std::pmr::vector<std::uint32_t> indices(ds::frame_allocator());
-			indices.reserve(lines.size() * 2);
-			for (const auto& line : lines) {
-				const auto base = static_cast<std::uint32_t>(vertices.size());
-				vertices.push_back({ line.start, line.color });
-				vertices.push_back({ line.end, line.color });
-				indices.push_back(base);
-				indices.push_back(base + 1);
+			indices.reserve(vertices.capacity());
+			for (const auto* lines : { &debug.depth_tested, &debug.lines }) {
+				for (const rnd::debug_line_t& line : *lines) {
+					const auto base = static_cast<std::uint32_t>(vertices.size());
+					vertices.push_back({ line.start, line.color });
+					vertices.push_back({ line.end, line.color });
+					indices.push_back(base);
+					indices.push_back(base + 1);
+				}
 			}
 
 			const std::size_t vb_size = vertices.size() * sizeof(debug_vertex_t);
@@ -100,14 +101,26 @@ namespace
 			}
 			m_index_buffer->set_data(indices.data(), ib_size, rnd::driver::BUFFER_BINDING::DYNAMIC);
 
-			if (pipelines.bind(m_shader.get())) {
-				drv.set_line_size(1.0f);
-				drv.draw_indices(m_vao, static_cast<unsigned int>(indices.size()), 0);
-			}
+			const auto tested = static_cast<unsigned int>(debug.depth_tested.size() * 2);
+			const auto over = static_cast<unsigned int>(debug.lines.size() * 2);
+			rnd::driver::pipeline_desc tested_state = state;
+			tested_state.depth = { true, false, rnd::driver::depth_state::func::LEQUAL };
+			draw(context, drv, tested_state, tested, 0);
+			draw(context, drv, state, over, tested);
 			drv.end_render_pass();
 		}
 
 	private:
+		void draw(rnd::render_context& context, rnd::driver::driver_interface& drv, const rnd::driver::pipeline_desc& state,
+			unsigned int count, unsigned int first)
+		{
+			if (count == 0) return;
+			rnd::pass_pipelines pipelines(drv, context, state);
+			if (!pipelines.bind(m_shader.get())) return;
+			drv.set_line_size(1.0f);
+			drv.draw_indices(m_vao.get(), count, 0, first);
+		}
+
 		void ensure_resources(rnd::driver::driver_interface& drv)
 		{
 			if (m_vao) return;

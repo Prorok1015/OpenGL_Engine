@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/level/scn_camera_marks.h>
+#include "../scn_debug_draw_list.h"
 #include "../scn_text_request.h"
 #include "scn_own_targets.h"
 #include "scn_screen_overlays.h"
@@ -903,6 +904,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     packet.debug_draws.lines.push_back(line);
                 }
             }
+            detail::extract_debug_draw(reg, packet.debug_draws);
 
             if (view) {
                 view->redraw = waits;

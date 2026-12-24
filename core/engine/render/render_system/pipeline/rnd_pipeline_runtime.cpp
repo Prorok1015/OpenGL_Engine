@@ -4,6 +4,7 @@
 #include "rnd_pass_times.h"
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
+#include <snk/common/logger/engine_log.h>
 
 #include <boost/json.hpp>
 
@@ -401,6 +402,21 @@ void rnd::pipeline_runtime::add_left_out(pipeline_problem problem)
 	}
 }
 
+void rnd::pipeline_runtime::tell_undrawn_debug_lines(const render_packet_t& packet)
+{
+	if (m_debug_lines_told || packet.debug_draws.empty()) {
+		return;
+	}
+	const std::uint32_t this_view = view_of(packet);
+	const bool drawn = std::ranges::any_of(m_passes, [this_view](const pass_entry& entry) {
+		return (entry.views & this_view) != 0u && entry.pass->pass.primitive == "debug_lines";
+	});
+	if (!drawn) {
+		m_debug_lines_told = true;
+		egLOG_WARN("render", "pipeline '{}' has no debug_lines pass for a view: its debug lines are not drawn", m_pipeline.source.view());
+	}
+}
+
 const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::string_view name) const
 {
 	const auto it = std::ranges::find_if(m_targets, [&](const target& t) { return t.name == name; });
@@ -441,6 +457,7 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 		const auto& extent = drv.info(output).data.extent;
 		target_size = { static_cast<int>(extent.width), static_cast<int>(extent.height) };
 	}
+	tell_undrawn_debug_lines(packet);
 	bool drew = false;
 	const std::uint32_t this_view = view_of(packet);
 	bool overlays_begun = false;

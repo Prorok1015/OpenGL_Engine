@@ -6,6 +6,7 @@
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_grid.h>
@@ -999,6 +1000,30 @@ BOOST_AUTO_TEST_CASE(PassParams_AsAFullscreenShaderReadsThem, * tt::disabled())
 	draw();
 	check_at({ 0.f, 0.f, 0.f }, { 0.f, 0.5f }, { 51, 102, 153 });
 	check_at({ 0.f, 0.f, 0.f }, { 1.f, 0.5f }, { 102, 76, 51 });
+}
+
+// #566: a line a pixel, so the patch is filled wherever the rasterizer puts a line.
+BOOST_AUTO_TEST_CASE(DebugLines_AreOverThePicture_OrBehindWhatIsInFrontOfThem, * tt::disabled())
+{
+	constexpr float pixel = 2.f / static_cast<float>(k_side);
+	constexpr color red{ 255, 0, 0 };
+	const auto patch = [&](const glm::vec3& corner, bool depth_test) {
+		scn::debug_draw::grid(world->state(), corner, { pixel, 0.f, 0.f }, { 0.f, 0.25f, 0.f }, { 16, 1 },
+			{ .color = { 1.f, 0.f, 0.f, 1.f }, .seconds = 1e6f, .depth_test = depth_test });
+	};
+	add_quad(k_bottom_left, material({}));
+	add_quad(k_bottom_right, material({}));
+	patch({ -0.625f, -0.625f, -5.f }, true);
+	patch({ 0.375f, -0.625f, -5.f }, false);
+	patch({ -0.625f, 0.375f, -5.f }, true);
+	patch({ -0.625f, -0.25f, -1.f }, true);
+
+	draw();
+	check_point({ -0.5f, -0.5f }, pixel_at({ -0.8f, -0.8f }));
+	BOOST_TEST((pixel_at({ -0.5f, -0.5f }) != red));
+	check_point({ 0.5f, -0.5f }, red);
+	check_point({ -0.5f, 0.5f }, red);
+	check_point({ -0.5f, -0.1f }, red);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

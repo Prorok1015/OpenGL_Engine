@@ -185,7 +185,7 @@ passes: (core/engine/render/render_system/passes/, all : render_pass_interface)
   - skybox_pass: skybox
   - transparent_pass: OIT (Order-Independent Transparency)
   - composition_pass: combine targets into final image
-  - debug_pass: debug draw overlay
+  - debug_lines (pipeline pass type): the lines of scn::debug_draw and of the shown skeletons
   ImGui editor UI is drawn by the gui system, not a render pass here.
 
 [MODULE_LIFECYCLE]

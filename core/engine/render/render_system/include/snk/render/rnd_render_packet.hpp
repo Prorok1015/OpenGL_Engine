@@ -342,7 +342,12 @@ namespace rnd {
 	};
 
 	struct debug_draw_data_t {
+		// Over everything.
 		std::pmr::vector<debug_line_t> lines{ds::frame_allocator()};
+		// Hidden by what is in front of them.
+		std::pmr::vector<debug_line_t> depth_tested{ds::frame_allocator()};
+
+		bool empty() const { return lines.empty() && depth_tested.empty(); }
 	};
 
 	struct skybox_draw_t {
