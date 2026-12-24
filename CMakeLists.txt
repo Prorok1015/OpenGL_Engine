@@ -173,6 +173,8 @@ add_subdirectory(Editor)
 # The shipping host `game` (#591): static engine only, the counterpart of the editor's shared-only executable.
 add_subdirectory(apps/game)
 add_subdirectory(tools/project_migration)
+add_subdirectory(tools/game_cook)
+add_subdirectory(tools/asset_references)
 add_subdirectory(tools/desc_resave)
 add_subdirectory(tools/model_decoder)
 # The editor loads the models descs refer to through the decoder, which it starts from its own folder (#925): so in the
@@ -208,6 +210,8 @@ target_include_directories(unit_tests PRIVATE projects/sandbox/code/src)
 
 target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_edit PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE Boost::unit_test_framework PRIVATE snk::sanitizers)
 target_link_libraries(unit_tests PRIVATE snk::project_migration)
+target_link_libraries(unit_tests PRIVATE snk::game_cook)
+target_link_libraries(unit_tests PRIVATE snk::asset_references)
 # The model import library (#1108): the engine's model adapter and the editor's importer run in the tests.
 if(TARGET snk::model_import_assimp)
 	target_link_libraries(unit_tests PRIVATE snk::model_import_assimp)
@@ -288,6 +292,7 @@ if(SNK_ENGINE_SHARED)
 else()
     # A game module compiled into a static host (snk_add_game_host, #592), run headless by CI.
     add_subdirectory(tests/static_game)
+    add_subdirectory(tests/cook_project)
 endif()
 
 snk_pch_create_owner()

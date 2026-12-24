@@ -1,0 +1,95 @@
+#pragma once
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// What a cook found and did (EPIC-71 section 6.3).
+namespace gck
+{
+	enum class severity : std::uint8_t { error, warning };
+
+	enum class problem_kind : std::uint8_t
+	{
+		missing_reference, // no file at the path, no asset with the ID
+		wrong_type,        // the file is not what the field takes
+		wrong_case,        // the path differs from the file's name in letter case only
+		bad_name,          // a name the pack refuses: not NFC, or another file's in all but letter case
+		forbidden_scheme,  // edt://, cache://, code://, user:// in the data
+		editor_only,       // the file is marked editor_only in its .resource
+		invalid_file,      // unreadable, no JSON, a type nobody registered, newer than the engine
+		missing_id,        // a project file without a .resource
+		duplicate_id,
+		outdated,          // a file of an older format version (#771)
+		override_record,   // an override record a person has to decide
+		raw_model,         // a model file that was not imported
+		declared_asset,    // an asset a module or package.include names is not there
+		project,           // project.snkproj itself, or a folder the cook was given
+		output,            // the pack could not be written, or an unfinished one lies beside it
+	};
+
+	struct problem
+	{
+		severity level = severity::error;
+		problem_kind kind = problem_kind::invalid_file;
+		// The tag of the file the problem is in and the JSON pointer inside it; either may be empty.
+		std::string file;
+		std::string json_pointer;
+		std::string message;
+		// How the walk came to `file`, from a root on; empty for what no walk found.
+		std::vector<std::string> chain;
+	};
+
+	struct packed_file
+	{
+		std::string path;
+		std::string type;
+		// In the pack; 0 when none was written.
+		std::uint64_t size = 0;
+		// The file that led here first, or the root's name ("start_scene", "module game", "package.include", "engine").
+		std::string reached_by;
+	};
+
+	struct removed_override
+	{
+		std::string file;
+		std::string json_pointer;
+		std::string what;
+	};
+
+	enum class cook_status : std::uint8_t { ok, failed, cancelled };
+
+	struct cook_report
+	{
+		cook_status status = cook_status::failed;
+		std::string project;
+		// Of the engine that cooked, "MAJOR.MINOR.PATCH".
+		std::string engine;
+		// The engine_version of project.snkproj.
+		std::string project_engine;
+		std::uint64_t pack_size = 0;
+		std::chrono::milliseconds elapsed{ 0 };
+		// Sorted by path.
+		std::vector<packed_file> files;
+		std::vector<std::string> unreached;
+		std::vector<removed_override> removed_overrides;
+		// In the order they were found.
+		std::vector<problem> problems;
+
+		std::size_t count(severity level) const;
+	};
+
+	// The names report.json uses: "missing_reference", "error", "ok".
+	std::string_view name_of(problem_kind kind);
+	std::string_view name_of(severity level);
+	std::string_view name_of(cook_status status);
+
+	// "error: res://a.desc /worlds/0: message (res://main.desc -> res://a.desc)".
+	std::string to_text(const problem& found);
+
+	std::string report_json(const cook_report& report);
+	// A summary for a person: the totals, the sizes by type, the largest files, the problems; the full lists are in the JSON.
+	std::string report_markdown(const cook_report& report);
+}

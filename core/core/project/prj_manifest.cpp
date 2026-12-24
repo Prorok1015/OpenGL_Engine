@@ -310,9 +310,10 @@ namespace
 		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline)
 	{
 		warn_unknown_fields(root,
-			// migrated_with and applied_steps belong to project migration (tools/project_migration), not to struct manifest.
+			// migrated_with and applied_steps belong to project migration (tools/project_migration), package to the cook
+			// (tools/game_cook), not to struct manifest.
 			{ "format_version", "name", "engine_version", "start_scene", "input_actions", "content_roots", "modules", "platforms",
-				"prefab_limits", "default_pipeline", "migrated_with", "applied_steps" },
+				"prefab_limits", "default_pipeline", "migrated_with", "applied_steps", "package" },
 			"$", warnings);
 
 		const auto required = [&root](std::string_view key) -> const json::value& {

@@ -14,7 +14,7 @@ The table is taken from a Linux GCC configuration with SNK_WITH_ASSIMP=OFF and S
 the font rasterizer library (FreeType) is.
 Regenerate the table (after a CMake target changes its include dirs or defines):
   cmake -S . -B <dir outside the repo> -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-        -DSNK_WITH_ASSIMP=OFF -DSNK_PCH=OFF && tools/dev/syntax_check.py --regen <dir>/compile_commands.json
+        -DCMAKE_BUILD_TYPE=Debug -DSNK_WITH_ASSIMP=OFF -DSNK_PCH=OFF && tools/dev/syntax_check.py --regen <dir>/compile_commands.json
 """
 import argparse
 import json

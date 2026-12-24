@@ -8,8 +8,11 @@
 #include <snk/core/core_module.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/engine/engine_module.h>
+#include <snk/platform/plt_process.h>
 #include <snk/project/prj_project.h>
+#include <snk/resource/res_pack.h>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -66,6 +69,10 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	cfg::set_variable("project/required", "true");
 
 	ds::app_data_storage app_storage;
+	// core_module takes it only when no project is given.
+	if (std::filesystem::path pack = pack_beside(platform::current_executable()); !pack.empty()) {
+		app_storage.construct<res::pack_to_open>(res::pack_to_open{ std::move(pack) });
+	}
 
 	app::modules::module_loader module_loader;
 	module_loader.add_module(std::make_unique<core::core_module>());

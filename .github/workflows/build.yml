@@ -135,7 +135,7 @@ jobs:
             const matrix = [];
             if (fast) {
               matrix.push({ name: 'Windows MSVC Debug', os: 'windows-2025', preset: 'ci-windows-msvc-debug' });
-              matrix.push({ name: 'Linux Clang Debug', os: 'ubuntu-latest', preset: 'ci-linux-clang-debug', targets: 'unit_tests game test_static_game_host' });
+              matrix.push({ name: 'Linux Clang Debug', os: 'ubuntu-latest', preset: 'ci-linux-clang-debug', targets: 'unit_tests game test_static_game_host test_cook_project' });
             }
             if (abi) {
               matrix.push({ name: 'Windows MSVC Shared+PCH', os: 'windows-2025', preset: 'ci-windows-msvc-pch-debug' });
@@ -569,6 +569,52 @@ jobs:
           bash tools/ci/check_decoder_deps.sh build/ci-linux-clang-debug/snk_model_decoder
           bash tools/ci/check_decoder_deps.sh build/ci-linux-clang-debug/tools/model_decoder/snk_model_decoder_selftest
 
+      # US-71-A (#1819): the same game from one .pak next to a copy of the host, alone in a folder: no --project, no
+      # --config, so nothing of the repository is read. The folder has a name outside the code
+      # page of the machine. The pack comes from the cook (US-71-B, #1820).
+      - name: Packed game headless run
+        if: matrix.preset == 'ci-linux-clang-debug'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          mkdir -p game_out
+          log=game_out/packed_game.log
+          package="$RUNNER_TEMP/Игра 游戏"
+          user_dir="$RUNNER_TEMP/packed_game_user"
+          rm -rf "$package" "$user_dir"
+          mkdir -p "$package"
+          cp "build/ci-linux-clang-debug/apps/game/game" "$package/SandboxGame"
+          cooked="$RUNNER_TEMP/cooked"
+          rm -rf "$cooked"
+          if ! env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "build/ci-linux-clang-debug/tests/cook_project/test_cook_project" --config apps/game/config/game.cfg --headless \
+            --project projects/sandbox --set test/cook_output "$cooked" >game_out/cook_stdout.txt 2>game_out/cook.log; then
+            tail -40 game_out/cook.log; echo "::error::the cook of the sandbox failed"; exit 1
+          fi
+          cat "$cooked/report.md"
+          mv "$cooked"/*.pak "$package/SandboxGame.pak"
+          before=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
+          rc=0
+          (cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$package/SandboxGame" --headless \
+            --set resource/user_path "$user_dir" game/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000) \
+            >game_out/packed_game_stdout.txt 2>"$log" || rc=$?
+          tail -20 "$log"
+          trap 'if [ -s game_out/packed_game_stdout.txt ]; then echo "stdout:"; tail -20 game_out/packed_game_stdout.txt; fi' EXIT
+          if [ "$rc" -ne 0 ]; then echo "::error::expected exit code 0, got $rc (124 = timed out)"; exit 1; fi
+          if ! grep -q "are served from a pack of" "$log"; then echo "::error::the game did not run from its pack"; exit 1; fi
+          if ! grep -q "level loaded: .*editor_level.desc" "$log"; then echo "::error::the start level did not load"; exit 1; fi
+          if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the packed game's log"; exit 1; fi
+          if grep -F "is not in the pack" "$log"; then echo "::error::the game asked for a file the pack lacks"; exit 1; fi
+          after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
+          if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
+          # A project given by hand wins over the pack beside the executable.
+          if ! env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$package/SandboxGame" --config apps/game/config/game.cfg --headless --project projects/sandbox \
+            --set resource/user_path "$user_dir" game/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000 \
+            >game_out/packed_game_stdout.txt 2>game_out/project_beside_pack.log; then
+            tail -20 game_out/project_beside_pack.log; echo "::error::--project beside a pack failed"; exit 1
+          fi
+          if grep -q "are served from a pack of" game_out/project_beside_pack.log; then echo "::error::the pack won over --project"; exit 1; fi
+          trap - EXIT
+
       # #592: a game module compiled into the host (snk_add_game_host, tests/static_game). The project's manifest requires
       # it; its system, listed by the start level's world, logs once on its first frame. The run ends after
       # app/exit_after_frames (exit 0) at the default 60 frames per second, so the level has two seconds to load.
@@ -776,6 +822,39 @@ jobs:
 
           expect 0 --project "$fx" --migrate-rollback "$id"
           diff -r --exclude=.snk tests/data/projects/migration_v1 "$fx"
+
+      # US-71-B (#1820): the cook from the editor's command line. The template's module names config/game.desc only in its
+      # code (package_asset). A migrated copy cooks; the template itself (engine 0.0.0) and a scene with a dead reference
+      # are errors in the data, and leave no pack.
+      - name: Cook from the command line
+        run: |
+          editor="${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/Editor/editor"
+          log="${RUNNER_TEMP}/cook.log"
+          out="${RUNNER_TEMP}/cook_out"
+          expect() {
+            want="$1"; shift
+            rc=0
+            env -u DISPLAY -u WAYLAND_DISPLAY timeout 300 "$editor" --config "${GITHUB_WORKSPACE}/Editor/config/editor.cfg" --headless "$@" \
+              > /dev/null 2> "$log" || rc=$?
+            tail -40 "$log"
+            if [ "$rc" -ne "$want" ]; then echo "::error::editor --headless $* exited with $rc, expected $want"; exit 1; fi
+          }
+          rm -rf "$out"
+          expect 0 --project projects/sandbox --package --cook-only --output "$out/sandbox"
+          ls "$out"/sandbox/*.pak
+
+          game="${RUNNER_TEMP}/cooked_template"
+          rm -rf "$game"
+          cp -r "${RUNNER_TEMP}/template_project" "$game"
+          expect 4 --project "$game" --package --cook-only --trust-project --allow-engine-version-mismatch --output "$out/old"
+          if ls "$out"/old/*.pak 2>/dev/null; then echo "::error::a failed cook left a pack"; exit 1; fi
+          expect 0 --project "$game" --migrate --trust-project
+          expect 2 --project "$game" --package --cook-only --output "$out/game"
+          expect 0 --project "$game" --package --cook-only --trust-project --output "$out/game"
+          jq -e '.files[] | select(.path == "res://config/game.desc" and .reached_by == "module game")' "$out/game/report.json"
+          sed -i 's|"name" : "main"|"name" : "res://gone.png"|' "$game/res/levels/main.desc"
+          expect 4 --project "$game" --package --cook-only --trust-project --output "$out/broken"
+          jq -e '.problems[] | select(.kind == "missing_reference")' "$out/broken/report.json"
 
       # #160: the editor as installed (components editor + snake_sdk) finds config/editor.cfg next to its bin/ folder,
       # from another working directory, without --config. #722: and its libraries without LD_LIBRARY_PATH, through
