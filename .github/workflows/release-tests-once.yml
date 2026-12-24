@@ -1,0 +1,84 @@
+# #1859: the first run of the two Release test jobs of nightly.yml, alone. Lives on the branch measure/1859-release-tests
+# only, never merged; one push there is one run.
+name: Release tests (first run)
+
+on:
+  push:
+    branches: [measure/1859-release-tests]
+
+permissions:
+  contents: read
+
+jobs:
+  release-tests:
+    name: Release unit tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux", os: ubuntu-latest, preset: "ci-linux-gcc-release" }
+          - { name: "Windows MSVC", os: windows-latest, preset: "ci-windows-msvc-release" }
+
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-${{ matrix.preset }}
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-${{ matrix.preset }}-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build unit_tests
+        run: cmake --build build/${{ matrix.preset }} --target unit_tests --parallel
+
+      # Into one file with the output of the processes the tests start: an exit code 201 says tests failed, not which.
+      - name: Run unit tests
+        timeout-minutes: 60
+        working-directory: build/${{ matrix.preset }}
+        run: |
+          set -o pipefail
+          ./unit_tests --log_level=test_suite --report_level=short --color_output=no 2>&1 | tee unit_tests.log
+
+      - name: Upload the test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-unit-tests-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/unit_tests.log
+          if-no-files-found: warn
