@@ -606,7 +606,7 @@ BOOST_AUTO_TEST_CASE(the_agents_edits_roll_back_up_to_the_humans)
 	}
 
 	int applied = 0;
-	scene.set_before_history_apply([&applied] { ++applied; });
+	scene.set_before_worlds_change([&applied] { ++applied; });
 	const auto result = scene.rollback_group(group);
 
 	BOOST_TEST(applied == 1);
@@ -657,7 +657,7 @@ BOOST_AUTO_TEST_CASE(a_reorder_by_the_human_stops_the_rollback_of_the_agents_edi
 	scene.commit("move b last");
 	const prefab_node reordered = root();
 	int applied = 0;
-	scene.set_before_history_apply([&applied] { ++applied; });
+	scene.set_before_worlds_change([&applied] { ++applied; });
 
 	const auto result = scene.rollback_group(group);
 
@@ -794,7 +794,7 @@ BOOST_AUTO_TEST_CASE(a_throwing_hook_clears_the_history_and_keeps_the_scene_dirt
 {
 	node(20).name = "b2";
 	scene.commit("rename b");
-	scene.set_before_history_apply([] { throw std::runtime_error("selection"); });
+	scene.set_before_worlds_change([] { throw std::runtime_error("selection"); });
 
 	BOOST_TEST(scene.undo());
 
@@ -814,7 +814,7 @@ BOOST_AUTO_TEST_CASE(a_rollback_that_throws_says_so)
 		node(20).name = "agent b";
 		scene.commit("rename b");
 	}
-	scene.set_before_history_apply([] { throw 42; });
+	scene.set_before_worlds_change([] { throw 42; });
 
 	const auto result = scene.rollback_group(group);
 

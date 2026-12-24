@@ -344,6 +344,17 @@ BOOST_AUTO_TEST_CASE(TheHandover_OfANestedInstancesNode_LendsThePrefabsCache_Wri
 	BOOST_TEST(inspector.override_target() == std::vector<std::uint64_t>{ MESH_ID });
 	BOOST_TEST(handover.shown().replaced() == document->working_replaced());
 
+	// The node is taken out of the instance and an undo and a redo replace the working copy: nothing of it is left to show.
+	scn::override_record removed;
+	removed.target = { MESH_ID };
+	removed.op = scn::override_op::remove;
+	document->working_node({ CARD_ID })->overrides.push_back(removed);
+	BOOST_REQUIRE(document->notify_edited("Remove"));
+	BOOST_REQUIRE(document->undo());
+	BOOST_TEST(handover.follow(*document));
+	BOOST_REQUIRE(document->redo());
+	BOOST_TEST(!handover.follow(*document));
+
 	handover.release(true);
 	BOOST_TEST(!handover.shown().is_prefab());
 	BOOST_TEST(inspector.view_cache() == level_view);

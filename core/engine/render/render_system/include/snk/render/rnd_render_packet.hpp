@@ -346,6 +346,7 @@ namespace rnd {
 		glm::vec3 at{0.0f};
 		// {left, top, width, height} from the point, y down.
 		glm::vec4 rect_px{0.0f};
+		// {u0, v0, u1, v1} in the page.
 		glm::vec4 uv_rect{0.0f};
 		glm::vec4 color{1.0f};
 		texture_id page;

@@ -89,7 +89,7 @@ BOOST_FIXTURE_TEST_CASE(BaseShaderIncludesResolveInsideTheBaseLayer, base_layer_
 
 BOOST_FIXTURE_TEST_CASE(ShadersUsedByBuiltInPassesAreInTheBaseLayer, base_layer_fixture)
 {
-	// Literals from rnd_z_prepass, rnd_composition_pass, rnd_debug_pass and the model importers.
+	// Literals from rnd_z_prepass, rnd_composition_pass, rnd_debug_lines_pass and the model importers.
 	for (const char* name : { "z_prepass", "composition", "debug_line", "sky", "scene" }) {
 		for (const char* ext : { "vert", "frag" }) {
 			const auto tag = std::string{ "res://shaders/" } + name + "." + ext;

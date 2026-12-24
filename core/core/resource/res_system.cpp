@@ -2,6 +2,7 @@
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <snk/resource/adapters/res_text_adapter.h>
 #include <snk/resource/adapters/res_binary_adapter.h>
+#include <snk/common/logger/engine_log_operation.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/project/prj_code.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
@@ -1309,6 +1310,7 @@ void res::resource_system::collect_stage(const res::tag &tag,
     // recorded for the block, and its load warnings go to it.
     auto declared = [&] {
       const res::load_scope scope(block);
+      const engine::log_operation operation("load", tag.view());
       return ad->collect_dependencies(tag, raw->data);
     }();
     // Before the requests: a change of a dependency that lands after them must still find this resource.
@@ -1386,6 +1388,7 @@ void res::resource_system::deserialize_stage(const res::tag &tag,
   }
   try {
     const res::load_scope scope(block);
+    const engine::log_operation operation("load", tag.view());
     // The last touch of the reference graph comes before the result is published: set_ready is the last synchronisation main has with
     // this worker, so a touch after it is unordered against the graph's destructor (#1735). "Settled" means the deserialize returned;
     // the block is ready right after it, as nothing between the two can fail.

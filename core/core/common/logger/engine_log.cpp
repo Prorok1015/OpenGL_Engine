@@ -1,3 +1,4 @@
+#include <snk/common/logger/engine_log_operation.h>
 #include <snk/common/logger/engine_log_sinks.h>
 
 #include <spdlog/spdlog.h>
@@ -48,6 +49,20 @@ namespace {
 	// Listeners running on this thread: a message logged from inside one skips the listeners.
 	thread_local int t_listener_depth = 0;
 	thread_local std::uint64_t t_running_listener_id = 0;
+	thread_local const engine::log_operation* t_operation = nullptr;
+
+	std::string with_operations(std::string_view message)
+	{
+		std::string out(message);
+		out += " [in: ";
+		for (const engine::log_operation* at = t_operation; at; at = at->outer()) {
+			if (at != t_operation) out += " < ";
+			out.append(at->what()).append(" '").append(at->name()).append("'");
+			if (!at->owner().empty()) out.append(" of ").append(at->owner_kind()).append(" '").append(at->owner()).append("'");
+		}
+		out += ']';
+		return out;
+	}
 	struct listener_scope
 	{
 		listener_scope() { ++t_listener_depth; }
@@ -274,8 +289,25 @@ void engine::shutdown_logger()
 	s_initialized = false;
 }
 
+engine::log_operation::log_operation(std::string_view what, std::string_view name, std::string_view owner_kind, std::string_view owner,
+	chain within) noexcept
+	: m_what(what), m_name(name), m_owner_kind(owner_kind), m_owner(owner), m_previous(t_operation), m_within(within)
+{
+	t_operation = this;
+}
+
+engine::log_operation::~log_operation()
+{
+	t_operation = m_previous;
+}
+
 void engine::log_message(std::string_view category, log_level level, std::string_view message)
 {
+	std::string within;
+	if (t_operation && level >= log_level::warn) {
+		within = with_operations(message);
+		message = within;
+	}
 	auto logger = get_or_create_logger(category);
 	auto spd_level = to_spdlog_level(level);
 

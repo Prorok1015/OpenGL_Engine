@@ -9,7 +9,14 @@ project files, byte for byte.
 
     tools/ci/check_two_editors.py --installed-prefix PREFIX --build-editor PATH --build-config PATH --work DIR
 
-Needs a display-less Linux with what tools/run_headless.sh needs, and cmake, ninja and the engine's compiler on PATH.
+Where there is no build tree (the Windows package check) the installed editor runs alone, over the same checks; where
+Build Game cannot be pressed (tools/run_headless.sh is Linux's), `--build-with cmake` builds the module against the
+installed SDK as Build Game would:
+
+    tools/ci/check_two_editors.py --installed-prefix PREFIX --build-with cmake --work DIR
+
+Needs cmake, ninja and the engine's compiler on PATH; `--build-with editor` also a display-less Linux with what
+tools/run_headless.sh needs.
 """
 import argparse
 import filecmp
@@ -31,6 +38,8 @@ EDITED_SPEED = 45.0
 # What the editor and the build write for this machine; the rest of a project is what its team shares.
 PERSONAL = {"build", ".cache", ".snk", "logs", "layout_settings.ini"}
 BUILD_ENDED = "game module built:|the game module was not built|The game build failed"
+EXE = ".exe" if os.name == "nt" else ""
+MODULE_FILE = "game.dll" if os.name == "nt" else "libgame.so"
 
 
 def read_text(path):
@@ -43,7 +52,20 @@ def require(condition, message):
         raise SmokeFailure(message)
 
 
-def build_module(editor, config, project, scratch):
+def require_module(project):
+    path = os.path.join(project, "build", "bin", MODULE_FILE)
+    require(os.path.isfile(path), f"no build/bin/{MODULE_FILE} in {project}")
+
+
+def build_with_cmake(sdk, project):
+    code = os.path.join(project, "code")
+    env = {**os.environ, "SNAKE_SDK_DIR": sdk}
+    subprocess.run(["cmake", "--preset", "debuggame"], cwd=code, env=env, check=True, timeout=600)
+    subprocess.run(["cmake", "--build", "--preset", "debuggame"], cwd=code, env=env, check=True, timeout=900)
+    require_module(project)
+
+
+def build_in_editor(editor, config, project, scratch):
     actions = os.path.join(scratch, "build_actions.txt")
     with open(actions, "w", encoding="utf-8") as handle:
         handle.write(f"key ctrl+b\nwait_log 900 {BUILD_ENDED}\n")
@@ -55,7 +77,7 @@ def build_module(editor, config, project, scratch):
         check=True, timeout=1500, env={**os.environ, "HEADLESS_USER_DIR": os.path.join(scratch, "user")})
     log = read_text(os.path.join(scratch, "build", "editor.log"))
     require("game module built:" in log, f"{editor} did not build the game module, see its log in {scratch}/build")
-    require(os.path.isfile(os.path.join(project, "build", "bin", "libgame.so")), f"no build/bin/libgame.so in {project}")
+    require_module(project)
 
 
 def tool(session, request_id, name, args=None):
@@ -146,17 +168,21 @@ def shared_files(project):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--installed-prefix", required=True, help="cmake --install prefix with the editor and snake_sdk")
-    parser.add_argument("--build-editor", required=True)
-    parser.add_argument("--build-config", required=True)
+    parser.add_argument("--build-editor", help="the build tree's editor; without it the installed one runs alone")
+    parser.add_argument("--build-config")
+    parser.add_argument("--build-with", choices=["editor", "cmake"], default="editor")
     parser.add_argument("--work", required=True, help="an empty folder outside the repository")
     parser.add_argument("--frames", type=int, default=60)
     arguments = parser.parse_args()
+    if bool(arguments.build_editor) != bool(arguments.build_config):
+        parser.error("--build-editor and --build-config go together")
+    if arguments.build_editor and arguments.build_with == "cmake":
+        parser.error("--build-with cmake builds against the installed SDK: the build tree's editor has its own")
 
     prefix = os.path.abspath(arguments.installed_prefix)
-    editors = {
-        "installed": (os.path.join(prefix, "bin", "editor"), os.path.join(prefix, "config", "editor.cfg")),
-        "build": (os.path.abspath(arguments.build_editor), os.path.abspath(arguments.build_config)),
-    }
+    editors = {"installed": (os.path.join(prefix, "bin", "editor" + EXE), os.path.join(prefix, "config", "editor.cfg"))}
+    if arguments.build_editor:
+        editors["build"] = (os.path.abspath(arguments.build_editor), os.path.abspath(arguments.build_config))
     work = os.path.abspath(arguments.work)
     pristine = os.path.join(work, "pristine")
     shutil.copytree(TEMPLATE, pristine)
@@ -167,11 +193,18 @@ def main():
             projects[name] = os.path.join(scratch, "project")
             shutil.copytree(pristine, projects[name])
             print(f"== the {name} editor: {editor}")
-            build_module(editor, config, projects[name], scratch)
+            os.makedirs(scratch, exist_ok=True)
+            if arguments.build_with == "cmake":
+                build_with_cmake(os.path.join(prefix, "lib", "cmake", "snake_sdk"), projects[name])
+            else:
+                build_in_editor(editor, config, projects[name], scratch)
             states[name] = play_and_save(editor, config, projects[name], scratch, arguments.frames)
             check_saved_level(projects[name])
             print(f"{name}: {states[name]}")
 
+        if "build" not in editors:
+            print("check_two_editors: the installed editor alone passed")
+            return 0
         require(states["installed"] == states["build"], f"the worlds differ: {states}")
         files = shared_files(projects["installed"])
         require(files == shared_files(projects["build"]),

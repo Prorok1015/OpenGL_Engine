@@ -119,8 +119,13 @@ namespace edt
 		void set_file_exists(std::function<bool(const res::tag&)> exists) { m_file_exists = std::move(exists); }
 		// The prefab files the last undo, redo or rollback found missing.
 		const std::vector<std::string>& missing_prefabs() const { return m_missing_prefabs; }
-		// Runs before undo, redo or a rollback changes the worlds: pointers into them (the selection) go stale.
-		void set_before_history_apply(std::function<void()> fn) { m_before_apply = std::move(fn); }
+		// Runs before undo, redo, a rollback or an edit that calls about_to_change() changes the worlds: pointers into them (the
+		// selection) go stale.
+		void set_before_worlds_change(std::function<void()> fn) { m_before_change = std::move(fn); }
+		// Runs when a commit, an undo, a redo or a rollback is over: the worlds are rebuilt and document_changed was announced.
+		void set_after_worlds_change(std::function<void()> fn) { m_after_change = std::move(fn); }
+		// For an edit that adds, removes or moves nodes: called right before it touches the descs, commit() follows.
+		void about_to_change() { if (m_before_change) m_before_change(); }
 		// Who makes the edits committed now; edits of an agent are recorded as its (AI_INTEGRATION.md §3.4).
 		const cmd::origin& edit_origin() const { return m_origin; }
 		cmd::origin exchange_edit_origin(cmd::origin origin) { return std::exchange(m_origin, std::move(origin)); }
@@ -164,6 +169,7 @@ namespace edt
 		autosave_snapshot autosave_capture() const override;
 
 	private:
+		void commit_worlds(std::string_view label, commit_mode mode);
 		scene_history_index::diff_result record_edit(std::string_view label);
 		// Runs `apply` (an undo, a redo, a rollback) between the before-apply hook and the reload of the worlds it changed.
 		// False when one of them threw: the history was cleared (recover_from_apply).
@@ -188,7 +194,8 @@ namespace edt
 		scene_history_index m_index;
 		scene_commit_stats m_last_stats;
 		cmd::origin m_origin = cmd::origin::ui();
-		std::function<void()> m_before_apply;
+		std::function<void()> m_before_change;
+		std::function<void()> m_after_change;
 		std::function<bool(const res::tag&)> m_file_exists;
 		std::vector<std::string> m_missing_prefabs;
 		editor_events* m_events = nullptr;

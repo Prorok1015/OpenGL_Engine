@@ -342,6 +342,7 @@ BOOST_AUTO_TEST_CASE(AnEmbeddedWorldInsideAnEmbeddedWorld_HasATargetOfItsOwn)
 	BOOST_TEST(rows_of_all_worlds().empty());
 }
 
+#if SNK_TEST_COUNTS_HEAP
 BOOST_AUTO_TEST_CASE(TheTargetsOfAWarmFrame_TakeNothingFromTheHeap)
 {
 	const res::tag monitor = store_monitor_prefab();
@@ -356,6 +357,7 @@ BOOST_AUTO_TEST_CASE(TheTargetsOfAWarmFrame_TakeNothingFromTheHeap)
 	heap.stop();
 	BOOST_TEST(heap.count() == 0u);
 }
+#endif
 
 // Hidden is not gone: the picture stays.
 BOOST_AUTO_TEST_CASE(AnEmbeddedWorldThatIsNotDrawn_KeepsItsTexture)

@@ -5,6 +5,7 @@
 #include "rnd_view_rect.h"
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_operation.h>
 
 #include <boost/json.hpp>
 
@@ -473,6 +474,7 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 			if (draws && under_overlays) under_overlays();
 		}
 		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
+		const engine::log_operation operation("pass", entry.pass->name, "pipeline", m_pipeline.source.view());
 		{
 			const pass_times::scope timed(times, m_pipeline.source.view(), entry.pass->name);
 			entry.instance->execute(view, drv);
