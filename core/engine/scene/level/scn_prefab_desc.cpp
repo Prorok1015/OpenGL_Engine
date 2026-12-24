@@ -1465,9 +1465,9 @@ void judge_fields(const scn::ecs_assembler& assembler, const prefab_node& node, 
 	}
 }
 
-// The first `roots` of `open` are the file the records are written in, as in materialize.
+// The first `roots` of `open` are the file the records are written in, as in materialize; `own` as there.
 judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node& node, std::span<const res::tag> open, std::size_t roots,
-	std::size_t guard, bool with_fields)
+	std::size_t guard, bool with_fields, marks_view own)
 {
 	judged_records found;
 	if (guard == 0) return found;
@@ -1475,7 +1475,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 	res::tag source;
 	expansion made;
 	stale_sink sink;
-	if (!materialize(assembler, node, out, source, open, roots, made, {}, &sink)) return found;
+	if (!materialize(assembler, node, out, source, open, roots, made, own, &sink)) return found;
 	found.stale = std::move(sink.stale);
 	found.unjudged = std::move(sink.unjudged);
 	found.migrated = std::move(sink.migrated);
@@ -1484,8 +1484,9 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 	});
 	if (with_fields && sets_components) judge_fields(assembler, node, open, roots, sink.forwarded, found.unjudged, found.stale);
 
+	std::ranges::sort(made.marks, {}, &scope_mark::path);
 	std::vector<res::tag> inside(open.begin(), open.end());
-	if (!source.string().empty()) inside.push_back(source);
+	inside.insert(inside.end(), made.chain.begin(), made.chain.end());
 	std::vector<std::pair<std::vector<uint64_t>, std::vector<const stale_sink::forward*>>> by_instance;
 	for (const auto& note : sink.forwarded) {
 		auto group = std::ranges::find(by_instance, note.prefix, &decltype(by_instance)::value_type::first);
@@ -1497,13 +1498,18 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 	}
 	for (const auto& [prefix, notes] : by_instance) {
 		const prefab_node* nested = &out;
+		// As a spawn walks down: a node an outer file put here is not inside the prefabs opened since.
+		marks_view marks{ made.marks, 0 };
+		std::span<const res::tag> nested_open = inside;
 		for (const uint64_t id : prefix) {
 			auto child = std::ranges::find(nested->children, id, &prefab_node::node_id);
 			if (child == nested->children.end()) { nested = nullptr; break; }
+			marks = marks.child(static_cast<std::size_t>(child - nested->children.begin()));
+			if (const scope_mark* outer = marks.here()) nested_open = nested_open.first(std::min(outer->depth, nested_open.size()));
 			nested = &*child;
 		}
 		if (!nested) continue;
-		judged_records inner = judge_node(assembler, *nested, inside, roots, guard - 1, with_fields);
+		judged_records inner = judge_node(assembler, *nested, nested_open, roots, guard - 1, with_fields, marks);
 		for (const auto* note : notes) {
 			const auto take = [note](const std::vector<scn::stale_override>& from, std::vector<scn::stale_override>& into) {
 				for (const scn::stale_override& entry : from) {
@@ -1528,7 +1534,7 @@ judged_records judge_written_in(const scn::ecs_assembler& assembler, const prefa
 	constexpr std::size_t nesting_followed = 64;
 	const bool known = !file.string().empty();
 	const std::span<const res::tag> open = known ? std::span<const res::tag>(&file, 1) : std::span<const res::tag>{};
-	return judge_node(assembler, node, open, known ? 1 : 0, nesting_followed, with_fields);
+	return judge_node(assembler, node, open, known ? 1 : 0, nesting_followed, with_fields, {});
 }
 
 }
