@@ -23,6 +23,10 @@
 # Action script commands (lines starting with # are comments):
 #   sleep SECONDS            wait (fractions allowed)
 #   wait_log SECONDS REGEX   wait until a line of the editor log matches REGEX (grep -E); fails after SECONDS
+#   press_until TRIES SECONDS KEYS REGEX
+#                            press KEYS (as key does) and wait SECONDS for a line of the editor log that matches REGEX; again,
+#                            up to TRIES times. Still nothing: silent.png (the screen) and stacks.txt (the editor's threads)
+#                            go next to the log and the run fails
 #   click X Y [BUTTON]       move to X,Y and click (BUTTON 1=left default, 3=right)
 #   dclick X Y               double click
 #   drag X1 Y1 X2 Y2         press at X1,Y1, move to X2,Y2, release
@@ -187,6 +191,23 @@ item_center() {
 	echo "$center"
 }
 
+# What tells a lost key press from a dialog in the way and from an editor that hangs.
+report_silence() {
+	local dir; dir="$(dirname "$SHOT")"
+	import -window root "$dir/silent.png" || true
+	{
+		ps -L -o tid,stat,pcpu,wchan:24,comm -p "$EDITOR_PID" || true
+		if command -v gdb >/dev/null; then
+			# The editor is not a child of gdb, which the kernel's ptrace_scope refuses without root.
+			local root=(); sudo -n true 2>/dev/null && root=(sudo -n)
+			"${root[@]}" timeout 180 gdb -p "$EDITOR_PID" -batch -ex "thread apply all bt 40" 2>&1 || true
+		else
+			echo "no gdb: no stacks"
+		fi
+	} >"$dir/stacks.txt"
+	echo "the screen: $dir/silent.png, the editor's threads: $dir/stacks.txt" >&2
+}
+
 # Wait for the editor window so actions do not race window creation.
 for _ in $(seq 1 60); do
 	alive || break
@@ -249,6 +270,23 @@ if [[ -n "$ACTIONS" ]]; then
 					echo "error: no line matching '$pattern' within $a s; log: $LOG" >&2
 					tail -20 "$LOG" >&2
 					report_stuck
+					exit 1
+				fi ;;
+			press_until)
+				answered=""
+				for try in $(seq 1 "$a"); do
+					echo "press $c, try $try of $a"
+					xdotool key --delay 50 "$c"
+					for _ in $(seq 1 $((b * 2))); do
+						grep -qE -- "$d" "$LOG" && { answered=1; break 2; }
+						alive || break 2
+						sleep 0.5
+					done
+				done
+				if [[ -z "$answered" ]]; then
+					echo "error: no line matching '$d' after $c ($a tries, $b s each; editor alive: $(alive && echo yes || echo no)); log: $LOG" >&2
+					tail -20 "$LOG" >&2
+					if alive; then report_silence; fi
 					exit 1
 				fi ;;
 			click) xdotool mousemove "$a" "$b"; sleep 0.4; xdotool click "${c:-1}" ;; # hover first: ImGui needs a frame at the new position
