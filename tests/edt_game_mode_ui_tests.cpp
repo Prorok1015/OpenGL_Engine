@@ -185,7 +185,7 @@ BOOST_AUTO_TEST_CASE(ASwallowedChordAndAMessageWindow_LeaveALineInTheLog)
 	shortcut_rig rig;
 	std::vector<std::string> lines;
 	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view category, engine::log_level, std::string_view text) {
-		if (category == "editor/keys" || category == "dialog") lines.push_back(std::string(category) + ": " + std::string(text));
+		if (category == "editor/keys" || category == "dialog/message") lines.push_back(std::string(category) + ": " + std::string(text));
 	});
 	rig.press(ImGuiKey_F5);
 	BOOST_TEST(rig.presses == 1);
@@ -198,7 +198,7 @@ BOOST_AUTO_TEST_CASE(ASwallowedChordAndAMessageWindow_LeaveALineInTheLog)
 	BOOST_TEST(rig.presses == 1);
 	BOOST_REQUIRE_EQUAL(lines.size(), 3u);
 	BOOST_TEST(lines[0] == "editor/keys: F6: no action ran, none is enabled for it here");
-	BOOST_TEST(lines[1] == "dialog: The game was not built: busy");
+	BOOST_TEST(lines[1] == "dialog/message: The game was not built: busy");
 	BOOST_TEST(lines[2] == "editor/keys: F5: ignored, a dialog or a key capture is open");
 }
 

@@ -570,9 +570,9 @@ edt::dialog_service::dialog_id edt::dialog_service::message(message_level level,
 	// A window is all the person sees of a refusal: the log is all a script or a bug report has. Never [error], which
 	// fails a CI run for what the editor handled.
 	if (level == message_level::info) {
-		egLOG_INFO("dialog", "{}", text);
+		egLOG_INFO("dialog/message", "{}", text);
 	} else {
-		egLOG_WARN("dialog", "{}", text);
+		egLOG_WARN("dialog/message", "{}", text);
 	}
 	return enqueue(std::make_unique<message_request>(m_next_id, level, std::move(text)));
 }
