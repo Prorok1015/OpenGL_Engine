@@ -77,7 +77,10 @@ std::vector<edt::connection> edt::wire_selection(
 	};
 
 	std::vector<connection> connections;
-	connections.reserve(5);
+	connections.reserve(6);
+
+	// Whoever selects or clears meanwhile decides: a change that never came to its commit must not bring the old selection back later.
+	connections.push_back(events.selection_changed.subscribe([kept](const selection&) { kept->reset(); }));
 
 	// selection_changed: hierarchy, then inspector, then viewport. Each is an independent setter.
 	connections.push_back(events.selection_changed.subscribe([&hierarchy, from_hierarchy](const selection& sel) {

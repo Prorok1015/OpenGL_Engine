@@ -295,6 +295,24 @@ BOOST_AUTO_TEST_CASE(ASelectionMadeOrDroppedByAPerson_IsNotBroughtBackByALaterEd
 	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2 }));
 }
 
+// An edit that threw between about_to_change() and commit().
+BOOST_AUTO_TEST_CASE(AChangeWithoutACommit_DoesNotOverrideWhatThePersonDidSince)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	state.about_to_change();
+	service.clear();
+	state.commit("Another edit");
+	BOOST_TEST(!service.has_selection());
+
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	state.about_to_change();
+	BOOST_REQUIRE(hierarchy.select_path({ 2 }, {}));
+	service.clear();
+	editor.create_entity("Empty");
+	BOOST_TEST(!service.has_selection());
+}
+
 BOOST_AUTO_TEST_CASE(ACommitMadeByAListenerOfTheClear_RestoresNothingBeforeTheNodesMove)
 {
 	take_tree();
