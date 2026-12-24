@@ -137,6 +137,8 @@ BOOST_AUTO_TEST_CASE(Migrate_IsTheSecondButtonForAnOlderProject)
 		BOOST_TEST(list[0].text.find("Project Migration") != std::string::npos);
 	};
 	list_options();
+	// What Open Anyway risks: a save writes the current __version of a file (EdtLevelSavePath covers that).
+	BOOST_TEST(dialogs.list()[0].text.find("may no longer open in the older engine") != std::string::npos);
 	BOOST_TEST(dialogs.answer(*dialogs.current(), boost::json::parse(R"({"index":1})")).ok);
 	BOOST_TEST(migrated == 1);
 	BOOST_TEST(reopened == 0);

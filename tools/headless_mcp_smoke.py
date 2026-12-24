@@ -3,7 +3,8 @@
 
 Starts `<editor> --headless --mcp-stdio <editor args>`, speaks newline-delimited JSON-RPC on its stdin/stdout
 (initialize, notifications/initialized, tools/list, tools/call problems_list), with --play also drives Play
-(#491: play_start, play_pause, play_step{n: 2}, play_status until the two frames ran, play_stop), with --migrate migrates a
+(#491: play_start, play_pause, play_step{n: 2}, play_status until the two frames ran, play_stop; --play-until-log waits
+for a line of the log before the pause), with --migrate migrates a
 copy of tests/data/projects/migration_v1 in place (#761: project_migration_plan, project_migrate, job_get until the job
 ends, then the report and its journal .snk/migrations/<id>/report.json), then closes stdin and requires the editor to exit
 with 0. Every line on stdout must be a JSON-RPC 2.0 message: anything else (a stray print, a log line)
@@ -21,6 +22,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -153,8 +155,21 @@ def expect_status(name, structured, state):
     return structured
 
 
-def drive_play(session, first_id, timeout):
-    """Start, pause, step 2 frames, wait for them, stop. Returns the next free request id."""
+def wait_for_log(session, path, pattern, timeout):
+    deadline = session.deadline(timeout)
+    while True:
+        with open(path, encoding="utf-8", errors="replace") as log:
+            if re.search(pattern, log.read(), re.MULTILINE):
+                return
+        if session.process.poll() is not None:
+            raise SmokeFailure(f"the editor exited before it logged {pattern!r}")
+        if time.monotonic() > deadline:
+            raise SmokeFailure(f"the editor did not log {pattern!r} within {timeout} s")
+        time.sleep(0.2)
+
+
+def drive_play(session, first_id, timeout, log=None, until_log=None):
+    """Start, wait for `until_log` in `log` if given, pause, step 2 frames, wait for them, stop. Returns the next free request id."""
     request_id = first_id
 
     def next_id():
@@ -180,6 +195,9 @@ def drive_play(session, first_id, timeout):
     if not structured["worlds"]:
         raise SmokeFailure(f"play_start: Play has no world: {structured!r}")
     print(f"tools/call play_start: playing, worlds {structured['worlds']}")
+    if until_log:
+        wait_for_log(session, log, until_log, timeout)
+        print(f"Play logged {until_log!r}")
 
     is_error, structured, text = call_tool(session, next_id(), "play_step")
     if not is_error or "pause first" not in text:
@@ -364,7 +382,7 @@ def run_editor(arguments, editor_args, project):
 
         next_request = 3
         if arguments.play:
-            next_request = drive_play(session, next_request, arguments.request_timeout)
+            next_request = drive_play(session, next_request, arguments.request_timeout, arguments.stderr, arguments.play_until_log)
         if arguments.migrate:
             drive_migration(session, next_request, project, arguments.request_timeout)
 
@@ -386,6 +404,8 @@ def main():
     parser.add_argument("--overall-timeout", type=float, default=200.0,
                         help="seconds for everything before stdin is closed; a failure names the step that was waiting")
     parser.add_argument("--play", action="store_true", help="also start, pause, step and stop Play over MCP (#491)")
+    parser.add_argument("--play-until-log", metavar="REGEX",
+                        help="with --play and --stderr: let Play run until the editor's log has a line like this (#1825)")
     parser.add_argument("--migrate", metavar="FIXTURE",
                         help="migrate a copy of this project folder (tests/data/projects/migration_v1) over MCP (#761)")
     parser.add_argument("--exit-timeout", type=float, default=30.0, help="seconds to wait for the exit after stdin closes")

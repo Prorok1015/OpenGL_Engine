@@ -3,9 +3,7 @@
 #include <snk/editor/edt_panel_registry.h>
 #include <snk/editor/edt_selection_service.h>
 #include <imgui.h>
-#include <algorithm>
 #include <memory>
-#include <string>
 #include <string_view>
 
 // The project's editor code: a panel and an inspector renderer registered into the editor. It is built as its own
@@ -30,22 +28,19 @@ private:
 	const edt::selection_service& m_selection;
 };
 
-bool draw_game_note(scn::prefab_desc::prefab_comp_node& comp)
+// The inspector of game.spin_desc. `comp.overrides` holds what the file says; a field it lacks has its default.
+bool draw_spin(scn::prefab_desc::prefab_comp_node& comp)
 {
-	std::string text;
-	if (const auto it = comp.overrides.find("text"); it != comp.overrides.end() && it->value().is_string()) {
-		text = std::string(it->value().as_string());
+	float speed = 90.0f;
+	if (const auto it = comp.overrides.find("speed"); it != comp.overrides.end() && it->value().is_number()) {
+		speed = static_cast<float>(it->value().to_number<double>());
 	}
-	char buffer[256];
-	const std::size_t size = std::min(text.size(), sizeof(buffer) - 1);
-	std::copy_n(text.data(), size, buffer);
-	buffer[size] = '\0';
-	ImGui::InputText("Text", buffer, sizeof(buffer));
+	ImGui::InputFloat("Degrees per second", &speed);
 	// The change is taken when the field is left or Enter is pressed: one edit, not one per keystroke.
 	if (!ImGui::IsItemDeactivatedAfterEdit()) {
 		return false;
 	}
-	comp.overrides["text"] = std::string(buffer);
+	comp.overrides["speed"] = static_cast<double>(speed);
 	return true;
 }
 
@@ -64,8 +59,8 @@ public:
 		context.add_panel(std::move(panel));
 
 		// A desc type of this project, not a built-in one: the editor refuses a second renderer for a built-in type. The
-		// type itself is the game module's to register (game_module.cpp); until a node of it exists, this stays unused.
-		context.add_inspector("game_note", draw_game_note);
+		// type itself is the game module's to register (game_module.cpp).
+		context.add_inspector("game.spin_desc", draw_spin);
 	}
 };
 

@@ -36,7 +36,7 @@ namespace
 }
 
 std::string edt::restore_prefab_bytes(res::resource_system& writable, res::resource_system& resources, prefab_document& prefab,
-	const res::tag& copy, std::span<const std::byte> bytes)
+	const res::tag& copy, std::span<const std::byte> bytes, std::string_view source_version)
 {
 	if (!prefab.is_open()) return "the prefab is not open";
 	if (!writable.store_sync(copy, std::vector<std::byte>(bytes.begin(), bytes.end()))) return "the working copy could not be stored";
@@ -54,10 +54,11 @@ std::string edt::restore_prefab_bytes(res::resource_system& writable, res::resou
 		}
 	}
 	static_cast<void>(writable.erase(copy));
+	if (error.empty() && read_another_file(prefab.disk_version(), source_version) && prefab.is_dirty()) prefab.raise_conflict();
 	return error;
 }
 
-std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::byte> bytes)
+std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::byte> bytes, std::string_view source_version)
 {
 	if (!mesh.is_open()) return "the mesh is not open";
 	std::string error;
@@ -75,10 +76,11 @@ std::string edt::restore_mesh_bytes(mesh_document& mesh, std::span<const std::by
 		}, "Restore autosave")) {
 		return "the mesh cannot be edited now";
 	}
+	if (read_another_file(mesh.disk_version(), source_version) && mesh.is_dirty()) mesh.raise_conflict();
 	return {};
 }
 
-std::string edt::restore_data_bytes(data_document& data, std::span<const std::byte> bytes)
+std::string edt::restore_data_bytes(data_document& data, std::span<const std::byte> bytes, std::string_view source_version)
 {
 	if (!data.is_open()) return "the document is not open";
 	if (std::string reason = data.read_only_reason(); !reason.empty()) return reason;
@@ -86,10 +88,11 @@ std::string edt::restore_data_bytes(data_document& data, std::span<const std::by
 	std::optional<boost::json::object> object = object_of(bytes, error);
 	if (!object) return error;
 	if (!data.restore_own(std::move(*object))) return "the autosave is of another __type or __parent than the file";
+	if (read_another_file(data.disk_version(), source_version) && data.is_dirty()) data.raise_conflict();
 	return {};
 }
 
-std::string edt::restore_shader_source_bytes(shader_source_document& shader, std::span<const std::byte> bytes, bool source_changed)
+std::string edt::restore_shader_source_bytes(shader_source_document& shader, std::span<const std::byte> bytes, std::string_view source_version)
 {
 	if (!shader.is_open()) return "the shader is not open";
 	if (std::string reason = shader.read_only_reason(); !reason.empty()) return reason;
@@ -99,12 +102,12 @@ std::string edt::restore_shader_source_bytes(shader_source_document& shader, std
 	if (shader.is_dirty()) return "the shader has unsaved changes of its own";
 	// set_text is false for the text the shader already has: nothing to restore, and the record is then discarded as done.
 	if (!shader.set_text(read->text) && shader.text() != read->text) return "the shader cannot be edited now";
-	if (source_changed) shader.raise_conflict();
+	if (read_another_file(shader.disk_version(), source_version)) shader.raise_conflict();
 	return {};
 }
 
 edt::shader_restore_result edt::restore_shader_source(document_manager& documents, const std::function<bool(const res::tag&)>& open,
-	const res::tag& source, std::span<const std::byte> bytes, bool source_changed)
+	const res::tag& source, std::span<const std::byte> bytes, std::string_view source_version)
 {
 	if (!open || !open(source)) return { "the shader did not open", {}, 0 };
 	shader_source_document* shader = nullptr;
@@ -113,6 +116,6 @@ edt::shader_restore_result edt::restore_shader_source(document_manager& document
 		if (found && found->is_open() && found->source() == source) shader = found;
 	});
 	if (!shader) return { "the shader did not open", {}, 0 };
-	if (std::string error = restore_shader_source_bytes(*shader, bytes, source_changed); !error.empty()) return { std::move(error), {}, 0 };
+	if (std::string error = restore_shader_source_bytes(*shader, bytes, source_version); !error.empty()) return { std::move(error), {}, 0 };
 	return { {}, shader->id(), shader->generation() };
 }

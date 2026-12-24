@@ -9,10 +9,18 @@
 #include <snk/config/cfg_api.h>
 #include <snk/game/gs_module_layout.h>
 #include <snk/game/gs_input_stack_handle.h>
+#include <snk/model_codec/res_tag.h>
+#include <snk/render/texture/rnd_runtime_image_options.h>
+#include <snk/render/texture/rnd_texture_id.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/common/snk_api.h>
+#include <glm/vec2.hpp>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,13 +30,15 @@
 #include <snk/game/gs_module_layout_key.h>
 #endif
 
-namespace scn { class context_manager; }
+namespace scn { class context_manager; class context_set; }
 namespace cmd { class command_registry; }
 namespace inp { class input_router; }
 namespace rnd { class pipeline_pass_type; class render_system; }
 
 namespace gs
 {
+	class module_images;
+
 	// Base of a game module (MODULE_LAYER.md): it is layered(), so the module loader gives it a layer, and it fills
 	// the layer in register_content. The layer goes away as a whole after shutdown, so nothing registered there needs
 	// to be removed by hand.
@@ -62,6 +72,8 @@ namespace gs
 		virtual void shutdown_content(scn::scene_layer&, ds::app_data_storage&) {}
 	};
 
+	class package_assets;
+
 	// Where a game module's layer may store and erase resources: memory://modules/<module>/ (MODULE_LAYER.md). Any
 	// other tag, res:// included, is refused with std::logic_error.
 	SNK_API std::string module_resource_prefix(std::string_view module);
@@ -75,7 +87,8 @@ namespace gs
 		// With an input router, the layer keeps a cleanup that takes every input stack layer of the module away when the layer goes
 		// (unload, code reload): a module's layers never outlive it in a set that survives it.
 		module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
-			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr, rnd::render_system* render = nullptr);
+			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr, rnd::render_system* render = nullptr,
+			package_assets* assets = nullptr, std::string_view module = {});
 
 		// A command in the process-wide registry; false when there is none or it refused the command (logged).
 		bool add_command(cmd::command_desc desc);
@@ -142,7 +155,45 @@ namespace gs
 		// a pass, a frame or a pipeline build: the unload releases them then.
 		void release_pass_types();
 
+		// Puts an asset into the packaged game that only the module's code names (module API 4.1, EPIC-71): the cook follows the
+		// references in the data and cannot see a tag in code. A res:// file, or a folder with everything in it when it ends
+		// with '/'. Call it in register_content; it loads nothing, and a game that runs from its pack ignores it. A file that is
+		// not there fails the cook, not the load. False, logged, for anything but a res:// tag.
+		bool package_asset(std::string_view tag);
+		// The engine calls it when the layer goes.
+		void withdraw_package_assets();
+
+		// A picture the module made while it runs (EPIC-65, #1825): a PNG or JPEG file in memory, decoded on the workers. The tag
+		// goes wherever a texture's does (scn::ui_image::texture); the engine chooses it from the module, the set and `name`, and the
+		// same name in the same set always has the same one. The name again replaces the picture, the last registration wins:
+		// name a place ("card/3"), not a request, since a tag's slot is never deleted.
+		// The picture lives as long as a task of run() would: it belongs to the level of the set whose code runs now, a continuation
+		// of a task of the set included, and goes with Stop of Play and with a change of the set's level. One that must outlive the
+		// level is registered outside a set (register_content, a command: it stays until the module is unloaded) or from a set of
+		// the game that keeps its level. At most 4096 are registered at a time.
+		// An empty tag, with the reason in the log: a name with an empty part, "..", a control character or another character a
+		// file name cannot hold, no bytes, one image too many, an engine that draws nothing, a module being unloaded, another thread
+		// than the main one (like the four below).
+		res::tag register_image(std::string_view name, std::span<const std::byte> encoded, rnd::runtime_image_options options = {});
+		// `rgba`: size.x * size.y RGBA8 pixels, the top row first.
+		res::tag register_pixels(std::string_view name, std::span<const std::uint8_t> rgba, glm::ivec2 size,
+			rnd::runtime_image_options options = {});
+		// What shows it draws the failed placeholder until the name is registered again. False when it is not registered.
+		bool release_image(const res::tag& image);
+		// Of a registered image, false for any other. Ready: it has a picture to draw. Failed: the last registration of the name gave
+		// none (its file did not decode). Both when a picture shown before a bad one stays on the screen.
+		bool image_ready(const res::tag& image) const;
+		bool image_failed(const res::tag& image) const;
+		// The engine calls it on unload. Releases every image of the module; none is registered after it.
+		void release_images();
+
 	private:
+		res::tag register_runtime(std::string_view name, const std::function<rnd::texture_id(const res::tag&)>& add);
+		// Null, with an error in the log, on another thread than the renderer's, and when there are none.
+		module_images* images_here(std::string_view call) const;
+		// The set whose code runs now (its systems, spawners, continuations of its tasks); null for none of the layer's.
+		scn::context_set* running_set() const;
+
 		scn::scene_layer& m_layer;
 		cmd::command_registry* m_commands = nullptr;
 		ds::task_system* m_tasks = nullptr;
@@ -152,6 +203,12 @@ namespace gs
 		rnd::render_system* m_render = nullptr;
 		// rnd::pass_type_registration, which a module does not see.
 		std::vector<std::shared_ptr<void>> m_pass_types;
+		package_assets* m_package_assets = nullptr;
+		std::string m_module;
+		// Null: m_no_images says why.
+		std::shared_ptr<module_images> m_images;
+		std::string m_no_images;
+		std::atomic<bool> m_no_images_said{ false };
 	};
 
 	inline void game_module::shutdown_services(ds::app_data_storage& data)

@@ -18,14 +18,17 @@ void edt::ask_about_held_project(dialog_service& dialogs, prj::held_project& pro
 		? "It was not opened: open it with that editor version or a newer one."
 		: can_open
 		? "It was not opened. Open Anyway restarts the editor with it, without migrating anything (as "
-		  "--allow-engine-version-mismatch does)."
+		  "--allow-engine-version-mismatch does); files saved then may no longer open in the older engine."
 		: "It was not opened. To open it without migrating anything, start the editor with --allow-engine-version-mismatch.";
-	if (can_migrate) advice += " Migrate... restarts the editor with it and opens the Project Migration window.";
+	if (can_migrate) {
+		advice += " Upgrade Project... restarts the editor with it, builds its game code against this engine and opens the "
+			"Project Migration window; no data file changes until you press Migrate there, which keeps a backup.";
+	}
 
 	std::vector<std::string> options;
 	if (can_open) options.push_back("Open Anyway");
 	const std::size_t migrate_index = options.size();
-	if (can_migrate) options.push_back("Migrate...");
+	if (can_migrate) options.push_back("Upgrade Project...");
 	const std::size_t continue_index = options.size();
 	options.push_back("Continue Without Project");
 	const std::size_t quit_index = options.size();

@@ -55,7 +55,8 @@ set_target_properties(test_game_dll_sibling PROPERTIES BUILD_WITH_INSTALL_RPATH 
 add_dependencies(unit_tests test_game_dll_sibling test_sibling_dll)
 
 # edt_play_reload_dll_tests: Play kept across a reload of these builds (#600, HOT_RELOAD_PLAY.md 11).
-set(_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/app_module_dll_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/edt_play_reload_dll_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/edt_game_config_dll_tests.cpp")
+set(_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/app_module_dll_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/edt_play_reload_dll_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/edt_game_config_dll_tests.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/edt_game_data_dll_tests.cpp")
 target_sources(unit_tests PRIVATE ${_dll_tests})
 set_source_files_properties(${_dll_tests} TARGET_DIRECTORY unit_tests
 	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_GAME_DLL_PATH=\"$<TARGET_FILE:test_game_dll>\";SNK_TEST_GAME_DLL_V2_PATH=\"$<TARGET_FILE:test_game_dll_v2>\";SNK_TEST_GAME_DLL_FAILING_PATH=\"$<TARGET_FILE:test_game_dll_failing>\";SNK_TEST_GAME_DLL_BAD_API_PATH=\"$<TARGET_FILE:test_game_dll_bad_api>\";SNK_TEST_GAME_DLL_OLD_API_PATH=\"$<TARGET_FILE:test_game_dll_old_api>\";SNK_TEST_GAME_DLL_BAD_RESTORE_PATH=\"$<TARGET_FILE:test_game_dll_bad_restore>\";SNK_TEST_GAME_DLL_BAD_LAYOUT_PATH=\"$<TARGET_FILE:test_game_dll_bad_layout>\";SNK_TEST_GAME_DLL_NO_LAYOUT_PATH=\"$<TARGET_FILE:test_game_dll_no_layout>\";SNK_TEST_KEEPER_TRAP_PATH=\"${_keeper_trap}\";SNK_TEST_COPY_PREFAB_DLL_PATH=\"$<TARGET_FILE:test_copy_prefab_dll>\"" SKIP_PRECOMPILE_HEADERS ON)
@@ -106,3 +107,16 @@ set(_pass_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_pass_dll_tests.cpp")
 target_sources(unit_tests PRIVATE ${_pass_dll_tests})
 set_source_files_properties(${_pass_dll_tests} TARGET_DIRECTORY unit_tests
 	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_PASS_DLL_PATH=\"$<TARGET_FILE:test_pass_dll>\";SNK_TEST_PASS_DLL_FAILING_PATH=\"$<TARGET_FILE:test_pass_dll_failing>\";SNK_TEST_PASS_DLL_OTHER_SCHEMA_PATH=\"$<TARGET_FILE:test_pass_dll_other_schema>\"" SKIP_PRECOMPILE_HEADERS ON)
+
+# #1825: a module that registers pictures, unloaded by gs_image_dll_tests while one decodes.
+add_library(test_image_dll SHARED test_image_dll.cpp)
+target_link_libraries(test_image_dll PRIVATE snk::engine snk::engine_api snk::sanitizers)
+if(MSVC)
+	target_link_libraries(test_image_dll PRIVATE Boost::json)
+	target_compile_options(test_image_dll PRIVATE /bigobj)
+endif()
+add_dependencies(unit_tests test_image_dll)
+set(_image_dll_tests "${CMAKE_CURRENT_SOURCE_DIR}/gs_image_dll_tests.cpp")
+target_sources(unit_tests PRIVATE ${_image_dll_tests})
+set_source_files_properties(${_image_dll_tests} TARGET_DIRECTORY unit_tests
+	PROPERTIES COMPILE_DEFINITIONS "SNK_TEST_IMAGE_DLL_PATH=\"$<TARGET_FILE:test_image_dll>\"" SKIP_PRECOMPILE_HEADERS ON)

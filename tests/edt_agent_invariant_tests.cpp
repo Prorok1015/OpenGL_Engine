@@ -62,6 +62,9 @@
 #include "problems/edt_problems_component.h"
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/level/scn_node_index.h>
+#include <snk/desc/desc_node_id.h>
+#include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_text_problems.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/editor/edt_dialog_service.h>
@@ -1920,6 +1923,171 @@ struct multi_prefab_fixture : desc_problems_fixture
 	edt::inspector_panel* inspector = nullptr;
 	edt::prefab_editor_panel* window = nullptr;
 };
+
+// #1824: an agent's new prefab is a file; a person's opens in the prefab window.
+BOOST_FIXTURE_TEST_CASE(PrefabCreate_ByAnAgent_OpensNoPrefab_ByAPersonItDoes, multi_prefab_fixture)
+{
+	const auto args_of = [](std::string_view name) { return boost::json::object{ { "folder", "prefabs" }, { "name", name } }; };
+	const cmd::result by_agent = invoke_as_agent("prefab.create", args_of("by_agent"));
+	BOOST_REQUIRE_MESSAGE(by_agent.ok, by_agent.error);
+	BOOST_TEST(by_agent.value.at("tag").as_string() == "res://prefabs/by_agent.prefab.desc");
+	BOOST_TEST(fs::exists(project.path() / "res" / "prefabs" / "by_agent.prefab.desc"));
+	run_frames(20);
+	BOOST_TEST(edt::prefabs_of(documents()).empty());
+
+	cmd::result by_person;
+	gui().run_without_drawing([&] { by_person = registry().invoke("prefab.create", args_of("by_person"), cmd::origin::ui()); });
+	BOOST_REQUIRE_MESSAGE(by_person.ok, by_person.error);
+	BOOST_TEST(pump_until([this] { return !edt::prefabs_of(documents()).empty(); }));
+}
+
+// AC03 of stage A (#1826): a table, a camera, a card made into a prefab and two instances of it with edits of their own, through
+// undo and redo, a save, a reopened level and Play.
+struct table_scene_fixture : multi_prefab_fixture
+{
+	table_scene_fixture()
+	{
+		for (const char* file : { "box.geom.desc", "box.geom.desc.resource", "box.geom.bin" }) {
+			project.write(std::string("res/shapes/") + file, read_bytes(fs::path(SNK_CORE_RES_DIR) / "shapes" / file));
+		}
+		constexpr std::string_view empty_level = R"json({"__type":"level_desc","__version":2,"name":"table","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[]}]})json";
+		project.write("res/levels/table.desc", std::string(empty_level));
+		project.write("res/levels/other.desc", std::string(empty_level));
+		open_file("levels/table.desc");
+	}
+
+	void open_file(const std::string& path)
+	{
+		const cmd::result opened = invoke_as_agent("file.open", boost::json::object{ { "path", path } });
+		BOOST_REQUIRE_MESSAGE(opened.ok, opened.error);
+		BOOST_REQUIRE(pump_until([this] { return !editor().level_load_in_progress(); }));
+		BOOST_REQUIRE_EQUAL(std::string(editor().current_level_tag().relative()), path);
+	}
+
+	edt::scene_document& scene()
+	{
+		edt::scene_document* found = nullptr;
+		documents().for_each([&found](edt::document& open) {
+			if (auto* level = dynamic_cast<edt::scene_document*>(&open)) found = level;
+		});
+		BOOST_REQUIRE(found);
+		return *found;
+	}
+
+	std::string scene_text()
+	{
+		return boost::json::serialize(scn::level_desc::build_json("table", scene().world_descs, storage.require<desc::desc_system>()));
+	}
+
+	// One edit through a command; the scene after it is kept in `states`.
+	boost::json::value edit(const std::string& command, boost::json::object args)
+	{
+		const cmd::result made = invoke_as_agent(command, args);
+		BOOST_REQUIRE_MESSAGE(made.ok, command << ": " << made.error);
+		states.push_back(scene_text());
+		return made.value;
+	}
+
+	static boost::json::object ref_of(const boost::json::array& path) { return { { "context", "w0" }, { "path", path } }; }
+
+	static std::vector<std::uint64_t> ids_of(const boost::json::array& path)
+	{
+		std::vector<std::uint64_t> ids;
+		for (const boost::json::value& id : path) ids.push_back(desc::parse_node_id(id.as_string()).value());
+		return ids;
+	}
+
+	entt::registry* played_world()
+	{
+		scn::context_set* set = storage.require<scn::context_manager>().find_set("play");
+		scn::world_context* world = set ? set->find("w0") : nullptr;
+		return world ? &world->state() : nullptr;
+	}
+
+	std::vector<std::string> states;
+};
+
+BOOST_FIXTURE_TEST_CASE(Acceptance_ATableACameraAndTwoCards_SurviveUndoSaveReopenAndPlay, table_scene_fixture)
+{
+	namespace json = boost::json;
+	const json::array root;
+	states.push_back(scene_text());
+	edit("shape.add_base", { { "parent", ref_of(root) }, { "shape", "box" }, { "name", "Table" }, { "scale", json::array{ 4, 0.1, 2 } } });
+	edit("scene.node.create", { { "parent", ref_of(root) }, { "name", "Camera" }, { "position", json::array{ 0, 3, 5 } },
+		{ "components", json::parse(R"({"camera_desc":{"type":"camera_desc","fields":{"fov":50.0}}})") } });
+	const json::value card = edit("shape.add_base", { { "parent", ref_of(root) }, { "shape", "box" }, { "name", "Card" },
+		{ "scale", json::array{ 0.6, 0.02, 0.9 } } });
+	const json::array first = card.at("ref").at("path").as_array();
+	const json::value gem = edit("scene.node.create", { { "parent", ref_of(first) }, { "name", "Gem" },
+		{ "components", json::parse(R"({"light":{"type":"directional_light_desc"}})") } });
+	const json::value gem_id = gem.at("ref").at("path").as_array().back();
+
+	const json::value prefab = edit("prefab.create_from_node", { { "ref", ref_of(first) }, { "folder", "prefabs" }, { "name", "card" } });
+	BOOST_TEST(prefab.at("tag").as_string() == "res://prefabs/card.prefab.desc");
+	const json::array second = edit("scene.node.duplicate", { { "ref", ref_of(first) } }).at("ref").at("path").as_array();
+	BOOST_REQUIRE((second != first));
+	edit("transform.set", { { "ref", ref_of(second) }, { "position", json::array{ 1, 0, 0 } } });
+
+	json::array first_gem = first;
+	json::array second_gem = second;
+	first_gem.push_back(gem_id);
+	second_gem.push_back(gem_id);
+	edit("component.set", { { "ref", ref_of(first_gem) }, { "key", "light" }, { "patch", json::parse(R"({"diffuse":[1,0,0,1]})") } });
+	edit("component.set", { { "ref", ref_of(second_gem) }, { "key", "light" }, { "patch", json::parse(R"({"diffuse":[0,0,1,1]})") } });
+	edit("transform.set", { { "ref", ref_of(second_gem) }, { "position", json::array{ 0, 2, 0 } } });
+
+	// Every undo gives a scene that was there before, the last one the empty level; the redos lead back to the end.
+	const std::string finished = states.back();
+	std::size_t at = states.size() - 1;
+	while (at > 0) {
+		BOOST_REQUIRE(scene().undo());
+		const std::string now = scene_text();
+		const auto earlier = std::find(states.begin(), states.begin() + static_cast<std::ptrdiff_t>(at), now);
+		BOOST_REQUIRE(earlier != states.begin() + static_cast<std::ptrdiff_t>(at));
+		at = static_cast<std::size_t>(earlier - states.begin());
+	}
+	BOOST_TEST(!scene().undo());
+	while (scene().redo()) {}
+	BOOST_TEST(scene_text() == finished);
+
+	const cmd::result saved = invoke_as_agent("file.save", json::object{});
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	const fs::path file = project.path() / "res" / "levels" / "table.desc";
+	const std::string on_disk = read_bytes(file);
+	open_file("levels/other.desc");
+	BOOST_TEST(scene_text() != finished);
+	open_file("levels/table.desc");
+	BOOST_TEST(scene_text() == finished);
+	BOOST_TEST(!scene().is_dirty());
+
+	cmd::result started;
+	gui().run_without_drawing([&] { started = registry().invoke("play.start", json::object{}, cmd::origin::ui()); });
+	BOOST_REQUIRE_MESSAGE(started.ok, started.error);
+	run_frames(10);
+	entt::registry* played = played_world();
+	BOOST_REQUIRE(played);
+	const auto played_node = [played](const json::array& path) {
+		const entt::entity entity = scn::node_index::get(*played).find(ids_of(path));
+		BOOST_REQUIRE((entity != entt::null));
+		return entity;
+	};
+	const auto light_of = [&](const json::array& path) { return played->get<scn::directional_light>(played_node(path)).diffuse; };
+	const auto place_of = [&](const json::array& path) { return glm::vec3(played->get<scn::local_transform>(played_node(path)).local[3]); };
+	BOOST_TEST((light_of(first_gem) == glm::vec4{ 1.f, 0.f, 0.f, 1.f }));
+	BOOST_TEST((light_of(second_gem) == glm::vec4{ 0.f, 0.f, 1.f, 1.f }));
+	BOOST_TEST((place_of(first) == glm::vec3{ 0.f }));
+	BOOST_TEST((place_of(second) == glm::vec3{ 1.f, 0.f, 0.f }));
+	BOOST_TEST((place_of(first_gem) == glm::vec3{ 0.f }));
+	BOOST_TEST((place_of(second_gem) == glm::vec3{ 0.f, 2.f, 0.f }));
+
+	BOOST_REQUIRE(invoke_as_agent("play.stop", json::object{}).ok);
+	run_frames(5);
+	BOOST_TEST(played_world() == nullptr);
+	BOOST_TEST(scene_text() == finished);
+	BOOST_TEST(!scene().is_dirty());
+	BOOST_TEST(read_bytes(file) == on_disk);
+}
 
 BOOST_FIXTURE_TEST_CASE(CloseDirty_ClosesEveryPrefabWithUnappliedEdits_AndKeepsTheCleanOne, multi_prefab_fixture)
 {

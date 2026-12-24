@@ -25,7 +25,7 @@ else()
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::editor_system PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE snk::sanitizers
-	PRIVATE snk::project_migration)
+	PRIVATE snk::project_migration PRIVATE snk::game_cook)
 if(WIN32)
 	# Windows has no rpath: snk_engine.dll must sit next to the executable.
 	add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -61,6 +61,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/" DESTINATION data COMPONENT
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/core/res/" DESTINATION res_core COMPONENT editor)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/projects/sandbox/" DESTINATION projects/sandbox COMPONENT editor
 	PATTERN ".cache" EXCLUDE
+	PATTERN "build" EXCLUDE
 	PATTERN ".snk" EXCLUDE)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/package/README.txt" "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT editor)
 # THIRD_PARTY_NOTICES.md and the licence texts of what the package carries (#1390, #1651: FreeType's acknowledgement).

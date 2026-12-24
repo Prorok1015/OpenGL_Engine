@@ -30,6 +30,7 @@
 
 namespace ds { class frame_metrics; }
 namespace rnd { class shader_object_params; }
+namespace gs { class module_images; }
 
 namespace scn
 {
@@ -312,6 +313,9 @@ namespace scn
 		void set_base_services(ecs::system_factory& systems, scn::ecs_assembler& assembler, res::resource_system& resources);
 
 	private:
+		friend class gs::module_images;
+		// Holds `object` until clear() (a level load or switch, the set's end) has dropped the worlds.
+		void keep_until_clear(std::shared_ptr<void> object);
 		void rebuild_context_plan(uint32_t id, ecs::system_factory& sf);
 		// Takes the phase order from sf and re-resolves every context's phases against it.
 		void refresh_plan_slots(const ecs::system_factory& sf);
@@ -376,6 +380,7 @@ namespace scn
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		std::unique_ptr<detail::embedded_worlds> m_embedded;
 		ds::frame_metrics* m_metrics = nullptr;
+		std::vector<std::shared_ptr<void>> m_kept;
 		float m_system_ui_scale = 1.f;
 	};
 }

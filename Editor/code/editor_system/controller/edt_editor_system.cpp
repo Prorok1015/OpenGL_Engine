@@ -74,11 +74,14 @@
 #include "edt_file_menu_component.h"
 #include "edt_template_ids.h"
 #include "edt_scene_commands.h"
+#include "edt_shape_menu_model.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
 #include "edt_mesh_shape_commands.h"
 #include "edt_migration_commands.h"
 #include "edt_migration_component.h"
+#include "edt_module_problems.h"
+#include "edt_project_upgrade.h"
 #include "edt_migration_window_model.h"
 #include "edt_migration_panel.h"
 #include "edt_migration_startup.h"
@@ -117,7 +120,7 @@
 #include "../autosave/edt_autosave_settings.h"
 #include "../autosave/edt_autosave_recovery.h"
 #include "../modeller/edt_modeller_settings.h"
-#include "../autosave/edt_autosave_restore.h"
+#include "../autosave/edt_autosave_restore_ports.h"
 #include "edt_data_document.h"
 #include "edt_mesh_documents.h"
 #include <snk/gui/gui_theme_service.h>
@@ -476,7 +479,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.open_prefab_node = [this](const res::tag& tag, const std::vector<std::uint64_t>& path) {
 			if (m_prefab) m_prefab->open_node(tag, path);
-		} });
+		},
+		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); } });
 
 	// A link in code/ that leaves the project: the project opens, the person is told (#1300).
 	if (data.has_value<prj::project_context>()) {
@@ -691,6 +695,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_stop_after_level_loaded = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 	}
 
+	m_state.set_file_exists([this](const res::tag& tag) { return m_res.exists(tag); });
 	m_state.set_save_handlers(
 		[this] { return m_level_ctrl.quick_save_level(); },
 		[this](const res::tag& target) { return m_level_ctrl.save_level_as(std::string(target.relative())); });
@@ -745,13 +750,33 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_panels->asset_browser()->set_model_reimport([this](const res::tag& prefab) {
 		m_file_menu->reimport_model(prefab);
 	});
+	const auto check_prefab = [this](std::string_view folder, std::string_view name) { return m_prefab->check_new_file(folder, name); };
+	m_panels->asset_browser()->set_prefab_creator(check_prefab, [this](const std::string& folder, const std::string& name) {
+		const cmd::result made = m_context->actions().invoke("prefab.create", boost::json::object{ { "folder", folder }, { "name", name } });
+		return made.ok ? std::string{} : made.error;
+	});
+	m_panels->hierarchy()->set_prefab_creator(check_prefab,
+		[this](const std::vector<std::uint64_t>& path, const std::string& folder, const std::string& name) {
+			const std::string* world = m_state.active_world_name();
+			if (!world) return std::string{ "the level has no world" };
+			const cmd::result made = m_context->actions().invoke("prefab.create_from_node",
+				boost::json::object{ { "ref", mesh::node_ref(*world, path) }, { "folder", folder }, { "name", name } });
+			if (!made.ok) return made.error;
+			egLOG_INFO("editor", "{}", std::string_view(made.value.at("message").as_string()));
+			return std::string{};
+		});
 	m_level_load->install(m_registrations);
 	m_file_menu->install_edit_actions(m_registrations);
 	// A5 (#291): the agent's edits of the scene. Offered over MCP by the agent policy (scene_edit: allowed by default).
 	// #968: until the asset index is complete, an agent's guid is answered `busy` rather than judged against it.
 	for (auto& command : register_scene_commands(m_context->actions().commands(),
 			{ m_context->documents(), m_context->selection(), m_services, [this] { return person_is_editing(); },
-				[this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); } })) {
+				[this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
+				[this](std::string_view folder, std::string_view name, const scn::prefab_desc& content, const cmd::call& call) {
+					return m_prefab->create_file(folder, name, content, call.from.kind != cmd::origin_kind::ui);
+				},
+				data.has_value<prj::project_context>() ? data.require<prj::project_context>().prefab_limits.nesting_depth
+					: scn::spawn_limits{}.nesting_depth })) {
 		m_registrations.push_back(std::move(command));
 	}
 	// A7 (#451): the agent's edits of code/ through code://; without a code folder they answer no_project.
@@ -814,6 +839,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			});
 			return dirty;
 		},
+		.unloaded_modules = [this, &data] { return unloaded_runtime_modules(data); },
 		.game_layer_generation = [this] { return m_game_layer ? m_game_layer->generation() : std::uint64_t{ 0 }; },
 		.approved_internally = [this](std::string_view ticket) {
 			return m_agent != nullptr && m_agent->access() != nullptr && m_agent->access()->confirmations().approved_internally(ticket);
@@ -841,7 +867,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.prefab_has_unapplied_edits = [this] { return m_prefab->dirty() || m_modeller->dirty(); },
 		.live_mode_enabled = [this] { return m_live && m_live->enabled(); },
-		.play = [this] { return m_play; } };
+		.play = [this] { return m_play; },
+		.modules_refused = [this](const std::vector<std::string>& modules) { if (m_module_problems) m_module_problems->refused(modules); } };
 	m_build = std::make_unique<game_build_component>(std::move(build_ports));
 
 	m_live = std::make_unique<live_mode_component>(live_mode_component::ports{
@@ -854,7 +881,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.migration_blocker = [this] { return migration_blocker(); },
 		.load_in_progress = [this] { return load_in_progress(); },
 		.play_active = [this] { return m_play && m_play->active(); },
-		.tools_changed = [this] { if (m_agent) m_agent->notify_tools_changed(); } });
+		.tools_changed = [this] { if (m_agent) m_agent->notify_tools_changed(); },
+		.modules_refused = [this](const std::vector<std::string>& modules) { if (m_module_problems) m_module_problems->refused(modules); } });
 	m_live->install();
 	create_play_session(data);
 	// A flagged level that is clean once Play stopped takes its file then (#1188).
@@ -921,7 +949,50 @@ void edt::editor_system::init(ds::app_data_storage& data)
 
 	m_startup->install_trust_check();
 
-	m_migration->install_open_on_start();
+	const auto upgrade_ports_of = [this, &data] {
+		project_upgrade::ports upgrade_ports;
+		upgrade_ports.can_build = [this] { return m_build->builder().disabled_reason().empty(); };
+		upgrade_ports.declined = [this] {
+			const auto trust = m_trust.lock();
+			return trust && !trust->trusted() && trust->current_answer() == trust_answer::refused;
+		};
+		upgrade_ports.unloaded = [this, &data] { return unloaded_runtime_modules(data); };
+		upgrade_ports.build = [this](std::function<void(const build_outcome&)> done) { m_build->builder().build_for_upgrade(std::move(done)); };
+		upgrade_ports.reload = [this](const std::string& module, std::function<void(const core::reload_report&)> done) {
+			m_build->reloader().reload_quiet_when_ready(module, std::move(done));
+		};
+		upgrade_ports.open_migration = [this] { m_migration->open_window(); };
+		upgrade_ports.stopped = [this](const std::string& why) {
+			m_context->dialogs().message(message_level::warning, std::format("The modules of the project were not rebuilt: {}.\n"
+				"No data file of the project was changed; the errors of the build are in Problems.", why));
+		};
+		return upgrade_ports;
+	};
+	m_upgrade = std::make_unique<project_upgrade>(upgrade_ports_of());
+	m_migration->install_open_on_start([this] { m_upgrade->start(); });
+
+	m_module_problems = std::make_unique<module_problem_publisher>(m_context->problems(), [&data](const std::string& module) {
+		return data.has_value<core::project_module_host>() && data.require<core::project_module_host>().is_current(module);
+	});
+	// The host loads the modules after init: its report is there on the first frame.
+	editor_layer->register_implicit("edt/module_problems", [this, &data, taken = false, next = std::chrono::steady_clock::time_point{}]() mutable {
+		if (!taken && data.has_value<core::project_modules_report>()) {
+			taken = true;
+			m_module_problems->refused(data.require<core::project_modules_report>().refused);
+		}
+		// is_current looks at the files.
+		if (const auto now = std::chrono::steady_clock::now(); now >= next) {
+			next = now + std::chrono::seconds(1);
+			m_module_problems->refresh();
+		}
+		return true;
+	});
+	project_upgrade::ports rebuild_ports = upgrade_ports_of();
+	rebuild_ports.open_migration = [] {};
+	// The person's own click: a build that cannot start says why, and the trust question is theirs to answer again.
+	rebuild_ports.can_build = [] { return true; };
+	rebuild_ports.declined = nullptr;
+	m_rebuild = std::make_unique<project_upgrade>(std::move(rebuild_ports));
 
 	{
 		agent_component::ports agent_ports{ .context = *m_context, .resources = m_res, .commands = data.require<cmd::command_registry>(),
@@ -1069,87 +1140,50 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 		return false;
 	};
 	ports.host_name = [] { return this_host_name(); };
-	ports.restore_scene = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
+	restore_openers openers;
+	openers.load_level = [this](const autosave_recovery::restore_request& request, std::function<void(std::string error)> loaded) {
 		if (m_state.is_dirty()) {
-			done({ "the open level has unsaved changes: save or discard them, then restore again at the next start", {}, 0 });
+			loaded("the open level has unsaved changes: save or discard them, then restore again at the next start");
 			return;
 		}
 		// Another load's watch would take our `ended` (a taken implicit id is not registered again).
 		if (m_level_load->in_progress() || editor_layer->has_implicit_prefix("edt/load_level")) {
-			done({ "another level is loading", {}, 0 });
+			loaded("another level is loading");
 			return;
 		}
 		auto copy = std::make_shared<res::tag>();
-		auto ended = [this, done, copy, source = request.source](bool loaded) {
-			if (!loaded) {
-				done({ "the level did not load", {}, 0 });
-				return;
+		auto ended = [this, loaded, copy, source = request.source](bool done) {
+			if (!done) {
+				loaded("the level did not load");
+			} else if (!(m_state.editor_tag == *copy) || !(m_state.level_tag == source)) {
+				loaded("another level was loaded instead");
+			} else {
+				loaded({});
 			}
-			if (!(m_state.editor_tag == *copy) || !(m_state.level_tag == source)) {
-				done({ "another level was loaded instead", {}, 0 });
-				return;
-			}
-			m_state.commit("Recovered autosave", commit_mode::state_only);
-			done({ {}, m_state.id(), m_state.generation() });
 		};
 		if (!m_level_load->begin_and_watch(request.source, std::move(ended), std::vector<std::byte>(*request.bytes))) {
-			done({ "it is not a level file", {}, 0 });
+			loaded("it is not a level file");
 			return;
 		}
 		*copy = m_level_load->loading_copy();
 	};
-	ports.restore_prefab = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		m_prefab->open(request.source);
-		auto settle = [this, request, done, alive = std::weak_ptr<int>(m_recovery_alive)]() {
-			if (!alive.lock()) return false;
-			if (m_prefab->opening(request.source)) return true;
-			prefab_document* prefab = m_prefab->open_document(request.source);
-			if (!prefab) {
-				done({ "the prefab did not open", {}, 0 });
-				return false;
-			}
-			const res::tag copy{ std::format("memory://editor/recovery/{}/{}", request.serial, request.working_name) };
-			const std::string error = restore_prefab_bytes(*m_services.writable_resources(), *m_services.resources(), *prefab, copy, *request.bytes);
-			done(error.empty() ? autosave_recovery::restore_outcome{ {}, prefab->id(), prefab->generation() }
-				: autosave_recovery::restore_outcome{ error, {}, 0 });
-			return false;
-		};
-		if (!m_prefab->opening(request.source)) {
-			settle();
-			return;
-		}
-		editor_layer->register_implicit(std::format("edt/autosave_recovery/prefab/{}", request.serial), std::move(settle));
+	openers.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); };
+	openers.prefab_opening = [this](const res::tag& tag) { return m_prefab->opening(tag); };
+	openers.prefab = [this](const res::tag& tag) { return m_prefab->open_document(tag); };
+	openers.open_mesh = [this](const res::tag& tag) {
+		m_modeller->open(tag);
+		return mesh_of_source(m_context->documents(), tag);
 	};
-	ports.restore_mesh = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		m_modeller->open(request.source);
-		mesh_document* mesh = mesh_of_source(m_context->documents(), request.source);
-		if (!mesh) {
-			done({ "the mesh did not open", {}, 0 });
-			return;
-		}
-		const std::string error = restore_mesh_bytes(*mesh, *request.bytes);
-		done(error.empty() ? autosave_recovery::restore_outcome{ {}, mesh->id(), mesh->generation() } : autosave_recovery::restore_outcome{ error, {}, 0 });
-	};
-	ports.restore_shader_source = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		const shader_restore_result restored = restore_shader_source(m_context->documents(),
-			[this](const res::tag& tag) { return m_shader_editor && m_shader_editor->open(tag, 0, true); },
-			request.source, *request.bytes, request.source_changed);
-		done(restored.error.empty() ? autosave_recovery::restore_outcome{ {}, restored.document, restored.generation }
-			: autosave_recovery::restore_outcome{ restored.error, {}, 0 });
-	};
-	ports.restore_data = [this](const autosave_recovery::restore_request& request, std::function<void(autosave_recovery::restore_outcome)> done) {
-		m_asset_open->data_documents().open(request.source, true);
+	openers.open_data = [this](const res::tag& tag) {
+		m_asset_open->data_documents().open(tag, true);
 		data_document* data = nullptr;
-		m_context->documents().for_each([&data, &request](document& open) {
-			if (auto* found = dynamic_cast<data_document*>(&open); found && found->source() == request.source) data = found;
+		m_context->documents().for_each([&data, &tag](document& open) {
+			if (auto* found = dynamic_cast<data_document*>(&open); found && found->source() == tag) data = found;
 		});
-		if (!data) {
-			done({ "it did not open as a data document", {}, 0 });
-			return;
-		}
-		const std::string error = restore_data_bytes(*data, *request.bytes);
-		done(error.empty() ? autosave_recovery::restore_outcome{ {}, data->id(), data->generation() } : autosave_recovery::restore_outcome{ error, {}, 0 });
+		return data;
 	};
+	openers.open_shader = [this](const res::tag& tag) { return m_shader_editor && m_shader_editor->open(tag, 0, true); };
+	install_restore_ports(ports, m_state, m_level_ctrl, m_context->documents(), m_services, std::move(openers), m_recovery_alive);
 	m_recovery = std::make_unique<autosave_recovery>(std::move(ports));
 	m_recovery->install();
 }
@@ -1373,9 +1407,27 @@ void edt::editor_system::go_to_problem(const std::string& source, const problem&
 	m_problems->go_to_problem(source, item);
 }
 
+void edt::editor_system::leave_application()
+{
+	if (m_game_layer) m_game_layer->leave();
+}
+
 std::optional<std::string> edt::editor_system::migration_blocker() const
 {
 	return m_migration ? m_migration->blocker() : std::nullopt;
+}
+
+std::vector<std::string> edt::editor_system::unloaded_runtime_modules(ds::app_data_storage& data) const
+{
+	std::vector<std::string> out;
+	if (!data.has_value<prj::project_context>()) return out;
+	core::project_module_host* host = data.has_value<core::project_module_host>() ? &data.require<core::project_module_host>() : nullptr;
+	for (const auto& ref : data.require<prj::project_context>().data.modules) {
+		if (ref.kind != prj::module_kind::runtime || (host && host->is_current(ref.name))) continue;
+		if (ref.optional && (!host || !host->build_output(ref.name))) continue;
+		out.push_back(ref.name);
+	}
+	return out;
 }
 
 std::optional<std::string> edt::editor_system::project_write_blocker()

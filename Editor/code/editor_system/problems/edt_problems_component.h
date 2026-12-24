@@ -62,6 +62,8 @@ namespace edt
 			std::function<bool(const std::vector<std::uint64_t>& path, const std::vector<std::uint64_t>& target)> select_node = {};
 			// Opens a prefab in the Prefab Editor and selects the node there. Late-bound; null: the file opens without a selection.
 			std::function<void(const res::tag&, const std::vector<std::uint64_t>& path)> open_prefab_node = {};
+			// The fix of a row of the source "modules": builds the project's modules and loads them. Late-bound; null: no fix.
+			std::function<void()> rebuild_modules = {};
 		};
 
 		explicit problems_component(ports from);

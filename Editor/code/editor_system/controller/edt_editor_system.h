@@ -65,6 +65,8 @@ namespace edt {
 	class autosave_recovery;
 	class file_menu_component;
 	class game_build_component;
+	class project_upgrade;
+	class module_problem_publisher;
 	class project_trust_service;
 	class startup_component;
 	class vcs_component;
@@ -156,6 +158,8 @@ namespace edt {
 		// A person is in the middle of an edit: an active ImGui item other than a text field that only has the
 		// keyboard, a value the inspector has not committed yet, a gizmo ring being dragged. An agent's edit waits.
 		bool person_is_editing() const;
+		// The application's loop has ended (editor::leave_application).
+		void leave_application();
 
 	private:
 		editor_context* m_context = nullptr;
@@ -270,6 +274,12 @@ namespace edt {
 		// Build > Build Game and the reload of the game module (#434, #435, #1004); after the file menu, so it is destroyed first
 		// (its job is stopped in the destructor), and after the swap gate it hands to the host.
 		std::unique_ptr<edt::game_build_component> m_build;
+		// The upgrade of an older project the editor was restarted for (#1814); after the builder and the reloader it calls.
+		std::unique_ptr<project_upgrade> m_upgrade;
+		std::vector<std::string> unloaded_runtime_modules(ds::app_data_storage& data) const;
+		// The refused modules in Problems, and the same build and reload as their fix.
+		std::unique_ptr<module_problem_publisher> m_module_problems;
+		std::unique_ptr<project_upgrade> m_rebuild;
 		// Version control and the code host (#458, #1004): git, the repository watcher, pull requests, the tokens and the Git
 		// Account window; its commands are in m_registrations, removed before it. Before the asset database, whose callbacks ask it
 		// whether a git write runs, so the database goes first.

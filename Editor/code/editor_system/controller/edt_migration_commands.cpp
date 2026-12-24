@@ -711,7 +711,7 @@ namespace {
 			const pmg::migration_plan plan = make_plan(*root);
 			json::object planned = plan_json(plan);
 			const std::vector<std::string> unfinished = pmg::unfinished_migrations(*root);
-			const std::string refused = !unfinished.empty() ? unfinished_refusal(unfinished) : pmg::plan_refusal(plan);
+			const std::string refused = refusal_of(unfinished, plan);
 			if (!refused.empty()) planned["refused"] = refused;
 			if (!unfinished.empty()) planned["unfinished"] = strings_of(unfinished);
 			int code = pmg::k_exit_done;
@@ -753,7 +753,7 @@ namespace {
 				text += "\n";
 			}
 			const std::vector<std::string> unfinished = pmg::unfinished_migrations(*root);
-			const std::string refused = !unfinished.empty() ? unfinished_refusal(unfinished) : pmg::plan_refusal(plan);
+			const std::string refused = refusal_of(unfinished, plan);
 			if (!refused.empty()) text += "  This request will be refused: " + shown_message(refused) + "\n";
 			if (plan.empty() && refused.empty()) text += "  Nothing to migrate.\n";
 			text += "Open documents are closed, and the level is closed and opened again from disk. "
@@ -1096,6 +1096,17 @@ namespace {
 			return false;
 		}
 
+		std::string refusal_of(const std::vector<std::string>& unfinished, const pmg::migration_plan& plan) const
+		{
+			if (!unfinished.empty()) return unfinished_refusal(unfinished);
+			if (const auto modules = m_deps.unloaded_modules ? m_deps.unloaded_modules() : std::vector<std::string>{}; !modules.empty()) {
+				std::string names;
+				for (const std::string& module : modules) names += (names.empty() ? "" : ", ") + module;
+				return "a game module of the project is not loaded (" + names + "): build it and reload it first";
+			}
+			return pmg::plan_refusal(plan);
+		}
+
 		// Frame 2 of a run, before anything is written: why it ends now; nullopt when it goes on.
 		std::optional<json::value> refusal_now(const migration_run& run) const
 		{
@@ -1129,7 +1140,7 @@ namespace {
 				return stop(run, error_value(cmd::codes::denied, "the project changed since the question: ask again"));
 			}
 			const std::vector<std::string> unfinished = pmg::unfinished_migrations(run.root);
-			const std::string refused = !unfinished.empty() ? unfinished_refusal(unfinished) : pmg::plan_refusal(plan);
+			const std::string refused = refusal_of(unfinished, plan);
 			if (!refused.empty()) {
 				json::object answer{ { "code", pmg::k_exit_refused }, { "refused", refused }, { "text", pmg::plan_text(plan) } };
 				if (!unfinished.empty()) answer["unfinished"] = strings_of(unfinished);
