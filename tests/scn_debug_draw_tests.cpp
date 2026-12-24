@@ -2,7 +2,7 @@
 #include "heap_allocation_counter.hpp"
 #include "rnd_pipeline_call_fixture.hpp"
 #include <snk/common/eng_frame_metrics.h>
-#include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/render/rnd_extractor_interface.h>
