@@ -190,6 +190,19 @@ struct state_fixture : test_util::scene_env
 
 BOOST_FIXTURE_TEST_SUITE(EdtStateCommandsTests, state_fixture)
 
+// #1842: node.get names the prefab that did not load instead of calling the path wrong.
+BOOST_AUTO_TEST_CASE(node_get_into_an_instance_whose_prefab_did_not_load_names_the_file)
+{
+	const res::tag broken = put("broken.prefab.desc", "{broken");
+	for (auto& node : scene.world_descs[1].get_root().children) {
+		if (node.components.contains("inst")) node.components.at("inst").parent_desc = rs->require<desc::desc_base>(broken);
+	}
+	pump();
+	const cmd::result refused = call("node.get", R"({"ref":{"context":"w1","path":["00000000000000e1","00000000000000c1"]}})");
+	BOOST_TEST(refused.code == cmd::codes::failed, refused.error);
+	BOOST_TEST(refused.error.find("broken.prefab.desc") != std::string::npos, refused.error);
+}
+
 BOOST_AUTO_TEST_CASE(AllFiveCommandsAreRegisteredReadOnlyAndOfferedToAgents)
 {
 	for (const char* id : { "scene.query", "node.get", "component.schema", "asset.query", "selection.get" }) {

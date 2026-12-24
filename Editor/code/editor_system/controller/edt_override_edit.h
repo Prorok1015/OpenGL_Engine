@@ -23,6 +23,19 @@ namespace edt::override_edit
 	// The prefab (loaded) that a node instantiates through one of its reference components, or null.
 	const scn::prefab_desc* referenced_prefab(const prefab_node& node);
 
+	// A reference that keeps the content below a node from being known (#1842).
+	struct missing_prefab
+	{
+		std::string file;
+		// False: it did not load.
+		bool loading = false;
+	};
+
+	// The reference on the way from `owner` along `target` that is still loading or did not load; nullopt when the content
+	// is all there, so a path that leads nowhere is just wrong.
+	std::optional<missing_prefab> missing_prefab_on(scn::ecs_assembler& assembler, const prefab_node& owner,
+		std::span<const uint64_t> target, const res::tag& file);
+
 	// The node of the instantiated content that `target` addresses, composed the way reconcile builds it: records of
 	// every prefab level on the way are applied, only the owner's own edits of this node are left out. Name, id,
 	// placement and components are filled, children are not. Empty if the content has no such node.

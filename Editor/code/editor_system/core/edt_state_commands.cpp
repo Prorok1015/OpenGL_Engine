@@ -495,7 +495,12 @@ namespace {
 		const prefab_node* subject = at.owner;
 		if (!at.target.empty()) {
 			base = edt::override_edit::find_base_node(*sources.services.assembler(), *at.owner, at.target, at.file);
-			if (!base) return cmd::result::failure(cmd::codes::not_found, "no node at that path inside the prefab instance");
+			if (!base) {
+				const auto missing = edt::override_edit::missing_prefab_on(*sources.services.assembler(), *at.owner, at.target, at.file);
+				if (!missing) return cmd::result::failure(cmd::codes::not_found, "no node at that path inside the prefab instance");
+				if (missing->loading) return cmd::result::failure(cmd::codes::busy, std::format("'{}' is still loading: call again", missing->file));
+				return cmd::result::failure(cmd::codes::failed, std::format("'{}' did not load: nothing below this node can be read", missing->file));
+			}
 			subject = &*base;
 		}
 

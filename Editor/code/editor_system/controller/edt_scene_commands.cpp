@@ -584,8 +584,17 @@ namespace {
 		bool locate(edt::scene_document& scene, const json::value& ref, mutable_location& at, cmd::result& error) const
 		{
 			if (!edt::scene_ref::locate(scene, ref, at, error)) return false;
+			if (at.target.empty()) return true;
+			if (scn::ecs_assembler* assembler = sources.services.assembler()) {
+				if (const auto missing = edt::override_edit::missing_prefab_on(*assembler, *at.owner, at.target, scene.world_tag(at.world))) {
+					error = missing->loading
+						? failure(cmd::codes::busy, std::format("'{}' is still loading: call again", missing->file))
+						: failure(cmd::codes::failed, std::format("'{}' did not load: nothing below this node can be addressed", missing->file));
+					return false;
+				}
+			}
 			// A path past a plain node leads nowhere: only an instance has content of its own below it.
-			if (!at.target.empty() && !edt::override_edit::referenced_prefab(*at.owner)) {
+			if (!edt::override_edit::referenced_prefab(*at.owner)) {
 				error = failure(cmd::codes::not_found, "no node at that path");
 				return false;
 			}

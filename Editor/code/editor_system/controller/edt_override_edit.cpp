@@ -314,6 +314,19 @@ const scn::prefab_desc* edt::override_edit::referenced_prefab(const prefab_node&
 
 namespace
 {
+	std::optional<edt::override_edit::missing_prefab> unloaded_reference(const edt::override_edit::prefab_node& node)
+	{
+		for (const auto& [key, comp] : node.components) {
+			const bool may_be_prefab = comp.type_name.empty() || comp.type_name == "prefab_desc" || comp.type_name == "world_desc";
+			if (!may_be_prefab || !comp.parent_desc.is_valid()) continue;
+			const bool failed = comp.parent_desc.has_error();
+			if (failed || !comp.parent_desc.is_ready()) {
+				return edt::override_edit::missing_prefab{ std::string(comp.parent_desc.get_tag().view()), !failed };
+			}
+		}
+		return std::nullopt;
+	}
+
 	// The nodes on the way to a target, each expanded the way reconcile does it: records of intermediate prefabs
 	// land in the nodes below them. Heap-owned, so the pointers survive moving this around.
 	struct composed_path
@@ -356,6 +369,23 @@ namespace
 		}
 		return path;
 	}
+}
+
+std::optional<edt::override_edit::missing_prefab> edt::override_edit::missing_prefab_on(
+	scn::ecs_assembler& assembler, const prefab_node& owner, std::span<const uint64_t> target, const res::tag& file)
+{
+	// Asked before expanding: expand_instance would wait for a prefab that is still loading.
+	if (!referenced_prefab(owner)) return unloaded_reference(owner);
+	std::vector<std::unique_ptr<prefab_node>> keep;
+	const prefab_node* raw = &owner;
+	const prefab_node* composed = expand_node(assembler, owner, keep, file);
+	for (const uint64_t id : target) {
+		const auto child = std::ranges::find(composed->children, id, &prefab_node::node_id);
+		if (child == composed->children.end()) return unloaded_reference(*raw);
+		raw = &*child;
+		composed = expand_node(assembler, *raw, keep);
+	}
+	return std::nullopt;
 }
 
 std::vector<edt::override_edit::listed_node> edt::override_edit::list_children(
