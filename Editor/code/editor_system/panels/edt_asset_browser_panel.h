@@ -123,6 +123,8 @@ namespace edt
 		void draw_picture_row(const layer_entry& src, const std::string& label, float x, float y, float height, std::string& failure);
 		// Recursive directory tree for the left panel; rel_dir is relative to res://.
 		void draw_dir_tree(const std::filesystem::path& rel_dir, int depth = 0);
+		// An item of a context menu, reported to the probe.
+		bool menu_item(const std::string& label);
 		// Navigate the right panel to rel_dir (relative to res://).
 		void navigate_to(const std::filesystem::path& rel_dir);
 		// The "Used by" section of the picked file, under the list.

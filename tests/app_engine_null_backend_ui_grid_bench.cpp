@@ -23,8 +23,8 @@
 // The frame of a UI world with a grid of 1000 cards, 60 of them whole in view, a card of 4 nodes (#1637, UI_SURFACES 8): the
 // scene update and the extract stage on the null backend, at rest, scrolled by a row a frame, jumped to another place every
 // frame, and shown from nothing (the elements spawned in one frame). The game's own filling of the elements is timed apart and
-// taken out. The target is k_limit_ms for the first three; k_spawn_limit_ms for the last is where spreading it over frames is
-// worth an issue. Report-only: an optimized build logs what is over, the JSON named by SNK_BENCH_JSON (default bench_ui_grid.json).
+// taken out. An optimized build fails when a median is over its limit in each of k_attempts runs (GUI04 of stage A). The JSON is
+// named by SNK_BENCH_JSON (default bench_ui_grid.json).
 
 namespace {
 
@@ -37,8 +37,11 @@ constexpr std::size_t k_elements = 90;
 constexpr int k_warm_up_frames = 30;
 constexpr int k_measured_frames = 300;
 constexpr int k_spawns = 30;
-constexpr double k_limit_ms = 1.0;
-constexpr double k_spawn_limit_ms = 8.0;
+// About 4 times the medians of the first night (run 51283416200: 0.071, 0.076, 0.084 and 0.623 ms), far below the target of
+// 1 ms a frame. A runner that is slow for a while does not stay so for all the attempts; a slower grid does.
+constexpr double k_limit_ms = 0.3;
+constexpr double k_spawn_limit_ms = 2.4;
+constexpr int k_attempts = 3;
 
 constexpr const char* k_level = "memory://ui_grid_bench/level.desc";
 constexpr const char* k_card = "memory://ui_grid_bench/card.prefab.desc";
@@ -216,6 +219,21 @@ grid_report measure(int warm_up, int measured_frames, int spawns)
 	return out;
 }
 
+struct limited
+{
+	std::string_view name;
+	const grid_times& times;
+	double limit;
+	double median() const { return percentile(times.total, 0.5); }
+	bool over() const { return median() > limit; }
+};
+
+std::vector<limited> limits_of(const grid_report& report)
+{
+	return { { "at rest", report.rest, k_limit_ms }, { "a row a frame", report.scroll, k_limit_ms }, { "a jump a frame", report.jump, k_limit_ms },
+		{ "first shown", report.spawn, k_spawn_limit_ms } };
+}
+
 json::object json_of(const grid_times& times)
 {
 	const std::size_t frames = std::max<std::size_t>(times.total.size(), 1);
@@ -249,19 +267,17 @@ BOOST_AUTO_TEST_CASE(TheSceneOfTheBenchmark)
 // Disabled like the other benchmarks: run by name in an optimized build.
 BOOST_AUTO_TEST_CASE(AThousandCards, * tt::disabled())
 {
-	const grid_report report = measure(k_warm_up_frames, k_measured_frames, k_spawns);
+	grid_report report;
+	int attempts = 0;
+	do {
+		report = measure(k_warm_up_frames, k_measured_frames, k_spawns);
+		++attempts;
+		for (const limited& part : limits_of(report)) {
+			egLOG_INFO("bench", "ui grid, {}: update + extract ms p50 {:.4f}, p95 {:.4f}, max {:.4f} (limit of p50 {})", part.name, part.median(),
+				percentile(part.times.total, 0.95), percentile(part.times.total, 1.0), part.limit);
+		}
+	} while (attempts < k_attempts && std::ranges::any_of(limits_of(report), &limited::over));
 	BOOST_TEST(report.elements == k_elements);
-
-	const auto say = [](std::string_view name, const grid_times& times, double limit) {
-		const double p95 = percentile(times.total, 0.95);
-		egLOG_INFO("bench", "ui grid, {}: update + extract ms p50 {:.4f}, p95 {:.4f}, max {:.4f} (limit {})", name,
-			percentile(times.total, 0.5), p95, percentile(times.total, 1.0), limit);
-		if (p95 > limit) egLOG_WARN("bench", "ui grid, {}: p95 {:.4f} ms is over {}", name, p95, limit);
-	};
-	say("at rest", report.rest, k_limit_ms);
-	say("a row a frame", report.scroll, k_limit_ms);
-	say("a jump a frame", report.jump, k_limit_ms);
-	say("first shown", report.spawn, k_spawn_limit_ms);
 
 	const std::string path_env = env_value("SNK_BENCH_JSON");
 	const std::string path = path_env.empty() ? std::string{ "bench_ui_grid.json" } : path_env;
@@ -275,6 +291,7 @@ BOOST_AUTO_TEST_CASE(AThousandCards, * tt::disabled())
 #endif
 		{ "cards", k_cards },
 		{ "elements", report.elements },
+		{ "attempts", attempts },
 		{ "limit_ms", k_limit_ms },
 		{ "spawn_limit_ms", k_spawn_limit_ms },
 		{ "rest", json_of(report.rest) },
@@ -284,6 +301,11 @@ BOOST_AUTO_TEST_CASE(AThousandCards, * tt::disabled())
 	}) << '\n';
 	BOOST_TEST(out.good());
 	egLOG_INFO("bench", "report written to {}", path);
+#ifdef NDEBUG
+	for (const limited& part : limits_of(report)) {
+		BOOST_TEST(!part.over(), part.name << ": the median of " << part.median() << " ms is over " << part.limit << " in " << attempts << " runs");
+	}
+#endif
 }
 
 BOOST_AUTO_TEST_SUITE_END()
