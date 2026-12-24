@@ -168,6 +168,9 @@ echo "---- the template's shipping executable"
 (cd "${proj}/code" && cmake --preset shipping && cmake --build --preset shipping)
 ls -l "${proj}/build/shipping"
 test -f "${proj}/build/shipping/game.exe"
+# #594: its symbols beside it, named in the exe without a path.
+test -f "${proj}/build/shipping/game.pdb"
+if grep -aqi 'shipping[\\/]game\.pdb' "${proj}/build/shipping/game.exe"; then echo "::error::game.exe names its PDB by path"; exit 1; fi
 # No snk_engine.dll lies next to it: an import of the shared engine fails here like any other non-Windows DLL.
 bash tools/ci/check_windows_deps.sh --runtime-elsewhere "${proj}/build/shipping" game.exe
 # #1179: nor the editor's decoder sandbox (AppContainer, userenv.dll).

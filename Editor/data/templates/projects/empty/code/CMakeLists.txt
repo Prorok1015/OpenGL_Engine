@@ -48,7 +48,7 @@ if(SNK_SHIPPING)
 	endif()
 	# The module compiled with SNK_GAME_MODULE_STATIC: an OBJECT library, so its SNK_DECLARE_MODULE is not dropped.
 	add_library(game_objects OBJECT src/game_module.cpp)
-	snk_add_game_host(game MODULE game_objects NAME ${SNK_GAME_MODULE})
+	snk_add_game_host(game MODULE game_objects NAME ${SNK_GAME_MODULE} SHIPPING)
 	set_target_properties(game PROPERTIES OUTPUT_NAME "${SNK_GAME_MODULE}")
 	return()
 endif()

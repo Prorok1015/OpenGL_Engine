@@ -13,6 +13,8 @@ namespace snk::game_host
 	struct run_outcome
 	{
 		int exit_code = 0;
+		// The start level loaded: the game ran.
+		bool started = false;
 	};
 
 	// The pack a packaged game lies next to: "<game>.pak" beside "<game>.exe" (any letter case) or "<game>". Empty when there is
