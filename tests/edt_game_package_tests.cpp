@@ -183,6 +183,7 @@ BOOST_AUTO_TEST_CASE(TheCppRuntimeIsEveryReleaseDllOfItBesideTheEditor)
 	const edt::package_result refused = package();
 	BOOST_TEST(refused.code == edt::k_package_refused);
 	BOOST_TEST(refused.message.find("vcruntime140_1.dll") != std::string::npos, refused.message);
+	BOOST_TEST(refused.message.find("release C++ runtime") != std::string::npos, refused.message);
 
 	write(bin / "vcruntime140_1.dll", "one more");
 	BOOST_REQUIRE_EQUAL(package().code, edt::k_package_done);

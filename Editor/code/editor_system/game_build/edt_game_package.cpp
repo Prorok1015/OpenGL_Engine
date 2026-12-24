@@ -220,7 +220,12 @@ std::string edt::package_refusal(const package_request& request, const std::func
 		return std::format("the SDK in '{}' has no static engine (snake_sdk_staticTargets.cmake)", utf8_of(request.sdk_dir));
 	}
 	for (const fs::path& file : request.beside_exe) {
-		if (!fs::is_regular_file(file, ec)) return std::format("'{}', which a package carries, is not there", utf8_of(file));
+		if (fs::is_regular_file(file, ec)) continue;
+		if (is_cpp_runtime_file(utf8_of(file.filename()))) {
+			return std::format("'{}' is not there: a game needs the release C++ runtime beside it. An installed editor has it; a Debug "
+				"build of the editor has only the debug one, which may not be given to players", utf8_of(file));
+		}
+		return std::format("'{}', which a package carries, is not there", utf8_of(file));
 	}
 	if (request.icon) {
 		if (!fs::is_regular_file(*request.icon, ec)) return std::format("\"package.icon\": no file '{}'", utf8_of(*request.icon));
