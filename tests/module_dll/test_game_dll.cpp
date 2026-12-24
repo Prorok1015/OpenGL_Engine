@@ -64,6 +64,7 @@ void request_once(entt::registry& reg, std::string_view level)
 }
 
 void dll_menu(entt::registry& reg) { request_once(reg, dll_game::round_tag); }
+void dll_pause(entt::registry& reg) { scn::request_pause(reg, dll_game::pause_reason); }
 
 void dll_arena_blob(entt::registry& reg)
 {
@@ -380,6 +381,7 @@ private:
 		g_config_resources = &layer.resources();
 		layer.systems().register_system<&dll_read_config>(std::string{ dll_game::config_system_name });
 		layer.systems().register_system<&dll_menu>(std::string{ dll_game::menu_system_name });
+		layer.systems().register_system<&dll_pause>(std::string{ dll_game::pause_system_name });
 		layer.systems().register_system<&dll_round>(std::string{ dll_game::round_system_name });
 		layer.systems().register_system<&dll_arena_blob>(std::string{ dll_game::arena_blob_system_name });
 		layer.systems().register_system<&dll_result>(std::string{ dll_game::result_system_name });

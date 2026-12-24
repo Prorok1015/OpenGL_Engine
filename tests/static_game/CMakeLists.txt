@@ -6,4 +6,4 @@ if(MSVC)
 	# SNK_DECLARE_MODULE instantiates the whole module layout key (C1128 without it, #1655).
 	target_compile_options(static_game_module PRIVATE /bigobj)
 endif()
-snk_add_game_host(test_static_game_host MODULE static_game_module NAME static_game)
+snk_add_game_host(test_static_game_host MODULE static_game_module NAME static_game SHIPPING)

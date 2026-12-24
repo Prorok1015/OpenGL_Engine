@@ -641,6 +641,45 @@ jobs:
           if grep -F "are still referenced:" "$log"; then echo "::error::resources outlived their layer at shutdown (#657)"; exit 1; fi
           trap - EXIT
 
+      # #594: the same host is a SHIPPING one: a quiet console without --headless, its log in the player's folder, a log of
+      # a failed start, and after a crash the reason in crash.log and the lines before it in engine.log.
+      - name: Shipping host log and crash reports
+        if: matrix.preset == 'ci-linux-clang-debug'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          host=build/ci-linux-clang-debug/tests/static_game/test_static_game_host
+          level=(--set game/exit_after_level_loaded false app/exit_after_frames 600 app/headless_target_fps 60)
+          fail() { echo "::error::$*"; for f in game_out/shipping.out game_out/shipping.err; do echo "== $f"; tail -20 "$f"; done; exit 1; }
+          run_host() {
+            rm -rf game_out/home && mkdir -p game_out/home
+            rc=0
+            env -u XDG_STATE_HOME -u XDG_DATA_HOME HOME="$PWD/game_out/home" timeout 120 "$@" \
+              >game_out/shipping.out 2>game_out/shipping.err || rc=$?
+          }
+          written() { find game_out/home -name "$1" -exec cat {} +; }
+
+          for crash in "segv 139 SIGSEGV" "abort 134 SIGABRT" "throw 134 std::terminate: static_game crash test"; do
+            read -r kind code reason <<<"$crash"
+            run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --headless \
+              --project tests/static_game/project "${level[@]}" static_game/crash "$kind"
+            [ "$rc" -eq "$code" ] || fail "$kind: expected exit code $code, got $rc"
+            written crash.log | grep -qF "crash: $reason" || fail "$kind: crash.log does not say '$reason'"
+            written engine.log | grep -q "static game system ran" || fail "$kind: engine.log lost the lines before the crash"
+          done
+
+          run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --project game_out/no_project
+          [ "$rc" -eq 2 ] || fail "a missing project: expected exit code 2, got $rc"
+          if grep -E '\[(info|warning|error)\]' game_out/shipping.out game_out/shipping.err; then fail "a shipping host logged to the console"; fi
+          written startup.log | grep -q "no_project" || fail "startup.log does not name the missing project"
+
+          run_host env LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$host" --config apps/game/config/game.cfg --project tests/static_game/project \
+            --set game/exit_after_level_loaded false app/exit_after_frames 120
+          [ "$rc" -eq 0 ] || fail "a windowed run: expected exit code 0, got $rc"
+          if grep -E '\[(info|warning|error)\]' game_out/shipping.out game_out/shipping.err; then fail "a shipping host logged to the console"; fi
+          written engine.log | grep -q "static game system ran" || fail "engine.log is not in the player's folder"
+          [ -z "$(written crash.log)" ] || fail "a run that did not crash left a crash.log"
+
   # The shared engine (snk_engine, the default since #223) with the project template's game module built against the
   # build tree SDK and loaded by the editor. Windows: the Windows package in nightly.yml. Runs when plan says abi.
   shared:
@@ -926,9 +965,19 @@ jobs:
         timeout-minutes: 40
         run: |
           unset LD_LIBRARY_PATH SNAKE_SDK_DIR
-          tools/ci/check_two_editors.py --installed-prefix "${RUNNER_TEMP}/editor_prefix" \
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            tools/ci/check_two_editors.py --installed-prefix "${RUNNER_TEMP}/editor_prefix" \
             --build-editor build/ci-linux-gcc-debug/Editor/editor --build-config Editor/config/editor.cfg \
-            --work "${RUNNER_TEMP}/two_editors"
+            --work "${RUNNER_TEMP}/two_editors" --picture
+
+      # The first screen of a new project in Play (#1837), to look at after every run.
+      - name: Upload the new project's first screen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-project-first-screen
+          path: ${{ runner.temp }}/two_editors/*/*.png
+          if-no-files-found: ignore
 
       - name: Upload the two editors' logs
         if: failure()
@@ -937,6 +986,7 @@ jobs:
           name: two-editors-log
           path: |
             ${{ runner.temp }}/two_editors/*/play.log
+            ${{ runner.temp }}/two_editors/*/picture.log
             ${{ runner.temp }}/two_editors/*/build/
           if-no-files-found: ignore
 

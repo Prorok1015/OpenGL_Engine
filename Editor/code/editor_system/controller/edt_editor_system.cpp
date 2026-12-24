@@ -102,6 +102,7 @@
 #include "edt_project_trust_service.h"
 #include "edt_agent_policy.h"
 #include "edt_settings.h"
+#include "edt_play_breaks_panel.h"
 #include "edt_play_component.h"
 #include "edt_play_session.h"
 #include "edt_editor_mode.h"
@@ -1283,8 +1284,11 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.finish_user_writes = [&data] {
 			edt::finish_user_saves(data.has_value<res::save_service>() ? &data.require<res::save_service>() : nullptr,
 				data.has_value<gs::saves>() ? &data.require<gs::saves>() : nullptr);
-		} });
+		},
+		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr });
 	m_play_component->install(m_registrations);
+	m_panels->add(m_registrations, std::make_shared<play_breaks_panel>([this] { return m_play_component ? m_play_component->play() : nullptr; }),
+		dock_slot::floating, false);
 	m_play = m_play_component->play();
 	m_modes = m_play_component->modes();
 	// The start level of --game (#518). Also off once its load's implicit callback is gone, so the screen never outlives it.
