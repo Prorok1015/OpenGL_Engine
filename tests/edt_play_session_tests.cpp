@@ -4755,10 +4755,13 @@ BOOST_AUTO_TEST_CASE(what_a_recording_that_broke_off_did_not_compare_is_told)
 	replay.set_recording(true);
 	BOOST_REQUIRE(play.start());
 	frames(65);
-	// As a crash leaves it: no last check, no end.
-	const std::string text = text_of_file(replay.recorded_file());
 	play.stop();
 	replay.set_recording(false);
+	// As a crash leaves it: no last check, no end. Cut after the fact: Windows opens the file for nobody while it is written.
+	std::string text = text_of_file(replay.recorded_file());
+	const std::size_t last_check = text.rfind("{\"check\":");
+	BOOST_REQUIRE(last_check != std::string::npos);
+	text.resize(last_check);
 	const std::filesystem::path cut = report_root.path() / "cut.replay";
 	std::ofstream(cut, std::ios::binary) << text;
 	BOOST_TEST(replay.start(cut, true) == "");
