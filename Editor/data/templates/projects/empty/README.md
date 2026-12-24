@@ -5,7 +5,9 @@ inspectors, never shipped). Build both with Build > Build Game.
 
 ## What is in the start scene
 
-`res/levels/main.desc` has a camera ("Game Camera"), a light and a cube ("Spinner"). The cube is drawn before the module is
+`res/levels/main.desc` has a camera ("Game Camera"), a light, a sky ("Sky") and a cube ("Spinner") with the material
+`res/materials/cube.mat.desc`. The light shines along its `direction` field (moving the node does not turn it), and only a
+material with `LIGHTS_ENABLED` in `defines` is lit. The cube is drawn before the module is
 built; after Build > Build Game, Play turns it. To start your own scene, delete the cube (keep a camera, or Play shows
 nothing) and add your nodes in the Hierarchy, or give "Spinner" your own mesh.
 
