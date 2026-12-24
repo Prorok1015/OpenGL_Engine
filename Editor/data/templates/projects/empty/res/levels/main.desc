@@ -30,8 +30,8 @@
                     "__id" : "7b2e4d91c6a8035f",
                     "name" : "Game Camera",
                     "transform" : {
-                        "position" : [1.4, 1.5, 2.4],
-                        "rotation" : [-28.2, 30.3, 0.0]
+                        "position" : [1.375, 1.5, 2.375],
+                        "rotation" : [-28.25, 30.25, 0.0]
                     },
                     "components" : {
                         "camera" : {
