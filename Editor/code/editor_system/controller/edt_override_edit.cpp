@@ -478,10 +478,6 @@ std::shared_ptr<const std::vector<edt::override_edit::listed_node>> edt::overrid
 	return value;
 }
 
-namespace
-{
-}
-
 std::shared_ptr<const std::vector<edt::override_edit::stale_record>> edt::override_edit::view_cache::stale(const prefab_node& owner)
 {
 	sync_generation();

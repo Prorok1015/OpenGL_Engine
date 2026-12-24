@@ -20,11 +20,13 @@
 #include <cstddef>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1431,7 +1433,8 @@ void judge_fields(const scn::ecs_assembler& assembler, const prefab_node& node, 
 	}
 }
 
-judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node& node, std::span<const res::tag> open, std::size_t guard)
+judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node& node, std::span<const res::tag> open, std::size_t guard,
+	bool with_fields)
 {
 	judged_records found;
 	if (guard == 0) return found;
@@ -1445,7 +1448,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 	const bool sets_components = std::ranges::any_of(node.overrides, [](const scn::override_record& record) {
 		return record.op == scn::override_op::set && !record.component.empty() && record.component != scn::transform_pseudo_component;
 	});
-	if (sets_components) judge_fields(assembler, node, open, sink, found.stale);
+	if (with_fields && sets_components) judge_fields(assembler, node, open, sink, found.stale);
 
 	std::vector<res::tag> inside(open.begin(), open.end());
 	if (!source.string().empty()) inside.push_back(source);
@@ -1466,7 +1469,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 			nested = &*child;
 		}
 		if (!nested) continue;
-		judged_records inner = judge_node(assembler, *nested, inside, guard - 1);
+		judged_records inner = judge_node(assembler, *nested, inside, guard - 1, with_fields);
 		for (const auto* note : notes) {
 			for (const scn::stale_override& entry : inner.stale) {
 				if (entry.index != note->position) continue;
@@ -1487,7 +1490,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 std::vector<scn::stale_override> scn::find_stale_records(const ecs_assembler& assembler, const prefab_desc::prefab_node& node)
 {
 	constexpr std::size_t nesting_followed = 64;
-	std::vector<stale_override> found = judge_node(assembler, node, {}, nesting_followed).stale;
+	std::vector<stale_override> found = judge_node(assembler, node, {}, nesting_followed, true).stale;
 	std::ranges::sort(found, {}, &stale_override::index);
 	return found;
 }
@@ -1496,7 +1499,7 @@ std::size_t scn::migrate_records(const ecs_assembler& assembler, prefab_desc::pr
 {
 	constexpr std::size_t nesting_followed = 64;
 	std::size_t rewritten = 0;
-	judged_records judged = judge_node(assembler, node, {}, nesting_followed);
+	judged_records judged = judge_node(assembler, node, {}, nesting_followed, false);
 	for (auto& [index, migrated] : judged.migrated) {
 		if (index >= node.overrides.size()) continue;
 		// The target stays the node's own: a record handed down to a nested instance comes back with the target it had there.
