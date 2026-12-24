@@ -334,28 +334,33 @@ BOOST_AUTO_TEST_CASE(ALevelLoad_TakesTheTimedItemsAway)
 }
 
 #if SNK_TEST_COUNTS_HEAP
-BOOST_AUTO_TEST_CASE(TheFrameOfAWorldWithoutItems_TakesNothingFromTheHeap)
+// Against the same frames with the debug draw off: a frame of a world writes its times into the registry's ctx, which takes
+// each from the heap.
+BOOST_AUTO_TEST_CASE(TheDebugDraw_AddsNoAllocationToAFrame_WithoutItemsAndWithAWarmList)
 {
-	step();
-	test_util::heap_allocation_counter heap;
-	for (int i = 0; i < 4; ++i) world->begin_frame(std::chrono::duration<float>(0.016f));
-	heap.stop();
-	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
-}
-
-BOOST_AUTO_TEST_CASE(ItemsDrawnEveryFrame_TakeNothingFromTheHeapOnceTheListIsWarm)
-{
-	const auto one_frame = [this] {
-		world->begin_frame(std::chrono::duration<float>(0.016f));
-		one_line(world->state());
-		dd::line(world->state(), k_from, k_to, { .seconds = 0.001f });
-	};
 	contexts().set_mode("level", ecs::run_mode::play);
-	for (int i = 0; i < 4; ++i) one_frame();
-	test_util::heap_allocation_counter heap;
-	for (int i = 0; i < 4; ++i) one_frame();
-	heap.stop();
-	BOOST_TEST(heap.count() == 0u, test_util::heap_allocation_report());
+	const auto allocations = [this](const draw_function& draw) {
+		const auto one_frame = [&] {
+			world->begin_frame(std::chrono::duration<float>(0.016f));
+			draw(world->state());
+		};
+		for (int i = 0; i < 4; ++i) one_frame();
+		test_util::heap_allocation_counter heap;
+		for (int i = 0; i < 4; ++i) one_frame();
+		heap.stop();
+		return heap.count();
+	};
+	const draw_function nothing = [](const entt::registry&) {};
+	const draw_function items = [](const entt::registry& reg) {
+		one_line(reg);
+		dd::line(reg, k_from, k_to, { .seconds = 0.001f });
+		dd::text(reg, k_from, "a label longer than what a string holds in itself");
+	};
+	cfg::set_variable("debug/draw", "false");
+	const std::size_t without = allocations(nothing);
+	cfg::set_variable("debug/draw", "true");
+	BOOST_TEST(allocations(nothing) == without, test_util::heap_allocation_report());
+	BOOST_TEST(allocations(items) == without, test_util::heap_allocation_report());
 }
 #endif
 
