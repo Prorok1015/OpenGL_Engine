@@ -190,7 +190,13 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		constexpr int frames = 8;
 		BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
 		BOOST_TEST(validating_driver()->state().total() == 0u);
-		const rnd::driver::texture_handle picture = textures().binding(textures().id_of(target)).handle;
+		read_picture(target);
+	}
+
+	// The checks below are of this picture.
+	void read_picture(const res::tag& from)
+	{
+		const rnd::driver::texture_handle picture = textures().binding(textures().id_of(from)).handle;
 		BOOST_REQUIRE(static_cast<bool>(picture));
 		m_pixels = storage.require<rnd::render_system>().get_driver()->read_texture(picture, { 0, 0, k_side, k_side });
 		BOOST_REQUIRE_EQUAL(m_pixels.size(), static_cast<std::size_t>(k_side) * k_side * 4);
@@ -431,6 +437,37 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
 		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
 	}
+}
+
+// #1877: a cube seen from the side of the light and from the side away from it, which gets the ambient light alone.
+BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	const entt::entity cube = add_quad({ 0.f, 0.f, -2.f }, white);
+	const glm::mat4 at = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -2.f });
+	reg.get<scn::local_transform>(cube).local = at;
+	reg.get<scn::world_transform>(cube).world = at;
+	reg.get<scn::geometry_component>(cube).geom_tag = res::tag::make("shapes/box.geom.desc");
+	reg.get<scn::mesh_component>(cube).mesh = scn::mesh_view{ 0, 24, 0, 36 };
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	const res::tag back{ res::tag::memory, "gl_picture/back" };
+	scn::camera_component from_behind = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+	from_behind.color_targets.clear();
+	from_behind.color_targets.push_back(back);
+	const entt::entity camera = reg.create();
+	reg.emplace<scn::local_transform>(camera);
+	const glm::mat4 beyond = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -4.f });
+	reg.emplace<scn::world_transform>(camera, scn::world_transform{ glm::rotate(beyond, glm::radians(180.f), glm::vec3{ 0.f, 1.f, 0.f }) });
+	reg.emplace<scn::camera_component>(camera, std::move(from_behind));
+
+	draw();
+	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
+	read_picture(back);
+	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
 }
 
 // Two monitors of one material, each with a region of one atlas, in another row and column (#1624): the right world, the right way up. The null backend
