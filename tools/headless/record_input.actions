@@ -9,15 +9,16 @@ sleep 1
 key F11
 wait_log 60 recording the input of Play into
 sleep 3
-click 420 330
+click 340 380
 sleep 1
-click 640 520
+click 590 570
 sleep 1
 drag 640 560 640 300
 sleep 1
 key space
-click 1180 420
+click 1000 420
 sleep 2
+shot headless_out/input_replay/record/played.png
 key F11
 sleep 1
 click_item menu Play
