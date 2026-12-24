@@ -597,6 +597,8 @@ namespace edt
 			}
 		}
 
+		m_prefab_window.draw(colors());
+
 		if (m_pending_shape) {
 			const shape_request request = std::move(*m_pending_shape);
 			m_pending_shape.reset();
@@ -772,6 +774,10 @@ namespace edt
 				std::vector<uint64_t> node_path;
 				if (m_world_desc && find_path(m_world_desc->get_root().children, &node, node_path)) {
 					m_shape_menu.draw_menu(node_path, [this](const shape_request& request) { m_pending_shape = request; });
+					if (m_create_prefab && ImGui::MenuItem("Create Prefab from Node...")) {
+						m_prefab_window.open("prefabs", node.name, m_check_prefab,
+							[this, node_path](const std::string& folder, const std::string& name) { return m_create_prefab(node_path, folder, name); });
+					}
 				}
 			}
 

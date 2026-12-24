@@ -10,6 +10,7 @@
             "systems" : [
                 "inp::update_input_state",
                 "inp::update_actions",
+                "game::spin",
                 "scn::animation_controller_update",
                 "scn::animation_system_node",
                 "scn::depth_system",
@@ -32,6 +33,17 @@
                         "Directional Light" : {
                             "__type" : "directional_light_desc",
                             "__version" : 1
+                        }
+                    }
+                },
+                {
+                    "__id" : "5a1c9e0b7d2f4a63",
+                    "name" : "Spinner",
+                    "components" : {
+                        "spin" : {
+                            "__type" : "game.spin_desc",
+                            "__version" : 1,
+                            "speed" : 90.0
                         }
                     }
                 }

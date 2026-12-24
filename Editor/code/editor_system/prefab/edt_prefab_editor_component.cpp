@@ -130,6 +130,26 @@ void edt::prefab_editor_component::install(std::vector<registration>& out)
 	}));
 	out.push_back(m_ports.context.panels().add({
 		.id = m_panel->get_id(), .title = m_panel->get_title(), .slot = dock_slot::floating, .open_by_default = false, .panel = m_panel }));
+	out.push_back(m_ports.context.actions().add({ .id = "prefab.create", .label = "New Prefab",
+		.disabled_reason = [this] { return m_ports.desc_layout ? std::string{} : std::string{ "no project is open" }; },
+		.execute_call = [this](const cmd::call& call) { return create_blank(call); },
+		.args_schema = boost::json::parse(R"json({
+			"type": "object",
+			"properties": {
+				"folder": { "type": "string", "description": "below res://, '/' separated; none: the root" },
+				"name": { "type": "string", "minLength": 1, "description": ".prefab.desc is added" }
+			},
+			"required": ["name"],
+			"additionalProperties": false
+		})json"),
+		.result_schema = boost::json::parse(R"json({
+			"type": "object",
+			"properties": { "tag": { "type": "string" } },
+			"required": ["tag"],
+			"additionalProperties": false
+		})json"),
+		.enabled = [this] { return static_cast<bool>(m_ports.desc_layout); },
+		.category = cmd::agent_category::scene_edit }));
 	out.push_back(m_ports.context.actions().add({ .id = "prefab.create_variant", .label = "Create Prefab Variant",
 		.disabled_reason = [this] { return m_ports.desc_layout ? std::string{} : std::string{ "no project is open" }; },
 		.execute_call = [this](const cmd::call& call) { return create_variant(call); },
@@ -147,6 +167,47 @@ void edt::prefab_editor_component::install(std::vector<registration>& out)
 		})json"),
 		.enabled = [this] { return static_cast<bool>(m_ports.desc_layout); },
 		.category = cmd::agent_category::scene_edit }));
+}
+
+edt::prefab_file_creator edt::prefab_editor_component::file_creator(bool agent) const
+{
+	const desc_file_layout files = m_ports.desc_layout ? m_ports.desc_layout() : desc_file_layout{};
+	return prefab_file_creator({
+		.descs = [this] { return m_ports.services.descs(); },
+		.resources = [this] { return m_ports.services.writable_resources(); },
+		.layers = files.layers,
+		.blocker = files.write_blocker },
+		[this, files, agent](const res::tag& tag) {
+			desc::desc_system* descs = m_ports.services.descs();
+			res::resource_system* resources = m_ports.services.resources();
+			return descs && resources ? open_level_claim(*resources, *descs, files, tag, agent) : std::string{};
+		});
+}
+
+std::string edt::prefab_editor_component::check_new_file(std::string_view folder, std::string_view name) const
+{
+	return m_ports.desc_layout ? file_creator(false).check(folder, name) : std::string{ "no project is open" };
+}
+
+edt::document_creation edt::prefab_editor_component::create_file(std::string_view folder, std::string_view name,
+	const scn::prefab_desc& content, bool agent)
+{
+	if (!m_ports.desc_layout) return { {}, "no project is open" };
+	return file_creator(agent).create(m_ports.services, folder, name, content);
+}
+
+cmd::result edt::prefab_editor_component::create_blank(const cmd::call& call)
+{
+	const boost::json::object& args = call.args.as_object();
+	const boost::json::value* folder = args.if_contains("folder");
+	const document_creation made = create_file(folder ? std::string_view(folder->as_string()) : std::string_view{},
+		std::string_view(args.at("name").as_string()), prefab_file_creator::blank(), call.from.kind != cmd::origin_kind::ui);
+	if (!made.ok()) return cmd::result::failure(made.busy ? cmd::codes::busy : cmd::codes::invalid_args, made.error);
+	if (call.from.kind == cmd::origin_kind::ui) open(made.tag);
+	if (call.from.kind == cmd::origin_kind::agent) {
+		m_ports.context.events().agent_action.emit(agent_action_info{ "prefab.create", std::string(made.tag.view()), 0, call.from.session });
+	}
+	return cmd::result::success(boost::json::object{ { "tag", std::string(made.tag.view()) } });
 }
 
 cmd::result edt::prefab_editor_component::create_variant(const cmd::call& call)
