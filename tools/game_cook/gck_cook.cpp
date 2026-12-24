@@ -294,10 +294,14 @@ namespace
 		{
 			prj::migration::scan_options options;
 			options.stop = [this] { return m_context.stop.stop_requested(); };
-			if (m_context.resources) {
-				run_on_main([&] { options.read_only_layers = prj::migration::read_only_layers(*m_context.resources, project.root); });
+			std::optional<prj::migration::type_catalog> types;
+			if (!run_on_main([&] {
+				types = prj::migration::type_catalog::from(m_context.descs);
+				if (m_context.resources) options.read_only_layers = prj::migration::read_only_layers(*m_context.resources, project.root);
+			})) {
+				throw std::runtime_error("the main thread is going away");
 			}
-			const prj::migration::scan_result scan = prj::migration::scan_project(project.root, m_context.descs, options);
+			const prj::migration::scan_result scan = prj::migration::scan_project(project.root, *types, options);
 			check_cancelled();
 			bool outdated = false;
 			for (const prj::migration::scanned_file& file : scan.files) {
@@ -343,9 +347,13 @@ namespace
 			}
 			if (!cleanup.error.empty()) problem_in(index, gck::problem_kind::override_record, cleanup.error);
 			m_report.removed_overrides.insert(m_report.removed_overrides.end(), cleanup.removed.begin(), cleanup.removed.end());
-			for (const gck::kept_record& kept : cleanup.kept) {
+			for (const gck::record_note& kept : cleanup.kept) {
 				problem_in(index, gck::problem_kind::override_record, std::format("a stale override record is in the pack as it is, "
 					"decide what becomes of it in the editor: {}", kept.what), gck::severity::warning, kept.json_pointer);
+			}
+			for (const gck::record_note& unchecked : cleanup.unchecked) {
+				problem_in(index, gck::problem_kind::override_record, std::format("override records not checked for stale ones, "
+					"they are in the pack as they are: {}", unchecked.what), gck::severity::warning, unchecked.json_pointer);
 			}
 		}
 
@@ -858,6 +866,13 @@ std::string gck::place_problem(const fs::path& path, const std::vector<fs::path>
 		if (!res::is_project_folder_layer(root) || !res::is_in_project_own_folder(inside)) return refused(root);
 	}
 	return lies_in(engine_resources, path) ? refused(engine_resources) : std::string{};
+}
+
+std::string gck::built_modules_problem(const fs::path& path, const prj::project_context& project)
+{
+	if (!lies_in(project.build_dir() / "bin", path)) return {};
+	return std::format("'{}' is inside build/bin of the project, where its game modules load from: give another folder",
+		fs_paths::utf8_of(path));
 }
 
 gck::cook_report gck::cook_project(const cook_request& request, const cook_context& context)

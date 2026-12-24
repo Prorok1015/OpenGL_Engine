@@ -10,7 +10,7 @@ namespace scn { class ecs_assembler; }
 // The override records of one desc as a cook takes them into the pack (EPIC-71 section 6.2).
 namespace gck
 {
-	struct kept_record
+	struct record_note
 	{
 		std::string json_pointer;
 		std::string what;
@@ -20,7 +20,9 @@ namespace gck
 	{
 		std::vector<removed_override> removed;
 		// Stale records only a person can decide about: they go into the pack as they are.
-		std::vector<kept_record> kept;
+		std::vector<record_note> kept;
+		// Records, or a node's list of them, nobody could tell about: they go into the pack as they are too.
+		std::vector<record_note> unchecked;
 		std::string error;
 	};
 

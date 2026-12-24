@@ -181,7 +181,13 @@ namespace scn {
 	// is expanded once; one that instantiates a prefab it is inside is refused, as in a spawn). Applies nothing. A node that cannot
 	// be expanded reports nothing. stale_override is in gs::module_layout_key (#1449).
 	SNK_API std::vector<stale_override> find_stale_records(const ecs_assembler& assembler, const prefab_desc::prefab_node& node);
-	// Removes them from `node.overrides` (what the editor's "clear stale overrides" and a cook do), but for duplicated_by_migration
+	// `file`: the file the records are written in, as expand_instance takes it (empty: not known), so a record may
+	// instantiate the prefab the node instantiates (#952). `unjudged` gets the records that found nothing where a prefab did not
+	// load (missing, broken, a model in a host without its adapter): nobody can tell whether they are stale, so no list of
+	// stale records has them.
+	SNK_API std::vector<stale_override> find_stale_records(const ecs_assembler& assembler, const prefab_desc::prefab_node& node,
+		const res::tag& file, std::vector<stale_override>& unjudged);
+	// Removes them from `node.overrides` (what the editor's "clear stale overrides" does), but for duplicated_by_migration
 	// and not_migrated, which a person decides; returns how many went.
 	SNK_API std::size_t prune_stale_records(const ecs_assembler& assembler, prefab_desc::prefab_node& node);
 	// Rewrites the set records of `node` written against an older version of their component's type to the current one (#1255),
@@ -189,6 +195,8 @@ namespace scn {
 	// file cannot see the type an instance's record edits. Expands the node as find_stale_records does; a record the steps drop or
 	// duplicate is left as it is (find_stale_records names it). Returns how many records changed.
 	SNK_API std::size_t migrate_records(const ecs_assembler& assembler, prefab_desc::prefab_node& node);
+	// The same for records written in `file`, as the find_stale_records that takes it.
+	SNK_API std::size_t migrate_records(const ecs_assembler& assembler, prefab_desc::prefab_node& node, const res::tag& file);
 
 	// A component as reconcile spawns it: serialize(parent), the component's own overrides, then its edits.
 	SNK_API boost::json::object compose_component_json(const prefab_desc::prefab_comp_node& cnode, const desc::desc_base* parent);

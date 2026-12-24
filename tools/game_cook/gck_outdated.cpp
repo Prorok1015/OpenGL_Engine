@@ -3,7 +3,10 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_project.h>
 #include <snk/project_migration/pmg_apply.h>
+#include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_command.h>
+#include <snk/project_migration/pmg_scan.h>
+#include <snk/resource/res_asset_walk.h>
 #include <snk/resource/res_pack.h>
 #include <boost/json.hpp>
 #include <chrono>
@@ -20,8 +23,6 @@ namespace json = boost::json;
 namespace
 {
 	constexpr std::string_view k_staging_mark = "made-by-cook";
-	// Bounds a link that leads to a folder above itself.
-	constexpr int k_max_folder_depth = 64;
 
 	std::string read_text(const fs::path& path)
 	{
@@ -89,6 +90,10 @@ namespace
 			m_report.project_engine = prj::to_string(opened.context->data.engine);
 			const fs::path staging = m_request.staging.empty() ? m_request.output.parent_path() / ".staging" : m_request.staging;
 			for (const fs::path& written : { m_request.output, staging }) {
+				if (std::string why = gck::built_modules_problem(written, *opened.context); !why.empty()) {
+					fail(std::move(why));
+					return;
+				}
 				if (std::string why = gck::place_problem(written, opened.context->content_roots, m_request.engine_resources); !why.empty()) {
 					fail(std::move(why));
 					return;
@@ -105,8 +110,11 @@ namespace
 			if (m_report.status == gck::cook_status::failed && !m_report.problems.empty()) return;
 			if (stopped()) return;
 			if (!migrate(copy)) return;
+			const std::vector<gck::problem> left = not_migrated(copy);
 			if (stopped()) return;
 			cook_in(copy, staging / "out");
+			name_the_project(copy, opened.context->root);
+			m_report.problems.insert(m_report.problems.end(), left.begin(), left.end());
 		}
 
 		bool prepare(const fs::path& staging)
@@ -137,28 +145,24 @@ namespace
 			copy_tree(project.root, project.build_dir() / "bin", to);
 		}
 
+		// Links inside are passed over, as the walks of the editor, the migration and the cook pass them over.
 		void copy_tree(const fs::path& root, const fs::path& folder, const fs::path& to)
 		{
 			std::error_code ec;
 			if (!fs::exists(folder, ec)) return;
 			if (!inside(root, folder)) return;
-			fs::recursive_directory_iterator it(folder, fs::directory_options::follow_directory_symlink, ec), end;
+			fs::recursive_directory_iterator it(folder, ec), end;
 			for (; !ec && it != end && !stopped(); it.increment(ec)) {
-				const fs::path& path = it->path();
-				if (it->is_symlink(ec) && !inside(root, path)) {
-					if (it->is_directory(ec)) it.disable_recursion_pending();
+				if (res::asset_entry_redirects(*it)) {
+					it.disable_recursion_pending();
 					continue;
 				}
-				if (it.depth() > k_max_folder_depth) {
-					fail(std::format("'{}': folders are nested too deep, or a link leads back into them", fs_paths::utf8_of(path)));
-					return;
-				}
-				if (it->is_regular_file(ec)) copy_file(root, path, to);
+				if (it->is_regular_file(ec)) copy_file(root, it->path(), to);
 			}
 			if (ec) fail(std::format("'{}' cannot be read: {}", fs_paths::utf8_of(folder), ec.message()));
 		}
 
-		// A link out of the project would make the copy share a file with it, or take one that is not the project's.
+		// A content root that leads out of the project would put files that are not the project's into the copy.
 		bool inside(const fs::path& root, const fs::path& path)
 		{
 			std::error_code ec;
@@ -175,6 +179,8 @@ namespace
 			std::error_code ec;
 			fs::create_directories(target.parent_path(), ec);
 			if (!ec) fs::copy_file(file, target, fs::copy_options::overwrite_existing, ec);
+			// A source locked by version control is read only, and so would be its copy: the migration writes it.
+			if (!ec) fs::permissions(target, fs::perms::owner_write, fs::perm_options::add, ec);
 			if (ec) fail(std::format("'{}' cannot be copied: {}", fs_paths::utf8_of(file), ec.message()));
 		}
 
@@ -188,6 +194,44 @@ namespace
 				return false;
 			}
 			return true;
+		}
+
+		// Every file of the project the migration left as it is, reached by the cook or not.
+		std::vector<gck::problem> not_migrated(const fs::path& copy) const
+		{
+			prj::migration::scan_options options;
+			options.stop = [this] { return stopped(); };
+			std::optional<prj::migration::type_catalog> types;
+			const auto take = [&] {
+				types = prj::migration::type_catalog::from(m_context.descs);
+				if (m_context.resources) options.read_only_layers = prj::migration::read_only_layers(*m_context.resources, copy);
+			};
+			if (!m_context.on_main) take();
+			else if (!m_context.on_main(take)) return {};
+			std::vector<gck::problem> out;
+			for (const prj::migration::scanned_file& file : prj::migration::scan_project(copy, *types, options).files) {
+				using prj::migration::file_class;
+				if (file.kind == file_class::current || file.kind == file_class::missing_resource) continue;
+				out.push_back({ gck::severity::warning, gck::problem_kind::outdated, file.path, {}, std::format("not migrated ({}){}{}",
+					prj::migration::to_string(file.kind), file.reason.empty() ? "" : ": ", file.reason), {} });
+			}
+			return out;
+		}
+
+		// The staging folder is removed: a command the cook of the copy advises is for the project itself.
+		void name_the_project(const fs::path& copy, const fs::path& project)
+		{
+			std::error_code ec;
+			const std::string named = fs_paths::utf8_of(project);
+			for (const fs::path& spelled : { fs::weakly_canonical(copy, ec), copy }) {
+				const std::string text = fs_paths::utf8_of(spelled);
+				if (text.empty()) continue;
+				for (gck::problem& found : m_report.problems) {
+					for (std::size_t at = found.message.find(text); at != std::string::npos; at = found.message.find(text, at + named.size())) {
+						found.message.replace(at, text.size(), named);
+					}
+				}
+			}
 		}
 
 		// The paths the journals of the copy name: the copy starts without any.

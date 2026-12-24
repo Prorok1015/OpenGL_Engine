@@ -679,6 +679,37 @@ BOOST_AUTO_TEST_CASE(StaleRecords_PruneRemovesOnlyThem_AndTheRestStillApplies)
 	BOOST_TEST(reg.get<test_util::stat_component>(child_named(reg, e, "arm")).hp == 12);
 }
 
+BOOST_AUTO_TEST_CASE(StaleRecords_RecordsOfAnInstanceWhosePrefabDidNotLoadAreUnjudged)
+{
+	auto inst = parse(R"({"__type":"prefab_desc","__version":3,
+		"components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/missing.prefab.desc"}},
+		"overrides":[{"target":["00000000000000a1"],"component":"stat","path":"/hp","value":1},
+			{"target":[],"component":"stat","path":"/hp","value":2}]})");
+	std::vector<scn::stale_override> unjudged;
+
+	const auto stale = scn::find_stale_records(*assembler, inst.get_root(), tag_of("inst.prefab.desc"), unjudged);
+
+	BOOST_TEST(stale.empty());
+	BOOST_TEST(unjudged.size() == 2u);
+	scn::prefab_desc::prefab_node node = inst.get_root();
+	BOOST_TEST(scn::prune_stale_records(*assembler, node) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(StaleRecords_WithTheFileNamedARecordMayInstantiateTheInstancesPrefabAgain)
+{
+	put("base.prefab.desc", BASE_PREFAB);
+	auto inst = parse(instance_with(
+		R"({"target":[],"op":"add_node","value":{"__id":"00000000000000e2","name":"again",)"
+		R"("components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/base.prefab.desc"}}}},)"
+		R"({"target":["00000000000000e2","00000000000000a1"],"component":"stat","path":"/hp","value":7})").c_str());
+	std::vector<scn::stale_override> unjudged;
+
+	const auto stale = scn::find_stale_records(*assembler, inst.get_root(), tag_of("inst.prefab.desc"), unjudged);
+
+	BOOST_TEST(stale.empty());
+	BOOST_TEST(unjudged.empty());
+}
+
 BOOST_AUTO_TEST_CASE(NestedInstance_RecordsReachThroughAnInstanceInsideTheBase)
 {
 	put("base.prefab.desc", BASE_PREFAB);
