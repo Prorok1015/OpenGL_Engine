@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Records the input of Play in one editor process and replays it in another (#567): a person's clicks in the window of the
-# first, no window at all in the second, and a game module from a shared library in both.
+# first, no window at all in the second, and a game module from a shared library in both. The first is killed while it plays: what it
+# wrote until then has to be enough.
 #
 #   tools/ci/check_input_replay.sh EDITOR PROJECT OUT
 #
@@ -16,7 +17,7 @@ rm -rf "$project/.cache/replays"
 
 fail() { echo "::error::check_input_replay: $1"; exit 1; }
 
-"$ROOT/tools/run_headless.sh" --editor "$editor" --config "$ROOT/Editor/config/editor.cfg" \
+"$ROOT/tools/run_headless.sh" --editor "$editor" --config "$ROOT/Editor/config/editor.cfg" --size 1920x1080 \
 	--actions "$ROOT/tools/headless/record_input.actions" --shot "$out/record/final.png" \
 	-- --project "$project" --trust-project --set editor/startup_level levels/ui_scene.desc editor/ui_probe true
 grep -q "module 'sandbox_ui_scene' loaded" "$out/record/editor.log" || fail "the game module was not loaded"

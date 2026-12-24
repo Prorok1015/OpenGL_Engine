@@ -138,6 +138,13 @@ EDITOR_PID=$!
 
 alive() { kill -0 "$EDITOR_PID" 2>/dev/null; }
 
+# What the person would have seen when an action did not work, and whether the main thread still runs.
+report_stuck() {
+	alive || { echo "the editor has exited" >&2; return 0; }
+	import -window root "${SHOT%.png}.failed.png" && echo "screenshot: ${SHOT%.png}.failed.png" >&2 || true
+	ps -L -o tid,stat,pcpu,time,wchan:24,comm -p "$EDITOR_PID" >&2 || true
+}
+
 # "X Y" of the centre of an item, from the last line the editor logged for it (editor/ui_probe):
 #   item AREA 'NAME' center X Y size W H   drawn inside its window
 #   item AREA 'NAME' hidden                clipped away or not drawn any more (a long list, another folder)
@@ -161,6 +168,7 @@ item_center() {
 				echo "error: item '$2' of $1 has no place on the screen, its last line: $line" >&2
 			fi
 		fi
+		report_stuck
 		return 1
 	fi
 	echo "$center"
@@ -226,6 +234,7 @@ if [[ -n "$ACTIONS" ]]; then
 				if ! grep -qE -- "$pattern" "$LOG"; then
 					echo "error: no line matching '$pattern' within $a s; log: $LOG" >&2
 					tail -20 "$LOG" >&2
+					report_stuck
 					exit 1
 				fi ;;
 			click) xdotool mousemove "$a" "$b"; sleep 0.4; xdotool click "${c:-1}" ;; # hover first: ImGui needs a frame at the new position
