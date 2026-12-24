@@ -14,6 +14,7 @@
 #include <thread>
 
 #ifdef _WIN32
+#include <crtdbg.h>
 #include <windows.h>
 #else
 #include <fcntl.h>
@@ -43,6 +44,7 @@ namespace
 	native_file s_retired = k_no_file;
 	LPTOP_LEVEL_EXCEPTION_FILTER s_previous_filter = nullptr;
 	constexpr DWORD k_cpp_exception = 0xE06D7363;
+	_invalid_parameter_handler s_previous_invalid_parameter = nullptr;
 #endif
 
 	void write_raw(const char* text, std::size_t size)
@@ -140,6 +142,28 @@ namespace
 	{
 		if (claim_report()) write_raw("crash: abort\n");
 	}
+
+	// The CRT's own end for it fails fast past the filter and SIGABRT: without this crash.log would not name it.
+	void on_invalid_parameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file, unsigned int line,
+		uintptr_t reserved)
+	{
+		if (claim_report()) write_raw("crash: invalid parameter of a C runtime function\n");
+		_invoke_watson(expression, function, file, line, reserved);
+	}
+
+	// A window of the C runtime waits for a person, and the process has to end by itself. abort() keeps its fault
+	// report, so the system's dump stays.
+	void keep_the_runtime_without_windows()
+	{
+		_set_abort_behavior(0, _WRITE_ABORT_MSG);
+		_set_error_mode(_OUT_TO_STDERR);
+#ifdef _DEBUG
+		for (const int report : { _CRT_ASSERT, _CRT_ERROR }) {
+			_CrtSetReportMode(report, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+			_CrtSetReportFile(report, _CRTDBG_FILE_STDERR);
+		}
+#endif
+	}
 #else
 	const char* name_of(int signal)
 	{
@@ -207,6 +231,8 @@ void snk::game_host::detail::install_crash_handler(const std::filesystem::path& 
 	SetThreadStackGuarantee(&reserved);
 	s_previous_filter = SetUnhandledExceptionFilter(&on_unhandled_exception);
 	std::signal(SIGABRT, &on_abort);
+	s_previous_invalid_parameter = _set_invalid_parameter_handler(&on_invalid_parameter);
+	keep_the_runtime_without_windows();
 #else
 	stack_t stack{};
 	stack.ss_sp = s_signal_stack;
@@ -252,6 +278,7 @@ void snk::game_host::detail::remove_crash_handler()
 #ifdef _WIN32
 	SetUnhandledExceptionFilter(s_previous_filter);
 	std::signal(SIGABRT, SIG_DFL);
+	_set_invalid_parameter_handler(s_previous_invalid_parameter);
 #else
 	for (const int signal : k_signals) std::signal(signal, SIG_DFL);
 	stack_t disabled{};
