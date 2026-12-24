@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace res { class resource_system; }
+namespace ds { class memory_rows; }
 
 namespace rnd
 {
@@ -53,6 +54,8 @@ namespace rnd
 		// A range is looked at once and its answer kept with the geometry; one warning per geometry.
 		bool draw_fits(const res::tag& geom_tag, std::uint32_t count, std::uint32_t base_vertex, std::uint32_t base_index);
 
+		void report_memory(ds::memory_rows& rows) const;
+
 	private:
 		struct checked_range
 		{
@@ -80,6 +83,7 @@ namespace rnd
 			// A copy, not the desc: the vertices, the bounds and the tree are not held for the check.
 			std::vector<std::uint32_t> indices;
 			std::uint64_t vertex_count = 0;
+			std::uint64_t vertex_bytes = 0;
 			std::uint64_t version = 0;
 			std::unordered_map<checked_range, bool, checked_range_hash> checked;
 			bool warned = false;

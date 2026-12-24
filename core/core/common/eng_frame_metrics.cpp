@@ -36,6 +36,7 @@ void ds::frame_metrics::begin_frame()
 		m_watch_until.reset();
 		m_watched = false;
 		m_published = false;
+		m_memory.forget();
 		return;
 	}
 	if (!m_watched) {
@@ -45,6 +46,7 @@ void ds::frame_metrics::begin_frame()
 		}
 		clear_window(at);
 		m_frame_start = at;
+		m_memory.refresh(*this);
 		return;
 	}
 	++m_frames;
@@ -56,6 +58,7 @@ void ds::frame_metrics::begin_frame()
 	if (at - m_window_start >= k_window) {
 		publish(at);
 	}
+	m_memory.refresh(*this);
 }
 
 void ds::frame_metrics::add(metric_kind kind, std::string_view name, duration time)

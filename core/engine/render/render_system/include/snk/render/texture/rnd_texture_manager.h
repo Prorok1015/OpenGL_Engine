@@ -24,6 +24,7 @@
 #include <snk/common/snk_api.h>
 
 namespace res { class resource_system; }
+namespace ds { class memory_rows; }
 
 namespace rnd
 {
@@ -173,6 +174,8 @@ namespace rnd
 		std::uint64_t generation() const noexcept;
 
 		texture_stats stats() const;
+		// The video memory by kind, each slot in one, so they add up to stats().bytes; the budget; the CPU copies (#1816).
+		void report_memory(ds::memory_rows& rows) const;
 		// The `count` filled slots of the most bytes, the largest first. For the engine's render.textures, not for modules;
 		// allocates, not a per-frame call.
 		std::vector<texture_memory_entry> largest(std::size_t count) const;
@@ -366,6 +369,7 @@ namespace rnd
 		bool m_reserved_warned = false;
 		// Whether a desc texture was uploaded this frame: the first one always goes, whatever the runtime images took.
 		bool m_desc_uploaded_this_frame = false;
+		std::uint64_t m_evicted_total = 0;
 	};
 
 }
