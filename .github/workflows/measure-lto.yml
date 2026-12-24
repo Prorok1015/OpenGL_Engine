@@ -1,0 +1,169 @@
+# #594: what LTO of the static engine gains and costs. Lives on the branch measure/594-lto only, never merged; one push
+# there is one run. It reads and writes no actions cache: the caches are build.yml's.
+name: Measure LTO
+
+on:
+  push:
+    branches: [measure/594-lto]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} lto=${{ matrix.lto }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        lto: ['OFF', 'ON']
+    env:
+      OUT: measure_out
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+
+      - name: Configure
+        run: |
+          preset=ci-linux-static
+          if [ "$RUNNER_OS" = Windows ]; then preset=ci-windows-msvc-static-release; fi
+          echo "BUILD=build/$preset" >> "$GITHUB_ENV"
+          cmake --preset "$preset" -DCMAKE_BUILD_TYPE=Release -DENGINE_PROFILE_MODE=NONE -DSNK_COMPILER_CACHE=OFF \
+            -DSNK_WARNINGS_AS_ERRORS=OFF -DCMAKE_POLICY_DEFAULT_CMP0069=NEW -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=${{ matrix.lto }}
+          mkdir -p "$OUT"
+
+      - name: Build and time the hosts
+        run: |
+          timed() { local name="$1"; shift; local from=$SECONDS; "$@"; echo "$name: $((SECONDS - from)) s" | tee -a "$OUT/numbers.txt"; }
+          timed "build game and test_static_game_host, cold" cmake --build "$BUILD" --target game test_static_game_host --parallel
+          touch core/core/common/logger/engine_log.cpp
+          timed "relink after one engine file" cmake --build "$BUILD" --target game --parallel
+
+      - name: Sizes of the hosts
+        run: |
+          for exe in "$BUILD/apps/game/game" "$BUILD/tests/static_game/test_static_game_host"; do
+            if [ "$RUNNER_OS" = Windows ]; then
+              echo "$(basename "$exe").exe: $(stat -c %s "$exe.exe") bytes" | tee -a "$OUT/numbers.txt"
+              dumpbin //HEADERS "$exe.exe" | grep -i 'size of code' | tee -a "$OUT/numbers.txt"
+            else
+              strip -o stripped "$exe"
+              echo "$(basename "$exe") stripped: $(stat -c %s stripped) bytes" | tee -a "$OUT/numbers.txt"
+              size -A "$exe" | awk '$1 == ".text" { print "  .text: " $2 " bytes" }' | tee -a "$OUT/numbers.txt"
+              rm stripped
+            fi
+          done
+
+      - name: Unit tests
+        continue-on-error: true
+        run: |
+          from=$SECONDS
+          cmake --build "$BUILD" --target unit_tests --parallel 2>&1 | tee "$OUT/unit_tests_build.log"
+          echo "build unit_tests: $((SECONDS - from)) s" | tee -a "$OUT/numbers.txt"
+          grep -iE 'odr|lto-type-mismatch|LNK4[0-9]+' "$OUT/unit_tests_build.log" | head -100 > "$OUT/link_warnings.txt" || true
+          rc=0
+          (cd "$BUILD" && ./unit_tests --log_level=test_suite > unit_tests.log 2>&1) || rc=$?
+          echo "unit_tests exit code: $rc" | tee -a "$OUT/numbers.txt"
+          grep -E 'error: in "|failures? (is|are) detected|Test is aborted|No errors detected' "$BUILD/unit_tests.log" \
+            | tail -60 > "$OUT/test_failures.txt" || true
+
+      - name: SDK size and the template's shipping build against it
+        continue-on-error: true
+        run: |
+          cmake --build "$BUILD" --target snk_sdk --parallel
+          cmake --install "$BUILD" --prefix "$RUNNER_TEMP/sdk" --component snake_sdk > /dev/null
+          echo "static SDK: $(du -sk "$RUNNER_TEMP/sdk" | cut -f1) KiB" | tee -a "$OUT/numbers.txt"
+          cp -r Editor/data/templates/projects/empty "$RUNNER_TEMP/template"
+          sdk="$RUNNER_TEMP/sdk/lib/cmake/snake_sdk"
+          if [ "$RUNNER_OS" = Windows ]; then sdk="$(cygpath -m "$sdk")"; fi
+          rc=0
+          (cd "$RUNNER_TEMP/template/code" && SNAKE_SDK_DIR="$sdk" cmake --preset shipping && cmake --build --preset shipping) \
+            > "$OUT/template.log" 2>&1 || rc=$?
+          echo "template shipping build against this SDK: exit code $rc" | tee -a "$OUT/numbers.txt"
+
+      - name: Pack unit_tests for the benchmarks
+        if: runner.os == 'Linux'
+        run: |
+          find "$BUILD" \( -name '*.o' -o -name '*.a' -o -name '*.gch' \) -delete
+          rm -rf "$BUILD/_deps"
+          tar -czf bench_build.tar.gz -C "$BUILD" .
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "### ${{ matrix.os }} lto=${{ matrix.lto }}"; echo '```'; cat "$OUT/numbers.txt" "$OUT/test_failures.txt" \
+            "$OUT/link_warnings.txt" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numbers-${{ matrix.os }}-${{ matrix.lto }}
+          path: measure_out
+          retention-days: 3
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: bench-build-${{ matrix.lto }}
+          path: bench_build.tar.gz
+          retention-days: 3
+          compression-level: 0
+
+  bench:
+    name: Frame time, A and B in turns on one machine
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # unit_tests reads core/res of the tree it was built from: the same path on every hosted runner.
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bench-build-*
+
+      - name: Run the benchmarks in turns
+        run: |
+          for lto in OFF ON; do
+            mkdir -p "build/$lto" && tar -xzf "bench-build-$lto/bench_build.tar.gz" -C "build/$lto"
+          done
+          python3 tools/ci/bench_compare.py run --base build/OFF --head build/ON --out bench_out --rounds 7 --tests \
+            "AppEngineNullBackendBench/ExtractRenderDataOnHundredMeshes AnimSkeletonBench/SkeletonSystemsOnCopiesOfA64BoneModel TextBench/TenThousandGlyphs_AndAThousandCards UiGridBench/AThousandCards"
+          { echo "base = without LTO, head = with LTO"; python3 tools/ci/bench_compare.py report bench_out; } \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-reports
+          path: bench_out
+          retention-days: 3
