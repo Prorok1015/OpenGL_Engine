@@ -1,0 +1,10 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__parent" : "res://base_material.desc",
+    "defines" : ["LIGHTS_ENABLED"],
+    "uniforms" : {
+        "albedo" : [1.0, 0.55, 0.12, 1.0],
+        "emissive" : [0.0, 0.0, 0.0, 0.0]
+    }
+}

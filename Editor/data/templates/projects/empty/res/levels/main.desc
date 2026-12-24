@@ -30,13 +30,14 @@
                     "__id" : "7b2e4d91c6a8035f",
                     "name" : "Game Camera",
                     "transform" : {
-                        "position" : [0.0, 1.5, 4.0],
-                        "rotation" : [-20.0, 0.0, 0.0]
+                        "position" : [1.4, 1.5, 2.4],
+                        "rotation" : [-28.2, 30.3, 0.0]
                     },
                     "components" : {
                         "camera" : {
                             "__type" : "camera_desc",
-                            "__version" : 2
+                            "__version" : 2,
+                            "fov" : 45.0
                         }
                     }
                 },
@@ -46,7 +47,21 @@
                     "components" : {
                         "Directional Light" : {
                             "__type" : "directional_light_desc",
-                            "__version" : 1
+                            "__version" : 1,
+                            "direction" : [-0.15, -0.8, -0.55, 0.0],
+                            "diffuse" : [0.9, 0.9, 0.9, 1.0],
+                            "ambient" : [0.25, 0.25, 0.25, 1.0]
+                        }
+                    }
+                },
+                {
+                    "__id" : "c3a85f1d6e274b90",
+                    "name" : "Sky",
+                    "components" : {
+                        "skybox_desc" : {
+                            "__type" : "skybox_desc",
+                            "__version" : 1,
+                            "material" : "res://skybox/sky_material.desc"
                         }
                     }
                 },
@@ -62,7 +77,7 @@
                             "vx_end" : 24,
                             "ind_begin" : 0,
                             "ind_end" : 36,
-                            "material" : "res://base_material.desc"
+                            "material" : "res://materials/cube.mat.desc"
                         },
                         "spin" : {
                             "__type" : "game.spin_desc",
