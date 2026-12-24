@@ -1,5 +1,6 @@
 #include <snk/render/rnd_per_draw_data.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
+#include <snk/common/eng_memory_report.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/mem_allocator.h>
 
@@ -118,6 +119,19 @@ void rnd::per_draw_data::upload(std::span<const object_data> objects, std::span<
 	if (!bones.empty()) {
 		m_drv.update_buffer(m_bones, 0, std::as_bytes(bones));
 	}
+}
+
+void rnd::per_draw_data::report_memory(ds::memory_rows& rows) const
+{
+	rows.video("objects and bones of the frame", std::uint64_t{ driver::frames_in_flight }
+		* (m_object_capacity * m_stride + m_bone_capacity * sizeof(glm::mat4)), std::uint64_t{ 2 } * driver::frames_in_flight);
+	std::uint64_t skins = 0;
+	std::uint64_t count = 0;
+	for (const auto& [tag, slot] : m_skins) {
+		skins += slot.size;
+		count += slot.indices ? 1u : 0u;
+	}
+	rows.video("skin indices", skins, count);
 }
 
 void rnd::per_draw_data::release(skin_slot& slot)

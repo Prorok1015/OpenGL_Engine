@@ -285,6 +285,16 @@ namespace res
 		// many hold its block besides this call, read under the cache lock. For the warning of a destroyed layer (#657).
 		std::vector<std::string> live_resource_tags(std::size_t limit) const;
 
+		struct live_blocks
+		{
+			// A block under several keys is here that many times.
+			std::vector<cache_entry> cached;
+			// Another block took their place under their key; whoever asked before still holds them.
+			std::vector<cache_entry> displaced;
+		};
+		// The blocks of this system and of its layers. For the memory report (res_memory.h); any thread.
+		live_blocks blocks();
+
 		// Read-only: dependency targets this system keeps for its layers. For tests and diagnostics.
 		std::size_t layer_needs_count() const;
 

@@ -76,6 +76,13 @@ namespace edt
 		std::size_t entries() const { return m_entries.size(); }
 		int running() const { return m_running; }
 		std::size_t decodes_started() const { return m_decodes_started; }
+		struct held_pixels
+		{
+			std::uint64_t bytes = 0;
+			std::uint64_t count = 0;
+		};
+		// Decoded pictures that wait for their upload.
+		held_pixels waiting_pixels() const;
 		// Textures held by entries (not those waiting in the graveyard).
 		std::size_t textures() const { return m_textures; }
 		// Texture keys that wait for the next tick() to be given back.

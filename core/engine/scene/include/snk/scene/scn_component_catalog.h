@@ -183,6 +183,8 @@ namespace scn
 		patch_field_fn patch_field = nullptr;
 		// Null for a ctx resource. Connects `watch` to the component's removal from the pool (#1472).
 		watch_destroy_fn watch_destroy = nullptr;
+		// sizeof the C++ type, 0 for an empty one; 0 too for a component without a C++ type, whose values differ in size (#1816).
+		std::size_t object_size = 0;
 
 		// Whether an entity has it: scn::holds (scn_schema_components.h), which also answers for a component without a
 		// C++ type, whose `contains` cannot.
@@ -283,6 +285,7 @@ namespace scn
 			entry.category = category;
 			entry.schema = std::move(schema);
 			entry.object_type = &typeid(T);
+			entry.object_size = std::is_empty_v<T> ? 0 : sizeof(T);
 			return entry;
 		}
 
