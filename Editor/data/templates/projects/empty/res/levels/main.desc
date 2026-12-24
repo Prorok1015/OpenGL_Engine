@@ -27,6 +27,20 @@
             },
             "children" : [
                 {
+                    "__id" : "7b2e4d91c6a8035f",
+                    "name" : "Game Camera",
+                    "transform" : {
+                        "position" : [0.0, 1.5, 4.0],
+                        "rotation" : [-20.0, 0.0, 0.0]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2
+                        }
+                    }
+                },
+                {
                     "__id" : "93d77f8c2348f13e",
                     "name" : "Directional Light",
                     "components" : {
@@ -40,6 +54,15 @@
                     "__id" : "5a1c9e0b7d2f4a63",
                     "name" : "Spinner",
                     "components" : {
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : "res://shapes/box.geom.desc",
+                            "vx_begin" : 0,
+                            "vx_end" : 24,
+                            "ind_begin" : 0,
+                            "ind_end" : 36
+                        },
                         "spin" : {
                             "__type" : "game.spin_desc",
                             "__version" : 1,
