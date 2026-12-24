@@ -685,8 +685,8 @@ BOOST_AUTO_TEST_CASE(StaleRecords_AFieldTheTypeDoesNotHave_IsFoundAndPruned_AndT
 	const std::string light = R"({"target":["00000000000000a3"],)";
 	auto inst = parse(instance_with(
 		light + R"("component":"Light","path":"/specular/0","value":0.5},)"
-		+ light + R"("component":"Light","path":"/gone","value":1},)"
-		+ light + R"("component":"Light","path":"","value":{"ambient":[1,1,1,1],"gone":1}},)"
+		+ light + R"("component":"Light","path":"/gone","value":1,"version":1},)"
+		+ light + R"("component":"Light","path":"","value":{"ambient":[1,1,1,1],"gone":1},"version":1},)"
 		+ light + R"("component":"extra","path":"","value":{"__type":"directional_light_desc","gone":1}},)"
 		+ light + R"("component":"transform","path":"/position","value":[1,1,1]})").c_str());
 
@@ -710,7 +710,7 @@ BOOST_AUTO_TEST_CASE(StaleRecords_AFieldGoneBelowANestedInstance_IsReportedOnceU
 		{"__id":"00000000000000b1","name":"holder","components":{"base":"memory://t/base.prefab.desc"}}]})");
 	auto outer = parse(R"({"__type":"prefab_desc","__version":3,
 		"components":{"prefab_desc":{"__type":"prefab_desc","__parent":"memory://t/mid.prefab.desc"}},
-		"overrides":[{"target":["00000000000000b1","00000000000000a3"],"component":"Light","path":"/gone","value":1}]})");
+		"overrides":[{"target":["00000000000000b1","00000000000000a3"],"component":"Light","path":"/gone","value":1,"version":1}]})");
 
 	const auto stale = scn::find_stale_records(*assembler, outer.get_root());
 	BOOST_REQUIRE_EQUAL(stale.size(), 1u);
