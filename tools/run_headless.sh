@@ -225,6 +225,8 @@ if [[ -n "$ACTIONS" ]]; then
 				done
 				if ! grep -qE -- "$pattern" "$LOG"; then
 					echo "error: no line matching '$pattern' within $a s; log: $LOG" >&2
+					# What the screen showed: a window the log does not tell of, or no focus.
+					import -window root "$(dirname "$SHOT")/wait_log_failed.png" || true
 					tail -20 "$LOG" >&2
 					exit 1
 				fi ;;
