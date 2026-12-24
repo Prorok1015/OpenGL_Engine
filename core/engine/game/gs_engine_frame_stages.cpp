@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/game/gs_input_actions.h>
+#include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/input/inp_ecs_input_manager.h>
@@ -15,11 +16,20 @@
 #include <snk/driver/rnd_swapchain_interface.h>
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
+#include <memory>
+#include <optional>
+#include <utility>
 
 void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 {
 	registry.set_body(app::builtin_stage::update, [](app::stage_context& c) {
 		auto& contexts = c.storage.require<scn::context_manager>();
+		// Kept for the frame: what ends a recording or a replay may empty the slot meanwhile.
+		const std::shared_ptr<gs::input_tape> tape = c.storage.has_value<gs::input_tape_slot>() ? c.storage.require<gs::input_tape_slot>().tape : nullptr;
+		std::optional<glm::ivec2> window_size;
+		if (c.storage.has_value<wnd::window_system>()) {
+			if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) window_size = window->get_backbuffer_size();
+		}
 		// Bindings come from the panels of the previous ui stage; they are rebuilt every frame.
 		if (c.storage.has_value<inp::input_router>()) {
 			auto& router = c.storage.require<inp::input_router>();
@@ -30,11 +40,13 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 				actions = project_actions.map();
 			}
 			gs::display_routing displays;
-			if (c.storage.has_value<wnd::window_system>()) {
-				if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
-					displays.window_size = window->get_backbuffer_size();
-				}
+			if (tape) {
+				gs::tape_frame frame{ c.dt, std::move(actions), window_size.value_or(glm::ivec2{ 0 }) };
+				tape->begin_frame(frame);
+				actions = std::move(frame.actions);
+				if (window_size || frame.window != glm::ivec2{ 0 }) window_size = frame.window;
 			}
+			displays.window_size = window_size.value_or(glm::ivec2{ 0 });
 			if (c.storage.has_value<rnd::render_system>()) {
 				auto& textures = c.storage.require<rnd::render_system>().get_texture_manager();
 				displays.target_size = [&textures](const res::tag& target) -> std::optional<glm::ivec2> {
@@ -48,12 +60,9 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			router.clear_bindings();
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
-		if (c.storage.has_value<wnd::window_system>()) {
-			if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
-				scn::resize_displays(contexts, window->get_backbuffer_size());
-			}
-		}
+		if (window_size) scn::resize_displays(contexts, *window_size);
 		contexts.update(c.dt);
+		if (tape) tape->end_frame();
 	});
 	registry.set_body(app::builtin_stage::post_update, [](app::stage_context& c) {
 		if (auto ecs_input = c.storage.require_shared<inp::ecs_input_manager>()) {

@@ -1,0 +1,199 @@
+#pragma once
+#include <snk/game/gs_input_recording.h>
+#include <snk/common/snk_api.h>
+#include <glm/glm.hpp>
+#include <bitset>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+
+namespace ds { class task_system; }
+namespace inp { class action_map; class input_router; }
+namespace res { class resource_system; }
+namespace scn { class context_manager; class context_set; }
+
+// Base only (include_base/, not installed in the SDK).
+//
+// Recording and replaying the input of a set of worlds (#567). Both sit at one point of the frame, between the devices and
+// gs::route_input. A recorded run is routed by the very state that goes into the file, never by the devices, so what a
+// replay hands over is what the run got.
+namespace gs
+{
+	// What the update stage is about to route and step with.
+	struct tape_frame
+	{
+		std::chrono::duration<float> dt{ 0.f };
+		std::shared_ptr<const inp::action_map> actions;
+		glm::ivec2 window{ 0 };
+	};
+
+	// Main thread; the update stage calls the two around the frame of the worlds.
+	class SNK_API input_tape
+	{
+	public:
+		virtual ~input_tape();
+		virtual void begin_frame(tape_frame& frame) = 0;
+		virtual void end_frame() = 0;
+	};
+
+	// Held in the application's storage: the tape the update stage runs with, if any.
+	struct input_tape_slot
+	{
+		std::shared_ptr<input_tape> tape;
+	};
+
+	// The state of every world of the set and of its blackboard, each component through its schema. Main thread, between frames.
+	SNK_API state_digest digest_of(const scn::context_manager& contexts, const scn::context_set& set);
+
+	// Loads, main-thread work and tasks of the set not done yet: 0 while the set is at rest.
+	SNK_API std::size_t unfinished_work(const scn::context_manager& contexts, const scn::context_set& set,
+		const res::resource_system& base_resources, const ds::task_system& tasks);
+
+	// The longest stretch of frames a divergence hides in, against the cost of a digest (InputReplayTests/DigestOfAThousandEntities).
+	inline constexpr std::uint32_t k_default_check_every = 60;
+
+	// Records from its first begin_frame until finish(), an error of the sink or the size limit.
+	class SNK_API input_recorder final : public input_tape
+	{
+	public:
+		struct options
+		{
+			std::string set{};
+			// The seed, the actions and check_every are filled in here.
+			recording_header header{};
+			std::uint32_t check_every = k_default_check_every;
+			std::uint64_t max_bytes = k_recording_max_bytes;
+			// See unfinished_work. Null: always at rest.
+			std::function<std::size_t()> unfinished{};
+		};
+
+		input_recorder(scn::context_manager& contexts, inp::input_router& router, options options, recording_writer::sink out);
+		~input_recorder() override;
+		input_recorder(const input_recorder&) = delete;
+		input_recorder& operator=(const input_recorder&) = delete;
+
+		void begin_frame(tape_frame& frame) override;
+		void end_frame() override;
+
+		// Writes the last check and the end. Does nothing the second time.
+		void finish(std::string_view reason);
+		bool recording() const { return m_stage != stage::ended; }
+		std::uint64_t frames() const { return m_writer.frames(); }
+		// Why nothing more is written, when that was an error.
+		const std::string& error() const { return m_error; }
+
+	private:
+		enum class stage { waiting, running, ended };
+
+		void fill_keyboard(const scn::context_set& set, recorded_frame& frame);
+		void close(std::string error);
+
+		scn::context_manager& m_contexts;
+		inp::input_router& m_router;
+		options m_options;
+		recording_writer m_writer;
+		stage m_stage = stage::waiting;
+		std::string m_error;
+		recorded_frame m_frame;
+		bool m_in_frame = false;
+		// The run state the last frame ended with; what differs before the next was set from outside.
+		std::optional<run_state> m_left;
+		// The edges of the last frame that still wait, or that the worlds queued themselves.
+		std::size_t m_edges_left = 0;
+		// Keys that were down when the set got the keyboard: up for it until they are let go.
+		std::bitset<std::tuple_size_v<decltype(inp::input_state::keyboard)>> m_not_ours;
+		float m_unflushed = 0.f;
+		// The state after the last frame is in the file.
+		bool m_checked = false;
+	};
+
+	enum class replay_status : std::uint8_t
+	{
+		running,
+		// Every frame ran and every check agreed.
+		matched,
+		diverged,
+		// What the recording did not have to wait for did not come in time.
+		stuck,
+		// Stopped before its end.
+		stopped,
+	};
+
+	struct replay_report
+	{
+		replay_status status = replay_status::running;
+		// Frames played.
+		std::uint64_t frames = 0;
+		std::uint64_t checks = 0;
+		// Of a divergence: what differs, after the frame `frames - 1`; it lies after the check before.
+		std::optional<digest_difference> difference;
+		// For a person: why it is not `matched`.
+		std::string message;
+	};
+
+	// Plays a recording into a set that stands where the recorded one stood before its first frame. The set stands still while
+	// something the recorded frame had is not here yet. At the end, or where the two part, the set is paused.
+	class SNK_API input_replayer final : public input_tape
+	{
+	public:
+		struct options
+		{
+			std::string set{};
+			std::function<std::size_t()> unfinished{};
+			// The longest the set stands still for one frame.
+			std::chrono::seconds patience{ 30 };
+			// Null: the steady clock.
+			std::function<std::chrono::steady_clock::time_point()> clock{};
+		};
+
+		input_replayer(scn::context_manager& contexts, inp::input_router& router, std::shared_ptr<const gs::recording> recording, options options);
+		~input_replayer() override;
+		input_replayer(const input_replayer&) = delete;
+		input_replayer& operator=(const input_replayer&) = delete;
+
+		void begin_frame(tape_frame& frame) override;
+		void end_frame() override;
+
+		void stop();
+		const replay_report& report() const { return m_report; }
+
+	private:
+		enum class readiness { ready, wait, never };
+
+		readiness ready(const scn::context_set& set) const;
+		void hold(scn::context_set& set);
+		void finish(replay_status status, std::string message);
+
+		scn::context_manager& m_contexts;
+		inp::input_router& m_router;
+		std::shared_ptr<const gs::recording> m_recording;
+		recording::cursor m_cursor;
+		options m_options;
+		replay_report m_report;
+		// The frame to play; null when the last one is behind.
+		const recorded_frame* m_next = nullptr;
+		bool m_playing = false;
+		bool m_held = false;
+		std::optional<std::chrono::steady_clock::time_point> m_held_since;
+		std::size_t m_edges_left = 0;
+		glm::vec2 m_last_cursor{ 0.f };
+	};
+
+	// The folder of the recordings of a project, below its cache folder.
+	inline constexpr std::string_view k_recordings_folder = "replays";
+	inline constexpr std::string_view k_recording_extension = ".replay";
+	inline constexpr std::size_t k_recordings_kept = 20;
+
+	// A sink that writes a new file at `path`; its folder is made. Null, with `error` set, when it cannot.
+	SNK_API recording_writer::sink recording_file(const std::filesystem::path& path, std::string& error);
+	SNK_API std::shared_ptr<const recording> read_recording(const std::filesystem::path& path, std::string& error);
+	// Deletes the oldest recordings of the folder past the newest `keep`, by name: a name starts with its time.
+	SNK_API void prune_recordings(const std::filesystem::path& folder, std::size_t keep = k_recordings_kept);
+}

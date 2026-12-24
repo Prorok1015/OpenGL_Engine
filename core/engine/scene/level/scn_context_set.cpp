@@ -75,6 +75,7 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	PROFILE_SCOPE("LevelUpdate");
 	const current_scope as_current(*this);
 	ASSERT_MSG(!m_updating, "set '{}': update re-entered", m_name);
+	dt = std::exchange(m_next_dt, std::nullopt).value_or(dt);
 	// The frame boundary: no context is walked yet, so worlds may come and go.
 	apply_embedded();
 	m_updating = true;

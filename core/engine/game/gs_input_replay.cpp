@@ -1,0 +1,461 @@
+#include <snk/game/gs_input_replay.h>
+#include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/fs_paths.h>
+#include <snk/common/logger/engine_log.h>
+#include <snk/ecs/ecs_random.hpp>
+#include <snk/platform/plt_random_access_file.h>
+#include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/level/scn_world_snapshot.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_scene_layer.h>
+#include <snk/scene/scn_schema_components.h>
+#include <snk/scene/scn_time.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
+#include <boost/json/serialize.hpp>
+#include <algorithm>
+#include <format>
+#include <span>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace json = boost::json;
+namespace fs = std::filesystem;
+
+namespace
+{
+	class hasher
+	{
+	public:
+		void add(std::string_view bytes)
+		{
+			for (const char byte : bytes) {
+				m_hash ^= static_cast<unsigned char>(byte);
+				m_hash *= 0x100000001b3ull;
+			}
+			// Ends the part: "ab" + "c" is not "a" + "bc".
+			m_hash ^= 0xff;
+			m_hash *= 0x100000001b3ull;
+		}
+		std::uint64_t value() const { return m_hash; }
+
+	private:
+		std::uint64_t m_hash = 0xcbf29ce484222325ull;
+	};
+
+	std::uint64_t hash_of(std::string_view bytes)
+	{
+		hasher out;
+		out.add(bytes);
+		return out.value();
+	}
+
+	std::map<std::string, std::uint64_t> digest_of_world(const scn::world_context& world, const scn::component_catalog& catalog, std::set<std::string>& unchecked)
+	{
+		const entt::registry& reg = world.state();
+		const scn::entity_writer writer(catalog);
+		std::map<std::string, hasher> parts;
+		if (const auto* entities = reg.storage<entt::entity>()) {
+			for (const entt::entity entity : *entities) {
+				if (!reg.valid(entity) || writer.editor_only(reg, entity)) continue;
+				const std::string id = std::to_string(entt::to_integral(entity));
+				parts["entities"].add(id);
+				const scn::entity_writer::components components = writer.write(reg, entity);
+				unchecked.insert(components.unsaved.begin(), components.unsaved.end());
+				for (const auto& [name, value] : components.saved) {
+					hasher& part = parts[std::string{ name.data(), name.size() }];
+					part.add(id);
+					part.add(json::serialize(value));
+				}
+			}
+		}
+		for (const auto& unknown : scn::unregistered_storages(reg, catalog)) unchecked.insert(unknown.type);
+		catalog.for_each([&](const scn::component_entry& entry) {
+			if (entry.category != scn::component_category::ctx || !scn::holds(entry, reg, entt::null)) return;
+			if (!entry.saved()) {
+				unchecked.insert(entry.name);
+				return;
+			}
+			json::object value;
+			entry.write(*entry.schema, reg, entt::null, value);
+			parts[entry.name].add(json::serialize(value));
+		});
+		parts["time"].add(json::serialize(json::array{ reg.ctx().get<scn::world_time>().seconds, world.stepper().accumulator() }));
+		if (const auto* random = reg.ctx().find<ecs::rng>()) {
+			const auto at = random->save();
+			parts["random"].add(json::serialize(json::array{ at.state, at.inc, at.seed }));
+		}
+		std::map<std::string, std::uint64_t> out;
+		for (const auto& [name, part] : parts) out.emplace(name, part.value());
+		return out;
+	}
+
+	gs::run_state run_state_of(const scn::context_set& set)
+	{
+		return { set.mode(), set.pending_steps(), set.time_scale(), set.seed() };
+	}
+
+	void apply(const gs::run_state& run, scn::context_set& set)
+	{
+		if (run.mode == ecs::run_mode::step) set.step(std::max(run.steps, 1u));
+		else set.set_mode(run.mode);
+		if (run.time_scale != set.time_scale()) set.set_time_scale(run.time_scale);
+		// Asked for again the same seed starts the streams anew.
+		if (run.seed != set.seed()) set.set_seed(run.seed);
+	}
+
+	bool has_focus(const scn::context_set& set)
+	{
+		bool out = false;
+		set.for_each([&out](const scn::world_context& world) { out = out || world.state().ctx().contains<scn::ui_focus>(); });
+		return out;
+	}
+
+	bool is_recording_file(const fs::directory_entry& entry)
+	{
+		std::error_code ec;
+		return entry.symlink_status(ec).type() == fs::file_type::regular && entry.path().extension() == fs::path{ gs::k_recording_extension };
+	}
+}
+
+gs::input_tape::~input_tape() = default;
+
+gs::state_digest gs::digest_of(const scn::context_manager& contexts, const scn::context_set& set)
+{
+	state_digest out;
+	const scn::scene_layer* layer = set.layer();
+	const scn::component_catalog& catalog = layer ? layer->catalog() : contexts.catalog();
+	set.for_each([&](const scn::world_context& world) {
+		out.worlds.emplace(std::string{ world.get_name() }, digest_of_world(world, catalog, out.unchecked));
+	});
+	if (layer) {
+		scn::snapshot_report report;
+		std::vector<std::string> values;
+		for (const json::value& value : scn::capture_blackboard(set.channel().blackboard(), layer->blackboard_types(), report)) {
+			values.push_back(json::serialize(value));
+		}
+		std::ranges::sort(values);
+		hasher board;
+		for (const std::string& value : values) board.add(value);
+		// No world has an empty name.
+		out.worlds[{}].emplace("blackboard", board.value());
+		for (const auto& [type, count] : report.unsaved) out.unchecked.insert(type);
+	}
+	return out;
+}
+
+std::size_t gs::unfinished_work(const scn::context_manager& contexts, const scn::context_set& set, const res::resource_system& base_resources,
+	const ds::task_system& tasks)
+{
+	std::size_t out = base_resources.pending_loads() + tasks.pending_main(ds::main_class::general) + tasks.unfinished(set.tasks());
+	if (scn::scene_layer* layer = contexts.game_layer()) out += layer->resources().pending_loads();
+	return out;
+}
+
+gs::input_recorder::input_recorder(scn::context_manager& contexts, inp::input_router& router, options options, recording_writer::sink out)
+	: m_contexts(contexts)
+	, m_router(router)
+	, m_options(std::move(options))
+	, m_writer(std::move(out))
+{
+	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
+		if (m_in_frame && set.name() == m_options.set) m_frame.level_switched = true;
+		return true;
+	});
+}
+
+gs::input_recorder::~input_recorder()
+{
+	finish("the recorder went away");
+}
+
+void gs::input_recorder::fill_keyboard(const scn::context_set& set, recorded_frame& frame)
+{
+	const auto& keys = m_router.raw_state().keyboard;
+	// Keys typed into a panel of the editor are not the game's, and are nobody's business in a file that is sent around.
+	const bool ours = frame.feed.from != inp::input_feed::source::none || has_focus(set);
+	for (std::size_t i = 0; i < keys.size(); ++i) {
+		m_not_ours[i] = keys[i] && (!ours || m_not_ours[i]);
+		frame.input.keyboard[i] = keys[i] && !m_not_ours[i];
+	}
+}
+
+void gs::input_recorder::begin_frame(tape_frame& frame)
+{
+	if (m_stage == stage::ended) return;
+	scn::context_set* set = m_contexts.find_set(m_options.set);
+	if (!set) {
+		finish("the worlds went away");
+		return;
+	}
+	if (m_stage == stage::waiting) {
+		m_options.header.seed = set->seed();
+		m_options.header.check_every = m_options.check_every;
+		m_options.header.actions = frame.actions;
+		m_stage = stage::running;
+		if (std::string error = m_writer.begin(m_options.header); !error.empty()) {
+			close(std::move(error));
+			return;
+		}
+	}
+
+	m_router.clear_substitute();
+	const glm::vec2 cursor_before = m_frame.input.mouse_pos;
+	m_frame = recorded_frame{};
+	m_frame.dt = frame.dt.count();
+	m_frame.window = frame.window;
+	m_frame.feed = m_router.feed_of(m_options.set);
+	m_frame.input = m_router.raw_state();
+	m_frame.cursor_jumped = m_frame.input.mouse_prev != cursor_before;
+	step_cursor(m_frame, cursor_before);
+	fill_keyboard(*set, m_frame);
+	m_frame.quiet = !m_options.unfinished || m_options.unfinished() == 0;
+	const auto edges = m_router.injected(m_options.set);
+	const auto fresh = edges.subspan(std::min(m_edges_left, edges.size()));
+	m_frame.injected.assign(fresh.begin(), fresh.end());
+	if (const run_state now = run_state_of(*set); !m_left || *m_left != now) m_frame.run = now;
+
+	m_router.substitute({ m_options.set, m_frame.input, m_frame.feed });
+	m_in_frame = true;
+}
+
+void gs::input_recorder::end_frame()
+{
+	if (!std::exchange(m_in_frame, false)) return;
+	const scn::context_set* set = m_contexts.find_set(m_options.set);
+	if (!set) {
+		finish("the worlds went away");
+		return;
+	}
+	m_left = run_state_of(*set);
+	m_edges_left = m_router.injected(m_options.set).size();
+	std::string error = m_writer.add(m_frame);
+	m_checked = false;
+	if (error.empty() && m_options.check_every > 0 && m_writer.frames() % m_options.check_every == 0) {
+		error = m_writer.check(digest_of(m_contexts, *set));
+		m_checked = true;
+	}
+	m_unflushed += m_frame.dt;
+	if (error.empty() && m_unflushed >= 1.f) {
+		error = m_writer.flush();
+		m_unflushed = 0.f;
+	}
+	if (!error.empty()) {
+		close(std::move(error));
+	} else if (m_writer.bytes() >= m_options.max_bytes) {
+		finish("the file reached its size limit");
+	} else if (m_writer.frames() >= k_recording_max_frames) {
+		finish("the recording reached its frame limit");
+	}
+}
+
+void gs::input_recorder::close(std::string error)
+{
+	m_error = std::move(error);
+	m_stage = stage::ended;
+	m_in_frame = false;
+	m_router.clear_substitute();
+	m_contexts.set_level_switch_gate(nullptr);
+	if (!m_error.empty()) egLOG_WARN("replay", "the recording of the input stopped: {}", m_error);
+}
+
+void gs::input_recorder::finish(std::string_view reason)
+{
+	if (m_stage == stage::ended) return;
+	std::string error;
+	if (m_stage == stage::running) {
+		if (const scn::context_set* set = m_contexts.find_set(m_options.set); set && !m_checked && m_writer.frames() > 0) {
+			error = m_writer.check(digest_of(m_contexts, *set));
+		}
+		if (error.empty()) error = m_writer.end(reason);
+	}
+	close(std::move(error));
+}
+
+gs::input_replayer::input_replayer(scn::context_manager& contexts, inp::input_router& router, std::shared_ptr<const gs::recording> recording, options options)
+	: m_contexts(contexts)
+	, m_router(router)
+	, m_recording(std::move(recording))
+	, m_cursor(*m_recording)
+	, m_options(std::move(options))
+	, m_next(m_cursor.next())
+{
+	if (!m_options.clock) m_options.clock = [] { return std::chrono::steady_clock::now(); };
+	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
+		return set.name() != m_options.set || m_report.status != replay_status::running || (m_playing && m_next->level_switched);
+	});
+}
+
+gs::input_replayer::~input_replayer()
+{
+	stop();
+}
+
+gs::input_replayer::readiness gs::input_replayer::ready(const scn::context_set& set) const
+{
+	using progress = scn::context_manager::level_switch_progress;
+	if (m_next->level_switched) {
+		switch (m_contexts.level_switch_progress_of(set)) {
+		case progress::none:
+		case progress::failed: return readiness::never;
+		case progress::loading: return readiness::wait;
+		case progress::ready: return readiness::ready;
+		}
+	}
+	return m_next->quiet && m_options.unfinished && m_options.unfinished() > 0 ? readiness::wait : readiness::ready;
+}
+
+void gs::input_replayer::hold(scn::context_set& set)
+{
+	const auto now = m_options.clock();
+	if (!m_held_since) m_held_since = now;
+	if (now - *m_held_since > m_options.patience) {
+		finish(replay_status::stuck, std::format("frame {} waited {} s for {}, which the recorded run did not wait for", m_report.frames,
+			m_options.patience.count(), m_next->level_switched ? std::string{ "its level" }
+				: std::format("{} load(s) or task(s)", m_options.unfinished())));
+		return;
+	}
+	if (const auto* last = m_router.substitute_of(m_options.set)) {
+		inp::substituted_input held = *last;
+		held.held = true;
+		m_router.substitute(std::move(held));
+	} else {
+		m_router.substitute({ .set = m_options.set, .held = true });
+	}
+	m_held = set.active();
+	set.set_active(false);
+}
+
+void gs::input_replayer::begin_frame(tape_frame& frame)
+{
+	if (m_report.status != replay_status::running) return;
+	scn::context_set* set = m_contexts.find_set(m_options.set);
+	if (!set) {
+		finish(replay_status::stopped, "the worlds went away");
+		return;
+	}
+	// What someone injects now is not of the recorded run.
+	m_router.truncate_injected(m_options.set, m_edges_left);
+	switch (ready(*set)) {
+	case readiness::wait:
+		frame.window = m_next->window;
+		hold(*set);
+		return;
+	case readiness::never:
+		finish(replay_status::diverged, std::format("the recorded run went to another level before frame {}, this one did not ask for it",
+			m_report.frames));
+		return;
+	case readiness::ready: break;
+	}
+	m_held_since.reset();
+
+	if (m_next->run) apply(*m_next->run, *set);
+	for (const auto& edge : m_next->injected) m_router.inject({ m_options.set, edge.world }, edge.action, edge.edge);
+	recorded_frame stepped = *m_next;
+	step_cursor(stepped, std::exchange(m_last_cursor, stepped.input.mouse_pos));
+	m_router.substitute({ m_options.set, stepped.input, std::move(stepped.feed) });
+	set->set_next_dt(std::chrono::duration<float>(m_next->dt));
+	frame.actions = m_recording->header().actions;
+	frame.window = m_next->window;
+	m_playing = true;
+}
+
+void gs::input_replayer::end_frame()
+{
+	scn::context_set* set = m_contexts.find_set(m_options.set);
+	if (std::exchange(m_held, false) && set) set->set_active(true);
+	if (!std::exchange(m_playing, false)) return;
+	if (!set) {
+		finish(replay_status::stopped, "the worlds went away");
+		return;
+	}
+	m_edges_left = m_router.injected(m_options.set).size();
+	const std::uint64_t played = m_report.frames++;
+	if (const state_digest* recorded = m_recording->check_after(played)) {
+		++m_report.checks;
+		if (auto difference = first_difference(*recorded, digest_of(m_contexts, *set))) {
+			std::string where = difference->world.empty() ? std::string{ "the blackboard" }
+				: difference->component.empty() ? std::format("the world '{}', which only one of the runs has", difference->world)
+				: std::format("'{}' in the world '{}'", difference->component, difference->world);
+			m_report.difference = std::move(difference);
+			finish(replay_status::diverged, std::format("after frame {} the state differs from the recorded one: {}", played, where));
+			return;
+		}
+	}
+	m_next = m_cursor.next();
+	if (m_next) return;
+	if (m_report.checks == 0) finish(replay_status::stopped, "the recording ended before its first check: nothing was compared");
+	else finish(replay_status::matched, {});
+}
+
+void gs::input_replayer::stop()
+{
+	if (m_report.status == replay_status::running) finish(replay_status::stopped, "stopped before the end of the recording");
+}
+
+void gs::input_replayer::finish(replay_status status, std::string message)
+{
+	m_report.status = status;
+	m_report.message = std::move(message);
+	m_playing = false;
+	m_router.clear_substitute();
+	m_contexts.set_level_switch_gate(nullptr);
+	if (scn::context_set* set = m_contexts.find_set(m_options.set)) {
+		if (std::exchange(m_held, false)) set->set_active(true);
+		set->set_mode(ecs::run_mode::pause);
+	}
+	if (status == replay_status::matched) {
+		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks", m_report.frames, m_report.checks);
+	} else {
+		egLOG_WARN("replay", "the replay ended after {} frames: {}", m_report.frames, m_report.message);
+	}
+}
+
+gs::recording_writer::sink gs::recording_file(const fs::path& path, std::string& error)
+{
+	error.clear();
+	std::error_code ec;
+	fs::create_directories(path.parent_path(), ec);
+	auto file = platform::new_file::create(path, error);
+	if (!file) return nullptr;
+	struct open_file
+	{
+		platform::new_file file;
+		std::uint64_t size = 0;
+	};
+	return [held = std::make_shared<open_file>(std::move(*file))](std::string_view lines) {
+		std::string problem = held->file.write_at(held->size, std::as_bytes(std::span{ lines.data(), lines.size() }));
+		if (problem.empty()) held->size += lines.size();
+		return problem;
+	};
+}
+
+std::shared_ptr<const gs::recording> gs::read_recording(const fs::path& path, std::string& error)
+{
+	const auto file = platform::random_access_file::open(path, error);
+	if (!file) return nullptr;
+	if (file->size() > k_recording_max_bytes) {
+		error = std::format("it is larger than {} MiB", k_recording_max_bytes / (1024 * 1024));
+		return nullptr;
+	}
+	std::string text(static_cast<std::size_t>(file->size()), '\0');
+	error = file->read_at(0, std::as_writable_bytes(std::span{ text.data(), text.size() }));
+	return error.empty() ? recording::read(text, error) : nullptr;
+}
+
+void gs::prune_recordings(const fs::path& folder, std::size_t keep)
+{
+	std::vector<fs::path> files;
+	std::error_code ec;
+	for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+		if (is_recording_file(*it)) files.push_back(it->path());
+	}
+	if (files.size() <= keep) return;
+	std::ranges::sort(files);
+	for (const fs::path& old : std::span{ files }.first(files.size() - keep)) {
+		if (!fs::remove(old, ec) || ec) egLOG_WARN("replay", "the old recording '{}' was not deleted: {}", fs_paths::utf8_of(old), ec.message());
+	}
+}

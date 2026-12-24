@@ -20,6 +20,7 @@
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/snk_api.h>
 #include <chrono>
+#include <optional>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -153,6 +154,8 @@ namespace scn
 		// One frame of ECS for every context: the phases in order, fixed_update stepped by the
 		// accumulator, the command buffer applied after every phase. What runs depends on the mode.
 		void update(std::chrono::duration<float> dt);
+		// The next update() takes this instead of its argument (#567: a replayed frame has the time it was recorded with).
+		void set_next_dt(std::chrono::duration<float> dt) { m_next_dt = dt; }
 
 		// Edit: only run_in_edit systems. Play: all (default). Pause: only run_in_edit systems with
 		// time frozen. Step: the next update() runs exactly one frame, then the mode becomes Pause.
@@ -373,5 +376,6 @@ namespace scn
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		std::unique_ptr<detail::embedded_worlds> m_embedded;
 		ds::frame_metrics* m_metrics = nullptr;
+		std::optional<std::chrono::duration<float>> m_next_dt;
 	};
 }

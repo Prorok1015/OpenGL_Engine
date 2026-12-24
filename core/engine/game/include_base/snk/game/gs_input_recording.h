@@ -1,0 +1,201 @@
+#pragma once
+#include <snk/common/snk_api.h>
+#include <snk/ecs/ecs_system_registry.hpp>
+#include <snk/input/inp_actions.h>
+#include <snk/input/inp_events.hpp>
+#include <snk/input/inp_input_router.h>
+#include <boost/json/object.hpp>
+#include <glm/glm.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Base only (include_base/, not installed in the SDK).
+//
+// The file of a recorded run (#567): the input of one set of worlds frame by frame, the time each frame took, and digests of
+// the state to tell a replay that went another way. One JSON object a line, so a file whose writer died is good up to its
+// last whole line: a header, then frames ("dt": a run of frames in which nothing changed; "f": one in which something did),
+// "check" lines and an "end".
+//
+// Version 1 leaves out typed characters (core::inp::char_event), which no world reads, and the gamepad, which does not
+// reach the worlds.
+namespace gs
+{
+	inline constexpr std::string_view k_recording_format = "snk.input_recording";
+	inline constexpr int k_recording_version = 1;
+	inline constexpr std::uint64_t k_recording_max_bytes = 64ull * 1024 * 1024;
+	inline constexpr std::uint64_t k_recording_max_frames = 5'000'000;
+
+	struct recorded_module
+	{
+		std::string name;
+		std::string hash;
+		bool operator==(const recorded_module&) const = default;
+	};
+
+	// A document the run took from memory, not from its file.
+	struct recorded_document
+	{
+		std::string tag;
+		std::string text;
+		bool operator==(const recorded_document&) const = default;
+	};
+
+	struct recording_header
+	{
+		std::string engine{};
+		// The compiler, the platform and the configuration: floating point is the same only within one build.
+		std::string build{};
+		std::string project{};
+		std::string level{};
+		std::string level_hash{};
+		std::vector<recorded_module> modules{};
+		std::uint64_t seed = 0;
+		std::uint32_t check_every = 0;
+		// The actions as the player had them bound; null: the project has none.
+		std::shared_ptr<const inp::action_map> actions{};
+		std::vector<recorded_document> documents{};
+		// What the run used and the file does not hold, for a person to read.
+		std::vector<std::string> not_recorded{};
+	};
+
+	// Why a replay here may go another way than the recording: one line for each difference between the two hosts.
+	SNK_API std::vector<std::string> recording_differences(const recording_header& recorded, const recording_header& here);
+
+	// How the set runs, as set from outside its update.
+	struct run_state
+	{
+		ecs::run_mode mode = ecs::run_mode::play;
+		std::uint32_t steps = 0;
+		float time_scale = 1.f;
+		std::uint64_t seed = 0;
+		bool operator==(const run_state&) const = default;
+	};
+
+	struct recorded_frame
+	{
+		float dt = 0.f;
+		// mouse_prev and mouse_dir are not in the file: they follow from the positions, see step_cursor.
+		inp::input_state input{};
+		// The cursor came to be where it is without a step: its first event.
+		bool cursor_jumped = false;
+		inp::input_feed feed{};
+		glm::ivec2 window{ 0 };
+		// Nothing was loading and no task of the set ran.
+		bool quiet = true;
+		// The worlds were replaced by the level the set had asked for.
+		bool level_switched = false;
+		std::vector<inp::input_router::queued_injection> injected{};
+		// Set when someone outside the worlds changed it before this frame.
+		std::optional<run_state> run{};
+	};
+
+	// Fills mouse_prev and mouse_dir from where the cursor was in the frame before.
+	SNK_API void step_cursor(recorded_frame& frame, glm::vec2 before);
+
+	// Hashes of the state of a set, by world and by the name of the component or resource. Two that differ name what did.
+	struct state_digest
+	{
+		std::map<std::string, std::map<std::string, std::uint64_t>> worlds;
+		// Types that have no schema: they are in no hash.
+		std::set<std::string> unchecked;
+	};
+
+	struct digest_difference
+	{
+		std::string world;
+		// Empty: the world itself is there on one side only.
+		std::string component;
+	};
+	SNK_API std::optional<digest_difference> first_difference(const state_digest& recorded, const state_digest& here);
+
+	// Every function answers why it could not, empty when it did. After an error nothing more is written.
+	class SNK_API recording_writer
+	{
+	public:
+		// Takes whole lines; answers why it could not write them.
+		using sink = std::function<std::string(std::string_view)>;
+
+		explicit recording_writer(sink out);
+
+		std::string begin(const recording_header& header);
+		std::string add(const recorded_frame& frame);
+		// The state after the last frame added.
+		std::string check(const state_digest& digest);
+		std::string end(std::string_view reason);
+		// Hands over the frames held back to be written as one run.
+		std::string flush();
+
+		std::uint64_t frames() const { return m_frames; }
+		std::uint64_t bytes() const { return m_bytes; }
+
+	private:
+		std::string put(const boost::json::object& line);
+
+		sink m_out;
+		std::string m_error;
+		recorded_frame m_last;
+		std::vector<float> m_run;
+		std::set<std::string> m_unchecked;
+		std::uint64_t m_frames = 0;
+		std::uint64_t m_bytes = 0;
+	};
+
+	class SNK_API recording
+	{
+	public:
+		// Reads the whole text and checks every frame of it. Null, with `error` set, when it is no recording this engine
+		// reads. A last line that was cut off is left out (`cut_off`).
+		static std::shared_ptr<const recording> read(std::string_view text, std::string& error);
+
+		const recording_header& header() const { return m_header; }
+		std::uint64_t frames() const { return m_frames; }
+		// The digest after the frame, null when the file has none for it.
+		const state_digest* check_after(std::uint64_t frame) const;
+		const std::set<std::string>& unchecked() const { return m_unchecked; }
+		bool cut_off() const { return m_cut_off; }
+		// Why it ended; empty when the writer did not get to say.
+		const std::string& end_reason() const { return m_end_reason; }
+
+		// Walks the frames; the recording outlives it.
+		class SNK_API cursor
+		{
+		public:
+			explicit cursor(const recording& of) : m_of(&of) {}
+			// The next frame, null after the last.
+			const recorded_frame* next();
+
+		private:
+			const recording* m_of;
+			recorded_frame m_frame;
+			std::size_t m_block = 0;
+			std::size_t m_in_block = 0;
+		};
+
+	private:
+		// Either a run of frames without a change or one frame with its changes.
+		struct block
+		{
+			std::vector<float> run;
+			boost::json::object change;
+		};
+
+		std::string read_line(const boost::json::object& line);
+
+		recording_header m_header;
+		std::vector<block> m_blocks;
+		std::map<std::uint64_t, state_digest> m_checks;
+		std::set<std::string> m_unchecked;
+		std::string m_end_reason;
+		std::uint64_t m_frames = 0;
+		bool m_cut_off = false;
+		bool m_ended = false;
+	};
+}

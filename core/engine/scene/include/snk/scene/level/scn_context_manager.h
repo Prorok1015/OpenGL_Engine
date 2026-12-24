@@ -95,6 +95,12 @@ namespace scn
 		// After a set was rebuilt by a request (the editor rebinds Play's camera and input to the new worlds).
 		void set_on_level_switched(std::function<void(scn::context_set&)> cb) { m_on_level_switched = std::move(cb); }
 
+		// Asked when the level a set requested is ready and is about to replace its worlds; false: not this frame, it is
+		// asked again in the next (#567). One listener; null: every switch goes on at once.
+		void set_level_switch_gate(std::function<bool(scn::context_set&)> gate) { m_level_switch_gate = std::move(gate); }
+		enum class level_switch_progress { none, loading, ready, failed };
+		level_switch_progress level_switch_progress_of(const scn::context_set& set) const;
+
 		// Called after every successful hot reload of the level (world list or only the systems
 		// changed), so owners of per-world data (the editor) can resync. Contexts that are not
 		// `kind::level` survive the reload.
@@ -292,5 +298,6 @@ namespace scn
 		const rnd::material_params_state* m_material_params = nullptr;
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		ds::frame_metrics* m_metrics = nullptr;
+		std::function<bool(scn::context_set&)> m_level_switch_gate;
 	};
 }

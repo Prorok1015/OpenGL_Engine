@@ -527,6 +527,8 @@ namespace ds {
 		[[nodiscard]] policy mode() const noexcept;
 		[[nodiscard]] std::size_t thread_count(lane which) const noexcept;
 		[[nodiscard]] std::size_t pending_main(main_class cls) const;
+		// The tasks bound to `owner` that have not finished; a main-thread continuation of a finished one is in pending_main.
+		[[nodiscard]] std::size_t unfinished(const lifetime& owner) const;
 		[[nodiscard]] lane_load load(lane which) const;
 
 		void set_main_budget(std::chrono::nanoseconds budget) noexcept;
