@@ -17,7 +17,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// The template module's config type: the module itself is not built into the tests.
+// The template module's types: the module itself is not built into the tests.
 class template_config final : public desc::schema_desc<template_config>
 {
 public:
@@ -30,6 +30,17 @@ public:
 	BOOST_DESCRIBE_CLASS(template_config, (), (player_speed, goal), (), ())
 };
 
+class template_spin final : public desc::schema_desc<template_spin, desc::schema_kind::component>
+{
+public:
+	static constexpr std::string_view __type = "game.spin_desc";
+	using base_type = desc::desc_base;
+
+	float speed = 90.0f;
+
+	BOOST_DESCRIBE_CLASS(template_spin, (), (speed), (), ())
+};
+
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtNewProjectCookTests, test_util::scene_env)
@@ -39,6 +50,7 @@ BOOST_AUTO_TEST_CASE(ANewProjectCooksWithoutAMigration)
 	engine::render::register_render_descs(*descs);
 	engine::gui::register_gui_descs(*descs);
 	descs->register_document<template_config>("game.config");
+	descs->register_component_desc<template_spin>("game.spin_desc");
 	test_util::temp_dir dir{ "new_project_cook" };
 	const fs::path project = dir.path() / "game";
 	const auto created = prj::create_project(fs::path{ SNK_EDITOR_DATA_DIR } / "templates" / "projects" / "empty", project, "Game",
