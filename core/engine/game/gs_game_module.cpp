@@ -256,14 +256,14 @@ gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registr
 		return;
 	}
 	const res::tag root{ m_layer.resources().write_prefix() };
-	std::string_view module = root.relative();
-	if (constexpr std::string_view folder = "modules/"; module.starts_with(folder)) module.remove_prefix(folder.size());
-	if (module.ends_with('/')) module.remove_suffix(1);
-	if (const std::string why = module_images::name_problem(module); !why.empty()) {
+	std::string_view owner = root.relative();
+	if (constexpr std::string_view folder = "modules/"; owner.starts_with(folder)) owner.remove_prefix(folder.size());
+	if (owner.ends_with('/')) owner.remove_suffix(1);
+	if (const std::string why = module_images::name_problem(owner); !why.empty()) {
 		m_no_images = std::format("the module's name cannot be a part of a tag: {}", why);
 		return;
 	}
-	m_images = std::make_shared<module_images>(m_render->get_texture_manager(), module);
+	m_images = std::make_shared<module_images>(m_render->get_texture_manager(), owner);
 }
 
 gs::module_images* gs::module_context::images_here(std::string_view call) const
