@@ -119,16 +119,26 @@ glm::mat4 convert_to_glm(const aiMatrix4x4& m)
 
 struct trs_result { glm::vec3 position; glm::vec3 rotation_deg; glm::vec3 scale; };
 
+glm::vec3 mdl::node_rotation_degrees(const glm::mat4& rotation)
+{
+	// prefab_node rebuilds rotation as yawPitchRoll(y, x, z) (Y*X*Z order), so decompose in the same order.
+	float yaw = 0.f, pitch = 0.f, roll = 0.f;
+	glm::extractEulerAngleYXZ(rotation, yaw, pitch, roll);
+	glm::vec3 degrees = glm::degrees(glm::vec3{ pitch, yaw, roll });
+	for (int axis = 0; axis < 3; ++axis) {
+		// A few float steps around the half turn.
+		if (degrees[axis] <= -180.f + 1e-4f) degrees[axis] = 180.f;
+	}
+	return degrees;
+}
+
 trs_result decompose_aimatrix(const aiMatrix4x4& m)
 {
 	aiVector3D pos, scale;
 	aiQuaternion rot;
 	m.Decompose(scale, rot, pos);
-	glm::quat q = convert_to_glm(rot);
-	// prefab_node rebuilds rotation as yawPitchRoll(y, x, z) (Y*X*Z order), so decompose in the same order.
-	float yaw = 0.f, pitch = 0.f, roll = 0.f;
-	glm::extractEulerAngleYXZ(glm::mat4_cast(q), yaw, pitch, roll);
-	return { convert_to_glm(pos), glm::degrees(glm::vec3{ pitch, yaw, roll }), convert_to_glm(scale) };
+	const glm::quat q = convert_to_glm(rot);
+	return { convert_to_glm(pos), mdl::node_rotation_degrees(glm::mat4_cast(q)), convert_to_glm(scale) };
 }
 
 // What the one geometry of `scene` keeps (#1092): triangles when any mesh has them, else lines, else points. Faces of
