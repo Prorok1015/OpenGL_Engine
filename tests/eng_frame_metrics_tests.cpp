@@ -68,6 +68,7 @@ BOOST_AUTO_TEST_CASE(AWindow_GivesTheAverageAndTheWorstFrame)
 	metrics.add(metric_kind::system, "move", 5ms);
 	metrics.add_wait(10ms);
 	metrics.add_draws(20, 300);
+	metrics.add_debug_lines(50, 5);
 	now += 200ms;
 	metrics.begin_frame();
 
@@ -79,6 +80,8 @@ BOOST_AUTO_TEST_CASE(AWindow_GivesTheAverageAndTheWorstFrame)
 	BOOST_TEST(window->wait_ms == 2.f, tolerance);
 	BOOST_TEST(window->draws == 4.f, tolerance);
 	BOOST_TEST(window->triangles == 60.f, tolerance);
+	BOOST_TEST(window->debug_lines == 10.f, tolerance);
+	BOOST_TEST(window->debug_lines_dropped == 1.f, tolerance);
 	const ds::metric_row* update = row_of(window->stages, "update");
 	BOOST_REQUIRE(update);
 	BOOST_TEST(update->ms == 40.f, tolerance);

@@ -109,7 +109,7 @@
   - **Как сделано** (#1624 PR 2): `scn/level/scn_world_display.h`, все поля сразу. `camera` — id узлов от корня мира, в данных
     строками по 16 hex-знаков, как `__id`; негодный элемент — предупреждение и связка без камеры (не «первая камера»).
     `anchors` — от левого верхнего угла основного вида, y вниз, без поля — весь вид. **[решение ведущего]** Отступы — в UI-единицах:
-    пикселей в единице `scn::ui_scale(высота основного вида, reference_height, player_scale)`, два последних — из `display_fit` той же
+    пикселей в единице `scn::ui_scale(высота основного вида, reference_height, player_scale)` (при `resize` ещё масштаб монитора, UI_SURFACES §6), два последних — из `display_fit` той же
     сущности, без него 1080 и 1; `uv_rect` — `{смещение, масштаб}`
     от левого нижнего угла цели. `output` по умолчанию `object`.
   - `world` пусто — мир `embedded_world` этой же сущности (общий компонент встроенного мира из префаба, ADR #42).
@@ -525,8 +525,8 @@
   - `transparent` → `draw` { `queue: transparent`, MRT `accum` (`ONE, ONE`, `clear` 0) + `reveal` (`ZERO, ONE_MINUS_SRC_COLOR`, `clear` 1),
     глубина `depth` (`load`), `lequal` без записи, `polygon: camera`, `when_empty: skip` } — у обоих видов глубина prepass
     (`rnd_transparent_pass.cpp:48-75`).
-  - `debug_screen` / `debug_texture` → проход-код `debug_lines` (бэкбуфер / текстура вида с глубиной `depth`, глубина выключена,
-    `rnd_debug_pass.cpp:79-97`).
+  - `debug_screen` / `debug_texture` → проход-код `debug_lines` (бэкбуфер / текстура вида с глубиной `depth`, глубина выключена). С #566
+    проход идёт после `compose`, линии с проверкой глубины рисуются в нём же первой порцией.
   - `composition` → `fullscreen` { `inputs: accum, reveal`, цель `view.color`, `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, глубина `always` без
     записи }; пропускается, если вход не «записан» (шаг 1 — не создан, выше). **[ревью]** Шаг 1 сохраняет квад 4 вершины / 6 индексов и
     фиксированные слоты композиции (`rnd_composition_pass.cpp:90-113`): `inputs` привязываются к ним по порядку.

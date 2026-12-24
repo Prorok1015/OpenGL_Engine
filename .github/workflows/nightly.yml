@@ -1,7 +1,7 @@
 name: Nightly
 
 # The jobs too slow for every pull request (#830): Linux TSan, the SDK packages (Linux, with and without assimp),
-# the Windows release package and the extract benchmark. They run on main once a night and by hand
+# the Windows release package, the Linux Release unit tests and the extract benchmark. They run on main once a night and by hand
 # (Actions > Nightly > Run workflow). build.yml keeps the six fast jobs on every PR and the two shared-engine builds
 # on PRs that touch headers, CMake or workflows.
 #
@@ -154,6 +154,69 @@ jobs:
           sed -nE 's/.*Leaving test suite "([^"]+)"; testing time: ([0-9]+)(us|ms|s)\b.*/\1 \2 \3/p' unit_tests.log \
             | awk '$1 != "Master" { t = $2; if ($3 == "us") t /= 1e6; else if ($3 == "ms") t /= 1e3; printf "%9.1f s  %s\n", t, $1 }' \
             | sort -rn | head -n 10
+
+  # #1859: unit_tests of an optimized build with the internal profiler, asserts off. Windows runs its Release unit_tests in
+  # windows-package.yml.
+  release-tests:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    name: Release unit tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Release-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build unit_tests
+        run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -s
+
+      # Into one file with the output of the processes the tests start: an exit code 201 says tests failed, not which.
+      - name: Run unit tests
+        timeout-minutes: 60
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          ./unit_tests --log_level=test_suite --report_level=short --color_output=no 2>&1 | tee unit_tests.log
+
+      - name: Upload the test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-unit-tests-linux
+          path: build/ci-linux-gcc-release/unit_tests.log
+          if-no-files-found: warn
 
   no-assimp-sdk:
     needs: plan
@@ -582,6 +645,13 @@ jobs:
           ls -l "$proj/build/shipping"
           exe="$proj/build/shipping/game"
           test -x "$exe"
+          # #594: its symbols beside it, linked from the stripped executable.
+          test -s "$exe.debug"
+          sections="$(readelf -S "$exe")"
+          if [[ "$sections" != *.gnu_debuglink* || "$sections" == *.debug_info* ]]; then
+            echo "::error::the shipping executable keeps its symbols or does not link to them"
+            exit 1
+          fi
           # No pipe into grep -q: under pipefail an early exit of the reader fails the writer, and the check would pass.
           needed="$(readelf -d "$exe" | grep NEEDED)"
           echo "$needed"
@@ -603,7 +673,7 @@ jobs:
   # Runs only when every job above passed: its name records the SHA this night checked (see plan).
   checked:
     name: Checked ${{ needs.plan.outputs.ref }}@${{ needs.plan.outputs.sha }}
-    needs: [plan, tsan, no-assimp-sdk, extract-bench, sdk-package, windows-package]
+    needs: [plan, tsan, release-tests, no-assimp-sdk, extract-bench, sdk-package, windows-package]
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -613,7 +683,7 @@ jobs:
   # one that is open; a green night closes it. A plan that did not succeed is a red night: nothing was checked.
   report:
     name: Report (nightly)
-    needs: [plan, tsan, no-assimp-sdk, extract-bench, sdk-package, windows-package, checked]
+    needs: [plan, tsan, release-tests, no-assimp-sdk, extract-bench, sdk-package, windows-package, checked]
     if: always() && (needs.plan.result != 'success' || needs.plan.outputs.run != 'false')
     runs-on: ubuntu-latest
     permissions:

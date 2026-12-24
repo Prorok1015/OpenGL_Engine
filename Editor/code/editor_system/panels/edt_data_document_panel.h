@@ -93,6 +93,13 @@ namespace edt
 		void set_header(std::function<void(const gui::theme_semantic_colors&)> header) { m_header = std::move(header); }
 		// The window comes to the front at its next frame.
 		void request_focus() { m_focus = true; }
+		// Scrolls to the field at `pointer` and keeps it outlined until it is edited (a problem of the file leads here).
+		void reveal(std::string pointer)
+		{
+			m_reveal = std::move(pointer);
+			m_scroll_to_reveal = true;
+		}
+		void clear_reveal() { m_reveal.clear(); }
 		document_id id() const { return m_id; }
 		// What the map rows of this window keep between frames (the text of a "new key" field, a refused rename). Its own,
 		// not the inspector's: it is dropped when the document changes under the window (a reload, a parent that changed).
@@ -125,6 +132,8 @@ namespace edt
 		std::function<void()> m_on_reload;
 		std::function<void()> m_on_overwrite;
 		std::function<void()> m_on_revert;
+		std::string m_reveal;
+		bool m_scroll_to_reveal = false;
 		std::function<std::optional<std::string>()> m_write_blocker;
 		std::function<bool()> m_edits_locked;
 		std::function<toolbar_context()> m_link_context;

@@ -273,12 +273,13 @@ BOOST_AUTO_TEST_CASE(TheDepthOnlyFallbackWhoseShaderFileIsMissing_IsAProblemOfAD
 
 BOOST_AUTO_TEST_CASE(ADebugLinesPassWhoseShaderFileIsMissing_IsAProblemOfItsType)
 {
-	remove_engine_files({ "shaders/debug_line.frag" });
+	remove_engine_files({ "shaders/debug_line.frag", "shaders/debug_text.vert" });
 	rnd::pass_desc pass;
 	pass.primitive = "debug_lines";
 	const std::vector<std::string> problems = problems_of("debug_lines", pass);
-	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_REQUIRE_EQUAL(problems.size(), 2u);
 	BOOST_TEST(problems[0].find("debug_line.frag") != std::string::npos);
+	BOOST_TEST(problems[1].find("debug_text.vert") != std::string::npos);
 }
 
 // A disabled pass never runs, so what it names is not checked: its missing type does not fail the pipeline.

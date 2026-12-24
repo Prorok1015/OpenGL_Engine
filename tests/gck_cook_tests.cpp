@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "test_folder_link.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include <snk/common/fs_paths.h>
@@ -7,8 +8,11 @@
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/project_migration/pmg_asset_steps.h>
+#include <snk/project_migration/pmg_command.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/resource/res_pack.h>
+#include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -26,6 +30,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace json = boost::json;
+namespace pmg = prj::migration;
 
 std::string sidecar(std::string_view id, std::string_view flags = "")
 {
@@ -48,7 +53,8 @@ struct cook_fixture : test_util::scene_env
 	test_util::temp_dir dir{ "gck_cook" };
 	fs::path output = dir.path() / "out" / "game.pak";
 	std::vector<gck::declared_asset> declared;
-	bool allow_outdated = false;
+	int migration_code = pmg::k_exit_done;
+	int migrations_run = 0;
 	int next_id = 1;
 
 	cook_fixture()
@@ -108,15 +114,74 @@ struct cook_fixture : test_util::scene_env
 	}
 	std::string id_of(const std::string& path) const { return id_text(m_ids.at(path)); }
 
-	gck::cook_report cook(std::stop_token stop = {})
+	std::map<std::string, std::string> project_files() const
+	{
+		std::map<std::string, std::string> files;
+		for (const auto& entry : fs::recursive_directory_iterator(dir.path() / "project")) {
+			if (entry.is_regular_file()) files[entry.path().generic_string()] = read_text(entry.path());
+		}
+		return files;
+	}
+
+	void mount_project(const fs::path& project)
+	{
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ project / "res" });
+	}
+
+	// The two editor runs of allow_outdated, done in this process.
+	int run_editor(const std::vector<std::string>& args)
+	{
+		const fs::path copy = fs_paths::path_from_utf8(args.at(1));
+		if (args.at(2) == "--migrate") {
+			++migrations_run;
+			if (migration_code != pmg::k_exit_done) return migration_code;
+			mount_project(copy);
+			pmg::project_step_registry steps;
+			pmg::register_project_steps(steps);
+			pmg::command_context context{ copy, *descs, *rs, &steps, {}, {}, {}, {}, {} };
+			context.print = [](std::string_view) {};
+			return pmg::run_migrate({}, context);
+		}
+		gck::cook_command command;
+		command.project = copy;
+		command.project_name = "Cooked";
+		command.engine_resources = dir.path() / "engine";
+		command.output = fs_paths::path_from_utf8(args.at(5));
+		return gck::run_cook(command, { *descs, {}, {} }, [](gck::severity, std::string_view) {});
+	}
+
+	gck::cook_report cook_cleaning()
+	{
+		mount_project(dir.path() / "project");
+		gck::cook_context context{ *descs, {}, {} };
+		context.resources = rs.get();
+		context.assembler = assembler.get();
+		return gck::cook_project(request(), context);
+	}
+
+	gck::cook_report cook_copy()
+	{
+		gck::cook_request asked = request();
+		asked.allow_outdated = true;
+		gck::cook_context context{ *descs, {}, {} };
+		context.run_editor = [this](const std::vector<std::string>& args, std::stop_token) { return run_editor(args); };
+		return gck::cook_project(asked, context);
+	}
+
+	gck::cook_request request() const
 	{
 		gck::cook_request request;
 		request.project = dir.path() / "project";
 		request.engine_resources = dir.path() / "engine";
 		request.output = output;
 		request.declared = declared;
-		request.allow_outdated = allow_outdated;
-		return gck::cook_project(request, { *descs, {}, std::move(stop) });
+		return request;
+	}
+
+	gck::cook_report cook(std::stop_token stop = {})
+	{
+		return gck::cook_project(request(), { *descs, {}, std::move(stop) });
 	}
 
 	const gck::problem& only_error(const gck::cook_report& report) const
@@ -528,11 +593,149 @@ BOOST_AUTO_TEST_CASE(APackInAContentRootIsRefused)
 	BOOST_TEST((only_error(report).kind == gck::problem_kind::project));
 }
 
-BOOST_AUTO_TEST_CASE(AllowOutdatedIsRefusedUntilItWorks)
+BOOST_AUTO_TEST_CASE(OutdatedDataIsRefusedWithTheCommandThatMigratesIt)
 {
-	allow_outdated = true;
+	asset("unused.desc", R"({ "__type": "world_desc", "__version": 1 })");
 	const gck::cook_report report = cook();
-	BOOST_TEST(only_error(report).message.find("#771") != std::string::npos);
+	const gck::problem& error = only_error(report);
+	BOOST_TEST((error.kind == gck::problem_kind::outdated));
+	BOOST_TEST(error.file == "res://unused.desc");
+	BOOST_TEST(error.message.find("--migrate") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AllowOutdatedPacksAMigratedCopyAndLeavesTheProject)
+{
+	asset("unused.desc", R"({ "__type": "world_desc", "__version": 1 })");
+	const std::map<std::string, std::string> before = project_files();
+	const gck::cook_report report = cook_copy();
+	check_ok(report);
+	BOOST_TEST(fs::exists(output));
+	BOOST_TEST((std::ranges::find(report.migrated, "res/unused.desc") != report.migrated.end()));
+	BOOST_TEST((project_files() == before));
+	BOOST_TEST(!fs::exists(dir.path() / "out" / ".staging"));
+}
+
+BOOST_AUTO_TEST_CASE(ACopyThatIsNotMigratedGivesNoPackAndLeavesTheProject)
+{
+	asset("unused.desc", R"({ "__type": "world_desc", "__version": 1 })");
+	const std::map<std::string, std::string> before = project_files();
+	migration_code = pmg::k_exit_rolled_back;
+	const gck::cook_report report = cook_copy();
+	BOOST_TEST((only_error(report).kind == gck::problem_kind::outdated));
+	BOOST_TEST(!fs::exists(output));
+	BOOST_TEST((project_files() == before));
+	BOOST_TEST(!fs::exists(dir.path() / "out" / ".staging"));
+}
+
+BOOST_AUTO_TEST_CASE(ALinkInsideTheContentIsPassedOverAsTheWalksPassIt)
+{
+	asset("unused.desc", R"({ "__type": "world_desc", "__version": 1 })");
+	test_util::make_folder_link(dir.path() / "project" / "res" / "outside", dir.path() / "engine");
+	const gck::cook_report report = cook_copy();
+	check_ok(report);
+	BOOST_TEST(!packed(report, "res://outside/shaders/base.vert"));
+}
+
+BOOST_AUTO_TEST_CASE(AContentRootThatLeadsOutOfTheProjectIsNotCopied)
+{
+	test_util::make_folder_link(dir.path() / "project" / "extra", dir.path() / "engine");
+	manifest(R"(, "content_roots": ["res", "extra"])");
+	const gck::cook_report report = cook_copy();
+	BOOST_TEST((report.status == gck::cook_status::failed));
+	BOOST_TEST(migrations_run == 0);
+}
+
+BOOST_AUTO_TEST_CASE(AReadOnlySourceIsMigratedInTheCopy)
+{
+	asset("unused.desc", R"({ "__type": "world_desc", "__version": 1 })");
+	const fs::path source = dir.path() / "project" / "res" / "unused.desc";
+	const auto writes = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
+	fs::permissions(source, writes, fs::perm_options::remove);
+	const gck::cook_report report = cook_copy();
+	fs::permissions(source, fs::perms::owner_write, fs::perm_options::add);
+	check_ok(report);
+	BOOST_TEST(!fs::exists(dir.path() / "out" / ".staging"));
+}
+
+BOOST_AUTO_TEST_CASE(AnOutputAmongTheBuiltModulesIsRefused)
+{
+	output = dir.path() / "project" / "build" / "bin" / "out" / "game.pak";
+	const gck::cook_report report = cook_copy();
+	BOOST_TEST(only_error(report).message.find("build/bin") != std::string::npos);
+	BOOST_TEST(migrations_run == 0);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordOfAFieldTheTypeDoesNotHaveIsNotPacked)
+{
+	asset("p.desc", desc_text("prefab_desc", R"("components": { "Light": { "__type": "directional_light_desc" } })"));
+	level(std::format(R"("children": [ {{ "__id": "00000000000000b1", "name": "instance",
+		"components": {{ "prefab_desc": {{ "__type": "prefab_desc", "__version": {}, "__parent": "res://p.desc" }} }},
+		"overrides": [ {{ "target": [], "component": "Light", "path": "/gone", "value": 1, "version": {} }} ] }} ])",
+		descs->current_version("prefab_desc"), descs->current_version("directional_light_desc")));
+
+	const gck::cook_report report = cook_cleaning();
+
+	check_ok(report);
+	BOOST_REQUIRE_EQUAL(report.removed_overrides.size(), 1u);
+	BOOST_TEST(report.removed_overrides.front().what.find("/gone") != std::string::npos);
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const auto* entry = pack->find(res::tag{ "res://main.desc" });
+	BOOST_REQUIRE(entry);
+	std::vector<std::byte> bytes;
+	BOOST_REQUIRE(pack->read(*entry, bytes).empty());
+	const std::string_view text{ reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	BOOST_TEST(text.find("gone") == std::string_view::npos);
+}
+
+BOOST_AUTO_TEST_CASE(TheRecordsOfAnInstanceWhosePrefabDoesNotLoadStay)
+{
+	asset("textures/only.png", "picture");
+	asset("broken.glb", "no model");
+	level(std::format(R"("children": [ {{ "__id": "00000000000000b1", "name": "instance",
+		"components": {{ "prefab_desc": {{ "__type": "prefab_desc", "__version": {}, "__parent": "res://broken.glb" }} }},
+		"overrides": [
+			{{ "target": ["00000000000000ff"], "component": "stat", "path": "/label", "value": "res://textures/only.png" }} ] }} ])",
+		descs->current_version("prefab_desc")));
+
+	const gck::cook_report report = cook_cleaning();
+
+	check_ok(report);
+	BOOST_TEST(report.removed_overrides.empty());
+	BOOST_TEST(packed(report, "res://textures/only.png"));
+	BOOST_TEST((std::ranges::find(report.problems, gck::problem_kind::override_record, &gck::problem::kind) != report.problems.end()));
+}
+
+BOOST_AUTO_TEST_CASE(AStagingFolderOfSomeoneElseIsLeft)
+{
+	dir.write("out/.staging/mine.txt", "mine");
+	const gck::cook_report report = cook_copy();
+	BOOST_TEST((only_error(report).kind == gck::problem_kind::project));
+	BOOST_TEST(fs::exists(dir.path() / "out" / ".staging" / "mine.txt"));
+}
+
+BOOST_AUTO_TEST_CASE(AStaleOverrideRecordIsRemovedFromThePackOnly)
+{
+	asset("textures/only.png", "picture");
+	asset("p.desc", desc_text("prefab_desc", R"("components": { "stat": { "__type": "stat_desc", "hp": 1 } })"));
+	level(std::format(R"("children": [ {{ "__id": "00000000000000B1", "name": "instance",
+		"components": {{ "prefab_desc": {{ "__type": "prefab_desc", "__version": {}, "__parent": "res://p.desc" }} }},
+		"overrides": [
+			{{ "target": ["00000000000000ff"], "component": "stat", "path": "/label", "value": "res://textures/only.png" }},
+			{{ "target": [], "component": "stat", "path": "/hp", "value": 5 }} ] }} ])", descs->current_version("prefab_desc")));
+	const std::map<std::string, std::string> before = project_files();
+
+	const gck::cook_report report = cook_cleaning();
+
+	check_ok(report);
+	BOOST_REQUIRE_EQUAL(report.removed_overrides.size(), 1u);
+	BOOST_TEST(report.removed_overrides.front().file == "res://main.desc");
+	BOOST_TEST(report.removed_overrides.front().json_pointer == "/children/0/overrides/0");
+	BOOST_TEST((std::ranges::find(report.unreached, "res://textures/only.png") != report.unreached.end()));
+	BOOST_TEST((project_files() == before));
+	const auto read_back = gck::report_from_json(gck::report_json(report));
+	BOOST_REQUIRE(read_back.has_value());
+	BOOST_TEST(gck::report_json(*read_back) == gck::report_json(report));
 }
 
 BOOST_AUTO_TEST_CASE(AnUnfinishedPackOfAKilledCookIsNamedAndKept)

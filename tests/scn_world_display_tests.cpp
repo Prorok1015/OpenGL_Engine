@@ -5,6 +5,7 @@
 #include "scn_own_targets.h"
 #include "edt_game_view_logic.h"
 #include "module_pass_type.hpp"
+#include <snk/config/cfg_variables.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -13,15 +14,18 @@
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_fit.h>
+#include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_main_view.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
+#include <snk/window/wnd_null_window_system.h>
 
 #include <algorithm>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -338,6 +342,7 @@ BOOST_AUTO_TEST_CASE(AnEmbeddedWorldInsideAnEmbeddedWorld_HasATargetOfItsOwn)
 	BOOST_TEST(rows_of_all_worlds().empty());
 }
 
+#if SNK_TEST_COUNTS_HEAP
 BOOST_AUTO_TEST_CASE(TheTargetsOfAWarmFrame_TakeNothingFromTheHeap)
 {
 	const res::tag monitor = store_monitor_prefab();
@@ -352,6 +357,7 @@ BOOST_AUTO_TEST_CASE(TheTargetsOfAWarmFrame_TakeNothingFromTheHeap)
 	heap.stop();
 	BOOST_TEST(heap.count() == 0u);
 }
+#endif
 
 // Hidden is not gone: the picture stays.
 BOOST_AUTO_TEST_CASE(AnEmbeddedWorldThatIsNotDrawn_KeepsItsTexture)
@@ -940,6 +946,120 @@ BOOST_AUTO_TEST_CASE(AResizingDisplay_SizesItsCameraAndLayoutOnceAndFollowsTheVi
 	hud.state().on_update<scn::camera_component>().disconnect<&change_counter::count>(counter);
 	hud.state().on_update<scn::ui_root>().disconnect<&change_counter::count>(counter);
 	hud.state().on_update<scn::camera_pipeline>().disconnect<&change_counter::count>(counter);
+}
+
+namespace
+{
+	// A HUD over the top left quarter of a view of 640 x 360, on a window whose monitor the test scales.
+	struct monitor_scale_fixture : display_fixture
+	{
+		monitor_scale_fixture()
+			: room(add_view("room", 0, {}, { 0, 0, 640, 360 }))
+			, hud(add_view("hud", 5, res::tag(res::tag::memory, "__hud_rt"), { 0, 0, 0, 0 }))
+			, layout(hud.state().create())
+			, display(add_resizing_display(room, "hud"))
+		{
+			hud.state().emplace<scn::ui_root>(layout);
+			capture_frame(2);
+		}
+
+		~monitor_scale_fixture() { configure("0"); }
+
+		static void configure(const char* scale) { cfg::set_variable("ui/system_scale", scale); }
+
+		void set_monitor(float scale)
+		{
+			auto* window = dynamic_cast<wnd::null_window*>(storage.require<wnd::window_system>().get_active_window().get());
+			BOOST_REQUIRE(window);
+			window->set_content_scale(scale);
+			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+		}
+
+		glm::vec2 units() { return hud.state().get<scn::ui_root>(layout).size; }
+		static glm::vec2 units_at(float scale) { return scn::ui_root_size_for({ 320, 180 }, scn::ui_scale(360.f, 1080.f, scale)); }
+
+		scn::world_context& room;
+		scn::world_context& hud;
+		entt::entity layout;
+		entt::entity display;
+	};
+}
+
+BOOST_FIXTURE_TEST_CASE(TheScaleOfTheMonitor_MakesAUiUnitLarger_FromTheNextFrame, monitor_scale_fixture)
+{
+	BOOST_TEST((units() == units_at(1.f)));
+	set_monitor(1.5f);
+	BOOST_TEST((units() == units_at(1.5f)));
+	BOOST_TEST((camera_of(hud).m_viewport.size == glm::ivec2{ 320, 180 }));
+
+	change_counter counter;
+	hud.state().on_update<scn::ui_root>().connect<&change_counter::count>(counter);
+	BOOST_REQUIRE_EQUAL(run_frames(3), 3);
+	BOOST_TEST(counter.changes == 0);
+	hud.state().on_update<scn::ui_root>().disconnect<&change_counter::count>(counter);
+
+	room.state().get<scn::display_fit>(display).player_scale = 2.f;
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST((units() == units_at(3.f)));
+	set_monitor(1.f);
+	BOOST_TEST((units() == units_at(2.f)));
+	// A set made later takes the scale of the others.
+	set_monitor(1.25f);
+	BOOST_TEST(storage.require<scn::context_manager>().create_set("later").system_ui_scale() == 1.25f);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADenseMonitor_LeavesTheLayoutTwoThirdsOfItsHeight, monitor_scale_fixture)
+{
+	for (const float scale : { 2.f, 3.f }) {
+		set_monitor(scale);
+		BOOST_TEST((units() == units_at(scn::k_max_monitor_ui_scale)));
+	}
+	for (const float scale : { 0.f, -1.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		set_monitor(scale);
+		BOOST_TEST((units() == units_at(1.f)));
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(ADisplayThatDoesNotWantTheMonitorsScale_OrDoesNotResize_StaysAsItIs, monitor_scale_fixture)
+{
+	const scn::display_anchors corner{ .min = { 0.f, 0.f }, .max = { 0.f, 0.f }, .offset_min = { 0.f, 0.f }, .offset_max = { 300.f, 300.f } };
+	add_view("map", 6, k_screen);
+	add_screen(room, "map", corner, 1);
+	const entt::entity fixed = add_screen(room, "map", corner, 2);
+	room.state().emplace<scn::display_fit>(fixed);
+	room.state().get<scn::display_fit>(display).system_scale = false;
+	capture_frame(3);
+	const auto rects = [this] {
+		std::vector<rnd::view_overlay> overlays = packet_of(0).overlays;
+		std::ranges::sort(overlays, {}, &rnd::view_overlay::z);
+		std::vector<glm::ivec4> out;
+		for (const rnd::view_overlay& overlay : overlays) out.push_back(overlay.rect_px);
+		return out;
+	};
+	const std::vector<glm::ivec4> before = rects();
+	BOOST_REQUIRE_EQUAL(before.size(), 3u);
+	BOOST_CHECK((before[1] == glm::ivec4{ 0, 0, 100, 100 }));
+	set_monitor(1.5f);
+	BOOST_CHECK((rects() == before));
+	BOOST_TEST((units() == units_at(1.f)));
+}
+
+BOOST_FIXTURE_TEST_CASE(InTheEditorAndWithAScaleOfTheConfig_TheMonitorDoesNotMatter, monitor_scale_fixture)
+{
+	storage.require<scn::context_manager>().set_follows_monitor_scale(false);
+	set_monitor(1.5f);
+	BOOST_TEST((units() == units_at(1.f)));
+	// Asked for by a person: not limited, in the editor too.
+	configure("2");
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST((units() == units_at(2.f)));
+	storage.require<scn::context_manager>().set_follows_monitor_scale(true);
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST((units() == units_at(2.f)));
+	configure("-1");
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST((units() == units_at(1.5f)));
+	BOOST_TEST(scn::system_ui_scale(std::numeric_limits<float>::quiet_NaN(), 1.25f) == 1.25f);
 }
 
 // A 3D world has no layout: only its camera is sized. A display with no area leaves the size.

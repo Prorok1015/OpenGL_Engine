@@ -1,13 +1,11 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
-#include "rnd_debug_pass.h"
-#include "rnd_drawing_test_context.hpp"
-#include <snk/render/rnd_render_packet.hpp>
+#include "rnd_pipeline_call_fixture.hpp"
+#include <snk/scene/scn_debug_draw.h>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <memory_resource>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,7 +13,7 @@
 
 // The render passes read their shaders from engine:// when it is mounted (#929): a project's res://shaders file at the
 // same path is not compiled in their place. The engine frame over the smoke level (it has a model) runs in the assimp
-// build only; the debug pass, run on its own, in every build.
+// build only; a frame with a debug line in every build.
 
 namespace {
 
@@ -42,10 +40,10 @@ void override_pass_shaders(res::resource_system& rs)
 	}
 }
 
-struct project_overrides_fixture : test_util::null_engine_fixture
+struct project_overrides_fixture : test_util::render_scene_fixture
 {
 	explicit project_overrides_fixture(bool mount_engine)
-		: null_engine_fixture(true, [mount_engine](res::resource_system& rs) {
+		: render_scene_fixture(true, [mount_engine](res::resource_system& rs) {
 			override_pass_shaders(rs);
 			if (mount_engine) {
 				test_util::mount_dir(rs.registrate_resolver<test_util::ram_resolver>(res::tag::engine), SNK_CORE_RES_DIR, res::tag::engine);
@@ -76,27 +74,17 @@ struct project_overrides_fixture : test_util::null_engine_fixture
 		return marked;
 	}
 
-	// The same for one frame of a debug pass drawing a line, on a driver of its own.
-	std::set<std::string> debug_pass_with_marker(std::set<std::string>& compiled)
+	// The same for a world with one camera and a debug line, in every build.
+	std::set<std::string> debug_line_with_marker(std::set<std::string>& compiled)
 	{
-		ds::frame_allocator_reset();
-		rnd::driver::null::driver drv;
-		drv.record_shader_sources(true);
-		test_util::drawing_context context(drv);
-		std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
-		packets.reserve(1);
-		rnd::render_packet_t packet;
-		packet.camera.viewport = { 0, 0, 64, 64 };
-		packet.camera.color_targets.push_back(res::tag(res::tag::memory, "__engine_shader_debug_rt"));
-		packet.debug_draws.lines.push_back(rnd::debug_line_t{ glm::vec3{ 0.0f }, glm::vec3{ 1.0f } });
-		packets.push_back(std::move(packet));
-		context.use_packets(&packets);
-
-		rnd::debug_pass debug(storage.require<res::resource_system>());
-		debug.execute(context, drv);
-
+		driver()->record_shader_sources(true);
+		auto& world = add_world("debug_line");
+		add_camera(world, 0, { 0, 0, 64, 64 });
+		scn::debug_draw::line(world.state(), glm::vec3{ 0.0f }, glm::vec3{ 1.0f }, { .seconds = 1e6f });
+		test_util::pump(tasks);
+		BOOST_REQUIRE(run_frames(3) == 3);
 		std::set<std::string> marked;
-		for (const auto& program : drv.shader_sources()) {
+		for (const auto& program : driver()->shader_sources()) {
 			for (const auto& header : program) {
 				compiled.insert(header.title);
 				if (header.body.find(project_marker) != std::string::npos) {
@@ -147,7 +135,7 @@ BOOST_AUTO_TEST_SUITE(AppEngineNullBackendEngineDebugShaders)
 BOOST_FIXTURE_TEST_CASE(WithEngineMounted_TheDebugPassCompilesTheEngineShaders, with_engine)
 {
 	std::set<std::string> compiled;
-	const std::set<std::string> marked = debug_pass_with_marker(compiled);
+	const std::set<std::string> marked = debug_line_with_marker(compiled);
 	BOOST_TEST(compiled.contains("debug_line.vert"));
 	BOOST_TEST(compiled.contains("debug_line.frag"));
 	BOOST_TEST(marked.empty(), "compiled from the project: " << (marked.empty() ? "" : *marked.begin()));
@@ -156,7 +144,7 @@ BOOST_FIXTURE_TEST_CASE(WithEngineMounted_TheDebugPassCompilesTheEngineShaders, 
 BOOST_FIXTURE_TEST_CASE(WithoutEngine_TheDebugPassCompilesWhatResHolds, without_engine)
 {
 	std::set<std::string> compiled;
-	const std::set<std::string> marked = debug_pass_with_marker(compiled);
+	const std::set<std::string> marked = debug_line_with_marker(compiled);
 	BOOST_TEST(marked.contains("debug_line.vert"));
 	BOOST_TEST(marked.contains("debug_line.frag"));
 }

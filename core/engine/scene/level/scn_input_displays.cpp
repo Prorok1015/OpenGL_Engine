@@ -312,7 +312,7 @@ void scn::collect_input_displays(context_set& set, const glm::ivec2& main_view_s
 			map_to_viewport(found, display, camera, target_size);
 			if (surface) continue;
 			found.rect = display_rect(display.anchors.value_or(display_anchors{}), main_view_size,
-				display_scale(reg.try_get<display_fit>(entity), static_cast<float>(main_view_size.y)));
+				display_scale(reg.try_get<display_fit>(entity), static_cast<float>(main_view_size.y), set.system_ui_scale()));
 			found.z = display.z;
 			found.modal = input.modal_to_world;
 		}

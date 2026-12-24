@@ -5,11 +5,13 @@
 #include "scn_embedded_worlds.h"
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_geometry_holds.h>
+#include "../scn_debug_draw_list.h"
 #include "../scn_pipeline_holds.h"
 #include "../scn_redraw_observers.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <algorithm>
 #include <utility>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 
@@ -102,6 +104,12 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	// exchanges only above, so this order cannot change what a system reads.
 	for (const auto& [id, context] : m_contexts) {
 		update_context(id, *context, mode);
+	}
+	if (m_metrics && m_metrics->watched()) {
+		for (const auto& [id, context] : m_contexts) {
+			const detail::debug_draw_list& list = *detail::find_debug_draw(context->state());
+			m_metrics->add_debug_lines(list.size(), list.dropped_this_frame());
+		}
 	}
 
 	if (mode == ecs::run_mode::play || mode == ecs::run_mode::step) ++m_frames_run;
@@ -209,6 +217,7 @@ void scn::context_set::update_context(uint32_t id, world_context& context, ecs::
 				context.write_fixed_time();
 				run_context_phase(id, context, p, mode);
 			}
+			detail::find_debug_draw(context.state())->end_fixed_steps();
 		} else {
 			run_context_phase(id, context, p, mode);
 		}
@@ -426,6 +435,16 @@ void scn::context_set::refresh_plan_slots(const ecs::system_factory& sf)
 	for (const auto& [id, context] : m_contexts) {
 		context->resolve_slots(m_phase_order);
 	}
+}
+
+void scn::context_set::set_system_ui_scale(float scale)
+{
+	m_system_ui_scale = scale;
+}
+
+float scn::context_set::system_ui_scale() const
+{
+	return m_system_ui_scale;
 }
 
 void scn::context_set::clear()

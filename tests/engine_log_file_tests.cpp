@@ -1,10 +1,13 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_sinks.h>
 #include "test_temp_dir.hpp"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 // The log file is named late (#713): the process starts with none, and what it logged before is written when one is chosen.
 
@@ -16,6 +19,16 @@ std::string read_file(const std::filesystem::path& file)
 	std::ostringstream text;
 	text << in.rdbuf();
 	return text.str();
+}
+
+bool holds_within(const std::filesystem::path& file, const std::string& line, std::chrono::seconds limit)
+{
+	const auto deadline = std::chrono::steady_clock::now() + limit;
+	while (read_file(file).find(line) == std::string::npos) {
+		if (std::chrono::steady_clock::now() > deadline) return false;
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	return true;
 }
 
 // The test process's logger is shared: the file is dropped again whatever the test did.
@@ -106,6 +119,49 @@ BOOST_AUTO_TEST_CASE(TheLinesThatDoNotFit_AreCountedInOneLine)
 	BOOST_CHECK_MESSAGE(text.find("numbered line 4 713-e") != std::string::npos, text);
 	BOOST_CHECK_MESSAGE(text.find("numbered line 0 713-e") == std::string::npos, text);
 	engine::set_log_journal_capacity(previous_capacity);
+}
+
+BOOST_AUTO_TEST_CASE(FlushLog_PutsAnInfoLineInTheFileAtOnce)
+{
+	engine::init_logger();
+	test_util::temp_dir dir("engine_log_file_flush");
+	log_file_guard guard;
+	const std::filesystem::path file = dir.path() / "engine.log";
+	engine::set_log_file(file.string());
+	BOOST_TEST(engine::log_file_path() == file.string());
+
+	egLOG_INFO("test", "flushed by hand 594-a");
+	engine::flush_log();
+	BOOST_TEST(read_file(file).find("flushed by hand 594-a") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AFlushInterval_WritesInfoLines_AlsoAfterTheLoggerWasMadeAgain)
+{
+	engine::init_logger();
+	test_util::temp_dir dir("engine_log_file_interval");
+	log_file_guard guard;
+	const std::filesystem::path file = dir.path() / "engine.log";
+
+	for (const char* line : { "by the clock 594-b", "by the clock again 594-c" }) {
+		engine::set_log_file(file.string());
+		engine::set_log_flush_interval(std::chrono::seconds(1));
+		egLOG_INFO("test", "{}", line);
+		BOOST_TEST(holds_within(file, line, std::chrono::seconds(10)), line);
+		engine::set_log_flush_interval(std::chrono::seconds(0));
+		engine::set_log_file("");
+		engine::shutdown_logger();
+		engine::init_logger();
+	}
+}
+
+BOOST_AUTO_TEST_CASE(NoneAsTheConsole_MakesNoConsoleSink)
+{
+	engine::shutdown_logger();
+	engine::init_logger(engine::console_target::none);
+	BOOST_TEST(engine::console_sink_count(engine::console_target::stdout_) == 0u);
+	BOOST_TEST(engine::console_sink_count(engine::console_target::stderr_) == 0u);
+	engine::shutdown_logger();
+	engine::init_logger(engine::console_target::stdout_);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

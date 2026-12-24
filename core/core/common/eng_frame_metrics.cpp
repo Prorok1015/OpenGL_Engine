@@ -96,6 +96,12 @@ void ds::frame_metrics::add_draws(std::uint64_t draws, std::uint64_t triangles)
 	m_triangles += triangles;
 }
 
+void ds::frame_metrics::add_debug_lines(std::uint64_t shown, std::uint64_t dropped)
+{
+	m_debug_lines += shown;
+	m_debug_lines_dropped += dropped;
+}
+
 void ds::frame_metrics::end_gpu_frame()
 {
 	++m_gpu_frames;
@@ -136,6 +142,8 @@ void ds::frame_metrics::clear_window(time_point at)
 	m_wait = {};
 	m_draws = 0;
 	m_triangles = 0;
+	m_debug_lines = 0;
+	m_debug_lines_dropped = 0;
 }
 
 void ds::frame_metrics::publish(time_point at)
@@ -147,6 +155,8 @@ void ds::frame_metrics::publish(time_point at)
 	m_window.wait_ms = to_ms(m_wait) * per_frame;
 	m_window.draws = static_cast<float>(m_draws) * per_frame;
 	m_window.triangles = static_cast<float>(m_triangles) * per_frame;
+	m_window.debug_lines = static_cast<float>(m_debug_lines) * per_frame;
+	m_window.debug_lines_dropped = static_cast<float>(m_debug_lines_dropped) * per_frame;
 	m_window.stages = take(table_of(metric_kind::stage), m_frames);
 	m_window.systems = take(table_of(metric_kind::system), m_frames);
 	m_window.gpu_passes = take(table_of(metric_kind::gpu_pass), m_gpu_frames);

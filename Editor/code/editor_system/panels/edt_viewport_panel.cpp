@@ -1,4 +1,5 @@
 #include "edt_viewport_panel.h"
+#include <snk/config/cfg_variables.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/gui/gui_system.h>
@@ -330,6 +331,21 @@ namespace edt
 			if (ImGui::Button("Wireframe"))
 				m_wireframe = !m_wireframe;
 			probe_last_item(m_ui_probe.get(), "viewport_toolbar", "Wireframe");
+			if (active)
+				ImGui::PopStyleColor();
+		}
+		ImGui::SameLine();
+		{
+			static const std::string k_debug_draw = "debug/draw";
+			const cfg::variable_base* drawn = cfg::find_variable(k_debug_draw);
+			const bool active = drawn && drawn->text() == "true";
+			if (active)
+				ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+			if (ImGui::Button("Debug draw"))
+				cfg::set_variable(k_debug_draw, active ? "false" : "true");
+			probe_last_item(m_ui_probe.get(), "viewport_toolbar", "Debug draw");
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("What the game's code draws with scn::debug_draw, in every view");
 			if (active)
 				ImGui::PopStyleColor();
 		}

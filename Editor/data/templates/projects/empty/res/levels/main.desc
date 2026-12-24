@@ -27,12 +27,41 @@
             },
             "children" : [
                 {
+                    "__id" : "7b2e4d91c6a8035f",
+                    "name" : "Game Camera",
+                    "transform" : {
+                        "position" : [1.375, 1.5, 2.375],
+                        "rotation" : [-28.25, 30.25, 0.0]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "fov" : 45.0
+                        }
+                    }
+                },
+                {
                     "__id" : "93d77f8c2348f13e",
                     "name" : "Directional Light",
                     "components" : {
                         "Directional Light" : {
                             "__type" : "directional_light_desc",
-                            "__version" : 1
+                            "__version" : 1,
+                            "direction" : [-0.15, -0.8, -0.55, 0.0],
+                            "diffuse" : [0.9, 0.9, 0.9, 1.0],
+                            "ambient" : [0.25, 0.25, 0.25, 1.0]
+                        }
+                    }
+                },
+                {
+                    "__id" : "c3a85f1d6e274b90",
+                    "name" : "Sky",
+                    "components" : {
+                        "skybox_desc" : {
+                            "__type" : "skybox_desc",
+                            "__version" : 1,
+                            "material" : "res://skybox/sky_material.desc"
                         }
                     }
                 },
@@ -40,6 +69,16 @@
                     "__id" : "5a1c9e0b7d2f4a63",
                     "name" : "Spinner",
                     "components" : {
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : "res://shapes/box.geom.desc",
+                            "vx_begin" : 0,
+                            "vx_end" : 24,
+                            "ind_begin" : 0,
+                            "ind_end" : 36,
+                            "material" : "res://materials/cube.mat.desc"
+                        },
                         "spin" : {
                             "__type" : "game.spin_desc",
                             "__version" : 1,

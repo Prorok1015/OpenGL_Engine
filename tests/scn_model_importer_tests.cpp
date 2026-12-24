@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/model_import/mdl_import.h>
 #include <snk/model_import/mdl_model_adapter.h>
 #include <snk/model_codec/scn_glm_json_convert.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -678,6 +679,33 @@ BOOST_AUTO_TEST_CASE(RememberingImportsTurnedOff_ImportsEveryTime)
 	BOOST_REQUIRE(import("cache977/off.obj", OBJ_TRIANGLE));
 	BOOST_TEST(mdl::model_importer_runs() == before + 2u);
 	mdl::remember_model_imports(true);
+}
+
+// #1859: atan2 gives 180 or -180 by the sign of a zero, which differs between builds.
+BOOST_AUTO_TEST_CASE(AHalfTurnIsWrittenAs180_WhateverTheSignsOfItsZeros)
+{
+	const auto check = [](const glm::mat4& rotation) {
+		const glm::vec3 degrees = mdl::node_rotation_degrees(rotation);
+		BOOST_TEST(std::abs(degrees.x) < 1e-3f);
+		BOOST_TEST(std::abs(degrees.y) < 1e-3f);
+		BOOST_TEST(degrees.z == 180.f, boost::test_tools::tolerance(1e-6f));
+	};
+	for (const float a : { 0.f, -0.f }) {
+		for (const float b : { 0.f, -0.f }) {
+			for (const float c : { 0.f, -0.f }) {
+				// A half turn around Z, column by column.
+				glm::mat4 turn{ 1.f };
+				turn[0] = { -1.f, a, 0.f, 0.f };
+				turn[1] = { a, -1.f, b, 0.f };
+				turn[2] = { c, b, 1.f, 0.f };
+				check(turn);
+				turn[1][0] = -a;
+				check(turn);
+				check(glm::mat4_cast(glm::quat(a, b, c, 1.f)));
+				check(glm::mat4_cast(glm::quat(a, b, c, -1.f)));
+			}
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

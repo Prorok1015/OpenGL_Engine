@@ -293,7 +293,6 @@
    "internal": [
     "geom/rnd_geom_manager.h",
     "passes/rnd_composition_pass.h",
-    "passes/rnd_debug_pass.h",
     "passes/rnd_opaque_pass.h",
     "passes/rnd_skybox_pass.h",
     "passes/rnd_transparent_pass.h",

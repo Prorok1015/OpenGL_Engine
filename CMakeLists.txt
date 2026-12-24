@@ -204,8 +204,8 @@ if(NOT TARGET snk::game_host)
 endif()
 
 add_executable(unit_tests tests/unit_tests.cpp ${TEST_SOURCES})
-# #1638, #1825, #48: the logic of the sandbox's UI levels, the same sources as its game module, so they are tested in every build.
-target_sources(unit_tests PRIVATE projects/sandbox/code/src/card_pictures.cpp projects/sandbox/code/src/generator.cpp projects/sandbox/code/src/ui_scene.cpp)
+# #1638, #1825, #566, #48: the logic of the sandbox's levels, the same sources as its game module, so they are tested in every build.
+target_sources(unit_tests PRIVATE projects/sandbox/code/src/card_pictures.cpp projects/sandbox/code/src/field_debug.cpp projects/sandbox/code/src/generator.cpp projects/sandbox/code/src/ui_scene.cpp)
 target_include_directories(unit_tests PRIVATE projects/sandbox/code/src)
 
 target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_edit PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE Boost::unit_test_framework PRIVATE snk::sanitizers)

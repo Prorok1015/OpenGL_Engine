@@ -11,6 +11,20 @@
         {
             "__type" : "pass_desc",
             "__version" : 1,
+            "name" : "debug",
+            "primitive" : "debug_lines",
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "view.color",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
             "name" : "overlays",
             "__parent" : "engine://passes/overlays.pass.desc",
             "when" : {

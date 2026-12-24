@@ -75,6 +75,9 @@ namespace rnd
 		void begin_frame(material_compiler_interface* compiler);
 		// Every instance compiles again when it is next asked for: the compiler changed, maybe at the same address.
 		void invalidate_compiled() noexcept;
+		// Drops every instance now, between frames: an instance holds its material and shader for grace_frames, and
+		// those may be of a resource layer that is about to go. What is still drawn compiles again at its next acquire.
+		void release_instances();
 
 		// The instance of `desc` for a skinned or static mesh. `desc_changed` says the description was edited in
 		// place since the last call; a description replaced by another object needs no flag, it is another key.
@@ -170,6 +173,8 @@ namespace rnd
 			bool stream_reported = false;
 		};
 
+		template<class Pred>
+		void drop_instances(Pred unwanted);
 		void compile(slot& s, const std::shared_ptr<material_desc>& desc, bool skinned);
 		// Marks the textures of `s` used this frame; true when one of them changed since it compiled.
 		bool use_textures(const slot& s) const noexcept;

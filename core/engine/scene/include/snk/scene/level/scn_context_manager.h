@@ -15,8 +15,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ds { class frame_metrics; }
@@ -94,6 +96,19 @@ namespace scn
 		void set_level_set_switchable(bool switchable);
 		// After a set was rebuilt by a request (the editor rebinds Play's camera and input to the new worlds).
 		void set_on_level_switched(std::function<void(scn::context_set&)> cb) { m_on_level_switched = std::move(cb); }
+
+		// The set called `name` may be paused by request_pause and is reported after each of its frames (#565): `after`
+		// gets the reason a pause was asked for, or nullopt. A reason asked for between frames is handed over before the
+		// next one runs. One watcher a name, kept across the set's recreation and set_game_layer; empty `after` removes it.
+		// Not for the set "level", which is never paused.
+		using set_frame_fn = std::function<void(scn::context_set&, const std::optional<std::string>& pause_reason)>;
+		void watch_set(std::string_view name, set_frame_fn after);
+
+		// Hands on what scn::request_quit asked for (#1885): the frame's update stage calls it after everything that reads
+		// the frame, as a listener may destroy the set. True: the game asks its host to quit. A request of a watched set
+		// goes to the listener instead (the editor's Play; one listener, null removes it).
+		bool deliver_quit_requests();
+		void set_on_quit_requested(std::function<void(scn::context_set&)> cb) { m_on_quit_requested = std::move(cb); }
 
 		// Called after every successful hot reload of the level (world list or only the systems
 		// changed), so owners of per-world data (the editor) can resync. Contexts that are not
@@ -193,6 +208,12 @@ namespace scn
 		// Where the time of the worlds' systems goes while it is watched (#1815), handed on as set_material_params; null: nowhere.
 		// Its type is base-only, not a module API.
 		void set_metrics(ds::frame_metrics* metrics);
+		// What a UI unit of the displays{resize} is multiplied by (scn::system_ui_scale), handed to every set. Once a frame, before
+		// the input is routed, so that the picture and the input of a frame take the same one.
+		void set_system_ui_scale(float scale);
+		// False (the editor): the game is drawn in a panel, whose height has nothing to do with the scale of the window's monitor.
+		void set_follows_monitor_scale(bool follows);
+		bool follows_monitor_scale() const;
 
 		// Empties the pool `id` in every world of every set of `layer` (a component without a C++ type of that layer
 		// goes, #606). Sets of other layers keep theirs: a sibling layer registers the name on its own.
@@ -249,6 +270,8 @@ namespace scn
 		void watch_level(const res::tag& level_tag);
 		// Carries out every request whose level is ready, or marks it failed.
 		void apply_level_switches();
+		// `after_frame` false: only the sets with a pause asked for are reported.
+		void report_watched_sets(bool after_frame);
 		// Asks the resources for every requested level not asked for yet.
 		void start_level_loads();
 		void switch_level(scn::context_set& set, const res::tag& level_tag, const scn::level_desc& desc);
@@ -287,10 +310,14 @@ namespace scn
 		reload_result_callback m_on_reload_result;
 		bool m_level_set_switchable = true;
 		std::function<void(scn::context_set&)> m_on_level_switched;
+		std::vector<std::pair<std::string, set_frame_fn>> m_watched_sets;
 		std::shared_ptr<const bool> m_alive = std::make_shared<const bool>(true);
 		std::uint64_t m_game_layer_generation = 0;
 		const rnd::material_params_state* m_material_params = nullptr;
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		ds::frame_metrics* m_metrics = nullptr;
+		float m_system_ui_scale = 1.f;
+		bool m_follows_monitor_scale = true;
+		std::function<void(scn::context_set&)> m_on_quit_requested;
 	};
 }

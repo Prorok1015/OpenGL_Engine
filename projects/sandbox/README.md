@@ -25,3 +25,10 @@ The UI scene again, but every card has a 512 x 512 picture of its own (`code/src
 into view. It shows what a collection of that size takes: build the module, open the level, press Play, open View > Metrics and
 scroll the list to its end. `ui_scene.desc` is the same list with 12 small shared pictures. The number of cards is `count` of the
 node `cards`.
+
+## The debug draw level (`res/levels/debug_draw.desc`)
+
+What `scn::debug_draw` (`<snk/scene/scn_debug_draw.h>`) shows: the grid of a field, a walker on its round, an arrow of where it goes
+and a label with its cell. The level holds a camera and nothing else; `code/src/field_debug.cpp` draws the rest every frame. Build the
+module, open the level and press Play. Pause keeps the last picture; `Debug draw` in the toolbar of the viewport switches it off in
+every view.
