@@ -74,7 +74,7 @@ BOOST_AUTO_TEST_CASE(AWorld_IsARow_WithThePagesOfItsPools)
 	BOOST_TEST(!row("components of level/main").has_value());
 }
 
-BOOST_AUTO_TEST_CASE(TheComponentsOfTheModule_AreCounted_WithoutBytes)
+BOOST_AUTO_TEST_CASE(TheComponentsOfTheModule_AreCountedByTheSizeOfTheirType)
 {
 	scn::scene_layer& layer = *contexts().game_layer();
 	BOOST_REQUIRE(layer.catalog().add<module_part>("test.module_part", nullptr));
@@ -88,7 +88,7 @@ BOOST_AUTO_TEST_CASE(TheComponentsOfTheModule_AreCounted_WithoutBytes)
 	const auto counted = row("components of the game module");
 	BOOST_REQUIRE(counted.has_value());
 	BOOST_TEST(counted->count == 3u);
-	BOOST_TEST(!counted->bytes.has_value());
+	BOOST_TEST(counted->bytes.value() == 3u * sizeof(module_part));
 }
 
 BOOST_AUTO_TEST_CASE(ARemovedComponentThatLeavesItsPlace_IsNotCounted)

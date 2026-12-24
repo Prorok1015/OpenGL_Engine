@@ -119,6 +119,24 @@ void scn::context_manager::set_metrics(ds::frame_metrics* metrics)
 	}
 }
 
+void scn::context_manager::set_system_ui_scale(float scale)
+{
+	m_system_ui_scale = scale;
+	for (const auto& set : m_sets) {
+		set->set_system_ui_scale(scale);
+	}
+}
+
+void scn::context_manager::set_follows_monitor_scale(bool follows)
+{
+	m_follows_monitor_scale = follows;
+}
+
+bool scn::context_manager::follows_monitor_scale() const
+{
+	return m_follows_monitor_scale;
+}
+
 void scn::context_manager::update(std::chrono::duration<float> dt)
 {
 	ASSERT_MSG(!m_updating, "context_manager::update re-entered");
@@ -184,6 +202,7 @@ void scn::context_manager::set_game_layer(scn::scene_layer* layer)
 	replacement->set_material_params(m_material_params);
 	replacement->set_shader_object_reads(m_object_reads);
 	replacement->set_metrics(m_metrics);
+	replacement->set_system_ui_scale(m_system_ui_scale);
 	if (m_level_set->mode() == ecs::run_mode::step) {
 		replacement->step(m_level_set->pending_steps());
 	} else {
@@ -220,6 +239,7 @@ scn::context_set& scn::context_manager::create_set(std::string_view name, scn::s
 	set.set_material_params(m_material_params);
 	set.set_shader_object_reads(m_object_reads);
 	set.set_metrics(m_metrics);
+	set.set_system_ui_scale(m_system_ui_scale);
 	return set;
 }
 

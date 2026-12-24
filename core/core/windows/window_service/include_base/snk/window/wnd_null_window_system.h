@@ -25,7 +25,9 @@ namespace wnd
 		// Simulates a high-DPI display: framebuffer pixels differ from window units.
 		void set_backbuffer_size(glm::ivec2 size) { m_backbuffer_size = size; }
 		const glm::ivec2& get_size() const override { return m_size; }
-		float get_content_scale() const override { return 1.f; }
+		float get_content_scale() const override { return m_content_scale; }
+		// Simulates the scale of a monitor (1.5: 150 % in Windows).
+		void set_content_scale(float scale) { m_content_scale = scale; }
 
 		const std::string& get_title() const { return m_title; }
 		CURSOR_MODE get_cursor_mode() const { return m_cursor_mode; }
@@ -34,6 +36,7 @@ namespace wnd
 	private:
 		glm::ivec2 m_size;
 		std::optional<glm::ivec2> m_backbuffer_size;
+		float m_content_scale = 1.f;
 		std::string m_title;
 		std::string m_clipboard;
 		CURSOR_MODE m_cursor_mode = CURSOR_MODE::NORMAL;
@@ -50,7 +53,7 @@ namespace wnd
 		void init() override {}
 
 		std::shared_ptr<window> get_active_window() override { return m_window; }
-		float get_active_content_scale() const override { return 1.f; }
+		float get_active_content_scale() const override { return m_window->get_content_scale(); }
 		bool is_stop_running() override { return m_window->is_shutdown(); }
 
 		void pool_events() const override {}
