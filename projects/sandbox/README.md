@@ -18,3 +18,10 @@ pass another `sandbox::picture_generator` to `register_generator_system` in `cod
 
 The rest stays as it is. The picture goes with Play (`gs::module_context::register_pixels`), and nothing is written to the
 project or to the player's profile.
+
+## The debug draw level (`res/levels/debug_draw.desc`)
+
+What `scn::debug_draw` (`<snk/scene/scn_debug_draw.h>`) shows: the grid of a field, a walker on its round, an arrow of where it goes
+and a label with its cell. The level holds a camera and nothing else; `code/src/field_debug.cpp` draws the rest every frame. Build the
+module, open the level and press Play. Pause keeps the last picture; `Debug draw` in the toolbar of the viewport switches it off in
+every view.

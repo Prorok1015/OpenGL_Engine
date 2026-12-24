@@ -82,6 +82,7 @@
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_engine_component_list.h>
@@ -192,6 +193,8 @@ namespace gs
 			// Passed by value to and from the exports of scn::spatial_world and the raycast functions; a module builds a shape for
 			// overlap_shape (#1328).
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,
+			// By reference into the exports of scn::debug_draw (#566).
+			scn::debug_draw::style,
 			// Engine events a module's event_reader<T> copies out of the bus.
 			inp::action_event, scn::animation_finished, scn::timeline_event, scn::timeline_finished,
 			// #1634: the pointer events of UI elements and the ctx of a world a screen display gives input.
@@ -281,7 +284,7 @@ namespace gs
 			// element types of its lists are frozen by size. render_system::material_params hands out its state by reference.
 			scn::material_param_slot, rnd::object_params, rnd::object_data, rnd::material_params_state,
 			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
-			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t,
+			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t, rnd::debug_glyph_t,
 			rnd::bone_palette_t,
 			// #1623: the elements of the packet's per_draw table and of the frame's vertex stream.
 			rnd::per_draw_params, rnd::stream_vertex,

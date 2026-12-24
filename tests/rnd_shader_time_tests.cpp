@@ -1,6 +1,5 @@
 #include <boost/test/unit_test.hpp>
 #include "null_engine_fixture.hpp"
-#include "rnd_debug_pass.h"
 #include "rnd_drawing_test_context.hpp"
 #include "rnd_null_driver.h"
 #include "rnd_opaque_pass.h"
@@ -197,7 +196,6 @@ BOOST_AUTO_TEST_CASE(EveryPassWritesTheTimeOfItsCamera)
 		packet.opaque_draws.push_back(draw);
 		packet.transparent_draws.push_back(draw);
 		packet.skybox_material = rnd::skybox_draw_t{ context.variant(), rnd::material_instance_id{ 0 }, std::nullopt };
-		packet.debug_draws.lines.push_back(rnd::debug_line_t{ glm::vec3{ 0.0f }, glm::vec3{ 1.0f } });
 		packets.push_back(std::move(packet));
 	}
 	context.use_packets(&packets);
@@ -206,14 +204,12 @@ BOOST_AUTO_TEST_CASE(EveryPassWritesTheTimeOfItsCamera)
 	rnd::opaque_pass opaque;
 	rnd::skybox_pass sky;
 	rnd::transparent_pass transparent;
-	// the debug pass loads its program from the repository's res://shaders, which this fixture mounts
-	rnd::debug_pass debug(storage.require<res::resource_system>());
-	for (rnd::render_pass_interface* pass : std::initializer_list<rnd::render_pass_interface*>{ &z, &opaque, &sky, &transparent, &debug }) {
+	for (rnd::render_pass_interface* pass : std::initializer_list<rnd::render_pass_interface*>{ &z, &opaque, &sky, &transparent }) {
 		pass->execute(context, drv);
 	}
 
 	// one write per camera and pass, in camera order within each pass
-	const std::vector<float> expected{ 12.5f, 40.25f, 12.5f, 40.25f, 12.5f, 40.25f, 12.5f, 40.25f, 12.5f, 40.25f };
+	const std::vector<float> expected{ 12.5f, 40.25f, 12.5f, 40.25f, 12.5f, 40.25f, 12.5f, 40.25f };
 	BOOST_TEST(context.view_times() == expected, boost::test_tools::per_element());
 }
 

@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "pipeline/rnd_view_rect.h"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -9,14 +10,17 @@
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_render_pass_interface.h>
 #include <snk/render/rnd_shader_problem.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_spatial.h>
 #include <memory>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -24,8 +28,8 @@
 #include <vector>
 
 // Records and asserts the exact driver call sequence of render_frame (EPIC-85 section 7, #1620): frame_upload (set-calls
-// only), then the default pipeline's passes, named as it names them: prepass, opaque, sky, transparent (WBOIT), debug, compose.
-// Each frame is compared whole with its golden in tests/data/pipeline_golden, recorded on the old passes; step 2 (#1621) draws view by view and changed the two scenes with two views.
+// only), then the default pipeline's passes, named as it names them: prepass, opaque, sky, transparent (WBOIT), compose, debug.
+// Each frame is compared whole with its golden in tests/data/pipeline_golden, recorded on the old passes; step 2 (#1621) draws view by view and changed the two scenes with two views, #566 put the debug pass after compose.
 
 namespace
 {
@@ -107,12 +111,12 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 	// The whole frame, as the new pipeline path must record it too.
 	check_golden(frame, "single_screen");
 	// frame_upload does no render pass; the 6 GPU render passes are:
-	// 0: prepass, 1: opaque_screen, 2: sky_screen, 3: transparent, 4: debug_screen (before compose!), 5: compose.
+	// 0: prepass, 1: opaque_screen, 2: sky_screen, 3: transparent, 4: compose, 5: debug_screen, over the transparent draws (#566).
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 6u);
 	for (const recorded_pass& pass : frame.passes) {
 		BOOST_TEST(pass.ended);
 	}
-	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "debug_screen", "compose" };
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "compose", "debug_screen" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 
 
@@ -215,24 +219,9 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 		BOOST_TEST(p.draws[1].base_index == 12u);
 	}
 
-	// Pass 4: debug (skeleton lines) runs BEFORE composition! LINE topology, depth disabled, 2 indices for 1 line.
+	// Pass 4: composition -> backbuffer loaded, ALWAYS depth without write, SRC_ALPHA / ONE_MINUS_SRC_ALPHA, 6 indices fullscreen quad.
 	{
 		const recorded_pass& p = frame.passes[4];
-		BOOST_TEST(p.backbuffer);
-		BOOST_REQUIRE(!p.colors.empty());
-		BOOST_TEST((p.colors[0].load == drv::load_op::load));
-		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
-		BOOST_TEST((p.draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
-		BOOST_TEST(!p.draws[0].pipeline.depth.enabled);
-		BOOST_TEST(!p.draws[0].pipeline.depth.write_mask);
-		BOOST_TEST(p.draws[0].index_count == 2u);
-		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title == "debug_line.vert");
-		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title == "debug_line.frag");
-	}
-
-	// Pass 5: composition -> backbuffer loaded, ALWAYS depth without write, SRC_ALPHA / ONE_MINUS_SRC_ALPHA, 6 indices fullscreen quad.
-	{
-		const recorded_pass& p = frame.passes[5];
 		BOOST_TEST(p.backbuffer);
 		BOOST_REQUIRE(!p.colors.empty());
 		BOOST_TEST((p.colors[0].load == drv::load_op::load));
@@ -244,6 +233,21 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleScreenCamera_RecordsExact6DriverPasses)
 			== drv::blend_state{ true, drv::blend_state::factor::SRC_ALPHA, drv::blend_state::factor::ONE_MINUS_SRC_ALPHA }));
 		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title == "composition.vert");
 		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title == "composition.frag");
+	}
+
+	// Pass 5: debug (skeleton lines) runs after the composition. LINE topology, depth disabled, 2 indices for 1 line.
+	{
+		const recorded_pass& p = frame.passes[5];
+		BOOST_TEST(p.backbuffer);
+		BOOST_REQUIRE(!p.colors.empty());
+		BOOST_TEST((p.colors[0].load == drv::load_op::load));
+		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
+		BOOST_TEST((p.draws[0].pipeline.topology == drv::RENDER_MODE::LINE));
+		BOOST_TEST(!p.draws[0].pipeline.depth.enabled);
+		BOOST_TEST(!p.draws[0].pipeline.depth.write_mask);
+		BOOST_TEST(p.draws[0].index_count == 2u);
+		BOOST_TEST(p.draws[0].pipeline.shader.vertex_title == "debug_line.vert");
+		BOOST_TEST(p.draws[0].pipeline.shader.fragment_title == "debug_line.frag");
 	}
 
 	// Consecutive steady-state frames produce identical recorded_frame values (operator== check for PR 2).
@@ -304,19 +308,9 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleTextureTargetCamera_UsesPrepassDepthWithout
 		BOOST_TEST((p.draws[0].pipeline.polygon == drv::polygon_mode::FILL));
 	}
 
-	// Pass 4: debug_texture -> color_rt + the prepass's depth attached, depth test disabled.
+	// Pass 4: composition -> color_rt only (no depth_stencil attached for offscreen composition!), polygon = FILL.
 	{
 		const recorded_pass& p = frame.passes[4];
-		BOOST_TEST(!p.backbuffer);
-		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
-		BOOST_TEST((p.colors[0].target == color_rt));
-		BOOST_REQUIRE(p.depth.has_value());
-		BOOST_TEST(logical_target(p.depth->target.view()) == "depth");
-	}
-
-	// Pass 5: composition -> color_rt only (no depth_stencil attached for offscreen composition!), polygon = FILL.
-	{
-		const recorded_pass& p = frame.passes[5];
 		BOOST_TEST(!p.backbuffer);
 		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
 		BOOST_TEST((p.colors[0].target == color_rt));
@@ -324,6 +318,16 @@ BOOST_AUTO_TEST_CASE(FullScene_SingleTextureTargetCamera_UsesPrepassDepthWithout
 		BOOST_TEST(!p.depth.has_value());
 		BOOST_REQUIRE_EQUAL(p.draws.size(), 1u);
 		BOOST_TEST((p.draws[0].pipeline.polygon == drv::polygon_mode::FILL));
+	}
+
+	// Pass 5: debug_texture -> color_rt + the prepass's depth attached, depth test disabled.
+	{
+		const recorded_pass& p = frame.passes[5];
+		BOOST_TEST(!p.backbuffer);
+		BOOST_REQUIRE_EQUAL(p.colors.size(), 1u);
+		BOOST_TEST((p.colors[0].target == color_rt));
+		BOOST_REQUIRE(p.depth.has_value());
+		BOOST_TEST(logical_target(p.depth->target.view()) == "depth");
 	}
 }
 
@@ -511,8 +515,9 @@ BOOST_AUTO_TEST_CASE(AnOffsetScreenCamera_DrawsItsTargetsFromTheCornerAndResolve
 			}
 		}
 	}
-	const recorded_pass& compose = frame.passes.back();
-	BOOST_REQUIRE_EQUAL(compose.name, "compose");
+	const auto composed = std::ranges::find(frame.passes, "compose", &recorded_pass::name);
+	BOOST_REQUIRE(composed != frame.passes.end());
+	const recorded_pass& compose = *composed;
 	BOOST_REQUIRE_EQUAL(compose.draws.size(), 1u);
 	const std::vector<glm::vec2> texels = quad_texels(compose.draws[0]);
 	const std::vector<glm::vec2> expected{ { 0.f, 0.f }, { 0.f, 200.f }, { 320.f, 200.f }, { 320.f, 0.f } };
@@ -1247,7 +1252,7 @@ BOOST_AUTO_TEST_CASE(TwoCamerasInSamePriorityGroup_AreDrawnOneAfterTheOther)
 
 	const recorded_frame frame = fx.capture_frame();
 	check_golden(frame, "two_cameras_one_group");
-	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "debug_screen", "compose",
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "sky_screen", "transparent", "compose", "debug_screen",
 		"prepass", "opaque_texture", "sky_texture", "debug_texture" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	BOOST_REQUIRE_EQUAL(frame.passes.size(), 10u);
@@ -1410,7 +1415,7 @@ BOOST_AUTO_TEST_CASE(ACamerasOwnDepthAndOitTargets_AreUsedInsteadOfThePools)
 	BOOST_CHECK(frame.passes[3].colors[0].target == accum);
 	BOOST_CHECK(frame.passes[3].colors[1].target == reveal);
 	const std::vector<std::string> inputs{ std::string{ accum.view() }, std::string{ reveal.view() } };
-	BOOST_TEST(frame.passes[5].bound_textures == inputs, boost::test_tools::per_element());
+	BOOST_TEST(frame.passes[4].bound_textures == inputs, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(NoSkyboxMaterial_SkipsSkyPass)
@@ -1423,7 +1428,7 @@ BOOST_AUTO_TEST_CASE(NoSkyboxMaterial_SkipsSkyPass)
 	const recorded_frame frame = fx.capture_frame();
 	check_golden(frame, "no_sky");
 	// The skybox pass skips a camera without a skybox material: no render pass begins and no sky program draws.
-	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "transparent", "debug_screen", "compose" };
+	const std::vector<std::string> expected_names{ "prepass", "opaque_screen", "transparent", "compose", "debug_screen" };
 	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
 	for (const recorded_pass& pass : frame.passes) {
 		for (const recorded_draw& d : pass.draws) {
@@ -1871,6 +1876,125 @@ BOOST_FIXTURE_TEST_CASE(APassOfTheMainView_RunsThereOnly, overlay_fixture)
 		packet.editor_camera = packet.camera.render_priority == 2;
 	};
 	BOOST_TEST(pass_names(capture_frame()) == (std::vector<std::string>{ "main", "other", "other" }), boost::test_tools::per_element());
+}
+
+// #566: both kinds of lines in one pass, over the transparent draws too.
+BOOST_AUTO_TEST_CASE(DebugLinesWithAndWithoutTheDepthTest_AreTwoDrawsOfTheLastPass)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("debug_draw");
+	fx.add_camera(world, 0, k_vp);
+	populate_full_scene(fx, world, k_no_debug_lines);
+	const glm::vec3 from{ 0.f, 0.f, -5.f };
+	scn::debug_draw::line(world.state(), from, glm::vec3{ 1.f }, { .seconds = 1e6f });
+	scn::debug_draw::shape(world.state(), scn::shape::make_box(from, glm::vec3{ 1.f }), { .seconds = 1e6f, .depth_test = true });
+
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_REQUIRE(!frame.passes.empty());
+	const recorded_pass& pass = frame.passes.back();
+	BOOST_TEST(pass.name == "debug_screen");
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 2u);
+	BOOST_TEST((pass.draws[0].pipeline.depth == drv::depth_state{ true, false, drv::depth_state::func::LEQUAL }));
+	BOOST_TEST(pass.draws[0].index_count == 24u);
+	BOOST_TEST(pass.draws[0].base_index == 0u);
+	BOOST_TEST(!pass.draws[1].pipeline.depth.enabled);
+	BOOST_TEST(pass.draws[1].index_count == 2u);
+	BOOST_TEST(pass.draws[1].base_index == 24u);
+}
+
+BOOST_AUTO_TEST_CASE(TheUiPipeline_DrawsDebugLinesWithoutADepth)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("ui_debug");
+	fx.add_camera(world, 0, k_vp);
+	auto& reg = world.state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = res::tag::make("pipelines/ui.pipeline.desc");
+	BOOST_TEST(pass_names(fx.capture_frame()) == std::vector<std::string>{ "ui" }, boost::test_tools::per_element());
+
+	scn::debug_draw::line(reg, glm::vec3{ 0.f }, glm::vec3{ 1.f }, { .seconds = 1e6f });
+	// To a texture, where the pass would have a depth attached if its targets named one.
+	reg.view<scn::camera_component>().each([](scn::camera_component& camera) {
+		camera.color_targets.push_back(res::tag(res::tag::memory, "__ui_debug_rt"));
+	});
+	const recorded_frame frame = fx.capture_frame();
+	const std::vector<std::string> expected_names{ "ui", "debug" };
+	BOOST_TEST(pass_names(frame) == expected_names, boost::test_tools::per_element());
+	BOOST_TEST(!pass_named(frame, "debug").depth.has_value());
+}
+
+BOOST_AUTO_TEST_CASE(APipelineWithoutTheDebugPass_SaysOnceThatItsLinesAreNotDrawn)
+{
+	std::atomic<int> warnings = 0;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view, engine::log_level level, std::string_view message) {
+		if (level == engine::log_level::warn && message.find("has no debug_lines pass") != std::string_view::npos) ++warnings;
+	});
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("no_debug_pass");
+	fx.add_camera(world, 0, k_vp);
+	const res::tag plain{ res::tag::memory, "plain.pipeline.desc" };
+	BOOST_REQUIRE(fx.memory_files->store(plain, test_util::to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"passes":[
+		{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}}]})" })));
+	auto& reg = world.state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = plain;
+	fx.capture_frame();
+	BOOST_TEST(warnings == 0);
+
+	scn::debug_draw::line(reg, glm::vec3{ 0.f }, glm::vec3{ 1.f }, { .seconds = 1e6f });
+	fx.capture_frame();
+	BOOST_TEST(warnings == 1);
+}
+
+// #566: a draw for each page of the atlas and each kind of depth, blended over the picture.
+BOOST_AUTO_TEST_CASE(DebugLabels_AreDrawnByPage_TheTestedOnesFirst)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("debug_text");
+	fx.add_camera(world, 0, k_vp);
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [](rnd::frame_context& context, rnd::render_packet_t& packet) {
+		const auto page = [&](const char* name) {
+			const res::tag tag{ res::tag::memory, name };
+			if (!context.textures->is_ready(context.textures->id_of(tag))) {
+				context.textures->generate(tag, { 2, 2 }, drv::texture_header::TYPE::RGBA8, std::vector<unsigned char>(16, 255));
+			}
+			return context.textures->id_of(tag);
+		};
+		const auto add = [&](const glm::vec3& at, rnd::texture_id on, bool depth_test) {
+			rnd::debug_glyph_t glyph;
+			glyph.at = at;
+			glyph.rect_px = { 0.f, -8.f, 8.f, 8.f };
+			glyph.uv_rect = { 0.f, 0.f, 1.f, 1.f };
+			glyph.page = on;
+			glyph.depth_test = depth_test;
+			packet.debug_draws.glyphs.push_back(glyph);
+		};
+		const glm::vec3 seen{ 0.f, 0.f, -5.f };
+		const glm::vec3 behind{ 0.f, 0.f, 5.f };
+		const rnd::texture_id first = page("debug_text/first");
+		add(seen, first, false);
+		add(seen, first, false);
+		add(seen, page("debug_text/second"), false);
+		add(behind, first, false);
+		add(seen, first, true);
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	const recorded_frame frame = fx.capture_frame();
+	const recorded_pass& pass = pass_named(frame, "debug_screen");
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 3u);
+	BOOST_TEST(pass.draws[0].pipeline.depth.enabled);
+	BOOST_TEST(pass.draws[0].index_count == 6u);
+	BOOST_TEST(!pass.draws[1].pipeline.depth.enabled);
+	BOOST_TEST(pass.draws[1].index_count == 12u);
+	BOOST_TEST(pass.draws[1].base_index == 6u);
+	BOOST_TEST(pass.draws[2].index_count == 6u);
+	BOOST_TEST(pass.draws[2].base_index == 18u);
+	for (const recorded_draw& draw : pass.draws) {
+		BOOST_TEST(draw.pipeline.shader.vertex_title == "debug_text.vert");
+		BOOST_TEST(!draw.pipeline.depth.write_mask);
+		BOOST_REQUIRE_EQUAL(draw.pipeline.blend.size(), 1u);
+		BOOST_TEST(draw.pipeline.blend[0].enabled);
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

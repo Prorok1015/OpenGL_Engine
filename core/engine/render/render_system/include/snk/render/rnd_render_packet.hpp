@@ -341,8 +341,26 @@ namespace rnd {
 		glm::vec4 color = glm::vec4{1.0f, 1.0f, 0.0f, 1.0f};
 	};
 
+	// A letter of a debug label: a rectangle in pixels of the view beside the point it marks.
+	struct debug_glyph_t {
+		glm::vec3 at{0.0f};
+		// {left, top, width, height} from the point, y down.
+		glm::vec4 rect_px{0.0f};
+		// {u0, v0, u1, v1} in the page.
+		glm::vec4 uv_rect{0.0f};
+		glm::vec4 color{1.0f};
+		texture_id page;
+		bool depth_test = false;
+	};
+
 	struct debug_draw_data_t {
+		// Over everything.
 		std::pmr::vector<debug_line_t> lines{ds::frame_allocator()};
+		// Hidden by what is in front of them.
+		std::pmr::vector<debug_line_t> depth_tested{ds::frame_allocator()};
+		std::pmr::vector<debug_glyph_t> glyphs{ds::frame_allocator()};
+
+		bool empty() const { return lines.empty() && depth_tested.empty() && glyphs.empty(); }
 	};
 
 	struct skybox_draw_t {
