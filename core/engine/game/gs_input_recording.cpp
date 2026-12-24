@@ -330,6 +330,7 @@ namespace
 		json::array modules;
 		for (const auto& module : header.modules) modules.push_back(json::array{ json::string_view(module.name), json::string_view(module.hash) });
 		out["modules"] = std::move(modules);
+		if (!header.camera_world.empty()) out["camera_world"] = header.camera_world;
 		out["seed"] = header.seed;
 		out["check_every"] = header.check_every;
 		if (header.actions) out["actions"] = json_of(*header.actions);
@@ -415,6 +416,7 @@ namespace
 		out.level = from.text("level");
 		out.level_hash = from.text("level_hash");
 		for (auto& [name, hash] : pairs_of(from, "modules")) out.modules.push_back({ std::move(name), std::move(hash) });
+		out.camera_world = from.text("camera_world");
 		out.seed = from.whole("seed", 0);
 		out.check_every = static_cast<std::uint32_t>(from.whole("check_every", 0, std::numeric_limits<std::uint32_t>::max()));
 		out.actions = actions_of(from, "actions");

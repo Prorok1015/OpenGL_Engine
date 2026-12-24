@@ -113,15 +113,18 @@ namespace
 		return set.layer() ? set.layer()->catalog() : contexts.catalog();
 	}
 
-	std::vector<gs::recorded_view> views_of(const scn::context_manager& contexts, const scn::context_set& set)
+	gs::camera_views views_of(const scn::context_manager& contexts, const scn::context_set& set)
 	{
-		std::vector<gs::recorded_view> out;
+		gs::camera_views out;
 		const scn::entity_writer writer(catalog_of(contexts, set));
 		set.for_each([&](const scn::world_context& world) {
 			const entt::registry& reg = world.state();
 			for (const auto [entity, camera] : reg.view<const scn::camera_component>().each()) {
-				if (writer.editor_only(reg, entity)) continue;
-				out.push_back({ std::string{ world.get_name() }, entt::to_integral(entity), { camera.m_viewport.lefttop, camera.m_viewport.size } });
+				if (writer.editor_only(reg, entity)) {
+					out.tools.emplace_back(world.get_name(), entt::to_integral(entity));
+				} else {
+					out.game.push_back({ std::string{ world.get_name() }, entt::to_integral(entity), { camera.m_viewport.lefttop, camera.m_viewport.size } });
+				}
 			}
 		});
 		return out;
@@ -134,6 +137,18 @@ namespace
 			auto* camera = world ? world->state().try_get<scn::camera_component>(entt::entity{ view.camera }) : nullptr;
 			if (camera) camera->m_viewport = scn::viewport{ view.rect };
 		}
+	}
+
+	// The set stands still for a frame, and no live input gets through to it. Whether it was active.
+	bool hold(inp::input_router& router, scn::context_set& set, std::string_view name)
+	{
+		const auto* last = router.substitute_of(name);
+		inp::substituted_input held = last ? *last : inp::substituted_input{ .set = std::string{ name } };
+		held.held = true;
+		router.substitute(std::move(held));
+		const bool active = set.active();
+		set.set_active(false);
+		return active;
 	}
 
 	bool has_focus(const scn::context_set& set)
@@ -190,6 +205,7 @@ gs::input_recorder::input_recorder(scn::context_manager& contexts, inp::input_ro
 	, m_options(std::move(options))
 	, m_writer(std::move(out))
 {
+	if (!m_options.clock) m_options.clock = [] { return std::chrono::steady_clock::now(); };
 	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
 		if (m_in_frame && set.name() == m_options.set) m_frame.level_switched = true;
 		return true;
@@ -199,6 +215,16 @@ gs::input_recorder::input_recorder(scn::context_manager& contexts, inp::input_ro
 gs::input_recorder::~input_recorder()
 {
 	finish("the recorder went away");
+}
+
+bool gs::input_recorder::waits_for_rest(scn::context_set& set)
+{
+	if (!m_options.unfinished || m_options.unfinished() == 0) return false;
+	const auto now = m_options.clock();
+	if (!m_held_since) m_held_since = now;
+	if (now - *m_held_since > m_options.patience) return false;
+	m_held = hold(m_router, set, m_options.set);
+	return true;
 }
 
 void gs::input_recorder::fill_keyboard(const scn::context_set& set, recorded_frame& frame)
@@ -221,6 +247,7 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 		return;
 	}
 	if (m_stage == stage::waiting) {
+		if (waits_for_rest(*set)) return;
 		m_options.header.seed = set->seed();
 		m_options.header.check_every = m_options.check_every;
 		m_options.header.actions = frame.actions;
@@ -246,9 +273,12 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	const auto fresh = edges.subspan(std::min(m_edges_left, edges.size()));
 	m_frame.injected.assign(fresh.begin(), fresh.end());
 	if (const run_state now = run_state_of(*set); !m_left || *m_left != now) m_frame.run = now;
-	for (recorded_view& view : views_of(m_contexts, *set)) {
-		if (std::ranges::find(m_left_views, view) == m_left_views.end()) m_frame.views.push_back(std::move(view));
+	camera_views cameras = views_of(m_contexts, *set);
+	if (m_left_views && cameras.tools != m_left_views->tools) mark("the editor put a camera of its own into a world or took one out");
+	for (recorded_view& view : cameras.game) {
+		if (!m_left_views || std::ranges::find(m_left_views->game, view) == m_left_views->game.end()) m_frame.views.push_back(std::move(view));
 	}
+	if (m_stage == stage::ended) return;
 
 	m_router.substitute({ m_options.set, m_frame.input, m_frame.feed });
 	m_in_frame = true;
@@ -256,8 +286,9 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 
 void gs::input_recorder::end_frame()
 {
+	scn::context_set* set = m_contexts.find_set(m_options.set);
+	if (std::exchange(m_held, false) && set) set->set_active(true);
 	if (!std::exchange(m_in_frame, false)) return;
-	const scn::context_set* set = m_contexts.find_set(m_options.set);
 	if (!set) {
 		finish("the worlds went away");
 		return;
@@ -304,6 +335,7 @@ void gs::input_recorder::mark(std::string_view text)
 void gs::input_recorder::finish(std::string_view reason)
 {
 	if (m_stage == stage::ended) return;
+	if (scn::context_set* set = m_contexts.find_set(m_options.set); set && std::exchange(m_held, false)) set->set_active(true);
 	std::string error;
 	if (m_stage == stage::running) {
 		if (const scn::context_set* set = m_contexts.find_set(m_options.set); set && !m_checked && m_writer.frames() > 0) {
@@ -358,15 +390,7 @@ void gs::input_replayer::hold(scn::context_set& set)
 				: std::format("{} load(s) or task(s)", m_options.unfinished())));
 		return;
 	}
-	if (const auto* last = m_router.substitute_of(m_options.set)) {
-		inp::substituted_input held = *last;
-		held.held = true;
-		m_router.substitute(std::move(held));
-	} else {
-		m_router.substitute({ .set = m_options.set, .held = true });
-	}
-	m_held = set.active();
-	set.set_active(false);
+	m_held = ::hold(m_router, set, m_options.set);
 }
 
 void gs::input_replayer::begin_frame(tape_frame& frame)
@@ -380,6 +404,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	// What someone injects now is not of the recorded run.
 	m_router.truncate_injected(m_options.set, m_edges_left);
 	set_views(m_left_views, *set);
+	if (m_left && run_state_of(*set) != *m_left) m_options.set_run(*set, *m_left);
 	switch (ready(*set)) {
 	case readiness::wait:
 		frame.window = m_next->window;
@@ -415,7 +440,8 @@ void gs::input_replayer::end_frame()
 		return;
 	}
 	m_edges_left = m_router.injected(m_options.set).size();
-	m_left_views = views_of(m_contexts, *set);
+	m_left_views = views_of(m_contexts, *set).game;
+	m_left = run_state_of(*set);
 	const std::uint64_t played = m_report.frames++;
 	if (const state_digest* recorded = m_recording->check_after(played)) {
 		++m_report.checks;

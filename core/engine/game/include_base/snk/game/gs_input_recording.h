@@ -61,6 +61,8 @@ namespace gs
 		std::vector<recorded_module> modules{};
 		std::uint64_t seed = 0;
 		std::uint32_t check_every = 0;
+		// The world that held the editor's own camera: an entity there, so the ids of the entities made after it depend on it.
+		std::string camera_world{};
 		// The actions as the player had them bound; null: the project has none.
 		std::shared_ptr<const inp::action_map> actions{};
 		std::vector<recorded_document> documents{};

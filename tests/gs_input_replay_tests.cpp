@@ -54,6 +54,8 @@ using KB = core::inp::KEYBOARD_BUTTONS;
 using MB = core::inp::MOUSE_BUTTONS;
 using replay_test::walker;
 
+struct editor_mark {};
+
 constexpr auto idx(KB key) { return static_cast<std::size_t>(key); }
 
 const glm::ivec4 k_view{ 0, 0, 399, 200 };
@@ -329,6 +331,74 @@ BOOST_AUTO_TEST_CASE(APauseOfTheHostInsideTheUpdate_IsInTheFile_OneOfTheGameIsNo
 	BOOST_TEST((replayed(by_the_game, false) == gs::replay_status::diverged));
 }
 
+BOOST_AUTO_TEST_CASE(APauseDuringAReplay_DoesNotStopIt)
+{
+	std::string text;
+	host first;
+	play_a_game(first, *recorder_of(first, text));
+	host second;
+	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level", .unfinished = second.loads() });
+	for (int i = 0; i < 30; ++i) {
+		second.frame(0.01f, &tape);
+		if (i == 5) second.mgr.level_set().set_mode(ecs::run_mode::pause);
+		if (i == 7) second.mgr.level_set().set_time_scale(3.f);
+	}
+	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
+}
+
+BOOST_AUTO_TEST_CASE(ARecording_BeginsOnceNothingIsLoading)
+{
+	std::string text;
+	host game;
+	std::size_t loading = 2;
+	std::chrono::steady_clock::time_point now{};
+	const auto tape_of = [&] {
+		return std::make_unique<gs::input_recorder>(game.mgr, game.router, gs::input_recorder::options{ .set = "level", .header = {},
+			.unfinished = [&loading] { return loading; }, .patience = std::chrono::seconds{ 5 }, .clock = [&now] { return now; } }, into(text));
+	};
+	auto tape = tape_of();
+	game.frame(0.01f, tape.get());
+	BOOST_TEST(tape->frames() == 0u);
+	BOOST_TEST(game.mgr.level_set().frames_run() == 0u);
+	BOOST_TEST(game.mgr.level_set().active());
+	loading = 0;
+	game.frame(0.01f, tape.get());
+	BOOST_TEST(tape->frames() == 1u);
+	tape->finish("done");
+
+	loading = 1;
+	tape = tape_of();
+	game.frame(0.01f, tape.get());
+	now += std::chrono::seconds{ 6 };
+	game.frame(0.01f, tape.get());
+	BOOST_TEST(tape->frames() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ACameraOfTheEditorInTheWorlds_IsNotRecorded_AndOneThatComesLaterIsMarked)
+{
+	std::string text;
+	host game;
+	game.mgr.catalog().add_editor_only<editor_mark>("test.editor_mark");
+	const auto put_camera = [&game] {
+		auto& reg = game.mgr.get_set("level").get("table").state();
+		const entt::entity camera = reg.create();
+		reg.emplace<editor_mark>(camera);
+		reg.emplace<scn::camera_component>(camera).m_viewport.size = { 300, 200 };
+	};
+	put_camera();
+	auto tape = recorder_of(game, text);
+	game.frame(0.01f, tape.get());
+	game.frame(0.01f, tape.get());
+	BOOST_TEST(text.find("\"mark\"") == std::string::npos);
+	put_camera();
+	game.frame(0.01f, tape.get());
+	tape->finish("done");
+	BOOST_TEST(text.find("\"views\"") == std::string::npos);
+	const auto recording = read(text);
+	BOOST_REQUIRE(recording->marks().size() == 1u);
+	BOOST_TEST(recording->marks().front().frame == 2u);
+}
+
 BOOST_AUTO_TEST_CASE(TheHostOfAReplay_SetsHowTheWorldsRun)
 {
 	std::string text;
@@ -538,7 +608,7 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 {
 	gs::recording_header header{ .engine = "0.3.0", .build = "gcc", .project = "Game", .level = "res://a.desc", .level_hash = "1",
-		.modules = { { "game", "aa" } }, .seed = 0xffffffffffffffffull, .check_every = 60, .actions = bindings(),
+		.modules = { { "game", "aa" } }, .seed = 0xffffffffffffffffull, .check_every = 60, .camera_world = "table", .actions = bindings(),
 		.documents = { { "res://a.desc", "{\"a\": \"\xD0\xB9\"}\n" } }, .not_recorded = { "a texture painted by hand" } };
 	std::string text;
 	gs::recording_writer writer(into(text));
@@ -549,6 +619,7 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	const gs::recording_header& back = recording->header();
 	BOOST_TEST(back.seed == header.seed);
 	BOOST_TEST(back.check_every == 60u);
+	BOOST_TEST(back.camera_world == "table");
 	BOOST_TEST((back.documents == header.documents));
 	BOOST_TEST((back.not_recorded == header.not_recorded));
 	BOOST_REQUIRE(back.actions);

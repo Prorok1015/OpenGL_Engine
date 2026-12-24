@@ -13,6 +13,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace ds { class task_system; }
 namespace inp { class action_map; class input_router; }
@@ -41,6 +43,8 @@ namespace gs
 		virtual ~input_tape();
 		virtual void begin_frame(tape_frame& frame) = 0;
 		virtual void end_frame() = 0;
+		// Ends it without touching the worlds or the router: they are gone already.
+		virtual void abandon() noexcept = 0;
 	};
 
 	// Held in the application's storage: the tape the update stage runs with, if any.
@@ -59,7 +63,19 @@ namespace gs
 	// The longest stretch of frames a divergence hides in, against the cost of a digest (InputReplayTests/DigestOfAThousandEntities).
 	inline constexpr std::uint32_t k_default_check_every = 60;
 
-	// Records from its first begin_frame until finish(), an error of the sink or the size limit.
+	// The longest the worlds stand still for what is loading.
+	inline constexpr std::chrono::seconds k_replay_patience{ 30 };
+
+	// The cameras of a set between two frames.
+	struct camera_views
+	{
+		std::vector<recorded_view> game;
+		// [world, entity] of the editor's own.
+		std::vector<std::pair<std::string, std::uint32_t>> tools;
+	};
+
+	// Records until finish(), an error of the sink or the size limit. The first frame waits, with the worlds standing still,
+	// until nothing is loading, so the start does not depend on how fast the disk was.
 	class SNK_API input_recorder final : public input_tape
 	{
 	public:
@@ -72,6 +88,9 @@ namespace gs
 			std::uint64_t max_bytes = k_recording_max_bytes;
 			// See unfinished_work. Null: always at rest.
 			std::function<std::size_t()> unfinished{};
+			std::chrono::seconds patience = k_replay_patience;
+			// Null: the steady clock.
+			std::function<std::chrono::steady_clock::time_point()> clock{};
 		};
 
 		input_recorder(scn::context_manager& contexts, inp::input_router& router, options options, recording_writer::sink out);
@@ -81,6 +100,7 @@ namespace gs
 
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
+		void abandon() noexcept override { m_stage = stage::ended; }
 
 		// Something the file does not hold was done to the worlds: see recorded_mark.
 		void mark(std::string_view text);
@@ -98,6 +118,7 @@ namespace gs
 	private:
 		enum class stage { waiting, running, ended };
 
+		bool waits_for_rest(scn::context_set& set);
 		void fill_keyboard(const scn::context_set& set, recorded_frame& frame);
 		void close(std::string error);
 
@@ -109,11 +130,13 @@ namespace gs
 		std::string m_error;
 		recorded_frame m_frame;
 		bool m_in_frame = false;
+		bool m_held = false;
+		std::optional<std::chrono::steady_clock::time_point> m_held_since;
 		// The run state the last frame ended with; what differs before the next was set from outside.
 		std::optional<run_state> m_left;
 		bool m_run_set_outside = false;
-		// The same for the viewports of the cameras.
-		std::vector<recorded_view> m_left_views;
+		// The same for the cameras.
+		std::optional<camera_views> m_left_views;
 		// The edges of the last frame that still wait, or that the worlds queued themselves.
 		std::size_t m_edges_left = 0;
 		// Keys that were down when the set got the keyboard: up for it until they are let go.
@@ -157,7 +180,7 @@ namespace gs
 			std::string set{};
 			std::function<std::size_t()> unfinished{};
 			// The longest the set stands still for one frame.
-			std::chrono::seconds patience{ 30 };
+			std::chrono::seconds patience = k_replay_patience;
 			// Sets how the set runs. Null: directly; the editor's Play keeps a state of its own beside the set's.
 			std::function<void(scn::context_set&, const run_state&)> set_run{};
 			// Null: the steady clock.
@@ -171,6 +194,7 @@ namespace gs
 
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
+		void abandon() noexcept override { m_report.status = replay_status::stopped; }
 
 		void stop();
 		const replay_report& report() const { return m_report; }
@@ -195,8 +219,9 @@ namespace gs
 		std::optional<std::chrono::steady_clock::time_point> m_held_since;
 		std::size_t m_edges_left = 0;
 		glm::vec2 m_last_cursor{ 0.f };
-		// The viewports the last frame ended with: what the panels of this host make of them is undone.
+		// What the last frame ended with: what the panels, the menus and the agents of this host make of it is undone.
 		std::vector<recorded_view> m_left_views;
+		std::optional<run_state> m_left;
 	};
 
 	// The folder of the recordings of a project, below its cache folder.
