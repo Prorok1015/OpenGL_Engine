@@ -22,7 +22,7 @@
 // The file of a recorded run (#567): the input of one set of worlds frame by frame, the time each frame took, and digests of
 // the state to tell a replay that went another way. One JSON object a line, so a file whose writer died is good up to its
 // last whole line: a header, then frames ("dt": a run of frames in which nothing changed; "f": one in which something did),
-// "check" lines and an "end".
+// "check" and "mark" lines and an "end".
 //
 // Version 1 leaves out typed characters (core::inp::char_event), which no world reads, and the gamepad, which does not
 // reach the worlds.
@@ -32,6 +32,8 @@ namespace gs
 	inline constexpr int k_recording_version = 1;
 	inline constexpr std::uint64_t k_recording_max_bytes = 64ull * 1024 * 1024;
 	inline constexpr std::uint64_t k_recording_max_frames = 5'000'000;
+	// Of a side of a viewport: a replay makes a texture of that size.
+	inline constexpr int k_recording_max_view = 16384;
 
 	struct recorded_module
 	{
@@ -79,6 +81,23 @@ namespace gs
 		bool operator==(const run_state&) const = default;
 	};
 
+	// The viewport of a camera: [left, top, width, height].
+	struct recorded_view
+	{
+		std::string world;
+		std::uint32_t camera = 0;
+		glm::ivec4 rect{ 0 };
+		bool operator==(const recorded_view&) const = default;
+	};
+
+	// Something done to the run that the file does not hold (an edit in the inspector): a replay goes another way after it.
+	struct recorded_mark
+	{
+		// Before this frame.
+		std::uint64_t frame = 0;
+		std::string text;
+	};
+
 	struct recorded_frame
 	{
 		float dt = 0.f;
@@ -95,6 +114,8 @@ namespace gs
 		std::vector<inp::input_router::queued_injection> injected{};
 		// Set when someone outside the worlds changed it before this frame.
 		std::optional<run_state> run{};
+		// The cameras someone outside the worlds gave another viewport before this frame: the editor's panels size them.
+		std::vector<recorded_view> views{};
 	};
 
 	// Fills mouse_prev and mouse_dir from where the cursor was in the frame before.
@@ -129,6 +150,8 @@ namespace gs
 		std::string add(const recorded_frame& frame);
 		// The state after the last frame added.
 		std::string check(const state_digest& digest);
+		// Before the next frame. A text already in the file is not written again.
+		std::string mark(std::string_view text);
 		std::string end(std::string_view reason);
 		// Hands over the frames held back to be written as one run.
 		std::string flush();
@@ -144,6 +167,7 @@ namespace gs
 		recorded_frame m_last;
 		std::vector<float> m_run;
 		std::set<std::string> m_unchecked;
+		std::set<std::string, std::less<>> m_marks;
 		std::uint64_t m_frames = 0;
 		std::uint64_t m_bytes = 0;
 	};
@@ -160,6 +184,7 @@ namespace gs
 		// The digest after the frame, null when the file has none for it.
 		const state_digest* check_after(std::uint64_t frame) const;
 		const std::set<std::string>& unchecked() const { return m_unchecked; }
+		const std::vector<recorded_mark>& marks() const { return m_marks; }
 		bool cut_off() const { return m_cut_off; }
 		// Why it ended; empty when the writer did not get to say.
 		const std::string& end_reason() const { return m_end_reason; }
@@ -193,6 +218,7 @@ namespace gs
 		std::vector<block> m_blocks;
 		std::map<std::uint64_t, state_digest> m_checks;
 		std::set<std::string> m_unchecked;
+		std::vector<recorded_mark> m_marks;
 		std::string m_end_reason;
 		std::uint64_t m_frames = 0;
 		bool m_cut_off = false;

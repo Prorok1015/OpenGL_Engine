@@ -12,6 +12,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_component_schema.h>
 #include <snk/scene/scn_time.h>
@@ -127,6 +128,7 @@ struct host : test_util::scene_env
 		gs::route_input(router, mgr, now.actions, { .window_size = now.window });
 		router.clear_bindings();
 		mgr.update(now.dt);
+		if (after_worlds) after_worlds();
 		if (tape) tape->end_frame();
 		source->reset_frame_deltas();
 	}
@@ -144,7 +146,16 @@ struct host : test_util::scene_env
 	ecs::system_factory sf;
 	scn::context_manager mgr;
 	std::shared_ptr<const inp::action_map> actions = bindings();
+	// Still inside the update of the worlds for a tape, as what context_manager::update calls after a set.
+	std::function<void()> after_worlds;
 };
+
+// A camera of the first world, as a panel of the editor sizes it.
+glm::ivec2& add_camera(host& game)
+{
+	auto& reg = game.mgr.get_set("level").get("table").state();
+	return reg.emplace<scn::camera_component>(reg.create()).m_viewport.size;
+}
 
 gs::recording_writer::sink into(std::string& text)
 {
@@ -254,6 +265,114 @@ BOOST_AUTO_TEST_CASE(LiveInputDuringAReplay_DoesNotReachTheGame)
 	second.router.inject({ "level", "table" }, "Jump", inp::action_edge::pressed);
 	const gs::replay_report report = replay(second, read(text));
 	BOOST_TEST((report.status == gs::replay_status::matched), report.message);
+}
+
+BOOST_AUTO_TEST_CASE(ThePanelsOfAnotherSize_DoNotReachTheReplay)
+{
+	std::string text;
+	host first;
+	glm::ivec2& recorded = add_camera(first);
+	{
+		auto tape = recorder_of(first, text, 1);
+		for (int i = 0; i < 6; ++i) {
+			first.frame(0.01f, tape.get());
+			recorded = i < 3 ? glm::ivec2{ 640, 360 } : glm::ivec2{ 800, 450 };
+		}
+		tape->finish("done");
+	}
+
+	host second;
+	glm::ivec2& here = add_camera(second);
+	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level" });
+	std::vector<glm::ivec2> seen;
+	second.after_worlds = [&] { seen.push_back(here); };
+	for (int i = 0; i < 6; ++i) {
+		second.frame(0.01f, &tape);
+		here = { 100, 50 };
+	}
+	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
+	BOOST_TEST((seen == std::vector<glm::ivec2>{ { 0, 0 }, { 640, 360 }, { 640, 360 }, { 640, 360 }, { 800, 450 }, { 800, 450 } }));
+}
+
+BOOST_AUTO_TEST_CASE(APauseOfTheHostInsideTheUpdate_IsInTheFile_OneOfTheGameIsNot)
+{
+	const auto record = [](bool of_the_host) {
+		std::string text;
+		host game;
+		auto tape = recorder_of(game, text, 2);
+		int frame = 0;
+		game.after_worlds = [&] {
+			if (frame++ != 2) return;
+			game.mgr.level_set().set_mode(ecs::run_mode::pause);
+			if (of_the_host) tape->run_state_set_outside();
+		};
+		for (int i = 0; i < 6; ++i) game.frame(0.01f, tape.get());
+		tape->finish("done");
+		return text;
+	};
+	const auto replayed = [](std::string_view text, bool game_pauses) {
+		host game;
+		gs::input_replayer tape(game.mgr, game.router, read(text), { .set = "level" });
+		int frame = 0;
+		if (game_pauses) {
+			game.after_worlds = [&] { if (frame++ == 2) game.mgr.level_set().set_mode(ecs::run_mode::pause); };
+		}
+		for (int i = 0; i < 6; ++i) game.frame(0.01f, &tape);
+		return tape.report().status;
+	};
+	const std::string by_the_host = record(true);
+	const std::string by_the_game = record(false);
+	BOOST_TEST(by_the_host.find("\"mode\":\"pause\"") != std::string::npos);
+	BOOST_TEST(by_the_game.find("\"mode\":\"pause\"") == std::string::npos);
+	BOOST_TEST((replayed(by_the_host, false) == gs::replay_status::matched));
+	BOOST_TEST((replayed(by_the_game, true) == gs::replay_status::matched));
+	BOOST_TEST((replayed(by_the_game, false) == gs::replay_status::diverged));
+}
+
+BOOST_AUTO_TEST_CASE(TheHostOfAReplay_SetsHowTheWorldsRun)
+{
+	std::string text;
+	host first;
+	play_a_game(first, *recorder_of(first, text));
+	host second;
+	std::vector<ecs::run_mode> modes;
+	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level", .unfinished = second.loads(),
+		.set_run = [&modes](scn::context_set& set, const gs::run_state& run) {
+			modes.push_back(run.mode);
+			set.set_time_scale(run.time_scale);
+			if (run.mode == ecs::run_mode::step) set.step(run.steps);
+			else set.set_mode(run.mode);
+		} });
+	for (int i = 0; i < 30; ++i) second.frame(0.01f, &tape);
+	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
+	using ecs::run_mode;
+	// The last one is the end of the replay.
+	BOOST_TEST((modes == std::vector<run_mode>{ run_mode::play, run_mode::play, run_mode::pause, run_mode::step, run_mode::play, run_mode::pause }));
+}
+
+BOOST_AUTO_TEST_CASE(AnEditByHand_IsMarkedOnce_AndNamedWhenTheReplayParts)
+{
+	std::string text;
+	host first;
+	auto recording_tape = recorder_of(first, text, 2);
+	for (int i = 0; i < 6; ++i) {
+		first.frame(0.01f, recording_tape.get());
+		if (i < 2) continue;
+		auto& reg = first.mgr.get_set("level").get("table").state();
+		reg.get<walker>(reg.view<walker>().front()).luck = 100 + i;
+		recording_tape->mark("an edit in the inspector");
+	}
+	recording_tape->finish("done");
+	const auto recording = read(text);
+	BOOST_REQUIRE(recording->marks().size() == 1u);
+	BOOST_TEST(recording->marks().front().frame == 3u);
+
+	host second;
+	const gs::replay_report report = replay(second, recording);
+	BOOST_TEST((report.status == gs::replay_status::diverged));
+	BOOST_TEST(report.frames == 4u);
+	BOOST_TEST(report.message.find("before frame 3 ") != std::string::npos, report.message);
+	BOOST_TEST(report.message.find("an edit in the inspector") != std::string::npos, report.message);
 }
 
 BOOST_AUTO_TEST_CASE(AnotherInput_IsFoundAtTheNextCheck_WithTheWorldAndTheComponent)
@@ -407,7 +526,8 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 	BOOST_TEST(refusal("{\"format\":\"snk.input_recording\",\"version\":2}\n").find("newer engine") != std::string::npos);
 	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1,-2]})",
 			 R"({"f":0,"dt":0.1,"keys":[100000]})", R"({"f":0,"dt":0.1,"buttons":[-100000]})", R"({"f":0,"dt":0.1,"at":[1]})",
-			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"check":0,"worlds":{}})" }) {
+			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})",
+			 R"({"f":0,"dt":0.1,"views":[1]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,100000,1]}]})", R"({"mark":3,"text":"a"})", R"({"check":0,"worlds":{}})" }) {
 		BOOST_TEST_CONTEXT(line) {
 			BOOST_TEST(refusal(header + line + "\n").starts_with("line 2: "));
 		}

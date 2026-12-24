@@ -9,6 +9,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_world_snapshot.h>
+#include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_schema_components.h>
@@ -107,6 +108,34 @@ namespace
 		if (run.seed != set.seed()) set.set_seed(run.seed);
 	}
 
+	const scn::component_catalog& catalog_of(const scn::context_manager& contexts, const scn::context_set& set)
+	{
+		return set.layer() ? set.layer()->catalog() : contexts.catalog();
+	}
+
+	std::vector<gs::recorded_view> views_of(const scn::context_manager& contexts, const scn::context_set& set)
+	{
+		std::vector<gs::recorded_view> out;
+		const scn::entity_writer writer(catalog_of(contexts, set));
+		set.for_each([&](const scn::world_context& world) {
+			const entt::registry& reg = world.state();
+			for (const auto [entity, camera] : reg.view<const scn::camera_component>().each()) {
+				if (writer.editor_only(reg, entity)) continue;
+				out.push_back({ std::string{ world.get_name() }, entt::to_integral(entity), { camera.m_viewport.lefttop, camera.m_viewport.size } });
+			}
+		});
+		return out;
+	}
+
+	void set_views(const std::vector<gs::recorded_view>& views, scn::context_set& set)
+	{
+		for (const gs::recorded_view& view : views) {
+			scn::world_context* world = set.find(view.world);
+			auto* camera = world ? world->state().try_get<scn::camera_component>(entt::entity{ view.camera }) : nullptr;
+			if (camera) camera->m_viewport = scn::viewport{ view.rect };
+		}
+	}
+
 	bool has_focus(const scn::context_set& set)
 	{
 		bool out = false;
@@ -127,7 +156,7 @@ gs::state_digest gs::digest_of(const scn::context_manager& contexts, const scn::
 {
 	state_digest out;
 	const scn::scene_layer* layer = set.layer();
-	const scn::component_catalog& catalog = layer ? layer->catalog() : contexts.catalog();
+	const scn::component_catalog& catalog = catalog_of(contexts, set);
 	set.for_each([&](const scn::world_context& world) {
 		out.worlds.emplace(std::string{ world.get_name() }, digest_of_world(world, catalog, out.unchecked));
 	});
@@ -217,6 +246,9 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	const auto fresh = edges.subspan(std::min(m_edges_left, edges.size()));
 	m_frame.injected.assign(fresh.begin(), fresh.end());
 	if (const run_state now = run_state_of(*set); !m_left || *m_left != now) m_frame.run = now;
+	for (recorded_view& view : views_of(m_contexts, *set)) {
+		if (std::ranges::find(m_left_views, view) == m_left_views.end()) m_frame.views.push_back(std::move(view));
+	}
 
 	m_router.substitute({ m_options.set, m_frame.input, m_frame.feed });
 	m_in_frame = true;
@@ -230,7 +262,8 @@ void gs::input_recorder::end_frame()
 		finish("the worlds went away");
 		return;
 	}
-	m_left = run_state_of(*set);
+	m_left = std::exchange(m_run_set_outside, false) ? std::nullopt : std::optional{ run_state_of(*set) };
+	m_left_views = views_of(m_contexts, *set);
 	m_edges_left = m_router.injected(m_options.set).size();
 	std::string error = m_writer.add(m_frame);
 	m_checked = false;
@@ -262,6 +295,12 @@ void gs::input_recorder::close(std::string error)
 	if (!m_error.empty()) egLOG_WARN("replay", "the recording of the input stopped: {}", m_error);
 }
 
+void gs::input_recorder::mark(std::string_view text)
+{
+	if (m_stage != stage::running) return;
+	if (std::string error = m_writer.mark(text); !error.empty()) close(std::move(error));
+}
+
 void gs::input_recorder::finish(std::string_view reason)
 {
 	if (m_stage == stage::ended) return;
@@ -283,6 +322,7 @@ gs::input_replayer::input_replayer(scn::context_manager& contexts, inp::input_ro
 	, m_options(std::move(options))
 	, m_next(m_cursor.next())
 {
+	if (!m_options.set_run) m_options.set_run = [](scn::context_set& set, const run_state& run) { apply(run, set); };
 	if (!m_options.clock) m_options.clock = [] { return std::chrono::steady_clock::now(); };
 	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
 		return set.name() != m_options.set || m_report.status != replay_status::running || (m_playing && m_next->level_switched);
@@ -339,6 +379,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	}
 	// What someone injects now is not of the recorded run.
 	m_router.truncate_injected(m_options.set, m_edges_left);
+	set_views(m_left_views, *set);
 	switch (ready(*set)) {
 	case readiness::wait:
 		frame.window = m_next->window;
@@ -352,7 +393,8 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	}
 	m_held_since.reset();
 
-	if (m_next->run) apply(*m_next->run, *set);
+	if (m_next->run) m_options.set_run(*set, *m_next->run);
+	set_views(m_next->views, *set);
 	for (const auto& edge : m_next->injected) m_router.inject({ m_options.set, edge.world }, edge.action, edge.edge);
 	recorded_frame stepped = *m_next;
 	step_cursor(stepped, std::exchange(m_last_cursor, stepped.input.mouse_pos));
@@ -373,6 +415,7 @@ void gs::input_replayer::end_frame()
 		return;
 	}
 	m_edges_left = m_router.injected(m_options.set).size();
+	m_left_views = views_of(m_contexts, *set);
 	const std::uint64_t played = m_report.frames++;
 	if (const state_digest* recorded = m_recording->check_after(played)) {
 		++m_report.checks;
@@ -400,12 +443,16 @@ void gs::input_replayer::finish(replay_status status, std::string message)
 {
 	m_report.status = status;
 	m_report.message = std::move(message);
+	const auto& marks = m_recording->marks();
+	if ((status == replay_status::diverged || status == replay_status::stuck) && !marks.empty() && marks.front().frame <= m_report.frames) {
+		m_report.message += std::format("; before frame {} the recorded run got what the file does not hold: {}", marks.front().frame, marks.front().text);
+	}
 	m_playing = false;
 	m_router.clear_substitute();
 	m_contexts.set_level_switch_gate(nullptr);
 	if (scn::context_set* set = m_contexts.find_set(m_options.set)) {
 		if (std::exchange(m_held, false)) set->set_active(true);
-		set->set_mode(ecs::run_mode::pause);
+		m_options.set_run(*set, { ecs::run_mode::pause, 0, set->time_scale(), set->seed() });
 	}
 	if (status == replay_status::matched) {
 		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks", m_report.frames, m_report.checks);

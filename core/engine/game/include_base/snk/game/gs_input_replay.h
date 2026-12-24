@@ -82,6 +82,12 @@ namespace gs
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
 
+		// Something the file does not hold was done to the worlds: see recorded_mark.
+		void mark(std::string_view text);
+		// The run state just set from inside the update was not set by the worlds (a break of the editor paused them): a
+		// replay will not get there by itself.
+		void run_state_set_outside() { m_run_set_outside = true; }
+
 		// Writes the last check and the end. Does nothing the second time.
 		void finish(std::string_view reason);
 		bool recording() const { return m_stage != stage::ended; }
@@ -105,6 +111,9 @@ namespace gs
 		bool m_in_frame = false;
 		// The run state the last frame ended with; what differs before the next was set from outside.
 		std::optional<run_state> m_left;
+		bool m_run_set_outside = false;
+		// The same for the viewports of the cameras.
+		std::vector<recorded_view> m_left_views;
 		// The edges of the last frame that still wait, or that the worlds queued themselves.
 		std::size_t m_edges_left = 0;
 		// Keys that were down when the set got the keyboard: up for it until they are let go.
@@ -149,6 +158,8 @@ namespace gs
 			std::function<std::size_t()> unfinished{};
 			// The longest the set stands still for one frame.
 			std::chrono::seconds patience{ 30 };
+			// Sets how the set runs. Null: directly; the editor's Play keeps a state of its own beside the set's.
+			std::function<void(scn::context_set&, const run_state&)> set_run{};
 			// Null: the steady clock.
 			std::function<std::chrono::steady_clock::time_point()> clock{};
 		};
@@ -184,6 +195,8 @@ namespace gs
 		std::optional<std::chrono::steady_clock::time_point> m_held_since;
 		std::size_t m_edges_left = 0;
 		glm::vec2 m_last_cursor{ 0.f };
+		// The viewports the last frame ended with: what the panels of this host make of them is undone.
+		std::vector<recorded_view> m_left_views;
 	};
 
 	// The folder of the recordings of a project, below its cache folder.

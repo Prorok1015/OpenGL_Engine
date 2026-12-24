@@ -359,6 +359,34 @@ namespace
 		return out;
 	}
 
+	json::array json_of(const std::vector<gs::recorded_view>& views)
+	{
+		json::array out;
+		for (const gs::recorded_view& view : views) {
+			out.push_back({ { "world", json::string_view(view.world) }, { "camera", view.camera }, { "rect", json_of(view.rect) } });
+		}
+		return out;
+	}
+
+	std::vector<gs::recorded_view> views_of(const fields& from, std::string_view name, std::string& bad)
+	{
+		std::vector<gs::recorded_view> out;
+		const json::array* list = from.list(name);
+		if (!list) return out;
+		out.reserve(list->size());
+		for (const json::value& value : *list) {
+			if (!value.is_object()) return from.fail<std::vector<gs::recorded_view>>(name);
+			const fields view(value.as_object(), bad);
+			const glm::ivec4 rect = ints_of<4>(view, "rect", glm::ivec4{ 0 });
+			if (rect.z < 0 || rect.w < 0 || rect.z > gs::k_recording_max_view || rect.w > gs::k_recording_max_view) {
+				return view.fail<std::vector<gs::recorded_view>>("rect");
+			}
+			out.push_back({ view.text("world"),
+				static_cast<std::uint32_t>(view.whole("camera", 0, std::numeric_limits<std::uint32_t>::max())), rect });
+		}
+		return out;
+	}
+
 	std::vector<std::string> texts_of(const fields& from, std::string_view name)
 	{
 		std::vector<std::string> out;
@@ -414,6 +442,7 @@ namespace
 		frame.injected = edges_of(from, "injected");
 		frame.run.reset();
 		if (const json::object* run = from.object("run")) frame.run = run_of(*run, bad);
+		frame.views = views_of(from, "views", bad);
 		return bad;
 	}
 
@@ -425,6 +454,7 @@ namespace
 		frame.level_switched = false;
 		frame.injected.clear();
 		frame.run.reset();
+		frame.views.clear();
 	}
 }
 
@@ -523,6 +553,7 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	if (frame.level_switched) line["level_switched"] = true;
 	if (!frame.injected.empty()) line["injected"] = json_of(frame.injected);
 	if (frame.run) line["run"] = json_of(*frame.run);
+	if (!frame.views.empty()) line["views"] = json_of(frame.views);
 	const std::uint64_t index = m_frames++;
 	if (line.empty()) {
 		m_run.push_back(frame.dt);
@@ -553,6 +584,13 @@ std::string gs::recording_writer::check(const state_digest& digest)
 	return put(line);
 }
 
+std::string gs::recording_writer::mark(std::string_view text)
+{
+	if (!m_marks.emplace(text).second) return m_error;
+	flush();
+	return put({ { "mark", m_frames }, { "text", json::string_view(text) } });
+}
+
 std::string gs::recording_writer::end(std::string_view reason)
 {
 	flush();
@@ -581,6 +619,11 @@ std::string gs::recording::read_line(const json::object& line)
 		}
 		for (std::string& type : texts_of(from, "unchecked")) m_unchecked.insert(std::move(type));
 		m_checks.insert_or_assign(frame, std::move(digest));
+		return bad;
+	}
+	if (line.contains("mark")) {
+		if (from.whole("mark", 0) != m_frames) return "a mark out of its order";
+		m_marks.push_back({ m_frames, from.text("text") });
 		return bad;
 	}
 	if (line.contains("end")) {
