@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -253,4 +254,16 @@ edt::content_digest edt::digest_of(std::span<const std::byte> bytes)
 	content_hasher hasher;
 	hasher.update(bytes);
 	return hasher.finish();
+}
+
+std::string edt::hex_of(const content_digest& digest)
+{
+	constexpr std::string_view digits = "0123456789abcdef";
+	std::string out;
+	out.reserve(digest.size() * 2);
+	for (const std::uint8_t byte : digest) {
+		out += digits[byte >> 4];
+		out += digits[byte & 0x0f];
+	}
+	return out;
 }

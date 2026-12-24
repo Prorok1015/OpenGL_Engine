@@ -651,12 +651,25 @@ namespace {
 
 std::string edt::code_version_of(std::span<const std::byte> bytes)
 {
-	std::uint64_t hash = 14695981039346656037ull;
+	code_version_hasher hasher;
+	hasher.update(bytes);
+	return hasher.finish();
+}
+
+void edt::code_version_hasher::update(std::span<const std::byte> bytes)
+{
+	std::uint64_t hash = m_hash;
 	for (const std::byte b : bytes) {
 		hash ^= static_cast<std::uint64_t>(b);
 		hash *= 1099511628211ull;
 	}
-	return std::format("{:016x}-{}", hash, bytes.size());
+	m_hash = hash;
+	m_size += bytes.size();
+}
+
+std::string edt::code_version_hasher::finish() const
+{
+	return std::format("{:016x}-{}", m_hash, m_size);
 }
 
 cmd::agent_category edt::code_call_category(std::string_view relative, cmd::agent_category otherwise)

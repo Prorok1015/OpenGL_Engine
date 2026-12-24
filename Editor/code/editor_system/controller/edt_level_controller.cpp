@@ -1,6 +1,7 @@
 #include "edt_level_controller.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
+#include "edt_document_parts.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
 #include "edt_version_notice.h"
@@ -588,6 +589,7 @@ edt::autosave_snapshot edt::level_controller::capture_autosave() const
 		if (!stem.empty()) name = stem;
 	}
 	out.tree = level_file_json(worlds, name, m_state.level_guid, target);
+	if (m_state.level_tag.is_valid()) out.file_version = m_disk_version;
 	return out;
 }
 
@@ -914,6 +916,15 @@ std::optional<std::string> edt::level_controller::disk_conflict()
 		flag_disk_version(version);
 	}
 	return std::format("the level file '{}' changed on disk: reload it or overwrite it", m_state.level_tag.view());
+}
+
+void edt::level_controller::raise_conflict()
+{
+	if (!m_state.level_tag.is_valid()) return;
+	// A file that cannot be read now (another program writes it) is flagged too: Overwrite looks at it again.
+	const std::optional<std::vector<std::byte>> bytes = read_level_file();
+	m_disk_version = disk_state::unknown_version;
+	flag_disk_version(bytes ? code_version_of(*bytes) : m_disk_version);
 }
 
 void edt::level_controller::on_play_stopped(bool for_module_reload)

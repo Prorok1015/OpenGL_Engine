@@ -214,6 +214,7 @@ edt::autosave_snapshot edt::prefab_document::autosave_capture() const
 		out.error = "the prefab is not open";
 		return out;
 	}
+	out.file_version = m_disk_version;
 	std::string why;
 	out.bytes = prefab_file_bytes(m_services, *m_working, m_source_tag, &why);
 	if (out.bytes.empty()) {
@@ -488,6 +489,13 @@ void edt::prefab_document::on_source_changed(const res::tag& changed)
 			}
 		},
 		[this] { announce(); });
+}
+
+void edt::prefab_document::raise_conflict()
+{
+	if (!m_open) return;
+	m_disk_version = disk_state::unknown_version;
+	m_disk.raise([this] { announce(); });
 }
 
 std::string edt::prefab_document::revert()

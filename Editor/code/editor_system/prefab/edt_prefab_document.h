@@ -80,6 +80,9 @@ namespace edt
 		// The file changed on disk while the working copy has edits (a clean copy takes the new file by itself): Apply is
 		// refused until reload() or overwrite().
 		bool changed_on_disk() const { return m_open && m_disk.changed(); }
+		// The edits were made over another file than the one on disk (a restored autosave): the flag of changed_on_disk() is set
+		// and stays until a reload or an overwrite.
+		void raise_conflict();
 		// Takes the file as it is now and drops the edits (like revert()). The error text, empty when it worked.
 		std::string reload() { return revert(); }
 		// Keeps the edits and writes them over the file as it is now.
@@ -87,6 +90,8 @@ namespace edt
 
 		// The bytes Apply would write for the working copy (#1186); nothing is written, nothing changes.
 		autosave_snapshot autosave_capture() const override;
+		// code_version_of the file as the document read or wrote it; disk_state::unknown_version after raise_conflict.
+		const std::string& disk_version() const { return m_disk_version; }
 
 		// Where the project's desc files are (the checks of an Apply); without it nothing can be written.
 		void set_files(desc_file_layout files) { m_files = std::move(files); }
