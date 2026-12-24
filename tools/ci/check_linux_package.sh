@@ -100,6 +100,7 @@ player() {
 	(cd "$work/elsewhere" && exec env -i HOME="$work/home" PATH=/usr/bin:/bin LANG=C.UTF-8 "$@")
 }
 check_log() {
+	grep -q "module 'game' loaded" "$1" || fail "$2: the game's module did not load"
 	grep -q "level loaded: .*main.desc" "$1" || fail "$2: the start level did not load"
 	if grep -E '\[(error|critical)\]' "$1"; then fail "$2: errors in the log"; fi
 	if grep -F "are still referenced:" "$1"; then fail "$2: resources outlived their layer at shutdown (#657)"; fi

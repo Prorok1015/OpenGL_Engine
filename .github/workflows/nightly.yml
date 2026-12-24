@@ -537,8 +537,10 @@ jobs:
 
       - name: Build and run the consumer against each engine
         run: |
-          for engine in static shared; do
-            cmake -S tests/package_consumer -B "build/consumer-${engine}" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+          # Each as its engine was built: the headers of a Debug engine declare members that a Release one does not have.
+          for built in static:Release shared:Debug; do
+            engine="${built%%:*}"
+            cmake -S tests/package_consumer -B "build/consumer-${engine}" -G Ninja "-DCMAKE_BUILD_TYPE=${built##*:}" \
               "-DCMAKE_PREFIX_PATH=${SDK_PREFIX}" "-DSNK_CONSUMER_ENGINE=${engine}" -DSNK_CONSUMER_HEADER_CHECK=ON
             cmake --build "build/consumer-${engine}"
             "build/consumer-${engine}/package_consumer"
