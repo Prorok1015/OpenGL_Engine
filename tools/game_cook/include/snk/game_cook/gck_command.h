@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-// The command line of a cook: `editor --headless --project <dir> --package --cook-only [--output <dir>]`.
+// The command line of a cook: `editor --headless --project <dir> --package --cook-only [--allow-outdated] [--output <dir>]`.
 namespace gck
 {
 	inline constexpr int k_exit_done = 0;
@@ -24,6 +24,8 @@ namespace gck
 		// Where the pack and the reports go; empty: <project>/build/package.
 		std::filesystem::path output;
 		std::vector<declared_asset> declared;
+		// cook_request::allow_outdated; the copy lies in <output>/.staging while the cook runs.
+		bool allow_outdated = false;
 	};
 
 	// `name` as the name of a file on every platform: what Windows refuses becomes '_'.

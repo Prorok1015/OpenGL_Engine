@@ -1,4 +1,6 @@
 #include <snk/game_cook/gck_cook.h>
+#include "gck_outdated.h"
+#include "gck_override_records.h"
 #include "gck_source_files.h"
 #include <snk/asset_references/arf_references.h>
 #include <snk/common/fs_paths.h>
@@ -6,6 +8,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/project/prj_project.h>
+#include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_scan.h>
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_shader_bindings.h>
@@ -210,16 +213,13 @@ namespace
 		void cook_all()
 		{
 			report_progress(gck::cook_stage::scan, 0, 0);
-			if (m_request.allow_outdated) {
-				problem(gck::problem_kind::project, "cooking outdated data is not supported yet (#771): migrate the project first");
-				return;
-			}
 			warn_about_unfinished_packs();
 			std::optional<prj::project_context> project = open_project();
 			if (!project) return;
 			const auto stopped = [this] { return m_context.stop.stop_requested(); };
 			m_files.emplace(m_request.engine_resources, project->content_roots, stopped);
 			check_cancelled();
+			if (refuse_outdated(*project)) return;
 
 			for (const auto& [index, holder] : m_files->duplicate_ids()) {
 				const gck::source_file& file = m_files->files()[index];
@@ -287,6 +287,74 @@ namespace
 			}
 			m_manifest = std::move(manifest.get_object());
 			return std::move(opened.context);
+		}
+
+		// The whole project, not only what the walk reaches: a cook of other roots gives the same answer (EPIC-71 6.1).
+		bool refuse_outdated(const prj::project_context& project)
+		{
+			prj::migration::scan_options options;
+			options.stop = [this] { return m_context.stop.stop_requested(); };
+			std::optional<prj::migration::type_catalog> types;
+			if (!run_on_main([&] {
+				types = prj::migration::type_catalog::from(m_context.descs);
+				if (m_context.resources) options.read_only_layers = prj::migration::read_only_layers(*m_context.resources, project.root);
+			})) {
+				throw std::runtime_error("the main thread is going away");
+			}
+			const prj::migration::scan_result scan = prj::migration::scan_project(project.root, *types, options);
+			check_cancelled();
+			bool outdated = false;
+			for (const prj::migration::scanned_file& file : scan.files) {
+				if (file.kind != prj::migration::file_class::outdated) continue;
+				outdated = true;
+				m_report.problems.push_back({ gck::severity::error, gck::problem_kind::outdated, tag_of(project.root, file.path), {},
+					std::format("the file is of an older format; migrate the project: {}", migrate_command()), {} });
+			}
+			return outdated;
+		}
+
+		// The res:// tag of a file the scan names by its path inside the project.
+		std::string tag_of(const fs::path& root, const std::string& relative) const
+		{
+			const fs::path file = (root / fs_paths::path_from_utf8(relative)).lexically_normal();
+			for (const gck::source_file& source : m_files->files()) {
+				if (!source.of_engine && source.file.lexically_normal() == file) return source.path();
+			}
+			return relative;
+		}
+
+		bool run_on_main(const std::function<void()>& fn) const
+		{
+			if (m_context.on_main) return m_context.on_main(fn);
+			fn();
+			return true;
+		}
+
+		// Before the references are collected, so an asset only a removed record names is not packed.
+		void clean_overrides(std::size_t index, const std::string& path, json::value& document)
+		{
+			if (!gck::has_override_records(document)) return;
+			if (!m_context.resources || !m_context.assembler) {
+				problem_in(index, gck::problem_kind::override_record, "its override records were not checked for stale ones",
+					gck::severity::warning);
+				return;
+			}
+			gck::record_cleanup cleanup;
+			if (!run_on_main([&] {
+				cleanup = gck::clean_override_records(*m_context.resources, *m_context.assembler, res::tag{ path }, document);
+			})) {
+				cleanup.error = "its override records were not checked: the main thread is going away";
+			}
+			if (!cleanup.error.empty()) problem_in(index, gck::problem_kind::override_record, cleanup.error);
+			m_report.removed_overrides.insert(m_report.removed_overrides.end(), cleanup.removed.begin(), cleanup.removed.end());
+			for (const gck::record_note& kept : cleanup.kept) {
+				problem_in(index, gck::problem_kind::override_record, std::format("a stale override record is in the pack as it is, "
+					"decide what becomes of it in the editor: {}", kept.what), gck::severity::warning, kept.json_pointer);
+			}
+			for (const gck::record_note& unchecked : cleanup.unchecked) {
+				problem_in(index, gck::problem_kind::override_record, std::format("override records not checked for stale ones, "
+					"they are in the pack as they are: {}", unchecked.what), gck::severity::warning, unchecked.json_pointer);
+			}
 		}
 
 		void add_roots(const prj::project_context& project)
@@ -463,6 +531,8 @@ namespace
 			}
 			const std::string type = type_of(document);
 			if (!type.empty()) m_nodes[index].type = type;
+
+			clean_overrides(index, path, document);
 
 			for (const arf::raw_reference& reference : arf::collect_raw_references(document)) follow(index, reference);
 			for (const arf::raw_reference& other : arf::collect_other_strings(document)) check_other(index, other);
@@ -798,7 +868,15 @@ std::string gck::place_problem(const fs::path& path, const std::vector<fs::path>
 	return lies_in(engine_resources, path) ? refused(engine_resources) : std::string{};
 }
 
+std::string gck::built_modules_problem(const fs::path& path, const prj::project_context& project)
+{
+	if (!lies_in(project.build_dir() / "bin", path)) return {};
+	return std::format("'{}' is inside build/bin of the project, where its game modules load from: give another folder",
+		fs_paths::utf8_of(path));
+}
+
 gck::cook_report gck::cook_project(const cook_request& request, const cook_context& context)
 {
+	if (request.allow_outdated) return cook_migrated_copy(request, context);
 	return cook(request, context).run();
 }

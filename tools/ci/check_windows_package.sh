@@ -21,6 +21,7 @@
 #    level's model with the shipped decoder in its container, where it is installed, without a copy (#1099). A last
 #    run, without --config and from another working directory, takes config/editor.cfg next to bin/ (#160).
 # 7. A project made from the template plays and saves in the unpacked editor, with its module (tools/ci/check_two_editors.py).
+# 8. The unpacked editor migrates and packages a project of the template; the packaged game runs from a clean folder.
 # Run from the repository root in an MSVC developer shell (cl, ninja, dumpbin, 7z on PATH).
 set -euo pipefail
 
@@ -74,7 +75,7 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	bin/snk_model_import_assimp.dll bin/snk_model_import_assimp.pdb bin/snk_font_rasterizer_freetype.dll bin/snk_font_rasterizer_freetype.pdb bin/snk_engine.dll bin/snk_engine.pdb bin/snk_engined.dll bin/snk_engined.pdb \
 	bin/snk_editor_api.dll bin/snk_editor_api.pdb bin/snk_editor_apid.dll bin/snk_editor_apid.pdb \
 	lib/snk/snk_editor_api.lib lib/snk/snk_editor_apid.lib include/snk/editor/edt_api.h \
-	bin/vcruntime140.dll bin/msvcp140.dll lib/snk/snk_engine.lib lib/snk/snk_engined.lib \
+	bin/vcruntime140.dll bin/vcruntime140_1.dll bin/msvcp140.dll lib/snk/snk_engine.lib lib/snk/snk_engined.lib \
 	lib/snk/static/snk_font_rasterizer_freetype.lib lib/snk/static/snk_font_rasterizer_freetyped.lib \
 	lib/snk/static/freetype.lib lib/snk/static/freetyped.lib \
 	lib/cmake/snake_sdk/snake_sdkConfig.cmake lib/cmake/snake_sdk/snake_sdk_sharedTargets.cmake \
@@ -238,4 +239,46 @@ if grep -E '\[(error|critical)\]' "${log}_no_config.stderr"; then echo "::error:
 # The template's module built against the package's SDK, then Play, an edit and Save headless over MCP. The build tree's
 # editor is not here: the two editors are compared by the Linux CI job.
 "$python" tools/ci/check_two_editors.py --installed-prefix "$root" --build-with cmake --work "${work}/two_editors"
+# ---- 8. the packaged game (#224) ----
+# The unpacked editor makes a game of the template; its folder must run from anywhere, with no SDK variable and no DLL
+# but its own and Windows'.
+game_project="${work}/package_project"
+cp -r Editor/data/templates/projects/empty "$game_project"
+"$python" - "$game_project/project.snkproj" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    manifest = json.load(handle)
+manifest["package"] = {"version": "1.2.3"}
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=4)
+PY
+# New Project stamps the engine's version and the editor gives the files their ids (EdtNewProjectCookTests); a copy of the
+# template gets both from the migration, which reads the types of the built module.
+(cd "${game_project}/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+rc=0
+(cd "$root" && timeout 300 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+	--trust-project --migrate > "${work}/package_migrate.stdout" 2> "${work}/package_migrate.stderr") || rc=$?
+tail -40 "${work}/package_migrate.stderr"
+if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --migrate exited with ${rc}"; exit 1; fi
+rc=0
+(cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+	--trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
+tail -60 "${work}/package.stderr"
+if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc}"; exit 1; fi
+packaged="${work}/clean/game"
+mkdir -p "${work}/clean"
+cp -r "${game_project}/build/package/Empty Project" "$packaged"
+ls -l "$packaged"
+test -f "${packaged}/Empty Project.pak"
+if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi
+version="$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "${packaged}/Empty Project.exe")').VersionInfo.FileVersion" | tr -d '\r')"
+if [[ "$version" != "1.2.3.0" ]]; then echo "::error::the packaged exe says version '${version}', not 1.2.3.0"; exit 1; fi
+if find "$packaged" -iname 'snk_*.dll' -o -iname 'game*.dll' | grep -q .; then
+	echo "::error::the packaged game carries the engine or a module as a DLL"; exit 1
+fi
+bash tools/ci/check_windows_deps.sh "$packaged" "Empty Project.exe"
+rc=0
+(cd "$packaged" && unset SNAKE_SDK_DIR && timeout 180 "./Empty Project.exe" --headless \
+	--set game/exit_after_level_loaded true resource/user_path "${work}/clean/user") || rc=$?
+if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a clean folder"; exit 1; fi
 echo "the package is complete"
