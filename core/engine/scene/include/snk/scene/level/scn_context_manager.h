@@ -96,8 +96,17 @@ namespace scn
 		void set_on_level_switched(std::function<void(scn::context_set&)> cb) { m_on_level_switched = std::move(cb); }
 
 		// Asked when the level a set requested is ready and is about to replace its worlds; false: not this frame, it is
-		// asked again in the next (#567). One listener; null: every switch goes on at once.
-		void set_level_switch_gate(std::function<bool(scn::context_set&)> gate) { m_level_switch_gate = std::move(gate); }
+		// asked again in the next (#567). One gate, the last one set; none: every switch goes on at once.
+		void set_level_switch_gate(std::function<bool(scn::context_set&)> gate, const void* owner)
+		{
+			m_level_switch_gate = std::move(gate);
+			m_level_switch_gate_owner = owner;
+		}
+		// Takes out only the gate of `owner`.
+		void clear_level_switch_gate(const void* owner)
+		{
+			if (m_level_switch_gate_owner == owner) set_level_switch_gate(nullptr, nullptr);
+		}
 		enum class level_switch_progress { none, loading, ready, failed };
 		level_switch_progress level_switch_progress_of(const scn::context_set& set) const;
 
@@ -299,5 +308,6 @@ namespace scn
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		ds::frame_metrics* m_metrics = nullptr;
 		std::function<bool(scn::context_set&)> m_level_switch_gate;
+		const void* m_level_switch_gate_owner = nullptr;
 	};
 }

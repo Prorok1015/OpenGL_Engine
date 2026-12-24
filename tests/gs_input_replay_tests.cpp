@@ -131,6 +131,14 @@ struct host : test_util::scene_env
 		source->reset_frame_deltas();
 	}
 
+	// A frame the process does not come out of.
+	void crash_in_a_frame(float dt, gs::input_tape& tape)
+	{
+		router.bind_game_view({ .set = "level" }, k_view);
+		gs::tape_frame now{ std::chrono::duration<float>(dt), actions, { 800, 400 } };
+		tape.begin_frame(now);
+	}
+
 	walker walker_of(std::string_view world)
 	{
 		auto& reg = mgr.get_set("level").get(world).state();
@@ -163,7 +171,7 @@ std::unique_ptr<gs::input_recorder> recorder_of(host& game, std::string& text, s
 std::shared_ptr<const gs::recording> read(std::string_view text)
 {
 	std::string error;
-	auto out = gs::recording::read(text, error);
+	auto out = gs::recording::read(std::string{ text }, error);
 	BOOST_REQUIRE_MESSAGE(out, error);
 	return out;
 }
@@ -171,7 +179,7 @@ std::shared_ptr<const gs::recording> read(std::string_view text)
 std::string refusal(std::string_view text)
 {
 	std::string error;
-	BOOST_TEST(!gs::recording::read(text, error));
+	BOOST_TEST(!gs::recording::read(std::string{ text }, error));
 	return error;
 }
 
@@ -313,6 +321,156 @@ BOOST_AUTO_TEST_CASE(AKeyHeldWhileTheCursorComesIn_IsUpUntilItIsPressedAgain_For
 	BOOST_TEST((replay(second, read(text)).status == gs::replay_status::matched));
 }
 
+// The cursor lies over the game view while a person types into a field of the inspector.
+BOOST_AUTO_TEST_CASE(KeysTypedIntoAFieldOfTheHost_AreNotInTheFile_WhereverTheCursorIs)
+{
+	std::string text;
+	host game;
+	bool typing = true;
+	gs::input_recorder tape(game.mgr, game.router, { .set = "level", .header = {}, .host_has_keyboard = [&typing] { return typing; } }, into(text));
+	game.cursor({ 100, 50 });
+	game.key(KB::P, true);
+	game.frame(0.01f, &tape);
+	typing = false;
+	game.frame(0.01f, &tape);
+	game.key(KB::P, false);
+	game.frame(0.01f, &tape);
+	BOOST_TEST(text.find("\"keys\"") == std::string::npos);
+	game.key(KB::D, true);
+	game.frame(0.01f, &tape);
+	BOOST_TEST(text.find("\"keys\"") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AKeyTheGameHadWhenTheCursorLeft_IsDownWhenItComesBack_AsWithoutARecording)
+{
+	const auto play = [](host& game, gs::input_tape* tape) {
+		game.cursor({ 100, 50 });
+		game.key(KB::D, true);
+		game.frame(0.01f, tape);
+		game.cursor({ 700, 50 });
+		game.frame(0.01f, tape);
+		const float outside = game.walker_of("table").x;
+		game.cursor({ 100, 50 });
+		game.frame(0.01f, tape);
+		BOOST_TEST(game.walker_of("table").x > outside);
+		return game.walker_of("table").x;
+	};
+	host plain;
+	const float without = play(plain, nullptr);
+	std::string text;
+	host game;
+	auto tape = recorder_of(game, text);
+	BOOST_TEST(play(game, tape.get()) == without);
+}
+
+BOOST_AUTO_TEST_CASE(TheFrameTheGameDiesIn_IsInTheFile)
+{
+	std::string text;
+	std::string left;
+	{
+		host game;
+		auto tape = recorder_of(game, text, 2);
+		game.cursor({ 100, 50 });
+		for (int i = 0; i < 3; ++i) game.frame(0.01f, tape.get());
+		game.button(true);
+		game.crash_in_a_frame(0.02f, *tape);
+		left = text;
+	}
+	const auto recording = read(left);
+	BOOST_TEST(recording->frames() == 4u);
+	BOOST_TEST(recording->end_reason().empty());
+	gs::recording::cursor frames(*recording);
+	const gs::recorded_frame* last = nullptr;
+	for (int i = 0; i < 4; ++i) last = frames.next();
+	BOOST_REQUIRE(last);
+	BOOST_TEST(last->input.mouse[static_cast<std::size_t>(MB::LEFT)]);
+
+	host second;
+	const gs::replay_report report = replay(second, recording);
+	BOOST_TEST((report.status == gs::replay_status::matched), report.message);
+	BOOST_TEST(report.frames == 4u);
+	BOOST_TEST(report.unchecked_frames == 2u);
+	BOOST_TEST(!report.message.empty());
+	BOOST_TEST(second.walker_of("table").clicks == 1);
+}
+
+BOOST_AUTO_TEST_CASE(ActionsBoundAnewDuringTheRun_AreReplayedFromThatFrame)
+{
+	std::string text;
+	host first;
+	{
+		auto tape = recorder_of(first, text, 2);
+		const auto loaded = std::exchange(first.actions, nullptr);
+		first.cursor({ 100, 50 });
+		first.key(KB::SPACE, true);
+		first.frame(0.01f, tape.get());
+		first.key(KB::SPACE, false);
+		first.frame(0.01f, tape.get());
+		first.actions = loaded;
+		first.frame(0.01f, tape.get());
+		auto other = std::make_shared<inp::action_map>();
+		other->add("Jump", { KB::J });
+		first.actions = other;
+		first.key(KB::J, true);
+		first.frame(0.01f, tape.get());
+		first.frame(0.01f, tape.get());
+		tape->finish("done");
+		BOOST_TEST(first.walker_of("table").jumps == 1);
+	}
+	host second;
+	const gs::replay_report report = replay(second, read(text));
+	BOOST_TEST((report.status == gs::replay_status::matched), report.message);
+	BOOST_TEST(second.walker_of("table").jumps == 1);
+}
+
+BOOST_AUTO_TEST_CASE(ATapeThatEnds_TakesOutOnlyWhatIsItsOwn)
+{
+	std::string text;
+	host game;
+	int asked = 0;
+	const int other = 0;
+	{
+		auto tape = recorder_of(game, text);
+		game.frame(0.01f, tape.get());
+		game.router.substitute({ .set = "level", .state = {}, .feed = {}, .owner = &other });
+		game.mgr.set_level_switch_gate([&asked](scn::context_set&) { ++asked; return true; }, &other);
+	}
+	BOOST_TEST(game.router.substitute_of("level") != nullptr);
+	game.router.clear_substitute(&other);
+	BOOST_TEST(!game.router.substitute_of("level"));
+	BOOST_REQUIRE(scn::request_level(game.mgr.level_set().get("table").state(), test_util::ram_res_env::tag_of("second.desc")));
+	for (int i = 0; i < 5; ++i) {
+		game.frame(0.01f);
+		game.pump();
+	}
+	BOOST_TEST(asked == 1);
+}
+
+BOOST_AUTO_TEST_CASE(WorldsThatStandStill_WriteNothing_AndWorldsMadeAnewEndTheRecording)
+{
+	std::string text;
+	host game;
+	game.mgr.create_set("play", nullptr);
+	gs::input_recorder tape(game.mgr, game.router, { .set = "play", .header = {} }, into(text));
+	game.frame(0.01f, &tape);
+	game.mgr.get_set("play").set_active(false);
+	game.frame(0.01f, &tape);
+	BOOST_TEST(tape.frames() == 1u);
+	game.mgr.get_set("play").set_active(true);
+	game.frame(0.01f, &tape);
+	BOOST_TEST(tape.frames() == 2u);
+
+	game.mgr.destroy_set("play");
+	game.mgr.create_set("play", nullptr);
+	game.frame(0.01f, &tape);
+	BOOST_TEST(!tape.recording());
+	BOOST_TEST(tape.frames() == 2u);
+	const auto recording = read(text);
+	BOOST_TEST(recording->end_reason().find("made anew") != std::string::npos);
+	// Nothing of the new worlds passed for the state after the last frame.
+	BOOST_TEST(!recording->last_check().has_value());
+}
+
 BOOST_AUTO_TEST_CASE(ALevelSwitch_HappensInTheRecordedFrame_WhetherTheLevelLoadsSoonerOrLater)
 {
 	const auto run = [](host& game, gs::input_tape& tape, int frames, int pump_from) {
@@ -407,9 +565,23 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 	BOOST_TEST(refusal("{\"format\":\"snk.input_recording\",\"version\":2}\n").find("newer engine") != std::string::npos);
 	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1,-2]})",
 			 R"({"f":0,"dt":0.1,"keys":[100000]})", R"({"f":0,"dt":0.1,"buttons":[-100000]})", R"({"f":0,"dt":0.1,"at":[1]})",
-			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"check":0,"worlds":{}})" }) {
+			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"f":0,"dt":0.1,"run":{"mode":"play","time_scale":-1}})",
+			 R"({"f":0,"dt":0.1,"window":[20000,1]})", R"({"f":0,"dt":0.1,"window":[-1,1]})", R"({"switched":0})",
+			 R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[0,0,2147483647,1]}})", R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[5,0,1,1]}})",
+			 R"({"check":0,"worlds":{}})" }) {
 		BOOST_TEST_CONTEXT(line) {
 			BOOST_TEST(refusal(header + line + "\n").starts_with("line 2: "));
+		}
+	}
+	const auto many = [](std::string_view item, std::size_t count) {
+		std::string out;
+		for (std::size_t i = 0; i < count; ++i) out += (i == 0 ? "" : ",") + std::string{ item };
+		return "[" + out + "]";
+	};
+	for (const std::string& line : { "\"keys\":" + many("1", 1000), "\"buttons\":" + many("1", 1000), "\"injected\":" + many(R"(["w","a",true])", 5000),
+			 "\"actions\":" + many(R"(["a",[]])", 2000), "\"actions\":[[\"a\"," + many("[1,1,0]", 100) + "]]", "\"note\":\"" + std::string(2'000'000, 'x') + "\"" }) {
+		BOOST_TEST_CONTEXT(line.substr(0, 40)) {
+			BOOST_TEST(refusal(header + "{\"f\":0,\"dt\":0.1," + line + "}\n").starts_with("line 2: "));
 		}
 	}
 	BOOST_TEST(refusal(header + "{\"dt\":[0.1]}\n{\"end\":1}\n{\"dt\":[0.1]}\n").starts_with("line 4: "));
@@ -418,12 +590,12 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 {
 	gs::recording_header header{ .engine = "0.3.0", .build = "gcc", .project = "Game", .level = "res://a.desc", .level_hash = "1",
-		.modules = { { "game", "aa" } }, .seed = 0xffffffffffffffffull, .check_every = 60, .actions = bindings(),
+		.modules = { { "game", "aa" } }, .seed = 0xffffffffffffffffull, .check_every = 60,
 		.documents = { { "res://a.desc", "{\"a\": \"\xD0\xB9\"}\n" } }, .not_recorded = { "a texture painted by hand" } };
 	std::string text;
 	gs::recording_writer writer(into(text));
 	BOOST_TEST(writer.begin(header) == "");
-	BOOST_TEST(writer.add({ .dt = 0.1f }) == "");
+	BOOST_TEST(writer.add({ .dt = 0.1f, .actions = bindings() }) == "");
 	BOOST_TEST(writer.end("done") == "");
 	const auto recording = read(text);
 	const gs::recording_header& back = recording->header();
@@ -431,9 +603,11 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	BOOST_TEST(back.check_every == 60u);
 	BOOST_TEST((back.documents == header.documents));
 	BOOST_TEST((back.not_recorded == header.not_recorded));
-	BOOST_REQUIRE(back.actions);
-	BOOST_TEST(back.actions->id("Leave") == 1u);
-	BOOST_TEST((back.actions->find(1)->bindings == header.actions->find(1)->bindings));
+	gs::recording::cursor frames(*recording);
+	const gs::recorded_frame* frame = frames.next();
+	BOOST_REQUIRE((frame && frame->actions));
+	BOOST_TEST(frame->actions->id("Leave") == 1u);
+	BOOST_TEST((frame->actions->find(1)->bindings == bindings()->find(1)->bindings));
 	BOOST_TEST(recording->end_reason() == "done");
 	BOOST_TEST(gs::recording_differences(back, header).empty());
 
@@ -484,18 +658,38 @@ BOOST_AUTO_TEST_CASE(ARecordingThatCannotBeWritten_Stops_AndTheGameGoesOn)
 
 BOOST_AUTO_TEST_CASE(ARecordingOverItsSize_Ends_AndReplaysWhatItHas)
 {
+	constexpr std::uint64_t limit = 6000;
 	std::string text;
 	host first;
 	{
-		gs::input_recorder tape(first.mgr, first.router, { .set = "level", .header = {}, .check_every = 5, .max_bytes = 2000 }, into(text));
+		gs::input_recorder tape(first.mgr, first.router, { .set = "level", .header = {}, .check_every = 5, .max_bytes = limit }, into(text));
 		for (int i = 0; i < 1000 && tape.recording(); ++i) first.frame(0.01f, &tape);
 		BOOST_TEST(!tape.recording());
 		BOOST_TEST(tape.error() == "");
 	}
-	const auto recording = read(text);
+	// The reader takes what the writer made under the same limit.
+	BOOST_TEST(text.size() <= limit);
+	std::string error;
+	const auto recording = gs::recording::read(text, error, limit);
+	BOOST_REQUIRE_MESSAGE(recording, error);
 	BOOST_TEST(recording->end_reason().find("size limit") != std::string::npos);
 	host second;
 	BOOST_TEST((replay(second, recording).status == gs::replay_status::matched));
+}
+
+BOOST_AUTO_TEST_CASE(ALineThatDoesNotFit_IsNotWritten_AndTheFileStaysGood)
+{
+	std::string text;
+	gs::recording_writer writer(into(text), 300);
+	BOOST_TEST(writer.begin({}) == "");
+	std::string error;
+	for (int i = 0; i < 100 && error.empty(); ++i) {
+		writer.add({ .dt = 0.5f });
+		error = writer.flush();
+	}
+	BOOST_TEST(error.find("size limit") != std::string::npos);
+	BOOST_TEST(text.size() <= 300u);
+	BOOST_TEST(gs::recording::read(text, error, 300) != nullptr, error);
 }
 
 BOOST_AUTO_TEST_CASE(TheFolder_KeepsTheNewestRecordings_AndNothingElseIsTouched)

@@ -9,6 +9,7 @@
 #include "../scn_redraw_observers.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
@@ -38,6 +39,8 @@ scn::context_set::context_set(std::string name, std::shared_ptr<scn::hot_reload_
 	, m_level_switch(std::make_unique<detail::level_switch_slot>())
 	, m_embedded(std::make_unique<detail::embedded_worlds>())
 {
+	static std::atomic<std::uint64_t> made = 0;
+	m_serial = ++made;
 }
 
 scn::context_set::~context_set()

@@ -4,6 +4,7 @@
 #include <snk/application/app_loop_service.h>
 #include <snk/application/application.h>
 #include <snk/game/gs_engine_frame_stages.h>
+#include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
 #include <snk/input/inp_ecs_input_manager.h>
 #include <snk/input/inp_events.hpp>
@@ -999,6 +1000,51 @@ BOOST_AUTO_TEST_CASE(UpdateStage_RoutesBeforeTheContextsRunAndRebuildsTheBinding
 	BOOST_TEST(!pb.focus);
 	BOOST_TEST(!pb.key_w);
 	BOOST_TEST(stage_router.binding_count() == 0u); // consumed: the panels bind again next frame
+}
+
+// #567: the tape stands between the devices and the routing, around the frame of the worlds.
+BOOST_AUTO_TEST_CASE(UpdateStage_RunsTheTapeBetweenTheDevicesAndTheWorlds)
+{
+	struct scripted_tape final : gs::input_tape
+	{
+		scripted_tape(inp::input_router& router, const probe& seen) : router(router), seen(seen) {}
+		void begin_frame(gs::tape_frame&) override
+		{
+			runs_at_begin = seen.runs;
+			inp::input_state state;
+			state.keyboard[idx(KEYBOARD_BUTTONS::W)] = true;
+			router.substitute({ .set = "level", .state = state, .feed = { .from = inp::input_feed::source::window }, .owner = this });
+		}
+		void end_frame() override { runs_at_end = seen.runs; }
+
+		inp::input_router& router;
+		const probe& seen;
+		int runs_at_begin = -1;
+		int runs_at_end = -1;
+	};
+
+	ds::app_data_storage storage;
+	auto& stages = storage.construct<app::frame_stage_registry>();
+	app::register_core_frame_stages(stages);
+	gs::register_scene_frame_stages(stages);
+	storage.construct<app::app_loop_service_interface, app::loop_service>(stages);
+	storage.construct<inp::ecs_input_manager>();
+	auto& stage_mgr = storage.construct<scn::context_manager>(*rs, *assembler, sf, hot);
+	auto& stage_router = storage.construct<inp::input_router>(storage.require_shared<inp::ecs_input_manager>());
+	auto& seen = stage_mgr.create_context("level", "a", scn::context_kind::level, { "test::probe_input" }).state().ctx().emplace<probe>();
+	const auto tape = std::make_shared<scripted_tape>(stage_router, seen);
+	storage.construct<gs::input_tape_slot>().tape = tape;
+
+	stages.add_stage("test_stop", app::builtin_stage::present, app::stage_side::after,
+		[](app::stage_context& c) { c.storage.require<app::app_loop_service_interface>().request_stop(); });
+	app::application application;
+	BOOST_TEST(application.run(storage) == 0);
+
+	BOOST_TEST(tape->runs_at_begin == 0);
+	BOOST_TEST(tape->runs_at_end == 1);
+	// No device sent it.
+	BOOST_TEST(seen.key_w);
+	BOOST_TEST(!storage.require<inp::ecs_input_manager>().raw().keyboard[idx(KEYBOARD_BUTTONS::W)]);
 }
 
 // ---------------------------------------------------------------- stack commands (#625)

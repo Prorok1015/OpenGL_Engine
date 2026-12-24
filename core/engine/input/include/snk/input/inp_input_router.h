@@ -66,6 +66,8 @@ namespace inp
 		input_feed feed{};
 		// The set stands still this frame: gs::route_input leaves it, what is queued for it included, as it is.
 		bool held = false;
+		// Who put it in: clear_substitute() takes out only its own.
+		const void* owner = nullptr;
 	};
 
 	// Decides which context sees the raw input. Panels (or the default target) bind a screen rect to
@@ -142,9 +144,9 @@ namespace inp
 		const inp::input_state& shared_raw_state() const;
 
 		input_feed feed_of(std::string_view set) const;
-		// Until the next call or clear_substitute(); one set at a time.
+		// Until the next call or clear_substitute() of its owner; one set at a time.
 		void substitute(substituted_input input) { m_substitute = std::move(input); }
-		void clear_substitute() { m_substitute.reset(); }
+		void clear_substitute(const void* owner) { if (m_substitute && m_substitute->owner == owner) m_substitute.reset(); }
 		const substituted_input* substitute_of(std::string_view set) const { return m_substitute && m_substitute->set == set ? &*m_substitute : nullptr; }
 
 		// The mouse capture of a pressed button, kept per set until every button is released.
