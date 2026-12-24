@@ -16,9 +16,9 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <cstdio>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -104,7 +104,9 @@ struct hierarchy_window_fixture : selection_fixture
 			const std::size_t end = line.rfind('\'');
 			const std::string item = line.substr(0, end + 1);
 			ImVec2 at;
-			if (std::sscanf(line.c_str() + end + 1, " center %f %f", &at.x, &at.y) == 2) places[item] = at;
+			std::istringstream state(line.substr(end + 1));
+			std::string word;
+			if (state >> word >> at.x >> at.y && word == "center") places[item] = at;
 			else places.erase(item);
 		}));
 		hierarchy.set_on_delete_node([this](uint64_t id) { run([&] { editor.delete_entity(id); }); });
