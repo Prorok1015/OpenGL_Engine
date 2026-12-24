@@ -1,0 +1,71 @@
+{
+    "__type": "shader_desc",
+    "__version": 1,
+    "vertex": "res://shaders/scene.vert",
+    "fragment": "res://shaders/pulse.frag",
+    "defines": [],
+    "parameters": [
+        {
+            "name": "albedo",
+            "type": "color",
+            "default": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+            ],
+            "label": "Albedo"
+        },
+        {
+            "name": "emissive",
+            "type": "color",
+            "default": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "label": "Emissive"
+        },
+        {
+            "name": "shininess",
+            "type": "float",
+            "default": 32.0,
+            "range": [
+                0.0,
+                1000.0,
+                1.0
+            ],
+            "label": "Shininess"
+        },
+        {
+            "name": "alpha_cutoff",
+            "type": "float",
+            "default": 1.0,
+            "range": [
+                0.0,
+                1.0,
+                0.01
+            ],
+            "label": "Alpha cutoff"
+        }
+    ],
+    "name": "Pulse",
+    "samplers": [
+        {
+            "slot": 0,
+            "name": "diffuse",
+            "label": "Diffuse"
+        },
+        {
+            "slot": 1,
+            "name": "specular",
+            "label": "Specular"
+        },
+        {
+            "slot": 2,
+            "name": "normal",
+            "label": "Normal"
+        }
+    ]
+}

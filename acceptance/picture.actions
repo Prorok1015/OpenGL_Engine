@@ -1,0 +1,20 @@
+# A drag to its own start is a click held for a few frames (#1896).
+wait_log 240 level loaded: .*main\.desc
+sleep 3
+shot headless_out/acceptance/1_editor.png
+click_item menu View
+sleep 1
+click_item menu Game Mode
+wait_log 60 Play started
+sleep 3
+shot headless_out/acceptance/2_play.png
+drag 234 148 234 148
+sleep 1
+drag 234 148 234 148
+sleep 1
+drag 234 148 234 148
+sleep 2
+shot headless_out/acceptance/3_three_presses.png
+drag 234 228 234 228
+wait_log 30 the game asked to quit
+sleep 2

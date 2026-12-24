@@ -301,3 +301,63 @@ jobs:
           main="$(ls dist/Snake-*-windows-x64.zip)"
           debug="$(ls dist/Snake-*-windows-x64-debug.zip)"
           bash tools/ci/check_windows_package.sh "$main" "$debug" debug-targets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-acceptance
+          path: ${{ runner.temp }}/package_check/acceptance_out/*.zip
+          if-no-files-found: error
+
+  # Branch wip/acceptance-0.3.0 only: Windows runners have no OpenGL, so the picture, the clicks and the exit are looked at here.
+  acceptance-picture:
+    name: Acceptance project picture (Linux)
+    runs-on: ubuntu-latest
+    env:
+      CC: gcc-15
+      CXX: g++-15
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-shared
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Build the editor, the SDK and the module
+        run: |
+          cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build build/ci-linux-gcc-debug --target editor snk_sdk --parallel
+          cp -r acceptance/project "${RUNNER_TEMP}/Acceptance"
+          export SNAKE_SDK_DIR="${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/snake_sdk"
+          (cd "${RUNNER_TEMP}/Acceptance/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+
+      - name: Play it, press the buttons
+        run: |
+          log=headless_out/acceptance/editor.log
+          tools/run_headless.sh --editor "${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/Editor/editor" --size 1920x1080 \
+            --actions acceptance/picture.actions --shot headless_out/acceptance/final.png \
+            -- --project "${RUNNER_TEMP}/Acceptance" --allow-engine-version-mismatch --trust-project --set editor/ui_probe true
+          if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the log"; exit 1; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snake-acceptance-pictures
+          path: headless_out/acceptance/

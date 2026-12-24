@@ -284,4 +284,42 @@ rc=0
 (cd "$packaged" && unset SNAKE_SDK_DIR && timeout 180 "./Empty Project.exe" --headless \
 	--set game/exit_after_level_loaded true resource/user_path "${work}/clean/user") || rc=$?
 if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a clean folder"; exit 1; fi
+# ---- 9. the project of the manual acceptance (branch wip/acceptance-0.3.0 only) ----
+# Built, migrated, packaged and run as section 8 does, then given to the person: the project without its build, and the game.
+acceptance="${work}/acceptance"
+mkdir -p "$acceptance"
+cp -r acceptance/project "${acceptance}/Acceptance"
+(cd "${acceptance}/Acceptance/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+test -f "${acceptance}/Acceptance/build/bin/game.dll"
+for command in --migrate --package; do
+	rc=0
+	(cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "${acceptance}/Acceptance" \
+		--trust-project "$command" > "${work}/acceptance${command}.stdout" 2> "${work}/acceptance${command}.stderr") || rc=$?
+	tail -60 "${work}/acceptance${command}.stderr"
+	if [[ $rc -ne 0 ]]; then echo "::error::the acceptance project: editor.exe ${command} exited with ${rc}"; exit 1; fi
+done
+cp -r "${acceptance}/Acceptance/build/package/Acceptance" "${acceptance}/Acceptance game"
+rc=0
+(cd "${acceptance}/Acceptance game" && unset SNAKE_SDK_DIR && timeout 180 ./Acceptance.exe --headless \
+	--set game/exit_after_level_loaded true resource/user_path "${acceptance}/user") || rc=$?
+if [[ $rc -ne 0 ]]; then echo "::error::the packaged acceptance game exited with ${rc}"; exit 1; fi
+# As on the person's machine: a console of theirs without the developer prompt of this job, so the bat finds Visual Studio itself.
+rm -rf "${acceptance}/Acceptance/build"
+sdk_root="$(cygpath -w "$root")"
+(cd "${acceptance}/Acceptance" && env -u SNAKE_SDK_DIR -u VSCMD_VER -u INCLUDE -u LIB -u LIBPATH -u CC -u CXX \
+	PATH="$(cygpath -u "$SYSTEMROOT")/System32:$(cygpath -u "$SYSTEMROOT")" CI=true MSYS_NO_PATHCONV=1 \
+	cmd /c ".\\build_shipping.bat ${sdk_root}")
+test -f "${acceptance}/Acceptance/build/shipping/game.exe"
+rm -rf "${acceptance}/Acceptance/"{build,.cache,.snk,logs}
+# The project as it is given opens and loads its level, not built yet: the module is optional, its system is said to be missing.
+rc=0
+(cd "$root" && timeout 180 bin/editor.exe --config config/editor.cfg --headless --project "${acceptance}/Acceptance" \
+	--set editor/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000 \
+	> "${work}/acceptance_open.stdout" 2> "${work}/acceptance_open.stderr") || rc=$?
+tail -30 "${work}/acceptance_open.stderr"
+if [[ $rc -ne 0 ]]; then echo "::error::the acceptance project does not open: ${rc}"; exit 1; fi
+rm -rf "${acceptance}/Acceptance/"{build,.cache,.snk,logs}
+mkdir -p "${work}/acceptance_out"
+(cd "$acceptance" && 7z a "${work}/acceptance_out/Snake-acceptance-0.3.0.zip" Acceptance "Acceptance game" > /dev/null)
+ls -l "${work}/acceptance_out"
 echo "the package is complete"

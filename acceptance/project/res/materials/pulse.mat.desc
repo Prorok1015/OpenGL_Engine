@@ -1,0 +1,25 @@
+{
+    "__type": "material_desc",
+    "__version": 3,
+    "defines": [
+        "LIGHTS_ENABLED"
+    ],
+    "samplers": [],
+    "shader": "res://shaders/pulse.shader.desc",
+    "queue": "opaque",
+    "uniforms": {
+        "albedo": [
+            0.2,
+            0.85,
+            0.35,
+            1.0
+        ],
+        "emissive": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+        ]
+    },
+    "render_mode": "TRIANGLE"
+}
