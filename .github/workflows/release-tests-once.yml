@@ -20,6 +20,14 @@ jobs:
         include:
           - { name: "Linux", os: ubuntu-latest, preset: "ci-linux-gcc-release" }
           - { name: "Windows MSVC", os: windows-latest, preset: "ci-windows-msvc-release" }
+          # The build of run 51498711190 without LTO, where unit_tests ended with 201.
+          - name: "Linux static, as measured"
+            os: ubuntu-latest
+            preset: "ci-linux-static"
+            flags: >-
+              -DCMAKE_BUILD_TYPE=Release -DENGINE_PROFILE_MODE=NONE -DSNK_COMPILER_CACHE=OFF -DSNK_WARNINGS_AS_ERRORS=OFF
+              -DCMAKE_POLICY_DEFAULT_CMP0069=NEW -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+            prebuild: "game test_static_game_host"
 
     env:
       FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
@@ -62,7 +70,12 @@ jobs:
         uses: ./.github/actions/boost-tarball
 
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+        run: cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}" ${{ matrix.flags }}
+
+      # The measured run built the hosts before the tests, in the same tree.
+      - name: Build the hosts
+        if: matrix.prebuild
+        run: cmake --build build/${{ matrix.preset }} --target ${{ matrix.prebuild }} --parallel
 
       - name: Build unit_tests
         run: cmake --build build/${{ matrix.preset }} --target unit_tests --parallel
