@@ -3,6 +3,7 @@
 #include <snk/common/engine_assert.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/logger/engine_log.h>
+#include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <entt/entt.hpp>
 #include <utility>
@@ -62,6 +63,28 @@ bool scn::request_pause(const entt::registry& world, std::string_view reason)
 		return true;
 	}
 	slot.pause_reason = std::string(reason);
+	return true;
+}
+
+bool scn::request_quit(const entt::registry& world)
+{
+	ASSERT_MSG(!ds::task_system::on_worker(), "request_quit: main thread only (a task asks from its then_main continuation)");
+	context_set* set = set_of(world);
+	if (!set) {
+		egLOG_WARN("scene", "request_quit: the world belongs to no set");
+		return false;
+	}
+	auto& slot = set->level_switch();
+	// Watched: the editor's Play. The set "level" is the game's, unless it is the edited level.
+	if (!slot.pausable && (slot.closed || set->name() != context_manager::level_set_name)) {
+		if (!std::exchange(slot.quit_refused_said, true)) {
+			egLOG_WARN("scene", "request_quit: nothing quits from the set '{}' here (the edited level or a preview)", set->name());
+		}
+		return false;
+	}
+	if (!std::exchange(slot.quit_requested, true)) {
+		egLOG("scene", "request_quit from the set '{}'", set->name());
+	}
 	return true;
 }
 

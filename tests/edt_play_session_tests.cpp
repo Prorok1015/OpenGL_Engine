@@ -526,6 +526,28 @@ BOOST_AUTO_TEST_CASE(a_pause_asked_by_the_game_stops_play_after_the_frame_and_sa
 	BOOST_TEST(play.frames_run() == frames + 1);
 }
 
+BOOST_AUTO_TEST_CASE(a_quit_asked_by_the_game_stops_play_and_nothing_else)
+{
+	open_level();
+	entt::registry& level_world = contexts().level_set().get("w0").state();
+	contexts().set_level_set_switchable(false);
+	BOOST_TEST(!scn::request_quit(level_world));
+
+	BOOST_REQUIRE(play.start());
+	contexts().update(std::chrono::duration<float>(0.016f));
+	entt::registry& world = play_set()->get("w0").state();
+	BOOST_TEST(scn::request_quit(world));
+	BOOST_TEST(scn::request_quit(world));
+	contexts().update(std::chrono::duration<float>(0.016f));
+	BOOST_TEST((play.state() == edt::play_state::playing));
+
+	BOOST_TEST(!contexts().deliver_quit_requests());
+
+	BOOST_TEST((play.state() == edt::play_state::stopped));
+	BOOST_TEST(!play_set());
+	contexts().set_level_set_switchable(true);
+}
+
 BOOST_AUTO_TEST_CASE(a_break_pauses_when_the_count_goes_over_and_not_again_while_it_stays_over)
 {
 	open_level();

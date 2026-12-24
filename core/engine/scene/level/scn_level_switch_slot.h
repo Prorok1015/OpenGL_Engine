@@ -27,6 +27,9 @@ namespace scn
 			bool pausable = false;
 			bool pause_refused_said = false;
 			std::optional<std::string> pause_reason;
+			// request_quit (#1885), until context_manager::deliver_quit_requests.
+			bool quit_requested = false;
+			bool quit_refused_said = false;
 		};
 
 		// In the ctx of every world of a set, refreshed before each frame of the set: request_level from outside a set's

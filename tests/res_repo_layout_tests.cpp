@@ -224,6 +224,18 @@ json::value read_json(const fs::path& path)
 	return json::parse(text);
 }
 
+// A desc of a project (a folder with project.snkproj, such as a shipped template) finds res:// in that project too.
+resource_layout with_own_project(resource_layout layout, const fs::path& desc, const fs::path& root)
+{
+	for (fs::path folder = desc.parent_path(); is_below(folder, root); folder = folder.parent_path()) {
+		if (fs::is_regular_file(folder / "project.snkproj")) {
+			layout.res.push_back(folder / "res");
+			break;
+		}
+	}
+	return layout;
+}
+
 // Every reference of the .desc files below `desc_roots` that does not resolve, as "file -> reference (problem)".
 std::vector<std::string> dangling_desc_references(const resource_layout& layout, const std::vector<fs::path>& desc_roots)
 {
@@ -237,8 +249,9 @@ std::vector<std::string> dangling_desc_references(const resource_layout& layout,
 
 			std::vector<std::string> references;
 			collect_references(read_json(entry.path()), references);
+			const resource_layout own = with_own_project(layout, entry.path(), root);
 			for (const std::string& reference : references) {
-				if (const std::string problem = reference_problem(layout, reference); !problem.empty()) {
+				if (const std::string problem = reference_problem(own, reference); !problem.empty()) {
 					problems.push_back(entry.path().lexically_relative(root).generic_string() + " -> " + reference + " (" + problem + ")");
 				}
 			}
@@ -430,6 +443,9 @@ BOOST_AUTO_TEST_CASE(DanglingDescReferences_CatchesMissingFilesAndUnknownProtoco
 	dir.write("data/icon.png", "x");
 	dir.write("res/a.desc", R"({"fine":"res://ok.png","scratch":"memory://anything","edt":"edt://icon.png","engine":"engine://engine_only.png"})");
 	dir.write("res/b.desc", R"({"nested":[{"x":"res://missing.png"}],"edt":"edt://missing_icon.png","odd":"foo://y"})");
+	dir.write("res/game/project.snkproj", "{}");
+	dir.write("res/game/res/own.png", "x");
+	dir.write("res/game/res/c.desc", R"({"own":"res://own.png","shared":"res://ok.png"})");
 	const resource_layout layout{ { dir.path() / "res" }, { dir.path() / "res" }, { dir.path() / "data" } };
 
 	const auto problems = dangling_desc_references(layout, { dir.path() / "res" });
