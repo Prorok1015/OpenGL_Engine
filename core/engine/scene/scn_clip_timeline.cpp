@@ -16,17 +16,22 @@
 #include <vector>
 #include <boost/json.hpp>
 
-namespace
+// Not in an anonymous namespace: the ASan unit_tests does not link with a catch of a TU-local type (cmake/Sanitizers.cmake).
+namespace scn_clip_timeline_detail
 {
-	namespace json = boost::json;
-
-	// The old player's reading of a clip without a rate (scn_animation_job.cpp).
-	constexpr double k_default_ticks_per_second = 25.0;
-
 	struct conversion_error : std::runtime_error
 	{
 		using std::runtime_error::runtime_error;
 	};
+}
+
+namespace
+{
+	namespace json = boost::json;
+	using scn_clip_timeline_detail::conversion_error;
+
+	// The old player's reading of a clip without a rate (scn_animation_job.cpp).
+	constexpr double k_default_ticks_per_second = 25.0;
 
 	struct channel_kind
 	{

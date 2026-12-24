@@ -1,5 +1,6 @@
 #include "edt_inspector_target.h"
 #include "edt_inspector_panel.h"
+#include "edt_override_edit.h"
 #include "edt_prefab_document.h"
 #include "edt_scene_document.h"
 #include <format>
@@ -69,6 +70,12 @@ bool edt::prefab_inspector_handover::follow(prefab_document& prefab)
 {
 	if (!m_shown.is_prefab() || prefab.id() != m_shown.prefab() || prefab.working_replaced() == m_shown.replaced()) return true;
 	m_shown.set_replaced(prefab.working_replaced());
+	const scn::prefab_desc::prefab_node* node = prefab.working_node(m_shown.path());
+	if (node && !m_shown.target().empty() && m_lent) {
+		const auto listed = m_lent->base(*node, m_shown.target());
+		if (!listed->has_value()) return false;
+		m_listed = **listed;
+	}
 	return retarget(prefab);
 }
 

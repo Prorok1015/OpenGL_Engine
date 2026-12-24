@@ -71,7 +71,7 @@ namespace edt
 
 	void asset_browser_panel::on_hidden()
 	{
-		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"asset_browser", "asset_browser_search", "asset_browser_kinds"});
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"asset_browser", "asset_browser_search", "asset_browser_kinds", "asset_browser_menu"});
 	}
 
 	void asset_browser_panel::set_layers(std::vector<std::filesystem::path> layers)
@@ -119,7 +119,7 @@ namespace edt
 		if (m_create_form) {
 			const bool no_types = m_creator->types().empty();
 			ImGui::BeginDisabled(no_types);
-			if (ImGui::MenuItem("Create Document...")) {
+			if (menu_item("Create Document...")) {
 				m_create_form->open(fs_paths::generic_utf8_of(folder));
 				m_create_requested = true;
 			}
@@ -128,15 +128,15 @@ namespace edt
 				ImGui::SetTooltip("no desc type is registered as a document");
 			}
 		}
-		if (m_create_prefab && ImGui::MenuItem("New Prefab...")) {
+		if (m_create_prefab && menu_item("New Prefab...")) {
 			m_prefab_window.open(fs_paths::generic_utf8_of(folder), {}, m_check_prefab, m_create_prefab);
 		}
-		if (m_material_form && ImGui::MenuItem("New Material...")) {
+		if (m_material_form && menu_item("New Material...")) {
 			m_material_form->open(fs_paths::generic_utf8_of(folder));
 			m_material_requested = true;
 		}
 #if SNK_HAS_FREETYPE
-		if (m_font_form && ImGui::MenuItem("Import Font...")) {
+		if (m_font_form && menu_item("Import Font...")) {
 			const std::string target = fs_paths::generic_utf8_of(folder);
 			m_pick_font([this, alive = std::weak_ptr<int>(m_alive), target](const std::filesystem::path& picked) {
 				if (!alive.lock()) {
@@ -147,7 +147,7 @@ namespace edt
 			});
 		}
 #endif
-		if (m_image_form && ImGui::MenuItem("Import Image...")) {
+		if (m_image_form && menu_item("Import Image...")) {
 			const std::string target = fs_paths::generic_utf8_of(folder);
 			m_pick_image([this, alive = std::weak_ptr<int>(m_alive), target](const std::filesystem::path& picked) {
 				if (!alive.lock()) {
@@ -545,6 +545,13 @@ namespace edt
 		return true;
 	}
 
+	bool asset_browser_panel::menu_item(const std::string& label)
+	{
+		const bool chosen = ImGui::MenuItem(label.c_str());
+		probe_last_item(m_ui_probe.get(), "asset_browser_menu", label);
+		return chosen;
+	}
+
 	void asset_browser_panel::navigate_to(const std::filesystem::path& rel_dir)
 	{
 		m_current_rel   = rel_dir;
@@ -689,7 +696,7 @@ namespace edt
 
 	void asset_browser_panel::on_render()
 	{
-		const ui_probe::scoped_pass search_pass(m_ui_probe.get(), {"asset_browser_search", "asset_browser_kinds"});
+		const ui_probe::scoped_pass search_pass(m_ui_probe.get(), {"asset_browser_search", "asset_browser_kinds", "asset_browser_menu"});
 		if (m_layers.empty()) {
 			ImGui::TextDisabled("(base path not set)");
 			return;
@@ -878,32 +885,32 @@ namespace edt
 								&& to_lower(fs_paths::utf8_of(e.src.path.filename())).ends_with(".prefab.desc");
 							m_material_item = m_material_form ? material_item_of(e.src) : material_menu_item::none;
 						}
-						if (m_offers_open_as_data && ImGui::MenuItem("Open as data")) {
+						if (m_offers_open_as_data && menu_item("Open as data")) {
 							m_open_as_data(res::tag::make(e.src.relative.generic_string()));
 						}
 						if (m_operation_form) {
 							draw_operation_items(e.src, true);
 							ImGui::Separator();
 						}
-						if (ImGui::MenuItem("Copy path"))
+						if (menu_item("Copy path"))
 							ImGui::SetClipboardText(fs_paths::utf8_of(e.src.path).c_str());
-						if (ImGui::MenuItem("Copy relative path")) {
+						if (menu_item("Copy relative path")) {
 							ImGui::SetClipboardText(fs_paths::generic_utf8_of(e.src.relative).c_str());
 						}
-						if (m_offers_reimport && ImGui::MenuItem("Re-import...")) {
+						if (m_offers_reimport && menu_item("Re-import...")) {
 							ask_reimport(std::string(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)).view()));
 						}
-						if (m_offers_model_reimport && ImGui::MenuItem("Re-import...")) {
+						if (m_offers_model_reimport && menu_item("Re-import...")) {
 							m_reimport_model(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
-						if (m_variant_form && e.src.relative.generic_string().ends_with(".prefab.desc") && ImGui::MenuItem("Create Variant")) {
+						if (m_variant_form && e.src.relative.generic_string().ends_with(".prefab.desc") && menu_item("Create Variant")) {
 							m_variant_form->open(res::tag::make(e.src.relative.generic_string()));
 							m_variant_requested = true;
 						}
-						if (m_material_form && m_material_item == material_menu_item::from_shader && ImGui::MenuItem("Create Material")) {
+						if (m_material_form && m_material_item == material_menu_item::from_shader && menu_item("Create Material")) {
 							m_material_requested = m_material_form->open_from_shader(res::tag::make(e.src.relative.generic_string()));
 						}
-						if (m_material_form && m_material_item == material_menu_item::variant && ImGui::MenuItem("Create Material Variant")) {
+						if (m_material_form && m_material_item == material_menu_item::variant && menu_item("Create Material Variant")) {
 							m_material_requested = m_material_form->open_variant_of(res::tag::make(e.src.relative.generic_string()));
 						}
 						ImGui::EndPopup();
@@ -1043,7 +1050,7 @@ void edt::asset_browser_panel::draw_operation_items(const layer_entry& row, bool
 	if (in_grid && m_selection.size() > 1 && m_selection.contains(relative)) {
 		const std::size_t count = m_selection.size();
 		ImGui::BeginDisabled();
-		ImGui::MenuItem("Rename...");
+		menu_item("Rename...");
 		ImGui::EndDisabled();
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 			ImGui::SetTooltip("Rename takes one file or folder: pick it alone.");
@@ -1057,9 +1064,9 @@ void edt::asset_browser_panel::draw_operation_items(const layer_entry& row, bool
 				ImGui::SetTooltip("A folder of a lower layer is picked: only the project's own folders can be changed.");
 		};
 		ImGui::BeginDisabled(lower_folder);
-		const bool moving = ImGui::MenuItem(std::format("Move {} items...", count).c_str());
+		const bool moving = menu_item(std::format("Move {} items...", count));
 		explain();
-		const bool removing = ImGui::MenuItem(std::format("Delete {} items...", count).c_str());
+		const bool removing = menu_item(std::format("Delete {} items...", count));
 		explain();
 		ImGui::EndDisabled();
 		if (moving) ask_operation(asset_operation::move, m_selection.items());
@@ -1073,11 +1080,11 @@ void edt::asset_browser_panel::draw_operation_items(const layer_entry& row, bool
 			ImGui::SetTooltip("A folder of a lower layer: only the project's own folders can be changed.");
 	};
 	ImGui::BeginDisabled(lower_folder);
-	const bool renaming = ImGui::MenuItem("Rename...");
+	const bool renaming = menu_item("Rename...");
 	explain();
-	const bool moving = ImGui::MenuItem("Move...");
+	const bool moving = menu_item("Move...");
 	explain();
-	const bool removing = ImGui::MenuItem("Delete...");
+	const bool removing = menu_item("Delete...");
 	explain();
 	ImGui::EndDisabled();
 	if (renaming) ask_operation(asset_operation::rename, { relative });

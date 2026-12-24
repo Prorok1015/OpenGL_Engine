@@ -2,6 +2,7 @@
 #include <snk/command/cmd_json_schema.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_operation.h>
 #include <snk/common/ds/ds_json_storage.hpp>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
@@ -176,6 +177,7 @@ cmd::result cmd::command_registry::invoke(std::string_view id, const call& reque
 	if (auto problem = json_schema::validate(command->desc.args_schema, request.args))
 		return result::failure(codes::invalid_args, std::format("invalid arguments for '{}': {}", id, *problem));
 
+	const engine::log_operation operation("command", command->desc.id);
 	// A ticket named by a call that did not spend it as an approved answer is the caller's word alone.
 	result outcome = judged && !confirmed && !request.confirmation.empty()
 		? command->desc.invoke(without_confirmation(request))

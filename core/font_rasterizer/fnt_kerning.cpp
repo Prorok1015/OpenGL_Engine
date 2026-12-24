@@ -10,8 +10,16 @@
 #include <unordered_set>
 #include <utility>
 
+// Not in an anonymous namespace: the ASan unit_tests does not link with a catch of a TU-local type (cmake/Sanitizers.cmake).
+namespace fnt_kerning_detail
+{
+	struct damaged {};
+}
+
 namespace
 {
+	using fnt_kerning_detail::damaged;
+
 	class table_reader
 	{
 	public:
@@ -50,8 +58,6 @@ namespace
 	private:
 		std::span<const std::byte> m_bytes;
 	};
-
-	struct damaged {};
 
 	// The glyphs pairs are asked for, and the pairs found so far: a pair is settled by the first subtable that has it, as in FreeType.
 	class pair_sink
