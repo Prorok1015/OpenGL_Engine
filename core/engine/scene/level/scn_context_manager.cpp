@@ -148,9 +148,11 @@ void scn::context_manager::update(std::chrono::duration<float> dt)
 	} reset{ m_updating };
 	// Before any set runs: no system or subscriber of a set being replaced is on the stack.
 	apply_level_switches();
+	report_watched_sets(false);
 	for (const auto& set : m_sets) {
 		if (set->active()) set->update(dt);
 	}
+	report_watched_sets(true);
 	// What this frame's systems asked for starts loading now, so it can be ready by the next frame.
 	start_level_loads();
 
@@ -240,7 +242,49 @@ scn::context_set& scn::context_manager::create_set(std::string_view name, scn::s
 	set.set_shader_object_reads(m_object_reads);
 	set.set_metrics(m_metrics);
 	set.set_system_ui_scale(m_system_ui_scale);
+	set.level_switch().pausable = std::ranges::any_of(m_watched_sets, [name](const auto& watched) { return watched.first == name; });
 	return set;
+}
+
+void scn::context_manager::watch_set(std::string_view name, set_frame_fn after)
+{
+	ASSERT_MSG(name != level_set_name, "watch_set: the level set is never paused");
+	std::erase_if(m_watched_sets, [name](const auto& watched) { return watched.first == name; });
+	if (auto* set = find_set(name)) {
+		set->level_switch().pausable = static_cast<bool>(after);
+		if (!after) set->level_switch().pause_reason.reset();
+	}
+	if (after) m_watched_sets.emplace_back(std::string(name), std::move(after));
+}
+
+void scn::context_manager::report_watched_sets(bool after_frame)
+{
+	// By name, one at a time: a watcher may stop watching or destroy its set.
+	std::vector<std::string> names;
+	names.reserve(m_watched_sets.size());
+	for (const auto& [name, after] : m_watched_sets) names.push_back(name);
+	for (const std::string& name : names) {
+		const auto watched = std::ranges::find(m_watched_sets, name, &std::pair<std::string, set_frame_fn>::first);
+		context_set* set = find_set(name);
+		if (watched == m_watched_sets.end() || !set || !set->active()) continue;
+		std::optional<std::string> reason = std::exchange(set->level_switch().pause_reason, std::nullopt);
+		if (!after_frame && !reason) continue;
+		const set_frame_fn after = watched->second;
+		after(*set, reason);
+	}
+}
+
+bool scn::context_manager::deliver_quit_requests()
+{
+	const bool host = std::exchange(m_level_set->level_switch().quit_requested, false);
+	const auto asked = std::ranges::find_if(m_sets, [](const auto& set) { return set->level_switch().quit_requested; });
+	if (asked != m_sets.end()) {
+		context_set& set = **asked;
+		set.level_switch().quit_requested = false;
+		// A copy: the listener may remove itself.
+		if (const auto listener = m_on_quit_requested) listener(set);
+	}
+	return host;
 }
 
 void scn::context_manager::destroy_set(std::string_view name)
