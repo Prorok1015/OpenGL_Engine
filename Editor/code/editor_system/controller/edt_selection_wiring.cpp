@@ -6,6 +6,9 @@
 #include "edt_scene_document.h"
 #include <snk/editor/edt_selection_service.h>
 #include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 
 namespace {
 	struct flag_scope
@@ -13,6 +16,13 @@ namespace {
 		explicit flag_scope(bool& flag) : m_flag(flag) { m_flag = true; }
 		~flag_scope() { m_flag = false; }
 		bool& m_flag;
+	};
+
+	// What was selected when the running change began.
+	struct selection_before_change
+	{
+		std::string world;
+		edt::scene_hierarchy_panel::kept_selection nodes;
 	};
 }
 
@@ -44,9 +54,22 @@ std::vector<edt::connection> edt::wire_selection(
 		service.select(std::move(value));
 	});
 
-	scene_ed.on_before_modify = [&service] { service.clear(); };
-	// Undo and redo replace nodes the selection points into.
-	state.set_before_history_apply([&service] { service.clear(); });
+	auto kept = std::make_shared<std::optional<selection_before_change>>();
+	state.set_before_worlds_change([&service, &hierarchy, kept] {
+		const selection now = service.current();
+		auto nodes = hierarchy.keep_selection();
+		// A selection made elsewhere is not mirrored into the hierarchy.
+		if (nodes.primary != now.path) nodes = { now.path, now.path.size() - now.target.size(), {} };
+		service.clear();
+		// Kept only now: a commit made by a listener of the clear must not restore it, the nodes are about to move.
+		if (!now.empty()) *kept = selection_before_change{ now.world, std::move(nodes) };
+	});
+	state.set_after_worlds_change([&service, &state, &hierarchy, kept] {
+		const auto before = std::exchange(*kept, std::nullopt);
+		const std::string* world = state.active_world_name();
+		if (before && !service.has_selection() && world && *world == before->world) hierarchy.restore_selection(before->nodes);
+	});
+	scene_ed.on_before_modify = [&state] { state.about_to_change(); };
 	world_ctrl.on_world_switched = [&events, &hierarchy, &state](int idx) {
 		hierarchy.set_world_desc(state.active_world_desc());
 		hierarchy.set_world_names(state.world_names, idx);
@@ -54,7 +77,10 @@ std::vector<edt::connection> edt::wire_selection(
 	};
 
 	std::vector<connection> connections;
-	connections.reserve(5);
+	connections.reserve(6);
+
+	// Whoever selects or clears meanwhile decides: a change that never came to its commit must not bring the old selection back later.
+	connections.push_back(events.selection_changed.subscribe([kept](const selection&) { kept->reset(); }));
 
 	// selection_changed: hierarchy, then inspector, then viewport. Each is an independent setter.
 	connections.push_back(events.selection_changed.subscribe([&hierarchy, from_hierarchy](const selection& sel) {

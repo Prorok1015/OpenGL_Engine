@@ -478,48 +478,6 @@ std::shared_ptr<const std::vector<edt::override_edit::listed_node>> edt::overrid
 	return value;
 }
 
-namespace
-{
-	bool is_index_token(std::string_view token)
-	{
-		return !token.empty() && std::ranges::all_of(token, [] (char c) { return c >= '0' && c <= '9'; });
-	}
-
-	// What a `set` record changes, as a merge patch the schema can judge: a whole-component record is its object; a pointer is built
-	// into an object, cut before the first array index (an index would become a key of an object): the array field itself is judged,
-	// with a null that fits any value. Nothing to judge (a value that is no object at ''): nullopt.
-	std::optional<json::object> field_patch(const scn::override_record& record)
-	{
-		if (record.path.empty()) {
-			if (!record.value.is_object()) return std::nullopt;
-			json::object whole;
-			for (const auto& member : record.value.as_object()) {
-				if (!member.key().starts_with("__")) whole.insert_or_assign(member.key(), member.value());
-			}
-			return whole;
-		}
-		std::string pointer;
-		bool cut = false;
-		std::string_view rest = record.path;
-		while (!rest.empty()) {
-			rest.remove_prefix(1);
-			const std::size_t end = rest.find('/');
-			const std::string_view token = rest.substr(0, end);
-			if (is_index_token(token)) {
-				cut = true;
-				break;
-			}
-			pointer += "/";
-			pointer += token;
-			rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end);
-		}
-		if (pointer.empty()) return std::nullopt;
-		json::value patch = json::object{};
-		if (!desc::json_pointer_set(patch, pointer, cut ? json::value{} : record.value)) return std::nullopt;
-		return std::move(patch.as_object());
-	}
-}
-
 std::shared_ptr<const std::vector<edt::override_edit::stale_record>> edt::override_edit::view_cache::stale(const prefab_node& owner)
 {
 	sync_generation();
@@ -531,42 +489,10 @@ std::shared_ptr<const std::vector<edt::override_edit::stale_record>> edt::overri
 		m_stale.push_back({ m_source.key(), owner.node_id, {}, none, source });
 		return none;
 	}
-	std::vector<bool> known(owner.overrides.size(), false);
 	for (const scn::stale_override& entry : scn::find_stale_records(*m_services.assembler(), owner)) {
 		const bool keep = entry.why == scn::stale_override::reason::duplicated_by_migration || entry.why == scn::stale_override::reason::not_migrated;
 		found.push_back({ entry.index, entry.what, keep });
-		if (entry.index < known.size()) known[entry.index] = true;
 	}
-	if (const desc::desc_system* descs = m_services.descs()) {
-		for (std::size_t i = 0; i < owner.overrides.size(); ++i) {
-			const scn::override_record& record = owner.overrides[i];
-			if (known[i] || record.op != scn::override_op::set
-				|| record.component.empty() || record.component == scn::transform_pseudo_component) continue;
-			const auto composed = base(owner, record.target);
-			if (!composed->has_value()) continue;
-			const auto comp = (*composed)->components.find(record.component);
-			if (comp == (*composed)->components.end()) continue;
-			std::string type = comp->second.type_name;
-			if (type.empty() && comp->second.parent_desc.is_valid() && comp->second.parent_desc.is_ready()) {
-				type = std::string(comp->second.parent_desc->get_type());
-			}
-			const desc::type_schema* schema = type.empty() ? nullptr : descs->find_schema(type);
-			if (!schema || schema->fields.empty()) continue;
-			// Judged where the steps of the type put it: a record of an older version names a field by its old path. One the
-			// steps cannot follow is judged as written.
-			scn::override_record migrated = record;
-			const scn::record_migration outcome = scn::migrate_override_record(*descs, type, migrated).outcome;
-			if (outcome != scn::record_migration::kept && outcome != scn::record_migration::moved) migrated = record;
-			const std::optional<json::object> patch = field_patch(migrated);
-			if (!patch) continue;
-			const desc::override_failure failure = desc::check_override_object(*schema, *patch, nullptr, &descs->schemas());
-			if (failure.status == desc::override_status::stale) {
-				found.push_back({ i, std::format("field {} is not in component '{}' any more",
-					failure.pointer.empty() ? (migrated.path.empty() ? std::string{ "(whole)" } : migrated.path) : failure.pointer, record.component), false });
-			}
-		}
-	}
-	std::ranges::sort(found, {}, &stale_record::index);
 	auto value = std::make_shared<const std::vector<stale_record>>(std::move(found));
 	m_stale.push_back({ m_source.key(), owner.node_id, {}, value, source });
 	return value;

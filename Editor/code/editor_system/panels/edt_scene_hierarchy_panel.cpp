@@ -15,6 +15,7 @@
 #include <cctype>
 #include <format>
 #include <cstring>
+#include <utility>
 
 namespace
 {
@@ -37,6 +38,31 @@ namespace
 	const type_mark k_skybox_mark{ spaced(gui::icon::skybox), "[S] " };
 	const type_mark k_prefab_mark{ spaced(gui::icon::package), "[P] " };
 	const type_mark k_bone_mark{ spaced(gui::icon::bone), "[B] " };
+
+	using prefab_node = scn::prefab_desc::prefab_node;
+
+	// How many ids at the start of `path` name nodes of the desc itself.
+	std::size_t own_length(const prefab_node& root, const std::vector<uint64_t>& path)
+	{
+		const prefab_node* node = &root;
+		std::size_t own = 0;
+		for (; own < path.size(); ++own) {
+			const auto child = std::ranges::find(node->children, path[own], &prefab_node::node_id);
+			if (child == node->children.end()) break;
+			node = &*child;
+		}
+		return own;
+	}
+
+	bool find_path_of_id(const std::vector<prefab_node>& nodes, uint64_t wanted, std::vector<uint64_t>& path)
+	{
+		for (const prefab_node& node : nodes) {
+			path.push_back(node.node_id);
+			if (node.node_id == wanted || find_path_of_id(node.children, wanted, path)) return true;
+			path.pop_back();
+		}
+		return false;
+	}
 }
 
 namespace edt
@@ -204,6 +230,57 @@ namespace edt
 		}
 		std::ranges::sort(out);
 		return out;
+	}
+
+	scene_hierarchy_panel::kept_selection scene_hierarchy_panel::keep_selection() const
+	{
+		kept_selection kept;
+		if (!m_selected_node || !m_world_desc) return kept;
+		kept.primary = m_selected_path;
+		kept.own = m_selected_path.size() - m_selected_target.size();
+		if (m_multi_selected.size() < 2) return kept;
+		std::vector<uint64_t> path;
+		const auto collect = [&](const auto& self, const std::vector<scn::prefab_desc::prefab_node>& nodes) -> void {
+			for (const auto& node : nodes) {
+				path.push_back(node.node_id);
+				if (m_multi_selected.contains(const_cast<scn::prefab_desc::prefab_node*>(&node))) kept.several.push_back(path);
+				self(self, node.children);
+				path.pop_back();
+			}
+		};
+		collect(collect, m_world_desc->get_root().children);
+		return kept;
+	}
+
+	std::vector<uint64_t> scene_hierarchy_panel::path_now(const std::vector<uint64_t>& path, std::size_t own) const
+	{
+		const auto& root = m_world_desc->get_root();
+		if (own == 0 || own > path.size() || own_length(root, path) >= own) return path;
+		std::vector<uint64_t> moved;
+		if (!find_path_of_id(root.children, path[own - 1], moved)) return path;
+		moved.insert(moved.end(), path.begin() + static_cast<std::ptrdiff_t>(own), path.end());
+		return moved;
+	}
+
+	bool scene_hierarchy_panel::restore_selection(const kept_selection& kept)
+	{
+		if (!m_world_desc || kept.primary.empty()) return false;
+		const auto& root = m_world_desc->get_root();
+		const std::vector<uint64_t> primary = path_now(kept.primary, kept.own);
+		std::vector<std::vector<uint64_t>> left;
+		for (const std::vector<uint64_t>& path : kept.several) {
+			std::vector<uint64_t> now = path_now(path, path.size());
+			if (own_length(root, now) == now.size()) left.push_back(std::move(now));
+		}
+		if (left.size() > 1) {
+			if (const auto shown = std::ranges::find(left, primary); shown != left.end()) std::rotate(shown, shown + 1, left.end());
+			select_paths(left, pick_op::replace);
+			return true;
+		}
+		// The split is made anew: a node may have gone into an instance since (a prefab made from its parent), or come out of one.
+		const std::size_t own = own_length(root, primary);
+		if (own > 0 && select_path(primary, { primary.begin() + static_cast<std::ptrdiff_t>(own), primary.end() })) return true;
+		return left.size() == 1 && select_path(left.front(), {});
 	}
 
 	void scene_hierarchy_panel::set_on_node_selected(std::function<void(scn::prefab_desc::prefab_node*)> cb)
@@ -391,14 +468,9 @@ namespace edt
 			ids.reserve(m_multi_selected.size());
 			for (auto* n : m_multi_selected)
 				ids.push_back(n->node_id);
-			m_multi_selected.clear();
-			m_selected_node = nullptr;
 			if (m_on_delete_nodes) m_on_delete_nodes(ids);
 		} else if (m_selected_node) {
-			const uint64_t id = m_selected_node->node_id;
-			m_selected_node = nullptr;
-			m_multi_selected.clear();
-			if (m_on_delete_node) m_on_delete_node(id);
+			if (m_on_delete_node) m_on_delete_node(m_selected_node->node_id);
 		}
 	}
 
@@ -409,14 +481,9 @@ namespace edt
 			ids.reserve(m_multi_selected.size());
 			for (auto* n : m_multi_selected)
 				ids.push_back(n->node_id);
-			m_multi_selected.clear();
-			m_selected_node = nullptr;
 			if (m_on_duplicate_nodes) m_on_duplicate_nodes(ids);
 		} else if (m_selected_node) {
-			const uint64_t id = m_selected_node->node_id;
-			m_selected_node = nullptr;
-			m_multi_selected.clear();
-			if (m_on_duplicate_node) m_on_duplicate_node(id);
+			if (m_on_duplicate_node) m_on_duplicate_node(m_selected_node->node_id);
 		}
 	}
 
@@ -494,12 +561,12 @@ namespace edt
 
 	void scene_hierarchy_panel::on_hidden()
 	{
-		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs"});
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs", "hierarchy_menu"});
 	}
 
 	void scene_hierarchy_panel::on_render()
 	{
-		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs"});
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"hierarchy", "hierarchy_toggle", "hierarchy_tabs", "hierarchy_menu"});
 		const bool edits_locked = locked();
 		if (edits_locked) {
 			ImGui::TextDisabled("Stop Play to edit");
@@ -599,6 +666,7 @@ namespace edt
 
 		m_prefab_window.draw(colors());
 
+		if (const auto edit = std::exchange(m_pending_edit, nullptr)) edit();
 		if (m_pending_shape) {
 			const shape_request request = std::move(*m_pending_shape);
 			m_pending_shape.reset();
@@ -746,13 +814,10 @@ namespace edt
 				uint64_t dragged_id = 0;
 				std::memcpy(&dragged_id, payload->Data, sizeof(dragged_id));
 				if (dragged_id != node.node_id) {
-					if (fraction < 0.25f) {
-						if (m_on_reparent_node) m_on_reparent_node(dragged_id, node.node_id, 0);
-					} else if (fraction > 0.75f) {
-						if (m_on_reparent_node) m_on_reparent_node(dragged_id, node.node_id, 1);
-					} else {
-						if (m_on_reparent_node) m_on_reparent_node(dragged_id, node.node_id, -1);
-					}
+					const int place = fraction < 0.25f ? 0 : fraction > 0.75f ? 1 : -1;
+					m_pending_edit = [this, dragged_id, target_id = node.node_id, place] {
+						if (m_on_reparent_node) m_on_reparent_node(dragged_id, target_id, place);
+					};
 				}
 			}
 			ImGui::EndDragDropTarget();
@@ -781,35 +846,25 @@ namespace edt
 				}
 			}
 
-			if (ImGui::MenuItem(multi_mode ? "Duplicate Selection" : "Duplicate")) {
-				ImGui::EndPopup();
-				if (opened) ImGui::TreePop();
-				if (multi_mode) {
-					duplicate_selected();
-				} else {
-					const uint64_t id = node.node_id;
-					m_multi_selected.clear();
-					m_selected_node = nullptr;
-					if (m_on_duplicate_node) m_on_duplicate_node(id);
-				}
-				return;
+			const char* const duplicate = multi_mode ? "Duplicate Selection" : "Duplicate";
+			if (ImGui::MenuItem(duplicate)) {
+				m_pending_edit = [this, multi_mode, id = node.node_id] {
+					if (multi_mode) duplicate_selected();
+					else if (m_on_duplicate_node) m_on_duplicate_node(id);
+				};
 			}
+			probe_last_item(m_ui_probe.get(), "hierarchy_menu", duplicate);
 
 			ImGui::Separator();
 
-			if (ImGui::MenuItem(multi_mode ? "Delete Selection" : "Delete")) {
-				ImGui::EndPopup();
-				if (opened) ImGui::TreePop();
-				if (multi_mode) {
-					delete_selected();
-				} else {
-					const uint64_t id = node.node_id;
-					m_selected_node = nullptr;
-					m_multi_selected.clear();
-					if (m_on_delete_node) m_on_delete_node(id);
-				}
-				return;
+			const char* const remove = multi_mode ? "Delete Selection" : "Delete";
+			if (ImGui::MenuItem(remove)) {
+				m_pending_edit = [this, multi_mode, id = node.node_id] {
+					if (multi_mode) delete_selected();
+					else if (m_on_delete_node) m_on_delete_node(id);
+				};
 			}
+			probe_last_item(m_ui_probe.get(), "hierarchy_menu", remove);
 
 			ImGui::EndPopup();
 		}

@@ -27,6 +27,7 @@
 #include <snk/editor/edt_selection_service.h>
 #include "edt_world_controller.h"
 #include "edt_metrics_panel.h"
+#include "edt_task_list_panel.h"
 #include "edt_world_systems_panel.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
@@ -369,4 +370,8 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 	m_metrics = std::make_shared<metrics_panel>(
 		[this](std::string_view id, boost::json::value args) { return m_ports.context.actions().invoke(id, args); });
 	add(out, m_metrics, dock_slot::bottom_right, false);
+	task_list_model::ports task_ports;
+	task_ports.invoke = [this](std::string_view id, boost::json::value args) { return m_ports.context.actions().invoke(id, args); };
+	task_ports.tasks = [this] { return m_ports.context.tasks().snapshot(); };
+	add(out, std::make_shared<task_list_panel>(std::move(task_ports)), dock_slot::bottom_right, false);
 }

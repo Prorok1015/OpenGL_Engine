@@ -10,6 +10,7 @@
 #include <snk/model_codec/scn_glm_json_convert.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/desc/desc_json_ops.h>
+#include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/model_codec/res_reference.h>
@@ -19,11 +20,13 @@
 #include <cstddef>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1343,7 +1346,95 @@ struct judged_records
 	std::vector<std::pair<std::size_t, scn::override_record>> migrated;
 };
 
-judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node& node, std::span<const res::tag> open, std::size_t guard)
+// What a `set` record changes, as a merge patch the schema can judge: a whole-component record is its object; a pointer is built
+// into an object, cut before the first array index (an index would become a key of an object): the array field itself is judged,
+// with a null that fits any value. Nothing to judge (a value that is no object at ''): nullopt.
+std::optional<boost::json::object> field_patch(const scn::override_record& record)
+{
+	if (record.path.empty()) {
+		if (!record.value.is_object()) return std::nullopt;
+		boost::json::object whole;
+		for (const auto& member : record.value.as_object()) {
+			if (!member.key().starts_with("__")) whole.insert_or_assign(member.key(), member.value());
+		}
+		return whole;
+	}
+	std::string pointer;
+	bool cut = false;
+	std::string_view rest = record.path;
+	while (!rest.empty()) {
+		rest.remove_prefix(1);
+		const std::size_t end = rest.find('/');
+		const std::string_view token = rest.substr(0, end);
+		if (!token.empty() && std::ranges::all_of(token, [](char c) { return c >= '0' && c <= '9'; })) {
+			cut = true;
+			break;
+		}
+		pointer += "/";
+		pointer += token;
+		rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end);
+	}
+	if (pointer.empty()) return std::nullopt;
+	boost::json::value patch = boost::json::object{};
+	if (!desc::json_pointer_set(patch, pointer, cut ? boost::json::value{} : record.value)) return std::nullopt;
+	return std::move(patch.as_object());
+}
+
+// Adds the set records of `node` that name a field their component's type does not have. A record handed down to a nested
+// instance is judged there, one already stale is not judged again, and a component only the instance adds is not judged.
+void judge_fields(const scn::ecs_assembler& assembler, const prefab_node& node, std::span<const res::tag> open,
+	const stale_sink& applied, std::vector<scn::stale_override>& stale)
+{
+	std::vector<bool> judged(node.overrides.size(), false);
+	for (const scn::stale_override& entry : stale) {
+		if (entry.index < judged.size()) judged[entry.index] = true;
+	}
+	for (const auto& note : applied.forwarded) judged[note.record] = true;
+
+	prefab_node bare = node;
+	bare.overrides.clear();
+	prefab_node base;
+	res::tag source;
+	expansion made;
+	stale_sink quiet;
+	if (!materialize(assembler, bare, base, source, open, 0, made, {}, &quiet)) return;
+
+	desc::desc_system& descs = assembler.get_desc_system();
+	for (std::size_t index = 0; index < node.overrides.size(); ++index) {
+		const scn::override_record& record = node.overrides[index];
+		if (judged[index] || record.op != scn::override_op::set || record.component.empty()
+			|| record.component == scn::transform_pseudo_component) continue;
+		const prefab_node* target = &base;
+		for (const uint64_t id : record.target) {
+			const auto child = std::ranges::find(target->children, id, &prefab_node::node_id);
+			target = child == target->children.end() ? nullptr : &*child;
+			if (!target) break;
+		}
+		if (!target) continue;
+		const auto component = target->components.find(record.component);
+		if (component == target->components.end()) continue;
+		const prefab_comp_node& held = component->second;
+		std::string type = held.type_name;
+		if (type.empty() && held.parent_desc.is_valid() && held.parent_desc.is_ready()) type = std::string(held.parent_desc->get_type());
+		const desc::type_schema* schema = type.empty() ? nullptr : descs.find_schema(type);
+		if (!schema || schema->fields.empty()) continue;
+		// Judged where the steps of the type put it: a record of an older version names a field by its old path. One the
+		// steps cannot follow is judged as written.
+		scn::override_record migrated = record;
+		const scn::record_migration outcome = scn::migrate_override_record(descs, type, migrated).outcome;
+		if (outcome != scn::record_migration::kept && outcome != scn::record_migration::moved) migrated = record;
+		const std::optional<boost::json::object> patch = field_patch(migrated);
+		if (!patch) continue;
+		const desc::override_failure failure = desc::check_override_object(*schema, *patch, nullptr, &descs.schemas());
+		if (failure.status != desc::override_status::stale) continue;
+		const std::string field = !failure.pointer.empty() ? failure.pointer : !migrated.path.empty() ? migrated.path : "(whole)";
+		stale.push_back({ index, scn::stale_override::reason::field_gone,
+			std::format("field {} is not in component '{}' any more", field, record.component) });
+	}
+}
+
+judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node& node, std::span<const res::tag> open, std::size_t guard,
+	bool with_fields)
 {
 	judged_records found;
 	if (guard == 0) return found;
@@ -1354,6 +1445,10 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 	if (!materialize(assembler, node, out, source, open, 0, made, {}, &sink)) return found;
 	found.stale = std::move(sink.stale);
 	found.migrated = std::move(sink.migrated);
+	const bool sets_components = std::ranges::any_of(node.overrides, [](const scn::override_record& record) {
+		return record.op == scn::override_op::set && !record.component.empty() && record.component != scn::transform_pseudo_component;
+	});
+	if (with_fields && sets_components) judge_fields(assembler, node, open, sink, found.stale);
 
 	std::vector<res::tag> inside(open.begin(), open.end());
 	if (!source.string().empty()) inside.push_back(source);
@@ -1374,7 +1469,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 			nested = &*child;
 		}
 		if (!nested) continue;
-		judged_records inner = judge_node(assembler, *nested, inside, guard - 1);
+		judged_records inner = judge_node(assembler, *nested, inside, guard - 1, with_fields);
 		for (const auto* note : notes) {
 			for (const scn::stale_override& entry : inner.stale) {
 				if (entry.index != note->position) continue;
@@ -1395,7 +1490,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 std::vector<scn::stale_override> scn::find_stale_records(const ecs_assembler& assembler, const prefab_desc::prefab_node& node)
 {
 	constexpr std::size_t nesting_followed = 64;
-	std::vector<stale_override> found = judge_node(assembler, node, {}, nesting_followed).stale;
+	std::vector<stale_override> found = judge_node(assembler, node, {}, nesting_followed, true).stale;
 	std::ranges::sort(found, {}, &stale_override::index);
 	return found;
 }
@@ -1404,7 +1499,7 @@ std::size_t scn::migrate_records(const ecs_assembler& assembler, prefab_desc::pr
 {
 	constexpr std::size_t nesting_followed = 64;
 	std::size_t rewritten = 0;
-	judged_records judged = judge_node(assembler, node, {}, nesting_followed);
+	judged_records judged = judge_node(assembler, node, {}, nesting_followed, false);
 	for (auto& [index, migrated] : judged.migrated) {
 		if (index >= node.overrides.size()) continue;
 		// The target stays the node's own: a record handed down to a nested instance comes back with the target it had there.

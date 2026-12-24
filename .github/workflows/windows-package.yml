@@ -232,7 +232,17 @@ jobs:
         if: inputs.run-tests && matrix.config == 'Release'
         timeout-minutes: 10
         working-directory: build/ci-windows-msvc-release
-        run: ./unit_tests --log_level=test_suite
+        run: |
+          set -o pipefail
+          ./unit_tests --log_level=test_suite --color_output=no 2>&1 | tee unit_tests.log
+
+      - name: Upload the unit test log
+        if: always() && inputs.run-tests && matrix.config == 'Release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-unit-tests-windows
+          path: build/ci-windows-msvc-release/unit_tests.log
+          if-no-files-found: warn
 
       - name: Compiler cache statistics
         if: always()

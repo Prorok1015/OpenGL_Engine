@@ -2088,6 +2088,43 @@ BOOST_FIXTURE_TEST_CASE(Acceptance_ATableACameraAndTwoCards_SurviveUndoSaveReope
 	BOOST_TEST(read_bytes(file) == on_disk);
 }
 
+// #1848: the person's selection through the edits of an agent, in a level whose world is really rebuilt.
+BOOST_FIXTURE_TEST_CASE(AnAgentsEdits_LeaveThePersonsSelection_AlsoOfANodeThatGoesIntoAPrefab, table_scene_fixture)
+{
+	namespace json = boost::json;
+	const json::array root;
+	const json::array card = edit("scene.node.create", { { "parent", ref_of(root) }, { "name", "Card" } }).at("ref").at("path").as_array();
+	const json::array gem = edit("scene.node.create", { { "parent", ref_of(card) }, { "name", "Gem" } }).at("ref").at("path").as_array();
+	const edt::selection_service& selection = editor().context()->selection();
+	gui().run_without_drawing([&] {
+		const cmd::result picked = registry().invoke("camera.select", json::object{ { "ref", ref_of(gem) } }, cmd::origin::ui());
+		BOOST_REQUIRE_MESSAGE(picked.ok, picked.error);
+	});
+	const auto gem_is_selected = [&] {
+		scn::world_context* world = storage.require<scn::context_manager>().level_set().find("w0");
+		BOOST_REQUIRE(world);
+		const entt::entity live = scn::node_index::get(world->state()).find(ids_of(gem));
+		BOOST_REQUIRE((live != entt::null));
+		return selection.current().path == ids_of(gem) && selection.entity() == live;
+	};
+	BOOST_REQUIRE(gem_is_selected());
+
+	const json::array other = edit("scene.node.create", { { "parent", ref_of(root) }, { "name", "Other" } }).at("ref").at("path").as_array();
+	BOOST_TEST(gem_is_selected());
+	edit("scene.node.delete", { { "ref", ref_of(other) } });
+	BOOST_TEST(gem_is_selected());
+
+	edit("prefab.create_from_node", { { "ref", ref_of(card) }, { "folder", "prefabs" }, { "name", "card" } });
+	BOOST_TEST(gem_is_selected());
+	BOOST_TEST(selection.current().target == std::vector<std::uint64_t>{ ids_of(gem).back() }, boost::test_tools::per_element());
+	BOOST_REQUIRE(scene().undo());
+	BOOST_TEST(gem_is_selected());
+	BOOST_TEST(selection.current().target.empty());
+
+	edit("scene.node.delete", { { "ref", ref_of(card) } });
+	BOOST_TEST(selection.current().empty());
+}
+
 BOOST_FIXTURE_TEST_CASE(CloseDirty_ClosesEveryPrefabWithUnappliedEdits_AndKeepsTheCleanOne, multi_prefab_fixture)
 {
 	edt::prefab_document& a = open('a');
