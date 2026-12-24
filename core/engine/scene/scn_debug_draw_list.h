@@ -30,7 +30,7 @@ namespace scn::detail
 		void end_fixed_steps() { m_in_fixed_step = false; }
 		void clear();
 
-		// `until`: the world's time the segment goes at; without it, with the frame or the fixed step.
+		// `until`: the world's time the segment goes at; without it, and in Pause, with the frame or the fixed step.
 		void add(const debug_segment& segment);
 		void add_until(const debug_segment& segment, double until);
 		bool has_room();

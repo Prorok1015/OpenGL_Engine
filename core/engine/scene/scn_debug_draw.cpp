@@ -188,6 +188,11 @@ void scn::detail::debug_draw_list::add(const debug_segment& segment)
 
 void scn::detail::debug_draw_list::add_until(const debug_segment& segment, double until)
 {
+	// The world's time stands: drawn every frame of the pause, timed items would pile up to the limit.
+	if (m_in_pause) {
+		add(segment);
+		return;
+	}
 	if (!has_room()) {
 		drop(1);
 		return;
@@ -290,6 +295,10 @@ void scn::debug_draw::grid(const entt::registry& world, const glm::vec3& corner,
 {
 	pen out{ world, look };
 	if (!out || cells.x < 1 || cells.y < 1) return;
+	const glm::vec3 all_x = cell_x * static_cast<float>(cells.x);
+	const glm::vec3 all_y = cell_y * static_cast<float>(cells.y);
+	// A line that is dropped takes no room, so a grid that is not finite would run to the end of its count.
+	if (!is_finite(corner) || !is_finite(corner + all_x + all_y) || !is_finite(corner + all_y + all_x)) return;
 	const auto rule = [&](const glm::vec3& step, int count, const glm::vec3& along) {
 		for (std::int64_t i = 0; i <= count; ++i) {
 			// The count comes from the caller: past the limit it must not cost the time of its loop.
@@ -301,6 +310,6 @@ void scn::debug_draw::grid(const entt::registry& world, const glm::vec3& corner,
 			out.line(from, from + along);
 		}
 	};
-	rule(cell_x, cells.x, cell_y * static_cast<float>(cells.y));
-	rule(cell_y, cells.y, cell_x * static_cast<float>(cells.x));
+	rule(cell_x, cells.x, all_y);
+	rule(cell_y, cells.y, all_x);
 }

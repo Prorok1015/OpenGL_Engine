@@ -16,9 +16,10 @@ namespace scn::debug_draw
 	{
 		glm::vec4 color{ 1.f, 1.f, 0.f, 1.f };
 		// 0: until the next frame of the game, so a system draws it every frame; an item of a fixed_update system stays until the
-		// next fixed step. The last picture stays in Pause. More: that long by the world's time, which stands in Pause.
+		// next fixed step. The last picture stays in Pause. More: that long by the world's time;
+		// drawn in Pause, where that time stands, only for a frame of the pause.
 		float seconds = 0.f;
-		// Hidden by what is in front of it; else over everything.
+		// Hidden by what is in front of it; else over everything. In a view without a depth (ui.pipeline.desc) nothing hides it.
 		bool depth_test = false;
 	};
 

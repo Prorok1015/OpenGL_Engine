@@ -176,6 +176,19 @@ BOOST_AUTO_TEST_CASE(ATimedItem_GoesByTheTimeOfTheWorld)
 	BOOST_TEST(step() == 0u);
 }
 
+BOOST_AUTO_TEST_CASE(ATimedItemDrawnInPause_LivesAFrameOfThePause)
+{
+	g_update = [](const entt::registry& reg) { dd::line(reg, k_from, k_to, { .seconds = k_long }); };
+	BOOST_TEST(step() == 1u);
+	g_update = {};
+	g_always = [](const entt::registry& reg) { dd::line(reg, k_from, k_to, { .seconds = k_long }); };
+	for (int i = 0; i < 3; ++i) BOOST_TEST(frame() == 2u);
+
+	g_always = {};
+	BOOST_TEST(frame() == 1u);
+	BOOST_TEST(step() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(EachWorld_ShowsItsOwnItems)
 {
 	add_drawing_world("other", 1);
@@ -212,6 +225,26 @@ BOOST_AUTO_TEST_CASE(ACoordinateThatIsNoNumber_DrawsNothing)
 	g_update = [](const entt::registry& reg) {
 		dd::line(reg, k_from, glm::vec3{ std::numeric_limits<float>::quiet_NaN() });
 		dd::line(reg, glm::vec3{ std::numeric_limits<float>::infinity() }, k_to);
+	};
+	BOOST_TEST(step() == 0u);
+}
+
+// Its lines would all be dropped, so the limit would not end the loops.
+BOOST_AUTO_TEST_CASE(AGridThatIsNotFinite_EndsAtOnce)
+{
+	constexpr float k_nan = std::numeric_limits<float>::quiet_NaN();
+	constexpr float k_infinity = std::numeric_limits<float>::infinity();
+	constexpr float k_large = std::numeric_limits<float>::max();
+	constexpr glm::vec3 x{ 1.f, 0.f, 0.f };
+	constexpr glm::vec3 z{ 0.f, 0.f, 1.f };
+	g_update = [&](const entt::registry& reg) {
+		constexpr glm::ivec2 most{ std::numeric_limits<int>::max() };
+		dd::grid(reg, glm::vec3{ k_nan }, x, z, most);
+		dd::grid(reg, {}, glm::vec3{ k_infinity }, z, most);
+		dd::grid(reg, {}, x, glm::vec3{ k_nan }, most);
+		dd::grid(reg, {}, x * k_large, z, most);
+		dd::grid(reg, {}, x, z * k_large, most);
+		dd::grid(reg, x * k_large, x * (k_large / 4.f), z, { 2, most.y });
 	};
 	BOOST_TEST(step() == 0u);
 }
