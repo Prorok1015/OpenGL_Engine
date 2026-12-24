@@ -1,6 +1,7 @@
 #include <snk/project/prj_project.h>
 #include <snk/common/fs_paths.h>
 #include <snk/project/prj_code.h>
+#include <snk/project/prj_packed_project.h>
 #include <snk/project/prj_link_check.h>
 #include <snk/platform/plt_link_check.h>
 #include <algorithm>
@@ -54,6 +55,28 @@ prj::open_result prj::open_project(const fs::path& path)
 		content_root = fs::canonical(content_root, ec);
 	}
 
+	result.context = std::move(context);
+	return result;
+}
+
+prj::open_result prj::open_packed_project(std::string_view manifest_json, const fs::path& pack)
+{
+	open_result result;
+	manifest_result parsed = parse_manifest(manifest_json);
+	if (!parsed.data) {
+		result.error = std::format("the project in '{}' cannot be read: {}", fs_paths::utf8_of(pack),
+			parsed.error ? to_string(*parsed.error) : std::string{ "unknown error" });
+		return result;
+	}
+	project_context context;
+	std::error_code ec;
+	const fs::path absolute = fs::absolute(pack, ec);
+	context.manifest_file = ec ? pack : absolute.lexically_normal();
+	context.root = context.manifest_file.parent_path();
+	context.data = std::move(*parsed.data);
+	context.prefab_limits = parsed.prefab_limits;
+	context.default_pipeline = std::move(parsed.default_pipeline);
+	context.engine_match = compare_engine_versions(context.data.engine, current_engine_version());
 	result.context = std::move(context);
 	return result;
 }

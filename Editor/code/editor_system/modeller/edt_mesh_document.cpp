@@ -194,6 +194,7 @@ edt::autosave_snapshot edt::mesh_document::autosave_capture() const
 		return out;
 	}
 	out.bytes = bytes_of(text);
+	out.file_version = m_disk_version;
 	return out;
 }
 
@@ -508,6 +509,13 @@ edt::save_result edt::mesh_document::save_impl(bool replace_foreign_geometry)
 	m_stale_message.clear();
 	announce();
 	return save_result::ok();
+}
+
+void edt::mesh_document::raise_conflict()
+{
+	if (!m_open) return;
+	m_disk_version = disk_state::unknown_version;
+	m_disk.raise([this] { announce(); });
 }
 
 std::string edt::mesh_document::revert()

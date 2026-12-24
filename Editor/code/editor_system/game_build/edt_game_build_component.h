@@ -51,6 +51,8 @@ namespace edt
 			std::function<bool()> live_mode_enabled;
 			// Null before the Play component exists and after it is gone.
 			std::function<play_session*()> play;
+			// The editor modules a reload left unloaded although the project has a build of them.
+			std::function<void(const std::vector<std::string>&)> modules_refused;
 		};
 
 		explicit game_build_component(ports from);

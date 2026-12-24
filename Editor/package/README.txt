@@ -12,7 +12,7 @@ The editor reads config\editor.cfg next to bin\ by itself, from any working dire
 Keep the folders side by side: the config refers to the engine's base resources as
 ../res_core/ and to the editor's own icons and templates as ../data/, relative to the
 config file. projects\sandbox is the test project; open another one with --project <folder>.
-Logs are written to logs\ relative to the working directory.
+Logs are written to .cache\logs\ in the project folder, without a project to %LOCALAPPDATA%\Snake\logs\.
 
 The SDK (include/, lib/, lib/cmake/snake_sdk) builds game modules: the editor finds it next to
 itself. find_package(snake_sdk) gives snk::engine (snk_engine.dll, the editor and game.dll) and
