@@ -167,7 +167,9 @@ BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 BOOST_AUTO_TEST_CASE(Cli_ReplayTakesAFileAndRunsAlone)
 {
 	cfg::variable<std::string> file{ "editor/replay_file", "" };
-	const restore_variables restore{ "app/headless_target_fps", "editor/headless" };
+	// --migrate and --mcp-stdio have set theirs by the time the call throws.
+	const restore_variables restore{ "app/headless_target_fps", "editor/headless", "editor/mcp_stdio", "project/allow_engine_version_mismatch",
+		"logger/file", "res/read_only_project", "res/watch_files", "scene/hot_reload" };
 	BOOST_TEST(run_cli({ "--headless", "--replay", "a.replay" }) == 1);
 	BOOST_TEST(*file == "a.replay");
 

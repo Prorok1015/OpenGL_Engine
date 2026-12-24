@@ -690,6 +690,8 @@ BOOST_AUTO_TEST_CASE(ActionsBoundAnewDuringTheRun_AreReplayedFromThatFrame)
 		auto other = std::make_shared<inp::action_map>();
 		other->add("Jump", { KB::J });
 		first.actions = other;
+		// A key that is down when its binding comes gives no press.
+		first.frame(0.01f, tape.get());
 		first.key(KB::J, true);
 		first.frame(0.01f, tape.get());
 		first.frame(0.01f, tape.get());
