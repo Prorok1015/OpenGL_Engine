@@ -400,6 +400,8 @@ struct play_fixture : test_util::module_env
 	std::vector<std::string> notices;
 	// What reads the worlds of Play a last time.
 	std::function<void()> before_worlds_go;
+	std::function<void()> paused_by_break;
+	std::function<bool()> breaks_are_off;
 	// What the check before Play finds (#597), and how often it ran.
 	std::vector<edt::preflight_problem> preflight_found;
 	int preflight_runs = 0;
@@ -407,6 +409,8 @@ struct play_fixture : test_util::module_env
 		.start_blocker = [this] { return start_blocked; }, .forget_runtime_entities = [this] { ++forgotten; },
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
 		.before_worlds_go = [this] { if (before_worlds_go) before_worlds_go(); },
+		.paused_by_break = [this] { if (paused_by_break) paused_by_break(); },
+		.breaks_are_off = [this] { return breaks_are_off && breaks_are_off(); },
 		.now = [this] { return clock; }, .pending_resources = [this] { return pending_resources; },
 		.project_root = report_root.path(), .breaks_file = report_root.path() / ".snk" / "play_breaks.json", .notify = [this](const std::string& message) { notices.push_back(message); },
 		.preflight = [this] { ++preflight_runs; return preflight_found; } } };
@@ -4356,6 +4360,8 @@ struct replay_fixture : play_fixture
 	replay_fixture()
 	{
 		before_worlds_go = [this] { replay.before_worlds_go("Play stopped"); };
+		paused_by_break = [this] { replay.paused_by_break(); };
+		breaks_are_off = [this] { return replay.replaying(); };
 		open_level();
 	}
 	~replay_fixture() { play.stop(); }
@@ -4413,6 +4419,23 @@ struct replay_fixture : play_fixture
 };
 
 using phase = edt::play_replay::phase;
+
+// Asks for a pause in its third and its sixth frame.
+struct pause_count
+{
+	int frames = 0;
+};
+void ask_for_pauses(entt::registry& world)
+{
+	auto& count = world.ctx().contains<pause_count>() ? world.ctx().get<pause_count>() : world.ctx().emplace<pause_count>();
+	if (++count.frames == 3 || count.frames == 6) static_cast<void>(scn::request_pause(world, "a wave ended"));
+}
+
+std::string text_of_file(const std::filesystem::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+}
 
 }
 
@@ -4475,6 +4498,57 @@ BOOST_AUTO_TEST_CASE(a_pause_by_a_person_is_replayed_and_one_during_the_replay_i
 	BOOST_TEST((play.state() == edt::play_state::paused));
 	BOOST_TEST(play.resume());
 	BOOST_TEST((play_set()->mode() == ecs::run_mode::play));
+}
+
+// The game pauses, a person goes on, the game pauses again: a replay gets there by itself, and through the session.
+BOOST_AUTO_TEST_CASE(the_pauses_the_game_asks_for_repeat_themselves_around_a_recorded_resume)
+{
+	BOOST_REQUIRE(contexts().game_layer()->systems().register_system<&ask_for_pauses>("play_test::ask_for_pauses"));
+	open_level(R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":5,"name":"w0","systems":["play_test::ask_for_pauses"]}]})");
+	replay.set_recording(true);
+	BOOST_REQUIRE(play.start());
+	frames(5);
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_TEST(play.frames_run() == 3u);
+	BOOST_TEST(play.resume());
+	frames(6);
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_TEST(play.frames_run() == 6u);
+	play.stop();
+	replay.set_recording(false);
+	BOOST_TEST(text_of_file(replay.recorded_file()).find("\"mode\":\"pause\"") == std::string::npos);
+
+	BOOST_TEST(replay.start(replay.recorded_file(), true) == "");
+	frames(4);
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_REQUIRE(play.paused_by().has_value());
+	BOOST_TEST((play.paused_by()->by == edt::play_reason::game));
+	frames(10);
+	BOOST_TEST((replay.state().at == phase::matched), replay.state().message);
+	BOOST_TEST(play.frames_run() == 6u);
+}
+
+BOOST_AUTO_TEST_CASE(a_pause_by_a_break_is_recorded_and_the_breaks_are_off_during_the_replay)
+{
+	BOOST_REQUIRE(!play.breaks().set({ { "scn.name", 0 } }).has_value());
+	replay.set_recording(true);
+	BOOST_REQUIRE(play.start());
+	frames(3);
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_TEST(play.frames_run() == 1u);
+	BOOST_TEST(play.resume());
+	frames(4);
+	play.stop();
+	replay.set_recording(false);
+	BOOST_TEST(text_of_file(replay.recorded_file()).find("\"mode\":\"pause\"") != std::string::npos);
+
+	BOOST_TEST(replay.start(replay.recorded_file(), true) == "");
+	frames(1);
+	BOOST_TEST((play.state() == edt::play_state::playing));
+	frames(8);
+	BOOST_TEST((replay.state().at == phase::matched), replay.state().message);
+	BOOST_TEST(play.frames_run() == 5u);
 }
 
 BOOST_AUTO_TEST_CASE(a_replay_that_parts_is_told_with_the_world)
@@ -4580,11 +4654,7 @@ BOOST_AUTO_TEST_CASE(what_a_recording_that_broke_off_did_not_compare_is_told)
 	BOOST_REQUIRE(play.start());
 	frames(65);
 	// As a crash leaves it: no last check, no end.
-	std::string text;
-	{
-		std::ifstream in(replay.recorded_file(), std::ios::binary);
-		text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-	}
+	const std::string text = text_of_file(replay.recorded_file());
 	play.stop();
 	replay.set_recording(false);
 	const std::filesystem::path cut = report_root.path() / "cut.replay";

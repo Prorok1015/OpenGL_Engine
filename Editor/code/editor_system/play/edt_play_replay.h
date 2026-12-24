@@ -90,6 +90,9 @@ namespace edt
 		// The run being recorded got what the file does not hold (gs::recorded_mark).
 		void mark(std::string_view what) { if (m_recorder) m_recorder->mark(what); }
 
+		// A break of the editor paused Play, not the game: see gs::input_recorder::run_state_set_outside.
+		void paused_by_break() { if (m_recorder) m_recorder->run_state_set_outside(); }
+
 		// play_state_changed: Play started, the tape goes in.
 		void on_play_state(play_state state, play_reason reason);
 		// Play is about to destroy its worlds, or a module reload to replace them.

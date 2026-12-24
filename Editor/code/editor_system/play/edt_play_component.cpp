@@ -93,6 +93,8 @@ edt::play_component::play_component(ports from)
 		return found;
 	};
 	options.before_worlds_go = [this] { if (m_replay) m_replay->before_worlds_go("Play stopped"); };
+	options.paused_by_break = [this] { if (m_replay) m_replay->paused_by_break(); };
+	options.breaks_are_off = [this] { return m_replay && m_replay->replaying(); };
 	options.forget_runtime_entities = [this] {
 		m_ports.game_view.forget_runtime_entities();
 		m_ports.viewport.forget_runtime_entities();

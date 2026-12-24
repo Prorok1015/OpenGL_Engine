@@ -226,4 +226,4 @@ namespace scn {
 	// One for the process: scene_init sets the open project's limits (the defaults without a project). Returns the
 	// limits it replaced. Not thread-safe: set while nothing spawns.
 	SNK_API spawn_limits set_spawn_limits(const spawn_limits& limits);
-}
+}

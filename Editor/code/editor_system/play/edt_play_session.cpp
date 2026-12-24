@@ -300,12 +300,16 @@ void edt::play_session::on_play_frame(scn::context_set& play, const std::optiona
 			});
 			return count;
 		});
+		if (m_options.breaks_are_off && m_options.breaks_are_off()) fired.reset();
 	}
 	// A system that runs while Play stands (run_in_edit) may ask every frame: the pause keeps its first reason.
 	const bool standing = m_state == play_state::paused && play.pending_steps() == 0 && frame == m_seen_frame;
 	m_seen_frame = frame;
 	if (pause_reason && !standing) pause_for(play_reason::game, *pause_reason, frame);
-	else if (fired) pause_for(play_reason::condition, std::move(*fired), frame);
+	else if (fired) {
+		pause_for(play_reason::condition, std::move(*fired), frame);
+		if (m_options.paused_by_break) m_options.paused_by_break();
+	}
 }
 
 void edt::play_session::pause_for(play_reason by, std::string reason, std::uint64_t frame)
