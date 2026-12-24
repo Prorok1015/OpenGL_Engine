@@ -114,7 +114,8 @@ tail -20 "$out/game_headless.log"
 check_log "$out/game_headless.log" "headless run"
 
 display_file="$work/display"
-Xvfb -displayfd 3 -noreset -screen 0 1280x720x24 -nolisten tcp 3> "$display_file" > "$out/xvfb.log" 2>&1 &
+# The window is 1920x1080: a smaller screen cuts the pictures.
+Xvfb -displayfd 3 -noreset -screen 0 1920x1080x24 -nolisten tcp 3> "$display_file" > "$out/xvfb.log" 2>&1 &
 xvfb_pid=$!
 for _ in $(seq 1 200); do
 	[[ ! -s "$display_file" ]] || break
