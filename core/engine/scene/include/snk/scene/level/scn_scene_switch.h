@@ -3,6 +3,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <entt/entity/fwd.hpp>
 #include <cstdint>
+#include <string_view>
 
 namespace scn
 {
@@ -32,6 +33,12 @@ namespace scn
 	// must not wait for the main thread (its own then_main, post_main, a resource the main thread finishes), or the
 	// switch hangs the frame. A request still loading when the game module is swapped is dropped with the set.
 	SNK_API bool request_level(const entt::registry& world, const res::tag& level);
+
+	// Asks the editor to pause Play (#565): the running frame is finished, the next does not start, and `reason` is shown
+	// to the person. Main thread only (as request_level). Several requests of one frame are one pause with the first
+	// reason. ONLY THE EDITOR'S PLAY PAUSES: in a game without the editor, and for the edited level, it returns false
+	// and nothing happens, so game logic must not rely on being paused.
+	SNK_API bool request_pause(const entt::registry& world, std::string_view reason);
 
 	// Where the last request of the set `world` belongs to stands.
 	SNK_API level_switch_state level_switch(const entt::registry& world);

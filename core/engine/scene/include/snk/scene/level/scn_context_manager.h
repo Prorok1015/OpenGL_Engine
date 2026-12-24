@@ -15,8 +15,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ds { class frame_metrics; }
@@ -94,6 +96,13 @@ namespace scn
 		void set_level_set_switchable(bool switchable);
 		// After a set was rebuilt by a request (the editor rebinds Play's camera and input to the new worlds).
 		void set_on_level_switched(std::function<void(scn::context_set&)> cb) { m_on_level_switched = std::move(cb); }
+
+		// The set called `name` may be paused by request_pause and is reported after each of its frames (#565): `after`
+		// gets the reason a pause was asked for, or nullopt. A reason asked for between frames is handed over before the
+		// next one runs. One watcher a name, kept across the set's recreation and set_game_layer; empty `after` removes it.
+		// Not for the set "level", which is never paused.
+		using set_frame_fn = std::function<void(scn::context_set&, const std::optional<std::string>& pause_reason)>;
+		void watch_set(std::string_view name, set_frame_fn after);
 
 		// Called after every successful hot reload of the level (world list or only the systems
 		// changed), so owners of per-world data (the editor) can resync. Contexts that are not
@@ -255,6 +264,8 @@ namespace scn
 		void watch_level(const res::tag& level_tag);
 		// Carries out every request whose level is ready, or marks it failed.
 		void apply_level_switches();
+		// `after_frame` false: only the sets with a pause asked for are reported.
+		void report_watched_sets(bool after_frame);
 		// Asks the resources for every requested level not asked for yet.
 		void start_level_loads();
 		void switch_level(scn::context_set& set, const res::tag& level_tag, const scn::level_desc& desc);
@@ -293,6 +304,7 @@ namespace scn
 		reload_result_callback m_on_reload_result;
 		bool m_level_set_switchable = true;
 		std::function<void(scn::context_set&)> m_on_level_switched;
+		std::vector<std::pair<std::string, set_frame_fn>> m_watched_sets;
 		std::shared_ptr<const bool> m_alive = std::make_shared<const bool>(true);
 		std::uint64_t m_game_layer_generation = 0;
 		const rnd::material_params_state* m_material_params = nullptr;

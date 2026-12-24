@@ -16,6 +16,7 @@
 namespace core { class project_module_host; }
 namespace inp { class input_router; }
 namespace prj { struct project_context; }
+namespace cmd { struct log_read_filter; }
 namespace res { class resource_system; }
 
 namespace edt
@@ -69,6 +70,8 @@ namespace edt
 			std::function<cmd::policy_mode(std::string_view)> agent_mode_of;
 			// Waits for the saves queued to user:// (res::save_service::flush); empty without the service.
 			std::function<void()> finish_user_writes;
+			// What log.read asks: play.status hands the game's pause reason through it. Null: as it is.
+			const cmd::log_read_filter* log_filter = nullptr;
 		};
 
 		explicit play_component(ports from);
