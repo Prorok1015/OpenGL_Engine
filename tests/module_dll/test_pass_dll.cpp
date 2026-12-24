@@ -2,6 +2,8 @@
 #include <snk/game/gs_game_module.h>
 #include <snk/game/gs_module_layout_key.h>
 #include <snk/render/rnd_pipeline_pass.h>
+#include <snk/scene/scn_debug_draw.h>
+#include <snk/scene/scn_scene_layer.h>
 #include <boost/json.hpp>
 #include <memory>
 #include <stdexcept>
@@ -46,6 +48,14 @@ public:
 	std::unique_ptr<rnd::pass_instance> create(const boost::json::object&) const override { return std::make_unique<outline_pass>(); }
 };
 
+// #566: a system of the library that draws every frame, and one box for long.
+void draw_debug(const entt::registry& world)
+{
+	const glm::vec3 at{ 0.f };
+	scn::debug_draw::line(world, at, glm::vec3{ 1.f });
+	scn::debug_draw::shape(world, scn::shape::make_box(at, glm::vec3{ 1.f }), { .seconds = 1e6f, .depth_test = true });
+}
+
 class pass_dll_module final : public gs::game_module
 {
 public:
@@ -53,8 +63,9 @@ public:
 	std::vector<std::string_view> depends_on() const override { return {}; }
 
 protected:
-	void register_content(scn::scene_layer&, ds::app_data_storage& data) override
+	void register_content(scn::scene_layer& layer, ds::app_data_storage& data) override
 	{
+		layer.systems().register_system<&draw_debug>("test_pass_dll::draw_debug");
 		if (!data.require<gs::module_context>().register_pass_type(std::make_unique<outline_type>())) {
 			throw std::runtime_error("the pass type is refused");
 		}

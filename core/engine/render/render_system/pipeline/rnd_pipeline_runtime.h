@@ -82,6 +82,7 @@ namespace rnd
 		// By the passes there are now: which views each is drawn in.
 		void choose_views();
 		void add_left_out(pipeline_problem problem);
+		void tell_undrawn_debug_lines(const render_packet_t& packet);
 
 		const target* find_target(std::string_view name) const;
 
@@ -92,6 +93,7 @@ namespace rnd
 		std::vector<std::string> m_problems;
 		std::vector<pipeline_problem> m_left_out;
 		std::vector<std::string> m_missing_types;
+		bool m_debug_lines_told = false;
 		// One per m_targets; as it is made between two views.
 		std::vector<view_target> m_view_targets;
 	};

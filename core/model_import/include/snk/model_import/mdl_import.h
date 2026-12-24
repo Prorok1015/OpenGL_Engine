@@ -5,6 +5,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/res_image_format.h>
 #include <boost/json/object.hpp>
+#include <glm/glm.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,10 @@
 // editor's import (in the decoder process) both call it, each with its own files, its own place to write and its names.
 namespace mdl
 {
+	// The "rotation" of a node from the rotation matrix, in degrees, as prefab_node rebuilds it. A half turn is written
+	// as 180, never -180: which of the two atan2 gives depends on the sign of a zero, and that on the build (#1859).
+	SNK_MODEL_IMPORT_API glm::vec3 node_rotation_degrees(const glm::mat4& rotation);
+
 	// A model can name any number of textures it does not ship: the import lists this many, and cuts each name to
 	// this many bytes (on a code point), so the answer of the decoder stays small (edt_decode_codec takes the same limits).
 	inline constexpr std::size_t k_max_missing_textures = 256;

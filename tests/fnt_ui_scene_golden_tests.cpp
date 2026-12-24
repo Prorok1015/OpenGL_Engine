@@ -1,8 +1,10 @@
 #include <boost/test/unit_test.hpp>
 
+#include "field_debug.h"
 #include "ui_sandbox_generator.hpp"
 #include "ui_sandbox_scene.hpp"
 #include "text_golden.hpp"
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/font_rasterizer/fnt_font_support.h>
@@ -14,6 +16,9 @@
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/level/scn_camera_marks.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/window/wnd_window_system.h>
@@ -233,6 +238,39 @@ BOOST_FIXTURE_TEST_CASE(UiGenerator_ReviewFrames, generator_picture_fixture, * t
 	click(hud_node("refuse"));
 	click(hud_node("create"));
 	keep_for_review("07_generator_refused");
+}
+
+// #566: the level without a HUD, in motion and in Pause with the debug draw off, which leaves nothing on the screen.
+BOOST_AUTO_TEST_CASE(DebugDraw_ReviewFrames, * tt::disabled())
+{
+	sandbox::register_field_debug_system(storage.require<ecs::system_factory>());
+	window = { 1920, 1080 };
+	auto& levels = storage.require<scn::context_manager>();
+	BOOST_REQUIRE(levels.load_level(res::tag::make("levels/debug_draw.desc")));
+	levels.level_set().set_mode(ecs::run_mode::play);
+	auto& field = state_of("field");
+	const entt::entity lens = field.view<scn::camera_component>().front();
+	auto& camera = field.get<scn::camera_component>(lens);
+	camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, window } };
+	camera.color_targets.push_back(target);
+	field.emplace<scn::window_camera>(lens);
+	const auto shown = [this](const std::string& name) {
+		for (int i = 0; i < k_frames; ++i) {
+			test_util::pump(tasks);
+			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+		}
+		BOOST_TEST(validating_driver()->state().total() == 0u);
+		golden::picture out = read(target, window);
+		golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), out);
+		return out;
+	};
+	BOOST_TEST(!one_colour(shown("08_debug_draw_moving")));
+
+	levels.level_set().set_mode(ecs::run_mode::pause);
+	cfg::set_variable("debug/draw", "false");
+	const golden::picture off = shown("09_debug_draw_paused_and_off");
+	cfg::set_variable("debug/draw", "true");
+	BOOST_TEST(one_colour(off));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

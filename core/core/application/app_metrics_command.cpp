@@ -127,8 +127,9 @@ namespace
 				"required": ["stages", "systems"], "additionalProperties": false },
 			"gpu_state": { "type": "string", "enum": ["measuring", "ready", "unsupported"] },
 			"gpu": { "type": "object", "properties": { "passes": ROWS }, "required": ["passes"], "additionalProperties": false },
-			"draws": { "type": "object", "properties": { "calls": { "type": "number" }, "triangles": { "type": "number" } },
-				"required": ["calls", "triangles"], "additionalProperties": false },
+			"draws": { "type": "object", "properties": { "calls": { "type": "number" }, "triangles": { "type": "number" },
+				"debug_lines": { "type": "number" }, "debug_lines_dropped": { "type": "number", "description": "Over debug/draw_max_lines of a world" } },
+				"required": ["calls", "triangles", "debug_lines", "debug_lines_dropped"], "additionalProperties": false },
 			"memory_state": { "type": "string", "enum": ["measuring", "ready"] },
 			"memory": { "type": "object", "properties": {
 				"rows": HELD,
@@ -213,7 +214,8 @@ cmd::registration app::register_metrics_command(cmd::command_registry& registry,
 			}
 		}
 		if (window && wanted(request, "draws")) {
-			out["draws"] = json::object{ { "calls", static_cast<double>(window->draws) }, { "triangles", static_cast<double>(window->triangles) } };
+			out["draws"] = json::object{ { "calls", static_cast<double>(window->draws) }, { "triangles", static_cast<double>(window->triangles) },
+				{ "debug_lines", static_cast<double>(window->debug_lines) }, { "debug_lines_dropped", static_cast<double>(window->debug_lines_dropped) } };
 		}
 		const bool wants_memory = wanted(request, "memory");
 		const bool wants_video = wanted(request, "video_memory");

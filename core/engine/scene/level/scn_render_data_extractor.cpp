@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/level/scn_camera_marks.h>
+#include "../scn_debug_draw_list.h"
 #include "../scn_text_request.h"
 #include "scn_own_targets.h"
 #include "scn_screen_overlays.h"
@@ -21,6 +22,7 @@
 #include <snk/render/text/rnd_text_geometry.h>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <algorithm>
 #include <format>
 #include <span>
@@ -175,6 +177,43 @@ namespace {
             frame.worlds.push_back(rnd::text_world{ world, first_run, run_count });
         }
         return waits;
+    }
+
+    constexpr float k_debug_text_px = 14.0f;
+
+    // The letters of the world's debug labels, the same for each of its cameras. A letter that still loads is left out; the view
+    // is drawn again anyway while it has labels.
+    void lay_debug_texts(const entt::registry& reg, rnd::text_services& services, std::pmr::vector<rnd::debug_glyph_t>& out)
+    {
+        if (!scn::detail::shows_debug_draw(reg)) return;
+        const auto& texts = scn::detail::find_debug_draw(reg)->texts();
+        std::size_t bytes = 0;
+        texts.visit([&](const scn::detail::debug_text& text) { bytes += text.length; });
+        if (bytes == 0) return;
+        out.reserve(bytes);
+        const rnd::glyph_atlas_options& atlas = services.atlas().options();
+        texts.visit([&](const scn::detail::debug_text& text) {
+            rnd::text_request request;
+            request.text = text.view();
+            request.size = k_debug_text_px;
+            request.wrap = rnd::text_wrap::none;
+            const auto layout = services.layout(services.default_font(), request, ds::frame_allocator());
+            if (layout->run.status != rnd::layout_status::ok) return;
+            services.request_glyphs(*layout);
+            const glm::vec2 corner{ std::round(-layout->run.bounds.x * 0.5f), -std::ceil(layout->run.bounds.y) };
+            for (const rnd::glyph_quad& quad : layout->run.quads) {
+                const rnd::glyph_cell* cell = services.glyph(*layout, quad);
+                if (!cell || !cell->ready) continue;
+                const rnd::text_glyph glyph = rnd::glyph_over_cell(quad, *cell, k_debug_text_px, atlas);
+                rnd::debug_glyph_t& letter = out.emplace_back();
+                letter.at = text.at;
+                letter.rect_px = glm::vec4{ corner + glyph.position, glyph.extent };
+                letter.uv_rect = glyph.uv_rect;
+                letter.color = text.color;
+                letter.page = services.page_texture(glyph.page);
+                letter.depth_test = text.depth_test;
+            }
+        });
     }
 
     void report_cut_effects(scn::context_manager& contexts, std::vector<scn::detail::view_row>& rows)
@@ -642,6 +681,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             world_lights.directional.push_back(dl);
         }
 
+        std::pmr::vector<rnd::debug_glyph_t> debug_glyphs(ds::frame_allocator());
+        if (m_text) lay_debug_texts(reg, *m_text, debug_glyphs);
+
         std::optional<hierarchy_places> places;
         std::optional<world_text_draws> texts;
         if (text_frame && context.data.has_value<rnd::frame_stream>() && !text_frame->worlds.empty()
@@ -903,6 +945,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     packet.debug_draws.lines.push_back(line);
                 }
             }
+            detail::extract_debug_draw(reg, packet.debug_draws);
+            packet.debug_draws.glyphs.assign(debug_glyphs.begin(), debug_glyphs.end());
 
             if (view) {
                 view->redraw = waits;

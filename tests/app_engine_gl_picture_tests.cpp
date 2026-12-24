@@ -6,6 +6,7 @@
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_grid.h>
@@ -1036,6 +1037,116 @@ BOOST_AUTO_TEST_CASE(PassParams_AsAFullscreenShaderReadsThem, * tt::disabled())
 	draw();
 	check_at({ 0.f, 0.f, 0.f }, { 0.f, 0.5f }, { 51, 102, 153 });
 	check_at({ 0.f, 0.f, 0.f }, { 1.f, 0.5f }, { 102, 76, 51 });
+}
+
+// #566: a line a pixel, so the patch is filled wherever the rasterizer puts a line.
+BOOST_AUTO_TEST_CASE(DebugLines_AreOverThePicture_OrBehindWhatIsInFrontOfThem, * tt::disabled())
+{
+	constexpr float pixel = 2.f / static_cast<float>(k_side);
+	constexpr color red{ 255, 0, 0 };
+	const auto patch = [&](const glm::vec3& corner, bool depth_test) {
+		scn::debug_draw::grid(world->state(), corner, { pixel, 0.f, 0.f }, { 0.f, 0.25f, 0.f }, { 16, 1 },
+			{ .color = { 1.f, 0.f, 0.f, 1.f }, .seconds = 1e6f, .depth_test = depth_test });
+	};
+	add_quad(k_bottom_left, material({}));
+	add_quad(k_bottom_right, material({}));
+	patch({ -0.625f, -0.625f, -5.f }, true);
+	patch({ 0.375f, -0.625f, -5.f }, false);
+	patch({ -0.625f, 0.375f, -5.f }, true);
+	patch({ -0.625f, -0.25f, -1.f }, true);
+
+	draw();
+	check_point({ -0.5f, -0.5f }, pixel_at({ -0.8f, -0.8f }));
+	BOOST_TEST((pixel_at({ -0.5f, -0.5f }) != red));
+	check_point({ 0.5f, -0.5f }, red);
+	check_point({ -0.5f, 0.5f }, red);
+	check_point({ -0.5f, -0.1f }, red);
+}
+
+// #566: the letter has ink in the upper half of its box alone, so a label upside down or an empty page shows. At 14 px that is
+// 7.75 to 12.7 px above the point and 3.4 px to the left of it to 2.1 px to the right. Two other letters keep it off both edges of the
+// atlas page.
+BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHideBehindAThing, * tt::disabled())
+{
+	struct upper_half_rasterizer final : rnd::glyph_rasterizer_interface
+	{
+		batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
+			std::stop_token) const override
+		{
+			constexpr int spread = rnd::sdf_spread_px;
+			constexpr std::uint32_t low_letter = 1;
+			batch_result result;
+			for (const rnd::glyph_request& request : requests) {
+				const glm::ivec2 box{ 19, request.key.glyph == low_letter ? 10 : 34 };
+				rnd::glyph_raster raster;
+				raster.request = request;
+				raster.size = box + 2 * spread;
+				raster.offset = { 2 - spread, 34 + spread };
+				for (int y = 0; y < raster.size.y; ++y) {
+					for (int x = 0; x < raster.size.x; ++x) {
+						const glm::vec2 half{ static_cast<float>(box.x) * 0.5f, static_cast<float>(box.y) * 0.25f };
+						const glm::vec2 out = glm::abs(glm::vec2{ x, y } + 0.5f - static_cast<float>(spread) - half) - half;
+						const float distance = glm::length(glm::max(out, 0.f)) + std::min(std::max(out.x, out.y), 0.f);
+						const float field = std::clamp(0.5f - distance * 0.5f / static_cast<float>(spread), 0.f, 1.f);
+						raster.pixels.push_back(static_cast<std::uint8_t>(field * 255.f + 0.5f));
+					}
+				}
+				result.rasters.push_back(std::move(raster));
+			}
+			return result;
+		}
+	};
+	auto& resources = storage.require<res::resource_system>();
+	auto& services = storage.require<rnd::text_services>();
+	resources.registrate_adapter<test_fonts::tfont_desc_adapter>(test_fonts::tfont_desc_adapter::INFO);
+	resources.store(services.default_font(), test_util::to_bytes("glyph 66 600\nglyph 67 600\nglyph 65 600\n"));
+	services.set_glyph_rasterizer(std::make_shared<upper_half_rasterizer>(),
+		[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
+			done(work(std::stop_token{}));
+		});
+
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left, green);
+	add_quad(k_bottom_right, green);
+	add_quad(k_top_left, green);
+	const auto label = [this](glm::vec3 at, bool depth_test, std::string_view letters = "A") {
+		scn::debug_draw::text(world->state(), at, letters, { .color = { 1.f, 0.f, 0.f, 1.f }, .seconds = 1e6f, .depth_test = depth_test });
+	};
+	label({ 0.5f, 0.5f, -5.f }, false, "BC");
+	label({ -0.5f, -0.5f, -5.f }, false);
+	label({ 0.5f, -0.5f, -5.f }, true);
+	label({ -0.5f, 0.5f, -1.f }, true);
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	draw();
+	resources.unregistrate_adapter(test_fonts::tfont_desc_adapter::INFO);
+
+	constexpr color red{ 255, 0, 0 };
+	constexpr color quad{ 0, 255, 0 };
+	// The middle of a pixel, counted from the point: x right, y up.
+	const auto beside = [](glm::vec2 point, int x, int y) {
+		return point + (glm::vec2{ x, y } + 0.5f) * 2.f / static_cast<float>(k_side);
+	};
+	const glm::vec2 over{ -0.5f, -0.5f };
+	const glm::vec2 hidden{ 0.5f, -0.5f };
+	const glm::vec2 in_front{ -0.5f, 0.5f };
+	BOOST_TEST_CONTEXT("over a thing in front of its point, and before the thing with the depth test") {
+		for (const glm::vec2 point : { over, in_front }) {
+			check_point(beside(point, -1, 10), red);
+			check_point(beside(point, -1, 4), quad);
+			check_point(beside(point, -1, -5), quad);
+		}
+	}
+	BOOST_TEST_CONTEXT("behind a thing") { check_point(beside(hidden, -1, 10), quad); }
+
+	// Red that only faded into the green would keep their sum.
+	int darkest = 510;
+	for (int y = 10; y < 18; ++y) {
+		const color found = pixel_at(beside(over, -1, y));
+		darkest = std::min(darkest, found[0] + found[1]);
+	}
+	BOOST_TEST(darkest < 150);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
