@@ -60,6 +60,9 @@ namespace edt
 		std::function<std::optional<std::string>()> index_wait;
 		// Unsaved changes of a document; nullopt: none.
 		std::function<std::optional<std::string>()> unsaved_reason;
+		// The runtime modules of the project the editor does not run: the plan and the migration are refused while there is
+		// one, as `editor --migrate` refuses, for its types would read as unknown. Null: none.
+		std::function<std::vector<std::string>()> unloaded_modules;
 		// Closes the prefab editor and the data documents, lets go of the level (detach) and returns its tag (invalid: none).
 		std::function<res::tag()> close_documents_and_detach_level;
 		// Called on the main thread before the apply starts (the level's watch); the level load watches again.

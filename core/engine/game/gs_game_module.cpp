@@ -3,6 +3,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_game_settings_registry.h>
+#include <snk/game/gs_package_assets.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
 #include <snk/game/gs_user_settings_file.h>
@@ -62,7 +63,8 @@ namespace {
 			m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr);
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
 				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts,
-				root.has_value<rnd::render_system>() ? &root.require<rnd::render_system>() : nullptr);
+				root.has_value<rnd::render_system>() ? &root.require<rnd::render_system>() : nullptr,
+				root.has_value<gs::package_assets>() ? &root.require<gs::package_assets>() : nullptr, module);
 			if (root.has_value<gs::setting_delivery>()) {
 				m_delivery = &root.require<gs::setting_delivery>();
 				m_delivery->bind(m_storage.require<gs::game_settings>(), *m_layer, m_contexts);
@@ -97,6 +99,7 @@ namespace {
 			// without): they run now, while the layer is there, so none of them holds the module's code past its unload
 			// (#406). Only those: the rest of the main queue waits for its frame.
 			ds::detail::run_pending_main(m_layer->tasks());
+			m_storage.require<gs::module_context>().withdraw_package_assets();
 			// Already gone, unless the module's shutdown threw before that.
 			m_storage.require<gs::module_context>().release_pass_types();
 			// After the continuations above, which may still register one.
@@ -242,8 +245,10 @@ namespace {
 }
 
 gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
-	inp::input_router* input, scn::context_manager* contexts, rnd::render_system* render)
-	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts), m_render(render)
+	inp::input_router* input, scn::context_manager* contexts, rnd::render_system* render, gs::package_assets* assets,
+	std::string_view module)
+	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts), m_render(render),
+	m_package_assets(assets), m_module(module)
 {
 	if (m_input) m_layer.keep(module_input_cleanup{ m_input->liveness() });
 	if (!m_render) {
@@ -343,6 +348,26 @@ bool gs::module_context::image_failed(const res::tag& image) const
 void gs::module_context::release_images()
 {
 	if (m_images) m_images->close();
+}
+
+bool gs::module_context::package_asset(std::string_view tag)
+{
+	const res::tag asset{ tag };
+	if (asset.protocol() != res::tag::default_protocol() || asset.relative().empty()) {
+		egLOG_ERROR("project/package", "module '{}': package_asset(\"{}\"): expected a res:// file, or a folder ending with '/'", m_module, tag);
+		return false;
+	}
+	if (m_package_assets) {
+		m_package_assets->add(&m_layer, m_module, asset.view());
+	}
+	return true;
+}
+
+void gs::module_context::withdraw_package_assets()
+{
+	if (m_package_assets) {
+		m_package_assets->remove(&m_layer);
+	}
 }
 
 bool gs::module_context::register_component(desc::type_schema schema)

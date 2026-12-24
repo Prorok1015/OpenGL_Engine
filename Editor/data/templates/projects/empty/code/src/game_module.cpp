@@ -121,7 +121,7 @@ public:
 	std::string_view name() const override { return SNK_GAME_MODULE_NAME; }
 
 protected:
-	void register_content(scn::scene_layer& layer, ds::app_data_storage&) override
+	void register_content(scn::scene_layer& layer, ds::app_data_storage& data) override
 	{
 		layer.descs().register_component_desc<spin_desc>("game.spin_desc");
 		layer.assembler().register_desc_spawner("game.spin_desc", assemble_spin);
@@ -132,6 +132,8 @@ protected:
 		layer.systems().register_system<&spin_system>("game::spin");
 
 		layer.descs().register_document<game_config>("game.config");
+		// Only the code names this file, so the package of the game would miss it.
+		data.require<gs::module_context>().package_asset("res://config/game.desc");
 		// Add "game::read_config" to the "systems" of a world in res/levels/main.desc to run it there.
 		layer.systems().register_system<&game_config_reader::run, game_config_reader>(
 			std::string{ "game::read_config" }, {}, std::ref(layer.resources()));

@@ -79,6 +79,8 @@ namespace edt
 		save_result save() override;
 		// The source's bytes Save would write (#1186): the poly file only, the geometry pair is derived from it.
 		autosave_snapshot autosave_capture() const override;
+		// code_version_of the file as the document read or wrote it; disk_state::unknown_version after raise_conflict.
+		const std::string& disk_version() const { return m_disk_version; }
 		bool edits_locked() const override { return m_locked && m_locked(); }
 		void bind_events(editor_events* events) override { m_events = events; }
 
@@ -96,6 +98,9 @@ namespace edt
 		save_result overwrite_geometry();
 
 		bool changed_on_disk() const { return m_open && m_disk.changed(); }
+		// The edits were made over another file than the one on disk (a restored autosave): the flag of changed_on_disk() is set
+		// and stays until a reload or an overwrite.
+		void raise_conflict();
 		// Takes the source as the file holds it now and drops the edits. The error text, empty when it worked.
 		std::string revert();
 		std::string reload() { return revert(); }

@@ -72,6 +72,8 @@ namespace gs
 		virtual void shutdown_content(scn::scene_layer&, ds::app_data_storage&) {}
 	};
 
+	class package_assets;
+
 	// Where a game module's layer may store and erase resources: memory://modules/<module>/ (MODULE_LAYER.md). Any
 	// other tag, res:// included, is refused with std::logic_error.
 	SNK_API std::string module_resource_prefix(std::string_view module);
@@ -85,7 +87,8 @@ namespace gs
 		// With an input router, the layer keeps a cleanup that takes every input stack layer of the module away when the layer goes
 		// (unload, code reload): a module's layers never outlive it in a set that survives it.
 		module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
-			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr, rnd::render_system* render = nullptr);
+			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr, rnd::render_system* render = nullptr,
+			package_assets* assets = nullptr, std::string_view module = {});
 
 		// A command in the process-wide registry; false when there is none or it refused the command (logged).
 		bool add_command(cmd::command_desc desc);
@@ -152,6 +155,14 @@ namespace gs
 		// a pass, a frame or a pipeline build: the unload releases them then.
 		void release_pass_types();
 
+		// Puts an asset into the packaged game that only the module's code names (module API 4.1, EPIC-71): the cook follows the
+		// references in the data and cannot see a tag in code. A res:// file, or a folder with everything in it when it ends
+		// with '/'. Call it in register_content; it loads nothing, and a game that runs from its pack ignores it. A file that is
+		// not there fails the cook, not the load. False, logged, for anything but a res:// tag.
+		bool package_asset(std::string_view tag);
+		// The engine calls it when the layer goes.
+		void withdraw_package_assets();
+
 		// A picture the module made while it runs (EPIC-65, #1825): a PNG or JPEG file in memory, decoded on the workers. The tag
 		// goes wherever a texture's does (scn::ui_image::texture); the engine chooses it from the module, the set and `name`, and the
 		// same name in the same set always has the same one. The name again replaces the picture, the last registration wins:
@@ -192,6 +203,8 @@ namespace gs
 		rnd::render_system* m_render = nullptr;
 		// rnd::pass_type_registration, which a module does not see.
 		std::vector<std::shared_ptr<void>> m_pass_types;
+		package_assets* m_package_assets = nullptr;
+		std::string m_module;
 		// Null: m_no_images says why.
 		std::shared_ptr<module_images> m_images;
 		std::string m_no_images;

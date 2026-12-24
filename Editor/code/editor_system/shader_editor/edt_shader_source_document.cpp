@@ -354,9 +354,9 @@ edt::save_result edt::shader_source_document::save()
 
 void edt::shader_source_document::raise_conflict()
 {
-	if (m_open) {
-		m_disk.raise([this] { announce(); });
-	}
+	if (!m_open) return;
+	m_disk_version = disk_state::unknown_version;
+	m_disk.raise([this] { announce(); });
 }
 
 std::string edt::shader_source_document::revert()
@@ -456,6 +456,7 @@ edt::autosave_snapshot edt::shader_source_document::autosave_capture() const
 	const bool typing_waits = m_pending_edits && m_peek_edits && m_pending_edits();
 	file.text = typing_waits ? fold_line_breaks(m_peek_edits()) : m_text;
 	out.bytes = bytes_of(write_shader_text(file));
+	out.file_version = m_disk_version;
 	return out;
 }
 
