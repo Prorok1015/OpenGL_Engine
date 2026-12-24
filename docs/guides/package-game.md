@@ -86,4 +86,5 @@ data.require<gs::module_context>().package_asset("res://dialogs/");  // папк
 
 - `resource pack '...': the manifest does not match its hash` — пак повреждён, скопируйте пакет заново. Проверяется список файлов пака, а не содержимое каждого файла.
 - `was made for engine ...` — исполняемый файл и пак от разных сборок.
-- Лог без окна: `<имя> --headless --set game/exit_after_level_loaded true`. Код 0 значит, что стартовый уровень загрузился.
+- Игра с окном ничего не пишет в консоль. Её лог — `logs/engine.log` в папке игрока, причина падения — `crash.log` рядом. Если запуск сорвался раньше, лог — `startup.log` в `%LOCALAPPDATA%\Snake` (Linux: `~/.local/state/snake`).
+- Лог в консоли, без окна: `<имя> --headless --set game/exit_after_level_loaded true`. Код 0 значит, что стартовый уровень загрузился.

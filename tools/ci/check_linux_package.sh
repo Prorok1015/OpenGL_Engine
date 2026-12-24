@@ -36,10 +36,13 @@ mkdir -p "$work" "$out"
 xvfb_pid=""
 game_pid=""
 moved=()
+# A shipping game with a window writes no log to the console (#594).
+gl_log="$work/user_gl/logs/engine.log"
 cleanup() {
 	[[ -z "$game_pid" ]] || kill "$game_pid" 2>/dev/null || true
 	[[ -z "$xvfb_pid" ]] || kill "$xvfb_pid" 2>/dev/null || true
 	for folder in "${moved[@]}"; do mv "$folder.hidden" "$folder"; done
+	[[ ! -f "$gl_log" ]] || cp "$gl_log" "$out/game_gl.log"
 }
 trap cleanup EXIT
 
@@ -120,16 +123,22 @@ done
 [[ -s "$display_file" ]] || fail "Xvfb gave no display number after 20 s"
 display=":$(head -n 1 "$display_file")"
 
-log="$out/game_gl.log"
 player DISPLAY="$display" LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 timeout --kill-after=10 "$gl_limit" "$clean/$name" \
-	--set resource/user_path "$work/user_gl" > "$log" 2>&1 &
+	--set resource/user_path "$work/user_gl" > "$out/game_gl.console" 2>&1 &
 game_pid=$!
 
-# The game holds each picture for 8 s of its own time and names it in the log.
+show_gl_logs() {
+	for file in "$out/game_gl.console" "$gl_log" "$work/home/.local/state/snake/startup.log" \
+		"$work/home/.local/state/snake/crash.log" "$work/user_gl/logs/crash.log"; do
+		[[ ! -s "$file" ]] || { echo "---- $file"; tail -40 "$file"; }
+	done
+}
+
+# The game holds each picture for 8 s of its own time and names it in the log, which reaches the file within a second.
 take_picture() {
 	local number="$1" window
-	while ! grep -q "picture $number" "$log"; do
-		kill -0 "$game_pid" 2>/dev/null || { tail -40 "$log"; fail "the game ended before picture $number"; }
+	while ! grep -qs "picture $number" "$gl_log"; do
+		kill -0 "$game_pid" 2>/dev/null || { show_gl_logs; fail "the game ended before picture $number"; }
 		sleep 0.2
 	done
 	sleep 3
@@ -142,10 +151,10 @@ take_picture 2
 rc=0
 wait "$game_pid" || rc=$?
 game_pid=""
-tail -20 "$log"
+show_gl_logs
 [[ $rc -eq 0 ]] || fail "the packaged game exited with $rc with OpenGL (124 = timed out)"
-check_log "$log" "OpenGL run"
-grep -q "picture 2: 'FROM THE PACK'" "$log" || fail "the file only the code names was not read"
+check_log "$gl_log" "OpenGL run"
+grep -q "picture 2: 'FROM THE PACK'" "$gl_log" || fail "the file only the code names was not read"
 
 size="$(identify -format '%w %h' "$out/picture_1.png")"
 read -r width height <<< "$size"
