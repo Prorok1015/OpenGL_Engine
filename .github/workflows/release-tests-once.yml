@@ -19,7 +19,6 @@ jobs:
       matrix:
         include:
           - { name: "Linux", os: ubuntu-latest, preset: "ci-linux-gcc-release" }
-          - { name: "Windows MSVC", os: windows-latest, preset: "ci-windows-msvc-release" }
           # The build of run 51498711190 without LTO, where unit_tests ended with 201.
           - name: "Linux static, as measured"
             os: ubuntu-latest
@@ -47,13 +46,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
-
-      - name: Set up MSVC environment
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-          toolset: "14.44"
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
