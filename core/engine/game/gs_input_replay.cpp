@@ -47,13 +47,6 @@ namespace
 		std::uint64_t m_hash = 0xcbf29ce484222325ull;
 	};
 
-	std::uint64_t hash_of(std::string_view bytes)
-	{
-		hasher out;
-		out.add(bytes);
-		return out.value();
-	}
-
 	std::map<std::string, std::uint64_t> digest_of_world(const scn::world_context& world, const scn::component_catalog& catalog, std::set<std::string>& unchecked)
 	{
 		const entt::registry& reg = world.state();

@@ -4435,7 +4435,7 @@ struct replay_fixture : play_fixture
 			opened.emplace_back(level, std::move(bytes));
 			done(refuse_level);
 		},
-		.activate_world = [this](const std::string& world) { return world == "w0"; },
+		.activate_world = [](const std::string& world) { return world == "w0"; },
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
 		.notify = [this](const std::string& message) { told.push_back(message); }, .project_root = report_root.path() } };
 	edt::connection follows = events.play_state_changed.subscribe([this](edt::play_state state, edt::play_reason reason) { replay.on_play_state(state, reason); });

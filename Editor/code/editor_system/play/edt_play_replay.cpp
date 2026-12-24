@@ -355,7 +355,8 @@ bool edt::play_replay::tick()
 
 void edt::play_replay::watch()
 {
-	m_ports.each_frame(std::format("edt/play_replay/{}", ++m_watch), [this, watch = m_watch, alive = std::weak_ptr<int>(m_alive)] {
+	const std::uint64_t watch = ++m_watch;
+	m_ports.each_frame(std::format("edt/play_replay/{}", watch), [this, watch, alive = std::weak_ptr<int>(m_alive)] {
 		return !alive.expired() && watch == m_watch && tick();
 	});
 }
