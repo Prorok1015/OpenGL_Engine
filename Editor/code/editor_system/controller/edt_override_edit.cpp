@@ -374,16 +374,17 @@ namespace
 std::optional<edt::override_edit::missing_prefab> edt::override_edit::missing_prefab_on(
 	scn::ecs_assembler& assembler, const prefab_node& owner, std::span<const uint64_t> target, const res::tag& file)
 {
-	// Asked before expanding: expand_instance would wait for a prefab that is still loading.
-	if (!referenced_prefab(owner)) return unloaded_reference(owner);
 	std::vector<std::unique_ptr<prefab_node>> keep;
 	const prefab_node* raw = &owner;
-	const prefab_node* composed = expand_node(assembler, owner, keep, file);
 	for (const uint64_t id : target) {
+		// Asked before expanding: expand_instance would wait for a prefab that is still loading.
+		if (!referenced_prefab(*raw)) {
+			if (std::optional<missing_prefab> missing = unloaded_reference(*raw)) return missing;
+		}
+		const prefab_node* composed = expand_node(assembler, *raw, keep, raw == &owner ? file : res::tag{});
 		const auto child = std::ranges::find(composed->children, id, &prefab_node::node_id);
-		if (child == composed->children.end()) return unloaded_reference(*raw);
+		if (child == composed->children.end()) return std::nullopt;
 		raw = &*child;
-		composed = expand_node(assembler, *raw, keep);
 	}
 	return std::nullopt;
 }

@@ -462,6 +462,7 @@ void edt::problems_component::go_to(const desc_target& target)
 	}
 	if (!m_ports.open_asset(resource, true)) {
 		m_ports.context.dialogs().message(message_level::info,
-			std::format("'{}' cannot be opened: the editor does not edit this file, and no node of the open level embeds it", target.resource));
+			std::format("'{}' cannot be opened: the editor does not edit this file, and no node of the open level embeds it "
+				"(it may be embedded inside a prefab)", target.resource));
 	}
 }
