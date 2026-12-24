@@ -50,6 +50,11 @@ std::function<bool(std::string_view, const core::library_copy&)> editor::project
 	};
 }
 
+void editor::leave_application(ds::app_data_storage& data)
+{
+	if (data.has_value<edt::editor_system>()) data.require<edt::editor_system>().leave_application();
+}
+
 void editor::editor_module::register_services(ds::app_data_storage& data)
 {
 	using namespace components;

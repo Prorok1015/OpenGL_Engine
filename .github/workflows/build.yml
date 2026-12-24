@@ -329,6 +329,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
 
       - name: Build editor and unit_tests
+        id: build
         run: cmake --build build/${{ matrix.preset }} --target ${{ matrix.targets || 'editor unit_tests' }} --parallel
 
       - name: Compiler cache statistics
@@ -377,9 +378,10 @@ jobs:
           exit "$failed"
 
       # #1623: the only run of the engine's shaders whose colours are checked: unit_tests on a real GL driver (Mesa's software
-      # one under Xvfb). Off by default, for the other runs have no display.
+      # one under Xvfb). Off by default, for the other runs have no display. It runs after failed unit tests too (#1638): a
+      # run tells what the pictures are like whatever else is wrong, and the job stays red by the step that failed.
       - name: Run the GL picture tests
-        if: matrix.preset == 'ci-linux-clang-debug'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.preset == 'ci-linux-clang-debug' }}
         timeout-minutes: 5
         working-directory: build/${{ matrix.preset }}
         run: |
@@ -403,6 +405,15 @@ jobs:
         with:
           name: generated-import-golden
           path: build/ci-linux-clang-debug/generated_import_golden
+          if-no-files-found: ignore
+
+      # #1638: pictures of the UI scene for a person to look at, compared with nothing; from every run that got this far.
+      - name: Upload the UI scene review frames
+        if: always() && matrix.preset == 'ci-linux-clang-debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-scene-review
+          path: build/ci-linux-clang-debug/ui_scene_review
           if-no-files-found: ignore
 
       # #1620: the same for the recorded driver frames of tests/data/pipeline_golden (rnd_pipeline_call_fixture_tests).
@@ -682,6 +693,32 @@ jobs:
           grep -q "module 'game' loaded" headless_out/template/editor.log
           grep -q "editor module 'game_editor' loaded" headless_out/template/editor.log
 
+      # #1638: the sandbox's own module. Without its build the UI scene opens and the only error is the system the module
+      # registers; built against the SDK as Build > Build Game does, the editor loads it and nothing is wrong.
+      - name: The sandbox's game module against the build tree SDK
+        run: |
+          proj="${RUNNER_TEMP}/sandbox_project"
+          rm -rf "$proj"
+          cp -r projects/sandbox "$proj"
+          open_ui_scene() {
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$1/final.png" \
+              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_scene.desc
+          }
+          errors() { grep -E '\[(error|critical)\]' "headless_out/$1/editor.log"; }
+          level_loaded() { grep -q "level loaded: .*ui_scene.desc" "headless_out/$1/editor.log"; }
+          missing="unknown system 'sandbox::ui_scene'"
+          open_ui_scene sandbox_without_module
+          level_loaded sandbox_without_module
+          grep -qF "$missing" headless_out/sandbox_without_module/editor.log
+          if errors sandbox_without_module | grep -vF "$missing"; then exit 1; fi
+          export SNAKE_SDK_DIR="${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/snake_sdk"
+          (cd "$proj/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+          test -f "$proj/build/bin/libsandbox_ui_scene.so"
+          open_ui_scene sandbox_with_module
+          grep -q "module 'sandbox_ui_scene' loaded" headless_out/sandbox_with_module/editor.log
+          level_loaded sandbox_with_module
+          if errors sandbox_with_module; then exit 1; fi
+
       # EPIC-58 S6 (#757): the migration command line. The repository's sandbox needs no migration: a check that names
       # the file, never a rewrite. tests/static_game/project is left out: its module is compiled into the static host
       # and is not built for the editor here, so its own types would be unknown_type. The template project (its module
@@ -805,7 +842,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: template-module-log
-          path: headless_out/template/
+          path: |
+            headless_out/template/
+            headless_out/sandbox_*/
           if-no-files-found: warn
 
   # SNK_WITH_ASSIMP=OFF (EPIC-41 US-41-7, #105): assimp is not configured, the model importer and the editor
@@ -1188,6 +1227,27 @@ jobs:
           "$tool" projects/sandbox/res --base core/res --edt Editor/data --check || status=1
           echo "::endgroup::"
           exit $status
+
+      # #1638: nobody builds locally, so the bytes to commit come from here: the trees as desc_resave writes them.
+      - name: Write the desc files as the engine does
+        if: failure()
+        shell: bash
+        run: |
+          tool="$PWD/build/ci-linux-coverage/tools/desc_resave/desc_resave"
+          out="$RUNNER_TEMP/resaved"
+          mkdir -p "$out/core" "$out/sandbox"
+          cp -a core/res "$out/core/res"
+          cp -a projects/sandbox/res "$out/sandbox/res"
+          "$tool" "$out/core/res" || true
+          "$tool" "$out/sandbox/res" --base "$out/core/res" --edt "$PWD/Editor/data" || true
+
+      - name: Upload the desc files as the engine writes them
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resaved-desc
+          path: ${{ runner.temp }}/resaved/**/*.desc
+          if-no-files-found: ignore
 
       - name: Fail if unit tests or the shard check failed
         if: env.UNIT_TESTS_EXIT != '0' || env.TEST_SHARDS_EXIT != '0'

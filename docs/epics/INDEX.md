@@ -86,6 +86,9 @@
 | [EPIC-47](infrastructure/EPIC-47.md) | ds::string_id — хешированные идентификаторы строк | frozen — низкий приоритет для «Химеры» |
 | [EPIC-49](infrastructure/EPIC-49.md) | Engine Componentization & Module Wiring — чистое разделение на компоненты | done |
 | [EPIC-57](infrastructure/EPIC-57.md) | Asset Identity & Database — постоянный ID ассета (`.resource`), база ассетов, обратные зависимости (#27) | design |
+| [EPIC-71](infrastructure/EPIC-71.md) | Cook & Package — обход и проверка ресурсов, пак, упаковка игры (#46) | design |
+| [EPIC-72](infrastructure/EPIC-72.md) | SDK & Project Upgrade — пример расширения, обновление проекта, установленный и локальный редактор (#47) | design |
+| [EPIC-73](infrastructure/EPIC-73.md) | Diagnostics & Docs — метрики кадра, памяти и задач в редакторе, контекст операции в логах (#48, часть #49) | design |
 | [EPIC-80](infrastructure/EPIC-80.md) | Game Code in wasm Sandbox — один исходник игры: песочница wasm / нативная DLL / нативный статический (#1084) | idea |
 
 ### Runtime
