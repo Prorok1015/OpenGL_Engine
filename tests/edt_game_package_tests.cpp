@@ -251,10 +251,20 @@ BOOST_AUTO_TEST_CASE(WhatIsNotThisCommandsOwnInTheOutputIsNeverTouched)
 	BOOST_TEST(package().code == edt::k_package_done);
 	BOOST_TEST(package().code == edt::k_package_done);
 
-	for (const char* name : { "report.json", "Report.MD", ".previous" }) {
+	for (const char* name : { "report.json", "Report.MD" }) {
 		request.project_name = name;
 		BOOST_TEST(package().code == edt::k_package_refused, name);
 	}
+
+	// A leading dot is cut from the name, so such a project cannot reach the folders this command keeps for itself.
+	const auto earlier = contents(folder());
+	write(request.output / ".previous" / "notes.txt", "mine");
+	request.project_name = ".previous";
+	const edt::package_result dotted = package();
+	BOOST_TEST(dotted.code == edt::k_package_done, dotted.message);
+	BOOST_TEST((dotted.folder == request.output / "previous"));
+	BOOST_TEST(read(request.output / ".previous" / "notes.txt") == "mine");
+	BOOST_TEST((contents(request.output / "My Game") == earlier));
 }
 
 BOOST_AUTO_TEST_CASE(WhatAnInterruptedRemovalLeftDoesNotBlockTheNextRun)
