@@ -1,5 +1,6 @@
 #include <snk/input/inp_input_router.h>
 #include <algorithm>
+#include <cstddef>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <string_view>
@@ -10,6 +11,19 @@ namespace
 	bool contains(const glm::ivec4& rect, glm::vec2 pos)
 	{
 		return pos.x >= rect.x && pos.x <= rect.z && pos.y >= rect.y && pos.y <= rect.w;
+	}
+
+	inp::routed_input full_state(const inp::input_state& raw, const glm::ivec4* rect)
+	{
+		inp::routed_input out{ raw, true };
+		out.state.mouse_dir = glm::vec2{ 0.f };
+		if (rect) {
+			const glm::vec2 half_size = glm::vec2{ rect->z - rect->x, rect->w - rect->y } * 0.5f;
+			if (half_size.x > 0.f && half_size.y > 0.f) {
+				out.state.mouse_dir = raw.mouse_dir / half_size;
+			}
+		}
+		return out;
 	}
 }
 
@@ -48,6 +62,14 @@ void inp::input_router::bind_game_view(input_target target, const glm::ivec4& re
 std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std::string_view set) const
 {
 	if (const display_hold* held = held_display(set)) return game_view{ held->view };
+	if (const substituted_input* substitute = substitute_of(set)) {
+		switch (substitute->feed.from) {
+		case input_feed::source::none: return std::nullopt;
+		case input_feed::source::window: return game_view{};
+		case input_feed::source::binding: break;
+		}
+		return substitute->feed.game_view ? std::optional{ game_view{ substitute->feed.rect } } : std::nullopt;
+	}
 	const glm::vec2 cursor = m_source->raw().mouse_pos;
 	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
 		if (!contains(it->rect, cursor)) continue;
@@ -56,6 +78,36 @@ std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std:
 	}
 	if (!m_default || m_default->set != set) return std::nullopt;
 	return game_view{};
+}
+
+const inp::input_state& inp::input_router::raw_state(std::string_view set) const
+{
+	const substituted_input* substitute = substitute_of(set);
+	return substitute ? substitute->state : m_source->raw();
+}
+
+const inp::input_state& inp::input_router::shared_raw_state() const
+{
+	return m_substitute ? m_substitute->state : m_source->raw();
+}
+
+inp::input_feed inp::input_router::feed_of(std::string_view set) const
+{
+	if (const substituted_input* substitute = substitute_of(set)) return substitute->feed;
+	const glm::vec2 cursor = m_source->raw().mouse_pos;
+	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
+		if (!contains(it->rect, cursor)) continue;
+		if (it->target.set != set) return {};
+		return { input_feed::source::binding, it->target.context, it->rect, it->game_view };
+	}
+	if (!m_default || m_default->set != set) return {};
+	return { .from = input_feed::source::window, .context = m_default->context };
+}
+
+void inp::input_router::clear_holds(std::string_view set)
+{
+	if (const auto it = m_holds.find(set); it != m_holds.end()) m_holds.erase(it);
+	if (const auto it = m_display_holds.find(set); it != m_display_holds.end()) m_display_holds.erase(it);
 }
 
 void inp::input_router::clear_bindings()
@@ -159,6 +211,20 @@ void inp::input_router::inject(const input_target& target, std::string action, a
 	queue.push_back(queued_injection{ target.context, std::move(action), edge });
 }
 
+std::span<const inp::input_router::queued_injection> inp::input_router::injected(std::string_view set) const
+{
+	const auto it = m_injected.find(set);
+	return it == m_injected.end() ? std::span<const queued_injection>{} : std::span<const queued_injection>{ it->second };
+}
+
+void inp::input_router::truncate_injected(std::string_view set, std::size_t count)
+{
+	const auto it = m_injected.find(set);
+	if (it == m_injected.end() || it->second.size() <= count) return;
+	it->second.erase(it->second.begin() + static_cast<std::ptrdiff_t>(count), it->second.end());
+	if (it->second.empty()) m_injected.erase(it);
+}
+
 std::vector<inp::input_router::queued_injection> inp::input_router::take_injected(std::string_view set)
 {
 	const auto it = m_injected.find(set);
@@ -184,6 +250,14 @@ inp::input_state inp::input_router::neutral(const inp::input_state& raw)
 
 inp::routed_input inp::input_router::route(std::string_view set, std::string_view context) const
 {
+	if (const substituted_input* substitute = substitute_of(set)) {
+		const input_feed& feed = substitute->feed;
+		if (feed.from == input_feed::source::none || (!feed.context.empty() && feed.context != context)) {
+			return { neutral(substitute->state), false };
+		}
+		return full_state(substitute->state, feed.from == input_feed::source::binding ? &feed.rect : nullptr);
+	}
+
 	const inp::input_state& raw = m_source->raw();
 
 	const input_target* winner = nullptr;
@@ -203,15 +277,7 @@ inp::routed_input inp::input_router::route(std::string_view set, std::string_vie
 		return { neutral(raw), false };
 	}
 
-	routed_input out{ raw, true };
-	out.state.mouse_dir = glm::vec2{ 0.f };
-	if (rect) {
-		const glm::vec2 half_size = glm::vec2{ rect->z - rect->x, rect->w - rect->y } * 0.5f;
-		if (half_size.x > 0.f && half_size.y > 0.f) {
-			out.state.mouse_dir = raw.mouse_dir / half_size;
-		}
-	}
-	return out;
+	return full_state(raw, rect);
 }
 
 std::vector<inp::input_router::dropped_injection> inp::input_router::drop_injected_except(const std::vector<std::string>& sets)

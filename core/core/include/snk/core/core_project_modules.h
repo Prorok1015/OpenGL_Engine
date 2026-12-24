@@ -164,6 +164,8 @@ namespace core
 
 		// The library reload() would copy, if the project's build output has one.
 		std::optional<std::filesystem::path> build_output(const std::string& name) const;
+		// The copy the loaded module `name` runs from; nullopt when it is not loaded or compiled in.
+		std::optional<std::filesystem::path> loaded_library(const std::string& name) const;
 		// The copy in use was made from the library the build output has now (same file, size and write time). True
 		// for a compiled-in module; false for one that runs from no copy.
 		bool is_current(const std::string& name) const;

@@ -3,6 +3,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/game/gs_input_actions.h>
+#include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/input/inp_ecs_input_manager.h>
@@ -16,6 +17,9 @@
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/config/cfg_variables.h>
+#include <memory>
+#include <optional>
+#include <utility>
 
 // What a UI unit of the game's screen displays{resize} is multiplied by. 0, or what is no scale: the scale of the window's monitor
 // (scn::system_ui_scale; 1 in the editor). Set it for pictures compared between machines, or to look at 150 % on a monitor of 100 %.
@@ -25,10 +29,17 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 {
 	registry.set_body(app::builtin_stage::update, [](app::stage_context& c) {
 		auto& contexts = c.storage.require<scn::context_manager>();
+		float ui_scale = 1.f;
 		{
 			const auto window = contexts.follows_monitor_scale() && c.storage.has_value<wnd::window_system>()
 				? c.storage.require<wnd::window_system>().get_active_window() : nullptr;
-			contexts.set_system_ui_scale(scn::system_ui_scale(cfg_ui_system_scale, window ? window->get_content_scale() : 1.f));
+			ui_scale = scn::system_ui_scale(cfg_ui_system_scale, window ? window->get_content_scale() : 1.f);
+		}
+		// Kept for the frame: what ends a recording or a replay may empty the slot meanwhile.
+		const std::shared_ptr<gs::input_tape> tape = c.storage.has_value<gs::input_tape_slot>() ? c.storage.require<gs::input_tape_slot>().tape : nullptr;
+		std::optional<glm::ivec2> window_size;
+		if (c.storage.has_value<wnd::window_system>()) {
+			if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) window_size = window->get_backbuffer_size();
 		}
 		// Bindings come from the panels of the previous ui stage; they are rebuilt every frame.
 		if (c.storage.has_value<inp::input_router>()) {
@@ -40,11 +51,15 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 				actions = project_actions.map();
 			}
 			gs::display_routing displays;
-			if (c.storage.has_value<wnd::window_system>()) {
-				if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
-					displays.window_size = window->get_backbuffer_size();
-				}
+			if (tape) {
+				gs::tape_frame frame{ c.dt, std::move(actions), window_size.value_or(glm::ivec2{ 0 }), ui_scale };
+				tape->begin_frame(frame);
+				actions = std::move(frame.actions);
+				ui_scale = frame.ui_scale;
+				if (window_size || frame.window != glm::ivec2{ 0 }) window_size = frame.window;
 			}
+			contexts.set_system_ui_scale(ui_scale);
+			displays.window_size = window_size.value_or(glm::ivec2{ 0 });
 			if (c.storage.has_value<rnd::render_system>()) {
 				auto& textures = c.storage.require<rnd::render_system>().get_texture_manager();
 				displays.target_size = [&textures](const res::tag& target) -> std::optional<glm::ivec2> {
@@ -56,15 +71,14 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 			}
 			gs::route_input(router, contexts, actions, displays);
 			router.clear_bindings();
+		} else {
+			contexts.set_system_ui_scale(ui_scale);
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
-		if (c.storage.has_value<wnd::window_system>()) {
-			if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
-				scn::resize_displays(contexts, window->get_backbuffer_size());
-			}
-		}
+		if (window_size) scn::resize_displays(contexts, *window_size);
 		contexts.update(c.dt);
-		// After everything that reads this frame: the editor's Play stops on it, taking its worlds.
+		if (tape) tape->end_frame();
+		// After everything that reads this frame, the tape too: the editor's Play stops on it, taking its worlds.
 		if (contexts.deliver_quit_requests()) c.storage.require<app::app_loop_service_interface>().request_stop();
 	});
 	registry.set_body(app::builtin_stage::post_update, [](app::stage_context& c) {

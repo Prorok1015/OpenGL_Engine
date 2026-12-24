@@ -1,0 +1,26 @@
+# The input of the sandbox's UI scene, recorded (#567): used by tools/ci/check_input_replay.sh.
+# Needs --set editor/ui_probe true and --size 1920x1080, the size of the editor's window.
+wait_log 240 level loaded: .*ui_scene\.desc
+sleep 2
+click_item menu Play
+sleep 1
+click_item menu Record Input
+sleep 1
+click_item menu View
+sleep 1
+click_item menu Game Mode
+wait_log 60 recording the input of Play into
+sleep 3
+click 340 380
+sleep 1
+click 590 570
+sleep 1
+drag 640 560 640 300
+sleep 1
+key space
+click 1000 420
+# Past the next check of the state: the run is killed here and its recording breaks off, as after a crash.
+sleep 10
+shot headless_out/input_replay/record/played.png
+key F11
+sleep 2
