@@ -24,6 +24,7 @@
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include "pipeline/rnd_pipeline_library.h"
 #include "rnd_frame_stream_buffer.h"
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <boost/json.hpp>
@@ -327,6 +328,19 @@ BOOST_AUTO_TEST_CASE(AWarmFrame_TakesNothingFromTheHeapInRender)
 	frame_allocation_fixture fx;
 	auto& world = populate(fx);
 	name_own_pipeline(fx, world);
+	test_util::pump(fx.tasks);
+	fx.frames(k_warm_up_frames);
+
+	check_no_allocations(fx.frames(k_counted_frames));
+}
+
+// #1815: the metrics cost nothing while nobody looks at them.
+BOOST_AUTO_TEST_CASE(AWarmFrameWithMetricsNobodyWatches_TakesNothingFromTheHeapInRender)
+{
+	ds::frame_metrics metrics;
+	frame_allocation_fixture fx;
+	fx.storage.require<rnd::render_system>().set_metrics(&metrics);
+	populate(fx);
 	test_util::pump(fx.tasks);
 	fx.frames(k_warm_up_frames);
 

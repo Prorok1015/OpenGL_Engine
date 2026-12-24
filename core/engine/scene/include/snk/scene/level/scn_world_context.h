@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+namespace ds { class frame_metrics; }
+
 namespace scn
 {
 	// Where a context came from; a reload of the level touches only `level` contexts.
@@ -115,6 +117,7 @@ namespace scn
 	private:
 		friend class context_set;
 		void set_time_scale(float scale);
+		void run_phase(size_t order_index, ecs::run_mode mode, const ecs::runtime_context& ctx, ds::frame_metrics* metrics) const;
 
 		uint32_t m_id;
 		std::string m_name;
