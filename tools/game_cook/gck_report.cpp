@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <stdexcept>
 #include <utility>
 
 namespace json = boost::json;
@@ -32,6 +33,28 @@ namespace
 			out += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
 		}
 		return out;
+	}
+
+	// The values of report_json; anything else throws.
+	std::string string_of(const json::object& object, std::string_view key)
+	{
+		return std::string(object.at(key).as_string());
+	}
+
+	std::vector<std::string> strings_of(const json::value& list)
+	{
+		std::vector<std::string> out;
+		for (const json::value& value : list.as_array()) out.emplace_back(value.as_string());
+		return out;
+	}
+
+	template<class Enum>
+	Enum named(std::string_view name, Enum last)
+	{
+		for (int i = 0; i <= static_cast<int>(last); ++i) {
+			if (gck::name_of(static_cast<Enum>(i)) == name) return static_cast<Enum>(i);
+		}
+		throw std::invalid_argument("an unknown name");
 	}
 
 	struct type_total
@@ -130,7 +153,43 @@ std::string gck::report_json(const cook_report& report)
 		removed.push_back(json::object{ { "file", record.file }, { "json_pointer", record.json_pointer }, { "what", record.what } });
 	}
 	root["removed_overrides"] = std::move(removed);
+	root["migrated"] = texts(report.migrated);
 	return json::serialize(root);
+}
+
+std::optional<gck::cook_report> gck::report_from_json(std::string_view text)
+{
+	try {
+		const json::value document = json::parse(text);
+		const json::object& root = document.as_object();
+		if (root.at("report_format").to_number<int>() != 1) return std::nullopt;
+		cook_report report;
+		report.status = named(string_of(root, "status"), cook_status::cancelled);
+		report.project = string_of(root, "project");
+		report.engine = string_of(root, "engine");
+		report.project_engine = string_of(root, "project_engine");
+		report.pack_size = root.at("pack_size").to_number<std::uint64_t>();
+		report.elapsed = std::chrono::milliseconds{ root.at("elapsed_ms").to_number<std::int64_t>() };
+		for (const json::value& value : root.at("problems").as_array()) {
+			const json::object& found = value.as_object();
+			report.problems.push_back({ named(string_of(found, "level"), severity::warning), named(string_of(found, "kind"), problem_kind::output),
+				string_of(found, "file"), string_of(found, "json_pointer"), string_of(found, "message"), strings_of(found.at("chain")) });
+		}
+		for (const json::value& value : root.at("files").as_array()) {
+			const json::object& file = value.as_object();
+			report.files.push_back({ string_of(file, "path"), string_of(file, "type"), file.at("size").to_number<std::uint64_t>(),
+				string_of(file, "reached_by") });
+		}
+		report.unreached = strings_of(root.at("unreached"));
+		for (const json::value& value : root.at("removed_overrides").as_array()) {
+			const json::object& record = value.as_object();
+			report.removed_overrides.push_back({ string_of(record, "file"), string_of(record, "json_pointer"), string_of(record, "what") });
+		}
+		report.migrated = strings_of(root.at("migrated"));
+		return report;
+	} catch (const std::exception&) {
+		return std::nullopt;
+	}
 }
 
 std::string gck::report_markdown(const cook_report& report)
@@ -169,6 +228,10 @@ std::string gck::report_markdown(const cook_report& report)
 		text += "\n## Not in the pack\n\nNothing refers to these files of the project. A file only code asks for is declared with "
 			"`package_asset` in the module or `package.include` in project.snkproj.\n\n";
 		for (const std::string& path : report.unreached) text += std::format("- {}\n", cell(path));
+	}
+	if (!report.migrated.empty()) {
+		text += "\n## Migrated in a copy\n\nThe pack holds these files migrated; the project keeps them as they were.\n\n";
+		for (const std::string& path : report.migrated) text += std::format("- {}\n", cell(path));
 	}
 	if (!report.removed_overrides.empty()) {
 		text += "\n## Removed override records\n\n";

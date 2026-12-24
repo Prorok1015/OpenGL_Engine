@@ -87,10 +87,21 @@ void rnd::material_instance_cache::begin_frame(material_compiler_interface* comp
 	m_compiler = compiler;
 	m_engine_compiler = compiler && is_engine_material_compiler(*compiler);
 	++m_frame;
+	drop_instances([this](const slot& s) { return s.last_used + grace_frames < m_frame; });
+}
+
+void rnd::material_instance_cache::release_instances()
+{
+	drop_instances([](const slot&) { return true; });
+}
+
+template<class Pred>
+void rnd::material_instance_cache::drop_instances(Pred unwanted)
+{
 	std::vector<std::pair<res::tag, std::string>> dropped;
 	for (auto it = m_by_key.begin(); it != m_by_key.end();) {
 		slot& s = m_slots[it->second];
-		if (s.last_used + grace_frames < m_frame) {
+		if (unwanted(s)) {
 			dropped.emplace_back(s.shader.get_tag(), std::move(s.material_tag));
 			set_shader(s, {});
 			s = slot{};

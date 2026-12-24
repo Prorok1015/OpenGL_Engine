@@ -7,6 +7,9 @@ fixed step, the state of the template's `game.spin` component, Stop, an edit of 
 an error in the log, write the edit and nothing of Play into the level, and give the same component state and the same
 project files, byte for byte.
 
+With `--picture` the installed editor also plays with a window (DISPLAY set, e.g. under xvfb-run; needs ImageMagick): the
+Game view of the new project has something in its middle, and it moves (#1837).
+
     tools/ci/check_two_editors.py --installed-prefix PREFIX --build-editor PATH --build-config PATH --work DIR
 
 Where there is no build tree (the Windows package check) the installed editor runs alone, over the same checks; where
@@ -19,6 +22,7 @@ Needs cmake, ninja and the engine's compiler on PATH; `--build-with editor` also
 tools/run_headless.sh needs.
 """
 import argparse
+import base64
 import filecmp
 import json
 import os
@@ -143,6 +147,71 @@ def play_and_save(editor, config, project, scratch, frames):
     return state
 
 
+def capture_game(session, request_id, path):
+    result = session.request(request_id, "tools/call", {"name": "viewport_capture", "arguments": {"viewport": "game"}})
+    for block in result.get("content") or []:
+        if block.get("type") == "image":
+            with open(path, "wb") as picture:
+                picture.write(base64.b64decode(block["data"]))
+            return path
+    return None
+
+
+def mean_colour(picture, crop):
+    out = subprocess.run(["convert", picture, "-alpha", "off", "-gravity", crop[0], "-crop", crop[1], "+repage", "-scale",
+                          "1x1!", "-format", "%[fx:255*r] %[fx:255*g] %[fx:255*b]", "info:"],
+                         check=True, capture_output=True, text=True, timeout=60).stdout
+    return [float(channel) for channel in out.split()]
+
+
+def differing_pixels(first, second):
+    out = subprocess.run(["compare", "-metric", "AE", first, second, "null:"], capture_output=True, text=True, timeout=60)
+    require(out.returncode in (0, 1), f"compare of {first} and {second}: {out.stderr}")
+    return float(out.stderr.split()[0])
+
+
+def middle_stands_out(picture):
+    middle = mean_colour(picture, ("center", "10%x10%+0+0"))
+    corner = mean_colour(picture, ("northwest", "10%x10%+0+0"))
+    return sum((a - b) ** 2 for a, b in zip(middle, corner)) ** 0.5 > 8.0
+
+
+def check_picture(editor, config, project, scratch):
+    log_path = os.path.join(scratch, "picture.log")
+    command = [editor, "--mcp-stdio", "--non-interactive", "--config", config, "--project", project,
+               "--allow-engine-version-mismatch", "--trust-project", "--set", "app/fixed_frame_dt", f"{FRAME_DT:.7f}",
+               "app/freeze_after_frames", "1", "editor/show_game_view", "true", "editor/user_data_path",
+               os.path.join(scratch, "picture_user")]
+    print("$ " + " ".join(command))
+    session = EditorSession(command, log_path, request_timeout=90, overall_timeout=600)
+    ids = iter(range(1, 100000))
+    try:
+        session.request(next(ids), "initialize", {
+            "protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+            "clientInfo": {"name": "check_two_editors", "version": "1"}})
+        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        wait_until("the level did not settle", 240, lambda: "deterministic scene settled" in read_text(log_path) or None)
+        tool(session, next(ids), "play_start")
+        shots = [os.path.join(scratch, f"game_{index}.png") for index in range(2)]
+
+        def drawn():
+            return capture_game(session, next(ids), shots[0]) and middle_stands_out(shots[0]) or None
+
+        # The first frames may come before the shader and the box are loaded.
+        wait_until(f"nothing was drawn in the middle of {shots[0]}", 90, drawn)
+        # An eighth of a turn at the template's speed: a cube looks the same after a quarter.
+        tool(session, next(ids), "app_advance", {"frames": 30})
+        time.sleep(2.0)
+        wait_until("the Game view gave no picture", 90, lambda: capture_game(session, next(ids), shots[1]))
+        tool(session, next(ids), "play_stop")
+    finally:
+        session.kill()
+        session.close_files()
+    moved = differing_pixels(shots[0], shots[1])
+    require(moved > 200, f"the picture did not move between {shots[0]} and {shots[1]}: {moved:.0f} pixels differ")
+    print(f"picture: something stands in the middle, {moved:.0f} pixels moved")
+
+
 def check_saved_level(project):
     path = os.path.join(project, "res", "levels", "main.desc")
     with open(path, encoding="utf-8") as handle:
@@ -173,6 +242,7 @@ def main():
     parser.add_argument("--build-with", choices=["editor", "cmake"], default="editor")
     parser.add_argument("--work", required=True, help="an empty folder outside the repository")
     parser.add_argument("--frames", type=int, default=60)
+    parser.add_argument("--picture", action="store_true", help="also check the drawn Game view; needs a display")
     arguments = parser.parse_args()
     if bool(arguments.build_editor) != bool(arguments.build_config):
         parser.error("--build-editor and --build-config go together")
@@ -198,6 +268,8 @@ def main():
                 build_with_cmake(os.path.join(prefix, "lib", "cmake", "snake_sdk"), projects[name])
             else:
                 build_in_editor(editor, config, projects[name], scratch)
+            if arguments.picture and name == "installed":
+                check_picture(editor, config, projects[name], scratch)
             states[name] = play_and_save(editor, config, projects[name], scratch, arguments.frames)
             check_saved_level(projects[name])
             print(f"{name}: {states[name]}")

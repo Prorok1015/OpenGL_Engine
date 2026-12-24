@@ -1,4 +1,5 @@
 #include <snk/game_cook/gck_command.h>
+#include "gck_outdated.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_windows_names.h>
@@ -65,7 +66,9 @@ int gck::run_cook(const cook_command& command, const cook_context& context, cons
 		say(severity::error, project.error);
 		return k_exit_refused;
 	}
-	if (const std::string why = place_problem(folder, project.context->content_roots, command.engine_resources); !why.empty()) {
+	std::string why = place_problem(folder, project.context->content_roots, command.engine_resources);
+	if (why.empty()) why = built_modules_problem(folder, *project.context);
+	if (!why.empty()) {
 		say(severity::error, why);
 		return k_exit_refused;
 	}
@@ -81,6 +84,7 @@ int gck::run_cook(const cook_command& command, const cook_context& context, cons
 	request.engine_resources = command.engine_resources;
 	request.output = folder / fs_paths::path_from_utf8(package_file_name(command.project_name) + std::string{ res::k_pack_extension });
 	request.declared = command.declared;
+	request.allow_outdated = command.allow_outdated;
 	const cook_report report = cook_project(request, context);
 
 	for (const problem& found : report.problems) say(found.level, to_text(found));

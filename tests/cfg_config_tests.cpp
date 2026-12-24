@@ -144,7 +144,7 @@ BOOST_AUTO_TEST_CASE(Cli_TrustProjectSetsItsVariableAndAConfigFileCannot)
 	BOOST_TEST(!static_cast<bool>(trust));
 }
 
-// US-71-B: --package runs alone and headless; until #224 it only cooks.
+// --package runs alone and headless: the whole package (#224), or with --cook-only the pack alone (US-71-B).
 BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 {
 	cfg::variable<std::string> command{ "package/command", "" };
@@ -155,8 +155,10 @@ BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 	BOOST_TEST(*output == "out");
 
 	BOOST_CHECK_THROW(run_cli({ "--package", "--cook-only" }), std::invalid_argument);
-	BOOST_CHECK_THROW(run_cli({ "--headless", "--package" }), std::invalid_argument);
+	BOOST_TEST(run_cli({ "--headless", "--package" }) == 1);
+	BOOST_TEST(*command == "package");
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--cook-only" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--allow-outdated" }), std::invalid_argument);
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--output", "out" }), std::invalid_argument);
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--package", "--cook-only", "--migrate" }), std::invalid_argument);
 }
