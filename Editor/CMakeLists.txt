@@ -24,8 +24,10 @@ else()
 	add_executable(${PROJECT_NAME} WIN32 "main.cpp")
 endif()
 
+# The console runs of --package live in the editor library (#224).
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/code/editor_system/game_build")
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::editor_system PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE snk::sanitizers
-	PRIVATE snk::project_migration)
+	PRIVATE snk::project_migration PRIVATE snk::game_cook)
 if(WIN32)
 	# Windows has no rpath: snk_engine.dll must sit next to the executable.
 	add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

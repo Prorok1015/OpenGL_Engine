@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -59,6 +60,44 @@ namespace
 			{ "gpu_upload_queued", tasks.pending_main(ds::main_class::gpu_upload) }, { "list", std::move(list) } };
 	}
 
+	json::value bytes_json(const std::optional<std::uint64_t>& bytes)
+	{
+		return bytes ? json::value(*bytes) : json::value(nullptr);
+	}
+
+	json::array memory_rows_json(const std::vector<ds::memory_row>& rows)
+	{
+		json::array out;
+		out.reserve(rows.size());
+		for (const ds::memory_row& row : rows) {
+			out.push_back(json::object{ { "module", json::string(row.module) }, { "what", json::string(row.what) },
+				{ "bytes", bytes_json(row.bytes) }, { "count", row.count } });
+		}
+		return out;
+	}
+
+	json::object memory_json(const ds::memory_snapshot& memory)
+	{
+		json::object out{ { "rows", memory_rows_json(memory.cpu) }, { "accounted_bytes", memory.accounted() },
+			{ "unaccounted_bytes", bytes_json(memory.unaccounted()) }, { "process_bytes", nullptr }, { "walk_ms", static_cast<double>(memory.walk_ms) } };
+		if (memory.process) {
+			out["process_bytes"] = memory.process->bytes;
+			out["process_kind"] = memory.process->kind == ds::process_memory_kind::resident ? "resident" : "committed";
+		}
+		return out;
+	}
+
+	json::object video_memory_json(const ds::memory_snapshot& memory)
+	{
+		json::object out{ { "rows", memory_rows_json(memory.video) } };
+		if (memory.textures) {
+			out["texture_bytes"] = memory.textures->bytes;
+			out["texture_budget_bytes"] = memory.textures->budget;
+			out["textures_unloaded"] = memory.textures->unloaded;
+		}
+		return out;
+	}
+
 	bool wanted(const cmd::call& request, std::string_view section)
 	{
 		const json::value* sections = request.args.as_object().if_contains("sections");
@@ -68,13 +107,13 @@ namespace
 	constexpr const char* k_args_schema = R"json({
 		"type": "object",
 		"properties": {
-			"sections": { "type": "array", "items": { "type": "string", "enum": ["frame", "cpu", "gpu", "draws", "tasks"] },
+			"sections": { "type": "array", "items": { "type": "string", "enum": ["frame", "cpu", "gpu", "draws", "video_memory", "memory", "tasks"] },
 				"description": "Only these parts; default: all" }
 		},
 		"additionalProperties": false
 	})json";
 
-	// `ROWS` and `LANE` stand for the two shapes that repeat.
+	// `ROWS`, `HELD` and `LANE` stand for the shapes that repeat.
 	constexpr std::string_view k_result_schema = R"json({
 		"type": "object",
 		"properties": {
@@ -90,6 +129,22 @@ namespace
 			"gpu": { "type": "object", "properties": { "passes": ROWS }, "required": ["passes"], "additionalProperties": false },
 			"draws": { "type": "object", "properties": { "calls": { "type": "number" }, "triangles": { "type": "number" } },
 				"required": ["calls", "triangles"], "additionalProperties": false },
+			"memory_state": { "type": "string", "enum": ["measuring", "ready"] },
+			"memory": { "type": "object", "properties": {
+				"rows": HELD,
+				"accounted_bytes": { "type": "integer", "minimum": 0, "description": "The sum of the rows with known bytes" },
+				"process_bytes": { "type": ["integer", "null"], "description": "The memory of the process; null: the system did not tell" },
+				"process_kind": { "type": "string", "enum": ["committed", "resident"],
+					"description": "committed: what the process asked for (Windows). resident: what is in RAM now (Linux), may be less than the rows hold" },
+				"unaccounted_bytes": { "type": ["integer", "null"], "description": "process_bytes without the rows, 0 when they are more" },
+				"walk_ms": { "type": "number", "description": "What the measuring itself took, once a second" }
+			}, "required": ["rows", "accounted_bytes", "process_bytes", "unaccounted_bytes", "walk_ms"], "additionalProperties": false },
+			"video_memory": { "type": "object", "properties": {
+				"rows": HELD,
+				"texture_bytes": { "type": "integer", "minimum": 0 },
+				"texture_budget_bytes": { "type": "integer", "minimum": 0, "description": "0: no budget" },
+				"textures_unloaded": { "type": "integer", "minimum": 0, "description": "By the budget, since the start" }
+			}, "required": ["rows"], "additionalProperties": false },
 			"tasks": { "type": "object", "properties": {
 				"compute": LANE, "io": LANE,
 				"main_queued": { "type": "integer", "minimum": 0 }, "gpu_upload_queued": { "type": "integer", "minimum": 0 },
@@ -105,6 +160,10 @@ namespace
 	constexpr std::string_view k_rows_schema = R"json({ "type": "array", "items": { "type": "object", "properties": {
 		"name": { "type": "string" }, "ms": { "type": "number" }, "worst_ms": { "type": "number" }, "calls": { "type": "number" }
 	}, "required": ["name", "ms", "worst_ms", "calls"], "additionalProperties": false } })json";
+	constexpr std::string_view k_held_schema = R"json({ "type": "array", "items": { "type": "object", "properties": {
+		"module": { "type": "string" }, "what": { "type": "string" },
+		"bytes": { "type": ["integer", "null"], "description": "null: only the count is known" }, "count": { "type": "integer", "minimum": 0 }
+	}, "required": ["module", "what", "bytes", "count"], "additionalProperties": false } })json";
 	constexpr std::string_view k_lane_schema = R"json({ "type": "object", "properties": {
 		"threads": { "type": "integer", "minimum": 0 }, "queued": { "type": "integer", "minimum": 0 }, "running": { "type": "integer", "minimum": 0 }
 	}, "required": ["threads", "queued", "running"], "additionalProperties": false })json";
@@ -118,6 +177,7 @@ namespace
 			}
 		};
 		fill("ROWS", k_rows_schema);
+		fill("HELD", k_held_schema);
 		fill("LANE", k_lane_schema);
 		return json::parse(text);
 	}
@@ -129,7 +189,7 @@ cmd::registration app::register_metrics_command(cmd::command_registry& registry,
 	cmd::command_desc desc;
 	desc.id = "metrics.get";
 	desc.summary = "What a frame costs, in ms a frame over the last half second: the CPU by frame stage and world system, the GPU by pipeline pass, "
-		"the draws, and the background tasks now. The first call starts the measuring (state: measuring), ask again in a second; it stops 5 seconds "
+		"the draws, the memory by module and the video memory by kind (once a second, as the engine estimates them), and the background tasks now. The first call starts the measuring (state: measuring), ask again in a second; it stops 5 seconds "
 		"after the last call. The stage `present` includes the wait for vertical sync; gpu and draws are the pipelines' and leave out the editor's own "
 		"interface, and gpu the frame's uploads too, so its sum is less than the frame";
 	desc.category = cmd::agent_category::read;
@@ -154,6 +214,14 @@ cmd::registration app::register_metrics_command(cmd::command_registry& registry,
 		}
 		if (window && wanted(request, "draws")) {
 			out["draws"] = json::object{ { "calls", static_cast<double>(window->draws) }, { "triangles", static_cast<double>(window->triangles) } };
+		}
+		const bool wants_memory = wanted(request, "memory");
+		const bool wants_video = wanted(request, "video_memory");
+		if (wants_memory || wants_video) {
+			const ds::memory_snapshot* memory = metrics.memory().snapshot();
+			out["memory_state"] = memory ? "ready" : "measuring";
+			if (memory && wants_memory) out["memory"] = memory_json(*memory);
+			if (memory && wants_video) out["video_memory"] = video_memory_json(*memory);
 		}
 		if (wanted(request, "tasks")) {
 			out["tasks"] = tasks_json(tasks, filter, request.from);

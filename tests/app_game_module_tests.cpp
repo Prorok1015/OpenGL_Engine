@@ -10,6 +10,7 @@
 #include <snk/game/gs_engine_frame_stages.h>
 #include <snk/game/gs_game_module.h>
 #include <snk/game/gs_game_settings_registry.h>
+#include <snk/game/gs_package_assets.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
 #include <snk/config/cfg_variables.h>
@@ -138,6 +139,24 @@ protected:
 	{
 		g_module_settings = &data.require<gs::game_settings>();
 		g_module_volume = g_module_settings->declare_int("module_volume", 7);
+	}
+};
+
+class packaging_game_module final : public gs::game_module {
+public:
+	std::string_view name() const override { return "packaging_game"; }
+	std::vector<std::string_view> depends_on() const override { return {}; }
+
+protected:
+	void register_content(scn::scene_layer&, ds::app_data_storage& data) override
+	{
+		auto& context = data.require<gs::module_context>();
+		BOOST_TEST(context.package_asset("res://config/game.desc"));
+		BOOST_TEST(context.package_asset("res://config/game.desc"));
+		BOOST_TEST(context.package_asset("res://cards/"));
+		for (const char* refused : { "", "config/game.desc", "res://", "user://save", "edt://icon.png" }) {
+			BOOST_TEST(!context.package_asset(refused), refused);
+		}
 	}
 };
 
@@ -559,6 +578,24 @@ BOOST_AUTO_TEST_CASE(the_settings_of_a_loaded_module_are_listed_in_the_registry_
 	BOOST_TEST(registry.modules().empty());
 	root.destruct<gs::game_settings_registry>();
 	cfg::reset_layers_for_tests();
+}
+
+// US-71-B: what the cook asks for. Without the registry (a game that runs from its pack may have none) the call does nothing.
+BOOST_AUTO_TEST_CASE(the_assets_a_module_declares_for_the_package_are_listed_until_it_unloads)
+{
+	loader.load(std::make_unique<packaging_game_module>(), root);
+	loader.unload("packaging_game", root);
+
+	auto& assets = root.construct<gs::package_assets>();
+	loader.load(std::make_unique<packaging_game_module>(), root);
+	const std::vector<gs::package_assets::entry> declared = assets.all();
+	BOOST_REQUIRE(declared.size() == 2u);
+	BOOST_TEST(declared[0].module == "packaging_game");
+	BOOST_TEST(declared[0].tag == "res://config/game.desc");
+	BOOST_TEST(declared[1].tag == "res://cards/");
+	loader.unload("packaging_game", root);
+	BOOST_TEST(assets.all().empty());
+	root.destruct<gs::package_assets>();
 }
 
 BOOST_AUTO_TEST_CASE(a_module_loaded_again_has_its_new_settings_in_the_registry_and_a_failed_load_leaves_none)

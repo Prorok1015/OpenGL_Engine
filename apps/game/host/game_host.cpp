@@ -1,5 +1,6 @@
 #include <snk/game_host/game_host.h>
 #include "game_host_module.h"
+#include "shipping_session.h"
 #include <snk/application/application.h>
 #include <snk/application/app_module_loader.hpp>
 #include <snk/common/ds/ds_store.hpp>
@@ -8,8 +9,11 @@
 #include <snk/core/core_module.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/engine/engine_module.h>
+#include <snk/platform/plt_process.h>
 #include <snk/project/prj_project.h>
+#include <snk/resource/res_pack.h>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,7 +31,8 @@ namespace {
 	}
 }
 
-int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modules::module_entry> compiled_in)
+int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modules::module_entry> compiled_in,
+	host_options options)
 {
 	// Before the configs are parsed, so the first line already goes there.
 	bool log_to_stderr = false;
@@ -36,7 +41,9 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 			log_to_stderr = true;
 		}
 	}
-	engine::init_logger(log_to_stderr ? engine::console_target::stderr_ : engine::console_target::stdout_);
+	detail::shipping_session shipping{ options, log_to_stderr, argc > 0 ? argv[0] : "game" };
+	engine::init_logger(shipping.console());
+	shipping.start();
 
 	// The shared parser knows the editor's migration flags (EPIC-58 S6); a game migrates nothing.
 	for (int i = 1; i < argc; ++i) {
@@ -44,18 +51,18 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		for (const std::string_view flag : { "--migrate", "--migrate-rollback", "--migrate-prune", "--keep", "--dry-run", "--force", "--report" }) {
 			if (arg == flag || (arg.starts_with(flag) && arg.size() > flag.size() && arg[flag.size()] == '=')) {
 				egLOG_ERROR("app", "{}: a project is migrated by the editor (editor --headless --project <dir> --migrate)", flag);
-				return 2;
+				return shipping.finish(2);
 			}
 		}
 	}
 
 	try {
 		if (!cfg::initialize_configs(argc, argv)) {
-			return -1;
+			return shipping.finish(-1);
 		}
 	} catch (const std::exception& e) {
 		egLOG_ERROR("app", "{}", cfg::startup_error_message(e));
-		return 2;
+		return shipping.finish(2);
 	}
 	// Whatever the config files and --set say: a shipped game reloads nothing, writes nothing into its project (#593),
 	// cannot ask about a project of another engine version and cannot run without a project.
@@ -66,6 +73,10 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	cfg::set_variable("project/required", "true");
 
 	ds::app_data_storage app_storage;
+	// core_module takes it only when no project is given.
+	if (std::filesystem::path pack = pack_beside(platform::current_executable()); !pack.empty()) {
+		app_storage.construct<res::pack_to_open>(res::pack_to_open{ std::move(pack) });
+	}
 
 	app::modules::module_loader module_loader;
 	module_loader.add_module(std::make_unique<core::core_module>());
@@ -81,6 +92,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		module_loader.register_all_services(app_storage);
 		module_loader.initialize_all_services(app_storage);
 		initialized = true;
+		shipping.log_is_chosen();
 		// After the host's own modules: initialize_all_services must not see the loader grow. The game modules are
 		// compiled in (#592); nothing is opened from the project's build output.
 		core::project_modules_options project_modules{ .compiled_in = std::move(compiled_in), .with_editor_modules = false,
@@ -129,6 +141,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	}
 
 	if (initialized) {
+		if (app_storage.require<run_outcome>().started) shipping.game_started();
 		try {
 			// It refers to the loader, which goes after the storage.
 			if (app_storage.has_value<core::project_module_host>()) {
@@ -144,6 +157,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		}
 	}
 
+	result = shipping.finish(result);
 	engine::shutdown_logger();
 	return result;
 }

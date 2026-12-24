@@ -44,6 +44,8 @@ namespace res
 			return it->second;
 		}
 
+		[[nodiscard]] std::size_t size() const { return m_entries.size(); }
+
 		template<class Fn>
 		void for_each(Fn&& fn) const
 		{

@@ -319,6 +319,19 @@ BOOST_AUTO_TEST_CASE(a_game_goes_menu_round_result_and_a_new_round_through_reque
 	contexts().set_level_set_switchable(true);
 }
 
+BOOST_AUTO_TEST_CASE(a_system_of_a_module_pauses_play_through_request_pause)
+{
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(R"json({"__type":"level_desc","name":"pausing","worlds":[
+		{"__type":"world_desc","name":"pausing","systems":["dll::pause"]}]})json");
+	BOOST_REQUIRE(play.start());
+	run_frame();
+	BOOST_TEST((play.state() == edt::play_state::paused));
+	BOOST_REQUIRE(play.paused_by().has_value());
+	BOOST_TEST(play.paused_by()->reason == std::string{ dll_game::pause_reason });
+}
+
 BOOST_AUTO_TEST_CASE(a_snake_spawns_and_despawns_with_one_call_each_and_spawns_again_after_a_reload_in_play)
 {
 	project.build(g_module_path);

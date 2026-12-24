@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/game_host/game_host.h>
 #include <snk/application/app_module_interface.h>
+#include <filesystem>
 #include <string_view>
 #include <vector>
 
@@ -12,7 +13,13 @@ namespace snk::game_host
 	struct run_outcome
 	{
 		int exit_code = 0;
+		// The start level loaded: the game ran.
+		bool started = false;
 	};
+
+	// The pack a packaged game lies next to: "<game>.pak" beside "<game>.exe" (any letter case) or "<game>". Empty when there is
+	// none.
+	std::filesystem::path pack_beside(const std::filesystem::path& executable);
 
 	class game_host_module final : public app::modules::module_interface
 	{

@@ -3,6 +3,7 @@
 #include "edt_mesh_diff.h"
 #include "edt_mesh_selection.h"
 #include "edt_mesh_shapes.h"
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ namespace edt
 		void undo() override;
 		void redo() override;
 		const std::vector<std::string>& keys() const override;
+		// The vertices, corners and edges of both meshes, without what the containers add.
+		std::uint64_t bytes() const { return m_bytes; }
 
 	private:
 		mesh_history_target& m_target;
@@ -59,5 +62,7 @@ namespace edt
 		std::optional<mesh::shape_params> m_generator_after;
 		mesh::mesh_selection m_selection_before;
 		mesh::mesh_selection m_selection_after;
+		// Counted once: the meshes never change, and the memory report asks every second.
+		std::uint64_t m_bytes = 0;
 	};
 }

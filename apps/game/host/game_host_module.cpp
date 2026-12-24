@@ -2,10 +2,12 @@
 #include <snk/application/app_frame_stage.h>
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/project/prj_project.h>
+#include <snk/resource/res_pack.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_start_level.h>
@@ -17,9 +19,12 @@
 #include <snk/font_rasterizer/fnt_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #endif
+#include <algorithm>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 
 namespace {
 	// Empty: the project's start_scene.
@@ -69,6 +74,7 @@ namespace {
 		switch (state.loader->poll()) {
 		case scn::start_level_loader::state::loaded:
 			state.done = true;
+			data.require<snk::game_host::run_outcome>().started = true;
 			// The level's handle came from the game layer, which may be a module's: let it go now, not when the stage
 			// is removed after that layer is gone (#657).
 			state.loader.reset();
@@ -88,6 +94,22 @@ namespace {
 			break;
 		}
 	}
+}
+
+std::filesystem::path snk::game_host::pack_beside(const std::filesystem::path& executable)
+{
+	if (executable.empty()) {
+		return {};
+	}
+	std::filesystem::path pack = executable;
+	std::string extension = fs_paths::utf8_of(executable.extension());
+	std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+	if (extension == ".exe") {
+		pack.replace_extension();
+	}
+	pack += res::k_pack_extension;
+	std::error_code ec;
+	return std::filesystem::exists(pack, ec) ? pack : std::filesystem::path{};
 }
 
 void snk::game_host::game_host_module::register_services(ds::app_data_storage& data)

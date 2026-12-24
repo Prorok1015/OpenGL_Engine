@@ -73,12 +73,15 @@ namespace {
 	std::mutex s_journal_mutex;
 	std::deque<engine::log_entry> s_journal;
 	std::size_t s_journal_capacity = engine::default_log_journal_capacity;
+	std::uint64_t s_journal_bytes = 0;
 	std::uint64_t s_journal_next_seq = 1;
 	// -1: follow the logger's own level; otherwise the lowest engine::log_level the journal keeps.
 	std::atomic<int> s_journal_min_level{ -1 };
 	// Empty: no log file. The first line a process logs creates the logger, and a default path would put a file in whatever
 	// folder the process was started from; the host names the file when it knows where logs belong (core::resolve_log_path).
 	std::string s_log_file_path;
+	// set_category_file's sinks: a logger is made again with them, never changed while another thread may write it.
+	std::unordered_map<std::string, std::vector<spdlog::sink_ptr>> s_category_sinks;
 
 	spdlog::level::level_enum to_spdlog_level(engine::log_level level)
 	{
@@ -107,6 +110,18 @@ namespace {
 		}
 	}
 
+	std::uint64_t bytes_of(const engine::log_entry& entry)
+	{
+		return sizeof(entry) + entry.category.size() + entry.text.size();
+	}
+
+	// s_journal_mutex held.
+	void drop_oldest_in_journal()
+	{
+		s_journal_bytes -= bytes_of(s_journal.front());
+		s_journal.pop_front();
+	}
+
 	void record_in_journal(std::string_view category, engine::log_level level, std::string_view message)
 	{
 		// Built before the lock: only the seq needs it.
@@ -120,8 +135,9 @@ namespace {
 		entry.seq = s_journal_next_seq++;
 		if (s_journal_capacity == 0) return;
 		while (s_journal.size() >= s_journal_capacity) {
-			s_journal.pop_front();
+			drop_oldest_in_journal();
 		}
+		s_journal_bytes += bytes_of(entry);
 		s_journal.push_back(std::move(entry));
 	}
 
@@ -167,6 +183,21 @@ namespace {
 		return category.size() > wanted.size() && category.compare(0, wanted.size(), wanted) == 0 && category[wanted.size()] == '/';
 	}
 
+	// Under s_logger_mutex.
+	std::shared_ptr<spdlog::logger> register_category_logger(const std::string& key, spdlog::level::level_enum level)
+	{
+		std::vector<spdlog::sink_ptr> sinks = s_sinks;
+		if (const auto own = s_category_sinks.find(key); own != s_category_sinks.end()) {
+			sinks.insert(sinks.end(), own->second.begin(), own->second.end());
+		}
+		auto logger = std::make_shared<spdlog::logger>(key, sinks.begin(), sinks.end());
+		logger->set_level(level);
+		logger->flush_on(spdlog::level::warn);
+		spdlog::register_logger(logger);
+		s_loggers[key] = logger;
+		return logger;
+	}
+
 	std::shared_ptr<spdlog::logger> get_or_create_logger(std::string_view category)
 	{
 		std::string key(category);
@@ -181,12 +212,7 @@ namespace {
 			return it->second;
 		}
 
-		auto logger = std::make_shared<spdlog::logger>(key, s_sinks.begin(), s_sinks.end());
-		logger->set_level(s_global_level);
-		logger->flush_on(spdlog::level::warn);
-		spdlog::register_logger(logger);
-		s_loggers[key] = logger;
-		return logger;
+		return register_category_logger(key, s_global_level);
 	}
 
 } // anonymous namespace
@@ -202,14 +228,16 @@ void engine::init_logger(console_target console)
 	s_console_target = console;
 
 	// Console sink — colored output
-	spdlog::sink_ptr console_sink;
-	if (console == console_target::stderr_) {
-		console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-	} else {
-		console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+	if (console != console_target::none) {
+		spdlog::sink_ptr console_sink;
+		if (console == console_target::stderr_) {
+			console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
+		} else {
+			console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+		}
+		console_sink->set_pattern("[%H:%M:%S.%e] [%^%l%$] [%n] %v");
+		s_sinks.push_back(console_sink);
 	}
-	console_sink->set_pattern("[%H:%M:%S.%e] [%^%l%$] [%n] %v");
-	s_sinks.push_back(console_sink);
 
 	// File sink — rotating
 	s_file_sink = make_file_sink(s_log_file_path);
@@ -248,12 +276,14 @@ void engine::shutdown_logger()
 	}
 	std::lock_guard lock(s_logger_mutex);
 	s_loggers.clear();
+	s_category_sinks.clear();
 	s_sinks.clear();
 	s_file_sink = nullptr;
 	{
 		// The sequence continues: a reader holding a seq from before must not see numbers repeat.
 		std::lock_guard journal_lock(s_journal_mutex);
 		s_journal.clear();
+		s_journal_bytes = 0;
 	}
 	spdlog::shutdown();
 	s_initialized = false;
@@ -333,7 +363,10 @@ void engine::set_category_level(std::string_view category, log_level level)
 
 void engine::set_log_file(std::string_view path)
 {
-	s_log_file_path = std::string(path);
+	{
+		std::lock_guard lock(s_logger_mutex);
+		s_log_file_path = std::string(path);
+	}
 
 	if (!s_initialized) return; // will be applied in init_logger()
 
@@ -367,15 +400,28 @@ void engine::set_log_file(std::string_view path)
 	s_file_sink = new_sink;
 
 	// Rebuild all existing loggers with updated sinks
-	for (auto& [name, logger] : s_loggers) {
-		auto lvl = logger->level();
+	std::vector<std::pair<std::string, spdlog::level::level_enum>> made;
+	for (const auto& [name, logger] : s_loggers) made.emplace_back(name, logger->level());
+	for (const auto& [name, level] : made) {
 		spdlog::drop(name);
-		auto new_logger = std::make_shared<spdlog::logger>(name, s_sinks.begin(), s_sinks.end());
-		new_logger->set_level(lvl);
-		new_logger->flush_on(spdlog::level::warn);
-		spdlog::register_logger(new_logger);
-		logger = new_logger;
+		register_category_logger(name, level);
 	}
+}
+
+std::string engine::log_file_path()
+{
+	std::lock_guard lock(s_logger_mutex);
+	return s_log_file_path;
+}
+
+void engine::flush_log()
+{
+	spdlog::apply_all([](const std::shared_ptr<spdlog::logger>& logger) { logger->flush(); });
+}
+
+void engine::set_log_flush_interval(std::chrono::seconds interval)
+{
+	spdlog::flush_every(interval);
 }
 
 void engine::set_category_file(std::string_view category, std::string_view path)
@@ -383,10 +429,13 @@ void engine::set_category_file(std::string_view category, std::string_view path)
 	auto cat_sink = make_file_sink(path);
 	if (!cat_sink) return;
 
-	auto logger = get_or_create_logger(category);
+	const auto level = get_or_create_logger(category)->level();
 
-	// Add the category-specific file sink to this logger
-	logger->sinks().push_back(cat_sink);
+	std::lock_guard lock(s_logger_mutex);
+	const std::string key(category);
+	s_category_sinks[key].push_back(std::move(cat_sink));
+	spdlog::drop(key);
+	register_category_logger(key, level);
 }
 
 engine::log_sink_handle engine::add_log_sink(log_callback_t callback)
@@ -461,8 +510,14 @@ void engine::set_log_journal_capacity(std::size_t entries)
 	std::lock_guard lock(s_journal_mutex);
 	s_journal_capacity = entries;
 	while (s_journal.size() > entries) {
-		s_journal.pop_front();
+		drop_oldest_in_journal();
 	}
+}
+
+engine::log_journal_size engine::log_journal_held()
+{
+	std::lock_guard lock(s_journal_mutex);
+	return { s_journal.size(), s_journal_bytes };
 }
 
 std::size_t engine::log_journal_capacity()
