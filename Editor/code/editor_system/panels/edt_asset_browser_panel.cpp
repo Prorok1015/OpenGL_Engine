@@ -128,6 +128,9 @@ namespace edt
 				ImGui::SetTooltip("no desc type is registered as a document");
 			}
 		}
+		if (m_create_prefab && ImGui::MenuItem("New Prefab...")) {
+			m_prefab_window.open(fs_paths::generic_utf8_of(folder), {}, m_check_prefab, m_create_prefab);
+		}
 		if (m_material_form && ImGui::MenuItem("New Material...")) {
 			m_material_form->open(fs_paths::generic_utf8_of(folder));
 			m_material_requested = true;
@@ -460,6 +463,12 @@ namespace edt
 			return material_menu_item::none;
 		}
 		return item;
+	}
+
+	void asset_browser_panel::set_prefab_creator(prefab_create_form::check_fn check, prefab_create_form::submit_fn create)
+	{
+		m_check_prefab = std::move(check);
+		m_create_prefab = std::move(create);
 	}
 
 	void asset_browser_panel::set_variant_creator(std::shared_ptr<prefab_variant_creator> creator, std::function<void(const res::tag&)> on_created)
@@ -926,6 +935,7 @@ namespace edt
 		draw_image_window();
 		draw_font_window();
 		draw_variant_window();
+		m_prefab_window.draw(colors());
 		draw_operation_window();
 	}
 }

@@ -3,6 +3,7 @@
 #include "edt_inspector_panel.h"
 #include "edt_schema_inspector.h"
 #include "test_fake_asset_catalog.hpp"
+#include "test_inspector_window.hpp"
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_json_ops.h>
@@ -91,6 +92,15 @@ namespace
 	};
 	BOOST_DESCRIBE_STRUCT(weights_component, (), (weights, labels, zones, speeds, extra, bonus))
 
+	struct controls_component
+	{
+		std::string label;
+		speed_value mode = speed_value::fast;
+		std::vector<int> ids = { 1, 2 };
+		std::map<std::string, float> weights;
+	};
+	BOOST_DESCRIBE_STRUCT(controls_component, (), (label, mode, ids, weights))
+
 	// #861: a std::optional member reads a null as nullopt; a plain member marked optional reads it as its default.
 	struct nullable_inner
 	{
@@ -111,6 +121,8 @@ namespace desc
 {
 	template<>
 	inline constexpr auto field_attrs<weights_component> = attrs(f("zones").ref("edt.limits"), f("speeds").ref("edt_mode"));
+	template<>
+	inline constexpr auto field_attrs<controls_component> = attrs(f("mode").ref("edt_mode"));
 	template<>
 	inline constexpr auto field_attrs<unset_component> = attrs(f("level").optional(), f("inner").ref("edt.nullable_inner"));
 }
@@ -135,31 +147,7 @@ namespace
 		return json::parse(text).as_object();
 	}
 
-	// Headless ImGui context: enough to run the widgets without a GPU.
-	struct imgui_ctx
-	{
-		imgui_ctx()
-		{
-			ctx = ImGui::CreateContext();
-			ImGuiIO& io = ImGui::GetIO();
-			io.IniFilename = nullptr;
-			io.DisplaySize = ImVec2(800.f, 600.f);
-			unsigned char* px = nullptr;
-			int w = 0, h = 0;
-			io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
-		}
-		~imgui_ctx() { ImGui::DestroyContext(ctx); }
-
-		template<typename F>
-		void frame(F&& body)
-		{
-			ImGui::NewFrame();
-			body();
-			ImGui::EndFrame();
-		}
-
-		ImGuiContext* ctx = nullptr;
-	};
+	using test_util::imgui_ctx;
 
 	struct schema_fixture : test_util::scene_env
 	{
@@ -1079,55 +1067,27 @@ BOOST_AUTO_TEST_CASE(Unset_OfAnInheritedOptional_WritesANull_OfAnOwnOne_TakesThe
 
 namespace
 {
-	// An edit of a component over a headless ImGui window with the marks drawn, driven by a real mouse.
-	struct mark_driver
+	// An edit of a component over a headless ImGui window with the marks drawn, driven by a real mouse and keyboard.
+	struct mark_driver : test_util::inspector_window
 	{
 		mark_driver(const desc::type_schema& schema, const desc::schema_registry& registry, json::object parent, json::object overrides)
 			: schema(schema), registry(registry), parent(std::move(parent)), overrides(std::move(overrides)) {}
 
-		void frames(int count)
+		void draw() override
 		{
-			for (int i = 0; i < count; ++i) {
-				imgui.frame([&] {
-					// A fixed size: a new window fits its content for two frames only, so a button after a drag (whose width
-					// follows the window's) could stay past the edge, clipped and not clickable.
-					ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
-					ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize, ImGuiCond_Always);
-					ImGui::Begin("schema_test");
-					ui::context ctx{ registry, {}, {} };
-					ctx.map_state = &state;
-					ctx.assets = assets;
-					ctx.on_target = [this](std::string_view target, float x, float y) { targets[std::string(target)] = ImVec2(x, y); };
-					ui::edit_component_marked(schema, registry, &parent, overrides, "res://p.desc", {},
-						[&](json::value& shown, const ui::field_origin& origin) {
-							ctx.origin = &origin;
-							return ui::draw_fields(schema, shown, ctx);
-						});
-					ImGui::End();
+			ui::context ctx{ registry, {}, {} };
+			follow(ctx);
+			ui::edit_component_marked(schema, registry, &parent, overrides, "res://p.desc", {},
+				[&](json::value& shown, const ui::field_origin& origin) {
+					ctx.origin = &origin;
+					return ui::draw_fields(schema, shown, ctx);
 				});
-			}
 		}
 
-		void click(const std::string& target)
-		{
-			const ImVec2 at = targets.at(target);
-			ImGuiIO& io = ImGui::GetIO();
-			io.AddMousePosEvent(at.x, at.y);
-			frames(2);
-			io.AddMouseButtonEvent(0, true);
-			frames(2);
-			io.AddMouseButtonEvent(0, false);
-			frames(2);
-		}
-
-		imgui_ctx imgui;
-		ui::map_edit_state state;
-		const edt::picker::catalog* assets = nullptr;
 		const desc::type_schema& schema;
 		const desc::schema_registry& registry;
 		json::object parent;
 		json::object overrides;
-		std::map<std::string, ImVec2> targets;
 	};
 }
 
@@ -1535,6 +1495,87 @@ BOOST_AUTO_TEST_CASE(TheRowsButtons_MoveAnItem_AsOneEdit)
 	BOOST_CHECK(driver.overrides == parse(R"({ "rows": [ { "scale": 2.0 }, { "scale": 3.0 }, { "scale": 1.0 } ] })"));
 }
 
+namespace
+{
+	desc::type_schema controls_schema()
+	{
+		return desc::schema_generator<controls_component>::make("edt.controls", 1, desc::schema_kind::component);
+	}
+
+	std::vector<std::string> keys_of(const json::object& overrides, std::string_view field)
+	{
+		std::vector<std::string> keys;
+		if (const json::value* entries = overrides.if_contains(field)) {
+			for (const auto& entry : entries->as_object()) keys.emplace_back(entry.key());
+		}
+		return keys;
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheListsButtons_AddAnItemAtTheEnd_AndRemoveTheOneOfTheRow)
+{
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, {});
+	driver.frames(3);
+	driver.click("/ids#add");
+	BOOST_CHECK(driver.overrides == parse(R"({ "ids": [1, 2, 0] })"));
+	driver.frames(2);
+	driver.click("/ids/0#remove");
+	BOOST_CHECK(driver.overrides == parse(R"({ "ids": [2, 0] })"));
+}
+
+BOOST_AUTO_TEST_CASE(TheMapsRow_AddsAKeyByEnterAndByTheButton_RefusesATakenOne_RenamesAndRemoves)
+{
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, {});
+	driver.frames(3);
+	driver.type_into("/weights#new_key", "speed");
+	driver.press(ImGuiKey_Enter);
+	BOOST_TEST(keys_of(driver.overrides, "weights") == std::vector<std::string>{ "speed" }, boost::test_tools::per_element());
+
+	driver.type_into("/weights#new_key", "speed");
+	driver.click("/weights#add");
+	driver.press(ImGuiKey_Enter);
+	BOOST_TEST(keys_of(driver.overrides, "weights").size() == 1u);
+
+	driver.type_into("/weights#new_key", "gain");
+	driver.click("/weights#add");
+	BOOST_TEST(keys_of(driver.overrides, "weights") == (std::vector<std::string>{ "speed", "gain" }), boost::test_tools::per_element());
+
+	driver.type_into("/weights/gain#key", "boost");
+	driver.press(ImGuiKey_Enter);
+	BOOST_TEST(keys_of(driver.overrides, "weights") == (std::vector<std::string>{ "speed", "boost" }), boost::test_tools::per_element());
+
+	driver.frames(2);
+	driver.click("/weights/speed#remove");
+	BOOST_TEST(keys_of(driver.overrides, "weights") == std::vector<std::string>{ "boost" }, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(ATypedString_AndATypedNumber_AreWritten)
+{
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, parse(R"({ "label": "old" })"));
+	driver.frames(3);
+	driver.type_into("/label#value", "Ace of spades");
+	driver.press(ImGuiKey_Enter);
+	BOOST_CHECK_EQUAL(std::string(driver.overrides.at("label").as_string()), "Ace of spades");
+	driver.type_into_number("/ids/1#value", "42");
+	BOOST_CHECK(driver.overrides.at("ids") == json::parse("[1, 42]"));
+}
+
+BOOST_AUTO_TEST_CASE(AnItemOfTheEnumsList_IsPickedByAClick)
+{
+	const desc::type_schema schema = controls_schema();
+	mark_driver driver(schema, descs->schemas(), {}, {});
+	driver.frames(3);
+	BOOST_CHECK(!driver.targets.contains("/mode#value/slow"));
+	driver.click("/mode#value");
+	driver.frames(2);
+	BOOST_REQUIRE(driver.targets.contains("/mode#value/slow"));
+	driver.click("/mode#value/slow");
+	BOOST_CHECK(driver.overrides == parse(R"({ "mode": "slow" })"));
+}
+
 BOOST_AUTO_TEST_CASE(AListOfTwoHundredItems_ShowsOnePageAtATime_AndAMoveCrossesThePageEdge)
 {
 	const desc::type_schema& schema = register_rows(*descs);
@@ -1731,6 +1772,27 @@ BOOST_AUTO_TEST_CASE(ABinaryRef_IsAReadOnlyLabel_ThatSumsTheRangeUp)
 	BOOST_TEST(ui::binary_ref_summary(json::parse(R"({ "offset": 1 })")) == "not a range");
 	BOOST_TEST(ui::binary_ref_summary(json::value()) == "no range");
 	BOOST_TEST(ui::zero_value(field, desc::schema_registry{}).is_null());
+}
+
+// A problem's field (#224): the section that holds it is opened and it is scrolled to once; the outline stays.
+BOOST_FIXTURE_TEST_CASE(ARevealedFieldIsFoundAndScrolledToOnce, schema_fixture)
+{
+	imgui_ctx imgui;
+	json::value object = json::parse(R"({"limits": {"min": 0.0, "max": 1.0}})");
+	bool scroll = true;
+	for (int frame = 0; frame < 2; ++frame) {
+		bool revealed = false;
+		std::vector<std::string> drawn;
+		ui::context context{ descs->schemas(), {}, {} };
+		context.on_field = [&drawn](std::string_view pointer, ui::widget) { drawn.emplace_back(pointer); };
+		context.reveal = "/limits/max/deeper";
+		context.revealed = &revealed;
+		context.scroll = &scroll;
+		imgui.frame([&] { ui::draw_fields(widget_schema(), object, context); });
+		BOOST_TEST(revealed);
+		BOOST_TEST(!scroll);
+		BOOST_TEST((std::ranges::find(drawn, "/limits/max") != drawn.end()));
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

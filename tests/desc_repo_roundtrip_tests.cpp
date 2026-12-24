@@ -7,7 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <string_view>
+#include <vector>
 #include <utility>
 
 // Every .desc the repository ships (core/res + the test project's res layers, Editor/data as edt://) must load, be a fixed point of the engine's own save, and
@@ -79,8 +81,11 @@ struct repo_fixture : test_util::scene_env
 		rs->unregistrate_resolver(res::tag::default_protocol());
 		auto& ram_res = rs->registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
 		auto& ram_edt = rs->registrate_resolver<test_util::ram_resolver>("edt");
+		auto& ram_engine = rs->registrate_resolver<test_util::ram_resolver>(res::tag::engine);
 		for (const auto& file : repo_files()) {
-			(file.tag.protocol() == "edt" ? ram_edt : ram_res).files[file.tag] = file.bytes;
+			const bool of_edt = file.tag.protocol() == "edt";
+			(of_edt ? ram_edt : ram_res).files[file.tag] = file.bytes;
+			if (!of_edt) ram_engine.files[res::tag{ res::tag::engine, file.tag.relative() }] = file.bytes;
 		}
 	}
 
@@ -158,6 +163,41 @@ struct repo_fixture : test_util::scene_env
 	core::desc::desc_adapter_t adapter;
 };
 
+// Where two documents differ, the first places only: the JSON path and both values.
+void differences(const json::value* file, const json::value* saved, const std::string& path, std::vector<std::string>& out)
+{
+	constexpr std::size_t k_shown = 8;
+	if (out.size() >= k_shown || (file && saved && *file == *saved)) return;
+	if (file && saved && file->is_object() && saved->is_object()) {
+		const auto& a = file->get_object();
+		const auto& b = saved->get_object();
+		for (const auto& member : a) {
+			differences(&member.value(), b.if_contains(member.key()), path + "/" + std::string(member.key()), out);
+		}
+		for (const auto& member : b) {
+			if (!a.if_contains(member.key())) differences(nullptr, &member.value(), path + "/" + std::string(member.key()), out);
+		}
+		return;
+	}
+	if (file && saved && file->is_array() && saved->is_array() && file->get_array().size() == saved->get_array().size()) {
+		for (std::size_t i = 0; i < file->get_array().size(); ++i) {
+			differences(&file->get_array()[i], &saved->get_array()[i], path + "/" + std::to_string(i), out);
+		}
+		return;
+	}
+	const auto text = [](const json::value* value) { return value ? json::serialize(*value) : std::string("(absent)"); };
+	out.push_back(path + ": file " + text(file) + ", saved " + text(saved));
+}
+
+std::string first_differences(const json::value& file, const json::value& saved)
+{
+	std::vector<std::string> found;
+	differences(&file, &saved, {}, found);
+	std::string out;
+	for (const std::string& line : found) out += "\n  " + line;
+	return out;
+}
+
 }
 
 BOOST_FIXTURE_TEST_SUITE(DescRepoRoundtripTests, repo_fixture)
@@ -176,7 +216,9 @@ BOOST_AUTO_TEST_CASE(SavingALoadedFileGivesTheFileBack)
 		auto loaded = load_desc(tag);
 		BOOST_REQUIRE(loaded);
 		const auto saved = parse(adapter.serialize(tag, loaded));
-		BOOST_CHECK_MESSAGE(saved == parse(file.bytes), "run tools/desc_resave on core/res, projects/sandbox/res and Editor/data");
+		const auto written = parse(file.bytes);
+		BOOST_CHECK_MESSAGE(saved == written, "run tools/desc_resave on core/res, projects/sandbox/res and Editor/data"
+			<< first_differences(written, saved));
 	});
 }
 

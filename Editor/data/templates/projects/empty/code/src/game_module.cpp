@@ -1,13 +1,23 @@
 #include <snk/application/app_module_entry.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_describe_ops.h>
+#include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/desc/desc_system.h>
+#include <snk/ecs/ecs_component.h>
+#include <snk/ecs/ecs_component_registry.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_game_module.h>
 #include <snk/resource/res_system.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
+#include <snk/scene/scn_time.h>
+#include <entt/entt.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
@@ -15,12 +25,53 @@
 
 // The project's game code. Register components, systems, descs and spawners into `layer` (see gs::game_module).
 //
+// game::spin below is the example of a component with a system: the "Spinner" node of res/levels/main.desc has one, and
+// Play turns it. game_editor.cpp draws its inspector.
+//
 // The game's config is the example of a data document of the game: game_config below is described once, registered as a
 // document, and res/config/game.desc holds one. Double click the file in the Asset Browser to edit it in the inspector and
 // save with Ctrl+S: a system that reads it as game_config_state (game_config_reader) sees the new value without rebuilding
 // this library. See README.md in this folder's parent for the steps.
 
+namespace game {
+
+// What the node carries at run time. `angle` is how far Play has turned it, in degrees.
+struct spin {
+	float speed = 90.0f;
+	float angle = 0.0f;
+};
+BOOST_DESCRIBE_STRUCT(spin, (), (speed, angle))
+
+}
+
 namespace {
+
+// What a prefab or a level file says about the component.
+class spin_desc final : public desc::schema_desc<spin_desc, desc::schema_kind::component>
+{
+public:
+	static constexpr std::string_view __type = "game.spin_desc";
+	using base_type = desc::desc_base;
+
+	float speed = 90.0f;
+
+	BOOST_DESCRIBE_CLASS(spin_desc, (), (speed), (), ())
+};
+
+void assemble_spin(entt::registry& reg, entt::entity entity, const desc::desc_base& base, const std::string_view)
+{
+	reg.emplace_or_replace<game::spin>(entity, game::spin{ .speed = static_cast<const spin_desc&>(base).speed });
+}
+
+void spin_system(entt::view<entt::get_t<game::spin, scn::local_transform>> view, ecs::event<scn::transform_updated>& moved,
+	const scn::delta_time& time)
+{
+	for (auto&& [entity, spin, transform] : view.each()) {
+		const float turn = spin.speed * time.dt;
+		spin.angle = std::fmod(spin.angle + turn, 360.0f);
+		transform.set(entity, glm::rotate(transform.local, glm::radians(turn), glm::vec3{ 0.0f, 1.0f, 0.0f }), moved);
+	}
+}
 
 class game_config final : public desc::schema_desc<game_config>
 {
@@ -72,6 +123,14 @@ public:
 protected:
 	void register_content(scn::scene_layer& layer, ds::app_data_storage& data) override
 	{
+		layer.descs().register_component_desc<spin_desc>("game.spin_desc");
+		layer.assembler().register_desc_spawner("game.spin_desc", assemble_spin);
+		// In the catalog the component is saved with Play's snapshot and shown by the runtime inspection.
+		layer.catalog().add<game::spin>("game.spin", desc::bind_described<game::spin>("game.spin", 1, desc::schema_kind::component));
+		layer.components().add<game::spin>("game.spin");
+		ecs::register_component<game::spin>(layer.meta());
+		layer.systems().register_system<&spin_system>("game::spin");
+
 		layer.descs().register_document<game_config>("game.config");
 		// Only the code names this file, so the package of the game would miss it.
 		data.require<gs::module_context>().package_asset("res://config/game.desc");

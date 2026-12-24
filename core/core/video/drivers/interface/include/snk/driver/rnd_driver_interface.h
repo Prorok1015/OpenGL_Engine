@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <snk/driver/rnd_bind_group.h>
 #include <snk/driver/rnd_pipeline.h>
+#include <snk/driver/rnd_render_mode.h>
 #include <snk/driver/rnd_render_pass.h>
 
 #include <cstddef>
@@ -64,6 +65,13 @@ namespace rnd::driver
 		std::string link;
 
 		bool empty() const noexcept { return stages.empty() && link.empty(); }
+	};
+
+	struct draw_totals
+	{
+		std::uint64_t draws = 0;
+		// Of the draws with a triangle topology.
+		std::uint64_t triangles = 0;
 	};
 
 	class driver_interface
@@ -170,6 +178,25 @@ namespace rnd::driver
 		virtual void timestamp_query(uint32_t /*id*/) {}
 		virtual bool is_query_ready(uint32_t /*id*/) const { return false; }
 		virtual uint64_t get_query_result_ns(uint32_t /*id*/) const { return 0; }
+
+		// What was drawn since the driver was made, by any caller. Not virtual: each backend counts its draws with count_draw_of.
+		const draw_totals& drawn() const noexcept { return m_drawn; }
+
+	protected:
+		void count_draw_of(RENDER_MODE topology, unsigned int indices) noexcept
+		{
+			++m_drawn.draws;
+			if (topology == RENDER_MODE::TRIANGLE) {
+				m_drawn.triangles += indices / 3;
+			} else if (topology == RENDER_MODE::TRIANGLE_STRIP && indices > 2) {
+				m_drawn.triangles += indices - 2;
+			}
+		}
+		// For a driver that wraps another one.
+		void take_drawn_of(const driver_interface& inner) noexcept { m_drawn = inner.m_drawn; }
+
+	private:
+		draw_totals m_drawn;
 	};
 
 	// Fills the formats of `desc` with the ones `pass` renders to.

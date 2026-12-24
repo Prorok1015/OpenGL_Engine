@@ -32,6 +32,7 @@ namespace edt
 	class input_actions_panel;
 	class inspector_panel;
 	class level_controller;
+	class metrics_panel;
 	class panel_base;
 	class ui_probe;
 	class problems_component;
@@ -104,7 +105,7 @@ namespace edt
 		void add(std::vector<registration>& out, const std::shared_ptr<panel_base>& panel, dock_slot slot, bool open_by_default);
 
 		// The hierarchy, inspector, viewport, console and asset browser exist from the constructor on; the game view, problems,
-		// blackboard, input actions, build settings, git and world systems panels are made by install() and are null before it.
+		// blackboard, input actions, build settings, git, world systems and metrics panels are made by install() and are null before it.
 		std::shared_ptr<scene_hierarchy_panel>& hierarchy() { return m_hierarchy; }
 		std::shared_ptr<inspector_panel>& inspector() { return m_inspector; }
 		std::shared_ptr<viewport_panel>& viewport() { return m_viewport; }
@@ -117,6 +118,7 @@ namespace edt
 		std::shared_ptr<build_settings_panel>& build_settings() { return m_build_settings; }
 		std::shared_ptr<git_panel>& git() { return m_git; }
 		std::shared_ptr<world_systems_panel>& world_systems() { return m_world_systems; }
+		std::shared_ptr<metrics_panel>& metrics() { return m_metrics; }
 		std::shared_ptr<asset_browser_panel>& asset_browser() { return m_asset_browser; }
 		// The one probe of the headless smoke (editor/ui_probe), shared by the panels and the main menu; null without it.
 		std::shared_ptr<ui_probe> probe() const { return m_ui_probe; }
@@ -143,6 +145,7 @@ namespace edt
 		std::shared_ptr<build_settings_panel> m_build_settings;
 		std::shared_ptr<git_panel> m_git;
 		std::shared_ptr<world_systems_panel> m_world_systems;
+		std::shared_ptr<metrics_panel> m_metrics;
 		std::shared_ptr<asset_browser_panel> m_asset_browser;
 		// The asset browser's thumbnails (#1192); the lifetime is declared after it and after the cache state so it stops the decodes first.
 		std::unique_ptr<thumbnail_service> m_thumbnails;

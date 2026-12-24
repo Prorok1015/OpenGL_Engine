@@ -1,4 +1,9 @@
 #include "edt_problems_component.h"
+#include "edt_game_package_component.h"
+#include "edt_module_problems.h"
+#include <boost/json/parse.hpp>
+#include <fstream>
+#include <iterator>
 #include "edt_asset_component.h"
 #include "edt_asset_problems.h"
 #include "edt_input_actions_view.h"
@@ -64,6 +69,10 @@ void edt::problems_component::wire(problems_panel& panel)
 	// The asset fixes are the person's own: no command, so no agent reaches them.
 	panel.set_actions([this](const std::string& source, const problem& item) {
 		std::vector<std::pair<std::string, std::function<void()>>> out;
+		if (source == module_problem_publisher::source && m_ports.rebuild_modules) {
+			out.emplace_back("Rebuild", m_ports.rebuild_modules);
+			return out;
+		}
 		asset_component* assets = m_ports.assets();
 		if (source != asset_problem_publisher::source || !assets) {
 			return out;
@@ -330,6 +339,10 @@ void edt::problems_component::forget_fonts(bool context_alive)
 
 void edt::problems_component::go_to_problem(const std::string& source, const problem& item)
 {
+	if (source == game_package_component::k_problem_source) {
+		go_to_package_problem(item);
+		return;
+	}
 	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source) {
 		if (item.file.empty()) return;
 		desc_target target;
@@ -390,6 +403,38 @@ bool edt::problems_component::opens_in_prefab_editor(const res::tag& resource) c
 	// The content of an embedded world may be a world's file, which the Prefab Editor refuses.
 	const asset_kind_desc* kind = m_ports.context.asset_kinds().kind_for_open(resource.relative());
 	return kind && kind->id == "prefab";
+}
+
+void edt::problems_component::go_to_package_problem(const problem& item)
+{
+	// A compiler's row names a file on the disk, not a resource: it leads nowhere, as a row of the source "build".
+	if (item.file.find("://") == std::string::npos) return;
+	desc_target target;
+	target.resource = item.file;
+	const std::string_view pointer = package_pointer(item);
+	const res::tag tag{ item.file };
+	const bool prefab = item.file.ends_with(".prefab.desc");
+	const bool level = !prefab && item.file == m_ports.state.level_tag.string();
+	if ((prefab || level) && !pointer.empty()) {
+		const std::optional<res::disk_file> on_disk = m_ports.context.resources().disk_file_of(tag);
+		std::ifstream in(on_disk ? on_disk->file : std::filesystem::path{}, std::ios::binary);
+		const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		boost::system::error_code ec;
+		const boost::json::value document = boost::json::parse(text, ec);
+		if (!ec) {
+			const package_node node = package_node_of(document, pointer);
+			target.path = node.path;
+			if (level && node.world && *node.world < m_ports.state.world_names.size()) {
+				target.level = item.file;
+				target.world = m_ports.state.world_names[*node.world];
+			} else if (level) {
+				target.path.clear();
+			}
+		}
+	} else if (!pointer.empty() && m_ports.open_field && m_ports.open_field(tag, std::string(pointer))) {
+		return;
+	}
+	go_to(target);
 }
 
 void edt::problems_component::go_to(const desc_target& target)

@@ -1,4 +1,5 @@
 #include "edt_scene_document.h"
+#include "edt_prefab_from_node.h"
 #include <snk/editor/edt_editor_events.h>
 #include <snk/common/logger/engine_log.h>
 #include <exception>
@@ -178,6 +179,7 @@ edt::rollback_result edt::scene_document::rollback_group(std::uint64_t group)
 bool edt::scene_document::apply_history(std::string_view what, const std::function<void()>& apply)
 {
 	bool ok = true;
+	const std::vector<std::string> prefabs_before = prefabs_in_use();
 	try {
 		if (m_before_apply) {
 			m_before_apply();
@@ -201,7 +203,32 @@ bool edt::scene_document::apply_history(std::string_view what, const std::functi
 		recover_from_apply(what, "unknown exception");
 		ok = false;
 	}
+	look_for_returned_prefabs(what, prefabs_before);
 	return ok;
+}
+
+std::vector<std::string> edt::scene_document::prefabs_in_use() const
+{
+	std::vector<std::string> files;
+	if (!m_file_exists) return files;
+	for (const scn::world_desc& world : world_descs) {
+		std::vector<std::string> used = instantiated_prefabs(world.get_root());
+		files.insert(files.end(), std::make_move_iterator(used.begin()), std::make_move_iterator(used.end()));
+	}
+	std::ranges::sort(files);
+	return files;
+}
+
+void edt::scene_document::look_for_returned_prefabs(std::string_view what, const std::vector<std::string>& before)
+{
+	m_missing_prefabs.clear();
+	for (const std::string& file : prefabs_in_use()) {
+		if (std::ranges::binary_search(before, file) || std::ranges::binary_search(m_missing_prefabs, file)) continue;
+		if (m_file_exists(res::tag{ file })) continue;
+		m_missing_prefabs.push_back(file);
+		egLOG_WARN("Editor/History", "{} brought back an instance of '{}', whose file is not there any more (deleted or renamed): "
+			"the instance will be empty once the level is loaded again", what, file);
+	}
 }
 
 void edt::scene_document::recover_from_apply(std::string_view what, std::string_view error)

@@ -6,12 +6,8 @@
 #include <snk/core/core_packed_game.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/project/prj_packed_project.h>
-#include <snk/desc/adapters/desc_adapter_t.h>
-#include <snk/desc/desc_system.h>
-#include <snk/render/geom/rnd_geometry_desc.h>
-#include <snk/render/rnd_render_service_init.h>
 #include <snk/render/shader/rnd_shader_includes.h>
-#include <geom/rnd_geometry_desc_adapter.h>
+#include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pack_writer.h>
 #include <snk/resource/res_resource_service_init.h>
 #include <snk/resource/res_system.h>
@@ -429,7 +425,9 @@ BOOST_AUTO_TEST_CASE(APackOfAnotherEngineIsRefused)
 
 BOOST_FIXTURE_TEST_CASE(OneFileIsOneResourceByPathAliasAndId, mounted_fixture)
 {
-	const auto by_path = sys.require_sync<res::text_resource>(res::tag{ "res://shaders/pass.frag" }).get_sync();
+	// The cache keeps a resource only while a handle to it is held.
+	const auto held = sys.require_sync<res::text_resource>(res::tag{ "res://shaders/pass.frag" });
+	const auto by_path = held.get_sync();
 	BOOST_REQUIRE(by_path);
 	BOOST_TEST((sys.engine_file("shaders/pass.frag") == res::tag{ "engine://shaders/pass.frag" }));
 	BOOST_TEST(sys.require_sync<res::text_resource>(sys.engine_file("shaders/pass.frag")).get_sync().get() == by_path.get());
@@ -467,15 +465,18 @@ BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsReadFromThePack)
 	const auto opened = res::pack_file::open(packed);
 	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
 	res::mount_pack(sys, opened.file);
-	desc::desc_system descs{ sys };
-	engine::render::register_render_descs(descs);
-	sys.registrate_adapter<core::desc::desc_adapter_t>(core::desc::desc_adapter_t::INFO, std::ref(sys), std::ref(descs));
-	sys.registrate_adapter<rnd::geometry_desc_adapter>(rnd::geometry_desc_adapter::INFO, std::ref(sys), std::ref(descs));
+	const json::value desc = json::parse(desc_text);
+	std::string error;
+	const auto vertices = res::binary_range_from_json(desc.at("vertices"), error);
+	const auto indices = res::binary_range_from_json(desc.at("indices"), error);
+	BOOST_REQUIRE_MESSAGE(vertices && indices, error);
+	const std::vector<res::binary_range> ranges{ *vertices, *indices };
 
-	const auto geometry = sys.require_sync<rnd::geometry_desc>(res::tag{ "engine://shapes/box.geom.desc" }).get_sync();
-	BOOST_REQUIRE(geometry);
-	BOOST_TEST(geometry->vertices.size() > 0u);
-	BOOST_TEST(geometry->indices.size() > 0u);
+	const res::desc_binary_data data = res::desc_binary::read(sys, res::tag{ "engine://shapes/box.geom.desc" }, ranges, true);
+	BOOST_REQUIRE_MESSAGE(static_cast<bool>(data), data.message);
+	BOOST_REQUIRE(data.ranges.size() == 2u);
+	BOOST_TEST(data.ranges[0].size() == vertices->size);
+	BOOST_TEST(data.ranges[1].size() == indices->size);
 }
 
 BOOST_FIXTURE_TEST_CASE(ThePackIsReadOnlyAndAMissingFileFailsWithAReason, mounted_fixture)

@@ -398,6 +398,13 @@ namespace ds {
 		std::string progress_text;
 	};
 
+	// Tasks of one lane that are not finished, the invisible ones too.
+	struct lane_load {
+		// The ones that wait for other tasks included.
+		std::size_t queued = 0;
+		std::size_t running = 0;
+	};
+
 	struct task_system_config {
 		policy mode = policy::threaded;
 		std::size_t compute_threads = 0; // 0: clamp(hardware_concurrency - 1, 2, 8)
@@ -520,6 +527,7 @@ namespace ds {
 		[[nodiscard]] policy mode() const noexcept;
 		[[nodiscard]] std::size_t thread_count(lane which) const noexcept;
 		[[nodiscard]] std::size_t pending_main(main_class cls) const;
+		[[nodiscard]] lane_load load(lane which) const;
 
 		void set_main_budget(std::chrono::nanoseconds budget) noexcept;
 		void set_gpu_upload_limit(std::size_t per_frame) noexcept;

@@ -295,6 +295,7 @@ void rnd::driver::validation::driver::draw_indices(const std::unique_ptr<vertex_
 {
 	if (const vertex_array* wrapped = check_draw(vertices.get(), count, 0)) {
 		m_inner->draw_indices(wrapped->inner(), count, offset);
+		take_drawn_of(*m_inner);
 	}
 }
 
@@ -302,6 +303,7 @@ void rnd::driver::validation::driver::draw_indices(const vertex_array_interface*
 {
 	if (const vertex_array* wrapped = check_draw(va, count, base_index)) {
 		m_inner->draw_indices(wrapped->inner().get(), count, base_vertex, base_index);
+		take_drawn_of(*m_inner);
 	}
 }
 

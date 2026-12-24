@@ -1,6 +1,7 @@
 #include "edt_scene_commands.h"
 #include "edt_mesh_base_shapes.h"
 #include "edt_override_edit.h"
+#include "edt_prefab_from_node.h"
 #include "edt_reference.h"
 #include "edt_scene_document.h"
 #include "edt_scene_ref.h"
@@ -847,6 +848,47 @@ namespace {
 		});
 	}
 
+	cmd::result node_to_prefab(context& ctx, const cmd::call& call)
+	{
+		return ctx.run(call, "Create prefab from node (the file stays in the project)",
+			[&ctx, &call](edt::scene_document& scene, const json::object& args, json::object& out, const auto& changing) {
+			mutable_location at;
+			cmd::result error;
+			if (!ctx.locate(scene, args.at("ref"), at, error)) return error;
+			if (!at.target.empty()) return failure(cmd::codes::failed, "the node is inside a prefab instance: it belongs to that prefab");
+			if (at.is_root) return failure(cmd::codes::invalid_args, "the root of a world cannot become a prefab");
+			const scn::ecs_assembler* assembler = ctx.sources.services.assembler();
+			res::resource_system* resources = ctx.sources.services.resources();
+			if (!ctx.sources.create_prefab || !assembler || !resources) return failure(cmd::codes::failed, "no project is open");
+			std::string why = edt::prefab_from_node::refusal(*assembler, *at.owner, ctx.sources.prefab_nesting_limit);
+			const auto world = std::ranges::find(scene.world_names, at.world_name);
+			if (why.empty() && world != scene.world_names.end()) {
+				const auto index = static_cast<std::size_t>(world - scene.world_names.begin());
+				why = edt::prefab_from_node::outer_record_refusal(scene.world_descs[index].get_root(), at.path);
+			}
+			if (!why.empty()) return failure(cmd::codes::invalid_args, std::move(why));
+
+			const json::value* folder = args.if_contains("folder");
+			const edt::document_creation made = ctx.sources.create_prefab(folder ? std::string_view(folder->as_string()) : std::string_view{},
+				std::string_view(args.at("name").as_string()), edt::prefab_from_node::content_of(*at.owner), call);
+			if (!made.ok()) return failure(made.busy ? cmd::codes::busy : cmd::codes::invalid_args, made.error);
+			auto prefab = resources->require_sync<desc::desc_base>(made.tag);
+			if (!prefab.is_ready()) {
+				return failure(cmd::codes::failed, std::format("'{}' was written and does not load: the scene is as it was", made.tag.view()));
+			}
+
+			std::string key{ made.tag.pure_name() };
+			key.resize(std::min(key.size(), key.find('.')));
+			prefab_node instance = edt::prefab_from_node::instance_of(*at.owner, std::move(prefab), key);
+			changing();
+			*at.owner = std::move(instance);
+			out["ref"] = ref_json(at.world_name, at.path);
+			out["tag"] = std::string(made.tag.view());
+			out["message"] = std::format("'{}' was made; an undo brings the node back, the file stays in the project", made.tag.view());
+			return cmd::result::success();
+		});
+	}
+
 	cmd::result node_reparent(context& ctx, const cmd::call& call)
 	{
 		return ctx.run(call, "Reparent node", [&ctx](edt::scene_document& scene, const json::object& args, json::object& out, const auto& changing) {
@@ -1284,6 +1326,8 @@ namespace {
 		"unchanged":{"type":"boolean","description":"the scene already was so: nothing was committed"}},"required":["generation"]})";
 	constexpr std::string_view ref_result = R"({"type":"object","properties":{"generation":{"type":"integer"},"ref":@REF@,
 		"unchanged":{"type":"boolean","description":"the scene already was so: nothing was committed"}},"required":["generation"]})";
+	constexpr std::string_view prefab_result = R"({"type":"object","properties":{"generation":{"type":"integer"},"ref":@REF@,
+		"tag":{"type":"string","description":"the new prefab file"},"message":{"type":"string"}},"required":["generation","ref","tag"]})";
 	constexpr std::string_view systems_result = R"({"type":"object","properties":{"generation":{"type":"integer"},
 		"systems":{"type":"array","items":{"type":"string"},"description":"the systems of the world now, in order"},
 		"unchanged":{"type":"boolean","description":"the scene already was so: nothing was committed"}},"required":["generation"]})";
@@ -1329,6 +1373,10 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 	add("scene.node.delete", "Delete a node with everything under it", args_with(R"("ref":@REF@)", R"("ref")"), generation_result, &node_delete);
 	add("scene.node.duplicate", "Copy a node with everything under it right after it; the copy gets new ids",
 		args_with(R"("ref":@REF@)", R"("ref")"), ref_result, &node_duplicate);
+	add("prefab.create_from_node", "Write a node with everything under it into a new prefab file `<name>.prefab.desc` of `folder` (below res://; none: "
+		"the root) and put an instance of it in the node's place, under the same ids. An undo brings the node back; the file stays. Refused for a "
+		"node that is an instance already (prefab.create_variant) and for one whose components name nodes outside it",
+		args_with(R"("ref":@REF@,"folder":{"type":"string"},"name":{"type":"string","minLength":1})", R"("ref","name")"), prefab_result, &node_to_prefab);
 	add("scene.node.reparent", "Move a node under `parent` (same world) at `index` (default: last)",
 		args_with(std::string(R"("ref":@REF@,"parent":@REF@,)") + std::string(index_arg_schema), R"("ref","parent")"), ref_result, &node_reparent);
 	add("scene.node.rename", "Rename a node (names are for display: nodes are addressed by id)",

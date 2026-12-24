@@ -29,8 +29,16 @@
 namespace fs = std::filesystem;
 namespace json = boost::json;
 
+// Not in the anonymous namespace: the ASan unit_tests does not link with a catch of a TU-local type (cmake/Sanitizers.cmake).
+namespace gck_cook_detail
+{
+	struct cook_cancelled {};
+}
+
 namespace
 {
+	using gck_cook_detail::cook_cancelled;
+
 	// As the desc loader and the migration scan parse a desc.
 	constexpr std::size_t k_max_json_depth = 128;
 	constexpr std::string_view k_geometry_type = "geometry_desc";
@@ -150,8 +158,6 @@ namespace
 		}
 		return ranges;
 	}
-
-	struct cook_cancelled {};
 
 	class cook
 	{

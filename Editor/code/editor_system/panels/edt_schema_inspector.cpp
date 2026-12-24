@@ -421,6 +421,13 @@ namespace
 			const std::string pointer = prefix + field.key;
 			ImGui::PushID(field.key.c_str());
 			json::value* slot = const_cast<json::value*>(desc::json_pointer_get(object, field.key));
+			const bool on_the_way = ctx.revealed != nullptr && ctx.reveal.starts_with(pointer)
+				&& (ctx.reveal.size() == pointer.size() || ctx.reveal[pointer.size()] == '/');
+			if (on_the_way) {
+				// Once: afterwards the person opens and closes the sections as ever.
+				if (ctx.scroll && *ctx.scroll) ImGui::SetNextItemOpen(true);
+				ImGui::BeginGroup();
+			}
 			if (slot) {
 				changed |= draw_field(field, *slot, pointer, ctx, depth, schema.name);
 			} else {
@@ -440,6 +447,21 @@ namespace
 					if (ImGui::SmallButton("Set")) {
 						desc::json_pointer_set(object, field.key, std::move(initial));
 						changed = true;
+					}
+				}
+			}
+			if (on_the_way) {
+				ImGui::EndGroup();
+				// A field nested in this one has taken it already.
+				if (!*ctx.revealed) {
+					*ctx.revealed = true;
+					const gui::theme_semantic_colors defaults;
+					const auto& colors = ctx.colors ? *ctx.colors : defaults;
+					ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+						ImGui::ColorConvertFloat4ToU32(colors.warning));
+					if (ctx.scroll && *ctx.scroll) {
+						ImGui::SetScrollHereY();
+						*ctx.scroll = false;
 					}
 				}
 			}
@@ -580,7 +602,8 @@ namespace
 
 	// `null_form`: the field writes its null-mapped enumerator (enum_schema::null_value) as an explicit JSON null, so
 	// a null reads as that enumerator and picking it writes a null again.
-	bool edit_combo(const char* label, const desc::enum_schema& enumeration, json::value& value, bool null_form)
+	bool edit_combo(const char* label, const desc::enum_schema& enumeration, json::value& value, bool null_form,
+		const std::string& pointer, const context& ctx)
 	{
 		const desc::enum_item* current = nullptr;
 		std::string unknown;
@@ -609,11 +632,14 @@ namespace
 					value = is_null_item ? json::value() : desc::enum_to_json(enumeration, item.value);
 					changed = true;
 				}
+				report_target(ctx, pointer + "#value/" + item.name);
 				if (selected) {
 					ImGui::SetItemDefaultFocus();
 				}
 			}
 			ImGui::EndCombo();
+		} else {
+			report_target(ctx, pointer + "#value");
 		}
 		return changed;
 	}
@@ -677,6 +703,7 @@ namespace
 			typed = ImGui::InputText(label, buffer.data(), buffer.size());
 			if (typed) typed_text = buffer.data();
 		}
+		report_target(ctx, pointer + "#value");
 		if (typed) {
 			value = json::string(typed_text);
 			state.drop_refusals.erase(field_id);
@@ -734,6 +761,7 @@ namespace
 				const edt::picker::reference_state verdict = edt::picker::judge_text(edt::picker::filter_of(field), shown, *catalog);
 				if (verdict.severity == edt::picker::reference_state::level::error) {
 					draw_red(verdict.text, ctx);
+					report_target(ctx, pointer + "#problem/" + verdict.text);
 				} else if (verdict.severity == edt::picker::reference_state::level::warning) {
 					ImGui::PushStyleColor(ImGuiCol_Text, colors_of(ctx).warning);
 					ImGui::TextWrapped("%s", verdict.text.c_str());
@@ -966,6 +994,7 @@ namespace
 			if (ImGui::SmallButton("x")) {
 				remove = i;
 			}
+			report_target(ctx, pointer + element.key + "#remove");
 			ImGui::SameLine();
 			if (depth < max_depth) {
 				changed |= draw_field(element, array[i], pointer + element.key, item_ctx, depth + 1);
@@ -991,6 +1020,7 @@ namespace
 			page_start = edt::schema_ui::list_page_start(array.size(), array.size() - 1);
 			changed = true;
 		}
+		report_target(ctx, pointer + "#add");
 		ImGui::TreePop();
 		return changed;
 	}
@@ -1038,6 +1068,7 @@ namespace
 			ImGui::SetNextItemWidth(edt::em(140.0f));
 			const bool entered = ImGui::InputText("##key", buffer.data(), buffer.size(), ImGuiInputTextFlags_EnterReturnsTrue);
 			const ImGuiID row = ImGui::GetItemID();
+			report_target(ctx, pointer + "/" + escaped_token(key) + "#key");
 			if (ImGui::IsItemActivated()) {
 				state.rename_errors.erase(row);
 			}
@@ -1068,6 +1099,7 @@ namespace
 			if (ImGui::SmallButton("x")) {
 				remove = key;
 			}
+			report_target(ctx, pointer + element.key + "#remove");
 			if (const auto refused = state.rename_errors.find(row); refused != state.rename_errors.end()) {
 				ImGui::PushStyleColor(ImGuiCol_Text, colors_of(ctx).error);
 				ImGui::TextWrapped("%s", refused->second.c_str());
@@ -1093,11 +1125,13 @@ namespace
 		if (ImGui::IsItemEdited() || entered) {
 			fresh = buffer.data();
 		}
+		report_target(ctx, pointer + "#new_key");
 		ImGui::SameLine();
 		const std::string problem = edt::schema_ui::map_key_problem(entries, fresh);
 		const bool can_add = problem.empty() && !field.read_only;
 		ImGui::BeginDisabled(!can_add);
 		const bool clicked = ImGui::SmallButton("+ Add");
+		report_target(ctx, pointer + "#add");
 		ImGui::EndDisabled();
 		if ((clicked || entered) && can_add
 			&& edt::schema_ui::add_map_key(entries, fresh, zero_of(element_kind, field.ref_type, ctx.registry, depth))) {
@@ -1138,11 +1172,17 @@ namespace
 		}
 		switch (spec.kind) {
 		case widget::checkbox: changed = edit_bool(label.c_str(), value); break;
-		case widget::integer: changed = edit_integer(label.c_str(), field, spec, value); break;
-		case widget::real: changed = edit_real(label.c_str(), field, spec, value); break;
+		case widget::integer:
+			changed = edit_integer(label.c_str(), field, spec, value);
+			report_target(ctx, pointer + "#value");
+			break;
+		case widget::real:
+			changed = edit_real(label.c_str(), field, spec, value);
+			report_target(ctx, pointer + "#value");
+			break;
 		case widget::vector: changed = edit_vector(label.c_str(), spec, value); break;
 		case widget::color: changed = edit_color(label.c_str(), value); break;
-		case widget::combo: changed = edit_combo(label.c_str(), *enumeration, value, null_form); break;
+		case widget::combo: changed = edit_combo(label.c_str(), *enumeration, value, null_form, pointer, ctx); break;
 		case widget::text: changed = edit_text(label.c_str(), field, pointer, false, value, ctx, edt::schema_ui::multiline_text(owner, field.key)); break;
 		case widget::asset: changed = edit_text(label.c_str(), field, pointer, true, value, ctx); break;
 		case widget::group: changed = edit_group(label.c_str(), field, spec, *nested, value, pointer, ctx, depth); break;

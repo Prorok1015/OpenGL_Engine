@@ -1,0 +1,25 @@
+{
+    "__type" : "texture_2d_desc",
+    "__version" : 1,
+    "name" : "art_00",
+    "header" : {
+        "type" : "texture_2d",
+        "usage" : "sampled",
+        "wrap" : "clamp_to_edge",
+        "mag" : "linear",
+        "min" : "linear",
+        "data" : {
+            "extent" : {
+                "width" : 0,
+                "height" : 0,
+                "depth" : 0
+            },
+            "mip_levels" : 1,
+            "format" : "RGBA8"
+        }
+    },
+    "data" : {
+        "guid" : "ce2c8638-61b3-4788-89c5-2c0c81c1fed5",
+        "path" : "res://ui/textures/art_00.png"
+    }
+}

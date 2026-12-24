@@ -2,6 +2,7 @@
 #include "edt_build_diagnostics.h"
 #include "edt_path_text.h"
 #include "edt_project_trust_service.h"
+#include "edt_sdk_configure.h"
 #include "edt_ui_metrics.h"
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -9,6 +10,7 @@
 #include <snk/editor/edt_job_service.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/core/core_project_modules.h>
+#include <snk/project/prj_cmake_presets.h>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
 #include <imgui.h>
@@ -110,7 +112,7 @@ namespace {
 		options.working_dir = in.root / "code";
 		options.environment = tools.environment;
 		options.low_priority = in.request.priority == edt::build_priority::low;
-		edt::set_variable(*options.environment, "SNAKE_SDK_DIR", utf8_of(in.sdk_dir));
+		edt::set_variable(*options.environment, "SNAKE_SDK_DIR", utf8_of(fs::absolute(in.sdk_dir, ec)));
 
 		edt::build_output_parser parser;
 		std::deque<std::string> tail;
@@ -151,12 +153,16 @@ namespace {
 		}
 		if (in.request.verbosity == edt::log_verbosity::verbose) build_args.push_back("--verbose");
 
-		std::vector<std::string> configure_args{ "--preset", preset };
-		if (in.request.fresh) configure_args.push_back("--fresh");
+		const edt::sdk_configure configure(in.root, preset, in.sdk_dir);
+		if (!configure.notice().empty()) {
+			egLOG_WARN("editor/build", "{}", std::string_view(configure.notice()).substr(3));
+			on_line(configure.notice());
+		}
 
 		ctx.set_progress(0.f, "Configuring");
-		if (step("configure", std::move(configure_args))) {
+		if (step("configure", configure.args(in.request.fresh))) {
 			result.configured = true;
+			configure.note_configured();
 			ctx.set_progress(0.f, "Building");
 			step("build", std::move(build_args));
 		}
@@ -377,6 +383,27 @@ edt::action_result edt::game_builder::start(build_request request)
 	return action_result::success(json::object{ { "started", true }, { "job", m_job } });
 }
 
+void edt::game_builder::build_for_upgrade(std::function<void(const build_outcome&)> on_finished)
+{
+	const auto build = [this, on_finished = std::move(on_finished), alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired()) return;
+		build_request request = make_manual_build_request(m_options.settings(), {}, m_options);
+		request.reload_after = false;
+		request.on_finished = on_finished;
+		if (const auto started = start(std::move(request)); !started.ok) {
+			build_outcome refused;
+			refused.not_started = true;
+			refused.message = started.error;
+			on_finished(refused);
+		}
+	};
+	if (m_options.trusted && !m_options.trusted() && m_options.ask_trust) {
+		m_options.ask_trust(build);
+		return;
+	}
+	build();
+}
+
 void edt::game_builder::launch(build_request request)
 {
 	// Only a request that meets a running build waits; one left by a job cancelled from outside is stale.
@@ -586,7 +613,10 @@ edt::build_outcome edt::game_builder::finish(game_build_result& result, const bu
 	} else {
 		egLOG_WARN("editor/build", "{}", summary);
 	}
-	if (!quiet) m_dialogs.message(message_level::error, summary);
+	if (!quiet) {
+		m_dialogs.message(message_level::error, summary);
+		outcome.told = true;
+	}
 	outcome.message = std::move(summary);
 	return outcome;
 }

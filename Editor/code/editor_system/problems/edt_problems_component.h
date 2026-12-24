@@ -62,6 +62,10 @@ namespace edt
 			std::function<bool(const std::vector<std::uint64_t>& path, const std::vector<std::uint64_t>& target)> select_node = {};
 			// Opens a prefab in the Prefab Editor and selects the node there. Late-bound; null: the file opens without a selection.
 			std::function<void(const res::tag&, const std::vector<std::uint64_t>& path)> open_prefab_node = {};
+			// Opens a data document and shows the field at `pointer`; false: the file is not one. Late-bound; null: no fields.
+			std::function<bool(const res::tag&, std::string pointer)> open_field = {};
+			// The fix of a row of the source "modules": builds the project's modules and loads them. Late-bound; null: no fix.
+			std::function<void()> rebuild_modules = {};
 		};
 
 		explicit problems_component(ports from);
@@ -116,6 +120,8 @@ namespace edt
 		// asset kind opens it; nothing for a node that is gone or a level that is not open (#596).
 		void go_to_problem(const std::string& source, const problem& item);
 		void go_to(const desc_target& target);
+		// A row of a cook: its field, else its node, else its file.
+		void go_to_package_problem(const problem& item);
 
 	private:
 		bool opens_in_prefab_editor(const res::tag& resource) const;

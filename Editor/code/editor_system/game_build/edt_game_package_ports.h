@@ -39,12 +39,13 @@ namespace edt
 	};
 
 	// `cmake --preset` and `cmake --build --preset` in <root>/code against `tools.sdk_dir`; why it failed, or empty.
+	// `problems`, when given, gets what its output says about a failed build (build_output_parser).
 	std::string build_preset(const std::filesystem::path& root, const std::string& preset, const package_tools& tools,
-		std::stop_token stop);
+		std::stop_token stop, std::vector<problem>* problems = nullptr);
 	// The preset of the module the editor loads.
 	std::string module_preset(const prj::project_context& project);
 	std::variant<std::filesystem::path, std::string> build_shipping_host(const std::filesystem::path& root,
-		const std::string& module, const package_tools& tools, std::stop_token stop);
+		const std::string& module, const package_tools& tools, std::stop_token stop, std::vector<problem>* problems = nullptr);
 
 	// The request for `project`; `output` empty: <root>/build/package. An error names the field of the manifest.
 	std::variant<package_request, std::string> make_package_request(const prj::project_context& project,
