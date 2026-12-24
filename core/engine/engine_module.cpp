@@ -1,5 +1,7 @@
 #include <snk/engine/engine_module.h>
+#include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_service_init.h>
+#include <snk/render/rnd_render_system.h>
 #include <snk/gui/gui_gui_service_init.h>
 #include <snk/input/inp_input_service_init.h>
 #include <snk/input/inp_input_system.h>
@@ -131,6 +133,10 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 	data.destruct<gs::setting_delivery>();
 	data.destruct<gs::user_settings>();
 	data.destruct<gs::input_actions>();
+	// The layers go with the scene, before the renderer.
+	if (data.has_value<rnd::render_system>()) {
+		data.require<rnd::render_system>().material_instances().release_instances();
+	}
 	scn::scene_term(data);
 	gui::gui_term(data);
 	render::render_term(data);
