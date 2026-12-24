@@ -4214,7 +4214,7 @@ struct replay_fixture : play_fixture
 	std::vector<std::string> told;
 	edt::play_replay replay{ edt::play_replay::ports{ .play = [this] { return &play; }, .contexts = [this] { return services.ctx_manager.lock(); },
 		.router = router, .set_tape = [this](std::shared_ptr<gs::input_tape> next) { tape = std::move(next); },
-		.unfinished = [this](const scn::context_set&) { return pending_resources; }, .describe = [this] { return here; },
+		.unfinished = [this](const scn::context_set&) { return pending_resources; }, .person_types = {}, .describe = [this] { return here; },
 		.open_level = [this](const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done) {
 			opened.emplace_back(level, std::move(bytes));
 			done(refuse_level);

@@ -35,6 +35,8 @@ namespace edt
 			std::function<void(std::shared_ptr<gs::input_tape>)> set_tape;
 			// gs::unfinished_work of a set of Play.
 			std::function<std::size_t(const scn::context_set&)> unfinished;
+			// A text field of the editor has the keyboard.
+			std::function<bool()> person_types;
 			// The engine, the project and the level as they are now, the unsaved level included.
 			std::function<gs::recording_header()> describe;
 			// Opens the level, `bytes` instead of its file when given; `done` gets why it did not, empty when it did.

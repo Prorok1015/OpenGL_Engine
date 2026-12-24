@@ -151,7 +151,8 @@ void edt::play_replay::begin_recording()
 	}
 	m_recorded_file = file;
 	m_recorder = std::make_shared<gs::input_recorder>(*contexts, m_ports.router,
-		gs::input_recorder::options{ .set = std::string{ k_play_set }, .header = std::move(header), .unfinished = unfinished_of_play() },
+		gs::input_recorder::options{ .set = std::string{ k_play_set }, .header = std::move(header), .unfinished = unfinished_of_play(),
+			.host_has_keyboard = m_ports.person_types },
 		std::move(sink));
 	m_ports.set_tape(m_recorder);
 	if (m_ports.notify) m_ports.notify({});

@@ -166,6 +166,10 @@ namespace
 	{
 		const json::array* list = from.list(name);
 		if (!list) return;
+		if (list->size() > N) {
+			from.fail<bool>(name);
+			return;
+		}
 		for (const json::value& value : *list) {
 			const std::int64_t change = value.is_int64() ? value.as_int64() : std::numeric_limits<std::int64_t>::max();
 			const std::int64_t index = change >= 0 ? change : -1 - change;
@@ -175,6 +179,12 @@ namespace
 			}
 			buttons[static_cast<std::size_t>(index)] = change >= 0;
 		}
+	}
+
+	// A panel that hangs out of the window has places below zero.
+	bool is_place(int pixels)
+	{
+		return pixels >= -gs::k_recording_max_pixels && pixels <= gs::k_recording_max_pixels;
 	}
 
 	json::object json_of(const inp::input_feed& feed)
@@ -203,6 +213,9 @@ namespace
 		out.from = source == "window" ? inp::input_feed::source::window : inp::input_feed::source::binding;
 		out.context = from.text("world");
 		out.rect = ints_of<4>(from, "rect", out.rect);
+		if (!is_place(out.rect.x) || !is_place(out.rect.y) || !is_place(out.rect.z) || !is_place(out.rect.w) || out.rect.z < out.rect.x || out.rect.w < out.rect.y) {
+			return from.fail<inp::input_feed>("rect");
+		}
 		out.game_view = from.flag("game_view", false);
 		return out;
 	}
@@ -227,6 +240,7 @@ namespace
 		out.mode = known->first;
 		out.steps = static_cast<std::uint32_t>(from.whole("steps", 0, std::numeric_limits<std::uint32_t>::max()));
 		out.time_scale = from.real("time_scale", 1.f);
+		if (out.time_scale < 0.f) return from.fail<gs::run_state>("time_scale");
 		out.seed = from.whole("seed", 0);
 		return out;
 	}
@@ -245,6 +259,7 @@ namespace
 		std::vector<inp::input_router::queued_injection> out;
 		const json::array* list = from.list(name);
 		if (!list) return out;
+		if (list->size() > gs::k_recording_max_injected) return from.fail<std::vector<inp::input_router::queued_injection>>(name);
 		for (const json::value& value : *list) {
 			const json::array* edge = value.if_array();
 			if (!edge || edge->size() != 3 || !(*edge)[0].is_string() || !(*edge)[1].is_string() || !(*edge)[2].is_bool()) {
@@ -302,10 +317,12 @@ namespace
 		using result = std::shared_ptr<const inp::action_map>;
 		const json::array* list = from.list(name);
 		if (!list) return nullptr;
+		if (list->size() > gs::k_recording_max_actions) return from.fail<result>(name);
 		auto out = std::make_shared<inp::action_map>();
 		for (const json::value& value : *list) {
 			const json::array* action = value.if_array();
-			if (!action || action->size() != 2 || !(*action)[0].is_string() || !(*action)[1].is_array()) return from.fail<result>(name);
+			if (!action || action->size() != 2 || !(*action)[0].is_string() || !(*action)[1].is_array()
+				|| (*action)[1].as_array().size() > gs::k_recording_max_bindings) return from.fail<result>(name);
 			std::vector<inp::action_binding> bindings;
 			for (const json::value& item : (*action)[1].as_array()) {
 				const auto binding = binding_of(item);
@@ -333,7 +350,6 @@ namespace
 		if (!header.camera_world.empty()) out["camera_world"] = header.camera_world;
 		out["seed"] = header.seed;
 		out["check_every"] = header.check_every;
-		if (header.actions) out["actions"] = json_of(*header.actions);
 		json::array documents;
 		for (const auto& document : header.documents) {
 			documents.push_back(json::array{ json::string_view(document.tag), json::string_view(document.text) });
@@ -374,12 +390,13 @@ namespace
 		std::vector<gs::recorded_view> out;
 		const json::array* list = from.list(name);
 		if (!list) return out;
+		if (list->size() > gs::k_recording_max_views) return from.fail<std::vector<gs::recorded_view>>(name);
 		out.reserve(list->size());
 		for (const json::value& value : *list) {
 			if (!value.is_object()) return from.fail<std::vector<gs::recorded_view>>(name);
 			const fields view(value.as_object(), bad);
 			const glm::ivec4 rect = ints_of<4>(view, "rect", glm::ivec4{ 0 });
-			if (rect.z < 0 || rect.w < 0 || rect.z > gs::k_recording_max_view || rect.w > gs::k_recording_max_view) {
+			if (rect.z < 0 || rect.w < 0 || !is_place(rect.x) || !is_place(rect.y) || !is_place(rect.z) || !is_place(rect.w)) {
 				return view.fail<std::vector<gs::recorded_view>>("rect");
 			}
 			out.push_back({ view.text("world"),
@@ -419,7 +436,6 @@ namespace
 		out.camera_world = from.text("camera_world");
 		out.seed = from.whole("seed", 0);
 		out.check_every = static_cast<std::uint32_t>(from.whole("check_every", 0, std::numeric_limits<std::uint32_t>::max()));
-		out.actions = actions_of(from, "actions");
 		for (auto& [tag, text] : pairs_of(from, "documents")) out.documents.push_back({ std::move(tag), std::move(text) });
 		out.not_recorded = texts_of(from, "not_recorded");
 		return bad;
@@ -439,8 +455,11 @@ namespace
 		frame.cursor_jumped = from.flag("jumped", false);
 		if (const json::object* feed = from.object("feed")) frame.feed = feed_of(*feed, bad);
 		frame.window = ints_of<2>(from, "window", frame.window);
+		if (frame.window.x < 0 || frame.window.y < 0 || frame.window.x > gs::k_recording_max_pixels || frame.window.y > gs::k_recording_max_pixels) {
+			from.fail<int>("window");
+		}
 		frame.quiet = from.flag("quiet", frame.quiet);
-		frame.level_switched = from.flag("level_switched", false);
+		if (const json::value* actions = line.if_contains("actions")) frame.actions = actions->is_null() ? nullptr : actions_of(from, "actions");
 		frame.injected = edges_of(from, "injected");
 		frame.run.reset();
 		if (const json::object* run = from.object("run")) frame.run = run_of(*run, bad);
@@ -448,12 +467,43 @@ namespace
 		return bad;
 	}
 
+	std::optional<gs::state_digest> digest_of_line(const json::object& line, std::string& bad)
+	{
+		const json::object* worlds = fields(line, bad).object("worlds");
+		if (!worlds) return std::nullopt;
+		gs::state_digest out;
+		for (const auto& [world, components] : *worlds) {
+			if (!components.is_object()) return std::nullopt;
+			auto& hashes = out.worlds[std::string{ world.data(), world.size() }];
+			for (const auto& [component, value] : components.as_object()) {
+				const auto hash = value.is_string() ? from_hex(text_of(value.as_string())) : std::nullopt;
+				if (!hash) return std::nullopt;
+				hashes[std::string{ component.data(), component.size() }] = *hash;
+			}
+		}
+		return out;
+	}
+
+	// The times of a run of frames without a change; nullopt: the line is none.
+	std::optional<std::vector<float>> run_of_line(const json::object& line)
+	{
+		const json::value* run = line.if_contains("dt");
+		if (!run || !run->is_array()) return std::nullopt;
+		std::vector<float> out;
+		out.reserve(run->as_array().size());
+		for (const json::value& value : run->as_array()) {
+			const auto dt = fields::real_of(value);
+			if (!dt || *dt < 0.f) return std::nullopt;
+			out.push_back(*dt);
+		}
+		return out;
+	}
+
 	void repeat_frame(gs::recorded_frame& frame, float dt)
 	{
 		frame.dt = dt;
 		frame.input.scroll = glm::vec2{ 0.f };
 		frame.cursor_jumped = false;
-		frame.level_switched = false;
 		frame.injected.clear();
 		frame.run.reset();
 		frame.views.clear();
@@ -512,23 +562,39 @@ std::optional<gs::digest_difference> gs::first_difference(const state_digest& re
 	return std::nullopt;
 }
 
-gs::recording_writer::recording_writer(sink out)
+gs::recording_writer::recording_writer(sink out, std::uint64_t max_bytes)
 	: m_out(std::move(out))
+	, m_max_bytes(max_bytes)
 {
 }
 
-std::string gs::recording_writer::put(const json::object& line)
+bool gs::recording_writer::full() const
+{
+	// The end, and what the state may have grown by since the last check.
+	constexpr std::size_t end_and_margin = 1024;
+	return m_bytes + 2 * m_largest_check + end_and_margin >= m_max_bytes;
+}
+
+std::string gs::recording_writer::fail(std::string why)
+{
+	if (m_error.empty()) m_error = std::move(why);
+	return m_error;
+}
+
+std::string gs::recording_writer::put(const json::object& line, std::size_t max_line)
 {
 	if (!m_error.empty()) return m_error;
 	std::string text = json::serialize(line);
+	if (text.size() > max_line) return fail(std::format("a line of {} bytes is over the limit of {}", text.size(), max_line));
 	text += '\n';
+	if (m_bytes + text.size() > m_max_bytes) return fail("the file reached its size limit");
 	m_bytes += text.size();
 	return m_error = m_out(text);
 }
 
 std::string gs::recording_writer::begin(const recording_header& header)
 {
-	return put(json_of(header));
+	return put(json_of(header), k_recording_max_bytes);
 }
 
 std::string gs::recording_writer::flush()
@@ -552,9 +618,17 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	if (frame.feed != m_last.feed) line["feed"] = json_of(frame.feed);
 	if (frame.window != m_last.window) line["window"] = json_of(frame.window);
 	if (frame.quiet != m_last.quiet) line["quiet"] = frame.quiet;
-	if (frame.level_switched) line["level_switched"] = true;
+	if (frame.injected.size() > k_recording_max_injected) return fail(std::format("{} injected actions in one frame", frame.injected.size()));
 	if (!frame.injected.empty()) line["injected"] = json_of(frame.injected);
+	// A map is not changed once it is out: the same one is the same actions.
+	if (frame.actions != m_last.actions) {
+		line["actions"] = frame.actions ? json::value(json_of(*frame.actions)) : json::value(nullptr);
+		const bool fits = !frame.actions || (frame.actions->size() <= k_recording_max_actions
+			&& std::ranges::all_of(frame.actions->actions(), [](const inp::action& action) { return action.bindings.size() <= k_recording_max_bindings; }));
+		if (!fits || ++m_action_maps > k_recording_max_action_maps) return fail("the actions are too many, or changed too often");
+	}
 	if (frame.run) line["run"] = json_of(*frame.run);
+	if (frame.views.size() > k_recording_max_views) return fail(std::format("{} cameras in one frame", frame.views.size()));
 	if (!frame.views.empty()) line["views"] = json_of(frame.views);
 	const std::uint64_t index = m_frames++;
 	if (line.empty()) {
@@ -566,6 +640,12 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	line["f"] = index;
 	line["dt"] = static_cast<double>(frame.dt);
 	return put(line);
+}
+
+std::string gs::recording_writer::level_switched()
+{
+	flush();
+	return put({ { "switched", m_frames - 1 } });
 }
 
 std::string gs::recording_writer::check(const state_digest& digest)
@@ -583,12 +663,15 @@ std::string gs::recording_writer::check(const state_digest& digest)
 		if (m_unchecked.insert(type).second) unchecked.push_back(json::string_view(type));
 	}
 	if (!unchecked.empty()) line["unchecked"] = std::move(unchecked);
-	return put(line);
+	const std::uint64_t before = m_bytes;
+	std::string error = put(line);
+	m_largest_check = std::max(m_largest_check, static_cast<std::size_t>(m_bytes - before));
+	return error;
 }
 
 std::string gs::recording_writer::mark(std::string_view text)
 {
-	if (!m_marks.emplace(text).second) return m_error;
+	if (m_marks.size() >= k_recording_max_marks || !m_marks.emplace(text).second) return m_error;
 	flush();
 	return put({ { "mark", m_frames }, { "text", json::string_view(text) } });
 }
@@ -599,32 +682,33 @@ std::string gs::recording_writer::end(std::string_view reason)
 	return put({ { "end", m_frames }, { "reason", json::string_view(reason) } });
 }
 
-std::string gs::recording::read_line(const json::object& line)
+json::object gs::recording::parsed(text_line where) const
+{
+	return json::parse(std::string_view{ m_text }.substr(where.at, where.size)).as_object();
+}
+
+std::string gs::recording::read_line(const json::object& line, text_line where, recorded_frame& frame)
 {
 	if (m_ended) return "a line after the end";
+	if (where.size > k_recording_max_line) return std::format("it is longer than {} bytes", k_recording_max_line);
 	std::string bad;
 	const fields from(line, bad);
 	if (line.contains("check")) {
-		const std::uint64_t frame = from.whole("check", 0);
-		if (m_frames == 0 || frame != m_frames - 1) return "a check that is not of the frame before it";
-		const json::object* worlds = from.object("worlds");
-		if (!worlds) return "a check without worlds";
-		state_digest digest;
-		for (const auto& [world, components] : *worlds) {
-			if (!components.is_object()) return "a check that cannot be read";
-			auto& hashes = digest.worlds[std::string{ world.data(), world.size() }];
-			for (const auto& [component, value] : components.as_object()) {
-				const auto hash = value.is_string() ? from_hex(text_of(value.as_string())) : std::nullopt;
-				if (!hash) return "a check that cannot be read";
-				hashes[std::string{ component.data(), component.size() }] = *hash;
-			}
-		}
+		const std::uint64_t index = from.whole("check", 0);
+		if (m_frames == 0 || index != m_frames - 1) return "a check that is not of the frame before it";
+		if (!digest_of_line(line, bad)) return bad.empty() ? "a check that cannot be read" : bad;
 		for (std::string& type : texts_of(from, "unchecked")) m_unchecked.insert(std::move(type));
-		m_checks.insert_or_assign(frame, std::move(digest));
+		m_checks.insert_or_assign(index, where);
+		return bad;
+	}
+	if (line.contains("switched")) {
+		if (m_frames == 0 || from.whole("switched", 0) != m_frames - 1) return "a level switch that is not of the frame before it";
+		m_switches.insert(m_frames - 1);
 		return bad;
 	}
 	if (line.contains("mark")) {
 		if (from.whole("mark", 0) != m_frames) return "a mark out of its order";
+		if (m_marks.size() >= k_recording_max_marks) return "too many marks";
 		m_marks.push_back({ m_frames, from.text("text") });
 		return bad;
 	}
@@ -634,58 +718,48 @@ std::string gs::recording::read_line(const json::object& line)
 		m_ended = true;
 		return bad;
 	}
-	block next;
 	if (line.contains("f")) {
 		if (from.whole("f", 0) != m_frames) return "a frame out of its order";
-		next.change = line;
+		if (line.contains("actions") && ++m_action_maps > k_recording_max_action_maps) return "the actions change too often";
+		if (std::string problem = apply_frame(line, frame); !problem.empty()) return problem;
 		++m_frames;
 	} else {
-		const json::array* run = from.list("dt");
+		const auto run = run_of_line(line);
 		if (!run) return "a line that is none of a recording's";
-		next.run.reserve(run->size());
-		for (const json::value& value : *run) {
-			const auto dt = fields::real_of(value);
-			if (!dt || *dt < 0.f) return "a frame time that is no time";
-			next.run.push_back(*dt);
-		}
-		m_frames += next.run.size();
+		m_frames += run->size();
 	}
 	if (m_frames > k_recording_max_frames) return std::format("it has more than {} frames", k_recording_max_frames);
 	if (!bad.empty()) return bad;
-	m_blocks.push_back(std::move(next));
+	m_lines.push_back(where);
 	return {};
 }
 
-std::shared_ptr<const gs::recording> gs::recording::read(std::string_view text, std::string& error)
+std::shared_ptr<const gs::recording> gs::recording::read(std::string text, std::string& error, std::uint64_t max_bytes)
 {
 	error.clear();
-	if (text.size() > k_recording_max_bytes) {
-		error = std::format("it is larger than {} MiB", k_recording_max_bytes / (1024 * 1024));
+	if (text.size() > max_bytes) {
+		error = std::format("it is larger than {} bytes", max_bytes);
 		return nullptr;
 	}
 	auto out = std::make_shared<recording>();
-	recorded_frame checked;
+	out->m_text = std::move(text);
+	const std::string_view all = out->m_text;
+	recorded_frame frame;
 	std::size_t number = 0;
-	while (!text.empty()) {
+	for (std::size_t at = 0; at < all.size();) {
 		++number;
-		const std::size_t length = text.find('\n');
-		if (length == std::string_view::npos) {
+		const std::size_t end = all.find('\n', at);
+		if (end == std::string_view::npos) {
 			out->m_cut_off = true;
 			break;
 		}
-		const std::string_view line = text.substr(0, length);
-		text.remove_prefix(length + 1);
+		const text_line where{ at, end - at };
+		at = end + 1;
 		boost::system::error_code failed;
-		const json::value value = json::parse(line, failed);
+		const json::value value = json::parse(all.substr(where.at, where.size), failed);
 		std::string problem;
-		if (failed || !value.is_object()) {
-			problem = "it is no JSON object";
-		} else if (number == 1) {
-			problem = read_header(value.as_object(), out->m_header);
-		} else {
-			problem = out->read_line(value.as_object());
-			if (problem.empty() && value.as_object().contains("f")) problem = apply_frame(value.as_object(), checked);
-		}
+		if (failed || !value.is_object()) problem = "it is no JSON object";
+		else problem = number == 1 ? read_header(value.as_object(), out->m_header) : out->read_line(value.as_object(), where, frame);
 		if (!problem.empty()) {
 			error = number == 1 ? problem : std::format("line {}: {}", number, problem);
 			return nullptr;
@@ -702,28 +776,34 @@ std::shared_ptr<const gs::recording> gs::recording::read(std::string_view text, 
 	return out;
 }
 
-const gs::state_digest* gs::recording::check_after(std::uint64_t frame) const
+std::optional<gs::state_digest> gs::recording::check_after(std::uint64_t frame) const
 {
 	const auto it = m_checks.find(frame);
-	return it == m_checks.end() ? nullptr : &it->second;
+	if (it == m_checks.end()) return std::nullopt;
+	std::string bad;
+	return digest_of_line(parsed(it->second), bad);
+}
+
+std::optional<std::uint64_t> gs::recording::last_check() const
+{
+	return m_checks.empty() ? std::nullopt : std::optional{ m_checks.rbegin()->first };
 }
 
 const gs::recorded_frame* gs::recording::cursor::next()
 {
-	while (m_block < m_of->m_blocks.size()) {
-		const block& now = m_of->m_blocks[m_block];
-		if (now.run.empty()) {
-			++m_block;
-			if (now.change.empty()) continue;
-			apply_frame(now.change, m_frame);
+	while (m_in_run >= m_run.size()) {
+		if (m_line >= m_of->m_lines.size()) return nullptr;
+		const json::object line = m_of->parsed(m_of->m_lines[m_line++]);
+		m_in_run = 0;
+		if (line.contains("f")) {
+			m_run.clear();
+			apply_frame(line, m_frame);
+			m_frame.level_switched = m_of->m_switches.contains(m_index++);
 			return &m_frame;
 		}
-		if (m_in_block < now.run.size()) {
-			repeat_frame(m_frame, now.run[m_in_block++]);
-			return &m_frame;
-		}
-		++m_block;
-		m_in_block = 0;
+		m_run = run_of_line(line).value_or(std::vector<float>{});
 	}
-	return nullptr;
+	repeat_frame(m_frame, m_run[m_in_run++]);
+	m_frame.level_switched = m_of->m_switches.contains(m_index++);
+	return &m_frame;
 }

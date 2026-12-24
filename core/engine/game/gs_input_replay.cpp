@@ -130,20 +130,24 @@ namespace
 		return out;
 	}
 
-	void set_views(const std::vector<gs::recorded_view>& views, scn::context_set& set)
+	// The first camera that is not there; null: every one got its viewport.
+	const gs::recorded_view* set_views(const std::vector<gs::recorded_view>& views, scn::context_set& set)
 	{
+		const gs::recorded_view* missing = nullptr;
 		for (const gs::recorded_view& view : views) {
 			scn::world_context* world = set.find(view.world);
 			auto* camera = world ? world->state().try_get<scn::camera_component>(entt::entity{ view.camera }) : nullptr;
 			if (camera) camera->m_viewport = scn::viewport{ view.rect };
+			else if (!missing) missing = &view;
 		}
+		return missing;
 	}
 
 	// The set stands still for a frame, and no live input gets through to it. Whether it was active.
-	bool hold(inp::input_router& router, scn::context_set& set, std::string_view name)
+	bool hold(inp::input_router& router, scn::context_set& set, std::string_view name, const void* owner)
 	{
 		const auto* last = router.substitute_of(name);
-		inp::substituted_input held = last ? *last : inp::substituted_input{ .set = std::string{ name } };
+		inp::substituted_input held = last && last->owner == owner ? *last : inp::substituted_input{ .set = std::string{ name }, .owner = owner };
 		held.held = true;
 		router.substitute(std::move(held));
 		const bool active = set.active();
@@ -203,13 +207,14 @@ gs::input_recorder::input_recorder(scn::context_manager& contexts, inp::input_ro
 	: m_contexts(contexts)
 	, m_router(router)
 	, m_options(std::move(options))
-	, m_writer(std::move(out))
+	, m_writer(std::move(out), m_options.max_bytes)
 {
 	if (!m_options.clock) m_options.clock = [] { return std::chrono::steady_clock::now(); };
 	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
-		if (m_in_frame && set.name() == m_options.set) m_frame.level_switched = true;
+		// An error shows at the end of the frame.
+		if (m_in_frame && set.name() == m_options.set) m_writer.level_switched();
 		return true;
-	});
+	}, this);
 }
 
 gs::input_recorder::~input_recorder()
@@ -223,17 +228,26 @@ bool gs::input_recorder::waits_for_rest(scn::context_set& set)
 	const auto now = m_options.clock();
 	if (!m_held_since) m_held_since = now;
 	if (now - *m_held_since > m_options.patience) return false;
-	m_held = hold(m_router, set, m_options.set);
+	m_held = hold(m_router, set, m_options.set, this);
 	return true;
+}
+
+scn::context_set* gs::input_recorder::recorded_set() const
+{
+	scn::context_set* set = m_contexts.find_set(m_options.set);
+	return set && m_serial.value_or(set->serial()) == set->serial() ? set : nullptr;
 }
 
 void gs::input_recorder::fill_keyboard(const scn::context_set& set, recorded_frame& frame)
 {
 	const auto& keys = m_router.raw_state().keyboard;
 	// Keys typed into a panel of the editor are not the game's, and are nobody's business in a file that is sent around.
-	const bool ours = frame.feed.from != inp::input_feed::source::none || has_focus(set);
+	const bool ours = (frame.feed.from != inp::input_feed::source::none || has_focus(set))
+		&& !(m_options.host_has_keyboard && m_options.host_has_keyboard());
 	for (std::size_t i = 0; i < keys.size(); ++i) {
-		m_not_ours[i] = keys[i] && (!ours || m_not_ours[i]);
+		// A key the game had when the cursor left stays the game's: it is down again when the cursor is back.
+		m_not_ours[i] = keys[i] && (m_down[i] ? m_not_ours[i] : !ours);
+		m_down[i] = keys[i];
 		frame.input.keyboard[i] = keys[i] && !m_not_ours[i];
 	}
 }
@@ -241,16 +255,19 @@ void gs::input_recorder::fill_keyboard(const scn::context_set& set, recorded_fra
 void gs::input_recorder::begin_frame(tape_frame& frame)
 {
 	if (m_stage == stage::ended) return;
-	scn::context_set* set = m_contexts.find_set(m_options.set);
+	scn::context_set* set = recorded_set();
 	if (!set) {
-		finish("the worlds went away");
+		finish("the worlds went away or were made anew");
 		return;
 	}
+	m_router.clear_substitute(this);
+	// They stand still for a reason outside the run (a module reload waits for its resources).
+	if (!set->active()) return;
 	if (m_stage == stage::waiting) {
+		m_serial = set->serial();
 		if (waits_for_rest(*set)) return;
 		m_options.header.seed = set->seed();
 		m_options.header.check_every = m_options.check_every;
-		m_options.header.actions = frame.actions;
 		m_stage = stage::running;
 		if (std::string error = m_writer.begin(m_options.header); !error.empty()) {
 			close(std::move(error));
@@ -258,11 +275,11 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 		}
 	}
 
-	m_router.clear_substitute();
 	const glm::vec2 cursor_before = m_frame.input.mouse_pos;
 	m_frame = recorded_frame{};
 	m_frame.dt = frame.dt.count();
 	m_frame.window = frame.window;
+	m_frame.actions = frame.actions;
 	m_frame.feed = m_router.feed_of(m_options.set);
 	m_frame.input = m_router.raw_state();
 	m_frame.cursor_jumped = m_frame.input.mouse_prev != cursor_before;
@@ -280,36 +297,38 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	}
 	if (m_stage == stage::ended) return;
 
-	m_router.substitute({ m_options.set, m_frame.input, m_frame.feed });
+	// Before the worlds run it: this may be the frame that brings the game down.
+	m_writer.add(m_frame);
+	if (std::string error = m_writer.flush(); !error.empty()) {
+		close(std::move(error));
+		return;
+	}
+	m_router.substitute({ .set = m_options.set, .state = m_frame.input, .feed = m_frame.feed, .owner = this });
 	m_in_frame = true;
 }
 
 void gs::input_recorder::end_frame()
 {
-	scn::context_set* set = m_contexts.find_set(m_options.set);
+	scn::context_set* set = recorded_set();
 	if (std::exchange(m_held, false) && set) set->set_active(true);
 	if (!std::exchange(m_in_frame, false)) return;
 	if (!set) {
-		finish("the worlds went away");
+		finish("the worlds went away or were made anew");
 		return;
 	}
 	m_left = std::exchange(m_run_set_outside, false) ? std::nullopt : std::optional{ run_state_of(*set) };
 	m_left_views = views_of(m_contexts, *set);
 	m_edges_left = m_router.injected(m_options.set).size();
-	std::string error = m_writer.add(m_frame);
+	// What the frame wrote of itself (level_switched) shows its error here.
+	std::string error = m_writer.flush();
 	m_checked = false;
 	if (error.empty() && m_options.check_every > 0 && m_writer.frames() % m_options.check_every == 0) {
 		error = m_writer.check(digest_of(m_contexts, *set));
 		m_checked = true;
 	}
-	m_unflushed += m_frame.dt;
-	if (error.empty() && m_unflushed >= 1.f) {
-		error = m_writer.flush();
-		m_unflushed = 0.f;
-	}
 	if (!error.empty()) {
 		close(std::move(error));
-	} else if (m_writer.bytes() >= m_options.max_bytes) {
+	} else if (m_writer.full()) {
 		finish("the file reached its size limit");
 	} else if (m_writer.frames() >= k_recording_max_frames) {
 		finish("the recording reached its frame limit");
@@ -321,8 +340,8 @@ void gs::input_recorder::close(std::string error)
 	m_error = std::move(error);
 	m_stage = stage::ended;
 	m_in_frame = false;
-	m_router.clear_substitute();
-	m_contexts.set_level_switch_gate(nullptr);
+	m_router.clear_substitute(this);
+	m_contexts.clear_level_switch_gate(this);
 	if (!m_error.empty()) egLOG_WARN("replay", "the recording of the input stopped: {}", m_error);
 }
 
@@ -335,10 +354,10 @@ void gs::input_recorder::mark(std::string_view text)
 void gs::input_recorder::finish(std::string_view reason)
 {
 	if (m_stage == stage::ended) return;
-	if (scn::context_set* set = m_contexts.find_set(m_options.set); set && std::exchange(m_held, false)) set->set_active(true);
+	if (scn::context_set* set = recorded_set(); set && std::exchange(m_held, false)) set->set_active(true);
 	std::string error;
 	if (m_stage == stage::running) {
-		if (const scn::context_set* set = m_contexts.find_set(m_options.set); set && !m_checked && m_writer.frames() > 0) {
+		if (const scn::context_set* set = recorded_set(); set && !m_checked && m_writer.frames() > 0) {
 			error = m_writer.check(digest_of(m_contexts, *set));
 		}
 		if (error.empty()) error = m_writer.end(reason);
@@ -358,7 +377,7 @@ gs::input_replayer::input_replayer(scn::context_manager& contexts, inp::input_ro
 	if (!m_options.clock) m_options.clock = [] { return std::chrono::steady_clock::now(); };
 	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
 		return set.name() != m_options.set || m_report.status != replay_status::running || (m_playing && m_next->level_switched);
-	});
+	}, this);
 }
 
 gs::input_replayer::~input_replayer()
@@ -390,7 +409,7 @@ void gs::input_replayer::hold(scn::context_set& set)
 				: std::format("{} load(s) or task(s)", m_options.unfinished())));
 		return;
 	}
-	m_held = ::hold(m_router, set, m_options.set);
+	m_held = ::hold(m_router, set, m_options.set, this);
 }
 
 void gs::input_replayer::begin_frame(tape_frame& frame)
@@ -401,6 +420,13 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 		finish(replay_status::stopped, "the worlds went away");
 		return;
 	}
+	if (m_serial.value_or(set->serial()) != set->serial()) {
+		finish(replay_status::stopped, "the worlds were made anew");
+		return;
+	}
+	m_serial = set->serial();
+	// Someone else holds them: the frame is played when they run again.
+	if (!set->active()) return;
 	// What someone injects now is not of the recorded run.
 	m_router.truncate_injected(m_options.set, m_edges_left);
 	set_views(m_left_views, *set);
@@ -419,13 +445,17 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	m_held_since.reset();
 
 	if (m_next->run) m_options.set_run(*set, *m_next->run);
-	set_views(m_next->views, *set);
+	if (const recorded_view* missing = set_views(m_next->views, *set)) {
+		finish(replay_status::diverged, std::format("before frame {} the recorded run had a camera (entity {}) in the world '{}', this one has none there",
+			m_report.frames, missing->camera, missing->world));
+		return;
+	}
 	for (const auto& edge : m_next->injected) m_router.inject({ m_options.set, edge.world }, edge.action, edge.edge);
 	recorded_frame stepped = *m_next;
 	step_cursor(stepped, std::exchange(m_last_cursor, stepped.input.mouse_pos));
-	m_router.substitute({ m_options.set, stepped.input, std::move(stepped.feed) });
+	m_router.substitute({ .set = m_options.set, .state = stepped.input, .feed = std::move(stepped.feed), .owner = this });
 	set->set_next_dt(std::chrono::duration<float>(m_next->dt));
-	frame.actions = m_recording->header().actions;
+	frame.actions = m_next->actions;
 	frame.window = m_next->window;
 	m_playing = true;
 }
@@ -443,7 +473,7 @@ void gs::input_replayer::end_frame()
 	m_left_views = views_of(m_contexts, *set).game;
 	m_left = run_state_of(*set);
 	const std::uint64_t played = m_report.frames++;
-	if (const state_digest* recorded = m_recording->check_after(played)) {
+	if (const std::optional<state_digest> recorded = m_recording->check_after(played)) {
 		++m_report.checks;
 		if (auto difference = first_difference(*recorded, digest_of(m_contexts, *set))) {
 			std::string where = difference->world.empty() ? std::string{ "the blackboard" }
@@ -456,8 +486,14 @@ void gs::input_replayer::end_frame()
 	}
 	m_next = m_cursor.next();
 	if (m_next) return;
-	if (m_report.checks == 0) finish(replay_status::stopped, "the recording ended before its first check: nothing was compared");
-	else finish(replay_status::matched, {});
+	const std::optional<std::uint64_t> last = m_recording->last_check();
+	m_report.unchecked_frames = m_report.frames - (last ? *last + 1 : 0);
+	if (!last) {
+		finish(replay_status::stopped, "the recording ended before its first check: nothing was compared");
+	} else {
+		finish(replay_status::matched, m_report.unchecked_frames == 0 ? std::string{}
+			: std::format("the recording broke off: the state after its last {} frame(s) was not compared", m_report.unchecked_frames));
+	}
 }
 
 void gs::input_replayer::stop()
@@ -474,14 +510,15 @@ void gs::input_replayer::finish(replay_status status, std::string message, bool 
 		m_report.message += std::format("; before frame {} the recorded run got what the file does not hold: {}", marks.front().frame, marks.front().text);
 	}
 	m_playing = false;
-	m_router.clear_substitute();
-	m_contexts.set_level_switch_gate(nullptr);
+	m_router.clear_substitute(this);
+	m_contexts.clear_level_switch_gate(this);
 	if (scn::context_set* set = m_contexts.find_set(m_options.set)) {
 		if (std::exchange(m_held, false)) set->set_active(true);
 		if (pause) m_options.set_run(*set, { ecs::run_mode::pause, 0, set->time_scale(), set->seed() });
 	}
 	if (status == replay_status::matched) {
-		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks", m_report.frames, m_report.checks);
+		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks{}{}", m_report.frames, m_report.checks,
+			m_report.message.empty() ? "" : "; ", m_report.message);
 	} else {
 		egLOG_WARN("replay", "the replay ended after {} frames: {}", m_report.frames, m_report.message);
 	}
@@ -516,7 +553,7 @@ std::shared_ptr<const gs::recording> gs::read_recording(const fs::path& path, st
 	}
 	std::string text(static_cast<std::size_t>(file->size()), '\0');
 	error = file->read_at(0, std::as_writable_bytes(std::span{ text.data(), text.size() }));
-	return error.empty() ? recording::read(text, error) : nullptr;
+	return error.empty() ? recording::read(std::move(text), error) : nullptr;
 }
 
 void gs::prune_recordings(const fs::path& folder, std::size_t keep)

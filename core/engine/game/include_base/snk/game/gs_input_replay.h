@@ -82,12 +82,15 @@ namespace gs
 		struct options
 		{
 			std::string set{};
-			// The seed, the actions and check_every are filled in here.
+			// The seed and check_every are filled in here.
 			recording_header header{};
 			std::uint32_t check_every = k_default_check_every;
 			std::uint64_t max_bytes = k_recording_max_bytes;
 			// See unfinished_work. Null: always at rest.
 			std::function<std::size_t()> unfinished{};
+			// A text field of the host has the keyboard: what is typed there is not the game's, wherever the cursor is. While it
+			// is recorded the game does not get those keys either. Null: never.
+			std::function<bool()> host_has_keyboard{};
 			std::chrono::seconds patience = k_replay_patience;
 			// Null: the steady clock.
 			std::function<std::chrono::steady_clock::time_point()> clock{};
@@ -119,6 +122,8 @@ namespace gs
 		enum class stage { waiting, running, ended };
 
 		bool waits_for_rest(scn::context_set& set);
+		// The set recorded; null when it is gone or another one was made under its name.
+		scn::context_set* recorded_set() const;
 		void fill_keyboard(const scn::context_set& set, recorded_frame& frame);
 		void close(std::string error);
 
@@ -139,9 +144,12 @@ namespace gs
 		std::optional<camera_views> m_left_views;
 		// The edges of the last frame that still wait, or that the worlds queued themselves.
 		std::size_t m_edges_left = 0;
-		// Keys that were down when the set got the keyboard: up for it until they are let go.
-		std::bitset<std::tuple_size_v<decltype(inp::input_state::keyboard)>> m_not_ours;
-		float m_unflushed = 0.f;
+		using keys = std::bitset<std::tuple_size_v<decltype(inp::input_state::keyboard)>>;
+		keys m_down;
+		// Keys that went down while the set did not have the keyboard: up for it until they are let go.
+		keys m_not_ours;
+		// context_set::serial of the set recorded.
+		std::optional<std::uint64_t> m_serial;
 		// The state after the last frame is in the file.
 		bool m_checked = false;
 	};
@@ -168,6 +176,8 @@ namespace gs
 		std::optional<digest_difference> difference;
 		// For a person: why it is not `matched`.
 		std::string message;
+		// Frames at the end that nothing was compared after: the recording broke off, as in a crash.
+		std::uint64_t unchecked_frames = 0;
 	};
 
 	// Plays a recording into a set that stands where the recorded one stood before its first frame. The set stands still while
@@ -219,6 +229,7 @@ namespace gs
 		bool m_held = false;
 		std::optional<std::chrono::steady_clock::time_point> m_held_since;
 		std::size_t m_edges_left = 0;
+		std::optional<std::uint64_t> m_serial;
 		glm::vec2 m_last_cursor{ 0.f };
 		// What the last frame ended with: what the panels, the menus and the agents of this host make of it is undone.
 		std::vector<recorded_view> m_left_views;

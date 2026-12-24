@@ -161,7 +161,7 @@ void edt::play_component::create_replay()
 	if (!m_ports.set_tape || !m_ports.input_router || !m_ports.project) return;
 	play_replay::ports to{ .play = [this] { return m_play.get(); }, .contexts = [this] { return m_ports.services.ctx_manager.lock(); },
 		.router = *m_ports.input_router, .set_tape = m_ports.set_tape, .unfinished = m_ports.unfinished,
-		.describe = [this] { return describe_run(); }, .open_level = m_ports.open_level,
+		.person_types = [] { return ImGui::GetIO().WantTextInput; }, .describe = [this] { return describe_run(); }, .open_level = m_ports.open_level,
 		.activate_world = [this](const std::string& world) {
 			const auto& names = m_ports.level.world_names;
 			const auto it = std::ranges::find(names, world);
