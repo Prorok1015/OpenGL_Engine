@@ -11,12 +11,12 @@
 #include <boost/json.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -54,7 +54,9 @@ public:
 			const std::size_t end = line.rfind('\'');
 			const std::string item = line.substr(0, end + 1);
 			ImVec2 at;
-			if (std::sscanf(line.c_str() + end + 1, " center %f %f", &at.x, &at.y) == 2) m_places[item] = at;
+			std::istringstream state(line.substr(end + 1));
+			std::string word;
+			if (state >> word >> at.x >> at.y && word == "center") m_places[item] = at;
 			else m_places.erase(item);
 		}));
 	}
