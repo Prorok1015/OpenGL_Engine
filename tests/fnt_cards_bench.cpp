@@ -61,6 +61,8 @@ namespace
 	constexpr float k_row = 204.f;
 	constexpr int k_settle = 60;
 	constexpr std::size_t k_windows = 4;
+	// Many times what the longest run takes, also under a sanitizer.
+	constexpr std::chrono::seconds k_run_limit{ 60 };
 
 	class cards_module final : public gs::game_module
 	{
@@ -137,20 +139,27 @@ namespace
 		}
 
 		// Frames until `done`, asked after each one, says so; `before` runs ahead of the update of each.
-		void run_until(const std::function<bool()>& done, const std::function<void()>& before = {})
+		// Fails when that has not come in k_run_limit: `what` it waited for.
+		void run_until(std::string_view what, const std::function<bool()>& done, const std::function<void()>& before = {})
 		{
+			const auto start = bench_clock::now();
+			std::size_t run = 0;
+			bool late = false;
 			auto& stages = storage.require<app::frame_stage_registry>();
 			stages.add_stage("cards_before", app::builtin_stage::update, app::stage_side::before, [&](app::stage_context&) {
 				storage.require<ds::frame_metrics>().watch();
 				if (before) before();
 			});
 			stages.add_stage("cards_after", app::builtin_stage::present, app::stage_side::after, [&](app::stage_context& frame) {
-				if (done()) frame.storage.require<app::app_loop_service_interface>().request_stop();
+				++run;
+				late = bench_clock::now() - start > k_run_limit;
+				if (late || done()) frame.storage.require<app::app_loop_service_interface>().request_stop();
 			});
 			app::application application;
 			BOOST_TEST(application.run(storage) == 0);
 			stages.remove_stage("cards_before");
 			stages.remove_stage("cards_after");
+			BOOST_REQUIRE_MESSAGE(!late, "waited " << k_run_limit.count() << " s and " << run << " frames for " << what);
 		}
 
 		// The averages of k_windows windows of the metrics and the worst frame of them; the first window is left out, the start
@@ -161,7 +170,7 @@ namespace
 			const ds::metrics_window* const window_now = storage.require<ds::frame_metrics>().window();
 			std::optional<std::pair<std::uint32_t, float>> last;
 			if (window_now) last = { window_now->frames, window_now->frame_ms };
-			run_until([&] {
+			run_until("the windows of the frame metrics", [&] {
 				const ds::metrics_window* shown = storage.require<ds::frame_metrics>().window();
 				if (!shown || last == std::pair{ shown->frames, shown->frame_ms }) return false;
 				last = { shown->frames, shown->frame_ms };
@@ -191,7 +200,7 @@ namespace
 		{
 			// The owners are asked once a second: past that, the numbers are of what is there now.
 			const auto start = bench_clock::now();
-			run_until([&] { return bench_clock::now() - start > std::chrono::milliseconds{ 1200 }; });
+			run_until("a new memory report", [&] { return bench_clock::now() - start > std::chrono::milliseconds{ 1200 }; });
 			const json::object answer = metrics_now();
 			return json::object{ { "memory", answer.at("memory") }, { "video_memory", answer.at("video_memory") } };
 		}
@@ -203,7 +212,7 @@ namespace
 		{
 			std::vector<double> times;
 			bench_clock::time_point last = bench_clock::now();
-			run_until([&] {
+			run_until("the end of the list", [&] {
 				const auto now = bench_clock::now();
 				times.push_back(std::chrono::duration<double, std::milli>(now - last).count());
 				last = now;
