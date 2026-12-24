@@ -5,8 +5,11 @@
 #include <snk/desc/desc_system.h>
 #include <snk/render/text/rnd_font_chain.h>
 #include <snk/render/text/rnd_font_desc.h>
+#include <snk/resource/res_pack.h>
+#include <snk/resource/res_pack_writer.h>
 #include "test_asset_ids_index.hpp"
 #include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
 
 #include <boost/test/unit_test.hpp>
 
@@ -15,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -367,6 +371,57 @@ BOOST_AUTO_TEST_CASE(ASourceWrittenAsAGuidAndAPath_LoadsTheFileThatHasTheGuid)
 	const auto loaded = font(tag);
 	BOOST_REQUIRE(loaded);
 	BOOST_TEST(loaded->metrics().glyphs.size() == 3884u);
+}
+
+BOOST_AUTO_TEST_CASE(ASourceWhosePathIsStale_LoadsTheFileThatHasTheGuid)
+{
+	auto index = std::make_shared<test_util::asset_ids_index>();
+	index->hold("5d0a3bde-91c6-4ec9-9e53-3e4f6fd0f0a1", "memory://t/noto.ttf");
+	const test_util::asset_index_scope scope(*rs, index);
+	const std::string source = test_util::reference_text("5d0a3bde-91c6-4ec9-9e53-3e4f6fd0f0a1", "memory://t/where_it_was.ttf");
+	const auto loaded = font(put("moved_ttf.font.desc", R"({"__type":"font_desc","__version":1,"source":)" + source + "}"));
+	BOOST_REQUIRE(loaded);
+	BOOST_CHECK(std::ranges::equal(loaded->file()->bytes(), regular));
+}
+
+// A file of the engine has two names in a pack; the cook writes one of them beside the guid, the pack answers the guid with the other.
+BOOST_AUTO_TEST_CASE(AFontOfAPack_LoadsItsFile_UnderEitherNameOfIt)
+{
+	constexpr std::string_view ttf_guid = "5d0a3bde-91c6-4ec9-9e53-3e4f6fd0f0a1";
+	test_util::temp_dir dir("font_pack");
+	res::pack_writer writer(dir.path() / "game.pak");
+	const auto add = [&writer](const std::string& name, std::string_view guid, std::span<const std::byte> bytes) {
+		res::pack_entry entry;
+		entry.paths = { "engine://" + name, "res://" + name };
+		entry.type = "file";
+		entry.id = res::asset_id_from_text(guid);
+		BOOST_REQUIRE_EQUAL(writer.add(entry, bytes), "");
+	};
+	const std::string desc = R"({"__type":"font_desc","__version":1,"source":)" + test_util::reference_text(ttf_guid, "res://fonts/noto.ttf") + "}";
+	add("fonts/noto.font.desc", "5d0a3bde-91c6-4ec9-9e53-3e4f6fd0f0a2", std::as_bytes(std::span{ desc }));
+	add("fonts/noto.ttf", ttf_guid, regular);
+	BOOST_REQUIRE_EQUAL(writer.finish("0.2.0", R"({ "format_version": 2, "name": "Packed", "engine_version": "0.2.0" })"), "");
+	const res::pack_open_result opened = res::pack_file::open(dir.path() / "game.pak");
+	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+
+	res::resource_system packed(tasks, res::mount_table{});
+	res::mount_pack(packed, opened.file);
+	desc::desc_system packed_descs(packed);
+	packed_descs.register_document<rnd::font_desc>("font_desc");
+	packed.registrate_adapter<core::desc::desc_adapter_t>(core::desc::desc_adapter_t::INFO, std::ref(packed), std::ref(packed_descs));
+	fnt::register_font_support(packed, packed_descs);
+	for (const char* name : { "engine://fonts/noto.font.desc", "res://fonts/noto.font.desc" }) {
+		const auto handle = packed.require_sync<rnd::font_resource>(res::tag{ name });
+		pump();
+		BOOST_TEST_CONTEXT(name) {
+			BOOST_REQUIRE(handle.is_ready());
+			BOOST_REQUIRE(!handle.has_error());
+			BOOST_CHECK(std::ranges::equal(handle.get()->file()->bytes(), regular));
+		}
+	}
+	fnt::unregister_font_support(packed);
+	packed.unregistrate_adapter(core::desc::desc_adapter_t::INFO);
+	packed_descs.unregister_desc("font_desc");
 }
 
 BOOST_AUTO_TEST_CASE(AFontThatIsItsOwnFallback_FailsTheLoad_WithThePathOfTheEntry)

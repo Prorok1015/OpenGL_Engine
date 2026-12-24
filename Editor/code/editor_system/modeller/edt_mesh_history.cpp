@@ -11,6 +11,17 @@ namespace edt
 			static const std::vector<std::string> keys{ "mesh" };
 			return keys;
 		}
+
+		std::uint64_t bytes_of(const mesh::poly_mesh& mesh)
+		{
+			std::uint64_t bytes = mesh.vertices().size() * sizeof(std::pair<const mesh::vertex_id, mesh::vertex>)
+				+ mesh.faces().size() * sizeof(std::pair<const mesh::face_id, mesh::face>)
+				+ mesh.flagged_edges().size() * sizeof(std::pair<const mesh::edge_key, mesh::edge_flag>);
+			for (const auto& [id, face] : mesh.faces()) {
+				bytes += face.corners.size() * sizeof(mesh::corner);
+			}
+			return bytes;
+		}
 	}
 
 	mesh_positions_change::mesh_positions_change(mesh_history_target& target, std::vector<mesh::vertex_move> moves, mesh::mesh_selection before, mesh::mesh_selection after)
@@ -46,6 +57,7 @@ namespace edt
 		, m_generator_after(std::move(generator_after))
 		, m_selection_before(std::move(selection_before))
 		, m_selection_after(std::move(selection_after))
+		, m_bytes(bytes_of(m_before) + bytes_of(m_after))
 	{
 	}
 

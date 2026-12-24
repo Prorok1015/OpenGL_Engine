@@ -331,6 +331,34 @@ BOOST_AUTO_TEST_CASE(AnInstanceNobodyAsksForIsDroppedAfterTheGracePeriodAndItsSl
 	BOOST_TEST(cache.get(comeback_id).source.get() == comeback.get());
 }
 
+BOOST_AUTO_TEST_CASE(ReleasedInstances_LetGoOfTheirMaterialAndShader_AndCompileAgainWhenDrawn)
+{
+	const res::tag tag{ res::tag::memory, "t/released.shader.desc" };
+	write_shader(tag, "[]");
+	const std::size_t watched = resources().watched_tag_count();
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	auto desc = make_desc_with_shader(tag);
+	const std::weak_ptr<scn::material_desc> material = desc;
+	const std::weak_ptr<const rnd::shader_desc> shader = desc->shader.get();
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	cache.acquire(desc, true, false);
+
+	cache.release_instances();
+	BOOST_TEST(cache.size() == 0u);
+	BOOST_TEST(resources().watched_tag_count() == watched);
+	const auto compilations = cache.compilations();
+	cache.acquire(desc, false, false);
+	BOOST_TEST(cache.compilations() == compilations + 1);
+
+	desc.reset();
+	BOOST_TEST(!material.expired());
+	cache.release_instances();
+	BOOST_TEST(material.expired());
+	BOOST_TEST(shader.expired());
+}
+
 // #1200: the program comes from the shader desc the material refers to. While it loads the instance is built again each
 // frame, like a map still loading; once it has loaded it is the shader's program.
 BOOST_AUTO_TEST_CASE(AShaderStillLoadingLeavesTheInstanceIncompleteUntilItLoads)

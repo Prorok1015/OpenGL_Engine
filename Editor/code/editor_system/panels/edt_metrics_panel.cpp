@@ -4,6 +4,8 @@
 #include <boost/json/array.hpp>
 #include <imgui.h>
 #include <cstdint>
+#include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -78,6 +80,76 @@ namespace
 		}
 	}
 
+	std::string bytes_text(double bytes)
+	{
+		return bytes >= 1024.0 * 1024.0 ? std::format("{:.1f} MB", bytes / (1024.0 * 1024.0)) : std::format("{:.1f} KB", bytes / 1024.0);
+	}
+
+	std::string bytes_text(const json::object& from, std::string_view key)
+	{
+		const json::value* found = from.if_contains(key);
+		return found && found->is_number() ? bytes_text(found->to_number<double>()) : "unknown";
+	}
+
+	void draw_held(const char* id, const json::object& from)
+	{
+		const json::value* found = from.if_contains("rows");
+		const json::array* rows = found ? found->if_array() : nullptr;
+		if (!rows || rows->empty()) return;
+		constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
+		if (ImGui::BeginTable(id, 4, flags)) {
+			ImGui::TableSetupColumn("Module", ImGuiTableColumnFlags_WidthFixed, edt::em(70.f));
+			ImGui::TableSetupColumn("What");
+			ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, edt::em(80.f));
+			ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, edt::em(60.f));
+			ImGui::TableHeadersRow();
+			for (const json::value& item : *rows) {
+				const json::object& row = item.as_object();
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex(0);
+				ImGui::TextUnformatted(text_of(row, "module"));
+				ImGui::TableSetColumnIndex(1);
+				ImGui::TextUnformatted(text_of(row, "what"));
+				ImGui::TableSetColumnIndex(2);
+				ImGui::TextUnformatted(bytes_text(row, "bytes").c_str());
+				ImGui::TableSetColumnIndex(3);
+				ImGui::Text("%lld", count_of(row, "count"));
+			}
+			ImGui::EndTable();
+		}
+	}
+
+	void draw_memory(const json::object& memory)
+	{
+		const double process = number_of(memory, "process_bytes");
+		const double accounted = number_of(memory, "accounted_bytes");
+		if (process > 0.0) {
+			const bool resident = std::string_view(text_of(memory, "process_kind")) == "resident";
+			ImGui::Text("Process: %s (%s)", bytes_text(process).c_str(), resident ? "resident: in RAM now" : "committed: asked of the system");
+			ImGui::Text("Accounted for: %s, %.0f %% of it", bytes_text(accounted).c_str(), accounted / process * 100.0);
+			if (resident) {
+				ImGui::TextDisabled("Resident memory may be less than the owners hold: what was never touched is not in RAM");
+			}
+		} else {
+			ImGui::TextUnformatted("Process: unknown");
+			ImGui::Text("Accounted for: %s", bytes_text(accounted).c_str());
+		}
+		ImGui::Text("Not accounted for: %s", bytes_text(memory, "unaccounted_bytes").c_str());
+		ImGui::SameLine();
+		ImGui::TextDisabled("(graphics driver, interface, code, strings)");
+		draw_held("##memory", memory);
+		ImGui::TextDisabled("Measured once a second, in %.2f ms", number_of(memory, "walk_ms"));
+	}
+
+	void draw_video_memory(const json::object& video)
+	{
+		const double budget = number_of(video, "texture_budget_bytes");
+		ImGui::Text("Textures: %s of %s, %lld unloaded by the budget", bytes_text(video, "texture_bytes").c_str(),
+			budget > 0.0 ? bytes_text(budget).c_str() : "no budget", count_of(video, "textures_unloaded"));
+		ImGui::TextDisabled("The engine's estimate. Without the editor's interface, the window's buffers and small constant buffers");
+		draw_held("##video_memory", video);
+	}
+
 	void draw_lane(const char* name, const json::object& tasks, std::string_view key)
 	{
 		if (const json::object* lane = object_of(tasks, key)) {
@@ -141,6 +213,12 @@ void edt::metrics_panel::on_render()
 	}
 	if (ImGui::CollapsingHeader("GPU by pass", ImGuiTreeNodeFlags_DefaultOpen)) {
 		draw_gpu(answer);
+	}
+	if (const json::object* memory = object_of(answer, "memory"); memory && ImGui::CollapsingHeader("Memory by module", ImGuiTreeNodeFlags_DefaultOpen)) {
+		draw_memory(*memory);
+	}
+	if (const json::object* video = object_of(answer, "video_memory"); video && ImGui::CollapsingHeader("Video memory", ImGuiTreeNodeFlags_DefaultOpen)) {
+		draw_video_memory(*video);
 	}
 	if (const json::object* tasks = object_of(answer, "tasks"); tasks && ImGui::CollapsingHeader("Tasks", ImGuiTreeNodeFlags_DefaultOpen)) {
 		draw_tasks(*tasks);

@@ -1,12 +1,12 @@
 # The game module of the sandbox's UI scene (#1638): a library the editor loads (DISTRIBUTION.md, model 2), built
 # with Build > Build Game like the module of any project, or by hand as the project template describes. The engine
-# build compiles it too (a shared engine only); unit_tests compile ui_scene.cpp themselves.
+# build compiles it too (a shared engine only); unit_tests compile generator.cpp and ui_scene.cpp themselves.
 cmake_minimum_required(VERSION 3.24)
 project(sandbox_ui_scene LANGUAGES C CXX)
 
 # The module's name in ../project.snkproj.
 set(SNK_GAME_MODULE sandbox_ui_scene)
-add_library(sandbox_ui_scene SHARED src/ui_scene.cpp src/ui_scene_module.cpp)
+add_library(sandbox_ui_scene SHARED src/generator.cpp src/ui_scene.cpp src/ui_scene_module.cpp)
 
 if(TARGET snk::engine)
 	target_link_libraries(sandbox_ui_scene PRIVATE snk::engine snk::engine_api snk::sanitizers)
