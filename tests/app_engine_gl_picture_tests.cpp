@@ -451,7 +451,7 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	reg.get<scn::geometry_component>(cube).geom_tag = res::tag::make("shapes/box.geom.desc");
 	reg.get<scn::mesh_component>(cube).mesh = scn::mesh_view{ 0, 24, 0, 36 };
 	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
-		.diffuse = glm::vec4{ 0.5f }, .ambient = glm::vec4{ 0.25f }, .specular = glm::vec4{ 0.f } });
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
 
 	const res::tag back{ res::tag::memory, "gl_picture/back" };
 	scn::camera_component from_behind = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
