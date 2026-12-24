@@ -1027,7 +1027,8 @@ BOOST_AUTO_TEST_CASE(DebugLines_AreOverThePicture_OrBehindWhatIsInFrontOfThem, *
 }
 
 // #566: the letter has ink in the upper half of its box alone, so a label upside down or an empty page shows. At 14 px that is
-// 7.75 to 12.7 px above the point and 3.4 px to the left of it to 2.1 px to the right.
+// 7.75 to 12.7 px above the point and 3.4 px to the left of it to 2.1 px to the right. Two other letters keep it off both edges of the
+// atlas page.
 BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHideBehindAThing, * tt::disabled())
 {
 	struct upper_half_rasterizer final : rnd::glyph_rasterizer_interface
@@ -1035,10 +1036,11 @@ BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHi
 		batch_result rasterize(std::span<const std::byte>, std::uint32_t, std::span<const rnd::glyph_request> requests,
 			std::stop_token) const override
 		{
-			constexpr glm::ivec2 box{ 19, 34 };
 			constexpr int spread = rnd::sdf_spread_px;
+			constexpr std::uint32_t low_letter = 1;
 			batch_result result;
 			for (const rnd::glyph_request& request : requests) {
+				const glm::ivec2 box{ 19, request.key.glyph == low_letter ? 10 : 34 };
 				rnd::glyph_raster raster;
 				raster.request = request;
 				raster.size = box + 2 * spread;
@@ -1060,7 +1062,7 @@ BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHi
 	auto& resources = storage.require<res::resource_system>();
 	auto& services = storage.require<rnd::text_services>();
 	resources.registrate_adapter<test_fonts::tfont_desc_adapter>(test_fonts::tfont_desc_adapter::INFO);
-	resources.store(services.default_font(), test_util::to_bytes("glyph 65 600\n"));
+	resources.store(services.default_font(), test_util::to_bytes("glyph 66 600\nglyph 67 600\nglyph 65 600\n"));
 	services.set_glyph_rasterizer(std::make_shared<upper_half_rasterizer>(),
 		[](rnd::glyph_atlas_feeder::batch_work work, rnd::glyph_atlas_feeder::batch_done done) {
 			done(work(std::stop_token{}));
@@ -1071,9 +1073,10 @@ BOOST_AUTO_TEST_CASE(DebugLabels_StandUprightAboveTheirPoint_WithADarkEdge_AndHi
 	add_quad(k_bottom_left, green);
 	add_quad(k_bottom_right, green);
 	add_quad(k_top_left, green);
-	const auto label = [this](glm::vec3 at, bool depth_test) {
-		scn::debug_draw::text(world->state(), at, "A", { .color = { 1.f, 0.f, 0.f, 1.f }, .seconds = 1e6f, .depth_test = depth_test });
+	const auto label = [this](glm::vec3 at, bool depth_test, std::string_view letters = "A") {
+		scn::debug_draw::text(world->state(), at, letters, { .color = { 1.f, 0.f, 0.f, 1.f }, .seconds = 1e6f, .depth_test = depth_test });
 	};
+	label({ 0.5f, 0.5f, -5.f }, false, "BC");
 	label({ -0.5f, -0.5f, -5.f }, false);
 	label({ 0.5f, -0.5f, -5.f }, true);
 	label({ -0.5f, 0.5f, -1.f }, true);

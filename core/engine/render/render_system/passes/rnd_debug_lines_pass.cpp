@@ -173,9 +173,9 @@ namespace
 					const glm::vec4& rect = glyph.rect_px;
 					const glm::vec4& uv = glyph.uv_rect;
 					const auto base = static_cast<std::uint32_t>(vertices.size());
-					vertices.push_back({ corner(rect.x, rect.y + rect.w), { uv.x, uv.y + uv.w }, glyph.color });
-					vertices.push_back({ corner(rect.x + rect.z, rect.y + rect.w), { uv.x + uv.z, uv.y + uv.w }, glyph.color });
-					vertices.push_back({ corner(rect.x + rect.z, rect.y), { uv.x + uv.z, uv.y }, glyph.color });
+					vertices.push_back({ corner(rect.x, rect.y + rect.w), { uv.x, uv.w }, glyph.color });
+					vertices.push_back({ corner(rect.x + rect.z, rect.y + rect.w), { uv.z, uv.w }, glyph.color });
+					vertices.push_back({ corner(rect.x + rect.z, rect.y), { uv.z, uv.y }, glyph.color });
 					vertices.push_back({ corner(rect.x, rect.y), { uv.x, uv.y }, glyph.color });
 					if (batches.empty() || batches.back().page != glyph.page || batches.back().depth_test != depth_test) {
 						batches.push_back({ glyph.page, depth_test, static_cast<unsigned int>(indices.size()), 0 });
