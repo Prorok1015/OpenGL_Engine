@@ -61,7 +61,7 @@
 
 ### AC03. Стол, камера, префаб карты, два экземпляра — закрыто
 
-- Весь сценарий: `edt_agent_invariant_tests.cpp:2010` Acceptance_ATableACameraAndTwoCards_SurviveUndoSaveReopenAndPlay, PR: пять задач с юнит-тестами. Целый редактор с проектом в папке, команды те же, что у меню и агента: стол, камера, карта; префаб карты из узла сцены; второй экземпляр; у каждого своя правка. Отмена до пустого уровня и повтор до конца, `file.save`, открыть другой уровень и вернуться, Play и Stop. В Play каждая карта стоит на своём месте со своей правкой; файл после Play не изменился.
+- Весь сценарий одним тестом: `edt_agent_invariant_tests.cpp:2010` Acceptance_ATableACameraAndTwoCards_SurviveUndoSaveReopenAndPlay, PR: пять задач с юнит-тестами. Целый редактор с проектом в папке, команды те же, что у меню и агента: стол, камера, карта; префаб карты из узла сцены; второй экземпляр; у каждого своя правка. Отмена до пустого уровня и повтор до конца, `file.save`, открыть другой уровень и вернуться, Play и Stop. В Play каждая карта стоит на своём месте со своей правкой; файл после Play не изменился.
 - Создание префаба: SCN02. Разные правки экземпляров: `edt_scene_commands_tests.cpp:850` values_written_inside_an_instance_and_back. Правка префаба и Apply: `edt_prefab_document_edit_tests.cpp:288` Apply_WritesTheFile_AndTheDocumentIsCleanAgain.
 - Замечание: картинку этой сцены и работу мышью в окне сцены тест не проверяет, это шаг 5 в §5. Перезапуска процесса в тесте нет: уровень открывается заново в том же редакторе.
 
@@ -111,8 +111,9 @@
 **PRJ04 слой движка и SDK — закрыто**
 - Слой ресурсов: `res_mount_tests.cpp:90` ProjectLayer_OverridesEngineAndFallsBack, `res_mount_tests.cpp:108` ReadOnlyMount_RefusesStoreAndKeepsServing.
 - Установленный SDK, сборка потребителя: `nightly.yml:535` «Build and run the consumer against each engine», ночь; Windows — `tools/ci/check_windows_package.sh`, ночь.
+- Установленный редактор сам находит свой SDK, собирает против него игровой модуль и загружает его: `build.yml:822` «One project in the installed editor and in the build tree's editor», ABI, Linux.
 - Чужая раскладка типов отклоняется: `module_dll/app_module_dll_tests.cpp:977` a_library_built_against_other_layouts_is_not_loaded.
-- Замечание: собранный в проверке пакета `game.dll` в редактор из пакета не загружается.
+- Замечание: на Windows собранный в проверке пакета `game.dll` в редактор из пакета не загружается (#1813).
 
 **PRJ05 версии движка и форматов — закрыто**
 - `prj_version_tests.cpp:74` Action_PerMatchWithAndWithoutTheMismatchFlag, `edt_engine_version_prompt_tests.cpp:123` OpenAnyway_IsNotOfferedForANewerProject, `prj_manifest_tests.cpp:145` Parse_Format2_KnowsTheMigrationStamp_Format1StillReads.
