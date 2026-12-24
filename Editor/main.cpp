@@ -24,6 +24,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <string>
+#include <vector>
 #include <string_view>
 #include <utility>
 
@@ -39,6 +40,7 @@ namespace
 	// Set by --package (cfg_api.cpp, EPIC-71).
 	CFG_VAR_DEF_STRING(cfg_package_command, "package/command", "");
 	CFG_VAR_DEF_STRING(cfg_package_output, "package/output", "");
+	CFG_VAR_DEF_BOOL(cfg_package_allow_outdated, "package/allow_outdated", false);
 	// --trust-project (#921): the project's modules load and build without the person's answer, for this run only.
 	// Rewritten from the command line by the core; a config file cannot set it.
 	CFG_VAR_DEF_BOOL(cfg_trust_project, "project/trust", false);
@@ -46,6 +48,19 @@ namespace
 	bool trust_project_flag()
 	{
 		return static_cast<bool>(cfg_trust_project);
+	}
+
+	int run_headless_editor(const std::vector<std::string>& arguments, std::stop_token stop)
+	{
+		std::vector<std::string> args{ "--headless", "--config", fs_paths::utf8_of(cfg::loaded_config_path()) };
+		if (trust_project_flag()) args.push_back("--trust-project");
+		args.insert(args.end(), arguments.begin(), arguments.end());
+		// Last: --set takes every word after it.
+		args.insert(args.end(), { "--set", "resource/base_path", fs_paths::utf8_of(res::resource_system::configured_engine_base()) });
+		const platform::process_result result = platform::run_process(platform::current_executable(), args, {},
+			[](std::string_view line) { egLOG_INFO("project/package", "  {}", line); }, stop);
+		if (!result.error.empty()) egLOG_ERROR("project/package", "the editor did not start: {}", result.error);
+		return result.error.empty() && !result.cancelled ? result.exit_code : -1;
 	}
 
 	int run_package_command(ds::app_data_storage& storage)
@@ -60,7 +75,12 @@ namespace
 		for (const gs::package_assets::entry& declared : storage.require<gs::package_assets>().all()) {
 			command.declared.push_back({ declared.module, declared.tag });
 		}
-		return gck::run_cook(command, { layer ? layer->descs() : storage.require<desc::desc_system>(), {}, {} });
+		command.allow_outdated = cfg_package_allow_outdated;
+		gck::cook_context context{ layer ? layer->descs() : storage.require<desc::desc_system>(), {}, {} };
+		context.resources = layer ? &layer->resources() : &storage.require<res::resource_system>();
+		context.assembler = layer ? &layer->assembler() : &storage.require<scn::ecs_assembler>();
+		context.run_editor = run_headless_editor;
+		return gck::run_cook(command, context);
 	}
 
 	// With the game layer of the project's module: its types decide what is unknown and what is outdated.

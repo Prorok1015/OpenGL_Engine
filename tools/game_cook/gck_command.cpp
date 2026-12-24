@@ -81,6 +81,7 @@ int gck::run_cook(const cook_command& command, const cook_context& context, cons
 	request.engine_resources = command.engine_resources;
 	request.output = folder / fs_paths::path_from_utf8(package_file_name(command.project_name) + std::string{ res::k_pack_extension });
 	request.declared = command.declared;
+	request.allow_outdated = command.allow_outdated;
 	const cook_report report = cook_project(request, context);
 
 	for (const problem& found : report.problems) say(found.level, to_text(found));

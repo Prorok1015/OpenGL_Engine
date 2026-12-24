@@ -600,6 +600,7 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		("package", "editor only, with --headless and --cook-only: check the project's data and write the resource pack of the game "
 			"and exit (EPIC-71). Exit code: 0 done, 2 refused, 4 errors in the data (see report.md), -1 (255) an unexpected error")
 		("cook-only", "with --package: write only the resource pack, build no executable")
+		("allow-outdated", "with --package: migrate outdated data in a copy of the project and pack that; the project is not changed")
 		("output", po::value<std::string>(), "with --package: the folder for the pack and its report, outside the content roots; "
 			"<project>/build/package by default")
 		("open-migration", "editor only: once the project is open, build its game modules and open the Project Migration window (what "
@@ -702,8 +703,8 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		set_registered("scene/hot_reload", "false");
 	}
 	const bool package = vm.count("package") > 0;
-	if (!package && (vm.count("cook-only") || vm.count("output"))) {
-		throw std::invalid_argument("--cook-only and --output go with --package");
+	if (!package && (vm.count("cook-only") || vm.count("output") || vm.count("allow-outdated"))) {
+		throw std::invalid_argument("--cook-only, --allow-outdated and --output go with --package");
 	}
 	if (package) {
 		if (!vm.count("headless")) {
@@ -716,6 +717,11 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 			throw std::invalid_argument("--package is a run of its own: no --migrate, --mcp-stdio or --game");
 		}
 		set_registered("package/command", "cook");
+		if (vm.count("allow-outdated")) {
+			set_registered("package/allow_outdated", "true");
+			// The project of an older engine opens: it is migrated in the copy.
+			set_registered("project/allow_engine_version_mismatch", "true");
+		}
 		if (vm.count("output")) set_registered("package/output", vm["output"].as<std::string>());
 		// Only <output> is written: the project itself is mounted as a shipped game mounts it.
 		set_registered("logger/file", "");
