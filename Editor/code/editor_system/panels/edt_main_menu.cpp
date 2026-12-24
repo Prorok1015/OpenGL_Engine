@@ -81,15 +81,16 @@ std::vector<edt::registration> edt::register_builtin_menus(action_registry& acti
 void edt::log_ignored_chord(std::string_view why)
 {
 	const ImGuiIO& io = ImGui::GetIO();
-	if (io.WantTextInput) return;
 	const bool modified = io.KeyCtrl || io.KeyAlt;
 	for (int code = ImGuiKey_NamedKey_BEGIN; code < ImGuiKey_GamepadStart; ++code) {
 		const ImGuiKey key = static_cast<ImGuiKey>(code);
 		const bool function_key = key >= ImGuiKey_F1 && key <= ImGuiKey_F12;
 		const bool modifier = key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper;
-		if (modifier || (!modified && !function_key) || !ImGui::IsKeyPressed(key, false)) continue;
-		egLOG_INFO("editor/keys", "{}{}{}{}: {}", io.KeyCtrl ? "Ctrl+" : "", io.KeyShift ? "Shift+" : "", io.KeyAlt ? "Alt+" : "",
-			ImGui::GetKeyName(key), why);
+		// In a text field a chord with Ctrl or Alt edits the text; a function key still means a command.
+		const bool typed = io.WantTextInput && !function_key;
+		if (modifier || typed || (!modified && !function_key) || !ImGui::IsKeyPressed(key, false)) continue;
+		egLOG_INFO("editor/keys", "{}{}{}{}: {}{}", io.KeyCtrl ? "Ctrl+" : "", io.KeyShift ? "Shift+" : "", io.KeyAlt ? "Alt+" : "",
+			ImGui::GetKeyName(key), why, io.WantTextInput ? " (a text field has the keyboard)" : "");
 		return;
 	}
 }

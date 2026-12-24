@@ -25,7 +25,7 @@ namespace edt
 	// id it accepts (game mode). True if an action ran.
 	bool fire_shortcuts(action_registry& actions, const std::function<bool(std::string_view)>& allowed = {});
 
-	// Logs the chord pressed this ImGui frame that runs nothing, with `why`: one with Ctrl or Alt, or F1-F12, outside a
-	// text field. So a log tells a key that was swallowed from one that never arrived.
+	// Logs the chord pressed this ImGui frame that runs nothing, with `why`: one with Ctrl or Alt outside a text field,
+	// or F1-F12. So a log tells a key that was swallowed from one that never arrived.
 	void log_ignored_chord(std::string_view why);
 }
