@@ -1,6 +1,7 @@
 #include "edt_play_commands.h"
 #include "edt_play_session.h"
 #include <snk/command/cmd_json_schema.h>
+#include <snk/command/cmd_log_commands.h>
 #include <snk/command/cmd_types.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace json = boost::json;
 
@@ -30,14 +32,17 @@ namespace {
 			"properties": {
 				"state": { "type": "string", "enum": ["stopped", "playing", "paused"] },
 				"frame": { "type": "integer", "minimum": 0, "description": "frames the play set simulated since Start (Play and Step frames; 0 when stopped); not app.advance's frame" },
-				"worlds": { "type": "array", "items": { "type": "string" } }
+				"worlds": { "type": "array", "items": { "type": "string" } },
+				"pause": { "type": "object", "description": "Why Play stands, when the game or a break paused it", "properties": {
+					"by": { "type": "string", "enum": ["game", "condition"] }, "reason": { "type": "string" },
+					"frame": { "type": "integer", "minimum": 0 } }, "required": ["by", "reason", "frame"], "additionalProperties": false }
 			},
 			"required": ["state", "frame", "worlds"],
 			"additionalProperties": false
 		})json");
 	}
 
-	json::object status_of(const edt::play_session* play)
+	json::object status_of(const edt::play_session* play, const cmd::log_read_filter* filter, const cmd::origin& from)
 	{
 		json::array worlds;
 		if (play) {
@@ -47,7 +52,50 @@ namespace {
 		status["state"] = json::string_view(edt::play_state_name(play ? play->state() : edt::play_state::stopped));
 		status["frame"] = static_cast<std::int64_t>(play ? play->frames_run() : std::uint64_t{ 0 });
 		status["worlds"] = std::move(worlds);
+		if (const auto& pause = play ? play->paused_by() : std::nullopt) {
+			// The game's own words; a break's reason is the person's list and counts.
+			const bool redacted = pause->by == edt::play_reason::game && filter != nullptr && filter->redact;
+			const std::string reason = redacted ? filter->redact(pause->reason, from) : pause->reason;
+			status["pause"] = json::object{ { "by", edt::play_reason_name(pause->by) }, { "reason", reason },
+				{ "frame", static_cast<std::int64_t>(pause->frame) } };
+		}
 		return status;
+	}
+
+	constexpr const char* k_breaks_schema = R"json({
+		"type": "object",
+		"properties": {
+			"breaks": { "type": "array", "items": { "type": "object", "properties": {
+				"component": { "type": "string" }, "count": { "type": "integer", "minimum": 0 }, "enabled": { "type": "boolean" },
+				"known": { "type": "boolean", "description": "false: no component of that name, the break does nothing" }
+			}, "required": ["component", "count", "enabled", "known"], "additionalProperties": false } },
+			"problem": { "type": "string" }
+		},
+		"required": ["breaks"],
+		"additionalProperties": false
+	})json";
+
+	constexpr const char* k_breaks_args_schema = R"json({
+		"type": "object",
+		"properties": {
+			"breaks": { "type": "array", "maxItems": 64, "items": { "type": "object", "properties": {
+				"component": { "type": "string", "maxLength": 200 }, "count": { "type": "integer", "minimum": 0 }, "enabled": { "type": "boolean" }
+			}, "required": ["component", "count"], "additionalProperties": false } }
+		},
+		"required": ["breaks"],
+		"additionalProperties": false
+	})json";
+
+	json::object breaks_of(edt::play_session& play)
+	{
+		json::array list;
+		for (const edt::play_break& entry : play.breaks().list()) {
+			list.push_back(json::object{ { "component", entry.component }, { "count", static_cast<std::int64_t>(entry.count) },
+				{ "enabled", entry.enabled }, { "known", play.knows_component(entry.component) } });
+		}
+		json::object out{ { "breaks", std::move(list) } };
+		if (!play.breaks().problem().empty()) out["problem"] = play.breaks().problem();
+		return out;
 	}
 
 	edt::play_reason reason_of(const cmd::call& call)
@@ -118,21 +166,24 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 	const auto unavailable = [] { return cmd::result::failure(cmd::codes::failed, "Play is not available"); };
 	const auto reloading = [] { return cmd::result::failure(cmd::codes::busy, "module reload in progress"); };
 	std::vector<registration> out;
-	out.reserve(7);
+	out.reserve(9);
+	const auto status_for = [filter = deps.log_filter](const play_session* play, const cmd::call& call) {
+		return status_of(play, filter, call.from);
+	};
 
 	cmd::command_desc start = play_command("play.start",
 		"Start Play of the scene as it is edited (saved or not); while paused, resume it. Returns the play status "
 		"(frame: frames the play set simulated since Start, not app.advance's frame). An error of the check before Play refuses "
 		"it: failed with {problems: [{severity, code, message, world, path?, json_path?}]}");
 	start.enabled = [session] { return session() != nullptr; };
-	start.invoke = [session, unavailable, reloading, editing = deps.person_is_editing](const cmd::call& call) {
+	start.invoke = [session, unavailable, reloading, status_for, editing = deps.person_is_editing](const cmd::call& call) {
 		play_session* play = session();
 		if (!play) return unavailable();
 		if (play->reloading()) return reloading();
 		// Resuming touches no document, as play.resume.
 		if (play->state() == play_state::paused) {
 			play->resume(reason_of(call));
-			return cmd::result::success(status_of(play));
+			return cmd::result::success(status_for(play, call));
 		}
 		// Start locks the document: a value the person has not committed yet would be lost.
 		if (call.from.kind == cmd::origin_kind::agent && editing && editing()) {
@@ -143,7 +194,7 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 			if (has_errors(play->last_check())) return refused_by_check(call, play->last_check());
 			return cmd::result::failure(cmd::codes::failed, "Play did not start: see the log");
 		}
-		return cmd::result::success(status_of(play));
+		return cmd::result::success(status_for(play, call));
 	};
 	action_ui start_ui = menu_item("Play");
 	start_ui.shortcut = "Ctrl+P";
@@ -200,12 +251,12 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 		const play_session* play = session();
 		return play && play->state() == play_state::playing;
 	};
-	pause.invoke = [session, unavailable, reloading](const cmd::call& call) {
+	pause.invoke = [session, unavailable, reloading, status_for](const cmd::call& call) {
 		play_session* play = session();
 		if (!play) return unavailable();
 		if (play->reloading()) return reloading();
 		play->pause(reason_of(call));
-		return cmd::result::success(status_of(play));
+		return cmd::result::success(status_for(play, call));
 	};
 	action_ui pause_ui = menu_item("Pause");
 	// The command answers busy during a module reload; the menu item is greyed then.
@@ -227,7 +278,7 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 		const play_session* play = session();
 		return play && play->active();
 	};
-	step.invoke = [session, unavailable, reloading](const cmd::call& call) {
+	step.invoke = [session, unavailable, reloading, status_for](const cmd::call& call) {
 		play_session* play = session();
 		if (!play) return unavailable();
 		if (play->reloading()) return reloading();
@@ -241,7 +292,7 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 			frames = *given;
 		}
 		if (!play->step(static_cast<std::uint32_t>(frames), reason_of(call))) return unavailable();
-		return cmd::result::success(status_of(play));
+		return cmd::result::success(status_for(play, call));
 	};
 	action_ui step_ui = menu_item("Step");
 	step_ui.enabled = [session] {
@@ -256,11 +307,11 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 		const play_session* play = session();
 		return play && play->active();
 	};
-	stop.invoke = [session, unavailable](const cmd::call& call) {
+	stop.invoke = [session, unavailable, status_for](const cmd::call& call) {
 		play_session* play = session();
 		if (!play) return unavailable();
 		play->stop(reason_of(call));
-		return cmd::result::success(status_of(play));
+		return cmd::result::success(status_for(play, call));
 	};
 	action_ui stop_ui = menu_item("Stop");
 	stop_ui.separator_before = true;
@@ -271,12 +322,12 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 		const play_session* play = session();
 		return play && !play->reloading() && play->state() == play_state::paused;
 	};
-	resume.invoke = [session, unavailable, reloading](const cmd::call& call) {
+	resume.invoke = [session, unavailable, reloading, status_for](const cmd::call& call) {
 		play_session* play = session();
 		if (!play) return unavailable();
 		if (play->reloading()) return reloading();
 		play->resume(reason_of(call));
-		return cmd::result::success(status_of(play));
+		return cmd::result::success(status_for(play, call));
 	};
 	out.push_back(actions.add(std::move(resume), std::nullopt));
 
@@ -284,8 +335,44 @@ std::vector<edt::registration> edt::register_play_commands(action_registry& acti
 		"The play status: state (stopped, playing, paused), frame (frames the play set simulated since Start, Play and Step "
 		"frames only; not app.advance's frame, which counts the editor's frames), worlds (of Play)");
 	status.mutates = false;
-	status.invoke = [session](const cmd::call&) { return cmd::result::success(status_of(session())); };
+	status.invoke = [session, status_for](const cmd::call& call) { return cmd::result::success(status_for(session(), call)); };
 	out.push_back(actions.add(std::move(status), std::nullopt));
+
+	cmd::command_desc breaks = play_command("play.breaks",
+		"The Play breakpoints: pause when more than `count` entities have the component. The person's own, not data of the project");
+	breaks.mutates = false;
+	breaks.result_schema = json::parse(k_breaks_schema);
+	breaks.invoke = [session, unavailable](const cmd::call&) {
+		play_session* play = session();
+		if (!play) return unavailable();
+		return cmd::result::success(breaks_of(*play));
+	};
+	out.push_back(actions.add(std::move(breaks), std::nullopt));
+
+	cmd::command_desc breaks_set = play_command("play.breaks_set", "Replace the Play breakpoints (component: its name in the catalog)");
+	breaks_set.args_schema = json::parse(k_breaks_args_schema);
+	breaks_set.result_schema = json::parse(k_breaks_schema);
+	breaks_set.invoke = [session, unavailable](const cmd::call& call) {
+		play_session* play = session();
+		if (!play) return unavailable();
+		// A broken or newer file is written over only by the person.
+		if (!play->breaks().problem().empty() && call.from.kind != cmd::origin_kind::ui) {
+			return cmd::result::failure(cmd::codes::failed, play->breaks().problem());
+		}
+		std::vector<play_break> list;
+		for (const json::value& item : call.args.as_object().at("breaks").as_array()) {
+			const json::object& entry = item.as_object();
+			const auto count = cmd::json_schema::integer_of(entry.at("count"));
+			if (!count || *count < 0) return cmd::result::failure(cmd::codes::invalid_args, "count is not an integer that fits");
+			const json::value* enabled = entry.if_contains("enabled");
+			list.push_back({ std::string(entry.at("component").as_string()), static_cast<std::uint64_t>(*count), !enabled || enabled->as_bool() });
+		}
+		if (const std::optional<std::string> error = play->breaks().set(std::move(list))) {
+			return cmd::result::failure(cmd::codes::failed, *error);
+		}
+		return cmd::result::success(breaks_of(*play));
+	};
+	out.push_back(actions.add(std::move(breaks_set), std::nullopt));
 	return out;
 }
 

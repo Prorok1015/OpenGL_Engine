@@ -42,6 +42,29 @@ bool scn::request_level(const entt::registry& world, const res::tag& level)
 	return true;
 }
 
+bool scn::request_pause(const entt::registry& world, std::string_view reason)
+{
+	ASSERT_MSG(!ds::task_system::on_worker(), "request_pause: main thread only (a task asks from its then_main continuation)");
+	context_set* set = set_of(world);
+	if (!set) {
+		egLOG_WARN("scene", "request_pause '{}': the world belongs to no set", reason);
+		return false;
+	}
+	auto& slot = set->level_switch();
+	if (!slot.pausable) {
+		if (!std::exchange(slot.pause_refused_said, true)) {
+			egLOG_WARN("scene", "request_pause '{}': nothing pauses the set '{}' here (only the editor's Play)", reason, set->name());
+		}
+		return false;
+	}
+	if (slot.pause_reason) {
+		egLOG("scene", "request_pause '{}': a pause is already asked for this frame", reason);
+		return true;
+	}
+	slot.pause_reason = std::string(reason);
+	return true;
+}
+
 scn::level_switch_state scn::level_switch(const entt::registry& world)
 {
 	const context_set* set = set_of(world);

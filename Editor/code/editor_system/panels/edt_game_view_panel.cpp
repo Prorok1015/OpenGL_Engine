@@ -89,6 +89,11 @@ namespace edt
 	void game_view_panel::on_render()
 	{
 		m_target.reset();
+		if (const std::string banner = m_banner ? m_banner() : std::string{}; !banner.empty()) {
+			ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
+			ImGui::TextWrapped("%s", banner.c_str());
+			ImGui::PopStyleColor();
+		}
 		const char* why = nullptr;
 		entt::registry* reg = pick_registry(why);
 		if (!reg) {
