@@ -21,8 +21,14 @@
 
 // Render pipeline asset (*.pipeline.desc, EPIC-85 section 3.2, 4 and 5, #1620): declares temporary view targets and
 // an ordered list of pass links (each referencing a *.pass.desc via "__parent" with overrides, or inline).
+namespace res { class resource_system; }
+
 namespace rnd
 {
+	// The tag a pipeline desc or a pass `__parent` loads: `engine://<rel>` is served as `res://<rel>` when engine:// is not
+	// mounted. A path that leaves the root ("..", a leading '/') stays as it is and fails to load.
+	::res::tag resolve_pass_tag(const ::res::resource_system& resources, const ::res::tag& tag);
+
 	enum class pipeline_target_format : std::uint8_t
 	{
 		R8,

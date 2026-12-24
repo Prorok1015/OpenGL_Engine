@@ -1,4 +1,22 @@
-# Game config as a data document
+# The project's game code
+
+`code/src/game_module.cpp` is the game module (what Play runs), `code/src/game_editor.cpp` the editor module (panels and
+inspectors, never shipped). Build both with Build > Build Game.
+
+## A component and its system
+
+The node "Spinner" of `res/levels/main.desc` carries `game.spin_desc`. The module assembles it into `game::spin`, and the
+system `game::spin`, listed in the world's `systems`, turns the node while Play runs. Select the node to edit its speed.
+
+To add a type of your own, follow `spin` in `game_module.cpp`:
+
+1. the struct the world holds and the desc a file holds;
+2. `register_component_desc` and `register_desc_spawner`;
+3. `catalog().add` and `components().add`, so Play's snapshot and the runtime inspection see it;
+4. `register_system`, and the system's name in the `systems` of a world;
+5. optionally an inspector in `game_editor.cpp` (without one the editor draws the desc's fields itself).
+
+## Game config as a data document
 
 `code/src/game_module.cpp` declares `game_config` (player speed, goal) and marks it as a data document with
 `layer.descs().register_document<game_config>("game.config")`. `res/config/game.desc` is a file of that type.

@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+namespace ds { class frame_metrics; }
 namespace rnd { class shader_object_params; }
 
 namespace scn
@@ -189,6 +190,9 @@ namespace scn
 		void set_material_params(const rnd::material_params_state* state);
 		// What the render system's shader programs read of an object's own parameters (#1556), handed on as set_material_params.
 		void set_shader_object_reads(const rnd::shader_object_params* reads);
+		// Where the time of the worlds' systems goes while it is watched (#1815), handed on as set_material_params; null: nowhere.
+		// Its type is base-only, not a module API.
+		void set_metrics(ds::frame_metrics* metrics);
 
 		// Empties the pool `id` in every world of every set of `layer` (a component without a C++ type of that layer
 		// goes, #606). Sets of other layers keep theirs: a sibling layer registers the name on its own.
@@ -287,5 +291,6 @@ namespace scn
 		std::uint64_t m_game_layer_generation = 0;
 		const rnd::material_params_state* m_material_params = nullptr;
 		const rnd::shader_object_params* m_object_reads = nullptr;
+		ds::frame_metrics* m_metrics = nullptr;
 	};
 }

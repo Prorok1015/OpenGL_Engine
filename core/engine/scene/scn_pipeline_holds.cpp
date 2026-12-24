@@ -41,11 +41,12 @@ void scn::pipeline_holds::hold(entt::entity entity, const res::tag& pipeline)
 		release(entity);
 		return;
 	}
-	if (const auto* held = find(entity); held && held->get_tag() == pipeline) {
+	const res::tag file = rnd::resolve_pass_tag(*m_resources, pipeline);
+	if (const auto* held = find(entity); held && held->get_tag() == file) {
 		return;
 	}
 	// Waited for: a view must not show a fallback's frames while its pipeline loads. A desc and its passes are small.
-	m_held.insert_or_assign(entity, m_resources->require_sync<rnd::pipeline_desc>(pipeline));
+	m_held.insert_or_assign(entity, m_resources->require_sync<rnd::pipeline_desc>(file));
 }
 
 const res::res_handle<rnd::pipeline_desc>* scn::pipeline_holds::find(entt::entity entity) const

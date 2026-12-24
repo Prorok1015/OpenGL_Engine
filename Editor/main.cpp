@@ -249,6 +249,7 @@ int main(int argc, char* argv[])
 
 			app::application editor;
 			result = editor.run(app_storage);
+			editor::leave_application(app_storage);
 			// Read before shutdown, which removes it.
 			if (app_storage.has_value<prj::held_project>()) {
 				const auto& held = app_storage.require<prj::held_project>();

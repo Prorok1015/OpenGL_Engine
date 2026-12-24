@@ -288,7 +288,7 @@ BOOST_AUTO_TEST_CASE(OrthoRect_IsWhatTheCameraSees_WithYDown)
 
 	view.rect = scn::ortho_rect{ .left = 10.f, .right = 30.f, .top = 5.f, .bottom = 45.f };
 	const glm::mat4 projection = scn::camera_projection_matrix(reg, eye, viewport);
-	BOOST_TEST((projection == glm::ortho(10.f, 30.f, -45.f, -5.f, near_far.near_distance, near_far.far_distance)));
+	BOOST_TEST((projection == glm::ortho(10.f, 30.f, -45.f, -5.f, -near_far.far_distance, near_far.far_distance)));
 	const glm::mat4 from_world = glm::inverse(reg.get<scn::world_transform>(eye).world);
 	const auto pixel_of = [&](glm::vec2 ui) {
 		const auto result = scn::project_to_screen(from_world, projection, viewport, { ui.x, -ui.y, 0.f });
@@ -308,6 +308,19 @@ BOOST_AUTO_TEST_CASE(OrthoRect_IsWhatTheCameraSees_WithYDown)
 	view.rect = scn::ortho_rect{ 0.f, 1.f, 0.f, 1.f };
 	reg.get<scn::camera_component>(eye).projection = scn::camera_projection::perspective;
 	BOOST_TEST((scn::camera_projection_matrix(reg, eye, viewport) == scn::camera_projection_matrix(near_far, viewport)));
+}
+
+BOOST_AUTO_TEST_CASE(OrthoRect_ACameraAtTheOriginSeesTheUiPlane)
+{
+	scn::camera_component camera;
+	camera.projection = scn::camera_projection::ortho;
+	entt::registry reg;
+	const entt::entity eye = add_camera(reg, { 0.f, 0.f, 0.f }, camera);
+	reg.emplace<scn::camera_pipeline>(eye).rect = scn::ortho_rect{ 0.f, 1920.f, 0.f, 1080.f };
+	const glm::mat4 clip_from_world = scn::camera_projection_matrix(reg, eye, { 0, 0, 1920, 1080 })
+		* glm::inverse(reg.get<scn::world_transform>(eye).world);
+	const glm::vec4 clip = clip_from_world * glm::vec4(960.f, -540.f, 0.f, 1.f);
+	BOOST_TEST(std::abs(clip.z) <= clip.w);
 }
 
 BOOST_AUTO_TEST_CASE(OrthoRect_PlacesAMarker)

@@ -40,6 +40,7 @@ void edt::game_layer_component::follow(bool before)
 		m_ports.level_ctrl.detach_from_game_layer();
 		return;
 	}
+	if (m_leaving) return;
 	if (scn::context_set* level = m_ports.services.level_set()) {
 		level->set_mode(ecs::run_mode::edit);
 	}

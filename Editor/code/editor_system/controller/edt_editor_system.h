@@ -156,6 +156,8 @@ namespace edt {
 		// A person is in the middle of an edit: an active ImGui item other than a text field that only has the
 		// keyboard, a value the inspector has not committed yet, a gizmo ring being dragged. An agent's edit waits.
 		bool person_is_editing() const;
+		// The application's loop has ended (editor::leave_application).
+		void leave_application();
 
 	private:
 		editor_context* m_context = nullptr;

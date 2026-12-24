@@ -26,6 +26,7 @@
 #include "edt_viewport_panel.h"
 #include <snk/editor/edt_selection_service.h>
 #include "edt_world_controller.h"
+#include "edt_metrics_panel.h"
 #include "edt_world_systems_panel.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
@@ -365,4 +366,7 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 	systems_ports.playing = m_ports.play_active;
 	m_world_systems = std::make_shared<world_systems_panel>(m_ports.context.events(), std::move(systems_ports));
 	add(out, m_world_systems, dock_slot::right, false);
+	m_metrics = std::make_shared<metrics_panel>(
+		[this](std::string_view id, boost::json::value args) { return m_ports.context.actions().invoke(id, args); });
+	add(out, m_metrics, dock_slot::bottom_right, false);
 }

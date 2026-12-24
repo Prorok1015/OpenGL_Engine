@@ -1,0 +1,7 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__parent" : "res://base_material.desc",
+    "defines" : ["USE_TXM_AS_DIFFUSE"],
+    "samplers" : ["res://textures/white.txm.desc"]
+}
