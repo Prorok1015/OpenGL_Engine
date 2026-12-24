@@ -1,6 +1,7 @@
 # snk::game_host (#592): everything the shipping host's main() did, as a static library. A game executable links it
 # with its compiled-in game module (snk_add_game_host, cmake/SnkGameHost.cmake); `game` links it with none.
-add_library(game_host STATIC game_host.cpp game_host_module.cpp game_host_module.h include/snk/game_host/game_host.h)
+add_library(game_host STATIC game_host.cpp game_host_module.cpp game_host_module.h include/snk/game_host/game_host.h
+	shipping_session.cpp shipping_session.h crash_handler.cpp crash_handler.h)
 add_library(snk::game_host ALIAS game_host)
 snk_component_headers(game_host)
 # Installed with the static SDK as snk::game_host: the sanitizer flags stay build-tree only, as for the components.
