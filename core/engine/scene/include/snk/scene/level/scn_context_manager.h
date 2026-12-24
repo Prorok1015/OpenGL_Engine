@@ -193,6 +193,12 @@ namespace scn
 		// Where the time of the worlds' systems goes while it is watched (#1815), handed on as set_material_params; null: nowhere.
 		// Its type is base-only, not a module API.
 		void set_metrics(ds::frame_metrics* metrics);
+		// What a UI unit of the displays{resize} is multiplied by (scn::system_ui_scale), handed to every set. Once a frame, before
+		// the input is routed, so that the picture and the input of a frame take the same one.
+		void set_system_ui_scale(float scale);
+		// False (the editor): the game is drawn in a panel, whose height has nothing to do with the scale of the window's monitor.
+		void set_follows_monitor_scale(bool follows);
+		bool follows_monitor_scale() const;
 
 		// Empties the pool `id` in every world of every set of `layer` (a component without a C++ type of that layer
 		// goes, #606). Sets of other layers keep theirs: a sibling layer registers the name on its own.
@@ -292,5 +298,7 @@ namespace scn
 		const rnd::material_params_state* m_material_params = nullptr;
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		ds::frame_metrics* m_metrics = nullptr;
+		float m_system_ui_scale = 1.f;
+		bool m_follows_monitor_scale = true;
 	};
 }

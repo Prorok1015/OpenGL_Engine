@@ -10,6 +10,14 @@
 
 namespace engine
 {
+	struct log_journal_size
+	{
+		std::uint64_t entries = 0;
+		std::uint64_t bytes = 0;
+	};
+	// What the journal holds now, for the memory report (#1816). Any thread.
+	SNK_API log_journal_size log_journal_held();
+
 	SNK_API void remove_log_sink(std::uint64_t id);
 
 	// Move-only RAII handle of one sink: the sink is removed when the handle is destroyed or reset. After reset()

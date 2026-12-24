@@ -15,6 +15,31 @@ BOOST_AUTO_TEST_CASE(TotalPhysicalMemory_IsKnownAndInBytes)
 	BOOST_TEST(platform::total_physical_memory() >= 256ull * 1024 * 1024);
 }
 
+BOOST_AUTO_TEST_CASE(TheMemoryOfTheProcess_IsKnownOnWindowsAndLinux)
+{
+	const auto use = platform::process_memory();
+#if defined(_WIN32) || defined(__linux__)
+	BOOST_REQUIRE(use.has_value());
+	BOOST_TEST(use->bytes > 1024u * 1024u);
+#if defined(__linux__)
+	BOOST_TEST(use->resident);
+#else
+	BOOST_TEST(!use->resident);
+#endif
+#else
+	BOOST_TEST(!use.has_value());
+#endif
+}
+
+BOOST_AUTO_TEST_CASE(StatmResidentPages_Parses)
+{
+	using platform::detail::parse_statm_resident_pages;
+	BOOST_TEST((parse_statm_resident_pages("5000 1234 300 10 0 900 0\n") == std::optional<std::uint64_t>{ 1234u }));
+	BOOST_TEST(!parse_statm_resident_pages("5000").has_value());
+	BOOST_TEST(!parse_statm_resident_pages("").has_value());
+	BOOST_TEST(!parse_statm_resident_pages("5000 pages").has_value());
+}
+
 BOOST_AUTO_TEST_CASE(AvailableCpuCount_IsKnown)
 {
 	BOOST_TEST(platform::available_cpu_count() >= 1u);

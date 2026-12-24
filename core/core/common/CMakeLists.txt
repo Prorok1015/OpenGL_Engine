@@ -8,6 +8,7 @@ target_sources(${PROJECT_NAME} PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}/ds_task_system.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/engine_assert.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/eng_frame_metrics.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/eng_memory_report.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/mem_allocator.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/mem_debug_resource.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/mem_linear_allocator.cpp"

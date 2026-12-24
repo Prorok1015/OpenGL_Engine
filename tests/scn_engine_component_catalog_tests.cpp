@@ -588,6 +588,14 @@ BOOST_AUTO_TEST_CASE(ADisplayFitDescReadsItsFields)
 	scn::assemble_display_fit(reg, node, *desc, "monitor");
 	BOOST_TEST((reg.get<scn::display_fit>(node) == scn::display_fit{ scn::display_fit_mode::resize, 720.f, 1.5f }));
 	BOOST_REQUIRE(catalog.find("scn.display_fit"));
+
+	// A file from before the field (#1827) follows the monitor and is written as it was.
+	boost::json::object written;
+	desc->serialize(written);
+	BOOST_TEST(!written.contains("system_scale"));
+	desc->deserialize(*descs, boost::json::parse(R"({"mode":"resize","system_scale":false})").as_object());
+	scn::assemble_display_fit(reg, node, *desc, "monitor");
+	BOOST_TEST(!reg.get<scn::display_fit>(node).system_scale);
 }
 
 BOOST_AUTO_TEST_CASE(AWorldDisplayRoundTrips)

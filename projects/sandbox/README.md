@@ -1,0 +1,20 @@
+# Sandbox
+
+The engine's test project: levels for the tests and CI, and examples of game code in `code/` (one game module, built with
+Build > Build Game).
+
+## The generator level (`res/levels/generator.desc`)
+
+How a game asks a slow service for a picture and shows what came of it: waiting, the picture, a refusal, another try.
+Build the module, open the level and press Play. The first picture is asked for at once; "Отказ" makes the service refuse.
+
+The service is a test one: `sandbox::draw_test_picture` draws a pattern on this machine, without a network. To use a real one,
+pass another `sandbox::picture_generator` to `register_generator_system` in `code/src/ui_scene_module.cpp`:
+
+- it gets the request and gives RGBA8 pixels; it runs on a worker, so it touches neither the registry nor the engine;
+- it checks `task.throw_if_stopped()` between its waits: Stop of Play waits until it returns;
+- it reports `task.set_progress()`;
+- an exception is the refusal, its text is shown to the player.
+
+The rest stays as it is. The picture goes with Play (`gs::module_context::register_pixels`), and nothing is written to the
+project or to the player's profile.

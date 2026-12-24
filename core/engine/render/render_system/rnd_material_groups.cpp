@@ -1,5 +1,6 @@
 #include <snk/render/rnd_material_groups.h>
 #include <snk/render/shader/rnd_material_params.h>
+#include <snk/common/eng_memory_report.h>
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
@@ -62,6 +63,15 @@ void rnd::material_groups::destroy(entry& e)
 	if (e.uv) {
 		m_drv.destroy_buffer(e.uv);
 	}
+}
+
+void rnd::material_groups::report_memory(ds::memory_rows& rows) const
+{
+	std::uint64_t bytes = 0;
+	for (const auto& [key, e] : m_entries) {
+		bytes += key.block.size() + (e.uv ? sizeof(material_uv) : 0);
+	}
+	rows.video("material parameters", bytes, m_entries.size());
 }
 
 void rnd::material_groups::begin_frame()

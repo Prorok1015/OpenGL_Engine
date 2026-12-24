@@ -28,6 +28,7 @@ namespace components {
 		auto& rnd_sys     = data.require<rnd::render_system>();
 		auto& gui_sys     = data.require<gui::gui_system>();
 		data.construct<edt::editor_system>(desc_system, res_sys, rnd_sys, gui_sys);
+		data.require<scn::context_manager>().set_follows_monitor_scale(false);
 		// The editor's ImGui pass is the body of the `ui` stage, between the 3D render and present.
 		auto& stages = data.require<app::frame_stage_registry>();
 		if (cfg_edt_headless) {

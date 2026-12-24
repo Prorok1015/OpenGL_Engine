@@ -379,6 +379,17 @@ jobs:
             --run_test=UiGridBench/AThousandCards --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_ui_grid.log"
 
+      # What asking every owner for its memory takes (#1816, EPIC-73 section 3) with 1000 pictures loaded; report-only.
+      - name: Run memory report benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_memory_report.json" ./unit_tests \
+            --run_test=MemoryReportBench/ThousandPictures --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_memory_report.log"
+
       - name: Summary
         if: always()
         run: |
@@ -408,6 +419,9 @@ jobs:
           tools/ci/bench_ui_grid_summary.sh "$BENCH_DIR/bench_ui_grid.json" \
             | tee -a "$GITHUB_STEP_SUMMARY" \
             || echo "::warning::the UI grid benchmark report could not be read"
+          tools/ci/bench_memory_report_summary.sh "$BENCH_DIR/bench_memory_report.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::the memory report benchmark report could not be read"
 
       - name: Upload benchmark report
         if: always()
