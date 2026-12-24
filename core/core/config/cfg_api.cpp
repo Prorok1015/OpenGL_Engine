@@ -597,8 +597,8 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		("migrate-prune", "editor only, with --headless: delete the folders of finished migrations in .snk/migrations "
 			"but the newest --keep <N> (by when they ran) and exit; unfinished ones and unreadable journals stay")
 		("keep", po::value<int>(), "with --migrate-prune: how many finished migrations stay")
-		("open-migration", "editor only: once the project is open, open the Project Migration window with its plan (what "
-			"Migrate... of the engine version question restarts the editor with); ignored with --headless");
+		("open-migration", "editor only: once the project is open, build its game modules and open the Project Migration window (what "
+			"Upgrade Project... of the engine version question restarts the editor with); ignored with --headless");
 	
 	po::variables_map vm;
 	// No abbreviations: main picks the log stream from the exact spellings of --headless/--mcp-stdio before this.

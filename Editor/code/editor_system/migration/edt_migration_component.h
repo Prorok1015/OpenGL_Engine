@@ -60,6 +60,7 @@ namespace edt
 			std::function<std::optional<std::string>()> index_wait;
 			// A person is in the middle of an edit, or a document has unsaved changes. Null: none.
 			std::function<std::optional<std::string>()> unsaved_reason;
+			std::function<std::vector<std::string>()> unloaded_modules;
 			// Moves with every change of the game layer: project.migrate binds the plan a person approved to the code that runs it.
 			std::function<std::uint64_t()> game_layer_generation;
 			// The agent policy's confirmations exist only with the agent server: read when asked.
@@ -79,8 +80,9 @@ namespace edt
 		void install(std::vector<registration>& out, const std::function<void(const std::shared_ptr<panel_base>&)>& add_panel);
 		// The offer to roll back an unfinished migration, once the start level settled (headless: the warning only, at once).
 		void install_startup();
-		// --open-migration: the window opens once the project is open and the start level settled.
-		void install_open_on_start();
+		// --open-migration: once the project is open and the start level settled, `then` runs (the upgrade of the project,
+		// which ends in open_window).
+		void install_open_on_start(std::function<void()> then);
 
 		// Project > Migrate Project... and --open-migration: the window, with a fresh plan.
 		void open_window();

@@ -49,6 +49,8 @@ namespace edt
 			std::function<bool()> play_active;
 			// Live mode came on or went off: the tools an agent sees change.
 			std::function<void()> tools_changed;
+			// The modules refused when they loaded after the person trusted the project.
+			std::function<void(const std::vector<std::string>&)> modules_refused;
 		};
 
 		explicit live_mode_component(ports from);

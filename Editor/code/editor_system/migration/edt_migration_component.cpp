@@ -54,6 +54,7 @@ void edt::migration_component::install(std::vector<registration>& out, const std
 	// then attaches the level and loads it again from disk.
 	{
 		migration_deps migration{ m_ports.context.jobs() };
+		migration.unloaded_modules = m_ports.unloaded_modules;
 		migration.geometry_checks = m_geometry_checks;
 		migration.log_filter = m_ports.log_filter;
 		const prj::project_context* project = m_ports.project;
@@ -196,12 +197,13 @@ void edt::migration_component::install_startup()
 	else m_ports.layer.register_implicit("edt/migration_journal", [startup] { return startup->tick(); });
 }
 
-void edt::migration_component::install_open_on_start()
+void edt::migration_component::install_open_on_start(std::function<void()> then)
 {
 	if (!cfg_open_migration || m_ports.headless || m_ports.project_held || m_ports.project == nullptr) return;
-	m_ports.layer.register_implicit("edt/open_migration", [this] {
-		if (!start_level_settled()) return true;
-		open_window();
+	m_ports.layer.register_implicit("edt/open_migration", [this, then = std::move(then)] {
+		// A question of the start (the project's trust) is answered first.
+		if (!start_level_settled() || m_ports.context.dialogs().pending() > 0) return true;
+		then();
 		return false;
 	});
 }
