@@ -151,7 +151,7 @@ std::vector<frame_pass> todays_frame()
 		{ { true, factor::ONE, factor::ONE, add }, { true, factor::ZERO, factor::ONE_MINUS_SRC_COLOR, add } }, polygon::camera,
 		{ { "accum", load_op::clear, glm::vec4(0.f) }, { "reveal", load_op::clear, glm::vec4(1.f) } },
 		frame_target{ "depth", load_op::load } });
-	// rnd_debug_pass.cpp:83-97: lines over what is drawn, no depth test.
+	// Lines over what is drawn, no depth test.
 	frame.push_back({ "debug_screen", { false, false, depth_func::LESS }, {}, polygon::fill,
 		{ { "view.color", load_op::load } }, frame_target{ "view.depth", load_op::load } });
 	frame.push_back({ "debug_texture", { false, false, depth_func::LESS }, {}, polygon::fill,
@@ -721,7 +721,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 		names.push_back(pass.name);
 	}
 	const std::vector<std::string> expected{ "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
-		"debug_screen", "debug_texture", "compose", "overlays" };
+		"compose", "debug_screen", "debug_texture", "overlays" };
 	BOOST_TEST(names == expected, boost::test_tools::per_element());
 
 	const auto texture_only = [&](std::string_view name) {

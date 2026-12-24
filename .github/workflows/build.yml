@@ -680,6 +680,41 @@ jobs:
           written engine.log | grep -q "static game system ran" || fail "engine.log is not in the player's folder"
           [ -z "$(written crash.log)" ] || fail "a run that did not crash left a crash.log"
 
+      # #1870: a compiled-in module that is refused ends the host with 6 (k_exit_missing_module) even when the manifest
+      # calls it optional; an optional module the game was built without is a warning.
+      - name: Static game module refused and absent
+        if: matrix.preset == 'ci-linux-clang-debug'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          project=game_out/optional_project
+          rm -rf "$project" && cp -r tests/static_game/project "$project"
+          python3 - "$project/project.snkproj" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as file:
+              manifest = json.load(file)
+          manifest["modules"] = [{"name": name, "kind": "runtime", "optional": True} for name in ("static_game", "absent")]
+          with open(sys.argv[1], "w") as file:
+              json.dump(manifest, file)
+          PY
+          run() {
+            env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 build/ci-linux-clang-debug/tests/static_game/test_static_game_host \
+              --config apps/game/config/game.cfg --headless --project "$project" \
+              --set game/exit_after_level_loaded false app/exit_after_frames 30 app/headless_target_fps 60 "$@"
+          }
+          log=game_out/refused_module.log
+          rc=0
+          run static_game/refuse true >/dev/null 2>"$log" || rc=$?
+          tail -20 "$log"
+          if [ "$rc" -ne 6 ]; then echo "::error::a refused optional module: expected exit code 6, got $rc"; exit 1; fi
+          if ! grep -q "did not load in this game: 'static_game'" "$log"; then echo "::error::the refusal is not named"; exit 1; fi
+          log=game_out/absent_module.log
+          rc=0
+          run >/dev/null 2>"$log" || rc=$?
+          tail -20 "$log"
+          if [ "$rc" -ne 0 ]; then echo "::error::an absent optional module: expected exit code 0, got $rc"; exit 1; fi
+          if ! grep -q "built without the optional module 'absent'" "$log"; then echo "::error::the absent module is not named"; exit 1; fi
+
   # The shared engine (snk_engine, the default since #223) with the project template's game module built against the
   # build tree SDK and loaded by the editor. Windows: the Windows package in nightly.yml. Runs when plan says abi.
   shared:

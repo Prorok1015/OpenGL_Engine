@@ -18,6 +18,7 @@
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/render/rnd_compiled_pipeline.h>
@@ -391,6 +392,18 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRende
 
 	add_bone(world);
 	check_no_allocations(fx.frames(1));
+}
+
+// #566: the lines of the game's code beside those of the skeleton, in the same draws.
+BOOST_AUTO_TEST_CASE(AWarmFrameWithDebugDraw_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	auto& world = populate(fx);
+	scn::debug_draw::shape(world.state(), scn::shape::make_sphere({ 0.f, 0.f, -5.f }, 1.f), { .seconds = 1e6f });
+	test_util::pump(fx.tasks);
+	fx.frames(k_warm_up_frames);
+
+	check_no_allocations(fx.frames(k_counted_frames));
 }
 
 BOOST_AUTO_TEST_CASE(AWarmFrameWithAPassOfAModule_TakesNothingFromTheHeapInRender)

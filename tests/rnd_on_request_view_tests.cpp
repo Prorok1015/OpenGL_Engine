@@ -2,6 +2,7 @@
 #include "heap_allocation_counter.hpp"
 #include "rnd_pipeline_call_fixture.hpp"
 #include "module_pass_type.hpp"
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
@@ -15,6 +16,7 @@
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
@@ -786,6 +788,23 @@ BOOST_AUTO_TEST_CASE(InstancesOfOnePrefab_WakeOnlyWhatShowsThem)
 	pipeline_of(right_inner).redraw = true;
 	BOOST_TEST(next() == (layers{ 0, 6, 8 }), boost::test_tools::per_element());
 	BOOST_TEST(next() == layers{ 0 }, boost::test_tools::per_element());
+}
+
+// #566: drawn while there are debug lines, and once more without them.
+BOOST_AUTO_TEST_CASE(AViewWithDebugLines_IsDrawnEveryFrame_AndOnceAfterTheyAreGone)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	settle();
+	BOOST_TEST(count().empty());
+
+	scn::debug_draw::line(world.state(), glm::vec3{ 0.f }, glm::vec3{ 1.f }, { .seconds = 1e6f });
+	BOOST_TEST((count(4) == times{ { 1, 4 } }));
+
+	cfg::set_variable("debug/draw", "false");
+	const times after = count();
+	cfg::set_variable("debug/draw", "true");
+	BOOST_TEST((after == times{ { 1, 1 } }));
+	BOOST_TEST(count().empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

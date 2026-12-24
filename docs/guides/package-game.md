@@ -24,7 +24,7 @@ editor --headless --project <папка проекта> --trust-project --packag
 | `<имя>` (`<имя>.exe`) | движок и код игры |
 | `<имя>.pak` | ресурсы игры и движка, до которых дошла упаковка |
 | `THIRD_PARTY_NOTICES.md` | лицензии |
-| `msvcp140.dll`, `vcruntime140*.dll` | только Windows |
+| `msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll` | библиотеки Microsoft C++, только Windows |
 
 Имя исполняемого файла и пака должно совпадать: игра ищет пак рядом с собой по своему имени.
 

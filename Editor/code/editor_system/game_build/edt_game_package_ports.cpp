@@ -226,7 +226,7 @@ std::variant<edt::package_request, std::string> edt::make_package_request(const 
 	const fs::path program = platform::current_executable();
 	const fs::path bin = program.parent_path();
 #ifdef _WIN32
-	for (const char* library : { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" }) out.beside_exe.push_back(bin / library);
+	out.beside_exe = cpp_runtime_files(bin);
 #endif
 	out.beside_exe.push_back((bin / ".." / "THIRD_PARTY_NOTICES.md").lexically_normal());
 

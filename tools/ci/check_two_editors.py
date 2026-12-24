@@ -8,7 +8,7 @@ an error in the log, write the edit and nothing of Play into the level, and give
 project files, byte for byte.
 
 With `--picture` the installed editor also plays with a window (DISPLAY set, e.g. under xvfb-run; needs ImageMagick): the
-Game view of the new project has something in its middle, and it moves (#1837).
+Game view of the new project shows the orange cube in at least two shades, and it moves (#1837, #1876).
 
     tools/ci/check_two_editors.py --installed-prefix PREFIX --build-editor PATH --build-config PATH --work DIR
 
@@ -23,6 +23,7 @@ tools/run_headless.sh needs.
 """
 import argparse
 import base64
+import collections
 import filecmp
 import json
 import os
@@ -157,23 +158,20 @@ def capture_game(session, request_id, path):
     return None
 
 
-def mean_colour(picture, crop):
-    out = subprocess.run(["convert", picture, "-alpha", "off", "-gravity", crop[0], "-crop", crop[1], "+repage", "-scale",
-                          "1x1!", "-format", "%[fx:255*r] %[fx:255*g] %[fx:255*b]", "info:"],
-                         check=True, capture_output=True, text=True, timeout=60).stdout
-    return [float(channel) for channel in out.split()]
-
-
 def differing_pixels(first, second):
     out = subprocess.run(["compare", "-metric", "AE", first, second, "null:"], capture_output=True, text=True, timeout=60)
     require(out.returncode in (0, 1), f"compare of {first} and {second}: {out.stderr}")
     return float(out.stderr.split()[0])
 
 
-def middle_stands_out(picture):
-    middle = mean_colour(picture, ("center", "10%x10%+0+0"))
-    corner = mean_colour(picture, ("northwest", "10%x10%+0+0"))
-    return sum((a - b) ** 2 for a, b in zip(middle, corner)) ** 0.5 > 8.0
+def cube_shades(picture):
+    """The share of the picture the orange cube takes, and the red levels of its larger flat areas."""
+    pixels = subprocess.run(["convert", picture, "-alpha", "off", "-depth", "8", "rgb:-"],
+                            check=True, capture_output=True, timeout=60).stdout
+    # Orange is the only thing with far more red than blue: the sky and its clouds are not.
+    reds = [red for red, blue in zip(pixels[0::3], pixels[2::3]) if red - blue > 40]
+    levels = collections.Counter(red // 8 for red in reds)
+    return len(reds) * 3 / max(len(pixels), 1), [level * 8 for level, count in levels.items() if count > len(reds) * 0.08]
 
 
 def check_picture(editor, config, project, scratch):
@@ -195,10 +193,10 @@ def check_picture(editor, config, project, scratch):
         shots = [os.path.join(scratch, f"game_{index}.png") for index in range(2)]
 
         def drawn():
-            return capture_game(session, next(ids), shots[0]) and middle_stands_out(shots[0]) or None
+            return capture_game(session, next(ids), shots[0]) and cube_shades(shots[0])[0] > 0.05 or None
 
         # The first frames may come before the shader and the box are loaded.
-        wait_until(f"nothing was drawn in the middle of {shots[0]}", 90, drawn)
+        wait_until(f"the cube was not drawn in {shots[0]}", 90, drawn)
         # An eighth of a turn at the template's speed: a cube looks the same after a quarter.
         tool(session, next(ids), "app_advance", {"frames": 30})
         time.sleep(2.0)
@@ -207,9 +205,12 @@ def check_picture(editor, config, project, scratch):
     finally:
         session.kill()
         session.close_files()
+    share, shades = cube_shades(shots[0])
+    require(shades and max(shades) - min(shades) >= 40,
+            f"the cube in {shots[0]} looks flat: its faces have the red levels {sorted(shades)}")
     moved = differing_pixels(shots[0], shots[1])
     require(moved > 200, f"the picture did not move between {shots[0]} and {shots[1]}: {moved:.0f} pixels differ")
-    print(f"picture: something stands in the middle, {moved:.0f} pixels moved")
+    print(f"picture: the cube takes {share:.0%} with red levels {sorted(shades)}, {moved:.0f} pixels moved")
 
 
 def check_saved_level(project):

@@ -12,6 +12,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <memory_resource>
 #include <span>
@@ -573,6 +575,60 @@ BOOST_AUTO_TEST_CASE(a_hidden_text_is_not_extracted)
 
 	scn::set_visible(ui.state(), other, true);
 	BOOST_TEST(settled(1).front().runs.size() == 2u);
+}
+
+// #566: labels of scn::debug_draw have no entity and are in no text_frame: their letters go with the packet of each camera.
+BOOST_AUTO_TEST_CASE(DebugLabels_AreLettersOfEveryPacketOfTheirWorld)
+{
+	auto& resources = storage.require<res::resource_system>();
+	resources.registrate_adapter<test_fonts::tfont_desc_adapter>(test_fonts::tfont_desc_adapter::INFO);
+	resources.store(text().default_font(), test_util::to_bytes(k_font));
+	scn::world_context& w = world("labels");
+	auto& reg = w.state();
+	for (const int layer : { 0, 1 }) {
+		auto& camera = reg.emplace<scn::camera_component>(reg.create());
+		camera.layer = layer;
+		camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 64, 64 } };
+	}
+	const glm::vec3 at{ 1.f, 2.f, 3.f };
+	const scn::debug_draw::style look{ .seconds = 1e6f, .depth_test = true };
+	scn::debug_draw::text(reg, at, "AB", look);
+	scn::debug_draw::text(reg, at, "", look);
+	scn::debug_draw::text(reg, glm::vec3{ std::numeric_limits<float>::infinity() }, "AB", look);
+
+	std::vector<std::vector<rnd::debug_glyph_t>> seen;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	const auto last_frame = [&](int frames) {
+		stages.add_stage("label_probe", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+			seen.clear();
+			for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				seen.emplace_back(packet.debug_draws.glyphs.begin(), packet.debug_draws.glyphs.end());
+			}
+		});
+		BOOST_TEST(run_frames(frames) == frames);
+		stages.remove_stage("label_probe");
+	};
+	last_frame(4);
+	BOOST_REQUIRE_EQUAL(seen.size(), 2u);
+	for (const std::vector<rnd::debug_glyph_t>& letters : seen) {
+		BOOST_REQUIRE_EQUAL(letters.size(), 2u);
+		BOOST_TEST((letters[0].at == at));
+		BOOST_TEST(letters[0].depth_test);
+		BOOST_TEST(letters[0].page.is_valid());
+		// Side by side, above the point.
+		BOOST_TEST(letters[0].rect_px.x < letters[1].rect_px.x);
+		BOOST_TEST(letters[0].rect_px.y < 0.f);
+	}
+
+	// 255 letters of a byte, then one of two that does not fit whole.
+	scn::debug_draw::text(reg, at, std::string(255, 'A') + "\xd0\x96" + "A", look);
+	last_frame(3);
+	BOOST_TEST(seen.at(0).size() == 257u);
+
+	for (int i = 0; i < 300; ++i) scn::debug_draw::text(reg, at, "B", look);
+	last_frame(3);
+	BOOST_TEST(seen.at(0).size() == 257u + 254u);
+	resources.unregistrate_adapter(test_fonts::tfont_desc_adapter::INFO);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

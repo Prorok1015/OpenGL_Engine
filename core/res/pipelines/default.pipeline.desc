@@ -90,6 +90,12 @@
         {
             "__type" : "pass_desc",
             "__version" : 1,
+            "name" : "compose",
+            "__parent" : "engine://passes/oit_resolve.pass.desc"
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
             "name" : "debug_screen",
             "__parent" : "engine://passes/debug_screen.pass.desc",
             "when" : {
@@ -108,12 +114,6 @@
                     "target_is_texture" : true
                 }
             }
-        },
-        {
-            "__type" : "pass_desc",
-            "__version" : 1,
-            "name" : "compose",
-            "__parent" : "engine://passes/oit_resolve.pass.desc"
         },
         {
             "__type" : "pass_desc",
