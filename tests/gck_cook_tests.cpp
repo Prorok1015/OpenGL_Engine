@@ -8,6 +8,7 @@
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/project/prj_version.h>
 #include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_command.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -69,8 +70,9 @@ struct cook_fixture : test_util::scene_env
 
 	void manifest(std::string_view more)
 	{
-		dir.write("project/project.snkproj", std::format(R"({{ "format_version": 2, "name": "Cooked", "engine_version": "0.2.0",
-			"start_scene": "res://main.desc", "modules": [{{ "name": "game" }}, {{ "name": "game_editor", "kind": "editor" }}]{} }})", more));
+		dir.write("project/project.snkproj", std::format(R"({{ "format_version": 2, "name": "Cooked", "engine_version": "{}",
+			"start_scene": "res://main.desc", "modules": [{{ "name": "game" }}, {{ "name": "game_editor", "kind": "editor" }}]{} }})",
+			prj::to_string(prj::current_engine_version()), more));
 	}
 
 	void write(const std::string& path, std::string_view content, std::string_view flags = "")

@@ -15,27 +15,28 @@ permissions:
 jobs:
   # The editor on the shared engine and the SDK with both engines (#223), built and checked by the same workflow as
   # the pull-request CI: Snake-<ver>-windows-x64.zip (Release with PDBs, the MSVC runtime) and
-  # Snake-<ver>-windows-x64-debug.zip (the Debug engine, unpacked over it). All Assimp formats, as the release preset.
+  # Snake-<ver>-windows-x64-debug.zip (the Debug engine, unpacked over it). The import formats are the ones CI tests.
   package:
     uses: ./.github/workflows/windows-package.yml
-    with:
-      cmake-args: -DSNK_ASSIMP_FORMATS=ALL
 
   publish:
-    name: Publish GitHub Release
+    name: Draft GitHub Release
     needs: package
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: snake-windows-x64-*
           path: dist
           merge-multiple: true
 
-      - name: Create release
+      # A draft: a person checks the archives and publishes it.
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -43,4 +44,6 @@ jobs:
           ls -l dist
           test -f "dist/Snake-${GITHUB_REF_NAME}-windows-x64.zip"
           test -f "dist/Snake-${GITHUB_REF_NAME}-windows-x64-debug.zip"
-          gh release create "${GITHUB_REF_NAME}" dist/*.zip --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          test -s "${notes}"
+          gh release create "${GITHUB_REF_NAME}" dist/*.zip --draft --verify-tag --title "Snake Engine ${GITHUB_REF_NAME#v}" --notes-file "${notes}"
