@@ -32,6 +32,7 @@
 #include <entt/entt.hpp>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <filesystem>
 #include <stdexcept>
@@ -117,6 +118,18 @@ public:
 	int goal = 10;
 
 	BOOST_DESCRIBE_CLASS(dll_config, (), (speed, goal), (), ())
+};
+
+// Described in C++, unlike the card and the pack: a schema without a C++ type cannot hold a map.
+class dll_rules final : public desc::schema_desc<dll_rules>
+{
+public:
+	static constexpr std::string_view __type = "dll.rules";
+
+	int hand = 5;
+	std::map<std::string, int> limits;
+
+	BOOST_DESCRIBE_CLASS(dll_rules, (), (hand, limits), (), ())
 };
 
 class dll_linked final : public desc::schema_desc<dll_linked>
@@ -341,6 +354,15 @@ private:
 		layer.descs().register_schema(desc::parse_type_schema(boost::json::parse(dll_game::migrated_schema_json).as_object()));
 		layer.descs().register_schema(desc::parse_type_schema(boost::json::parse(dll_game::schema_document_json).as_object()));
 		data.require<gs::module_context>().mark_document(dll_game::schema_document_type);
+		desc::schema_registry& schemas = layer.descs().schemas();
+		schemas.add_enum(desc::parse_enum_schema(boost::json::parse(dll_game::rarity_enum_json).as_object()));
+		for (const char* schema : { dll_game::card_schema_json, dll_game::pack_schema_json }) {
+			layer.descs().register_schema(desc::parse_type_schema(boost::json::parse(schema).as_object(), &schemas));
+		}
+		for (const std::string_view type : { dll_game::card_type, dll_game::pack_type }) {
+			data.require<gs::module_context>().mark_document(type);
+		}
+		layer.descs().register_document<dll_rules>(dll_game::rules_type);
 		layer.systems().register_system<&dll_move>(std::string{ dll_game::system_name });
 		layer.systems().register_system<&dll_animate>(std::string{ dll_game::animate_system_name });
 		layer.systems().register_system<&dll_back_to_idle>(std::string{ dll_game::back_to_idle_system_name },

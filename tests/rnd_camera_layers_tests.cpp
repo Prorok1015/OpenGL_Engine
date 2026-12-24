@@ -371,12 +371,16 @@ BOOST_AUTO_TEST_CASE(TheExtractorWritesThePipelineAndTheCullMaskOfTheCamera)
 	BOOST_TEST(own.cull_mask == 5u);
 }
 
-BOOST_AUTO_TEST_CASE(ACameraPipelineThatIsNotAResTagIsDropped)
+BOOST_AUTO_TEST_CASE(ACameraTakesAPipelineOfTheProjectOrTheSdk_AndDropsAnyOther)
 {
 	entt::registry reg;
 	const auto entity = reg.create();
 	scn::camera_pipeline_desc desc;
 	desc.pipeline = res::tag{ "engine://pipelines/default.pipeline.desc" };
+	scn::assemble_camera_pipeline(reg, entity, desc, "cam");
+	BOOST_TEST(reg.get<scn::camera_pipeline>(entity).pipeline.view() == "engine://pipelines/default.pipeline.desc");
+
+	desc.pipeline = res::tag{ "memory://pipelines/default.pipeline.desc" };
 	scn::assemble_camera_pipeline(reg, entity, desc, "cam");
 	BOOST_TEST(reg.get<scn::camera_pipeline>(entity).pipeline.view().empty());
 }
