@@ -274,6 +274,19 @@ void scn::context_manager::report_watched_sets(bool after_frame)
 	}
 }
 
+bool scn::context_manager::deliver_quit_requests()
+{
+	const bool host = std::exchange(m_level_set->level_switch().quit_requested, false);
+	const auto asked = std::ranges::find_if(m_sets, [](const auto& set) { return set->level_switch().quit_requested; });
+	if (asked != m_sets.end()) {
+		context_set& set = **asked;
+		set.level_switch().quit_requested = false;
+		// A copy: the listener may remove itself.
+		if (const auto listener = m_on_quit_requested) listener(set);
+	}
+	return host;
+}
+
 void scn::context_manager::destroy_set(std::string_view name)
 {
 	ASSERT_MSG(name != level_set_name, "destroy_set: the level set lives as long as the manager");
