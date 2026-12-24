@@ -7,6 +7,7 @@
 #include <snk/game/gs_settings.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/input/inp_input_router.h>
+#include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_pipeline_pass.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_render_system.h>
@@ -104,7 +105,7 @@ namespace {
 			if (m_active) {
 				m_contexts.set_game_layer(&m_contexts.create_layer(m_tasks));
 			}
-			m_contexts.destroy_layer(*m_layer);
+			destroy(*m_layer);
 			m_storage = ds::app_data_storage{};
 			m_current.clear();
 		}
@@ -143,7 +144,7 @@ namespace {
 			cfg::warn_unused_layers();
 			m_contexts.set_game_layer(m_layer);
 			if (previous) {
-				m_contexts.destroy_layer(*previous);
+				destroy(*previous);
 			}
 		}
 
@@ -153,6 +154,12 @@ namespace {
 		ds::app_data_storage& storage() override { return m_storage; }
 
 	private:
+		void destroy(scn::scene_layer& layer)
+		{
+			if (m_render) m_render->material_instances().release_instances();
+			m_contexts.destroy_layer(layer);
+		}
+
 		// A compiler the module left set would run its code after the module is unloaded (#1542): the one from before
 		// the load goes back. Also over another one wrapped on top of the module's (wrapping is last in, first out only):
 		// losing that wrapper can be repaired, calling unloaded code cannot.
