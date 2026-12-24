@@ -1,3 +1,4 @@
+#include <snk/common/logger/engine_log_sinks.h>
 #include <boost/test/unit_test.hpp>
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_action_registry.h>
@@ -177,6 +178,47 @@ struct agent_question
 }
 
 BOOST_AUTO_TEST_SUITE(EdtGameModeUiTests)
+
+// What a script or a bug report has of a key that did nothing (a modal) and of a refusal shown in a window.
+BOOST_AUTO_TEST_CASE(ASwallowedChordAndAMessageWindow_LeaveALineInTheLog)
+{
+	shortcut_rig rig;
+	std::vector<std::string> lines;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view category, engine::log_level, std::string_view text) {
+		if (category == "editor/keys" || category == "dialog/message") lines.push_back(std::string(category) + ": " + std::string(text));
+	});
+	rig.press(ImGuiKey_F5);
+	BOOST_TEST(rig.presses == 1);
+	BOOST_TEST(lines.empty());
+
+	rig.press(ImGuiKey_F6);
+	rig.dialogs.message(edt::message_level::warning, "The game was not built: busy");
+	rig.press(ImGuiKey_F5);
+
+	BOOST_TEST(rig.presses == 1);
+	BOOST_REQUIRE_EQUAL(lines.size(), 3u);
+	BOOST_TEST(lines[0] == "editor/keys: F6: no action ran, none is enabled for it here");
+	BOOST_TEST(lines[1] == "dialog/message: The game was not built: busy");
+	BOOST_TEST(lines[2] == "editor/keys: F5: ignored, a dialog or a key capture is open");
+}
+
+BOOST_AUTO_TEST_CASE(InGameMode_AKeyOfTheGameLeavesNoLine)
+{
+	shortcut_rig rig;
+	int lines = 0;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view category, engine::log_level, std::string_view) {
+		if (category == "editor/keys") ++lines;
+	});
+	rig.layouts.game_active = [] { return true; };
+	rig.layouts.draw_game = [] {};
+	rig.layouts.game_shortcuts = [](std::string_view) { return false; };
+
+	rig.press(ImGuiKey_F5);
+	rig.press(ImGuiKey_F6);
+
+	BOOST_TEST(rig.presses == 0);
+	BOOST_TEST(lines == 0);
+}
 
 BOOST_AUTO_TEST_CASE(TheDockLayout_SurvivesFramesOfTheGameLayout)
 {

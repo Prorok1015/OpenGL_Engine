@@ -142,6 +142,19 @@ EDITOR_PID=$!
 
 alive() { kill -0 "$EDITOR_PID" 2>/dev/null; }
 
+# Without a window manager nothing gives the editor the keyboard: xdotool's keys go to whatever holds the focus of X.
+# The line it prints is the record that the focus had been elsewhere.
+focus_editor() {
+	local window focused
+	window=$(xdotool search --onlyvisible --pid "$EDITOR_PID" 2>/dev/null | head -n 1) || true
+	[[ -n "$window" ]] || { echo "focus: no window of the editor found ($1)"; return 0; }
+	focused=$(xdotool getwindowfocus 2>/dev/null) || true
+	[[ "$focused" == "$window" ]] && return 0
+	echo "focus: window ${focused:-none} had the keyboard, not the editor's $window ($1)"
+	timeout 10 xdotool windowfocus --sync "$window" || echo "focus: the editor's window did not take the keyboard"
+	echo "focus: window $(xdotool getwindowfocus 2>/dev/null || echo none) has the keyboard now"
+}
+
 # What the person would have seen when an action did not work, and whether the main thread still runs.
 report_stuck() {
 	alive || { echo "the editor has exited" >&2; return 0; }
@@ -239,6 +252,7 @@ if [[ -n "$FRAMES" ]]; then
 fi
 
 if [[ -n "$ACTIONS" ]]; then
+	focus_editor "before the actions"
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		line="${line%%#*}"; read -r cmd a b c d <<<"$line" || true
 		[[ -z "${cmd:-}" ]] && continue
@@ -262,6 +276,7 @@ if [[ -n "$ACTIONS" ]]; then
 				answered=""
 				for try in $(seq 1 "$a"); do
 					echo "press $c, try $try of $a"
+					focus_editor "before key $c"
 					xdotool key --delay 50 "$c"
 					for _ in $(seq 1 $((b * 2))); do
 						grep -qE -- "$d" "$LOG" && { answered=1; break 2; }
@@ -294,8 +309,8 @@ if [[ -n "$ACTIONS" ]]; then
 				read -r fx fy <<<"$from"
 				xdotool mousemove "$fx" "$fy" sleep 0.4 mousedown 1 sleep 0.2 mousemove "$c" "$d" sleep 0.2 mouseup 1 ;;
 			move) xdotool mousemove "$a" "$b" ;;
-			key) xdotool key --delay 50 "$a" ;;
-			type) xdotool type --delay 30 "${line#*type }" ;;
+			key) focus_editor "before key $a"; xdotool key --delay 50 "$a" ;;
+			type) focus_editor "before type"; xdotool type --delay 30 "${line#*type }" ;;
 			shot) mkdir -p "$(dirname "$a")"; import -window root "$a" ;;
 			*) echo "unknown action: $cmd" >&2 ;;
 		esac
