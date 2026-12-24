@@ -21,7 +21,7 @@
 //
 // The file of a recorded run (#567): the input of one set of worlds frame by frame, the time each frame took, and digests of
 // the state to tell a replay that went another way. One JSON object a line, so a file whose writer died is good up to its
-// last whole line: a header, then frames ("dt": a run of frames in which nothing changed; "f": one in which something did),
+// last whole line: a header, then frames ("dt" alone: a frame in which nothing changed; "f": one in which something did),
 // "check" lines and an "end". A frame is in the file before the worlds run it: the last one is the one a crash happened in.
 // What a frame turned out to be is a line after it ("switched": its level was replaced).
 //
@@ -143,8 +143,7 @@ namespace gs
 		// The state after the last frame added.
 		std::string check(const state_digest& digest);
 		std::string end(std::string_view reason);
-		// Hands over the frames held back to be written as one run.
-		std::string flush();
+		const std::string& error() const { return m_error; }
 
 		std::uint64_t frames() const { return m_frames; }
 		std::uint64_t bytes() const { return m_bytes; }
@@ -161,7 +160,6 @@ namespace gs
 		std::size_t m_action_maps = 0;
 		std::string m_error;
 		recorded_frame m_last;
-		std::vector<float> m_run;
 		std::set<std::string> m_unchecked;
 		std::uint64_t m_frames = 0;
 		std::uint64_t m_bytes = 0;
@@ -198,9 +196,6 @@ namespace gs
 			recorded_frame m_frame;
 			std::uint64_t m_index = 0;
 			std::size_t m_line = 0;
-			// The line of frames without a change the cursor is in.
-			std::vector<float> m_run;
-			std::size_t m_in_run = 0;
 		};
 
 	private:

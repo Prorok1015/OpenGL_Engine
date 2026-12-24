@@ -181,6 +181,18 @@ namespace
 		}
 	}
 
+	bool is_size(glm::ivec2 size)
+	{
+		return size.x >= 0 && size.y >= 0 && size.x <= gs::k_recording_max_pixels && size.y <= gs::k_recording_max_pixels;
+	}
+
+	// [left, top, right, bottom]. A panel that hangs out of the window has places below zero.
+	bool is_rect(const glm::ivec4& rect)
+	{
+		const auto is_place = [](int pixels) { return pixels >= -gs::k_recording_max_pixels && pixels <= gs::k_recording_max_pixels; };
+		return is_place(rect.x) && is_place(rect.y) && is_place(rect.z) && is_place(rect.w) && rect.x <= rect.z && rect.y <= rect.w;
+	}
+
 	json::object json_of(const inp::input_feed& feed)
 	{
 		json::object out;
@@ -207,9 +219,7 @@ namespace
 		out.from = source == "window" ? inp::input_feed::source::window : inp::input_feed::source::binding;
 		out.context = from.text("world");
 		out.rect = ints_of<4>(from, "rect", out.rect);
-		// A panel outside the window has places below zero.
-		const auto within = [](int place) { return place >= -gs::k_recording_max_pixels && place <= gs::k_recording_max_pixels; };
-		if (!within(out.rect.x) || !within(out.rect.y) || !within(out.rect.z) || !within(out.rect.w) || out.rect.z < out.rect.x || out.rect.w < out.rect.y) {
+		if (!is_rect(out.rect)) {
 			return from.fail<inp::input_feed>("rect");
 		}
 		out.game_view = from.flag("game_view", false);
@@ -420,9 +430,7 @@ namespace
 		frame.cursor_jumped = from.flag("jumped", false);
 		if (const json::object* feed = from.object("feed")) frame.feed = feed_of(*feed, bad);
 		frame.window = ints_of<2>(from, "window", frame.window);
-		if (frame.window.x < 0 || frame.window.y < 0 || frame.window.x > gs::k_recording_max_pixels || frame.window.y > gs::k_recording_max_pixels) {
-			from.fail<int>("window");
-		}
+		if (!is_size(frame.window)) from.fail<int>("window");
 		frame.quiet = from.flag("quiet", frame.quiet);
 		if (const json::value* actions = line.if_contains("actions")) frame.actions = actions->is_null() ? nullptr : actions_of(from, "actions");
 		frame.injected = edges_of(from, "injected");
@@ -448,19 +456,12 @@ namespace
 		return out;
 	}
 
-	// The times of a run of frames without a change; nullopt: the line is none.
-	std::optional<std::vector<float>> run_of_line(const json::object& line)
+	// The time of a frame without a change; nullopt: the line is none.
+	std::optional<float> unchanged_frame_of(const json::object& line)
 	{
-		const json::value* run = line.if_contains("dt");
-		if (!run || !run->is_array()) return std::nullopt;
-		std::vector<float> out;
-		out.reserve(run->as_array().size());
-		for (const json::value& value : run->as_array()) {
-			const auto dt = fields::real_of(value);
-			if (!dt || *dt < 0.f) return std::nullopt;
-			out.push_back(*dt);
-		}
-		return out;
+		const json::value* dt = line.if_contains("dt");
+		const auto time = dt ? fields::real_of(*dt) : std::nullopt;
+		return time && *time >= 0.f ? time : std::nullopt;
 	}
 
 	void repeat_frame(gs::recorded_frame& frame, float dt)
@@ -560,18 +561,10 @@ std::string gs::recording_writer::begin(const recording_header& header)
 	return put(json_of(header), k_recording_max_bytes);
 }
 
-std::string gs::recording_writer::flush()
-{
-	if (m_run.empty()) return m_error;
-	json::array run;
-	run.reserve(m_run.size());
-	for (const float dt : m_run) run.push_back(static_cast<double>(dt));
-	m_run.clear();
-	return put({ { "dt", std::move(run) } });
-}
-
 std::string gs::recording_writer::add(const recorded_frame& frame)
 {
+	if (!is_size(frame.window)) return fail(std::format("a window of {}x{} is over the limit of {}", frame.window.x, frame.window.y, k_recording_max_pixels));
+	if (!is_rect(frame.feed.rect)) return fail("the game view lies outside of what a recording can say");
 	json::object line;
 	if (json::array keys = changes_of(m_last.input.keyboard, frame.input.keyboard); !keys.empty()) line["keys"] = std::move(keys);
 	if (json::array buttons = changes_of(m_last.input.mouse, frame.input.mouse); !buttons.empty()) line["buttons"] = std::move(buttons);
@@ -593,11 +586,9 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	if (frame.run) line["run"] = json_of(*frame.run);
 	const std::uint64_t index = m_frames++;
 	if (line.empty()) {
-		m_run.push_back(frame.dt);
-		return m_error;
+		return put({ { "dt", static_cast<double>(frame.dt) } });
 	}
 	m_last = frame;
-	flush();
 	line["f"] = index;
 	line["dt"] = static_cast<double>(frame.dt);
 	return put(line);
@@ -605,13 +596,11 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 
 std::string gs::recording_writer::level_switched()
 {
-	flush();
 	return put({ { "switched", m_frames - 1 } });
 }
 
 std::string gs::recording_writer::check(const state_digest& digest)
 {
-	flush();
 	json::object worlds;
 	for (const auto& [world, components] : digest.worlds) {
 		json::object hashes;
@@ -632,7 +621,6 @@ std::string gs::recording_writer::check(const state_digest& digest)
 
 std::string gs::recording_writer::end(std::string_view reason)
 {
-	flush();
 	return put({ { "end", m_frames }, { "reason", json::string_view(reason) } });
 }
 
@@ -644,7 +632,6 @@ json::object gs::recording::parsed(text_line where) const
 std::string gs::recording::read_line(const json::object& line, text_line where, recorded_frame& frame)
 {
 	if (m_ended) return "a line after the end";
-	if (where.size > k_recording_max_line) return std::format("it is longer than {} bytes", k_recording_max_line);
 	std::string bad;
 	const fields from(line, bad);
 	if (line.contains("check")) {
@@ -672,9 +659,8 @@ std::string gs::recording::read_line(const json::object& line, text_line where, 
 		if (std::string problem = apply_frame(line, frame); !problem.empty()) return problem;
 		++m_frames;
 	} else {
-		const auto run = run_of_line(line);
-		if (!run) return "a line that is none of a recording's";
-		m_frames += run->size();
+		if (!unchanged_frame_of(line)) return "a line that is none of a recording's";
+		++m_frames;
 	}
 	if (m_frames > k_recording_max_frames) return std::format("it has more than {} frames", k_recording_max_frames);
 	if (!bad.empty()) return bad;
@@ -703,6 +689,10 @@ std::shared_ptr<const gs::recording> gs::recording::read(std::string text, std::
 		}
 		const text_line where{ at, end - at };
 		at = end + 1;
+		if (number > 1 && where.size > k_recording_max_line) {
+			error = std::format("line {}: it is longer than {} bytes", number, k_recording_max_line);
+			return nullptr;
+		}
 		boost::system::error_code failed;
 		const json::value value = json::parse(all.substr(where.at, where.size), failed);
 		std::string problem;
@@ -739,19 +729,10 @@ std::optional<std::uint64_t> gs::recording::last_check() const
 
 const gs::recorded_frame* gs::recording::cursor::next()
 {
-	while (m_in_run >= m_run.size()) {
-		if (m_line >= m_of->m_lines.size()) return nullptr;
-		const json::object line = m_of->parsed(m_of->m_lines[m_line++]);
-		m_in_run = 0;
-		if (line.contains("f")) {
-			m_run.clear();
-			apply_frame(line, m_frame);
-			m_frame.level_switched = m_of->m_switches.contains(m_index++);
-			return &m_frame;
-		}
-		m_run = run_of_line(line).value_or(std::vector<float>{});
-	}
-	repeat_frame(m_frame, m_run[m_in_run++]);
+	if (m_line >= m_of->m_lines.size()) return nullptr;
+	const json::object line = m_of->parsed(m_of->m_lines[m_line++]);
+	if (line.contains("f")) apply_frame(line, m_frame);
+	else repeat_frame(m_frame, unchanged_frame_of(line).value_or(0.f));
 	m_frame.level_switched = m_of->m_switches.contains(m_index++);
 	return &m_frame;
 }

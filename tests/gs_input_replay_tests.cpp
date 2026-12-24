@@ -563,7 +563,7 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 	BOOST_TEST(refusal(header) == "it has no frames");
 	BOOST_TEST(refusal("{\"format\":\"other\"}\n") == "it is no input recording");
 	BOOST_TEST(refusal("{\"format\":\"snk.input_recording\",\"version\":2}\n").find("newer engine") != std::string::npos);
-	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1,-2]})",
+	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1]})", R"({"dt":-2})",
 			 R"({"f":0,"dt":0.1,"keys":[100000]})", R"({"f":0,"dt":0.1,"buttons":[-100000]})", R"({"f":0,"dt":0.1,"at":[1]})",
 			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"f":0,"dt":0.1,"run":{"mode":"play","time_scale":-1}})",
 			 R"({"f":0,"dt":0.1,"window":[20000,1]})", R"({"f":0,"dt":0.1,"window":[-1,1]})", R"({"switched":0})",
@@ -584,7 +584,7 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 			BOOST_TEST(refusal(header + "{\"f\":0,\"dt\":0.1," + line + "}\n").starts_with("line 2: "));
 		}
 	}
-	BOOST_TEST(refusal(header + "{\"dt\":[0.1]}\n{\"end\":1}\n{\"dt\":[0.1]}\n").starts_with("line 4: "));
+	BOOST_TEST(refusal(header + "{\"dt\":0.1}\n{\"end\":1}\n{\"dt\":0.1}\n").starts_with("line 4: "));
 }
 
 BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
@@ -618,7 +618,7 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	BOOST_TEST(gs::recording_differences(back, here).size() == 4u);
 }
 
-BOOST_AUTO_TEST_CASE(FramesWithoutAChange_ShareALine_AndTheirTimesAreExact)
+BOOST_AUTO_TEST_CASE(FramesWithoutAChange_HoldTheirTimeAlone_AndItIsExact)
 {
 	std::string text;
 	gs::recording_writer writer(into(text));
@@ -629,7 +629,7 @@ BOOST_AUTO_TEST_CASE(FramesWithoutAChange_ShareALine_AndTheirTimesAreExact)
 		writer.add({ .dt = times.back() });
 	}
 	writer.end("done");
-	BOOST_TEST(std::ranges::count(text, '\n') == 3);
+	BOOST_TEST(text.find("\"f\"") == std::string::npos);
 	const auto recording = read(text);
 	gs::recording::cursor frames(*recording);
 	bool same = true;
@@ -684,12 +684,37 @@ BOOST_AUTO_TEST_CASE(ALineThatDoesNotFit_IsNotWritten_AndTheFileStaysGood)
 	BOOST_TEST(writer.begin({}) == "");
 	std::string error;
 	for (int i = 0; i < 100 && error.empty(); ++i) {
-		writer.add({ .dt = 0.5f });
-		error = writer.flush();
+		error = writer.add({ .dt = 0.5f });
 	}
 	BOOST_TEST(error.find("size limit") != std::string::npos);
 	BOOST_TEST(text.size() <= 300u);
 	BOOST_TEST(gs::recording::read(text, error, 300) != nullptr, error);
+}
+
+BOOST_AUTO_TEST_CASE(WhatTheReaderWouldRefuse_IsNotWritten)
+{
+	std::string text;
+	gs::recording_writer window(into(text));
+	window.begin({});
+	const std::size_t header = text.size();
+	BOOST_TEST(window.add({ .dt = 0.5f, .window = { 20000, 10 } }) != "");
+	gs::recording_writer rect([](std::string_view) { return std::string{}; });
+	BOOST_TEST(rect.add({ .dt = 0.5f, .feed = { .from = inp::input_feed::source::binding, .rect = { 5, 0, 1, 1 } } }) != "");
+	BOOST_TEST(rect.add({ .dt = 0.5f }) != "");
+	BOOST_TEST(text.size() == header);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordingEndedInTheMiddleOfAFrame_HasNoCheckOfIt)
+{
+	std::string text;
+	host game;
+	auto tape = recorder_of(game, text);
+	game.crash_in_a_frame(0.01f, *tape);
+	tape->finish("stopped from inside");
+	const auto recording = read(text);
+	BOOST_TEST(recording->frames() == 1u);
+	BOOST_TEST(!recording->last_check().has_value());
+	BOOST_TEST(recording->end_reason() == "stopped from inside");
 }
 
 BOOST_AUTO_TEST_CASE(TheFolder_KeepsTheNewestRecordings_AndNothingElseIsTouched)

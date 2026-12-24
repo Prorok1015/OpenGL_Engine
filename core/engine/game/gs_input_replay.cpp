@@ -232,8 +232,7 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	if (const run_state now = run_state_of(*set); !m_left || *m_left != now) m_frame.run = now;
 
 	// Before the worlds run it: this may be the frame that brings the game down.
-	m_writer.add(m_frame);
-	if (std::string error = m_writer.flush(); !error.empty()) {
+	if (std::string error = m_writer.add(m_frame); !error.empty()) {
 		close(std::move(error));
 		return;
 	}
@@ -252,7 +251,7 @@ void gs::input_recorder::end_frame()
 	m_left = run_state_of(*set);
 	m_edges_left = m_router.injected(m_options.set).size();
 	// What the frame wrote of itself (level_switched) shows its error here.
-	std::string error = m_writer.flush();
+	std::string error = m_writer.error();
 	m_checked = false;
 	if (error.empty() && m_options.check_every > 0 && m_writer.frames() % m_options.check_every == 0) {
 		error = m_writer.check(digest_of(m_contexts, *set));
@@ -282,7 +281,7 @@ void gs::input_recorder::finish(std::string_view reason)
 	if (m_stage == stage::ended) return;
 	std::string error;
 	if (m_stage == stage::running) {
-		if (const scn::context_set* set = recorded_set(); set && !m_checked && m_writer.frames() > 0) {
+		if (const scn::context_set* set = recorded_set(); set && !m_checked && !m_in_frame && m_writer.frames() > 0) {
 			error = m_writer.check(digest_of(m_contexts, *set));
 		}
 		if (error.empty()) error = m_writer.end(reason);
@@ -435,9 +434,10 @@ void gs::input_replayer::finish(replay_status status, std::string message)
 		if (std::exchange(m_held, false)) set->set_active(true);
 		set->set_mode(ecs::run_mode::pause);
 	}
-	if (status == replay_status::matched) {
-		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks{}{}", m_report.frames, m_report.checks,
-			m_report.message.empty() ? "" : "; ", m_report.message);
+	if (status == replay_status::matched && !m_report.message.empty()) {
+		egLOG_WARN("replay", "the replay matched the recording: {} frames, {} checks; {}", m_report.frames, m_report.checks, m_report.message);
+	} else if (status == replay_status::matched) {
+		egLOG_INFO("replay", "the replay matched the recording: {} frames, {} checks", m_report.frames, m_report.checks);
 	} else {
 		egLOG_WARN("replay", "the replay ended after {} frames: {}", m_report.frames, m_report.message);
 	}
