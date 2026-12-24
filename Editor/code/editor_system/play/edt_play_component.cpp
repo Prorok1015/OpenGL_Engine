@@ -92,7 +92,7 @@ edt::play_component::play_component(ports from)
 		m_ports.preflight.publish(m_ports.context.problems(), found);
 		return found;
 	};
-	options.before_worlds_go = [this] { if (m_replay) m_replay->before_worlds_go("Play stopped"); };
+	options.before_worlds_go = [this](play_reason reason) { if (m_replay) m_replay->before_stop(reason); };
 	options.paused_by_break = [this] { if (m_replay) m_replay->paused_by_break(); };
 	options.breaks_are_off = [this] { return m_replay && m_replay->replaying(); };
 	options.forget_runtime_entities = [this] {
@@ -109,7 +109,7 @@ edt::play_component::play_component(ports from)
 		return std::format("Paused by the {} at frame {}: {}", play_reason_name(pause->by), pause->frame, pause->reason);
 	});
 	m_ports.swap_gate.set_play_hooks([this] {
-		if (m_replay) m_replay->before_worlds_go("the game module was reloaded");
+		if (m_replay) m_replay->before_module_swap();
 		if (m_play) m_play->before_module_swap();
 	}, [this](const core::reload_report& report) {
 		if (m_play) m_play->after_module_swap(report);

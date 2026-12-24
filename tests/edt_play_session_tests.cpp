@@ -399,7 +399,7 @@ struct play_fixture : test_util::module_env
 	test_util::temp_dir report_root{ "edt_play_reload_report" };
 	std::vector<std::string> notices;
 	// What reads the worlds of Play a last time.
-	std::function<void()> before_worlds_go;
+	std::function<void(edt::play_reason)> before_worlds_go;
 	std::function<void()> paused_by_break;
 	std::function<bool()> breaks_are_off;
 	// What the check before Play finds (#597), and how often it ran.
@@ -408,7 +408,7 @@ struct play_fixture : test_util::module_env
 	edt::play_session play{ state, services, world_ctrl, selection, events, edt::play_session_options{ .input = &router,
 		.start_blocker = [this] { return start_blocked; }, .forget_runtime_entities = [this] { ++forgotten; },
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
-		.before_worlds_go = [this] { if (before_worlds_go) before_worlds_go(); },
+		.before_worlds_go = [this](edt::play_reason reason) { if (before_worlds_go) before_worlds_go(reason); },
 		.paused_by_break = [this] { if (paused_by_break) paused_by_break(); },
 		.breaks_are_off = [this] { return breaks_are_off && breaks_are_off(); },
 		.now = [this] { return clock; }, .pending_resources = [this] { return pending_resources; },
@@ -533,6 +533,28 @@ BOOST_AUTO_TEST_CASE(a_pause_asked_by_the_game_stops_play_after_the_frame_and_sa
 	step_frame();
 	BOOST_TEST((play.state() == edt::play_state::playing));
 	BOOST_TEST(play.frames_run() == frames + 1);
+}
+
+BOOST_AUTO_TEST_CASE(a_quit_asked_by_the_game_stops_play_and_nothing_else)
+{
+	open_level();
+	entt::registry& level_world = contexts().level_set().get("w0").state();
+	contexts().set_level_set_switchable(false);
+	BOOST_TEST(!scn::request_quit(level_world));
+
+	BOOST_REQUIRE(play.start());
+	contexts().update(std::chrono::duration<float>(0.016f));
+	entt::registry& world = play_set()->get("w0").state();
+	BOOST_TEST(scn::request_quit(world));
+	BOOST_TEST(scn::request_quit(world));
+	contexts().update(std::chrono::duration<float>(0.016f));
+	BOOST_TEST((play.state() == edt::play_state::playing));
+
+	BOOST_TEST(!contexts().deliver_quit_requests());
+
+	BOOST_TEST((play.state() == edt::play_state::stopped));
+	BOOST_TEST(!play_set());
+	contexts().set_level_set_switchable(true);
 }
 
 BOOST_AUTO_TEST_CASE(a_break_pauses_when_the_count_goes_over_and_not_again_while_it_stays_over)
@@ -4359,7 +4381,7 @@ struct replay_fixture : play_fixture
 {
 	replay_fixture()
 	{
-		before_worlds_go = [this] { replay.before_worlds_go("Play stopped"); };
+		before_worlds_go = [this](edt::play_reason reason) { replay.before_stop(reason); };
 		paused_by_break = [this] { replay.paused_by_break(); };
 		breaks_are_off = [this] { return replay.replaying(); };
 		open_level();
@@ -4374,6 +4396,7 @@ struct replay_fixture : play_fixture
 			if (running) running->begin_frame(now);
 			contexts().update(now.dt);
 			if (running) running->end_frame();
+			static_cast<void>(contexts().deliver_quit_requests());
 			pump();
 			run_reload_polls();
 		}
@@ -4430,6 +4453,54 @@ void ask_for_pauses(entt::registry& world)
 	auto& count = world.ctx().contains<pause_count>() ? world.ctx().get<pause_count>() : world.ctx().emplace<pause_count>();
 	if (++count.frames == 3 || count.frames == 6) static_cast<void>(scn::request_pause(world, "a wave ended"));
 }
+
+struct frame_count
+{
+	int frames = 0;
+};
+// Of the world's life; 0: never. Outside the world, so a replay can ask in another frame than its recording.
+int quit_in_frame = 0;
+void ask_to_quit(entt::registry& world)
+{
+	auto& count = world.ctx().contains<frame_count>() ? world.ctx().get<frame_count>() : world.ctx().emplace<frame_count>();
+	if (++count.frames == quit_in_frame) static_cast<void>(scn::request_quit(world));
+}
+
+struct quitting_fixture : replay_fixture
+{
+	quitting_fixture()
+	{
+		BOOST_REQUIRE(contexts().game_layer()->systems().register_system<&ask_to_quit>("play_test::ask_to_quit"));
+		open_level(R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":["play_test::ask_to_quit"]}]})");
+	}
+	~quitting_fixture() { quit_in_frame = 0; }
+
+	std::filesystem::path record_until_the_game_quits(int frame)
+	{
+		quit_in_frame = frame;
+		replay.set_recording(true);
+		BOOST_REQUIRE(play.start());
+		frames(frame + 5);
+		BOOST_TEST((play.state() == edt::play_state::stopped));
+		BOOST_TEST(!replay.recording());
+		BOOST_TEST(!tape);
+		replay.set_recording(false);
+		return replay.recorded_file();
+	}
+
+	edt::play_replay::replay_state replayed(const std::filesystem::path& file)
+	{
+		std::optional<edt::play_replay::replay_state> ended;
+		int times = 0;
+		BOOST_TEST(replay.start(file, true, [&](const edt::play_replay::replay_state& state) { ended = state; ++times; }) == "");
+		frames(20);
+		BOOST_REQUIRE(ended.has_value());
+		BOOST_TEST(times == 1);
+		BOOST_TEST(!tape);
+		return *ended;
+	}
+};
 
 std::string text_of_file(const std::filesystem::path& file)
 {
@@ -4549,6 +4620,37 @@ BOOST_AUTO_TEST_CASE(a_pause_by_a_break_is_recorded_and_the_breaks_are_off_durin
 	frames(8);
 	BOOST_TEST((replay.state().at == phase::matched), replay.state().message);
 	BOOST_TEST(play.frames_run() == 5u);
+}
+
+BOOST_FIXTURE_TEST_CASE(a_game_that_quits_in_the_last_recorded_frame_matches, quitting_fixture)
+{
+	play.set_seed(5);
+	const std::filesystem::path file = record_until_the_game_quits(8);
+	const auto recording = read(file);
+	BOOST_TEST(recording->frames() == 8u);
+	BOOST_TEST(recording->end_reason() == "the game asked to quit");
+	BOOST_REQUIRE(recording->last_check().has_value());
+	BOOST_TEST(*recording->last_check() == 7u);
+
+	play.set_seed(9);
+	const auto ended = replayed(file);
+	BOOST_TEST((ended.at == phase::matched), ended.message);
+	BOOST_TEST(ended.message == "");
+	BOOST_TEST(ended.frames == 8u);
+	BOOST_TEST(ended.checks == 1u);
+	BOOST_TEST((play.state() == edt::play_state::stopped));
+	BOOST_TEST(play.seed() == 9u);
+}
+
+BOOST_FIXTURE_TEST_CASE(a_game_that_quits_before_the_last_recorded_frame_diverges, quitting_fixture)
+{
+	const std::filesystem::path file = record_until_the_game_quits(8);
+	quit_in_frame = 3;
+	const auto ended = replayed(file);
+	BOOST_TEST((ended.at == phase::diverged));
+	BOOST_TEST(ended.frames == 3u);
+	BOOST_TEST(ended.message.find("asked to quit after 3 frame(s)") != std::string::npos, ended.message);
+	BOOST_TEST((play.state() == edt::play_state::stopped));
 }
 
 BOOST_AUTO_TEST_CASE(a_replay_that_parts_is_told_with_the_world)

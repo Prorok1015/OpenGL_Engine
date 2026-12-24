@@ -210,6 +210,8 @@ namespace gs
 
 		// Before its end; the set runs on as it does.
 		void stop();
+		// The game asked to quit (scn::request_quit) and its worlds go. Before the end of the recording that is a divergence.
+		void game_quit();
 		const replay_report& report() const { return m_report; }
 
 	private:

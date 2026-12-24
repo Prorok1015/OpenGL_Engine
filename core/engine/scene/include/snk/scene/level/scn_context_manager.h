@@ -119,6 +119,12 @@ namespace scn
 		using set_frame_fn = std::function<void(scn::context_set&, const std::optional<std::string>& pause_reason)>;
 		void watch_set(std::string_view name, set_frame_fn after);
 
+		// Hands on what scn::request_quit asked for (#1885): the frame's update stage calls it after everything that reads
+		// the frame, as a listener may destroy the set. True: the game asks its host to quit. A request of a watched set
+		// goes to the listener instead (the editor's Play; one listener, null removes it).
+		bool deliver_quit_requests();
+		void set_on_quit_requested(std::function<void(scn::context_set&)> cb) { m_on_quit_requested = std::move(cb); }
+
 		// Called after every successful hot reload of the level (world list or only the systems
 		// changed), so owners of per-world data (the editor) can resync. Contexts that are not
 		// `kind::level` survive the reload.
@@ -329,5 +335,6 @@ namespace scn
 		bool m_follows_monitor_scale = true;
 		std::function<bool(scn::context_set&)> m_level_switch_gate;
 		const void* m_level_switch_gate_owner = nullptr;
+		std::function<void(scn::context_set&)> m_on_quit_requested;
 	};
 }

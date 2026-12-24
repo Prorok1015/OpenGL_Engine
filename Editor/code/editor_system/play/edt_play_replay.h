@@ -95,14 +95,18 @@ namespace edt
 
 		// play_state_changed: Play started, the tape goes in.
 		void on_play_state(play_state state, play_reason reason);
-		// Play is about to destroy its worlds, or a module reload to replace them.
-		void before_worlds_go(std::string_view why);
+		// Play is about to destroy its worlds. play_reason::game: the game asked to quit (scn::request_quit), which a replay
+		// repeats by itself, in the last recorded frame if the two are alike.
+		void before_stop(play_reason reason);
+		// A module reload is about to replace them.
+		void before_module_swap();
 		// The application is torn down: the worlds and the router are gone.
 		void abandon() noexcept;
 
 	private:
 		void begin_recording();
 		void end_recording();
+		void finish_recording(std::string_view why);
 		void begin_replay();
 		void run_replay();
 		void end_replay(phase at, std::string message);

@@ -512,6 +512,12 @@ void gs::input_replayer::stop()
 	if (m_report.status == replay_status::running) finish(replay_status::stopped, "stopped before the end of the recording", false);
 }
 
+void gs::input_replayer::game_quit()
+{
+	if (m_report.status != replay_status::running) return;
+	finish(replay_status::diverged, std::format("the game asked to quit after {} frame(s), the recorded run went on", m_report.frames), false);
+}
+
 void gs::input_replayer::finish(replay_status status, std::string message, bool pause)
 {
 	m_report.status = status;

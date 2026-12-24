@@ -78,6 +78,8 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 		if (window_size) scn::resize_displays(contexts, *window_size);
 		contexts.update(c.dt);
 		if (tape) tape->end_frame();
+		// After everything that reads this frame, the tape too: the editor's Play stops on it, taking its worlds.
+		if (contexts.deliver_quit_requests()) c.storage.require<app::app_loop_service_interface>().request_stop();
 	});
 	registry.set_body(app::builtin_stage::post_update, [](app::stage_context& c) {
 		if (auto ecs_input = c.storage.require_shared<inp::ecs_input_manager>()) {

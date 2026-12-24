@@ -312,16 +312,29 @@ edt::play_replay::replay_state edt::play_replay::state() const
 	return out;
 }
 
-void edt::play_replay::before_worlds_go(std::string_view why)
+void edt::play_replay::finish_recording(std::string_view why)
 {
-	if (m_recorder) {
-		m_recorder->finish(why);
-		end_recording();
-	}
-	if (m_replayer) {
-		m_replayer->stop();
-		tick();
-	}
+	if (!m_recorder) return;
+	m_recorder->finish(why);
+	end_recording();
+}
+
+void edt::play_replay::before_stop(play_reason reason)
+{
+	const bool by_the_game = reason == play_reason::game;
+	finish_recording(by_the_game ? "the game asked to quit" : "Play stopped");
+	if (!m_replayer) return;
+	if (by_the_game) m_replayer->game_quit();
+	else m_replayer->stop();
+	tick();
+}
+
+void edt::play_replay::before_module_swap()
+{
+	finish_recording("the game module was reloaded");
+	if (!m_replayer) return;
+	m_replayer->stop();
+	tick();
 }
 
 bool edt::play_replay::tick()

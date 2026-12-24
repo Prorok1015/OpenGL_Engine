@@ -327,4 +327,22 @@ BOOST_AUTO_TEST_CASE(AWorldOfNoSet_IsRefused)
 	BOOST_TEST((scn::level_switch(alone).status == scn::level_switch_status::idle));
 }
 
+BOOST_AUTO_TEST_CASE(AQuitAskedInAGame_IsHandedToTheHostOnce)
+{
+	BOOST_TEST(!mgr.deliver_quit_requests());
+	BOOST_TEST(scn::request_quit(first_world()));
+	BOOST_TEST(scn::request_quit(first_world()));
+	frame();
+	BOOST_TEST(mgr.deliver_quit_requests());
+	BOOST_TEST(!mgr.deliver_quit_requests());
+
+	entt::registry alone;
+	BOOST_TEST(!scn::request_quit(alone));
+	mgr.set_level_set_switchable(false);
+	BOOST_TEST(!scn::request_quit(first_world()));
+	auto& preview = mgr.create_preview("memory://t/preview", "p");
+	BOOST_TEST(!scn::request_quit(preview.state()));
+	BOOST_TEST(!mgr.deliver_quit_requests());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
