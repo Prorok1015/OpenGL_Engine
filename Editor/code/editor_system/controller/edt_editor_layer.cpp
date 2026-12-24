@@ -10,6 +10,7 @@ edt::drawn_layout edt::draw_layouts(dockspace& dock, panel_registry& panels, act
 {
 	// Nothing to act on yet, and the person's keys must not reach the editor behind the screen.
 	if (layouts.loading_active && layouts.draw_loading && layouts.loading_active()) {
+		log_ignored_chord("ignored while the level loads");
 		layouts.draw_loading();
 		return drawn_layout::loading;
 	}
@@ -17,7 +18,9 @@ edt::drawn_layout edt::draw_layouts(dockspace& dock, panel_registry& panels, act
 	// Before either layout, so a shortcut also works without the menu bar; an action that switches the layout
 	// takes effect in this frame. In game mode the other keys belong to the game.
 	const std::function<bool(std::string_view)> any;
-	if (!(layouts.modal_active && layouts.modal_active())) {
+	if (layouts.modal_active && layouts.modal_active()) {
+		log_ignored_chord("ignored, a dialog or a key capture is open");
+	} else {
 		fire_shortcuts(actions, game() ? layouts.game_shortcuts : any);
 	}
 	if (game()) {

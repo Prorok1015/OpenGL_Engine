@@ -1,5 +1,6 @@
 #include "edt_main_menu.h"
 #include "edt_ui_probe_imgui.h"
+#include <snk/common/logger/engine_log.h>
 #include <imgui.h>
 #include <cmath>
 #include <optional>
@@ -77,6 +78,22 @@ std::vector<edt::registration> edt::register_builtin_menus(action_registry& acti
 	return out;
 }
 
+void edt::log_ignored_chord(std::string_view why)
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	if (io.WantTextInput) return;
+	const bool modified = io.KeyCtrl || io.KeyAlt;
+	for (int code = ImGuiKey_NamedKey_BEGIN; code < ImGuiKey_GamepadStart; ++code) {
+		const ImGuiKey key = static_cast<ImGuiKey>(code);
+		const bool function_key = key >= ImGuiKey_F1 && key <= ImGuiKey_F12;
+		const bool modifier = key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper;
+		if (modifier || (!modified && !function_key) || !ImGui::IsKeyPressed(key, false)) continue;
+		egLOG_INFO("editor/keys", "{}{}{}{}: {}", io.KeyCtrl ? "Ctrl+" : "", io.KeyShift ? "Shift+" : "", io.KeyAlt ? "Alt+" : "",
+			ImGui::GetKeyName(key), why);
+		return;
+	}
+}
+
 bool edt::fire_shortcuts(action_registry& actions, const std::function<bool(std::string_view)>& allowed)
 {
 	const ImGuiIO& io = ImGui::GetIO();
@@ -86,7 +103,9 @@ bool edt::fire_shortcuts(action_registry& actions, const std::function<bool(std:
 		const ImGuiKey key = key_from_name(chord.key);
 		if (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) pressed = chord;
 	});
-	return pressed && actions.dispatch(*pressed, io.WantTextInput, allowed);
+	if (pressed && actions.dispatch(*pressed, io.WantTextInput, allowed)) return true;
+	log_ignored_chord("no action ran, none is enabled for it here");
+	return false;
 }
 
 void edt::draw_main_menu(action_registry& actions, panel_registry& panels, ui_probe* probe)

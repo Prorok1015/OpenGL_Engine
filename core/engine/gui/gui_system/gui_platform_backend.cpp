@@ -1,3 +1,4 @@
+#include <snk/common/logger/engine_log.h>
 #include <snk/gui/gui_platform_backend.h>
 #include <snk/core_input/inp_keyboard_event.hpp>
 #include <snk/window/wnd_coordinates.h>
@@ -330,6 +331,7 @@ void gui::platform_backend::on_input_event(wnd::handle win, const inp::input_eve
 void gui::platform_backend::on_window_focus_gained(wnd::handle win)
 {
 	if (m_initialized && (!win || win == &m_window)) {
+		egLOG_INFO("gui", "window focus gained");
 		ImGui::GetIO().AddFocusEvent(true);
 	}
 }
@@ -338,6 +340,7 @@ void gui::platform_backend::on_window_focus_lost(wnd::handle win)
 {
 	if (m_initialized && (!win || win == &m_window)) {
 		m_modifier_keys = 0;
+		egLOG_INFO("gui", "window focus lost");
 		ImGui::GetIO().AddFocusEvent(false);
 	}
 }
