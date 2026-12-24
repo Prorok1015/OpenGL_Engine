@@ -8,6 +8,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -75,6 +76,11 @@ namespace edt
 
 	// "windows" or "linux", as "platforms" of the manifest names them.
 	std::string package_platform();
+	// A release DLL of the Microsoft C++ runtime, by its file name; the debug ones may not be given to players.
+	bool is_cpp_runtime_file(std::string_view name);
+	// What a game built with MSVC may load of it: every such file of `bin`, the editor's own folder. The ones no game runs
+	// without are listed even when they are not there, so the package is refused with their name.
+	std::vector<std::filesystem::path> cpp_runtime_files(const std::filesystem::path& bin);
 	// The files of <code_dir> with their sizes and times: what tells that the sources moved between two builds.
 	std::string source_stamp(const std::filesystem::path& code_dir);
 

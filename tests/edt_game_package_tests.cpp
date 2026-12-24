@@ -165,6 +165,32 @@ BOOST_AUTO_TEST_CASE(AFailureOrACancelAtAnyStepKeepsThePreviousPackage)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(TheCppRuntimeIsEveryReleaseDllOfItBesideTheEditor)
+{
+	const fs::path bin = root / "editor" / "bin";
+	for (const char* name : { "msvcp140.dll", "msvcp140_1.dll", "MSVCP140_ATOMIC_WAIT.dll", "vcruntime140.dll", "concrt140.dll",
+		"msvcp140d.dll", "msvcp140d_atomic_wait.dll", "vcruntime140_1d.dll", "msvcp140_1.pdb", "snk_engine.dll", "editor.exe" }) {
+		write(bin / name, name);
+	}
+	std::vector<std::string> names;
+	for (const fs::path& file : edt::cpp_runtime_files(bin)) names.push_back(file.filename().string());
+	// vcruntime140_1.dll is not there: it is listed for the refusal that names it.
+	const std::vector<std::string> expected{ "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "MSVCP140_ATOMIC_WAIT.dll",
+		"concrt140.dll", "msvcp140_1.dll" };
+	BOOST_TEST(names == expected, boost::test_tools::per_element());
+
+	request.beside_exe = edt::cpp_runtime_files(bin);
+	const edt::package_result refused = package();
+	BOOST_TEST(refused.code == edt::k_package_refused);
+	BOOST_TEST(refused.message.find("vcruntime140_1.dll") != std::string::npos, refused.message);
+
+	write(bin / "vcruntime140_1.dll", "one more");
+	BOOST_REQUIRE_EQUAL(package().code, edt::k_package_done);
+	BOOST_TEST(read(folder() / "MSVCP140_ATOMIC_WAIT.dll") == "MSVCP140_ATOMIC_WAIT.dll");
+	const edt::package_result again = package();
+	BOOST_TEST(again.code == edt::k_package_done, again.message);
+}
+
 BOOST_AUTO_TEST_CASE(AFolderThatIsNotAnEarlierPackageIsLeftAsItIs)
 {
 	write(folder() / "my notes.txt", "mine");
