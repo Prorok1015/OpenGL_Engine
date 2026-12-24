@@ -1,4 +1,5 @@
 #include "edt_problems_component.h"
+#include "edt_module_problems.h"
 #include "edt_asset_component.h"
 #include "edt_asset_problems.h"
 #include "edt_input_actions_view.h"
@@ -64,6 +65,10 @@ void edt::problems_component::wire(problems_panel& panel)
 	// The asset fixes are the person's own: no command, so no agent reaches them.
 	panel.set_actions([this](const std::string& source, const problem& item) {
 		std::vector<std::pair<std::string, std::function<void()>>> out;
+		if (source == module_problem_publisher::source && m_ports.rebuild_modules) {
+			out.emplace_back("Rebuild", m_ports.rebuild_modules);
+			return out;
+		}
 		asset_component* assets = m_ports.assets();
 		if (source != asset_problem_publisher::source || !assets) {
 			return out;

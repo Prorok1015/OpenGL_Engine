@@ -103,6 +103,7 @@ struct migration_fixture : test_util::scene_env
 		deps.busy_reason = [this] { return busy; };
 		deps.index_wait = [this] { return index_link ? edt::asset_index_wait(index_link) : index_pending; };
 		deps.unsaved_reason = [this] { return unsaved; };
+		deps.unloaded_modules = [this] { return unloaded; };
 		deps.close_documents_and_detach_level = [this] {
 			closed = true;
 			// A cancel that lands between the detach and the rollback's commit point.
@@ -287,6 +288,7 @@ struct migration_fixture : test_util::scene_env
 	// A real link instead of index_pending; null: index_pending.
 	const edt::asset_index_link* index_link = nullptr;
 	std::optional<std::string> unsaved;
+	std::vector<std::string> unloaded;
 	res::tag current_level;
 	bool closed = false;
 	bool attached = false;
@@ -313,6 +315,20 @@ struct migration_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtMigrationCommands, migration_fixture)
+
+// As editor --migrate: no plan goes through while a game module of the project is not loaded, however the window was
+// opened.
+BOOST_AUTO_TEST_CASE(AModuleThatIsNotLoaded_RefusesThePlan)
+{
+	fs::remove(copy.res() / "broken.desc");
+	const auto before = snapshot(copy.root());
+	unloaded = { "game" };
+	const cmd::result planned = call("project.migration_plan");
+	BOOST_REQUIRE_MESSAGE(planned.ok, planned.error);
+	BOOST_TEST(planned.value.at("code").as_int64() == pmg::k_exit_refused);
+	BOOST_TEST(std::string(planned.value.at("plan").at("refused").as_string()).find("game") != std::string::npos);
+	BOOST_TEST((snapshot(copy.root()) == before));
+}
 
 // What --dry-run prints and exits with, as data: nothing is written, whatever the plan holds.
 BOOST_AUTO_TEST_CASE(ThePlan_IsReadOnly_AndItsCodeIsTheCLIs)

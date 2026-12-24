@@ -9,6 +9,7 @@
 #include <snk/editor/edt_job_service.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/core/core_project_modules.h>
+#include <snk/project/prj_cmake_presets.h>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
 #include <imgui.h>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <deque>
 #include <format>
+#include <fstream>
 #include <system_error>
 #include <utility>
 
@@ -78,6 +80,90 @@ namespace {
 		return out;
 	}
 
+	constexpr const char* k_sdk_stamp = "snk_sdk_version.txt";
+
+	std::string first_line_with(const fs::path& file, std::string_view prefix)
+	{
+		std::ifstream in(file);
+		for (std::string line; std::getline(in, line);) {
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			if (line.starts_with(prefix)) return line.substr(prefix.size());
+		}
+		return {};
+	}
+
+	std::string sdk_version_of(const fs::path& sdk_dir)
+	{
+		std::string value = first_line_with(sdk_dir / "snake_sdkConfigVersion.cmake", "set(PACKAGE_VERSION \"");
+		return value.substr(0, value.find('"'));
+	}
+
+	void replace_all(std::string& text, std::string_view what, const std::string& with)
+	{
+		for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + with.size())) {
+			text.replace(at, what.size(), with);
+		}
+	}
+
+	std::string user_binary_dir_of(const fs::path& code, const std::string& preset)
+	{
+		const auto user = prj::read_user_presets(code);
+		if (!user.doc.is_object()) return {};
+		const json::value* list = user.doc.as_object().if_contains("configurePresets");
+		if (!list || !list->is_array()) return {};
+		for (const json::value& entry : list->as_array()) {
+			const json::object* object = entry.if_object();
+			const json::value* name = object ? object->if_contains("name") : nullptr;
+			if (!name || !name->is_string() || std::string_view(name->as_string()) != preset) continue;
+			const json::value* dir = object->if_contains("binaryDir");
+			return dir && dir->is_string() ? std::string(dir->as_string()) : std::string{};
+		}
+		return {};
+	}
+
+	// Where CMake configures `preset`: its binaryDir, the one of user-<cfg> included (Build Settings makes those build in
+	// <cfg>'s tree). The template's build/<cfg> when the presets do not say; empty when it holds a macro not expanded here.
+	fs::path preset_build_dir(const fs::path& root, const std::string& preset)
+	{
+		constexpr std::string_view k_user_prefix = "user-";
+		const fs::path code = root / "code";
+		const std::string cfg = preset.starts_with(k_user_prefix) ? preset.substr(k_user_prefix.size()) : preset;
+		std::string dir = cfg != preset ? user_binary_dir_of(code, preset) : std::string{};
+		if (dir.empty()) {
+			const auto main = prj::load_cmake_presets(code / prj::k_cmake_presets_file_name);
+			const prj::configure_preset* found = main.presets ? main.presets->find_configure(cfg) : nullptr;
+			if (found) dir = found->binary_dir;
+		}
+		if (dir.empty()) return root / "build" / cfg;
+		const std::u8string code_text = code.generic_u8string();
+		const std::u8string root_text = root.generic_u8string();
+		replace_all(dir, "${sourceDir}", { code_text.begin(), code_text.end() });
+		replace_all(dir, "${sourceParentDir}", { root_text.begin(), root_text.end() });
+		replace_all(dir, "${sourceDirName}", "code");
+		replace_all(dir, "${presetName}", preset);
+		if (dir.find('$') != std::string::npos) return {};
+		const fs::path path(std::u8string(dir.begin(), dir.end()));
+		return (path.is_absolute() ? path : code / path).lexically_normal();
+	}
+
+	// Empty when the preset's cache was made with this SDK, or when there is no cache to tell.
+	std::string sdk_change(const fs::path& build_dir, const fs::path& sdk_dir, const std::string& version)
+	{
+		const std::string entry = first_line_with(build_dir / "CMakeCache.txt", "snake_sdk_DIR:");
+		const std::size_t equals = entry.find('=');
+		if (equals == std::string::npos) return {};
+		const std::string cached = entry.substr(equals + 1);
+		if (cached.empty() || cached.ends_with("-NOTFOUND")) return {};
+		std::error_code ec;
+		if (!fs::equivalent(fs::path(std::u8string(cached.begin(), cached.end())), sdk_dir, ec) || ec) {
+			return std::format("it was configured with the SDK in '{}', now '{}'", cached, utf8_of(sdk_dir));
+		}
+		const std::string built_with = first_line_with(build_dir / k_sdk_stamp, "");
+		// No note of the version: an editor older than the note configured it.
+		if (version.empty() || built_with == version) return {};
+		return std::format("it was configured with SDK {}, now {}", built_with.empty() ? "of an unknown version" : built_with, version);
+	}
+
 	edt::game_build_result run_build(const build_input& in, ds::task_context& ctx)
 	{
 		// The steps see one token: the job's cancel and the builder's restart both stop them.
@@ -110,7 +196,7 @@ namespace {
 		options.working_dir = in.root / "code";
 		options.environment = tools.environment;
 		options.low_priority = in.request.priority == edt::build_priority::low;
-		edt::set_variable(*options.environment, "SNAKE_SDK_DIR", utf8_of(in.sdk_dir));
+		edt::set_variable(*options.environment, "SNAKE_SDK_DIR", utf8_of(fs::absolute(in.sdk_dir, ec)));
 
 		edt::build_output_parser parser;
 		std::deque<std::string> tail;
@@ -151,12 +237,30 @@ namespace {
 		}
 		if (in.request.verbosity == edt::log_verbosity::verbose) build_args.push_back("--verbose");
 
-		std::vector<std::string> configure_args{ "--preset", preset };
-		if (in.request.fresh) configure_args.push_back("--fresh");
+		// A cached snake_sdk_DIR wins over the environment, so an updated editor would build against its old SDK.
+		// Absolute: CMake would read a relative one from code/, not from where the editor runs.
+		fs::path sdk_dir = fs::absolute(in.sdk_dir, ec);
+		if (ec) sdk_dir = in.sdk_dir;
+		const std::u8string sdk_text = sdk_dir.generic_u8string();
+		std::vector<std::string> configure_args{ "--preset", preset,
+			"-Dsnake_sdk_DIR:PATH=" + std::string(sdk_text.begin(), sdk_text.end()) };
+		const fs::path build_dir = preset_build_dir(in.root, preset);
+		const std::string sdk_version = sdk_version_of(sdk_dir);
+		const std::string changed = build_dir.empty() ? std::string{} : sdk_change(build_dir, sdk_dir, sdk_version);
+		if (!changed.empty()) {
+			const std::string notice = std::format("-- The engine SDK of preset '{}' changed ({}): configuring from scratch, "
+				"cache settings made by hand are dropped", preset, changed);
+			egLOG_WARN("editor/build", "{}", std::string_view(notice).substr(3));
+			on_line(notice);
+		}
+		if (in.request.fresh || !changed.empty()) configure_args.push_back("--fresh");
 
 		ctx.set_progress(0.f, "Configuring");
 		if (step("configure", std::move(configure_args))) {
 			result.configured = true;
+			if (!sdk_version.empty() && fs::is_directory(build_dir, ec)) {
+				std::ofstream(build_dir / k_sdk_stamp, std::ios::trunc) << sdk_version << '\n';
+			}
 			ctx.set_progress(0.f, "Building");
 			step("build", std::move(build_args));
 		}
@@ -377,6 +481,27 @@ edt::action_result edt::game_builder::start(build_request request)
 	return action_result::success(json::object{ { "started", true }, { "job", m_job } });
 }
 
+void edt::game_builder::build_for_upgrade(std::function<void(const build_outcome&)> on_finished)
+{
+	const auto build = [this, on_finished = std::move(on_finished), alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired()) return;
+		build_request request = make_manual_build_request(m_options.settings(), {}, m_options);
+		request.reload_after = false;
+		request.on_finished = on_finished;
+		if (const auto started = start(std::move(request)); !started.ok) {
+			build_outcome refused;
+			refused.not_started = true;
+			refused.message = started.error;
+			on_finished(refused);
+		}
+	};
+	if (m_options.trusted && !m_options.trusted() && m_options.ask_trust) {
+		m_options.ask_trust(build);
+		return;
+	}
+	build();
+}
+
 void edt::game_builder::launch(build_request request)
 {
 	// Only a request that meets a running build waits; one left by a job cancelled from outside is stale.
@@ -586,7 +711,10 @@ edt::build_outcome edt::game_builder::finish(game_build_result& result, const bu
 	} else {
 		egLOG_WARN("editor/build", "{}", summary);
 	}
-	if (!quiet) m_dialogs.message(message_level::error, summary);
+	if (!quiet) {
+		m_dialogs.message(message_level::error, summary);
+		outcome.told = true;
+	}
 	outcome.message = std::move(summary);
 	return outcome;
 }

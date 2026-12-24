@@ -43,7 +43,7 @@ void edt::startup_component::install_start_level()
 	const bool project_held = m_ports.held != nullptr;
 	if (project_held) {
 		prj::held_project& held = *m_ports.held;
-		// Open Anyway, and Migrate... (#761): the same restart, the new editor opening the Project Migration window.
+		// Open Anyway, and Upgrade Project... (#761, #1814): the same restart, the new editor going on with the upgrade.
 		const auto restart_on = [&context = m_ports.context, manifest = held.manifest_file](bool open_migration) {
 			const auto outcome = context.actions().invoke("file.open_project", boost::json::object{
 				{ "path", utf8_of(manifest) }, { "allow_engine_version_mismatch", true }, { "discard_unsaved", true },

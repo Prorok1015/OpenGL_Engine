@@ -16,6 +16,10 @@ namespace edt
 		// A document whose text is printed off the main thread (the level): the file form, printed by autosave_bytes.
 		std::optional<boost::json::value> tree;
 		std::string error;
+		// code_version_of the file the edits were made over, as the document read or wrote it; empty: there is none. The
+		// autosave names the hash of its source only while the file on disk is this one, so a restore never takes a file the
+		// document did not read for a known one (#1823).
+		std::string file_version;
 	};
 
 	// A document the editor autosaves. Editor-internal, not part of document (whose vtable is pinned): the autosave

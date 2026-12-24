@@ -178,6 +178,7 @@ void edt::live_mode_component::load_waiting_modules(std::function<void()> then)
 			egLOG_WARN("editor/trust", "modules not loaded after trust: refused {}; untrusted {}; missing {}",
 				module_list(report.refused), module_list(report.untrusted), module_list(report.missing_required));
 		}
+		if (m_ports.modules_refused) m_ports.modules_refused(report.refused);
 		m_followups.loaded();
 		// A frame later: a build or live mode started now would run beside the layer change of this load.
 		m_ports.layer.register_implicit("edt/project_trust/after", [this] {
