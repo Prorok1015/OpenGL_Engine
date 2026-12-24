@@ -166,9 +166,11 @@ namespace scn {
 		// steps put its value in more than one place, so it is not applied, and prune_stale_records keeps it for a person to
 		// decide; not_migrated: the steps cannot be followed (scn::record_migration::failed), it is applied as written and may
 		// well work, so prune_stale_records keeps it too; field_gone_without_version: a record older than versions sets a field
-		// the type has not got any more (#1255). Each names the record and the type in `what`.
+		// the type has not got any more (#1255). field_gone: a set record of a field the schema of the component's type does not
+		// have (#1124), at the version the type's steps bring it to. Each names the record and the type in `what`.
 		enum class reason : std::uint8_t {
-			node_gone, component_gone, dropped_by_migration, duplicated_by_migration, not_migrated, field_gone_without_version
+			node_gone, component_gone, dropped_by_migration, duplicated_by_migration, not_migrated, field_gone_without_version,
+			field_gone
 		};
 		// Number of the record among `node.overrides` of the node it was found for.
 		std::size_t index = 0;

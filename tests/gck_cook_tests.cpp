@@ -665,6 +665,29 @@ BOOST_AUTO_TEST_CASE(AnOutputAmongTheBuiltModulesIsRefused)
 	BOOST_TEST(migrations_run == 0);
 }
 
+BOOST_AUTO_TEST_CASE(ARecordOfAFieldTheTypeDoesNotHaveIsNotPacked)
+{
+	asset("p.desc", desc_text("prefab_desc", R"("components": { "Light": { "__type": "directional_light_desc" } })"));
+	level(std::format(R"("children": [ {{ "__id": "00000000000000b1", "name": "instance",
+		"components": {{ "prefab_desc": {{ "__type": "prefab_desc", "__version": {}, "__parent": "res://p.desc" }} }},
+		"overrides": [ {{ "target": [], "component": "Light", "path": "/gone", "value": 1, "version": {} }} ] }} ])",
+		descs->current_version("prefab_desc"), descs->current_version("directional_light_desc")));
+
+	const gck::cook_report report = cook_cleaning();
+
+	check_ok(report);
+	BOOST_REQUIRE_EQUAL(report.removed_overrides.size(), 1u);
+	BOOST_TEST(report.removed_overrides.front().what.find("/gone") != std::string::npos);
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const auto* entry = pack->find(res::tag{ "res://main.desc" });
+	BOOST_REQUIRE(entry);
+	std::vector<std::byte> bytes;
+	BOOST_REQUIRE(pack->read(*entry, bytes).empty());
+	const std::string_view text{ reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	BOOST_TEST(text.find("gone") == std::string_view::npos);
+}
+
 BOOST_AUTO_TEST_CASE(TheRecordsOfAnInstanceWhosePrefabDoesNotLoadStay)
 {
 	asset("textures/only.png", "picture");
