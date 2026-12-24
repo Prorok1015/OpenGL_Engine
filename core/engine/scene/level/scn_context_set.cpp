@@ -49,6 +49,11 @@ scn::context_set::~context_set()
 	clear();
 }
 
+void scn::context_set::keep_until_clear(std::shared_ptr<void> object)
+{
+	m_kept.push_back(std::move(object));
+}
+
 void scn::context_set::stop_tasks()
 {
 	ds::task_system* runner = m_layer ? m_layer->task_runner() : nullptr;
@@ -427,6 +432,16 @@ void scn::context_set::refresh_plan_slots(const ecs::system_factory& sf)
 	}
 }
 
+void scn::context_set::set_system_ui_scale(float scale)
+{
+	m_system_ui_scale = scale;
+}
+
+float scn::context_set::system_ui_scale() const
+{
+	return m_system_ui_scale;
+}
+
 void scn::context_set::clear()
 {
 	for (const auto& [id, context] : m_contexts) {
@@ -449,6 +464,9 @@ void scn::context_set::clear()
 		m_embedded->problems.clear();
 		m_embedded->problem_rows.clear();
 		++m_embedded->generation;
+	}
+	while (!m_kept.empty()) {
+		m_kept.pop_back();
 	}
 }
 

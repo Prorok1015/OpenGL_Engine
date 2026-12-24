@@ -1,4 +1,5 @@
 #include "ui_scene.h"
+#include "ui_nodes.h"
 
 #include <snk/model_codec/res_tag.h>
 #include <snk/scene/level/scn_prefab_spawn.h>
@@ -17,6 +18,8 @@
 
 namespace
 {
+	using sandbox::set_text;
+
 	// The level's own text of selected_name: it asks to build this module, for a project opened without it.
 	constexpr std::string_view k_module_hint = "Соберите модуль игры";
 
@@ -34,13 +37,6 @@ namespace
 	res::tag card_art(int index)
 	{
 		return res::tag::make(std::format("ui/textures/art_{:02}.txm.desc", index % sandbox::k_card_art_count));
-	}
-
-	void set_text(entt::registry& reg, entt::entity under, std::string_view node, std::string value)
-	{
-		const entt::entity e = scn::find_node(reg, under, node);
-		if (e == entt::null || !reg.all_of<scn::text_component>(e)) return;
-		reg.patch<scn::text_component>(e, [&](scn::text_component& text) { text.text = std::move(value); });
 	}
 
 	void set_art(entt::registry& reg, entt::entity under, std::string_view node, int index)

@@ -29,6 +29,7 @@
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
 #include "edt_scene_search.h"
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/text_escape.h>
@@ -530,7 +531,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },
 		.stop_live_build = [this] { stop_live_build(); },
 		.play_active = [this] { return m_play && m_play->active(); },
-		.agent = &m_agent_camera });
+		.agent = &m_agent_camera,
+		.memory = data.has_value<ds::frame_metrics>() ? &data.require<ds::frame_metrics>().memory() : nullptr });
 	for (auto& renderer : register_desc_component_renderers(m_context->inspectors())) m_registrations.push_back(std::move(renderer));
 
 	// Wire all controller + panel callbacks

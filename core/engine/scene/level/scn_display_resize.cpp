@@ -128,7 +128,7 @@ namespace
 					say(std::format("it cannot resize: other cameras draw into the target '{}' too", target.view()));
 					continue;
 				}
-				const float scale = scn::display_scale(&fit, static_cast<float>(main.view.viewport.w));
+				const float scale = scn::display_scale(&fit, static_cast<float>(main.view.viewport.w), set.system_ui_scale());
 				const glm::ivec4 rect = scn::display_rect(display.anchors.value_or(scn::display_anchors{}),
 					{ main.view.viewport.z, main.view.viewport.w }, scale);
 				if (rect.z <= 0 || rect.w <= 0) continue;
@@ -141,12 +141,20 @@ namespace
 	}
 }
 
-float scn::display_scale(const display_fit* fit, float frame_height)
+float scn::system_ui_scale(float configured, float monitor)
+{
+	if (is_positive(configured)) return configured;
+	return is_positive(monitor) ? std::min(monitor, k_max_monitor_ui_scale) : 1.f;
+}
+
+float scn::display_scale(const display_fit* fit, float frame_height, float system_scale)
 {
 	const display_fit given = fit ? *fit : display_fit{};
 	const display_fit plain{};
+	const float player = is_positive(given.player_scale) ? given.player_scale : plain.player_scale;
+	const bool scaled = given.mode == display_fit_mode::resize && given.system_scale;
 	return ui_scale(frame_height, is_positive(given.reference_height) ? given.reference_height : plain.reference_height,
-		is_positive(given.player_scale) ? given.player_scale : plain.player_scale);
+		scaled ? player * system_scale : player);
 }
 
 void scn::resize_displays(context_manager& contexts, const glm::ivec2& backbuffer_size)

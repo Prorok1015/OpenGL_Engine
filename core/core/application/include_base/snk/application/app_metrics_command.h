@@ -7,7 +7,7 @@ namespace ds { class frame_metrics; class task_system; }
 
 namespace app
 {
-	// Registers `metrics.get{sections?}`: what a frame costs (ds::frame_metrics) and what the tasks do now. Each call keeps the
+	// Registers `metrics.get{sections?}`: what a frame costs (ds::frame_metrics), who holds the memory and what the tasks do now. Each call keeps the
 	// measuring on for frame_metrics::k_watch_time, so the first answer has no times yet (`measuring`). The Metrics panel of
 	// the editor calls it too, so a person and an agent read the same numbers. `filter` (may be null) decides what a caller
 	// reads of the tasks' names. All of them must outlive the registration.

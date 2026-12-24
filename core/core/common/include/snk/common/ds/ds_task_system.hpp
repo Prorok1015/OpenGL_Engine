@@ -120,6 +120,9 @@ namespace ds {
 		// How many callbacks held by `owner` (or continuations of its tasks) are running now: a game module's layer
 		// refuses to go from inside one of them.
 		[[nodiscard]] SNK_API int running_callbacks(const lifetime& owner);
+		// Whether the task or the main-thread continuation running on this thread belongs to the group of `group`
+		// (task_system::run with a group): what a task started now would join.
+		[[nodiscard]] SNK_API bool running_in_group(const lifetime& group);
 	}
 
 	class task_context

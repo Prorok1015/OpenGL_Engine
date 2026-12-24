@@ -31,6 +31,7 @@
 
 namespace ds { class frame_metrics; }
 namespace rnd { class shader_object_params; }
+namespace gs { class module_images; }
 
 namespace scn
 {
@@ -82,6 +83,9 @@ namespace scn
 		void set_shader_object_reads(const rnd::shader_object_params* reads);
 		// Where the time of the systems goes while it is watched (#1815); null: nowhere.
 		void set_metrics(ds::frame_metrics* metrics) { m_metrics = metrics; }
+		// What a UI unit of the set's displays{resize} is multiplied by (display_fit::system_scale); from the context_manager.
+		void set_system_ui_scale(float scale);
+		float system_ui_scale() const;
 
 		// The tasks a game module started for this set (gs::module_context::run on the main thread while the set is
 		// current(), and the tasks those start in turn for the layer). Each is a task of the layer as well; stopping the
@@ -314,6 +318,9 @@ namespace scn
 		void set_base_services(ecs::system_factory& systems, scn::ecs_assembler& assembler, res::resource_system& resources);
 
 	private:
+		friend class gs::module_images;
+		// Holds `object` until clear() (a level load or switch, the set's end) has dropped the worlds.
+		void keep_until_clear(std::shared_ptr<void> object);
 		void rebuild_context_plan(uint32_t id, ecs::system_factory& sf);
 		// Takes the phase order from sf and re-resolves every context's phases against it.
 		void refresh_plan_slots(const ecs::system_factory& sf);
@@ -378,6 +385,8 @@ namespace scn
 		const rnd::shader_object_params* m_object_reads = nullptr;
 		std::unique_ptr<detail::embedded_worlds> m_embedded;
 		ds::frame_metrics* m_metrics = nullptr;
+		std::vector<std::shared_ptr<void>> m_kept;
+		float m_system_ui_scale = 1.f;
 		std::optional<std::chrono::duration<float>> m_next_dt;
 		std::uint64_t m_serial = 0;
 	};

@@ -772,6 +772,16 @@ void rnd::render_system::set_metrics(ds::frame_metrics* metrics)
 {
 	m_pipeline->metrics = metrics;
 }
+
+void rnd::render_system::report_memory(ds::memory_rows& rows) const
+{
+	m_textures->report_memory(rows);
+	m_geometry->report_memory(rows);
+	m_draw_data->report_memory(rows);
+	m_pipeline->stream.report_memory(rows);
+	m_materials->report_memory(rows);
+}
+
 std::uint64_t rnd::render_system::shader_problems_generation() const
 {
 	// A valid change signal only because neither generation ever decreases.

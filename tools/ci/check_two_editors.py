@@ -170,6 +170,12 @@ def differing_pixels(first, second):
     return float(out.stderr.split()[0])
 
 
+def middle_stands_out(picture):
+    middle = mean_colour(picture, ("center", "10%x10%+0+0"))
+    corner = mean_colour(picture, ("northwest", "10%x10%+0+0"))
+    return sum((a - b) ** 2 for a, b in zip(middle, corner)) ** 0.5 > 8.0
+
+
 def check_picture(editor, config, project, scratch):
     log_path = os.path.join(scratch, "picture.log")
     command = [editor, "--mcp-stdio", "--non-interactive", "--config", config, "--project", project,
@@ -186,25 +192,24 @@ def check_picture(editor, config, project, scratch):
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         wait_until("the level did not settle", 240, lambda: "deterministic scene settled" in read_text(log_path) or None)
         tool(session, next(ids), "play_start")
-        shots = []
-        for index in range(2):
-            # An eighth of a turn at the template's speed: a cube looks the same after a quarter.
-            tool(session, next(ids), "app_advance", {"frames": 30})
-            path = os.path.join(scratch, f"game_{index}.png")
-            wait_until("the Game view gave no picture", 90, lambda: capture_game(session, next(ids), path))
-            time.sleep(1.0)
-            shots.append(wait_until("the Game view gave no picture", 90, lambda: capture_game(session, next(ids), path)))
+        shots = [os.path.join(scratch, f"game_{index}.png") for index in range(2)]
+
+        def drawn():
+            return capture_game(session, next(ids), shots[0]) and middle_stands_out(shots[0]) or None
+
+        # The first frames may come before the shader and the box are loaded.
+        wait_until(f"nothing was drawn in the middle of {shots[0]}", 90, drawn)
+        # An eighth of a turn at the template's speed: a cube looks the same after a quarter.
+        tool(session, next(ids), "app_advance", {"frames": 30})
+        time.sleep(2.0)
+        wait_until("the Game view gave no picture", 90, lambda: capture_game(session, next(ids), shots[1]))
         tool(session, next(ids), "play_stop")
     finally:
         session.kill()
         session.close_files()
-    middle = mean_colour(shots[0], ("center", "10%x10%+0+0"))
-    corner = mean_colour(shots[0], ("northwest", "10%x10%+0+0"))
-    distance = sum((a - b) ** 2 for a, b in zip(middle, corner)) ** 0.5
-    require(distance > 8.0, f"nothing is drawn in the middle of {shots[0]}: {middle} against {corner} in the corner")
     moved = differing_pixels(shots[0], shots[1])
     require(moved > 200, f"the picture did not move between {shots[0]} and {shots[1]}: {moved:.0f} pixels differ")
-    print(f"picture: the middle differs from the corner by {distance:.0f}, {moved:.0f} pixels moved")
+    print(f"picture: something stands in the middle, {moved:.0f} pixels moved")
 
 
 def check_saved_level(project):

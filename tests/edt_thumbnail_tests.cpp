@@ -619,4 +619,28 @@ BOOST_AUTO_TEST_CASE(ARowThatIsNoLongerAskedFor_LeavesTheQueue_SoTheScrolledPast
 	BOOST_TEST(service.entries() <= 2u);
 }
 
+BOOST_AUTO_TEST_CASE(ADecodedPicture_IsHeldUntilItsUpload)
+{
+	service_env env;
+	env.add("a.png");
+	env.add("b.png");
+	edt::thumbnail_service::limits limits;
+	limits.uploads_per_frame = 1;
+	edt::thumbnail_service service(env.make_ports(), limits);
+	(void)service.lookup("root", "a.png");
+	(void)service.lookup("root", "b.png");
+	BOOST_TEST(service.waiting_pixels().count == 0u);
+	service.tick();
+	env.run_tasks();
+	BOOST_TEST(service.waiting_pixels().count == 2u);
+	BOOST_TEST(service.waiting_pixels().bytes == 32u);
+	(void)service.lookup("root", "a.png");
+	(void)service.lookup("root", "b.png");
+	service.tick();
+	BOOST_TEST(env.uploads == 1);
+	BOOST_TEST(service.waiting_pixels().count == 1u);
+	service.release_all();
+	BOOST_TEST(service.waiting_pixels().bytes == 0u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
