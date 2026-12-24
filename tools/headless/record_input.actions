@@ -11,16 +11,15 @@ sleep 1
 click_item menu Game Mode
 wait_log 60 recording the input of Play into
 sleep 3
-click 340 380
+# A drag to its own start is a click held for a few frames: the press and the release of `click` come in one frame, and the game,
+# which reads the state of the buttons once a frame, sees neither.
+drag 340 380 340 380
 sleep 1
-click 590 570
+drag 590 570 590 570
 sleep 1
 drag 640 560 640 300
 sleep 1
-key space
-click 1000 420
+drag 1000 420 1000 420
 # Past the next check of the state: the run is killed here and its recording breaks off, as after a crash.
 sleep 10
 shot headless_out/input_replay/record/played.png
-key F11
-sleep 2

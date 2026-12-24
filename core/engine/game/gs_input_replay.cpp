@@ -28,6 +28,8 @@ namespace fs = std::filesystem;
 
 namespace
 {
+	constexpr std::string_view k_node_id = "scn.node_id";
+
 	class hasher
 	{
 	public:
@@ -60,6 +62,8 @@ namespace
 				const scn::entity_writer::components components = writer.write(reg, entity);
 				unchecked.insert(components.unsaved.begin(), components.unsaved.end());
 				for (const auto& [name, value] : components.saved) {
+					// A prefab spawned by the game gets a random node id; the names and the hierarchy are compared.
+					if (name == k_node_id) continue;
 					hasher& part = parts[std::string{ name.data(), name.size() }];
 					part.add(id);
 					part.add(json::serialize(value));
@@ -84,6 +88,28 @@ namespace
 		}
 		std::map<std::string, std::uint64_t> out;
 		for (const auto& [name, part] : parts) out.emplace(name, part.value());
+		return out;
+	}
+
+	// Every part of the state that differs, for the log: the first one named is seldom the cause.
+	std::string differences_of(const gs::state_digest& recorded, const gs::state_digest& here)
+	{
+		static const std::map<std::string, std::uint64_t> k_none;
+		std::set<std::string> names;
+		const auto collect = [&names](const gs::state_digest& from, const gs::state_digest& to) {
+			for (const auto& [world, parts] : from.worlds) {
+				const auto there = to.worlds.find(world);
+				const auto& others = there == to.worlds.end() ? k_none : there->second;
+				for (const auto& [part, hash] : parts) {
+					const auto other = others.find(part);
+					if (other == others.end() || other->second != hash) names.insert(world.empty() ? part : world + "/" + part);
+				}
+			}
+		};
+		collect(recorded, here);
+		collect(here, recorded);
+		std::string out;
+		for (const std::string& name : names) out += (out.empty() ? "" : ", ") + name;
 		return out;
 	}
 
@@ -479,7 +505,9 @@ void gs::input_replayer::end_frame()
 	const std::uint64_t played = m_report.frames++;
 	if (const std::optional<state_digest> recorded = m_recording->check_after(played)) {
 		++m_report.checks;
-		if (auto difference = first_difference(*recorded, digest_of(m_contexts, *set))) {
+		const state_digest here = digest_of(m_contexts, *set);
+		if (auto difference = first_difference(*recorded, here)) {
+			egLOG_WARN("replay", "what differs after frame {}: {}", played, differences_of(*recorded, here));
 			std::string where = difference->world.empty() ? std::string{ "the blackboard" }
 				: difference->component.empty() ? std::format("the world '{}', which only one of the runs has", difference->world)
 				: std::format("'{}' in the world '{}'", difference->component, difference->world);

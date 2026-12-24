@@ -10,6 +10,8 @@
 #include <snk/input/inp_input_router.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_prefab_spawn.h>
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -81,6 +83,7 @@ void walk(entt::registry& reg)
 	const auto* actions = ctx.find<inp::action_state>();
 	if (actions && actions->pressed("Jump")) ++me.jumps;
 	if (actions && actions->pressed("Leave")) scn::request_level(reg, test_util::ram_res_env::tag_of("second.desc"));
+	if (actions && actions->pressed("Spawn")) static_cast<void>(scn::spawn_prefab(reg, test_util::ram_res_env::tag_of("thing.prefab.desc")));
 }
 
 std::shared_ptr<const inp::action_map> bindings()
@@ -88,6 +91,7 @@ std::shared_ptr<const inp::action_map> bindings()
 	auto map = std::make_shared<inp::action_map>();
 	map->add("Jump", { KB::SPACE });
 	map->add("Leave", { KB::L });
+	map->add("Spawn", { KB::P });
 	return map;
 }
 
@@ -103,6 +107,7 @@ struct host : test_util::scene_env
 		mgr.add_event<inp::action_event>();
 		mgr.catalog().add<walker>("test.walker", desc::bind_described<walker>("test.walker", 1, desc::schema_kind::component));
 		put("second.desc", k_second_level);
+		put("thing.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"name":"part"}]})");
 		BOOST_REQUIRE(mgr.load_level(put("first.desc", k_first_level)));
 		pump();
 		mgr.level_set().set_mode(ecs::run_mode::play);
@@ -671,6 +676,32 @@ BOOST_AUTO_TEST_CASE(TheFrameTheGameDiesIn_IsInTheFile)
 	BOOST_TEST(report.unchecked_frames == 2u);
 	BOOST_TEST(!report.message.empty());
 	BOOST_TEST(second.walker_of("table").clicks == 1);
+}
+
+// The node id of a spawned prefab is random (desc::new_node_id): no part of the state that is compared.
+BOOST_AUTO_TEST_CASE(APrefabTheGameSpawns_IsReplayedThoughItsNodeIdIsAnother)
+{
+	const auto ids_of = [](host& game) {
+		std::vector<std::vector<std::uint64_t>> out;
+		auto& reg = game.mgr.get_set("level").get("table").state();
+		for (const auto [entity, id] : reg.view<scn::spawned_root_component, scn::node_id_component>().each()) out.push_back(id.path);
+		return out;
+	};
+	std::string text;
+	host first;
+	{
+		auto tape = recorder_of(first, text, 2);
+		first.frame(0.01f, tape.get());
+		first.key(KB::P, true);
+		for (int i = 0; i < 4; ++i) first.frame(0.01f, tape.get());
+		tape->finish("done");
+	}
+	host second;
+	const gs::replay_report report = replay(second, read(text));
+	BOOST_TEST((report.status == gs::replay_status::matched), report.message);
+	BOOST_REQUIRE(ids_of(first).size() == 1u);
+	BOOST_REQUIRE(ids_of(second).size() == 1u);
+	BOOST_TEST((ids_of(first) != ids_of(second)));
 }
 
 BOOST_AUTO_TEST_CASE(ActionsBoundAnewDuringTheRun_AreReplayedFromThatFrame)
