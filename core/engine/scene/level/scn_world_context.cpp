@@ -8,6 +8,7 @@
 #include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_operation.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_schema_components.h>
@@ -311,6 +312,7 @@ void scn::world_context::run_phase(size_t order_index, ecs::run_mode mode, const
 	for (const auto& node : phase.nodes) {
 		if (!ecs::mode_runs_system(mode, node.run_in_edit)) continue;
 		PROFILE_SCOPE(node.name.c_str());
+		const engine::log_operation operation("system", node.name, "world", m_name);
 		const ds::metric_scope timed(metrics, ds::metric_kind::system, node.name);
 		node(ctx);
 	}

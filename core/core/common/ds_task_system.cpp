@@ -14,6 +14,7 @@
 
 #include <snk/common/core_thread_utils.hpp>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/logger/engine_log_operation.h>
 
 namespace ds::detail {
 
@@ -469,6 +470,7 @@ namespace ds::detail {
 		if (!m_status.compare_exchange_strong(expected, task_status::running, std::memory_order_acq_rel)) {
 			return false;
 		}
+		const engine::log_operation operation("task", m_desc.name, {}, {}, engine::log_operation::chain::apart);
 
 		task_context ctx;
 		ctx.stop = m_stop.get_token();
@@ -665,6 +667,17 @@ namespace ds::detail {
 		egLOG_WARN("task", "run_pending_main: continuations still queued after {} passes; the rest waits for drain_main", max_passes);
 	}
 
+	namespace {
+		// Catches here, not where the queue calls it: only here an exception still has the name of its task.
+		std::function<void()> named_continuation(std::string task, std::function<void()> fn)
+		{
+			return [task = std::move(task), fn = std::move(fn)] {
+				const engine::log_operation operation("continuation of task", task);
+				run_guarded(fn, "main-thread callback");
+			};
+		}
+	}
+
 	void task_state_base::add_continuation(bool on_main, std::function<void()> fn)
 	{
 		{
@@ -675,9 +688,10 @@ namespace ds::detail {
 			}
 		}
 		if (!on_main) {
+			const engine::log_operation operation("continuation of task", m_desc.name);
 			run_guarded(fn, "task continuation");
 		} else if (auto sys = m_sys.lock()) {
-			sys->post_main(for_main(std::move(fn)), main_class::general);
+			sys->post_main(for_main(named_continuation(m_desc.name, std::move(fn))), main_class::general);
 		}
 	}
 
@@ -695,9 +709,10 @@ namespace ds::detail {
 		}
 		for (auto& c : pending) {
 			if (!c.on_main) {
+				const engine::log_operation operation("continuation of task", m_desc.name);
 				run_guarded(c.fn, "task continuation");
 			} else if (sys) {
-				sys->post_main(for_main(std::move(c.fn)), main_class::general);
+				sys->post_main(for_main(named_continuation(m_desc.name, std::move(c.fn))), main_class::general);
 			}
 		}
 		pending.clear();
