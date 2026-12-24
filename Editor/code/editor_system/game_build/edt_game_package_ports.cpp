@@ -4,6 +4,7 @@
 #include "edt_build_diagnostics.h"
 #include "edt_exe_resources.h"
 #include "edt_path_text.h"
+#include "edt_sdk_configure.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
@@ -163,11 +164,11 @@ std::string edt::build_preset(const fs::path& root, const std::string& preset, c
 	options.working_dir = root / "code";
 	options.environment = chain.environment;
 	set_variable(*options.environment, "SNAKE_SDK_DIR", utf8_of(sdk));
-	const std::u8string sdk_text = sdk.generic_u8string();
-	const std::vector<std::string> configure{ "--preset", preset,
-		"-Dsnake_sdk_DIR:PATH=" + std::string(sdk_text.begin(), sdk_text.end()) };
+	const sdk_configure configure(root, preset, sdk);
+	if (!configure.notice().empty()) egLOG_WARN("project/package", "{}", std::string_view(configure.notice()).substr(3));
+	const std::vector<std::string> configure_args = configure.args();
 	const std::vector<std::string> build{ "--build", "--preset", preset };
-	for (const auto* args : { &configure, &build }) {
+	for (const auto* args : { &configure_args, &build }) {
 		std::deque<std::string> tail;
 		build_output_parser parser;
 		const auto outcome = run(chain.cmake, *args, options, [&parser, keep = keep_tail(tail)](std::string_view line) {
@@ -181,6 +182,7 @@ std::string edt::build_preset(const fs::path& root, const std::string& preset, c
 			return std::format("the preset '{}' did not build ({}): see the log", preset,
 				outcome.error.empty() ? std::format("exit code {}", outcome.exit_code) : outcome.error);
 		}
+		if (args == &configure_args) configure.note_configured();
 	}
 	return {};
 }
