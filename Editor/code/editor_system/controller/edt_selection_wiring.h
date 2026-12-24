@@ -15,7 +15,8 @@ namespace edt
 
 	// Routes the selection between the hierarchy, the inspector and the viewport through selection_service
 	// and editor_events instead of direct callbacks. Sets scene_editor::on_before_modify,
-	// world_controller::on_world_switched and the hierarchy's node-selected callback. The returned
+	// world_controller::on_world_switched, the hierarchy's node-selected callback and scene_document's calls around a
+	// change: the selection is cleared before the nodes move and made again, by ids, once the world is rebuilt. The returned
 	// connections keep the subscriptions alive; subscription order is the order the old callbacks ran in.
 	// The hierarchy panel still draws and edits its own selection; a selection made elsewhere is not mirrored
 	// into it, only a cleared one is. Play's Stop restores one through scene_hierarchy_panel::select_path.

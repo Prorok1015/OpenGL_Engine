@@ -1,9 +1,11 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include "test_inspector_window.hpp"
 #include "edt_inspector_panel.h"
 #include "edt_scene_editor.h"
 #include "edt_scene_hierarchy_panel.h"
 #include "edt_selection_wiring.h"
+#include "edt_ui_probe.h"
 #include "edt_viewport_pick_apply.h"
 #include "edt_scene_document.h"
 #include "edt_world_controller.h"
@@ -12,12 +14,17 @@
 #include <snk/editor/edt_selection_service.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <map>
+#include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 // selection_service and the routing that replaced the hierarchy -> inspector/viewport callbacks.
-// Not covered headless: the hierarchy's own click callback (needs an ImGui frame) and the inspector's
-// state (no accessors). The viewport is a std::function here; the real panel needs a gui_system.
+// Not covered headless: the inspector's state (no accessors). The viewport is a std::function here; the real panel needs a gui_system.
 
 namespace {
 
@@ -48,6 +55,24 @@ struct selection_fixture : test_util::scene_env
 		return ent;
 	}
 
+	static scn::prefab_desc::prefab_node node_of(uint64_t id, std::vector<scn::prefab_desc::prefab_node> children = {})
+	{
+		scn::prefab_desc::prefab_node node;
+		node.name = "n" + std::to_string(id);
+		node.node_id = id;
+		node.children = std::move(children);
+		return node;
+	}
+
+	std::vector<scn::prefab_desc::prefab_node>& nodes() { return state.world_descs[0].get_root().children; }
+
+	// The world 1 { 10, 11 }, 2 with an empty history.
+	void take_tree()
+	{
+		nodes() = { node_of(1, { node_of(10), node_of(11) }), node_of(2) };
+		state.reset_history();
+	}
+
 	edt::selection at(std::vector<uint64_t> path)
 	{
 		edt::selection value;
@@ -68,6 +93,95 @@ struct selection_fixture : test_util::scene_env
 	std::vector<ecs::entity> viewport;
 	std::vector<std::string> order;
 	std::vector<edt::connection> connections;
+};
+
+// The hierarchy drawn without a GPU and driven by a real mouse at the places its probe reports.
+struct hierarchy_window_fixture : selection_fixture
+{
+	hierarchy_window_fixture()
+	{
+		hierarchy.set_ui_probe(std::make_shared<edt::ui_probe>([this](const std::string& line) {
+			const std::size_t end = line.rfind('\'');
+			const std::string item = line.substr(0, end + 1);
+			ImVec2 at;
+			std::istringstream state(line.substr(end + 1));
+			std::string word;
+			if (state >> word >> at.x >> at.y && word == "center") places[item] = at;
+			else places.erase(item);
+		}));
+		hierarchy.set_on_delete_node([this](uint64_t id) { run([&] { editor.delete_entity(id); }); });
+		hierarchy.set_on_delete_nodes([this](const std::vector<uint64_t>& ids) { run([&] { editor.delete_entities(ids); }); });
+		hierarchy.set_on_duplicate_node([this](uint64_t id) { run([&] { editor.duplicate_entity(id); }); });
+		hierarchy.set_on_duplicate_nodes([this](const std::vector<uint64_t>& ids) { run([&] { editor.duplicate_entities(ids); }); });
+		hierarchy.set_on_reparent_node([this](uint64_t id, uint64_t parent, int place) {
+			run([&] { editor.reparent_entity(id, parent, place); });
+		});
+		take_tree();
+		frames(3);
+		click("item hierarchy_toggle 'n1'", 0);
+		BOOST_REQUIRE(places.contains("item hierarchy 'n10'"));
+	}
+
+	// While a row or its menu is drawn, a tree level is open or the menu's popup is the current window.
+	template<class Edit>
+	void run(Edit&& edit)
+	{
+		++edits;
+		if (!(ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_Popup) && ImGui::GetCurrentWindow()->DC.TreeDepth == 0) ++edits_after_the_tree;
+		edit();
+	}
+
+	void frames(int count)
+	{
+		for (int i = 0; i < count; ++i) {
+			imgui.frame([&] {
+				ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+				ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize, ImGuiCond_Always);
+				hierarchy.render();
+			});
+		}
+	}
+
+	ImVec2 place(const std::string& item) const
+	{
+		const auto found = places.find(item);
+		BOOST_REQUIRE_MESSAGE(found != places.end(), "not drawn: " << item);
+		return found->second;
+	}
+
+	void move_to(const std::string& item)
+	{
+		const ImVec2 at = place(item);
+		ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+		frames(2);
+	}
+
+	void click(const std::string& item, int button)
+	{
+		move_to(item);
+		ImGui::GetIO().AddMouseButtonEvent(button, true);
+		frames(2);
+		ImGui::GetIO().AddMouseButtonEvent(button, false);
+		frames(3);
+	}
+
+	void choose(const std::string& row, const std::string& entry)
+	{
+		click("item hierarchy '" + row + "'", 1);
+		click("item hierarchy_menu '" + entry + "'", 0);
+	}
+
+	std::vector<uint64_t> ids_below(const scn::prefab_desc::prefab_node& node)
+	{
+		std::vector<uint64_t> ids;
+		for (const auto& child : node.children) ids.push_back(child.node_id);
+		return ids;
+	}
+
+	test_util::imgui_ctx imgui;
+	std::map<std::string, ImVec2> places;
+	int edits = 0;
+	int edits_after_the_tree = 0;
 };
 
 }
@@ -140,7 +254,7 @@ BOOST_AUTO_TEST_CASE(Service_WithoutARegistryProviderHasNoEntity)
 	BOOST_CHECK(bare.entity() == entt::null);
 }
 
-BOOST_AUTO_TEST_CASE(Edit_ClearsTheSelectionBeforeTheDescChanges)
+BOOST_AUTO_TEST_CASE(Edit_ClearsTheSelectionBeforeTheDescChanges_AndSelectsTheNodeAgainAfter)
 {
 	scn::prefab_desc::prefab_node node;
 	node.name = "n";
@@ -151,14 +265,17 @@ BOOST_AUTO_TEST_CASE(Edit_ClearsTheSelectionBeforeTheDescChanges)
 	service.select(at({ 11 }));
 	BOOST_REQUIRE(hierarchy.get_selected_node());
 	viewport.clear();
+	std::vector<std::pair<bool, std::size_t>> seen; // empty, nodes in the world by then
+	auto later = events.selection_changed.subscribe([&](const edt::selection& sel) { seen.emplace_back(sel.empty(), nodes().size()); });
 
 	editor.create_entity("Empty"); // on_before_modify; no level is loaded, so the push itself bails out
 
-	BOOST_TEST(!service.has_selection());
-	BOOST_TEST(hierarchy.get_selected_node() == nullptr);
-	BOOST_REQUIRE(viewport.size() == 1u);
+	BOOST_TEST((seen == std::vector<std::pair<bool, std::size_t>>{ { true, 1u }, { false, 2u } }));
+	BOOST_TEST(service.current().path == std::vector<uint64_t>{ 11 });
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0]);
+	BOOST_REQUIRE(viewport.size() == 2u);
 	BOOST_CHECK(viewport[0] == entt::null);
-	BOOST_CHECK(reg.valid(ent));
+	BOOST_CHECK(viewport[1] == ent);
 }
 
 BOOST_AUTO_TEST_CASE(Undo_ClearsTheSelectionBeforeTheDescChanges)
@@ -184,6 +301,134 @@ BOOST_AUTO_TEST_CASE(Undo_ClearsTheSelectionBeforeTheDescChanges)
 	BOOST_TEST(!service.has_selection());
 	BOOST_TEST(hierarchy.get_selected_node() == nullptr);
 	BOOST_TEST(state.world_descs[0].get_root().children.empty());
+}
+
+BOOST_AUTO_TEST_CASE(UndoAndRedo_KeepTheNodeThatStays)
+{
+	take_tree();
+	editor.create_entity("Empty");
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 11 }, {}));
+
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(nodes().size() == 2u);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0].children[1]);
+	BOOST_TEST(inspector.selected_node() == &nodes()[0].children[1]);
+
+	BOOST_REQUIRE(state.redo());
+	BOOST_TEST(nodes().size() == 3u);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0].children[1]);
+}
+
+BOOST_AUTO_TEST_CASE(AMovedNode_StaysSelectedUnderItsNewParent_AndAfterTheUndo)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+
+	editor.reparent_entity(10, 2, -1);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2, 10 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[1].children[0]);
+
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 10 }));
+
+	hierarchy.select_paths({ { 1, 10 }, { 1, 11 } }, edt::pick_op::replace);
+	editor.reparent_entity(1, 2, -1);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 10, 11 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2, 1, 11 }));
+}
+
+// Not its parent: the next Delete would remove a node nobody selected.
+BOOST_AUTO_TEST_CASE(ANodeThatIsGone_LeavesNothingSelected_AndTheUndoDoesNotGuess)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+
+	editor.delete_entity(10);
+	BOOST_TEST(!service.has_selection());
+	BOOST_TEST(hierarchy.get_selected_node() == nullptr);
+
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(!service.has_selection());
+
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	editor.delete_entity(1);
+	BOOST_TEST(!service.has_selection());
+}
+
+BOOST_AUTO_TEST_CASE(OfSeveralNodes_TheOnesThatStayAreSelected)
+{
+	take_tree();
+	hierarchy.select_paths({ { 1, 10 }, { 2 }, { 1, 11 } }, edt::pick_op::replace);
+
+	editor.create_entity("Empty");
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 2, 10, 11 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+
+	editor.delete_entity(11);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 2, 10 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2 })); // the last one left takes the Inspector
+
+	editor.delete_entity(2);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 10 }));
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 10 }));
+
+	editor.delete_entities({ 10 });
+	BOOST_TEST(hierarchy.selected_node_ids().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ASelectionMadeOrDroppedByAPerson_IsNotBroughtBackByALaterEdit)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	service.clear();
+	editor.create_entity("Empty");
+	BOOST_TEST(!service.has_selection());
+
+	BOOST_REQUIRE(hierarchy.select_path({ 2 }, {}));
+	editor.create_entity("Empty");
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 2 }));
+}
+
+// An edit that threw between about_to_change() and commit().
+BOOST_AUTO_TEST_CASE(AChangeWithoutACommit_DoesNotOverrideWhatThePersonDidSince)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	state.about_to_change();
+	service.clear();
+	state.commit("Another edit");
+	BOOST_TEST(!service.has_selection());
+
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 10 }, {}));
+	state.about_to_change();
+	BOOST_REQUIRE(hierarchy.select_path({ 2 }, {}));
+	service.clear();
+	editor.create_entity("Empty");
+	BOOST_TEST(!service.has_selection());
+}
+
+BOOST_AUTO_TEST_CASE(ACommitMadeByAListenerOfTheClear_RestoresNothingBeforeTheNodesMove)
+{
+	take_tree();
+	BOOST_REQUIRE(hierarchy.select_path({ 1, 11 }, {}));
+	bool nested = false;
+	bool empty_after_nested = false;
+	auto committing = events.selection_changed.subscribe([&](const edt::selection& sel) {
+		if (!sel.empty() || nested) return;
+		nested = true;
+		nodes()[1].name = "typed";
+		state.commit("Edit node");
+		empty_after_nested = !service.has_selection();
+	});
+
+	editor.delete_entity(10);
+
+	BOOST_TEST(nested);
+	BOOST_TEST(empty_after_nested);
+	BOOST_TEST((service.current().path == std::vector<uint64_t>{ 1, 11 }));
+	BOOST_TEST(hierarchy.get_selected_node() == &nodes()[0].children[0]);
 }
 
 BOOST_AUTO_TEST_CASE(Push_FindsTheRespawnedEntityAfterTheListenersOfDocumentChanged)
@@ -393,6 +638,51 @@ BOOST_AUTO_TEST_CASE(ApplyViewportPick_BoxSingleClickAndEmptySpace_TakeTheirOwnB
 	edt::apply_viewport_pick(hierarchy, service, { paths{ { 1 } }, edt::pick_op::replace, false });
 	edt::apply_viewport_pick(hierarchy, service, { paths{}, edt::pick_op::replace, true });
 	BOOST_TEST(service.current().empty());
+}
+
+// The menu of a row is drawn inside the loop over its siblings, the edit changes that very vector.
+BOOST_FIXTURE_TEST_CASE(DeleteAndDuplicateOfAChildFromItsMenu_RunAfterTheTreeIsDrawn, hierarchy_window_fixture)
+{
+	choose("n10", "Duplicate");
+	BOOST_REQUIRE_EQUAL(nodes()[0].children.size(), 3u);
+	BOOST_TEST(nodes()[0].children[0].node_id == 10u);
+	BOOST_TEST(nodes()[0].children[2].node_id == 11u);
+
+	choose("n11", "Delete");
+	BOOST_REQUIRE_EQUAL(nodes()[0].children.size(), 2u);
+	choose("n10", "Delete");
+	BOOST_REQUIRE_EQUAL(nodes()[0].children.size(), 1u);
+	BOOST_TEST(edits == 3);
+	BOOST_TEST(edits_after_the_tree == 3);
+}
+
+BOOST_FIXTURE_TEST_CASE(DeleteSelectionFromAChildsMenu_TakesItsParentToo, hierarchy_window_fixture)
+{
+	hierarchy.select_paths({ { 1 }, { 1, 10 }, { 1, 11 } }, edt::pick_op::replace);
+	choose("n10", "Duplicate Selection");
+	BOOST_TEST(nodes().size() == 3u);
+	BOOST_TEST(nodes()[0].children.size() == 4u);
+	BOOST_TEST((hierarchy.selected_node_ids() == std::vector<uint64_t>{ 1, 10, 11 }));
+
+	choose("n10", "Delete Selection");
+	BOOST_TEST(nodes().size() == 2u);
+	BOOST_TEST(hierarchy.selected_node_ids().empty());
+	BOOST_TEST(edits == 2);
+	BOOST_TEST(edits_after_the_tree == 2);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADragOfAChildOntoAnotherRow_MovesItAfterTheTreeIsDrawn, hierarchy_window_fixture)
+{
+	move_to("item hierarchy 'n10'");
+	ImGui::GetIO().AddMouseButtonEvent(0, true);
+	frames(2);
+	move_to("item hierarchy 'n2'");
+	ImGui::GetIO().AddMouseButtonEvent(0, false);
+	frames(3);
+	BOOST_TEST((ids_below(nodes()[0]) == std::vector<uint64_t>{ 11 }));
+	BOOST_TEST((ids_below(nodes()[1]) == std::vector<uint64_t>{ 10 }));
+	BOOST_TEST(edits == 1);
+	BOOST_TEST(edits_after_the_tree == 1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

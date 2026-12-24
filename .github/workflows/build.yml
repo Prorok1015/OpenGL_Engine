@@ -1047,7 +1047,7 @@ jobs:
         if: always()
         working-directory: build/${{ matrix.preset }}
         run: >-
-          python3 ${{ github.workspace }}/tools/ci/report_section_span.py unit_tests
+          python3 ${{ github.workspace }}/tools/ci/report_section_span.py --catches . unit_tests
           CMakeFiles/unit_tests.dir Editor/code/editor_system/libeditor_systemd.a
 
       - name: Compiler cache statistics
