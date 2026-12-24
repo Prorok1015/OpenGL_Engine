@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace desc { class desc_system; }
-namespace ds { class frame_metrics; }
+namespace ds { class frame_metrics; class memory_rows; }
 namespace res { class resource_system; class tag; }
 
 // The managers are the renderer's own: the header only names them. A caller that needs the texture manager
@@ -108,6 +108,9 @@ namespace rnd
 		// Where the GPU time of the passes and the draws go while it is watched (#1815); null: nowhere. It must outlive the render
 		// system or be taken back. Its type is base-only (include_base/), not a module API.
 		SNK_API void set_metrics(ds::frame_metrics* metrics);
+		// What the renderer holds (#1816): its textures and buffers as the engine estimates them, not the driver, and without the
+		// window's own buffers, the small constant buffers of the passes and the editor's interface. Main thread, between frames.
+		SNK_API void report_memory(ds::memory_rows& rows) const;
 
 		SNK_API void set_skinning_manager(rnd::skinning_manager* sm);
 		SNK_API rnd::skinning_manager* get_skinning_manager() const;

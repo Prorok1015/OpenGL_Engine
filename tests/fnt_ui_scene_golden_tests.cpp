@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 
+#include "ui_sandbox_generator.hpp"
 #include "ui_sandbox_scene.hpp"
 #include "text_golden.hpp"
 #include <snk/desc/desc_system.h>
@@ -149,6 +150,11 @@ namespace
 			golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), picture(name));
 		}
 	};
+
+	struct generator_picture_fixture : ui_scene_picture_fixture
+	{
+		test_util::generator_game game{ storage, tasks };
+	};
 }
 
 BOOST_FIXTURE_TEST_SUITE(AppEngineGlPictureTests, ui_scene_picture_fixture)
@@ -215,6 +221,18 @@ BOOST_AUTO_TEST_CASE(UiRoom_ReviewFrames, * tt::disabled())
 	click(card(3));
 	click_at(on_monitor_node("slot"));
 	keep_for_review("05_room_hud_card_in_the_slot");
+}
+
+BOOST_FIXTURE_TEST_CASE(UiGenerator_ReviewFrames, generator_picture_fixture, * tt::disabled())
+{
+	level_path = "levels/generator.desc";
+	hud_target = res::tag{ res::tag::memory, "__generator_hud" };
+	show({ 1920, 1080 }, 1.f);
+	keep_for_review("06_generator_picture");
+
+	click(hud_node("refuse"));
+	click(hud_node("create"));
+	keep_for_review("07_generator_refused");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -11,6 +11,7 @@
 #include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_camera_controller_system.h>
 #include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_component_memory.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_setting_changed.h>
 #include <snk/scene/scn_timeline_player.h>
@@ -25,6 +26,13 @@
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/render/rnd_render_system.h>
+
+namespace {
+// The rows of the worlds in the memory report (#1816); its own type, as the storage keeps one entry a type.
+struct scene_memory {
+  ds::memory_registration components;
+};
+}
 
 void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<inp::action_event>({}, &inp::action_event_json);
@@ -88,6 +96,8 @@ void scn::scene_init(ds::app_data_storage &store) {
   contexts.set_shader_object_reads(&render_system.shader_object_reads());
   if (store.has_value<ds::frame_metrics>()) {
     contexts.set_metrics(&store.require<ds::frame_metrics>());
+    store.construct<scene_memory>().components = store.require<ds::frame_metrics>().memory().add(
+        "scene", [&contexts](ds::memory_rows& rows) { scn::report_component_memory(contexts, rows); });
   }
 }
 
@@ -97,6 +107,9 @@ void scn::stop_scene_loads(ds::app_data_storage &store) {
 }
 
 void scn::scene_term(ds::app_data_storage &store) {
+  if (store.has_value<scene_memory>()) {
+    store.destruct<scene_memory>();
+  }
 	store.destruct<rnd::frame_assembler>();
   store.destruct<scn::hot_reload_manager>();
   store.destruct<rnd::skinning_manager>();

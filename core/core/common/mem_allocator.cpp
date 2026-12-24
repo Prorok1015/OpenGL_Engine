@@ -1,4 +1,6 @@
 #include <snk/common/mem_allocator.h>
+#include <snk/common/eng_memory_report.h>
+#include <atomic>
 #include <cstddef>
 #include <snk/common/mem_linear_allocator.h>
 #include <snk/common/mem_debug_resource.h>
@@ -7,6 +9,9 @@
 namespace {
 
 	constexpr std::size_t default_frame_capacity = 2 * 1024 * 1024; // 2 MB
+
+	std::atomic<std::uint64_t> held_bytes{ 0 };
+	std::atomic<std::uint64_t> held_buffers{ 0 };
 
 	struct frame_allocator_storage
 	{
@@ -22,7 +27,17 @@ namespace {
 #endif
 		{
 			egLOG_INFO("memory/frame_allocator", "Frame allocator initialized: {} bytes", capacity);
+			held_bytes += linear.capacity();
+			++held_buffers;
 		}
+
+		~frame_allocator_storage()
+		{
+			held_bytes -= linear.capacity();
+			--held_buffers;
+		}
+		frame_allocator_storage(const frame_allocator_storage&) = delete;
+		frame_allocator_storage& operator=(const frame_allocator_storage&) = delete;
 
 		std::pmr::memory_resource* resource() noexcept
 		{
@@ -80,6 +95,11 @@ namespace ds {
 		auto& storage = get_storage();
 		storage.note_peak();
 		return { storage.linear.used(), storage.peak, storage.linear.capacity(), storage.linear.overflow_block_count() };
+	}
+
+	frame_allocator_buffers frame_allocator_held()
+	{
+		return { held_bytes.load(), held_buffers.load() };
 	}
 
 } // namespace ds

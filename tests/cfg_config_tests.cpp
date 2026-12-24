@@ -158,6 +158,7 @@ BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 	BOOST_TEST(run_cli({ "--headless", "--package" }) == 1);
 	BOOST_TEST(*command == "package");
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--cook-only" }), std::invalid_argument);
+	BOOST_CHECK_THROW(run_cli({ "--headless", "--allow-outdated" }), std::invalid_argument);
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--output", "out" }), std::invalid_argument);
 	BOOST_CHECK_THROW(run_cli({ "--headless", "--package", "--cook-only", "--migrate" }), std::invalid_argument);
 }

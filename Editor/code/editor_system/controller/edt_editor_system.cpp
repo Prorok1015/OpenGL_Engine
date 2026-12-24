@@ -29,6 +29,7 @@
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
 #include "edt_scene_search.h"
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/text_escape.h>
@@ -526,7 +527,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },
 		.stop_live_build = [this] { stop_live_build(); },
 		.play_active = [this] { return m_play && m_play->active(); },
-		.agent = &m_agent_camera });
+		.agent = &m_agent_camera,
+		.memory = data.has_value<ds::frame_metrics>() ? &data.require<ds::frame_metrics>().memory() : nullptr });
 	for (auto& renderer : register_desc_component_renderers(m_context->inspectors())) m_registrations.push_back(std::move(renderer));
 
 	// Wire all controller + panel callbacks
@@ -1477,7 +1479,8 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 			egLOG_WARN("project/package", "Save All: {}", outcome.error);
 		}
 	};
-	ports.prepare = [this, &data, project](const std::filesystem::path& output, const std::string& sources)
+	const auto post_main = ports.post_main;
+	ports.prepare = [this, &data, project, post_main](const std::filesystem::path& output, const std::string& sources)
 		-> std::variant<game_package_component::package_work, std::string> {
 		const package_tools tools = configured_package_tools();
 		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
@@ -1492,8 +1495,15 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		}
 		// The layer stays while the job runs: no module is built or reloaded meanwhile (blocker).
 		const desc::desc_system* descs = m_services.descs();
-		ports.cook = [request, declared = std::move(declared), descs](const std::filesystem::path& pack, std::stop_token stop) {
-			return gck::cook_project({ request.root, request.engine_resources, pack, declared, false, {} }, { *descs, {}, stop });
+		res::resource_system* resources = m_services.resources();
+		const scn::ecs_assembler* assembler = m_services.assembler();
+		ports.cook = [request, declared = std::move(declared), descs, resources, assembler, post_main](
+			const std::filesystem::path& pack, std::stop_token stop) {
+			gck::cook_context context{ *descs, {}, stop };
+			context.resources = resources;
+			context.assembler = assembler;
+			context.on_main = main_thread_hops(post_main, std::move(stop));
+			return gck::cook_project({ request.root, request.engine_resources, pack, declared, false, {} }, context);
 		};
 		return game_package_component::package_work(
 			[request, ports, tools](std::stop_token stop, const std::function<void(package_stage)>& on_stage) mutable {

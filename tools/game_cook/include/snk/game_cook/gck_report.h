@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,6 +76,8 @@ namespace gck
 		std::vector<packed_file> files;
 		std::vector<std::string> unreached;
 		std::vector<removed_override> removed_overrides;
+		// With cook_request::allow_outdated: the files that were migrated in the copy; the project keeps them as they were.
+		std::vector<std::string> migrated;
 		// In the order they were found.
 		std::vector<problem> problems;
 
@@ -90,6 +93,8 @@ namespace gck
 	std::string to_text(const problem& found);
 
 	std::string report_json(const cook_report& report);
+	// What report_json wrote; nullopt for anything else.
+	std::optional<cook_report> report_from_json(std::string_view text);
 	// A summary for a person: the totals, the sizes by type, the largest files, the problems; the full lists are in the JSON.
 	std::string report_markdown(const cook_report& report);
 }

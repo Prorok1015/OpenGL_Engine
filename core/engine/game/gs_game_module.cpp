@@ -1,4 +1,5 @@
 #include <snk/game/gs_game_module.h>
+#include "gs_module_images.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_game_settings_registry.h>
@@ -13,12 +14,14 @@
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
 #include <snk/scene/scn_schema_components.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_sinks.h>
+#include <algorithm>
 #include <format>
 #include <memory>
 #include <stdexcept>
@@ -100,6 +103,8 @@ namespace {
 			m_storage.require<gs::module_context>().withdraw_package_assets();
 			// Already gone, unless the module's shutdown threw before that.
 			m_storage.require<gs::module_context>().release_pass_types();
+			// After the continuations above, which may still register one.
+			m_storage.require<gs::module_context>().release_images();
 			// Before destroy_layer like the registry's remove() above; the two do not depend on each other.
 			restore_material_compiler();
 			if (m_active) {
@@ -253,6 +258,103 @@ gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registr
 	m_package_assets(assets), m_module(module)
 {
 	if (m_input) m_layer.keep(module_input_cleanup{ m_input->liveness() });
+	if (!m_render) {
+		m_no_images = "the engine draws nothing";
+		return;
+	}
+	const res::tag root{ m_layer.resources().write_prefix() };
+	std::string_view owner = root.relative();
+	if (constexpr std::string_view folder = "modules/"; owner.starts_with(folder)) owner.remove_prefix(folder.size());
+	if (owner.ends_with('/')) owner.remove_suffix(1);
+	if (const std::string why = module_images::name_problem(owner); !why.empty()) {
+		m_no_images = std::format("the module's name cannot be a part of a tag: {}", why);
+		return;
+	}
+	m_images = std::make_shared<module_images>(m_render->get_texture_manager(), owner);
+}
+
+gs::module_images* gs::module_context::images_here(std::string_view call) const
+{
+	if (!m_images) {
+		return nullptr;
+	}
+	if (!m_images->textures().on_owner_thread()) {
+		egLOG_ERROR("render/texture", "module_context::{}: main thread only, use then_main", call);
+		return nullptr;
+	}
+	return m_images.get();
+}
+
+scn::context_set* gs::module_context::running_set() const
+{
+	if (scn::context_set* set = scn::context_set::current()) {
+		return set->layer() == &m_layer ? set : nullptr;
+	}
+	scn::context_set* running = nullptr;
+	if (m_contexts) {
+		m_contexts->for_each_set([&](scn::context_set& set) {
+			if (set.layer() == &m_layer && ds::detail::running_in_group(set.tasks())) running = &set;
+		});
+	}
+	return running;
+}
+
+res::tag gs::module_context::register_runtime(std::string_view name, const std::function<rnd::texture_id(const res::tag&)>& add)
+{
+	if (!m_images) {
+		if (!m_no_images_said.exchange(true)) egLOG_ERROR("render/texture", "the module registers no images: {}", m_no_images);
+		return {};
+	}
+	module_images* images = images_here("register_image");
+	if (!images) {
+		return {};
+	}
+	if (images->closed()) {
+		egLOG_ERROR("render/texture", "the module's image is not registered: the module is being unloaded");
+		return {};
+	}
+	scn::context_set* set = running_set();
+	const res::tag image = images->tag_for(set, name);
+	if (!image.is_valid() || !images->has_room_for(image) || !add(image).is_valid()) {
+		return {};
+	}
+	images->add(m_images, image, set);
+	return image;
+}
+
+res::tag gs::module_context::register_image(std::string_view name, std::span<const std::byte> encoded, rnd::runtime_image_options options)
+{
+	return register_runtime(name, [&](const res::tag& image) { return m_images->textures().register_image(image, encoded, options); });
+}
+
+res::tag gs::module_context::register_pixels(std::string_view name, std::span<const std::uint8_t> rgba, glm::ivec2 size,
+	rnd::runtime_image_options options)
+{
+	return register_runtime(name, [&](const res::tag& image) { return m_images->textures().register_pixels(image, rgba, size, options); });
+}
+
+bool gs::module_context::release_image(const res::tag& image)
+{
+	module_images* images = images_here("release_image");
+	return images && images->release(image);
+}
+
+bool gs::module_context::image_ready(const res::tag& image) const
+{
+	const module_images* images = images_here("image_ready");
+	return images && images->contains(image) && images->textures().is_ready(images->textures().id_of(image));
+}
+
+bool gs::module_context::image_failed(const res::tag& image) const
+{
+	const module_images* images = images_here("image_failed");
+	return images && images->contains(image)
+		&& (images->textures().registration_failed(image) || images->textures().has_failed(images->textures().id_of(image)));
+}
+
+void gs::module_context::release_images()
+{
+	if (m_images) m_images->close();
 }
 
 bool gs::module_context::package_asset(std::string_view tag)

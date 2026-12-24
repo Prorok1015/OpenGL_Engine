@@ -3,6 +3,7 @@
 #include "edt_toolchain.h"
 #include <snk/project/prj_project.h>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -54,6 +55,11 @@ namespace edt
 	// Runs the packaged game headless, without SNAKE_SDK_DIR, until its start level loaded; why it failed, or empty.
 	std::string trial_run_game(const std::filesystem::path& exe, std::stop_token stop,
 		std::chrono::seconds limit = k_package_trial_limit);
+
+	// cook_context::on_main of a cook on a worker: `fn` is posted to the main thread and waited for. A stop before the main
+	// thread took it gives false: the main thread may be the one waiting for this cook to end.
+	std::function<bool(const std::function<void()>& fn)> main_thread_hops(
+		std::function<void(std::function<void()>)> post_main, std::stop_token stop);
 
 	// Everything but build_module, cook and on_stage.
 	package_ports make_package_ports(const package_request& request, const package_tools& tools);

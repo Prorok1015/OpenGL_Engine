@@ -31,6 +31,7 @@
 #include <snk/project/prj_project.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include "geom/rnd_geometry_desc_adapter.h"
+#include "rnd_memory_report.h"
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/rnd_pass_desc.h>
@@ -190,6 +191,7 @@ namespace {
 		cmd::registration capture;
 		cmd::registration compare;
 		cmd::registration textures;
+		ds::memory_registration memory;
 	};
 
 	std::size_t budget_of(int configured)
@@ -432,6 +434,13 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 		commands.capture = rnd::register_capture_commands(data.require<cmd::command_registry>(), capture);
 		commands.compare = rnd::register_capture_compare_command(data.require<cmd::command_registry>(), capture, res_sys);
 		commands.textures = rnd::register_texture_commands(data.require<cmd::command_registry>(), render_system.get_texture_manager());
+	}
+	if (data.has_value<res::resource_sizes>()) {
+		data.require<res::resource_sizes>().add(&rnd::size_of_render_resource);
+	}
+	if (data.has_value<ds::frame_metrics>()) {
+		commands.memory = data.require<ds::frame_metrics>().memory().add("render",
+			[&render_system](ds::memory_rows& rows) { render_system.report_memory(rows); });
 	}
 }
 }

@@ -19,6 +19,7 @@
 #include <deque>
 #include <format>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -288,6 +289,35 @@ std::string edt::trial_run_game(const fs::path& exe, std::stop_token stop, std::
 	if (!outcome.error.empty()) return std::format("the packaged game did not start: {}", outcome.error);
 	if (outcome.exit_code != 0) return std::format("the packaged game exited with {}:{}", outcome.exit_code, joined(tail));
 	return {};
+}
+
+std::function<bool(const std::function<void()>& fn)> edt::main_thread_hops(
+	std::function<void(std::function<void()>)> post_main, std::stop_token stop)
+{
+	return [post_main = std::move(post_main), stop = std::move(stop)](const std::function<void()>& fn) {
+		struct hop
+		{
+			// By the main thread before it runs `fn`, or by the waiter that gives up: `fn` lives only while it waits.
+			std::atomic_flag claimed;
+			std::promise<void> done;
+		};
+		const auto item = std::make_shared<hop>();
+		std::future<void> ran = item->done.get_future();
+		post_main([item, work = &fn] {
+			if (item->claimed.test_and_set()) return;
+			try {
+				(*work)();
+				item->done.set_value();
+			} catch (...) {
+				item->done.set_exception(std::current_exception());
+			}
+		});
+		while (ran.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
+			if (stop.stop_requested() && !item->claimed.test_and_set()) return false;
+		}
+		ran.get();
+		return true;
+	};
 }
 
 edt::package_ports edt::make_package_ports(const package_request& request, const package_tools& tools)

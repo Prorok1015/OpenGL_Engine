@@ -1,4 +1,5 @@
 #include "rnd_geom_manager.h"
+#include <snk/common/eng_memory_report.h>
 #include <snk/driver/rnd_buffer_interface.h>
 #include <snk/resource/res_system.h>
 #include <algorithm>
@@ -121,8 +122,22 @@ std::optional<rnd::geom_manager::built_geometry> rnd::geom_manager::build(rnd::g
 	geometry.indices.assign(desc.indices.begin(), desc.indices.end());
 	const std::uint32_t stride = desc.layout.get_stride();
 	geometry.version = ++m_built;
+	geometry.vertex_bytes = desc.vertices.size();
 	geometry.vertex_count = stride == 0 ? std::uint64_t{ 0 } : std::uint64_t{ desc.vertices.size() / stride };
 	return geometry;
+}
+
+void rnd::geom_manager::report_memory(ds::memory_rows& rows) const
+{
+	std::uint64_t video = 0;
+	std::uint64_t kept = 0;
+	for (const auto& [tag, geometry] : cache) {
+		const std::uint64_t index_bytes = geometry.indices.size() * sizeof(std::uint32_t);
+		video += geometry.vertex_bytes + index_bytes;
+		kept += index_bytes + geometry.checked.size() * sizeof(std::pair<const checked_range, bool>);
+	}
+	rows.video("geometry", video, cache.size());
+	rows.cpu("indices kept to check draws", kept, cache.size());
 }
 
 void rnd::geom_manager::on_changed(const res::tag& geom_tag)
