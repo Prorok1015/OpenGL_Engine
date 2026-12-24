@@ -23,20 +23,20 @@ namespace
 
 	std::atomic<std::uint64_t> g_generation{ 0 };
 
-	// The file the desc's own `source` names, read as the desc system reads the field: a {guid, path} reference is its path. Nothing when
-	// the body has no `source` or it names one that cannot be a dependency (the load then fails with the reason, from the merged desc).
-	std::optional<res::tag> own_source_of(const res::tag& tag, const json::object& body)
+	// The file the desc's own `source` names, read as the desc system reads the field: a {guid, path} reference is the file that has the
+	// guid. Nothing when the body has no `source` or it names one that cannot be a dependency (the load then fails with the reason, from
+	// the merged desc).
+	std::optional<res::tag> own_source_of(const desc::desc_system& descs, const res::tag& tag, const json::object& body)
 	{
 		const auto* field = body.if_contains("source");
 		if (!field) {
 			return std::nullopt;
 		}
-		res::tag named;
-		try {
-			named = json::value_to<res::tag>(*field);
-		} catch (const std::exception&) {
+		const std::optional<res::reference> read = res::reference_from_json(*field);
+		if (!read) {
 			return std::nullopt;
 		}
+		res::tag named = descs.resolve_reference(*read);
 		if (!named.is_valid() || !res::reference_problem(named, tag.protocol()).empty()) {
 			return std::nullopt;
 		}
@@ -69,7 +69,7 @@ std::vector<::res::res_dep> fnt::font_desc_adapter::collect_dependencies(const :
 	} catch (const std::exception&) {
 		return deps;
 	}
-	if (const auto source = own_source_of(tag, body)) {
+	if (const auto source = own_source_of(m_desc_system, tag, body)) {
 		auto dep = ::res::make_dep<::res::binary_resource>(*source);
 		dep.failure_kind = ::res::diagnostic_kind::load;
 		dep.json_path = "/source";
@@ -122,8 +122,9 @@ std::shared_ptr<::res::resource_entry> fnt::font_desc_adapter::deserialize(const
 	std::shared_ptr<const ::res::binary_resource> file;
 	::res::tag parent;
 	if (const auto* parent_dep = deps.find_at("/__parent")) parent = parent_dep->dep.target;
-	if (own_source_of(tag, body)) {
-		file = deps.get<::res::binary_resource>(font->source);
+	if (const auto* source_dep = deps.find_at("/source")) {
+		// Not by `font->source`: the asset index may have changed since the dependency was asked for.
+		file = std::dynamic_pointer_cast<const ::res::binary_resource>(source_dep->value);
 	} else if (const auto* parent_dep = deps.find_at("/__parent")) {
 		// `source` came from the parent: the file of the font it loads, the parent collect_dependencies declared (not read again).
 		if (const auto parent_font = deps.get<rnd::font_resource>(parent_dep->dep.target)) {
