@@ -104,9 +104,7 @@ bool edt::fire_shortcuts(action_registry& actions, const std::function<bool(std:
 		const ImGuiKey key = key_from_name(chord.key);
 		if (key != ImGuiKey_None && ImGui::IsKeyPressed(key, false)) pressed = chord;
 	});
-	if (pressed && actions.dispatch(*pressed, io.WantTextInput, allowed)) return true;
-	log_ignored_chord("no action ran, none is enabled for it here");
-	return false;
+	return pressed && actions.dispatch(*pressed, io.WantTextInput, allowed);
 }
 
 void edt::draw_main_menu(action_registry& actions, panel_registry& panels, ui_probe* probe)

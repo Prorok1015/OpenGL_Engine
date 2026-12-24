@@ -202,6 +202,24 @@ BOOST_AUTO_TEST_CASE(ASwallowedChordAndAMessageWindow_LeaveALineInTheLog)
 	BOOST_TEST(lines[2] == "editor/keys: F5: ignored, a dialog or a key capture is open");
 }
 
+BOOST_AUTO_TEST_CASE(InGameMode_AKeyOfTheGameLeavesNoLine)
+{
+	shortcut_rig rig;
+	int lines = 0;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view category, engine::log_level, std::string_view) {
+		if (category == "editor/keys") ++lines;
+	});
+	rig.layouts.game_active = [] { return true; };
+	rig.layouts.draw_game = [] {};
+	rig.layouts.game_shortcuts = [](std::string_view) { return false; };
+
+	rig.press(ImGuiKey_F5);
+	rig.press(ImGuiKey_F6);
+
+	BOOST_TEST(rig.presses == 0);
+	BOOST_TEST(lines == 0);
+}
+
 BOOST_AUTO_TEST_CASE(TheDockLayout_SurvivesFramesOfTheGameLayout)
 {
 	ui_frames ui;

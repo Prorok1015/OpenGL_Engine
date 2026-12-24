@@ -18,10 +18,12 @@ edt::drawn_layout edt::draw_layouts(dockspace& dock, panel_registry& panels, act
 	// Before either layout, so a shortcut also works without the menu bar; an action that switches the layout
 	// takes effect in this frame. In game mode the other keys belong to the game.
 	const std::function<bool(std::string_view)> any;
+	// In game mode a chord that runs no action is the game's own control: not logged.
+	const bool playing = game();
 	if (layouts.modal_active && layouts.modal_active()) {
-		log_ignored_chord("ignored, a dialog or a key capture is open");
-	} else {
-		fire_shortcuts(actions, game() ? layouts.game_shortcuts : any);
+		if (!playing) log_ignored_chord("ignored, a dialog or a key capture is open");
+	} else if (!fire_shortcuts(actions, playing ? layouts.game_shortcuts : any) && !playing) {
+		log_ignored_chord("no action ran, none is enabled for it here");
 	}
 	if (game()) {
 		dock.keep_alive();
