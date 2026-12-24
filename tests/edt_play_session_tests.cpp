@@ -4361,7 +4361,10 @@ BOOST_AUTO_TEST_CASE(an_unsaved_level_is_replayed_from_the_copy_in_the_recording
 BOOST_AUTO_TEST_CASE(errors_of_the_check_stop_the_replay_of_an_agent_not_of_a_person)
 {
 	const std::filesystem::path file = record(5);
-	preflight_found = { edt::preflight_problem{ .item = { .severity = edt::problem_severity::error, .code = "schema", .message = "bad field" }, .target = {} } };
+	edt::preflight_problem bad_field;
+	bad_field.item.severity = edt::problem_severity::error;
+	bad_field.item.message = "bad field";
+	preflight_found = { bad_field };
 	BOOST_TEST(replay.start(file, false) == "");
 	BOOST_TEST((replay.state().at == phase::refused));
 	BOOST_TEST(replay.state().problems.size() == 1u);
