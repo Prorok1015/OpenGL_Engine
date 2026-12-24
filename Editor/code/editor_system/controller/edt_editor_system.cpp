@@ -74,6 +74,7 @@
 #include "edt_file_menu_component.h"
 #include "edt_template_ids.h"
 #include "edt_scene_commands.h"
+#include "edt_shape_menu_model.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
 #include "edt_mesh_shape_commands.h"
@@ -691,6 +692,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_stop_after_level_loaded = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 	}
 
+	m_state.set_file_exists([this](const res::tag& tag) { return m_res.exists(tag); });
 	m_state.set_save_handlers(
 		[this] { return m_level_ctrl.quick_save_level(); },
 		[this](const res::tag& target) { return m_level_ctrl.save_level_as(std::string(target.relative())); });
@@ -745,13 +747,33 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_panels->asset_browser()->set_model_reimport([this](const res::tag& prefab) {
 		m_file_menu->reimport_model(prefab);
 	});
+	const auto check_prefab = [this](std::string_view folder, std::string_view name) { return m_prefab->check_new_file(folder, name); };
+	m_panels->asset_browser()->set_prefab_creator(check_prefab, [this](const std::string& folder, const std::string& name) {
+		const cmd::result made = m_context->actions().invoke("prefab.create", boost::json::object{ { "folder", folder }, { "name", name } });
+		return made.ok ? std::string{} : made.error;
+	});
+	m_panels->hierarchy()->set_prefab_creator(check_prefab,
+		[this](const std::vector<std::uint64_t>& path, const std::string& folder, const std::string& name) {
+			const std::string* world = m_state.active_world_name();
+			if (!world) return std::string{ "the level has no world" };
+			const cmd::result made = m_context->actions().invoke("prefab.create_from_node",
+				boost::json::object{ { "ref", mesh::node_ref(*world, path) }, { "folder", folder }, { "name", name } });
+			if (!made.ok) return made.error;
+			egLOG_INFO("editor", "{}", std::string_view(made.value.at("message").as_string()));
+			return std::string{};
+		});
 	m_level_load->install(m_registrations);
 	m_file_menu->install_edit_actions(m_registrations);
 	// A5 (#291): the agent's edits of the scene. Offered over MCP by the agent policy (scene_edit: allowed by default).
 	// #968: until the asset index is complete, an agent's guid is answered `busy` rather than judged against it.
 	for (auto& command : register_scene_commands(m_context->actions().commands(),
 			{ m_context->documents(), m_context->selection(), m_services, [this] { return person_is_editing(); },
-				[this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); } })) {
+				[this] { return asset_index_wait(m_asset_component ? m_asset_component->index() : nullptr); },
+				[this](std::string_view folder, std::string_view name, const scn::prefab_desc& content, const cmd::call& call) {
+					return m_prefab->create_file(folder, name, content, call.from.kind != cmd::origin_kind::ui);
+				},
+				data.has_value<prj::project_context>() ? data.require<prj::project_context>().prefab_limits.nesting_depth
+					: scn::spawn_limits{}.nesting_depth })) {
 		m_registrations.push_back(std::move(command));
 	}
 	// A7 (#451): the agent's edits of code/ through code://; without a code folder they answer no_project.
@@ -1371,6 +1393,11 @@ void edt::editor_system::tick_level_settle()
 void edt::editor_system::go_to_problem(const std::string& source, const problem& item)
 {
 	m_problems->go_to_problem(source, item);
+}
+
+void edt::editor_system::leave_application()
+{
+	if (m_game_layer) m_game_layer->leave();
 }
 
 std::optional<std::string> edt::editor_system::migration_blocker() const

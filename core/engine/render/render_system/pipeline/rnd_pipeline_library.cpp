@@ -13,8 +13,8 @@ res::tag rnd::default_pipeline_of(const std::string& configured, const std::stri
 		return res::tag{};
 	}
 	const res::tag tag{ name };
-	if (tag.protocol() != res::tag::default_protocol()) {
-		egLOG_WARN("render", "the default pipeline '{}' is not a res:// tag, the engine's draws", name);
+	if (tag.protocol() != res::tag::default_protocol() && tag.protocol() != res::tag::engine) {
+		egLOG_WARN("render", "the default pipeline '{}' is not a res:// or engine:// tag, the engine's draws", name);
 		return res::tag{};
 	}
 	return tag;
@@ -42,9 +42,10 @@ rnd::pipeline_runtime* rnd::pipeline_library::find(const res::tag& tag)
 	auto found = m_entries.find(tag);
 	if (found == m_entries.end()) {
 		found = m_entries.try_emplace(tag).first;
-		found->second.handle = m_resources.require<pipeline_desc>(tag);
+		const res::tag file = resolve_pass_tag(m_resources, tag);
+		found->second.handle = m_resources.require<pipeline_desc>(file);
 		// keep_dependencies: a pass file that changes reaches a pipeline whose load failed too.
-		m_resources.watch(tag, this, [this, tag](const res::tag&) { on_changed(tag); }, true);
+		m_resources.watch(file, &found->second, [this, tag](const res::tag&) { on_changed(tag); }, true);
 		build(found->second);
 	}
 	found->second.asked_at = m_frame;
@@ -63,7 +64,7 @@ void rnd::pipeline_library::on_changed(const res::tag& tag)
 	if (found == m_entries.end()) {
 		return;
 	}
-	found->second.handle = m_resources.require<pipeline_desc>(tag);
+	found->second.handle = m_resources.require<pipeline_desc>(resolve_pass_tag(m_resources, tag));
 	found->second.pending = true;
 }
 
@@ -140,7 +141,7 @@ void rnd::pipeline_library::update()
 
 void rnd::pipeline_library::unwatch(const res::tag& tag, entry& pipeline)
 {
-	m_resources.unwatch(tag, this);
+	m_resources.unwatch(resolve_pass_tag(m_resources, tag), &pipeline);
 	for (const res::tag& file : pipeline.overrides) {
 		m_resources.unwatch(file, &pipeline);
 	}

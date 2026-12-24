@@ -10,9 +10,6 @@ namespace desc { class desc_system; }
 
 namespace rnd
 {
-	// The tag a pass `__parent` loads: `engine://<rel>` is served as `res://<rel>` when engine:// is not mounted.
-	::res::tag resolve_pass_tag(const ::res::resource_system& resources, const ::res::tag& tag);
-
 	// Loads *.pass.desc resources with root `__parent` dependency resolution and refuses a field the pass_desc schema
 	// does not have or a value that does not fit it.
 	class pass_desc_adapter final : public core::res::adapter_interface

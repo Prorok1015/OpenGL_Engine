@@ -6,10 +6,10 @@ void scn::assemble_camera_pipeline(entt::registry& reg, entt::entity e, const ca
 {
 	camera_pipeline out;
 	if (desc.pipeline.is_valid()) {
-		if (desc.pipeline.protocol() == res::tag::default_protocol()) {
+		if (desc.pipeline.protocol() == res::tag::default_protocol() || desc.pipeline.protocol() == res::tag::engine) {
 			out.pipeline = desc.pipeline;
 		} else {
-			egLOG_WARN("scene/camera", "'{}': the camera pipeline '{}' is not a res:// tag, the project's default draws", name, desc.pipeline.view());
+			egLOG_WARN("scene/camera", "'{}': the camera pipeline '{}' is not a res:// or engine:// tag, the project's default draws", name, desc.pipeline.view());
 		}
 	}
 	out.cull_mask = spatial_mask::from_raw(desc.cull_mask);

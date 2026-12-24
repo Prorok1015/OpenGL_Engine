@@ -24,6 +24,10 @@ namespace editor
 	std::function<bool(std::string_view name, const core::library_copy& copy)> project_trust_gate(
 		ds::app_data_storage& data, bool trust_flag);
 
+	// The editor's loop has ended and the modules are about to be unloaded: the level is not built again without them.
+	// Without the editor in `data`, nothing.
+	void leave_application(ds::app_data_storage& data);
+
 	class editor_module : public app::modules::module_interface
 	{
 	public:
