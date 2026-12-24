@@ -1,0 +1,42 @@
+{
+    "__type" : "level_desc",
+    "__version" : 2,
+    "name" : "debug_draw",
+    "worlds" : [
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "field",
+            "systems" : [
+                "inp::update_input_state",
+                "sandbox::field_debug",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "3000000000000001",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "3000000000000002",
+                    "name" : "camera",
+                    "transform" : {
+                        "position" : [0.0, 8.0, 9.0],
+                        "rotation" : [-42.0, 0.0, 0.0]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

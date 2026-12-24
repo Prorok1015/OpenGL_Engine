@@ -1,5 +1,6 @@
 #include "scn_view_refresh.h"
 #include "scn_own_targets.h"
+#include "../scn_debug_draw_list.h"
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/scene/level/scn_world_context.h>
@@ -262,7 +263,8 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 		state->seen = true;
 		const bool moved = update_camera(state->camera, *each.view, targets) || is_new || displays_changed(*state, *each.view->world, shown);
 		const bool font_changed = state->has_text && state->font_changes != font_changes;
-		each.drawn = each.pipeline->redraw || moved || font_changed || target_changed(*state, context) || content_changed(*state, context);
+		const bool debug_changed = state->had_debug_draw || shows_debug_draw(each.view->world->state());
+		each.drawn = each.pipeline->redraw || moved || debug_changed || font_changed || target_changed(*state, context) || content_changed(*state, context);
 	}
 
 	// Views of one target whose rectangles overlap are layers of one picture: drawn alone, a lower one would wipe the upper ones
@@ -294,6 +296,7 @@ void scn::detail::view_refresh::begin_frame(const std::pmr::vector<texture_view>
 			state.pipeline = context.content->pipeline(state.camera.pipeline);
 			state.shader_files = context.content->shader_files();
 			state.font_changes = font_changes;
+			state.had_debug_draw = shows_debug_draw(each.view->world->state());
 			state.shown.clear();
 			for (const shown_texture& display : shown) {
 				if (is_in_view_of(display, *each.view->world)) state.shown.push_back({ display.entity, display.texture, display.uv_rect });
