@@ -61,7 +61,8 @@
                             "vx_begin" : 0,
                             "vx_end" : 24,
                             "ind_begin" : 0,
-                            "ind_end" : 36
+                            "ind_end" : 36,
+                            "material" : "res://base_material.desc"
                         },
                         "spin" : {
                             "__type" : "game.spin_desc",
