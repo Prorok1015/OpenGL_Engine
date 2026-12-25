@@ -618,8 +618,7 @@ BOOST_AUTO_TEST_CASE(unloading_releases_the_library_and_it_loads_again)
 
 // #406: the library's callbacks on a resource still loading (a block of its layer) and on its task, then the library
 // goes before either settles. What the engine holds of them afterwards is its own code: settling and draining after
-// the library is unmapped runs nothing of it. Shared configurations only (Linux GCC Shared, Windows MSVC Shared
-// Release), without a sanitizer; the static tests of the same paths run under ASan/TSan.
+// the library is unmapped runs nothing of it.
 BOOST_AUTO_TEST_CASE(callbacks_of_an_unloaded_library_leave_nothing_of_it_in_the_engine)
 {
 	const auto waited = put("dll_waited.desc", R"({"__type":"dll_desc","value":1})");
@@ -641,6 +640,31 @@ BOOST_AUTO_TEST_CASE(callbacks_of_an_unloaded_library_leave_nothing_of_it_in_the
 	for (int i = 0; i < 4; ++i) {
 		tasks.drain_main();
 	}
+}
+
+// #1898: the same at the exit of a host. The library is closed right after its module shut down, while the engine still
+// works: its callbacks, task, log sink and command are gone by then, and what the engine does until its own shutdown
+// runs nothing of it (its worlds: edt_play_reload_dll_tests, its passes and pictures: GsPassDllTests, GsImageDllTests).
+BOOST_AUTO_TEST_CASE(nothing_of_a_library_is_left_in_the_engine_when_all_modules_shut_down)
+{
+	put("dll_waited.desc", R"({"__type":"dll_desc","value":1})");
+	const auto base = put("dll_base.txt", "base text");
+	put("dll_keeps.txt", "yes");
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(resident(g_module_path));
+	BOOST_REQUIRE(commands.contains(dll_game::command_id));
+	// Nothing drained since the load: the module's callbacks still wait.
+	BOOST_REQUIRE(ds::detail::held_count(contexts().game_layer()->tasks()) > 0u);
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(!resident(g_module_path));
+	BOOST_TEST((loader.state(dll_game::module_name) == app::modules::module_state::unloaded));
+	BOOST_TEST(!commands.contains(dll_game::command_id));
+	egLOG_INFO("test", "a line after the module's log sink went");
+	contexts().update(std::chrono::duration<float>(0.016f));
+	pump();
+	rs->erase(base);
+	pump();
 }
 
 // The resource the library waits for fails: its callback is dropped without a call (drop_held), the task's goes as
