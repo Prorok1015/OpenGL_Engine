@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstring>
 #include <format>
+#include <optional>
 #include <utility>
 
 namespace
@@ -45,7 +46,7 @@ namespace
 	// The most values a side of a lookup table of type 1 may have: the greatest n with n^dimensions <= entries.
 	std::uint64_t lookup_side(std::uint64_t entries, std::uint32_t dimensions)
 	{
-		if (dimensions == 0) return 0;
+		if (dimensions == 0 || entries == 0) return 0;
 		if (dimensions == 1) return entries;
 		const auto fits = [&](std::uint64_t side) {
 			std::uint64_t power = 1;
@@ -106,6 +107,22 @@ namespace
 		return {};
 	}
 
+	std::string comment_problem(std::span<const std::byte> comment, const aud::sound_limits& limits)
+	{
+		constexpr std::uint32_t k_packet_header_bits = 7 * 8;
+		bit_reader bits{ comment };
+		bits.skip(k_packet_header_bits);
+		const std::uint32_t vendor_bytes = bits.read(32);
+		bits.skip(std::uint64_t{ vendor_bytes } * 8);
+		if (bits.read(32) > limits.max_comments) return std::format("it has more than {} comments", limits.max_comments);
+		return bits.ended() ? "its comment header is cut off" : std::string{};
+	}
+
+	std::span<const std::byte> bytes_of(const ogg_packet& packet)
+	{
+		return { reinterpret_cast<const std::byte*>(packet.packet), static_cast<std::size_t>(packet.bytes) };
+	}
+
 	// The first logical stream of the file, which must be Vorbis; a stream after it or beside it is left out.
 	class vorbis_reader final : public aud::sound_reader
 	{
@@ -142,11 +159,14 @@ namespace
 			m_info.channels = static_cast<std::uint32_t>(channels);
 			m_info.sample_rate = static_cast<std::uint32_t>(sample_rate);
 
-			if (!next_packet(packet) || vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its comment header is damaged";
+			if (!next_packet(packet)) return "its comment header is damaged";
+			if (std::string problem = comment_problem(bytes_of(packet), limits); !problem.empty()) return problem;
+			if (vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its comment header is damaged";
 			if (!next_packet(packet)) return "its setup header is damaged";
-			const std::span setup{ reinterpret_cast<const std::byte*>(packet.packet), static_cast<std::size_t>(packet.bytes) };
-			if (std::string problem = codebook_problem(setup, limits); !problem.empty()) return problem;
+			if (std::string problem = codebook_problem(bytes_of(packet), limits); !problem.empty()) return problem;
 			if (vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its setup header is damaged";
+			// Nobody reads them.
+			vorbis_comment_clear(&m_comment);
 
 			m_info.frames = count_frames();
 			if (auto problem = aud::length_problem(m_info.frames, m_info.sample_rate, limits)) return std::move(*problem);
@@ -208,22 +228,30 @@ namespace
 			for (int i = 0; i < k_header_packets; ++i) next_packet(header);
 		}
 
-		// By the block sizes the packets name; nothing is decoded.
+		// By the block sizes the packets name; nothing is decoded. The first position the stream names may cut its start (a file
+		// cut out of a longer one), the last one cuts the end of the last block, both by the rules of vorbis_synthesis_blockin.
 		std::uint64_t count_frames()
 		{
 			start_over();
-			std::uint64_t frames = 0;
-			std::uint64_t previous = 0;
+			std::int64_t frames = 0;
+			std::optional<std::int64_t> position;
+			long previous = 0;
 			ogg_packet packet;
 			while (next_packet(packet)) {
 				const long block = vorbis_packet_blocksize(&m_vorbis, &packet);
 				if (block <= 0) continue;
-				if (previous != 0) frames += (previous + static_cast<std::uint64_t>(block)) / 4;
-				previous = static_cast<std::uint64_t>(block);
-				// The last block is longer than the sound; its position says where that ends.
-				if (packet.e_o_s && packet.granulepos >= 0) frames = std::min(frames, static_cast<std::uint64_t>(packet.granulepos));
+				const std::int64_t added = previous == 0 ? 0 : previous / 4 + block / 4;
+				previous = block;
+				frames += added;
+				if (position) *position += added;
+				if (packet.granulepos == -1) continue;
+				const std::int64_t reached = position.value_or(frames);
+				if (reached > packet.granulepos && (packet.e_o_s || !position)) {
+					frames -= std::min(reached - packet.granulepos, added);
+				}
+				position = packet.granulepos;
 			}
-			return frames;
+			return static_cast<std::uint64_t>(frames);
 		}
 
 		bool decode_packet()
@@ -240,7 +268,10 @@ namespace
 			while (true) {
 				if (m_has_stream) {
 					const int got = ogg_stream_packetout(&m_stream, &packet);
-					if (got == 1) return true;
+					if (got == 1) {
+						drop_impossible_position(packet);
+						return true;
+					}
 					if (got < 0) {
 						m_damaged = true;
 						continue;
@@ -248,6 +279,16 @@ namespace
 				}
 				if (m_stream_ended || !next_page()) return false;
 			}
+		}
+
+		// libvorbis adds to a position and subtracts it unchecked: one that no sound reaches would overflow there.
+		void drop_impossible_position(ogg_packet& packet)
+		{
+			constexpr std::int64_t k_unknown = -1;
+			constexpr std::int64_t k_farthest = std::int64_t{ 1 } << 60;
+			if (packet.granulepos == k_unknown || (packet.granulepos >= 0 && packet.granulepos <= k_farthest)) return;
+			packet.granulepos = k_unknown;
+			m_damaged = true;
 		}
 
 		// Gives the next page of the stream to it; false at the end of the file.

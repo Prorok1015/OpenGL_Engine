@@ -1,4 +1,6 @@
 #include "aud_sound_adapters.h"
+#include <snk/common/logger/engine_log.h>
+#include <snk/common/text_escape.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_system.h>
@@ -14,6 +16,8 @@
 
 namespace
 {
+	constexpr std::size_t k_max_name_bytes = 200;
+
 	std::string clip_path(std::size_t index) { return std::format("/clips/{}", index); }
 
 	// The file one entry of `clips` names, read as the desc system reads the field; nothing when it can be no dependency (the load
@@ -62,6 +66,9 @@ std::shared_ptr<::res::resource_entry> aud::clip_adapter::deserialize(const ::re
 	auto file = std::make_shared<const std::vector<std::byte>>(raw_data);
 	const sound_open_result opened = open_sound(file);
 	if (!opened.reader) fail(opened.error);
+	if (opened.reader->damaged()) {
+		egLOG_WARN("audio", "sound file '{}' is damaged: it plays without the broken parts", tag.view());
+	}
 	return std::make_shared<clip_resource>(tag, std::move(file), opened.reader->info());
 }
 
@@ -138,7 +145,7 @@ std::shared_ptr<::res::resource_entry> aud::sound_desc_adapter::deserialize(cons
 		} else if (parent && i < parent->clips().size()) {
 			clip = parent->clips()[i];
 		}
-		if (!clip) fail(::res::diagnostic_kind::load, clip_path(i), std::format("'{}' could not be loaded", sound->clips[i].view()));
+		if (!clip) fail(::res::diagnostic_kind::load, clip_path(i), std::format("'{}' could not be loaded", text_escape::escaped_text(sound->clips[i].view(), k_max_name_bytes)));
 		clips.push_back(std::move(clip));
 	}
 	return std::make_shared<sound_resource>(tag, *sound, std::move(clips));

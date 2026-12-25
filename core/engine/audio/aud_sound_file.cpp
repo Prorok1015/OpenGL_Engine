@@ -20,7 +20,7 @@ aud::sound_reader::~sound_reader() = default;
 std::optional<std::string> aud::shape_problem(std::uint64_t channels, std::uint64_t sample_rate, const sound_limits& limits)
 {
 	if (channels < 1 || channels > 2) return std::format("it has {} channels, a sound has 1 or 2", channels);
-	if (sample_rate < limits.min_sample_rate || sample_rate > limits.max_sample_rate) {
+	if (sample_rate == 0 || sample_rate < limits.min_sample_rate || sample_rate > limits.max_sample_rate) {
 		return std::format("its sample rate is {} Hz, it may be {} to {} Hz", sample_rate, limits.min_sample_rate, limits.max_sample_rate);
 	}
 	return std::nullopt;

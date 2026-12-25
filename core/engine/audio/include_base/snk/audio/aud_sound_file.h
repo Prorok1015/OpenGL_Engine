@@ -24,13 +24,15 @@ namespace aud
 		// entries. The books of a real encoder stay far below.
 		std::uint64_t max_codebook_entries = std::uint64_t{ 1 } << 20;
 		std::uint64_t max_codebook_values = std::uint64_t{ 1 } << 22;
+		// Of the tags of a Vorbis file (title, artist...): each costs libvorbis an allocation, the file four bytes.
+		std::uint32_t max_comments = 4096;
 	};
 
 	struct sound_info
 	{
 		std::uint32_t channels = 0;
 		std::uint32_t sample_rate = 0;
-		// By the headers of the file; a damaged one may end earlier.
+		// What a sound file read to its end gives; a damaged one may give less, never more.
 		std::uint64_t frames = 0;
 	};
 

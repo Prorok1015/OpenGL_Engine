@@ -1,4 +1,5 @@
-Made for the tests with libvorbis (`vorbis_encode_init_vbr`, quality 0.3); no third-party sound.
+Made for the tests with libvorbis (`vorbis_encode_init_vbr`, quality 0.3); no third-party sound. The tones
+have a new page after every six packets of sound.
 
 - `tone_mono.ogg`: 440 Hz, level 0.5, 48000 Hz, 24000 frames.
 - `tone_stereo.ogg`: the same tone at 44100 Hz, 22050 frames; the right channel at level 0.25.

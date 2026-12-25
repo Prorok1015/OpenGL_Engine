@@ -8,7 +8,8 @@ project(vorbis_lib C)
 # libvorbis is pinned to a commit after 1.3.7, its last release: there vorbis_book_init_decode puts an array on the stack whose size
 # the file sets, and a file of 4 KB crashes it. Go back to a tag when a release holds commit a629068 (#1981).
 #
-# vorbisfile.c stays out: CVE-2026-137078 and CVE-2026-137079 are in it, unfixed. vorbisenc.c: the engine writes no sound.
+# vorbisfile.c stays out: CVE-2026-137078 (ov_time_tell) and CVE-2026-137079 (_ov_getlap) are in it, in every release up to 1.3.7 and
+# in this commit. vorbisenc.c: the engine writes no sound.
 set(_ogg_dir "${CMAKE_CURRENT_SOURCE_DIR}/../ogg")
 set(_vorbis_dir "${CMAKE_CURRENT_SOURCE_DIR}/../vorbis")
 if(NOT EXISTS "${_ogg_dir}/src/framing.c" OR NOT EXISTS "${_vorbis_dir}/lib/info.c")
@@ -25,6 +26,8 @@ target_include_directories(vorbis_decoder PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/c
 # Hidden: GTK may load the system's libvorbis into the editor, and the two must not mix.
 set_target_properties(vorbis_decoder PROPERTIES C_VISIBILITY_PRESET hidden)
 
+# Third-party code is not instrumented (cmake/Sanitizers.cmake), but this one reads files that may come from anyone.
+target_link_libraries(vorbis_decoder PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>)
 if(MSVC)
 	target_compile_options(vorbis_decoder PRIVATE /W0)
 else()

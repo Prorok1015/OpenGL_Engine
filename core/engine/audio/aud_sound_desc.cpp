@@ -1,10 +1,13 @@
 #include <snk/audio/aud_sound_desc.h>
-#include <snk/model_codec/res_reference.h>
+#include <snk/common/text_escape.h>
 #include <cmath>
+#include <cstddef>
 #include <format>
 
 namespace
 {
+	constexpr std::size_t k_max_reason_bytes = 400;
+
 	std::optional<aud::sound_desc_problem> outside(std::string_view field, float value, float min, float max)
 	{
 		if (std::isfinite(value) && value >= min && value <= max) return std::nullopt;
@@ -22,7 +25,7 @@ std::optional<aud::sound_desc_problem> aud::check_sound_desc(const sound_desc& s
 		const res::tag& clip = sound.clips[i];
 		if (!clip.is_valid()) return sound_desc_problem{ std::format("/clips/{}", i), "a clip names no file" };
 		if (const std::string why = res::reference_problem(clip, self.protocol()); !why.empty()) {
-			return sound_desc_problem{ std::format("/clips/{}", i), why };
+			return sound_desc_problem{ std::format("/clips/{}", i), text_escape::escaped_text(why, k_max_reason_bytes) };
 		}
 	}
 	if (auto problem = outside("volume", sound.volume, 0.f, k_max_sound_volume)) return problem;

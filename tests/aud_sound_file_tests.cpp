@@ -131,6 +131,103 @@ void repair_checksums(bytes& file)
 	}
 }
 
+struct ogg_page
+{
+	std::size_t offset = 0;
+	std::size_t size = 0;
+};
+
+std::vector<ogg_page> pages_of(const bytes& file)
+{
+	std::vector<ogg_page> pages;
+	std::size_t at = 0;
+	while (at + 27 <= file.size() && std::memcmp(file.data() + at, "OggS", 4) == 0) {
+		const auto segments = std::to_integer<std::size_t>(file[at + 26]);
+		std::size_t size = 27 + segments;
+		for (std::size_t i = 0; i < segments; ++i) size += std::to_integer<std::size_t>(file[at + 27 + i]);
+		pages.push_back({ at, size });
+		at += size;
+	}
+	return pages;
+}
+
+std::int64_t position_of(const bytes& file, const ogg_page& page)
+{
+	std::uint64_t value = 0;
+	for (std::size_t i = 0; i < 8; ++i) value |= std::to_integer<std::uint64_t>(file[page.offset + 6 + i]) << (8 * i);
+	return static_cast<std::int64_t>(value);
+}
+
+void set_position(bytes& file, const ogg_page& page, std::int64_t position)
+{
+	for (std::size_t i = 0; i < 8; ++i) file[page.offset + 6 + i] = static_cast<std::byte>((static_cast<std::uint64_t>(position) >> (8 * i)) & 0xFFu);
+}
+
+std::size_t first_sound_page(const bytes& file)
+{
+	const auto pages = pages_of(file);
+	const auto found = std::ranges::find_if(pages, [&](const ogg_page& page) { return position_of(file, page) > 0; });
+	BOOST_REQUIRE((found != pages.end()));
+	return static_cast<std::size_t>(found - pages.begin());
+}
+
+// The same stream with every position moved, as in a file cut out of a longer one.
+bytes moved(bytes file, std::int64_t by)
+{
+	const auto pages = pages_of(file);
+	for (std::size_t i = first_sound_page(file); i < pages.size(); ++i) set_position(file, pages[i], position_of(file, pages[i]) + by);
+	repair_checksums(file);
+	return file;
+}
+
+bytes with_serial(bytes file, std::uint32_t serial)
+{
+	for (const ogg_page& page : pages_of(file)) {
+		for (std::size_t i = 0; i < 4; ++i) file[page.offset + 14 + i] = static_cast<std::byte>((serial >> (8 * i)) & 0xFFu);
+	}
+	repair_checksums(file);
+	return file;
+}
+
+void append(bytes& out, const bytes& file, const ogg_page& page)
+{
+	const auto from = file.begin() + static_cast<std::ptrdiff_t>(page.offset);
+	out.insert(out.end(), from, from + static_cast<std::ptrdiff_t>(page.size));
+}
+
+// A page of the file's stream that holds one whole packet.
+bytes page_of(std::uint32_t serial, std::uint32_t number, const bytes& packet)
+{
+	bytes page;
+	put(page, "OggS");
+	put(page, 0, 2);
+	put(page, 0, 4);
+	put(page, 0, 4);
+	put(page, serial, 4);
+	put(page, number, 4);
+	put(page, 0, 4);
+	const std::size_t segments = packet.size() / 255 + 1;
+	BOOST_REQUIRE(segments <= 255u);
+	put(page, static_cast<std::uint32_t>(segments), 1);
+	for (std::size_t i = 0; i + 1 < segments; ++i) put(page, 255, 1);
+	put(page, static_cast<std::uint32_t>(packet.size() % 255), 1);
+	page.insert(page.end(), packet.begin(), packet.end());
+	repair_checksums(page);
+	return page;
+}
+
+// How many frames the file gives; what info() promised must be the same.
+std::uint64_t frames_as_promised(const bytes& file)
+{
+	const auto opened = aud::open_sound(shared(file));
+	BOOST_REQUIRE_MESSAGE(opened.reader, opened.error);
+	std::array<std::int16_t, 1000> block;
+	std::uint64_t frames = 0;
+	while (const std::size_t got = opened.reader->read(block)) frames += got;
+	BOOST_TEST(frames == opened.reader->info().frames);
+	return frames;
+}
+
 // Decodes twice, with a rewind between: whatever the file holds, this stays inside its bytes.
 void read_all(const bytes& file)
 {
@@ -242,6 +339,8 @@ BOOST_AUTO_TEST_CASE(Wav_WhatIsNotPlayed_IsRefusedWithTheReason)
 	BOOST_TEST(mentions(refusal(wav({}, {})), "no sound"));
 
 	aud::sound_limits limits;
+	limits.min_sample_rate = 0;
+	BOOST_TEST(mentions(refusal(wav({ .rate = 0 }, one), limits), "0 Hz"));
 	limits.max_seconds = 1;
 	BOOST_TEST(mentions(refusal(wav({ .rate = 8000 }, bytes(16000)), limits), "longer than 1 s"));
 	limits.max_file_bytes = 10;
@@ -317,6 +416,86 @@ BOOST_AUTO_TEST_CASE(ASoundOverTheMemoryLimit_IsNotDecoded)
 	BOOST_TEST(mentions(result.error, "24000 bytes"));
 }
 
+BOOST_AUTO_TEST_CASE(Vorbis_AFileCutOutOfALongerStream_GivesWhatItPromises)
+{
+	const bytes tone = fixture("tone_mono.ogg");
+	BOOST_TEST(frames_as_promised(tone) == 24000u);
+	BOOST_TEST(frames_as_promised(moved(tone, 1'000'000)) == 24000u);
+	// The first page then holds more than its position says: the start is cut.
+	BOOST_TEST(frames_as_promised(moved(tone, -100)) == 23900u);
+	BOOST_TEST(frames_as_promised(moved(fixture("tone_stereo.ogg"), 5'000'000'000)) == 22050u);
+}
+
+BOOST_AUTO_TEST_CASE(Vorbis_WithoutAnEnd_PlaysItsLastBlockWhole)
+{
+	bytes file = fixture("tone_mono.ogg");
+	file[pages_of(file).back().offset + 5] &= ~std::byte{ 0x04 };
+	repair_checksums(file);
+	const std::uint64_t frames = frames_as_promised(file);
+	BOOST_TEST(frames >= 24000u);
+	BOOST_TEST(frames < 24000u + 4096u);
+}
+
+BOOST_AUTO_TEST_CASE(Vorbis_OfSeveralStreams_TheFirstIsPlayed)
+{
+	const bytes first = fixture("tone_mono.ogg");
+	const bytes second = with_serial(fixture("tone_stereo.ogg"), 7);
+
+	bytes chained = first;
+	chained.insert(chained.end(), second.begin(), second.end());
+	BOOST_TEST(frames_as_promised(chained) == 24000u);
+	BOOST_TEST((decoded(chained) == decoded(first)));
+
+	bytes side_by_side;
+	const auto first_pages = pages_of(first);
+	const auto second_pages = pages_of(second);
+	for (std::size_t i = 0; i < std::max(first_pages.size(), second_pages.size()); ++i) {
+		if (i < first_pages.size()) append(side_by_side, first, first_pages[i]);
+		if (i < second_pages.size()) append(side_by_side, second, second_pages[i]);
+	}
+	BOOST_TEST((decoded(side_by_side) == decoded(first)));
+}
+
+BOOST_AUTO_TEST_CASE(Vorbis_APositionNoSoundReaches_IsLeftOut)
+{
+	for (const std::int64_t position : { std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::min(), std::int64_t{ -2 } }) {
+		bytes file = fixture("tone_mono.ogg");
+		const auto pages = pages_of(file);
+		for (std::size_t i = first_sound_page(file); i < pages.size(); ++i) set_position(file, pages[i], position);
+		repair_checksums(file);
+		const auto result = aud::decode_sound(shared(file), k_plenty);
+		BOOST_REQUIRE_MESSAGE(result.pcm, result.error);
+		BOOST_TEST(result.pcm->frames() >= 24000u);
+		BOOST_TEST(result.damaged);
+	}
+}
+
+// libvorbis makes a buffer for every comment: 64 MB of empty ones would take ten times that.
+BOOST_AUTO_TEST_CASE(Vorbis_ThousandsOfComments_AreRefusedBeforeTheDecoder)
+{
+	const bytes tone = fixture("tone_mono.ogg");
+	const auto pages = pages_of(tone);
+	std::uint32_t serial = 0;
+	for (std::size_t i = 0; i < 4; ++i) serial |= std::to_integer<std::uint32_t>(tone[14 + i]) << (8 * i);
+
+	bytes packet;
+	put(packet, 3, 1);
+	put(packet, "vorbis");
+	put(packet, 0, 4);
+	put(packet, 5000, 4);
+	packet.resize(packet.size() + 5000 * 4);
+	put(packet, 1, 1);
+	bytes file;
+	append(file, tone, pages.front());
+	const bytes comments = page_of(serial, 1, packet);
+	file.insert(file.end(), comments.begin(), comments.end());
+	BOOST_TEST(mentions(refusal(file), "comments"));
+
+	aud::sound_limits limits;
+	limits.max_comments = 5000;
+	BOOST_TEST(mentions(refusal(file, limits), "setup header"));
+}
+
 // libvorbis 1.3.7 crashes on this file (tests/data/audio/README.md).
 BOOST_AUTO_TEST_CASE(Vorbis_ACodebookOfMillions_IsRefusedBeforeTheDecoder_WhichWouldSurviveIt)
 {
@@ -343,12 +522,15 @@ BOOST_AUTO_TEST_CASE(AFileWithChangedBytes_IsReadWithinItsBytes)
 {
 	std::mt19937 random{ 1971 };
 	for (const auto& file : { fixture("tone_mono.ogg"), fixture("tone_stereo.ogg"), wav({ .bits = 24 }, bytes(300, std::byte{ 5 })) }) {
-		for (int round = 0; round < 400; ++round) {
+		const auto pages = pages_of(file);
+		const std::size_t sound = pages.empty() ? 44 : pages[first_sound_page(file)].offset;
+		for (int round = 0; round < 800; ++round) {
 			bytes changed = file;
-			// Half of the rounds stay near the start, where the headers are.
-			const std::size_t reach = round % 2 == 0 ? std::min<std::size_t>(changed.size(), 300) : changed.size();
-			for (int change = 0; change <= round % 4; ++change) {
-				changed[random() % reach] = static_cast<std::byte>(random() & 0xFFu);
+			// Every second round leaves the headers whole: a change there mostly ends the reading before any sound is decoded.
+			const std::size_t from = round % 2 == 0 ? sound : 0;
+			const std::size_t to = round % 4 == 1 ? std::min<std::size_t>(changed.size(), 300) : changed.size();
+			for (int change = 0; change <= round / 4 % 4; ++change) {
+				changed[from + random() % (to - from)] = static_cast<std::byte>(random() & 0xFFu);
 			}
 			repair_checksums(changed);
 			read_all(changed);
