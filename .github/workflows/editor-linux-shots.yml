@@ -1,0 +1,74 @@
+name: Editor for screenshots (Linux)
+
+# Branch wip/editor-linux-shots only, never merged: the installed Release editor of one commit of main, for screenshots of the
+# Preview toggle (#1474).
+on:
+  push:
+    branches: [wip/editor-linux-shots]
+    paths: [.github/workflows/editor-linux-shots.yml]
+
+permissions:
+  contents: read
+
+env:
+  EDITOR_SHA: b6f23c0fa135bb4e207eec6c2dfc51cc798241b8
+
+jobs:
+  package:
+    name: Linux Release package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      PREFIX: ${{ github.workspace }}/out/Snake/main
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EDITOR_SHA }}
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Release-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Build the SDK and the editor
+        run: |
+          cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build build/ci-linux-gcc-release --target snk_sdk editor --parallel
+
+      - name: Install
+        run: |
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component editor
+
+      - name: Pack
+        run: |
+          git rev-parse HEAD > "${PREFIX}/COMMIT"
+          test "$(cat "${PREFIX}/COMMIT")" = "${EDITOR_SHA}"
+          find "${PREFIX}" -maxdepth 2 | sort
+          test -x "${PREFIX}/bin/editor"
+          test -f "${PREFIX}/projects/sandbox/project.snkproj"
+          tar -C out -czf snake-linux-x64-Release.tar.gz Snake
+          sha256sum snake-linux-x64-Release.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-linux-x64-Release
+          path: snake-linux-x64-Release.tar.gz
+          compression-level: 0
+          if-no-files-found: error
