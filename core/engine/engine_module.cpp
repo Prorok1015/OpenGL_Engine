@@ -25,6 +25,7 @@
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/game/gs_input_bindings_file.h>
+#include <snk/game/gs_player_bindings.h>
 #include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
@@ -58,6 +59,7 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	gui::gui_init(data);//engine
 	scn::scene_init(data);//engine
 	data.construct<gs::input_actions>(data.require<res::resource_system>()).set_desc_system(&data.require<desc::desc_system>());
+	data.construct<gs::player_bindings>(data.require<gs::input_actions>());
 	data.construct<gs::saves>(data.require<res::save_service>());
 	data.construct<gs::user_settings>(&data.require<desc::desc_system>());
 	data.construct<gs::setting_delivery>();
@@ -132,6 +134,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 	data.destruct<gs::game_settings_registry>();
 	data.destruct<gs::setting_delivery>();
 	data.destruct<gs::user_settings>();
+	data.destruct<gs::player_bindings>();
 	data.destruct<gs::input_actions>();
 	// The layers go with the scene, before the renderer.
 	if (data.has_value<rnd::render_system>()) {

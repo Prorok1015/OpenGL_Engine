@@ -63,6 +63,19 @@ void quit_on_exit_button(entt::registry& world)
 
 `exit_pressed` здесь — ваша проверка нажатия. Текущий кадр доиграет до конца. Упакованная игра закроется с кодом 0, как при закрытии окна; в редакторе остановится Play, сам редактор останется открытым. Для уровня, который вы редактируете, вызов ничего не делает и возвращает `false`.
 
+## Экран «Управление»
+
+Клавиши игрока меняет `gs::player_bindings` из `<snk/game/gs_player_bindings.h>`. Возьмите его из хранилища модуля в `register_content` и вызывайте с главного потока:
+
+```cpp
+auto& bindings = data.require<gs::player_bindings>();
+// позже, когда игрок выбрал клавишу:
+const inp::rebind_result result = bindings.rebind("Jump", 0, inp::KEYBOARD_BUTTONS::K, false);
+if (!result.ok()) show_conflict(result.conflict_with);
+```
+
+`show_conflict` здесь — ваш код. `reset` и `reset_all` возвращают клавиши проекта. Пока `actions.desc` не загружен, `map()` пуст, а `rebind` отвечает `unknown_action`. Выбор сохраняется сразу; `saved()` равно `false`, если записать его не удалось. В Play редактора он пишется в тот же файл, что и панель Input Actions, и остаётся после Stop.
+
 ## Если не собирается
 
 | Сообщение | Что делать |
@@ -72,6 +85,7 @@ void quit_on_exit_button(entt::registry& world)
 | `this compiler is MSVC …, older than the MSVC … the engine of this SDK was built with` | обновить Visual Studio до 17.14 |
 | `The engine SDK was not found` | папка редактора неполная: нужна `lib/cmake/snake_sdk` рядом с `bin`. Распакуйте архив заново |
 | `This SDK has no Debug engine` | собрать `debuggame` или распаковать отладочный архив |
+| Предупреждение `C4819` или вместо русского текста в игре мусор | проект создан до появления ключа `/utf-8` в шаблоне, [добавьте его](#русский-текст-в-коде) |
 | `The project has no code/CMakePresets.json` | в проекте нет кода. Возьмите папку `code` из нового проекта |
 
 **Нестандартные пути** задаются при запуске редактора:
@@ -81,6 +95,20 @@ bin\editor.exe --project <папка> --set build/vs_path "D:\VS2022" build/cmak
 ```
 
 `build/sdk_dir` так же указывает другой SDK.
+
+### Русский текст в коде
+
+Сохраняйте исходники в UTF-8. MSVC узнаёт об этом из ключа `/utf-8`: в новом проекте он уже есть, в старый `code/CMakeLists.txt` добавьте его сами.
+
+Сразу после `project(...)`, до первого `add_library`:
+
+```cmake
+if(MSVC)
+	add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+endif()
+```
+
+Одной вставки хватает на модуль игры, модуль редактора и сборку `shipping`. Если исходники в другой кодировке, ключ не добавляйте.
 
 ## Если модуль собрался, но не загрузился
 

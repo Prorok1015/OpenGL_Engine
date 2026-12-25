@@ -267,6 +267,37 @@ BOOST_AUTO_TEST_CASE(AReplayWithoutLiveInput_EndsWhereTheRecordedRunDid)
 	BOOST_TEST((second.mgr.level_set().mode() == ecs::run_mode::pause));
 }
 
+// #1896: the recording holds the frames the worlds got, so a tap shorter than a frame replays as it ran.
+BOOST_AUTO_TEST_CASE(ATapShorterThanAFrame_IsInTheRecording_AndReplaysTheSame)
+{
+	std::string text;
+	host first;
+	{
+		auto tape = recorder_of(first, text, 1);
+		for (int i = 0; i < 6; ++i) {
+			if (i == 1) {
+				first.cursor({ 100, 50 });
+				first.button(true);
+				first.button(false);
+				first.key(KB::SPACE, true);
+				first.key(KB::SPACE, false);
+			}
+			first.frame(0.01f, tape.get());
+			first.pump();
+		}
+		tape->finish("done");
+	}
+	const walker recorded = first.walker_of("table");
+	BOOST_TEST(recorded.clicks == 1);
+	BOOST_TEST(recorded.jumps == 1);
+
+	host second;
+	const gs::replay_report report = replay(second, read(text));
+	BOOST_TEST((report.status == gs::replay_status::matched), report.message);
+	BOOST_TEST(second.walker_of("table").clicks == recorded.clicks);
+	BOOST_TEST(second.walker_of("table").jumps == recorded.jumps);
+}
+
 BOOST_AUTO_TEST_CASE(LiveInputDuringAReplay_DoesNotReachTheGame)
 {
 	std::string text;

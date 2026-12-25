@@ -13,7 +13,8 @@
 # 4. tests/package_consumer builds and runs against snk::engine and snk::engine_static, Debug and Release.
 # 5. The project template's game module builds against the package (Release, and DebugGame on the Release engine), and
 #    its shipping executable (preset `shipping`, #592): game.exe with the static engine, built only (tests/static_game
-#    runs a host), needing no snk_engine.dll nor any other DLL but Windows' own and the MSVC runtime.
+#    runs a host), needing no snk_engine.dll nor any other DLL but Windows' own and the MSVC runtime. Its modules, its
+#    executable and the sandbox's module hold Russian text, whose bytes are checked as they compile (#1900).
 # 6. editor.exe runs from the unpacked folder: --headless (a null window and the null renderer, no GL context, #452)
 #    opens projects/sandbox, loads a level and exits with 0. That proves the DLLs resolve and the config, the engine
 #    resources (res_core/) and the project are found; it does not draw anything (hosted runners have no GPU). A first
@@ -97,7 +98,8 @@ if ! grep -Fq 'set(SNK_MSVC_VERSION "1944")' "${root}/lib/cmake/snake_sdk/snake_
 fi
 if [[ ! -f "${root}/lib/cmake/snake_sdk/SnkMsvcCheck.cmake" ]]; then echo "::error::the package has no SnkMsvcCheck.cmake"; status=1; fi
 if ! grep -q '14\.44' "${root}/README.txt"; then echo "::error::README.txt does not name the oldest MSVC (14.44)"; status=1; fi
-# A game module compiles the installed headers without /utf-8, in the code page of the user's machine.
+# A game module may compile the installed headers without /utf-8, in the code page of the user's machine: a project older
+# than #1900, or one that keeps its sources in another encoding.
 python="$(command -v python3 || command -v python)" # Windows runners have only `python`
 "$python" tools/ci/check_ascii_headers.py --installed "${root}/include/snk" || status=1
 if ls "${root}/bin" | grep -Ei '^(vcruntime|msvcp|concrt|vccorlib)[0-9_]*d\.dll$'; then
@@ -146,8 +148,31 @@ done
 proj="${work}/template_project"
 cp -r Editor/data/templates/projects/empty "$proj"
 export SNAKE_SDK_DIR="${root}/lib/cmake/snake_sdk"
+# #1900: Russian text in the sources of every module; its bytes are checked by static_assert.
+add_russian_text() {
+	local src="$1" file
+	shift
+	cp tests/module_text/russian_text.h "$src/"
+	for file in "$@"; do
+		{ echo '#include "russian_text.h"'; cat "$src/$file"; } > "$src/$file.new"
+		mv "$src/$file.new" "$src/$file"
+	done
+}
+build_code() {
+	local code="$1" preset="$2" build_log="${work}/build_code.log"
+	(cd "$code" && cmake --preset "$preset" && cmake --build --preset "$preset") 2>&1 | tee "$build_log"
+	if grep 'C4819' "$build_log"; then echo "::error::${code}, ${preset}: MSVC reads the sources in the machine's code page (#1900)"; exit 1; fi
+}
+add_russian_text "${proj}/code/src" game_module.cpp game_editor.cpp
+# Report only: whether this machine's code page shows the fault without the flag at all.
+echo "---- the same text without /utf-8, code page $(powershell -NoProfile -Command '[Text.Encoding]::Default.CodePage' | tr -d '\r')"
+if (cd "${proj}/code/src" && cl -nologo -std:c++20 -Zs -TP russian_text.h); then
+	echo "without /utf-8 the text is right on this machine: the checks below cannot fail here"
+else
+	echo "without /utf-8 the text is wrong on this machine, as expected"
+fi
 for preset in release debuggame; do
-	(cd "${proj}/code" && cmake --preset "$preset" && cmake --build --preset "$preset")
+	build_code "${proj}/code" "$preset"
 	if ! grep -qi 'snk_engine\.lib' "${proj}/build/${preset}/build.ninja"; then
 		echo "::error::${preset}: the game module does not link the Release engine (snk_engine.lib)"; exit 1
 	fi
@@ -165,7 +190,7 @@ fi
 if grep -aqi 'bin[\/]game\.pdb' "${proj}/build/bin/game.dll"; then echo "::error::game.dll names its PDB by path"; exit 1; fi
 if grep -aqi 'bin[\/]game_editor\.pdb' "${proj}/build/bin/game_editor.dll"; then echo "::error::game_editor.dll names its PDB by path"; exit 1; fi
 echo "---- the template's shipping executable"
-(cd "${proj}/code" && cmake --preset shipping && cmake --build --preset shipping)
+build_code "${proj}/code" shipping
 ls -l "${proj}/build/shipping"
 test -f "${proj}/build/shipping/game.exe"
 # #594: its symbols beside it, named in the exe without a path.
@@ -175,6 +200,13 @@ if grep -aqi 'shipping[\\/]game\.pdb' "${proj}/build/shipping/game.exe"; then ec
 bash tools/ci/check_windows_deps.sh --runtime-elsewhere "${proj}/build/shipping" game.exe
 # #1179: nor the editor's decoder sandbox (AppContainer, userenv.dll).
 bash tools/ci/check_windows_deps.sh --deny userenv.dll "${proj}/build/shipping" game.exe
+
+echo "---- the sandbox's module"
+sandbox="${work}/sandbox_project"
+cp -r projects/sandbox "$sandbox"
+add_russian_text "${sandbox}/code/src" ui_scene_module.cpp
+build_code "${sandbox}/code" debuggame
+test -f "${sandbox}/build/bin/sandbox_ui_scene.dll"
 
 # ---- 6. editor.exe from the unpacked folder ----
 log="${work}/editor_headless"

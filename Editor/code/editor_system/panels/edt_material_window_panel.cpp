@@ -36,7 +36,7 @@ edt::material_window_panel::material_window_panel(data_document& document, edito
 	, m_gui(view.gui)
 	, m_editor_services(services)
 	, m_model(document, services)
-	, m_slots(document)
+	, m_slots(document, [this](std::string_view define) { return m_model.shader_tests(define); })
 	, m_content(document, m_model, services)
 	, m_stage(services, m_content, view)
 {

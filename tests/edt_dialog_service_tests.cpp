@@ -434,6 +434,36 @@ BOOST_AUTO_TEST_CASE(Imgui_PopupClosedFromOutsideCancelsAndTheQueueAdvances)
 	BOOST_TEST(service.pending() == 0u);
 }
 
+// #1928: a long text wraps, the window stays on the screen.
+BOOST_AUTO_TEST_CASE(Imgui_ALongTextWrapsAndTheDialogFitsTheScreen)
+{
+	imgui_ctx imgui;
+	ImGui::GetIO().DisplaySize = ImVec2(1366.f, 768.f);
+	ImGui::GetIO().FontGlobalScale = 1.5f;
+	std::string text;
+	for (int i = 0; i < 60; ++i) text += "word ";
+	text += text;
+
+	// The text is all inside the window, and the window all on the screen.
+	const auto expect_whole_on_screen = [&] {
+		for (int i = 0; i < 4; ++i) imgui.frame([&] { service.update(); });
+		BOOST_REQUIRE(imgui.ctx->OpenPopupStack.Size == 1);
+		const ImGuiWindow* popup = imgui.ctx->OpenPopupStack[0].Window;
+		BOOST_TEST(popup->ContentSize.x <= popup->Size.x);
+		BOOST_TEST(popup->Pos.x >= 0.f);
+		BOOST_TEST(popup->Pos.x + popup->Size.x <= 1366.f);
+		ImGui::ClosePopupToLevel(0, false);
+		imgui.frame([&] { service.update(); });
+	};
+
+	service.message(edt::message_level::warning, text);
+	expect_whole_on_screen();
+	service.choose("Engine Version", text, { "Open", "Quit" }, [](std::optional<std::size_t>) {});
+	expect_whole_on_screen();
+	service.ask_path("Path", text, "a.desc", [](const std::string&) {});
+	expect_whole_on_screen();
+}
+
 BOOST_AUTO_TEST_CASE(Imgui_FilePickerClosedFromOutsideCancelsAndANewOneOpensAgain)
 {
 	imgui_ctx imgui;

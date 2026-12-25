@@ -40,6 +40,7 @@
 #include <snk/game/gs_saves.h>
 #include <snk/gui/gui_theme_desc.h>
 #include <snk/input/inp_action_state.h>
+#include <snk/input/inp_ecs_input_manager.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/input/inp_input_stack.h>
 #include <snk/input/inp_user_bindings.h>
@@ -176,6 +177,8 @@ namespace gs
 			// passes (stack_layer_desc), and a system that takes input_stack_control& gets it made in module code by
 			// ecs_invoker's reg.ctx().emplace<T>(), so the module allocates and destroys it.
 			gs::input_stack_handle, inp::stack_layer_desc, inp::input_stack_control, inp::stack_command, inp::action, inp::action_binding,
+			// Its constructor is inline: a module that makes one allocates it.
+			inp::ecs_input_manager,
 			// game_module::add_command takes the command a module describes.
 			cmd::command_desc,
 			// A module's systems walk view<T>/storage<T> of the engine's components inline, a step of sizeof(T) each.

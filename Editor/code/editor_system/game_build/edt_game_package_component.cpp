@@ -319,7 +319,7 @@ bool edt::game_package_component::draw()
 		ImGui::BeginDisabled(busy);
 		char buffer[1024] = {};
 		m_output_text.copy(buffer, std::min(m_output_text.size(), sizeof(buffer) - 1));
-		ImGui::SetNextItemWidth(edt::em(30.0f));
+		ImGui::SetNextItemWidth(edt::em(300.0f));
 		if (ImGui::InputTextWithHint("Folder", "build/package", buffer, sizeof(buffer))) m_output_text = buffer;
 		if (ImGui::Button("Package")) {
 			fs::path folder = m_output_text.empty() ? fs::path{} : fs_paths::path_from_utf8(m_output_text);
@@ -329,7 +329,7 @@ bool edt::game_package_component::draw()
 		ImGui::EndDisabled();
 		if (busy) {
 			const auto progress = m_job != 0 ? m_ports.jobs.progress(m_job) : std::nullopt;
-			ImGui::ProgressBar(progress ? progress->fraction : 0.0f, ImVec2(edt::em(30.0f), 0.0f),
+			ImGui::ProgressBar(progress ? progress->fraction : 0.0f, ImVec2(edt::em(300.0f), 0.0f),
 				progress ? progress->note.c_str() : k_stage_names[0]);
 			if (ImGui::Button("Cancel")) cancel();
 		}

@@ -15,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -145,6 +146,40 @@ public:
 		frames(2);
 	}
 
+	void double_click(ImVec2 at)
+	{
+		click_at(at, 0);
+		click_at(at, 0);
+	}
+
+	void move_to(ImVec2 at)
+	{
+		ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+		frames(3);
+	}
+
+	// The lowest row of the list that is on the screen.
+	std::pair<std::string, ImVec2> lowest_row() const
+	{
+		constexpr std::string_view head = "item asset_browser '";
+		std::pair<std::string, ImVec2> lowest{ std::string{}, ImVec2(0.f, 0.f) };
+		for (const auto& [item, at] : m_places) {
+			if (!item.starts_with(head) || at.y <= lowest.second.y) continue;
+			lowest = { item.substr(head.size(), item.size() - head.size() - 1), at };
+		}
+		BOOST_REQUIRE(!lowest.first.empty());
+		return lowest;
+	}
+
+	// The height of a child window of the panel; 0 when it is not drawn.
+	static float child_height(std::string_view id)
+	{
+		for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+			if (window->Active && std::string_view(window->Name).find(id) != std::string_view::npos) return window->Size.y;
+		}
+		return 0.f;
+	}
+
 	static bool shows_window(const char* title)
 	{
 		const ImGuiWindow* window = ImGui::FindWindowByName(title);
@@ -173,6 +208,22 @@ struct browser_menu_fixture : test_util::scene_env
 
 	std::vector<fs::path> layers() const { return { lower, own }; }
 
+	// A panel as low as the default layout gives it, with more files than it shows and a source for "Used by".
+	void make_low_panel(browser_window& window)
+	{
+		for (int i = 10; i < 40; ++i) std::ofstream(own / ("file_" + std::to_string(i) + ".txt")) << "x";
+		ImGui::GetIO().DisplaySize = ImVec2(800.f, 280.f);
+		window.panel.set_usages([](const res::tag& asset) {
+			edt::usage_report report;
+			report.path = asset;
+			report.complete = report.found = true;
+			return std::optional{ std::move(report) };
+		}, [] { return edt::usage_stamp{}; });
+		window.panel.set_on_file_double_clicked([this](const fs::path& file) { opened.push_back(file.generic_string()); });
+		window.frames(4);
+	}
+	std::vector<std::string> opened;
+
 	test_util::temp_dir dir{ "edt_asset_browser_menu" };
 	const fs::path own = dir.path() / "project";
 	const fs::path lower = dir.path() / "engine";
@@ -193,6 +244,20 @@ BOOST_AUTO_TEST_CASE(AFilesMenu_CopiesItsPath_AndHasNothingThatWasNotGiven)
 	window.menu_of("notes.txt");
 	window.choose("Copy path");
 	BOOST_TEST((fs::path(browser_window::copied()) == own / "notes.txt"));
+}
+
+BOOST_AUTO_TEST_CASE(AFileThatCameToTheOpenFolder_IsListedOnceThePathsRevisionMoves)
+{
+	browser_window window(layers());
+	std::uint64_t revision = 0;
+	window.panel.set_paths_revision([&revision] { return revision; });
+	BOOST_TEST(!window.menu_of("notes.txt").empty());
+	window.choose("Copy path");
+
+	std::ofstream(own / "came_later.txt") << "x";
+	++revision;
+	window.frames(3);
+	BOOST_TEST(window.menu_of("came_later.txt").contains("Copy path"));
 }
 
 BOOST_AUTO_TEST_CASE(OpenAsData_IsThereForTheFilesItIsOfferedFor)
@@ -317,6 +382,49 @@ BOOST_AUTO_TEST_CASE(AFolderOfALowerLayer_IsNotRenamedMovedOrDeleted)
 		BOOST_TEST(window.requests.empty());
 		BOOST_TEST(!browser_window::shows_window("Asset Operation"));
 	}
+}
+
+// #1932: "Used by" of the file the first click picked covered the row, and the second click fell beside it.
+BOOST_AUTO_TEST_CASE(ADoubleClickOnTheLowestRow_OpensItsFile)
+{
+	browser_window window(layers());
+	make_low_panel(window);
+	const auto [name, at] = window.lowest_row();
+	window.double_click(at);
+	BOOST_TEST(opened == std::vector<std::string>{ name }, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(UsedBy_WaitsUntilTheCursorLeavesTheRowsItCovers_AndLeavesTheListMostOfThePanel)
+{
+	browser_window window(layers());
+	make_low_panel(window);
+	const auto [lowest, at] = window.lowest_row();
+	const float whole_list = browser_window::child_height("##asset_files");
+	window.pick(lowest, false);
+	BOOST_TEST(browser_window::child_height("##asset_usages") == 0.f);
+	BOOST_TEST(window.place("asset_browser", lowest).y == at.y);
+
+	window.move_to(window.place("asset_browser", "file_10.txt"));
+	const float usages = browser_window::child_height("##asset_usages");
+	BOOST_TEST(usages > 0.f);
+	BOOST_TEST(browser_window::child_height("##asset_files") >= whole_list * 0.6f);
+	BOOST_TEST(usages < browser_window::child_height("##asset_files"));
+}
+
+BOOST_AUTO_TEST_CASE(UsedBy_OfAnUpperRow_IsThereAtOnce_AndGoesWhenTheCursorLeavesTheList)
+{
+	browser_window window(layers());
+	make_low_panel(window);
+	const ImVec2 at = window.place("asset_browser", "file_10.txt");
+	window.pick("file_10.txt", false);
+	BOOST_TEST(browser_window::child_height("##asset_usages") > 0.f);
+	BOOST_TEST(window.place("asset_browser", "file_10.txt").y == at.y);
+
+	window.pick("file_10.txt", true);
+	BOOST_TEST(window.panel.selection().primary().empty());
+	BOOST_TEST(browser_window::child_height("##asset_usages") > 0.f);
+	window.move_to(ImVec2(2.f, 2.f));
+	BOOST_TEST(browser_window::child_height("##asset_usages") == 0.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

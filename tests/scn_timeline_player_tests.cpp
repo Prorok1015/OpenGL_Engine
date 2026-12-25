@@ -370,6 +370,26 @@ BOOST_AUTO_TEST_CASE(ThePlayersOwnWrap_WinsOverTheClips_InTimeEventsAndEnd)
 	BOOST_TEST((names_from(turned) == std::vector<std::string>{ "end", "half" }));
 }
 
+BOOST_AUTO_TEST_CASE(ALoopPastItsLengthThatBecomesOnce_GoesBackFromTheEnd_AtOnce)
+{
+	const entt::entity back = node(reg, { 1 });
+	const entt::entity ahead = node(reg, { 2 });
+	for (const entt::entity card : { back, ahead }) {
+		BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+		BOOST_REQUIRE(scn::seek_timeline(reg, card, 2.5));
+		reg.get<scn::timeline_player>(card).wrap = scn::timeline_player_wrap::once;
+	}
+	BOOST_REQUIRE(scn::set_timeline_speed(reg, back, -1.0f));
+
+	const auto out = step(0.5f);
+	BOOST_TEST(reg.get<scn::timeline_player>(back).time == 0.5);
+	BOOST_TEST(reg.get<gauge>(back).value == 5.0f);
+	BOOST_TEST((names_of(out) == std::vector<std::string>{ "half" }));
+	BOOST_TEST(reg.get<scn::timeline_player>(ahead).time == 1.0);
+	BOOST_REQUIRE(out.finished.size() == 1u);
+	BOOST_TEST((out.finished[0].entity == ahead));
+}
+
 BOOST_AUTO_TEST_CASE(ThePlayersOwnWrap_StaysInACopy_AndForTheNextClip)
 {
 	const entt::entity card = node(reg, { 1 });

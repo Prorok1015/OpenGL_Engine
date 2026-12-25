@@ -149,8 +149,9 @@ namespace edt
 		// An asset dropped onto the scene, or just exported by the import dialog: loads it, then adds it as a new node.
 		void add_to_scene(const res::tag& tag);
 		void add_exported_to_scene(const res::tag& tag);
-		// A game layer change or a migration: nothing of the old layer may be waited for.
-		void drop_pending() { m_pending_handle = {}; }
+		// A game layer change or a migration: nothing of the old layer may be waited for, and what the last drop reported goes
+		// (the level it was added to reports its own).
+		void drop_pending();
 		bool adding_to_scene() const { return m_pending_handle.is_valid(); }
 
 	private:

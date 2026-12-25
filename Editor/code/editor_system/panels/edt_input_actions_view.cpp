@@ -87,3 +87,9 @@ std::string edt::input_actions_view::outcome_text(const gs::rebind_outcome& outc
 	}
 	return {};
 }
+
+std::string_view edt::input_actions_view::unsaved_text(bool has_user_folder, bool saved)
+{
+	if (!has_user_folder) return "The player's bindings are not saved: there is no user folder";
+	return saved ? std::string_view{} : "The player's bindings could not be saved";
+}
