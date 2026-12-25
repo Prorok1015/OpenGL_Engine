@@ -12,6 +12,7 @@
 #include "edt_editor_layer.h"
 #include "edt_editor_mode.h"
 #include "edt_input_binding.h"
+#include "edt_main_menu.h"
 #include "test_temp_dir.hpp"
 #include <snk/editor/edt_panel_base.h>
 #include <snk/gui/gui_theme.h>
@@ -421,6 +422,64 @@ BOOST_AUTO_TEST_CASE(Shortcuts_KeepWorkingUnderTheAgentQuestion_ButNotUnderAModa
 
 	rig.press(ImGuiKey_F5);
 	BOOST_TEST(rig.presses == 2);
+}
+
+// #1925: a menu taller than the room under the bar must not open under the cursor.
+BOOST_AUTO_TEST_CASE(MenuBar_ATallMenuStaysUnderTheBarAndThePressChoosesNothing)
+{
+	ui_frames ui;
+	ImGuiIO& io = ImGui::GetIO();
+	io.DisplaySize = ImVec2(1366.f, 768.f);
+	io.FontGlobalScale = 1.5f;
+	ImGui::GetStyle().ScaleAllSizes(1.5f);
+
+	edt::action_registry actions;
+	edt::panel_registry panels;
+	int chosen = 0;
+	std::vector<edt::registration> registrations;
+	for (int i = 0; i < 40; ++i) {
+		edt::action_desc item;
+		item.id = "t.item" + std::to_string(i);
+		item.label = "Item " + std::to_string(i);
+		item.menu_path = "View";
+		item.execute = edt::no_args([&chosen] { ++chosen; });
+		registrations.push_back(actions.add(std::move(item)));
+	}
+
+	ImVec2 header{};
+	float bar_bottom = 0.f;
+	const auto draw = [&] {
+		ImGui::SetNextWindowPos(ImVec2(0.f, 32.f));
+		ImGui::SetNextWindowSize(ImVec2(1366.f, 700.f));
+		ImGui::Begin("host", nullptr, ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDecoration);
+		if (ImGui::BeginMenuBar()) {
+			const ImVec2 at = ImGui::GetCursorScreenPos();
+			header = ImVec2(at.x + 20.f, at.y + 8.f);
+			bar_bottom = ImGui::GetWindowDrawList()->GetClipRectMax().y;
+			edt::draw_main_menu(actions, panels);
+			ImGui::EndMenuBar();
+		}
+		ImGui::End();
+	};
+	const auto run = [&](int frames) {
+		for (int i = 0; i < frames; ++i) ui.frame(draw);
+	};
+
+	run(2);
+	io.AddMousePosEvent(header.x, header.y);
+	run(2);
+	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+	run(4);
+	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+	run(3);
+
+	BOOST_TEST(chosen == 0);
+	const ImGuiContext& g = *ui.ctx;
+	BOOST_REQUIRE(g.OpenPopupStack.Size == 1);
+	const ImGuiWindow* popup = g.OpenPopupStack[0].Window;
+	BOOST_REQUIRE(popup != nullptr);
+	BOOST_TEST(popup->Pos.y >= bar_bottom - 1.f);
+	BOOST_TEST(popup->Pos.y + popup->Size.y <= io.DisplaySize.y);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

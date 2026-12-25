@@ -845,6 +845,22 @@ BOOST_AUTO_TEST_CASE(AReimport_AddsNoNewInstanceToTheOpenScene)
 	BOOST_CHECK_EQUAL(exported_to_scene, 0);
 }
 
+// The open scene draws with what the cache holds: without a signal a re-imported material stays as it was until a restart.
+BOOST_AUTO_TEST_CASE(AReimport_TellsTheWatchersOfTheFilesItWrote)
+{
+	reimport_over_an_old_record();
+	int material_changes = 0;
+	rs().watch(material(), &material_changes, [&material_changes](const res::tag&) { ++material_changes; });
+	extra_files = { { ".mat.desc", R"({"__type":"material_desc","v":3})" } };
+	edt::asset_export_dialog& dialog = checked_dialog(model);
+	BOOST_REQUIRE_MESSAGE(dialog.export_blocker().empty(), dialog.export_blocker());
+	export_now(dialog);
+	BOOST_REQUIRE(!component->dialog_open());
+	test_util::pump(tasks);
+	BOOST_CHECK_EQUAL(material_changes, 1);
+	rs().unwatch(material(), &material_changes);
+}
+
 BOOST_AUTO_TEST_CASE(EditsToThePrefabAndAMaterialAfterTheImport_AreChanged_AndExportWaitsForTheTick)
 {
 	reimport_over_an_old_record();

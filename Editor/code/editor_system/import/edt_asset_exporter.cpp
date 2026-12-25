@@ -58,8 +58,9 @@ void embedded_texture_slots(const json::value& value, const std::string& pointer
 	}
 }
 
-edt::asset_exporter::asset_exporter(res::resource_system& res)
+edt::asset_exporter::asset_exporter(res::resource_system& res, const desc::desc_system* descs)
 	: m_res(res)
+	, m_descs(descs)
 {
 }
 
@@ -407,6 +408,7 @@ std::optional<std::vector<std::byte>> edt::asset_exporter::planned_bytes(const r
 		const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 		json::value val = json::parse(text, {}, opts);
 		remap_json_strings(val, remap);
+		if (m_descs) m_descs->stamp_tree(val);
 		return desc::pretty_json_bytes(val);
 	} catch (const res::non_finite_number& e) {
 		error = std::format("'{}' cannot be exported: {}", mem_tag.view(), e.what());
@@ -618,6 +620,7 @@ bool edt::asset_exporter::export_to_project(
 				opts.max_depth = 128;
 				val = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), {}, opts);
 				remap_json_strings(val, remap);
+				if (m_descs) m_descs->stamp_tree(val);
 			} catch (const std::exception& e) {
 				return fail(std::format("'{}' is not valid JSON: {}", mem_tag.view(), e.what()));
 			}
