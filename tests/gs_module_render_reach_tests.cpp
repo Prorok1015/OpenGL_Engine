@@ -82,10 +82,15 @@ struct render_reach_fixture : test_util::null_engine_fixture
 		}
 		storage.construct<app::modules::module_layer_factory, gs::game_layer_factory>(
 			storage.require<scn::context_manager>(), &tasks);
+		storage.construct<prj::project_context>();
 		g_reach = {};
 	}
 
-	~render_reach_fixture() { loader.shutdown_all_services(storage); }
+	~render_reach_fixture()
+	{
+		loader.shutdown_all_services(storage);
+		storage.destruct<prj::project_context>();
+	}
 
 	app::modules::module_loader loader;
 };
@@ -122,15 +127,14 @@ BOOST_AUTO_TEST_CASE(AGameModule_ReachesNoFrameContext_NorWhatHandsItOut)
 // #1903: hidden on purpose. Opening one needs what a module registers in it to be taken back at the unload.
 BOOST_AUTO_TEST_CASE(AGameModule_ReachesNoWindow_AndNoProject)
 {
-	storage.construct<prj::project_context>();
 	BOOST_REQUIRE(storage.has_value<wnd::window_system>());
+	BOOST_REQUIRE(storage.has_value<prj::project_context>());
 
 	loader.load(std::make_unique<render_probe_module>(), storage);
 	BOOST_REQUIRE(g_reach.probed);
 	check_hidden(g_reach.window_system, "wnd::window_system");
 	check_hidden(g_reach.project, "prj::project_context");
 	loader.unload("render_reach_probe", storage);
-	storage.destruct<prj::project_context>();
 }
 
 BOOST_AUTO_TEST_SUITE_END()
