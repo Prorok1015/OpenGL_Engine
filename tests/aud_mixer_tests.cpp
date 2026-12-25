@@ -9,6 +9,7 @@
 #include <memory>
 #include <numbers>
 #include <span>
+#include <string_view>
 #include <thread>
 #include <vector>
 #if defined(__linux__)
@@ -327,10 +328,16 @@ BOOST_AUTO_TEST_CASE(AVoice_KeepsItsSoundAlive)
 }
 
 #if defined(__linux__)
-// A game module may bring a miniaudio of its own; an exported one would take its calls.
-BOOST_AUTO_TEST_CASE(TheEngine_DoesNotExportMiniaudio)
+// A game module may bring a miniaudio of its own and GTK the system's libvorbis; an exported one would take their calls.
+BOOST_AUTO_TEST_CASE(TheEngine_DoesNotExportItsSoundLibraries)
 {
-	BOOST_TEST(dlsym(RTLD_DEFAULT, "ma_engine_init") == nullptr);
+	for (const char* function : { "ma_engine_init", "vorbis_info_init", "ogg_sync_init" }) {
+		// The system's own may be loaded; it is no concern of this test.
+		const void* found = dlsym(RTLD_DEFAULT, function);
+		Dl_info owner{};
+		const bool ours = found && dladdr(found, &owner) != 0 && std::string_view{ owner.dli_fname }.find("snk_engine") != std::string_view::npos;
+		BOOST_TEST(!ours, function);
+	}
 }
 #endif
 
