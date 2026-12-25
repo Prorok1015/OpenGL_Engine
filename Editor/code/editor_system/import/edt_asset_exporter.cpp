@@ -65,6 +65,7 @@ public:
 	{
 		m_file = file;
 		m_meta = meta;
+		m_meta_path = fs_paths::path_from_utf8(std::string(meta.relative()));
 	}
 
 	void file_is_written() { m_meta = res::tag{}; }
@@ -72,9 +73,8 @@ public:
 	~sidecar_guard()
 	{
 		if (!m_meta.is_valid() || m_res.exists_in_top(m_file)) return;
-		const std::filesystem::path relative = fs_paths::path_from_utf8(std::string(m_meta.relative()));
 		platform::beneath::pinned_root pinned{ m_top };
-		if (const std::string error = platform::beneath::remove_beneath(pinned, relative.parent_path(), relative.filename(), true);
+		if (const std::string error = platform::beneath::remove_beneath(pinned, m_meta_path.parent_path(), m_meta_path.filename(), true);
 			!error.empty()) {
 			egLOG_WARN("edt/export", "{} is left without its file", m_meta.view());
 			return;
@@ -88,20 +88,28 @@ private:
 	std::vector<res::tag>* m_written;
 	res::tag m_file{};
 	res::tag m_meta{};
+	std::filesystem::path m_meta_path;
 };
 
-std::optional<res::asset_id> sidecar_id(res::resource_system& res, const res::tag& file)
+struct sidecar_read
+{
+	std::optional<res::asset_id> id;
+	// Why a `.resource` that is there gives no ID; empty for one that is not there.
+	std::string problem;
+};
+
+sidecar_read read_sidecar_id(res::resource_system& res, const res::tag& file)
 {
 	const res::tag meta{ meta_path_of(file) };
-	if (!res.exists(meta)) return std::nullopt;
+	if (!res.exists(meta)) return {};
 	const auto data = res.fetch_data(meta);
-	if (!data) return std::nullopt;
+	if (!data) return { {}, "the file cannot be read" };
 	const std::vector<std::byte>& bytes = data->get();
-	if (data->has_error()) return std::nullopt;
+	if (data->has_error()) return { {}, "the file cannot be read" };
 	const res::asset_meta_result read = res::read_asset_meta(
 		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-	if (!read) return std::nullopt;
-	return read.meta->guid;
+	if (!read) return { {}, read.error.message };
+	return { read.meta->guid, {} };
 }
 
 // `own` holds the files of this export, whose sidecars the asset database may not have indexed yet.
@@ -109,8 +117,11 @@ desc::reference_ids export_ids(const res::resource_system& res, const std::unord
 {
 	desc::reference_ids ids;
 	ids.id_of = [&res, &own](const res::tag& tag) -> std::optional<res::asset_id> {
-		if (const auto found = own.find(tag); found != own.end()) return found->second;
-		return res.asset_id_of(tag);
+		const auto found = own.find(tag);
+		if (found == own.end()) return res.asset_id_of(tag);
+		// A `.resource` copied with its file: the ID would load the file that holds it, so the reference stays a path.
+		if (const std::optional<res::tag> holder = res.asset_path_of(found->second); holder && *holder != tag) return std::nullopt;
+		return found->second;
 	};
 	return ids;
 }
@@ -542,7 +553,7 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 	out.files.reserve(sorted.size());
 	std::unordered_map<res::tag, res::asset_id> ids;
 	for (const auto& [from, to] : sorted) {
-		if (const std::optional<res::asset_id> id = sidecar_id(m_res, to)) ids.emplace(to, *id);
+		if (const sidecar_read sidecar = read_sidecar_id(m_res, to); sidecar.id) ids.emplace(to, *sidecar.id);
 	}
 	for (const auto& [from, to] : sorted) {
 		if (ctx) ctx->throw_if_stopped();
@@ -693,8 +704,13 @@ bool edt::asset_exporter::export_to_project(
 		}
 		for (const auto& [from, to] : remap) {
 			if (from == result.root_tag || !named.contains(std::string(from.view())) || !m_res.exists(from)) continue;
-			if (const std::optional<res::asset_id> id = sidecar_id(m_res, to)) {
-				ids.emplace(to, *id);
+			const sidecar_read sidecar = read_sidecar_id(m_res, to);
+			if (!sidecar.problem.empty()) {
+				return fail(std::format("'{}' cannot be read ({}): nothing was written; fix or remove it", meta_path_of(to),
+					sidecar.problem));
+			}
+			if (sidecar.id) {
+				ids.emplace(to, *sidecar.id);
 			} else {
 				ids.emplace(to, res::generate_asset_id());
 				new_sidecars.insert(to);
@@ -721,7 +737,7 @@ bool edt::asset_exporter::export_to_project(
 		const res::tag& res_tag = remap_it->second;
 
 		// Before the file: the asset database, seeing it, finds the ID and makes none. A crash in between leaves a
-		// `.resource` alone; the next export of the file takes its ID.
+		// `.resource` alone: an import of that name is refused (the name is held), a re-import takes its ID.
 		sidecar_guard made_sidecar{ m_res, top, written };
 		if (new_sidecars.contains(res_tag)) {
 			const res::tag meta_tag{ meta_path_of(res_tag) };
