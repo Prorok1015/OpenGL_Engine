@@ -376,10 +376,14 @@ std::optional<edt::override_edit::missing_prefab> edt::override_edit::missing_pr
 {
 	std::vector<std::unique_ptr<prefab_node>> keep;
 	const prefab_node* raw = &owner;
+	std::vector<std::string> inside;
 	for (const uint64_t id : target) {
 		// Asked before expanding: expand_instance would wait for a prefab that is still loading.
-		if (!referenced_prefab(*raw)) {
-			if (std::optional<missing_prefab> missing = unloaded_reference(*raw)) return missing;
+		if (const scn::prefab_desc* prefab = referenced_prefab(*raw)) {
+			inside.emplace_back(prefab->get_tag().view());
+		} else if (std::optional<missing_prefab> missing = unloaded_reference(*raw)) {
+			// A prefab refused because it instantiates itself is no load that failed: the path just leads nowhere.
+			if (std::ranges::find(inside, missing->file) == inside.end()) return missing;
 		}
 		const prefab_node* composed = expand_node(assembler, *raw, keep, raw == &owner ? file : res::tag{});
 		const auto child = std::ranges::find(composed->children, id, &prefab_node::node_id);

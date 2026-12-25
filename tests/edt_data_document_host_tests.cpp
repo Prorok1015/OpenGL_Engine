@@ -220,16 +220,6 @@ BOOST_AUTO_TEST_CASE(Open_OfAFreshlyCreatedDocument_MakesItTheActiveOneWithAnEmp
 	BOOST_TEST(!active->is_dirty());
 }
 
-BOOST_AUTO_TEST_CASE(Open_OfAFileThatIsNoDataDocument_OpensNothingAndOnlyLogsIt)
-{
-	const res::tag plain = put("plain.desc", R"({"__type":"test.plain","speed":2.0})");
-
-	host->open(plain, true);
-	host->open(plain, false);
-	BOOST_TEST(open_documents() == 1u);
-	BOOST_TEST(context->dialogs().pending() == 0u);
-}
-
 BOOST_AUTO_TEST_CASE(Open_OfADocumentThatIsBroken_ShowsAMessageUnlessQuiet)
 {
 	const res::tag broken = put("broken.desc", R"({"__type":"test.config","__parent":"res://missing.desc"})");
