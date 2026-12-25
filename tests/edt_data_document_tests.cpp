@@ -3551,6 +3551,32 @@ BOOST_AUTO_TEST_CASE(Embedded_UndoAndRedoAcrossASaveAndAnUnrecordedChange)
 	BOOST_TEST((document.own() == last));
 }
 
+BOOST_AUTO_TEST_CASE(ANewEditAfterUndoingThroughASave_KeepsTheLinkOfTheRecordBefore)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", R"({"__type":"test.config","extra":"res://a","speed":1.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::string opened = json::serialize(document.own());
+
+	access::agent_edit(document, [](json::object& own) { own["extra"] = "res://b"; }, cmd::origin::ui());
+	json::object rewritten = document.own();
+	rewritten["extra"] = json::object{ { "path", "res://b" } };
+	rewritten["__version"] = 1;
+	access::save_rewrote(document, rewritten);
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	document.commit_pending();
+	BOOST_REQUIRE(document.undo());
+	BOOST_REQUIRE(set_speed(document, 8.0));
+	document.commit_pending();
+
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST((document.own() == rewritten));
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == opened);
+	BOOST_TEST(document.history_problem().empty());
+}
+
 BOOST_AUTO_TEST_CASE(ARefusedSave_LeavesTheHistoryAsItWas)
 {
 	const res::tag file = put("config.desc", k_items);

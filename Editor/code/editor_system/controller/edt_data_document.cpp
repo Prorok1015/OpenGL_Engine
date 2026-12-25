@@ -175,10 +175,11 @@ namespace
 		data_change(edt::data_document& document, const json::object& before, const json::object& after, std::vector<std::string> keys)
 			: m_document(document), m_change(edt::json_change::between(before, after)), m_keys(std::move(keys)) {}
 
-		// Records `link`, from the state `previous` left to the one `next` was made on; `previous` may be null.
-		static void join(data_change* previous, data_change& next, const json::object& left, const json::object& made_on)
+		// Records the link from the state `previous` left to the one `next` was made on; `previous` may be null. After an
+		// undo the history's state is not yet what `previous` left, so it is asked for that.
+		static void join(data_change* previous, data_change& next, const json::object& state, const json::object& made_on)
 		{
-			std::optional<edt::json_change> link = edt::json_change::between(left, made_on);
+			std::optional<edt::json_change> link = edt::json_change::between(previous ? previous->history_state() : state, made_on);
 			if (link->empty()) link.reset();
 			if (previous) previous->m_link_after = link;
 			next.m_link_before = std::move(link);
