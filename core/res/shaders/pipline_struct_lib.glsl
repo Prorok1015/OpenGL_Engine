@@ -14,7 +14,7 @@ struct PiplineStruct
 // in opposite ways, so the normal goes by the inverse transpose. These are its cofactors, which exist for a scale of 0
 // too (the inverse does not); a mirror turns their sign. A zero vector where the mesh is flattened along the normal's own
 // plane: the interpolation then takes the direction from the other vertices.
-vec3 worldNormal(mat4 worldMesh, vec3 normal)
+vec3 snk_worldNormal(mat4 worldMesh, vec3 normal)
 {
     vec3 x = vec3(worldMesh[0]);
     vec3 y = vec3(worldMesh[1]);
