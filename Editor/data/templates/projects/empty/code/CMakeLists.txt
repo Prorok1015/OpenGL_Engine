@@ -37,6 +37,13 @@ else()
 	set(CMAKE_SHARED_LINKER_FLAGS_DEBUGGAME "")
 endif()
 
+# The sources are UTF-8. Without this MSVC reads them in the code page of the machine and spoils text that is not English.
+function(snk_utf8_sources target)
+	if(MSVC)
+		target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+	endif()
+endfunction()
+
 if(NOT snake_sdk_DIR AND DEFINED ENV{SNAKE_SDK_DIR})
 	set(snake_sdk_DIR "$ENV{SNAKE_SDK_DIR}" CACHE PATH "Folder holding snake_sdkConfig.cmake")
 endif()
@@ -49,6 +56,7 @@ if(SNK_SHIPPING)
 	endif()
 	# The module compiled with SNK_GAME_MODULE_STATIC: an OBJECT library, so its SNK_DECLARE_MODULE is not dropped.
 	add_library(game_objects OBJECT src/game_module.cpp)
+	snk_utf8_sources(game_objects)
 	snk_add_game_host(game MODULE game_objects NAME ${SNK_GAME_MODULE} SHIPPING)
 	set_target_properties(game PROPERTIES OUTPUT_NAME "${SNK_GAME_MODULE}")
 	return()
@@ -81,6 +89,7 @@ function(snk_module_output target name)
 endfunction()
 
 add_library(game SHARED src/game_module.cpp)
+snk_utf8_sources(game)
 target_link_libraries(game PRIVATE snk::engine snk::engine_api)
 # snk_engine.dll exports only SNK_API, so desc code in the module (copying a prefab_node, boost::json values) needs its
 # own copy of Boost.JSON, which the SDK carries for MSVC only (#558). Values the module makes with the default
@@ -98,6 +107,7 @@ snk_module_output(game "${SNK_GAME_MODULE}")
 if(SNK_GAME_EDITOR)
 	if(TARGET snk::editor_api)
 		add_library(game_editor SHARED src/game_editor.cpp)
+		snk_utf8_sources(game_editor)
 		target_link_libraries(game_editor PRIVATE snk::engine snk::engine_api snk::editor_api)
 		# Boost.JSON of its own on MSVC, as `game` above (#558).
 		if(MSVC AND TARGET snk::thirdparty_boost_json)

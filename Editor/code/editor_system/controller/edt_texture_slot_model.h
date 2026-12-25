@@ -5,10 +5,12 @@
 #include <boost/json/value.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rnd { class shader_desc; }
@@ -78,10 +80,15 @@ namespace edt
 	// ("Set Diffuse texture", "Clear Normal texture"). A list the parents have already is no own list: the edit drops it.
 	// `/sampler_uv_rects` is parallel to the list: clearing a slot clears its rect in the same record, another texture
 	// in a slot keeps it.
+	// The engine's scene shaders read a map only where the material sets its define. When the shader tests it, a texture set
+	// into Diffuse or Specular turns the define on and Clear turns it off, in the same record (#1441). Not for Normal: a mesh
+	// without tangents has no normal at all under USE_NORMAL_MAP, so a person turns that one on.
 	class texture_slot_model
 	{
 	public:
-		explicit texture_slot_model(data_document& document) : m_document(document) {}
+		// `shader_tests`: a stage of the material's shader tests the define; null: no define is touched.
+		explicit texture_slot_model(data_document& document, std::function<bool(std::string_view define)> shader_tests = {})
+			: m_document(document), m_shader_tests(std::move(shader_tests)) {}
 
 		// The slots the window shows for this material when its shader is `shader` (null: none read): material_texture_slots over
 		// the material's merged `/samplers`.
@@ -96,5 +103,6 @@ namespace edt
 		bool write(const texture_slot& slot, boost::json::value value, std::string label);
 
 		data_document& m_document;
+		std::function<bool(std::string_view define)> m_shader_tests;
 	};
 }
