@@ -23,7 +23,7 @@
 
 ## В. Рабочий компьютер, проект Acceptance
 
-Открыть: в папке Snake `bin\editor.exe --project <путь>\Acceptance`. Build > Build Game, **Trust**. До сборки в Problems будет строка о неизвестной системе `game::hud`, это нормально.
+Открыть: в папке Snake `bin\editor.exe --project <путь>\Acceptance`. Build > Build Game, **Trust**. До сборки в Problems будут две строки о неизвестных системах, `game::hud` и `game::spin`, это нормально.
 
 **3. Документ с данными**
 - Сделать: в Asset Browser правой кнопкой по папке `config`, Create Document..., выбрать `game.config`, дать имя, Create. Открыть файл двойным щелчком. Заполнить `title`; в `names` добавить три значения, одно удалить, два поменять местами; в `picture` выбрать файл. Ctrl+S. Перезапустить редактор, открыть файл снова.
