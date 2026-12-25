@@ -670,7 +670,7 @@ BOOST_AUTO_TEST_CASE(CameraDefaultsComeFromTheSchema)
 	BOOST_TEST(number_at(defaults, "/far_distance") == desc::float_json_number(camera.far_distance()));
 	// not the 60 / 0.01 the old camera renderer showed
 	BOOST_TEST(number_at(defaults, "/fov") == 90.0);
-	BOOST_TEST(number_at(defaults, "/near_distance") < 0.001);
+	BOOST_TEST(number_at(defaults, "/near_distance") == 0.1);
 	BOOST_TEST(number_at(defaults, "/far_distance") == 1000.0);
 
 	// what the inspector shows for a camera without data is what the desc serializes

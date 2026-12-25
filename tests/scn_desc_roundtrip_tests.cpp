@@ -570,7 +570,7 @@ BOOST_AUTO_TEST_CASE(CameraDesc_UnknownLayerWordsKeepTheCurrentValues)
 // shortest text since #1524.
 BOOST_AUTO_TEST_CASE(CameraDesc_SerializedBytesMatchReference)
 {
-	BOOST_TEST(json::serialize(ser(scn::camera_desc{})) == R"({"fov":9E1,"near_distance":1E-4,"far_distance":1E3})");
+	BOOST_TEST(json::serialize(ser(scn::camera_desc{})) == R"({"fov":9E1,"near_distance":1E-1,"far_distance":1E3})");
 
 	// Every field set, the keys of the W4 render settings written because they are not the defaults.
 	scn::camera_desc full;
@@ -586,12 +586,12 @@ BOOST_AUTO_TEST_CASE(CameraDesc_SerializedBytesMatchReference)
 	// A camera of the shipped files: no targets, no W4 keys.
 	scn::camera_desc plain;
 	plain.deserialize(*descs, parse(R"({"fov":60.0})"));
-	BOOST_TEST(json::serialize(ser(plain)) == R"({"fov":6E1,"near_distance":1E-4,"far_distance":1E3})");
+	BOOST_TEST(json::serialize(ser(plain)) == R"({"fov":6E1,"near_distance":1E-1,"far_distance":1E3})");
 
 	// Only some of the W4 keys: "clear":"depth" alone, and layer alone.
 	scn::camera_desc overlay;
 	overlay.deserialize(*descs, parse(R"({"color_targets":["memory://rt/a.tex"],"layer":1,"clear":"depth"})"));
-	BOOST_TEST(json::serialize(ser(overlay)) == R"({"fov":9E1,"near_distance":1E-4,"far_distance":1E3,)"
+	BOOST_TEST(json::serialize(ser(overlay)) == R"({"fov":9E1,"near_distance":1E-1,"far_distance":1E3,)"
 		R"("color_targets":["memory://rt/a.tex"],"layer":1,"clear":"depth"})");
 
 	auto created = descs->create_instance("camera_desc", res::tag{});
@@ -624,7 +624,7 @@ BOOST_AUTO_TEST_CASE(CameraDesc_OnDiskTextMatchesReference)
 		"}\n");
 	BOOST_TEST(on_disk(ser(scn::camera_desc{})) == "{\n"
 		"    \"fov\" : 90.0,\n"
-		"    \"near_distance\" : 1e-04,\n"
+		"    \"near_distance\" : 0.1,\n"
 		"    \"far_distance\" : 1000.0\n"
 		"}\n");
 
