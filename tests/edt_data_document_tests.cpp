@@ -3531,8 +3531,9 @@ BOOST_AUTO_TEST_CASE(Embedded_UndoAndRedoAcrossASaveAndAnUnrecordedChange)
 	const json::object opened = document.own();
 
 	BOOST_REQUIRE(set_speed(document, 7.0));
+	document.commit_pending();
+	const json::object edited = document.own();
 	BOOST_REQUIRE(document.save().saved);
-	const json::object saved = document.own();
 	json::object rewritten = document.own();
 	rewritten["extra"] = 1.0;
 	access::changed_unrecorded(document, rewritten);
@@ -3545,7 +3546,8 @@ BOOST_AUTO_TEST_CASE(Embedded_UndoAndRedoAcrossASaveAndAnUnrecordedChange)
 	BOOST_REQUIRE(document.undo());
 	BOOST_TEST((document.own() == opened));
 	BOOST_REQUIRE(document.redo());
-	BOOST_TEST((document.own() == saved));
+	// As a full snapshot would: the edit as it was made, which the save only writes in another form.
+	BOOST_TEST((document.own() == edited));
 	BOOST_TEST(!document.is_dirty());
 	BOOST_REQUIRE(document.redo());
 	BOOST_TEST((document.own() == last));
