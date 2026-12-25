@@ -278,6 +278,28 @@ BOOST_AUTO_TEST_CASE(play_keeps_its_world_across_a_reload_of_the_library_and_run
 	BOOST_TEST(written.at("worlds").as_array()[0].at("state").is_object()); // report_full_snapshot
 }
 
+// #1898: the editor leaves while Play runs. Play and the level let go of the module's layer (game_layer_component), the
+// library is closed, and Play, the level and the selection are destroyed after it.
+BOOST_AUTO_TEST_CASE(play_and_the_level_hold_nothing_of_a_library_closed_at_exit)
+{
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level();
+	BOOST_REQUIRE(play.start());
+	run_frame();
+	BOOST_REQUIRE(value_in_play() == 3);
+	contexts().set_on_game_layer_change([this](scn::context_manager::game_layer_change change) {
+		if (change != scn::context_manager::game_layer_change::before) return;
+		play.stop();
+		level_ctrl.detach_from_game_layer();
+	});
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(!test_util::resident(project.copy(0)));
+	run_frame();
+	pump();
+}
+
 // #551: the game spawns and removes a prefab with one call each; after a reload in Play the world spawns with the new
 // layer's assembler, not the unloaded library's.
 // #564 AC1 on the test module: menu -> round -> result -> a new round, each a level the game asks for with

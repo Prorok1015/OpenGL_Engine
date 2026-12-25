@@ -6,8 +6,8 @@ namespace wnd
 {
 	using handle = void*;
 
-	// A module fills this vtable and the engine calls it: raised with any change of its bases or virtual functions
-	// (check_vtable_pins.py).
+	// No module can register one with the engine's window system, which is hidden from it (#1903). Pinned with window_system:
+	// raised with any change of its bases or virtual functions (check_vtable_pins.py).
 	inline constexpr std::uint32_t window_listener_interface_abi_revision = 1;
 
 	class window_listener_interface

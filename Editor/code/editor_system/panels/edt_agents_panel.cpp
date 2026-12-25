@@ -1,4 +1,5 @@
 #include "edt_agents_panel.h"
+#include "edt_window_footer.h"
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
 #include "misc/cpp/imgui_stdlib.h"
@@ -116,10 +117,12 @@ void edt::agents_panel::on_render()
 	if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) {
 		m_model.note_interaction();
 	}
+	window_footer footer;
 	draw_banner();
 	draw_server();
 	draw_sessions();
 	draw_policy();
+	footer.begin();
 	draw_footer();
 }
 

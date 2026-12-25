@@ -12,6 +12,7 @@ void scn::assemble_timeline_player(entt::registry& reg, entt::entity e, const ti
 	player.paused = desc.paused;
 	player.speed = desc.speed;
 	player.unscaled = desc.unscaled;
+	player.wrap = desc.wrap;
 	reg.emplace_or_replace<timeline_player>(e, std::move(player));
 }
 
@@ -39,5 +40,6 @@ void scn::patch_timeline_player(entt::registry& reg, entt::entity e, const timel
 		}
 		player.speed = desc.speed;
 		player.unscaled = desc.unscaled;
+		player.wrap = desc.wrap;
 	});
 }

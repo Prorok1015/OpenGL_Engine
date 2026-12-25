@@ -246,6 +246,20 @@ BOOST_AUTO_TEST_CASE(AFilesMenu_CopiesItsPath_AndHasNothingThatWasNotGiven)
 	BOOST_TEST((fs::path(browser_window::copied()) == own / "notes.txt"));
 }
 
+BOOST_AUTO_TEST_CASE(AFileThatCameToTheOpenFolder_IsListedOnceThePathsRevisionMoves)
+{
+	browser_window window(layers());
+	std::uint64_t revision = 0;
+	window.panel.set_paths_revision([&revision] { return revision; });
+	BOOST_TEST(!window.menu_of("notes.txt").empty());
+	window.choose("Copy path");
+
+	std::ofstream(own / "came_later.txt") << "x";
+	++revision;
+	window.frames(3);
+	BOOST_TEST(window.menu_of("came_later.txt").contains("Copy path"));
+}
+
 BOOST_AUTO_TEST_CASE(OpenAsData_IsThereForTheFilesItIsOfferedFor)
 {
 	browser_window window(layers());
