@@ -120,8 +120,8 @@ namespace core
 	// /proc/self/fd/<folder>/<name>, Windows the held file's final path), so someone else who writes into the project
 	// cannot swap or edit what loads; on Windows the folder's protected DACL lets nobody else add a file beside the
 	// module. Where the project's file system cannot give that (macOS, no usable /proc, no modes or ACLs), the copies
-	// go to a folder of this user outside the project (core::res::make_scratch_dir), removed with the host; without one
-	// no library is loaded.
+	// go to a folder of this user outside the project (core::res::make_scratch_dir), removed with the host, or at the end of the
+	// run while a module loaded from it still runs; without one no library is loaded.
 	class SNK_API project_module_host
 	{
 	public:
