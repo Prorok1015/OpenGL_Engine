@@ -5,6 +5,10 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
+
+namespace ds { class app_data_storage; }
 
 // Where a shipped game (#593, res/read_only_project) keeps what it writes: its project folder is read-only.
 namespace core::res {
@@ -36,6 +40,14 @@ namespace core::res {
 		explicit run_scratch_folder(std::filesystem::path folder) : path(std::move(folder)) {}
 		std::filesystem::path path;
 	};
+	// In the app_data_storage: scratch folders whose owner is gone while a library loaded from them still runs, which Windows
+	// does not remove (#1898). resource_term removes them, after every library of the run is closed.
+	struct left_scratch_folders
+	{
+		std::vector<std::filesystem::path> paths;
+	};
+	// What resource_term does with them: each is removed (a WARN when it cannot be) and the list leaves `data`.
+	SNK_API void remove_left_scratch_folders(ds::app_data_storage& data);
 	// Removes the scratch folders of this game whose process is gone (a run that crashed). Only a real directory is
 	// walked; on POSIX also only one owned by this user with mode 0700, so a folder someone else put in a shared temp
 	// folder is never walked. A link of this user at such a name (a run folder its child replaced) is removed as the

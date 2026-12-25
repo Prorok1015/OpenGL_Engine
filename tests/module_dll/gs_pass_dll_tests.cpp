@@ -118,12 +118,13 @@ BOOST_AUTO_TEST_CASE(AReloadThatLosesTheModule_DrawsWithoutItsPass)
 }
 
 // The first step of a host's exit: the modules shut down in reverse order, the renderer goes later.
-BOOST_AUTO_TEST_CASE(TheShutdownOfAllModules_TakesThePassTypeOutOfTheRenderer_BeforeTheLibraryIsClosed)
+BOOST_AUTO_TEST_CASE(TheShutdownOfAllModules_TakesThePassTypeOutOfTheRenderer_AndClosesTheLibrary)
 {
 	load(g_pass_path);
 	BOOST_TEST(passes_of_a_frame() == 3u);
 	loader.shutdown_all_services(storage);
-	BOOST_TEST(test_util::resident(g_pass_path));
+	// #1898: the frame below runs without the library, so nothing of its pass may be left in the renderer.
+	BOOST_TEST(!test_util::resident(g_pass_path));
 	BOOST_TEST(!render().pass_registry().find("game.outline"));
 	BOOST_TEST(passes_of_a_frame() == 2u);
 }
