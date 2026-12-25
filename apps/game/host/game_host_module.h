@@ -2,6 +2,7 @@
 #include <snk/game_host/game_host.h>
 #include <snk/application/app_module_interface.h>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -20,6 +21,10 @@ namespace snk::game_host
 	// The pack a packaged game lies next to: "<game>.pak" beside "<game>.exe" (any letter case) or "<game>". Empty when there is
 	// none.
 	std::filesystem::path pack_beside(const std::filesystem::path& executable);
+
+	// Why a run with no --project and no pack beside the executable cannot start. A player who starts the game knows neither
+	// option: they are named only to who gave --headless.
+	std::string no_project_reason(const std::filesystem::path& executable, bool headless);
 
 	class game_host_module final : public app::modules::module_interface
 	{

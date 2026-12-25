@@ -304,6 +304,7 @@ struct gs::user_settings::impl {
 	std::filesystem::path file;
 	bool kept = false;
 	bool warned_kept = false;
+	bool warned_no_file = false;
 	std::uint64_t saved_revision = 0;
 };
 
@@ -314,7 +315,7 @@ gs::user_settings::user_settings(const desc::desc_system* descs) : m_impl(std::m
 
 gs::user_settings::~user_settings()
 {
-	save_if_changed();
+	if (!m_impl->file.empty()) save_if_changed();
 }
 
 void gs::user_settings::set_file(std::filesystem::path file)
@@ -333,7 +334,14 @@ void gs::user_settings::set_file(std::filesystem::path file)
 
 bool gs::user_settings::save_if_changed()
 {
-	if (m_impl->file.empty() || cfg::user_layer_revision() == m_impl->saved_revision) return true;
+	if (m_impl->file.empty()) {
+		if (cfg::user_layer_changes().empty()) return true;
+		if (!std::exchange(m_impl->warned_no_file, true)) {
+			egLOG_WARN(k_category, "the player's settings are not saved: this host names no file for them");
+		}
+		return false;
+	}
+	if (cfg::user_layer_revision() == m_impl->saved_revision) return true;
 	bool keep = false;
 	user_settings_document document = load_user_settings(m_impl->file, m_impl->descs, keep);
 	if (keep || m_impl->kept) {

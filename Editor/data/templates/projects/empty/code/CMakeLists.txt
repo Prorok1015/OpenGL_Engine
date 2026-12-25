@@ -39,7 +39,7 @@ endif()
 if(NOT snake_sdk_DIR AND DEFINED ENV{SNAKE_SDK_DIR})
 	set(snake_sdk_DIR "$ENV{SNAKE_SDK_DIR}" CACHE PATH "Folder holding snake_sdkConfig.cmake")
 endif()
-find_package(snake_sdk 0.3 CONFIG REQUIRED)
+find_package(snake_sdk 0.4 CONFIG REQUIRED)
 
 if(SNK_SHIPPING)
 	if(NOT snake_sdk_HAS_STATIC)

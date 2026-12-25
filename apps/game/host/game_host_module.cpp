@@ -6,11 +6,14 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
+#include <snk/game/gs_input_actions.h>
+#include <snk/game/gs_user_settings_file.h>
 #include <snk/project/prj_project.h>
 #include <snk/resource/res_pack.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_start_level.h>
+#include <snk/window/wnd_window_system.h>
 #if SNK_HAS_ASSIMP
 #include <snk/model_import/mdl_model_adapter.h>
 #endif
@@ -21,18 +24,41 @@
 #endif
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace {
+	// A name here under game/ goes into k_host_names of gs_settings.cpp too, or the player's file could set it (#1902).
+
 	// Empty: the project's start_scene.
 	CFG_VAR_DEF_STRING(cfg_game_start_level, "game/start_level", "");
 	// CI: the run ends with 0 right after the start level loaded.
 	CFG_VAR_DEF_BOOL(cfg_game_exit_after_level_loaded, "game/exit_after_level_loaded", false);
 
 	constexpr std::string_view k_start_level_stage = "game_start_level";
+
+	// Below user://, beside the saves/ of gs::saves and the logs/ of the host.
+	constexpr std::string_view k_player_settings_folder = "settings";
+
+	// The files of what the player chose (#1902, #1910); without user:// (no project was opened) it stays in memory.
+	void keep_player_choices(ds::app_data_storage& data)
+	{
+		const std::vector<std::filesystem::path> roots = data.require<res::resource_system>().mount_roots(res::tag::user);
+		if (roots.empty()) {
+			return;
+		}
+		const std::filesystem::path folder = roots.back() / k_player_settings_folder;
+		if (data.has_value<gs::input_actions>()) {
+			data.require<gs::input_actions>().set_user_folder(folder / "input_bindings");
+		}
+		if (data.has_value<gs::user_settings>()) {
+			data.require<gs::user_settings>().set_file(folder / "user_settings.json");
+		}
+	}
 
 	struct start_level_state
 	{
@@ -94,22 +120,38 @@ namespace {
 			break;
 		}
 	}
+
+	std::filesystem::path pack_path_for(const std::filesystem::path& executable)
+	{
+		if (executable.empty()) {
+			return {};
+		}
+		std::filesystem::path pack = executable;
+		std::string extension = fs_paths::utf8_of(executable.extension());
+		std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		if (extension == ".exe") {
+			pack.replace_extension();
+		}
+		pack += res::k_pack_extension;
+		return pack;
+	}
 }
 
 std::filesystem::path snk::game_host::pack_beside(const std::filesystem::path& executable)
 {
-	if (executable.empty()) {
-		return {};
-	}
-	std::filesystem::path pack = executable;
-	std::string extension = fs_paths::utf8_of(executable.extension());
-	std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-	if (extension == ".exe") {
-		pack.replace_extension();
-	}
-	pack += res::k_pack_extension;
+	std::filesystem::path pack = pack_path_for(executable);
 	std::error_code ec;
 	return std::filesystem::exists(pack, ec) ? pack : std::filesystem::path{};
+}
+
+std::string snk::game_host::no_project_reason(const std::filesystem::path& executable, bool headless)
+{
+	if (headless) {
+		return "no project given: --headless needs --project <project.snkproj or its directory>";
+	}
+	const std::filesystem::path pack = pack_path_for(executable);
+	return pack.empty() ? std::string{ "the game's resource file is missing" }
+		: std::format("the game's resource file is missing: {}", fs_paths::utf8_of(pack));
 }
 
 void snk::game_host::game_host_module::register_services(ds::app_data_storage& data)
@@ -123,6 +165,9 @@ void snk::game_host::game_host_module::register_services(ds::app_data_storage& d
 
 void snk::game_host::game_host_module::initialize_services(ds::app_data_storage& data)
 {
+	if (data.has_value<prj::project_context>()) {
+		data.require<wnd::window_system>().get_active_window()->set_title(data.require<prj::project_context>().data.name);
+	}
 #if SNK_HAS_ASSIMP
 	// Levels name .glb/.gltf/.obj/.fbx models directly; the editor registers the same adapter for itself.
 	mdl::register_model_adapter(data.require<res::resource_system>(), data.require<desc::desc_system>());
@@ -141,7 +186,7 @@ void snk::game_host::game_host_module::initialize_services(ds::app_data_storage&
 #else
 	egLOG_WARN("game", "built without FreeType (SNK_WITH_FREETYPE=OFF): text is not drawn");
 #endif
-	static_cast<void>(data);
+	keep_player_choices(data);
 }
 
 void snk::game_host::game_host_module::shutdown_services(ds::app_data_storage& data)

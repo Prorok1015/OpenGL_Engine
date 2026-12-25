@@ -89,7 +89,8 @@ namespace desc {
 	template<>
 	inline constexpr auto field_attrs<scn::camera_desc> = attrs(
 		f("m_fov").key("/fov").range(1, 179, 0.5).degrees().tooltip("Vertical field of view"),
-		f("m_near_distance").key("/near_distance").range(0.0001, 10, 0.001),
+		f("m_near_distance").key("/near_distance").range(0.0001, 10, 0.001)
+			.tooltip("Closer things are not drawn; a smaller distance makes far surfaces flicker through each other"),
 		f("m_far_distance").key("/far_distance").range(1, 100000, 1),
 		f("m_color_targets").key("/color_targets").alias("/texture").write_if_valid().hidden(),
 		f("m_depth_target").key("/depth_target").write_if_valid().hidden(),
@@ -149,7 +150,7 @@ namespace scn {
 
 	private:
 		float m_fov = 90.f;
-		float m_near_distance = 0.0001f;
+		float m_near_distance = default_camera_near_distance;
 		float m_far_distance = 1000.f;
 		ds::fixed_vector<res::tag, 4> m_color_targets;
 		res::tag m_depth_target;

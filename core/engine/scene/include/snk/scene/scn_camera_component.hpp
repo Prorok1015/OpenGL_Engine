@@ -30,10 +30,14 @@ namespace scn
 	// Height of the visible volume of an orthographic camera, in world units.
 	inline constexpr float default_camera_ortho_size = 2.f;
 
+	inline constexpr float default_camera_near_distance = 0.1f;
+
 	struct camera_component
 	{
 		float fov = 90.f;
-		float near_distance = 0.0001f;
+		// Closer things are not drawn. The depth buffer's precision goes with it: at 0.0001 two surfaces 100 units away and up
+		// to 6 apart had the same depth (#1888).
+		float near_distance = default_camera_near_distance;
 		float far_distance = 1000.f;
 		viewport m_viewport;
 

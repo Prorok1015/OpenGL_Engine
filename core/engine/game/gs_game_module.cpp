@@ -4,6 +4,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_package_assets.h>
+#include <snk/game/gs_player_bindings.h>
 #include <snk/game/gs_saves.h>
 #include <snk/game/gs_setting_delivery.h>
 #include <snk/game/gs_settings.h>
@@ -63,6 +64,8 @@ namespace {
 			m_storage.expose<rnd::text_services>();
 			// Plain data and exported calls only, made for modules; res::save_service under it stays hidden (#1901).
 			m_storage.expose<gs::saves>();
+			// Not gs::input_actions under it: its update and set_user_folder are the host's (#1902).
+			m_storage.expose<gs::player_bindings>();
 			cfg::reset_unused_warnings();
 			m_storage.construct<gs::game_settings>(root.has_value<gs::user_settings>() ? &root.require<gs::user_settings>() : nullptr);
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
