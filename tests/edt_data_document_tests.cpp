@@ -168,15 +168,23 @@ struct data_document_test_access
 		document.record_change(before, after);
 	}
 
-	// An edit of an agent, recorded into the group open for it: `change` of a copy of `own`.
-	static void agent_edit(data_document& document, const std::function<void(boost::json::object&)>& change)
+	// An edit recorded as `origin`'s (the agent's by default, into the group open for it): `change` of a copy of `own`.
+	static void agent_edit(data_document& document, const std::function<void(boost::json::object&)>& change,
+		const cmd::origin& origin = cmd::origin::agent("s1"))
 	{
 		document.commit_pending();
 		const boost::json::object before = document.own();
 		boost::json::object after = before;
 		change(after);
 		BOOST_REQUIRE(document.restore_own(after));
-		document.record_change(before, document.own(), "Agent", cmd::origin::agent("s1"));
+		document.record_change(before, document.own(), "Edit", origin);
+		document.commit_to_own();
+	}
+
+	static void save_rewrote(data_document& document, boost::json::object saved)
+	{
+		document.commit_pending();
+		document.adopt_saved(std::move(saved));
 		document.commit_to_own();
 	}
 
@@ -3352,17 +3360,49 @@ BOOST_AUTO_TEST_CASE(ARollbackStops_WhenThePersonAddedUnderWhatTheAgentCreated)
 
 	const std::uint64_t group = access::begin_agent_group(document);
 	access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 1.0 } }; });
-	BOOST_REQUIRE(document.edit([](json::value& shown) {
-		shown.as_object()["limits"].as_object()["max"] = 2.0;
-		return true;
-	}));
-	document.commit_pending();
+	access::agent_edit(document, [](json::object& own) { own["limits"].as_object()["max"] = 2.0; }, cmd::origin::ui());
 	const json::object kept = document.own();
 
 	const edt::rollback_result result = access::rollback(document, group);
 	BOOST_TEST(result.rolled_back == 0u);
 	BOOST_TEST(result.conflict_key.has_value());
 	BOOST_TEST((document.own() == kept));
+}
+
+BOOST_AUTO_TEST_CASE(UndoAndRedo_AfterASaveRewroteOwn_GiveWhatFullSnapshotsGave)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::string opened = json::serialize(document.own());
+
+	BOOST_REQUIRE(set_goals(document, json::array{ 1, 2, 4 }));
+	document.commit_pending();
+	const std::string first = json::serialize(document.own());
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	document.commit_pending();
+	const std::string second = json::serialize(document.own());
+
+	json::object rewritten = document.own();
+	rewritten.erase("goals");
+	rewritten.erase("limits");
+	access::save_rewrote(document, rewritten);
+
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == first);
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == opened);
+	BOOST_REQUIRE(document.redo());
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST(json::serialize(document.own()) == second);
+
+	BOOST_REQUIRE(document.undo());
+	json::object again = document.own();
+	again.erase("goals");
+	access::save_rewrote(document, again);
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST(json::serialize(document.own()) == second);
 }
 
 BOOST_AUTO_TEST_CASE(UndoAfterAReload_GoesBackToTheFileAsReadThen)

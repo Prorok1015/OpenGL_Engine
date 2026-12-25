@@ -237,6 +237,9 @@ namespace edt
 		void record_change(const boost::json::object& before, const boost::json::object& after, std::string label = {},
 			const cmd::origin& origin = cmd::origin::ui());
 
+		// `own` as a save wrote it.
+		void adopt_saved(boost::json::object saved);
+
 		struct loaded
 		{
 			boost::json::object own;

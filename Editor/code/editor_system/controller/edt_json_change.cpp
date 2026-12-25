@@ -97,18 +97,15 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 
 namespace
 {
-	// The value at `path`; null: not there. With `create` a missing key on the way is added: a save may have dropped
-	// what the history puts a value into.
+	// The value at `path`; null: not there.
 	template<typename Path>
-	json::value* walk(json::value& from, const Path& path, bool create = false)
+	json::value* walk(json::value& from, const Path& path)
 	{
 		json::value* at = &from;
 		for (const auto& token : path) {
 			if (const std::string* key = std::get_if<std::string>(&token)) {
-				if (create && at->is_null()) at->emplace_object();
 				json::object* object = at->if_object();
-				if (!object) return nullptr;
-				at = create ? &(*object)[*key] : object->if_contains(*key);
+				at = object ? object->if_contains(*key) : nullptr;
 			} else {
 				json::array* items = at->if_array();
 				const std::size_t index = std::get<std::size_t>(token);
@@ -137,7 +134,7 @@ namespace
 				entries.emplace_back(key, std::move(*kept));
 				continue;
 			}
-			// Not there and not of this change: a save dropped it, it stays dropped.
+			// Not there and not of this change: someone else removed it, it stays removed.
 			const auto it = std::ranges::find(members, key, &std::ranges::range_value_t<Members>::key);
 			if (it == members.end()) continue;
 			if (const std::optional<json::value>& held = forward ? it->after : it->before) entries.emplace_back(key, *held);
@@ -164,13 +161,12 @@ bool edt::json_change::apply(json::object& value, bool forward) const
 	json::value root(std::move(value));
 	bool ok = true;
 	for (const step& step : m_steps) {
-		const value_step* replaced = std::get_if<value_step>(&step.change);
-		json::value* at = walk(root, step.path, replaced != nullptr);
+		json::value* at = walk(root, step.path);
 		if (!at) {
 			ok = false;
 			break;
 		}
-		if (replaced) {
+		if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
 			*at = forward ? replaced->after : replaced->before;
 		} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
 			json::array* items = at->if_array();

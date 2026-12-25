@@ -174,13 +174,26 @@ namespace
 			: m_document(document), m_change(edt::json_change::between(before, after)), m_header_before(header_of(before)),
 			  m_header_after(header_of(after)), m_keys(std::move(keys)) {}
 
+		// A save writes `own` in its canonical form, which is no edit: what it changed around this record (`from` to `to`)
+		// is taken back before the record is undone (`after_edit`) or redone, so it applies to the state it was made on.
+		void rebase(const json::object& from, const json::object& to, bool after_edit)
+		{
+			std::optional<edt::json_change>& drift = after_edit ? m_drift_after : m_drift_before;
+			json::object exact = from;
+			take_back(drift, exact);
+			drift = edt::json_change::between(exact, to);
+			if (drift->empty()) drift.reset();
+		}
+
 		void undo() override { restore(false); }
 		void redo() override { restore(true); }
 		const std::vector<std::string>& keys() const override { return m_keys; }
 		// A rollback out of order: what this edit left must still be there.
 		std::optional<std::string> undo_conflict() const override
 		{
-			if (m_change.holds(m_document.own(), false)) return std::nullopt;
+			json::object own = m_document.own();
+			take_back(m_drift_after, own);
+			if (m_change.holds(own, false)) return std::nullopt;
 			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
 		}
 
@@ -194,9 +207,16 @@ namespace
 			return out;
 		}
 
+		// Nothing when what the save changed has been edited since.
+		static void take_back(const std::optional<edt::json_change>& drift, json::object& own)
+		{
+			if (drift && drift->holds(own, false)) drift->apply(own, false);
+		}
+
 		void restore(bool forward)
 		{
 			json::object value = m_document.own();
+			take_back(forward ? m_drift_before : m_drift_after, value);
 			if (!m_change.apply(value, forward)) {
 				throw restore_refused{};
 			}
@@ -208,12 +228,16 @@ namespace
 			if (!m_document.restore_own(std::move(value))) {
 				throw restore_refused{};
 			}
+			m_drift_before.reset();
+			m_drift_after.reset();
 		}
 
 		edt::data_document& m_document;
 		edt::json_change m_change;
 		json::object m_header_before;
 		json::object m_header_after;
+		std::optional<edt::json_change> m_drift_before;
+		std::optional<edt::json_change> m_drift_after;
 		std::vector<std::string> m_keys;
 	};
 }
@@ -967,6 +991,19 @@ void edt::data_document::record_change(const json::object& before, const json::o
 	m_history.record(std::move(label), origin, std::make_unique<data_change>(*this, before, after, std::move(pointers)));
 }
 
+void edt::data_document::adopt_saved(json::object saved)
+{
+	const auto rebase = [&](const history_record* record, bool after_edit) {
+		if (!record) return;
+		history_change* change = (after_edit ? record->changes.back() : record->changes.front()).get();
+		if (data_change* own = dynamic_cast<data_change*>(change)) own->rebase(m_own, saved, after_edit);
+	};
+	rebase(m_history.next_undo(), true);
+	rebase(m_history.next_redo(), false);
+	m_own = std::move(saved);
+	m_saved_own = m_own;
+}
+
 bool edt::data_document::undo()
 {
 	commit_pending();
@@ -1132,8 +1169,7 @@ edt::save_result edt::data_document::write_checked(bool over)
 		m_embedded->owner_value = form.value;
 		m_embedded->saved_canonical = form.value;
 		m_embedded->dirty_cache.reset();
-		m_own = std::move(form.value);
-		m_saved_own = m_own;
+		adopt_saved(std::move(form.value));
 		commit_to_own();
 		m_history.mark_saved();
 		++m_generation;
@@ -1200,8 +1236,7 @@ edt::save_result edt::data_document::write_checked(bool over)
 		egLOG_WARN("Editor/Save", "{}", version_upgrade_text(m_source.view(), m_file_version, m_current_version));
 	}
 
-	m_own = std::move(form.content.as_object());
-	m_saved_own = m_own;
+	adopt_saved(std::move(form.content.as_object()));
 	commit_to_own();
 	m_history.mark_saved();
 	m_version = code_version_of(bytes);
