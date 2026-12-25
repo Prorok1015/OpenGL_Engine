@@ -1,8 +1,8 @@
 #include <snk/editor/edt_panel_base.h>
 #include <snk/gui/gui_theme.h>
+#include "edt_window_fit.h"
 #include <imgui.h>
 #include <algorithm>
-#include <cfloat>
 
 namespace edt
 {
@@ -28,12 +28,12 @@ namespace edt
 			on_hidden();
 			return;
 		}
-		on_before_begin();
 		// A window taller than the screen has its bottom, and the buttons there, out of reach.
-		const ImGuiViewport* screen = ImGui::GetMainViewport();
-		ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(FLT_MAX, screen->WorkSize.y));
+		fit_next_window_to_screen();
+		on_before_begin();
 		const bool shown = ImGui::Begin(m_title.c_str(), &m_open, m_flags);
 		if (ImGui::IsWindowAppearing() && !ImGui::IsWindowDocked()) {
+			const ImGuiViewport* screen = ImGui::GetMainViewport();
 			const float lowest_top = screen->WorkPos.y + screen->WorkSize.y - ImGui::GetWindowHeight();
 			const ImVec2 pos = ImGui::GetWindowPos();
 			if (pos.y > lowest_top) ImGui::SetWindowPos(ImVec2(pos.x, std::max(screen->WorkPos.y, lowest_top)));

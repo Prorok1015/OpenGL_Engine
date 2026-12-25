@@ -7,6 +7,7 @@
 #include "edt_editor_layer.h"
 #include "edt_ui_metrics.h"
 #include "edt_window_footer.h"
+#include "edt_window_fit.h"
 #include <snk/gui/gui_debug_layer.h>
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
@@ -485,6 +486,54 @@ namespace {
 			button_bottom = ImGui::GetItemRectMax().y;
 		}
 	};
+}
+
+namespace {
+	struct minimum_size_panel : public edt::panel_base
+	{
+		explicit minimum_size_panel(ImVec2 min) : panel_base("minimum", "Minimum"), m_min(min) {}
+
+		ImVec2 size{};
+
+	protected:
+		void on_before_begin() override
+		{
+			ImGui::SetNextWindowSize(ImVec2(100.f, 100.f), ImGuiCond_FirstUseEver);
+			edt::fit_next_window_to_screen(m_min);
+		}
+		void on_render() override { size = ImGui::GetWindowSize(); }
+
+	private:
+		ImVec2 m_min;
+	};
+
+	ImVec2 size_on_a_small_screen(ImVec2 min)
+	{
+		ImGuiContext* ctx = ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2(1366.f, 768.f);
+		unsigned char* pixels = nullptr;
+		int width = 0, height = 0;
+		io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+		minimum_size_panel panel(min);
+		for (int i = 0; i < 4; ++i) {
+			ImGui::NewFrame();
+			panel.render();
+			ImGui::EndFrame();
+		}
+		ImGui::DestroyContext(ctx);
+		return panel.size;
+	}
+}
+
+BOOST_AUTO_TEST_CASE(APanelKeepsItsMinimumSize_UpToTheScreen)
+{
+	const ImVec2 kept = size_on_a_small_screen(ImVec2(630.f, 450.f));
+	BOOST_TEST(kept.x == 630.f);
+	BOOST_TEST(kept.y == 450.f);
+	BOOST_TEST(size_on_a_small_screen(ImVec2(630.f, 900.f)).y == 768.f);
 }
 
 BOOST_AUTO_TEST_CASE(ATallWindowStaysOnTheScreenWithItsButtons)
