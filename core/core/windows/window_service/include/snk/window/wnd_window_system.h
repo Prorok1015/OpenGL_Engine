@@ -10,7 +10,9 @@
 
 namespace wnd
 {
-	// Module code calls this vtable: raised with any change of its bases or virtual functions (check_vtable_pins.py).
+	// No module is given the window system (#1903, MODULE_LAYER.md sec. 5). One it makes itself (core::window::window_init is an
+	// export of the SDK) it calls through this vtable: raised with any change of its bases or virtual functions
+	// (check_vtable_pins.py).
 	inline constexpr std::uint32_t window_system_abi_revision = 1;
 
 	// Backend-agnostic window system: concrete implementations live behind this interface.

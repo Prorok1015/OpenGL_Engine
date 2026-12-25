@@ -31,6 +31,7 @@ namespace prj
 
 	// The open project. Lives in app_data_storage from before resource_system (which mounts its content roots)
 	// until after it, and is absent when the editor runs without a project.
+	// Hidden from game modules (#1903, MODULE_LAYER.md sec. 5).
 	struct project_context
 	{
 		// Canonical directory holding the manifest.
@@ -44,9 +45,9 @@ namespace prj
 		// The manifest's engine_version against current_engine_version().
 		version_match engine_match = version_match::exact;
 
-		// Last, so the fields a game module reads keep their offsets: the manifest's "prefab_limits" (#1031).
+		// The manifest's "prefab_limits" (#1031).
 		prefab_spawn_limits prefab_limits;
-		// The manifest's "default_pipeline" (empty: the engine's), after prefab_limits for the same reason.
+		// The manifest's "default_pipeline" (empty: the engine's).
 		std::string default_pipeline;
 
 		// <root>/.cache: regenerated data, never committed.

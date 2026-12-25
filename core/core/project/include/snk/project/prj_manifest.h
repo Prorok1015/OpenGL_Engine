@@ -53,7 +53,6 @@ namespace prj
 		std::vector<std::filesystem::path> content_roots;
 		std::vector<module_ref> modules;
 		std::vector<std::string> platforms;
-		// Last, so the offsets a game module built earlier inlines stay (SNK_MODULE_API_VERSION 3.1).
 		// A res:// tag of the game actions (input_actions_desc, WORLD_BUS.md 4.1), or empty: the project has none.
 		std::string input_actions;
 	};
@@ -72,8 +71,7 @@ namespace prj
 		std::optional<manifest_error> error;
 		// Non-fatal findings, such as unknown fields kept for forward compatibility.
 		std::vector<std::string> warnings;
-		// "prefab_limits" of the manifest. Not in struct manifest: a module reads project_context, whose fields after
-		// the manifest would move (#1031).
+		// "prefab_limits" of the manifest; project_context holds it beside the manifest (#1031).
 		prefab_spawn_limits prefab_limits;
 		// "default_pipeline" of the manifest: a res:// tag of the pipeline desc cameras draw with, or empty.
 		std::string default_pipeline;

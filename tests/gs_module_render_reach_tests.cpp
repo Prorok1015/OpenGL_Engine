@@ -4,10 +4,12 @@
 #include <snk/application/app_module_layer.h>
 #include <snk/application/app_module_loader.hpp>
 #include <snk/game/gs_game_module.h>
+#include <snk/project/prj_project.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/window/wnd_window_system.h>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -34,6 +36,8 @@ struct render_reach
 	reach frame_assembler;
 	reach render_system;
 	reach frame_stages;
+	reach window_system;
+	reach project;
 };
 
 render_reach g_reach;
@@ -63,6 +67,8 @@ protected:
 		g_reach.frame_assembler = probe<rnd::frame_assembler>(data);
 		g_reach.render_system = probe<rnd::render_system>(data);
 		g_reach.frame_stages = probe<app::frame_stage_registry>(data);
+		g_reach.window_system = probe<wnd::window_system>(data);
+		g_reach.project = probe<prj::project_context>(data);
 		g_reach.probed = true;
 	}
 };
@@ -76,10 +82,15 @@ struct render_reach_fixture : test_util::null_engine_fixture
 		}
 		storage.construct<app::modules::module_layer_factory, gs::game_layer_factory>(
 			storage.require<scn::context_manager>(), &tasks);
+		storage.construct<prj::project_context>();
 		g_reach = {};
 	}
 
-	~render_reach_fixture() { loader.shutdown_all_services(storage); }
+	~render_reach_fixture()
+	{
+		loader.shutdown_all_services(storage);
+		storage.destruct<prj::project_context>();
+	}
 
 	app::modules::module_loader loader;
 };
@@ -110,6 +121,19 @@ BOOST_AUTO_TEST_CASE(AGameModule_ReachesNoFrameContext_NorWhatHandsItOut)
 	check_hidden(g_reach.frame_assembler, "rnd::frame_assembler");
 	check_hidden(g_reach.render_system, "rnd::render_system");
 	check_hidden(g_reach.frame_stages, "app::frame_stage_registry");
+	loader.unload("render_reach_probe", storage);
+}
+
+// #1903: hidden on purpose. Opening one needs what a module registers in it to be taken back at the unload.
+BOOST_AUTO_TEST_CASE(AGameModule_ReachesNoWindow_AndNoProject)
+{
+	BOOST_REQUIRE(storage.has_value<wnd::window_system>());
+	BOOST_REQUIRE(storage.has_value<prj::project_context>());
+
+	loader.load(std::make_unique<render_probe_module>(), storage);
+	BOOST_REQUIRE(g_reach.probed);
+	check_hidden(g_reach.window_system, "wnd::window_system");
+	check_hidden(g_reach.project, "prj::project_context");
 	loader.unload("render_reach_probe", storage);
 }
 
