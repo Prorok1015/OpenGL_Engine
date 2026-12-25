@@ -229,6 +229,8 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		const float to = m_model.time_at(m_lanes_width + radius);
 		float y = origin.y;
 		m_content_top = origin.y;
+		m_rows_top = top;
+		m_rows_bottom = bottom_edge;
 		m_lanes_right = std::min(m_lanes_left + m_lanes_width, list.GetClipRectMax().x);
 		const auto on_screen = [&] { return y + row > top && y < bottom_edge; };
 		const auto name = [&](const std::string& text, float indent) {
@@ -323,7 +325,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
 		handle_canvas(read_only);
 		if (m_box_from) {
-			list.AddRect({ m_lanes_left + m_model.x_of(m_box_from->time), origin.y + m_box_from->y }, ImGui::GetIO().MousePos,
+			list.AddRect({ m_lanes_left + m_model.x_of(m_box_from->time), origin.y + m_box_from->y }, { ImGui::GetIO().MousePos.x, box_y(ImGui::GetIO().MousePos.y) },
 				ImGui::ColorConvertFloat4ToU32(colors().info));
 		}
 	}
@@ -434,13 +436,18 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 	}
 }
 
+float edt::timeline_window_panel::box_y(float mouse_y) const
+{
+	return std::clamp(mouse_y, m_rows_top, std::max(m_rows_top, m_rows_bottom));
+}
+
 // The rows the box went over, scrolled out or not; in time only what the view shows.
 void edt::timeline_window_panel::select_in_box(point mouse)
 {
 	const float here = m_model.time_at(mouse.x - m_lanes_left);
 	const float from = std::min(m_box_from->time, here);
 	const float to = std::max(m_box_from->time, here);
-	const float there = mouse.y - m_content_top;
+	const float there = box_y(mouse.y) - m_content_top;
 	const float top = std::min(m_box_from->y, there);
 	const float bottom = std::max(m_box_from->y, there);
 	const float first = std::max(from, m_model.time_at(0.0f));

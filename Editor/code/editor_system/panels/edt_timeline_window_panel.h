@@ -94,6 +94,8 @@ namespace edt
 		const key_mark* mark_at(point at) const;
 		const lane* lane_at(float y) const;
 		void select_in_box(point mouse);
+		// A box corner under the mouse reaches no row that is off screen.
+		float box_y(float mouse_y) const;
 
 		template<typename Operation>
 		bool apply(Operation&& operation);
@@ -117,6 +119,9 @@ namespace edt
 		// Every open row, also the ones scrolled out, with y from the top of the content.
 		std::vector<lane> m_rows;
 		float m_content_top = 0.0f;
+		// The part of the rows that is on screen.
+		float m_rows_top = 0.0f;
+		float m_rows_bottom = 0.0f;
 		float m_lanes_right = 0.0f;
 		std::vector<bool> m_columns;
 		std::array<float, 3> m_euler{};

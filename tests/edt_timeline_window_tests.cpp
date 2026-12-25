@@ -535,6 +535,30 @@ BOOST_AUTO_TEST_CASE(ABox_KeepsTheRowsThatScrolledUnderIt)
 	BOOST_TEST(tall.panel.model().selection().size() > 20u);
 }
 
+BOOST_AUTO_TEST_CASE(ABox_DraggedBelowTheWindow_TakesOnlyRowsOnScreen)
+{
+	std::string tracks;
+	for (int i = 0; i < 60; ++i) {
+		tracks += std::string(i ? "," : "") + R"({"target":["arm"],"component":"light_desc","path":"/p)" + std::to_string(i)
+			+ R"(","type":"float","times":[0.5],"values":[1]})";
+	}
+	window_fixture tall(R"({"__type":"timeline_desc","duration":1.0,"tracks":[)" + tracks + "]}");
+	const auto from = tall.panel.lane_position(0, 0.3f);
+	const auto to = tall.panel.ruler_position(0.7f);
+	BOOST_REQUIRE(from.has_value());
+	BOOST_REQUIRE(to.has_value());
+	tall.move_to(*from);
+	tall.button(true);
+	tall.move_to({ to->x, 5000.f });
+	tall.button(false);
+
+	BOOST_TEST(!tall.panel.model().selection().empty());
+	BOOST_TEST(!tall.panel.model().is_selected({ 59, 0 }));
+	for (const auto& key : tall.panel.model().selection()) {
+		BOOST_TEST(tall.panel.key_position(key).has_value());
+	}
+}
+
 BOOST_FIXTURE_TEST_CASE(TheSnapStep_IsSharedByTheWindows, window_fixture)
 {
 	float step = 1.0f / 24.0f;
