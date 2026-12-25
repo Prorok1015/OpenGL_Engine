@@ -8,8 +8,10 @@
 #include "edt_project_trust_service.h"
 #include <snk/application/app_module_source.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/fs_paths.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_project_modules.h>
+#include <snk/platform/plt_beneath_hold_hook.h>
 #include <snk/platform/plt_process.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/ecs/ecs_bus.hpp>
@@ -1386,5 +1388,36 @@ BOOST_AUTO_TEST_CASE(a_library_beside_the_module_loads_from_the_held_copy_folder
 	loader.unload(dll_game::module_name, root);
 	root.destruct<prj::project_context>();
 }
+
+#if defined(__linux__)
+// The copies a project cannot hold lie in a folder of this user, which the host used to remove while the library ran from it.
+BOOST_AUTO_TEST_CASE(the_private_folder_of_the_copies_goes_after_the_module_loaded_from_it)
+{
+	namespace fs = std::filesystem;
+	struct proc_again {
+		~proc_again() { platform::beneath::set_proc_fd_unusable(false); }
+	} again;
+	platform::beneath::set_proc_fd_unusable(true);
+	dll_project project("dll_private_copies", root);
+	project.build(g_module_path);
+	fs::path folder;
+	{
+		core::project_module_host host(loader, root, test_util::trusting_options());
+		BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+		const auto loaded = host.loaded_library(std::string{ dll_game::module_name });
+		BOOST_REQUIRE(loaded.has_value());
+		folder = loaded->parent_path().parent_path().parent_path();
+	}
+	BOOST_TEST(!fs_paths::is_inside(project.game, folder));
+	BOOST_TEST(fs::exists(folder), "the module still runs from it");
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(fs::exists(folder));
+	core::res::remove_left_scratch_folders(root);
+	BOOST_TEST(!fs::exists(folder));
+	BOOST_TEST(!root.has_value<core::res::left_scratch_folders>());
+	root.destruct<prj::project_context>();
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

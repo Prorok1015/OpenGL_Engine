@@ -148,6 +148,17 @@ void core::res::resource_init(ds::app_data_storage& data)
 	data.construct<::res::save_service>(std::ref(tasks), std::ref(data.require<::res::resource_system>()));
 }
 
+void core::res::remove_left_scratch_folders(ds::app_data_storage& data)
+{
+	if (!data.has_value<left_scratch_folders>()) return;
+	for (const std::filesystem::path& folder : data.require<left_scratch_folders>().paths) {
+		if (const std::string problem = remove_scratch_dir(folder); !problem.empty()) {
+			egLOG_WARN("resource", "cannot remove the scratch folder '{}': {}", fs_paths::utf8_of(folder), problem);
+		}
+	}
+	data.destruct<left_scratch_folders>();
+}
+
 void core::res::resource_term(ds::app_data_storage& data)
 {
 	// Waits for the writes still queued: before the resources it reads user:// from.
@@ -155,6 +166,7 @@ void core::res::resource_term(ds::app_data_storage& data)
 		data.destruct<::res::save_service>();
 	}
 	data.destruct<::res::resource_system>();
+	remove_left_scratch_folders(data);
 	if (data.has_value<scratch_folder>()) {
 		if (const std::string problem = remove_scratch_dir(data.require<scratch_folder>().path); !problem.empty()) {
 			egLOG_WARN("resource", "cannot remove the scratch folder '{}': {}", fs_paths::utf8_of(data.require<scratch_folder>().path),

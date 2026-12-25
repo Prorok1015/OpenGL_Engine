@@ -172,6 +172,19 @@ BOOST_AUTO_TEST_CASE(shutting_all_modules_down_closes_a_source_before_the_module
 	BOOST_TEST((loader.state("host_module") == app::modules::module_state::shut_down));
 }
 
+// The game module of a shipped game is compiled in, and it too goes while the modules it stands on are there.
+BOOST_AUTO_TEST_CASE(shutting_all_modules_down_destroys_a_compiled_in_module_before_the_modules_loaded_earlier_shut_down)
+{
+	loader.load(std::make_unique<host_module>(), data);
+	loader.load(std::make_unique<app::modules::static_module_source>("source_module", source_module_entry()), data);
+	g_events.clear();
+
+	loader.shutdown_all_services(data);
+	BOOST_TEST(g_events == (std::vector<std::string>{ "destroy", "shutdown_host" }), boost::test_tools::per_element());
+	BOOST_TEST((loader.state("source_module") == app::modules::module_state::unloaded));
+	BOOST_TEST((loader.state("host_module") == app::modules::module_state::shut_down));
+}
+
 BOOST_AUTO_TEST_CASE(a_source_that_cannot_be_opened_is_refused)
 {
 	BOOST_CHECK_THROW(loader.load(std::make_unique<recording_source>(source_module_entry(), "no such file"), data), std::logic_error);
@@ -255,15 +268,19 @@ BOOST_AUTO_TEST_CASE(a_module_built_in_another_entt_mode_is_refused)
 
 BOOST_AUTO_TEST_CASE(the_loader_unloads_in_reverse_load_order)
 {
-	{
-		app::modules::module_loader scoped;
-		scoped.load(std::make_unique<recording_source>(source_module_entry()), data);
-		scoped.load(std::make_unique<recording_source>(second_module_entry(), std::string{}, "_second"), data);
-		g_events.clear();
-		scoped.shutdown_all_services(data);
+	for (const bool shut_down_first : { true, false }) {
+		BOOST_TEST_CONTEXT("shut down first: " << shut_down_first) {
+			{
+				app::modules::module_loader scoped;
+				scoped.load(std::make_unique<recording_source>(source_module_entry()), data);
+				scoped.load(std::make_unique<recording_source>(second_module_entry(), std::string{}, "_second"), data);
+				g_events.clear();
+				if (shut_down_first) scoped.shutdown_all_services(data);
+			}
+			BOOST_TEST(g_events == (std::vector<std::string>{ "destroy_second", "close_second", "destroy", "close" }),
+				boost::test_tools::per_element());
+		}
 	}
-	BOOST_TEST(g_events == (std::vector<std::string>{ "destroy_second", "close_second", "destroy", "close" }),
-		boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
