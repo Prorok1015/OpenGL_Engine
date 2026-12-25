@@ -529,6 +529,12 @@ void edt::asset_open_component::start_pending(const res::tag& tag, std::string k
 	m_ports.layer.register_implicit(implicit_id, [this] { return poll_pending(); });
 }
 
+void edt::asset_open_component::drop_pending()
+{
+	m_pending_handle = {};
+	m_ports.desc_problems.clear(m_ports.context.problems(), "drop");
+}
+
 bool edt::asset_open_component::poll_pending()
 {
 	// Dropped when the game layer changed under the load.

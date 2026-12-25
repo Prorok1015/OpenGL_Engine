@@ -4,6 +4,9 @@
 #include <snk/editor/edt_action_registry.h>
 #include <boost/json.hpp>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -170,6 +173,14 @@ BOOST_AUTO_TEST_CASE(ABaseShapeNode_HoldsTheMeshOfItsFile_WithTheRangeOfTheFile)
 	BOOST_TEST(fields.at("geometry").as_string() == base_shape_path(shape));
 	BOOST_TEST(fields.at("vx_end").to_number<std::uint64_t>() == range.vx_end);
 	BOOST_TEST(fields.at("ind_end").to_number<std::uint64_t>() == range.ind_end);
+	BOOST_TEST(fields.at("material").as_string() == k_default_shape_material);
+
+	const std::string_view file = k_default_shape_material.substr(std::string_view("res://").size());
+	std::ifstream in(std::filesystem::path(SNK_CORE_RES_DIR) / file);
+	BOOST_REQUIRE(in);
+	const json::object material = json::parse(std::string(std::istreambuf_iterator<char>(in), {})).as_object();
+	BOOST_TEST(material.at("__parent").as_string() == "res://base_material.desc");
+	BOOST_TEST((material.at("defines").as_array() == json::array{ "LIGHTS_ENABLED" }));
 }
 
 BOOST_AUTO_TEST_CASE(RunShapeRequest_OfABaseShape_CallsAddBaseUnderTheParent)

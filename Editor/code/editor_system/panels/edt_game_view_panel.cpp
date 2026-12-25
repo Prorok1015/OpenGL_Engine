@@ -124,8 +124,9 @@ namespace edt
 	void game_view_panel::render_fullscreen()
 	{
 		const ImGuiViewport* viewport = ImGui::GetMainViewport();
-		ImGui::SetNextWindowPos(viewport->Pos);
-		ImGui::SetNextWindowSize(viewport->Size);
+		// The work area: a main menu bar (the debug layer's) stays over the game otherwise.
+		ImGui::SetNextWindowPos(viewport->WorkPos);
+		ImGui::SetNextWindowSize(viewport->WorkSize);
 		ImGui::SetNextWindowViewport(viewport->ID);
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove
 			| ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus
@@ -156,13 +157,13 @@ namespace edt
 			}
 			if (const std::string banner = m_banner ? m_banner() : std::string{}; !banner.empty()) {
 				const ImVec2 pad{ edt::em(8.f), edt::em(4.f) };
-				const ImVec2 at{ viewport->Pos.x + pad.x, viewport->Pos.y + pad.y };
+				const ImVec2 at{ viewport->WorkPos.x + pad.x, viewport->WorkPos.y + pad.y };
 				const ImVec2 size = ImGui::CalcTextSize(banner.c_str());
 				ImDrawList* draw = ImGui::GetWindowDrawList();
 				draw->AddRectFilled(at, ImVec2(at.x + size.x + pad.x * 2.f, at.y + size.y + pad.y * 2.f), ImGui::GetColorU32(colors().backdrop));
 				draw->AddText(ImVec2(at.x + pad.x, at.y + pad.y), ImGui::GetColorU32(colors().warning), banner.c_str());
 			}
-			m_input_rect = glm::vec4{ viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y };
+			m_input_rect = glm::vec4{ viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y };
 		} else {
 			on_hidden();
 		}

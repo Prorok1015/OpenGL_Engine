@@ -8,10 +8,12 @@
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <snk/resource/res_system.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <format>
+#include <set>
 #include <string>
 
 namespace json = boost::json;
@@ -69,6 +71,44 @@ namespace {
 		std::string file;
 		std::string level;
 		std::string world;
+		// The memory:// textures the level's cameras draw into: made at run time, so none exists before Play.
+		std::set<std::string, std::less<>> camera_targets;
+
+		bool is_missing(const res::tag& reference) const
+		{
+			return services.resources && !services.resources->exists(reference) && !camera_targets.contains(reference.string());
+		}
+
+		// `"key": "<tag>"` names no type: it is the type of the desc it refers to, as the assembler spawns it.
+		static std::string type_of(const std::string& key, const scn::prefab_desc::prefab_comp_node& component)
+		{
+			if (!component.type_name.empty()) return component.type_name;
+			if (component.parent_desc.is_valid() && component.parent_desc.is_ready() && !component.parent_desc.has_error()) {
+				return std::string(component.parent_desc->get_type());
+			}
+			return key;
+		}
+
+		void collect_camera_target(const json::value& value)
+		{
+			if (const auto* text = value.if_string()) {
+				const res::tag target{ std::string(text->data(), text->size()) };
+				if (target.protocol() == res::tag::memory) camera_targets.insert(target.string());
+			} else if (const auto* array = value.if_array()) {
+				for (const json::value& element : *array) collect_camera_target(element);
+			}
+		}
+
+		void collect_camera_targets(const scn::prefab_desc::prefab_node& node)
+		{
+			for (const auto& [key, component] : node.components) {
+				if (type_of(key, component) != scn::camera_desc::__type) continue;
+				for (const char* field : { "color_targets", "texture", "depth_target", "tp_accum_target", "tp_reveal_target" }) {
+					if (const json::value* targets = component.overrides.if_contains(field)) collect_camera_target(*targets);
+				}
+			}
+			for (const auto& child : node.children) collect_camera_targets(child);
+		}
 
 		void add(edt::problem_severity severity, std::string code, std::string message, const std::vector<std::uint64_t>& path,
 			const std::string& json_path)
@@ -94,7 +134,7 @@ namespace {
 				add(edt::problem_severity::error, "reference", why, path, json_path);
 				return;
 			}
-			if (services.resources && !services.resources->exists(reference)) {
+			if (is_missing(reference)) {
 				add(edt::problem_severity::error, "missing_resource", std::format("'{}' does not exist", text), path, json_path);
 			}
 		}
@@ -162,7 +202,7 @@ namespace {
 					add(edt::problem_severity::warning, "reference", why, path, json_path);
 					return;
 				}
-				if (services.resources && !services.resources->exists(reference)) {
+				if (is_missing(reference)) {
 					add(edt::problem_severity::warning, "missing_resource", std::format("'{}' does not exist", view), path, json_path);
 				}
 			} else if (const auto* object = value.if_object()) {
@@ -197,14 +237,9 @@ namespace {
 					res::refused_tag(component.parent_desc).view()), path, json_path + "/__parent");
 				if (component.type_name.empty()) return;
 			}
-			// `"key": "<tag>"` names no type: it is the type of the desc it refers to, as the assembler spawns it.
-			std::string type = component.type_name;
-			if (type.empty() && component.parent_desc.is_valid()) {
-				// Still loading: the check waits for nothing, so there is no type to judge yet.
-				if (!component.parent_desc.is_ready()) return;
-				type = std::string(component.parent_desc->get_type());
-			}
-			if (type.empty()) type = key;
+			// Still loading: the check waits for nothing, so there is no type to judge yet.
+			if (component.type_name.empty() && component.parent_desc.is_valid() && !component.parent_desc.is_ready()) return;
+			const std::string type = type_of(key, component);
 			if (services.descs && !services.descs->is_registered(type)) {
 				add(edt::problem_severity::error, "unknown_component", std::format("component '{}': the type '{}' is not registered", key, type),
 					path, json_path);
@@ -266,7 +301,9 @@ std::vector<edt::preflight_problem> edt::run_play_preflight(const scene_document
 {
 	std::vector<preflight_problem> out;
 	const std::size_t count = std::min(scene.world_names.size(), scene.world_descs.size());
-	walker walk{ scene, services, out, std::string(scene.level_tag.relative()), scene.level_tag.string(), {} };
+	walker walk{ scene, services, out, std::string(scene.level_tag.relative()), scene.level_tag.string(), {}, {} };
+	// Of every world first: a world shows the texture that a camera of another one draws.
+	for (std::size_t index = 0; index < count; ++index) walk.collect_camera_targets(scene.world_descs[index].get_root());
 	for (std::size_t index = 0; index < count; ++index) {
 		walk.world = scene.world_names[index];
 		const std::vector<std::uint64_t> world_path;

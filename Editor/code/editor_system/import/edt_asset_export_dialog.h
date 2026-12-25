@@ -128,6 +128,9 @@ namespace edt {
 		void export_stopped();
 		// What the export's job came to: `job_error` when it threw, else `returned` from export_to_project.
 		void finish_export(const std::string& job_error, bool returned);
+		// The export stores without a word of the file watcher (mark_written): what was built from a written file
+		// hears of it only from here.
+		void announce_written() const;
 		void render_export_form();
 		void render_reimport_report();
 		void render_export_progress();

@@ -1,7 +1,7 @@
 {
     "format_version": 2,
     "name": "CardGlow",
-    "engine_version": "0.3.0",
+    "engine_version": "0.4.0",
     "start_scene": "res://levels/glow_cards_plain.desc",
     "content_roots": [
         "res"
