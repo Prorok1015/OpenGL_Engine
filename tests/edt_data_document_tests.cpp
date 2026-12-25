@@ -167,6 +167,30 @@ struct data_document_test_access
 	{
 		document.record_change(before, after);
 	}
+
+	// An edit of an agent, recorded into the group open for it: `change` of a copy of `own`.
+	static void agent_edit(data_document& document, const std::function<void(boost::json::object&)>& change)
+	{
+		document.commit_pending();
+		const boost::json::object before = document.own();
+		boost::json::object after = before;
+		change(after);
+		BOOST_REQUIRE(document.restore_own(after));
+		document.record_change(before, document.own(), "Agent", cmd::origin::agent("s1"));
+		document.commit_to_own();
+	}
+
+	static std::uint64_t begin_agent_group(data_document& document)
+	{
+		return document.m_history.begin_group("Agent", cmd::origin::agent("s1"));
+	}
+
+	static rollback_result rollback(data_document& document, std::uint64_t group)
+	{
+		const rollback_result result = document.m_history.rollback_group(group);
+		document.commit_to_own();
+		return result;
+	}
 };
 
 }
@@ -3262,6 +3286,102 @@ BOOST_AUTO_TEST_CASE(Embedded_Reload_WhenTheOwnerHasNoValueAnyMore_SaysWhy_AndKe
 	BOOST_TEST(reread.error == "the record is gone");
 	BOOST_TEST(document.embedded());
 	BOOST_TEST(document.shown().at("speed").to_number<double>() == 3.0);
+}
+
+// Records hold only what an edit changed (#1988).
+namespace {
+
+constexpr const char* k_items = R"({"__type":"test.config","speed":2.0,"goals":[1,2,3],"limits":{"min":5.0}})";
+
+bool set_goals(edt::data_document& document, json::array goals)
+{
+	return document.edit([&goals](json::value& shown) {
+		shown.as_object()["goals"] = goals;
+		return true;
+	});
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackOfTheAgent_KeepsWhatThePersonEditedInBetween)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	json::object expected = document.own();
+	expected["goals"] = json::array{ 3, 2, 1 };
+
+	const std::uint64_t group = access::begin_agent_group(document);
+	access::agent_edit(document, [](json::object& own) { own["speed"] = 4.0; });
+	BOOST_REQUIRE(set_goals(document, json::array{ 3, 2, 1 }));
+	document.commit_pending();
+	access::agent_edit(document, [](json::object& own) { own["limits"].as_object()["max"] = 9.0; });
+
+	const edt::rollback_result result = access::rollback(document, group);
+	BOOST_TEST(result.rolled_back == 2u);
+	BOOST_TEST(!result.conflict_key.has_value());
+	BOOST_TEST(json::serialize(document.own()) == json::serialize(expected));
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackStops_BeforeAnArrayThePersonPermuted)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+
+	const std::uint64_t group = access::begin_agent_group(document);
+	access::agent_edit(document, [](json::object& own) { own["goals"].as_array()[0] = 10; });
+	BOOST_REQUIRE(set_goals(document, json::array{ 3, 2, 10 }));
+	document.commit_pending();
+	const json::object kept = document.own();
+
+	const edt::rollback_result result = access::rollback(document, group);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.value_or("") == "/goals");
+	BOOST_TEST((document.own() == kept));
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackStops_WhenThePersonAddedUnderWhatTheAgentCreated)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+
+	const std::uint64_t group = access::begin_agent_group(document);
+	access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 1.0 } }; });
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["limits"].as_object()["max"] = 2.0;
+		return true;
+	}));
+	document.commit_pending();
+	const json::object kept = document.own();
+
+	const edt::rollback_result result = access::rollback(document, group);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.has_value());
+	BOOST_TEST((document.own() == kept));
+}
+
+BOOST_AUTO_TEST_CASE(UndoAfterAReload_GoesBackToTheFileAsReadThen)
+{
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	put("config.desc", R"({"__type":"test.config","goals":[8],"speed":4.0})");
+	rs->signal_changed(file);
+	pump();
+	BOOST_REQUIRE(document.reload().opened);
+	const std::string read = json::serialize(document.own());
+
+	BOOST_REQUIRE(set_goals(document, json::array{ 8, 9 }));
+	document.commit_pending();
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == read);
+	BOOST_TEST(!document.undo());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,4 +1,5 @@
 #include "edt_data_document.h"
+#include "edt_json_change.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
 #include "edt_embedded_desc.h"
@@ -164,32 +165,55 @@ namespace
 		return std::format("Edit {} fields", pointers.size());
 	}
 
-	// What one edit of the person did to `own`: put back by restore_own, in either direction. The __guid of the file is
-	// not an edit: a save may add it, and an undo must not take it away again.
+	// What one edit did to `own`: the subtrees it changed (#1988), put back by restore_own in either direction. The
+	// __type and __parent it was recorded for go with it, so restore_own refuses another document as it always did.
 	class data_change final : public edt::history_change
 	{
 	public:
-		data_change(edt::data_document& document, json::object before, json::object after, std::vector<std::string> keys)
-			: m_document(document), m_before(std::move(before)), m_after(std::move(after)), m_keys(std::move(keys)) {}
+		data_change(edt::data_document& document, const json::object& before, const json::object& after, std::vector<std::string> keys)
+			: m_document(document), m_change(edt::json_change::between(before, after)), m_header_before(header_of(before)),
+			  m_header_after(header_of(after)), m_keys(std::move(keys)) {}
 
-		void undo() override { restore(m_before); }
-		void redo() override { restore(m_after); }
+		void undo() override { restore(false); }
+		void redo() override { restore(true); }
 		const std::vector<std::string>& keys() const override { return m_keys; }
+		// A rollback out of order: what this edit left must still be there.
+		std::optional<std::string> undo_conflict() const override
+		{
+			if (m_change.holds(m_document.own(), false)) return std::nullopt;
+			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
+		}
 
 	private:
-		void restore(json::object snapshot)
+		static json::object header_of(const json::object& own)
 		{
-			if (const json::value* guid = m_document.own().if_contains("__guid")) {
-				snapshot["__guid"] = *guid;
+			json::object out;
+			for (const std::string_view key : { "__type", "__parent" }) {
+				if (const json::value* held = own.if_contains(key)) out[key] = *held;
 			}
-			if (!m_document.restore_own(std::move(snapshot))) {
+			return out;
+		}
+
+		void restore(bool forward)
+		{
+			json::object value = m_document.own();
+			if (!m_change.apply(value, forward)) {
+				throw restore_refused{};
+			}
+			const json::object& header = forward ? m_header_after : m_header_before;
+			for (const std::string_view key : { "__type", "__parent" }) {
+				if (const json::value* held = header.if_contains(key)) value[key] = *held;
+				else value.erase(key);
+			}
+			if (!m_document.restore_own(std::move(value))) {
 				throw restore_refused{};
 			}
 		}
 
 		edt::data_document& m_document;
-		json::object m_before;
-		json::object m_after;
+		edt::json_change m_change;
+		json::object m_header_before;
+		json::object m_header_after;
 		std::vector<std::string> m_keys;
 	};
 }
@@ -932,14 +956,15 @@ void edt::data_document::commit_pending(std::string label)
 	commit_to_own();
 }
 
-void edt::data_document::record_change(const json::object& before, const json::object& after, std::string label)
+void edt::data_document::record_change(const json::object& before, const json::object& after, std::string label,
+	const cmd::origin& origin)
 {
 	std::vector<std::string> pointers;
 	collect_changes({}, before, after, pointers);
 	if (label.empty()) {
 		label = edit_label(pointers);
 	}
-	m_history.record(std::move(label), cmd::origin::ui(), std::make_unique<data_change>(*this, before, after, std::move(pointers)));
+	m_history.record(std::move(label), origin, std::make_unique<data_change>(*this, before, after, std::move(pointers)));
 }
 
 bool edt::data_document::undo()
