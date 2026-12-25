@@ -72,6 +72,8 @@ struct slot_compile_fixture : test_util::null_engine_fixture
 		test_util::pump(tasks);
 		const auto material = handle.get_sync();
 		BOOST_REQUIRE(material);
+		// The renderer compiles again while the shader is loading; here it is compiled once.
+		BOOST_REQUIRE(material->shader.get_sync());
 		return rnd::build_compiled_material(*render().get_material_compiler(), variants, render().get_texture_manager(), material, false);
 	}
 
