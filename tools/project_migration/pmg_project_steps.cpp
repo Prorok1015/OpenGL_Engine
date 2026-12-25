@@ -1,4 +1,5 @@
 #include <snk/project_migration/pmg_project_steps.h>
+#include "pmg_anim_clips.h"
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/common/fs_paths.h>
 #include <snk/desc/desc_pretty_json.h>
@@ -845,6 +846,15 @@ void prj::migration::register_engine_project_steps(project_step_registry& regist
 	geometry.needed = &geometry_blobs_needed;
 	geometry.apply = &geometry_blobs_apply;
 	registry.add(std::move(geometry));
+
+	// Post: the type step has moved the clips under "inline", and nodes of an old prefab have their ids.
+	project_step clips;
+	clips.id = "engine.anim_clips";
+	clips.phase = project_phase::post;
+	clips.summary = "animation clips inside a prefab to .anim.desc files beside it";
+	clips.needed = &anim_clips_needed;
+	clips.apply = &anim_clips_apply;
+	registry.add(std::move(clips));
 
 	// Pre: the type step refuses these materials, so the stages are rewritten before it runs; registered before the
 	// asset steps, which then see the material's new reference.

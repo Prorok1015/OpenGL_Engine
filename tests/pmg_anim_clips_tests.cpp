@@ -1,0 +1,288 @@
+#include <boost/test/unit_test.hpp>
+#include "test_fixture_project.hpp"
+#include "test_scene_env.hpp"
+#include <snk/project_migration/pmg_apply.h>
+#include <snk/project_migration/pmg_asset_steps.h>
+#include <snk/project_migration/pmg_project_steps.h>
+#include <snk/desc/desc_schema.h>
+#include <snk/render/rnd_render_service_init.h>
+#include <snk/model_codec/res_reference.h>
+#include <snk/resource/res_asset_meta.h>
+#include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/scene/scn_clip_timeline.h>
+#include <snk/scene/scn_timeline_desc.h>
+#include <boost/json.hpp>
+#include <algorithm>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace json = boost::json;
+namespace fs = std::filesystem;
+namespace pmg = prj::migration;
+
+// The project step engine.anim_clips (EPIC-83 US-83-C, #1474) on copies of the fixture of old versions (#750): the clips
+// inside a prefab become .anim.desc files beside it, those the model import wrote are taken, and nothing is lost.
+namespace {
+
+constexpr std::string_view k_prefab = "res/models/robot.prefab.desc";
+constexpr std::string_view k_run = "res/models/robot.Run.anim.desc";
+constexpr std::string_view k_second = "res/models/robot.Run_2.anim.desc";
+
+std::string read_text(const fs::path& path)
+{
+	std::ifstream in(path, std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void write_text(const fs::path& path, std::string_view text)
+{
+	fs::create_directories(path.parent_path());
+	std::ofstream(path, std::ios::binary) << text;
+}
+
+std::string clip_json(std::string_view name, std::string_view node = "Hand")
+{
+	return std::format(R"({{"__type":"animation_clip_desc","__version":1,"name":"{}","duration":30.0,"ticks_per_second":30.0,"channels":{{
+		"{}":{{"position":[{{"value":[0,0,0],"time":0.0}},{{"value":[4,0,0],"time":30.0}}],"rotation":[],"scale":[]}}}}}})", name, node);
+}
+
+// Arm is the parent of Hand; a node without animated_node_desc has the name of the hand too and comes first.
+std::string prefab_json(std::string_view clips)
+{
+	return std::format(R"({{"__type":"prefab_desc","__version":5,"components":{{"animation_collection_desc":{{"__type":"animation_collection_desc",
+		"__version":1,"clips":[{}]}}}},"children":[
+		{{"__id":"00000000000000a0","name":"Hand"}},
+		{{"__id":"00000000000000a1","name":"Arm","components":{{"animated_node_desc":{{"__type":"animated_node_desc","__version":1}}}},"children":[
+			{{"__id":"00000000000000a2","name":"Hand","components":{{"animated_node_desc":{{"__type":"animated_node_desc","__version":1}}}}}}]}}]}})", clips);
+}
+
+bool any_note(const pmg::migration_report& report, std::string_view part)
+{
+	return std::ranges::any_of(report.project_notes, [part](const std::string& note) { return note.find(part) != std::string::npos; });
+}
+
+struct clips_fixture : test_util::scene_env
+{
+	clips_fixture()
+	{
+		fs::remove(copy.res() / "newer.desc");
+		fs::remove(copy.res() / "broken.desc");
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ copy.res() });
+		engine::render::register_render_descs(*descs);
+		descs->register_schema(desc::parse_type_schema(json::parse(R"({"name": "migration_fixture_module_desc", "kind": "component",
+			"fields": [{ "name": "hp", "kind": "i32", "default": 0 }]})").as_object()));
+		pmg::register_project_steps(registry);
+	}
+
+	~clips_fixture() { engine::render::unregister_render_descs(*descs); }
+
+	pmg::migration_plan plan()
+	{
+		pmg::plan_options options;
+		options.project_steps = &registry;
+		return pmg::plan_migration(copy.root(), pmg::scan_project(copy.root(), *descs, options.scan), *descs, options);
+	}
+
+	static bool planned(const pmg::migration_plan& plan)
+	{
+		return std::ranges::find(plan.project_steps, "engine.anim_clips", &pmg::planned_project_step::id) != plan.project_steps.end();
+	}
+
+	pmg::apply_context context()
+	{
+		pmg::apply_context context{ copy.root(), *descs, *rs, {}, {}, {}, {}, &registry, {}, {} };
+		context.make_id = [] { return std::string{ "test-migration" }; };
+		return context;
+	}
+
+	pmg::migration_report migrate()
+	{
+		const pmg::migration_plan planned_now = plan();
+		BOOST_REQUIRE(planned(planned_now));
+		pmg::apply_outcome outcome = pmg::apply_migration(planned_now, context());
+		BOOST_REQUIRE_MESSAGE(outcome.refused.empty(), outcome.refused);
+		BOOST_REQUIRE_MESSAGE(outcome.report.error.empty(), outcome.report.error);
+		return outcome.report;
+	}
+
+	fs::path at(std::string_view path) const { return copy.root() / std::string(path); }
+
+	json::array clips_of(std::string_view path = k_prefab) const
+	{
+		return json::parse(read_text(at(path))).at("components").at("animation_collection_desc").at("clips").as_array();
+	}
+
+	// Clip `index` refers to the file at `path` ("res/..."), by the ID of its .resource and its path.
+	void refers_to(std::size_t index, std::string_view name, std::string_view path)
+	{
+		const json::array clips = clips_of();
+		BOOST_REQUIRE(clips.size() > index);
+		BOOST_TEST(clips[index].at("name").as_string() == name);
+		BOOST_TEST(!clips[index].as_object().contains("inline"));
+		const auto reference = res::reference_from_json(clips[index].at("timeline"));
+		BOOST_REQUIRE(reference);
+		BOOST_TEST(reference->path.string() == "res://" + std::string(path.substr(4)));
+		const res::asset_meta_result meta = res::read_asset_meta(read_text(at(std::string(path) + ".resource")));
+		BOOST_REQUIRE(meta);
+		BOOST_TEST((reference->guid == meta.meta->guid));
+	}
+
+	// The file the import would write for a clip of the prefab above.
+	static std::string imported_file(std::string_view clip)
+	{
+		std::string error;
+		std::vector<std::string> skipped;
+		const auto bytes = scn::timeline_file_of_clip(json::parse(clip).as_object(), [](std::string_view) {
+			return std::optional{ std::vector<std::string>{ "00000000000000a1", "00000000000000a2" } };
+		}, 1u << 20, error, skipped);
+		return { reinterpret_cast<const char*>(bytes.data()), bytes.size() };
+	}
+
+	void record_import(std::string_view made)
+	{
+		res::asset_meta meta;
+		meta.guid = res::generate_asset_id();
+		meta.importer = "model";
+		meta.settings = json::object{ { "version", 1 }, { "made", json::object{ { made, std::string(64, 'a') } } } };
+		write_text(at(std::string(k_prefab) + ".resource"), res::write_asset_meta(meta));
+	}
+
+	test_util::fixture_copy copy{ "migration_v1" };
+	pmg::project_step_registry registry;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(PmgAnimClipsTests, clips_fixture)
+
+BOOST_AUTO_TEST_CASE(AClipInsideAPrefab_BecomesAFileBesideIt_OnTheAnimatedNodeOfItsName)
+{
+	write_text(at(k_prefab), prefab_json(clip_json("Run")));
+	const pmg::migration_report report = migrate();
+	refers_to(0, "Run", k_run);
+	BOOST_TEST(any_note(report, "1 animation clips refer to a .anim.desc, 0 not migrated"));
+
+	const auto timeline = load<scn::timeline_desc>(res::tag::make("models/robot.Run.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_REQUIRE(timeline->tracks.size() == 1u);
+	BOOST_TEST((timeline->tracks[0].target == std::vector<std::string>{ "00000000000000a1", "00000000000000a2" }));
+	BOOST_TEST(timeline->duration == 1.0f);
+
+	BOOST_TEST(!planned(plan()));
+}
+
+BOOST_AUTO_TEST_CASE(ARollback_PutsTheClipBack_AndDeletesItsFile)
+{
+	write_text(at(k_prefab), prefab_json(clip_json("Run")));
+	const std::string before = read_text(at(k_prefab));
+	pmg::project_step broken;
+	broken.id = "test.fails";
+	broken.phase = pmg::project_phase::post;
+	broken.summary = "fails";
+	broken.needed = [](const pmg::scan_result&) { return true; };
+	broken.apply = [](pmg::project_step_context&) { throw std::runtime_error("on purpose"); };
+	registry.add(broken);
+	const pmg::apply_outcome outcome = pmg::apply_migration(plan(), context());
+	BOOST_TEST(!outcome.report.error.empty());
+	BOOST_TEST(read_text(at(k_prefab)) == before);
+	BOOST_TEST(!fs::exists(at(k_run)));
+	BOOST_TEST(!fs::exists(at(std::string(k_run) + ".resource")));
+}
+
+BOOST_AUTO_TEST_CASE(TheFileOfTheImport_OrOfAnInterruptedRun_IsTaken_WithoutACopy)
+{
+	write_text(at(k_prefab), prefab_json(clip_json("Run")));
+	write_text(at(k_run), imported_file(clip_json("Run")));
+	migrate();
+	refers_to(0, "Run", k_run);
+	BOOST_TEST(read_text(at(k_run)) == imported_file(clip_json("Run")));
+	BOOST_TEST(!fs::exists(at(k_second)));
+}
+
+BOOST_AUTO_TEST_CASE(AFileOfTheImportThatSomeoneChanged_IsTaken_KeptAndNamedInTheReport)
+{
+	const std::string edited = R"({ "__type": "timeline_desc", "__version": 1, "duration": 5.0, "wrap": "once", "tracks": [] })";
+	write_text(at(k_prefab), prefab_json(clip_json("Run")));
+	write_text(at(k_run), edited);
+	record_import("robot.Run.anim.desc");
+	const pmg::migration_report report = migrate();
+	refers_to(0, "Run", k_run);
+	BOOST_TEST(read_text(at(k_run)) == edited);
+	BOOST_TEST(any_note(report, "not the same as the clip any more: kept as it is"));
+	BOOST_TEST(!fs::exists(at(k_second)));
+}
+
+BOOST_AUTO_TEST_CASE(AFileOfTheNameThatIsNotOurs_StaysAsItIs_AndTheClipGetsTheNextName)
+{
+	const std::string foreign = R"({ "__type": "timeline_desc", "__version": 1, "duration": 5.0, "wrap": "once", "tracks": [] })";
+	write_text(at(k_prefab), prefab_json(clip_json("Run")));
+	write_text(at(k_run), foreign);
+	migrate();
+	refers_to(0, "Run", k_second);
+	BOOST_TEST(read_text(at(k_run)) == foreign);
+}
+
+BOOST_AUTO_TEST_CASE(ClipsWhoseNamesMakeOneFileName_GetAFileEach)
+{
+	write_text(at(k_prefab), prefab_json(clip_json("Run a") + "," + clip_json("Run_a") + "," + clip_json("RUN a")));
+	migrate();
+	refers_to(0, "Run a", "res/models/robot.Run_a.anim.desc");
+	refers_to(1, "Run_a", "res/models/robot.Run_a_2.anim.desc");
+	const auto third = res::reference_from_json(clips_of()[2].at("timeline"));
+	BOOST_REQUIRE(third);
+	BOOST_TEST(fs::exists(at("res/" + third->path.string().substr(6))));
+	BOOST_TEST(third->path.string() != "res://models/robot.RUN_a.anim.desc");
+}
+
+BOOST_AUTO_TEST_CASE(AClipThatCannotMove_StaysInside_AndIsListedWithWhatToDo_WhileTheOthersMove)
+{
+	write_text(at(k_prefab), prefab_json(clip_json("Lost", "Nobody") + "," + clip_json("Run")));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST(any_note(report, "clip 'Lost': not migrated, it will not play: none of the nodes it moves is in this file. Import the model again"));
+	const json::array clips = clips_of();
+	BOOST_TEST(clips[0].at("name").as_string() == "Lost");
+	BOOST_TEST(clips[0].at("inline").at("channels").as_object().contains("Nobody"));
+	refers_to(1, "Run", k_run);
+
+	const pmg::migration_plan again = plan();
+	BOOST_TEST(!planned(again));
+	const auto skipped = pmg::skipped_by(again);
+	const auto listed = std::ranges::find(skipped, std::string(k_prefab), &pmg::skipped_file::path);
+	BOOST_REQUIRE(listed != skipped.end());
+	BOOST_TEST(listed->reason.find("Import the model again") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AChangeOfAClipInAnInstance_IsListed_NotLostInSilence)
+{
+	constexpr std::string_view level = "res/levels/robots.desc";
+	write_text(at(level), R"({"__type":"world_desc","__version":5,"name":"w","systems":[],"children":[{"__id":"00000000000000b1","name":"robot",
+		"components":{"robot":{"__type":"prefab_desc","__version":5}},"overrides":[{"target":[],"op":"set","component":"animation_collection_desc",
+		"path":"/clips/0/duration","value":15.0,"version":1}]}]})");
+	const pmg::migration_plan planned_now = plan();
+	const pmg::scanned_file* file = planned_now.scan.find(level);
+	BOOST_REQUIRE(file);
+	BOOST_TEST(!file->inline_clips);
+	BOOST_TEST(file->clips_left.find("/children/0/overrides/0") != std::string::npos, file->clips_left);
+	const auto skipped = pmg::skipped_by(planned_now);
+	BOOST_TEST((std::ranges::find(skipped, std::string(level), &pmg::skipped_file::path) != skipped.end()));
+}
+
+BOOST_AUTO_TEST_CASE(TheTypeStep_KeepsAClipUnderInline_AndLeavesNewEntriesAlone)
+{
+	json::object collection = json::parse(R"({"clips":[{"name":"Run","duration":2},"res://old.clip.desc",{"name":"New","timeline":"res://new.anim.desc"}]})").as_object();
+	scn::migrate_animation_collection_v1(collection);
+	const json::array& clips = collection.at("clips").as_array();
+	BOOST_TEST(json::serialize(clips[0]) == R"({"name":"Run","inline":{"name":"Run","duration":2}})");
+	BOOST_TEST(json::serialize(clips[1]) == R"({"name":"","inline":"res://old.clip.desc"})");
+	BOOST_TEST(json::serialize(clips[2]) == R"({"name":"New","timeline":"res://new.anim.desc"})");
+}
+
+BOOST_AUTO_TEST_SUITE_END()

@@ -135,6 +135,11 @@ namespace prj::migration
 	// a created file only after creating it, so a run stopped between the two left it unlisted). A desc it cannot convert
 	// then (a .bin.new or another .bin at the name, a check that the type migrations made fail) stays as it is with a
 	// line "<path>: not migrated: <why>" in the report.
+	// engine.anim_clips (post, EPIC-83 US-83-C, #1474): every clip inside an animation_collection_desc the scan marks
+	// inline_clips moves to <desc stem>.<clip>.anim.desc beside the desc, and the collection keeps {name, timeline}. The
+	// file the model import already wrote there is taken as it is, also when someone changed it since (the import's record,
+	// settings.made of the desc's .resource, says it is ours; a line of the report says it differs); a file of the same
+	// name that is not ours makes the clip's _2, _3... A clip that cannot move stays under "inline", which nothing plays.
 	// engine.material_shaders (pre, #1200): every material the scan marks material_stages (a material_desc file or an
 	// inline one, e.g. a mesh node's in a prefab) gets its effective stages (its own shader_* keys, the others from its
 	// __parent chain through the project and the read-only layers) as a reference "shader" instead of its shader_* keys;

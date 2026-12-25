@@ -1,4 +1,5 @@
 #include <snk/project_migration/pmg_scan.h>
+#include "pmg_anim_clips.h"
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_project_steps.h>
 #include <snk/project_migration/pmg_assets.h>
@@ -295,6 +296,11 @@ namespace
 			const auto check = [&] { return prj::migration::geometry_conversion_problem(file.path, root.as_object()); };
 			file.geometry_left = checks ? checks->problem(file.path, text, check) : check();
 			file.geometry_arrays = file.geometry_left.empty();
+		}
+		if ((file.kind == file_class::current || file.kind == file_class::outdated) && text.find("animation_collection_desc") != std::string::npos) {
+			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object());
+			file.inline_clips = clips.convertible;
+			file.clips_left = std::move(clips.left);
 		}
 		if (file.kind == file_class::outdated && holds_material_v1(file)) materials.emplace(file.path, text);
 		if (prj::migration::reads_references(file) && prj::migration::may_hold_references(text)) texts.emplace(file.path, std::move(text));

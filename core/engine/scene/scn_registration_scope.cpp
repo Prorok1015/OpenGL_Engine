@@ -15,6 +15,7 @@
 #include <snk/scene/scn_animation_controller_desc.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_camera_desc.h>
+#include <snk/scene/scn_clip_timeline.h>
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_input_actions_desc.h>
 #include <snk/scene/scn_material_desc.h>
@@ -230,6 +231,8 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.migration(world_desc::__type, 4, v4_summary, v4);
 	scope.migration(world_desc::__type, 5, "the systems of the old skeleton player become scn::timeline and scn::timeline_trs",
 		[](json::object& obj, desc::migration_context&) { migrate_world_v5(obj); });
+	scope.migration(animation_collection_desc::__type, 1, "a clip inside the collection is kept under \"inline\" until it has a .anim.desc of its own",
+		[](json::object& obj, desc::migration_context&) { migrate_animation_collection_v1(obj); });
 	scope.migration(camera_desc::__type, 1, "a camera outside a node drops its pose (the node's transform is the pose)",
 		[](json::object& obj, desc::migration_context& context) { migrate_camera_v1(obj, context); });
 	scope.migration("level_desc", 1, "nothing: the worlds are typed objects and migrate on their own",

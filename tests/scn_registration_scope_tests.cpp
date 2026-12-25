@@ -44,7 +44,7 @@ BOOST_AUTO_TEST_SUITE(scn_registration_scope_tests)
 BOOST_FIXTURE_TEST_CASE(register_scene_types_registers_everything, scope_fixture)
 {
 	auto scope = scn::register_scene_types(descs, assembler, skinning);
-	constexpr std::size_t migrations = 13; // prefab_desc and world_desc v1 -> v2 -> v3 -> v4 -> v5, world_desc v5 -> v6, level_desc, camera_desc v1 -> v2, material_desc v1 -> v2 -> v3
+	constexpr std::size_t migrations = 14; // prefab_desc and world_desc v1 -> v2 -> v3 -> v4 -> v5, world_desc v5 -> v6, level_desc, camera_desc and animation_collection_desc v1 -> v2, material_desc v1 -> v2 -> v3
 	BOOST_CHECK_EQUAL(scope.size(), std::size(scene_descs) + std::size(scene_schemas) + std::size(scene_spawners) + migrations);
 	for (auto type : scene_schemas) BOOST_CHECK_MESSAGE(descs.find_schema(type) != nullptr, type);
 	BOOST_CHECK_EQUAL(descs.current_version("prefab_desc"), 5);

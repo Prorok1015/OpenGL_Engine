@@ -414,31 +414,15 @@ private:
 		const std::string prefab{ m_options.prefab_tag.view() };
 		const std::size_t slash = prefab.rfind('/');
 		if (prefab.empty() || slash == std::string::npos) return {};
-		std::string stem = prefab.substr(slash + 1);
-		for (const std::string_view own : { std::string_view{ ".prefab.desc" }, std::string_view{ ".desc" } }) {
-			if (stem.size() > own.size() && stem.ends_with(own)) {
-				stem.resize(stem.size() - own.size());
-				break;
-			}
-		}
-		// Room for "_" and a number of up to 4 digits after the clip's name.
-		constexpr std::size_t numbering = 5;
-		const std::size_t used = stem.size() + 1 + suffix.size() + numbering;
-		if (used >= res::max_sanitized_part_length) return {};
-		std::string clip;
-		for (const char c : clip_name) {
-			if (clip.size() == res::max_sanitized_part_length - used) break;
-			const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-			clip += plain ? c : '_';
-		}
-		if (clip.empty()) clip = "clip";
+		const std::string stem = scn::clip_timeline_stem(std::string_view{ prefab }.substr(slash + 1), clip_name);
+		if (stem.empty()) return {};
 		const std::string folder = prefab.substr(0, slash + 1);
 		const auto lower = [](std::string text) {
 			std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			return text;
 		};
-		std::string name = std::format("{}.{}{}", stem, clip, suffix);
-		for (int n = 2; m_clip_names.contains(lower(name)) && n < 10000; ++n) name = std::format("{}.{}_{}{}", stem, clip, n, suffix);
+		std::string name = std::format("{}{}", stem, suffix);
+		for (int n = 2; m_clip_names.contains(lower(name)) && n < 10000; ++n) name = std::format("{}_{}{}", stem, n, suffix);
 		if (!m_clip_names.insert(lower(name)).second) return {};
 		return folder + name;
 	}
