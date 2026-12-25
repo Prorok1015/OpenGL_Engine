@@ -205,6 +205,8 @@ namespace edt
 		// The worlds of the level were replaced or dropped (a new level, a game layer change, a hot reload): what is
 		// derived from their plans has to be read again.
 		std::function<void()> on_worlds_replaced;
+		// The level was read again in a new game layer, or failed to: what its load reports depends on the types of that layer.
+		std::function<void(const res::res_handle<scn::level_desc>&)> on_level_rebuilt;
 		// A save wrote the level over a file of an older version; the text says so (it is in the log as a WARN already).
 		std::function<void(const std::string&)> on_file_upgraded;
 

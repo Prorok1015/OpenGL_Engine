@@ -86,6 +86,11 @@ rnd::driver::gl::swapchain::swapchain(rnd::driver::gl_surface& surface)
 
 	glEnable(GL_DEBUG_OUTPUT);
 	glDebugMessageCallback(DebugCallback, nullptr);
+	// Every render pass opens a debug group for frame debuggers (gl::driver::begin_render_pass), and each is a message of
+	// its own: a Console full of pass names (#1935). Only these two types go, warnings and errors stay.
+	for (const GLenum group : { GL_DEBUG_TYPE_PUSH_GROUP, GL_DEBUG_TYPE_POP_GROUP }) {
+		glDebugMessageControl(GL_DONT_CARE, group, GL_DONT_CARE, 0, nullptr, GL_FALSE);
+	}
 }
 
 std::unique_ptr<rnd::driver::driver_interface> rnd::driver::gl::swapchain::create_driver()

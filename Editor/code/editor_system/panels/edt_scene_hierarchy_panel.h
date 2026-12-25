@@ -149,6 +149,7 @@ namespace edt
 		uint64_t m_rename_id = 0;
 		std::function<bool(uint64_t)> m_agent_marked;
 		bool m_rename_seen = false; // drawn this frame
+		bool m_rename_takes_focus = false;
 
 		// World tabs
 		shape_menu m_shape_menu;

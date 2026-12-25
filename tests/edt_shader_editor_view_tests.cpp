@@ -178,6 +178,24 @@ BOOST_AUTO_TEST_CASE(Load_ThenText_GivesTheSameText_AndRenderReportsNoEdit)
 	BOOST_TEST(!edited);
 }
 
+BOOST_AUTO_TEST_CASE(TheText_IsDrawnWithTheMonospacedFace)
+{
+	ImGuiIO& io = ImGui::GetIO();
+	ImFontConfig mono;
+	mono.SizePixels = 26.f;
+	io.Fonts->AddFontDefault();
+	io.Fonts->AddFontDefault(&mono);
+	unsigned char* pixels = nullptr;
+	int width = 0;
+	int height = 0;
+	io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+	edt::shader_text_view view;
+	view.load(k_frag);
+
+	frame([&] { if (ImGui::Begin("code")) view.render("##code", ImVec2(500.f, 300.f)); ImGui::End(); });
+	BOOST_TEST(view.line_height() >= mono.SizePixels);
+}
+
 BOOST_AUTO_TEST_CASE(AnInsertedText_IsReportedOnceByTheNextRender)
 {
 	edt::shader_text_view view;
