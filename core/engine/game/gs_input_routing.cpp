@@ -507,7 +507,7 @@ namespace
 	void route_set(inp::input_router& router, scn::context_set& set, const std::shared_ptr<const inp::action_map>& actions,
 		const gs::display_routing& routing, bool escape_takes, bool escape_cancels)
 	{
-		const inp::input_state& raw = router.raw_state();
+		const inp::input_state& raw = router.raw_state(set.name());
 		const glm::vec2 cursor = raw.mouse_pos;
 		const bool button_down = any_mouse_button(raw);
 		const bool engaged = button_down || raw.scroll != glm::vec2{ 0.f };
@@ -754,7 +754,7 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 {
 	std::vector<std::string> sets;
 	// Asked of every set before the first is routed: the key that ends a focus is for none of the other worlds.
-	const bool escape_down = router.raw_state().keyboard[static_cast<std::size_t>(core::inp::KEYBOARD_BUTTONS::ESCAPE)];
+	const bool escape_down = router.shared_raw_state().keyboard[static_cast<std::size_t>(core::inp::KEYBOARD_BUTTONS::ESCAPE)];
 	bool focus_somewhere = false;
 	bool drag_somewhere = false;
 	contexts.for_each_set([&](scn::context_set& set) {
@@ -769,6 +769,7 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 	const bool escape_takes = escape_pressed && !drag_somewhere && focus_somewhere;
 	contexts.for_each_set([&](scn::context_set& set) {
 		sets.emplace_back(set.name());
+		if (const auto* substitute = router.substitute_of(set.name()); substitute && substitute->held) return;
 		route_set(router, set, actions, displays, escape_takes, escape_cancels);
 	});
 	router.set_escape(escape_down, router.escape_is_eaten() || escape_takes || escape_cancels);
@@ -782,9 +783,10 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 			egLOG_WARN("input", "inject into set '{}', which is not there: {} edge(s) dropped", dropped.set, dropped.edges);
 		}
 	}
-	router.set_buttons_were_down(any_mouse_button(router.raw_state()));
-	// Cleared after the pass: on the frame the last button goes up the owner still sees it.
-	if (!any_mouse_button(router.raw_state())) {
-		router.clear_holds();
+	router.set_buttons_were_down(any_mouse_button(router.shared_raw_state()));
+	// Cleared after the pass: on the frame the last button goes up the owner still sees it. A set with input of its own
+	// lets go by its own buttons.
+	for (const std::string& set : sets) {
+		if (!any_mouse_button(router.raw_state(set))) router.clear_holds(set);
 	}
 }

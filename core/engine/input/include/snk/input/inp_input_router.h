@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,39 @@ namespace inp
 		inp::input_state state;
 		// Mirrors `inp::input_focus::active` of the context.
 		bool focused = false;
+	};
+
+	// What gives a set its input this frame: the binding the cursor is over, or the default target.
+	struct input_feed
+	{
+		enum class source : std::uint8_t
+		{
+			none,
+			// The default target: the whole window.
+			window,
+			binding,
+		};
+
+		source from = source::none;
+		// The context the target names; empty: every one of the set.
+		std::string context{};
+		// The rect of the binding.
+		glm::ivec4 rect{ 0 };
+		bool game_view = false;
+
+		bool operator==(const input_feed&) const = default;
+	};
+
+	// Input one set gets instead of the devices and the panels (#567: a recording, and its replay).
+	struct substituted_input
+	{
+		std::string set{};
+		inp::input_state state{};
+		input_feed feed{};
+		// The set stands still this frame: gs::route_input leaves it, what is queued for it included, as it is.
+		bool held = false;
+		// Who put it in: clear_substitute() takes out only its own.
+		const void* owner = nullptr;
 	};
 
 	// Decides which context sees the raw input. Panels (or the default target) bind a screen rect to
@@ -104,6 +138,16 @@ namespace inp
 
 		// The unrouted state the router hands out.
 		const inp::input_state& raw_state() const { return m_source->raw(); }
+		// What `set` is routed by: the substituted state when it has one.
+		const inp::input_state& raw_state(std::string_view set) const;
+		// The state the keys and buttons all the sets share are judged by: the substituted one while there is one.
+		const inp::input_state& shared_raw_state() const;
+
+		input_feed feed_of(std::string_view set) const;
+		// Until the next call or clear_substitute() of its owner; one set at a time.
+		void substitute(substituted_input input) { m_substitute = std::move(input); }
+		void clear_substitute(const void* owner) { if (m_substitute && m_substitute->owner == owner) m_substitute.reset(); }
+		const substituted_input* substitute_of(std::string_view set) const { return m_substitute && m_substitute->set == set ? &*m_substitute : nullptr; }
 
 		// The mouse capture of a pressed button, kept per set until every button is released.
 		// `captured` is false when the press landed on no capture region; `owner` is the context
@@ -122,6 +166,7 @@ namespace inp
 		}
 		void set_hold(std::string_view set, mouse_hold hold) { m_holds.insert_or_assign(std::string{ set }, std::move(hold)); }
 		void clear_holds() { m_holds.clear(); m_display_holds.clear(); }
+		void clear_holds(std::string_view set);
 		// The layers of a set (INPUT_STACK.md); gs::route_input keeps the base layer of every world in it.
 		input_stack& stack(std::string_view set);
 		// The live layers of the set's last gs::route_input, top first, with what reached each (MCP's input.actions); null
@@ -168,6 +213,10 @@ namespace inp
 		// to fire it all when the set runs again. Past it the new edges are dropped (warned about once per session of the set).
 		static constexpr std::size_t injection_limit = 256;
 		void inject(const input_target& target, std::string action, action_edge edge);
+		// The edges waiting for the set, in the order they came.
+		std::span<const queued_injection> injected(std::string_view set) const;
+		// Drops the edges after the first `count`.
+		void truncate_injected(std::string_view set, std::size_t count);
 		// Every edge queued for the worlds of the set, in the order they came; the queue is emptied.
 		std::vector<queued_injection> take_injected(std::string_view set);
 		// The queues of sets that are not in `sets` (a typo, a set that is not started yet) are dropped; what was dropped, per set.
@@ -204,5 +253,6 @@ namespace inp
 		bool m_buttons_were_down = false;
 		bool m_escape_was_down = false;
 		bool m_escape_eaten = false;
+		std::optional<substituted_input> m_substitute;
 	};
 }

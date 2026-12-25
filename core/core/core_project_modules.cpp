@@ -655,6 +655,13 @@ std::vector<std::string> core::project_module_host::failed_required(const projec
 	return failed;
 }
 
+std::optional<std::filesystem::path> core::project_module_host::loaded_library(const std::string& name) const
+{
+	const auto it = m_copies.find(name);
+	if (it == m_copies.end() || !it->second.current) return std::nullopt;
+	return it->second.current->library;
+}
+
 bool core::project_module_host::is_current(const std::string& name) const
 {
 	if (m_options.compiled_in.contains(name)) {

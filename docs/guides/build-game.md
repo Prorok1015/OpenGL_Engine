@@ -1,6 +1,6 @@
 # Как собрать игру
 
-Код игры — модуль: библиотека `game.dll`, которую редактор загружает и перезагружает на ходу. Исходники лежат в папке `code/` проекта, сборку запускает редактор. Как упаковать готовую игру для игрока, здесь не описано.
+Код игры — модуль: библиотека `game.dll`, которую редактор загружает и перезагружает на ходу. Исходники лежат в папке `code/` проекта, сборку запускает редактор. Как упаковать готовую игру для игрока — в [отдельном руководстве](package-game.md).
 
 ## Что установить
 
@@ -92,5 +92,7 @@ bin\editor.exe --project <папка> --set build/vs_path "D:\VS2022" build/cmak
 | `built with the static C runtime (/MT or /MTd)` | вернуть в `code/CMakeLists.txt` строку `set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)` |
 | `build flags differ … debug/release` | модуль собран с отладочной библиотекой, а редактор — нет. Собрать `debuggame` или `release` |
 | `the project is not trusted: its build of '…' is not loaded` | Project > Trust Project Modules... |
+
+**Игра без редактора** (`shipping` или упакованная) с отвергнутым модулем не запускается: код выхода 6, в логе `game modules of the project did not load in this game: …`, причина строкой выше, после `module '…' refused`. Чаще всего код и движок собраны в разных конфигурациях: соберите игру заново пресетом `shipping`.
 
 Устройство: [DISTRIBUTION.md](../roadmap/design/DISTRIBUTION.md), [MODULE_LAYER.md](../roadmap/design/MODULE_LAYER.md).

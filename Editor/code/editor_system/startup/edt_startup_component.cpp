@@ -56,6 +56,12 @@ void edt::startup_component::install_start_level()
 			[restart_on] { restart_on(true); });
 	}
 
+	if (m_ports.replay) {
+		// On the first frame, as the start level: the modules of the project are loaded after init.
+		if (!project_held) m_ports.layer.register_implicit("edt/replay_start", [this] { m_ports.replay(); return false; });
+		return;
+	}
+
 	std::string startup_level = m_ports.start_level_name(*cfg_startup_level);
 	const std::optional<editor_mode> start_mode = editor_mode_of(*cfg_start_mode);
 	if (!start_mode) {
