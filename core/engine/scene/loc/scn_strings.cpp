@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <format>
 
 namespace
 {
 	constexpr std::string_view k_no_break_space = "\xC2\xA0";
 	constexpr std::string_view k_narrow_no_break_space = "\xE2\x80\xAF";
+	constexpr int k_fraction_digits = 6;
 
 	enum class rule : std::uint8_t { one_other, zero_one_other, east_slavic };
 
@@ -73,19 +75,26 @@ namespace
 			out += *text;
 			return;
 		}
+		// Holds the largest double written in fixed notation.
 		std::array<char, 400> buffer;
-		std::to_chars_result written{ buffer.data(), std::errc{} };
+		char* const end = buffer.data() + buffer.size();
 		if (const auto* whole = std::get_if<std::int64_t>(&argument.value)) {
-			written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), *whole);
-		} else {
-			const double real = std::get<double>(argument.value);
-			written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), real, std::chars_format::fixed);
-			if (!std::isfinite(real)) {
-				out.append(buffer.data(), written.ptr);
-				return;
-			}
+			const std::to_chars_result written = std::to_chars(buffer.data(), end, *whole);
+			append_number(out, std::string_view(buffer.data(), written.ptr), rules);
+			return;
 		}
-		append_number(out, std::string_view(buffer.data(), written.ptr), rules);
+		const double real = std::get<double>(argument.value);
+		const std::to_chars_result written = std::to_chars(buffer.data(), end, real, std::chars_format::fixed, k_fraction_digits);
+		if (!std::isfinite(real) || written.ec != std::errc{}) {
+			std::format_to(std::back_inserter(out), "{}", real);
+			return;
+		}
+		std::string_view digits(buffer.data(), written.ptr);
+		digits = digits.substr(0, digits.find_last_not_of('0') + 1);
+		if (digits.ends_with('.')) digits.remove_suffix(1);
+		// A small negative number rounds to "-0".
+		if (digits == "-0") digits.remove_prefix(1);
+		append_number(out, digits, rules);
 	}
 }
 
@@ -158,6 +167,24 @@ bool loc::format_into(std::string& out, std::string_view pattern, std::span<cons
 		at = end + 1;
 	}
 	return every_name_found;
+}
+
+loc::string_catalog::string_catalog() = default;
+loc::string_catalog::~string_catalog() = default;
+
+void loc::string_catalog::set_base(std::string language)
+{
+	m_base = std::move(language);
+}
+
+const std::string& loc::string_catalog::base() const
+{
+	return m_base;
+}
+
+void loc::string_catalog::clear()
+{
+	m_tables.clear();
 }
 
 loc::string_table loc::string_catalog::add(std::string_view language, string_table table)

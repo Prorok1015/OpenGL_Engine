@@ -1,12 +1,14 @@
 #include <snk/scene/scn_strings_desc.h>
 
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/text_escape.h>
 
 #include <algorithm>
 
 namespace
 {
 	constexpr std::array<std::string_view, loc::k_plural_forms> k_form_names{ "one", "few", "many", "other" };
+	constexpr std::size_t k_logged_key_bytes = 120;
 
 	std::optional<loc::string_entry> entry_of(const json::value& value)
 	{
@@ -61,7 +63,8 @@ bool desc::json_codec<loc::string_table_entries>::from_json(loc::string_table_en
 		if (std::optional<loc::string_entry> entry = entry_of(member.value())) {
 			strings.entries.emplace(key, std::move(*entry));
 		} else {
-			egLOG_WARN("loc", "string_table_desc: /strings/{}: a string or plural forms with \"other\" expected", key);
+			egLOG_WARN("loc", "string_table_desc: /strings/{}: a string or plural forms with \"other\" expected",
+				text_escape::escaped_text(key, k_logged_key_bytes));
 			// Not of the storage of the file's json, which does not outlive the load.
 			strings.unreadable.emplace(key, json::value(member.value(), json::storage_ptr{}));
 		}

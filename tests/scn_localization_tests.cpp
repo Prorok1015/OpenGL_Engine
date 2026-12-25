@@ -4,6 +4,8 @@
 #include <snk/scene/scn_strings.h>
 #include <snk/scene/scn_strings_desc.h>
 
+#include <limits>
+
 namespace
 {
 	using loc::plural_form;
@@ -72,6 +74,39 @@ BOOST_AUTO_TEST_CASE(NumbersTakeTheSeparatorsOfTheLanguage)
 	BOOST_CHECK_EQUAL(formatted("{n}", { { "n", std::int64_t{ 999 } } }, "ru"), "999");
 }
 
+BOOST_AUTO_TEST_CASE(ARealNumberHasAtMostSixDigitsOfAFraction)
+{
+	const auto written = [](double real) { return formatted("{r}", { { "r", real } }); };
+	BOOST_CHECK_EQUAL(written(0.1), "0.1");
+	BOOST_CHECK_EQUAL(written(2.0 / 3.0), "0.666667");
+	BOOST_CHECK_EQUAL(written(100.0), "100");
+	BOOST_CHECK_EQUAL(written(-0.0), "0");
+	BOOST_CHECK_EQUAL(written(1e-320), "0");
+	BOOST_CHECK_EQUAL(written(-1e-320), "0");
+	BOOST_CHECK_EQUAL(written(std::numeric_limits<double>::quiet_NaN()), "nan");
+
+	const std::string large = written(1e300);
+	BOOST_CHECK_EQUAL(large.size(), 301u + 100u);
+	BOOST_CHECK(large.starts_with("1,000,000,000,000,000,"));
+	BOOST_CHECK(large.find_first_not_of("0123456789,") == std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AStringFoundInTheBaseTakesTheFormAndTheNumbersOfTheBase)
+{
+	loc::string_entry cards = plain("{count} cards");
+	cards.plural = true;
+	cards.forms[static_cast<std::size_t>(plural_form::one)] = "{count} card";
+
+	loc::string_catalog catalog;
+	catalog.set_base("en");
+	catalog.add("en", { { "cards", cards } });
+	catalog.add("ru", { { "menu.play", plain("play-ru") } });
+
+	// In Russian 21 takes "one" and 1001 is grouped by a space.
+	BOOST_CHECK_EQUAL(looked_up(catalog, "ru", "cards", { { "count", std::int64_t{ 21 } } }), "21 cards");
+	BOOST_CHECK_EQUAL(looked_up(catalog, "ru", "cards", { { "count", std::int64_t{ 1001 } } }), "1,001 cards");
+}
+
 BOOST_AUTO_TEST_CASE(AMissingStringIsTakenFromThePrimaryLanguage_ThenTheBase_ElseTheKey)
 {
 	loc::string_catalog catalog;
@@ -105,7 +140,6 @@ BOOST_AUTO_TEST_CASE(APluralStringTakesItsFormByCount_OfTheLanguageThatHasIt)
 	catalog.add("en", { { "cards", cards } });
 
 	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards", { { "count", std::int64_t{ 1 } } }), "1 card");
-	BOOST_CHECK_EQUAL(looked_up(catalog, "ru", "cards", { { "count", std::int64_t{ 21 } } }), "21 cards");
 	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards", { { "count", 1.0 } }), "1 cards");
 	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards"), "{count} cards");
 }

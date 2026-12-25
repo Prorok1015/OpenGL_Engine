@@ -48,7 +48,7 @@ namespace loc
 	inline constexpr std::string_view k_count_argument = "count";
 
 	// Replaces `out` with `pattern`: `{name}` becomes the argument of that name, numbers with the separators of `language`;
-	// `{{` and `}}` are braces. A name without an argument stays as written (false). Allocates only when `out` has to grow.
+	// `{{` and `}}` are braces. A real number has at most six digits after the point, without trailing zeros. A name without an argument stays as written (false). Allocates only when `out` has to grow.
 	SNK_API bool format_into(std::string& out, std::string_view pattern, std::span<const argument> arguments,
 		std::string_view language);
 
@@ -56,11 +56,16 @@ namespace loc
 	class SNK_API string_catalog
 	{
 	public:
-		void set_base(std::string language) { m_base = std::move(language); }
-		const std::string& base() const { return m_base; }
+		string_catalog();
+		~string_catalog();
+		string_catalog(const string_catalog&) = delete;
+		string_catalog& operator=(const string_catalog&) = delete;
+
+		void set_base(std::string language);
+		const std::string& base() const;
 		// Adds the keys of `table` to the language; a key the language already has is left as it is and returned.
 		string_table add(std::string_view language, string_table table);
-		void clear() { m_tables.clear(); }
+		void clear();
 
 		// Null when neither the language, its primary language nor the base has the key. `found_in` (when asked) gets the
 		// language that answered: its plural rule and number format are the ones to use.
