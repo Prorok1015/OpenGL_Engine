@@ -1,4 +1,5 @@
 #include "edt_problems_component.h"
+#include "edt_code_location.h"
 #include "edt_game_package_component.h"
 #include "edt_module_problems.h"
 #include <boost/json/parse.hpp>
@@ -368,6 +369,11 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 		open_shader_problem_file(item, disk_path, m_ports.open_file);
 		return;
 	}
+	// The compiler's and CMake's rows (Build Game, a live reload).
+	if (source == "build" || source == "reload") {
+		go_to_code_problem(item);
+		return;
+	}
 	if (source == desc_problem_publisher::source) {
 		if (const auto target = m_desc.target_of(item)) go_to(*target);
 		return;
@@ -405,10 +411,22 @@ bool edt::problems_component::opens_in_prefab_editor(const res::tag& resource) c
 	return kind && kind->id == "prefab";
 }
 
+void edt::problems_component::go_to_code_problem(const problem& item)
+{
+	const std::optional<std::filesystem::path> code = m_ports.code_dir ? m_ports.code_dir() : std::nullopt;
+	if (!code) return;
+	if (const std::string refused = open_code_row(item, *code, m_ports.open_file); !refused.empty()) {
+		m_ports.context.dialogs().message(message_level::info, refused);
+	}
+}
+
 void edt::problems_component::go_to_package_problem(const problem& item)
 {
-	// A compiler's row names a file on the disk, not a resource: it leads nowhere, as a row of the source "build".
-	if (item.file.find("://") == std::string::npos) return;
+	// A compiler's row names a file on the disk, not a resource.
+	if (item.file.find("://") == std::string::npos) {
+		go_to_code_problem(item);
+		return;
+	}
 	desc_target target;
 	target.resource = item.file;
 	const std::string_view pointer = package_pointer(item);
@@ -489,11 +507,20 @@ void edt::problems_component::go_to(const desc_target& target)
 	}
 	if (target.resource.empty()) return;
 	const res::tag resource{ target.resource };
+	// A world's file has no editor of its own: the node of the level that embeds it is where it is changed.
+	if (!opens_in_prefab_editor(resource)) {
+		if (const std::optional<desc_target> node = embedding_node(state, resource)) {
+			go_to(*node);
+			return;
+		}
+	}
 	if (!target.path.empty() && m_ports.open_prefab_node && opens_in_prefab_editor(resource)) {
 		m_ports.open_prefab_node(resource, target.path);
 		return;
 	}
 	if (!m_ports.open_asset(resource, true)) {
-		egLOG_INFO("editor", "nothing in the editor opens '{}'", target.resource);
+		m_ports.context.dialogs().message(message_level::info,
+			std::format("'{}' cannot be opened: the editor does not edit this file, and no node of the open level embeds it "
+				"(it may be embedded inside a prefab)", target.resource));
 	}
 }
