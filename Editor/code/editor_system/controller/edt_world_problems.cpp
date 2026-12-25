@@ -5,7 +5,13 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/level/scn_view_problems.h>
+#include <snk/scene/level/scn_embedded_world.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/level/scn_world_desc.h>
+#include <boost/json/object.hpp>
+#include <boost/json/value.hpp>
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <string>
 #include <string_view>
@@ -163,6 +169,47 @@ std::optional<std::string> edt::world_problem_publisher::world_of(const problem&
 	if (!m_published) return std::nullopt;
 	for (std::size_t i = 0; i < m_last.size() && i < m_worlds.size(); ++i) {
 		if (same(m_last[i], row)) return m_worlds[i];
+	}
+	return std::nullopt;
+}
+
+namespace
+{
+	bool embeds(const scn::prefab_desc::prefab_node& node, const res::tag& content)
+	{
+		for (const auto& [key, component] : node.components) {
+			if (component.type_name != scn::embedded_world_desc::__type) continue;
+			const boost::json::value* value = component.overrides.if_contains("content");
+			if (!value) continue;
+			if (const boost::json::object* reference = value->if_object()) value = reference->if_contains("path");
+			if (value && value->is_string() && res::tag{ std::string(value->get_string()) } == content) return true;
+		}
+		return false;
+	}
+
+	bool find_embedding(const scn::prefab_desc::prefab_node& node, const res::tag& content, std::vector<std::uint64_t>& path)
+	{
+		if (embeds(node, content)) return true;
+		for (const scn::prefab_desc::prefab_node& child : node.children) {
+			path.push_back(child.node_id);
+			if (find_embedding(child, content, path)) return true;
+			path.pop_back();
+		}
+		return false;
+	}
+}
+
+std::optional<edt::desc_target> edt::embedding_node(const scene_document& scene, const res::tag& content)
+{
+	const std::size_t count = std::min(scene.world_names.size(), scene.world_descs.size());
+	for (std::size_t i = 0; i < count; ++i) {
+		std::vector<std::uint64_t> path;
+		if (!find_embedding(scene.world_descs[i].get_root(), content, path)) continue;
+		desc_target target;
+		target.level = scene.level_tag.string();
+		target.world = scene.world_names[i];
+		target.path = std::move(path);
+		return target;
 	}
 	return std::nullopt;
 }

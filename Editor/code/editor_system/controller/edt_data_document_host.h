@@ -61,9 +61,10 @@ namespace edt
 		data_document_host& operator=(const data_document_host&) = delete;
 
 		// Opens `tag` as a data document, or focuses the document that has it. A file that is no data document is a
-		// message window, or with `quiet` (a problem, a link: not a double click) a line in the log.
+		// message window, or with `quiet` (a problem, a link: not a double click) a line in the log. False: nobody was
+		// told and nothing shows the file, a quiet open of a file that is no data document.
 		// A document that is open already keeps the window it has, whatever `kind` asks.
-		void open(const res::tag& tag, bool quiet, data_window_kind kind = data_window_kind::by_type);
+		bool open(const res::tag& tag, bool quiet, data_window_kind kind = data_window_kind::by_type);
 		// Opens the value of a record of `parent` as an `instance` link at `anchor` and shows it in a window of its own (EPIC-82 c, #1403): the
 		// material an instance gives a node. The link that is open already for that pair is focused and returned. `why` says what failed (nullopt).
 		std::optional<document_id> open_instance(data_document::embedded_value value, document_id parent, std::string_view anchor, bool quiet,

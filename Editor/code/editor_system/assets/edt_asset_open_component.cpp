@@ -105,7 +105,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	asset_hooks.desc_layout = [this] { return desc_layout(); };
 	asset_hooks.edits_locked = m_ports.play_active;
 	asset_hooks.add_desc_to_scene = [this](const res::tag& tag) { add_to_scene(tag); };
-	asset_hooks.open_desc = [this](const res::tag& tag) { m_data_documents->open(tag, m_open_quiet); };
+	asset_hooks.open_desc = [this](const res::tag& tag) { m_open_refused = !m_data_documents->open(tag, m_open_quiet); };
 	asset_hooks.open_texture = [this](const res::tag& tag) { open_texture(tag); };
 	asset_hooks.open_picture = [this](const res::tag& tag) { m_texture_viewers->open_picture(tag); };
 	for (auto& kind : register_builtin_asset_kinds(m_ports.context.asset_kinds(), std::move(asset_hooks))) out.push_back(std::move(kind));
@@ -453,12 +453,12 @@ edt::save_outcome edt::asset_open_component::save_instance_as_new(document_id li
 bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
 {
 	m_open_quiet = quiet;
+	m_open_refused = false;
 	const bool opened_by_kind = m_ports.context.asset_kinds().open(m_ports.context, tag);
 	m_open_quiet = false;
-	if (opened_by_kind) return true;
+	if (opened_by_kind) return !m_open_refused;
 	if (!tag.relative().ends_with(".desc")) return false;
-	m_data_documents->open(tag, quiet);
-	return true;
+	return m_data_documents->open(tag, quiet);
 }
 
 void edt::asset_open_component::open_texture(const res::tag& tag)

@@ -66,6 +66,8 @@ namespace edt
 			std::function<bool(const res::tag&, std::string pointer)> open_field = {};
 			// The fix of a row of the source "modules": builds the project's modules and loads them. Late-bound; null: no fix.
 			std::function<void()> rebuild_modules = {};
+			// The project's code/ folder, where the rows of a build lead. Null or nullopt: no project.
+			std::function<std::optional<std::filesystem::path>()> code_dir = {};
 		};
 
 		explicit problems_component(ports from);
@@ -120,8 +122,9 @@ namespace edt
 		// asset kind opens it; nothing for a node that is gone or a level that is not open (#596).
 		void go_to_problem(const std::string& source, const problem& item);
 		void go_to(const desc_target& target);
-		// A row of a cook: its field, else its node, else its file.
+		// A row of Package Game: its field, else its node, else its resource; a compiler's row leads to the code file.
 		void go_to_package_problem(const problem& item);
+		void go_to_code_problem(const problem& item);
 
 	private:
 		bool opens_in_prefab_editor(const res::tag& resource) const;

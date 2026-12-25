@@ -17,6 +17,7 @@
 #include <snk/application/app_frame_control.h>
 #include <snk/command/cmd_json_schema.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/project/prj_project.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
@@ -2862,6 +2863,25 @@ BOOST_FIXTURE_TEST_CASE(GoToOnAShaderRow_OpensTheFileInTheEditor, shader_documen
 	edt::shader_source_document* shader = dynamic_cast<edt::shader_source_document*>(documents().find_by_source(tag("scene.frag")));
 	BOOST_REQUIRE(shader && shader->is_open());
 	BOOST_TEST(editor().shader_editor().shown_id() == shader->id());
+}
+
+BOOST_FIXTURE_TEST_CASE(GoToOnAPackageRow_OpensItsResource_OrElseLeadsToTheCodeFile, shader_documents_fixture)
+{
+	storage.construct<prj::project_context>().root = project.path();
+	edt::problem resource;
+	resource.file = "res://shaders/scene.frag";
+
+	editor().go_to_problem("package", resource);
+
+	BOOST_TEST(documents().find_by_source(tag("scene.frag")) != nullptr);
+	BOOST_TEST(editor().context()->dialogs().list().empty());
+
+	// A file that is not there: the message says so, and nothing is opened outside the editor.
+	edt::problem compiler;
+	compiler.file = "src/missing.cpp";
+	editor().go_to_problem("package", compiler);
+
+	BOOST_TEST(editor().context()->dialogs().list().size() == 1u);
 }
 
 namespace {

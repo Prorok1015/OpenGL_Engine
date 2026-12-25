@@ -490,7 +490,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_field = [this](const res::tag& tag, std::string pointer) {
 			return m_asset_open && m_asset_open->open(tag, false) && m_asset_open->data_documents().reveal(tag, std::move(pointer));
 		},
-		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); } });
+		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); },
+		.code_dir = [&data]() -> std::optional<std::filesystem::path> {
+			if (!data.has_value<prj::project_context>()) return std::nullopt;
+			return data.require<prj::project_context>().code_dir();
+		} });
 
 	// A link in code/ that leaves the project: the project opens, the person is told (#1300).
 	if (data.has_value<prj::project_context>()) {

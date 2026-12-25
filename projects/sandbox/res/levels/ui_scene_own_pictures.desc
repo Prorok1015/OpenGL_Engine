@@ -1,0 +1,354 @@
+{
+    "__type" : "level_desc",
+    "__version" : 2,
+    "name" : "ui_scene_own_pictures",
+    "worlds" : [
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "room",
+            "systems" : [
+                "inp::update_input_state",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "2000000000000001",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "2000000000000002",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2
+                        }
+                    }
+                },
+                {
+                    "__id" : "2000000000000003",
+                    "name" : "hud_display",
+                    "components" : {
+                        "display" : {
+                            "__type" : "world_display_desc",
+                            "__version" : 1,
+                            "world" : "hud",
+                            "output" : "screen"
+                        },
+                        "fit" : {
+                            "__type" : "display_fit_desc",
+                            "__version" : 1,
+                            "mode" : "resize"
+                        },
+                        "input" : {
+                            "__type" : "display_input_desc",
+                            "__version" : 1
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "hud",
+            "systems" : [
+                "inp::update_input_state",
+                "scn::ui_grid",
+                "scn::ui_pointer",
+                "sandbox::ui_scene",
+                "sandbox::card_pictures",
+                "scn::ui_layout",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "1000000000000000",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "100000000000000d",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "color_targets" : ["memory://__ui_scene_hud"],
+                            "projection" : "ortho",
+                            "layer" : 1
+                        },
+                        "pipeline" : {
+                            "__type" : "camera_pipeline_desc",
+                            "__version" : 1,
+                            "pipeline" : "engine://pipelines/ui.pipeline.desc",
+                            "rect" : {
+                                "left" : 0.0,
+                                "right" : 1920.0,
+                                "top" : 0.0,
+                                "bottom" : 1080.0
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id" : "1000000000000001",
+                    "name" : "layout",
+                    "components" : {
+                        "root" : {
+                            "__type" : "ui_root_desc",
+                            "__version" : 1,
+                            "size" : [1920.0, 1080.0]
+                        }
+                    },
+                    "children" : [
+                        {
+                            "__id" : "1000000000000002",
+                            "name" : "header",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "max" : [1.0, 0.0],
+                                    "offset_max" : [0.0, 80.0]
+                                },
+                                "ref" : "engine://ui/panel.prefab.desc"
+                            },
+                            "children" : [
+                                {
+                                    "__id" : "1000000000000003",
+                                    "name" : "title",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "offset_min" : [24.0, 20.0],
+                                            "offset_max" : [384.0, 64.0]
+                                        },
+                                        "text" : {
+                                            "__type" : "text_desc",
+                                            "__version" : 1,
+                                            "text" : "Набор UI · UI kit",
+                                            "size" : 32.0,
+                                            "wrap" : "none"
+                                        }
+                                    }
+                                },
+                                {
+                                    "__id" : "1000000000000004",
+                                    "name" : "open_dialog",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "offset_min" : [400.0, 12.0],
+                                            "offset_max" : [620.0, 68.0]
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
+                                    },
+                                    "overrides" : [
+                                        {
+                                            "target" : ["00000000000000b1"],
+                                            "component" : "text",
+                                            "path" : "/text",
+                                            "value" : "Диалог Dialog"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "__id" : "1000000000000005",
+                                    "name" : "disabled",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "offset_min" : [636.0, 12.0],
+                                            "offset_max" : [836.0, 68.0]
+                                        },
+                                        "capture" : {
+                                            "__type" : "ui_capture_desc",
+                                            "__version" : 1,
+                                            "disabled" : true
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
+                                    },
+                                    "overrides" : [
+                                        {
+                                            "target" : ["00000000000000b1"],
+                                            "component" : "text",
+                                            "path" : "/text",
+                                            "value" : "Выключена"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "__id" : "1000000000000006",
+                                    "name" : "toggle",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "offset_min" : [852.0, 12.0],
+                                            "offset_max" : [1072.0, 68.0]
+                                        },
+                                        "ref" : "engine://ui/button.prefab.desc"
+                                    },
+                                    "overrides" : [
+                                        {
+                                            "target" : ["00000000000000b1"],
+                                            "component" : "text",
+                                            "path" : "/text",
+                                            "value" : "Кнопка Button"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "__id" : "1000000000000007",
+                            "name" : "cards",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "max" : [1.0, 1.0],
+                                    "offset_min" : [24.0, 104.0],
+                                    "offset_max" : [-444.0, -24.0]
+                                },
+                                "grid" : {
+                                    "__type" : "ui_grid_desc",
+                                    "__version" : 1,
+                                    "item_prefab" : {
+                                        "guid" : "489bf5a7-c411-4fe0-bb27-14ef44a308c1",
+                                        "path" : "res://ui/card.prefab.desc"
+                                    },
+                                    "item_size" : [200.0, 188.0],
+                                    "spacing" : [16.0, 16.0],
+                                    "count" : 1000,
+                                    "columns" : 0
+                                },
+                                "ref" : "engine://ui/grid.prefab.desc"
+                            }
+                        },
+                        {
+                            "__id" : "1000000000000008",
+                            "name" : "selection",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "min" : [1.0, 0.0],
+                                    "max" : [1.0, 1.0],
+                                    "offset_min" : [-420.0, 104.0],
+                                    "offset_max" : [-24.0, -24.0]
+                                },
+                                "ref" : "engine://ui/panel.prefab.desc"
+                            },
+                            "children" : [
+                                {
+                                    "__id" : "1000000000000009",
+                                    "name" : "selected_art",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "max" : [1.0, 0.0],
+                                            "offset_min" : [98.0, 24.0],
+                                            "offset_max" : [-98.0, 224.0]
+                                        },
+                                        "image" : {
+                                            "__type" : "ui_image_desc",
+                                            "__version" : 1,
+                                            "color" : [0.2, 0.22, 0.28, 1.0]
+                                        }
+                                    }
+                                },
+                                {
+                                    "__id" : "100000000000000a",
+                                    "name" : "selected_name",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "max" : [1.0, 0.0],
+                                            "offset_min" : [24.0, 240.0],
+                                            "offset_max" : [-24.0, 280.0]
+                                        },
+                                        "text" : {
+                                            "__type" : "text_desc",
+                                            "__version" : 1,
+                                            "text" : "Соберите модуль игры",
+                                            "size" : 28.0,
+                                            "align_h" : "center",
+                                            "wrap" : "none",
+                                            "overflow" : "ellipsis"
+                                        }
+                                    }
+                                },
+                                {
+                                    "__id" : "100000000000000b",
+                                    "name" : "description",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "max" : [1.0, 0.0],
+                                            "offset_min" : [24.0, 296.0],
+                                            "offset_max" : [-24.0, 456.0]
+                                        },
+                                        "text" : {
+                                            "__type" : "text_desc",
+                                            "__version" : 1,
+                                            "text" : "Проверочный текст: перенос строк, кириллица и латиница, многоточие в конце, когда не помещается. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. Проверочный текст: перенос строк, кириллица и латиница, многоточие в конце, когда не помещается. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. Проверочный текст: перенос строк, кириллица и латиница, многоточие в конце, когда не помещается. The quick brown fox jumps over the lazy dog; a long description that wraps and is cut with an ellipsis. ",
+                                            "size" : 20.0,
+                                            "overflow" : "ellipsis"
+                                        }
+                                    }
+                                },
+                                {
+                                    "__id" : "100000000000000c",
+                                    "name" : "badge",
+                                    "components" : {
+                                        "anchor" : {
+                                            "__type" : "ui_anchor_desc",
+                                            "__version" : 1,
+                                            "max" : [1.0, 0.0],
+                                            "offset_min" : [24.0, 472.0],
+                                            "offset_max" : [-24.0, 536.0]
+                                        },
+                                        "effects" : {
+                                            "__type" : "text_effects_desc",
+                                            "__version" : 1,
+                                            "outline_width" : 0.08,
+                                            "outline_color" : [0.0, 0.0, 0.0, 1.0],
+                                            "shadow_offset" : [0.05, 0.05],
+                                            "shadow_color" : [0.0, 0.0, 0.0, 0.6]
+                                        },
+                                        "text" : {
+                                            "__type" : "text_desc",
+                                            "__version" : 1,
+                                            "text" : "Контур Outline",
+                                            "size" : 40.0,
+                                            "align_h" : "center",
+                                            "wrap" : "none"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}
