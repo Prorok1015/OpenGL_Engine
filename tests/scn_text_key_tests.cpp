@@ -1,6 +1,8 @@
 #include <boost/test/unit_test.hpp>
+#include "heap_allocation_counter.hpp"
 #include "test_scene_env.hpp"
 
+#include <snk/common/mem_allocator.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/ecs/ecs_system_plan.hpp>
@@ -89,6 +91,42 @@ BOOST_FIXTURE_TEST_CASE(TheStringFollowsItsArgumentsAndTheLanguage, text_key_fix
 	run(reg);
 	BOOST_CHECK(!reg.all_of<scn::localized_text>(label));
 }
+
+#if SNK_TEST_COUNTS_HEAP
+BOOST_FIXTURE_TEST_CASE(AWarmFrameAllocatesNothing_NeitherDoesANewNumberOfTheSameLength, text_key_fixture)
+{
+	ecs::system_factory systems;
+	scn::init_localize_text_system(systems, *service);
+	const std::vector<std::string> names{ "scn::localize_text" };
+	const ecs::system_plan plan = ecs::build_system_plan(systems.registry(), names, { .validate_access = false });
+	entt::registry reg;
+	ecs::runtime_context context{ .current_registry = reg };
+
+	const entt::entity label = reg.create();
+	reg.emplace<scn::text_key>(label, cards(1000000000000000001));
+	std::size_t allocations = 0;
+	std::string report;
+	const auto counted_frame = [&] {
+		ds::frame_allocator_reset();
+		test_util::heap_allocation_counter heap;
+		for (const auto& phase : plan.phases) {
+			for (const auto& node : phase.nodes) node(context);
+		}
+		heap.stop();
+		allocations = heap.count();
+		if (allocations != 0) report = test_util::heap_allocation_report();
+	};
+
+	for (int frame = 0; frame < 3; ++frame) counted_frame();
+	counted_frame();
+	BOOST_TEST(allocations == 0u, report);
+
+	reg.get<scn::text_key>(label).args.values.front().value = std::int64_t{ 2000000000000000001 };
+	counted_frame();
+	BOOST_TEST(allocations == 0u, report);
+	BOOST_CHECK_EQUAL(reg.get<scn::localized_text>(label).text, "2,000,000,000,000,000,001 cards");
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(TheArgumentsAreReadInTheOrderOfTheirNames_AndSavedWithWhatTheyCannotRead)
 {
