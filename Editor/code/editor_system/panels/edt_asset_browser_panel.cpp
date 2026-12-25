@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -776,8 +777,7 @@ namespace edt
 
 		// Room under the list for "Used by" of the picked file.
 		m_usage_file = selected_file();
-		const bool shows_usages = !m_usage_file.empty() && m_usages.has_source();
-		const float usages_height = shows_usages ? ImGui::GetTextLineHeightWithSpacing() * 10.f : 0.f;
+		const float usages_height = update_usages_height();
 		if (ImGui::BeginChild("##asset_files", ImVec2(0.f, -usages_height), ImGuiChildFlags_None)) {
 			// ".." back button (disabled at root)
 			{
@@ -947,13 +947,34 @@ namespace edt
 	}
 }
 
+float edt::asset_browser_panel::update_usages_height()
+{
+	const ImVec2 from = ImGui::GetCursorScreenPos();
+	const ImVec2 room = ImGui::GetContentRegionAvail();
+	constexpr float k_largest_share = 0.35f;
+	const float height = std::floor(std::min(ImGui::GetTextLineHeightWithSpacing() * 10.f, room.y * k_largest_share));
+	const bool wanted = !m_usage_file.empty() && m_usages.has_source();
+	if (wanted != m_usages_shown) {
+		// The first click of a double click picks the file: its row must still be under the cursor for the second (#1932).
+		// Showing covers the end of the list; hiding moves a list that is scrolled to its end.
+		const float changes_from = wanted ? from.y + room.y - height : from.y;
+		if (!ImGui::IsMouseHoveringRect(ImVec2(from.x, changes_from), ImVec2(from.x + room.x, from.y + room.y), false))
+			m_usages_shown = wanted;
+	}
+	return m_usages_shown ? height : 0.f;
+}
+
 void edt::asset_browser_panel::draw_usages()
 {
-	if (m_usage_file.empty() || !m_usages.has_source())
+	if (!m_usages_shown)
 		return;
 	ImGui::Separator();
-	if (ImGui::BeginChild("##asset_usages", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
-		draw_usage_rows();
+	if (ImGui::BeginChild("##asset_usages", ImVec2(0.f, 0.f), ImGuiChildFlags_None)) {
+		if (m_usage_file.empty())
+			ImGui::TextDisabled("Used by: no file is picked");
+		else
+			draw_usage_rows();
+	}
 	ImGui::EndChild();
 }
 
