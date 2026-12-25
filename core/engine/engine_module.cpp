@@ -68,6 +68,7 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	data.construct<gs::package_assets>();
 	loc::open_language_setting();
 	data.construct<loc::localization>(data.require<res::resource_system>(), res::tag{ loc::k_manifest }, loc::system_language());
+	data.require<loc::localization>().set_save([&settings = data.require<gs::user_settings>()] { settings.save_if_changed(); });
 	// Game modules (layered()) get their layer from here (MODULE_LAYER.md).
 	data.construct<app::modules::module_layer_factory, gs::game_layer_factory>(data.require<scn::context_manager>(), &data.require<ds::task_system>());
 	auto& stages = data.require<app::frame_stage_registry>();

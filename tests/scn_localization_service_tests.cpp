@@ -76,8 +76,12 @@ BOOST_FIXTURE_TEST_CASE(TheSystemLanguageIsShown_AndALanguageThatWasSetTakesItsP
 	settle(service);
 	BOOST_CHECK_EQUAL(service.generation(), shown);
 
+	int saves = 0;
+	service.set_save([&saves] { ++saves; });
 	BOOST_CHECK(!service.set_language("tlh"));
+	BOOST_CHECK_EQUAL(saves, 0);
 	BOOST_REQUIRE(service.set_language("en"));
+	BOOST_CHECK_EQUAL(saves, 1);
 	BOOST_CHECK_EQUAL(service.language(), "ru");
 	settle(service);
 	BOOST_CHECK_EQUAL(service.language(), "en");

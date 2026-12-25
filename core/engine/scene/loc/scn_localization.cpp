@@ -82,6 +82,7 @@ struct loc::localization::impl {
 	res::resource_system& resources;
 	res::tag manifest_tag;
 	std::string system_language;
+	std::function<void()> save;
 
 	res::res_handle<localization_desc> manifest{};
 	std::vector<requested_table> requested;
@@ -253,7 +254,13 @@ bool loc::localization::set_language(std::string_view code)
 	if (!cfg::set_layer_value(cfg::value_layer::user, k_language_setting, code)) {
 		cfg::set_variable(k_language_setting, code);
 	}
+	if (m_impl->save) m_impl->save();
 	return true;
+}
+
+void loc::localization::set_save(std::function<void()> save)
+{
+	m_impl->save = std::move(save);
 }
 
 bool loc::localization::format(std::string& out, std::string_view key, std::span<const argument> arguments) const

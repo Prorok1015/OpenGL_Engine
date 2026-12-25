@@ -3,6 +3,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/scene/scn_strings.h>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -58,9 +59,11 @@ namespace loc
 		// The language shown; empty while there is none.
 		const std::string& language() const;
 		const std::vector<language_info>& languages() const;
-		// The player's choice, taken by the next update(); "" is the system's language. False, and nothing set, for a
-		// language the project does not have.
+		// The player's choice, saved at once and shown by the next update(); "" is the system's language. False, and
+		// nothing set, for a language the project does not have.
 		bool set_language(std::string_view code);
+		// What writes the player's settings; a choice must not wait for the shutdown a crash never reaches.
+		void set_save(std::function<void()> save);
 
 		// Replaces `out` with the string of `key`; the key itself when nothing has it (false).
 		bool format(std::string& out, std::string_view key, std::span<const argument> arguments = {}) const;
