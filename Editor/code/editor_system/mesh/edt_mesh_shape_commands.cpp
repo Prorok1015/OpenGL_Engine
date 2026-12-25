@@ -1,4 +1,5 @@
 #include "edt_mesh_shape_commands.h"
+#include "edt_mesh_base_shapes.h"
 #include "edt_mesh_io.h"
 #include "edt_mesh_shape_asset.h"
 #include "edt_code_commands.h"
@@ -288,7 +289,8 @@ namespace edt::mesh
 
 				json::object fields{ { "geometry", "res://" + paths->geometry }, { "vx_begin", range->vx_begin }, { "vx_end", range->vx_end },
 					{ "ind_begin", range->ind_begin }, { "ind_end", range->ind_end } };
-				if (const json::value* material = args.if_contains("material")) fields["material"] = *material;
+				const json::value* material = args.if_contains("material");
+				fields["material"] = material ? *material : json::value(k_default_shape_material);
 				const std::string stem = paths->poly.substr(paths->poly.rfind('/') == std::string::npos ? 0 : paths->poly.rfind('/') + 1);
 				json::object made;
 				made["parent"] = args.at("parent");
