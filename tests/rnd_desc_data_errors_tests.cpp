@@ -42,6 +42,14 @@ struct data_error_fixture : test_util::null_engine_fixture
 		return items.empty() ? std::string{} : items.front().json_path;
 	}
 
+	template<class T>
+	static std::vector<res::diagnostic> rows_of(const res::res_handle<T>& handle)
+	{
+		res::diagnostics_collector collector;
+		handle.collect_into(collector);
+		return collector.items();
+	}
+
 	// A texture_2d_desc whose "pixels" are `pixels` (raw JSON), and `extra` more members.
 	static std::string inline_texture(std::string_view pixels, std::string_view extra = "")
 	{
@@ -75,6 +83,71 @@ BOOST_AUTO_TEST_CASE(ATextureOfAnUnknownFormat_FailsItsLoad_AndNamesTheValue)
 
 	BOOST_TEST(texture.has_error());
 	BOOST_TEST(texture.error_text().find("unknown texture format 'RGBA99\\nline two'") != std::string::npos);
+}
+
+// #1802: these fields have a value to go on with, so an unknown name is a row in Problems and not a failed load.
+BOOST_AUTO_TEST_CASE(AnUnknownNameOfAFilterWrapOrUsage_IsAWarningWithTheKnownNames_AndTheFileLoads)
+{
+	struct wrong_name { std::string_view file; std::string_view header; std::string_view path; std::string_view says; };
+	constexpr std::string_view filters = "'nearest' is used. Known: nearest, linear, linear_mipmap_nearest";
+	constexpr std::string_view usages = "it is ignored. Known: sampled, storage, color_target, depth_target, stencil_target";
+	for (const auto& [file, header, path, says] : {
+		wrong_name{ "min.desc", R"({"min":"linear_mipmap_linear"})", "/header/min", "unknown texture min filter 'linear_mipmap_linear': " },
+		wrong_name{ "mag.desc", R"({"mag":"cubic"})", "/header/mag", "unknown texture mag filter 'cubic': " },
+		wrong_name{ "wrap.desc", R"({"wrap":"mirror"})", "/header/wrap",
+			"unknown texture wrap 'mirror': 'clamp_to_edge' is used. Known: clamp_to_edge, repeat, clamp_to_border, repeat_mirror" },
+		wrong_name{ "usage.desc", R"({"usage":"sampler"})", "/header/usage", "unknown texture usage 'sampler': " },
+		wrong_name{ "usages.desc", R"({"usage":["sampled","unknown"]})", "/header/usage/1", "unknown texture usage 'unknown': " } }) {
+		BOOST_TEST_CONTEXT(file) {
+			const auto texture = load<rnd::texture_desc>(file, std::string(R"({"__type":"texture_2d_desc","header":)") + std::string(header) + "}");
+
+			BOOST_REQUIRE_MESSAGE(texture.is_ready() && !texture.has_error(), texture.error_text());
+			const auto rows = rows_of(texture);
+			BOOST_REQUIRE(rows.size() == 1u);
+			BOOST_TEST((rows[0].severity == res::diagnostic_severity::warning));
+			BOOST_TEST(rows[0].json_path == path);
+			BOOST_TEST(rows[0].reason.starts_with(says));
+			if (path == "/header/min" || path == "/header/mag") {
+				BOOST_TEST(rows[0].reason.ends_with(filters));
+			} else if (path.starts_with("/header/usage")) {
+				BOOST_TEST(rows[0].reason.ends_with(usages));
+			}
+		}
+	}
+	const auto desc = load<rnd::texture_desc>("kept.desc",
+		R"({"__type":"texture_2d_desc","header":{"min":"trilinear","wrap":"mirror","usage":["sampled","bogus"]}})").get_sync();
+	BOOST_REQUIRE(desc);
+	BOOST_TEST((desc->header.min == rnd::driver::texture_header::FILTERING::NEAREST));
+	BOOST_TEST((desc->header.wrap == rnd::driver::texture_header::WRAPPING::CLAMP_TO_EDGE));
+	BOOST_TEST((desc->header.usage == rnd::driver::texture_usage::sampled));
+}
+
+BOOST_AUTO_TEST_CASE(KnownNamesOfFilterWrapAndUsage_AndAUsageWrittenEmpty_GiveNoRow)
+{
+	std::size_t index = 0;
+	for (const std::string_view header : {
+		R"({"min":"nearest","mag":"nearest","wrap":"clamp_to_edge","usage":"sampled"})",
+		R"({"min":"linear","mag":"linear","wrap":"repeat","usage":["storage","sampled"]})",
+		R"({"min":"linear_mipmap_nearest","mag":"linear","wrap":"clamp_to_border","usage":["color_target","sampled"]})",
+		R"({"min":"linear","mag":"linear","wrap":"repeat_mirror","usage":["depth_target","stencil_target"]})",
+		R"({"usage":[]})" }) {
+		BOOST_TEST_CONTEXT(header) {
+			const std::string name = "known" + std::to_string(index++) + ".desc";
+			const auto texture = load<rnd::texture_desc>(name, std::string(R"({"__type":"texture_2d_desc","header":)") + std::string(header) + "}");
+			BOOST_REQUIRE_MESSAGE(texture.is_ready() && !texture.has_error(), texture.error_text());
+			BOOST_TEST(rows_of(texture).empty());
+		}
+	}
+
+	rnd::texture_desc empty;
+	empty.header.usage = rnd::driver::texture_usage::none;
+	boost::json::object written;
+	empty.serialize(written);
+	const auto header = written.at("header");
+	const auto texture = load<rnd::texture_desc>("empty_usage.desc",
+		boost::json::serialize(boost::json::object{ { "__type", "texture_2d_desc" }, { "header", header } }));
+	BOOST_REQUIRE_MESSAGE(texture.is_ready() && !texture.has_error(), texture.error_text());
+	BOOST_TEST(rows_of(texture).empty());
 }
 
 BOOST_AUTO_TEST_CASE(ATextureWithANegativeNumberOfMips_FailsItsLoad)
