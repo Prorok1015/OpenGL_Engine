@@ -10,8 +10,8 @@
 
 // The localization of a project (EPIC-76): res/locale/localization.desc names the base language and the tables of each
 // language, one *.strings.desc a table of one language.
-//   { "__type": "string_table_desc", "language": "ru",
-//     "strings": { "menu.play": "Играть", "cards.count": { "one": "{count} карта", "few": "…", "many": "…", "other": "…" } },
+//   { "__type": "string_table_desc", "language": "en",
+//     "strings": { "menu.play": "Play", "cards.count": { "one": "{count} card", "other": "{count} cards" } },
 //     "notes": { "menu.play": "The button of the main menu" } }
 namespace loc
 {
