@@ -13,4 +13,5 @@ add_subdirectory(${THIRD_PARTY_PATH}/miniaudio_lib miniaudio_lib)
 add_subdirectory(${THIRD_PARTY_PATH}/vorbis_lib vorbis_lib)
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${THIRD_PARTY_PATH}/miniaudio" "${THIRD_PARTY_PATH}/vorbis_lib/config"
 	"${THIRD_PARTY_PATH}/ogg/include" "${THIRD_PARTY_PATH}/vorbis/include")
-target_link_libraries(${PROJECT_NAME} PUBLIC snk::common PRIVATE snk::engine_logger PRIVATE miniaudio PRIVATE vorbis_decoder)
+target_link_libraries(${PROJECT_NAME} PUBLIC snk::common PUBLIC snk::desc_system PUBLIC snk::model_codec PUBLIC snk::resource_system
+	PRIVATE snk::engine_logger PRIVATE miniaudio PRIVATE vorbis_decoder)

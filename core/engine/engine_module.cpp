@@ -1,4 +1,5 @@
 #include <snk/engine/engine_module.h>
+#include <snk/audio/aud_sound_resource.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_render_system.h>
@@ -58,6 +59,8 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	render::render_init(data);// engine
 	gui::gui_init(data);//engine
 	scn::scene_init(data);//engine
+	aud::register_sound_descs(data.require<desc::desc_system>());
+	aud::register_sound_support(data.require<res::resource_system>(), data.require<desc::desc_system>());
 	data.construct<gs::input_actions>(data.require<res::resource_system>()).set_desc_system(&data.require<desc::desc_system>());
 	data.construct<gs::player_bindings>(data.require<gs::input_actions>());
 	data.construct<gs::saves>(data.require<res::save_service>());
@@ -141,6 +144,8 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 		data.require<rnd::render_system>().material_instances().release_instances();
 	}
 	scn::scene_term(data);
+	aud::unregister_sound_support(data.require<res::resource_system>());
+	aud::unregister_sound_descs(data.require<desc::desc_system>());
 	gui::gui_term(data);
 	render::render_term(data);
 	input::input_term(data);
