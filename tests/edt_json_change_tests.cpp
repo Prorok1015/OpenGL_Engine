@@ -131,4 +131,16 @@ BOOST_AUTO_TEST_CASE(AShiftedArray_DoesNotHold)
 	BOOST_TEST(!change.holds(json::object{ { "items", json::array{ 0, 1, 2, 3 } } }, false));
 }
 
+BOOST_AUTO_TEST_CASE(OddKeysSignedZeroAndLargeIntegers_RoundTripAsWritten)
+{
+	const json::object before{ { "/", 0.0 }, { "~", std::uint64_t{ 18446744073709551615u } }, { "", json::array{ 1, 2, 3 } } };
+	const json::object after{ { "/", -0.0 }, { "~", std::uint64_t{ 1 } }, { "", json::array{ 4, 5, 6 } } };
+	const edt::json_change change = edt::json_change::between(before, after);
+	json::object value = after;
+	BOOST_REQUIRE(change.apply(value, false));
+	BOOST_TEST(json::serialize(value) == json::serialize(before));
+	BOOST_REQUIRE(change.apply(value, true));
+	BOOST_TEST(json::serialize(value) == json::serialize(after));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

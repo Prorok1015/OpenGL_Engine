@@ -1,5 +1,7 @@
 #include "edt_json_change.h"
 #include <algorithm>
+#include <cmath>
+#include <span>
 #include <utility>
 
 namespace
@@ -11,6 +13,8 @@ namespace
 	bool same(const json::value& a, const json::value& b)
 	{
 		if (a.kind() != b.kind()) return false;
+		// -0.0 == 0.0, but they are written differently.
+		if (a.is_double()) return a.get_double() == b.get_double() && std::signbit(a.get_double()) == std::signbit(b.get_double());
 		if (const json::array* items = a.if_array()) {
 			return std::ranges::equal(*items, b.get_array(), same);
 		}
@@ -74,6 +78,13 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 		const json::array& was = before.get_array();
 		const json::array& now = after.get_array();
 		if (was.size() == now.size()) {
+			std::size_t changed = 0;
+			for (std::size_t i = 0; i < was.size(); ++i) changed += same(was[i], now[i]) ? 0 : 1;
+			// Mostly changed (a clip's times scaled): the whole array once is smaller than a step per element.
+			if (changed * 2 > was.size()) {
+				m_steps.push_back({ path, value_step{ before, after } });
+				return;
+			}
 			for (std::size_t i = 0; i < was.size(); ++i) {
 				path.emplace_back(i);
 				collect(path, was[i], now[i]);
@@ -98,29 +109,22 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 namespace
 {
 	// The value at `path`; null: not there.
-	template<typename Path>
-	json::value* walk(json::value& from, const Path& path)
+	template<typename Value, typename Path>
+	Value* walk(Value& from, const Path& path)
 	{
-		json::value* at = &from;
+		Value* at = &from;
 		for (const auto& token : path) {
 			if (const std::string* key = std::get_if<std::string>(&token)) {
-				json::object* object = at->if_object();
+				auto* object = at->if_object();
 				at = object ? object->if_contains(*key) : nullptr;
 			} else {
-				json::array* items = at->if_array();
+				auto* items = at->if_array();
 				const std::size_t index = std::get<std::size_t>(token);
 				at = items && index < items->size() ? &(*items)[index] : nullptr;
 			}
 			if (!at) return nullptr;
 		}
 		return at;
-	}
-
-	// Equal as a value: a save may write 7 as 7.0.
-	bool matches(const json::value& a, const json::value& b)
-	{
-		if (a.is_number() && b.is_number()) return a.to_number<double>() == b.to_number<double>();
-		return a == b;
 	}
 
 	template<typename Members>
@@ -196,27 +200,32 @@ bool edt::json_change::apply(json::object& value, bool forward) const
 bool edt::json_change::holds(const json::object& value, bool forward) const
 {
 	// What apply(value, !forward) leaves: the state before the edit when forward, after it when not.
-	json::value root(value);
 	for (const step& step : m_steps) {
-		json::value* at = walk(root, step.path);
-		if (!at) return false;
+		// Only an object's keys change at the root itself.
+		const json::value* at = nullptr;
+		if (!step.path.empty()) {
+			const std::string* first = std::get_if<std::string>(&step.path.front());
+			at = first ? value.if_contains(*first) : nullptr;
+			if (at) at = walk(*at, std::span(step.path).subspan(1));
+			if (!at) return false;
+		}
 		if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
-			if (!matches(*at, forward ? replaced->before : replaced->after)) return false;
+			if (!same(*at, forward ? replaced->before : replaced->after)) return false;
 		} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
 			const json::array* items = at->if_array();
 			const json::array& held = forward ? splice->before : splice->after;
 			if (!items || items->size() != (forward ? splice->size_before : splice->size_after)) return false;
 			for (std::size_t i = 0; i < held.size(); ++i) {
-				if (!matches((*items)[splice->start + i], held[i])) return false;
+				if (!same((*items)[splice->start + i], held[i])) return false;
 			}
 		} else {
 			const keys_step& keys = std::get<keys_step>(step.change);
-			const json::object* object = at->if_object();
+			const json::object* object = at ? at->if_object() : &value;
 			if (!object) return false;
 			for (const member& member : keys.members) {
 				const std::optional<json::value>& held = forward ? member.before : member.after;
 				const json::value* now = object->if_contains(member.key);
-				if (held ? !now || !matches(*now, *held) : now != nullptr) return false;
+				if (held ? !now || !same(*now, *held) : now != nullptr) return false;
 			}
 		}
 	}

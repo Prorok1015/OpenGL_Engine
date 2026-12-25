@@ -165,79 +165,65 @@ namespace
 		return std::format("Edit {} fields", pointers.size());
 	}
 
-	// What one edit did to `own`: the subtrees it changed (#1988), put back by restore_own in either direction. The
-	// __type and __parent it was recorded for go with it, so restore_own refuses another document as it always did.
+	// What one edit did to `own`: the subtrees it changed (#1988). The patch applies to the history's state, the exact one
+	// the edit was made on, which a save never touches. Between two records that state and the one the next edit was made
+	// on differ when `own` changed without an edit (a save writes it in its canonical form): both records hold that link,
+	// so undo stops at the state the next edit saw and redo goes on from it, as two full snapshots would.
 	class data_change final : public edt::history_change
 	{
 	public:
 		data_change(edt::data_document& document, const json::object& before, const json::object& after, std::vector<std::string> keys)
-			: m_document(document), m_change(edt::json_change::between(before, after)), m_header_before(header_of(before)),
-			  m_header_after(header_of(after)), m_keys(std::move(keys)) {}
+			: m_document(document), m_change(edt::json_change::between(before, after)), m_keys(std::move(keys)) {}
 
-		// A save writes `own` in its canonical form, which is no edit: what it changed around this record (`from` to `to`)
-		// is taken back before the record is undone (`after_edit`) or redone, so it applies to the state it was made on.
-		void rebase(const json::object& from, const json::object& to, bool after_edit)
+		// Records `link`, from the state `previous` left to the one `next` was made on; `previous` may be null.
+		static void join(data_change* previous, data_change& next, const json::object& left, const json::object& made_on)
 		{
-			std::optional<edt::json_change>& drift = after_edit ? m_drift_after : m_drift_before;
-			json::object exact = from;
-			take_back(drift, exact);
-			drift = edt::json_change::between(exact, to);
-			if (drift->empty()) drift.reset();
+			std::optional<edt::json_change> link = edt::json_change::between(left, made_on);
+			if (link->empty()) link.reset();
+			if (previous) previous->m_link_after = link;
+			next.m_link_before = std::move(link);
 		}
 
-		void undo() override { restore(false); }
-		void redo() override { restore(true); }
+		void undo() override
+		{
+			json::object state = history_state();
+			if (!m_change.apply(state, false)) {
+				throw restore_refused{};
+			}
+			m_document.put_history_state(std::move(state));
+		}
+
+		void redo() override
+		{
+			json::object state = m_document.history_state();
+			if (m_link_before && m_link_before->holds(state, true)) m_link_before->apply(state, true);
+			if (!m_change.apply(state, true)) {
+				throw restore_refused{};
+			}
+			m_document.put_history_state(std::move(state));
+		}
+
 		const std::vector<std::string>& keys() const override { return m_keys; }
 		// A rollback out of order: what this edit left must still be there.
 		std::optional<std::string> undo_conflict() const override
 		{
-			json::object own = m_document.own();
-			take_back(m_drift_after, own);
-			if (m_change.holds(own, false)) return std::nullopt;
+			if (m_change.holds(history_state(), false)) return std::nullopt;
 			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
 		}
 
 	private:
-		static json::object header_of(const json::object& own)
+		// The history's state as this record left it.
+		json::object history_state() const
 		{
-			json::object out;
-			for (const std::string_view key : { "__type", "__parent" }) {
-				if (const json::value* held = own.if_contains(key)) out[key] = *held;
-			}
-			return out;
-		}
-
-		// Nothing when what the save changed has been edited since.
-		static void take_back(const std::optional<edt::json_change>& drift, json::object& own)
-		{
-			if (drift && drift->holds(own, false)) drift->apply(own, false);
-		}
-
-		void restore(bool forward)
-		{
-			json::object value = m_document.own();
-			take_back(forward ? m_drift_before : m_drift_after, value);
-			if (!m_change.apply(value, forward)) {
-				throw restore_refused{};
-			}
-			const json::object& header = forward ? m_header_after : m_header_before;
-			for (const std::string_view key : { "__type", "__parent" }) {
-				if (const json::value* held = header.if_contains(key)) value[key] = *held;
-				else value.erase(key);
-			}
-			if (!m_document.restore_own(std::move(value))) {
-				throw restore_refused{};
-			}
-			m_drift_before.reset();
-			m_drift_after.reset();
+			json::object state = m_document.history_state();
+			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+			return state;
 		}
 
 		edt::data_document& m_document;
 		edt::json_change m_change;
-		json::object m_header_before;
-		json::object m_header_after;
-		std::optional<edt::json_change> m_drift_before;
-		std::optional<edt::json_change> m_drift_after;
+		std::optional<edt::json_change> m_link_before;
+		std::optional<edt::json_change> m_link_after;
 		std::vector<std::string> m_keys;
 	};
 }
@@ -438,6 +424,8 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_saved_own = m_own;
 	commit_to_own();
 	m_history.clear();
+	m_history_state = m_own;
+	m_history_problem.clear();
 	m_history.mark_saved();
 	m_inherited = std::move(state.inherited);
 	m_version = std::move(state.version);
@@ -988,20 +976,30 @@ void edt::data_document::record_change(const json::object& before, const json::o
 	if (label.empty()) {
 		label = edit_label(pointers);
 	}
-	m_history.record(std::move(label), origin, std::make_unique<data_change>(*this, before, after, std::move(pointers)));
+	auto change = std::make_unique<data_change>(*this, before, after, std::move(pointers));
+	const history_record* top = m_history.next_undo();
+	data_change* previous = top ? dynamic_cast<data_change*>(top->changes.back().get()) : nullptr;
+	data_change::join(previous, *change, m_history_state, before);
+	m_history_state = after;
+	m_history_problem.clear();
+	m_history.record(std::move(label), origin, std::move(change));
 }
 
-void edt::data_document::adopt_saved(json::object saved)
+void edt::data_document::put_history_state(json::object state)
 {
-	const auto rebase = [&](const history_record* record, bool after_edit) {
-		if (!record) return;
-		history_change* change = (after_edit ? record->changes.back() : record->changes.front()).get();
-		if (data_change* own = dynamic_cast<data_change*>(change)) own->rebase(m_own, saved, after_edit);
-	};
-	rebase(m_history.next_undo(), true);
-	rebase(m_history.next_redo(), false);
-	m_own = std::move(saved);
-	m_saved_own = m_own;
+	json::object own = state;
+	// A save may have given `own` its guid after the state was recorded: it stays.
+	if (const json::value* guid = m_own.if_contains("__guid")) own["__guid"] = *guid;
+	if (!restore_own(std::move(own))) {
+		throw restore_refused{};
+	}
+	m_history_state = std::move(state);
+}
+
+void edt::data_document::report_refused(std::string_view step)
+{
+	m_history_problem = std::format("The last {} could not be applied to the document as it is now; that history entry was removed.", step);
+	egLOG_WARN("editor", "{}: {}", m_embedded ? m_title : std::string{ m_source.view() }, m_history_problem);
 }
 
 bool edt::data_document::undo()
@@ -1014,9 +1012,10 @@ bool edt::data_document::undo()
 		if (!m_history.undo()) {
 			return false;
 		}
+		m_history_problem.clear();
 	} catch (const restore_refused&) {
 		m_history.discard_next_undo();
-		egLOG_WARN("editor", "{}: an undo was refused (the __type or __parent is not the one it was recorded for), the record is dropped", m_source.view());
+		report_refused("undo");
 		return false;
 	}
 	commit_to_own();
@@ -1034,9 +1033,10 @@ bool edt::data_document::redo()
 		if (!m_history.redo()) {
 			return false;
 		}
+		m_history_problem.clear();
 	} catch (const restore_refused&) {
 		m_history.discard_next_redo();
-		egLOG_WARN("editor", "{}: a redo was refused (the __type or __parent is not the one it was recorded for), the record is dropped", m_source.view());
+		report_refused("redo");
 		return false;
 	}
 	commit_to_own();
@@ -1169,7 +1169,8 @@ edt::save_result edt::data_document::write_checked(bool over)
 		m_embedded->owner_value = form.value;
 		m_embedded->saved_canonical = form.value;
 		m_embedded->dirty_cache.reset();
-		adopt_saved(std::move(form.value));
+		m_own = std::move(form.value);
+		m_saved_own = m_own;
 		commit_to_own();
 		m_history.mark_saved();
 		++m_generation;
@@ -1236,7 +1237,8 @@ edt::save_result edt::data_document::write_checked(bool over)
 		egLOG_WARN("Editor/Save", "{}", version_upgrade_text(m_source.view(), m_file_version, m_current_version));
 	}
 
-	adopt_saved(std::move(form.content.as_object()));
+	m_own = std::move(form.content.as_object());
+	m_saved_own = m_own;
 	commit_to_own();
 	m_history.mark_saved();
 	m_version = code_version_of(bytes);
