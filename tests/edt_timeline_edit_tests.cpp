@@ -73,6 +73,69 @@ BOOST_AUTO_TEST_CASE(AMovedKeyStopsAtItsNeighboursAndAtTheEnds)
 	BOOST_TEST(numbers(file, 0, "values")[3] == 1.0);
 }
 
+BOOST_AUTO_TEST_CASE(SelectedKeysMoveTogetherUpToTheNearestKeyThatStays)
+{
+	json::object file = timeline();
+	BOOST_REQUIRE(te::set_key(file, 0, 0.5f, json::array{ 0, 0, 0 }));
+	// Track 0 has 0, 0.5, 1, 2; track 1 has 0.5.
+	const std::vector<te::key_ref> pair{ { 0, 2 }, { 0, 1 }, { 0, 1 } };
+	const te::result moved = te::move_keys(file, pair, 0.25f);
+	BOOST_REQUIRE_MESSAGE(moved, moved.error);
+	BOOST_TEST(moved.shift == 0.25f);
+	BOOST_TEST(numbers(file, 0, "times") == (std::vector<double>{ 0, 0.75, 1.25, 2 }), boost::test_tools::per_element());
+
+	// The last of the pair stops before the key at 2 and both move by that much.
+	BOOST_REQUIRE(te::move_keys(file, pair, 5.0f));
+	BOOST_TEST(numbers(file, 0, "times")[2] < 2.0);
+	BOOST_TEST(numbers(file, 0, "times")[2] - numbers(file, 0, "times")[1] == 0.5, boost::test_tools::tolerance(1e-4));
+
+	// Over two tracks: the key of the second track, at 0.5, has less room before 0 than those of the first.
+	json::object two = timeline();
+	const std::vector<te::key_ref> both{ { 0, 1 }, { 1, 0 } };
+	const te::result left = te::move_keys(two, both, -3.0f);
+	BOOST_REQUIRE_MESSAGE(left, left.error);
+	BOOST_TEST(left.shift == -0.5f);
+	BOOST_TEST(numbers(two, 0, "times")[1] == 0.5);
+	BOOST_TEST(numbers(two, 1, "times")[0] == 0.0);
+
+	const json::object before = two;
+	BOOST_TEST(!te::move_keys(two, std::vector<te::key_ref>{ { 0, 1 }, { 1, 4 } }, 0.1f));
+	BOOST_TEST(two == before);
+}
+
+BOOST_AUTO_TEST_CASE(AKeySetBetweenTwoCloseKeysTakesTheNearest)
+{
+	json::object file = timeline();
+	file.at("tracks").as_array()[1].as_object()["times"] = json::array{ 0.5, 0.50008 };
+	file.at("tracks").as_array()[1].as_object()["values"] = json::array{ 1, 0, 0, 1, 0, 1, 0, 1 };
+	const te::result set = te::set_key(file, 1, 0.50006f, json::array{ 0, 0, 1, 1 });
+	BOOST_REQUIRE_MESSAGE(set, set.error);
+	BOOST_TEST(set.index == 1u);
+	BOOST_TEST(numbers(file, 1, "values")[0] == 1.0);
+	BOOST_TEST(numbers(file, 1, "values")[6] == 1.0);
+}
+
+BOOST_AUTO_TEST_CASE(AnEditedEventKeepsAFieldNobodyKnows_AndUntouchedTracksKeepTheirBytes)
+{
+	json::object file = timeline();
+	file["events"] = json::array{ json::object{ { "time", 1.0 }, { "name", "flip" }, { "note", "keep me" } } };
+	const std::string first = json::serialize(file.at("tracks").as_array()[0]);
+	const std::string second = other_track(file);
+	BOOST_REQUIRE(te::set_event(file, 0, 0.5f, "turn", nullptr));
+	const json::object& event = file.at("events").as_array()[0].as_object();
+	BOOST_TEST(event.at("note").as_string() == "keep me");
+	BOOST_TEST(event.at("name").as_string() == "turn");
+	BOOST_TEST(json::serialize(file.at("tracks").as_array()[0]) == first);
+	BOOST_TEST(other_track(file) == second);
+
+	BOOST_REQUIRE(te::set_key(file, 0, 1.5f, json::array{ 1, 1, 1 }));
+	BOOST_REQUIRE(te::move_key(file, 0, 1, 0.75f));
+	BOOST_REQUIRE(te::set_interp(file, 0, 0, "linear"));
+	BOOST_REQUIRE(te::remove_key(file, 0, 2));
+	BOOST_REQUIRE(te::set_duration(file, 3.0f));
+	BOOST_TEST(other_track(file) == second);
+}
+
 BOOST_AUTO_TEST_CASE(ARemovedKeyJoinsItsSegments_TheLastOneStays)
 {
 	json::object file = timeline();
@@ -86,6 +149,17 @@ BOOST_AUTO_TEST_CASE(ARemovedKeyJoinsItsSegments_TheLastOneStays)
 	BOOST_TEST(!refused);
 	BOOST_TEST(refused.pointer == "/tracks/1/times");
 	BOOST_TEST(file == before);
+}
+
+// A track that is already broken does not stop the edits of the others, and is named by its own index.
+BOOST_AUTO_TEST_CASE(AProblemIsNamedWhereItIs_AndAnotherTracksDoesNotCount)
+{
+	json::object file = timeline();
+	file.at("tracks").as_array()[0].as_object()["values"] = json::array{ 1 };
+	BOOST_REQUIRE(te::set_key(file, 1, 1.0f, json::array{ 0, 1, 0, 1 }));
+	const te::result refused = te::set_key(file, 1, 3.0f, json::array{ 0, 1, 0, 1 });
+	BOOST_TEST(!refused);
+	BOOST_TEST(refused.pointer.starts_with("/tracks/1/times"), refused.pointer);
 }
 
 BOOST_AUTO_TEST_CASE(WhatDoesNotFitIsRefusedAndTheFileIsLeftAlone)
