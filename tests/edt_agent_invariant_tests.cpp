@@ -1950,6 +1950,10 @@ struct table_scene_fixture : multi_prefab_fixture
 		for (const char* file : { "box.geom.desc", "box.geom.desc.resource", "box.geom.bin" }) {
 			project.write(std::string("res/shapes/") + file, read_bytes(fs::path(SNK_CORE_RES_DIR) / "shapes" / file));
 		}
+		// What shape.add_base gives a shape without a material: the check before Play looks for the file.
+		for (const char* file : { "default_lit.mat.desc", "default_lit.mat.desc.resource" }) {
+			project.write(std::string("res/materials/") + file, read_bytes(fs::path(SNK_CORE_RES_DIR) / "materials" / file));
+		}
 		constexpr std::string_view empty_level = R"json({"__type":"level_desc","__version":2,"name":"table","worlds":[
 			{"__type":"world_desc","__version":5,"name":"w0","systems":[],"children":[]}]})json";
 		project.write("res/levels/table.desc", std::string(empty_level));
