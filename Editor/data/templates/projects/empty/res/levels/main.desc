@@ -30,7 +30,7 @@
                     "__id" : "7b2e4d91c6a8035f",
                     "name" : "Game Camera",
                     "transform" : {
-                        "position" : [1.375, 1.5, 2.375],
+                        "position" : [1.375, 1.5, -0.625],
                         "rotation" : [-28.25, 30.25, 0.0]
                     },
                     "components" : {
@@ -68,6 +68,9 @@
                 {
                     "__id" : "5a1c9e0b7d2f4a63",
                     "name" : "Spinner",
+                    "transform" : {
+                        "position" : [0.0, 0.0, -3.0]
+                    },
                     "components" : {
                         "mesh" : {
                             "__type" : "mesh_node_desc",
