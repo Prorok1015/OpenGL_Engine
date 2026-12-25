@@ -1,5 +1,6 @@
 #include "test_game_dll_api.h"
 #include <snk/application/app_module_entry.h>
+#include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_describe_ops.h>
@@ -423,6 +424,18 @@ private:
 				layer.resources().require<res::text_resource>(res::tag{ std::string{ name } })
 					.then(layer.tasks(), [frames](res::text_resource&) { ++*frames; });
 			}
+		}
+		if (layer.resources().exists(res::tag{ std::string{ dll_game::keeps_tag } })) {
+			data.require<gs::module_context>().add_log_sink([frames](std::string_view, engine::log_level, std::string_view) { ++*frames; });
+			cmd::command_desc ping;
+			ping.id = dll_game::command_id;
+			ping.summary = "Counts a call in the module";
+			ping.category = cmd::agent_category::read;
+			ping.invoke = [frames](const cmd::call&) {
+				++*frames;
+				return cmd::result::success(boost::json::object{});
+			};
+			data.require<gs::module_context>().add_command(std::move(ping));
 		}
 		data.require<gs::module_context>().run(ds::lane::compute, ds::task_desc{ .name = "dll.task" }, [frames](ds::task_context&) {})
 			.then_main(layer.tasks(), [frames](ds::task_result<void>&) { ++*frames; });
