@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_level_controller.h"
+#include "edt_node_patch.h"
 #include "edt_scene_commands.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
@@ -171,6 +172,13 @@ struct preview_fixture : test_util::scene_env
 		for (const std::uint64_t id : path) ids += (ids.empty() ? "\"" : ",\"") + desc::format_node_id(id) + "\"";
 		const std::string args = std::string(R"({"ref":{"context":"w0","path":[)") + ids + R"(]},"on":)" + (on ? "true" : "false") + "}";
 		return commands.invoke("timeline.preview", json::parse(args), from);
+	}
+
+	cmd::result preview_clip(std::uint64_t id, std::string_view tag, bool on = true)
+	{
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(id) + R"("]},"on":)"
+			+ (on ? "true" : "false") + R"(,"clip":")" + std::string(tag) + R"("})";
+		return commands.invoke("timeline.preview", json::parse(args), cmd::origin::agent("s1"));
 	}
 
 	// One frame in Edit, and what it sent: a held preview sends no event and no finish.
@@ -533,6 +541,53 @@ BOOST_AUTO_TEST_CASE(TwoPreviewsOfAOnceClipInARow_BothPlay_AndEachTurnsOffAtTheE
 		}
 	}
 	BOOST_TEST(!state.is_dirty());
+}
+
+// #1474: a preview shows any clip on the node; the player's own one is back when it ends, however it ends.
+BOOST_AUTO_TEST_CASE(AnotherClip_IsShownWhileThePreviewLasts_AndThePlayersOwnComesBack)
+{
+	open_level();
+	other_clip = rs->require_sync<scn::timeline_desc>(res::tag::make("marked.anim.desc"));
+	BOOST_REQUIRE(other_clip.is_ready());
+	const res::tag own = clip.get_tag();
+	const res::tag other = other_clip.get_tag();
+	const auto shown = [this] { return world().get<scn::timeline_player>(entity(k_card)).clip; };
+
+	const cmd::result on = preview_clip(k_card, "res://marked.anim.desc");
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	frame_out();
+	BOOST_TEST((shown() == other));
+	BOOST_TEST(world().all_of<scn::animated_trs>(entity(k_card)));
+	BOOST_REQUIRE(preview(k_card, false).ok);
+	frame();
+	BOOST_TEST((shown() == own));
+	BOOST_TEST(!world().all_of<scn::animated_trs>(entity(k_card)));
+
+	BOOST_REQUIRE(preview_clip(k_card, "res://marked.anim.desc").ok);
+	BOOST_REQUIRE(preview_clip(k_card, "res://marked.anim.desc").ok);
+	edt::end_timeline_previews(world());
+	BOOST_TEST((shown() == own));
+
+	BOOST_REQUIRE(preview_clip(k_card, "res://marked.anim.desc").ok);
+	world().get<scn::timeline_player>(entity(k_card)).playing = false;
+	BOOST_TEST(end_finished() == 1u);
+	BOOST_TEST((shown() == own));
+
+	BOOST_REQUIRE(preview_clip(k_card, "res://marked.anim.desc").ok);
+	BOOST_REQUIRE(preview(k_card, true).ok);
+	BOOST_TEST((shown() == own));
+	BOOST_TEST(!state.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AClipThatDoesNotLoad_OrWithoutOn_IsRefused_AndChangesNothing)
+{
+	open_level();
+	BOOST_TEST(preview_clip(k_card, "res://marked.anim.desc", false).code == cmd::codes::invalid_args);
+	BOOST_TEST(preview_clip(k_card, "marked.anim.desc").code == cmd::codes::invalid_args);
+	BOOST_TEST(preview_clip(k_card, "res://none.anim.desc").code == cmd::codes::failed);
+	const auto& player = world().get<scn::timeline_player>(entity(k_card));
+	BOOST_TEST((player.clip == clip.get_tag()));
+	BOOST_TEST(!player.preview);
 }
 
 BOOST_AUTO_TEST_CASE(AWorldWithoutTheTimelineSystem_RefusesThePreview_AndSaysWhy)

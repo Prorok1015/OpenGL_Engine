@@ -2,6 +2,7 @@
 #include "edt_mesh_base_shapes.h"
 #include "edt_override_edit.h"
 #include "edt_prefab_from_node.h"
+#include "edt_preview_clip.h"
 #include "edt_reference.h"
 #include "edt_scene_document.h"
 #include "edt_scene_ref.h"
@@ -1287,30 +1288,40 @@ namespace {
 			}
 			at_time = value;
 		}
+		const scn::timeline_player_wrap wrap = found.player->wrap;
+		res::tag clip = edt::own_clip_of(*found.registry, found.entity, *found.player);
+		const json::value* asked = args.if_contains("clip");
+		if (asked) {
+			const std::string_view text = asked->as_string();
+			if (!on || !text.starts_with("res://")) {
+				return failure(cmd::codes::invalid_args, "`clip` goes with on: true and is the res:// tag of a .anim.desc");
+			}
+			clip = res::tag{ text };
+		}
 		if (on && !found.runs_timeline) {
 			return failure(cmd::codes::failed, std::format("world '{}' does not run scn::timeline: add it (and scn::timeline_trs) to the "
 				"world's systems, nothing would play", at.world_name));
 		}
-		if (at_time) {
-			const auto& player = found.registry->get<scn::timeline_player>(found.entity);
-			const res::tag& clip = player.clip;
+		if (at_time || asked) {
 			res::resource_system* resources = ctx.sources.services.resources();
 			const auto handle = resources && clip.is_valid() ? resources->require_sync<scn::timeline_desc>(clip) : res::res_handle<scn::timeline_desc>{};
 			const auto timeline = handle.get();
 			if (!timeline) {
-				return failure(cmd::codes::failed, std::format("the player's clip '{}' did not load: there is no time of it to hold", clip.view()));
+				return failure(cmd::codes::failed, std::format("the clip '{}' did not load: there is nothing of it to show", clip.view()));
 			}
 			const double duration = timeline->duration;
-			if (*at_time >= duration) {
+			if (at_time && *at_time >= duration) {
 				// A loop at its duration is at its start again: the moment just before it shows the end pose.
-				at_time = scn::wrap_of(player.wrap, timeline->wrap) == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
+				at_time = scn::wrap_of(wrap, timeline->wrap) == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
 			}
 		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The
 		// old binding is let go first (the world's replace signal), which puts back what it wrote.
-		found.registry->patch<scn::timeline_player>(found.entity, [on](scn::timeline_player& player) {
+		found.registry->patch<scn::timeline_player>(found.entity, [&](scn::timeline_player& player) {
 			player.preview = on;
+			if (!on) edt::put_own_clip_back(*found.registry, found.entity, player);
 			if (on) {
+				edt::show_preview_clip(*found.registry, found.entity, player, clip);
 				player.time = 0.0;
 				player.playing = true;
 				player.paused = false;
@@ -1409,10 +1420,11 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 		generation_result, &component_set);
 	add("timeline.preview", "Turn the editor's preview of the timeline player of a node on or off (Edit only, refused in Play and in a "
 			"world without scn::timeline). On plays the clip from its start in the editor, or with `time` holds the pose of that moment "
-			"(paused); off, or the end of a once clip, puts back every value it wrote. Nothing of it is saved or recorded for undo, and "
+			"(paused); `clip` shows another clip than the player's while the preview lasts; off, or the end of a once clip, puts back every value it wrote. Nothing of it is saved or recorded for undo, and "
 			"any edit of the level ends it",
 		R"({"type":"object","properties":{"ref":@REF@,"on":{"type":"boolean","description":"true starts the preview, false ends it"},)"
-		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused (the player stays playing, no events); at or past the clip's duration it holds the end pose. Without it, on: true plays from 0"}},"required":["ref","on"],"additionalProperties":false})",
+		R"("time":{"type":"number","minimum":0,"description":"with on: true, the clip's time in seconds to hold, paused (the player stays playing, no events); at or past the clip's duration it holds the end pose. Without it, on: true plays from 0"},)"
+		R"("clip":{"type":"string","minLength":1,"description":"with on: true, the res:// tag of the .anim.desc to show instead of the player's own, which comes back when the preview ends"}},"required":["ref","on"],"additionalProperties":false})",
 		R"({"type":"object","properties":{"preview":{"type":"boolean","description":"the player's preview now"}},"required":["preview"]})",
 		&timeline_preview);
 	add("transform.set", "Set position, rotation (Euler degrees) and/or scale of a node; inside a prefab instance as override records",
@@ -1467,9 +1479,11 @@ std::size_t edt::end_finished_previews(scn::context_set& level)
 {
 	std::size_t ended = 0;
 	level.for_each([&ended](scn::world_context& context) {
-		context.state().view<scn::timeline_player>().each([&ended](scn::timeline_player& player) {
+		entt::registry& reg = context.state();
+		reg.view<scn::timeline_player>().each([&ended, &reg](entt::entity entity, scn::timeline_player& player) {
 			if (player.preview && !player.playing) {
 				player.preview = false;
+				edt::put_own_clip_back(reg, entity, player);
 				++ended;
 			}
 		});

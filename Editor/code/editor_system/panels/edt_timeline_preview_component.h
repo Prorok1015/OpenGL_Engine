@@ -8,7 +8,8 @@ namespace edt
 	class inspector_panel;
 	class scene_document;
 
-	// The "Preview" toggle under a timeline_player_desc component of a level's node in the Inspector (#1539): it shows the
+	// The "Preview" toggle under a timeline_player_desc component of a level's node in the Inspector (#1539), and under a
+	// prefab instance whose root has a player of its own (#1474): it shows the
 	// live player's preview and runs timeline.preview as a person's call. `editor_system` only creates it.
 	class timeline_preview_component
 	{
@@ -29,7 +30,8 @@ namespace edt
 		timeline_preview_component& operator=(const timeline_preview_component&) = delete;
 
 	private:
-		void draw();
+		// `without_player`: a node whose player is not in the live world shows the toggle too, off and grey.
+		void draw(bool without_player);
 
 		ports m_ports;
 		int m_section_id = 0;
