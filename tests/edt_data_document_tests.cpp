@@ -3534,6 +3534,11 @@ BOOST_AUTO_TEST_CASE(Embedded_UndoAndRedoAcrossASaveAndAnUnrecordedChange)
 	document.commit_pending();
 	const json::object edited = document.own();
 	BOOST_REQUIRE(document.save().saved);
+	// A save writes an integral number as an integer and changes nothing else here.
+	json::object written = edited;
+	written["speed"] = 7;
+	BOOST_TEST_REQUIRE((document.own() == written), json::serialize(document.own()) << " after " << json::serialize(edited));
+	BOOST_TEST_REQUIRE(!(document.own() == edited));
 	json::object rewritten = document.own();
 	rewritten["extra"] = 1.0;
 	access::changed_unrecorded(document, rewritten);
