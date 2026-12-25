@@ -5,6 +5,8 @@
 #include "edt_model_importer.h"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/desc/desc_pretty_json.h>
+#include <snk/project_migration/pmg_scan.h>
+#include <snk/render/rnd_render_service_init.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_desc_binary.h>
@@ -51,6 +53,17 @@ v 0 1 0
 o Tri
 f 1 2 3
 )";
+
+constexpr const char* MTL_TEXTURED = R"(newmtl paint
+Kd 0.25 0.5 1
+map_Kd dot.png
+)";
+
+constexpr unsigned char PNG_1X1[] = {
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+	0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+	0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+	0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82 };
 
 constexpr const char* MTL_PAINT = R"(newmtl paint
 Kd 0.25 0.5 1
@@ -103,7 +116,7 @@ struct export_format_fixture : test_util::scene_env
 		result.all_tags = imported.all_tags;
 		result.source_path = imported.source_path;
 
-		edt::asset_exporter exporter(*rs);
+		edt::asset_exporter exporter(*rs, descs.get());
 		const auto remap = exporter.build_remap(result, model.stem().string(), folder);
 		BOOST_REQUIRE(exporter.export_to_project(result, remap, nullptr, nullptr, &written, true));
 		for (const auto& [from, to] : remap) {
@@ -242,6 +255,35 @@ BOOST_AUTO_TEST_CASE(TheGeometry_IsExportedWithItsBinaryFile_AndAnOldArrayFileIs
 	std::lock_guard lock(said_mutex);
 	BOOST_REQUIRE(warned.size() == 1u);
 	BOOST_TEST(warned.front().find(std::string(desc_tag.view())) != std::string::npos);
+}
+
+// A desc without __version is version 1 to the project's migration scan, which then offers to migrate a file just imported.
+BOOST_AUTO_TEST_CASE(AFreshImport_LeavesNothingForTheMigrationScan)
+{
+	engine::render::register_render_descs(*descs);
+	std::ofstream(dir / "tri.mtl") << MTL_TEXTURED;
+	std::ofstream(dir / "dot.png", std::ios::binary).write(reinterpret_cast<const char*>(PNG_1X1), sizeof(PNG_1X1));
+	std::vector<res::tag> written;
+	import_and_export(written);
+	model = dir / "wire.obj";
+	std::ofstream(model) << OBJ_LINES;
+	import_and_export(written);
+
+	int materials = 0;
+	int textures = 0;
+	for (const auto& [tag, text] : files_on_disk()) {
+		if (!tag.ends_with(".desc")) continue;
+		materials += tag.ends_with(".mat.desc") ? 1 : 0;
+		textures += tag.ends_with(".txm.desc") ? 1 : 0;
+		const prj::migration::scanned_file scanned = prj::migration::classify_desc(tag, text, *descs);
+		BOOST_TEST_CONTEXT(tag << ": " << prj::migration::to_string(scanned.kind) << " " << scanned.reason) {
+			BOOST_TEST((scanned.kind != prj::migration::file_class::outdated));
+			BOOST_TEST(json::parse(text).as_object().contains("__version"));
+		}
+	}
+	BOOST_TEST(materials >= 1);
+	BOOST_TEST(textures >= 1);
+	engine::render::unregister_render_descs(*descs);
 }
 
 // The review of #1091: a model of lines is imported and exported in JSON arrays, as before EPIC-79, the topology named.
