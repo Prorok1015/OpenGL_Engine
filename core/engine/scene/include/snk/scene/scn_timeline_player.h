@@ -25,7 +25,7 @@ namespace scn
 
 	// Plays `clip` on the entity it is on: an empty target of a track is that entity, any other the node ids below it.
 	// `time` is the time played so far in seconds, never wrapped (a loop at 2.5 s of a 1 s clip holds 2.5); what is sampled
-	// is timeline_local_time of it. A level holds it as a timeline_player_desc (clip, playing, paused, speed, unscaled);
+	// is timeline_local_time of it. A level holds it as a timeline_player_desc (clip, playing, paused, speed, unscaled, wrap);
 	// `time` and `preview` are kept only by a world's snapshot (Play, a module reload), never in a level file.
 	// - `paused`: a playing player that holds its time and pose (pause_timeline / resume_timeline).
 	// - `unscaled`: the player takes unscaled_delta_time, so it moves while the game is paused. In the world's Pause the
@@ -36,6 +36,9 @@ namespace scn
 	//   its value is kept; when the preview ends (preview cleared, stop_timeline, another clip, the player removed or its
 	//   entity destroyed) the kept values are written back and animated_trs comes off, so a preview never changes the
 	//   level. Play ignores the flag.
+	// - `wrap` (#1474): once, loop or ping_pong for every clip this player plays, whatever the clip's file says; as_clip
+	//   (the default) follows the clip. Played once, `time` is first brought into [0, duration]: a loop at 2.5 s of a 1 s
+	//   clip that becomes once ends on the next frame, or goes back from the end.
 	// A copy does not share the binding (EPIC-83 section 6.5): it binds by itself on its first frame, so the copy of a world
 	// (Play) never writes into the entities of the original. A move takes the binding along.
 	struct timeline_player
@@ -47,12 +50,13 @@ namespace scn
 		double time = 0.0;
 		bool unscaled = false;
 		bool preview = false;
+		timeline_player_wrap wrap = timeline_player_wrap::as_clip;
 		std::shared_ptr<timeline_player_runtime> runtime{};
 
 		timeline_player() = default;
 		timeline_player(const timeline_player& other)
 			: clip(other.clip), playing(other.playing), paused(other.paused), speed(other.speed), time(other.time),
-			  unscaled(other.unscaled), preview(other.preview)
+			  unscaled(other.unscaled), preview(other.preview), wrap(other.wrap)
 		{
 		}
 		timeline_player& operator=(const timeline_player& other)
@@ -65,6 +69,7 @@ namespace scn
 				time = other.time;
 				unscaled = other.unscaled;
 				preview = other.preview;
+				wrap = other.wrap;
 				runtime.reset();
 			}
 			return *this;
@@ -85,7 +90,7 @@ namespace scn
 		boost::json::value data{};
 	};
 
-	// An event of the world bus: a clip with wrap "once" reached its end (its start, played backwards) and its player
+	// An event of the world bus: a clip played "once" reached its end (its start, played backwards) and its player
 	// stopped there. Not sent for a loop or a ping_pong, nor for a player stopped before the end, nor in Edit or in the
 	// world's Pause (the bus delivers nothing there): a player that ends there (an unscaled one, or one already at its
 	// end) only shows it as `playing` going false.

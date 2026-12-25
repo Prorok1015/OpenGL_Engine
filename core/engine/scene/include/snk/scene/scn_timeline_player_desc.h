@@ -3,6 +3,7 @@
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/common/snk_api.h>
+#include <snk/scene/scn_timeline_desc.h>
 
 #include <boost/describe.hpp>
 #include <entt/entity/entity.hpp>
@@ -21,7 +22,8 @@ namespace desc {
 		f("playing").tooltip("Starts playing when the world starts (Play); in Edit only the editor's preview plays"),
 		f("paused").tooltip("Holds the time and the pose of a playing player"),
 		f("speed").tooltip("Seconds of the clip per second; negative plays backwards"),
-		f("unscaled").tooltip("Takes the unscaled frame time, so it moves while the game is paused"));
+		f("unscaled").tooltip("Takes the unscaled frame time, so it moves while the game is paused"),
+		f("wrap").write_if_not_default().tooltip("as_clip: as the clip's file says; once, loop or ping_pong: every clip this player plays goes so"));
 }
 
 namespace scn {
@@ -44,8 +46,9 @@ namespace scn {
 		bool paused = false;
 		float speed = 1.0f;
 		bool unscaled = false;
+		timeline_player_wrap wrap = timeline_player_wrap::as_clip;
 
-		BOOST_DESCRIBE_CLASS(timeline_player_desc, (), (clip, playing, paused, speed, unscaled), (), ())
+		BOOST_DESCRIBE_CLASS(timeline_player_desc, (), (clip, playing, paused, speed, unscaled, wrap), (), ())
 	};
 
 	// A new player at time 0, preview off.

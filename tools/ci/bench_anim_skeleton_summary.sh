@@ -9,11 +9,16 @@ set -euo pipefail
 report="${1:?bench_anim_skeleton.json}"
 
 jq -r '
+	def ms: . * 1000 | round / 1000;
+	def row($name): "| \($name) | \(.mean | ms) | \(.p50 | ms) | \(.p95 | ms) | \(.max | ms) |";
 	"### Skeleton benchmark (\(.build) build)",
 	"",
-	"\(.copies) copies of \(.bones_per_copy) bones, \(.frames) frames after \(.warmup_frames) warm-up; the frame of the skeleton systems in ms.",
+	"\(.copies) copies of \(.bones_per_copy) bones, \(.frames) frames after \(.warmup_frames) warm-up, \(.spawn_rounds) spawns; ms. The controller and the timeline play the same clip in one run; the first frame after a spawn is where the timeline binds.",
 	"",
-	"| mean | p50 | p95 | max |",
-	"|---:|---:|---:|---:|",
-	"| \(.frame_ms.mean * 1000 | round / 1000) | \(.frame_ms.p50 * 1000 | round / 1000) | \(.frame_ms.p95 * 1000 | round / 1000) | \(.frame_ms.max * 1000 | round / 1000) |"
+	"| | mean | p50 | p95 | max |",
+	"|---|---:|---:|---:|---:|",
+	(.frame_ms | row("controller, frame")),
+	(.timeline.frame_ms | row("timeline, frame")),
+	(.first_frame_ms | row("controller, first frame")),
+	(.timeline.first_frame_ms | row("timeline, first frame"))
 ' "$report"
