@@ -27,7 +27,7 @@ target_sources(${SNK_ENGINE_TARGET} PRIVATE ${SE_SOURCES})
 # headers. Cross-layer consumers compile against snk::engine_api (EPIC-49 US-49-1/US-49-3).
 target_include_directories(${SNK_ENGINE_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
-target_link_libraries(${SNK_ENGINE_TARGET} PRIVATE snk::core PRIVATE snk::render PRIVATE snk::input_system PRIVATE snk::scene PRIVATE snk::game PRIVATE snk::gui)
+target_link_libraries(${SNK_ENGINE_TARGET} PRIVATE snk::core PRIVATE snk::render PRIVATE snk::input_system PRIVATE snk::scene PRIVATE snk::game PRIVATE snk::gui PRIVATE snk::audio)
 # core_api gives this aggregator's OWN sources (engine_module.cpp etc.) the core headers they
 # include, now that snk::core no longer propagates them.
 target_link_libraries(${SNK_ENGINE_TARGET} PRIVATE snk::core_api)
@@ -45,11 +45,13 @@ snk_usage_only(_engine_api_libs
 	snk::gui
 	snk::input_system
 	snk::game
+	snk::audio
 )
 target_link_libraries(engine_api INTERFACE ${_engine_api_libs})
 # engine_module.h (snk/engine/) belongs to the layer contract.
 snk_component_headers(engine_api)
 
+add_subdirectory("audio")
 add_subdirectory("input")
 add_subdirectory("gui/backends/interface")
 add_subdirectory("gui/backends/opengl")
@@ -70,7 +72,7 @@ if(SNK_ENGINE_SHARED)
 	set(_snk_whole_archive
 		snk::core snk::common snk::engine_logger snk::config_system snk::application snk::window
 		snk::resource_system snk::model_codec snk::desc_system snk::command snk::project snk::platform snk::ecs snk::drv_opengl snk::drv_null snk::drv_validation snk::input_system snk::render
-		snk::game snk::scene snk::gui snk::gui_gl_backend snk::image imgui)
+		snk::game snk::scene snk::gui snk::gui_gl_backend snk::image snk::audio imgui)
 	if(MSVC)
 		# An archive that carries a .res (assimp.rc did, LNK1241) must not be whole-archived: the plain link-line
 		# occurrence adds the same resource again. None of these does.

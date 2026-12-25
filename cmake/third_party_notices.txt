@@ -30,6 +30,7 @@ khronos-khrplatform | contrib | lib3dparty/glad/KHR/khrplatform.h | always | emb
 stb-image | dir | lib3dparty/stb_image/stb_image.h | always | embedded
 boost | fetch | boost | boost | @boost@/LICENSE_1_0.txt
 freetype | submodule | lib3dparty/freetype | freetype | lib3dparty/freetype/docs/FTL.TXT
+miniaudio | submodule | lib3dparty/miniaudio | always | lib3dparty/miniaudio/LICENSE
 noto-sans | dir | core/res/fonts/OFL.txt | always | core/res/fonts/OFL.txt
 lucide | dir | core/res/fonts/lucide-LICENSE.txt | always | core/res/fonts/lucide-LICENSE.txt
 skybox | dir | core/res/skybox | always | none
@@ -47,6 +48,7 @@ assimp-miniz | contrib | lib3dparty/assimp/contrib/zip/src/miniz.h | assimp | em
 assimp-stb | contrib | lib3dparty/assimp/contrib/stb/stb_image.h | assimp | embedded
 exclude | lib3dparty/natvis | Visual Studio visualizers copied from Boost for developers; not installed
 exclude | lib3dparty/color_text_edit | the CMake target of ImGuiColorTextEdit, no third-party code of its own
+exclude | lib3dparty/miniaudio_lib | the CMake target of miniaudio, no third-party code of its own
 exclude | projects/sandbox/res/samples | sample assets (update = none): not part of a package (install(DIRECTORY projects/sandbox) takes the project's own folders)
 exclude | lib3dparty/imgui/imstb_rectpack.h | the same licence text as imstb_truetype.h (entry imgui-stb, compared)
 exclude | lib3dparty/imgui/imstb_textedit.h | the same licence text as imstb_truetype.h (entry imgui-stb, compared)
