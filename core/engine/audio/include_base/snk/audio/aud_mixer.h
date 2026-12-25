@@ -41,6 +41,7 @@ namespace aud
 	public:
 		static constexpr std::uint32_t k_channels = 2;
 
+		// Throws std::runtime_error when miniaudio refuses the rate or there is no memory.
 		explicit mixer(std::uint32_t sample_rate = 48000);
 		~mixer();
 		mixer(const mixer&) = delete;
@@ -51,7 +52,8 @@ namespace aud
 		// 0, with a line in the log, for a buffer that is empty, holds a part of a frame, or has other than 1 or 2 channels, and for
 		// a pitch or a volume that is no positive number (a volume may be 0).
 		mixer_voice start(std::shared_ptr<const pcm_buffer> sound, const voice_options& options = {});
-		// The voice fades out and ends. A voice that is paused ends at once. A voice that is gone: nothing.
+		// The voice fades out and ends; the fade goes on only while render() is called. Without a fade, and when it is paused, it ends
+		// at once. A voice that is gone: nothing.
 		void stop(mixer_voice voice, float fade_seconds = 0.f);
 		// Holds the voice where it is, a fade in with it. A voice that fades out is not held: it ends.
 		void set_paused(mixer_voice voice, bool paused);
