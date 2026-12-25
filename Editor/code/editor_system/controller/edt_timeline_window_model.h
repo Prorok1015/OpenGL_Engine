@@ -55,6 +55,8 @@ namespace edt
 		void select_also(key_id key) { m_selection.insert(key); m_track = key.first; }
 		void select_track(std::size_t track) { m_track = track; }
 		void clear_selection() { m_selection.clear(); }
+		// After a change from outside every index may name another track or key.
+		void forget_indices() { m_selection.clear(); m_track.reset(); }
 		// Every key of the selected track; when all are selected already, every key of the clip.
 		void select_all();
 

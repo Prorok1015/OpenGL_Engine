@@ -47,7 +47,7 @@ void edt::timeline_window_panel::refresh_model(bool own_edit)
 {
 	if (m_read && m_read_generation == m_timeline.generation()) return;
 	// An undo, a reload or an agent's edit: an index may name another key now.
-	if (m_read && !own_edit) m_model.clear_selection();
+	if (m_read && !own_edit) m_model.forget_indices();
 	m_read = true;
 	m_read_generation = m_timeline.generation();
 	const json::value shown = m_timeline.shown();
@@ -70,6 +70,7 @@ std::string edt::timeline_window_panel::read_only_note() const
 {
 	if (!m_timeline.read_only_reason().empty()) return m_timeline.read_only_reason();
 	if (!m_model.readable()) return "The tracks of this file cannot be read, so nothing here edits it.";
+	if (!(m_model.clip().duration > 0.0f)) return "The duration of this clip is not above zero: \"Open as data\" to fix it.";
 	if (m_timeline.own().contains("__parent")) {
 		return "This clip inherits its tracks from a parent: an edited list would copy the whole list, so it is shown read-only.";
 	}
@@ -155,7 +156,8 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 	ImGui::BeginDisabled(read_only);
 	float duration = m_model.clip().duration;
 	ImGui::SetNextItemWidth(em(7.0f));
-	if (ImGui::DragFloat("Duration", &duration, 0.01f, 0.01f, 3600.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+	// A clip that is longer already is not cut short by a small edit.
+	if (ImGui::DragFloat("Duration", &duration, 0.01f, 0.01f, std::max(3600.0f, duration), "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		apply([duration](json::object& timeline) { return timeline_edit::set_duration(timeline, duration); });
 	}
 	ImGui::SameLine();
@@ -173,7 +175,7 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 		for (const timeline_snap_choice& choice : k_timeline_snaps) {
 			if (ImGui::Selectable(choice.label, choice.step == m_model.snap())) {
 				m_model.set_snap(choice.step);
-				if (m_snap.set) m_snap.set(choice.step);
+				if (m_snap.set) m_refusal = m_snap.set(choice.step);
 			}
 		}
 		ImGui::EndCombo();
@@ -214,6 +216,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 {
 	m_lanes.clear();
 	m_marks.clear();
+	m_rows.clear();
 	if (ImGui::BeginChild("##rows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse)) {
 		const scn::timeline_desc& clip = m_model.clip();
 		const float row = ImGui::GetFrameHeight();
@@ -225,6 +228,8 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		const float from = m_model.time_at(-radius);
 		const float to = m_model.time_at(m_lanes_width + radius);
 		float y = origin.y;
+		m_content_top = origin.y;
+		m_lanes_right = std::min(m_lanes_left + m_lanes_width, list.GetClipRectMax().x);
 		const auto on_screen = [&] { return y + row > top && y < bottom_edge; };
 		const auto name = [&](const std::string& text, float indent) {
 			list.PushClipRect({ origin.x, y }, { m_lanes_left - dpi_px(4.0f), y + row }, true);
@@ -254,9 +259,16 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 				name(std::format("{} {} ({})", expanded ? "v" : ">", group.label, group.tracks.size()), 0.0f);
 				if (!expanded) {
 					list.PushClipRect({ m_lanes_left, y }, { m_lanes_left + m_lanes_width, y + row }, true);
+					// One mark a column of pixels: a node may have hundreds of tracks keyed at the same times.
+					m_columns.assign(static_cast<std::size_t>(m_lanes_width + 2.0f * radius) + 1, false);
 					for (const std::size_t track : group.tracks) {
 						const auto [first, last] = visible(track);
-						for (std::size_t key = first; key < last; ++key) mark(clip.tracks[track].times[key], ImGui::GetColorU32(ImGuiCol_TextDisabled), false);
+						for (std::size_t key = first; key < last; ++key) {
+							const float column = m_model.x_of(clip.tracks[track].times[key]) + radius;
+							if (column < 0.0f || static_cast<std::size_t>(column) >= m_columns.size() || m_columns[static_cast<std::size_t>(column)]) continue;
+							m_columns[static_cast<std::size_t>(column)] = true;
+							mark(clip.tracks[track].times[key], ImGui::GetColorU32(ImGuiCol_TextDisabled), false);
+						}
 					}
 					list.PopClipRect();
 				}
@@ -264,6 +276,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			y += row;
 			if (!expanded) continue;
 			for (const std::size_t track : group.tracks) {
+				m_rows.push_back({ track, y - origin.y + row * 0.5f });
 				if (!on_screen()) {
 					y += row;
 					continue;
@@ -283,7 +296,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 					const ImU32 colour = selected ? ImGui::ColorConvertFloat4ToU32(colors().info) : ImGui::GetColorU32(ImGuiCol_Text);
 					const point at = mark(held.times[key], colour, selected);
 					// A key that cannot be seen is not picked, by a click or by a box.
-					if (shown && at.x >= m_lanes_left && at.x <= m_lanes_left + m_lanes_width) m_marks.push_back({ { track, key }, at });
+					if (shown && at.x >= m_lanes_left && at.x <= m_lanes_right) m_marks.push_back({ { track, key }, at });
 				}
 				list.PopClipRect();
 				y += row;
@@ -310,7 +323,8 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
 		handle_canvas(read_only);
 		if (m_box_from) {
-			list.AddRect({ m_box_from->x, m_box_from->y }, ImGui::GetIO().MousePos, ImGui::ColorConvertFloat4ToU32(colors().info));
+			list.AddRect({ m_lanes_left + m_model.x_of(m_box_from->time), origin.y + m_box_from->y }, ImGui::GetIO().MousePos,
+				ImGui::ColorConvertFloat4ToU32(colors().info));
 		}
 	}
 	ImGui::EndChild();
@@ -376,7 +390,7 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 			const float time = m_model.snapped(m_model.time_at(mouse.x - m_lanes_left));
 			const std::size_t track = under->track;
 			std::size_t made = 0;
-			const float at = std::clamp(time, 0.0f, m_model.clip().duration);
+			const float at = std::clamp(time, 0.0f, m_model.length());
 			if (apply([&](json::object& timeline) {
 					const timeline_edit::result result = m_model.add_key(timeline, track, at);
 					made = result.index;
@@ -387,7 +401,7 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 		} else {
 			if (under) m_model.select_track(under->track);
 			if (!io.KeyCtrl) m_model.clear_selection();
-			m_box_from = mouse;
+			m_box_from = box_corner{ m_model.time_at(mouse.x - m_lanes_left), mouse.y - m_content_top };
 		}
 	}
 
@@ -412,15 +426,31 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 
 	if (!ImGui::IsItemActive()) {
 		if (m_box_from) {
-			const auto [left, right] = std::minmax(m_box_from->x, mouse.x);
-			const auto [top, bottom] = std::minmax(m_box_from->y, mouse.y);
-			for (const key_mark& mark : m_marks) {
-				if (mark.at.x >= left && mark.at.x <= right && mark.at.y >= top && mark.at.y <= bottom) m_model.select_also(mark.key);
-			}
+			select_in_box(mouse);
 			m_box_from.reset();
 		}
 		if (m_drag && !m_drag->moved && m_drag->only) m_model.select(*m_drag->only);
 		end_drag(false);
+	}
+}
+
+// The rows the box went over, scrolled out or not; in time only what the view shows.
+void edt::timeline_window_panel::select_in_box(point mouse)
+{
+	const float here = m_model.time_at(mouse.x - m_lanes_left);
+	const float from = std::min(m_box_from->time, here);
+	const float to = std::max(m_box_from->time, here);
+	const float there = mouse.y - m_content_top;
+	const float top = std::min(m_box_from->y, there);
+	const float bottom = std::max(m_box_from->y, there);
+	const float first = std::max(from, m_model.time_at(0.0f));
+	const float last = std::min(to, m_model.time_at(m_lanes_right - m_lanes_left));
+	for (const lane& row : m_rows) {
+		if (row.y < top || row.y > bottom) continue;
+		const std::vector<float>& times = m_model.clip().tracks[row.track].times;
+		for (std::size_t key = 0; key < times.size(); ++key) {
+			if (times[key] >= first && times[key] <= last) m_model.select_also({ row.track, key });
+		}
 	}
 }
 

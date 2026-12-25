@@ -143,7 +143,7 @@ namespace edt
 		// The text services whose glyph atlas a font window shows (#1658); null at a call: none.
 		void set_text_services(std::function<const rnd::text_services*()> source) { m_text_services = std::move(source); }
 		// The snap step of the timeline windows (#1989); unset: each window keeps its own.
-		void set_timeline_snap(std::function<float()> get, std::function<void(float)> set)
+		void set_timeline_snap(std::function<float()> get, std::function<std::string(float)> set)
 		{
 			m_timeline_snap = std::move(get);
 			m_set_timeline_snap = std::move(set);
@@ -190,7 +190,7 @@ namespace edt
 		std::function<res::tag(const res::tag& picture)> m_picture_texture;
 		std::function<const rnd::text_services*()> m_text_services;
 		std::function<float()> m_timeline_snap;
-		std::function<void(float)> m_set_timeline_snap;
+		std::function<std::string(float)> m_set_timeline_snap;
 
 		struct window
 		{

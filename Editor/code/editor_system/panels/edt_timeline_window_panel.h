@@ -33,7 +33,8 @@ namespace edt
 		struct snap_port
 		{
 			std::function<float()> get;
-			std::function<void(float)> set;
+			// The error, empty when the step was stored.
+			std::function<std::string(float)> set;
 		};
 		void set_snap_port(snap_port port) { m_snap = std::move(port); }
 		// Why the last edit was refused; empty: it was not.
@@ -51,6 +52,12 @@ namespace edt
 		struct lane
 		{
 			std::size_t track = 0;
+			float y = 0.0f;
+		};
+		struct box_corner
+		{
+			// In the content of the rows, so the box keeps what was under it when they scroll or pan.
+			float time = 0.0f;
 			float y = 0.0f;
 		};
 		struct key_mark
@@ -86,6 +93,7 @@ namespace edt
 		void end_drag(bool cancel);
 		const key_mark* mark_at(point at) const;
 		const lane* lane_at(float y) const;
+		void select_in_box(point mouse);
 
 		template<typename Operation>
 		bool apply(Operation&& operation);
@@ -105,7 +113,12 @@ namespace edt
 		snap_port m_snap;
 		std::optional<key_drag> m_drag;
 		bool m_drag_cancelled = false;
-		std::optional<point> m_box_from;
+		std::optional<box_corner> m_box_from;
+		// Every open row, also the ones scrolled out, with y from the top of the content.
+		std::vector<lane> m_rows;
+		float m_content_top = 0.0f;
+		float m_lanes_right = 0.0f;
+		std::vector<bool> m_columns;
 		std::array<float, 3> m_euler{};
 		bool m_euler_edited = false;
 	};

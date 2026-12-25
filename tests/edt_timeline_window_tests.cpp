@@ -6,6 +6,9 @@
 #include "autosave/edt_autosave_restore.h"
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
+#include "edt_data_protocol.h"
+#include "edt_settings.h"
+#include "edt_timeline_settings.h"
 #include <boost/json.hpp>
 #include <chrono>
 #include <imgui.h>
@@ -438,6 +441,141 @@ BOOST_AUTO_TEST_CASE(ALargeClip_DrawsAFrame)
 	const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - before;
 	BOOST_TEST_MESSAGE("timeline window, 195 tracks of 300 keys: " << spent.count() / 10.0 << " ms a frame");
 	BOOST_TEST(large.panel.model().clip().tracks.size() == 195u);
+}
+
+BOOST_AUTO_TEST_CASE(ADoubleClickOnAClipOfNegativeDuration_AddsNothing)
+{
+	window_fixture broken(R"({"__type":"timeline_desc","duration":-1.0,"tracks":[
+		{"target":["arm"],"component":"light_desc","path":"/power","type":"float","times":[0],"values":[1]}]})");
+	const auto at = broken.panel.lane_position(0, 0.5f);
+	BOOST_REQUIRE(at.has_value());
+	broken.click(*at);
+	broken.click(*at);
+	BOOST_TEST(broken.times(0).size() == 1u);
+	BOOST_TEST(broken.document.history().size() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AnUndoBeforeTheDragMoves_EndsTheGesture, window_fixture)
+{
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["duration"] = 2.0;
+		return true;
+	}));
+	document.commit_pending();
+	frames(2);
+	const auto from = key(0, 1);
+	move_to(from);
+	button(true);
+	BOOST_REQUIRE(document.undo());
+	frames(2);
+	move_to({ from.x + 60.f, from.y });
+	button(false);
+
+	BOOST_TEST(times(0)[1] == 0.5f);
+	BOOST_TEST(document.next_redo_entry().has_value());
+}
+
+BOOST_FIXTURE_TEST_CASE(AReloadDuringADrag_KeepsTheFileAsRead, window_fixture)
+{
+	const auto from = key(0, 1);
+	move_to(from);
+	button(true);
+	move_to({ from.x + 60.f, from.y });
+	BOOST_REQUIRE(document.reload().opened);
+	frames(2);
+	move_to({ from.x + 90.f, from.y });
+	button(false);
+
+	BOOST_TEST(times(0)[1] == 0.5f);
+	BOOST_TEST(!document.is_dirty());
+}
+
+BOOST_FIXTURE_TEST_CASE(AnOutsideEditDuringADrag_IsNotOverwritten, window_fixture)
+{
+	const auto from = key(0, 1);
+	move_to(from);
+	button(true);
+	move_to({ from.x + 60.f, from.y });
+	json::object outside = document.own();
+	outside["duration"] = 3.0;
+	outside["tracks"].as_array()[0].as_object()["times"] = json::array{ 0.0, 0.25, 1.0 };
+	BOOST_REQUIRE(document.restore_own(outside));
+	frames(2);
+	move_to({ from.x + 90.f, from.y });
+	button(false);
+
+	BOOST_TEST(times(0)[1] == 0.25f);
+	BOOST_TEST(panel.model().selection().empty());
+	BOOST_TEST(!panel.model().selected_track().has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ABox_KeepsTheRowsThatScrolledUnderIt)
+{
+	std::string tracks;
+	for (int i = 0; i < 60; ++i) {
+		tracks += std::string(i ? "," : "") + R"({"target":["arm"],"component":"light_desc","path":"/p)" + std::to_string(i)
+			+ R"(","type":"float","times":[0.5],"values":[1]})";
+	}
+	window_fixture tall(R"({"__type":"timeline_desc","duration":1.0,"tracks":[)" + tracks + "]}");
+	const auto from = tall.panel.lane_position(0, 0.3f);
+	BOOST_REQUIRE(from.has_value());
+	tall.move_to(*from);
+	tall.button(true);
+	for (int i = 0; i < 6; ++i) {
+		ImGui::GetIO().AddMouseWheelEvent(0.f, -5.f);
+		tall.frames(2);
+	}
+	const auto to = tall.panel.ruler_position(0.7f);
+	BOOST_REQUIRE(to.has_value());
+	tall.move_to({ to->x, 560.f });
+	tall.button(false);
+
+	BOOST_TEST(!tall.panel.key_position({ 0, 0 }).has_value());
+	BOOST_TEST(tall.panel.model().is_selected({ 0, 0 }));
+	BOOST_TEST(tall.panel.model().selection().size() > 20u);
+}
+
+BOOST_FIXTURE_TEST_CASE(TheSnapStep_IsSharedByTheWindows, window_fixture)
+{
+	float step = 1.0f / 24.0f;
+	const edt::timeline_window_panel::snap_port port{ [&step] { return step; }, [&step](float value) {
+		step = value;
+		return std::string{};
+	} };
+	panel.set_snap_port(port);
+	edt::timeline_window_panel other{ document, services, edt::document_id{ 2 } };
+	other.set_snap_port(port);
+	const auto draw_both = [&] {
+		ImGui::NewFrame();
+		panel.render();
+		other.render();
+		ImGui::EndFrame();
+	};
+	draw_both();
+	draw_both();
+	BOOST_TEST(panel.model().snap() == 1.0f / 24.0f);
+	BOOST_TEST(other.model().snap() == 1.0f / 24.0f);
+	step = 0.0f;
+	draw_both();
+	BOOST_TEST(panel.model().snap() == 0.0f);
+	BOOST_TEST(other.model().snap() == 0.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TheSnapStep_IsStoredForThePerson)
+{
+	struct settings_env : test_util::ram_res_env
+	{
+		test_util::temp_dir dir{ "edt_timeline_settings" };
+		~settings_env() { rs.reset(); }
+	} env;
+	const fs::path data = env.dir.path() / "data";
+	BOOST_REQUIRE(fs::create_directories(data));
+	BOOST_REQUIRE(edt::register_data_protocol(*env.rs, data, env.dir.path() / "user"));
+	BOOST_TEST((edt::load_timeline_settings(*env.rs) == edt::timeline_settings{}));
+	BOOST_REQUIRE(edt::save_timeline_settings(*env.rs, { 1.0f / 60.0f }));
+	BOOST_TEST(edt::load_timeline_settings(*env.rs).snap == 1.0f / 60.0f);
+	BOOST_REQUIRE(edt::write_setting(*env.rs, "timeline.json", "{ not json"));
+	BOOST_TEST((edt::load_timeline_settings(*env.rs) == edt::timeline_settings{}));
 }
 
 // The draft an autosave keeps of an edited clip comes back into the file opened again, and into its window.
