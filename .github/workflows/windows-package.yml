@@ -196,6 +196,31 @@ jobs:
           if grep -F "are still referenced:" "$log"; then echo "::error::resources outlived their layer at shutdown (#657)"; exit 1; fi
           trap - EXIT
 
+      # #594: the compiled-in host is a SHIPPING one: a crash leaves its reason in crash.log of the player's folder.
+      - name: Shipping host crash report (static engine)
+        timeout-minutes: 5
+        run: |
+          host_dir="build/ci-windows-msvc-static-${{ matrix.config == 'Release' && 'release' || 'debug' }}/tests/static_game"
+          rm -rf game_out/local && mkdir -p game_out/local
+          rc=0
+          LOCALAPPDATA="$(cygpath -w "$PWD/game_out/local")" timeout 120 "${host_dir}/test_static_game_host.exe" \
+            --config apps/game/config/game.cfg --headless --project tests/static_game/project \
+            --set game/exit_after_level_loaded false app/exit_after_frames 600 app/headless_target_fps 60 \
+            static_game/crash segv >game_out/crash.out 2>game_out/crash.err || rc=$?
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then tail -20 game_out/crash.err; echo "::error::the host did not crash (exit $rc)"; exit 1; fi
+          if ! find game_out/local -name crash.log -exec cat {} + | grep -qF "crash: exception 0xc0000005"; then echo "::error::crash.log does not name the access violation"; exit 1; fi
+          if ! find game_out/local -name engine.log -exec cat {} + | grep -q "static game system ran"; then echo "::error::engine.log lost the lines before the crash"; exit 1; fi
+          rm -rf game_out/local && mkdir -p game_out/local
+          rc=0
+          LOCALAPPDATA="$(cygpath -w "$PWD/game_out/local")" timeout 120 "${host_dir}/test_static_game_host.exe" \
+            --config apps/game/config/game.cfg --headless --project tests/static_game/project \
+            --set game/exit_after_level_loaded false app/exit_after_frames 600 app/headless_target_fps 60 \
+            static_game/crash throw >game_out/crash.out 2>game_out/crash.err || rc=$?
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then tail -20 game_out/crash.err; echo "::error::the throw did not end the host (exit $rc)"; exit 1; fi
+          if ! find game_out/local -name crash.log -exec cat {} + | grep -qF "crash: std::terminate: static_game crash test"; then
+            find game_out/local -name crash.log -exec cat {} +; echo "::error::crash.log does not say what was thrown"; exit 1
+          fi
+
       # The unit tests on the shared Release engine (what the removed "Windows MSVC Shared Release" job ran).
       # Built in the package's shared tree (only the test sources and Boost.Test are left to compile), with no step
       # limit, as the build matrix does: a cold compiler cache makes it ~30 minutes. The run has the matrix's limit.
@@ -207,7 +232,17 @@ jobs:
         if: inputs.run-tests && matrix.config == 'Release'
         timeout-minutes: 10
         working-directory: build/ci-windows-msvc-release
-        run: ./unit_tests --log_level=test_suite
+        run: |
+          set -o pipefail
+          ./unit_tests --log_level=test_suite --color_output=no 2>&1 | tee unit_tests.log
+
+      - name: Upload the unit test log
+        if: always() && inputs.run-tests && matrix.config == 'Release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-unit-tests-windows
+          path: build/ci-windows-msvc-release/unit_tests.log
+          if-no-files-found: warn
 
       - name: Compiler cache statistics
         if: always()

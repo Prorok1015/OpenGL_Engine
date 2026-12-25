@@ -1,5 +1,6 @@
 #include <snk/scene/level/scn_world_context.h>
 #include "scn_prefab_spawning.h"
+#include "../scn_debug_draw_list.h"
 #include <snk/input/inp_action_state.h>
 #include <snk/ecs/ecs_command_buffer.hpp>
 #include <snk/ecs/ecs_entity_changer.hpp>
@@ -210,6 +211,7 @@ scn::world_context::world_context(uint32_t id, std::string_view name)
 	m_state.ctx().insert_or_assign(scn::update_alpha{ 0.0f });
 	m_state.ctx().insert_or_assign(scn::world_time{ 0.0 });
 	m_state.ctx().insert_or_assign(scn::fixed_time{ m_stepper.step() });
+	m_state.ctx().emplace<detail::debug_draw_port>();
 }
 
 void scn::world_context::seed(uint64_t base_seed)
@@ -244,12 +246,15 @@ void scn::world_context::begin_frame(std::chrono::duration<float> dt)
 	m_state.ctx().insert_or_assign(scn::unscaled_delta_time{ unscaled_dt });
 	m_state.ctx().insert_or_assign(scn::world_run_mode{ m_mode });
 	m_state.ctx().insert_or_assign(scn::update_alpha{ m_stepper.alpha() });
-	m_state.ctx().get<scn::world_time>().seconds += frame_dt;
+	double& seconds = m_state.ctx().get<scn::world_time>().seconds;
+	seconds += frame_dt;
+	detail::find_debug_draw(m_state)->begin_frame(m_mode, seconds);
 }
 
 void scn::world_context::write_fixed_time()
 {
 	m_state.ctx().insert_or_assign(scn::fixed_time{ m_stepper.step() });
+	detail::find_debug_draw(m_state)->begin_fixed_step();
 	// The one place every fixed step starts, also before the first system of the phase: no step can miss its edges.
 	if (auto* actions = m_state.ctx().find<inp::fixed_action_state>()) actions->begin_step();
 }
@@ -259,6 +264,7 @@ void scn::world_context::reset_time()
 	m_stepper.reset();
 	m_state.ctx().insert_or_assign(scn::update_alpha{ 0.0f });
 	m_state.ctx().insert_or_assign(scn::world_time{ 0.0 });
+	detail::find_debug_draw(m_state)->clear();
 }
 
 void scn::world_context::restore_time(double world_time, double fixed_accumulator)
@@ -266,6 +272,7 @@ void scn::world_context::restore_time(double world_time, double fixed_accumulato
 	m_stepper.set_accumulator(fixed_accumulator);
 	m_state.ctx().insert_or_assign(scn::update_alpha{ m_stepper.alpha() });
 	m_state.ctx().insert_or_assign(scn::world_time{ world_time });
+	detail::find_debug_draw(m_state)->clear();
 }
 
 void scn::world_context::set_stepper(const ecs::fixed_stepper& stepper)

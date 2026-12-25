@@ -641,6 +641,80 @@ jobs:
           if grep -F "are still referenced:" "$log"; then echo "::error::resources outlived their layer at shutdown (#657)"; exit 1; fi
           trap - EXIT
 
+      # #594: the same host is a SHIPPING one: a quiet console without --headless, its log in the player's folder, a log of
+      # a failed start, and after a crash the reason in crash.log and the lines before it in engine.log.
+      - name: Shipping host log and crash reports
+        if: matrix.preset == 'ci-linux-clang-debug'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          host=build/ci-linux-clang-debug/tests/static_game/test_static_game_host
+          level=(--set game/exit_after_level_loaded false app/exit_after_frames 600 app/headless_target_fps 60)
+          fail() { echo "::error::$*"; for f in game_out/shipping.out game_out/shipping.err; do echo "== $f"; tail -20 "$f"; done; exit 1; }
+          run_host() {
+            rm -rf game_out/home && mkdir -p game_out/home
+            rc=0
+            env -u XDG_STATE_HOME -u XDG_DATA_HOME HOME="$PWD/game_out/home" timeout 120 "$@" \
+              >game_out/shipping.out 2>game_out/shipping.err || rc=$?
+          }
+          written() { find game_out/home -name "$1" -exec cat {} +; }
+
+          for crash in "segv 139 SIGSEGV" "abort 134 SIGABRT" "throw 134 std::terminate: static_game crash test"; do
+            read -r kind code reason <<<"$crash"
+            run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --headless \
+              --project tests/static_game/project "${level[@]}" static_game/crash "$kind"
+            [ "$rc" -eq "$code" ] || fail "$kind: expected exit code $code, got $rc"
+            written crash.log | grep -qF "crash: $reason" || fail "$kind: crash.log does not say '$reason'"
+            written engine.log | grep -q "static game system ran" || fail "$kind: engine.log lost the lines before the crash"
+          done
+
+          run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --project game_out/no_project
+          [ "$rc" -eq 2 ] || fail "a missing project: expected exit code 2, got $rc"
+          if grep -E '\[(info|warning|error)\]' game_out/shipping.out game_out/shipping.err; then fail "a shipping host logged to the console"; fi
+          written startup.log | grep -q "no_project" || fail "startup.log does not name the missing project"
+
+          run_host env LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$host" --config apps/game/config/game.cfg --project tests/static_game/project \
+            --set game/exit_after_level_loaded false app/exit_after_frames 120
+          [ "$rc" -eq 0 ] || fail "a windowed run: expected exit code 0, got $rc"
+          if grep -E '\[(info|warning|error)\]' game_out/shipping.out game_out/shipping.err; then fail "a shipping host logged to the console"; fi
+          written engine.log | grep -q "static game system ran" || fail "engine.log is not in the player's folder"
+          [ -z "$(written crash.log)" ] || fail "a run that did not crash left a crash.log"
+
+      # #1870: a compiled-in module that is refused ends the host with 6 (k_exit_missing_module) even when the manifest
+      # calls it optional; an optional module the game was built without is a warning.
+      - name: Static game module refused and absent
+        if: matrix.preset == 'ci-linux-clang-debug'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          project=game_out/optional_project
+          rm -rf "$project" && cp -r tests/static_game/project "$project"
+          python3 - "$project/project.snkproj" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as file:
+              manifest = json.load(file)
+          manifest["modules"] = [{"name": name, "kind": "runtime", "optional": True} for name in ("static_game", "absent")]
+          with open(sys.argv[1], "w") as file:
+              json.dump(manifest, file)
+          PY
+          run() {
+            env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 build/ci-linux-clang-debug/tests/static_game/test_static_game_host \
+              --config apps/game/config/game.cfg --headless --project "$project" \
+              --set game/exit_after_level_loaded false app/exit_after_frames 30 app/headless_target_fps 60 "$@"
+          }
+          log=game_out/refused_module.log
+          rc=0
+          run static_game/refuse true >/dev/null 2>"$log" || rc=$?
+          tail -20 "$log"
+          if [ "$rc" -ne 6 ]; then echo "::error::a refused optional module: expected exit code 6, got $rc"; exit 1; fi
+          if ! grep -q "did not load in this game: 'static_game'" "$log"; then echo "::error::the refusal is not named"; exit 1; fi
+          log=game_out/absent_module.log
+          rc=0
+          run >/dev/null 2>"$log" || rc=$?
+          tail -20 "$log"
+          if [ "$rc" -ne 0 ]; then echo "::error::an absent optional module: expected exit code 0, got $rc"; exit 1; fi
+          if ! grep -q "built without the optional module 'absent'" "$log"; then echo "::error::the absent module is not named"; exit 1; fi
+
   # The shared engine (snk_engine, the default since #223) with the project template's game module built against the
   # build tree SDK and loaded by the editor. Windows: the Windows package in nightly.yml. Runs when plan says abi.
   shared:
@@ -663,7 +737,7 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick gdb
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
@@ -764,6 +838,12 @@ jobs:
           grep -q "module 'sandbox_ui_scene' loaded" headless_out/sandbox_with_module/editor.log
           level_loaded sandbox_with_module
           if errors sandbox_with_module; then exit 1; fi
+
+      # #567: the project and its module of the step before.
+      - name: Input recorded in one editor, replayed in another
+        run: |
+          tools/ci/check_input_replay.sh "${GITHUB_WORKSPACE}/build/ci-linux-gcc-debug/Editor/editor" \
+            "${RUNNER_TEMP}/sandbox_project" headless_out/input_replay
 
       # #1825 (AC05): Play of the generator level from the module's library, from the request to the shown picture. The files
       # of the project and the player's profile are the same after it: only the rest of .cache is the editor's to write.
@@ -959,6 +1039,7 @@ jobs:
           path: |
             headless_out/template/
             headless_out/sandbox_*/
+            headless_out/input_replay/
           if-no-files-found: warn
 
   # SNK_WITH_ASSIMP=OFF (EPIC-41 US-41-7, #105): assimp is not configured, the model importer and the editor

@@ -274,6 +274,19 @@ void scn::context_manager::report_watched_sets(bool after_frame)
 	}
 }
 
+bool scn::context_manager::deliver_quit_requests()
+{
+	const bool host = std::exchange(m_level_set->level_switch().quit_requested, false);
+	const auto asked = std::ranges::find_if(m_sets, [](const auto& set) { return set->level_switch().quit_requested; });
+	if (asked != m_sets.end()) {
+		context_set& set = **asked;
+		set.level_switch().quit_requested = false;
+		// A copy: the listener may remove itself.
+		if (const auto listener = m_on_quit_requested) listener(set);
+	}
+	return host;
+}
+
 void scn::context_manager::destroy_set(std::string_view name)
 {
 	ASSERT_MSG(name != level_set_name, "destroy_set: the level set lives as long as the manager");
@@ -404,6 +417,22 @@ bool scn::context_manager::level_switch_pending() const
 	return std::ranges::any_of(m_sets, [](const auto& set) { return set->level_switch().status == level_switch_status::loading; });
 }
 
+scn::context_manager::level_switch_progress scn::context_manager::level_switch_progress_of(const scn::context_set& set) const
+{
+	const auto& slot = set.level_switch();
+	if (slot.status == level_switch_status::failed) return level_switch_progress::failed;
+	if (slot.status != level_switch_status::loading) return level_switch_progress::none;
+	if (!slot.loading.is_valid()) return level_switch_progress::loading;
+	if (slot.loading.has_error()) return level_switch_progress::failed;
+	if (!slot.loading.is_ready()) return level_switch_progress::loading;
+	bool ready = true;
+	for (const auto& world : slot.loading->get_worlds()) {
+		if (world.has_error()) return level_switch_progress::failed;
+		ready = ready && world.is_ready();
+	}
+	return ready ? level_switch_progress::ready : level_switch_progress::loading;
+}
+
 void scn::context_manager::start_level_loads()
 {
 	for (const auto& set : m_sets) {
@@ -446,6 +475,7 @@ void scn::context_manager::apply_level_switches()
 			continue;
 		}
 		if (!worlds_ready) continue;
+		if (m_level_switch_gate && !m_level_switch_gate(*set)) continue;
 		const res::res_handle<scn::level_desc> desc = std::exchange(slot.loading, res::res_handle<scn::level_desc>{});
 		slot.status = level_switch_status::idle;
 		// A copy: a spawner or observer of the new worlds may ask for yet another level, which rewrites the slot.

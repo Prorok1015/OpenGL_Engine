@@ -37,7 +37,7 @@
 
 include(CMakePackageConfigHelpers)
 
-set(SNK_SDK_VERSION 0.2.0)
+set(SNK_SDK_VERSION 0.3.0)
 set(SNK_SDK_CMAKE_DIR lib/cmake/snake_sdk)
 if(SNK_ENGINE_SHARED)
 	set(SNK_SDK_KIND shared)

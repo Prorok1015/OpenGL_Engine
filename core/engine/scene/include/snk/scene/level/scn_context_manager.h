@@ -97,12 +97,33 @@ namespace scn
 		// After a set was rebuilt by a request (the editor rebinds Play's camera and input to the new worlds).
 		void set_on_level_switched(std::function<void(scn::context_set&)> cb) { m_on_level_switched = std::move(cb); }
 
+		// Asked when the level a set requested is ready and is about to replace its worlds; false: not this frame, it is
+		// asked again in the next (#567). One gate, the last one set; none: every switch goes on at once.
+		void set_level_switch_gate(std::function<bool(scn::context_set&)> gate, const void* owner)
+		{
+			m_level_switch_gate = std::move(gate);
+			m_level_switch_gate_owner = owner;
+		}
+		// Takes out only the gate of `owner`.
+		void clear_level_switch_gate(const void* owner)
+		{
+			if (m_level_switch_gate_owner == owner) set_level_switch_gate(nullptr, nullptr);
+		}
+		enum class level_switch_progress { none, loading, ready, failed };
+		level_switch_progress level_switch_progress_of(const scn::context_set& set) const;
+
 		// The set called `name` may be paused by request_pause and is reported after each of its frames (#565): `after`
 		// gets the reason a pause was asked for, or nullopt. A reason asked for between frames is handed over before the
 		// next one runs. One watcher a name, kept across the set's recreation and set_game_layer; empty `after` removes it.
 		// Not for the set "level", which is never paused.
 		using set_frame_fn = std::function<void(scn::context_set&, const std::optional<std::string>& pause_reason)>;
 		void watch_set(std::string_view name, set_frame_fn after);
+
+		// Hands on what scn::request_quit asked for (#1885): the frame's update stage calls it after everything that reads
+		// the frame, as a listener may destroy the set. True: the game asks its host to quit. A request of a watched set
+		// goes to the listener instead (the editor's Play; one listener, null removes it).
+		bool deliver_quit_requests();
+		void set_on_quit_requested(std::function<void(scn::context_set&)> cb) { m_on_quit_requested = std::move(cb); }
 
 		// Called after every successful hot reload of the level (world list or only the systems
 		// changed), so owners of per-world data (the editor) can resync. Contexts that are not
@@ -312,5 +333,8 @@ namespace scn
 		ds::frame_metrics* m_metrics = nullptr;
 		float m_system_ui_scale = 1.f;
 		bool m_follows_monitor_scale = true;
+		std::function<bool(scn::context_set&)> m_level_switch_gate;
+		const void* m_level_switch_gate_owner = nullptr;
+		std::function<void(scn::context_set&)> m_on_quit_requested;
 	};
 }

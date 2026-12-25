@@ -6,7 +6,7 @@ project(sandbox_ui_scene LANGUAGES C CXX)
 
 # The module's name in ../project.snkproj.
 set(SNK_GAME_MODULE sandbox_ui_scene)
-add_library(sandbox_ui_scene SHARED src/generator.cpp src/ui_scene.cpp src/ui_scene_module.cpp)
+add_library(sandbox_ui_scene SHARED src/field_debug.cpp src/generator.cpp src/ui_scene.cpp src/ui_scene_module.cpp)
 
 if(TARGET snk::engine)
 	target_link_libraries(sandbox_ui_scene PRIVATE snk::engine snk::engine_api snk::sanitizers)
@@ -34,7 +34,7 @@ endif()
 if(NOT snake_sdk_DIR AND DEFINED ENV{SNAKE_SDK_DIR})
 	set(snake_sdk_DIR "$ENV{SNAKE_SDK_DIR}" CACHE PATH "Folder holding snake_sdkConfig.cmake")
 endif()
-find_package(snake_sdk 0.2 CONFIG REQUIRED)
+find_package(snake_sdk 0.3 CONFIG REQUIRED)
 if(NOT snake_sdk_ENGINE_SHARED)
 	message(FATAL_ERROR "The SDK in ${snake_sdk_DIR} has a static engine: a game module needs the shared engine.")
 endif()

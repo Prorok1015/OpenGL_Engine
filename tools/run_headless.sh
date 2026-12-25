@@ -23,6 +23,10 @@
 # Action script commands (lines starting with # are comments):
 #   sleep SECONDS            wait (fractions allowed)
 #   wait_log SECONDS REGEX   wait until a line of the editor log matches REGEX (grep -E); fails after SECONDS
+#   press_until TRIES SECONDS KEYS REGEX
+#                            press KEYS (as key does) and wait SECONDS for a line of the editor log that matches REGEX; again,
+#                            up to TRIES times. Still nothing: silent.png (the screen) and stacks.txt (the editor's threads)
+#                            go next to the log and the run fails
 #   click X Y [BUTTON]       move to X,Y and click (BUTTON 1=left default, 3=right)
 #   dclick X Y               double click
 #   drag X1 Y1 X2 Y2         press at X1,Y1, move to X2,Y2, release
@@ -138,6 +142,26 @@ EDITOR_PID=$!
 
 alive() { kill -0 "$EDITOR_PID" 2>/dev/null; }
 
+# Without a window manager nothing gives the editor the keyboard: xdotool's keys go to whatever holds the focus of X.
+# The line it prints is the record that the focus had been elsewhere.
+focus_editor() {
+	local window focused
+	window=$(xdotool search --onlyvisible --pid "$EDITOR_PID" 2>/dev/null | head -n 1) || true
+	[[ -n "$window" ]] || { echo "focus: no window of the editor found ($1)"; return 0; }
+	focused=$(xdotool getwindowfocus 2>/dev/null) || true
+	[[ "$focused" == "$window" ]] && return 0
+	echo "focus: window ${focused:-none} had the keyboard, not the editor's $window ($1)"
+	timeout 10 xdotool windowfocus --sync "$window" || echo "focus: the editor's window did not take the keyboard"
+	echo "focus: window $(xdotool getwindowfocus 2>/dev/null || echo none) has the keyboard now"
+}
+
+# What the person would have seen when an action did not work, and whether the main thread still runs.
+report_stuck() {
+	alive || { echo "the editor has exited" >&2; return 0; }
+	import -window root "${SHOT%.png}.failed.png" && echo "screenshot: ${SHOT%.png}.failed.png" >&2 || true
+	ps -L -o tid,stat,pcpu,time,wchan:24,comm -p "$EDITOR_PID" >&2 || true
+}
+
 # "X Y" of the centre of an item, from the last line the editor logged for it (editor/ui_probe):
 #   item AREA 'NAME' center X Y size W H   drawn inside its window
 #   item AREA 'NAME' hidden                clipped away or not drawn any more (a long list, another folder)
@@ -161,9 +185,27 @@ item_center() {
 				echo "error: item '$2' of $1 has no place on the screen, its last line: $line" >&2
 			fi
 		fi
+		report_stuck
 		return 1
 	fi
 	echo "$center"
+}
+
+# What tells a lost key press from a dialog in the way and from an editor that hangs.
+report_silence() {
+	local dir; dir="$(dirname "$SHOT")"
+	import -window root "$dir/silent.png" || true
+	{
+		ps -L -o tid,stat,pcpu,wchan:24,comm -p "$EDITOR_PID" || true
+		if command -v gdb >/dev/null; then
+			# The editor is not a child of gdb, which the kernel's ptrace_scope refuses without root.
+			local root=(); sudo -n true 2>/dev/null && root=(sudo -n)
+			"${root[@]}" timeout 180 gdb -p "$EDITOR_PID" -batch -ex "thread apply all bt 40" 2>&1 || true
+		else
+			echo "no gdb: no stacks"
+		fi
+	} >"$dir/stacks.txt"
+	echo "the screen: $dir/silent.png, the editor's threads: $dir/stacks.txt" >&2
 }
 
 # Wait for the editor window so actions do not race window creation.
@@ -210,6 +252,7 @@ if [[ -n "$FRAMES" ]]; then
 fi
 
 if [[ -n "$ACTIONS" ]]; then
+	focus_editor "before the actions"
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		line="${line%%#*}"; read -r cmd a b c d <<<"$line" || true
 		[[ -z "${cmd:-}" ]] && continue
@@ -226,6 +269,25 @@ if [[ -n "$ACTIONS" ]]; then
 				if ! grep -qE -- "$pattern" "$LOG"; then
 					echo "error: no line matching '$pattern' within $a s; log: $LOG" >&2
 					tail -20 "$LOG" >&2
+					report_stuck
+					exit 1
+				fi ;;
+			press_until)
+				answered=""
+				for try in $(seq 1 "$a"); do
+					echo "press $c, try $try of $a"
+					focus_editor "before key $c"
+					xdotool key --delay 50 "$c"
+					for _ in $(seq 1 $((b * 2))); do
+						grep -qE -- "$d" "$LOG" && { answered=1; break 2; }
+						alive || break 2
+						sleep 0.5
+					done
+				done
+				if [[ -z "$answered" ]]; then
+					echo "error: no line matching '$d' after $c ($a tries, $b s each; editor alive: $(alive && echo yes || echo no)); log: $LOG" >&2
+					tail -20 "$LOG" >&2
+					if alive; then report_silence; fi
 					exit 1
 				fi ;;
 			click) xdotool mousemove "$a" "$b"; sleep 0.4; xdotool click "${c:-1}" ;; # hover first: ImGui needs a frame at the new position
@@ -247,8 +309,8 @@ if [[ -n "$ACTIONS" ]]; then
 				read -r fx fy <<<"$from"
 				xdotool mousemove "$fx" "$fy" sleep 0.4 mousedown 1 sleep 0.2 mousemove "$c" "$d" sleep 0.2 mouseup 1 ;;
 			move) xdotool mousemove "$a" "$b" ;;
-			key) xdotool key --delay 50 "$a" ;;
-			type) xdotool type --delay 30 "${line#*type }" ;;
+			key) focus_editor "before key $a"; xdotool key --delay 50 "$a" ;;
+			type) focus_editor "before type"; xdotool type --delay 30 "${line#*type }" ;;
 			shot) mkdir -p "$(dirname "$a")"; import -window root "$a" ;;
 			*) echo "unknown action: $cmd" >&2 ;;
 		esac

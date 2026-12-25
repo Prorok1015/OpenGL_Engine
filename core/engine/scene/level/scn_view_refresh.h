@@ -109,6 +109,8 @@ namespace scn::detail
 			std::uint64_t shader_files = 0;
 			std::uint64_t font_changes = 0;
 			bool has_text = false;
+			// It was drawn with debug lines: once more after they are gone.
+			bool had_debug_draw = false;
 			std::vector<used_material> materials;
 			std::vector<used_texture> textures;
 			std::vector<used_geometry> geometries;

@@ -40,6 +40,12 @@ namespace scn
 	// and nothing happens, so game logic must not rely on being paused.
 	SNK_API bool request_pause(const entt::registry& world, std::string_view reason);
 
+	// Asks the game to close itself (#1885), e.g. an "Exit" button. The running frame is finished; then a game without the
+	// editor quits with code 0, as when its window is closed, and the editor's Play stops (the editor stays open). Main
+	// thread only (as request_level). Repeated requests are one. False, with a line in the log, where nothing quits: the
+	// edited level, a preview, a world of no set.
+	SNK_API bool request_quit(const entt::registry& world);
+
 	// Where the last request of the set `world` belongs to stands.
 	SNK_API level_switch_state level_switch(const entt::registry& world);
 }

@@ -1135,6 +1135,12 @@ namespace ds {
 		return m_impl->main_queues[static_cast<std::size_t>(cls)].size();
 	}
 
+	std::size_t task_system::unfinished(const lifetime& owner) const
+	{
+		const auto tasks = owner.bound();
+		return static_cast<std::size_t>(std::ranges::count_if(tasks, [](const auto& task) { return !task->finalized(); }));
+	}
+
 	void task_system::set_main_budget(std::chrono::nanoseconds budget) noexcept
 	{
 		m_impl->budget_ns.store(budget.count());

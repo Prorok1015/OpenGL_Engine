@@ -5,11 +5,14 @@
 #include "scn_embedded_worlds.h"
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_geometry_holds.h>
+#include "../scn_debug_draw_list.h"
 #include "../scn_pipeline_holds.h"
 #include "../scn_redraw_observers.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <algorithm>
+#include <atomic>
 #include <utility>
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 
@@ -38,6 +41,8 @@ scn::context_set::context_set(std::string name, std::shared_ptr<scn::hot_reload_
 	, m_level_switch(std::make_unique<detail::level_switch_slot>())
 	, m_embedded(std::make_unique<detail::embedded_worlds>())
 {
+	static std::atomic<std::uint64_t> made = 0;
+	m_serial = ++made;
 }
 
 scn::context_set::~context_set()
@@ -80,6 +85,7 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	PROFILE_SCOPE("LevelUpdate");
 	const current_scope as_current(*this);
 	ASSERT_MSG(!m_updating, "set '{}': update re-entered", m_name);
+	dt = std::exchange(m_next_dt, std::nullopt).value_or(dt);
 	// The frame boundary: no context is walked yet, so worlds may come and go.
 	apply_embedded();
 	m_updating = true;
@@ -102,6 +108,12 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	// exchanges only above, so this order cannot change what a system reads.
 	for (const auto& [id, context] : m_contexts) {
 		update_context(id, *context, mode);
+	}
+	if (m_metrics && m_metrics->watched()) {
+		for (const auto& [id, context] : m_contexts) {
+			const detail::debug_draw_list& list = *detail::find_debug_draw(context->state());
+			m_metrics->add_debug_lines(list.size(), list.dropped_this_frame());
+		}
 	}
 
 	if (mode == ecs::run_mode::play || mode == ecs::run_mode::step) ++m_frames_run;
@@ -209,6 +221,7 @@ void scn::context_set::update_context(uint32_t id, world_context& context, ecs::
 				context.write_fixed_time();
 				run_context_phase(id, context, p, mode);
 			}
+			detail::find_debug_draw(context.state())->end_fixed_steps();
 		} else {
 			run_context_phase(id, context, p, mode);
 		}

@@ -141,6 +141,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_user_settings_file.h>
+#include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_saves.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
@@ -188,6 +189,8 @@
 
 // --headless (edt_editor_init.cpp).
 CFG_VAR_EXT_BOOL(cfg_edt_headless);
+// Set by --replay (cfg_api.cpp, #567).
+CFG_VAR_DEF_STRING(cfg_replay_file, "editor/replay_file", "");
 // --trust-project (#921), also read by main.cpp: known here before live mode at open is decided.
 CFG_VAR_DEF_BOOL(cfg_edt_trust_project, "project/trust", false);
 
@@ -959,7 +962,10 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.start_level_name = [&data](const std::string& configured) { return scn::start_level_name(data, configured); },
 		.modes = [this] { return m_modes; },
 		.ask_trust = [this](std::function<void()> on_trusted) { m_live->ask_trust(std::move(on_trusted)); },
-		.exit = m_exit_action, .stop_after_level_loaded = m_stop_after_level_loaded });
+		.exit = m_exit_action, .stop_after_level_loaded = m_stop_after_level_loaded,
+		.replay = cfg_replay_file->empty() ? std::function<void()>{} : [this, &data] {
+			replay_and_exit(*cfg_replay_file, [&data] { data.require<app::app_loop_service_interface>().request_stop(); });
+		} });
 	m_startup->install_start_level();
 
 	m_migration->install_startup();
@@ -1163,26 +1169,7 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 			loaded("the open level has unsaved changes: save or discard them, then restore again at the next start");
 			return;
 		}
-		// Another load's watch would take our `ended` (a taken implicit id is not registered again).
-		if (m_level_load->in_progress() || editor_layer->has_implicit_prefix("edt/load_level")) {
-			loaded("another level is loading");
-			return;
-		}
-		auto copy = std::make_shared<res::tag>();
-		auto ended = [this, loaded, copy, source = request.source](bool done) {
-			if (!done) {
-				loaded("the level did not load");
-			} else if (!(m_state.editor_tag == *copy) || !(m_state.level_tag == source)) {
-				loaded("another level was loaded instead");
-			} else {
-				loaded({});
-			}
-		};
-		if (!m_level_load->begin_and_watch(request.source, std::move(ended), std::vector<std::byte>(*request.bytes))) {
-			loaded("it is not a level file");
-			return;
-		}
-		*copy = m_level_load->loading_copy();
+		load_level_copy(request.source, std::vector<std::byte>(*request.bytes), std::move(loaded));
 	};
 	openers.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); };
 	openers.prefab_opening = [this](const res::tag& tag) { return m_prefab->opening(tag); };
@@ -1242,6 +1229,77 @@ void edt::editor_system::tick_asset_problems()
 	}
 }
 
+void edt::editor_system::load_level_copy(const res::tag& source, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string error)> loaded)
+{
+	// Another load's watch would take our `ended` (a taken implicit id is not registered again).
+	if (m_level_load->in_progress() || editor_layer->has_implicit_prefix("edt/load_level")) {
+		loaded("another level is loading");
+		return;
+	}
+	auto copy = std::make_shared<res::tag>();
+	auto ended = [this, loaded, copy, source](bool done) {
+		if (!done) {
+			loaded("the level did not load");
+		} else if (!(m_state.editor_tag == *copy) || !(m_state.level_tag == source)) {
+			loaded("another level was loaded instead");
+		} else {
+			loaded({});
+		}
+	};
+	if (!m_level_load->begin_and_watch(source, std::move(ended), std::move(bytes))) {
+		loaded("it is not a level file");
+		return;
+	}
+	*copy = m_level_load->loading_copy();
+}
+
+void edt::editor_system::open_level_of_recording(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string error)> done)
+{
+	// Any document, not only the level: a replay runs what is in the files, so what is not saved would not be in it either.
+	std::string unsaved;
+	m_context->documents().for_each([&unsaved](document& open) {
+		if (open.is_dirty()) unsaved += (unsaved.empty() ? "'" : ", '") + open.title() + "'";
+	});
+	if (!unsaved.empty()) {
+		done(std::format("there are unsaved changes in {}: save or discard them first", unsaved));
+		return;
+	}
+	const bool a_copy = bytes.has_value();
+	load_level_copy(level, std::move(bytes), [this, a_copy, done](std::string error) {
+		if (error.empty() && a_copy) {
+			m_state.commit("Level of a recording", commit_mode::state_only);
+			// Someone else's copy: a Save must not put it over the person's file without a question.
+			m_level_ctrl.raise_conflict();
+		}
+		done(std::move(error));
+	});
+}
+
+void edt::editor_system::replay_and_exit(const std::string& file, const std::function<void()>& stop)
+{
+	const auto refuse = [&](std::string_view why) {
+		egLOG_ERROR("replay", "--replay: {}", why);
+		stop();
+	};
+	play_replay* replay = m_play_component ? m_play_component->replay() : nullptr;
+	if (!replay) {
+		refuse("Play is not available");
+		return;
+	}
+	const std::string error = replay->start(fs_paths::path_from_utf8(file), true, [this, stop](const play_replay::replay_state& ended) {
+		using phase = play_replay::phase;
+		if (ended.at == phase::matched) m_replay_exit_code = k_exit_replay_matched;
+		else if (ended.at == phase::diverged || ended.at == phase::stuck) m_replay_exit_code = k_exit_replay_diverged;
+		stop();
+	});
+	if (!error.empty()) refuse(error);
+}
+
+int edt::editor_system::replay_exit_code() const
+{
+	return cfg_replay_file->empty() ? 0 : m_replay_exit_code;
+}
+
 void edt::editor_system::tick_desc_binary_cache()
 {
 	if (!m_desc_binary_cache || !m_tasks || !m_desc_binary_cache_write.done() || !m_desc_binary_cache->dirty()) return;
@@ -1288,6 +1346,24 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.finish_user_writes = [&data] {
 			edt::finish_user_saves(data.has_value<res::save_service>() ? &data.require<res::save_service>() : nullptr,
 				data.has_value<gs::saves>() ? &data.require<gs::saves>() : nullptr);
+		},
+		.set_tape = [&data](std::shared_ptr<gs::input_tape> tape) {
+			if (!data.has_value<gs::input_tape_slot>()) data.construct<gs::input_tape_slot>();
+			data.require<gs::input_tape_slot>().tape = std::move(tape);
+		},
+		.unfinished = [this](const scn::context_set& play) {
+			const auto contexts = m_services.ctx_manager.lock();
+			return contexts && m_tasks ? gs::unfinished_work(*contexts, play, m_res, *m_tasks) : std::size_t{ 0 };
+		},
+		.unsaved_level_text = [this]() -> std::optional<std::string> {
+			const autosave_snapshot snapshot = m_level_ctrl.capture_autosave();
+			if (!snapshot.error.empty()) return std::nullopt;
+			const std::vector<std::byte> bytes = autosave_bytes(snapshot);
+			return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+		},
+		.level_hash = [this] { return m_level_ctrl.disk_version(); },
+		.open_level = [this](const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done) {
+			open_level_of_recording(level, std::move(bytes), std::move(done));
 		},
 		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr });
 	m_play_component->install(m_registrations);

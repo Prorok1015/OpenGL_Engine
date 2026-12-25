@@ -2,10 +2,16 @@
 #include "../module_pass_scene.hpp"
 #include <snk/application/app_module_source.h>
 #include <snk/core/core_project_modules.h>
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/scn_scene_layer.h>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <memory_resource>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -120,6 +126,41 @@ BOOST_AUTO_TEST_CASE(TheShutdownOfAllModules_TakesThePassTypeOutOfTheRenderer_Be
 	BOOST_TEST(test_util::resident(g_pass_path));
 	BOOST_TEST(!render().pass_registry().find("game.outline"));
 	BOOST_TEST(passes_of_a_frame() == 2u);
+}
+
+// #566: a module draws through the exports with a style of its own build; what it drew goes with its worlds.
+BOOST_AUTO_TEST_CASE(TheDebugLinesOfAModule_AreShown_AndGoWithItsWorlds)
+{
+	struct line_probe final : rnd::extractor_interface
+	{
+		std::size_t over = 0;
+		std::size_t tested = 0;
+		void extract(rnd::frame_context& context) override
+		{
+			over = tested = 0;
+			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				over += packet.debug_draws.lines.size();
+				tested += packet.debug_draws.depth_tested.size();
+			}
+		}
+	};
+	const auto probe = std::make_shared<line_probe>();
+	storage.require<rnd::frame_assembler>().add_extractor(probe);
+
+	load(g_pass_path);
+	auto& contexts = storage.require<scn::context_manager>();
+	contexts.create_set("play", contexts.game_layer(), { .hot_reload = false });
+	auto& world = contexts.create_context("play", "drawn", scn::context_kind::level, { "test_pass_dll::draw_debug" });
+	add_camera(world, 5, { 0, 0, 64, 64 }, res::tag(res::tag::memory, "__module_debug_rt"));
+	BOOST_REQUIRE_EQUAL(run_frames(2), 2);
+	BOOST_TEST(probe->over == 1u);
+	BOOST_TEST(probe->tested == 24u);
+
+	loader.unload("test_pass_dll", storage);
+	BOOST_TEST(!test_util::resident(g_pass_path));
+	BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+	BOOST_TEST(probe->over == 0u);
+	BOOST_TEST(probe->tested == 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

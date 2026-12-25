@@ -39,6 +39,9 @@ namespace ds
 		float wait_ms = 0.f;
 		float draws = 0.f;
 		float triangles = 0.f;
+		// Of scn::debug_draw in all the worlds; the dropped ones are over the limit of a world.
+		float debug_lines = 0.f;
+		float debug_lines_dropped = 0.f;
 		std::vector<metric_row> stages;
 		std::vector<metric_row> systems;
 		// Of frames drawn a few frames before the others; empty while gpu is not `ready`.
@@ -77,6 +80,7 @@ namespace ds
 		void add(metric_kind kind, std::string_view name, duration time);
 		void add_wait(duration time);
 		void add_draws(std::uint64_t draws, std::uint64_t triangles);
+		void add_debug_lines(std::uint64_t shown, std::uint64_t dropped);
 		// The times of one more GPU frame were added.
 		void end_gpu_frame();
 		void set_gpu_unsupported() { m_gpu_unsupported = true; }
@@ -116,6 +120,8 @@ namespace ds
 		duration m_wait{};
 		std::uint64_t m_draws = 0;
 		std::uint64_t m_triangles = 0;
+		std::uint64_t m_debug_lines = 0;
+		std::uint64_t m_debug_lines_dropped = 0;
 		std::array<table, 3> m_tables;
 		metrics_window m_window;
 		memory_report m_memory;
