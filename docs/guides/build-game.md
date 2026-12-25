@@ -72,6 +72,7 @@ void quit_on_exit_button(entt::registry& world)
 | `this compiler is MSVC …, older than the MSVC … the engine of this SDK was built with` | обновить Visual Studio до 17.14 |
 | `The engine SDK was not found` | папка редактора неполная: нужна `lib/cmake/snake_sdk` рядом с `bin`. Распакуйте архив заново |
 | `This SDK has no Debug engine` | собрать `debuggame` или распаковать отладочный архив |
+| Предупреждение `C4819` или вместо русского текста в игре мусор | проект создан до появления ключа `/utf-8` в шаблоне, [добавьте его](#русский-текст-в-коде) |
 | `The project has no code/CMakePresets.json` | в проекте нет кода. Возьмите папку `code` из нового проекта |
 
 **Нестандартные пути** задаются при запуске редактора:
@@ -81,6 +82,20 @@ bin\editor.exe --project <папка> --set build/vs_path "D:\VS2022" build/cmak
 ```
 
 `build/sdk_dir` так же указывает другой SDK.
+
+### Русский текст в коде
+
+Сохраняйте исходники в UTF-8. MSVC узнаёт об этом из ключа `/utf-8`: в новом проекте он уже есть, в старый `code/CMakeLists.txt` добавьте его сами.
+
+Сразу после `project(...)`, до первого `add_library`:
+
+```cmake
+if(MSVC)
+	add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+endif()
+```
+
+Одной вставки хватает на модуль игры, модуль редактора и сборку `shipping`. Если исходники в другой кодировке, ключ не добавляйте.
 
 ## Если модуль собрался, но не загрузился
 
