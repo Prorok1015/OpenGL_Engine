@@ -28,8 +28,9 @@ namespace edt
 			const cmd::result created = actions.invoke("shape.create", args);
 			if (!created.ok) return std::format("shape.create: {} ({})", created.error, created.code);
 			const json::object* made = created.value.if_object();
-			const std::optional<json::object> fields = made ? mesh::mesh_fields_of_created(*made) : std::nullopt;
+			std::optional<json::object> fields = made ? mesh::mesh_fields_of_created(*made) : std::nullopt;
 			if (!fields) return "shape.create returned no mesh range";
+			(*fields)["material"] = mesh::k_default_shape_material;
 			node = mesh::mesh_node(args.at("name").as_string(), *fields);
 			return {};
 		}

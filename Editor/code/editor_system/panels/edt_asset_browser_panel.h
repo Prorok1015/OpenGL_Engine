@@ -129,6 +129,8 @@ namespace edt
 		void navigate_to(const std::filesystem::path& rel_dir);
 		// The "Used by" section of the picked file, under the list.
 		void draw_usages();
+		// 0 while the section is not shown. It comes and goes only when that leaves the row under the cursor in place.
+		float update_usages_height();
 		void draw_usage_rows();
 		// `relatives` are below res:// (generic form).
 		void ask_operation(asset_operation what, std::vector<std::string> relatives);
@@ -156,6 +158,7 @@ namespace edt
 		// selected_file() as of this frame.
 		std::filesystem::path m_usage_file;
 		usage_list m_usages;
+		bool m_usages_shown = false;
 		char m_search[128] = {};
 		asset_filter m_filter;
 		desc_type_cache m_desc_types;

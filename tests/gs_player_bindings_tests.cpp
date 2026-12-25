@@ -87,6 +87,7 @@ struct controls_fixture : test_util::module_env
 	{
 		gs::route_input(router, contexts(), actions().map());
 		contexts().update(std::chrono::duration<float>(0.016f));
+		source->reset_frame_deltas();
 	}
 
 	void key(KB button, KEY_ACTION action)

@@ -171,6 +171,8 @@ namespace edt::mesh
 
 	scn::prefab_desc::prefab_node base_shape_node(const base_shape& shape)
 	{
-		return mesh_node(shape.name, mesh_fields(base_shape_path(shape), base_shape_range(shape)));
+		json::object fields = mesh_fields(base_shape_path(shape), base_shape_range(shape));
+		fields["material"] = k_default_shape_material;
+		return mesh_node(shape.name, fields);
 	}
 }

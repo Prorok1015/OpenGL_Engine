@@ -2,6 +2,7 @@
 #include "null_engine_fixture.hpp"
 #include "ui_image_scene.hpp"
 #include "rnd_test_fonts.hpp"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
@@ -440,6 +441,21 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	}
 }
 
+// #1935: the passes are debug groups of the GL, whose messages filled the Console with the names of the passes.
+BOOST_AUTO_TEST_CASE(ADrawnFrame_WritesNoPassNamesToTheLog, * tt::disabled())
+{
+	add_quad(k_bottom_left, material({}));
+	std::vector<std::string> lines;
+	const engine::log_sink_handle sink = engine::add_log_sink([&lines](std::string_view category, engine::log_level, std::string_view message) {
+		if (category == "opengl/debug") lines.emplace_back(message);
+	});
+	draw();
+	for (const std::string& line : lines) {
+		BOOST_TEST(line.find("opaque") == std::string::npos, line);
+		BOOST_TEST(line.find("prepass") == std::string::npos, line);
+	}
+}
+
 // #1877: a cube seen from the side of the light and from the side away from it, which gets the ambient light alone.
 BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt::disabled())
 {
@@ -503,6 +519,59 @@ BOOST_AUTO_TEST_CASE(ASlopingFace_ScaledUnevenly_IsLitByItsRealDirection, * tt::
 	BOOST_TEST_CONTEXT("squeezed and mirrored") { check_point(glm::vec2{ k_bottom_right }, { sloping, sloping, sloping }); }
 	BOOST_TEST_CONTEXT("with a normal map") { check_point(glm::vec2{ k_top_left }, { sloping, sloping, sloping }); }
 	BOOST_TEST_CONTEXT("flattened") { check_point(glm::vec2{ k_top_right }, { 191, 191, 191 }); }
+}
+
+// #1888: a camera as it is made by default tells a plate from one half a centimetre behind it, four units away. The pairs are mirrored:
+// whichever plate is drawn last, one of them would show the plate behind.
+BOOST_AUTO_TEST_CASE(ADefaultCamera_HidesAPlateRightBehindAnother, * tt::disabled())
+{
+	constexpr color red{ 255, 0, 0 };
+	constexpr color green{ 0, 255, 0 };
+	auto& reg = world->state();
+	const auto plate = [&](float x, float z, const color& shown) {
+		scn::material_desc look = material({});
+		look.set_uniform("albedo", json::array{ shown[0] / 255.f, shown[1] / 255.f, 0.f, 1.f });
+		const entt::entity e = add_quad({ x, 0.f, z }, look);
+		constexpr float to_the_camera_and_tilted = 110.f;
+		glm::mat4 at = glm::translate(glm::mat4{ 1.f }, glm::vec3{ x, 0.f, z });
+		at = glm::rotate(at, glm::radians(to_the_camera_and_tilted), glm::vec3{ 1.f, 0.f, 0.f });
+		at = glm::scale(at, glm::vec3{ 2.f, 1.f, 2.f });
+		reg.get<scn::local_transform>(e).local = at;
+		reg.get<scn::world_transform>(e).world = at;
+	};
+	constexpr float side = 1.2f;
+	constexpr float distance = 4.f;
+	constexpr float gap = 0.005f;
+	plate(-side, -distance, green);
+	plate(-side, -distance - gap, red);
+	plate(side, -distance, red);
+	plate(side, -distance - gap, green);
+
+	const res::tag seen{ res::tag::memory, "gl_picture/default_camera" };
+	scn::camera_component by_default;
+	by_default.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side, k_side } };
+	by_default.color_targets.push_back(seen);
+	const entt::entity camera = reg.create();
+	reg.emplace<scn::local_transform>(camera);
+	reg.emplace<scn::world_transform>(camera);
+	reg.emplace<scn::camera_component>(camera, std::move(by_default));
+
+	draw();
+	read_picture(seen);
+	const auto wrong_around = [&](float x, const color& in_front) {
+		constexpr int steps = 10;
+		constexpr float reach = 0.7f;
+		int wrong = 0;
+		for (int row = -steps; row <= steps; ++row) {
+			for (int column = -steps; column <= steps; ++column) {
+				const glm::vec2 offset = glm::vec2{ column, row } * (reach / steps);
+				wrong += pixel_at((glm::vec2{ x, 0.f } + offset) / distance) != in_front;
+			}
+		}
+		return wrong;
+	};
+	BOOST_TEST(wrong_around(-side, green) == 0);
+	BOOST_TEST(wrong_around(side, red) == 0);
 }
 
 // Two monitors of one material, each with a region of one atlas, in another row and column (#1624): the right world, the right way up. The null backend

@@ -2,6 +2,8 @@
 #include "edt_ui_probe_imgui.h"
 #include <snk/common/logger/engine_log.h>
 #include <imgui.h>
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -114,6 +116,10 @@ void edt::draw_main_menu(action_registry& actions, panel_registry& panels, ui_pr
 		const ImVec2 at = ImGui::GetCursorScreenPos();
 		const ImVec2 bar_clip_min = ImGui::GetWindowDrawList()->GetClipRectMin();
 		const ImVec2 bar_clip_max = ImGui::GetWindowDrawList()->GetClipRectMax();
+		// A popup taller than the room under the bar is moved over it, under the cursor, and the release chooses an item.
+		const float work_bottom = ImGui::GetMainViewport()->WorkPos.y + ImGui::GetMainViewport()->WorkSize.y;
+		const float max_height = work_bottom - ImGui::GetStyle().DisplaySafeAreaPadding.y - bar_clip_max.y;
+		ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(FLT_MAX, std::max(max_height, ImGui::GetFrameHeight())));
 		const bool open = ImGui::BeginMenu(menu.c_str());
 		if (!open) {
 			probe_last_item(probe, "menu", menu);
