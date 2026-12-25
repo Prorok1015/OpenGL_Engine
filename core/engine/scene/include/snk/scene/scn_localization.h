@@ -62,6 +62,9 @@ namespace loc
 		// The player's choice, saved at once and shown by the next update(); "" is the system's language. False, and
 		// nothing set, for a language the project does not have.
 		bool set_language(std::string_view code);
+		// The language of a replayed recording: shown instead of the setting, which stays as it is, until set_language or
+		// an empty code.
+		void override_language(std::string_view code);
 		// What writes the player's settings; a choice must not wait for the shutdown a crash never reaches.
 		void set_save(std::function<void()> save);
 

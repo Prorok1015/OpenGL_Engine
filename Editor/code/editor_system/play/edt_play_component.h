@@ -76,6 +76,9 @@ namespace edt
 			std::function<void()> finish_user_writes;
 			// The recording and the replay of the input (#567). Null `set_tape`: the application has none.
 			std::function<void(std::shared_ptr<gs::input_tape>)> set_tape;
+			// The language of the texts (loc::localization): the one shown, and the override of a replay. Null without it.
+			std::function<std::string()> shown_language;
+			std::function<void(const std::string&)> replay_language;
 			std::function<std::size_t(const scn::context_set&)> unfinished;
 			// The unsaved level as Save would write it.
 			std::function<std::optional<std::string>()> unsaved_level_text;

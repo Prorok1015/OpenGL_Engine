@@ -92,6 +92,7 @@ struct loc::localization::impl {
 	// The language of the tables being loaded.
 	std::string next_language;
 	std::string setting_seen;
+	std::string override_code;
 	std::uint64_t generation = 0;
 	bool manifest_changed = true;
 	bool choose = false;
@@ -135,7 +136,7 @@ struct loc::localization::impl {
 
 	std::string chosen_language() const
 	{
-		const std::string& setting = *cfg_language;
+		const std::string& setting = override_code.empty() ? *cfg_language : override_code;
 		std::vector<std::string> codes;
 		for (const language_info& info : languages) codes.push_back(info.code);
 		if (auto match = match_language(setting.empty() ? system_language : setting, codes)) return std::move(*match);
@@ -250,12 +251,20 @@ bool loc::localization::set_language(std::string_view code)
 	if (!code.empty() && std::ranges::find(m_impl->languages, code, &language_info::code) == m_impl->languages.end()) {
 		return false;
 	}
+	override_language({});
 	// The player's layer exists once the setting is open to the player; without it the choice lasts this run.
 	if (!cfg::set_layer_value(cfg::value_layer::user, k_language_setting, code)) {
 		cfg::set_variable(k_language_setting, code);
 	}
 	if (m_impl->save) m_impl->save();
 	return true;
+}
+
+void loc::localization::override_language(std::string_view code)
+{
+	if (m_impl->override_code == code) return;
+	m_impl->override_code = std::string{ code };
+	m_impl->choose = true;
 }
 
 void loc::localization::set_save(std::function<void()> save)

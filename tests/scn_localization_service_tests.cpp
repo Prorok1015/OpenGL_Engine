@@ -96,6 +96,18 @@ BOOST_FIXTURE_TEST_CASE(ALanguageTheProjectDoesNotHave_ShowsTheBase, localizatio
 	BOOST_CHECK_EQUAL(service.language(), "en");
 }
 
+BOOST_FIXTURE_TEST_CASE(AReplayedLanguageIsShownUntilItEnds, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "en");
+	settle(service);
+	service.override_language("ru");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	service.override_language("");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
+}
+
 BOOST_FIXTURE_TEST_CASE(AChangedTableIsReadAgain, localization_fixture)
 {
 	loc::localization service(*rs, put_project(), "en");

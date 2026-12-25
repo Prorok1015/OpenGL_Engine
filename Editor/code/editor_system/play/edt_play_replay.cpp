@@ -229,6 +229,7 @@ void edt::play_replay::begin_replay()
 		end_replay(phase::refused, std::format("the level has no world '{}'", recorded.camera_world));
 		return;
 	}
+	if (m_ports.set_language) m_ports.set_language(recorded.language);
 	play_session* play = m_ports.play();
 	if (!play) {
 		end_replay(phase::refused, "Play is not available");
@@ -286,6 +287,7 @@ void edt::play_replay::end_replay(phase at, std::string message)
 		m_ports.set_tape(nullptr);
 	}
 	restore_seed();
+	if (m_ports.set_language) m_ports.set_language({});
 	m_state.at = at;
 	m_state.message = std::move(message);
 	m_recording.reset();

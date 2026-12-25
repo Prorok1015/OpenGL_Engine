@@ -47,6 +47,7 @@
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -111,6 +112,13 @@ namespace {
         return true;
     }
 
+    // What a text shows: the string of its text_key, else its own text.
+    const std::string& shown_text(const entt::registry& reg, entt::entity entity, const scn::text_component& text)
+    {
+        const auto* localized = reg.try_get<scn::localized_text>(entity);
+        return localized ? localized->text : text.text;
+    }
+
     // A text whose font still loads waits for it. True when something is left out that comes later: a font, a glyph.
     bool extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
         rnd::text_frame& frame)
@@ -122,7 +130,8 @@ namespace {
         scn::detail::text_problem_rows problems(reg);
         for (const entt::entity entity : texts) {
             const auto& text = texts.get<scn::text_component>(entity);
-            if (text.text.empty()) {
+            const std::string& shown = shown_text(reg, entity, text);
+            if (shown.empty()) {
                 continue;
             }
             const std::optional<text_placement> placement = placement_of(reg, entity, text);
@@ -131,6 +140,7 @@ namespace {
             }
             const res::tag font = text.font.is_valid() ? text.font : services.default_font();
             auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            request.text = shown;
             request.box = placement->box;
             const auto layout = services.layout(font, request, ds::frame_allocator());
             problems.add(entity, *layout);
@@ -569,9 +579,9 @@ namespace {
             if (!w.extract() || is_left_out(w)) return;
             ++worlds;
             effects += w.state().view<scn::text_effects>().size();
-            w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
+            w.state().view<scn::text_component>().each([&](entt::entity entity, const scn::text_component& text) {
                 ++runs;
-                glyphs += text.text.size() + 3;
+                glyphs += shown_text(w.state(), entity, text).size() + 3;
             });
         });
         frame.worlds.reserve(worlds);

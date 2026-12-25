@@ -1,0 +1,104 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+
+#include <snk/config/cfg_variables.h>
+#include <snk/ecs/ecs_system.h>
+#include <snk/ecs/ecs_system_plan.hpp>
+#include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_text_key.h>
+
+#include <entt/entt.hpp>
+
+namespace
+{
+	struct text_key_fixture : test_util::scene_env
+	{
+		text_key_fixture()
+		{
+			put_table("ui.en.strings.desc", "en", R"({ "cards": { "one": "{count} card", "other": "{count} cards" } })");
+			put_table("ui.ru.strings.desc", "ru", R"({ "cards": { "one": "{count} карта", "few": "{count} карты", "many": "{count} карт", "other": "{count} карты" } })");
+			const res::tag manifest = put("localization.desc", R"({ "__type": "localization_desc", "base": "en", "languages": [
+				{ "code": "en", "name": "English", "tables": ["memory://t/ui.en.strings.desc"] },
+				{ "code": "ru", "name": "Русский", "tables": ["memory://t/ui.ru.strings.desc"] } ] })");
+			service.emplace(*rs, manifest, "en");
+			for (int frame = 0; frame < 5; ++frame) {
+				service->update();
+				pump();
+			}
+		}
+
+		~text_key_fixture()
+		{
+			cfg::clear_layer_value(cfg::value_layer::user, loc::k_language_setting);
+			cfg::set_variable(loc::k_language_setting, "");
+		}
+
+		void put_table(std::string_view name, std::string_view language, std::string_view strings)
+		{
+			std::string text = R"({ "__type": "string_table_desc", "language": ")";
+			text.append(language).append(R"(", "strings": )").append(strings).append(" }");
+			put(name, text);
+		}
+
+		scn::text_key cards(std::int64_t count) const
+		{
+			scn::text_key key;
+			key.key = "cards";
+			key.args.values.push_back({ "count", count });
+			return key;
+		}
+
+		std::optional<loc::localization> service;
+	};
+}
+
+BOOST_AUTO_TEST_SUITE(ScnTextKeyTests)
+
+BOOST_FIXTURE_TEST_CASE(TheStringFollowsItsArgumentsAndTheLanguage, text_key_fixture)
+{
+	ecs::system_factory systems;
+	scn::init_localize_text_system(systems, *service);
+	entt::registry reg;
+	const std::vector<std::string> names{ "scn::localize_text" };
+	const ecs::system_plan plan = ecs::build_system_plan(systems.registry(), names, { .validate_access = false });
+	const auto run = [&plan](entt::registry& world) {
+		ecs::runtime_context context{ .current_registry = world };
+		for (const auto& phase : plan.phases) {
+			for (const auto& node : phase.nodes) node(context);
+		}
+	};
+
+	const entt::entity label = reg.create();
+	reg.emplace<scn::text_key>(label, cards(1));
+	run(reg);
+	BOOST_CHECK_EQUAL(reg.get<scn::localized_text>(label).text, "1 card");
+
+	reg.get<scn::text_key>(label).args.values.front().value = std::int64_t{ 3 };
+	run(reg);
+	BOOST_CHECK_EQUAL(reg.get<scn::localized_text>(label).text, "3 cards");
+
+	BOOST_REQUIRE(service->set_language("ru"));
+	for (int frame = 0; frame < 5; ++frame) {
+		service->update();
+		pump();
+	}
+	run(reg);
+	BOOST_CHECK_EQUAL(reg.get<scn::localized_text>(label).text, "3 карты");
+
+	reg.remove<scn::text_key>(label);
+	run(reg);
+	BOOST_CHECK(!reg.all_of<scn::localized_text>(label));
+}
+
+BOOST_AUTO_TEST_CASE(TheArgumentsAreReadInTheOrderOfTheirNames_AndSavedWithWhatTheyCannotRead)
+{
+	const json::value in = json::parse(R"({ "name": "Ann", "count": 3, "ratio": 0.5, "list": [1] })");
+	loc::text_arguments arguments;
+	BOOST_REQUIRE(desc::json_codec<loc::text_arguments>::from_json(arguments, in));
+	BOOST_REQUIRE_EQUAL(arguments.values.size(), 3u);
+	BOOST_CHECK_EQUAL(arguments.values.front().name, "count");
+	BOOST_CHECK_EQUAL(arguments.unreadable.size(), 1u);
+	BOOST_CHECK(desc::json_codec<loc::text_arguments>::to_json(arguments) == in);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
