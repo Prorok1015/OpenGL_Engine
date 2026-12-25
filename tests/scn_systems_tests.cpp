@@ -488,6 +488,28 @@ BOOST_FIXTURE_TEST_CASE(Anim_BonesOfAChainFillTheirOwnSkeleton_AlsoAfterTheChain
 	BOOST_TEST(written(other, 1));
 }
 
+// A pool is walked from the component added last: with the bone next to the root added last, the bones below it end their
+// climb at a bone whose root is known.
+BOOST_FIXTURE_TEST_CASE(Anim_BonesWalkedFromTheRootDown_FillTheirSkeleton, anim_fixture)
+{
+	reg->remove<scn::bone_component>(bone);
+	const entt::entity upper = node(*reg, root, {});
+	const entt::entity middle = node(*reg, upper, {});
+	const entt::entity lower = node(*reg, middle, {});
+	reg->emplace<scn::bone_component>(lower, scn::bone_component{ glm::mat4(1.0f), 2 });
+	reg->emplace<scn::bone_component>(middle, scn::bone_component{ glm::mat4(1.0f), 1 });
+	reg->emplace<scn::bone_component>(upper, scn::bone_component{ glm::mat4(1.0f), 0 });
+	const auto walked = reg->view<const scn::bone_component, const scn::world_transform>();
+	BOOST_REQUIRE((std::vector<entt::entity>(walked.begin(), walked.end()) == std::vector{ upper, middle, lower }));
+
+	auto& matrices = reg->get<scn::bone_matrices_component>(root).matrices;
+	matrices.assign(3, glm::mat4(0.0f));
+	step(0.1f);
+	for (std::size_t index = 0; index < 3; ++index) {
+		BOOST_TEST(matrices[index][3][3] == 1.0f, "bone " << index);
+	}
+}
+
 BOOST_FIXTURE_TEST_CASE(Anim_BoneWithOutOfRangeIndexIsIgnored, anim_fixture)
 {
 	reg->get<scn::bone_component>(bone).index = 7;

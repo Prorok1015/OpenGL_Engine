@@ -665,7 +665,8 @@ namespace
 					player.time = duration;
 				}
 			}
-			const double from = player.time;
+			// A loop that became once (timeline_player::wrap) may hold a time runs away from the clip.
+			const double from = wrap == scn::timeline_wrap::once ? std::clamp(player.time, 0.0, duration) : player.time;
 			double to = from + static_cast<double>(dt) * static_cast<double>(player.speed);
 			if (wrap == scn::timeline_wrap::once) {
 				if (player.speed >= 0.0f && to >= duration) {
